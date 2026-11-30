@@ -1,4 +1,4 @@
-// Runs impeccable's read-only rule checker on every screen of the shell, plus the open "Add a company" sheet,
+// Runs impeccable's read-only rule checker on every screen of the shell, plus the suggested companies and the open "Add a company" sheet,
 // in both languages, both widths and both themes, with transparency forced on. Same page setup as shots.ts:
 // headless agent-browser drives the page and impeccable scans it as shown through the session's CDP port.
 //
@@ -70,6 +70,10 @@ async function runSession(base: string, cwd: string, lang: (typeof LANGS)[number
           await evalJson(ab, SETTLED_JS);
           scans.push(await scan(where, () => detect(cwd, cdpUrl, new URL(base).host)));
           if (screen.id === "companies") {
+            await ab("click", "main section button:not([aria-haspopup])");
+            await ab("wait", '[data-slot="suggestions"] li');
+            await evalJson(ab, SETTLED_JS);
+            scans.push(await scan(`companies+suggested ${viewport.width}x${viewport.height} ${lang} ${theme}`, () => detect(cwd, cdpUrl, new URL(base).host)));
             await ab("click", 'main button[aria-haspopup="dialog"]');
             await ab("wait", '[data-surface="sheet"]');
             await evalJson(ab, SETTLED_JS);
@@ -128,7 +132,7 @@ if (import.meta.main) {
     }
   }
   const errors = scans.filter((s) => s.error).length;
-  const expected = LANGS.length * VIEWPORTS.length * THEMES.length * (SCREENS.reduce((n, s) => n + s.scenarios.length, 0) + 1);
+  const expected = LANGS.length * VIEWPORTS.length * THEMES.length * (SCREENS.reduce((n, s) => n + s.scenarios.length, 0) + 2);
   lines.push(
     `${IMPECCABLE}: ${failures} findings, ${advisories} advisory, ${scans.length - errors}/${expected} scans` +
       (errors ? `, ${errors} driver errors` : ""),

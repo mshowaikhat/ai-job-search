@@ -163,12 +163,11 @@
   --text-label: calc(0.8125rem * var(--ar-scale));
   --text-label--line-height: var(--lh-row);
 
-  /* Capsules for bars, buttons and chips; these are the only other corners. */
+  /* Capsules for bars, buttons and chips; these are the only other corners. A sheet is its field plus its padding. */
   --radius-*: initial;
   --radius-field: 14px;
   --radius-group: 22px;
-  --radius-dialog: 28px;
-  --radius-sheet: 36px;
+  --radius-sheet: 34px;
 
   /* md: the bar moves from the bottom to the top. lg: every section shows its label.
      xl: the last and next check are text in the bar. 2xl: Settings shows its label. */

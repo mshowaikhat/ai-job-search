@@ -104,7 +104,7 @@ for (const lang of ["en", "ar"] as const) {
 
     test("a check that could not read every page says so, in place of the next check", () => {
       const html = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: false }, nextRun: new Date(Date.now() + 60_000).toISOString() }));
-      expect(html).toContain(m["status.problem"].replace("'", "&#x27;"));
+      expect(html).toContain(m["status.problem"]);
       expect(html).not.toContain(words(m["status.nextToday"])[0]!);
     });
 

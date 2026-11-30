@@ -14,7 +14,7 @@ import { SCREENS, screenForPath, type Screen } from "./screens.ts";
 
 // A section link. On a phone it is a tab, icon over a short label; from md up it sits in the top bar, icon beside label.
 const TAB =
-  "relative flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-full px-1 text-label font-semibold text-text transition-[scale,background-color] duration-(--dur-press) ease-out hover:bg-hover active:scale-(--press-scale) aria-[current=page]:bg-lens aria-[current=page]:text-accent-text aria-[current=page]:shadow-lens motion-reduce:active:scale-100 md:min-h-12 md:min-w-12 md:flex-row md:gap-2.5 md:text-body md:font-medium md:aria-[current=page]:font-semibold forced-colors:aria-[current=page]:outline-2 forced-colors:aria-[current=page]:outline-[Highlight]";
+  "relative flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-full px-1 text-label font-semibold text-text pressable border border-transparent hover:bg-hover aria-[current=page]:bg-lens aria-[current=page]:text-accent-text aria-[current=page]:shadow-lens md:min-h-12 md:min-w-12 md:flex-row md:gap-2.5 md:text-body md:font-medium md:aria-[current=page]:font-semibold forced-colors:aria-[current=page]:outline-2 forced-colors:aria-[current=page]:outline-[Highlight]";
 // From md up a link shows its label where the bar has room for it, and is a round icon button where it has not.
 const LABELLED = { always: "md:px-4.5", lg: "md:px-3 lg:px-4.5", "2xl": "md:px-3 2xl:px-4.5" };
 const LABEL = { always: "", lg: "md:max-lg:sr-only", "2xl": "md:max-2xl:sr-only" };
@@ -88,7 +88,7 @@ export function App() {
         aria-label={t("nav.label")}
         data-surface="bar"
         data-edge={barOnTop ? "top" : "bottom"}
-        className="glass fixed inset-x-4 bottom-5 z-10 mb-[env(safe-area-inset-bottom)] rounded-full p-1 md:inset-x-6 md:top-4 md:bottom-auto md:mb-0 md:px-2 md:py-0"
+        className="glass fixed inset-x-4 bottom-5 z-10 mb-[env(safe-area-inset-bottom)] rounded-full p-1 md:inset-x-6 md:top-4 md:bottom-auto md:mx-auto md:mb-0 md:max-w-348 md:px-2 md:py-0"
       >
         <ul className="flex gap-0.5 md:min-h-16 md:items-center md:gap-1">
           {TABS.map((s) => (
@@ -111,7 +111,7 @@ export function App() {
       </nav>
       <div data-surface="bar" data-progressive="top" aria-hidden="true" className="progressive-top pointer-events-none fixed inset-x-0 top-0 z-5 h-32 max-md:hidden" />
 
-      <main data-screen={screen.id} className="flex flex-col gap-8 px-5 pt-7 pb-36 md:px-6 md:pt-26 md:pb-16">
+      <main data-screen={screen.id} className="mx-auto flex max-w-360 flex-col gap-8 px-5 pt-7 pb-36 md:px-6 md:pt-26 md:pb-16">
         <header className="flex flex-col gap-0.5 px-1">
           <div className="flex items-center justify-between gap-3">
             <h1 ref={heading} tabIndex={-1} className="min-w-0 text-title font-bold outline-none">

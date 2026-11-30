@@ -22,7 +22,7 @@ const VIEWPORTS = [
   { width: 390, height: 844 },
 ] as const;
 const TIMEOUT_MS = 60_000;
-// The screen whose "Add a company" button opens the one sheet; it is shot open too.
+// The screen whose "Add a company" button opens the one sheet; it is shot with its suggestions and with the sheet open too.
 const SHEET_SCREEN = "companies";
 // Two frames first: a transition that an opening dialog is about to start is not in getAnimations() until then.
 const SETTLED_JS = "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => document.fonts.ready).then(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => 0)))).then(() => '1')";
@@ -165,6 +165,14 @@ async function runSession(base: string, tag: string, lang: Lang, viewport: (type
           await ab("screenshot", join(SHOTS_DIR, `${name}.png`));
           shots++;
           if (screen.id === SHEET_SCREEN) {
+            // Its suggestions are shot as a list, and stay under the sheet so the glass has rows behind it.
+            const suggested = `${screen.id}-suggested-${lang}-${theme}-${viewport.width}`;
+            await ab("click", "main section button:not([aria-haspopup])");
+            await ab("wait", '[data-slot="suggestions"] li');
+            await evalJson(ab, SETTLED_JS);
+            problems.push(...(await checkPage(ab, suggested)));
+            await ab("screenshot", join(SHOTS_DIR, `${suggested}.png`));
+            shots++;
             const sheet = `${screen.id}-sheet-${lang}-${theme}-${viewport.width}`;
             await ab("click", 'main button[aria-haspopup="dialog"]');
             await ab("wait", '[data-surface="sheet"]');
@@ -218,8 +226,8 @@ if (import.meta.main) {
 
   const shots = results.reduce((n, r) => n + r.shots, 0);
   const problems = results.flatMap((r) => r.problems);
-  // Each scenario of the sheet's screen is shot once more with the sheet open.
-  const scenarios = SCREENS.reduce((n, s) => n + s.scenarios.length * (s.id === SHEET_SCREEN ? 2 : 1), 0);
+  // Each scenario of the sheet's screen is shot twice more: with its suggestions listed, then with the sheet open.
+  const scenarios = SCREENS.reduce((n, s) => n + s.scenarios.length * (s.id === SHEET_SCREEN ? 3 : 1), 0);
   const expected = scenarios * LANGS.length * THEMES.length * VIEWPORTS.length;
   if (shots !== expected) problems.push({ where: "run", rule: "coverage", detail: `${shots} of ${expected} screenshots taken` });
   const summary =

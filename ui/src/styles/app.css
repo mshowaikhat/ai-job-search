@@ -18,8 +18,14 @@ html {
   font-size: 100%;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
-  /* Keeps a focused or anchored element clear of the floating top bar. */
-  scroll-padding-block-start: 6.5rem;
+  /* Keeps a focused or anchored element clear of the floating bar: at the bottom on a phone, at the top from md up. */
+  scroll-padding-block-end: 7.5rem;
+}
+
+@media (width >= 48rem) {
+  html {
+    scroll-padding-block: 6.5rem 0;
+  }
 }
 
 body {
@@ -44,6 +50,23 @@ body {
 
 [dir="rtl"] [data-mirror] {
   transform: scaleX(-1);
+}
+
+/* Anything pressed answers at once: it shrinks a little under the pointer, and its fill follows hover more slowly. */
+@utility pressable {
+  transition:
+    scale var(--dur-press) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-hover);
+
+  &:active {
+    scale: var(--press-scale);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &:active {
+      scale: 1;
+    }
+  }
 }
 
 /* Glass goes only on elements marked data-surface (bar, sheet, popover, menu); scripts/shots_scan.ts checks it.

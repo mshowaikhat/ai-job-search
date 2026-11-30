@@ -83,6 +83,11 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => []): ApiDe
       return { store: open(ws.db, ws.repo), prefs: prefs.prefs, sources: sources(ws) };
     },
     discover: fakeDiscover,
-    suggest: async () => [{ name: "Sample Bank", careersUrl: "https://careers.example.org", open: 4, matches: 2, checkedAt: new Date().toISOString() }],
+    suggest: async () =>
+      [
+        { name: "Sample Bank", careersUrl: "https://careers.example.org", open: 4, matches: 2 },
+        { name: "مثال القابضة", careersUrl: "https://jobs.example.net", open: 12, matches: 5 },
+        { name: "Example Logistics", careersUrl: null, open: 3, matches: 1 },
+      ].map((s) => ({ ...s, checkedAt: new Date().toISOString() })),
   };
 }

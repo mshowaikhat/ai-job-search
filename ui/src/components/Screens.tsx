@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
+import { useId, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@ui-sdk/react/dialog";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
@@ -122,42 +122,53 @@ function CompaniesBody({ status }: Pick<Props, "status">) {
         </Button>
         <AddCompany />
       </Empty>
-      <section aria-labelledby="suggested-title" hidden={suggestions.length === 0} className={`${COLUMN} flex flex-col gap-3`}>
-        <h2 id="suggested-title" className="px-1 text-meta font-semibold text-text-muted">
-          {t("companies.suggested")}
-        </h2>
-        <ul aria-live="polite" data-slot="suggestions" className={GROUP}>
+      {/* The list is on the page before it has rows, so a screen reader hears them arrive. */}
+      <section aria-labelledby={suggestions.length ? "suggested-title" : undefined} className={`${COLUMN} flex flex-col gap-3`}>
+        {suggestions.length > 0 && (
+          <h2 id="suggested-title" className="px-1 text-meta font-semibold text-text-muted">
+            {t("companies.suggested")}
+          </h2>
+        )}
+        <ul aria-live="polite" data-slot="suggestions" className={suggestions.length ? GROUP : ""}>
           {suggestions.map((s) => (
-            <li key={s.name} data-row className="flex min-h-21 items-center gap-3.5 border-border px-4.5 py-3.5 not-last:border-b">
-              <span aria-hidden="true" className="flex size-12 shrink-0 items-center justify-center rounded-field bg-fill text-row font-semibold">
-                {[...s.name][0]}
-              </span>
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="text-row font-semibold">
-                  <bdi>{s.name}</bdi>
-                </span>
-                <span className="flex flex-wrap gap-x-3 text-meta text-text-muted tabular-nums">
-                  <span>{t("companies.suggestion.open").replace("{n}", formatNumber(s.open, lang))}</span>
-                  <span>{t("companies.suggestion.matches").replace("{n}", formatNumber(s.matches, lang))}</span>
-                </span>
-              </span>
-              {followed.includes(s.name) ? (
-                <span className="px-2 text-meta font-semibold text-save-text">{t("companies.follow.done")}</span>
-              ) : (
-                <Button
-                  onClick={() => onFollow(s)}
-                  aria-label={t("companies.follow.name").replace("{name}", s.name)}
-                  pendingAnnouncement={t("action.pending")}
-                  className={`${SECONDARY} !min-h-11 !px-4.5 !text-meta`}
-                >
-                  {t("companies.follow")}
-                </Button>
-              )}
-            </li>
+            <SuggestionRow key={s.name} suggestion={s} followed={followed.includes(s.name)} onFollow={() => onFollow(s)} />
           ))}
         </ul>
       </section>
     </>
+  );
+}
+
+function SuggestionRow({ suggestion: s, followed, onFollow }: { suggestion: CompanySuggestion; followed: boolean; onFollow: () => Promise<void> }) {
+  const { t, lang } = useLang();
+  const id = useId();
+  return (
+    <li data-row className="flex min-h-21 items-center gap-3.5 border-border px-4.5 py-3.5 not-last:border-b">
+      <span aria-hidden="true" className="flex size-12 shrink-0 items-center justify-center rounded-field bg-fill text-row font-semibold">
+        {[...s.name][0]}
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span id={`${id}-name`} className="text-row font-semibold">
+          <bdi>{s.name}</bdi>
+        </span>
+        <span className="flex flex-wrap gap-x-3 text-meta text-text-muted tabular-nums">
+          <span>{t("companies.suggestion.open").replace("{n}", formatNumber(s.open, lang))}</span>
+          <span>{t("companies.suggestion.matches").replace("{n}", formatNumber(s.matches, lang))}</span>
+        </span>
+      </span>
+      {/* Once followed the button stays, unavailable, so the keyboard focus that pressed it has somewhere to rest. */}
+      <Button
+        id={`${id}-follow`}
+        aria-labelledby={`${id}-follow ${id}-name`}
+        onClick={onFollow}
+        disabled={followed}
+        focusableWhenDisabled
+        pendingAnnouncement={t("action.pending")}
+        className={`${SECONDARY} !min-h-11 !px-4.5 !text-meta data-disabled:bg-transparent data-disabled:text-save-text`}
+      >
+        {t(followed ? "companies.follow.done" : "companies.follow")}
+      </Button>
+    </li>
   );
 }
 
@@ -184,7 +195,7 @@ function AddCompany() {
       <DialogContent className="dialog-sheet data-[presentation=dialog]:w-[min(26rem,calc(100vw-2rem))]">
         <div
           data-surface="sheet"
-          className="glass flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-dialog text-start text-text [--color-glass:var(--color-glass-sheet)] in-data-[presentation=sheet]:rounded-sheet"
+          className="glass flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-sheet text-start text-text [--color-glass:var(--color-glass-sheet)]"
         >
           <span aria-hidden="true" className="mx-auto mt-2.5 hidden h-1.25 w-9 shrink-0 rounded-full bg-border-strong in-data-[presentation=sheet]:block" />
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-5">

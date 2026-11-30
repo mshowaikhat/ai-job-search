@@ -53,7 +53,7 @@ export function RefreshStatus({ status, className = "" }: { status: Status | nul
 const LOOKS = {
   primary: "min-h-13 bg-accent-solid px-6 text-on-accent hover:bg-accent-hover md:min-h-12",
   // In the bar: a quiet capsule on the lens tint, which drops to its icon where the bar has no room for words.
-  bar: "min-h-12 min-w-12 bg-lens px-3 text-text shadow-lens hover:bg-surface-raised xl:ps-4 xl:pe-5",
+  bar: "min-h-12 min-w-12 border border-transparent bg-lens px-3 text-text shadow-lens hover:bg-surface-raised xl:ps-4 xl:pe-5",
 };
 
 // One refresh control per layout, always in the same place: in the bar from md up, a glass button beside the title
@@ -72,7 +72,7 @@ export function RefreshButton({ look }: { look: keyof typeof LOOKS | "glass" }) 
     <Button
       onClick={() => act(runRefresh)}
       pendingAnnouncement={t("action.pending")}
-      className={`inline-flex items-center justify-center gap-2 rounded-full text-body font-semibold whitespace-nowrap transition-[scale,background-color] duration-(--dur-press) ease-out active:scale-(--press-scale) data-pending:opacity-70 motion-reduce:active:scale-100 ${LOOKS[look]}`}
+      className={`inline-flex items-center justify-center gap-2 rounded-full text-body font-semibold whitespace-nowrap pressable data-pending:opacity-70 ${LOOKS[look]}`}
     >
       <Icon name="refresh" size={20} />
       <span className={look === "bar" ? "max-xl:sr-only" : ""}>{t("inbox.refresh")}</span>
