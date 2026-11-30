@@ -143,4 +143,41 @@ CREATE TABLE IF NOT EXISTS duplicate_pairs (
   CHECK ((answer IS NULL) = (answered_at IS NULL))
 );
 
+-- One AI scoring run, recorded before the AI starts so no run is silent.
+-- outcome is NULL while the run is going, or when the process died mid-run.
+CREATE TABLE IF NOT EXISTS score_runs (
+  id INTEGER PRIMARY KEY,
+  runtime TEXT NOT NULL CHECK (runtime IN ('claude', 'opencode')),
+  model TEXT,
+  lang TEXT NOT NULL CHECK (lang IN ('en', 'ar')),
+  jobs INTEGER NOT NULL,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  outcome TEXT CHECK (outcome IN ('ok', 'error')),
+  error TEXT,
+  scored INTEGER,
+  duration_ms INTEGER,
+  cost_usd REAL,
+  tokens_in INTEGER,
+  tokens_out INTEGER,
+  CHECK ((outcome IS NULL) = (finished_at IS NULL)),
+  CHECK ((outcome IS 'error') = (error IS NOT NULL))
+);
+
+-- A job's latest AI score. ai_score is the AI's; score is after approved
+-- "Less of this" rules, which can only lower it. The summary is jobs.summary,
+-- written in summary_lang. reasons and gaps are JSON lists of plain text.
+CREATE TABLE IF NOT EXISTS job_scores (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  run_id INTEGER NOT NULL REFERENCES score_runs(id),
+  ai_score INTEGER NOT NULL CHECK (ai_score BETWEEN 0 AND 100),
+  score INTEGER NOT NULL CHECK (score BETWEEN 0 AND ai_score),
+  band TEXT GENERATED ALWAYS AS (CASE WHEN score >= 75 THEN 'strong' WHEN score >= 55 THEN 'worth_a_look' ELSE 'weak' END) VIRTUAL,
+  reasons TEXT NOT NULL CHECK (json_valid(reasons)),
+  gaps TEXT NOT NULL CHECK (json_valid(gaps)),
+  guard TEXT NOT NULL,
+  summary_lang TEXT NOT NULL CHECK (summary_lang IN ('en', 'ar')),
+  scored_at TEXT NOT NULL
+);
+
 PRAGMA user_version = 1;

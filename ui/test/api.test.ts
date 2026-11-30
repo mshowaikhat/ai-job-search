@@ -7,7 +7,7 @@ import { fakeDeps, fixtureJob, fixtureWorkspace, FIXTURE_COMPANY } from "../scri
 import { writeDrafted } from "../scripts/tracker_write.ts";
 import { createApi, type LiveEvent, type RefreshRun, type Status } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
-import { getCompanySource, getJob, open, setFilterResult, upsertJob } from "../server/db/index.ts";
+import { getCompanySource, getJob, open, setFilterResult, unscoredJobs, upsertJob } from "../server/db/index.ts";
 import type { Source } from "../server/refresh.ts";
 import type { Workspace } from "../server/workspace.ts";
 
@@ -164,6 +164,23 @@ test("a refresh streams each source's progress, then its end, and stores what it
   const status = (await json<Status>("/status")).body;
   expect(status.newJobs).toBe(2);
   expect(status.refresh?.id).toBe(started!.id);
+});
+
+test("a refresh scores the new jobs after its sources, by the CLI's rule, and only through the injected scorer", async () => {
+  const finds: Source = { name: "company:Example Co", run: async () => ({ kind: "ok", postings: [fixtureJob(7), fixtureJob(8)] }) };
+  const { ws } = setup();
+  const asked: { pending: number; lang: string }[] = [];
+  const api = createApi(ws, {
+    ...fakeDeps(() => [finds]),
+    score: async (store, _pref, { lang }) => {
+      asked.push({ pending: unscoredJobs(store).length, lang });
+      return { runtime: "claude", report: { outcome: "nothing" } };
+    },
+  });
+  cleanups.push(() => api.close());
+  const scored = createApp({ api: api.routes });
+  await events(scored, (e) => e.type === "refresh" && e.run.finished !== null, () => scored.request("/api/refresh", { method: "POST" }));
+  expect(asked).toEqual([{ pending: 2, lang: "en" }]);
 });
 
 test("a refresh asked for while one runs joins it, and one with every source failing ends not ok", async () => {

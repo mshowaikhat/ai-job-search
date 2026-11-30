@@ -11,6 +11,8 @@
     "test": "bun test",
     "refresh": "bun scripts/refresh.ts",
     "schedule": "bun scripts/schedule.ts",
+    "score": "bun scripts/score.ts",
+    "score:check": "bun scripts/score_check.ts",
     "lint": "bun node_modules/typescript7/bin/tsc -b && eslint . && stylelint \"src/**/*.css\" && bun scripts/lint_ui.ts"
   },
   "devDependencies": {

@@ -12,7 +12,7 @@ import { nextStep, type DiscoverStart, type Discovery } from "./discover/discove
 import { runPowerShell } from "./powershell.ts";
 import { loadPreferences, type Preferences } from "./prefs.ts";
 import { refreshSource, type RunReport } from "./refresh.ts";
-import { discoverCompany, findSuggestions, planRefresh, RunError, type Planned } from "./run.ts";
+import { discoverCompany, findSuggestions, planRefresh, RunError, score, scoreAfterRefresh, type Planned } from "./run.ts";
 import { nextRun } from "./schedule.ts";
 import type { Suggestion } from "./suggest.ts";
 import { watchWorkspace, type Changed } from "./watch.ts";
@@ -59,6 +59,8 @@ export interface ApiDeps {
   suggest(ws: Workspace, prefs: Preferences): Promise<CompanySuggestion[]>;
   // The scheduled task's next run as Windows has it, or null.
   nextRun(): Promise<string | null>;
+  // The AI scoring run after a refresh; a fake in tests, which must never pay for one.
+  score: typeof score;
 }
 
 const SUGGESTIONS_SHOWN = 20;
@@ -85,6 +87,7 @@ export const liveDeps: ApiDeps = {
       .map(({ evidence: _, ...s }) => s),
   // No Task Scheduler (not Windows, or PowerShell failed) reads as not installed.
   nextRun: everyMinute(() => nextRun(runPowerShell).catch(() => null)),
+  score,
 };
 
 class Refused extends Error {
@@ -163,6 +166,10 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
         const report = await refreshSource(runStore, source, runPrefs);
         if (report.outcome === "error") failed++;
         set(i, { source: source.name, state: "done", report });
+      }
+      // Same rule as `bun run refresh`. The server has no UI language, so summaries are in English.
+      if (failed < sources.length) {
+        for (const line of await scoreAfterRefresh(runStore, runPrefs, { lang: "en", run: deps.score })) console.log(line);
       }
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);

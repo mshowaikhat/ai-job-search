@@ -86,5 +86,7 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => []): ApiDe
     suggest: async () => [{ name: "Sample Bank", careersUrl: "https://careers.example.org", open: 4, matches: 2, checkedAt: new Date().toISOString() }],
     // An installed task that runs in five hours.
     nextRun: async () => new Date(Date.now() + 5 * 3_600_000).toISOString(),
+    // Never a paid runtime: every waiting job is reported unscored.
+    score: async () => ({ runtime: null, report: { outcome: "error", error: "no scoring in fixtures" } }),
   };
 }

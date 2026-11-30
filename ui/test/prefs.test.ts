@@ -10,6 +10,7 @@ const LINKEDIN_OFF = {
   keywords: [],
   locations: ["Riyadh, Saudi Arabia", "Jeddah, Saudi Arabia", "Dammam, Saudi Arabia"],
 };
+const NO_SCORING_CHOICE = { runtime: null, model: null };
 
 const SCHEDULE_DEFAULT = { cadence: "weekdays", time: "18:00", notify: true } as Schedule;
 
@@ -35,6 +36,7 @@ test("a valid file parses into typed preferences", () => {
       excludeTitleTerms: ["Intern", "متدرب", "Sales Executive"],
       linkedin: LINKEDIN_OFF,
       schedule: SCHEDULE_DEFAULT,
+      scoring: NO_SCORING_CHOICE,
     },
   });
 });
@@ -42,7 +44,7 @@ test("a valid file parses into typed preferences", () => {
 test("a missing file gives the defaults, which filter nothing", () => {
   expect(loadPreferences(join(FIXTURES, "absent.json"))).toEqual({
     ok: true,
-    prefs: { locations: { allowed: [], remote: true }, employmentTypes: [], excludeTitleTerms: [], linkedin: LINKEDIN_OFF, schedule: SCHEDULE_DEFAULT },
+    prefs: { locations: { allowed: [], remote: true }, employmentTypes: [], excludeTitleTerms: [], linkedin: LINKEDIN_OFF, schedule: SCHEDULE_DEFAULT, scoring: NO_SCORING_CHOICE },
   });
 });
 
@@ -124,4 +126,19 @@ test("bad schedule settings are errors", () => {
     ],
   });
   expect(parsePreferences({ schedule: { time: "24:00" } })).toMatchObject({ ok: false });
+});
+
+test("the scoring runtime and model are chosen in preferences, and checked", () => {
+  expect(parsePreferences({ scoring: { runtime: "opencode", model: "openrouter/some-model:free" } })).toMatchObject({
+    ok: true,
+    prefs: { scoring: { runtime: "opencode", model: "openrouter/some-model:free" } },
+  });
+  expect(parsePreferences({ scoring: { runtime: "gpt", model: "", extra: 1 } })).toEqual({
+    ok: false,
+    errors: [
+      "scoring.extra is not a preference (allowed: runtime, model)",
+      'scoring.runtime must be claude or opencode, got "gpt"',
+      'scoring.model must be a model name, got ""',
+    ],
+  });
 });

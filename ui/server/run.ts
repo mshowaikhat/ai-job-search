@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { loadCompanies, type Company, type CompanyList } from "./companies.ts";
-import { companyJobs, open, type Store } from "./db/index.ts";
+import { companyJobs, open, unscoredJobs, type Store } from "./db/index.ts";
 import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
 import { discover, type DiscoverStart, type Discovery } from "./discover/discover.ts";
@@ -11,6 +11,8 @@ import { climb, systemRunner } from "./fetch/ladder.ts";
 import { LINKEDIN, linkedinSource } from "./linkedin.ts";
 import { loadPreferences, type Preferences } from "./prefs.ts";
 import type { Source } from "./refresh.ts";
+import { isInstalled, pickRuntime, postingGuard, runnerFor, type Runtime } from "./scoring/runtimes.ts";
+import { scoreJobs, trigger, type Lang, type ScoreReport } from "./scoring/score.ts";
 import { DEFAULT_TIMEOUT_S, discoverSources, runSearch } from "./sources.ts";
 import { MAX_AGE_DAYS, seenCandidates, suggest, type Candidate, type SeenPosting, type Suggestion } from "./suggest.ts";
 import { nameKey } from "./text.ts";
@@ -72,6 +74,44 @@ export function planRefresh(ws: Workspace, { only, timeoutS = DEFAULT_TIMEOUT_S 
     throw new RunError([only ? `no source named ${only} (${found})` : `no job sources: ${found}`, off].filter(Boolean).join("\n"));
   }
   return { store, prefs: prefs.prefs, sources };
+}
+
+export type ScoreOutcome = { runtime: Runtime | null; report: ScoreReport | { outcome: "error"; error: string } };
+
+// Scores the stored jobs that wait for a score (or `ids`) with the runtime the
+// preference names, else whichever CLI is installed.
+export async function score(
+  store: Store, pref: Preferences["scoring"], opts: { lang: Lang; ids?: string[]; onEvent?: (line: string) => void },
+): Promise<ScoreOutcome> {
+  const picked = pickRuntime(pref.runtime, isInstalled);
+  if (!picked.ok) return { runtime: null, report: { outcome: "error", error: picked.error } };
+  const { runtime } = picked;
+  return { runtime, report: await scoreJobs(store, { runtime, runner: runnerFor(runtime), gate: postingGuard, model: pref.model, ...opts }) };
+}
+
+export function describeScoring(runtime: Runtime | null, r: ScoreOutcome["report"]): string[] {
+  if (r.outcome === "nothing") return ["scoring: no jobs wait for a score"];
+  const head = `scoring with ${runtime ?? "no runtime"}`;
+  if (r.outcome === "error") return [`${head}: error: ${r.error}${"runId" in r ? ` (run ${r.runId})` : ""}`];
+  return [
+    `${head}: ${r.scored} of ${r.jobs} scored (run ${r.runId})`,
+    ...r.unscored.map((u) => `  ${u.id}: ${u.status}${u.reason ? `: ${u.reason}` : ""}`),
+  ];
+}
+
+// After a refresh, by the same rule for the CLI and the UI: the AI scores the
+// waiting jobs when fewer than 15 wait; with more, the user starts the run.
+// `score` is injected so tests never call a paid runtime.
+export async function scoreAfterRefresh(
+  store: Store,
+  prefs: Preferences,
+  { lang, skip = false, run = score }: { lang: Lang; skip?: boolean; run?: typeof score },
+): Promise<string[]> {
+  const next = trigger(unscoredJobs(store).length);
+  if (next.kind === "none") return [];
+  if (next.kind === "button" || skip) return [`Score ${next.pending} jobs pending: bun run score`];
+  const { runtime, report } = await run(store, prefs.scoring, { lang });
+  return describeScoring(runtime, report);
 }
 
 function companies(path: string, list: CompanyList): Company[] {

@@ -10,6 +10,8 @@ import type { EmploymentType, Period } from "../prefs.ts";
 import type { Method } from "../discover/ats.ts";
 import type { TrailStep } from "../discover/discover.ts";
 import type { SeenPosting } from "../suggest.ts";
+import type { Runtime } from "../scoring/runtimes.ts";
+import type { Band, Lang, Usage } from "../scoring/score.ts";
 
 const SCHEMA_VERSION = 1;
 const SCHEMA = readFileSync(join(import.meta.dir, "schema.sql"), "utf8");
@@ -386,4 +388,114 @@ export function setCompanySource(store: Store, company: string, { startUrl, meth
          board = excluded.board, url = excluded.url, found_at = excluded.found_at, trail = excluded.trail`,
     )
     .run(companyId(store, company), startUrl, method.kind, vendor, board, url, now(), JSON.stringify(trail));
+}
+
+// AI scoring (ui/server/scoring/score.ts). A run row is written before the AI
+// starts and finished after, so every run is on record.
+export interface ScoreRunStart {
+  runtime: Runtime;
+  model: string | null;
+  lang: Lang;
+  jobs: number;
+}
+export type ScoreRunEnd = { durationMs: number; usage: Usage | null } & (
+  | { outcome: "ok"; scored: number }
+  | { outcome: "error"; error: string }
+);
+type ScoreRunCost = { durationMs: number; costUsd: number | null; tokensIn: number | null; tokensOut: number | null };
+export type ScoreRun = { id: number; startedAt: string; finishedAt: string | null } & ScoreRunStart & (
+  | { outcome: null }
+  | ({ outcome: "ok"; scored: number } & ScoreRunCost)
+  | ({ outcome: "error"; error: string } & ScoreRunCost)
+);
+
+export function startScoreRun({ db }: Store, run: ScoreRunStart): number {
+  return Number(
+    db.query("INSERT INTO score_runs (runtime, model, lang, jobs, started_at) VALUES (?, ?, ?, ?, ?)")
+      .run(run.runtime, run.model, run.lang, run.jobs, now()).lastInsertRowid,
+  );
+}
+
+// The model the runtime reports, when it reports one, replaces the requested one.
+export function finishScoreRun({ db }: Store, id: number, end: ScoreRunEnd): void {
+  const u = end.usage;
+  db.query(
+    `UPDATE score_runs SET finished_at = ?, outcome = ?, error = ?, scored = ?, duration_ms = ?, cost_usd = ?, tokens_in = ?,
+       tokens_out = ?, model = coalesce(?, model) WHERE id = ?`,
+  ).run(
+    now(), end.outcome, end.outcome === "error" ? end.error : null, end.outcome === "ok" ? end.scored : null, end.durationMs,
+    u?.costUsd ?? null, u?.tokensIn ?? null, u?.tokensOut ?? null, u?.model ?? null, id,
+  );
+}
+
+// Oldest first.
+export function scoreRuns({ db }: Store): ScoreRun[] {
+  type Row = ScoreRunStart & { id: number; startedAt: string; finishedAt: string | null; outcome: "ok" | "error" | null;
+    error: string | null; scored: number | null; durationMs: number | null } & Omit<ScoreRunCost, "durationMs">;
+  return db
+    .query<Row, []>(
+      `SELECT id, runtime, model, lang, jobs, started_at AS startedAt, finished_at AS finishedAt, outcome, error, scored,
+         duration_ms AS durationMs, cost_usd AS costUsd, tokens_in AS tokensIn, tokens_out AS tokensOut
+       FROM score_runs ORDER BY id`,
+    )
+    .all()
+    .map(({ outcome, error, scored, durationMs, costUsd, tokensIn, tokensOut, ...base }): ScoreRun => {
+      const cost = { durationMs: durationMs!, costUsd, tokensIn, tokensOut };
+      if (outcome === "ok") return { ...base, ...cost, outcome, scored: scored! };
+      if (outcome === "error") return { ...base, ...cost, outcome, error: error ?? "" };
+      return { ...base, outcome };
+    });
+}
+
+export interface NewScore {
+  jobId: string;
+  aiScore: number;
+  score: number;
+  reasons: readonly string[];
+  gaps: readonly string[];
+  summary: string;
+  lang: Lang;
+  guard: string;
+}
+export type JobScore = Omit<NewScore, "summary"> & { band: Band; runId: number; scoredAt: string };
+
+// Writes a run's scores and each job's summary, all or none. Never touches a title.
+export function saveScores({ db }: Store, runId: number, scores: readonly NewScore[]): void {
+  const at = now();
+  db.transaction(() => {
+    for (const s of scores) {
+      db.query(
+        `INSERT INTO job_scores (job_id, run_id, ai_score, score, reasons, gaps, guard, summary_lang, scored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (job_id) DO UPDATE SET run_id = excluded.run_id, ai_score = excluded.ai_score, score = excluded.score,
+           reasons = excluded.reasons, gaps = excluded.gaps, guard = excluded.guard, summary_lang = excluded.summary_lang,
+           scored_at = excluded.scored_at`,
+      ).run(s.jobId, runId, s.aiScore, s.score, JSON.stringify(s.reasons), JSON.stringify(s.gaps), s.guard, s.lang, at);
+      db.query("UPDATE jobs SET summary = ? WHERE id = ?").run(s.summary, s.jobId);
+    }
+  })();
+}
+
+export function getScore({ db }: Store, id: string): JobScore | null {
+  type Row = Omit<JobScore, "reasons" | "gaps"> & { reasons: string; gaps: string };
+  const row = db
+    .query<Row, [string]>(
+      `SELECT job_id AS jobId, run_id AS runId, ai_score AS aiScore, score, band, reasons, gaps, guard, summary_lang AS lang,
+         scored_at AS scoredAt FROM job_scores WHERE job_id = ?`,
+    )
+    .get(id);
+  return row && { ...row, reasons: JSON.parse(row.reasons) as string[], gaps: JSON.parse(row.gaps) as string[] };
+}
+
+// Jobs waiting for a score: new, not hidden by a filter, never scored. Oldest first.
+export function unscoredJobs(store: Store): Job[] {
+  return store.db
+    .query<{ id: string }, []>(
+      `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id
+       WHERE s.status = 'new'
+         AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed')
+         AND NOT EXISTS (SELECT 1 FROM job_scores x WHERE x.job_id = j.id)
+       ORDER BY j.first_seen, j.id`,
+    )
+    .all()
+    .map(({ id }) => getJob(store, id)!);
 }

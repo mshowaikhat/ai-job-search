@@ -1,11 +1,13 @@
-// bun run refresh [--days 7|14|30] [--source <name>] [--timeout <s>] [--root <dir>] [--db <path>] [--prefs <path>] [--companies <path>] [--notify]
+// bun run refresh [--days 7|14|30] [--source <name>] [--timeout <s>] [--lang en|ar] [--no-score] [--root <dir>] [--db <path>] [--prefs <path>] [--companies <path>] [--notify]
 //
 // Runs every installed job source in turn, stores what each found, and prints
 // one summary line per source. Each company in the follow list (--companies,
 // profile/followed_companies.json by default) is its own source,
 // `company:<name>`, read the way careers discovery found, through its robots
 // override when it has one; they replace the ats-search portal's own pass over
-// that file. Exits 1 only when every source errored.
+// that file. Then the AI scores the jobs waiting for a score when fewer than
+// 15 wait (summaries in --lang); with more, it prints "Score N jobs pending"
+// and leaves the run to the user. Exits 1 only when every source errored.
 //
 // --root is the folder whose profile/ and .agents/skills/ are used (the repo
 // by default). --notify is the scheduled run: it raises one Windows
@@ -16,7 +18,8 @@ import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { findUi, newPassed, notifyRun, windowsToast } from "../server/notify.ts";
 import { DAY_OVERRIDES, refreshSource, type DaysOverride, type RunReport } from "../server/refresh.ts";
-import { planRefresh, RunError, type Planned } from "../server/run.ts";
+import { planRefresh, RunError, scoreAfterRefresh, type Planned } from "../server/run.ts";
+import { LANGS, type Lang } from "../server/scoring/score.ts";
 import { DEFAULT_TIMEOUT_S } from "../server/sources.ts";
 import { workspace } from "../server/workspace.ts";
 
@@ -45,6 +48,8 @@ async function main(): Promise<void> {
       days: { type: "string" },
       source: { type: "string" },
       timeout: { type: "string", default: String(DEFAULT_TIMEOUT_S) },
+      lang: { type: "string", default: "en" },
+      "no-score": { type: "boolean", default: false },
       root: { type: "string" },
       db: { type: "string" },
       prefs: { type: "string" },
@@ -67,6 +72,8 @@ async function main(): Promise<void> {
   }
   const days = values.days === undefined ? undefined : (Number(values.days) as DaysOverride);
   if (days !== undefined && !DAY_OVERRIDES.includes(days)) fail(`--days must be one of ${DAY_OVERRIDES.join(", ")}`);
+  const lang = values.lang as Lang;
+  if (!LANGS.includes(lang)) fail(`--lang must be one of ${LANGS.join(", ")}`);
   const timeout = Number(values.timeout);
   if (!(timeout > 0)) fail("--timeout must be a number of seconds above 0");
 
@@ -88,6 +95,7 @@ async function main(): Promise<void> {
     reports.push(report);
     for (const line of summary(report)) log(line);
   }
+  for (const line of await scoreAfterRefresh(store, prefs, { lang, skip: values["no-score"] })) log(line);
   store.db.close();
   if (values.notify) log(await notifyRun(newPassed(reports), prefs.schedule, startedAt, { findUi, send: windowsToast() }));
   if (reports.every((r) => r.outcome === "error")) process.exit(1);

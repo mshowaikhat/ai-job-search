@@ -1,7 +1,8 @@
-// The user's hard filters and refresh schedule, read from profile/preferences.json.
+// The user's hard filters, refresh schedule and scoring choice, read from profile/preferences.json.
 // There is no nationality field and there never will be: unknown fields are rejected.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { RUNTIMES, type Runtime } from "./scoring/runtimes.ts";
 
 export const EMPLOYMENT_TYPES = ["full_time", "part_time", "contract", "freelance"] as const;
 export type EmploymentType = (typeof EMPLOYMENT_TYPES)[number];
@@ -51,6 +52,9 @@ export interface Preferences {
   excludeTitleTerms: string[];
   linkedin: LinkedInSettings;
   schedule: Schedule;
+  // runtime null picks whichever of claude and opencode is installed; model
+  // null leaves the runtime's own default.
+  scoring: { runtime: Runtime | null; model: string | null };
 }
 
 export type ParsedPreferences = { ok: true; prefs: Preferences } | { ok: false; errors: string[] };
@@ -68,6 +72,7 @@ const defaults = (): Preferences => ({
     locations: ["Riyadh, Saudi Arabia", "Jeddah, Saudi Arabia", "Dammam, Saudi Arabia"],
   },
   schedule: { cadence: "weekdays", time: "18:00" as TimeOfDay, notify: true },
+  scoring: { runtime: null, model: null },
 });
 
 type Obj = Record<string, unknown>;
@@ -117,7 +122,7 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
   if (!isObject(raw)) return { ok: false, errors: ["preferences must be a JSON object"] };
   const errors: string[] = [];
   const prefs = defaults();
-  rejectUnknown(raw, ["salaryMin", "locations", "employmentTypes", "excludeTitleTerms", "linkedin", "schedule"], "", errors);
+  rejectUnknown(raw, ["salaryMin", "locations", "employmentTypes", "excludeTitleTerms", "linkedin", "schedule", "scoring"], "", errors);
 
   if (raw.salaryMin != null) {
     const min = salary(raw.salaryMin, errors);
@@ -146,6 +151,7 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
   }
   if (raw.linkedin !== undefined) linkedin(raw.linkedin, prefs.linkedin, errors);
   if (raw.schedule !== undefined) schedule(raw.schedule, prefs.schedule, errors);
+  if (raw.scoring !== undefined) scoring(raw.scoring, prefs.scoring, errors);
   return errors.length ? { ok: false, errors } : { ok: true, prefs };
 }
 
@@ -185,6 +191,22 @@ function schedule(v: unknown, into: Schedule, errors: string[]): void {
   if (v.notify !== undefined) {
     if (typeof v.notify === "boolean") into.notify = v.notify;
     else errors.push(`schedule.notify must be true or false, got ${JSON.stringify(v.notify)}`);
+  }
+}
+
+function scoring(v: unknown, into: Preferences["scoring"], errors: string[]): void {
+  if (!isObject(v)) {
+    errors.push("scoring must be an object with runtime and model");
+    return;
+  }
+  rejectUnknown(v, ["runtime", "model"], "scoring.", errors);
+  if (v.runtime != null) {
+    if (RUNTIMES.includes(v.runtime as Runtime)) into.runtime = v.runtime as Runtime;
+    else errors.push(`scoring.runtime must be ${RUNTIMES.join(" or ")}, got ${JSON.stringify(v.runtime)}`);
+  }
+  if (v.model != null) {
+    if (typeof v.model === "string" && v.model.trim()) into.model = v.model.trim();
+    else errors.push(`scoring.model must be a model name, got ${JSON.stringify(v.model)}`);
   }
 }
 
