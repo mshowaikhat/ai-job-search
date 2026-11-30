@@ -25,6 +25,16 @@ export interface LinkedInSettings {
   locations: string[];
 }
 
+export const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
+export type Day = (typeof DAYS)[number];
+
+// When refresh runs on its own, in local time. Off unless set: the user opts in.
+export interface Schedule {
+  days: Day[];
+  // "HH:MM", 24-hour.
+  at: string;
+}
+
 export interface Preferences {
   salaryMin?: Salary;
   // An empty `allowed` list allows every place; `remote` says whether remote jobs pass.
@@ -33,6 +43,7 @@ export interface Preferences {
   employmentTypes: EmploymentType[];
   excludeTitleTerms: string[];
   linkedin: LinkedInSettings;
+  schedule: Schedule | null;
 }
 
 export type ParsedPreferences = { ok: true; prefs: Preferences } | { ok: false; errors: string[] };
@@ -49,6 +60,7 @@ const defaults = (): Preferences => ({
     keywords: [],
     locations: ["Riyadh, Saudi Arabia", "Jeddah, Saudi Arabia", "Dammam, Saudi Arabia"],
   },
+  schedule: null,
 });
 
 type Obj = Record<string, unknown>;
@@ -98,7 +110,7 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
   if (!isObject(raw)) return { ok: false, errors: ["preferences must be a JSON object"] };
   const errors: string[] = [];
   const prefs = defaults();
-  rejectUnknown(raw, ["salaryMin", "locations", "employmentTypes", "excludeTitleTerms", "linkedin"], "", errors);
+  rejectUnknown(raw, ["salaryMin", "locations", "employmentTypes", "excludeTitleTerms", "linkedin", "schedule"], "", errors);
 
   if (raw.salaryMin != null) {
     const min = salary(raw.salaryMin, errors);
@@ -126,6 +138,7 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
     prefs.excludeTitleTerms = strings(raw.excludeTitleTerms, "excludeTitleTerms", errors);
   }
   if (raw.linkedin !== undefined) linkedin(raw.linkedin, prefs.linkedin, errors);
+  if (raw.schedule != null) prefs.schedule = schedule(raw.schedule, errors);
   return errors.length ? { ok: false, errors } : { ok: true, prefs };
 }
 
@@ -146,6 +159,34 @@ function linkedin(v: unknown, into: LinkedInSettings, errors: string[]): void {
     if (Array.isArray(v.locations) && v.locations.length === 0) errors.push("linkedin.locations must name at least one place");
     else into.locations = locations;
   }
+}
+
+function schedule(v: unknown, errors: string[]): Schedule | null {
+  if (!isObject(v)) {
+    errors.push(`schedule must be an object with days and at, such as {"days": ["sun", "mon"], "at": "18:00"}`);
+    return null;
+  }
+  rejectUnknown(v, ["days", "at"], "schedule.", errors);
+  const before = errors.length;
+  const days = strings(v.days, "schedule.days", errors);
+  const bad = days.filter((d) => !DAYS.includes(d as Day));
+  if (bad.length) errors.push(`schedule.days has ${bad.map((d) => JSON.stringify(d)).join(", ")}; use ${DAYS.join(", ")}`);
+  else if (Array.isArray(v.days) && days.length === 0) errors.push("schedule.days must name at least one day");
+  if (typeof v.at !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v.at)) {
+    errors.push(`schedule.at must be a 24-hour time such as "18:00", got ${JSON.stringify(v.at)}`);
+  }
+  return errors.length > before ? null : { days: DAYS.filter((d) => days.includes(d)), at: v.at as string };
+}
+
+// The next scheduled run after `now`, in the machine's local time.
+export function nextRun(schedule: Schedule | null, now: Date): Date | null {
+  if (!schedule) return null;
+  const [hours, minutes] = schedule.at.split(":").map(Number) as [number, number];
+  for (let ahead = 0; ahead <= 7; ahead++) {
+    const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + ahead, hours, minutes);
+    if (at > now && schedule.days.includes(DAYS[at.getDay()]!)) return at;
+  }
+  return null;
 }
 
 // A missing file means no filtering.

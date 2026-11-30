@@ -9,7 +9,7 @@ mkdirSync(join(dist, "assets"));
 writeFileSync(join(dist, "index.html"), "<!doctype html><div id=root></div>");
 writeFileSync(join(dist, "assets", "app.js"), "console.log(1)");
 writeFileSync(join(tmpdir(), "outside-ui-dist.txt"), "secret");
-const app = createApp(dist);
+const app = createApp({ distDir: dist });
 afterAll(() => rmSync(dist, { recursive: true, force: true }));
 
 test("health route answers", async () => {

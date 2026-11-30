@@ -12,11 +12,14 @@ function isFile(path: string): boolean {
   }
 }
 
-// Serves the built UI: real files as they are, every other path as index.html so client routes reload.
-export function createApp(distDir = DIST_DIR) {
+// Serves the API under /api and the built UI: real files as they are, every
+// other path as index.html so client routes reload.
+export function createApp({ distDir = DIST_DIR, api }: { distDir?: string; api?: Hono } = {}) {
   const root = resolve(distDir);
   const app = new Hono();
   app.get("/api/health", (c) => c.json({ ok: true }));
+  if (api) app.route("/api", api);
+  app.all("/api/*", (c) => c.json({ error: "no such API route", code: "bad_request" }, 404));
   app.get("*", (c) => {
     const target = resolve(root, "." + decodeURIComponent(new URL(c.req.url).pathname));
     if (target !== root && !target.startsWith(root + sep)) return c.notFound();

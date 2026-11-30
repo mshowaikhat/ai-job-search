@@ -9,7 +9,8 @@
 // also_covers prefix) that the site's robots.txt disallows. Personal use only: the
 // site's robots.txt asks automated tools not to read these pages, and by switching
 // this on you take responsibility for reading them anyway.
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import type { RobotsOverride } from "./fetch/ladder.ts";
 import { nameKey } from "./text.ts";
 
@@ -73,24 +74,59 @@ export function parseCompanies(raw: unknown, list: CompanyList): ParsedCompanies
   return errors.length ? { ok: false, errors } : { ok: true, companies };
 }
 
-// A missing follow list follows no company; a missing seed is an error.
-export function loadCompanies(path: string, list: CompanyList): ParsedCompanies {
+type Read = { ok: true; raw: unknown } | { ok: false; errors: string[] };
+
+function readList(path: string, list: CompanyList): Read {
   let text: string;
   try {
     text = readFileSync(path, "utf8");
   } catch (err) {
-    if (list === "followed" && (err as NodeJS.ErrnoException).code === "ENOENT") return { ok: true, companies: [] };
+    if (list === "followed" && (err as NodeJS.ErrnoException).code === "ENOENT") return { ok: true, raw: [] };
     return { ok: false, errors: [`cannot read ${path}: ${(err as Error).message}`] };
   }
-  let raw: unknown;
   try {
     // Windows editors often save JSON with a byte-order mark.
-    raw = JSON.parse(text.replace(/^﻿/, ""));
+    return { ok: true, raw: JSON.parse(text.replace(/^﻿/, "")) };
   } catch (err) {
     return { ok: false, errors: [`${path} is not valid JSON: ${(err as Error).message}`] };
   }
-  const parsed = parseCompanies(raw, list);
-  return parsed.ok ? parsed : { ok: false, errors: parsed.errors.map((e) => `${path}${e.startsWith("[") ? "" : " "}${e}`) };
+}
+
+const located = (path: string, errors: string[]) => errors.map((e) => `${path}${e.startsWith("[") ? "" : " "}${e}`);
+
+// A missing follow list follows no company; a missing seed is an error.
+export function loadCompanies(path: string, list: CompanyList): ParsedCompanies {
+  const read = readList(path, list);
+  if (!read.ok) return read;
+  const parsed = parseCompanies(read.raw, list);
+  return parsed.ok ? parsed : { ok: false, errors: located(path, parsed.errors) };
+}
+
+export type Followed = { ok: true; company: Company; added: boolean } | { ok: false; errors: string[] };
+
+const sameUrl = (a: string, b: string) => a.toLowerCase().replace(/\/+$/, "") === b.toLowerCase().replace(/\/+$/, "");
+
+// Adds a company to the follow list, keeping every entry already there as it is
+// written. A company already followed, by careers URL or by name, is returned
+// unchanged. With no name, the company is named after its careers host.
+export function followCompany(path: string, entry: { name?: string; careersUrl: string }): Followed {
+  const read = readList(path, "followed");
+  if (!read.ok) return read;
+  const before = parseCompanies(read.raw, "followed");
+  if (!before.ok) return { ok: false, errors: located(path, before.errors) };
+  const name = entry.name?.trim();
+  const known = before.companies.find(
+    (c) => sameUrl(c.careersUrl, entry.careersUrl) || (name && [c.name, ...c.aliases].some((n) => nameKey(n) === nameKey(name))),
+  );
+  if (known) return { ok: true, company: known, added: false };
+  const raw = [...(read.raw as unknown[]), { ...(name ? { name } : {}), careers_url: entry.careersUrl }];
+  const after = parseCompanies(raw, "followed");
+  if (!after.ok) return { ok: false, errors: located(path, after.errors) };
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(raw, null, 2) + "\n");
+  renameSync(tmp, path);
+  return { ok: true, company: after.companies.at(-1)!, added: true };
 }
 
 // Finds the company a posting's company text names, through each company's

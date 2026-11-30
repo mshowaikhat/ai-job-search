@@ -45,6 +45,8 @@ export interface Store {
 export function open(path: string, repo = REPO_ROOT): Store {
   const db = new Database(path, { create: true, strict: true });
   db.exec("PRAGMA foreign_keys = ON");
+  // The UI server and the CLI scripts share this file; a writer waits for the other rather than failing.
+  db.exec("PRAGMA busy_timeout = 5000");
   const { user_version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get()!;
   if (user_version > SCHEMA_VERSION) {
     throw new Error(`${path} has schema version ${user_version}; this code knows ${SCHEMA_VERSION}`);
@@ -312,6 +314,27 @@ export function finishRun({ db }: Store, id: number, run: RunOutcome): void {
   const counts = run.outcome === "ok" ? [run.fetched, run.new, run.merged, run.hidden] : [null, null, null, null];
   db.query("UPDATE source_runs SET finished_at = ?, outcome = ?, error = ?, fetched = ?, new = ?, merged = ?, hidden = ? WHERE id = ?")
     .run(now(), run.outcome, run.outcome === "error" ? run.error : null, ...counts, id);
+}
+
+// New jobs that passed the hard filters: what the Inbox shows.
+export function inboxCount({ db }: Store): number {
+  return db
+    .query<{ n: number }, []>(
+      `SELECT count(*) AS n FROM job_status s
+       WHERE s.status = 'new' AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = s.job_id AND f.outcome = 'failed')`,
+    )
+    .get()!.n;
+}
+
+// When the last run finished, and whether every source's latest finished run is ok.
+export function lastCheck({ db }: Store): { at: string; ok: boolean } | null {
+  const row = db
+    .query<{ at: string | null; errors: number }, []>(
+      `SELECT max(finished_at) AS at, count(*) FILTER (WHERE outcome = 'error') AS errors FROM source_runs r
+       WHERE finished_at IS NOT NULL AND id = (SELECT max(id) FROM source_runs WHERE source = r.source AND finished_at IS NOT NULL)`,
+    )
+    .get()!;
+  return row.at === null ? null : { at: row.at, ok: row.errors === 0 };
 }
 
 // Oldest first.

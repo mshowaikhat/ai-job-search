@@ -9,10 +9,10 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createApp } from "../server/app.ts";
 import { systemRunner } from "../server/fetch/ladder.ts";
 import { SCREENS } from "../src/screens.ts";
 import { mediaEmulator, type MediaEmulator } from "./cdp_media.ts";
+import { serveFixture } from "./fixture_workspace.ts";
 import { browserSession, evalJson } from "./shots.ts";
 
 // Pinned to a release at least 7 days old, the same policy as bunfig.toml's minimumReleaseAge.
@@ -106,9 +106,10 @@ if (import.meta.main) {
     console.error(`could not turn impeccable telemetry off: ${telemetry.stderr.trim()}`);
     process.exit(1);
   }
-  const server = Bun.serve({ port: 0, fetch: createApp().fetch });
-  const results = await Promise.all(LANGS.flatMap((lang) => VIEWPORTS.map((vp) => runSession(server.url.origin, cwd, lang, vp))));
-  server.stop(true);
+  // The same made-up user shots.ts screenshots.
+  const server = serveFixture({ ranHoursAgo: 2 });
+  const results = await Promise.all(LANGS.flatMap((lang) => VIEWPORTS.map((vp) => runSession(server.base, cwd, lang, vp))));
+  server.stop();
   rmSync(cwd, { recursive: true, force: true });
 
   const scans = results.flat().sort((a, b) => a.header.localeCompare(b.header));

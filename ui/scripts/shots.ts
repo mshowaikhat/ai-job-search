@@ -7,10 +7,10 @@
 // Screenshots land in ui/.shots/. Exits 1 on any problem; the last line printed is the summary.
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createApp } from "../server/app.ts";
 import { systemRunner } from "../server/fetch/ladder.ts";
 import { SCREENS } from "../src/screens.ts";
 import { mediaEmulator, type MediaEmulator } from "./cdp_media.ts";
+import { serveFixture } from "./fixture_workspace.ts";
 import { scanPage, type ScanProblem } from "./shots_scan.ts";
 
 const UI_DIR = join(import.meta.dir, "..");
@@ -188,11 +188,12 @@ if (import.meta.main) {
   }
   rmSync(SHOTS_DIR, { recursive: true, force: true });
   mkdirSync(SHOTS_DIR, { recursive: true });
-  const server = Bun.serve({ port: 0, fetch: createApp().fetch });
-  const base = server.url.origin;
+  // A made-up user who follows one company, last refreshed two hours ago, with no new jobs.
+  const server = serveFixture({ ranHoursAgo: 2 });
+  const base = server.base;
 
   const results = await Promise.all(LANGS.flatMap((lang) => VIEWPORTS.map((vp) => runSession(base, tag, lang, vp))));
-  server.stop(true);
+  server.stop();
 
   const shots = results.reduce((n, r) => n + r.shots, 0);
   const problems = results.flatMap((r) => r.problems);
