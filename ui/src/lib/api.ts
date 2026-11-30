@@ -40,8 +40,9 @@ export function suggestCompanies(): Promise<CompanySuggestion[]> {
   return call<CompanySuggestion[]>("/suggestions");
 }
 
-export function addCompany(nameOrCareersUrl: string): Promise<FollowedCompany> {
-  return post<FollowedCompany>("/companies", { query: nameOrCareersUrl });
+// `name` is what to call a company followed by its careers link; without it the link's host names it.
+export function addCompany(nameOrCareersUrl: string, name?: string): Promise<FollowedCompany> {
+  return post<FollowedCompany>("/companies", { query: nameOrCareersUrl, name });
 }
 
 const listeners = new Set<(event: LiveEvent) => void>();

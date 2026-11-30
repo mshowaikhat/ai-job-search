@@ -115,6 +115,13 @@ test("a careers link is followed as given, named after its host", async () => {
   expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toEqual([{ careers_url: "https://careers.sample.sa/jobs" }]);
 });
 
+test("a careers link sent with a name is followed under that name", async () => {
+  const { ws, post } = setup({ followed: [] });
+  const { body } = await post<{ name: string; added: boolean }>("/companies", { query: "https://careers.sample.sa/jobs", name: " Sample Bank " });
+  expect(body).toMatchObject({ name: "Sample Bank", added: true });
+  expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toEqual([{ name: "Sample Bank", careers_url: "https://careers.sample.sa/jobs" }]);
+});
+
 test("a name discovery cannot place is refused with its next step, and nothing is written", async () => {
   const { ws, app } = setup();
   const api = createApi(ws, { ...fakeDeps(), discover: async () => ({ method: { kind: "none" }, trail: [] }) });

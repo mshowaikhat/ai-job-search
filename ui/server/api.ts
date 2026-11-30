@@ -181,20 +181,24 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.json<CompanySuggestion[]>(await deps.suggest(ws, prefs()));
   });
 
-  // Body: { query: "<company name or careers link>" }. Discovery finds how to
+  // Body: { query: "<company name or careers link>", name?: "<what to call a link>" }. Discovery finds how to
   // read the company, it joins the follow list, and the first refresh reads it
   // the way discovery found. A name discovery cannot place is refused, since
   // there is no careers link to follow; a link is followed either way.
   app.post("/companies", async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
-    const query = typeof body === "object" && body !== null && "query" in body && typeof body.query === "string" ? body.query.trim() : "";
+    const field = (key: string) => {
+      const value = typeof body === "object" && body !== null ? (body as Record<string, unknown>)[key] : undefined;
+      return typeof value === "string" ? value.trim() : "";
+    };
+    const query = field("query");
     if (!query) throw new Refused("bad_request", 'send { "query": "<company name or careers link>" }', 400);
     followed();
     const start: DiscoverStart = isHttpUrl(query) ? { url: query } : { name: query };
     const found = await deps.discover(start);
     const careersUrl = "url" in start ? start.url : found.method.kind === "none" ? null : found.method.url;
     if (!careersUrl) throw new Refused("not_found", nextStep(query, found), 422);
-    const result = followCompany(ws.companies, { name: "name" in start ? start.name : undefined, careersUrl });
+    const result = followCompany(ws.companies, { name: "name" in start ? start.name : field("name") || undefined, careersUrl });
     if (!result.ok) throw new Refused("bad_files", result.errors.join("\n"), 409);
     if (result.added) setCompanySource(db(), result.company.name, { startUrl: careersUrl, method: found.method, trail: found.trail });
     return c.json<FollowedCompany>({ name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: found.method.kind });
