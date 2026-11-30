@@ -25,10 +25,11 @@ const TIMEOUT_MS = 60_000;
 // The screen whose "Add a company" button opens the one sheet. Besides its scenarios it is shot with its suggestions
 // listed, with the sheet open, and scrolled under the bars with long names; the Inbox is shot while a check runs.
 const SHEET_SCREEN = "companies";
-const EXTRA_SHOTS = ["companies-normal-suggested", "flow-sheet-companies", "companies-large-scrolled", "flow-refresh-inbox"];
+const EXTRA_SHOTS = ["companies-normal-suggested", "flow-sheet-companies", "companies-large-scrolled", "flow-refresh-inbox", "flow-refresh-sources"];
 const SLEEP_JS = (ms: number) => `new Promise((r) => setTimeout(r, ${ms})).then(() => '1')`;
 // Two frames first: a transition that an opening dialog is about to start is not in getAnimations() until then.
-const SETTLED_JS = "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => document.fonts.ready).then(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => 0)))).then(() => '1')";
+// A working refresh icon turns for as long as the check runs, so endless animations are not waited on.
+const SETTLED_JS = "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => document.fonts.ready).then(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => 0)))).then(() => '1')";
 // [horizontal centre offset, vertical centre offset, gap below] of the open dialog, in px.
 const PLACED_JS = `JSON.stringify((() => { const d = document.querySelector("[data-slot=dialog-content]"); const r = d.getBoundingClientRect();
   return { presentation: d.dataset.presentation, offset: [Math.round(r.left + r.width / 2 - innerWidth / 2), Math.round(r.top + r.height / 2 - innerHeight / 2), Math.round(innerHeight - r.bottom)] }; })())`;
@@ -44,6 +45,19 @@ const STATUS_JS = `JSON.stringify([...document.querySelectorAll("[data-slot=refr
   return { inBar: e.closest("[data-surface=bar]") !== null, underTitle: e.closest("header")?.querySelector("h1") != null, lines: Math.round(e.getBoundingClientRect().height / parseFloat(cs.lineHeight)),
     boxed: cs.backgroundColor !== "rgba(0, 0, 0, 0)" || parseFloat(cs.borderTopWidth) > 0 || cs.boxShadow !== "none" }; }))`;
 const STATUS_BAR_PX = 1200;
+// Refreshing is never buried: with something to check, every section shows its status once, in every state, in the
+// bar from 1200px and under the title below that (Settings has it only in the bar). With nothing to check, none.
+export function wantStatus(screen: string, scenario: string, width: number): { inBar: boolean; underTitle: boolean } | null {
+  if (scenario === "empty") return null;
+  if (width >= STATUS_BAR_PX) return { inBar: true, underTitle: false };
+  return screen === "settings" ? null : { inBar: false, underTitle: true };
+}
+// While a check runs: the Refresh button keeps its label and full opacity, the status keeps the last check beside the
+// count, and the status opens a list of every source with its state.
+const RUNNING_JS = `JSON.stringify((() => { const b = [...document.querySelectorAll('[data-action="refresh"]')].find((e) => e.getClientRects().length);
+  const s = [...document.querySelectorAll('[data-slot=refresh-status]')].find((e) => e.getClientRects().length);
+  return { opacity: b ? getComputedStyle(b).opacity : "none", working: b ? b.matches("[data-pending], [data-working]") : false, facts: s ? s.querySelectorAll("button > span.whitespace-nowrap").length : 0 }; })())`;
+const SOURCES_JS = `JSON.stringify([...document.querySelectorAll("[data-slot=refresh-sources] [data-state]")].map((e) => e.dataset.state))`;
 const SOLID_JS = `JSON.stringify([...document.body.querySelectorAll("*")]
   .filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden")
   .flatMap((e) => {
@@ -153,6 +167,8 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           await ab("open", `${at}${screen.path}?lang=${lang}&scenario=${scenario}`);
           await ab("wait", `main[data-screen="${screen.id}"]`);
           await ab("wait", "main h2, main ul, main [role=status]");
+          // With none followed, Companies lists its suggestions on its own.
+          if (screen.id === SHEET_SCREEN && scenario === "empty") await ab("wait", '[data-slot="suggestions"] li');
           await evalJson(ab, SETTLED_JS);
           const state = await evalJson<{ theme?: string; dir: string }>(
             ab,
@@ -165,18 +181,25 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           if (screen.id === "settings" ? language.length === 0 : language.length > 0) {
             problems.push({ where: name, rule: "language-control", detail: screen.id === "settings" ? "Settings shows no language control" : `language is changed only in Settings, but this screen has ${language.join(", ")}` });
           }
-          if (screen.id === "inbox" && scenario === "normal") {
+          {
             const shown = await evalJson<{ inBar: boolean; underTitle: boolean; lines: number; boxed: boolean }[]>(ab, STATUS_JS);
-            const want = viewport.width >= STATUS_BAR_PX ? { inBar: true, underTitle: false } : { inBar: false, underTitle: true };
-            const ok = shown.length === 1 && shown[0]!.inBar === want.inBar && shown[0]!.underTitle === want.underTitle && shown[0]!.lines === 1 && !shown[0]!.boxed;
-            if (!ok) problems.push({ where: name, rule: "refresh-status", detail: `the last and next check gave ${JSON.stringify(shown)}; expected one unboxed line with ${JSON.stringify(want)}` });
+            const want = wantStatus(screen.id, scenario, viewport.width);
+            const ok = want
+              ? shown.length === 1 && shown[0]!.inBar === want.inBar && shown[0]!.underTitle === want.underTitle && shown[0]!.lines === 1 && !shown[0]!.boxed
+              : shown.length === 0;
+            if (!ok) problems.push({ where: name, rule: "refresh-status", detail: `the last and next check gave ${JSON.stringify(shown)}; expected ${want ? `one unboxed line with ${JSON.stringify(want)}` : "none"}` });
+          }
+          if (phone && screen.id === "settings") {
+            // On a phone, Settings leads with the way back, and offers no Settings button on Settings itself.
+            const { top } = await evalJson<{ top: string[] }>(ab, LAYOUT_JS);
+            if (top.includes("/settings") || top.length !== 1) problems.push({ where: name, rule: "settings-back", detail: `the Settings header links to ${JSON.stringify(top)}; expected one way back` });
           }
           await ab("screenshot", join(SHOTS_DIR, `${name}.png`));
           shots++;
           if (screen.id === SHEET_SCREEN && scenario === "normal") {
             // Its suggestions are shot as a list, and stay under the sheet so the glass has rows behind it.
             const suggested = `${screen.id}-normal-suggested-${lang}-${theme}-${viewport.width}`;
-            await ab("click", "main section button:not([aria-haspopup])");
+            await ab("click", 'main [data-action="suggest"]');
             await ab("wait", '[data-slot="suggestions"] li');
             await evalJson(ab, SETTLED_JS);
             problems.push(...(await checkPage(ab, suggested)));
@@ -191,6 +214,12 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             // A dialog sits in the middle of the window; a sheet spans its width and rests on its bottom edge.
             const off = phone ? [shown.offset[0], shown.offset[2]] : [shown.offset[0], shown.offset[1]];
             if (off.some((d) => Math.abs(d!) > 2)) problems.push({ where: sheet, rule: "sheet-placement", detail: `off by ${JSON.stringify(shown.offset)} px` });
+            // Nothing typed yet: the field shows an example, and Add is unavailable.
+            const form = await evalJson<{ placeholder: string; disabled: boolean }>(
+              ab,
+              `JSON.stringify({ placeholder: document.querySelector("[data-surface=sheet] input")?.placeholder ?? "", disabled: !!document.querySelector("[data-surface=sheet] button[type=submit]")?.matches("[data-disabled], :disabled") })`,
+            );
+            if (!form.placeholder || !form.disabled) problems.push({ where: sheet, rule: "sheet-form", detail: `empty field gave ${JSON.stringify(form)}; expected an example and an unavailable Add` });
             problems.push(...(await checkPage(ab, sheet)));
             await ab("screenshot", join(SHOTS_DIR, `${sheet}.png`));
             shots++;
@@ -198,7 +227,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           if (screen.id === SHEET_SCREEN && scenario === "large") {
             // Long names listed and suggested, scrolled so rows pass under the floating bars and their blur.
             const scrolled = `${screen.id}-large-scrolled-${lang}-${theme}-${viewport.width}`;
-            await ab("click", "main section button:not([aria-haspopup])");
+            await ab("click", 'main [data-action="suggest"]');
             await ab("wait", '[data-slot="suggestions"] li');
             await ab("eval", "window.scrollTo(0, Math.round(document.documentElement.scrollHeight / 3))");
             await evalJson(ab, SETTLED_JS);
@@ -217,7 +246,22 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       await evalJson(ab, SLEEP_JS(800));
       await evalJson(ab, SETTLED_JS);
       problems.push(...(await checkPage(ab, refreshing)));
+      const running = await evalJson<{ opacity: string; working: boolean; facts: number }>(ab, RUNNING_JS);
+      if (running.opacity !== "1" || !running.working || running.facts !== 2) {
+        problems.push({ where: refreshing, rule: "refresh-running", detail: `gave ${JSON.stringify(running)}; expected a working button at full opacity and the last check beside the count` });
+      }
       await ab("screenshot", join(SHOTS_DIR, `${refreshing}.png`));
+      shots++;
+
+      // The status opens the list of sources: the one read is done, the other still being read.
+      const sources = `flow-refresh-sources-${lang}-${theme}-${viewport.width}`;
+      await ab("click", `${phone ? "header" : "nav"} [data-action="refresh-sources"]`);
+      await ab("wait", '[data-slot="refresh-sources"] li');
+      await evalJson(ab, SETTLED_JS);
+      const states = await evalJson<string[]>(ab, SOURCES_JS);
+      if (JSON.stringify(states) !== JSON.stringify(["done", "working"])) problems.push({ where: sources, rule: "refresh-sources", detail: `listed ${JSON.stringify(states)}; expected ["done","working"]` });
+      problems.push(...(await checkPage(ab, sources)));
+      await ab("screenshot", join(SHOTS_DIR, `${sources}.png`));
       shots++;
     }
 
