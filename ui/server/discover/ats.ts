@@ -1,6 +1,6 @@
 // Which ATS a URL or a rendered page belongs to. Readers come from the
-// ats-search portal CLI, loaded at runtime so its looser tsconfig stays its own;
-// the shapes it hands back are checked here, at the boundary.
+// ats-search portal CLI, loaded at runtime so its looser tsconfig stays its own,
+// and typed here by the little this module uses.
 import { join } from "node:path";
 
 // How refresh reads one followed company. `reader`: an ats-search reader and its
@@ -13,8 +13,7 @@ export type SourceMethod =
 
 export type Method = SourceMethod | { kind: "none" };
 
-type ReaderPosting = { title: string; url: string; location: string | null; date: string | null };
-type Reader = { vendor: string; list(board: string): Promise<ReaderPosting[] | null> };
+type Reader = { vendor: string; list(board: string): Promise<unknown[] | null> };
 type Detect = (url: string) => { reader: Reader; board: string } | null;
 
 const READERS = join(import.meta.dir, "..", "..", "..", ".agents", "skills", "ats-search", "cli", "src", "readers", "index.ts");
