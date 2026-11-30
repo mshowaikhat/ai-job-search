@@ -180,7 +180,7 @@ test("the posting integrity gate runs on stored text", () => {
   expect(readFileSync(out, "utf8")).toContain("Senior Data Analyst");
   expect(postingGuard("   ", join(dir, "2.txt"))).toBeNull();
   rmSync(dir, { recursive: true, force: true });
-});
+}, 20_000); // two Python starts; slow on a busy Windows machine
 
 test("opencode's json events: a real rate-limit error is a failure, and an answer is the primary session's last text", () => {
   expect(() => parseOpencode(lines("opencode-429.jsonl"), "m")).toThrow("opencode: APIError (HTTP 429): Rate limit exceeded: free-models-per-day");

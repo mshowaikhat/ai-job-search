@@ -162,7 +162,6 @@ export interface ScoreOptions {
   // Job ids to score; all unscored jobs when absent.
   ids?: readonly string[];
   rules?: RuleHook;
-  template?: string;
   onEvent?: (line: string) => void;
 }
 
@@ -171,7 +170,7 @@ export type ScoreReport =
   | { outcome: "error"; runId: number; jobs: number; error: string }
   | { outcome: "nothing" };
 
-export const PROMPT = readFileSync(join(import.meta.dir, "prompt.md"), "utf8");
+const PROMPT = readFileSync(join(import.meta.dir, "prompt.md"), "utf8");
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<ScoreReport> {
@@ -184,15 +183,16 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
   let usage: Usage | null = null;
   try {
     const batch = jobs.map((job, i) => {
-      const gated = job.description?.trim() ? opts.gate(job.description, join(workDir, `${i + 1}.txt`)) : null;
+      const file = join(workDir, `${i + 1}.txt`);
+      const gated = job.description?.trim() ? opts.gate(job.description, file) : null;
       return {
         key: job.id, title: job.title, company: job.company, url: job.url,
-        text_file: gated ? join(workDir, `${i + 1}.txt`) : null, guard: gated?.verdict ?? null,
+        text_file: gated ? file : null, guard: gated?.verdict ?? null,
       };
     });
     const index = join(workDir, "batch.json");
     writeFileSync(index, JSON.stringify({ lang: opts.lang, jobs: batch }, null, 2));
-    const answer = await opts.runner({ template: opts.template ?? PROMPT, args: index, workDir, model, onEvent: opts.onEvent });
+    const answer = await opts.runner({ template: PROMPT, args: index, workDir, model, onEvent: opts.onEvent });
     usage = answer.usage;
     const results = parseAnswer(answer.text, jobs.map((j) => j.id), opts.lang);
     const rules = opts.rules ?? NO_RULES;
