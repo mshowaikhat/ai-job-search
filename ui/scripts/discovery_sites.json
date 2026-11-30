@@ -1,0 +1,22 @@
+[
+  { "name": "Aramco", "start": "https://careers.aramco.com/saudi/search/?createNewAlert=false&q=experienced&locationsearch=", "found": null },
+  { "name": "SABIC", "start": "https://jobs.sabic.com/", "found": "https://jobs.sabic.com/search/?q=&locationsearch=" },
+  { "name": "ROSHN", "start": "https://www.roshn.sa/en/careers", "found": "https://fa-epph-saasfaprod1.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/jobs" },
+  { "name": "PIF", "start": "https://www.pif.gov.sa/en/careers/", "found": null },
+  { "name": "noon", "start": "https://careers.noon.com/", "found": null },
+  { "name": "Red Sea Global", "start": "https://www.redseaglobal.com/en/careers/", "found": null },
+  { "name": "Elm", "start": "https://career.elm.sa/elm/", "found": "https://career.elm.sa/elm/search/?q=&locationsearch=" },
+  { "name": "SNB", "start": "https://www.alahli.com/en/pages/about-us/careers", "found": "https://snbtalent.alahli.com/" },
+  { "name": "Ma'aden", "start": "https://careers.maaden.com/gb/en/c/other-jobs", "found": "https://careers.maaden.com/gb/en/search-results" },
+  { "name": "NEOM", "start": "https://careers.neom.com/careers?domain=neom.com&query=*", "found": null },
+  { "name": "Almarai", "start": "https://www.almarai.com/en/careers", "found": "https://career5.successfactors.eu/career?company=AlMaraiP" },
+  { "name": "stc bank", "start": "https://stcbank.com.sa/en/web/guest/job-application", "found": null },
+  { "name": "Riyad Bank", "start": "https://careers.riyadbank.com/", "found": "https://careers.riyadbank.com/en/job-search-results/" },
+  { "name": "Al Rajhi Bank", "start": "https://careers.alrajhibank.com.sa/en/job-search-advanced/", "found": "https://careers.alrajhibank.com.sa/en/job-search-results/" },
+  { "name": "Mobily", "start": "https://careers.mobily.com.sa/en/sites/opportunities/jobs?sortBy=POSTING_DATES_DESC", "found": "https://careers.mobily.com.sa/en/sites/opportunities/jobs?sortBy=POSTING_DATES_DESC" },
+  { "name": "Zain KSA", "start": "https://myzain.sa.zain.com/autoforms/portal/site/zainsa/careers?AF_language=en", "found": "https://krb-sjobs.brassring.com/TGnewUI/Search/Home/Home?partnerid=30195&siteid=5160" },
+  { "name": "ACWA Power", "start": "https://careers.acwapower.com/", "found": "https://careers.acwapower.com/search/" },
+  { "name": "Diriyah Company", "start": "https://www.diriyahcompany.sa/en/careers", "found": "https://career23.sapsf.com/" },
+  { "name": "Saudia", "start": "https://careers.saudia.com/viewalljobs/", "found": "https://careers.saudia.com/search/" },
+  { "name": "Qiddiya", "start": "https://qiddiya.com/en/careers/", "found": "https://apply.workable.com/qiddiya-investment-company-1/" }
+]
