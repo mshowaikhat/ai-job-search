@@ -6,6 +6,7 @@
     "test": "bun test",
     "refresh": "bun scripts/refresh.ts",
     "score": "bun scripts/score.ts",
+    "score:check": "bun scripts/score_check.ts",
     "lint": "tsc --noEmit"
   },
   "devDependencies": {
