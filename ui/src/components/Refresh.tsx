@@ -50,15 +50,10 @@ export function RefreshStatus({ status, className = "" }: { status: Status | nul
   );
 }
 
-const LOOKS = {
-  primary: PRIMARY,
-  // In the bar it drops to its icon where the bar has no room for words.
-  bar: "",
-};
-
 // One refresh control per layout, always in the same place: in the bar from md up, a glass button beside the title
 // on a phone. A first check that has never run is also the Inbox's own next step, so that screen offers it filled.
-export function RefreshButton({ look }: { look: keyof typeof LOOKS | "glass" }) {
+// In the bar it drops to its icon where the bar has no room for words.
+export function RefreshButton({ look }: { look: "primary" | "bar" | "glass" }) {
   const { t } = useLang();
   const act = useAct();
   if (look === "glass") {
@@ -73,7 +68,7 @@ export function RefreshButton({ look }: { look: keyof typeof LOOKS | "glass" }) 
       data-action="refresh"
       onClick={() => act(runRefresh)}
       pendingAnnouncement={t("action.pending")}
-      className={`whitespace-nowrap ${look === "bar" ? BAR : LOOKS[look]}`}
+      className={`whitespace-nowrap ${look === "bar" ? BAR : PRIMARY}`}
     >
       <Icon name="refresh" size={20} />
       <span className={look === "bar" ? "max-xl:sr-only" : ""}>{t("inbox.refresh")}</span>

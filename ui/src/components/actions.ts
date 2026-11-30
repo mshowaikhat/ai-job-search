@@ -3,8 +3,7 @@ import { ApiError } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
 import type { MessageKey } from "../messages/en.ts";
 
-
-// Three weights of action, so a view's one filled capsule stands out from everything else it offers.
+// Three weights of action, so a view's one filled button stands out from everything else it offers.
 const ACTION = "inline-flex items-center justify-center gap-2 text-center font-semibold text-balance data-pending:opacity-70 pressable";
 // Capsules belong to the floating bars; actions in content take the modest control corner.
 // The one filled action per view; a phone gives it the taller target.
