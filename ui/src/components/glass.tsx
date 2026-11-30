@@ -45,25 +45,28 @@ export function GlassIconButton({
   label,
   pending,
   action,
+  popup,
   onClick,
   children,
 }: {
   label: string;
   pending?: string;
   action?: string;
+  // Set when it opens a dialog, as a DialogTrigger would say.
+  popup?: "dialog";
   onClick: () => Promise<unknown>;
   children: ReactNode;
 }) {
   const solid = useMedia(SOLID_GLASS);
   if (solid) {
     return (
-      <Button aria-label={label} data-action={action} pendingAnnouncement={pending} onClick={onClick} className={`${ROUND} ${SOLID} data-pending:opacity-70`}>
+      <Button aria-label={label} aria-haspopup={popup} data-action={action} pendingAnnouncement={pending} onClick={onClick} className={`${ROUND} ${SOLID} data-pending:opacity-70`}>
         {children}
       </Button>
     );
   }
   return (
-    <GlassButton aria-label={label} data-action={action} pendingAnnouncement={pending} onClick={onClick} size="lg" pull={false} className={`${ROUND} ${GLASS} data-pending:opacity-70`}>
+    <GlassButton aria-label={label} aria-haspopup={popup} data-action={action} pendingAnnouncement={pending} onClick={onClick} size="lg" pull={false} className={`${ROUND} ${GLASS} data-pending:opacity-70`}>
       {children}
     </GlassButton>
   );

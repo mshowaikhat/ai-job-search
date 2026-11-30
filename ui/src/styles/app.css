@@ -69,6 +69,17 @@ body {
   }
 }
 
+/* Shown only when a wait outlasts a blink, so a fast answer never flashes "Loading". Opacity only. */
+@utility late-appear {
+  animation: appear var(--dur-fast) var(--ease-out) var(--delay-late) both;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
 /* Glass goes only on elements marked data-surface (bar, sheet, popover, menu); scripts/shots_scan.ts checks it.
    A light inner edge on top, a hairline rim outside, and one soft shadow that lifts the surface off the page. */
 @utility glass {

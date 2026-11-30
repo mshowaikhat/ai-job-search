@@ -152,7 +152,8 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           const at = servers.base(scenario);
           await ab("open", `${at}${screen.path}?lang=${lang}&scenario=${scenario}`);
           await ab("wait", `main[data-screen="${screen.id}"]`);
-          if (scenario !== "loading") await ab("wait", "main h2, main ul, main [role=status]");
+          await ab("wait", "main h2, main ul, main [role=status]");
+          await evalJson(ab, SETTLED_JS);
           const state = await evalJson<{ theme?: string; dir: string }>(
             ab,
             "document.fonts.ready.then(() => JSON.stringify({ theme: document.documentElement.dataset.theme, dir: document.documentElement.dir }))",

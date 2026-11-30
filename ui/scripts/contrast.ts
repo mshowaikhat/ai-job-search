@@ -21,7 +21,7 @@ const glass = [["glass", "bg"], ["glass", "surface"]];
 const lens = glass.map((g) => ["lens", ...g]);
 
 export const PAIRS: readonly Pair[] = [
-  ...["text", "text-muted"].flatMap((fg) => text(fg, ...solids, ["fill"], ["fill-hover"], ["accent-soft"], ["hover", "bg"], ["hover", "surface"], ...glass, ["hover", ...glass[0]!])),
+  ...["text", "text-muted"].flatMap((fg) => text(fg, ...solids, ["fill"], ["fill-hover"], ["accent-soft"], ["accent-soft-hover"], ["hover", "bg"], ["hover", "surface"], ...glass, ["hover", ...glass[0]!])),
   // Accent words: links, the plain action (also under its hover tint), the tinted row action, the current tab.
   ...text("accent-text", ...solids, ["accent-soft"], ["hover", "bg"], ["hover", "surface"], ...lens),
   ...text("text", ...lens, ["lens", "fill"]),

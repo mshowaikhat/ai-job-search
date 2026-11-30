@@ -10,7 +10,7 @@ const ACTION = "inline-flex items-center justify-center gap-2 text-center font-s
 // The one filled action per view; a phone gives it the taller target.
 export const PRIMARY = `${ACTION} min-h-13 rounded-control bg-accent-solid px-6 py-2 text-body text-on-accent hover:bg-accent-hover md:min-h-12`;
 // The action inside a list row: small and tinted, so a column of them stays calm.
-export const TINTED = `${ACTION} min-h-11 rounded-control bg-accent-soft px-4 text-meta text-accent-text`;
+export const TINTED = `${ACTION} min-h-11 rounded-control bg-accent-soft px-4 text-meta text-accent-text hover:bg-accent-soft-hover`;
 // A button in the floating bar, shaped like the section links beside it, so the lens marks only the current one.
 export const BAR = `${ACTION} min-h-12 min-w-12 rounded-full px-3 text-body text-text hover:bg-hover xl:ps-3.5 xl:pe-4.5`;
 // A round control inside a sheet header.

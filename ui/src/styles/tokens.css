@@ -29,10 +29,12 @@
 
   /* The one accent: a deep blue. */
   --blue-3: oklch(0.94 0.028 264);
+  --blue-4: oklch(0.905 0.045 264);
   --blue-8: oklch(0.52 0.2 262);
   --blue-9: oklch(0.4 0.17 264);
   --blue-10: oklch(0.34 0.15 264);
   --blue-night-3: oklch(0.28 0.07 264);
+  --blue-night-4: oklch(0.32 0.085 264);
   --blue-night-8: oklch(0.47 0.18 264);
   --blue-night-9: oklch(0.53 0.19 264);
   --blue-night-11: oklch(0.78 0.112 258);
@@ -81,11 +83,15 @@
   --dur-base: 200ms;
   --dur-slow: 300ms;
   --stagger: 40ms;
+  /* How long a wait runs before the app says it is waiting. */
+  --delay-late: 400ms;
 
   --ar-scale: 1;
   --lh-body: 1.5;
   --lh-head: 1.2;
   --lh-row: 1.3;
+  /* A row's name that may wrap to three lines needs more room than a one-line row. */
+  --lh-name: 1.4;
   --track-title: -0.01em;
 }
 
@@ -94,6 +100,7 @@
   --lh-body: 1.7;
   --lh-head: 1.35;
   --lh-row: 1.5;
+  --lh-name: 1.5;
   --track-title: 0;
 }
 
@@ -113,6 +120,7 @@
   --color-accent-hover: var(--blue-10);
   --color-accent-text: var(--blue-9);
   --color-accent-soft: var(--blue-3);
+  --color-accent-soft-hover: var(--blue-4);
   --color-on-accent: var(--stone-0);
   --color-focus: var(--blue-8);
   --color-save-solid: var(--green-9);
@@ -202,6 +210,7 @@
   --color-accent-hover: var(--blue-night-8);
   --color-accent-text: var(--blue-night-11);
   --color-accent-soft: var(--blue-night-3);
+  --color-accent-soft-hover: var(--blue-night-4);
   --color-on-accent: var(--stone-0);
   --color-focus: var(--blue-night-12);
   --color-save-solid: var(--green-night-9);

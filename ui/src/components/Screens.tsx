@@ -60,7 +60,7 @@ function Empty({ title, body, children }: { title: string; body: string; childre
 function Loading() {
   const { t } = useLang();
   return (
-    <p role="status" className={`${COLUMN} px-1 text-text-muted`}>
+    <p role="status" className={`${COLUMN} late-appear px-1 text-text-muted`}>
       {t("state.loading")}
     </p>
   );
@@ -70,7 +70,7 @@ function Unreachable({ retry }: { retry: () => unknown }) {
   const { t } = useLang();
   return (
     <Empty title={t("state.offline.title")} body={t("api.offline")}>
-      <Button onClick={() => retry()} className={PRIMARY}>
+      <Button onClick={async () => void (await retry())} pendingAnnouncement={t("action.pending")} className={PRIMARY}>
         {t("state.retry")}
       </Button>
     </Empty>
@@ -204,7 +204,7 @@ function CompanyRow({ company: c }: { company: Followed }) {
     <li data-row className={ROW}>
       <Monogram name={c.name} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-row font-semibold break-words">
+        <span className="text-row leading-(--lh-name) font-semibold break-words">
           <bdi>{c.name}</bdi>
         </span>
         <span dir="ltr" className="truncate text-start text-meta text-text-muted">
@@ -222,7 +222,7 @@ function SuggestionRow({ suggestion: s, followed, onFollow }: { suggestion: Comp
     <li data-row className={ROW}>
       <Monogram name={s.name} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span id={`${id}-name`} className="text-row font-semibold break-words">
+        <span id={`${id}-name`} className="text-row leading-(--lh-name) font-semibold break-words">
           <bdi>{s.name}</bdi>
         </span>
         <span className="flex flex-wrap gap-x-3 text-meta text-text-muted tabular-nums">
@@ -274,7 +274,7 @@ export function AddCompany({ look }: { look: "bar" | "glass" }) {
           <span className="max-lg:sr-only">{t("companies.add")}</span>
         </DialogTrigger>
       ) : (
-        <GlassIconButton label={t("companies.add")} action="add-company" onClick={async () => setOpen(true)}>
+        <GlassIconButton label={t("companies.add")} action="add-company" popup="dialog" onClick={async () => setOpen(true)}>
           <Icon name="plus" />
         </GlassIconButton>
       )}
