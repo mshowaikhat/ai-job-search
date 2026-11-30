@@ -18,6 +18,14 @@ export function formatDate(date: Date, lang: Lang): string {
   }).format(date);
 }
 
+// The plural form a count takes in the language. Arabic has six; every counted message carries a key for each.
+export type PluralForm = Intl.LDMLPluralRule;
+export const PLURAL_FORMS: readonly PluralForm[] = ["zero", "one", "two", "few", "many", "other"];
+
+export function pluralForm(count: number, lang: Lang): PluralForm {
+  return new Intl.PluralRules(LOCALE[lang]).select(count);
+}
+
 const UNITS: readonly [Intl.RelativeTimeFormatUnit, number][] = [
   ["year", 365 * 86_400_000],
   ["month", 30 * 86_400_000],

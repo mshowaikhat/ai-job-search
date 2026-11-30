@@ -17,6 +17,7 @@ type SourceRow = { name: string; state: SourceState };
 type RefreshView =
   | { kind: "loading" }
   | { kind: "unknown" }
+  | { kind: "nothing" }
   | { kind: "ready"; last: { at: Date; ok: boolean } | null; next: Date | null; run: { running: boolean; sources: SourceRow[] } | null };
 
 // A followed company runs as `company:<name>`; LinkedIn and the job-site portals run under their folder name.
@@ -36,6 +37,7 @@ function sourceRows(run: RefreshRun): SourceRow[] {
 
 export function refreshView(status: Status | null, failed: boolean): RefreshView {
   if (!status) return failed ? { kind: "unknown" } : { kind: "loading" };
+  if (hasNoSources(status)) return { kind: "nothing" };
   const run = status.refresh;
   return {
     kind: "ready",
@@ -43,6 +45,11 @@ export function refreshView(status: Status | null, failed: boolean): RefreshView
     next: status.nextRun ? new Date(status.nextRun) : null,
     run: run && run.sources.length ? { running: !run.finished, sources: sourceRows(run) } : null,
   };
+}
+
+// With no company followed and LinkedIn off, there is nothing to check.
+export function hasNoSources(status: Status | null): boolean {
+  return status !== null && status.followedCompanies === 0 && !status.linkedin;
 }
 
 export const isRunning = (status: Status | null) => !!status?.refresh && !status.refresh.finished;
@@ -70,7 +77,7 @@ export function RefreshStatus({ status, failed = false, className = "" }: { stat
   const view = refreshView(status, failed);
   // Opened or closed from the keyboard, the list appears and leaves at once.
   const [instant, setInstant] = useState(false);
-  const LINE = `flex-wrap items-center gap-x-3 text-meta font-medium text-text-muted ${className}`;
+  const LINE = `flex-wrap items-center gap-x-5 text-meta font-medium text-text-muted ${className}`;
 
   if (view.kind === "loading") {
     return (
@@ -79,10 +86,10 @@ export function RefreshStatus({ status, failed = false, className = "" }: { stat
       </p>
     );
   }
-  if (view.kind === "unknown") {
+  if (view.kind === "unknown" || view.kind === "nothing") {
     return (
       <p data-row data-slot="refresh-status" className={LINE}>
-        <span className="whitespace-nowrap">{t("status.unknown")}</span>
+        <span className="whitespace-nowrap">{t(view.kind === "unknown" ? "status.unknown" : "status.nothing")}</span>
       </p>
     );
   }
@@ -90,7 +97,7 @@ export function RefreshStatus({ status, failed = false, className = "" }: { stat
   const { lead, second, tone } = facts(view, t, lang, new Date());
   const line = (
     <>
-      <span className="whitespace-nowrap">{lead}</span>
+      <span className="whitespace-nowrap text-text">{lead}</span>
       {second && <span className={`whitespace-nowrap ${tone}`}>{second}</span>}
     </>
   );
@@ -108,7 +115,7 @@ export function RefreshStatus({ status, failed = false, className = "" }: { stat
         <PopoverTrigger
           data-row
           data-action="refresh-sources"
-          className="-mx-3 inline-flex min-h-11 flex-wrap items-center gap-x-3 rounded-full px-3 text-start hover:bg-hover pressable"
+          className="-mx-3 inline-flex min-h-11 flex-wrap items-center gap-x-5 rounded-full px-3 text-start hover:bg-hover pressable"
         >
           {line}
         </PopoverTrigger>

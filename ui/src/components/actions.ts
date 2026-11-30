@@ -10,6 +10,8 @@ const ACTION = "inline-flex items-center justify-center gap-2 text-center text-b
 export const PRIMARY = `${ACTION} min-h-13 rounded-control bg-accent-solid px-6 py-2 text-body font-semibold text-on-accent hover:bg-accent-hover md:min-h-12`;
 // The action inside a list row: small and tinted, so a column of them stays calm.
 export const TINTED = `${ACTION} min-h-11 rounded-control bg-accent-soft px-4 text-meta font-semibold text-accent-text hover:bg-accent-soft-hover`;
+// The one action on a content card when something needs doing: outlined, so a grid of cards keeps the view's one fill.
+export const OUTLINE = `${ACTION} min-h-11 rounded-control border border-border-strong px-4 text-meta font-semibold text-text hover:bg-hover`;
 // A button in the floating bar, shaped and weighted like the section links beside it, so the tint marks only the current one.
 export const BAR = `${ACTION} min-h-12 min-w-12 rounded-full px-3 text-body font-medium text-text hover:bg-hover xl:ps-3.5 xl:pe-4.5`;
 // A round control inside a sheet header.

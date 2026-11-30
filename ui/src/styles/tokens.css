@@ -157,7 +157,7 @@
   --radius-control: 12px;
   --radius-field: 12px;
   --radius-tile: 10px;
-  --radius-group: 16px;
+  --radius-group: 12px;
   --radius-sheet: 32px;
 
   /* md: the bar moves from the bottom to the top. lg: every section shows its label.

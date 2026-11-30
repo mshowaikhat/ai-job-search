@@ -91,6 +91,46 @@ export const ICONS = {
   plus: { mirror: false, body: <path d="M12 5v14M5 12h14" /> },
   check: { mirror: false, body: <path d="M5 12.5l4.5 4.5L19 7.5" /> },
   back: { mirror: true, body: <path d="M15 5l-7 7 7 7" /> },
+  // Company health: a solid dot for working, a warning triangle for needs a look, a crossed circle for can't reach,
+  // a clock for not checked yet. Each always sits beside its word.
+  dot: { mirror: false, body: <circle cx="12" cy="12" r="5" fill="currentColor" stroke="none" /> },
+  warning: {
+    mirror: false,
+    body: (
+      <>
+        <path d="M10.3 4.2L2.6 17.5A2 2 0 0 0 4.3 20.5h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z" />
+        <path d="M12 10v3.5M12 17h.01" />
+      </>
+    ),
+  },
+  unreachable: {
+    mirror: false,
+    body: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M9 9l6 6M15 9l-6 6" />
+      </>
+    ),
+  },
+  clock: {
+    mirror: false,
+    body: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7.5V12l3 2" />
+      </>
+    ),
+  },
+  more: {
+    mirror: false,
+    body: (
+      <g fill="currentColor" stroke="none">
+        <circle cx="5.5" cy="12" r="1.75" />
+        <circle cx="12" cy="12" r="1.75" />
+        <circle cx="18.5" cy="12" r="1.75" />
+      </g>
+    ),
+  },
 } satisfies Record<string, IconDef>;
 
 export type IconName = keyof typeof ICONS;

@@ -23,9 +23,10 @@ const VIEWPORTS = [
 ] as const;
 const TIMEOUT_MS = 60_000;
 // The screen whose "Add a company" button opens the one sheet. Besides its scenarios it is shot with its suggestions
-// listed, with the sheet open, and scrolled under the bars with long names; the Inbox is shot while a check runs.
+// listed, with a card's menu open, with the sheet open, and scrolled under the bars with long names; the Inbox is shot
+// while a check runs, and Companies with that check's source popover open over its cards.
 const SHEET_SCREEN = "companies";
-const EXTRA_SHOTS = ["companies-normal-suggested", "flow-sheet-companies", "companies-large-scrolled", "flow-refresh-inbox", "flow-refresh-sources"];
+const EXTRA_SHOTS = ["companies-normal-suggested", "flow-company-menu", "flow-sheet-companies", "companies-large-scrolled", "flow-refresh-inbox", "flow-refresh-popover"];
 const SLEEP_JS = (ms: number) => `new Promise((r) => setTimeout(r, ${ms})).then(() => '1')`;
 // Two frames first: a transition that an opening dialog is about to start is not in getAnimations() until then.
 // A working refresh icon turns for as long as the check runs, so endless animations are not waited on.
@@ -45,10 +46,9 @@ const STATUS_JS = `JSON.stringify([...document.querySelectorAll("[data-slot=refr
   return { inBar: e.closest("[data-surface=bar]") !== null, underTitle: e.closest("header")?.querySelector("h1") != null, lines: Math.round(e.getBoundingClientRect().height / parseFloat(cs.lineHeight)),
     boxed: cs.backgroundColor !== "rgba(0, 0, 0, 0)" || parseFloat(cs.borderTopWidth) > 0 || cs.boxShadow !== "none" }; }))`;
 const STATUS_BAR_PX = 1200;
-// Refreshing is never buried: with something to check, every section shows its status once, in every state, in the
-// bar from 1200px and under the title below that (Settings has it only in the bar). With nothing to check, none.
-function wantStatus(screen: string, scenario: string, width: number): { inBar: boolean; underTitle: boolean } | null {
-  if (scenario === "empty") return null;
+// Refreshing is never buried: every section shows its status once, in every state, in the bar from 1200px and under
+// the title below that (Settings has it only in the bar). With nothing to check, the status says so.
+function wantStatus(screen: string, width: number): { inBar: boolean; underTitle: boolean } | null {
   if (width >= STATUS_BAR_PX) return { inBar: true, underTitle: false };
   return screen === "settings" ? null : { inBar: false, underTitle: true };
 }
@@ -57,6 +57,7 @@ function wantStatus(screen: string, scenario: string, width: number): { inBar: b
 const RUNNING_JS = `JSON.stringify((() => { const b = [...document.querySelectorAll('[data-action="refresh"]')].find((e) => e.getClientRects().length);
   const s = [...document.querySelectorAll('[data-slot=refresh-status]')].find((e) => e.getClientRects().length);
   return { opacity: b ? getComputedStyle(b).opacity : "none", working: b ? b.matches("[data-pending], [data-working]") : false, facts: s ? s.querySelectorAll("button > span.whitespace-nowrap").length : 0 }; })())`;
+const MENU_ITEMS_JS = `JSON.stringify(document.querySelectorAll('[data-surface="menu"] [role="menuitem"]').length)`;
 const SOURCES_JS = `JSON.stringify([...document.querySelectorAll("[data-slot=refresh-sources] [data-state]")].map((e) => e.dataset.state))`;
 const SOLID_JS = `JSON.stringify([...document.body.querySelectorAll("*")]
   .filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden")
@@ -183,7 +184,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           }
           {
             const shown = await evalJson<{ inBar: boolean; underTitle: boolean; lines: number; boxed: boolean }[]>(ab, STATUS_JS);
-            const want = wantStatus(screen.id, scenario, viewport.width);
+            const want = wantStatus(screen.id, viewport.width);
             const ok = want
               ? shown.length === 1 && shown[0]!.inBar === want.inBar && shown[0]!.underTitle === want.underTitle && shown[0]!.lines === 1 && !shown[0]!.boxed
               : shown.length === 0;
@@ -205,6 +206,18 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             problems.push(...(await checkPage(ab, suggested)));
             await ab("screenshot", join(SHOTS_DIR, `${suggested}.png`));
             shots++;
+            // A card's own menu: change its link or unfollow it.
+            const menu = `flow-company-menu-${lang}-${theme}-${viewport.width}`;
+            await ab("scroll", "up", "2000");
+            await ab("click", 'main [data-action="company-menu"]');
+            await ab("wait", '[data-surface="menu"] [role="menuitem"]');
+            await evalJson(ab, SETTLED_JS);
+            const items = await evalJson<number>(ab, MENU_ITEMS_JS);
+            if (items !== 2) problems.push({ where: menu, rule: "company-menu", detail: `the menu lists ${items} items; expected Change link and Unfollow` });
+            problems.push(...(await checkPage(ab, menu)));
+            await ab("screenshot", join(SHOTS_DIR, `${menu}.png`));
+            shots++;
+            await ab("press", "Escape");
             const sheet = `flow-sheet-${screen.id}-${lang}-${theme}-${viewport.width}`;
             await ab("click", `${phone ? "header" : "nav"} [data-action="add-company"]`);
             await ab("wait", '[data-surface="sheet"]');
@@ -256,8 +269,11 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       await ab("screenshot", join(SHOTS_DIR, `${refreshing}.png`));
       shots++;
 
-      // The status opens the list of sources: the one read is done, the other still being read.
-      const sources = `flow-refresh-sources-${lang}-${theme}-${viewport.width}`;
+      // On Companies the card being read says so, and the status opens the list of sources over the cards: the one
+      // read is done, the other still being read.
+      const sources = `flow-refresh-popover-${lang}-${theme}-${viewport.width}`;
+      await ab("open", `${servers.refreshing}/companies?lang=${lang}`);
+      await ab("wait", '[data-health="checking"]');
       await ab("click", `${phone ? "header" : "nav"} [data-action="refresh-sources"]`);
       await ab("wait", '[data-slot="refresh-sources"] li');
       await evalJson(ab, SETTLED_JS);

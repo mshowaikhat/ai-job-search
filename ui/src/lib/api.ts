@@ -22,6 +22,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   } catch (err) {
     throw new ApiError("offline", String(err));
   }
+  if (res.status === 204) return null as T;
   if (res.ok) return (await res.json()) as T;
   const body = (await res.json().catch(() => null)) as ApiErrorBody | null;
   throw new ApiError(body?.code ?? "bad_request", body?.error ?? `${res.status} ${res.statusText}`);
@@ -51,6 +52,16 @@ export function suggestCompanies(): Promise<CompanySuggestion[]> {
 // `name` is what to call a company followed by its careers link; without it the link's host names it.
 export function addCompany(nameOrCareersUrl: string, name?: string): Promise<FollowedCompany> {
   return post<FollowedCompany>("/companies", { query: nameOrCareersUrl, name });
+}
+
+const companyPath = (name: string) => `/companies/${encodeURIComponent(name)}`;
+
+export function setCompanyLink(name: string, careersUrl: string): Promise<Followed> {
+  return call<Followed>(companyPath(name), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ careersUrl }) });
+}
+
+export function unfollowCompany(name: string): Promise<null> {
+  return call<null>(companyPath(name), { method: "DELETE" });
 }
 
 const listeners = new Set<(event: LiveEvent) => void>();
@@ -102,9 +113,9 @@ function opened(source: EventSource): Promise<void> {
   return new Promise((resolve) => source.addEventListener("open", () => resolve(), { once: true }));
 }
 
-// Starts a refresh, or joins the one running, and settles when it finishes.
-// Rejects when every source failed or the refresh could not start.
-export async function runRefresh(): Promise<RefreshRun> {
+// Starts a refresh, of every source or of one followed `company`, or joins the one running, and settles when it
+// finishes. Rejects when every source failed or the refresh could not start.
+export async function runRefresh(company?: string): Promise<RefreshRun> {
   // Listening starts before the request, so a fast run's end is never missed.
   let id: number | null = null;
   const ended = new Map<number, RefreshRun>();
@@ -117,7 +128,7 @@ export async function runRefresh(): Promise<RefreshRun> {
   });
   try {
     await opened(connect());
-    const started = await post<RefreshRun>("/refresh");
+    const started = await post<RefreshRun>("/refresh", company === undefined ? undefined : { company });
     id = started.id;
     const run = started.finished ? started : (ended.get(id) ?? (await finished));
     if (!run.finished!.ok) throw new ApiError("bad_request", run.finished!.error ?? "refresh failed");
@@ -128,13 +139,18 @@ export async function runRefresh(): Promise<RefreshRun> {
 }
 
 // Keeps the query cache in step with the server: a file change refetches what
-// is on screen, refresh progress lands in the status without a refetch, and a
+// is on screen, refresh progress lands in the status without a refetch (and a
+// source read, or the check's end, refetches each company's health), and a
 // stream that comes back after a gap (server restart, page restored from Back)
 // refetches everything.
 export function connectLive(client: QueryClient): () => void {
+  let read = 0;
   const stop = listen((e) => {
-    if (e.type === "changed") void client.invalidateQueries();
-    else client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, refresh: e.run });
+    if (e.type === "changed") return void client.invalidateQueries();
+    client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, refresh: e.run });
+    const done = e.run.sources.filter((s) => s.state === "done").length;
+    if (done !== read || e.run.finished) void client.invalidateQueries({ queryKey: COMPANIES_KEY });
+    read = e.run.finished ? 0 : done;
   });
   const refetch = () => void client.invalidateQueries();
   resumed.add(refetch);

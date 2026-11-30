@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Toast, ToastRegion, ToastTitle } from "@ui-sdk/react/toast";
+import { Toast, ToastAction, ToastRegion, ToastTitle } from "@ui-sdk/react/toast";
+import { TINTED } from "./components/actions.ts";
 import { toaster } from "./components/actions.ts";
 import { GlassIconLink } from "./components/glass.tsx";
 import { Icon } from "./components/icons.tsx";
-import { isRunning, RefreshButton, RefreshStatus } from "./components/Refresh.tsx";
-import { AddCompany, hasNoSources, ScreenBody } from "./components/Screens.tsx";
+import { hasNoSources, isRunning, RefreshButton, RefreshStatus } from "./components/Refresh.tsx";
+import { AddCompany } from "./components/Companies.tsx";
+import { ScreenBody } from "./components/Screens.tsx";
 import { getStatus, STATUS_KEY } from "./lib/api.ts";
 import { formatNumber } from "./lib/format.ts";
 import { useLang } from "./lib/i18n.tsx";
@@ -19,9 +21,6 @@ const TAB =
 // From md up a link shows its label where the bar has room for it, and is a round icon button where it has not.
 const LABELLED = { always: "md:px-4.5", lg: "md:px-3 lg:px-4.5", "2xl": "md:px-3 2xl:px-4.5" };
 const LABEL = { always: "", lg: "md:max-lg:sr-only", "2xl": "md:max-2xl:sr-only" };
-// Content keeps to a measured column centred under the bar. Companies holds two kinds of content side by side, so it
-// takes the wider one.
-const WIDTH: Partial<Record<ScreenId, string>> = { companies: "max-w-300" };
 
 const TABS = SCREENS.filter((s) => s.phone === "tab");
 const SETTINGS = SCREENS.find((s) => s.phone === "top")!;
@@ -71,6 +70,8 @@ export function App() {
   const checks = !hasNoSources(status);
   const running = isRunning(status);
   const onSettings = screen.id === "settings";
+  // Companies offers Add in the bar once something is followed; with nothing followed its empty state offers it.
+  const adds = screen.id === "companies" && (status?.followedCompanies ?? 0) > 0;
 
   const link = (s: Screen, label: keyof typeof LABEL) => {
     const current = s.id === screen.id;
@@ -110,13 +111,11 @@ export function App() {
             </li>
           ))}
           <li aria-hidden="true" className="flex-1 max-md:hidden" />
-          {checks && (
-            <li className="flex min-w-0 items-center gap-1 max-md:hidden">
-              <RefreshStatus status={status} failed={query.isError} className="hidden min-w-0 justify-end px-3 xl:flex" />
-              <RefreshButton look="bar" running={running} />
-            </li>
-          )}
-          {screen.id === "companies" && barOnTop && (
+          <li className="flex min-w-0 items-center gap-1 max-md:hidden">
+            <RefreshStatus status={status} failed={query.isError} className="hidden min-w-0 justify-end px-3 xl:flex" />
+            {checks && <RefreshButton look="bar" running={running} />}
+          </li>
+          {adds && barOnTop && (
             <li className="max-md:hidden">
               <AddCompany look="bar" />
             </li>
@@ -126,7 +125,7 @@ export function App() {
       </nav>
       <div data-surface="bar" data-progressive="top" aria-hidden="true" className="progressive-top pointer-events-none fixed inset-x-0 top-0 z-5 h-[calc(3rem+env(safe-area-inset-top))] md:h-28" />
 
-      <main data-screen={screen.id} className={`mx-auto flex w-full flex-col gap-8 px-5 pt-7 pb-36 md:px-6 md:pt-28 md:pb-16 ${WIDTH[screen.id] ?? "max-w-190"}`}>
+      <main data-screen={screen.id} className={`mx-auto flex w-full flex-col gap-8 px-5 pt-7 pb-36 md:px-6 md:pt-28 md:pb-16 max-w-300`}>
         <header className="flex flex-col gap-1 px-1">
           <div className="flex min-h-12 items-center justify-between gap-3">
             {/* On a phone, Settings opens over the tabs, so its header leads with the way back instead of a Settings button. */}
@@ -142,7 +141,7 @@ export function App() {
             </h1>
             <div className="flex gap-2.5 md:hidden">
               {checks && screen.id === "inbox" && <RefreshButton look="glass" running={running} />}
-              {screen.id === "companies" && !barOnTop && <AddCompany look="glass" />}
+              {adds && !barOnTop && <AddCompany look="glass" />}
               {!onSettings && (
                 <GlassIconLink href={SETTINGS.path} label={t(`nav.${SETTINGS.id}`)} onClick={(e) => go(e, SETTINGS.path)}>
                   <Icon name={SETTINGS.icon} />
@@ -150,7 +149,7 @@ export function App() {
               )}
             </div>
           </div>
-          {checks && !onSettings && <RefreshStatus status={status} failed={query.isError} className="flex xl:hidden" />}
+          {!onSettings && <RefreshStatus status={status} failed={query.isError} className="flex xl:hidden" />}
         </header>
 
         <ScreenBody id={screen.id} {...loaded} go={go} />
@@ -159,8 +158,9 @@ export function App() {
 
       <ToastRegion toaster={toaster} side="bottom" align="end" shortcut={null} className="toast-region">
         {() => (
-          <Toast data-surface="popover" className="toast glass flex min-h-14 items-center rounded-group px-5 py-3 text-body font-medium">
-            <ToastTitle />
+          <Toast data-surface="popover" className="toast glass flex min-h-14 items-center justify-between gap-4 rounded-group py-2 ps-5 pe-2 text-body font-medium">
+            <ToastTitle className="py-1" />
+            <ToastAction className={`${TINTED} empty:hidden`} />
           </Toast>
         )}
       </ToastRegion>

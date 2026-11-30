@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { refreshView, RefreshStatus } from "../src/components/Refresh.tsx";
 import { ScreenBody, type Loaded } from "../src/components/Screens.tsx";
 import { COMPANIES_KEY, type Followed, type Status } from "../src/lib/api.ts";
-import type { Lang } from "../src/lib/format.ts";
+import { pluralForm, type Lang } from "../src/lib/format.ts";
 import { LangProvider } from "../src/lib/i18n.tsx";
 import { ar } from "../src/messages/ar.ts";
 import { en } from "../src/messages/en.ts";
@@ -49,13 +49,38 @@ for (const lang of ["en", "ar"] as const) {
 
     test("Companies lists the companies followed, then offers suggestions", () => {
       const html = render("companies", lang, null, followed);
-      expect(html).toContain(m["companies.followingTitle"]);
+      expect(html).toContain(m["companies.count.one"].replace("{n}", "1"));
       expect(html).toContain("jobs.example.com");
       expect(html.indexOf(m["companies.suggest"])).toBeGreaterThan(html.indexOf("Example Co"));
       expect(html).toContain('data-slot="suggestions"');
       // Someone who already follows companies is not told what following does.
       expect(html).not.toContain(m["companies.empty.title"]);
       expect(html).not.toContain(m["companies.empty.body"]);
+    });
+
+    test("each company card says how it is read in a word beside an icon, and offers an action only when one helps", () => {
+      const at = new Date(Date.now() - 20 * 60_000).toISOString();
+      const card = (name: string, health: Followed["health"]): Followed => ({ name, careersUrl: `https://${name}.example/careers`, health, readFrom: null });
+      const cards = [
+        card("works", { state: "working", openJobs: 6, checkedAt: at }),
+        card("quiet", { state: "needs_look", reason: "found_none", checkedAt: at }),
+        card("down", { state: "cant_reach", checkedAt: at, lastReachedAt: null }),
+        card("fresh", { state: "unchecked" }),
+      ];
+      const html = render("companies", lang, null, cards);
+      const of = (name: string) => html.split('data-slot="company"').find((part) => part.includes(`${name}.example`)) ?? "";
+      const has = (name: string, ...texts: string[]) => texts.forEach((x) => expect(`${name}: ${of(name).includes(x)}`).toBe(`${name}: true`));
+      const lacks = (name: string, ...texts: string[]) => texts.forEach((x) => expect(`${name}: ${of(name).includes(x)}`).toBe(`${name}: false`));
+
+      has("works", m["companies.health.working"], m[`companies.openJobs.${pluralForm(6, lang)}`].replace("{n}", "6"));
+      lacks("works", "data-action=\"fix-link\"", "data-action=\"try-again\"");
+      has("quiet", m["companies.health.needs_look"], m["companies.fact.found_none"], 'data-action="fix-link"');
+      has("down", m["companies.health.cant_reach"], m["companies.fact.neverReached"], 'data-action="try-again"');
+      has("fresh", m["companies.health.unchecked"]);
+      lacks("fresh", "data-action=\"fix-link\"", "data-action=\"try-again\"");
+      // Every card has its menu, and every status has an icon beside its word.
+      expect(html.split('data-action="company-menu"').length - 1).toBe(4);
+      expect(html.split('data-slot="health"').slice(1).every((part) => part.slice(0, part.indexOf("</p>")).includes("<svg"))).toBe(true);
     });
 
     test("Companies with none followed says so, offers adding one and lists suggestions under it", () => {
