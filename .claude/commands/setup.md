@@ -674,9 +674,10 @@ Present a summary:
 > - `profile/preferences.json` - Your level, and which AI scores jobs, LinkedIn, the browser and the schedule (if Section 10 ran)
 > - `profile/followed_companies.json` - The companies you follow (if you picked any)
 >
-> **Privacy note:** the files above now contain your personal data. They stay on this
-> machine, and git will never commit them. To pull template updates later, run
-> `python ui/scripts/privacy.py update` instead of `git pull`.
+> **Privacy note:** your personal data was written to the gitignored `profile/` folder,
+> which mirrors the paths above. The tracked files stay placeholder templates, and a
+> pre-commit check refuses any commit that holds your data. To pull template updates
+> later, run `python ui/scripts/privacy.py update` instead of `git pull`.
 >
 > **Try it out:**
 > - Run `/scrape` to search for matching jobs right now
