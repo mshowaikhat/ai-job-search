@@ -22,7 +22,7 @@ export const ar: Messages = {
   "status.never": "لم يُحدَّث بعد",
   "status.nextToday": "القادم {time}",
   "status.nextLater": "القادم {day} {time}",
-  "status.progress": "تم تحديث {done} من {total}",
+  "status.progress": "جارٍ التحديث، {done} من {total}",
   "status.unknown": "آخر تحديث غير معروف",
   "refresh.source.waiting": "في الانتظار",
   "refresh.source.working": "جارٍ التحديث",

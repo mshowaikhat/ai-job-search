@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/react/popover";
 import { runRefresh, type RefreshRun, type Status } from "../lib/api.ts";
@@ -67,12 +68,14 @@ const STATE_TONE: Record<SourceState, string> = { waiting: "text-text-muted", wo
 export function RefreshStatus({ status, failed = false, className = "" }: { status: Status | null; failed?: boolean; className?: string }) {
   const { t, lang } = useLang();
   const view = refreshView(status, failed);
+  // Opened or closed from the keyboard, the list appears and leaves at once.
+  const [instant, setInstant] = useState(false);
   const LINE = `flex-wrap items-center gap-x-3 text-meta font-medium text-text-muted ${className}`;
 
   if (view.kind === "loading") {
     return (
       <p data-row data-slot="refresh-status" aria-hidden="true" className={LINE}>
-        <span className="h-[1lh] w-60 max-w-full rounded-tile bg-fill" />
+        <span className="late-appear h-[1lh] w-60 max-w-full rounded-tile bg-fill" />
       </p>
     );
   }
@@ -101,17 +104,17 @@ export function RefreshStatus({ status, failed = false, className = "" }: { stat
   const run = view.run;
   return (
     <div data-slot="refresh-status" className={LINE}>
-      <Popover>
+      <Popover onOpenChange={(_, details) => setInstant(details.source === "keyboard")}>
         <PopoverTrigger
           data-row
           data-action="refresh-sources"
           className="-mx-3 inline-flex min-h-11 flex-wrap items-center gap-x-3 rounded-full px-3 text-start hover:bg-hover pressable"
         >
-          {run.running && <SpinningIcon size={16} />}
           {line}
         </PopoverTrigger>
         <PopoverContent
           data-surface="popover"
+          data-instant={instant ? "" : undefined}
           side="bottom"
           align="end"
           sideOffset={8}

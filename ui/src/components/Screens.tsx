@@ -40,18 +40,19 @@ const LABEL = "px-1 text-meta font-semibold text-text-muted";
 const ROW = "flex min-h-18 items-center gap-3.5 border-border px-4 py-3 not-last:border-b";
 
 // What an empty screen says and offers, on the page itself rather than in a card: a measured block about a third of
-// the way down, what this place is, then its next step as a button. `after` is content that belongs under it.
+// the way down on the title's leading edge, what this place is, then its next step as a button. `after` is content
+// that belongs under it.
 function Empty({ title, body, children, after }: { title: string; body?: string; children: ReactNode; after?: ReactNode }) {
   return (
-    <section aria-labelledby="empty-title" className="mx-auto flex w-full max-w-140 flex-col gap-12 pt-[10dvh]">
-      <div className="flex flex-col items-center gap-5 text-center">
+    <section aria-labelledby="empty-title" className="flex w-full max-w-140 flex-col gap-12 px-1 pt-[10dvh]">
+      <div className="flex flex-col items-start gap-5">
         <div className="flex flex-col gap-1.5">
           <h2 id="empty-title" className="text-section font-semibold text-balance">
             {title}
           </h2>
           {body && <p className="text-pretty text-text-muted">{body}</p>}
         </div>
-        <div className="flex flex-wrap items-center justify-center gap-3">{children}</div>
+        <div className="flex flex-wrap items-center gap-3">{children}</div>
       </div>
       {after}
     </section>
@@ -338,8 +339,8 @@ export function AddCompany({ look }: { look: "bar" | "glass" | "primary" }) {
                   className="min-h-13 w-full rounded-field border border-border-strong bg-surface px-4 text-body placeholder:text-text-muted"
                 />
               </Field>
-              {/* Unavailable until there is something to add; the label says what the button needs. */}
-              <Button type="submit" disabled={!name.trim()} pendingAnnouncement={t("action.pending")} className={`${PRIMARY} data-disabled:bg-fill data-disabled:text-text-muted`}>
+              {/* Unavailable until there is something to add, and still reachable by Tab next to the field it waits on. */}
+              <Button type="submit" disabled={!name.trim()} focusableWhenDisabled pendingAnnouncement={t("action.pending")} className={`${PRIMARY} data-disabled:bg-fill data-disabled:text-text-muted`}>
                 {t("companies.add.submit")}
               </Button>
             </form>

@@ -20,7 +20,7 @@ export const en = {
   "status.never": "Not checked yet",
   "status.nextToday": "Next at {time}",
   "status.nextLater": "Next {day} at {time}",
-  "status.progress": "{done} of {total} checked",
+  "status.progress": "Checking, {done} of {total} done",
   "status.unknown": "Last check unknown",
   "refresh.source.waiting": "Waiting",
   "refresh.source.working": "Checking",

@@ -83,7 +83,7 @@ body {
 
 @keyframes spin {
   to {
-    rotate: 360deg;
+    rotate: -360deg;
   }
 }
 
@@ -208,7 +208,6 @@ body {
   /* A check at work turns its refresh icon at an even speed; with reduced motion the words alone say so. */
   [data-pending] [data-spin],
   [data-working] [data-spin],
-  [data-slot="refresh-status"] [data-spin],
   [data-state="working"] [data-spin] {
     animation: spin var(--dur-spin) var(--ease-spin) infinite;
   }
@@ -230,6 +229,10 @@ body {
   .popover:is([data-starting-style], [data-ending-style]) {
     opacity: 0;
     scale: 0.96;
+  }
+
+  .popover[data-instant] {
+    transition: none;
   }
 
   .popover[data-ending-style] {
