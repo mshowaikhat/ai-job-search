@@ -142,7 +142,7 @@ export async function checkRobots(url: string, runner: Runner): Promise<RobotsVe
 
 // A prefix covers the URL itself and what lies under it: careers_url
 // https://x.io/acme covers https://x.io/acme/jobs/1, not https://x.io/acmecorp.
-export function overrideCovers(override: RobotsOverride, url: string): boolean {
+function overrideCovers(override: RobotsOverride, url: string): boolean {
   const href = new URL(url).href;
   return override.covers.some((raw) => {
     const prefix = new URL(raw).href;
