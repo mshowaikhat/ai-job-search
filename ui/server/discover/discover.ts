@@ -6,7 +6,7 @@
 // the search with the page handed back to the user.
 import { jobLinks, visibleText } from "../fetch/detect.ts";
 import { attempt, checkRobots, robotsOnce, RUNG_ORDER, USER_AGENT, type Outcome, type Rung, type Runner } from "../fetch/ladder.ts";
-import { countReader, isAtsHost, matchPage, matchUrl, type Method, type ReaderCount, type SourceMethod } from "./ats.ts";
+import { countReader, isAtsHost, listPage, matchPage, matchUrl, type Method, type ReaderCount, type SourceMethod } from "./ats.ts";
 
 // One page or link discovery looked at. `matched`: a link recognised as an ATS
 // without being opened. `jobLinks` counts links to single postings on the page.
@@ -102,6 +102,14 @@ export function candidates(html: string, pageUrl: string, sites: ReadonlySet<str
   for (const [, tag] of html.matchAll(/<(form\b[^>]*)>/gi)) {
     if ((attr(tag!, "method") ?? "get").toLowerCase() === "get") add(attr(tag!, "action"), "search jobs");
   }
+  // An app often keeps its Apply link in a script's JSON until it hydrates
+  // (roshn.sa's button is href="#" in the served page), so a board URL that a
+  // reader detects counts anywhere in the source. Other ATS URLs there are
+  // usually sign-in or asset links (career-sa20.hr.cloud.sap on SuccessFactors sites).
+  for (const [raw] of html.matchAll(/https?:(?:\\?\/){2}(?:[^\s"'<>\\]|\\\/)+/g)) {
+    const url = raw.replace(/\\\//g, "/");
+    if (matchUrl(url)?.kind === "reader") add(url, "");
+  }
   return [...best].map(([url, s]) => ({ url, score: s })).sort((a, b) => b.score - a.score);
 }
 
@@ -139,8 +147,18 @@ export async function discover(start: DiscoverStart, opts: DiscoverOptions): Pro
   }
   const sites = new Set(seeds.flatMap((s) => (URL.canParse(s) ? [siteOf(new URL(s).hostname)] : [])));
 
+  const seen = new Set<string>();
+  const queue: Queued[] = [];
+  const enqueue = (q: Queued) => {
+    if (seen.has(q.url)) return;
+    seen.add(q.url);
+    queue.push(q);
+    queue.sort((a, b) => a.depth - b.depth || b.score - a.score);
+  };
+
   // An empty reader is held back: the board may be empty today, or the reader
-  // may not read this site's layout, in which case a job list wins.
+  // may not read this site's layout, in which case a job list wins. Its own
+  // list page goes to the front of the next level.
   let emptyReader: SourceMethod | undefined;
   const settle = async (method: SourceMethod, step: TrailStep): Promise<boolean> => {
     if (method.kind === "list") return true;
@@ -149,16 +167,9 @@ export async function discover(start: DiscoverStart, opts: DiscoverOptions): Pro
       .filter(Boolean).join("; ");
     if (n.kind === "ok" && n.count > 0) return true;
     emptyReader ??= method;
+    const page = listPage(method);
+    if (page) enqueue({ url: page, depth: step.depth + 1, score: Number.MAX_SAFE_INTEGER });
     return false;
-  };
-
-  const seen = new Set<string>();
-  const queue: Queued[] = [];
-  const enqueue = (q: Queued) => {
-    if (seen.has(q.url)) return;
-    seen.add(q.url);
-    queue.push(q);
-    queue.sort((a, b) => a.depth - b.depth || b.score - a.score);
   };
 
   for (const url of seeds) {
@@ -192,7 +203,11 @@ export async function discover(start: DiscoverStart, opts: DiscoverOptions): Pro
 
     const here = matchUrl(finalUrl) ?? matchPage(out.html, finalUrl);
     if (here && !(emptyReader && sameMethod(here, emptyReader)) && (await settle(here, step))) return { method: here, trail };
-    if (links > 0) return { method: { kind: "list", url: finalUrl, vendor: here?.kind === "list" ? here.vendor : null }, trail };
+    // One posting link makes a list only on a page whose URL says it is one:
+    // elsewhere a lone match is usually an Apply button or a language switch.
+    if (links >= (LIST_URL.test(new URL(finalUrl).pathname) ? 1 : 2)) {
+      return { method: { kind: "list", url: finalUrl, vendor: here?.kind === "list" ? here.vendor : null }, trail };
+    }
     if (depth >= maxDepth) continue;
 
     const next = candidates(out.html, finalUrl, sites);

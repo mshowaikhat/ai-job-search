@@ -36,6 +36,12 @@ describe("discover", () => {
     expect(web.fetched).toEqual(["https://www.roshn.sa/en/careers"]);
   });
 
+  test("an Apply link kept in the page's script JSON until hydration still counts", async () => {
+    const payload = `<a href="#" role="button">Apply Today</a><script>self.__next_f.push([1,"{\\"ButtonLink\\":\\"${ORACLE_CX.replace(/\//g, "\\/")}\\"}"])</script>`;
+    const { result } = run({ "https://www.roshn.sa/en/careers": { plain: html(payload) } }, "https://www.roshn.sa/en/careers");
+    expect((await result).method).toMatchObject({ kind: "reader", vendor: "oracle", url: ORACLE_CX });
+  });
+
   test("landing, then Search jobs, then a list: the list URL is the source", async () => {
     const { result } = run(
       {
@@ -77,6 +83,31 @@ describe("discover", () => {
     expect(d.method).toEqual({ kind: "list", url: "https://careers.saudia.com/search/", vendor: null });
     expect(counted).toEqual(["careers.saudia.com/C0003931957P"]);
     expect(d.trail[0]!.note).toContain("successfactors reader lists 0");
+  });
+
+  test("an empty SuccessFactors reader sends discovery to the site's search page, where one posting is a list", async () => {
+    const search = "https://jobs.sabic.com/search/?q=&locationsearch=";
+    const { result } = run(
+      {
+        "https://jobs.sabic.com/": { plain: html(`${RMK("SABIC")}<script>var sso = "https://career-sa20.hr.cloud.sap/";</script><a href="/about">About</a>`) },
+        [search]: { plain: html(RMK("SABIC")), browser: html(`${RMK("SABIC")}<a href="/job/Counsel/114386-en_US">Counsel</a>`) },
+      },
+      "https://jobs.sabic.com/",
+      {},
+      0,
+    );
+    const d = await result;
+    expect(d.method).toEqual({ kind: "list", url: search, vendor: null });
+    expect(d.trail.at(-1)).toMatchObject({ rung: "headless", jobLinks: 1 });
+  });
+
+  test("one posting-like link on a page that is not a list does not make it one", async () => {
+    const { result } = run(
+      { "https://www.alahli.com/en/careers": { plain: html(`<a href="https://www.alahli.com/talent/VisJobSchPG?_ri=821">Apply now</a>`) } },
+      "https://www.alahli.com/en/careers",
+      { maxDepth: 0 },
+    );
+    expect((await result).method).toEqual({ kind: "none" });
   });
 
   test("an empty SuccessFactors board with no list anywhere stays on the reader", async () => {

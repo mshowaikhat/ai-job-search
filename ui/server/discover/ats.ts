@@ -61,8 +61,10 @@ function parse(url: string): URL | null {
 export function matchUrl(url: string): SourceMethod | null {
   const found = detectReader(url);
   if (found) return { kind: "reader", vendor: found.reader.vendor, board: found.board, url };
-  const host = parse(url)?.hostname.toLowerCase();
-  const ats = host ? NO_READER.find((n) => n.host.test(host)) : undefined;
+  // A bare ATS host is its sign-in or landing page, never a company's list.
+  const u = parse(url);
+  if (!u || (u.pathname === "/" && !u.search)) return null;
+  const ats = NO_READER.find((n) => n.host.test(u.hostname.toLowerCase()));
   return ats ? { kind: "list", url, vendor: ats.vendor } : null;
 }
 
@@ -75,6 +77,13 @@ export function matchPage(html: string, pageUrl: string): SourceMethod | null {
   const url = `${page.origin}/?company=${company}`;
   const found = detectReader(url);
   return found ? { kind: "reader", vendor: found.reader.vendor, board: found.board, url } : null;
+}
+
+// The page where a person sees the board's jobs, for a reader that lists none:
+// a SuccessFactors search page may fill its rows in with JavaScript or use a
+// layout the reader does not parse.
+export function listPage(method: Extract<SourceMethod, { kind: "reader" }>): string | null {
+  return method.vendor === "successfactors" ? `${new URL(method.url).origin}/search/?q=&locationsearch=` : null;
 }
 
 // How many postings the reader lists on the board, or the error it met.
