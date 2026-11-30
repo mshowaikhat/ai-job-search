@@ -15,8 +15,9 @@ export function inkAt(x: number, y: number, w: number, h: number, rtl: boolean):
     0.1 * Math.sin((x + y) * 0.05 + Math.cos(x * 0.03) * 1.5);
   const fromCorner = Math.hypot((rtl ? x : w - x) / w, (y / h) * 0.8);
   const near = Math.max(0, 1 - fromCorner / 1.15);
-  // The corner sets the weight and the wave only shapes it, so the peaks reach `*`, as on the board, and no further.
-  return (0.4 + 0.6 * wave) * near ** 1.5;
+  // The corner sets the weight and the wave only shapes it. Capped so the peaks reach `*`, as on the board, and no
+  // heavier, even on a phone, where the corner is close to the title.
+  return Math.min(0.69, 0.7 * (0.4 + 0.6 * wave) * near ** 1.5);
 }
 
 // The Companies page's backdrop: a field of characters in the muted grey, drawn once for the page's size and theme
@@ -53,15 +54,11 @@ export function NoiseArt() {
         }
       });
     };
-    let width = 0;
-    const resized = new ResizeObserver(([entry]) => {
-      // Only a new width changes the field; a phone's bar showing or hiding changes only the height.
-      if (entry && Math.round(entry.contentRect.width) !== width) {
-        width = Math.round(entry.contentRect.width);
-        draw();
-      }
-    });
+    // A new size redraws the field, so the glyphs are never stretched.
+    const resized = new ResizeObserver(draw);
     resized.observe(el);
+    // Drawn first in whatever font is ready, then again once the page's own font has loaded.
+    void document.fonts.ready.then(draw);
     // A new theme or language repaints it in the new grey, or from the other corner.
     const switched = new MutationObserver(draw);
     switched.observe(document.documentElement, { attributeFilter: ["data-theme", "dir"] });
