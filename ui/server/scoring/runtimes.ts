@@ -14,14 +14,14 @@ const TIMEOUT_MS = 20 * 60_000;
 // The OpenCode command scoring defines for its run; see opencodeRunner.
 export const OPENCODE_COMMAND = "ksa-score";
 
-// The preferred runtime when it is installed, else the first installed one.
-export function pickRuntime(
-  preferred: Runtime | null, installed: (r: Runtime) => boolean,
-): { ok: true; runtime: Runtime } | { ok: false; error: string } {
-  if (preferred) return installed(preferred) ? { ok: true, runtime: preferred } : { ok: false, error: `${preferred} is not installed` };
-  const found = (["claude", "opencode"] as const).find(installed);
-  return found ? { ok: true, runtime: found } : { ok: false, error: "neither claude nor opencode is installed" };
+// The AI the user chose for scoring. Effort is the runtime's own level
+// (claude --effort, opencode --variant); null leaves the runtime's default.
+export interface ScoringChoice {
+  runtime: Runtime;
+  model: string;
+  effort: string | null;
 }
+
 export const isInstalled = (r: Runtime) => Bun.which(r) !== null;
 
 type Line = Record<string, any>;
@@ -80,16 +80,17 @@ export function parseClaude(lines: readonly Line[]): { text: string; usage: Usag
 // allow. The posting-scorer agent's own tool list still bounds the subagents.
 const CLAUDE_TOOLS = ["Read", "Glob", "Agent", "WebFetch", "WebSearch"];
 
-export function claudeRunner(maxBudgetUsd = 2): Runner {
-  return async ({ template, args, workDir, model, onEvent }) => {
-    const { lines, code, stderr } = await run(
-      [
-        "claude", "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config",
-        "--max-budget-usd", String(maxBudgetUsd), "--add-dir", workDir, ...(model ? ["--model", model] : []),
-        "--allowedTools", ...CLAUDE_TOOLS,
-      ],
-      { stdin: template.replaceAll("$ARGUMENTS", args), onEvent },
-    );
+export const claudeArgs = (workDir: string, model: string, effort: string | null, maxBudgetUsd = 2): string[] => [
+  "claude", "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config",
+  "--max-budget-usd", String(maxBudgetUsd), "--add-dir", workDir, "--model", model, ...(effort ? ["--effort", effort] : []),
+  "--allowedTools", ...CLAUDE_TOOLS,
+];
+
+export function claudeRunner(): Runner {
+  return async ({ template, args, workDir, model, effort, onEvent }) => {
+    const { lines, code, stderr } = await run(claudeArgs(workDir, model, effort), {
+      stdin: template.replaceAll("$ARGUMENTS", args), onEvent,
+    });
     if (!lines.some((l) => l.type === "result")) throw new Error(`claude exited ${code}: ${tail(stderr) || "no output"}`);
     return parseClaude(lines);
   };
@@ -98,7 +99,7 @@ export function claudeRunner(maxBudgetUsd = 2): Runner {
 // `opencode run --format json`: one event per line, each with the session it
 // came from. The answer is the last text part of the first (primary) session;
 // cost and tokens add up every step, subagents' included.
-export function parseOpencode(lines: readonly Line[], model: string | null): { text: string; usage: Usage } {
+export function parseOpencode(lines: readonly Line[], model: string): { text: string; usage: Usage } {
   const error = lines.find((l) => l.type === "error");
   if (error) {
     const data = error.error?.data ?? {};
@@ -132,18 +133,15 @@ export function opencodeConfig(template: string, workDir: string): string {
   });
 }
 
-// OpenCode's own free model whose provider keeps no data and trains on none
-// (opencode.ai/docs/zen, 2026-11-30). Scoring sends the candidate profile, so
-// a free model that "collects feedback" is never the default.
-export const OPENCODE_DEFAULT_MODEL = "opencode/deepseek-v4.1-flash-free";
+export const opencodeArgs = (model: string, effort: string | null, args: string): string[] => [
+  "opencode", "run", "--command", OPENCODE_COMMAND, "--format", "json", "-m", model, ...(effort ? ["--variant", effort] : []), args,
+];
 
 export function opencodeRunner(): Runner {
-  return async ({ template, args, workDir, model: chosen, onEvent }) => {
-    const model = chosen ?? OPENCODE_DEFAULT_MODEL;
-    const { lines, code, stderr } = await run(
-      ["opencode", "run", "--command", OPENCODE_COMMAND, "--format", "json", "-m", model, args],
-      { env: { OPENCODE_CONFIG_CONTENT: opencodeConfig(template, workDir) }, onEvent },
-    );
+  return async ({ template, args, workDir, model, effort, onEvent }) => {
+    const { lines, code, stderr } = await run(opencodeArgs(model, effort, args), {
+      env: { OPENCODE_CONFIG_CONTENT: opencodeConfig(template, workDir) }, onEvent,
+    });
     if (lines.length === 0) throw new Error(`opencode exited ${code}: ${tail(stderr) || "no output"}`);
     return parseOpencode(lines, model);
   };

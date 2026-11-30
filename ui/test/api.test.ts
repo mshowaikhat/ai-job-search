@@ -1,6 +1,6 @@
 // The server API over a made-up user in a temp folder: what each route answers,
 // what it writes, and what reaches an open page over the event stream.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeDeps, fixtureJob, fixtureWorkspace, FIXTURE_COMPANY } from "../scripts/fixture_workspace.ts";
@@ -9,6 +9,7 @@ import { createApi, type LiveEvent, type RefreshRun, type Status } from "../serv
 import { createApp } from "../server/app.ts";
 import { getCompanySource, getJob, open, setFilterResult, unscoredJobs, upsertJob } from "../server/db/index.ts";
 import type { Source } from "../server/refresh.ts";
+import { score } from "../server/run.ts";
 import type { Workspace } from "../server/workspace.ts";
 
 const cleanups: (() => void)[] = [];
@@ -181,6 +182,30 @@ test("a refresh scores the new jobs after its sources, by the CLI's rule, and on
   const scored = createApp({ api: api.routes });
   await events(scored, (e) => e.type === "refresh" && e.run.finished !== null, () => scored.request("/api/refresh", { method: "POST" }));
   expect(asked).toEqual([{ pending: 2, lang: "en" }]);
+});
+
+test("a refresh with no AI chosen for scoring runs none, says how to choose, and still ends ok", async () => {
+  const finds: Source = { name: "company:Example Co", run: async () => ({ kind: "ok", postings: [fixtureJob(7)] }) };
+  const { ws } = setup();
+  const api = createApi(ws, {
+    ...fakeDeps(() => [finds]),
+    score: (store, choice, opts) => score(store, choice, { ...opts, installed: () => { throw new Error("a runtime was looked up"); } }),
+  });
+  cleanups.push(() => api.close());
+  const app = createApp({ api: api.routes });
+  const logged: string[] = [];
+  const log = spyOn(console, "log").mockImplementation((line: string) => void logged.push(line));
+  try {
+    const seen = await events(app, (e) => e.type === "refresh" && e.run.finished !== null, () => app.request("/api/refresh", { method: "POST" }));
+    const end = seen.findLast((e) => e.type === "refresh");
+    expect(end?.type === "refresh" && end.run.finished).toMatchObject({ ok: true, error: null });
+  } finally {
+    log.mockRestore();
+  }
+  expect(logged).toEqual(["scoring: no AI is chosen for scoring yet. Choose one in Settings, or run /setup."]);
+  const store = open(ws.db, ws.repo);
+  expect(unscoredJobs(store)).toHaveLength(1);
+  store.db.close();
 });
 
 test("a refresh asked for while one runs joins it, and one with every source failing ends not ok", async () => {

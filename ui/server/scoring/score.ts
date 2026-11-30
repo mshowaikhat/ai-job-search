@@ -9,7 +9,7 @@ import {
   finishScoreRun, getJob, saveScores, startScoreRun, unscoredJobs, type Job, type Store,
 } from "../db/index.ts";
 
-import type { Runtime } from "./runtimes.ts";
+import type { ScoringChoice } from "./runtimes.ts";
 
 export const LANGS = ["en", "ar"] as const;
 export type Lang = (typeof LANGS)[number];
@@ -142,7 +142,8 @@ export interface RunRequest {
   args: string;
   // A directory the AI must be able to read: the batch and the gated postings.
   workDir: string;
-  model: string | null;
+  model: string;
+  effort: string | null;
   onEvent?: (line: string) => void;
 }
 // Rejects when the CLI fails; the error message is recorded.
@@ -154,11 +155,10 @@ export type Runner = (req: RunRequest) => Promise<{ text: string; usage: Usage }
 export type Gate = (text: string, out: string) => { verdict: string } | null;
 
 export interface ScoreOptions {
-  runtime: Runtime;
+  choice: ScoringChoice;
   runner: Runner;
   gate: Gate;
   lang: Lang;
-  model?: string | null;
   // Job ids to score; all unscored jobs when absent.
   ids?: readonly string[];
   rules?: RuleHook;
@@ -176,8 +176,8 @@ const message = (err: unknown) => (err instanceof Error ? err.message : String(e
 export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<ScoreReport> {
   const jobs = opts.ids ? opts.ids.map((id) => getJob(store, id) ?? fail(`no job ${id}`)) : unscoredJobs(store);
   if (jobs.length === 0) return { outcome: "nothing" };
-  const model = opts.model ?? null;
-  const runId = startScoreRun(store, { runtime: opts.runtime, model, lang: opts.lang, jobs: jobs.length });
+  const { runtime, model, effort } = opts.choice;
+  const runId = startScoreRun(store, { runtime, model, effort, lang: opts.lang, jobs: jobs.length });
   const started = performance.now();
   const workDir = mkdtempSync(join(tmpdir(), "ksa-score-"));
   let usage: Usage | null = null;
@@ -192,7 +192,7 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
     });
     const index = join(workDir, "batch.json");
     writeFileSync(index, JSON.stringify({ lang: opts.lang, jobs: batch }, null, 2));
-    const answer = await opts.runner({ template: PROMPT, args: index, workDir, model, onEvent: opts.onEvent });
+    const answer = await opts.runner({ template: PROMPT, args: index, workDir, model, effort, onEvent: opts.onEvent });
     usage = answer.usage;
     const results = parseAnswer(answer.text, jobs.map((j) => j.id), opts.lang);
     const rules = opts.rules ?? NO_RULES;

@@ -1,16 +1,18 @@
-// bun run score:check [--runtime claude|opencode] [--model <name>] [--lang en|ar] [--events <file>] [--keep]
+// bun run score:check --runtime claude|opencode --model <name> [--effort <level>] [--lang en|ar] [--events <file>] [--keep]
 //
 // Scores the three Example Testco fixture jobs end to end with a real AI
 // runtime. It runs in a throwaway copy of this checkout's HEAD whose candidate
 // profile is a fixture, so no real profile is read. Prints the recorded run
 // and each job, and exits 1 unless the run succeeded, every job has a score,
 // band, reasons and summary, and every title is stored unchanged. --events
-// saves the runtime's raw JSON events, one per line.
+// saves the runtime's raw JSON events, one per line. The runtime and model
+// have no default: a check that pays for a run names what it pays for.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { scoringChoice } from "../server/prefs.ts";
 
 const REPO_ROOT = join(import.meta.dir, "..", "..");
 const FIXTURES = join(import.meta.dir, "..", "test", "fixtures", "scoring");
@@ -23,13 +25,20 @@ function sh(cmd: string, args: string[], cwd: string): void {
 
 const { values } = parseArgs({
   options: {
-    runtime: { type: "string", default: "claude" },
+    runtime: { type: "string" },
     model: { type: "string" },
+    effort: { type: "string" },
     lang: { type: "string", default: "en" },
     events: { type: "string" },
     keep: { type: "boolean", default: false },
   },
 });
+const errors: string[] = [];
+const choice = scoringChoice({ runtime: values.runtime, model: values.model, effort: values.effort }, "--", errors);
+if (!choice) {
+  console.error(`score:check needs --runtime and --model (there is no default):\n${errors.map((e) => `  ${e}`).join("\n")}`);
+  process.exit(1);
+}
 
 const copy = mkdtempSync(join(tmpdir(), "ksa-score-check-"));
 let failed = false;
@@ -51,7 +60,7 @@ try {
 
   const events = values.events;
   const onEvent = events ? (line: string) => appendFileSync(events, line + "\n") : undefined;
-  const { runtime, report } = await score(store, { runtime: values.runtime, model: values.model ?? null }, { lang: values.lang, onEvent });
+  const { runtime, report } = await score(store, choice, { lang: values.lang, onEvent });
   for (const line of describe(runtime, report)) console.log(line);
   console.log(JSON.stringify(db.scoreRuns(store), null, 2));
   ids.forEach((id, i) => {

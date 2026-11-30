@@ -10,7 +10,7 @@ const LINKEDIN_OFF = {
   keywords: [],
   locations: ["Riyadh, Saudi Arabia", "Jeddah, Saudi Arabia", "Dammam, Saudi Arabia"],
 };
-const NO_SCORING_CHOICE = { runtime: null, model: null };
+const NO_SCORING_CHOICE = null;
 
 const SCHEDULE_DEFAULT = { cadence: "weekdays", time: "18:00", notify: true } as Schedule;
 
@@ -128,17 +128,25 @@ test("bad schedule settings are errors", () => {
   expect(parsePreferences({ schedule: { time: "24:00" } })).toMatchObject({ ok: false });
 });
 
-test("the scoring runtime and model are chosen in preferences, and checked", () => {
-  expect(parsePreferences({ scoring: { runtime: "opencode", model: "openrouter/some-model:free" } })).toMatchObject({
-    ok: true,
-    prefs: { scoring: { runtime: "opencode", model: "openrouter/some-model:free" } },
+test("the AI for scoring is the user's choice of runtime, model and effort, and checked", () => {
+  expect(parsePreferences({ scoring: { runtime: "claude", model: " sonnet ", effort: "high" } })).toMatchObject({
+    ok: true, prefs: { scoring: { runtime: "claude", model: "sonnet", effort: "high" } },
   });
-  expect(parsePreferences({ scoring: { runtime: "gpt", model: "", extra: 1 } })).toEqual({
+  expect(parsePreferences({ scoring: { runtime: "opencode", model: "openrouter/some-model:free" } })).toMatchObject({
+    ok: true, prefs: { scoring: { runtime: "opencode", model: "openrouter/some-model:free", effort: null } },
+  });
+  expect(parsePreferences({ scoring: null })).toMatchObject({ ok: true, prefs: { scoring: null } });
+  expect(parsePreferences({ scoring: { runtime: "gpt", model: "", effort: 3, extra: 1 } })).toEqual({
     ok: false,
     errors: [
-      "scoring.extra is not a preference (allowed: runtime, model)",
+      "scoring.extra is not a preference (allowed: runtime, model, effort)",
       'scoring.runtime must be claude or opencode, got "gpt"',
       'scoring.model must be a model name, got ""',
+      'scoring.effort must be an effort level such as "high", or null, got 3',
     ],
   });
+  expect(parsePreferences({ scoring: { runtime: "claude" } })).toEqual({
+    ok: false, errors: ["scoring.model must be a model name, got undefined"],
+  });
+  expect(parsePreferences({ scoring: "claude" })).toEqual({ ok: false, errors: ["scoring must be an object with runtime, model and effort"] });
 });

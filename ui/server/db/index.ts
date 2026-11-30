@@ -394,7 +394,8 @@ export function setCompanySource(store: Store, company: string, { startUrl, meth
 // starts and finished after, so every run is on record.
 export interface ScoreRunStart {
   runtime: Runtime;
-  model: string | null;
+  model: string;
+  effort: string | null;
   lang: Lang;
   jobs: number;
 }
@@ -411,8 +412,8 @@ export type ScoreRun = { id: number; startedAt: string; finishedAt: string | nul
 
 export function startScoreRun({ db }: Store, run: ScoreRunStart): number {
   return Number(
-    db.query("INSERT INTO score_runs (runtime, model, lang, jobs, started_at) VALUES (?, ?, ?, ?, ?)")
-      .run(run.runtime, run.model, run.lang, run.jobs, now()).lastInsertRowid,
+    db.query("INSERT INTO score_runs (runtime, model, effort, lang, jobs, started_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(run.runtime, run.model, run.effort, run.lang, run.jobs, now()).lastInsertRowid,
   );
 }
 
@@ -434,7 +435,7 @@ export function scoreRuns({ db }: Store): ScoreRun[] {
     error: string | null; scored: number | null; durationMs: number | null } & Omit<ScoreRunCost, "durationMs">;
   return db
     .query<Row, []>(
-      `SELECT id, runtime, model, lang, jobs, started_at AS startedAt, finished_at AS finishedAt, outcome, error, scored,
+      `SELECT id, runtime, model, effort, lang, jobs, started_at AS startedAt, finished_at AS finishedAt, outcome, error, scored,
          duration_ms AS durationMs, cost_usd AS costUsd, tokens_in AS tokensIn, tokens_out AS tokensOut
        FROM score_runs ORDER BY id`,
     )

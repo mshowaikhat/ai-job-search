@@ -6,7 +6,7 @@ import {
   getJob, getScore, getStatus, open, saveScores, scoreRuns, setFilterResult, skip, unscoredJobs, upsertJob, type JobInput, type Store,
 } from "../server/db/index.ts";
 import {
-  opencodeConfig, OPENCODE_COMMAND, parseOpencode, pickRuntime, postingGuard,
+  claudeArgs, opencodeArgs, opencodeConfig, OPENCODE_COMMAND, parseOpencode, postingGuard,
 } from "../server/scoring/runtimes.ts";
 import {
   applyRules, AUTO_LIMIT, bandOf, overall, parseAnswer, scoreJobs, trigger, WEIGHTS, type Gate, type Lang, type Runner,
@@ -44,7 +44,7 @@ function fakeRunner(answer: (keys: string[], lang: Lang) => unknown, usage = { m
 }
 const allScored = (extra: object = {}) => fakeRunner((keys, lang) => keys.map((k) => scored(k, lang, extra)));
 const run = (store: Store, runner: Runner, lang: Lang = "en", rules?: Parameters<typeof scoreJobs>[1]["rules"]) =>
-  scoreJobs(store, { runtime: "claude", runner, gate: fakeGate, lang, model: "haiku", rules });
+  scoreJobs(store, { choice: { runtime: "claude", model: "haiku", effort: "high" }, runner, gate: fakeGate, lang, rules });
 
 test("scoring fills score, band, reasons and summary for every fixture job, and records the run", async () => {
   const { store, ids } = setup();
@@ -56,7 +56,7 @@ test("scoring fills score, band, reasons and summary for every fixture job, and 
     expect(getJob(store, id)!.summary).toBe(SUMMARY.en);
   }
   const [rec] = scoreRuns(store);
-  expect(rec).toMatchObject({ runtime: "claude", model: "fake-model", lang: "en", jobs: 3, outcome: "ok", scored: 3, costUsd: 0.01, tokensIn: 100, tokensOut: 20 });
+  expect(rec).toMatchObject({ runtime: "claude", model: "fake-model", effort: "high", lang: "en", jobs: 3, outcome: "ok", scored: 3, costUsd: 0.01, tokensIn: 100, tokensOut: 20 });
   expect(rec!.outcome === "ok" && rec!.durationMs >= 0).toBe(true);
   expect(unscoredJobs(store)).toEqual([]);
 });
@@ -204,11 +204,32 @@ test("opencode gets the prompt as a command for this run only", () => {
   expect(Object.keys(config.permission.external_directory)).toContain("C:/Temp/ksa-score-1/*");
 });
 
-test("the preferred runtime is used when installed, else whichever is", () => {
-  const only = (r: string) => (x: string) => x === r;
-  expect(pickRuntime("opencode", only("opencode"))).toEqual({ ok: true, runtime: "opencode" });
-  expect(pickRuntime("opencode", only("claude"))).toEqual({ ok: false, error: "opencode is not installed" });
-  expect(pickRuntime(null, only("opencode"))).toEqual({ ok: true, runtime: "opencode" });
-  expect(pickRuntime(null, () => true)).toEqual({ ok: true, runtime: "claude" });
-  expect(pickRuntime(null, () => false)).toEqual({ ok: false, error: "neither claude nor opencode is installed" });
+test("the runner gets the chosen model and effort, and the run records them when the runtime reports no model", async () => {
+  const { store } = setup();
+  const asked: { model: string; effort: string | null }[] = [];
+  const answer = allScored();
+  const runner: Runner = async (req) => {
+    asked.push({ model: req.model, effort: req.effort });
+    return { ...(await answer(req)), usage: { model: null, costUsd: null, tokensIn: null, tokensOut: null } };
+  };
+  await scoreJobs(store, { choice: { runtime: "opencode", model: "opencode/some-model", effort: null }, runner, gate: fakeGate, lang: "en" });
+  expect(asked).toEqual([{ model: "opencode/some-model", effort: null }]);
+  expect(scoreRuns(store)[0]).toMatchObject({ runtime: "opencode", model: "opencode/some-model", effort: null, outcome: "ok" });
+});
+
+test("claude gets the chosen model, and --effort only when an effort is chosen", () => {
+  const argv = claudeArgs("C:\\Temp\\batch", "sonnet", "high");
+  expect(argv.slice(argv.indexOf("--model"), argv.indexOf("--model") + 4)).toEqual(["--model", "sonnet", "--effort", "high"]);
+  const plain = claudeArgs("C:\\Temp\\batch", "sonnet", null);
+  expect(plain).toContain("sonnet");
+  expect(plain).not.toContain("--effort");
+});
+
+test("opencode gets the chosen model, and --variant only when an effort is chosen", () => {
+  expect(opencodeArgs("opencode/m", "high", "batch.json")).toEqual([
+    "opencode", "run", "--command", OPENCODE_COMMAND, "--format", "json", "-m", "opencode/m", "--variant", "high", "batch.json",
+  ]);
+  expect(opencodeArgs("opencode/m", null, "batch.json")).toEqual([
+    "opencode", "run", "--command", OPENCODE_COMMAND, "--format", "json", "-m", "opencode/m", "batch.json",
+  ]);
 });

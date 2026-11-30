@@ -11,7 +11,7 @@ import { climb, systemRunner } from "./fetch/ladder.ts";
 import { LINKEDIN, linkedinSource } from "./linkedin.ts";
 import { loadPreferences, type Preferences } from "./prefs.ts";
 import type { Source } from "./refresh.ts";
-import { isInstalled, pickRuntime, postingGuard, runnerFor, type Runtime } from "./scoring/runtimes.ts";
+import { isInstalled, postingGuard, runnerFor, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
 import { scoreJobs, trigger, type Lang, type ScoreReport } from "./scoring/score.ts";
 import { DEFAULT_TIMEOUT_S, discoverSources, runSearch } from "./sources.ts";
 import { MAX_AGE_DAYS, seenCandidates, suggest, type Candidate, type SeenPosting, type Suggestion } from "./suggest.ts";
@@ -76,20 +76,26 @@ export function planRefresh(ws: Workspace, { only, timeoutS = DEFAULT_TIMEOUT_S 
   return { store, prefs: prefs.prefs, sources };
 }
 
-export type ScoreOutcome = { runtime: Runtime | null; report: ScoreReport | { outcome: "error"; error: string } };
+export type ScoreOutcome = {
+  runtime: Runtime | null;
+  report: ScoreReport | { outcome: "error"; error: string } | { outcome: "not_chosen" };
+};
 
-// Scores the stored jobs that wait for a score (or `ids`) with the runtime the
-// preference names, else whichever CLI is installed.
+// Scores the stored jobs that wait for a score (or `ids`) with the AI the user
+// chose. With no choice it does nothing; no CLI is ever picked for the user.
 export async function score(
-  store: Store, pref: Preferences["scoring"], opts: { lang: Lang; ids?: string[]; onEvent?: (line: string) => void },
+  store: Store,
+  choice: ScoringChoice | null,
+  { installed = isInstalled, ...opts }: { lang: Lang; ids?: string[]; onEvent?: (line: string) => void; installed?: (r: Runtime) => boolean },
 ): Promise<ScoreOutcome> {
-  const picked = pickRuntime(pref.runtime, isInstalled);
-  if (!picked.ok) return { runtime: null, report: { outcome: "error", error: picked.error } };
-  const { runtime } = picked;
-  return { runtime, report: await scoreJobs(store, { runtime, runner: runnerFor(runtime), gate: postingGuard, model: pref.model, ...opts }) };
+  if (choice === null) return { runtime: null, report: { outcome: "not_chosen" } };
+  const { runtime } = choice;
+  if (!installed(runtime)) return { runtime, report: { outcome: "error", error: `${runtime} is not installed` } };
+  return { runtime, report: await scoreJobs(store, { choice, runner: runnerFor(runtime), gate: postingGuard, ...opts }) };
 }
 
 export function describeScoring(runtime: Runtime | null, r: ScoreOutcome["report"]): string[] {
+  if (r.outcome === "not_chosen") return ["scoring: no AI is chosen for scoring yet. Choose one in Settings, or run /setup."];
   if (r.outcome === "nothing") return ["scoring: no jobs wait for a score"];
   const head = `scoring with ${runtime ?? "no runtime"}`;
   if (r.outcome === "error") return [`${head}: error: ${r.error}${"runId" in r ? ` (run ${r.runId})` : ""}`];
@@ -109,7 +115,8 @@ export async function scoreAfterRefresh(
 ): Promise<string[]> {
   const next = trigger(unscoredJobs(store).length);
   if (next.kind === "none") return [];
-  if (next.kind === "button" || skip) return [`Score ${next.pending} jobs pending: bun run score`];
+  // With no choice, the run below says so; "bun run score" would only say the same.
+  if (prefs.scoring !== null && (next.kind === "button" || skip)) return [`Score ${next.pending} jobs pending: bun run score`];
   const { runtime, report } = await run(store, prefs.scoring, { lang });
   return describeScoring(runtime, report);
 }

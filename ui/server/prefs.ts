@@ -2,7 +2,7 @@
 // There is no nationality field and there never will be: unknown fields are rejected.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { RUNTIMES, type Runtime } from "./scoring/runtimes.ts";
+import { RUNTIMES, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
 
 export const EMPLOYMENT_TYPES = ["full_time", "part_time", "contract", "freelance"] as const;
 export type EmploymentType = (typeof EMPLOYMENT_TYPES)[number];
@@ -52,9 +52,8 @@ export interface Preferences {
   excludeTitleTerms: string[];
   linkedin: LinkedInSettings;
   schedule: Schedule;
-  // runtime null picks whichever of claude and opencode is installed; model
-  // null leaves the runtime's own default.
-  scoring: { runtime: Runtime | null; model: string | null };
+  // Null until the user chooses an AI for scoring; until then nothing is scored.
+  scoring: ScoringChoice | null;
 }
 
 export type ParsedPreferences = { ok: true; prefs: Preferences } | { ok: false; errors: string[] };
@@ -72,7 +71,7 @@ const defaults = (): Preferences => ({
     locations: ["Riyadh, Saudi Arabia", "Jeddah, Saudi Arabia", "Dammam, Saudi Arabia"],
   },
   schedule: { cadence: "weekdays", time: "18:00" as TimeOfDay, notify: true },
-  scoring: { runtime: null, model: null },
+  scoring: null,
 });
 
 type Obj = Record<string, unknown>;
@@ -151,7 +150,7 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
   }
   if (raw.linkedin !== undefined) linkedin(raw.linkedin, prefs.linkedin, errors);
   if (raw.schedule !== undefined) schedule(raw.schedule, prefs.schedule, errors);
-  if (raw.scoring !== undefined) scoring(raw.scoring, prefs.scoring, errors);
+  if (raw.scoring != null) prefs.scoring = scoringChoice(raw.scoring, "scoring.", errors);
   return errors.length ? { ok: false, errors } : { ok: true, prefs };
 }
 
@@ -194,20 +193,23 @@ function schedule(v: unknown, into: Schedule, errors: string[]): void {
   }
 }
 
-function scoring(v: unknown, into: Preferences["scoring"], errors: string[]): void {
+// A scoring choice from preferences.json (at "scoring.") or from the score
+// scripts' flags (at "--"). Runtime and model are required; effort may be null.
+export function scoringChoice(v: unknown, at: string, errors: string[]): ScoringChoice | null {
   if (!isObject(v)) {
-    errors.push("scoring must be an object with runtime and model");
-    return;
+    errors.push("scoring must be an object with runtime, model and effort");
+    return null;
   }
-  rejectUnknown(v, ["runtime", "model"], "scoring.", errors);
-  if (v.runtime != null) {
-    if (RUNTIMES.includes(v.runtime as Runtime)) into.runtime = v.runtime as Runtime;
-    else errors.push(`scoring.runtime must be ${RUNTIMES.join(" or ")}, got ${JSON.stringify(v.runtime)}`);
+  rejectUnknown(v, ["runtime", "model", "effort"], at, errors);
+  const before = errors.length;
+  const { runtime, model, effort = null } = v;
+  if (!RUNTIMES.includes(runtime as Runtime)) errors.push(`${at}runtime must be ${RUNTIMES.join(" or ")}, got ${JSON.stringify(runtime)}`);
+  if (typeof model !== "string" || !model.trim()) errors.push(`${at}model must be a model name, got ${JSON.stringify(model)}`);
+  if (effort !== null && (typeof effort !== "string" || !effort.trim())) {
+    errors.push(`${at}effort must be an effort level such as "high", or null, got ${JSON.stringify(effort)}`);
   }
-  if (v.model != null) {
-    if (typeof v.model === "string" && v.model.trim()) into.model = v.model.trim();
-    else errors.push(`scoring.model must be a model name, got ${JSON.stringify(v.model)}`);
-  }
+  if (errors.length > before) return null;
+  return { runtime: runtime as Runtime, model: (model as string).trim(), effort: effort === null ? null : (effort as string).trim() };
 }
 
 // A missing file means no filtering.

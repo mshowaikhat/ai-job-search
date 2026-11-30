@@ -148,7 +148,10 @@ CREATE TABLE IF NOT EXISTS duplicate_pairs (
 CREATE TABLE IF NOT EXISTS score_runs (
   id INTEGER PRIMARY KEY,
   runtime TEXT NOT NULL CHECK (runtime IN ('claude', 'opencode')),
-  model TEXT,
+  -- The model the user chose, replaced by the one the runtime reports using.
+  model TEXT NOT NULL,
+  -- The effort level the user chose; NULL is the runtime's default.
+  effort TEXT,
   lang TEXT NOT NULL CHECK (lang IN ('en', 'ar')),
   jobs INTEGER NOT NULL,
   started_at TEXT NOT NULL,
