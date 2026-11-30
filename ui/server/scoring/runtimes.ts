@@ -10,7 +10,6 @@ export type Runtime = (typeof RUNTIMES)[number];
 
 const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
 const PYTHON = process.platform === "win32" ? "python" : "python3";
-const TIMEOUT_MS = 20 * 60_000;
 // The OpenCode command scoring defines for its run; see opencodeRunner.
 export const OPENCODE_COMMAND = "ksa-score";
 
@@ -33,33 +32,99 @@ export const cliEnv = (extra: Record<string, string> = {}): Record<string, strin
   ...process.env, ...extra, PWD: REPO_ROOT,
 });
 
-// Reads a CLI's JSON-lines stdout. Lines that are not JSON are passed to
-// onEvent and otherwise ignored.
-async function run(cmd: string[], opts: { stdin?: string; env?: Record<string, string>; onEvent?: (l: string) => void }): Promise<{ lines: Line[]; code: number; stderr: string }> {
-  const exe = Bun.which(cmd[0]!) ?? cmd[0]!;
-  const proc = Bun.spawn([exe, ...cmd.slice(1)], {
-    cwd: REPO_ROOT, stdin: opts.stdin === undefined ? "ignore" : new Blob([opts.stdin]), stdout: "pipe", stderr: "pipe",
-    env: cliEnv(opts.env), timeout: TIMEOUT_MS,
-  });
-  const stderr = new Response(proc.stderr).text();
-  const lines: Line[] = [];
+// How long a scoring run may take, and how long opencode may stay silent
+// after the model provider refused a request. Without a retry-after from the
+// provider, opencode retries within 37 s; a longer wait is the provider's
+// retry-after, which for a used-up free quota is hours.
+interface Limits {
+  timeoutMs: number;
+  retryWaitMs: number;
+}
+const LIMITS: Limits = { timeoutMs: 20 * 60_000, retryWaitMs: 2 * 60_000 };
+
+const duration = (ms: number) => (ms >= 60_000 ? `${ms / 60_000} min` : `${ms / 1000} s`);
+
+// Ends a CLI and every process it started. On Windows the CLI is often an npm
+// .cmd shim, and ending the shim alone leaves the real CLI running and the
+// output pipe open.
+function endTree(pid: number) {
+  if (process.platform === "win32") spawnSync("taskkill", ["/T", "/F", "/PID", String(pid)]);
+  else {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {}
+  }
+}
+
+async function eachLine(stream: ReadableStream<Uint8Array>, take: (line: string) => void): Promise<void> {
   let rest = "";
   const decoder = new TextDecoder();
-  const take = (raw: string) => {
-    if (!raw.trim()) return;
-    opts.onEvent?.(raw);
-    try {
-      lines.push(JSON.parse(raw));
-    } catch {}
-  };
-  for await (const chunk of proc.stdout) {
+  for await (const chunk of stream) {
     rest += decoder.decode(chunk, { stream: true });
     const parts = rest.split("\n");
     rest = parts.pop()!;
     parts.forEach(take);
   }
   take(rest);
-  return { lines, code: await proc.exited, stderr: (await stderr).trim() };
+}
+
+// What a CLI's log line says about one session's model requests: the
+// provider refused one (`refused` is its error), or one started (null).
+type ProviderLog = { session: string; refused: string | null };
+
+// Reads a CLI's JSON-lines stdout. Lines that are not JSON are passed to
+// onEvent and otherwise ignored. The run and every process it started are
+// ended, and the run fails, when it outlives limits.timeoutMs, or when a
+// session whose request the provider refused (per `providerLog` over stderr)
+// starts no new request within limits.retryWaitMs.
+async function run(cmd: string[], opts: {
+  limits: Limits; stdin?: string; env?: Record<string, string>; onEvent?: (l: string) => void; providerLog?: (l: string) => ProviderLog | null;
+}): Promise<{ lines: Line[]; code: number; stderr: string[] }> {
+  const env = cliEnv(opts.env);
+  // Bun.which reads the PATH Bun started with unless told otherwise; the CLI
+  // is looked up on the PATH it runs with.
+  const exe = Bun.which(cmd[0]!, { PATH: env.PATH }) ?? cmd[0]!;
+  const proc = Bun.spawn([exe, ...cmd.slice(1)], {
+    cwd: REPO_ROOT, stdin: opts.stdin === undefined ? "ignore" : new Blob([opts.stdin]), stdout: "pipe", stderr: "pipe",
+    env, detached: process.platform !== "win32", // its own process group, so endTree reaches its children
+  });
+  const { timeoutMs, retryWaitMs } = opts.limits;
+  const started = Date.now();
+  const waiting = new Map<string, { error: string; since: number }>(); // refused sessions that have not retried yet
+  let stopped: string | null = null;
+  const watchdog = setInterval(() => {
+    const now = Date.now();
+    const stuck = [...waiting.values()].find((w) => now - w.since > retryWaitMs);
+    if (now - started > timeoutMs) stopped = `did not finish within ${duration(timeoutMs)} and was stopped`;
+    else if (stuck) stopped = `waited over ${duration(retryWaitMs)} to retry the model provider, which answered: ${stuck.error}`;
+    if (stopped) {
+      clearInterval(watchdog);
+      endTree(proc.pid);
+    }
+  }, 250);
+
+  const lines: Line[] = [];
+  const stderr: string[] = [];
+  const errors = eachLine(proc.stderr, (raw) => {
+    if (!raw.trim()) return;
+    const log = opts.providerLog?.(raw);
+    if (log?.refused) waiting.set(log.session, { error: log.refused, since: Date.now() });
+    else if (log) waiting.delete(log.session);
+    stderr.push(raw.trim());
+    if (stderr.length > 50) stderr.shift();
+  });
+  await eachLine(proc.stdout, (raw) => {
+    if (!raw.trim()) return;
+    opts.onEvent?.(raw);
+    try {
+      lines.push(JSON.parse(raw));
+    } catch {}
+  });
+  await errors;
+  const code = await proc.exited;
+  clearInterval(watchdog);
+  if (stopped) throw new Error(`${cmd[0]} ${stopped}`);
+  return { lines, code, stderr };
 }
 
 const tail = (s: string) => s.split("\n").slice(-3).join(" ").slice(0, 300);
@@ -93,12 +158,12 @@ export const claudeArgs = (workDir: string, model: string, effort: string | null
   "--allowedTools", ...CLAUDE_TOOLS,
 ];
 
-export function claudeRunner(): Runner {
+export function claudeRunner(limits = LIMITS): Runner {
   return async ({ template, args, workDir, model, effort, onEvent }) => {
     const { lines, code, stderr } = await run(claudeArgs(workDir, model, effort), {
-      stdin: template.replaceAll("$ARGUMENTS", args), onEvent,
+      limits, stdin: template.replaceAll("$ARGUMENTS", args), onEvent,
     });
-    if (!lines.some((l) => l.type === "result")) throw new Error(`claude exited ${code}: ${tail(stderr) || "no output"}`);
+    if (!lines.some((l) => l.type === "result")) throw new Error(`claude exited ${code}: ${tail(stderr.join("\n")) || "no output"}`);
     return parseClaude(lines);
   };
 }
@@ -140,16 +205,32 @@ export function opencodeConfig(template: string, workDir: string): string {
   });
 }
 
+// --print-logs writes opencode's log to stderr: a provider error and its
+// retry are logged there, while --format json writes neither.
 export const opencodeArgs = (model: string, effort: string | null, args: string): string[] => [
-  "opencode", "run", "--command", OPENCODE_COMMAND, "--format", "json", "-m", model, ...(effort ? ["--variant", effort] : []), args,
+  "opencode", "run", "--command", OPENCODE_COMMAND, "--format", "json", "--print-logs", "-m", model,
+  ...(effort ? ["--variant", effort] : []), args,
 ];
 
-export function opencodeRunner(): Runner {
+// opencode's log lines for a model request that started (message=stream) or
+// that the provider refused (message="stream error"). Title requests
+// (small=true) are left out: no session waits on them.
+const REQUEST = /\bmessage=(?:stream|"stream error")\s.*\bsession\.id=(\S+)\s.*\bsmall=false\b/;
+const REFUSAL = /\bmessage="stream error"\s.*\berror\.error="((?:[^"\\]|\\.)*)"/;
+const opencodeLog = (line: string): ProviderLog | null => {
+  const session = REQUEST.exec(line)?.[1];
+  if (!session) return null;
+  const refusal = REFUSAL.exec(line);
+  return { session, refused: refusal ? refusal[1]!.replaceAll('\\"', '"') || "no message" : null };
+};
+
+export function opencodeRunner(limits = LIMITS): Runner {
   return async ({ template, args, workDir, model, effort, onEvent }) => {
     const { lines, code, stderr } = await run(opencodeArgs(model, effort, args), {
-      env: { OPENCODE_CONFIG_CONTENT: opencodeConfig(template, workDir) }, onEvent,
+      limits, env: { OPENCODE_CONFIG_CONTENT: opencodeConfig(template, workDir) }, onEvent, providerLog: opencodeLog,
     });
-    if (lines.length === 0) throw new Error(`opencode exited ${code}: ${tail(stderr) || "no output"}`);
+    const lastError = stderr.findLast((l) => /\blevel=ERROR\b/.test(l));
+    if (lines.length === 0) throw new Error(`opencode exited ${code}: ${lastError?.slice(0, 300) ?? (tail(stderr.join("\n")) || "no output")}`);
     return parseOpencode(lines, model);
   };
 }
