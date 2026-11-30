@@ -12,15 +12,51 @@ Many people running setup are not technical. Every question you ask, in every pa
 2. One line that starts **What this means for you:** and says what changes for them, including any cost or risk.
 3. The choices, with the recommended one in bold and marked *(recommended)*. Where this file says a choice has no recommendation, say that instead of marking one.
 
-Ask in the language the user writes in. Section 10 gives each of its questions in English and Arabic; use that wording as written.
+Ask in the language the user writes in. "Your level" and Section 10 give each of their questions in English and Arabic; use that wording as written.
+
+Then fit the asking to the level saved in "Your level" (Step 0). The safety content is the same at every level: no level drops a **What this means for you:** line or a warning.
+
+- `new`: one question per message, each in the full shape above. Before running a command, say in plain words what it will do; do not show the command.
+- `comfortable`: one question per message in the full shape. Mention a command only when the user asks how something works.
+- `technical`: compact questions. You may ask several at once as a numbered list, and the user may answer them in one reply. Keep each **What this means for you:** line to one short sentence, and show each command before you run it.
 
 ---
 
 ## Step 0: Welcome & Choose Path
 
-If `$ARGUMENTS` contains `--section <name>`, skip directly to that section in Path C for an update-only flow (`--section inbox` is Section 10). Do not run the path-selection prompt below.
+If `$ARGUMENTS` contains `--section <name>`, skip directly to that section in Path C for an update-only flow (`--section inbox` is Section 10, `--section level` is "Your level" below and asks it even when a level is saved). Do not run the path-selection prompt below. Every other section still reads the saved level for How to Ask.
 
-Otherwise, first check where this working copy would publish to — **before anything is
+### Your level
+
+Ask this first, before anything else in setup, so every later question fits the user. If `profile/preferences.json` already has a `techLevel`, skip the question: say in one line which level is in use and that they can change it any time by telling the AI, then continue with the check below.
+
+> **How much do you already know about computers and tools like this one?**
+> What this means for you: the AI explains things at your level, in this setup and in every chat after it. The app's screens look the same whatever you pick. You can change it any time by telling the AI.
+> - New to this: one step at a time, in plain words, with nothing for you to type
+> - Comfortable with computers: plain words with short reasons, and commands only if you want them
+> - Technical: short answers with real commands and file paths, and you can answer several questions at once
+>
+> There's no right answer here. Pick the one that sounds like you.
+
+> **ما مدى معرفتك بالحاسوب وبأدوات مثل هذه الأداة؟**
+> ماذا يعني هذا لك: يشرح لك الذكاء الاصطناعي الأمور بما يناسب مستواك، في هذا الإعداد وفي كل محادثة بعده. تبقى شاشات التطبيق كما هي مهما اخترت. يمكنك تغيير اختيارك في أي وقت بأن تخبر الذكاء الاصطناعي بذلك.
+> - جديد على هذا: خطوة واحدة في كل مرة، بكلمات بسيطة، ولن تحتاج إلى كتابة أي شيء
+> - معتاد على الحاسوب: كلمات بسيطة مع أسباب قصيرة، والأوامر فقط إذا أردتها
+> - تقني: إجابات مختصرة مع أوامر حقيقية ومسارات الملفات، ويمكنك الإجابة عن عدة أسئلة معًا
+>
+> لا توجد إجابة صحيحة هنا. اختر ما يشبهك.
+
+Save the answer at once as `"techLevel": "new"`, `"comfortable"` or `"technical"` in `profile/preferences.json`. Read the file first if it exists and change only this key; if it does not exist, create it with only this key. If the user does not answer or is unsure, save `"new"`. When Bun and `ui/` are present, run `cd ui && bun run prefs` afterwards, as Section 10 does, and fix the file until it passes. The shape:
+
+```json preferences
+{ "techLevel": "new" }
+```
+
+After `--section level`, stop here: confirm the new level in one line at that level.
+
+### Before the welcome
+
+Next, check where this working copy would publish to — **before any profile data is
 written, not after** (the Step 4 privacy note fires only once every file is already on
 disk, which is too late to inform the decision). Run `git remote get-url origin`; if the
 command fails (no remote, or not a git checkout), skip this check silently. If there is
@@ -372,7 +408,7 @@ This proactive suggestion step helps users discover career paths they might not 
 ### Section 10: Your Job Inbox
 This section sets up the app that checks for jobs and scores them: which AI scores jobs, LinkedIn, the browser, the companies to follow and the schedule. It needs Bun and the `ui/` folder. If `bun --version` fails or `ui/` is missing, tell the user in one line that the job inbox is not installed, and go to Step 3.
 
-**Save each answer as soon as it is given.** Answers go into `profile/preferences.json`. Read the file first if it exists, change only the keys the question names, and keep every other key as it is (the salary and location filters live there too). Use only the keys shown in this section. After each write, run `cd ui && bun run prefs`: it prints the preferences in effect, or lists each problem and exits 1. Fix the file and run it again until it passes; never leave a file that fails. The shape, with placeholders where the user's answers go:
+**Save each answer as soon as it is given.** Answers go into `profile/preferences.json`. Read the file first if it exists, change only the keys the question names, and keep every other key as it is (the salary and location filters and the user's level live there too). Use only the keys shown in this section. After each write, run `cd ui && bun run prefs`: it prints the preferences in effect, or lists each problem and exits 1. Fix the file and run it again until it passes; never leave a file that fails. The shape, with placeholders where the user's answers go:
 
 ```json preferences
 {
@@ -633,7 +669,7 @@ Present a summary:
 > - `.claude/skills/job-application-assistant/07-interview-prep.md` - STAR examples from your experience
 > - `cv/main_example.tex` - Your LaTeX CV template
 > - `.claude/skills/job-scraper/search-queries.md` - Job search queries for `/scrape`
-> - `profile/preferences.json` - Which AI scores jobs, LinkedIn, the browser and the schedule (if Section 10 ran)
+> - `profile/preferences.json` - Your level, and which AI scores jobs, LinkedIn, the browser and the schedule (if Section 10 ran)
 > - `profile/followed_companies.json` - The companies you follow (if you picked any)
 >
 > **Privacy note:** the files above now contain your personal data and are *tracked by git*.
