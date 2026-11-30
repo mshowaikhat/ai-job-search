@@ -21,6 +21,12 @@ $port = if ($env:PORT) { $env:PORT } else { '5180' }
 $url = "http://localhost:$port"
 $lineOpen = $false
 
+# Explorer can hold a PATH from before install.ps1 added Bun, so read the saved one too.
+$env:Path = (@($env:Path -split ';') +
+  @([Environment]::GetEnvironmentVariable('Path', 'User') -split ';') +
+  @([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';') |
+  Where-Object { $_ } | Select-Object -Unique) -join ';'
+
 # Bun.serve listens on IPv4 only, and Windows tries ::1 first for "localhost", so ask 127.0.0.1.
 function Test-Running {
   try { (Invoke-RestMethod "http://127.0.0.1:$port/api/health" -UseBasicParsing -TimeoutSec 2).ok -eq $true } catch { $false }
