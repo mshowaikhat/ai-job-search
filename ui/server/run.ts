@@ -1,0 +1,161 @@
+// The work behind `bun run refresh` and `bun scripts/suggest.ts`, shared with
+// the UI server so a button and a script do the same thing.
+import { existsSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { loadCompanies, type Company, type CompanyList } from "./companies.ts";
+import { companyJobs, open, type Store } from "./db/index.ts";
+import { certainKey } from "./dedup.ts";
+import { followedSource, type CompanyDeps } from "./discover/company.ts";
+import { discover, type DiscoverStart, type Discovery } from "./discover/discover.ts";
+import { climb, systemRunner } from "./fetch/ladder.ts";
+import { LINKEDIN, linkedinSource } from "./linkedin.ts";
+import { loadPreferences, type Preferences } from "./prefs.ts";
+import type { Source } from "./refresh.ts";
+import { DEFAULT_TIMEOUT_S, discoverSources, runSearch } from "./sources.ts";
+import { MAX_AGE_DAYS, seenCandidates, suggest, type Candidate, type SeenPosting, type Suggestion } from "./suggest.ts";
+import { nameKey } from "./text.ts";
+import type { Workspace } from "./workspace.ts";
+
+const LADDER = { runner: systemRunner, maxRung: "headless" } as const;
+
+const atsCli = (repo: string) => join(repo, ".agents", "skills", "ats-search", "cli", "src", "cli.ts");
+
+export function discoverCompany(start: DiscoverStart): Promise<Discovery> {
+  return discover(start, { ...LADDER, sessionPrefix: "discover" });
+}
+
+// Every installed source, with each followed company as its own source
+// `company:<name>`, read the way discovery found. These replace the ats-search
+// portal's own pass over the follow list.
+export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, followed: readonly Company[], timeoutS = DEFAULT_TIMEOUT_S): Source[] {
+  const deps: CompanyDeps = {
+    discover: (start, robotsOverride) => discover(start, { ...LADDER, sessionPrefix: "discover", robotsOverride: robotsOverride ?? undefined }),
+    readReader: (method, window) =>
+      runSearch("ats-search", atsCli(ws.repo), ["--company", method.url, "-q", "", "--jobage", String(window.days)], ws.repo, timeoutS),
+    readList: (url, robotsOverride) => climb(url, { ...LADDER, robotsOverride: robotsOverride ?? undefined }),
+  };
+  return [
+    ...discoverSources(ws.repo, { linkedin: prefs.linkedin, followed, timeoutS }).filter((s) => !(followed.length && s.name === "ats-search")),
+    ...followed.map((c) => followedSource(store, c, deps)),
+  ];
+}
+
+// Why LinkedIn is left out of a refresh, when it is installed but off.
+function linkedinOffNote(ws: Workspace, prefs: Preferences): string | null {
+  return !prefs.linkedin.enabled && existsSync(join(ws.repo, ".agents", "skills", LINKEDIN))
+    ? `${LINKEDIN} is installed but off: LinkedIn's terms and robots.txt disallow the pages it reads. To use it anyway, set "linkedin": { "enabled": true } in ${ws.prefs}.`
+    : null;
+}
+
+export class RunError extends Error {}
+
+export type Planned = { store: Store; prefs: Preferences; sources: Source[] };
+
+// Everything a refresh needs: the user's files read and checked, the DB open,
+// and the sources to run (only `only` when given). Throws RunError with the
+// fix when a file is broken or there is nothing to run.
+export function planRefresh(ws: Workspace, { only, timeoutS = DEFAULT_TIMEOUT_S }: { only?: string; timeoutS?: number } = {}): Planned {
+  const prefs = loadPreferences(ws.prefs);
+  if (!prefs.ok) throw new RunError(`cannot use ${ws.prefs}:\n${prefs.errors.map((e) => `  ${e}`).join("\n")}`);
+  const loaded = loadCompanies(ws.companies, "followed");
+  if (!loaded.ok) throw new RunError(`cannot use ${ws.companies}:\n${loaded.errors.map((e) => `  ${e}`).join("\n")}`);
+  const off = linkedinOffNote(ws, prefs.prefs);
+  if (only === LINKEDIN && off) throw new RunError(off);
+
+  mkdirSync(dirname(ws.db), { recursive: true });
+  const store = open(ws.db, ws.repo);
+  const all = refreshSources(ws, store, prefs.prefs, loaded.companies, timeoutS);
+  const sources = only ? all.filter((s) => s.name === only) : all;
+  if (sources.length === 0) {
+    store.db.close();
+    const found = all.length ? `installed: ${all.map((s) => s.name).join(", ")}` : "none installed under .agents/skills/*/cli";
+    throw new RunError([only ? `no source named ${only} (${found})` : `no job sources: ${found}`, off].filter(Boolean).join("\n"));
+  }
+  return { store, prefs: prefs.prefs, sources };
+}
+
+function companies(path: string, list: CompanyList): Company[] {
+  const loaded = loadCompanies(path, list);
+  if (!loaded.ok) throw new RunError(loaded.errors.join("\n"));
+  return loaded.companies;
+}
+
+// One company is followed when its board URL or any of its names matches.
+function isFollowed(c: Pick<Candidate, "name" | "aliases" | "careersUrl">, followed: readonly Company[]): boolean {
+  const url = (u: string) => u.toLowerCase().replace(/\/+$/, "");
+  const mine = [c.name, ...c.aliases].map(nameKey);
+  return followed.some(
+    (f) => (c.careersUrl !== null && url(f.careersUrl) === url(c.careersUrl)) || [f.name, ...f.aliases].some((n) => mine.includes(nameKey(n))),
+  );
+}
+
+async function readBoards(cli: string, seed: readonly Company[], root: string, timeout: number, checkedAt: string, warn: (line: string) => void): Promise<Candidate[]> {
+  const results = await Promise.all(
+    seed.map((c) => runSearch("ats-search", cli, ["-q", "", "--company", c.careersUrl, "--location", "any"], root, timeout)),
+  );
+  const boards: Candidate[] = [];
+  results.forEach((result, i) => {
+    const c = seed[i]!;
+    if (result.kind === "error") return warn(`${c.name}: error: ${result.message}`);
+    for (const w of result.warnings ?? []) warn(`${c.name}: ! ${w}`);
+    // ats-search has no first-seen date; an undated posting is first seen now.
+    const postings = result.postings.map((p) => ({ title: p.title, location: p.location ?? null, remote: p.remote ?? null, postedAt: p.postedAt ?? null, firstSeen: checkedAt }));
+    boards.push({ ...c, postings, checkedAt });
+  });
+  return boards;
+}
+
+export type SuggestRun = {
+  suggestions: Suggestion[];
+  // Seed companies read without a qualifying posting.
+  notSuggested: string[];
+  candidates: number;
+};
+
+// Companies worth following, best first. Candidates come from every seed
+// company's board (read with the installed ats-search CLI), every company with
+// a job in the jobs DB, and, when LinkedIn is on, every company in LinkedIn's
+// Saudi results. A company known from the seed or follow list shows its board.
+export async function findSuggestions(
+  ws: Workspace,
+  prefs: Preferences,
+  { roles, excludeFollowed, timeoutS = DEFAULT_TIMEOUT_S, warn = () => {} }: { roles: string[]; excludeFollowed: boolean; timeoutS?: number; warn?: (line: string) => void },
+): Promise<SuggestRun> {
+  const followed = companies(ws.companies, "followed");
+  const seed = companies(ws.seed, "seed");
+  const checkedAt = new Date().toISOString();
+
+  const ats = atsCli(ws.repo);
+  const toRead = excludeFollowed ? seed.filter((c) => !isFollowed(c, followed)) : seed;
+  let boards: Candidate[] = [];
+  if (existsSync(ats)) boards = await readBoards(ats, toRead, ws.repo, timeoutS, checkedAt, warn);
+  else warn(`ats-search is not installed (no ${ats}): seed companies are judged only by what LinkedIn and the jobs DB saw.`);
+
+  const seen: SeenPosting[] = [];
+  if (existsSync(ws.db)) {
+    const store = open(ws.db, ws.repo);
+    seen.push(...companyJobs(store));
+    store.db.close();
+  }
+  if (prefs.linkedin.enabled) {
+    const cli = join(ws.repo, ".agents", "skills", LINKEDIN, "cli", "src", "cli.ts");
+    if (!existsSync(cli)) throw new RunError(`LinkedIn is on in preferences but ${LINKEDIN} is not installed: no ${cli}.`);
+    // Location searches only: followed companies are not suggestions.
+    const result = await linkedinSource(cli, ws.repo, timeoutS, { ...prefs.linkedin, followedCompanies: false }, []).run({ days: MAX_AGE_DAYS });
+    if (result.kind === "error") warn(`${LINKEDIN}: error: ${result.message}`);
+    else {
+      for (const w of result.warnings ?? []) warn(`${LINKEDIN}: ! ${w}`);
+      for (const p of result.postings) {
+        if (!p.company) continue;
+        const key = p.vendorKey ?? certainKey(p);
+        seen.push({ key, company: p.company, title: p.title, location: p.location ?? null, remote: p.remote ?? null, postedAt: p.postedAt ?? null, firstSeen: checkedAt, seenAt: checkedAt });
+      }
+    }
+  }
+
+  let candidates = [...boards, ...seenCandidates(seen, [...seed, ...followed], boards)];
+  if (excludeFollowed) candidates = candidates.filter((c) => !isFollowed(c, followed));
+  const suggestions = suggest(candidates, { targetRoles: roles, remoteAllowed: prefs.locations.remote, now: new Date() });
+  const notSuggested = boards.filter((c) => !suggestions.some((s) => s.name === c.name)).map((c) => c.name);
+  return { suggestions, notSuggested, candidates: candidates.length };
+}
