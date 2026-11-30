@@ -13,13 +13,11 @@
 // filter that cannot judge a job (no salary, location or type stated) passes
 // it with a label instead of hiding it.
 import type { Job } from "./db/index.ts";
-import type { EmploymentType, Period, Preferences } from "./prefs.ts";
+import type { Period, Preferences } from "./prefs.ts";
 import { containsPhrase, places } from "./text.ts";
 
-export interface FilterJob extends Pick<Job, "title" | "location" | "salaryMin" | "salaryMax" | "salaryCurrency"> {
-  salaryPeriod?: Period | null;
-  employmentType?: EmploymentType | null;
-}
+export type FilterJob = Pick<Job, "title" | "location" | "salaryMin" | "salaryMax" | "salaryCurrency"> &
+  Partial<Pick<Job, "salaryPeriod" | "employmentType">>;
 
 export type Label = "salary_not_stated" | "salary_not_comparable" | "location_not_stated" | "employment_type_not_stated";
 type Outcome = { pass: true; label?: Label } | { pass: false };

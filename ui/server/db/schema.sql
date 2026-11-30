@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   salary_min INTEGER,
   salary_max INTEGER,
   salary_currency TEXT CHECK (salary_currency IS NULL OR length(salary_currency) = 3),
+  salary_period TEXT CHECK (salary_period IN ('month', 'year')),
+  employment_type TEXT CHECK (employment_type IN ('full_time', 'part_time', 'contract', 'freelance')),
   description TEXT,
   summary TEXT,
   translation TEXT,

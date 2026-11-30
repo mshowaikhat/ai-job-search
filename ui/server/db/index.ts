@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { writeDrafted, type TrackerFields } from "../../scripts/tracker_write.ts";
 import { cleanUrl, type Pair } from "../dedup.ts";
 import { makeKey } from "./job_key.ts";
+import type { EmploymentType, Period } from "../prefs.ts";
 
 const SCHEMA_VERSION = 1;
 const SCHEMA = readFileSync(join(import.meta.dir, "schema.sql"), "utf8");
@@ -59,6 +60,8 @@ export interface JobInput {
   salaryMin?: number | null;
   salaryMax?: number | null;
   salaryCurrency?: string | null;
+  salaryPeriod?: Period | null;
+  employmentType?: EmploymentType | null;
   description?: string | null;
 }
 
@@ -75,6 +78,8 @@ export interface Job {
   salaryMin: number | null;
   salaryMax: number | null;
   salaryCurrency: string | null;
+  salaryPeriod: Period | null;
+  employmentType: EmploymentType | null;
   description: string | null;
   summary: string | null;
   translation: string | null;
@@ -98,13 +103,14 @@ export function upsertJob(store: Store, job: JobInput): string {
     const inserted = db
       .query(
         `INSERT INTO jobs (id, source, url, url_clean, company_id, title, location, posted_at, salary_text,
-           salary_min, salary_max, salary_currency, description, first_seen, last_seen)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+           salary_min, salary_max, salary_currency, salary_period, employment_type, description, first_seen, last_seen)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
       )
       .run(
         id, job.source, job.url, cleanUrl(job.url), job.company ? companyId(store, job.company) : null, job.title,
         job.location ?? null, job.postedAt ?? null, job.salaryText ?? null, job.salaryMin ?? null,
-        job.salaryMax ?? null, job.salaryCurrency ?? null, job.description ?? null, at, at,
+        job.salaryMax ?? null, job.salaryCurrency ?? null, job.salaryPeriod ?? null, job.employmentType ?? null,
+        job.description ?? null, at, at,
       );
     if (inserted.changes === 0) {
       db.query("UPDATE jobs SET last_seen = ? WHERE id = ?").run(at, id);
@@ -121,7 +127,8 @@ export function getJob({ db }: Store, id: string): Job | null {
     .query<Job, [string]>(
       `SELECT j.id, j.source, j.url, j.url_clean AS urlClean, c.name AS company, j.title, j.location,
          j.posted_at AS postedAt, j.salary_text AS salaryText, j.salary_min AS salaryMin, j.salary_max AS salaryMax,
-         j.salary_currency AS salaryCurrency, j.description, j.summary, j.translation,
+         j.salary_currency AS salaryCurrency, j.salary_period AS salaryPeriod,
+         j.employment_type AS employmentType, j.description, j.summary, j.translation,
          j.first_seen AS firstSeen, j.last_seen AS lastSeen
        FROM jobs j LEFT JOIN companies c ON c.id = j.company_id WHERE j.id = ?`,
     )

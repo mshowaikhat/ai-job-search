@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { applyFilters, type FilterJob } from "../server/filters.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
+import { getJob, open, upsertJob } from "../server/db/index.ts";
 
 function prefs(raw: object): Preferences {
   const parsed = parsePreferences(raw);
@@ -127,4 +128,12 @@ test("every failing filter is reported, not just the first", () => {
   });
   const bad = job({ title: "Intern", location: "Jeddah", salaryMin: 4000, salaryCurrency: "SAR", salaryPeriod: "month" });
   expect(applyFilters(bad, strict)).toEqual({ passed: false, failed: ["salary", "location", "title_terms"], labels: [] });
+});
+
+test("a stored job keeps the fields the filters read", () => {
+  const store = open(":memory:");
+  const id = upsertJob(store, { source: "test", url: "https://example.com/jobs/1", company: "Acme", title: "Data Analyst",
+    location: "Riyadh", salaryMin: 9000, salaryCurrency: "SAR", salaryPeriod: "month", employmentType: "part_time" });
+  const filters = prefs({ salaryMin: { amount: 15000, currency: "SAR", period: "month" }, employmentTypes: ["full_time"] });
+  expect(applyFilters(getJob(store, id)!, filters).failed).toEqual(["salary", "employment_type"]);
 });
