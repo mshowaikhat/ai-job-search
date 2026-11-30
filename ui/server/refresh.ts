@@ -21,6 +21,9 @@ export type SourceResult = { kind: "ok"; postings: JobInput[]; warnings?: string
 export interface Source {
   name: string;
   run(window: Window): Promise<SourceResult>;
+  // Looks for the source again after a run that needs attention. True when it
+  // found a different way to read it, and the run is then tried once more.
+  rediscover?(): Promise<boolean>;
 }
 
 export const DAY_OVERRIDES = [7, 14, 30] as const;
@@ -57,7 +60,7 @@ export function needsAttention(runs: readonly SourceRun[]): boolean {
 
 // `likelyPairs` counts the pairs this run queued for the user.
 type Outcome = ({ outcome: "ok"; likelyPairs: number; warnings: string[] } & RunCounts) | { outcome: "error"; error: string };
-export type RunReport = { source: string; window: Window; needsAttention: boolean } & Outcome;
+export type RunReport = { source: string; window: Window; needsAttention: boolean; rediscovered: boolean } & Outcome;
 
 function storePostings(store: Store, postings: readonly JobInput[], prefs: Preferences): RunCounts & { likelyPairs: number } {
   const seen = new Set<string>();
@@ -96,10 +99,18 @@ async function fetchAndStore(store: Store, source: Source, window: Window, prefs
 export async function refreshSource(
   store: Store, source: Source, prefs: Preferences, { days, now = new Date() }: { days?: DaysOverride; now?: Date } = {},
 ): Promise<RunReport> {
-  const lastSuccess = sourceRuns(store, source.name).findLast(isOk);
+  const earlier = sourceRuns(store, source.name);
+  const lastSuccess = earlier.findLast(isOk);
   const window = windowFor(lastSuccess ? new Date(lastSuccess.startedAt) : null, now, days);
   const runId = startRun(store, source.name);
-  const outcome = await fetchAndStore(store, source, window, prefs);
+  let outcome = await fetchAndStore(store, source, window, prefs);
+  let rediscovered = false;
+  // A broken source gets one more look before it is flagged: neither attempt
+  // stored anything, since an error or an empty run stores no postings.
+  if (source.rediscover && needsAttention([...earlier, { id: runId, source: source.name, startedAt: "", ...outcome }])) {
+    rediscovered = await source.rediscover().catch(() => false);
+    if (rediscovered) outcome = await fetchAndStore(store, source, window, prefs);
+  }
   finishRun(store, runId, outcome);
-  return { source: source.name, window, needsAttention: needsAttention(sourceRuns(store, source.name)), ...outcome };
+  return { source: source.name, window, needsAttention: needsAttention(sourceRuns(store, source.name)), rediscovered, ...outcome };
 }

@@ -113,6 +113,25 @@ CREATE TABLE IF NOT EXISTS source_runs (
 );
 CREATE INDEX IF NOT EXISTS source_runs_source ON source_runs(source, id);
 
+-- How refresh reads a followed company, as careers discovery last found it
+-- (ui/server/discover/). kind 'reader': an ats-search reader, its board, and a
+-- careers URL the reader detects. 'list': a page of job links read through the
+-- ladder; vendor names an ATS with no reader, if any. 'none': nothing found.
+-- start_url is where discovery began and where it begins again. trail is the
+-- JSON list of pages it looked at.
+CREATE TABLE IF NOT EXISTS company_sources (
+  company_id INTEGER PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
+  start_url TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('reader', 'list', 'none')),
+  vendor TEXT,
+  board TEXT,
+  url TEXT,
+  found_at TEXT NOT NULL,
+  trail TEXT NOT NULL CHECK (json_valid(trail)),
+  CHECK ((kind = 'reader') = (board IS NOT NULL AND vendor IS NOT NULL)),
+  CHECK ((kind = 'none') = (url IS NULL))
+);
+
 -- answer is NULL while the pair waits for the user's "Same job?" answer.
 CREATE TABLE IF NOT EXISTS duplicate_pairs (
   job_a TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,

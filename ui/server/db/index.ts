@@ -7,6 +7,8 @@ import { certainKey, cleanUrl, type CompanyAlias, type DedupJob, type Pair } fro
 import type { FilterName, Label } from "../filters.ts";
 import { makeKey } from "./job_key.ts";
 import type { EmploymentType, Period } from "../prefs.ts";
+import type { Method } from "../discover/ats.ts";
+import type { TrailStep } from "../discover/discover.ts";
 
 const SCHEMA_VERSION = 1;
 const SCHEMA = readFileSync(join(import.meta.dir, "schema.sql"), "utf8");
@@ -316,4 +318,36 @@ export function sourceRuns({ db }: Store, source: string): SourceRun[] {
       if (outcome === "error") return { ...base, outcome, error: error ?? "" };
       return { ...base, outcome };
     });
+}
+
+export type CompanySource = { startUrl: string; method: Method; foundAt: string; trail: TrailStep[] };
+
+export function getCompanySource({ db }: Store, company: string): CompanySource | null {
+  type Row = { startUrl: string; kind: Method["kind"]; vendor: string | null; board: string | null; url: string | null; foundAt: string; trail: string };
+  const row = db
+    .query<Row, [string]>(
+      `SELECT s.start_url AS startUrl, s.kind, s.vendor, s.board, s.url, s.found_at AS foundAt, s.trail
+       FROM company_sources s JOIN companies c ON c.id = s.company_id WHERE c.name = ?`,
+    )
+    .get(company);
+  if (!row) return null;
+  // The table's CHECKs guarantee the fields each kind needs.
+  const method: Method =
+    row.kind === "reader" ? { kind: "reader", vendor: row.vendor!, board: row.board!, url: row.url! }
+    : row.kind === "list" ? { kind: "list", url: row.url!, vendor: row.vendor }
+    : { kind: "none" };
+  return { startUrl: row.startUrl, method, foundAt: row.foundAt, trail: JSON.parse(row.trail) as TrailStep[] };
+}
+
+export function setCompanySource(store: Store, company: string, { startUrl, method, trail }: Omit<CompanySource, "foundAt">): void {
+  const vendor = method.kind === "none" ? null : method.vendor;
+  const board = method.kind === "reader" ? method.board : null;
+  const url = method.kind === "none" ? null : method.url;
+  store.db
+    .query(
+      `INSERT INTO company_sources (company_id, start_url, kind, vendor, board, url, found_at, trail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (company_id) DO UPDATE SET start_url = excluded.start_url, kind = excluded.kind, vendor = excluded.vendor,
+         board = excluded.board, url = excluded.url, found_at = excluded.found_at, trail = excluded.trail`,
+    )
+    .run(companyId(store, company), startUrl, method.kind, vendor, board, url, now(), JSON.stringify(trail));
 }
