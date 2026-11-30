@@ -3,10 +3,10 @@
 // from anywhere else, and carries refresh progress.
 import type { QueryClient } from "@tanstack/react-query";
 import type {
-  ApiErrorBody, ApiErrorCode, CompanySuggestion, FollowedCompany, LiveEvent, RefreshRun, Status,
+  ApiErrorBody, ApiErrorCode, CompanySuggestion, Followed, FollowedCompany, LiveEvent, RefreshRun, Status,
 } from "../../server/api.ts";
 
-export type { CompanySuggestion, FollowedCompany, RefreshRun, Status };
+export type { CompanySuggestion, Followed, FollowedCompany, RefreshRun, Status };
 
 export class ApiError extends Error {
   constructor(readonly code: ApiErrorCode | "offline", message: string) {
@@ -34,6 +34,12 @@ export const STATUS_KEY = ["status"] as const;
 
 export function getStatus(): Promise<Status> {
   return call<Status>("/status");
+}
+
+export const COMPANIES_KEY = ["companies"] as const;
+
+export function getCompanies(): Promise<Followed[]> {
+  return call<Followed[]>("/companies");
 }
 
 export function suggestCompanies(): Promise<CompanySuggestion[]> {

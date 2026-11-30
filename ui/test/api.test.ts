@@ -82,6 +82,17 @@ test("status counts followed companies, new jobs that passed the filters, the la
   expect(body.refresh).toBeNull();
 });
 
+test("the follow list comes back as names and careers links, a nameless company under its careers host", async () => {
+  const { json, post } = setup();
+  await post("/companies", { query: "https://careers.sample.sa/jobs" });
+  const { status, body } = await json<{ name: string; careersUrl: string }[]>("/companies");
+  expect(status).toBe(200);
+  expect(body).toEqual([
+    { name: FIXTURE_COMPANY.name, careersUrl: FIXTURE_COMPANY.careers_url },
+    { name: "careers.sample.sa", careersUrl: "https://careers.sample.sa/jobs" },
+  ]);
+});
+
 test("a broken follow list is refused with a code the UI words, not a crash", async () => {
   const { ws, json, post } = setup();
   await Bun.write(ws.companies, "[{ not json");

@@ -44,6 +44,8 @@ export type Status = {
 
 export type CompanySuggestion = Omit<Suggestion, "evidence">;
 
+// A company on the follow list, as the Companies screen lists it.
+export type Followed = { name: string; careersUrl: string };
 export type FollowedCompany = { name: string; careersUrl: string; added: boolean; found: Method["kind"] };
 
 // `code` names an error the UI words itself; `error` is the detail for logs.
@@ -173,6 +175,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       refresh,
     });
   });
+
+  app.get("/companies", (c) => c.json<Followed[]>(followed().map(({ name, careersUrl }) => ({ name, careersUrl }))));
 
   app.post("/refresh", (c) => c.json<RefreshRun>(startRefresh(), 202));
 
