@@ -3,6 +3,7 @@ import { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeDrafted, type TrackerFields } from "../../scripts/tracker_write.ts";
+import { cleanUrl } from "../dedup.ts";
 import { makeKey } from "./job_key.ts";
 
 const SCHEMA_VERSION = 1;
@@ -82,15 +83,6 @@ export interface Job {
 }
 
 const now = () => new Date().toISOString();
-
-// Drops the fragment, utm_* parameters and a trailing slash. Throws on a URL
-// that does not parse.
-function cleanUrl(raw: string): string {
-  const url = new URL(raw.trim());
-  url.hash = "";
-  for (const key of [...url.searchParams.keys()]) if (/^utm_/i.test(key)) url.searchParams.delete(key);
-  return url.toString().replace(/\/+$/, "");
-}
 
 function companyId({ db }: Store, name: string): number {
   db.query("INSERT INTO companies (name) VALUES (?) ON CONFLICT (name) DO NOTHING").run(name);
