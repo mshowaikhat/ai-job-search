@@ -20,7 +20,7 @@ export type RungLinks = { rung: Rung; outcome: Outcome; links: ReadonlySet<strin
 
 export type RungDiff = { rung: Rung; outcome: Outcome; size: number; only: string[]; missing: number };
 
-// compared: the rungs robots.txt let try. distance: 1 - |all| / |union| over them.
+// rungs: those robots.txt let try; excluded: the rest. distance: 1 - inAll / union over rungs.
 export type SiteDiff = { site: Site; rungs: RungDiff[]; excluded: RungLinks[]; union: number; inAll: number; distance: number };
 
 export const DEFAULT_MAX_DISTANCE = 0.2;
