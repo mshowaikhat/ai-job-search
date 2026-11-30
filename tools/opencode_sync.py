@@ -105,9 +105,8 @@ def stale(root: Path) -> list[str]:
         for p, text in files.items()
         if not p.exists() or p.read_text(encoding="utf-8") != text
     ]
-    agents_dir = root / ".opencode" / "agents"
-    extra = set(agents_dir.glob("*.md")) - set(files) if agents_dir.exists() else set()
-    problems += [f"{p.relative_to(root).as_posix()} has no source in .claude/agents/" for p in sorted(extra)]
+    extra = set((root / ".opencode" / "agents").glob("*.md")) - set(files)
+    problems +=[f"{p.relative_to(root).as_posix()} has no source in .claude/agents/" for p in sorted(extra)]
     return problems
 
 
