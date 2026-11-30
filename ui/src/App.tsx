@@ -5,7 +5,7 @@ import { toaster } from "./components/actions.ts";
 import { GlassIconLink } from "./components/glass.tsx";
 import { Icon } from "./components/icons.tsx";
 import { RefreshButton, RefreshStatus } from "./components/Refresh.tsx";
-import { AddCompany, ScreenBody } from "./components/Screens.tsx";
+import { AddCompany, hasNoSources, ScreenBody } from "./components/Screens.tsx";
 import { getStatus, STATUS_KEY } from "./lib/api.ts";
 import { formatNumber } from "./lib/format.ts";
 import { useLang } from "./lib/i18n.tsx";
@@ -60,6 +60,8 @@ export function App() {
 
   const newJobs = status?.newJobs ?? 0;
   const onInbox = screen.id === "inbox";
+  // With nothing to check, Inbox offers following companies, not a check or its schedule.
+  const checks = onInbox && !hasNoSources(status);
 
   const link = (s: Screen, label: keyof typeof LABEL) => {
     const current = s.id === screen.id;
@@ -100,7 +102,7 @@ export function App() {
           ))}
           <li aria-hidden="true" className="flex-1 max-md:hidden" />
           {/* Space, not a rule, sets the screen's own controls apart from Settings. */}
-          {onInbox && (
+          {checks && (
             <li className="flex min-w-0 items-center gap-1 max-md:hidden md:me-3">
               <RefreshStatus status={status} className="hidden max-h-[1lh] min-w-0 justify-end overflow-hidden px-3 xl:flex" />
               <RefreshButton look="bar" />
@@ -114,7 +116,7 @@ export function App() {
           <li className="max-md:hidden">{link(SETTINGS, "2xl")}</li>
         </ul>
       </nav>
-      <div data-surface="bar" data-progressive="top" aria-hidden="true" className="progressive-top pointer-events-none fixed inset-x-0 top-0 z-5 h-32 max-md:hidden" />
+      <div data-surface="bar" data-progressive="top" aria-hidden="true" className="progressive-top pointer-events-none fixed inset-x-0 top-0 z-5 h-[calc(3rem+env(safe-area-inset-top))] md:h-32" />
 
       <main data-screen={screen.id} className="mx-auto flex max-w-360 flex-col gap-8 px-5 pt-7 pb-36 md:px-6 md:pt-26 md:pb-16">
         <header className="flex flex-col gap-0.5 px-1">
@@ -123,14 +125,14 @@ export function App() {
               {title}
             </h1>
             <div className="flex gap-2 md:hidden">
-              {onInbox && <RefreshButton look="glass" />}
+              {checks && <RefreshButton look="glass" />}
               {screen.id === "companies" && !barOnTop && <AddCompany look="glass" />}
               <GlassIconLink href={SETTINGS.path} label={t(`nav.${SETTINGS.id}`)} current={SETTINGS.id === screen.id} onClick={(e) => go(e, SETTINGS.path)}>
                 <Icon name={SETTINGS.icon} filled={SETTINGS.id === screen.id} />
               </GlassIconLink>
             </div>
           </div>
-          {onInbox && <RefreshStatus status={status} className="flex xl:hidden" />}
+          {checks && <RefreshStatus status={status} className="flex xl:hidden" />}
         </header>
 
         <ScreenBody id={screen.id} {...loaded} go={go} />

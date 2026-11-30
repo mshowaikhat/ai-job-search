@@ -58,12 +58,13 @@ body {
     scale var(--dur-press) var(--ease-out),
     background-color var(--dur-fast) var(--ease-hover);
 
-  &:active {
+  /* A key press (Space on a focused button) stays instant, and an unavailable button does not answer at all. */
+  &:active:not(:focus-visible, [data-disabled], [aria-disabled="true"]) {
     scale: var(--press-scale);
   }
 
   @media (prefers-reduced-motion: reduce) {
-    &:active {
+    &:active:not(:focus-visible, [data-disabled], [aria-disabled="true"]) {
       scale: 1;
     }
   }
@@ -185,10 +186,22 @@ body {
 }
 
 @layer components {
+  /* The dialog scales; its glass panel fades. Opacity on the dialog itself would make it the backdrop root, and
+     the panel's blur would only appear once the fade ended. */
   .dialog-sheet {
-    transition:
-      opacity var(--dur-slow) var(--ease-out),
-      scale var(--dur-slow) var(--ease-out);
+    transition: scale var(--dur-slow) var(--ease-out);
+  }
+
+  .dialog-sheet > [data-surface="sheet"] {
+    transition: opacity var(--dur-slow) var(--ease-out);
+  }
+
+  .dialog-sheet[data-presentation="dialog"]:is([data-starting-style], [data-ending-style]) > [data-surface="sheet"] {
+    opacity: 0;
+  }
+
+  .dialog-sheet[data-ending-style] > [data-surface="sheet"] {
+    transition-duration: var(--dur-fast);
   }
 
   .dialog-sheet[data-presentation="dialog"] {
@@ -200,7 +213,6 @@ body {
   }
 
   .dialog-sheet[data-presentation="dialog"]:is([data-starting-style], [data-ending-style]) {
-    opacity: 0;
     scale: 0.96;
   }
 
@@ -295,11 +307,15 @@ body {
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .dialog-sheet,
+    .dialog-sheet > [data-surface="sheet"],
     .dialog-backdrop,
     .toast {
       transition-property: opacity;
       transition-duration: var(--dur-fast);
+    }
+
+    .dialog-sheet {
+      transition-property: none;
     }
 
     .dialog-sheet[data-presentation="dialog"]:is([data-starting-style], [data-ending-style]) {

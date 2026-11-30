@@ -207,8 +207,8 @@ function CompanyRow({ company: c }: { company: Followed }) {
         <span className="text-row leading-(--lh-name) font-semibold break-words">
           <bdi>{c.name}</bdi>
         </span>
-        <span dir="ltr" className="truncate text-start text-meta text-text-muted">
-          {URL.canParse(c.careersUrl) ? new URL(c.careersUrl).host : c.careersUrl}
+        <span className="truncate text-meta text-text-muted">
+          <bdi dir="ltr">{URL.canParse(c.careersUrl) ? new URL(c.careersUrl).host : c.careersUrl}</bdi>
         </span>
       </span>
     </li>

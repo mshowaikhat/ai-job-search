@@ -165,7 +165,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           if (screen.id === "settings" ? language.length === 0 : language.length > 0) {
             problems.push({ where: name, rule: "language-control", detail: screen.id === "settings" ? "Settings shows no language control" : `language is changed only in Settings, but this screen has ${language.join(", ")}` });
           }
-          if (screen.id === "inbox" && (scenario === "normal" || scenario === "empty")) {
+          if (screen.id === "inbox" && scenario === "normal") {
             const shown = await evalJson<{ inBar: boolean; underTitle: boolean; lines: number; boxed: boolean }[]>(ab, STATUS_JS);
             const want = viewport.width >= STATUS_BAR_PX ? { inBar: true, underTitle: false } : { inBar: false, underTitle: true };
             const ok = shown.length === 1 && shown[0]!.inBar === want.inBar && shown[0]!.underTitle === want.underTitle && shown[0]!.lines === 1 && !shown[0]!.boxed;
