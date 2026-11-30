@@ -1,0 +1,70 @@
+import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { discoverSources, parseSearchOutput } from "../server/sources.ts";
+
+// The shape ats-search's `search --format json` prints.
+const OUTPUT = {
+  meta: {
+    count: 3,
+    total: 3,
+    page: 1,
+    companies: [
+      { company: "Tamara", status: "ok", vendor: "greenhouse", board: "tamara", count: 1 },
+      { company: "stc", status: "ok", vendor: "successfactors", board: "careers.stc.com.sa/stc", count: 1 },
+      { company: "Foodics", status: "fetch_error", vendor: "workable", board: "foodics", error: "HTTP 503" },
+    ],
+  },
+  results: [
+    {
+      id: "greenhouse:tamara:5047640101", title: "Data Analyst", company: "Tamara", location: "Riyadh, Saudi Arabia",
+      date: "2026-11-28", url: "https://job-boards.eu.greenhouse.io/tamara/jobs/5047640101", vendor: "greenhouse",
+      job_id: "5047640101", remote: false, employment_type: null,
+    },
+    {
+      id: "successfactors:careers.stc.com.sa/stc:857465923", title: "محلل بيانات", company: "stc", location: "Saudi Arabia",
+      date: null, url: "https://careers.stc.com.sa/job/Riyadh-Analyst/857465923/", vendor: "successfactors",
+      job_id: "857465923", remote: false, employment_type: "full_time",
+    },
+    { id: "greenhouse:tamara:1", title: "", url: "https://job-boards.eu.greenhouse.io/tamara/jobs/1", vendor: "greenhouse", job_id: "1" },
+  ],
+};
+
+test("search JSON maps to jobs, carrying a certain key from the vendor's job id", () => {
+  const result = parseSearchOutput("ats-search", JSON.stringify(OUTPUT));
+  expect(result).toEqual({
+    kind: "ok",
+    postings: [
+      {
+        source: "ats-search", url: OUTPUT.results[0]!.url, title: "Data Analyst", company: "Tamara",
+        location: "Riyadh, Saudi Arabia", postedAt: "2026-11-28", employmentType: null, vendorKey: "greenhouse:5047640101",
+      },
+      {
+        source: "ats-search", url: OUTPUT.results[1]!.url, title: "محلل بيانات", company: "stc", location: "Saudi Arabia",
+        postedAt: null, employmentType: "full_time", vendorKey: "successfactors:stc/857465923",
+      },
+    ],
+    warnings: ["Foodics: fetch_error (HTTP 503)", "1 result without a title or URL dropped"],
+  });
+});
+
+test("output that is not the search contract is an error, not an empty run", () => {
+  expect(parseSearchOutput("x", "No results.")).toMatchObject({ kind: "error" });
+  expect(parseSearchOutput("x", JSON.stringify({ meta: {} }))).toEqual({ kind: "error", message: "search JSON has no results list" });
+});
+
+test("every .agents/skills/*/cli/src/cli.ts is a source named after its skill", () => {
+  const root = mkdtempSync(join(tmpdir(), "ksa-sources-"));
+  try {
+    for (const skill of ["linkedin-search", "ats-search"]) {
+      mkdirSync(join(root, ".agents", "skills", skill, "cli", "src"), { recursive: true });
+      writeFileSync(join(root, ".agents", "skills", skill, "cli", "src", "cli.ts"), "");
+    }
+    mkdirSync(join(root, ".agents", "skills", "notes"), { recursive: true });
+    expect(discoverSources(root).map((s) => s.name)).toEqual(["ats-search", "linkedin-search"]);
+    expect(discoverSources(join(root, "nowhere"))).toEqual([]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

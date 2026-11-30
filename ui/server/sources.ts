@@ -1,0 +1,113 @@
+// The job sources a refresh runs: every portal CLI installed under
+// .agents/skills/*/cli, each run as `search` over the whole window.
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import type { JobInput } from "./db/index.ts";
+import { portalKey } from "./dedup.ts";
+import { EMPLOYMENT_TYPES, type EmploymentType } from "./prefs.ts";
+import type { Source, SourceResult } from "./refresh.ts";
+
+type Obj = Record<string, unknown>;
+const isObject = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
+
+function validUrl(raw: string | null): string | null {
+  if (!raw) return null;
+  try {
+    return new URL(raw).protocol.startsWith("http") ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+// The portal id is `<vendor>:<board>:<job_id>`; the board may hold anything but the two ends.
+function vendorKey(url: string, r: Obj): string | null {
+  const [id, vendor, jobId] = [text(r.id), text(r.vendor), text(r.job_id)];
+  if (!id || !vendor || !jobId || !id.startsWith(`${vendor}:`) || !id.endsWith(`:${jobId}`)) return null;
+  const board = id.slice(vendor.length + 1, -(jobId.length + 1));
+  return board ? portalKey(url, vendor, board, jobId) : null;
+}
+
+function toJob(source: string, r: unknown): JobInput | null {
+  if (!isObject(r)) return null;
+  const title = text(r.title);
+  const url = validUrl(text(r.url));
+  if (!title || !url) return null;
+  const date = text(r.date);
+  const type = text(r.employment_type);
+  return {
+    source,
+    url,
+    title,
+    company: text(r.company),
+    location: text(r.location),
+    postedAt: date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null,
+    employmentType: EMPLOYMENT_TYPES.includes(type as EmploymentType) ? (type as EmploymentType) : null,
+    vendorKey: vendorKey(url, r),
+  };
+}
+
+// Parses `search --format json` output: `{ meta: { companies: [{ company, status, error? }] }, results: [...] }`.
+// A result without a title or a web URL is dropped and named in a warning.
+export function parseSearchOutput(source: string, stdout: string): SourceResult {
+  let body: unknown;
+  try {
+    body = JSON.parse(stdout);
+  } catch {
+    return { kind: "error", message: `search printed something other than JSON: ${stdout.slice(0, 200)}` };
+  }
+  if (!isObject(body) || !Array.isArray(body.results)) return { kind: "error", message: "search JSON has no results list" };
+  const postings: JobInput[] = [];
+  let dropped = 0;
+  for (const r of body.results) {
+    const job = toJob(source, r);
+    if (job) postings.push(job);
+    else dropped++;
+  }
+  const companies = isObject(body.meta) && Array.isArray(body.meta.companies) ? body.meta.companies.filter(isObject) : [];
+  const warnings = companies
+    .filter((c) => c.status !== "ok")
+    .map((c) => `${text(c.company) ?? "a company"}: ${text(c.status) ?? "unknown status"}${text(c.error) ? ` (${text(c.error)})` : ""}`);
+  if (dropped) warnings.push(`${dropped} result${dropped === 1 ? "" : "s"} without a title or URL dropped`);
+  return { kind: "ok", postings, warnings };
+}
+
+// Portal CLIs print `{ "error": "...", "code": "..." }` on stderr when they fail.
+function cliError(stderr: string, code: number): string {
+  const last = stderr.trim().split("\n").at(-1) ?? "";
+  try {
+    const parsed: unknown = JSON.parse(last);
+    if (isObject(parsed) && text(parsed.error)) return `${text(parsed.error)}${text(parsed.code) ? ` [${text(parsed.code)}]` : ""}`;
+  } catch {}
+  return `search exited ${code}${last ? `: ${last.slice(0, 200)}` : ""}`;
+}
+
+// `-q ""` lists every posting and `--jobage` bounds it to the window. The
+// portal's own default location filter (Saudi Arabia, remote, or no location)
+// stays on. The CLI runs from `root`, where it finds profile/.
+function portalSource(name: string, cli: string, root: string): Source {
+  return {
+    name,
+    async run({ days }) {
+      const proc = Bun.spawn([process.execPath, "run", cli, "search", "-q", "", "--jobage", String(days), "--format", "json"], {
+        cwd: root,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      return code === 0 ? parseSearchOutput(name, stdout) : { kind: "error", message: cliError(stderr, code) };
+    },
+  };
+}
+
+// One source per `.agents/skills/<name>/cli/src/cli.ts` under `root`, named
+// after its skill, in name order.
+export function discoverSources(root: string): Source[] {
+  const skills = join(root, ".agents", "skills");
+  if (!existsSync(skills)) return [];
+  return readdirSync(skills, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && existsSync(join(skills, d.name, "cli", "src", "cli.ts")))
+    .map((d) => d.name)
+    .sort()
+    .map((name) => portalSource(name, join(skills, name, "cli", "src", "cli.ts"), root));
+}

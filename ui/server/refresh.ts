@@ -1,0 +1,105 @@
+// Refresh: runs one job source, stores what it found, and records the run.
+// No AI: hard filters and dedup are code, and a broken source is flagged
+// rather than failing silently.
+import {
+  addLikelyPairs, answeredPairs, companyAliases, dedupJobs, finishRun, getJob, setFilterResult, sourceRuns, startRun, upsertJob,
+  type JobInput, type RunCounts, type SourceRun, type Store,
+} from "./db/index.ts";
+import { likelyDuplicates } from "./dedup.ts";
+import { applyFilters } from "./filters.ts";
+import type { Preferences } from "./prefs.ts";
+
+// How far back a source is asked to look.
+export interface Window {
+  days: number;
+}
+
+// `warnings` name parts of the source that failed while the rest worked,
+// such as one company's board.
+export type SourceResult = { kind: "ok"; postings: JobInput[]; warnings?: string[] } | { kind: "error"; message: string };
+
+export interface Source {
+  name: string;
+  run(window: Window): Promise<SourceResult>;
+}
+
+export const DAY_OVERRIDES = [7, 14, 30] as const;
+export type DaysOverride = (typeof DAY_OVERRIDES)[number];
+
+const DAY_MS = 86_400_000;
+const OVERLAP_DAYS = 2;
+const MIN_DAYS = 2;
+const MAX_DAYS = 30;
+const FIRST_RUN_DAYS = 14;
+
+// From the last successful run, with two days of overlap, kept between 2 and
+// 30 days. 14 days when the source never succeeded. A posting with no date is
+// judged by when it was first seen: it is new once, then merges.
+export function windowFor(lastSuccess: Date | null, now: Date, override?: DaysOverride): Window {
+  if (override) return { days: override };
+  if (!lastSuccess) return { days: FIRST_RUN_DAYS };
+  const days = Math.ceil((now.getTime() - lastSuccess.getTime()) / DAY_MS) + OVERLAP_DAYS;
+  return { days: Math.min(MAX_DAYS, Math.max(MIN_DAYS, days)) };
+}
+
+const isOk = (run: SourceRun): run is Extract<SourceRun, { outcome: "ok" }> => run.outcome === "ok";
+
+// True when the last finished run errored, or found nothing where the
+// successful run before it found something. `runs` is oldest first.
+export function needsAttention(runs: readonly SourceRun[]): boolean {
+  const finished = runs.filter((r) => r.outcome !== null);
+  const last = finished.at(-1);
+  if (!last) return false;
+  if (last.outcome === "error") return true;
+  const previous = finished.slice(0, -1).findLast(isOk);
+  return isOk(last) && last.fetched === 0 && previous !== undefined && previous.fetched > 0;
+}
+
+// `likelyPairs` counts the pairs this run queued for the user.
+type Outcome = ({ outcome: "ok"; likelyPairs: number; warnings: string[] } & RunCounts) | { outcome: "error"; error: string };
+export type RunReport = { source: string; window: Window; needsAttention: boolean } & Outcome;
+
+function storePostings(store: Store, postings: readonly JobInput[], prefs: Preferences): RunCounts & { likelyPairs: number } {
+  const seen = new Set<string>();
+  const counts = { fetched: postings.length, new: 0, merged: 0, hidden: 0 };
+  for (const posting of postings) {
+    const { id, created } = upsertJob(store, posting);
+    seen.add(id);
+    if (!created) {
+      counts.merged++;
+      continue;
+    }
+    counts.new++;
+    const verdict = applyFilters(getJob(store, id)!, prefs);
+    setFilterResult(store, id, verdict);
+    if (!verdict.passed) counts.hidden++;
+  }
+  // Likely pairs form only within one company, so pairing every stored job
+  // and keeping the pairs that touch this run covers the company's older jobs.
+  const pairs = likelyDuplicates(dedupJobs(store), companyAliases(store), answeredPairs(store))
+    .filter(([a, b]) => seen.has(a) || seen.has(b));
+  return { ...counts, likelyPairs: addLikelyPairs(store, pairs) };
+}
+
+async function fetchAndStore(store: Store, source: Source, window: Window, prefs: Preferences): Promise<Outcome> {
+  try {
+    const result = await source.run(window);
+    if (result.kind === "error") return { outcome: "error", error: result.message };
+    // One transaction: a posting that fails to store leaves no half-run behind.
+    const stored = store.db.transaction(() => storePostings(store, result.postings, prefs))();
+    return { outcome: "ok", warnings: result.warnings ?? [], ...stored };
+  } catch (err) {
+    return { outcome: "error", error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function refreshSource(
+  store: Store, source: Source, prefs: Preferences, { days, now = new Date() }: { days?: DaysOverride; now?: Date } = {},
+): Promise<RunReport> {
+  const lastSuccess = sourceRuns(store, source.name).findLast(isOk);
+  const window = windowFor(lastSuccess ? new Date(lastSuccess.startedAt) : null, now, days);
+  const runId = startRun(store, source.name);
+  const outcome = await fetchAndStore(store, source, window, prefs);
+  finishRun(store, runId, outcome);
+  return { source: source.name, window, needsAttention: needsAttention(sourceRuns(store, source.name)), ...outcome };
+}

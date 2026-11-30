@@ -36,9 +36,22 @@ CREATE TABLE IF NOT EXISTS jobs (
   translation TEXT,
   first_seen TEXT NOT NULL,
   last_seen TEXT NOT NULL,
+  -- dedup.ts's certainKey, or the source's own vendor key. Two rows with one
+  -- key are one posting; upsertJob merges on it.
+  certain_key TEXT,
   CHECK (salary_min IS NULL OR salary_max IS NULL OR salary_min <= salary_max)
 );
 CREATE INDEX IF NOT EXISTS jobs_url_clean ON jobs(url_clean);
+CREATE INDEX IF NOT EXISTS jobs_certain_key ON jobs(certain_key);
+
+-- The refresh's hard-filter verdict for a job. A job with a `failed` row is
+-- hidden; `label` rows name what an active filter could not judge.
+CREATE TABLE IF NOT EXISTS filter_results (
+  job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('failed', 'label')),
+  PRIMARY KEY (job_id, name)
+);
 
 -- A row exists only while the job is pre-application.
 CREATE TABLE IF NOT EXISTS job_status (
@@ -90,9 +103,16 @@ CREATE TABLE IF NOT EXISTS source_runs (
   started_at TEXT NOT NULL,
   finished_at TEXT,
   outcome TEXT CHECK (outcome IN ('ok', 'error')),
-  error TEXT
+  error TEXT,
+  -- Set when outcome is 'ok'.
+  fetched INTEGER,
+  new INTEGER,
+  merged INTEGER,
+  hidden INTEGER
 );
+CREATE INDEX IF NOT EXISTS source_runs_source ON source_runs(source, id);
 
+-- answer is NULL while the pair waits for the user's "Same job?" answer.
 CREATE TABLE IF NOT EXISTS duplicate_pairs (
   job_a TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
   job_b TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
@@ -103,4 +123,4 @@ CREATE TABLE IF NOT EXISTS duplicate_pairs (
   CHECK ((answer IS NULL) = (answered_at IS NULL))
 );
 
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;

@@ -70,7 +70,7 @@ test("an answered pair is recorded and not resurfaced", () => {
   const store = open(":memory:");
   const en = { source: "lever", url: jobs[0]!.url, company: "Tamara", title: "Data Analyst", location: "Riyadh, Saudi Arabia" };
   const ar = { source: "bayt", url: jobs[1]!.url, company: "تمارا", title: "محلل بيانات", location: "الرياض" };
-  const loaded = [upsertJob(store, en), upsertJob(store, ar)].map((id) => getJob(store, id)!);
+  const loaded = [upsertJob(store, en).id, upsertJob(store, ar).id].map((id) => getJob(store, id)!);
   const pairs = likelyDuplicates(loaded, aliases);
   expect(pairs).toHaveLength(1);
   const [a, b] = pairs[0]!;

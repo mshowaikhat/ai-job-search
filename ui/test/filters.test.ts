@@ -133,7 +133,7 @@ test("every failing filter is reported, not just the first", () => {
 test("a stored job keeps the fields the filters read", () => {
   const store = open(":memory:");
   const id = upsertJob(store, { source: "test", url: "https://example.com/jobs/1", company: "Acme", title: "Data Analyst",
-    location: "Riyadh", salaryMin: 9000, salaryCurrency: "SAR", salaryPeriod: "month", employmentType: "part_time" });
+    location: "Riyadh", salaryMin: 9000, salaryCurrency: "SAR", salaryPeriod: "month", employmentType: "part_time" }).id;
   const filters = prefs({ salaryMin: { amount: 15000, currency: "SAR", period: "month" }, employmentTypes: ["full_time"] });
   expect(applyFilters(getJob(store, id)!, filters).failed).toEqual(["salary", "employment_type"]);
 });

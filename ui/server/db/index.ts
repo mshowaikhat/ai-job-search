@@ -3,11 +3,12 @@ import { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeDrafted, type TrackerFields } from "../../scripts/tracker_write.ts";
-import { cleanUrl, type Pair } from "../dedup.ts";
+import { certainKey, cleanUrl, type CompanyAlias, type DedupJob, type Pair } from "../dedup.ts";
+import type { FilterName, Label } from "../filters.ts";
 import { makeKey } from "./job_key.ts";
 import type { EmploymentType, Period } from "../prefs.ts";
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const SCHEMA = readFileSync(join(import.meta.dir, "schema.sql"), "utf8");
 const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
 
@@ -38,6 +39,24 @@ export interface Store {
   readonly repo: string;
 }
 
+// MIGRATIONS[v] changes the tables of a version-v DB in place; schema.sql then
+// adds the new tables and indexes and sets the version.
+const MIGRATIONS: Record<number, (db: Database) => void> = {
+  1: (db) => {
+    db.exec(`
+      ALTER TABLE jobs ADD COLUMN certain_key TEXT;
+      ALTER TABLE source_runs ADD COLUMN fetched INTEGER;
+      ALTER TABLE source_runs ADD COLUMN new INTEGER;
+      ALTER TABLE source_runs ADD COLUMN merged INTEGER;
+      ALTER TABLE source_runs ADD COLUMN hidden INTEGER;
+    `);
+    const set = db.query("UPDATE jobs SET certain_key = ? WHERE id = ?");
+    for (const { id, url } of db.query<{ id: string; url: string }, []>("SELECT id, url FROM jobs").all()) {
+      set.run(certainKey({ url }), id);
+    }
+  },
+};
+
 export function open(path: string, repo = REPO_ROOT): Store {
   const db = new Database(path, { create: true, strict: true });
   db.exec("PRAGMA foreign_keys = ON");
@@ -45,7 +64,10 @@ export function open(path: string, repo = REPO_ROOT): Store {
   if (user_version > SCHEMA_VERSION) {
     throw new Error(`${path} has schema version ${user_version}; this code knows ${SCHEMA_VERSION}`);
   }
-  db.transaction(() => db.exec(SCHEMA))();
+  db.transaction(() => {
+    for (let v = user_version; v > 0 && v < SCHEMA_VERSION; v++) MIGRATIONS[v]!(db);
+    db.exec(SCHEMA);
+  })();
   return { db, repo };
 }
 
@@ -63,6 +85,8 @@ export interface JobInput {
   salaryPeriod?: Period | null;
   employmentType?: EmploymentType | null;
   description?: string | null;
+  // The certain key built from the vendor's own job id, for a source that has one.
+  vendorKey?: string | null;
 }
 
 export interface Job {
@@ -94,32 +118,36 @@ function companyId({ db }: Store, name: string): number {
   return db.query<{ id: number }, [string]>("SELECT id FROM companies WHERE name = ?").get(name)!.id;
 }
 
-// Inserts a job as `new`, or marks an existing one as seen again. Returns its id.
-export function upsertJob(store: Store, job: JobInput): string {
+// Inserts a job as `new`. A job already stored under the same certain key or
+// id is the same posting: it is only marked as seen again, and `created` is false.
+export function upsertJob(store: Store, job: JobInput): { id: string; created: boolean } {
   const { db } = store;
-  const id = makeKey(job.company, job.title, job.url);
+  const key = job.vendorKey ?? certainKey(job);
   const at = now();
-  db.transaction(() => {
+  return db.transaction(() => {
+    const id =
+      db.query<{ id: string }, [string]>("SELECT id FROM jobs WHERE certain_key = ? ORDER BY first_seen LIMIT 1").get(key)?.id ??
+      makeKey(job.company, job.title, job.url);
     const inserted = db
       .query(
-        `INSERT INTO jobs (id, source, url, url_clean, company_id, title, location, posted_at, salary_text,
-           salary_min, salary_max, salary_currency, salary_period, employment_type, description, first_seen, last_seen)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+        `INSERT INTO jobs (id, source, url, url_clean, company_id, title, location, posted_at, salary_text, salary_min,
+           salary_max, salary_currency, salary_period, employment_type, description, first_seen, last_seen, certain_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
       )
       .run(
         id, job.source, job.url, cleanUrl(job.url), job.company ? companyId(store, job.company) : null, job.title,
         job.location ?? null, job.postedAt ?? null, job.salaryText ?? null, job.salaryMin ?? null,
         job.salaryMax ?? null, job.salaryCurrency ?? null, job.salaryPeriod ?? null, job.employmentType ?? null,
-        job.description ?? null, at, at,
+        job.description ?? null, at, at, key,
       );
     if (inserted.changes === 0) {
       db.query("UPDATE jobs SET last_seen = ? WHERE id = ?").run(at, id);
-      return;
+      return { id, created: false };
     }
     db.query("INSERT INTO job_status (job_id, status, updated_at) VALUES (?, 'new', ?)").run(id, at);
     db.query("INSERT INTO status_history (job_id, from_status, to_status, at) VALUES (?, NULL, 'new', ?)").run(id, at);
+    return { id, created: true };
   })();
-  return id;
 }
 
 export function getJob({ db }: Store, id: string): Job | null {
@@ -214,4 +242,96 @@ export function answerPair({ db }: Store, x: string, y: string, answer: Duplicat
     `INSERT INTO duplicate_pairs (job_a, job_b, answer, answered_at) VALUES (?, ?, ?, ?)
      ON CONFLICT (job_a, job_b) DO UPDATE SET answer = excluded.answer, answered_at = excluded.answered_at`,
   ).run(a, b, answer, now());
+}
+
+// Pairs waiting for the user's "Same job?" answer.
+export function pendingPairs({ db }: Store): Pair[] {
+  return db
+    .query<{ a: string; b: string }, []>("SELECT job_a AS a, job_b AS b FROM duplicate_pairs WHERE answer IS NULL ORDER BY job_a, job_b")
+    .all()
+    .map(({ a, b }) => [a, b] as const);
+}
+
+// Queues likely duplicates for the user and returns how many were not queued
+// before. A pair already queued or answered stays as it is.
+export function addLikelyPairs({ db }: Store, pairs: readonly Pair[]): number {
+  const add = db.query("INSERT INTO duplicate_pairs (job_a, job_b) VALUES (?, ?) ON CONFLICT DO NOTHING");
+  return pairs.reduce((added, [a, b]) => added + add.run(a, b).changes, 0);
+}
+
+export function dedupJobs({ db }: Store): DedupJob[] {
+  return db
+    .query<DedupJob, []>("SELECT j.id, j.url, c.name AS company, j.title, j.location FROM jobs j LEFT JOIN companies c ON c.id = j.company_id")
+    .all();
+}
+
+export function companyAliases({ db }: Store): CompanyAlias[] {
+  return db
+    .query<CompanyAlias, []>("SELECT c.name AS company, a.alias FROM company_aliases a JOIN companies c ON c.id = a.company_id")
+    .all();
+}
+
+export interface FilterResult {
+  failed: readonly FilterName[];
+  labels: readonly Label[];
+}
+
+// Replaces the job's hard-filter verdict. A job with any failed filter is hidden.
+export function setFilterResult({ db }: Store, id: string, { failed, labels }: FilterResult): void {
+  db.transaction(() => {
+    db.query("DELETE FROM filter_results WHERE job_id = ?").run(id);
+    const add = db.query("INSERT INTO filter_results (job_id, name, outcome) VALUES (?, ?, ?)");
+    for (const name of failed) add.run(id, name, "failed");
+    for (const name of labels) add.run(id, name, "label");
+  })();
+}
+
+export function getFilterResult({ db }: Store, id: string): FilterResult {
+  const rows = db
+    .query<{ name: string; outcome: "failed" | "label" }, [string]>("SELECT name, outcome FROM filter_results WHERE job_id = ? ORDER BY name")
+    .all(id);
+  return {
+    failed: rows.filter((r) => r.outcome === "failed").map((r) => r.name as FilterName),
+    labels: rows.filter((r) => r.outcome === "label").map((r) => r.name as Label),
+  };
+}
+
+export interface RunCounts {
+  fetched: number;
+  new: number;
+  merged: number;
+  hidden: number;
+}
+export type RunOutcome = ({ outcome: "ok" } & RunCounts) | { outcome: "error"; error: string };
+// `outcome: null` is a run that never finished: the process died mid-run.
+export type SourceRun = { id: number; source: string; startedAt: string } & (RunOutcome | { outcome: null });
+
+export function startRun({ db }: Store, source: string): number {
+  return Number(db.query("INSERT INTO source_runs (source, started_at) VALUES (?, ?)").run(source, now()).lastInsertRowid);
+}
+
+export function finishRun({ db }: Store, id: number, run: RunOutcome): void {
+  const counts = run.outcome === "ok" ? [run.fetched, run.new, run.merged, run.hidden] : [null, null, null, null];
+  db.query("UPDATE source_runs SET finished_at = ?, outcome = ?, error = ?, fetched = ?, new = ?, merged = ?, hidden = ? WHERE id = ?")
+    .run(now(), run.outcome, run.outcome === "error" ? run.error : null, ...counts, id);
+}
+
+// Oldest first.
+export function sourceRuns({ db }: Store, source: string): SourceRun[] {
+  type Row = { id: number; source: string; startedAt: string; outcome: "ok" | "error" | null; error: string | null } & {
+    [K in keyof RunCounts]: number | null;
+  };
+  return db
+    .query<Row, [string]>(
+      `SELECT id, source, started_at AS startedAt, outcome, error, fetched, new, merged, hidden
+       FROM source_runs WHERE source = ? ORDER BY id`,
+    )
+    .all(source)
+    .map(({ id, source, startedAt, outcome, error, fetched, new: added, merged, hidden }): SourceRun => {
+      const base = { id, source, startedAt };
+      // Runs recorded before schema version 2 have no counts.
+      if (outcome === "ok") return { ...base, outcome, fetched: fetched ?? 0, new: added ?? 0, merged: merged ?? 0, hidden: hidden ?? 0 };
+      if (outcome === "error") return { ...base, outcome, error: error ?? "" };
+      return { ...base, outcome };
+    });
 }

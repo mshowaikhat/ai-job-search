@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "bun test",
+    "refresh": "bun scripts/refresh.ts",
     "lint": "tsc --noEmit"
   },
   "devDependencies": {

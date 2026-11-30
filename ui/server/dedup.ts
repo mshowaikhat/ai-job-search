@@ -65,6 +65,18 @@ export function certainKey(job: Pick<Job, "url">): string {
   return `url:${cleanUrl(job.url)}`;
 }
 
+// The certain key of a posting a portal CLI read off a vendor's board, given
+// the vendor's own job id. The URL's key wins when certainKey recognises it, so
+// the same posting found through another source still merges. SuccessFactors
+// career sites sit on the employer's domain with a `<host>/<company id>` board;
+// they get the key a classic SuccessFactors URL would.
+export function portalKey(url: string, vendor: string, board: string, jobId: string): string {
+  const key = certainKey({ url });
+  if (!key.startsWith("url:")) return key;
+  const tenant = vendor === "successfactors" ? board.split("/")[1]?.toLowerCase() : undefined;
+  return tenant ? `successfactors:${tenant}/${jobId}` : `${vendor}:${board}/${jobId}`;
+}
+
 export type Pair = readonly [string, string];
 export interface CompanyAlias {
   company: string;

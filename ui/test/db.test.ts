@@ -36,13 +36,13 @@ test("the schema applies twice without error", () => {
   const path = join(repo, "jobs.db");
   open(path, repo).db.close();
   const { db } = open(path, repo);
-  expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version).toBe(1);
+  expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version).toBe(2);
   db.close();
 });
 
 test("saved -> drafted writes one tracker row, adds the job to seen_jobs.json and records history", () => {
   const { store, tracker, seen } = setup();
-  const id = upsertJob(store, JOB);
+  const id = upsertJob(store, JOB).id;
   setStatus(store, id, "saved");
   setStatus(store, id, "drafted", { fit_rating: "78", cv_file: "cv/main_acme_analyst.tex" });
 
@@ -61,7 +61,7 @@ test("saved -> drafted writes one tracker row, adds the job to seen_jobs.json an
 
 test("writing the same job twice leaves both files byte-identical", () => {
   const { repo, store, tracker, seen } = setup();
-  const id = upsertJob(store, JOB);
+  const id = upsertJob(store, JOB).id;
   setStatus(store, id, "drafted");
   const first = [readFileSync(tracker), readFileSync(seen)];
   setStatus(store, id, "drafted");
@@ -83,7 +83,7 @@ test("existing tracker rows, seen_jobs entries and CRLF endings survive", () => 
   const existing = { seen: { "globex_buyer": { title: "Buyer", company: "Globex", url: "https://globex.example/1", status: "ranked", rank_score: 64 } } };
   writeFileSync(seen, (JSON.stringify(existing, null, 2) + "\n").replace(/\n/g, "\r\n"));
 
-  const id = upsertJob(store, JOB);
+  const id = upsertJob(store, JOB).id;
   setStatus(store, id, "drafted");
 
   const csv = read(tracker);
@@ -105,13 +105,13 @@ test("an open row for the same company and role is left alone", () => {
   const { store, tracker } = setup();
   const before = TRACKER_HEADER.join(",") + "\n2026-11-01,ACME RIYADH,,data analyst,,,applied,,,,,,,\n";
   writeFileSync(tracker, before);
-  setStatus(store, upsertJob(store, JOB), "drafted");
+  setStatus(store, upsertJob(store, JOB).id, "drafted");
   expect(read(tracker)).toBe(before);
 });
 
 test("commas, double quotes and line breaks are stripped from free text", () => {
   const { store, tracker } = setup();
-  const id = upsertJob(store, { ...JOB, company: 'Acme, "Riyadh" Branch', title: "Data Analyst,\r\nSenior" });
+  const id = upsertJob(store, { ...JOB, company: 'Acme, "Riyadh" Branch', title: "Data Analyst,\r\nSenior" }).id;
   setStatus(store, id, "drafted", { sector: "Oil, Gas" });
   const row = read(tracker).split("\n")[1]!.split(",");
   expect(row).toHaveLength(TRACKER_HEADER.length);
@@ -122,7 +122,7 @@ test("commas, double quotes and line breaks are stripped from free text", () => 
 
 test("skipped -> drafted is rejected and writes nothing", () => {
   const { store, tracker, seen } = setup();
-  const id = upsertJob(store, JOB);
+  const id = upsertJob(store, JOB).id;
   skip(store, id, ["salary"]);
   expect(() => setStatus(store, id, "drafted")).toThrow(IllegalTransition);
   expect(getStatus(store, id)).toBe("skipped");
@@ -131,7 +131,7 @@ test("skipped -> drafted is rejected and writes nothing", () => {
 
 test("skip reasons and the note round-trip, and leaving skipped clears them", () => {
   const { store } = setup();
-  const id = upsertJob(store, JOB);
+  const id = upsertJob(store, JOB).id;
   skip(store, id, ["seniority", "location", "seniority"], "Wants 10 years; Jeddah only");
   expect(getSkip(store, id)).toEqual({ reasons: ["location", "seniority"], note: "Wants 10 years; Jeddah only" });
   skip(store, id, ["salary"]);
@@ -144,7 +144,7 @@ test("skip reasons and the note round-trip, and leaving skipped clears them", ()
 test("a failed tracker write rolls the status back", () => {
   const { store, tracker } = setup();
   writeFileSync(tracker, "date,role,status\n");
-  const id = upsertJob(store, JOB);
+  const id = upsertJob(store, JOB).id;
   setStatus(store, id, "saved");
   expect(() => setStatus(store, id, "drafted")).toThrow("no company column");
   expect(getStatus(store, id)).toBe("saved");
@@ -152,7 +152,7 @@ test("a failed tracker write rolls the status back", () => {
 
 test("upstream's Python readers accept what the writer produced", () => {
   const { store, repo } = setup();
-  setStatus(store, upsertJob(store, { ...JOB, company: "أرامكو السعودية", title: "مهندس بيانات" }), "drafted");
+  setStatus(store, upsertJob(store, { ...JOB, company: "أرامكو السعودية", title: "مهندس بيانات" }).id, "drafted");
   const code = [
     "import csv, json, sys",
     `sys.path.insert(0, ${JSON.stringify(join(import.meta.dir, "..", "..", "tools"))})`,
