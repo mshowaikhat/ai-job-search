@@ -84,30 +84,30 @@ function cliError(stderr: string, code: number): string {
 
 export const DEFAULT_TIMEOUT_S = 120;
 
+// Runs `<cli> search <args> --format json` from `root`, where the CLI finds
+// profile/. A CLI still running after `timeoutS` seconds is killed.
+export async function runSearch(name: string, cli: string, args: string[], root: string, timeoutS: number): Promise<SourceResult> {
+  const proc = Bun.spawn([process.execPath, "run", cli, "search", ...args, "--format", "json"], {
+    cwd: root,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    proc.kill();
+  }, timeoutS * 1000);
+  const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  clearTimeout(timer);
+  if (timedOut) return { kind: "error", message: `timed out after ${timeoutS}s` };
+  return code === 0 ? parseSearchOutput(name, stdout) : { kind: "error", message: cliError(stderr, code) };
+}
+
 // `-q ""` lists every posting and `--jobage` bounds it to the window. The
 // portal's own default location filter (Saudi Arabia, remote, or no location)
-// stays on. The CLI runs from `root`, where it finds profile/. A CLI still
-// running after `timeoutS` seconds is killed.
+// stays on.
 function portalSource(name: string, cli: string, root: string, timeoutS: number): Source {
-  return {
-    name,
-    async run({ days }) {
-      const proc = Bun.spawn([process.execPath, "run", cli, "search", "-q", "", "--jobage", String(days), "--format", "json"], {
-        cwd: root,
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      let timedOut = false;
-      const timer = setTimeout(() => {
-        timedOut = true;
-        proc.kill();
-      }, timeoutS * 1000);
-      const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-      clearTimeout(timer);
-      if (timedOut) return { kind: "error", message: `timed out after ${timeoutS}s` };
-      return code === 0 ? parseSearchOutput(name, stdout) : { kind: "error", message: cliError(stderr, code) };
-    },
-  };
+  return { name, run: ({ days }) => runSearch(name, cli, ["-q", "", "--jobage", String(days)], root, timeoutS) };
 }
 
 // One source per `.agents/skills/<name>/cli/src/cli.ts` under `root`, named

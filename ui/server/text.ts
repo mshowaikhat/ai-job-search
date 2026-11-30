@@ -50,6 +50,7 @@ const PLACES: Record<string, readonly string[]> = {
   makkah: ["makkah", "mecca", "مكة"],
   madinah: ["madinah", "medina", "المدينة المنورة"],
   neom: ["neom", "نيوم"],
+  kaec: ["king abdullah economic city", "kaec", "مدينة الملك عبدالله الاقتصادية"],
   remote: ["remote", "work from home", "عن بعد", "من المنزل"],
 };
 
@@ -59,4 +60,13 @@ export function places(text: string): Set<string> {
     if (names.some((name) => containsPhrase(text, name))) found.add(place);
   }
   return found;
+}
+
+// The country itself, for a posting that names no city ("Saudi Arabia", "KSA").
+// Not in PLACES: two postings would then read as one place for sharing a country.
+const SAUDI_ARABIA = ["saudi", "ksa", "السعودية"];
+
+// Every place in PLACES but remote is a Saudi city.
+export function inSaudiArabia(text: string): boolean {
+  return SAUDI_ARABIA.some((name) => containsPhrase(text, name)) || [...places(text)].some((p) => p !== "remote");
 }

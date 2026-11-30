@@ -1,0 +1,12 @@
+[
+  { "name": "Tamara", "aliases": ["تمارا"], "careers_url": "https://job-boards.eu.greenhouse.io/tamara" },
+  { "name": "Careem", "careers_url": "https://job-boards.greenhouse.io/careem" },
+  { "name": "Lucid", "aliases": ["Lucid Motors"], "careers_url": "https://job-boards.greenhouse.io/lucidmotors" },
+  { "name": "Foodics", "careers_url": "https://apply.workable.com/foodics/" },
+  { "name": "Salla", "careers_url": "https://apply.workable.com/salla/" },
+  { "name": "Mozn", "careers_url": "https://apply.workable.com/mozn-ai/" },
+  { "name": "Delivery Hero", "aliases": ["HungerStation", "هنقرستيشن"], "careers_url": "https://jobs.smartrecruiters.com/DeliveryHero" },
+  { "name": "Tabby", "aliases": ["تابي"], "careers_url": "https://tabby.pinpointhq.com/" },
+  { "name": "stc", "aliases": ["Saudi Telecom Company", "الاتصالات السعودية"], "careers_url": "https://careers.stc.com.sa/?company=stc" },
+  { "name": "SAB", "aliases": ["Saudi Awwal Bank", "البنك السعودي الأول", "ساب"], "careers_url": "https://careers.sab.com/?company=saudibriti" }
+]
