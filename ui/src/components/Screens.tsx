@@ -185,10 +185,10 @@ function LessEmpty() {
 const ENDONYMS: Record<Lang, string> = { en: "English", ar: "العربية" };
 const LANGUAGES = (["en", "ar"] as const).map((value) => ({ value, label: <span lang={value}>{ENDONYMS[value]}</span> }));
 
-// GlassTabs sizes its items for dense UIs and greys its labels below 4.5:1 on the fill; these lift them to
-// 48px targets that may grow with the text, body-size text and the role tokens (DESIGN §5, §1).
+// GlassTabs sizes its items for dense UIs, greys its labels below 4.5:1 on the fill and adds its own focus ring;
+// these give 48px targets that grow with the text, body-size text, role-token colours and the app's focus outline.
 const TABS =
-  "!bg-fill max-w-full [&_[role=radio]]:!h-auto [&_[role=radio]]:min-h-12 [&_[role=radio]]:min-w-0 [&_[role=radio]]:!px-5 [&_[role=radio]]:!text-base [&_[role=radio]]:!whitespace-normal [&_[aria-checked=false]]:!text-text-muted [&_[aria-checked=true]]:!text-text";
+  "!bg-fill max-w-full [&_[role=radio]]:!h-auto [&_[role=radio]]:min-h-12 [&_[role=radio]]:min-w-0 [&_[role=radio]]:!px-5 [&_[role=radio]]:!text-base [&_[role=radio]]:!whitespace-normal [&_[role=radio]]:focus-visible:!ring-0 [&_[aria-checked=false]]:!text-text-muted [&_[aria-checked=true]]:!text-text";
 
 function SettingsBody() {
   const { t, lang, setLang } = useLang();

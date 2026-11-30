@@ -61,6 +61,12 @@ export const ICONS = {
         <path d="M18 10v9m0 0l-3-3m3 3l3-3" />
       </>
     ),
+    filled: (
+      <>
+        <path d="M4 6h13M4 12h8M4 18h4M18 10v6" />
+        <path d="M14.5 16h7L18 20z" fill="currentColor" />
+      </>
+    ),
   },
   settings: {
     mirror: false,

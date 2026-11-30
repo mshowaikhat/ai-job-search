@@ -200,23 +200,6 @@ body {
     transition: none;
   }
 
-  /* The whole page flips direction when the language changes, so the indicator jumps instead of sliding. */
-  .segment-indicator {
-    position: absolute;
-    z-index: -1;
-    inset-block-start: var(--segmented-control-indicator-top);
-    inline-size: var(--segmented-control-indicator-width);
-    block-size: var(--segmented-control-indicator-height);
-  }
-
-  [dir="ltr"] .segment-indicator {
-    inset-inline-start: var(--segmented-control-indicator-left);
-  }
-
-  [dir="rtl"] .segment-indicator {
-    inset-inline-start: var(--segmented-control-indicator-right);
-  }
-
   .toast-region {
     position: fixed;
     z-index: 50;
