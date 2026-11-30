@@ -76,6 +76,14 @@ The framework encodes career guidance best practices, including structured evalu
 
 > 🎥 **Prefer to see it in action first?** [The Next New Thing did a hands-on walkthrough](https://www.youtube.com/watch?v=HoVxjMNFYv4) of how the workflow is actually used, from setup to a finished application (recorded August 2026 - commands may have evolved since).
 
+**On Windows**, one script does the setup below for you. It installs what is missing (Git, Python, Bun, agent-browser) with winget for your user only, clones the repo into your user folder, puts a **Job Search** shortcut on the desktop and opens the app:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
+```
+
+Running it again only checks: it changes nothing that is already set up.
+
 ### What you need
 
 | | |
