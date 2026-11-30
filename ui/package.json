@@ -7,6 +7,7 @@
     "build": "vite build",
     "serve": "bun server/serve.ts",
     "shots": "bun scripts/shots.ts",
+    "impeccable": "bun scripts/impeccable.ts",
     "test": "bun test",
     "refresh": "bun scripts/refresh.ts",
     "lint": "bun node_modules/typescript7/bin/tsc --noEmit && eslint . && stylelint \"src/**/*.css\" && bun scripts/lint_ui.ts"
