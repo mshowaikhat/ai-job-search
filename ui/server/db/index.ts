@@ -1,0 +1,200 @@
+// The KSA edition's local store. All SQL lives in this module and schema.sql.
+import { Database } from "bun:sqlite";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { writeDrafted, type TrackerFields } from "../../scripts/tracker_write.ts";
+import { makeKey } from "./job_key.ts";
+
+const SCHEMA_VERSION = 1;
+const SCHEMA = readFileSync(join(import.meta.dir, "schema.sql"), "utf8");
+const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
+
+export type PreStatus = "new" | "saved" | "skipped";
+// /outcome's Tracker status vocabulary. These live in job_search_tracker.csv.
+export type TrackedStatus =
+  | "drafted" | "applied" | "interview" | "offer"
+  | "hired" | "rejected" | "no_response" | "offer_declined" | "withdrawn";
+export type SkipReason = "salary" | "location" | "seniority" | "company" | "role_type" | "other";
+type Target = PreStatus | Extract<TrackedStatus, "drafted">;
+
+// A skipped job goes back through `saved` or `new` before it can be drafted,
+// so its skip reasons never sit beside a tracker row that contradicts them.
+const TRANSITIONS: Record<PreStatus, readonly Target[]> = {
+  new: ["saved", "skipped", "drafted"],
+  saved: ["new", "skipped", "drafted"],
+  skipped: ["new", "saved"],
+};
+
+export class IllegalTransition extends Error {
+  constructor(readonly from: PreStatus | null, readonly to: Target) {
+    super(`job cannot move from ${from ?? "tracked upstream"} to ${to}`);
+  }
+}
+
+export interface Store {
+  readonly db: Database;
+  readonly repo: string;
+}
+
+export function open(path: string, repo = REPO_ROOT): Store {
+  const db = new Database(path, { create: true, strict: true });
+  db.exec("PRAGMA foreign_keys = ON");
+  const { user_version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get()!;
+  if (user_version > SCHEMA_VERSION) {
+    throw new Error(`${path} has schema version ${user_version}; this code knows ${SCHEMA_VERSION}`);
+  }
+  db.transaction(() => db.exec(SCHEMA))();
+  return { db, repo };
+}
+
+export interface JobInput {
+  source: string;
+  url: string;
+  company: string | null;
+  title: string;
+  location?: string | null;
+  postedAt?: string | null;
+  salaryText?: string | null;
+  salaryMin?: number | null;
+  salaryMax?: number | null;
+  salaryCurrency?: string | null;
+  description?: string | null;
+}
+
+export interface Job {
+  id: string;
+  source: string;
+  url: string;
+  urlClean: string;
+  company: string | null;
+  title: string;
+  location: string | null;
+  postedAt: string | null;
+  salaryText: string | null;
+  salaryMin: number | null;
+  salaryMax: number | null;
+  salaryCurrency: string | null;
+  description: string | null;
+  summary: string | null;
+  translation: string | null;
+  firstSeen: string;
+  lastSeen: string;
+}
+
+const now = () => new Date().toISOString();
+
+// Drops the fragment, utm_* parameters and a trailing slash. Throws on a URL
+// that does not parse.
+function cleanUrl(raw: string): string {
+  const url = new URL(raw.trim());
+  url.hash = "";
+  for (const key of [...url.searchParams.keys()]) if (/^utm_/i.test(key)) url.searchParams.delete(key);
+  return url.toString().replace(/\/+$/, "");
+}
+
+function companyId({ db }: Store, name: string): number {
+  db.query("INSERT INTO companies (name) VALUES (?) ON CONFLICT (name) DO NOTHING").run(name);
+  return db.query<{ id: number }, [string]>("SELECT id FROM companies WHERE name = ?").get(name)!.id;
+}
+
+// Inserts a job as `new`, or marks an existing one as seen again. Returns its id.
+export function upsertJob(store: Store, job: JobInput): string {
+  const { db } = store;
+  const id = makeKey(job.company, job.title, job.url);
+  const at = now();
+  db.transaction(() => {
+    const inserted = db
+      .query(
+        `INSERT INTO jobs (id, source, url, url_clean, company_id, title, location, posted_at, salary_text,
+           salary_min, salary_max, salary_currency, description, first_seen, last_seen)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+      )
+      .run(
+        id, job.source, job.url, cleanUrl(job.url), job.company ? companyId(store, job.company) : null, job.title,
+        job.location ?? null, job.postedAt ?? null, job.salaryText ?? null, job.salaryMin ?? null,
+        job.salaryMax ?? null, job.salaryCurrency ?? null, job.description ?? null, at, at,
+      );
+    if (inserted.changes === 0) {
+      db.query("UPDATE jobs SET last_seen = ? WHERE id = ?").run(at, id);
+      return;
+    }
+    db.query("INSERT INTO job_status (job_id, status, updated_at) VALUES (?, 'new', ?)").run(id, at);
+    db.query("INSERT INTO status_history (job_id, from_status, to_status, at) VALUES (?, NULL, 'new', ?)").run(id, at);
+  })();
+  return id;
+}
+
+export function getJob({ db }: Store, id: string): Job | null {
+  return db
+    .query<Job, [string]>(
+      `SELECT j.id, j.source, j.url, j.url_clean AS urlClean, c.name AS company, j.title, j.location,
+         j.posted_at AS postedAt, j.salary_text AS salaryText, j.salary_min AS salaryMin, j.salary_max AS salaryMax,
+         j.salary_currency AS salaryCurrency, j.description, j.summary, j.translation,
+         j.first_seen AS firstSeen, j.last_seen AS lastSeen
+       FROM jobs j LEFT JOIN companies c ON c.id = j.company_id WHERE j.id = ?`,
+    )
+    .get(id);
+}
+
+// The pre-application status, or null once the job is tracked upstream.
+export function getStatus({ db }: Store, id: string): PreStatus | null {
+  return db.query<{ status: PreStatus }, [string]>("SELECT status FROM job_status WHERE job_id = ?").get(id)?.status ?? null;
+}
+
+export function getHistory({ db }: Store, id: string): { from: PreStatus | null; to: Target; at: string }[] {
+  return db
+    .query<{ from: PreStatus | null; to: Target; at: string }, [string]>(
+      `SELECT from_status AS "from", to_status AS "to", at FROM status_history WHERE job_id = ? ORDER BY id`,
+    )
+    .all(id);
+}
+
+export function getSkip({ db }: Store, id: string): { reasons: SkipReason[]; note: string | null } {
+  const reasons = db
+    .query<{ reason: SkipReason }, [string]>("SELECT reason FROM skip_reasons WHERE job_id = ? ORDER BY reason")
+    .all(id)
+    .map((r) => r.reason);
+  const note = db.query<{ note: string }, [string]>("SELECT note FROM skip_notes WHERE job_id = ?").get(id)?.note ?? null;
+  return { reasons, note };
+}
+
+// Moves a job to `to`. Reaching `to` again is a no-op, and `drafted` on a job
+// already tracked upstream rewrites the tracker entry, which is itself idempotent.
+// `fields` fills the tracker columns this DB does not hold.
+export function setStatus(store: Store, id: string, to: Exclude<Target, "skipped">, fields?: TrackerFields): void {
+  move(store, id, to, () => {
+    if (to === "drafted") writeDrafted({ repo: store.repo, job: getJob(store, id)!, fields });
+  });
+}
+
+export function skip(store: Store, id: string, reasons: [SkipReason, ...SkipReason[]], note?: string): void {
+  move(store, id, "skipped", () => {
+    const { db } = store;
+    db.query("DELETE FROM skip_reasons WHERE job_id = ?").run(id);
+    for (const reason of new Set(reasons)) db.query("INSERT INTO skip_reasons (job_id, reason) VALUES (?, ?)").run(id, reason);
+    if (note) db.query("INSERT INTO skip_notes (job_id, note) VALUES (?, ?) ON CONFLICT DO UPDATE SET note = excluded.note").run(id, note);
+    else db.query("DELETE FROM skip_notes WHERE job_id = ?").run(id);
+  });
+}
+
+function move(store: Store, id: string, to: Target, effect: () => void): void {
+  const { db } = store;
+  db.transaction(() => {
+    if (!getJob(store, id)) throw new Error(`no job ${id}`);
+    const from = getStatus(store, id);
+    if (from === null && to !== "drafted") throw new IllegalTransition(null, to);
+    if (from !== null && from !== to) {
+      if (!TRANSITIONS[from].includes(to)) throw new IllegalTransition(from, to);
+      const at = now();
+      if (to === "drafted") db.query("DELETE FROM job_status WHERE job_id = ?").run(id);
+      else db.query("UPDATE job_status SET status = ?, updated_at = ? WHERE job_id = ?").run(to, at, id);
+      if (from === "skipped") {
+        db.query("DELETE FROM skip_reasons WHERE job_id = ?").run(id);
+        db.query("DELETE FROM skip_notes WHERE job_id = ?").run(id);
+      }
+      db.query("INSERT INTO status_history (job_id, from_status, to_status, at) VALUES (?, ?, ?, ?)").run(id, from, to, at);
+    }
+    // Inside the transaction: a failed file write rolls the status back.
+    effect();
+  })();
+}
