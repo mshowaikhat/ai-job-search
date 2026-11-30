@@ -21,6 +21,17 @@ SCRIPTS = REPO / "ui" / "scripts"
 PATHS = json.loads((SCRIPTS / "profile_paths.json").read_text(encoding="utf-8"))["paths"]
 TEMPLATE = "# {path}\nname: [YOUR_NAME]\na\nb\nc\nd\ne\nfooter: v1\n"
 PERSONAL_NAME = "name: Jane Doe"
+# One file per .gitignore rule the pre-commit check mirrors for `git add -f`.
+IGNORED_PERSONAL_FILES = (
+    "profile/backup/20261130/CLAUDE.md",
+    "job_search_tracker.csv",
+    ".claude/skills/job-scraper/job_scraper/seen_jobs.json",
+    ".claude/skills/job-scraper/job_scraper/seen_jobs.json.bak-20261130",
+    "cv/main_acme_engineer.tex",
+    "cv/main_acme_engineer.txt",
+    "cover_letters/cover_acme_engineer.tex",
+    "cover_letters/Cover_acme_engineer.tex",
+)
 
 CRASH_ON_MERGE = """
 import os, runpy, subprocess, sys
@@ -201,6 +212,124 @@ class CheckTests(PrivacyRepoFixture):
         self.assertNotEqual(commit.returncode, 0)
         self.assertIn("CLAUDE.md", commit.stderr)
         self.assertEqual(git(self.clone, "rev-parse", "HEAD").stdout, head)
+
+
+class StagedContentTests(PrivacyRepoFixture):
+    def setUp(self):
+        super().setUp()
+        self.assertEqual(self.privacy("protect").returncode, 0)
+        self.set_profile_name("Jane Testperson")
+
+    def set_profile_name(self, name):
+        self.write(self.clone / "CLAUDE.md", f"# CLAUDE.md\n- **Name:** {name}\n")
+
+    def stage(self, path, text):
+        self.write(self.clone / path, text)
+        git(self.clone, "add", "-f", "--", path)
+
+    def commit(self):
+        head = git(self.clone, "rev-parse", "HEAD").stdout
+        result = git(self.clone, "commit", "-m", "change", check=False)
+        refused = git(self.clone, "rev-parse", "HEAD").stdout == head
+        self.assertEqual(refused, result.returncode != 0)
+        return result
+
+    def assert_refused(self, *needles):
+        result = self.commit()
+        self.assertNotEqual(result.returncode, 0, "the commit went through")
+        for needle in needles:
+            self.assertIn(needle, result.stderr)
+        self.assertIn("git restore --staged", result.stderr)
+        self.assertNotIn("testperson", result.stderr.lower())
+        return result
+
+    def assert_passes(self):
+        result = self.commit()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_every_blocked_kind_is_refused(self):
+        for path in (*IGNORED_PERSONAL_FILES, "data/jobs.db", "state/app.sqlite3"):
+            with self.subTest(path=path):
+                self.stage(path, "personal\n")
+                self.assert_refused(path)
+                git(self.clone, "rm", "-q", "-f", "--", path)
+
+    def test_name_in_a_new_file_is_refused_with_its_line(self):
+        self.stage("notes/new.md", "intro\nWritten by jane \t TESTPERSON\n")
+
+        result = self.assert_refused("notes/new.md adds your name on line 2.")
+
+        self.assertEqual(len(result.stderr.strip().splitlines()), 1)
+
+    def test_family_name_added_to_a_modified_file_is_refused(self):
+        self.stage("README.md", "readme v1\nContact Testperson for details.\n")
+
+        self.assert_refused("README.md adds your name on line 2.")
+
+    def test_placeholder_name_turns_the_name_check_off(self):
+        self.set_profile_name("[YOUR_NAME]")
+        self.stage("notes/new.md", "Jane Testperson\n[YOUR_NAME]\n")
+
+        self.assert_passes()
+
+    def test_deleting_tracked_personal_files_passes(self):
+        for path in ("cv/main_acme_engineer.tex", "README.md"):
+            self.write(self.clone / path, "Jane Testperson\n")
+            git(self.clone, "add", "-f", "--", path)
+        git(self.clone, "commit", "--no-verify", "-m", "an old mistake")
+
+        git(self.clone, "rm", "-q", "--", "cv/main_acme_engineer.tex", "README.md")
+
+        self.assert_passes()
+
+    def test_removing_a_profile_file_from_the_index_is_refused(self):
+        git(self.clone, "rm", "-q", "--cached", "--sparse", "--", "CLAUDE.md")
+
+        self.assert_refused("CLAUDE.md is staged for commit")
+
+    def test_a_clean_change_passes(self):
+        self.stage("README.md", "readme v2\nJane wrote this. Testpersonality is not a name.\n")
+        self.stage("cover_letters/cover_example.tex", "example letter\n")
+        self.stage("cover_letters/cover.cls", "class\n")
+        self.stage("docs/database.md", "how the db works\n")
+
+        self.assert_passes()
+
+
+class StagedProblemsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(SCRIPTS))
+        cls.addClassCleanup(sys.path.remove, str(SCRIPTS))
+        import privacy
+        cls.staged_problems = staticmethod(privacy.staged_problems)
+
+    def test_the_blocked_files_are_the_ones_gitignore_ignores(self):
+        for path in IGNORED_PERSONAL_FILES:
+            with self.subTest(path=path):
+                self.assertEqual(git(REPO, "check-ignore", "--no-index", "-q", path, check=False).returncode, 0)
+                self.assertEqual(len(self.staged_problems([path], [], None)), 1)
+        for path in ("cv/main_example.tex", "cover_letters/cover_example.tex"):
+            self.assertNotEqual(git(REPO, "check-ignore", "--no-index", "-q", path, check=False).returncode, 0)
+
+    def test_a_path_matching_two_kinds_is_reported_once(self):
+        self.assertEqual(len(self.staged_problems(["profile/jobs.db"], [], None)), 1)
+
+    def test_a_refused_file_is_not_scanned_for_the_name(self):
+        problems = self.staged_problems(["CLAUDE.md"], [("CLAUDE.md", 1, "Jane Testperson")], "Jane Testperson")
+        self.assertEqual(len(problems), 1)
+
+    def test_a_short_family_name_matches_only_with_the_first_name(self):
+        self.assertEqual(self.staged_problems(["a.md"], [("a.md", 1, "Li said hi")], "Wei Li"), [])
+        self.assertEqual(len(self.staged_problems(["a.md"], [("a.md", 1, "wei   li said hi")], "Wei Li")), 1)
+
+    def test_hits_in_one_file_share_one_message(self):
+        added = [("a.md", 3, "Jane Testperson"), ("a.md", 7, "testperson")]
+        self.assertEqual(
+            self.staged_problems(["a.md"], added, "Jane Testperson"),
+            ["a.md adds your name on lines 3, 7. Take it out and run git add a.md again, "
+             "or unstage the file with: git restore --staged a.md"],
+        )
 
 
 class UpdateTests(PrivacyRepoFixture):

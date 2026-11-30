@@ -6,7 +6,8 @@ overwrites with personal data. They stay at their normal paths so every tool
 reads them as usual, and git is told to leave them alone:
 
   protect         mark every profile file skip-worktree and install the git hooks
-  check           fail if a profile file is unprotected (--staged: or staged)
+  check           fail if a profile file is unprotected (--staged: or if the
+                  commit holds a profile file, other personal data, or your name)
   update          pull the template from upstream and merge it into your files
 
 `update` replaces `git pull`. It backs up and hash-checks every profile file
@@ -18,11 +19,14 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 from datetime import datetime
+from fnmatch import fnmatchcase
 from pathlib import Path
+from typing import Callable, NamedTuple
 
 HERE = Path(__file__).resolve().parent
 PATHS: list[str] = json.loads((HERE / "profile_paths.json").read_text(encoding="utf-8"))["paths"]
@@ -151,20 +155,108 @@ def protect(quiet: bool = False) -> int:
     return 1 if problems else 0
 
 
+class Blocked(NamedTuple):
+    name: str
+    matches: Callable[[str], bool]
+    message: str
+
+
+def _files(*patterns: str, folder: str | None = None, keep: str = "") -> Callable[[str], bool]:
+    def matches(path: str) -> bool:
+        parent, _, name = path.rpartition("/")
+        return folder in (None, parent) and path != keep and any(fnmatchcase(name, p) for p in patterns)
+    return matches
+
+
+UNSTAGE = "Unstage it with: git restore --staged {path}"
+STAGED = "{path} is staged for commit and "
+FAMILY_NAME_MIN = 4
+BLOCKED = (
+    Blocked("profile file", lambda p: p in PATHS,
+            STAGED + "holds your personal data. " + UNSTAGE + f" (then run: {SELF} protect)"),
+    Blocked("profile backup", lambda p: p.startswith("profile/"),
+            STAGED + "is a backup of your profile files or the update journal. " + UNSTAGE),
+    Blocked("job history", _files("job_search_tracker.csv", "seen_jobs.json", "seen_jobs.json.bak-*"),
+            STAGED + "is your job-search history. " + UNSTAGE),
+    Blocked("database", lambda p: p.lower().endswith((".db", ".sqlite", ".sqlite3")),
+            STAGED + "is a database file, which can hold your personal data. " + UNSTAGE),
+    Blocked("generated CV", _files("main_*.*", "*.txt", folder="cv", keep="cv/main_example.tex"),
+            STAGED + "is a CV made for one of your applications. " + UNSTAGE),
+    Blocked("generated cover letter",
+            _files("cover_*.*", "Cover_*.*", folder="cover_letters", keep="cover_letters/cover_example.tex"),
+            STAGED + "is a cover letter made for one of your applications. " + UNSTAGE),
+)
+
+
+def name_pattern(full_name: str | None) -> re.Pattern | None:
+    tokens = (full_name or "").split()
+    if not tokens or (full_name.startswith("[") and full_name.endswith("]")):
+        return None
+    variants = [r"\s+".join(map(re.escape, tokens))]
+    if len(tokens) > 1 and len(tokens[-1]) >= FAMILY_NAME_MIN:
+        variants.append(re.escape(tokens[-1]))
+    return re.compile(rf"(?<!\w)(?:{'|'.join(variants)})(?!\w)", re.IGNORECASE)
+
+
+def staged_problems(paths: list[str], added: list[tuple[str, int, str]], full_name: str | None) -> list[str]:
+    problems, refused = [], set()
+    for path in paths:
+        kind = next((k for k in BLOCKED if k.matches(path)), None)
+        if kind:
+            problems.append(kind.message.format(path=path))
+            refused.add(path)
+    pattern = name_pattern(full_name)
+    hits: dict[str, list[str]] = {}
+    for path, number, text in added:
+        if pattern and path not in refused and pattern.search(text):
+            hits.setdefault(path, []).append(str(number))
+    problems += [
+        f"{path} adds your name on line{'s' * (len(numbers) > 1)} {', '.join(numbers)}. Take it out and "
+        f"run git add {path} again, or unstage the file with: git restore --staged {path}"
+        for path, numbers in hits.items()
+    ]
+    return problems
+
+
+def profile_name() -> str | None:
+    claude = Path("CLAUDE.md")
+    if not claude.is_file():
+        return None
+    text = claude.read_text(encoding="utf-8", errors="replace")
+    found = re.search(r"^- \*\*Name:\*\*[ \t]*(.*?)[ \t]*$", text, re.MULTILINE)
+    return found.group(1) if found else None
+
+
+def staged_changes() -> tuple[list[str], list[tuple[str, int, str]]]:
+    diff = ("diff", "--cached", "--no-renames", "--diff-filter=ACMR", "--no-ext-diff", "--no-color", "--no-relative")
+    paths = [p for p in git(*diff, "--name-only", "-z").stdout.split("\0") if p]
+    # Deleting a profile file from the index would remove the template for everyone who pulls.
+    removed = git("diff", "--cached", "--no-renames", "--diff-filter=D", "--no-relative", "--name-only", "-z",
+                  "--", *PATHS)
+    paths += [p for p in removed.stdout.split("\0") if p]
+    patch = git("-c", "core.quotePath=false", *diff, "-U0", "--src-prefix=a/", "--dst-prefix=b/").stdout
+    added, path, number, in_header = [], "", 0, True
+    for line in patch.split("\n"):
+        if line.startswith("diff --git "):
+            in_header = True
+        elif in_header and line.startswith("+++ "):
+            path = line[4:].rstrip("\t").removeprefix("b/")
+        elif line.startswith("@@ "):
+            in_header = False
+            number = int(re.search(r" \+(\d+)", line).group(1))
+        elif not in_header and line.startswith("+"):
+            added.append((path, number, line[1:]))
+            number += 1
+    return paths, added
+
+
 def check(staged: bool) -> int:
     problems = [
         f"{p} is not protected, so git could commit your personal data in it. Run: {SELF} protect"
         for p in unprotected()
     ]
     if staged:
-        diff = git("diff", "--cached", "--name-only", "--no-renames", "--", *PATHS, check=False)
-        if diff.returncode != 0:
-            problems.append(f"Could not read what is staged, so the commit is refused: {diff.stderr.strip()}")
-        problems += [
-            f"{p} is staged for commit and holds your personal data. "
-            f"Unstage it with: git restore --staged {p} (then run: {SELF} protect)"
-            for p in diff.stdout.split()
-        ]
+        problems += staged_problems(*staged_changes(), profile_name())
     for line in problems:
         print(line, file=sys.stderr)
     return 1 if problems else 0
@@ -315,7 +407,7 @@ def main(argv: list[str] | None = None) -> int:
     p_protect = sub.add_parser("protect", help="mark the profile files and install the git hooks")
     p_protect.add_argument("--quiet", action="store_true", help="print only problems")
     p_check = sub.add_parser("check", help="fail if a profile file could be committed")
-    p_check.add_argument("--staged", action="store_true", help="also fail if one is staged")
+    p_check.add_argument("--staged", action="store_true", help="also check what is staged for commit")
     p_update = sub.add_parser("update", help="pull template updates without losing your data")
     p_update.add_argument("--remote", default="upstream")
     p_update.add_argument("--branch", default="master")
