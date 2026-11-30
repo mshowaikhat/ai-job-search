@@ -163,11 +163,14 @@
   --text-label: calc(0.8125rem * var(--ar-scale));
   --text-label--line-height: var(--lh-row);
 
-  /* Capsules for bars, buttons and chips; these are the only other corners. A sheet is its field plus its padding. */
+  /* Capsules for the floating bars and their controls. Content takes modest corners: a control or a field, a tile
+     inside a row, a list group. A sheet is its field plus its padding. */
   --radius-*: initial;
-  --radius-field: 14px;
-  --radius-group: 22px;
-  --radius-sheet: 34px;
+  --radius-control: 12px;
+  --radius-field: 12px;
+  --radius-tile: 10px;
+  --radius-group: 16px;
+  --radius-sheet: 32px;
 
   /* md: the bar moves from the bottom to the top. lg: every section shows its label.
      xl: the last and next check are text in the bar. 2xl: Settings shows its label. */

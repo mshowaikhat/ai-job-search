@@ -2,7 +2,7 @@ import { Button } from "@ui-sdk/react/button";
 import { runRefresh, type Status } from "../lib/api.ts";
 import { formatDayAhead, formatNumber, formatRelative, formatTime } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
-import { useAct } from "./actions.ts";
+import { BAR, PRIMARY, useAct } from "./actions.ts";
 import { GlassIconButton } from "./glass.tsx";
 import { Icon } from "./icons.tsx";
 
@@ -51,9 +51,9 @@ export function RefreshStatus({ status, className = "" }: { status: Status | nul
 }
 
 const LOOKS = {
-  primary: "min-h-13 bg-accent-solid px-6 text-on-accent hover:bg-accent-hover md:min-h-12",
-  // In the bar: a quiet capsule on the lens tint, which drops to its icon where the bar has no room for words.
-  bar: "min-h-12 min-w-12 border border-transparent bg-lens px-3 text-text shadow-lens hover:bg-surface-raised xl:ps-4 xl:pe-5",
+  primary: PRIMARY,
+  // In the bar it drops to its icon where the bar has no room for words.
+  bar: "",
 };
 
 // One refresh control per layout, always in the same place: in the bar from md up, a glass button beside the title
@@ -63,16 +63,17 @@ export function RefreshButton({ look }: { look: keyof typeof LOOKS | "glass" }) 
   const act = useAct();
   if (look === "glass") {
     return (
-      <GlassIconButton label={t("inbox.refresh")} pending={t("action.pending")} onClick={() => act(runRefresh)}>
+      <GlassIconButton label={t("inbox.refresh")} pending={t("action.pending")} action="refresh" onClick={() => act(runRefresh)}>
         <Icon name="refresh" />
       </GlassIconButton>
     );
   }
   return (
     <Button
+      data-action="refresh"
       onClick={() => act(runRefresh)}
       pendingAnnouncement={t("action.pending")}
-      className={`inline-flex items-center justify-center gap-2 rounded-full text-body font-semibold whitespace-nowrap pressable data-pending:opacity-70 ${LOOKS[look]}`}
+      className={`whitespace-nowrap ${look === "bar" ? BAR : LOOKS[look]}`}
     >
       <Icon name="refresh" size={20} />
       <span className={look === "bar" ? "max-xl:sr-only" : ""}>{t("inbox.refresh")}</span>

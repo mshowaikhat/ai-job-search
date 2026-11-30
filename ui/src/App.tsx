@@ -5,7 +5,7 @@ import { toaster } from "./components/actions.ts";
 import { GlassIconLink } from "./components/glass.tsx";
 import { Icon } from "./components/icons.tsx";
 import { RefreshButton, RefreshStatus } from "./components/Refresh.tsx";
-import { ScreenBody } from "./components/Screens.tsx";
+import { AddCompany, ScreenBody } from "./components/Screens.tsx";
 import { getStatus, STATUS_KEY } from "./lib/api.ts";
 import { formatNumber } from "./lib/format.ts";
 import { useLang } from "./lib/i18n.tsx";
@@ -25,8 +25,10 @@ const SETTINGS = SCREENS.find((s) => s.phone === "top")!;
 export function App() {
   const { t, lang } = useLang();
   const [path, setPath] = useState(location.pathname);
-  // Until the server answers, the shell shows no counts rather than a toast.
-  const status = useQuery({ queryKey: STATUS_KEY, queryFn: getStatus }).data ?? null;
+  // Until the server answers, the shell shows no counts, and each screen says it is loading or cannot reach the app.
+  const query = useQuery({ queryKey: STATUS_KEY, queryFn: getStatus });
+  const status = query.data ?? null;
+  const loaded = { status, pending: query.isPending, failed: query.isError, retry: () => query.refetch() };
   const screen = screenForPath(path);
   const title = t(`${screen.id}.title`);
   const barOnTop = useMedia("(min-width: 48rem)");
@@ -97,14 +99,17 @@ export function App() {
             </li>
           ))}
           <li aria-hidden="true" className="flex-1 max-md:hidden" />
+          {/* Space, not a rule, sets the screen's own controls apart from Settings. */}
           {onInbox && (
-            <>
-              <li className="flex min-w-0 items-center gap-1 max-md:hidden">
-                <RefreshStatus status={status} className="hidden max-h-[1lh] min-w-0 justify-end overflow-hidden px-3 xl:flex" />
-                <RefreshButton look="bar" />
-              </li>
-              <li aria-hidden="true" className="mx-1.5 h-7 w-px shrink-0 bg-border-strong max-md:hidden" />
-            </>
+            <li className="flex min-w-0 items-center gap-1 max-md:hidden md:me-3">
+              <RefreshStatus status={status} className="hidden max-h-[1lh] min-w-0 justify-end overflow-hidden px-3 xl:flex" />
+              <RefreshButton look="bar" />
+            </li>
+          )}
+          {screen.id === "companies" && barOnTop && (
+            <li className="max-md:hidden md:me-3">
+              <AddCompany look="bar" />
+            </li>
           )}
           <li className="max-md:hidden">{link(SETTINGS, "2xl")}</li>
         </ul>
@@ -119,6 +124,7 @@ export function App() {
             </h1>
             <div className="flex gap-2 md:hidden">
               {onInbox && <RefreshButton look="glass" />}
+              {screen.id === "companies" && !barOnTop && <AddCompany look="glass" />}
               <GlassIconLink href={SETTINGS.path} label={t(`nav.${SETTINGS.id}`)} current={SETTINGS.id === screen.id} onClick={(e) => go(e, SETTINGS.path)}>
                 <Icon name={SETTINGS.icon} filled={SETTINGS.id === screen.id} />
               </GlassIconLink>
@@ -127,7 +133,7 @@ export function App() {
           {onInbox && <RefreshStatus status={status} className="flex xl:hidden" />}
         </header>
 
-        <ScreenBody id={screen.id} status={status} go={go} />
+        <ScreenBody id={screen.id} {...loaded} go={go} />
       </main>
       <div data-surface="bar" data-progressive="bottom" aria-hidden="true" className="progressive-bottom pointer-events-none fixed inset-x-0 bottom-0 z-5 h-34 md:hidden" />
 

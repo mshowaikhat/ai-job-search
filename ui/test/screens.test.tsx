@@ -1,9 +1,10 @@
 // What each screen offers, rendered to static markup in both languages.
 import { describe, expect, test } from "bun:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RefreshStatus } from "../src/components/Refresh.tsx";
-import { ScreenBody } from "../src/components/Screens.tsx";
-import type { Status } from "../src/lib/api.ts";
+import { ScreenBody, type Loaded } from "../src/components/Screens.tsx";
+import { COMPANIES_KEY, type Followed, type Status } from "../src/lib/api.ts";
 import type { Lang } from "../src/lib/format.ts";
 import { LangProvider } from "../src/lib/i18n.tsx";
 import { ar } from "../src/messages/ar.ts";
@@ -12,12 +13,20 @@ import { SCREENS, type ScreenId } from "../src/screens.ts";
 
 const MESSAGES = { en, ar };
 const go = () => {};
-const render = (id: ScreenId, lang: Lang, status: Status | null = null) =>
-  renderToStaticMarkup(
-    <LangProvider initial={lang}>
-      <ScreenBody id={id} status={status} go={go} />
-    </LangProvider>,
+const ready = (status: Status | null): Loaded => ({ status, pending: false, failed: false, retry: () => {} });
+// `companies` is what the follow list query already holds; without it the query is still loading.
+const render = (id: ScreenId, lang: Lang, loaded: Status | null | Loaded = null, companies?: Followed[]) => {
+  const client = new QueryClient();
+  if (companies) client.setQueryData(COMPANIES_KEY, companies);
+  const props = loaded !== null && "pending" in loaded ? loaded : ready(loaded);
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <LangProvider initial={lang}>
+        <ScreenBody id={id} {...props} go={go} />
+      </LangProvider>
+    </QueryClientProvider>,
   );
+};
 const renderStatus = (lang: Lang, status: Status | null) =>
   renderToStaticMarkup(
     <LangProvider initial={lang}>
@@ -25,6 +34,7 @@ const renderStatus = (lang: Lang, status: Status | null) =>
     </LangProvider>,
   );
 const status = (over: Partial<Status>): Status => ({ followedCompanies: 2, linkedin: false, newJobs: 0, lastRun: null, nextRun: null, refresh: null, ...over });
+const followed: Followed[] = [{ name: "Example Co", careersUrl: "https://jobs.example.com/careers" }];
 // The words of a message around its {placeholders}.
 const words = (message: string) => message.split(/\{\w+\}/).map((part) => part.trim()).filter(Boolean);
 
@@ -33,15 +43,39 @@ for (const lang of ["en", "ar"] as const) {
   describe(`screens (${lang})`, () => {
     test("every empty screen offers its next step as a button or a link", () => {
       for (const s of SCREENS.filter((s) => s.scenarios.includes("empty"))) {
-        expect(`${s.id}: ${/<button|<a /.test(render(s.id, lang))}`).toBe(`${s.id}: true`);
+        expect(`${s.id}: ${/<button|<a /.test(render(s.id, lang, status({ followedCompanies: 0 }), []))}`).toBe(`${s.id}: true`);
       }
     });
 
-    test("Companies offers suggestions first, then adding one", () => {
-      const html = render("companies", lang);
-      expect(html.indexOf(m["companies.suggest"])).toBeGreaterThan(-1);
-      expect(html.indexOf(m["companies.add"])).toBeGreaterThan(html.indexOf(m["companies.suggest"]));
+    test("Companies lists the companies followed, then offers suggestions", () => {
+      const html = render("companies", lang, null, followed);
+      expect(html).toContain(m["companies.followingTitle"]);
+      expect(html).toContain("jobs.example.com");
+      expect(html.indexOf(m["companies.suggest"])).toBeGreaterThan(html.indexOf("Example Co"));
       expect(html).toContain('data-slot="suggestions"');
+      // Someone who already follows companies is not told what following does.
+      expect(html).not.toContain(m["companies.empty.title"]);
+      expect(html).not.toContain(m["companies.empty.body"]);
+    });
+
+    test("Companies with none followed says so and offers suggestions", () => {
+      const html = render("companies", lang, null, []);
+      expect(html).toContain(m["companies.empty.title"]);
+      expect(html).toContain(m["companies.suggest"]);
+    });
+
+    test("a screen waiting on the server says so instead of an empty state that may be untrue", () => {
+      const inbox = render("inbox", lang, { status: null, pending: true, failed: false, retry: () => {} });
+      expect(inbox).toContain(m["state.loading"]);
+      expect(inbox).not.toContain(m["inbox.empty.title"]);
+      expect(render("companies", lang)).toContain(m["state.loading"]);
+    });
+
+    test("a screen that cannot reach the server says so and offers to try again", () => {
+      const inbox = render("inbox", lang, { status: null, pending: false, failed: true, retry: () => {} });
+      expect(inbox).toContain(m["state.offline.title"]);
+      expect(inbox).toContain(m["state.retry"]);
+      expect(inbox).not.toContain(m["inbox.empty.title"]);
     });
 
     test("Inbox offers the first check, and after one a way to follow more companies", () => {
@@ -59,13 +93,6 @@ for (const lang of ["en", "ar"] as const) {
       expect(html).toContain('href="/companies"');
       expect(html).not.toContain(m["inbox.refresh"]);
       expect(render("inbox", lang, status({ followedCompanies: 0, linkedin: true }))).toContain(m["inbox.refresh"]);
-    });
-
-    test("Companies counts the companies already followed instead of saying there are none", () => {
-      expect(render("companies", lang, status({ followedCompanies: 0 }))).toContain(m["companies.empty.title"]);
-      const html = render("companies", lang, status({ followedCompanies: 3 }));
-      expect(html).toContain(m["companies.following"].replace("{n}", "3"));
-      expect(html).not.toContain(m["companies.empty.title"]);
     });
 
     test("Tracker and Less of this point back to Inbox", () => {
