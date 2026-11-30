@@ -1,16 +1,20 @@
-// bun run refresh [--days 7|14|30] [--source <name>] [--timeout <s>] [--db <path>] [--prefs <path>] [--companies <path>]
+// bun run refresh [--days 7|14|30] [--source <name>] [--timeout <s>] [--lang en|ar] [--no-score] [--db <path>] [--prefs <path>] [--companies <path>]
 //
 // Runs every installed job source in turn, stores what each found, and prints
 // one summary line per source. Each company in the follow list (--companies,
 // profile/followed_companies.json by default) is its own source,
 // `company:<name>`, read the way careers discovery found, through its robots
 // override when it has one; they replace the ats-search portal's own pass over
-// that file. Exits 1 only when every source errored.
+// that file. Then the AI scores the jobs waiting for a score when fewer than
+// 15 wait (summaries in --lang); with more, it prints "Score N jobs pending"
+// and leaves the run to the user. Exits 1 only when every source errored.
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { loadCompanies } from "../server/companies.ts";
-import { open } from "../server/db/index.ts";
+import { open, unscoredJobs } from "../server/db/index.ts";
+import { LANGS, trigger, type Lang } from "../server/scoring/score.ts";
+import { describe, score } from "./score.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
 import { discover } from "../server/discover/discover.ts";
 import { climb, systemRunner } from "../server/fetch/ladder.ts";
@@ -43,6 +47,8 @@ async function main(): Promise<void> {
       days: { type: "string" },
       source: { type: "string" },
       timeout: { type: "string", default: String(DEFAULT_TIMEOUT_S) },
+      lang: { type: "string", default: "en" },
+      "no-score": { type: "boolean", default: false },
       db: { type: "string", default: join(REPO_ROOT, "profile", "jobs.db") },
       prefs: { type: "string", default: join(REPO_ROOT, "profile", "preferences.json") },
       companies: { type: "string", default: join(REPO_ROOT, "profile", "followed_companies.json") },
@@ -50,6 +56,9 @@ async function main(): Promise<void> {
   });
   const days = values.days === undefined ? undefined : (Number(values.days) as DaysOverride);
   if (days !== undefined && !DAY_OVERRIDES.includes(days)) fail(`--days must be one of ${DAY_OVERRIDES.join(", ")}`);
+
+  const lang = values.lang as Lang;
+  if (!LANGS.includes(lang)) fail(`--lang must be one of ${LANGS.join(", ")}`);
 
   const timeout = Number(values.timeout);
   if (!(timeout > 0)) fail("--timeout must be a number of seconds above 0");
@@ -92,6 +101,12 @@ async function main(): Promise<void> {
     const report = await refreshSource(store, source, prefs.prefs, { days });
     if (report.outcome === "error") errors++;
     for (const line of summary(report)) console.log(line);
+  }
+  const next = trigger(unscoredJobs(store).length);
+  if (next.kind === "button" || (next.kind === "auto" && values["no-score"])) console.log(`Score ${next.pending} jobs pending: bun run score`);
+  else if (next.kind === "auto") {
+    const { runtime, report } = await score(store, prefs.prefs.scoring, { lang });
+    for (const line of describe(runtime, report)) console.log(line);
   }
   store.db.close();
   if (errors === sources.length) process.exit(1);
