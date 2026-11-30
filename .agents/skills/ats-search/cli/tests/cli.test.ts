@@ -36,6 +36,7 @@ describe("search end to end over saved board responses", () => {
       "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings?limit=100&offset=3",
       "https://apply.workable.com/api/v1/widget/accounts/foodics?details=true",
       "https://boards-api.greenhouse.io/v1/boards/tamara/jobs?content=true",
+      "https://careers.mobily.com.sa/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;siteNumber=CX_4002,limit=200,offset=0,sortBy=POSTING_DATES_DESC",
       "https://careers.sab.com/search/?q=&locationsearch=&locale=en_US&startrow=0",
       "https://careers.stc.com.sa/search/?q=&locationsearch=&locale=en_US&startrow=0",
       "https://careers.stc.com.sa/search/?q=&locationsearch=&locale=en_US&startrow=3",
@@ -48,6 +49,7 @@ describe("search end to end over saved board responses", () => {
       { company: "Tabby", vendor: "pinpoint", board: "tabby", status: "ok", count: 3 },
       { company: "stc", vendor: "successfactors", board: "careers.stc.com.sa/stc", status: "ok", count: 5 },
       { company: "SAB", vendor: "successfactors", board: "careers.sab.com/saudibriti", status: "ok", count: 0 },
+      { company: "Mobily", vendor: "oracle", board: "careers.mobily.com.sa/CX_4002", status: "ok", count: 2 },
     ] as never);
     // Newest first, undated (Pinpoint) last; Dubai, Abu Dhabi, Cairo, Barcelona and Singapore are filtered out.
     expect(out.results.map((r) => r.id)).toEqual([
@@ -60,6 +62,8 @@ describe("search end to end over saved board responses", () => {
       "smartrecruiters:DeliveryHero:744000163661139",
       "successfactors:careers.stc.com.sa/stc:857464323",
       "smartrecruiters:DeliveryHero:744000163220429",
+      "oracle:careers.mobily.com.sa/CX_4002:2113",
+      "oracle:careers.mobily.com.sa/CX_4002:2105",
       "workable:foodics:FB74E1BE9C",
       "workable:foodics:C479F570CF",
       "greenhouse:tamara:4997585101",
@@ -212,6 +216,60 @@ describe("SuccessFactors career sites end to end", () => {
     for (const id of ["successfactors:careers.stc.com.sa/../x:1", "successfactors:careers.stc.com.sa/stc/x:1", "successfactors:careers.stc.com.sa:1"]) {
       const bad = await runCLI(["detail", id]);
       expect(errorOf(bad.stderr).code).toBe("BAD_ID");
+    }
+  });
+});
+
+describe("Oracle Recruiting Cloud sites end to end", () => {
+  const MOBILY = "https://careers.mobily.com.sa/hcmUI/CandidateExperience/en/sites/CX_4002";
+  const ORACLE = "https://eeho.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_45001/";
+  const list = (host: string, site: string, offset: number) =>
+    `https://${host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;siteNumber=${site},limit=200,offset=${offset},sortBy=POSTING_DATES_DESC`;
+
+  test("a site is read by offset until its total, and the default filter keeps the Saudi postings", async () => {
+    const { result, requests } = await runWithBoards(["search", "--company", ORACLE, "--company", MOBILY]);
+    const out = parseJSON<Output>(result);
+    expect(requests.sort()).toEqual([
+      list("careers.mobily.com.sa", "CX_4002", 0),
+      list("eeho.fa.us2.oraclecloud.com", "CX_45001", 0),
+      list("eeho.fa.us2.oraclecloud.com", "CX_45001", 3),
+    ]);
+    expect(out.meta.companies).toEqual([
+      { company: ORACLE, vendor: "oracle", board: "eeho.fa.us2.oraclecloud.com/CX_45001", status: "ok", count: 5 },
+      { company: MOBILY, vendor: "oracle", board: "careers.mobily.com.sa/CX_4002", status: "ok", count: 2 },
+    ] as never);
+    expect(out.results.map((r) => [r.title, r.location])).toEqual([
+      ["Account Cloud Engineer", "RIYADH, Saudi Arabia"],
+      ["COOP Trainee", "Saudi Arabia"],
+      ["Elite Program", "Riyadh, Central, Saudi Arabia"],
+    ]);
+  });
+
+  test("a 404 is board_not_found", async () => {
+    const gone = list("careers.example.com", "CX_1", 0);
+    const { result } = await runWithBoards(
+      ["search", "--company", "https://careers.example.com/hcmUI/CandidateExperience/en/sites/CX_1", "--company", MOBILY],
+      { status: { [gone]: 404 } },
+    );
+    expect(parseJSON<Output>(result).meta.companies[0]).toMatchObject({ vendor: "oracle", board: "careers.example.com/CX_1", status: "board_not_found" });
+  });
+
+  test("detail reads the details resource, and an id it does not hold is NOT_FOUND", async () => {
+    const { result, requests } = await runWithBoards(["detail", "oracle:careers.mobily.com.sa/CX_4002:2105", "--format", "plain"]);
+    expect(result.exitCode).toBe(0);
+    expect(requests).toEqual([
+      "https://careers.mobily.com.sa/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?onlyData=true&expand=secondaryLocations&finder=ById;Id=%222105%22,siteNumber=CX_4002",
+    ]);
+    expect(result.stdout).toStartWith("Elite Program\n— · Riyadh, Central, Saudi Arabia · 2026-11-10\nEmployment: full_time\n\nElite Program\n");
+    expect(result.stdout).toContain("URL: https://careers.mobily.com.sa/hcmUI/CandidateExperience/en/sites/CX_4002/job/2105");
+
+    // The live resource answers an unknown id with 200 and an empty items list.
+    const unknownUrl = "https://careers.mobily.com.sa/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?onlyData=true&expand=secondaryLocations&finder=ById;Id=%229999999%22,siteNumber=CX_4002";
+    const unknown = await runWithBoards(["detail", "oracle:careers.mobily.com.sa/CX_4002:9999999"], { status: { [unknownUrl]: 200 } });
+    expect(unknown.result.exitCode).toBe(1);
+    expect(errorOf(unknown.result.stderr).code).toBe("NOT_FOUND");
+    for (const id of ["oracle:careers.mobily.com.sa/../x:1", "oracle:careers.mobily.com.sa/opportunities:1"]) {
+      expect(errorOf((await runCLI(["detail", id])).stderr).code).toBe("BAD_ID");
     }
   });
 });

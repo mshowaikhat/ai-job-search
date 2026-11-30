@@ -1,7 +1,8 @@
 # ats-search-cli
 
 Reads the public job boards of the companies you follow, one reader per applicant
-tracking system: Greenhouse, Workable, SmartRecruiters, Pinpoint and SAP SuccessFactors. Zero runtime
+tracking system: Greenhouse, Workable, SmartRecruiters, Pinpoint, SAP SuccessFactors and Oracle Recruiting
+Cloud. Zero runtime
 dependencies; `bun install` only pulls dev types for `typecheck`.
 
 ```bash
@@ -21,6 +22,7 @@ endpoints and field mappings in `../url-reference.md`.
 - `src/posting.ts` — the `Posting` record and the `Reader` interface every vendor implements.
 - `src/readers/<vendor>.ts` — one reader per ATS: `detect(url)`, `list(board)`, optional `detail(board, id)`.
 - `src/readers/index.ts` — the registry; the only place vendors are listed.
+- `src/readers/_template.ts` — the commented skeleton `/add-ats` starts a new reader from; never registered.
 - `src/companies.ts` — loads `profile/followed_companies.json`, `--companies` or `--company`.
 - `src/commands/` — `search` (read every board, filter, render) and `detail`.
 - `src/helpers.ts` — fetch with backoff, HTML hygiene copied from linkedin-search, Arabic-aware text folding.

@@ -213,9 +213,71 @@ Posting page: the `schema.org/JobPosting` block.
 The search page has no company name, employment type or description: `company` is `null`
 unless the followed entry has a `name`, and `employment_type` is always `null`.
 
+## Oracle Recruiting Cloud (`readers/oracle.ts`)
+
+```
+GET https://<host>/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;siteNumber=<site>,limit=200,offset=<n>,sortBy=POSTING_DATES_DESC
+GET https://<host>/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?onlyData=true&expand=secondaryLocations&finder=ById;Id="<job_id>",siteNumber=<site>
+```
+
+- These are the REST resources an ORC candidate experience site's own page calls. The
+  page names them in its `apiBaseUrl` attribute and its site number in `sitenumber`
+  (`CX_4002` for Mobily, `CX_45001` for Oracle). Both answered without credentials on
+  2026-11-30.
+- `<host>` is the site's host: Oracle's `<pod>.fa.<region>.oraclecloud.com`, or a company
+  domain that fronts it. `careers.mobily.com.sa` serves both the site and the REST
+  resources (its pages name `fa-evkz-saasfaprod1.fa.ocs.oraclecloud.com` as the pod).
+  `careers.oracle.com` serves Oracle's site but answers 302 for `/hcmRestApi/`; its
+  `apiBaseUrl` is `eeho.fa.us2.oraclecloud.com`, which the careers URL must name.
+- **`robots.txt`**: `careers.mobily.com.sa` is `User-agent: *` / `Allow: /`. The pods
+  (`fa-evkz-saasfaprod1.fa.ocs.oraclecloud.com`, `eeho.fa.us2.oraclecloud.com`) answer 404,
+  and `careers.oracle.com/robots.txt` redirects to its 404 page. Oracle's careers terms
+  point to the Oracle.com Terms of Use, which limit site materials to "personal,
+  informational, noncommercial purposes" and name no rule on automated access. Mobily's
+  site links no terms of its own.
+- Paging: `limit` is capped at 200 (a larger value returns 200). The search item's
+  `TotalJobsCount` is the site total; `hasMore` on the outer response is always false and is
+  not read. The reader steps `offset` by the number of requisitions each page held and
+  stops at the total or an empty page. Mobily had 2 postings (one request); Oracle had
+  2,879 (15 requests, about a minute).
+- **The site number is not checked by the server**: an unknown one (`CX_9999`, or a site
+  code such as `opportunities`) answers 200 with the tenant's default postings. `detect`
+  accepts only `CX_<digits>`, so a site code in the URL reads as `no_reader` instead of
+  the wrong site.
+- An unknown job id answers 200 with `"items": []`, which `detail` reports as `NOT_FOUND`.
+  A host that serves no ORC site answers 404 or does not resolve.
+
+Careers URLs `detect` accepts: `https://<host>/hcmUI/CandidateExperience/<lang>/sites/CX_<n>[/...]`
+on any multi-label host with no port. The public short form (`/en/sites/opportunities`) is
+not detected: it carries the site code, not the number. The board is `<host>/CX_<n>`,
+e.g. `careers.mobily.com.sa/CX_4002`.
+
+| Site | Careers URL | On 2026-11-30 |
+|------|-------------|---------------|
+| Mobily | `https://careers.mobily.com.sa/hcmUI/CandidateExperience/en/sites/CX_4002` | 2 postings, both in Saudi Arabia |
+| Oracle | `https://eeho.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_45001` | 2,877 read, 1 in Saudi Arabia |
+
+List page: `{ "items": [ { "TotalJobsCount", "Offset", "requisitionList": [...], ...facets } ] }`.
+The details response is `{ "items": [ <one requisition> ] }`.
+
+| Field | Used as |
+|-------|---------|
+| `Id` | `job_id` (digits) |
+| `Title` | `title` |
+| `PrimaryLocation`, `secondaryLocations[].Name` | `location`, joined with `; `, repeats dropped |
+| `PostedDate` (list), `ExternalPostedStartDate` (details) | `date` |
+| `WorkplaceTypeCode` | `remote` when `ORA_REMOTE`; every live posting had `null` (Oracle's facet shows only `ORA_ON_SITE`), so `ORA_REMOTE` is inferred from that code's pattern and was not seen live; a location that says remote also sets it |
+| `JobSchedule` (details) | `employment_type` (`Full time` → `full_time`, `Part time` → `part_time`); `null` on list pages |
+| `ExternalDescriptionStr`, `ExternalResponsibilitiesStr`, `ExternalQualificationsStr`, `OrganizationDescriptionStr`, `CorporateDescriptionStr` | `description` (details), each cleaned HTML, in that order; the `Internal*` fields are not read |
+
+`url` is built as `https://<host>/hcmUI/CandidateExperience/en/sites/<site>/job/<id>`,
+which served the posting page on both hosts. The resources carry no company name:
+`company` is `null` unless the followed entry has a `name`. `ExternalContactName`,
+`ExternalContactEmail` and `HiringManager` are never read.
+
 ## Notes
 
 - Greenhouse, Workable and Pinpoint return the whole board in one request;
-  SmartRecruiters and SuccessFactors page it. No server-side search, location or date parameter is in
+  SmartRecruiters, SuccessFactors and Oracle page it. No server-side search, location or date parameter is in
   use. All filtering is client-side.
 - 429 and 5xx are retried with exponential backoff and jitter, up to 6 times.

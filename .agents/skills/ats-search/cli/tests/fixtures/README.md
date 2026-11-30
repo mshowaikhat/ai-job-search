@@ -50,6 +50,29 @@ SHA-256 of the untrimmed JSON captures:
 - SmartRecruiters posting: `95f737201477c349e50b63e644de2196653684b4324159870cf224fd8bce0140`
 - Pinpoint feed: `b783f3c8eb73dfd3443d13f4f64058f01ed235bf8b9b097c734494a49d730926`
 
+## Oracle Recruiting Cloud sites (JSON)
+
+Captured on 2026-11-30 at 04:15 UTC with `curl` and this CLI's User-Agent, then trimmed by
+a script and re-serialised as indented JSON. Requisitions are otherwise unmodified; only
+whole requisitions were left out, and the Oracle pages' facet lists were emptied. The
+captures name no recruiter or hiring manager (`ExternalContactName`, `ExternalContactEmail`
+and `HiringManager` are `null`) and the kept text has no email address or phone number
+(checked with a scan before saving).
+
+| File | Request (`/hcmRestApi/resources/latest/...`) | Kept |
+|------|---------|------|
+| `oracle-mobily-search.json` | `GET https://careers.mobily.com.sa/.../recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;siteNumber=CX_4002,limit=200,offset=0,sortBy=POSTING_DATES_DESC` | whole response: both postings (Riyadh, Saudi Arabia) and their facets |
+| `oracle-mobily-job.json` | `GET https://careers.mobily.com.sa/.../recruitingCEJobRequisitionDetails?onlyData=true&expand=secondaryLocations&finder=ById;Id=%222105%22,siteNumber=CX_4002` | whole response |
+| `oracle-oracle-search-page1.json` | `GET https://eeho.fa.us2.oraclecloud.com/.../recruitingCEJobRequisitions?...siteNumber=CX_45001,limit=200,offset=0,...` | 3 of 200: India, Seattle with a San Francisco secondary location, Dubai; `TotalJobsCount` set to 5 |
+| `oracle-oracle-search-page2.json` | the same with `offset=200` | 2 of 200: Riyadh, United Arab Emirates; `TotalJobsCount` set to 5 and `Offset` to 3, and served for `offset=3`, so the two pages read as one 5-posting site |
+
+SHA-256 of the untrimmed Oracle Recruiting Cloud captures:
+
+- Mobily list: `f8fd57e6a37eb0fa33ca191da1fdd8ba559fcea8a7a456bbcb092c47cd5b335b`
+- Mobily posting: `264f4467d3831bd9b2df12c4f068a948c86a97c1cec7a839d336ed9892171f81`
+- Oracle page at offset 0: `4300d9d164bcdc3e949922bc91c135a341164e3712a0cfd0c9874748dcaa420c`
+- Oracle page at offset 200: `9ab54708327b43f4e80ab1eab4b6a2162e0f6f04ddab704062927347e1dc1e13`
+
 `tests/helpers.ts` serves these files over loopback. Its child-process fetch preload
 accepts only the endpoint URLs it lists and throws on any other request, so the tests
 make no network calls and never regenerate the fixtures.

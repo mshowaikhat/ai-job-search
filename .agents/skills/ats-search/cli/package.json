@@ -1,7 +1,7 @@
 {
   "name": "ats-search-cli",
   "version": "1.0.0",
-  "description": "CLI that reads the public job boards (Greenhouse, Workable, SmartRecruiters, Pinpoint, SAP SuccessFactors) of the companies you follow - no authentication, zero runtime dependencies.",
+  "description": "CLI that reads the public job boards (Greenhouse, Workable, SmartRecruiters, Pinpoint, SAP SuccessFactors, Oracle Recruiting Cloud) of the companies you follow - no authentication, zero runtime dependencies.",
   "type": "module",
   "main": "src/cli.ts",
   "bin": {

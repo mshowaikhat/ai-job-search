@@ -27,5 +27,10 @@
     "name": "SAB",
     "aliases": ["Saudi Awwal Bank", "البنك السعودي الأول", "ساب"],
     "careers_url": "https://careers.sab.com/?company=saudibriti"
+  },
+  {
+    "name": "Mobily",
+    "aliases": ["موبايلي"],
+    "careers_url": "https://careers.mobily.com.sa/hcmUI/CandidateExperience/en/sites/CX_4002"
   }
 ]

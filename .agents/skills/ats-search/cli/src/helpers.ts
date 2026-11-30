@@ -178,7 +178,7 @@ function stripTags(html: string): string {
 
 /** Visible text of an HTML fragment on one line, entities decoded. */
 export function clean(html: string): string {
-  return decodeHtmlEntities(stripTags(html))
+  return decodeHtmlEntities(stripTags(html)).trim()
 }
 
 /** A description's HTML as plain text, keeping paragraph and list-item breaks. */
