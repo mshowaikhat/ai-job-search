@@ -1,0 +1,133 @@
+---
+name: ats-search
+version: 1.0.0
+description: >
+  Use this skill to read the careers pages of the companies the user follows, in
+  Saudi Arabia (KSA) and the GCC, straight from their applicant tracking system
+  (Greenhouse, Workable). Invoke for open roles at a followed company, new
+  postings on a company's own job board, or the full text of one of those
+  postings. Trigger phrases: jobs at <company>, is <company> hiring, open roles
+  at the companies I follow, company careers page, followed companies, Saudi
+  jobs, Riyadh jobs, Jeddah jobs, وظائف, وظائف شاغرة, وظائف في الرياض, وظائف في
+  السعودية, هل تقوم <الشركة> بالتوظيف, فرص عمل.
+context: fork
+allowed-tools: Bash(bun run .agents/skills/ats-search/cli/src/cli.ts *)
+---
+
+# ATS Search Skill
+
+Reads the public job boards of the companies you follow, through each company's
+applicant tracking system (ATS). One reader per ATS vendor lives in
+`cli/src/readers/`; this version ships **Greenhouse** and **Workable**. No
+authentication, no API key and **zero runtime dependencies**: it runs with `bun`.
+
+Unlike a job-board search, this reads every posting a followed company publishes and
+filters client-side, so a run costs one request per company, whatever the query.
+
+## Setup: the companies you follow
+
+The CLI reads `profile/followed_companies.json`, relative to the directory it runs
+from (the repo root, when `/scrape` runs it):
+
+```json
+[
+  { "name": "Tamara", "aliases": ["تمارا"], "careers_url": "https://job-boards.eu.greenhouse.io/tamara" },
+  { "name": "Foodics", "careers_url": "https://apply.workable.com/foodics/" }
+]
+```
+
+`careers_url` is the company's board on its ATS; the vendor and board are worked out
+from it. `name` labels the company's postings; without it the vendor's own company
+name is used. `aliases` is accepted and not used by the CLI yet. Copy
+`cli/followed_companies.example.json` to start. `--companies <file>` reads another
+file, and a repeated `--company <careers_url>` reads just those boards.
+
+## Commands
+
+### Search the followed companies' postings
+
+```bash
+bun run .agents/skills/ats-search/cli/src/cli.ts search -q "<term>" [flags]
+```
+
+Query syntax: the term is one case-insensitive substring of the title, so word order counts with or without quotes; quotes are ignored; no OR.
+
+Key flags:
+- `--query <term>` / `-q <term>` — keep titles containing the term, in English or Arabic (Arabic diacritics, alef forms and ta marbuta are folded). Omit it, pass `""` or a bare `-q` to list every posting.
+- `--location <text>` / `-l <text>` — keep postings whose location contains the text. **Default: postings in Saudi Arabia (or a Saudi city) or remote, and postings with no location.** `--location any` turns the filter off.
+- `--jobage <days>` — posted within N days (client-side, on the posting's publish date; a posting with no date is kept).
+- `--page <n>` — 1-indexed page of `--limit` results.
+- `--limit <n>` / `-n <n>` — cap results emitted.
+- `--format json|table|plain` — default `json`.
+- `--companies <file>` / `--company <careers_url>` (repeatable) — see Setup.
+
+### Fetch one posting's full text
+
+```bash
+bun run .agents/skills/ats-search/cli/src/cli.ts detail <id> [--format json|plain]
+```
+
+`id` is the `id` field from `search` results, `<vendor>:<board>:<job_id>`, e.g.
+`greenhouse:tamara:5047640101`. A URL is not accepted: a Workable job URL does not
+always name its board.
+
+## Usage examples
+
+```bash
+# Every open role at the followed companies, in Saudi Arabia or remote
+bun run .agents/skills/ats-search/cli/src/cli.ts search --format table
+
+# Engineering roles posted in the last 14 days
+bun run .agents/skills/ats-search/cli/src/cli.ts search -q "engineer" --jobage 14 --format table
+
+# Arabic title search
+bun run .agents/skills/ats-search/cli/src/cli.ts search -q "محاسب" --format table
+
+# Jeddah only
+bun run .agents/skills/ats-search/cli/src/cli.ts search -q "sales" -l "Jeddah" --format table
+
+# One company's board, every location
+bun run .agents/skills/ats-search/cli/src/cli.ts search --company https://apply.workable.com/foodics/ --location any --format table
+
+# Full text of one posting
+bun run .agents/skills/ats-search/cli/src/cli.ts detail greenhouse:tamara:5047640101 --format plain
+```
+
+## Output formats
+
+| Format | Best for |
+|--------|----------|
+| `json` | Default — programmatic use, passing `id`s to `detail` |
+| `table` | Quick human-readable scanning |
+| `plain` | Reading a single posting's full text (`detail` command) |
+
+Each search result has `id`, `title`, `company`, `location`, `date` (YYYY-MM-DD),
+`url`, plus `vendor`, `job_id`, `remote` and `employment_type` (`full_time`,
+`part_time`, `contract`, `freelance` or `null`). `meta.companies` reports every
+company read, with a `status`: `ok`, `no_reader` (no reader recognises its
+`careers_url`), `board_not_found`, or `fetch_error`. A company is never dropped
+silently; table and plain output list the non-`ok` ones as `!` lines.
+
+All errors are written to **stderr** as `{ "error": "...", "code": "..." }` and the
+process exits with code `1`. A search exits 1 only when every board with a reader
+failed to load.
+
+## Notes
+
+- Data comes from Greenhouse's public Job Board API and Workable's public careers
+  widget; both serve these paths to any client and neither needs credentials. See
+  `url-reference.md`.
+- Every followed company costs one request per search; up to 4 boards are read at once.
+  The CLI retries 429/5xx with exponential backoff.
+- Greenhouse's `content` field is entity-escaped HTML; the reader decodes it once before
+  stripping tags. Greenhouse has no employment type field, so it is always `null`.
+- Workable's `telecommuting` flag sets `remote` and appends `(remote)` to the location.
+  Remote postings pass the default location filter even when the office is outside
+  Saudi Arabia (e.g. `Amman, Jordan (remote)`); check the posting for where remote
+  applies.
+- Adding a vendor: add `cli/src/readers/<vendor>.ts` exporting a `Reader`
+  (`vendor`, `detect`, `list`, optional `detail`) and list it in
+  `cli/src/readers/index.ts`. Nothing else branches on vendor names.
+- Not pre-approved for `/scrape`: this skill does not add itself to `.claude/settings.json`
+  or `tools/security_guards.py` (both upstream files), so `/scrape` prompts on each call
+  of this CLI. The `allowed-tools` line above covers turns that invoke this skill directly.

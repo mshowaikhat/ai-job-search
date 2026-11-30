@@ -1,0 +1,58 @@
+{
+  "absolute_url": "https://job-boards.eu.greenhouse.io/tamara/jobs/5047640101",
+  "data_compliance": [
+    {
+      "type": "gdpr",
+      "requires_consent": false,
+      "requires_processing_consent": false,
+      "requires_retention_consent": false,
+      "retention_period": null,
+      "demographic_data_consent_applies": false
+    }
+  ],
+  "internal_job_id": 4656352101,
+  "location": {
+    "name": "Riyadh"
+  },
+  "metadata": [
+    {
+      "id": 15763658101,
+      "name": "Website Mapping",
+      "value": "Operations",
+      "value_type": "single_select"
+    }
+  ],
+  "id": 5047640101,
+  "updated_at": "2026-11-28T07:07:39-05:00",
+  "requisition_id": "2283",
+  "title": "Collections Team Lead ",
+  "company_name": "Tamara",
+  "first_published": "2026-11-26T08:14:47-05:00",
+  "language": "en",
+  "application_deadline": null,
+  "content": "&lt;p&gt;&lt;strong&gt;About us&amp;nbsp;&lt;/strong&gt;&lt;/p&gt;\n&lt;p&gt;Tamara is the leading fintech platform in Saudi Arabia and the wider GCC region with a mission to help people make their dreams come true by building the most customer-centric financial super-app on earth. The company serves millions of users in KSA, UAE and Kuwait, and partners with leading global and regional brands such as SHEIN, Jarir, noon, Amazon, IKEA, eXtra and Farfetch as well as small and medium businesses.&lt;/p&gt;\n&lt;p&gt;&amp;nbsp;&lt;/p&gt;\n&lt;p&gt;Tamara is Saudi’s first fintech unicorn and is backed by Sanabil Investments, SNB Capital, Checkout.com, amongst others, operating out of its headquarters in Riyadh, Saudi Arabia with other regional and global support offices.&lt;/p&gt;\n&lt;p&gt;&lt;strong&gt;Your role&lt;/strong&gt;&lt;/p&gt;\n&lt;ul&gt;\n&lt;li&gt;Lead and manage a team of internal tele-callers focused on debt collections&lt;/li&gt;\n&lt;li&gt;Define agent efficiency KPIs to monitor day to day performance&lt;/li&gt;\n&lt;li&gt;Monitor daily team performance against defined KPIs and collection targets&lt;/li&gt;\n&lt;li&gt;Conduct regular team huddles, one-on-one reviews, and performance appraisals&lt;/li&gt;\n&lt;li&gt;Ensure adherence to regulatory compliance and internal quality standards in all collection activities.&lt;/li&gt;\n&lt;li&gt;Provide training and development support to team members to improve productivity and call quality.&lt;/li&gt;\n&lt;li&gt;Handle escalations and support resolution of complex customer interactions.&lt;/li&gt;\n&lt;li&gt;Generate daily, weekly, and monthly performance and productivity reports.&lt;/li&gt;\n&lt;li&gt;Collaborate with internal stakeholders to streamline collection workflows and system improvements.&lt;/li&gt;\n&lt;li&gt;Do comparative analysis with industry best practices and suggest improvements in Tamara collection process.&lt;/li&gt;\n&lt;/ul&gt;\n&lt;p&gt;&lt;strong&gt;Your responsibilities&lt;/strong&gt;&lt;/p&gt;\n&lt;h3&gt;We are seeking an experienced and dynamic Collection Team Lead to manage our internal tele-calling collection team in KSA. In this role, you will be responsible for overseeing a team of more than five collectors, creating strategies for collection calling, ensuring daily targets are met, maintaining high standards of compliance and call quality, and driving performance improvements. You must bring previous experience in managing tele-calling or collections teams, with a proven track record of delivering results in high-pressure, target-driven environments.&lt;/h3&gt;\n&lt;p&gt;&lt;strong&gt;Your expertise&lt;/strong&gt;&lt;/p&gt;\n&lt;ul&gt;\n&lt;li&gt;Minimum 3–5 years of experience in a tele-calling or collections environment.&lt;/li&gt;\n&lt;li&gt;At least 1–2 years of proven experience managing a collections or tele-calling team&lt;/li&gt;\n&lt;li&gt;Strong leadership and team management skills.&lt;/li&gt;\n&lt;li&gt;Proficiency in MS EXCEL and or collection CRM systems.&lt;/li&gt;\n&lt;li&gt;Excellent communication and interpersonal skills.&lt;/li&gt;\n&lt;li&gt;Strong analytical mindset and results-driven approach.&lt;/li&gt;\n&lt;li&gt;Fluency in Arabic and English is preferred.&lt;/li&gt;\n&lt;/ul&gt;\n&lt;p&gt;&amp;nbsp;&lt;/p&gt;\n&lt;p&gt;All qualified candidates are encouraged to apply!&lt;/p&gt;\n&lt;p&gt;&lt;br&gt;&lt;br&gt;&lt;/p&gt;",
+  "departments": [
+    {
+      "id": 4058415101,
+      "name": "Credit",
+      "child_ids": [
+        4058416101,
+        4058417101,
+        4058418101
+      ],
+      "parent_id": null
+    }
+  ],
+  "offices": [
+    {
+      "id": 4000279101,
+      "name": "Saudi Arabia ",
+      "location": "Riyadh, Saudi Arabia",
+      "child_ids": [],
+      "parent_id": null
+    }
+  ],
+  "ai_disclaimer": null,
+  "include_ai_disclaimer": false,
+  "ai_opt_out_request_url": "http://s101.recruiting.eu.greenhouse.io/ai_opt_out_request/job_post/5047640101/ai_opt_out"
+}
