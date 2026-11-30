@@ -260,7 +260,7 @@ Documents cover skills, experience, education, references, and behavioral signal
 - Salary expectations / baseline (optional)
 - Commute or location constraints (if not visible from CV)
 - Job search configuration (use the questions from Path C Section 9 below)
-- Your job inbox: scoring, LinkedIn, the browse extension, companies to follow and the schedule (Path C Section 10)
+- Your job inbox: scoring, LinkedIn, the browser and the browse extension, companies to follow and the schedule (Path C Section 10)
 
 Then proceed to Step 3 to populate the non-skill files (`CLAUDE.md`, `cv/main_example.tex`, `.claude/skills/job-scraper/search-queries.md`). Step 3 will detect that the seven skill files are already populated and skip those substeps.
 
@@ -370,7 +370,7 @@ Ask about:
 This proactive suggestion step helps users discover career paths they might not have considered.
 
 ### Section 10: Your Job Inbox
-This section sets up the app that checks for jobs and scores them: which AI scores jobs, LinkedIn, the browse extension, the companies to follow and the schedule. It needs Bun and the `ui/` folder. If `bun --version` fails or `ui/` is missing, tell the user in one line that the job inbox is not installed, and go to Step 3.
+This section sets up the app that checks for jobs and scores them: which AI scores jobs, LinkedIn, the browser, the companies to follow and the schedule. It needs Bun and the `ui/` folder. If `bun --version` fails or `ui/` is missing, tell the user in one line that the job inbox is not installed, and go to Step 3.
 
 **Save each answer as soon as it is given.** Answers go into `profile/preferences.json`. Read the file first if it exists, change only the keys the question names, and keep every other key as it is (the salary and location filters live there too). Use only the keys shown in this section. After each write, run `cd ui && bun run prefs`: it prints the preferences in effect, or lists each problem and exits 1. Fix the file and run it again until it passes; never leave a file that fails. The shape, with placeholders where the user's answers go:
 
@@ -383,6 +383,7 @@ This section sets up the app that checks for jobs and scores them: which AI scor
     "keywords": ["<role title from Section 9>"],
     "locations": ["Riyadh, Saudi Arabia", "Jeddah, Saudi Arabia"]
   },
+  "browser": { "maxRung": "headless", "browseExtension": false },
   "schedule": { "cadence": "weekdays", "time": "18:00", "notify": true }
 }
 ```
@@ -470,7 +471,19 @@ On "No", save `"linkedin": { "enabled": false }` merged into the existing `linke
 
 Save `enabled: true`, `followedCompanies` from this answer, `keywords` from the Section 9 role titles, and `locations` from the Section 9 geographic scope written as LinkedIn place names (`"Riyadh, Saudi Arabia"`). Do not ask about these again. When the scope names no Saudi city, leave `locations` as it is.
 
-#### 10.3 The browse extension (optional)
+#### 10.3 Browser windows and the browse extension
+
+> **When a careers page blocks the check in the background, may we open a browser window you can see?**
+> What this means for you: some careers pages show their jobs only in a browser window. If you allow it, a window may open on your screen during a check, scheduled checks included, and close when the page is read. It uses its own browser profile, never your normal one, so it sees none of your accounts.
+> - **No, stay in the background** *(recommended)*
+> - Yes, open a window when needed
+
+> **إذا حجبت صفحة الوظائف البحث في الخلفية، هل نفتح نافذة متصفح تراها؟**
+> ماذا يعني هذا لك: بعض صفحات الوظائف لا تعرض وظائفها إلا في نافذة متصفح. إذا سمحت بذلك فقد تظهر نافذة على شاشتك أثناء البحث، حتى في البحث المجدول، ثم تُغلق بعد قراءة الصفحة. تستخدم النافذة ملف متصفح خاصًا بها ولا تستخدم ملفك المعتاد أبدًا، فلا ترى أيًّا من حساباتك.
+> - **لا، ابقَ في الخلفية** *(موصى به)*
+> - نعم، افتح نافذة عند الحاجة
+
+Save `"browser": { "maxRung": "headless" }` for "No" or `"browser": { "maxRung": "visible" }` for "Yes", merged into the existing `browser` object.
 
 > **Do you want the AI to use your own browser when you chat with it?**
 > What this means for you: with the browse extension, the AI can open pages in your browser, which helps on sites that block tools. It sees everything that browser profile is signed in to, so use a separate browser profile just for job search.
@@ -482,7 +495,7 @@ Save `enabled: true`, `followedCompanies` from this answer, `keywords` from the 
 > - **ليس الآن** *(موصى به)*
 > - نعم، أرني الطريقة
 
-On "Yes", give these steps for the user to run; do not run them yourself, because installing the extension and pairing it happen in their browser:
+Save `"browser": { "browseExtension": false }` for "Not now" or `"browser": { "browseExtension": true }` for "Yes", merged into the existing `browser` object, so Settings shows the choice. On "Yes", give these steps for the user to run; do not run them yourself, because installing the extension and pairing it happen in their browser:
 
 1. In Chrome or Edge, add a new profile named "Job search" from the profile button, and keep that window open.
 2. Install browse in PowerShell: `irm https://opencode.ai/browse/install.ps1 | iex` (macOS or Linux: `curl -fsSL https://opencode.ai/browse/install | bash`).
@@ -490,7 +503,7 @@ On "Yes", give these steps for the user to run; do not run them yourself, becaus
 4. If the extension does not connect by itself, run `browse pair`, then in the "Job search" window open Extensions, then browse, then Options, enter the code and select Connect.
 5. Restart Claude Code or OpenCode.
 
-Tell them: in this project the AI never solves a captcha or a bot check. It stops and hands the page to them. This choice saves no preference.
+Tell them: in this project the AI never solves a captcha or a bot check. It stops and hands the page to them.
 
 #### 10.4 Companies to follow
 
@@ -620,7 +633,7 @@ Present a summary:
 > - `.claude/skills/job-application-assistant/07-interview-prep.md` - STAR examples from your experience
 > - `cv/main_example.tex` - Your LaTeX CV template
 > - `.claude/skills/job-scraper/search-queries.md` - Job search queries for `/scrape`
-> - `profile/preferences.json` - Which AI scores jobs, LinkedIn and the schedule (if Section 10 ran)
+> - `profile/preferences.json` - Which AI scores jobs, LinkedIn, the browser and the schedule (if Section 10 ran)
 > - `profile/followed_companies.json` - The companies you follow (if you picked any)
 >
 > **Privacy note:** the files above now contain your personal data and are *tracked by git*.
