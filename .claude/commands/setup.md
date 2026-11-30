@@ -4,11 +4,21 @@ You are running the onboarding setup for the AI Job Search framework. Your goal 
 
 There are three paths into setup. Step 0 picks the right one; all three converge on Step 3 (file generation) and Step 4 (confirmation).
 
+## How to Ask
+
+Many people running setup are not technical. Every question you ask, in every path and section, follows this shape:
+
+1. The question, in plain words. Explain any technical word in the same sentence, or drop it.
+2. One line that starts **What this means for you:** and says what changes for them, including any cost or risk.
+3. The choices, with the recommended one in bold and marked *(recommended)*. Where this file says a choice has no recommendation, say that instead of marking one.
+
+Ask in the language the user writes in. Section 10 gives each of its questions in English and Arabic; use that wording as written.
+
 ---
 
 ## Step 0: Welcome & Choose Path
 
-If `$ARGUMENTS` contains `--section <name>`, skip directly to that section in Path C for an update-only flow. Do not run the path-selection prompt below.
+If `$ARGUMENTS` contains `--section <name>`, skip directly to that section in Path C for an update-only flow (`--section inbox` is Section 10). Do not run the path-selection prompt below.
 
 Otherwise, first check where this working copy would publish to — **before anything is
 written, not after** (the Step 4 privacy note fires only once every file is already on
@@ -250,6 +260,7 @@ Documents cover skills, experience, education, references, and behavioral signal
 - Salary expectations / baseline (optional)
 - Commute or location constraints (if not visible from CV)
 - Job search configuration (use the questions from Path C Section 9 below)
+- Your job inbox: scoring, LinkedIn, the browse extension, companies to follow and the schedule (Path C Section 10)
 
 Then proceed to Step 3 to populate the non-skill files (`CLAUDE.md`, `cv/main_example.tex`, `.claude/skills/job-scraper/search-queries.md`). Step 3 will detect that the seven skill files are already populated and skip those substeps.
 
@@ -263,7 +274,8 @@ If the user provides a single CV/resume:
 2. Extract all structured information: name, contact, education, experience, skills, languages, publications, awards.
 3. Present a summary of what was extracted.
 4. Ask follow-up questions for gaps (behavioral profile, career goals, deal-breakers, languages and proficiency levels if not already extracted, work authorization and visa sponsorship need (see Path C Section 1), salary expectations, references).
-5. Proceed to Step 3 (file generation).
+5. Run Path C Section 10 (your job inbox).
+6. Proceed to Step 3 (file generation).
 
 ---
 
@@ -357,6 +369,179 @@ Ask about:
 
 This proactive suggestion step helps users discover career paths they might not have considered.
 
+### Section 10: Your Job Inbox
+This section sets up the app that checks for jobs and scores them: which AI scores jobs, LinkedIn, the browse extension, the companies to follow and the schedule. It needs Bun and the `ui/` folder. If `bun --version` fails or `ui/` is missing, tell the user in one line that the job inbox is not installed, and go to Step 3.
+
+**Save each answer as soon as it is given.** Answers go into `profile/preferences.json`. Read the file first if it exists, change only the keys the question names, and keep every other key as it is (the salary and location filters live there too). Use only the keys shown in this section. After each write, run `cd ui && bun run prefs`: it prints the preferences in effect, or lists each problem and exits 1. Fix the file and run it again until it passes; never leave a file that fails. The shape, with placeholders where the user's answers go:
+
+```json preferences
+{
+  "scoring": { "runtime": "opencode", "model": "<model id exactly as listed>", "effort": null },
+  "linkedin": {
+    "enabled": true,
+    "followedCompanies": true,
+    "keywords": ["<role title from Section 9>"],
+    "locations": ["Riyadh, Saudi Arabia", "Jeddah, Saudi Arabia"]
+  },
+  "schedule": { "cadence": "weekdays", "time": "18:00", "notify": true }
+}
+```
+
+A user who decides later and keeps LinkedIn off:
+
+```json preferences
+{
+  "scoring": null,
+  "linkedin": { "enabled": false }
+}
+```
+
+Ask the questions in this order: LinkedIn changes which companies are suggested, and the schedule goes last because installing it reads the saved preferences.
+
+#### 10.1 Which AI scores jobs
+
+Run `cd ui && bun run models claude` and `cd ui && bun run models opencode`. Each lists the models that CLI offers right now, one per line, with `(free)` on free models and the effort levels each model takes. A CLI that is not installed exits 1 with "is not installed"; offer only the installed ones. If neither is installed, save `"scoring": null`, tell the user nothing is scored until they install Claude Code or OpenCode and run `/setup --section inbox`, and go to 10.2.
+
+**Never choose for the user.** These three questions have no recommended answer, and no runtime, model or effort is selected in advance. Say so when you ask.
+
+> **Which AI should read new jobs and score how well each one fits you?**
+> What this means for you: each new job is sent to this AI together with your profile. Claude Code runs on your Claude plan. OpenCode can use free models.
+> - Claude Code
+> - OpenCode
+> - Decide later (nothing is scored until you choose)
+>
+> There's no recommended choice here. Pick the one you use.
+
+> **أي ذكاء اصطناعي تريده أن يقرأ الوظائف الجديدة ويقيّم مدى مناسبة كل وظيفة لك؟**
+> ماذا يعني هذا لك: تُرسَل كل وظيفة جديدة إلى هذا الذكاء الاصطناعي مع ملفك الشخصي. يعمل Claude Code على اشتراكك في Claude، ويستطيع OpenCode استخدام نماذج مجانية.
+> - Claude Code
+> - OpenCode
+> - أقرر لاحقًا (لن يُقيَّم شيء حتى تختار)
+>
+> لا يوجد خيار موصى به هنا. اختر ما تستخدمه.
+
+Then show the chosen CLI's list as printed, free models marked. The user may also type a model's full name.
+
+> **Which model should score your jobs?**
+> What this means for you (OpenCode): free models cost nothing, but some keep what you send them and may use it to improve the model, and your profile goes into every scoring run. OpenCode's Zen page says which free models do this: https://opencode.ai/docs/zen/
+> What this means for you (Claude Code): every scoring run uses part of your Claude plan.
+
+> **أي نموذج يقيّم وظائفك؟**
+> ماذا يعني هذا لك (OpenCode): النماذج المجانية بلا تكلفة، لكن بعضها يحتفظ بما ترسله إليه وقد يستخدمه لتحسين النموذج، وملفك الشخصي يُرسَل في كل تقييم. صفحة Zen في OpenCode تبيّن أي النماذج المجانية تفعل ذلك: https://opencode.ai/docs/zen/
+> ماذا يعني هذا لك (Claude Code): كل تقييم يستهلك جزءًا من اشتراكك في Claude.
+
+Offer only the effort levels the list shows for the chosen model. A model with none skips this question and saves `"effort": null`.
+
+> **How carefully should it read each job?**
+> What this means for you: a higher level reads more carefully but takes longer, and on a paid model it costs more.
+> - <each level the list shows for this model>
+> - The model's default
+
+> **ما مدى التأني في قراءة كل وظيفة؟**
+> ماذا يعني هذا لك: المستوى الأعلى يقرأ بعناية أكبر لكنه يستغرق وقتًا أطول، ويكلّف أكثر في النماذج المدفوعة.
+> - <كل مستوى تعرضه القائمة لهذا النموذج>
+> - الإعداد الافتراضي للنموذج
+
+Saves `"scoring": { "runtime": "claude" | "opencode", "model": "<id as listed or typed>", "effort": "<level>" | null }`, or `"scoring": null` for "Decide later".
+
+#### 10.2 LinkedIn
+
+> **Also look for jobs on LinkedIn?**
+> What this means for you: you see many more jobs in Saudi Arabia. LinkedIn's terms, and its robots.txt (the file a site uses to tell tools what not to read), do not allow tools to read the public job pages this uses. LinkedIn may block your connection from those pages for a while. Your LinkedIn account is never used.
+> - **No, leave LinkedIn off** *(recommended)*
+> - Yes, include LinkedIn. I accept the risk.
+
+> **هل تريد البحث عن وظائف في LinkedIn أيضًا؟**
+> ماذا يعني هذا لك: سترى وظائف أكثر بكثير في السعودية. شروط LinkedIn وملف robots.txt لديه (الملف الذي يخبر به الموقع الأدوات بما لا تقرؤه) لا يسمحان للأدوات بقراءة صفحات الوظائف العامة التي نستخدمها. قد يحجب LinkedIn اتصالك عن هذه الصفحات لفترة. لا نستخدم حسابك في LinkedIn أبدًا.
+> - **لا، أبقِ LinkedIn مغلقًا** *(موصى به)*
+> - نعم، أضِف LinkedIn. أتحمّل المخاطرة.
+
+On "No", save `"linkedin": { "enabled": false }` merged into the existing `linkedin` object. On "Yes", ask:
+
+> **Also check LinkedIn for the companies you follow?**
+> What this means for you: some companies post on LinkedIn before their own careers page. We search each company's name in Saudi Arabia and keep only that company's jobs.
+> - **Yes** *(recommended)*
+> - No
+
+> **هل نبحث في LinkedIn أيضًا عن وظائف الشركات التي تتابعها؟**
+> ماذا يعني هذا لك: بعض الشركات تنشر في LinkedIn قبل صفحة الوظائف لديها. نبحث باسم كل شركة في السعودية ونُبقي وظائف تلك الشركة فقط.
+> - **نعم** *(موصى به)*
+> - لا
+
+Save `enabled: true`, `followedCompanies` from this answer, `keywords` from the Section 9 role titles, and `locations` from the Section 9 geographic scope written as LinkedIn place names (`"Riyadh, Saudi Arabia"`). Do not ask about these again. When the scope names no Saudi city, leave `locations` as it is.
+
+#### 10.3 The browse extension (optional)
+
+> **Do you want the AI to use your own browser when you chat with it?**
+> What this means for you: with the browse extension, the AI can open pages in your browser, which helps on sites that block tools. It sees everything that browser profile is signed in to, so use a separate browser profile just for job search.
+> - **Not now** *(recommended)*
+> - Yes, show me how
+
+> **هل تريد أن يستخدم الذكاء الاصطناعي متصفحك أثناء محادثتك معه؟**
+> ماذا يعني هذا لك: مع إضافة browse يستطيع الذكاء الاصطناعي فتح الصفحات في متصفحك، وهذا يفيد في المواقع التي تحجب الأدوات. سيرى كل ما سجّلت الدخول إليه في ملف المتصفح هذا، لذا استخدم ملفًا منفصلًا للبحث عن عمل فقط.
+> - **ليس الآن** *(موصى به)*
+> - نعم، أرني الطريقة
+
+On "Yes", give these steps for the user to run; do not run them yourself, because installing the extension and pairing it happen in their browser:
+
+1. In Chrome or Edge, add a new profile named "Job search" from the profile button, and keep that window open.
+2. Install browse in PowerShell: `irm https://opencode.ai/browse/install.ps1 | iex` (macOS or Linux: `curl -fsSL https://opencode.ai/browse/install | bash`).
+3. Run `browse install`. When it opens the Chrome Web Store, add the extension in the "Job search" window. If the store opens in another profile, copy its address into the "Job search" window.
+4. If the extension does not connect by itself, run `browse pair`, then in the "Job search" window open Extensions, then browse, then Options, enter the code and select Connect.
+5. Restart Claude Code or OpenCode.
+
+Tell them: in this project the AI never solves a captcha or a bot check. It stops and hands the page to them. This choice saves no preference.
+
+#### 10.4 Companies to follow
+
+Run `cd ui && bun scripts/suggest.ts --roles "<Section 9 role titles, comma-separated>" --exclude-followed --top 15`, and tell the user it can take a few minutes. It prints companies with at least one open job in Saudi Arabia (or remote, when allowed) from the last 60 days, best match first, each with its evidence (for example "stc: 14 open, 3 match, checked today") and its careers link. If it finds no company, say so in one line and go to 10.5.
+
+> **Which of these companies should we follow?**
+> What this means for you: each check reads the careers pages of the companies you follow, and their new jobs reach your Inbox. You can add more later from Companies in the app.
+> - **The ones with matches** *(recommended)*: <names with at least one match>
+> - Let me pick by number
+> - None for now
+
+> **أي هذه الشركات تريد متابعتها؟**
+> ماذا يعني هذا لك: في كل بحث نقرأ صفحات الوظائف للشركات التي تتابعها، وتصل وظائفها الجديدة إلى الوارد. يمكنك إضافة المزيد لاحقًا من صفحة الشركات في التطبيق.
+> - **الشركات التي فيها وظائف تناسبك** *(موصى به)*: <الأسماء>
+> - أختار بالأرقام
+> - لا شيء الآن
+
+Then ask whether they want to follow any other company, by name and careers page link. Follow each pick with `cd ui && bun run follow --name "<name>" --url "<careers link>"`. A company with no known careers link needs one from the user, or is skipped.
+
+#### 10.5 Schedule
+
+> **Check for new jobs automatically?**
+> What this means for you: your computer checks at the time you pick while it is on, and shows a Windows notification only when a new job fits. Nothing runs while it is off.
+> - **Sunday to Thursday at 18:00** *(recommended)*
+> - Every day at 18:00
+> - Every 3 days at 18:00
+> - Once a week, Thursday at 18:00, with a summary of the week
+> - No, I'll check from the app myself
+
+> **هل نبحث عن وظائف جديدة تلقائيًا؟**
+> ماذا يعني هذا لك: يبحث جهازك في الوقت الذي تختاره ما دام يعمل، ويُظهر إشعار Windows فقط عند وجود وظيفة جديدة تناسبك. لا يعمل شيء وهو مطفأ.
+> - **من الأحد إلى الخميس الساعة 18:00** *(موصى به)*
+> - كل يوم الساعة 18:00
+> - كل 3 أيام الساعة 18:00
+> - مرة في الأسبوع، الخميس الساعة 18:00، مع ملخّص الأسبوع
+> - لا، سأبحث بنفسي من التطبيق
+
+If they pick a schedule, ask whether another time suits them better (24-hour, such as 20:30), then:
+
+> **Show a notification when new jobs fit?**
+> What this means for you: with notifications off, checks run silently, and the Inbox still counts new jobs.
+> - **Yes** *(recommended)*
+> - No, run silently
+
+> **هل نُظهر إشعارًا عند وجود وظائف جديدة تناسبك؟**
+> ماذا يعني هذا لك: إذا أوقفت الإشعارات تعمل عمليات البحث بصمت، ويبقى الوارد يعرض عدد الوظائف الجديدة.
+> - **نعم** *(موصى به)*
+> - لا، اعمل بصمت
+
+Save `"schedule": { "cadence": "weekdays" | "daily" | "every_3_days" | "weekly", "time": "<HH:MM>", "notify": true | false }`, then run `cd ui && bun run schedule install`, which adds or updates the Windows scheduled task and prints its next run. Show that line to the user. On "No", save nothing and run `cd ui && bun run schedule remove` (it is not an error when there is nothing to remove). The schedule needs Windows: elsewhere, say so in one line and skip it.
+
 ---
 
 ## Step 3: Generate Profile Files
@@ -415,6 +600,9 @@ Replace all placeholder tokens in the search queries file with the user's actual
   - Priority 3: Adjacent roles they could pivot into
   - Priority 4: Broader roles (wider net)
 
+### 10. Check `profile/preferences.json`
+Section 10 saved it answer by answer. If Section 10 ran, run `cd ui && bun run prefs` once more; it must exit 0.
+
 ---
 
 ## Step 4: Confirm & Next Steps
@@ -432,6 +620,8 @@ Present a summary:
 > - `.claude/skills/job-application-assistant/07-interview-prep.md` - STAR examples from your experience
 > - `cv/main_example.tex` - Your LaTeX CV template
 > - `.claude/skills/job-scraper/search-queries.md` - Job search queries for `/scrape`
+> - `profile/preferences.json` - Which AI scores jobs, LinkedIn and the schedule (if Section 10 ran)
+> - `profile/followed_companies.json` - The companies you follow (if you picked any)
 >
 > **Privacy note:** the files above now contain your personal data and are *tracked by git*.
 > A GitHub fork of the template is always public (forks of public repos cannot be made
