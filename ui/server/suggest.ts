@@ -5,7 +5,8 @@
 // A title matches a role when it holds the role's whole phrase, so "Senior Data
 // Analyst" matches "data analyst" and "Data Engineer" does not. Token overlap
 // would also count "Account Manager" for "product manager".
-import { containsPhrase, inSaudiArabia, isRemote } from "./text.ts";
+import { companyMatcher, type Company } from "./companies.ts";
+import { containsPhrase, inSaudiArabia, isRemote, nameKey } from "./text.ts";
 
 export interface Posting {
   title: string;
@@ -15,17 +16,27 @@ export interface Posting {
   firstSeen: string;
 }
 
+// A posting a source saw for a company that may have no known board: a
+// LinkedIn Saudi result, or a job already in the jobs DB.
+export interface SeenPosting extends Posting {
+  // The posting's certain key, so one posting seen twice counts once.
+  key: string;
+  company: string;
+  seenAt: string;
+}
+
+// careersUrl is the company's ATS board, or null when none is known.
 export interface Candidate {
   name: string;
   aliases: string[];
-  careersUrl: string;
+  careersUrl: string | null;
   postings: Posting[];
   checkedAt: string;
 }
 
 export interface Suggestion {
   name: string;
-  careersUrl: string;
+  careersUrl: string | null;
   open: number;
   matches: number;
   checkedAt: string;
@@ -38,7 +49,7 @@ export interface SuggestOptions {
   now: Date;
 }
 
-const MAX_AGE_DAYS = 60;
+export const MAX_AGE_DAYS = 60;
 const DAY_MS = 86_400_000;
 
 // Whole calendar days (UTC) from `at` to `now`. Only the date part of `at` is
@@ -70,4 +81,33 @@ export function suggest(candidates: readonly Candidate[], options: SuggestOption
     out.push({ ...s, evidence: evidence(s, options.now) });
   }
   return out.sort((a, b) => b.matches - a.matches || b.open - a.open || a.name.localeCompare(b.name));
+}
+
+// LinkedIn's stand-in for a hidden employer ("Confidential", "Confidential
+// Government", "Confidentiel"): no company anyone could follow.
+const HIDDEN_EMPLOYER = /^(confidential|confidentiel)\b/i;
+
+// One candidate per company in `seen`, after aliases. A company in `known`
+// takes its name and careers URL; any other keeps a null URL. A company whose
+// board was read is left out: its board already lists every posting, and a
+// LinkedIn copy of one would count twice.
+export function seenCandidates(seen: readonly SeenPosting[], known: readonly Company[], read: readonly Candidate[]): Candidate[] {
+  const match = companyMatcher(known);
+  const boards = new Set(read.map((c) => c.name));
+  const groups = new Map<string, Candidate & { keys: Set<string> }>();
+  for (const { key, company: text, seenAt, ...posting } of seen) {
+    const company = match(text);
+    if ((company && boards.has(company.name)) || HIDDEN_EMPLOYER.test(text.trim())) continue;
+    const name = company?.name ?? text;
+    let group = groups.get(nameKey(name));
+    if (!group) {
+      group = { name, aliases: company?.aliases ?? [], careersUrl: company?.careersUrl ?? null, postings: [], checkedAt: seenAt, keys: new Set() };
+      groups.set(nameKey(name), group);
+    }
+    if (seenAt > group.checkedAt) group.checkedAt = seenAt;
+    if (group.keys.has(key)) continue;
+    group.keys.add(key);
+    group.postings.push(posting);
+  }
+  return [...groups.values()].map(({ keys, ...candidate }) => candidate);
 }

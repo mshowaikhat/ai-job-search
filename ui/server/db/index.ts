@@ -7,6 +7,7 @@ import { certainKey, cleanUrl, type CompanyAlias, type DedupJob, type Pair } fro
 import type { FilterName, Label } from "../filters.ts";
 import { makeKey } from "./job_key.ts";
 import type { EmploymentType, Period } from "../prefs.ts";
+import type { SeenPosting } from "../suggest.ts";
 
 const SCHEMA_VERSION = 1;
 const SCHEMA = readFileSync(join(import.meta.dir, "schema.sql"), "utf8");
@@ -246,6 +247,18 @@ export function dedupJobs({ db }: Store): DedupJob[] {
   return db
     .query<DedupJob, []>("SELECT j.id, j.url, c.name AS company, j.title, j.location FROM jobs j LEFT JOIN companies c ON c.id = j.company_id")
     .all();
+}
+
+// Every stored job with a company, from any source, for company suggestions.
+export function companyJobs({ db }: Store): SeenPosting[] {
+  return db
+    .query<Omit<SeenPosting, "remote"> & { remote: number | null }, []>(
+      `SELECT j.id AS key, c.name AS company, j.title, j.location, j.remote, j.posted_at AS postedAt,
+         j.first_seen AS firstSeen, j.last_seen AS seenAt
+       FROM jobs j JOIN companies c ON c.id = j.company_id ORDER BY j.id`,
+    )
+    .all()
+    .map((row) => ({ ...row, remote: row.remote === null ? null : row.remote === 1 }));
 }
 
 export function companyAliases({ db }: Store): CompanyAlias[] {
