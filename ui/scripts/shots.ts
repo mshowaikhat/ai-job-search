@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { systemRunner } from "../server/fetch/ladder.ts";
 import { SCREENS } from "../src/screens.ts";
 import { mediaEmulator, type MediaEmulator } from "./cdp_media.ts";
-import { serveFixture } from "./fixture_workspace.ts";
+import { serveScenarios } from "./scenarios.ts";
 import { scanPage, type ScanProblem } from "./shots_scan.ts";
 
 const UI_DIR = join(import.meta.dir, "..");
@@ -22,8 +22,11 @@ const VIEWPORTS = [
   { width: 390, height: 844 },
 ] as const;
 const TIMEOUT_MS = 60_000;
-// The screen whose "Add a company" button opens the one sheet; it is shot with its suggestions and with the sheet open too.
+// The screen whose "Add a company" button opens the one sheet. Besides its scenarios it is shot with its suggestions
+// listed, with the sheet open, and scrolled under the bars with long names; the Inbox is shot while a check runs.
 const SHEET_SCREEN = "companies";
+const EXTRA_SHOTS = ["companies-normal-suggested", "flow-sheet-companies", "companies-large-scrolled", "flow-refresh-inbox"];
+const SLEEP_JS = (ms: number) => `new Promise((r) => setTimeout(r, ${ms})).then(() => '1')`;
 // Two frames first: a transition that an opening dialog is about to start is not in getAnimations() until then.
 const SETTLED_JS = "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => document.fonts.ready).then(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => 0)))).then(() => '1')";
 // [horizontal centre offset, vertical centre offset, gap below] of the open dialog, in px.
@@ -94,7 +97,10 @@ export async function checkPage(ab: ReturnType<typeof browserSession>, where: st
   return problems;
 }
 
-async function runSession(base: string, tag: string, lang: Lang, viewport: (typeof VIEWPORTS)[number]) {
+type Servers = ReturnType<typeof serveScenarios>;
+
+async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (typeof VIEWPORTS)[number]) {
+  const base = servers.base("normal");
   const session = `shots-${tag}-${lang}-${viewport.width}`;
   const ab = browserSession(session);
   const problems: Problem[] = [];
@@ -143,8 +149,10 @@ async function runSession(base: string, tag: string, lang: Lang, viewport: (type
       for (const screen of SCREENS) {
         for (const scenario of screen.scenarios) {
           const name = `${screen.id}-${scenario}-${lang}-${theme}-${viewport.width}`;
-          await ab("open", `${base}${screen.path}?lang=${lang}&scenario=${scenario}`);
+          const at = servers.base(scenario);
+          await ab("open", `${at}${screen.path}?lang=${lang}&scenario=${scenario}`);
           await ab("wait", `main[data-screen="${screen.id}"]`);
+          if (scenario !== "loading") await ab("wait", "main h2, main ul, main [role=status]");
           const state = await evalJson<{ theme?: string; dir: string }>(
             ab,
             "document.fonts.ready.then(() => JSON.stringify({ theme: document.documentElement.dataset.theme, dir: document.documentElement.dir }))",
@@ -156,7 +164,7 @@ async function runSession(base: string, tag: string, lang: Lang, viewport: (type
           if (screen.id === "settings" ? language.length === 0 : language.length > 0) {
             problems.push({ where: name, rule: "language-control", detail: screen.id === "settings" ? "Settings shows no language control" : `language is changed only in Settings, but this screen has ${language.join(", ")}` });
           }
-          if (screen.id === "inbox") {
+          if (screen.id === "inbox" && (scenario === "normal" || scenario === "empty")) {
             const shown = await evalJson<{ inBar: boolean; underTitle: boolean; lines: number; boxed: boolean }[]>(ab, STATUS_JS);
             const want = viewport.width >= STATUS_BAR_PX ? { inBar: true, underTitle: false } : { inBar: false, underTitle: true };
             const ok = shown.length === 1 && shown[0]!.inBar === want.inBar && shown[0]!.underTitle === want.underTitle && shown[0]!.lines === 1 && !shown[0]!.boxed;
@@ -164,17 +172,17 @@ async function runSession(base: string, tag: string, lang: Lang, viewport: (type
           }
           await ab("screenshot", join(SHOTS_DIR, `${name}.png`));
           shots++;
-          if (screen.id === SHEET_SCREEN) {
+          if (screen.id === SHEET_SCREEN && scenario === "normal") {
             // Its suggestions are shot as a list, and stay under the sheet so the glass has rows behind it.
-            const suggested = `${screen.id}-suggested-${lang}-${theme}-${viewport.width}`;
+            const suggested = `${screen.id}-normal-suggested-${lang}-${theme}-${viewport.width}`;
             await ab("click", "main section button:not([aria-haspopup])");
             await ab("wait", '[data-slot="suggestions"] li');
             await evalJson(ab, SETTLED_JS);
             problems.push(...(await checkPage(ab, suggested)));
             await ab("screenshot", join(SHOTS_DIR, `${suggested}.png`));
             shots++;
-            const sheet = `${screen.id}-sheet-${lang}-${theme}-${viewport.width}`;
-            await ab("click", 'main button[aria-haspopup="dialog"]');
+            const sheet = `flow-sheet-${screen.id}-${lang}-${theme}-${viewport.width}`;
+            await ab("click", `${phone ? "header" : "nav"} [data-action="add-company"]`);
             await ab("wait", '[data-surface="sheet"]');
             await evalJson(ab, SETTLED_JS);
             const shown = await evalJson<{ presentation?: string; offset: number[] }>(ab, PLACED_JS);
@@ -186,14 +194,36 @@ async function runSession(base: string, tag: string, lang: Lang, viewport: (type
             await ab("screenshot", join(SHOTS_DIR, `${sheet}.png`));
             shots++;
           }
+          if (screen.id === SHEET_SCREEN && scenario === "large") {
+            // Long names listed and suggested, scrolled so rows pass under the floating bars and their blur.
+            const scrolled = `${screen.id}-large-scrolled-${lang}-${theme}-${viewport.width}`;
+            await ab("click", "main section button:not([aria-haspopup])");
+            await ab("wait", '[data-slot="suggestions"] li');
+            await ab("eval", "window.scrollTo(0, Math.round(document.documentElement.scrollHeight / 3))");
+            await evalJson(ab, SETTLED_JS);
+            problems.push(...(await checkPage(ab, scrolled)));
+            await ab("screenshot", join(SHOTS_DIR, `${scrolled}.png`));
+            shots++;
+          }
         }
       }
+
+      // A check in progress: one company read, the other still being read.
+      const refreshing = `flow-refresh-inbox-${lang}-${theme}-${viewport.width}`;
+      await ab("open", `${servers.refreshing}/?lang=${lang}`);
+      await ab("wait", "main h2");
+      await ab("click", `${phone ? "header" : "nav"} [data-action="refresh"]`);
+      await evalJson(ab, SLEEP_JS(800));
+      await evalJson(ab, SETTLED_JS);
+      problems.push(...(await checkPage(ab, refreshing)));
+      await ab("screenshot", join(SHOTS_DIR, `${refreshing}.png`));
+      shots++;
     }
 
     // Reduced transparency: every glass surface and Liquid Glass control must turn solid.
     await media.set("light", [{ name: "prefers-reduced-transparency", value: "reduce" }]);
     for (const path of ["/settings", "/companies"]) {
-      await ab("open", `${base}${path}?lang=${lang}&scenario=empty`);
+      await ab("open", `${base}${path}?lang=${lang}&scenario=normal`);
       await evalJson(ab, SETTLED_JS);
       for (const left of await evalJson<string[]>(ab, SOLID_JS)) {
         problems.push({ where: `${path} ${lang} ${viewport.width} reduced-transparency`, rule: "glass-not-solid", detail: left });
@@ -217,18 +247,15 @@ if (import.meta.main) {
   }
   rmSync(SHOTS_DIR, { recursive: true, force: true });
   mkdirSync(SHOTS_DIR, { recursive: true });
-  // A made-up user who follows one company, last refreshed two hours ago, with no new jobs.
-  const server = serveFixture({ ranHoursAgo: 2 });
-  const base = server.base;
-
-  const results = await Promise.all(LANGS.flatMap((lang) => VIEWPORTS.map((vp) => runSession(base, tag, lang, vp))));
-  server.stop();
+  // Made-up users, one per scenario (scripts/scenarios.ts).
+  const servers = serveScenarios();
+  const results = await Promise.all(LANGS.flatMap((lang) => VIEWPORTS.map((vp) => runSession(servers, tag, lang, vp))));
+  await servers.stop();
 
   const shots = results.reduce((n, r) => n + r.shots, 0);
   const problems = results.flatMap((r) => r.problems);
-  // Each scenario of the sheet's screen is shot twice more: with its suggestions listed, then with the sheet open.
-  const scenarios = SCREENS.reduce((n, s) => n + s.scenarios.length * (s.id === SHEET_SCREEN ? 3 : 1), 0);
-  const expected = scenarios * LANGS.length * THEMES.length * VIEWPORTS.length;
+  const scenarios = SCREENS.reduce((n, s) => n + s.scenarios.length, 0);
+  const expected = (scenarios + EXTRA_SHOTS.length) * LANGS.length * THEMES.length * VIEWPORTS.length;
   if (shots !== expected) problems.push({ where: "run", rule: "coverage", detail: `${shots} of ${expected} screenshots taken` });
   const summary =
     `shots: ${problems.length ? "FAIL" : "pass"}, ${shots}/${expected} screenshots, ${problems.length} problems ` +

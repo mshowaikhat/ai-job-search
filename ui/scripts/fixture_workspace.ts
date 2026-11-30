@@ -28,6 +28,10 @@ export type FixtureOptions = {
   // Hours since the last finished run; none when absent.
   ranHoursAgo?: number;
   followed?: unknown[];
+  // What Suggest companies returns; three made-up companies when absent.
+  suggestions?: { name: string; careersUrl: string | null; open: number; matches: number }[];
+  // A server that never answers /api (the UI's loading state) or answers it with a failure (its error state).
+  api?: "hang" | "fail";
 };
 
 export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY] }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
@@ -62,12 +66,20 @@ export const fakeDiscover: ApiDeps["discover"] = async (start): Promise<Discover
 // The built UI and the API over a fixture workspace, on a free port.
 export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Workspace) => Source[]) {
   const fixture = fixtureWorkspace(options);
-  const api = createApi(fixture.ws, fakeDeps(sources));
-  const server = Bun.serve({ port: 0, fetch: createApp({ api: api.routes }).fetch });
+  const api = createApi(fixture.ws, fakeDeps(sources, options.suggestions));
+  const app = createApp({ api: api.routes });
+  const hung = new Set<() => void>();
+  const fetch = (req: Request) => {
+    if (!options.api || !new URL(req.url).pathname.startsWith("/api/")) return app.fetch(req);
+    if (options.api === "fail") return new Response("unavailable", { status: 503 });
+    return new Promise<Response>((resolve) => hung.add(() => resolve(new Response(null, { status: 503 }))));
+  };
+  const server = Bun.serve({ port: 0, idleTimeout: 0, fetch });
   return {
     ws: fixture.ws,
     base: server.url.origin,
     stop() {
+      for (const end of hung) end();
       server.stop(true);
       api.close();
       fixture.cleanup();
@@ -75,7 +87,13 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
   };
 }
 
-export function fakeDeps(sources: (ws: Workspace) => Source[] = () => []): ApiDeps {
+export const FIXTURE_SUGGESTIONS = [
+  { name: "Sample Bank", careersUrl: "https://careers.example.org", open: 4, matches: 2 },
+  { name: "مثال القابضة", careersUrl: "https://jobs.example.net", open: 12, matches: 5 },
+  { name: "Example Logistics", careersUrl: null, open: 3, matches: 1 },
+];
+
+export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], suggestions = FIXTURE_SUGGESTIONS): ApiDeps {
   return {
     plan(ws) {
       const prefs = loadPreferences(ws.prefs);
@@ -83,11 +101,6 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => []): ApiDe
       return { store: open(ws.db, ws.repo), prefs: prefs.prefs, sources: sources(ws) };
     },
     discover: fakeDiscover,
-    suggest: async () =>
-      [
-        { name: "Sample Bank", careersUrl: "https://careers.example.org", open: 4, matches: 2 },
-        { name: "مثال القابضة", careersUrl: "https://jobs.example.net", open: 12, matches: 5 },
-        { name: "Example Logistics", careersUrl: null, open: 3, matches: 1 },
-      ].map((s) => ({ ...s, checkedAt: new Date().toISOString() })),
+    suggest: async () => suggestions.map((s) => ({ ...s, checkedAt: new Date().toISOString() })),
   };
 }

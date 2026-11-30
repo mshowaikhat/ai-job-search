@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { systemRunner } from "../server/fetch/ladder.ts";
 import { SCREENS } from "../src/screens.ts";
 import { mediaEmulator, type MediaEmulator } from "./cdp_media.ts";
-import { serveFixture } from "./fixture_workspace.ts";
+import { serveScenarios } from "./scenarios.ts";
 import { browserSession, evalJson } from "./shots.ts";
 
 // Pinned to a release at least 7 days old, the same policy as bunfig.toml's minimumReleaseAge.
@@ -49,7 +49,9 @@ async function detect(cwd: string, cdpUrl: string, host: string): Promise<Findin
   }
 }
 
-async function runSession(base: string, cwd: string, lang: (typeof LANGS)[number], viewport: (typeof VIEWPORTS)[number]) {
+async function runSession(servers: ReturnType<typeof serveScenarios>, cwd: string, lang: (typeof LANGS)[number], viewport: (typeof VIEWPORTS)[number]) {
+  const base = servers.base("normal");
+  const phone = viewport.width < 768;
   const session = `impeccable-${lang}-${viewport.width}`;
   const ab = browserSession(session);
   const scans: Scan[] = [];
@@ -63,21 +65,22 @@ async function runSession(base: string, cwd: string, lang: (typeof LANGS)[number
       await media.set(theme);
       for (const screen of SCREENS) {
         for (const scenario of screen.scenarios) {
-          const url = `${base}${screen.path}?lang=${lang}&scenario=${scenario}`;
+          const at = servers.base(scenario);
+          const url = `${at}${screen.path}?lang=${lang}&scenario=${scenario}`;
           const where = `${screen.id} ${viewport.width}x${viewport.height} ${lang} ${theme}`;
           await ab("open", url);
           await ab("wait", `main[data-screen="${screen.id}"]`);
           await evalJson(ab, SETTLED_JS);
-          scans.push(await scan(where, () => detect(cwd, cdpUrl, new URL(base).host)));
-          if (screen.id === "companies") {
+          scans.push(await scan(`${where} ${scenario}`, () => detect(cwd, cdpUrl, new URL(at).host)));
+          if (screen.id === "companies" && scenario === "normal") {
             await ab("click", "main section button:not([aria-haspopup])");
             await ab("wait", '[data-slot="suggestions"] li');
             await evalJson(ab, SETTLED_JS);
-            scans.push(await scan(`companies+suggested ${viewport.width}x${viewport.height} ${lang} ${theme}`, () => detect(cwd, cdpUrl, new URL(base).host)));
-            await ab("click", 'main button[aria-haspopup="dialog"]');
+            scans.push(await scan(`companies+suggested ${viewport.width}x${viewport.height} ${lang} ${theme}`, () => detect(cwd, cdpUrl, new URL(at).host)));
+            await ab("click", `${phone ? "header" : "nav"} [data-action="add-company"]`);
             await ab("wait", '[data-surface="sheet"]');
             await evalJson(ab, SETTLED_JS);
-            scans.push(await scan(`companies+add ${viewport.width}x${viewport.height} ${lang} ${theme}`, () => detect(cwd, cdpUrl, new URL(base).host)));
+            scans.push(await scan(`companies+add ${viewport.width}x${viewport.height} ${lang} ${theme}`, () => detect(cwd, cdpUrl, new URL(at).host)));
           }
         }
       }
@@ -112,9 +115,9 @@ if (import.meta.main) {
     process.exit(1);
   }
   // The same made-up user shots.ts screenshots.
-  const server = serveFixture({ ranHoursAgo: 2 });
-  const results = await Promise.all(LANGS.flatMap((lang) => VIEWPORTS.map((vp) => runSession(server.base, cwd, lang, vp))));
-  server.stop();
+  const servers = serveScenarios();
+  const results = await Promise.all(LANGS.flatMap((lang) => VIEWPORTS.map((vp) => runSession(servers, cwd, lang, vp))));
+  await servers.stop();
   rmSync(cwd, { recursive: true, force: true });
 
   const scans = results.flat().sort((a, b) => a.header.localeCompare(b.header));
