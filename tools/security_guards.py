@@ -69,6 +69,7 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -794,6 +795,24 @@ def check_package_manifests() -> None:
             )
 
 
+# The fork's ui/ folder may harden its own installs: Bun reads ui/bunfig.toml only for commands run from ui/
+# (never from the repo root, where portal CLIs run), and only these two settings are accepted there.
+HARDENING_BUNFIG = "ui/bunfig.toml"
+HARDENING_SCANNER = "@socketsecurity/bun-security-scanner"
+
+
+def _only_install_hardening(path: Path) -> bool:
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return False
+    install = data.get("install")
+    if set(data) != {"install"} or not isinstance(install, dict) or set(install) != {"minimumReleaseAge", "security"}:
+        return False
+    age = install["minimumReleaseAge"]
+    return isinstance(age, int) and not isinstance(age, bool) and age > 0 and install["security"] == {"scanner": HARDENING_SCANNER}
+
+
 def check_install_config_files() -> None:
     """No bunfig.toml or .npmrc anywhere in the repo, outside node_modules.
 
@@ -813,6 +832,8 @@ def check_install_config_files() -> None:
         for name in filenames:
             if name.casefold() in wanted:
                 rel = (Path(dirpath) / name).relative_to(ROOT).as_posix()
+                if rel == HARDENING_BUNFIG and _only_install_hardening(Path(dirpath) / name):
+                    continue
                 errors.append(
                     f"{rel}: a {name} in the repo is forbidden - Bun reads it by itself from the "
                     "folder it runs in, so at the repo root its `preload` runs code before every "

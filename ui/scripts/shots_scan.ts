@@ -1,0 +1,152 @@
+// The computed-style scan shots.ts runs inside every page. It is serialised with Function#toString and
+// evaluated in the browser, so it must not close over anything outside its own body.
+export type ScanRule =
+  | "physical-property"
+  | "arabic-letter-spacing"
+  | "arabic-uppercase"
+  | "arabic-line-height"
+  | "row-fixed-height"
+  | "small-target"
+  | "small-text"
+  | "body-text-size"
+  | "horizontal-scroll"
+  | "glass-off-surface"
+  | "glass-on-content"
+  | "glass-no-blur"
+  | "glass-no-fallback"
+  | "glass-no-progressive";
+
+export type ScanProblem = { rule: ScanRule; detail: string };
+
+export function scanPage(): ScanProblem[] {
+  const problems: ScanProblem[] = [];
+  const add = (rule: ScanRule, detail: string) => problems.push({ rule, detail });
+  const PHYSICAL =
+    /(?:^|[\s;{])((?:margin|padding|scroll-margin|scroll-padding)-(?:left|right)|left|right|border-(?:left|right)(?:-[a-z]+)?|border-(?:top|bottom)-(?:left|right)-radius)\s*:|(?:^|[\s;{])(?:text-align|float|clear)\s*:\s*(?:left|right)\b/;
+  const describe = (el: Element) => {
+    const text = (el.textContent ?? "").trim().slice(0, 30);
+    return `${el.tagName.toLowerCase()}${el.id ? "#" + el.id : ""}${text ? ` "${text}"` : ""}`;
+  };
+  const visible = (el: Element) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+
+  const styleRules: CSSStyleRule[] = [];
+  const conditionOf = new Map<CSSStyleRule, string>();
+  const walk = (rules: CSSRuleList, condition: string) => {
+    for (const rule of Array.from(rules)) {
+      if (rule instanceof CSSStyleRule) {
+        styleRules.push(rule);
+        conditionOf.set(rule, condition);
+      }
+      const inner = rule instanceof CSSConditionRule ? `${condition} ${rule.conditionText}` : condition;
+      if ("cssRules" in rule && (rule as CSSGroupingRule).cssRules) walk((rule as CSSGroupingRule).cssRules, inner);
+    }
+  };
+  for (const sheet of Array.from(document.styleSheets)) {
+    try {
+      walk(sheet.cssRules, "");
+    } catch {}
+  }
+
+  for (const rule of styleRules) {
+    // ui-sdk centres a toast region with left: 50%, which is the same in both directions.
+    if (rule.selectorText.includes('[data-align="center"]')) continue;
+    const m = rule.style.cssText.match(PHYSICAL);
+    if (m) add("physical-property", `${rule.selectorText} { ${m[0].replace(/^[\s;{]/, "").trim()} }`);
+  }
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>("[style]"))) {
+    // Equal left and right (ui-sdk's sheet) stretch the same in both directions. Liquid Glass UI's engine places
+    // its canvas at a box it measured on the page, so that left is already right in either direction.
+    if (el.style.left && el.style.left === el.style.right) continue;
+    if (el.tagName === "CANVAS" && el.parentElement?.hasAttribute("data-glass-host")) continue;
+    // ui-sdk's sheet snap points: invisible 1px scroll-snap anchors, which no reader sees in either direction.
+    if (el.style.scrollSnapAlign && el.style.width === "1px") continue;
+    const m = el.style.cssText.match(PHYSICAL);
+    if (m) add("physical-property", `${describe(el)} style="${el.style.cssText.slice(0, 160)}"`);
+  }
+
+  const root = document.documentElement;
+  if (root.scrollWidth > root.clientWidth) add("horizontal-scroll", `page is ${root.scrollWidth}px wide in a ${root.clientWidth}px viewport`);
+
+  const INTERACTIVE = "a[href], button, input, select, textarea, summary, [role=button], [role=link], [tabindex]:not([tabindex='-1'])";
+  for (const el of Array.from(document.querySelectorAll(INTERACTIVE))) {
+    if (!visible(el) || (el.closest("[aria-hidden='true']") && el.getAttribute("tabindex") === "-1")) continue;
+    const box = el.getBoundingClientRect();
+    if (box.width < 44 || box.height < 44) add("small-target", `${describe(el)} is ${Math.round(box.width)}x${Math.round(box.height)}px`);
+  }
+
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>("[data-row]"))) {
+    const fixed = el.style.height || styleRules.find((r) => r.style.height && !/auto|fit-content|max-content|min-content/.test(r.style.height) && el.matches(r.selectorText))?.style.height;
+    if (fixed) add("row-fixed-height", `${describe(el)} has height ${fixed}; rows use min-height`);
+  }
+
+  for (const el of Array.from(document.body.querySelectorAll<HTMLElement>("*"))) {
+    const hasText = Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim());
+    if (!hasText || !visible(el)) continue;
+    const cs = getComputedStyle(el);
+    const size = parseFloat(cs.fontSize);
+    const inRow = el.closest("[data-row]") !== null;
+    const inHeading = el.closest("h1, h2, h3, h4, h5, h6") !== null;
+    if (size < 13) add("small-text", `${describe(el)} is ${size}px`);
+    else if (!inRow && !inHeading && size < 16) add("body-text-size", `${describe(el)} is ${size}px; body text is at least 16px`);
+    if (!el.closest("[lang]")?.getAttribute("lang")?.startsWith("ar")) continue;
+    if (cs.letterSpacing !== "normal" && parseFloat(cs.letterSpacing) !== 0) add("arabic-letter-spacing", `${describe(el)} has letter-spacing ${cs.letterSpacing}`);
+    if (cs.textTransform === "uppercase") add("arabic-uppercase", `${describe(el)} is uppercased`);
+    const ratio = cs.lineHeight === "normal" ? 0 : parseFloat(cs.lineHeight) / size;
+    const need = inRow ? 1.5 : inHeading ? 1.35 : 1.7;
+    if (ratio + 0.005 < need) add("arabic-line-height", `${describe(el)} has line-height ${ratio ? ratio.toFixed(2) : "normal"}, needs ${need}`);
+  }
+  // Glass: only on data-surface bar/sheet/popover/menu, always blurred, with a solid fallback for
+  // reduced transparency and forced colours, and a progressive-blur edge under every bar content scrolls beneath.
+  const SURFACES = ["bar", "sheet", "popover", "menu"];
+  const GLASS_CONTROL = "a[href], button, [role=button], [role=radiogroup], [role=tablist]";
+  const blurred = (cs: CSSStyleDeclaration) => /blur\(/.test(cs.backdropFilter || cs.getPropertyValue("-webkit-backdrop-filter"));
+  const matches = (el: Element, rule: CSSStyleRule) => {
+    try {
+      return el.matches(rule.selectorText);
+    } catch {
+      return false;
+    }
+  };
+  const hasFallback = (el: Element, media: string) =>
+    styleRules.some(
+      (r) => (conditionOf.get(r) ?? "").includes(media) && matches(el, r) && (r.style.backdropFilter === "none" || r.style.display === "none"),
+    );
+  for (const el of Array.from(document.body.querySelectorAll("*"))) {
+    if (!visible(el)) continue;
+    const surface = el.getAttribute("data-surface");
+    const cs = getComputedStyle(el);
+    if (!surface || !SURFACES.includes(surface)) {
+      // A Liquid Glass UI control (data-glass-host) is glass by design; one on anything but a control is glass on content.
+      const control = el.matches(GLASS_CONTROL);
+      if (el.hasAttribute("data-glass-host") && !control) add("glass-on-content", `${describe(el)} is Liquid Glass but not a control; content stays solid`);
+      else if (cs.backdropFilter && cs.backdropFilter !== "none" && !(control && el.hasAttribute("data-glass-host"))) {
+        add("glass-off-surface", `${describe(el)} has backdrop-filter ${cs.backdropFilter} but no data-surface`);
+      }
+      continue;
+    }
+    if (!blurred(cs)) add("glass-no-blur", `${describe(el)} is data-surface="${surface}" with no backdrop blur`);
+    for (const media of ["prefers-reduced-transparency", "forced-colors"]) {
+      if (!hasFallback(el, media)) add("glass-no-fallback", `${describe(el)} has no ${media} rule that turns its glass solid`);
+    }
+  }
+  const main = document.querySelector("main")?.getBoundingClientRect();
+  const floating = (el: Element) => {
+    for (let at: Element | null = el; at && at !== document.body; at = at.parentElement) {
+      if (["fixed", "sticky"].includes(getComputedStyle(at).position)) return true;
+    }
+    return false;
+  };
+  for (const bar of Array.from(document.querySelectorAll('[data-surface="bar"]:not([data-progressive])'))) {
+    if (!visible(bar) || !main || !floating(bar)) continue;
+    const box = bar.getBoundingClientRect();
+    if (box.right <= main.left || box.left >= main.right) continue;
+    const edge = bar.getAttribute("data-edge");
+    const layer = edge ? document.querySelector(`[data-progressive="${edge}"]`) : null;
+    const ls = layer && visible(layer) ? getComputedStyle(layer) : null;
+    const mask = ls ? ls.maskImage || ls.getPropertyValue("-webkit-mask-image") : "";
+    if (!ls || !/gradient/.test(mask) || !blurred(ls)) {
+      add("glass-no-progressive", `${describe(bar)} floats over the content with no progressive-blur layer (data-edge="${edge ?? ""}")`);
+    }
+  }
+  return problems;
+}

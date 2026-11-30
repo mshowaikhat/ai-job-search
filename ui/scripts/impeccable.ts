@@ -1,0 +1,136 @@
+// Runs impeccable's read-only rule checker on every screen of the shell, plus the open "Add a company" sheet,
+// in both languages, both widths and both themes, with transparency forced on. Same page setup as shots.ts:
+// headless agent-browser drives the page and impeccable scans it as shown through the session's CDP port.
+//
+//   bun scripts/impeccable.ts [--skip-build]
+//
+// impeccable is not a dependency. It runs through npx at the pinned version below, from a scratch folder
+// outside the repo, with telemetry off, and only its `detect` command. Exits 1 when it finds anything.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createApp } from "../server/app.ts";
+import { systemRunner } from "../server/fetch/ladder.ts";
+import { SCREENS } from "../src/screens.ts";
+import { mediaEmulator, type MediaEmulator } from "./cdp_media.ts";
+import { browserSession, evalJson } from "./shots.ts";
+
+// Pinned to a release at least 7 days old, the same policy as bunfig.toml's minimumReleaseAge.
+export const IMPECCABLE = "impeccable@4.10.0";
+const LANGS = ["en", "ar"] as const;
+const THEMES = ["light", "dark"] as const;
+const VIEWPORTS = [
+  { width: 1440, height: 900 },
+  { width: 390, height: 844 },
+] as const;
+const TIMEOUT_MS = 120_000;
+const SETTLED_JS = "document.fonts.ready.then(() => Promise.all(document.getAnimations().map((a) => a.finished))).then(() => '1')";
+
+type Finding = { antipattern: string; snippet: string; severity?: string };
+type Scan = { header: string; findings: Finding[]; error?: string };
+
+const npx = process.platform === "win32" ? "npx.cmd" : "npx";
+
+async function impeccable(cwd: string, args: string[]) {
+  const proc = Bun.spawn([npx, "-y", IMPECCABLE, ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+  const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  return { code: await proc.exited, stdout, stderr };
+}
+
+// Each session's browser holds one page, so the server's host picks it. A full URL would carry `&`, which
+// Windows refuses to pass to npx.cmd.
+async function detect(cwd: string, cdpUrl: string, host: string): Promise<Finding[]> {
+  const out = await impeccable(cwd, ["detect", "--json", "--cdp", new URL(cdpUrl).port, "--target", host]);
+  try {
+    return JSON.parse(out.stdout) as Finding[];
+  } catch {
+    throw new Error(`detect exited ${out.code}: ${(out.stderr || out.stdout).trim().slice(-300)}`);
+  }
+}
+
+async function runSession(base: string, cwd: string, lang: (typeof LANGS)[number], viewport: (typeof VIEWPORTS)[number]) {
+  const session = `impeccable-${lang}-${viewport.width}`;
+  const ab = browserSession(session);
+  const scans: Scan[] = [];
+  let media: MediaEmulator | undefined;
+  try {
+    await ab("open", `${base}/?lang=${lang}`);
+    await ab("set", "viewport", String(viewport.width), String(viewport.height));
+    const cdpUrl = String((await ab("get", "cdp-url")).cdpUrl);
+    media = await mediaEmulator(cdpUrl, base);
+    for (const theme of THEMES) {
+      await media.set(theme);
+      for (const screen of SCREENS) {
+        for (const scenario of screen.scenarios) {
+          const url = `${base}${screen.path}?lang=${lang}&scenario=${scenario}`;
+          const where = `${screen.id} ${viewport.width}x${viewport.height} ${lang} ${theme}`;
+          await ab("open", url);
+          await ab("wait", `main[data-screen="${screen.id}"]`);
+          await evalJson(ab, SETTLED_JS);
+          scans.push(await scan(where, () => detect(cwd, cdpUrl, new URL(base).host)));
+          if (screen.id === "companies") {
+            await ab("click", 'main button[aria-haspopup="dialog"]');
+            await ab("wait", '[data-surface="sheet"]');
+            await evalJson(ab, SETTLED_JS);
+            scans.push(await scan(`companies+add ${viewport.width}x${viewport.height} ${lang} ${theme}`, () => detect(cwd, cdpUrl, new URL(base).host)));
+          }
+        }
+      }
+    }
+  } catch (e) {
+    scans.push({ header: session, findings: [], error: e instanceof Error ? e.message : String(e) });
+  } finally {
+    media?.close();
+    await systemRunner.exec(["agent-browser", "--session", session, "close"], TIMEOUT_MS);
+  }
+  return scans;
+}
+
+async function scan(header: string, run: () => Promise<Finding[]>): Promise<Scan> {
+  try {
+    return { header, findings: await run() };
+  } catch (e) {
+    return { header, findings: [], error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+if (import.meta.main) {
+  const uiDir = join(import.meta.dir, "..");
+  if (!process.argv.includes("--skip-build")) {
+    const build = Bun.spawnSync([process.execPath, "run", "build"], { cwd: uiDir, stdout: "inherit", stderr: "inherit" });
+    if (build.exitCode !== 0) process.exit(1);
+  }
+  const cwd = mkdtempSync(join(tmpdir(), "impeccable-"));
+  const telemetry = await impeccable(cwd, ["telemetry", "off"]);
+  if (telemetry.code !== 0) {
+    console.error(`could not turn impeccable telemetry off: ${telemetry.stderr.trim()}`);
+    process.exit(1);
+  }
+  const server = Bun.serve({ port: 0, fetch: createApp().fetch });
+  const results = await Promise.all(LANGS.flatMap((lang) => VIEWPORTS.map((vp) => runSession(server.url.origin, cwd, lang, vp))));
+  server.stop(true);
+  rmSync(cwd, { recursive: true, force: true });
+
+  const scans = results.flat().sort((a, b) => a.header.localeCompare(b.header));
+  const lines = [IMPECCABLE];
+  let failures = 0;
+  let advisories = 0;
+  for (const s of scans) {
+    lines.push(`=== ${s.header}`);
+    if (s.error) lines.push(`  [driver] ${s.error}`);
+    for (const f of s.findings) {
+      const advisory = f.severity === "advisory";
+      if (advisory) advisories++;
+      else failures++;
+      lines.push(`  [${f.antipattern}]${advisory ? " (advisory)" : ""} ${f.snippet}`);
+    }
+  }
+  const errors = scans.filter((s) => s.error).length;
+  const expected = LANGS.length * VIEWPORTS.length * THEMES.length * (SCREENS.reduce((n, s) => n + s.scenarios.length, 0) + 1);
+  lines.push(
+    `${IMPECCABLE}: ${failures} findings, ${advisories} advisory, ${scans.length - errors}/${expected} scans` +
+      (errors ? `, ${errors} driver errors` : ""),
+  );
+  console.log(lines.join("\n"));
+  process.exit(failures || errors || scans.length !== expected ? 1 : 0);
+}

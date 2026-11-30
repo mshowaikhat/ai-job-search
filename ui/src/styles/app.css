@@ -1,0 +1,277 @@
+@layer ui-sdk;
+@import "tailwindcss" source("..");
+@import "./tokens.css";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-sans/700.css";
+@import "@fontsource/ibm-plex-sans-arabic/400.css";
+@import "@fontsource/ibm-plex-sans-arabic/500.css";
+@import "@fontsource/ibm-plex-sans-arabic/600.css";
+@import "@fontsource/ibm-plex-sans-arabic/700.css";
+
+html {
+  background:
+    radial-gradient(900px 620px at 8% -12%, var(--color-wash-1), transparent 62%),
+    radial-gradient(820px 620px at 96% 112%, var(--color-wash-2), transparent 62%),
+    radial-gradient(600px 420px at 58% 40%, var(--color-wash-3), transparent 70%),
+    var(--color-bg);
+  background-attachment: fixed;
+  min-block-size: 100%;
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: 100%;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: var(--lh-body);
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Unlayered, so it beats any tracked or uppercased utility: tracking breaks the joins between Arabic letters. */
+:lang(ar) {
+  font-family: var(--font-arabic);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+[dir="rtl"] [data-mirror] {
+  transform: scaleX(-1);
+}
+
+/* Glass goes only on elements marked data-surface (bar, sheet, popover, menu); scripts/shots_scan.ts checks it. */
+@utility glass {
+  background: var(--color-glass);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid var(--color-glass-edge);
+  box-shadow: var(--shadow-float);
+
+  @supports not (backdrop-filter: blur(1px)) {
+    background: var(--color-surface);
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    background: var(--color-surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  @media (forced-colors: active) {
+    background: Canvas;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border-color: CanvasText;
+  }
+}
+
+/* Progressive blur: content sliding under a floating bar blurs in through a mask, with no hard edge. */
+@utility progressive-top {
+  background: linear-gradient(to bottom, var(--color-veil), transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-mask-image: linear-gradient(to bottom, var(--color-text) 35%, transparent);
+  mask-image: linear-gradient(to bottom, var(--color-text) 35%, transparent);
+
+  @supports not (backdrop-filter: blur(1px)) {
+    background: linear-gradient(to bottom, var(--color-bg) 45%, transparent);
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    background: linear-gradient(to bottom, var(--color-bg) 45%, transparent);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  @media (forced-colors: active) {
+    display: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@utility progressive-bottom {
+  background: linear-gradient(to top, var(--color-veil), transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-mask-image: linear-gradient(to top, var(--color-text) 35%, transparent);
+  mask-image: linear-gradient(to top, var(--color-text) 35%, transparent);
+
+  @supports not (backdrop-filter: blur(1px)) {
+    background: linear-gradient(to top, var(--color-bg) 45%, transparent);
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    background: linear-gradient(to top, var(--color-bg) 45%, transparent);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  @media (forced-colors: active) {
+    display: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* The sheet's own scroll edge. The sheet is the backdrop root, so this blurs only the sheet's content and needs no
+   tint of its own; where the sheet turns solid, there is no edge to soften. */
+@utility progressive-sheet {
+  -webkit-backdrop-filter: blur(10px) saturate(150%);
+  backdrop-filter: blur(10px) saturate(150%);
+  -webkit-mask-image: linear-gradient(to bottom, var(--color-text) 30%, transparent);
+  mask-image: linear-gradient(to bottom, var(--color-text) 30%, transparent);
+
+  @supports not (backdrop-filter: blur(1px)) {
+    display: none;
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    display: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  @media (forced-colors: active) {
+    display: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@layer components {
+  .dialog-sheet {
+    transition:
+      opacity var(--dur-slow) var(--ease-out),
+      scale var(--dur-slow) var(--ease-out);
+  }
+
+  .dialog-sheet[data-presentation="dialog"] {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    margin: auto;
+    block-size: fit-content;
+  }
+
+  .dialog-sheet[data-presentation="dialog"]:is([data-starting-style], [data-ending-style]) {
+    opacity: 0;
+    scale: 0.96;
+  }
+
+  .dialog-sheet[data-ending-style] {
+    transition-duration: var(--dur-fast);
+  }
+
+  .dialog-sheet[data-presentation="sheet"] {
+    inline-size: 100%;
+    max-inline-size: 100%;
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
+  }
+
+  .dialog-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: var(--color-scrim);
+    transition: opacity var(--dur-slow) var(--ease-out);
+  }
+
+  .dialog-backdrop:is([data-starting-style], [data-ending-style]) {
+    opacity: 0;
+  }
+
+  .dialog-backdrop[data-ending-style] {
+    transition-duration: var(--dur-fast);
+  }
+
+  /* As a sheet, ui-sdk sets the dim on every frame of a swipe; a transition would make it trail the finger. */
+  .dialog-backdrop[style*="opacity"] {
+    transition: none;
+  }
+
+  .toast-region {
+    position: fixed;
+    z-index: 50;
+    inset-block-end: 16px;
+    inset-inline-end: 16px;
+    inline-size: min(360px, calc(100vi - 32px));
+    block-size: var(--toast-front-height);
+  }
+
+  @media (width < 48rem) {
+    .toast-region {
+      inset-block-end: calc(96px + env(safe-area-inset-bottom));
+    }
+  }
+
+  .toast-region[data-expanded] {
+    block-size: calc(var(--toast-stack-height) + (var(--toast-count) - 1) * 8px);
+  }
+
+  .toast {
+    --y: calc(var(--toast-index) * -8px);
+    position: absolute;
+    inset-inline: 0;
+    inset-block-end: 0;
+    z-index: calc(100 - var(--toast-index));
+    overflow: hidden;
+    block-size: var(--toast-height);
+    translate: var(--toast-swipe-x, 0px) calc(var(--y) + var(--toast-swipe-y, 0px));
+    scale: calc(1 - var(--toast-index) * 0.05);
+    transition-property: translate, scale, opacity;
+    transition-duration: var(--dur-slow);
+    transition-timing-function: var(--ease-out);
+    user-select: none;
+  }
+
+  .toast:not([data-front], [data-expanded]) {
+    block-size: var(--toast-front-height);
+  }
+
+  .toast[data-expanded] {
+    --y: calc(-1 * (var(--toast-offset) + var(--toast-index) * 8px));
+    scale: 1;
+  }
+
+  .toast[data-starting-style][data-front] {
+    --y: 100%;
+    opacity: 0;
+  }
+
+  .toast:is([data-starting-style]:not([data-front]), [data-ending-style]) {
+    opacity: 0;
+  }
+
+  .toast[data-swiping] {
+    transition-property: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .dialog-sheet,
+    .dialog-backdrop,
+    .toast {
+      transition-property: opacity;
+      transition-duration: var(--dur-fast);
+    }
+
+    .dialog-sheet[data-presentation="dialog"]:is([data-starting-style], [data-ending-style]) {
+      scale: 1;
+    }
+
+    .toast[data-starting-style][data-front] {
+      --y: 0px;
+      opacity: 0;
+    }
+  }
+}

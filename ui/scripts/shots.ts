@@ -1,0 +1,210 @@
+// The screenshot lever every UI PR runs: builds the UI, serves it with the Hono app, and drives headless
+// agent-browser over every screen and scenario in src/screens.ts, in both languages, themes and widths.
+// Each page gets the computed-style scan (scripts/shots_scan.ts), axe-core, and a console-error check.
+//
+//   bun scripts/shots.ts [--tag <pr>] [--skip-build]
+//
+// Screenshots land in ui/.shots/. Exits 1 on any problem; the last line printed is the summary.
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createApp } from "../server/app.ts";
+import { systemRunner } from "../server/fetch/ladder.ts";
+import { SCREENS } from "../src/screens.ts";
+import { mediaEmulator, type MediaEmulator } from "./cdp_media.ts";
+import { scanPage, type ScanProblem } from "./shots_scan.ts";
+
+const UI_DIR = join(import.meta.dir, "..");
+export const SHOTS_DIR = join(UI_DIR, ".shots");
+const LANGS = ["en", "ar"] as const;
+const THEMES = ["light", "dark"] as const;
+const VIEWPORTS = [
+  { width: 1440, height: 900 },
+  { width: 390, height: 844 },
+] as const;
+const TIMEOUT_MS = 60_000;
+// The screen whose "Add a company" button opens the one sheet; it is shot open too.
+const SHEET_SCREEN = "companies";
+const SETTLED_JS = "document.fonts.ready.then(() => Promise.all(document.getAnimations().map((a) => a.finished))).then(() => '1')";
+// [horizontal centre offset, vertical centre offset, gap below] of the open dialog, in px.
+const PLACED_JS = `JSON.stringify((() => { const d = document.querySelector("[data-slot=dialog-content]"); const r = d.getBoundingClientRect();
+  return { presentation: d.dataset.presentation, offset: [Math.round(r.left + r.width / 2 - innerWidth / 2), Math.round(r.top + r.height / 2 - innerHeight / 2), Math.round(innerHeight - r.bottom)] }; })())`;
+const LAYOUT_JS = `JSON.stringify(Object.fromEntries([["tabs", "nav"], ["top", "header"]].map(([k, root]) =>
+  [k, [...document.querySelectorAll(root + " a[href]")].filter((a) => a.getClientRects().length).map((a) => a.getAttribute("href"))])))`;
+const SOLID_JS = `JSON.stringify([...document.body.querySelectorAll("*")]
+  .filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden")
+  .flatMap((e) => {
+    const what = e.tagName.toLowerCase() + (e.getAttribute("aria-label") ? ' "' + e.getAttribute("aria-label") + '"' : "");
+    const bf = getComputedStyle(e).backdropFilter;
+    return [...(bf && bf !== "none" ? [what + " keeps backdrop-filter " + bf] : []), ...("glassReady" in e.dataset ? [what + " draws WebGL glass"] : [])];
+  }))`;
+
+type Lang = (typeof LANGS)[number];
+export type Problem = { where: string; rule: string; detail: string };
+type AgentOut = { success?: boolean; error?: string | null; data?: Record<string, unknown> };
+
+export function browserSession(session: string) {
+  return async (...args: string[]): Promise<Record<string, unknown>> => {
+    const proc = await systemRunner.exec(["agent-browser", "--session", session, "--json", ...args], TIMEOUT_MS);
+    let out: AgentOut;
+    try {
+      out = JSON.parse(proc.stdout);
+    } catch {
+      throw new Error(`agent-browser ${args[0]} exited ${proc.code}: ${(proc.stderr || proc.stdout).trim().slice(0, 300)}`);
+    }
+    if (!out.success) throw new Error(`agent-browser ${args.join(" ").slice(0, 80)}: ${out.error ?? "failed"}`);
+    return out.data ?? {};
+  };
+}
+
+export async function evalJson<T>(ab: ReturnType<typeof browserSession>, js: string): Promise<T> {
+  const result = (await ab("eval", js)).result;
+  return (typeof result === "string" ? JSON.parse(result) : result) as T;
+}
+
+export const SCAN_JS = `JSON.stringify((${scanPage.toString()})())`;
+
+export async function checkPage(ab: ReturnType<typeof browserSession>, where: string): Promise<Problem[]> {
+  const problems: Problem[] = [];
+  for (const p of await evalJson<ScanProblem[]>(ab, SCAN_JS)) problems.push({ where, ...p });
+  const axe = await ab("a11y");
+  for (const v of (axe.violations ?? []) as { id: string; help: string; nodes?: { target?: string[] }[] }[]) {
+    const targets = (v.nodes ?? []).map((n) => (n.target ?? []).join(" ")).slice(0, 3).join(", ");
+    problems.push({ where, rule: `axe:${v.id}`, detail: `${v.help} (${targets})` });
+  }
+  const consoleOut = await ab("console");
+  for (const m of (consoleOut.messages ?? []) as { type?: string; text?: string }[]) {
+    if (m.type === "error") problems.push({ where, rule: "console-error", detail: m.text ?? "" });
+  }
+  for (const e of ((await ab("errors")).errors ?? []) as unknown[]) {
+    problems.push({ where, rule: "page-error", detail: typeof e === "string" ? e : JSON.stringify(e).slice(0, 300) });
+  }
+  await ab("console", "--clear");
+  await ab("errors", "--clear");
+  return problems;
+}
+
+async function runSession(base: string, tag: string, lang: Lang, viewport: (typeof VIEWPORTS)[number]) {
+  const session = `shots-${tag}-${lang}-${viewport.width}`;
+  const ab = browserSession(session);
+  const problems: Problem[] = [];
+  let shots = 0;
+  let media: MediaEmulator | undefined;
+  const phone = viewport.width < 768;
+  try {
+    await ab("open", `${base}/?lang=${lang}`);
+    await ab("set", "viewport", String(viewport.width), String(viewport.height));
+    media = await mediaEmulator(String((await ab("get", "cdp-url")).cdpUrl), base);
+    if (phone) await media.touch();
+
+    // Settings is a sidebar row on wide screens and a top-bar button on phones; the language lives only there.
+    await ab("open", `${base}/?lang=${lang}`);
+    const layout = await evalJson<{ tabs: string[]; top: string[] }>(ab, LAYOUT_JS);
+    const want = phone ? { tabs: ["/", "/tracker", "/companies", "/less"], top: ["/settings"] } : { tabs: SCREENS.map((s) => s.path), top: [] };
+    if (JSON.stringify(layout) !== JSON.stringify(want)) {
+      problems.push({ where: `${lang} ${viewport.width}`, rule: "layout", detail: `nav and top bar gave ${JSON.stringify(layout)}; expected ${JSON.stringify(want)}` });
+    }
+    await ab("click", phone ? 'header a[href="/settings"]' : 'nav a[href="/settings"]');
+    await ab("wait", 'main[data-screen="settings"]');
+
+    const flip = lang === "en" ? { lang: "ar", dir: "rtl" } : { lang: "en", dir: "ltr" };
+    await ab("eval", "window.__shotsMarker = 1");
+    await ab("click", 'main [role="radio"][aria-checked="false"]');
+    const after = await evalJson<{ lang: string; dir: string; kept: boolean }>(
+      ab,
+      "JSON.stringify({ lang: document.documentElement.lang, dir: document.documentElement.dir, kept: window.__shotsMarker === 1 })",
+    );
+    if (after.lang !== flip.lang || after.dir !== flip.dir || !after.kept) {
+      problems.push({ where: `${lang} ${viewport.width}`, rule: "lang-switch", detail: `the Settings language tabs gave ${JSON.stringify(after)}; expected ${JSON.stringify(flip)} without a reload` });
+    }
+
+    await ab("click", 'nav a[href="/tracker"]');
+    await ab("wait", 'main[data-screen="tracker"]');
+    const nav = await evalJson<{ focus: string; kept: boolean; path: string }>(
+      ab,
+      "JSON.stringify({ focus: document.activeElement?.tagName ?? '', kept: window.__shotsMarker === 1, path: location.pathname })",
+    );
+    if (nav.focus !== "H1" || !nav.kept || nav.path !== "/tracker") {
+      problems.push({ where: `${lang} ${viewport.width}`, rule: "navigation", detail: `sidebar link gave ${JSON.stringify(nav)}; expected /tracker, focus on the h1, no reload` });
+    }
+
+    for (const theme of THEMES) {
+      await media.set(theme);
+      for (const screen of SCREENS) {
+        for (const scenario of screen.scenarios) {
+          const name = `${screen.id}-${scenario}-${lang}-${theme}-${viewport.width}`;
+          await ab("open", `${base}${screen.path}?lang=${lang}&scenario=${scenario}`);
+          await ab("wait", `main[data-screen="${screen.id}"]`);
+          const state = await evalJson<{ theme?: string; dir: string }>(
+            ab,
+            "document.fonts.ready.then(() => JSON.stringify({ theme: document.documentElement.dataset.theme, dir: document.documentElement.dir }))",
+          );
+          if (state.theme !== theme) problems.push({ where: name, rule: "theme", detail: `data-theme is ${state.theme}, expected ${theme}` });
+          if (state.dir !== (lang === "ar" ? "rtl" : "ltr")) problems.push({ where: name, rule: "dir", detail: `dir is ${state.dir}` });
+          problems.push(...(await checkPage(ab, name)));
+          await ab("screenshot", join(SHOTS_DIR, `${name}.png`));
+          shots++;
+          if (screen.id === SHEET_SCREEN) {
+            const sheet = `${screen.id}-sheet-${lang}-${theme}-${viewport.width}`;
+            await ab("click", 'main button[aria-haspopup="dialog"]');
+            await ab("wait", '[data-surface="sheet"]');
+            await evalJson(ab, SETTLED_JS);
+            const shown = await evalJson<{ presentation?: string; offset: number[] }>(ab, PLACED_JS);
+            if (shown.presentation !== (phone ? "sheet" : "dialog")) problems.push({ where: sheet, rule: "sheet", detail: `presented as ${shown.presentation}` });
+            // A dialog sits in the middle of the window; a sheet spans its width and rests on its bottom edge.
+            const off = phone ? [shown.offset[0], shown.offset[2]] : [shown.offset[0], shown.offset[1]];
+            if (off.some((d) => Math.abs(d!) > 2)) problems.push({ where: sheet, rule: "sheet-placement", detail: `off by ${JSON.stringify(shown.offset)} px` });
+            problems.push(...(await checkPage(ab, sheet)));
+            await ab("screenshot", join(SHOTS_DIR, `${sheet}.png`));
+            shots++;
+          }
+        }
+      }
+    }
+
+    // Reduced transparency: every glass surface and Liquid Glass control must turn solid.
+    await media.set("light", [{ name: "prefers-reduced-transparency", value: "reduce" }]);
+    for (const path of ["/settings", "/companies"]) {
+      await ab("open", `${base}${path}?lang=${lang}&scenario=empty`);
+      await evalJson(ab, SETTLED_JS);
+      for (const left of await evalJson<string[]>(ab, SOLID_JS)) {
+        problems.push({ where: `${path} ${lang} ${viewport.width} reduced-transparency`, rule: "glass-not-solid", detail: left });
+      }
+    }
+  } catch (e) {
+    problems.push({ where: session, rule: "driver", detail: e instanceof Error ? e.message : String(e) });
+  } finally {
+    media?.close();
+    await systemRunner.exec(["agent-browser", "--session", session, "close"], TIMEOUT_MS);
+  }
+  return { shots, problems };
+}
+
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+  const tag = args.includes("--tag") ? args[args.indexOf("--tag") + 1] ?? "local" : "local";
+  if (!args.includes("--skip-build")) {
+    const build = Bun.spawnSync([process.execPath, "run", "build"], { cwd: UI_DIR, stdout: "inherit", stderr: "inherit" });
+    if (build.exitCode !== 0) process.exit(1);
+  }
+  rmSync(SHOTS_DIR, { recursive: true, force: true });
+  mkdirSync(SHOTS_DIR, { recursive: true });
+  const server = Bun.serve({ port: 0, fetch: createApp().fetch });
+  const base = server.url.origin;
+
+  const results = await Promise.all(LANGS.flatMap((lang) => VIEWPORTS.map((vp) => runSession(base, tag, lang, vp))));
+  server.stop(true);
+
+  const shots = results.reduce((n, r) => n + r.shots, 0);
+  const problems = results.flatMap((r) => r.problems);
+  // Each scenario of the sheet's screen is shot once more with the sheet open.
+  const scenarios = SCREENS.reduce((n, s) => n + s.scenarios.length * (s.id === SHEET_SCREEN ? 2 : 1), 0);
+  const expected = scenarios * LANGS.length * THEMES.length * VIEWPORTS.length;
+  if (shots !== expected) problems.push({ where: "run", rule: "coverage", detail: `${shots} of ${expected} screenshots taken` });
+  const summary =
+    `shots: ${problems.length ? "FAIL" : "pass"}, ${shots}/${expected} screenshots, ${problems.length} problems ` +
+    `(${SCREENS.length} screens, ${scenarios} screen-scenarios, ${LANGS.join("+")}, ${THEMES.join("+")}, ${VIEWPORTS.map((v) => v.width).join("+")})`;
+  const report = [...problems.map((p) => `${p.where}  ${p.rule}  ${p.detail}`), summary].join("\n");
+  writeFileSync(join(SHOTS_DIR, "summary.txt"), report + "\n");
+  console.log(report);
+  process.exit(problems.length ? 1 : 0);
+}

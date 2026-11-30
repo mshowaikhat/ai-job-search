@@ -8,7 +8,12 @@
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "skipLibCheck": true,
-    "types": ["bun"]
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": ["bun"],
+    "paths": { "@/*": ["./src/*"] }
   },
-  "include": ["server", "scripts", "test"]
+  "include": ["server", "scripts", "test", "src", "vite.config.ts"],
+  "exclude": ["src/components/liquid-glass"],
+  "references": [{ "path": "src/components/liquid-glass" }]
 }
