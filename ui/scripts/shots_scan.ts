@@ -88,7 +88,7 @@ export function scanPage(): ScanProblem[] {
     const need = inRow ? 1.5 : inHeading ? 1.35 : 1.7;
     if (ratio + 0.005 < need) add("arabic-line-height", `${describe(el)} has line-height ${ratio ? ratio.toFixed(2) : "normal"}, needs ${need}`);
   }
-  // Glass (DESIGN §5): only on data-surface bar/sheet/popover/menu, always blurred, with a solid fallback for
+  // Glass: only on data-surface bar/sheet/popover/menu, always blurred, with a solid fallback for
   // reduced transparency and forced colours, and a progressive-blur edge under every bar content scrolls beneath.
   const SURFACES = ["bar", "sheet", "popover", "menu"];
   const blurred = (cs: CSSStyleDeclaration) => /blur\(/.test(cs.backdropFilter || cs.getPropertyValue("-webkit-backdrop-filter"));

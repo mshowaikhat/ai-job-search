@@ -10,7 +10,6 @@
 @import "@fontsource/ibm-plex-sans-arabic/600.css";
 @import "@fontsource/ibm-plex-sans-arabic/700.css";
 
-/* Two soft washes over the cool grey: indigo from the top start corner, teal from the bottom end corner. */
 html {
   background:
     radial-gradient(900px 620px at 8% -12%, var(--color-wash-1), transparent 62%),

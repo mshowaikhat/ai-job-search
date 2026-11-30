@@ -1,7 +1,6 @@
 /* The only file allowed to hold colour, shadow, duration and easing literals (stylelint and lint_ui enforce it). */
 
 :root {
-  /* Cool neutral, hue 271. */
   --mist-0: oklch(1 0 0);
   --mist-1: oklch(0.975 0.004 271);
   --mist-2: oklch(0.949 0.008 271);
@@ -21,7 +20,6 @@
   --dusk-9: oklch(0.79 0.016 272);
   --dusk-12: oklch(0.955 0.006 272);
 
-  /* Indigo accent, hue 275. */
   --indigo-3: oklch(0.935 0.03 275);
   --indigo-9: oklch(0.483 0.22 275.5);
   --indigo-10: oklch(0.441 0.21 275);
@@ -30,7 +28,6 @@
   --indigo-night-10: oklch(0.8 0.1 275);
   --indigo-night-0: oklch(0.2 0.04 275);
 
-  /* Translucent layers: glass bars, the neutral button fill, and the background washes. */
   --glass-mist: oklch(1 0 0 / 0.76);
   --glass-dusk: oklch(0.26 0.018 272 / 0.84);
   --fill-mist: oklch(0.25 0.03 271 / 0.055);
