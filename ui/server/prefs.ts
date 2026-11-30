@@ -58,7 +58,7 @@ export interface BrowserSettings {
 
 // How much the user knows about computers and tools like this, asked first in
 // /setup. It changes only how the AI talks to them (CLAUDE.md, "Talk at the
-// user's level"), never the app's screens. Unset is "new", the safe side.
+// User's Level"), never the app's screens. Unset is "new", the safe side.
 export const TECH_LEVELS = ["new", "comfortable", "technical"] as const;
 export type TechLevel = (typeof TECH_LEVELS)[number];
 
