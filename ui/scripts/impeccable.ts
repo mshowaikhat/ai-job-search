@@ -24,7 +24,8 @@ const VIEWPORTS = [
   { width: 390, height: 844 },
 ] as const;
 const TIMEOUT_MS = 120_000;
-const SETTLED_JS = "document.fonts.ready.then(() => Promise.all(document.getAnimations().map((a) => a.finished))).then(() => '1')";
+// Two frames first: a transition that an opening dialog is about to start is not in getAnimations() until then.
+const SETTLED_JS = "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => document.fonts.ready).then(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => 0)))).then(() => '1')";
 
 type Finding = { antipattern: string; snippet: string; severity?: string };
 type Scan = { header: string; findings: Finding[]; error?: string };

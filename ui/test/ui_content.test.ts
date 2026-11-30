@@ -52,6 +52,17 @@ describe("messages", () => {
     }
   });
 
+  // A phone tab holds one short word: no spaces, and at most 10 characters as a reader counts them.
+  const letters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  const fitsTab = (label: string) => /^\S+$/.test(label) && [...letters.segment(label)].length <= 10;
+  test("every section's nav label fits a phone tab in both languages", () => {
+    const labels = SCREENS.flatMap((s) => [`en ${en[`nav.${s.id}`]}`, `ar ${ar[`nav.${s.id}`]}`]);
+    expect(labels.filter((label) => !fitsTab(label.slice(3)))).toEqual([]);
+  });
+  test("the tab rule rejects a phrase and a long word", () => {
+    for (const bad of ["Less of this", "أقلّ من هذا", "Preferences"]) expect(`${bad}: ${fitsTab(bad)}`).toBe(`${bad}: false`);
+  });
+
   // Vendor names belong on the Companies screen only; brand names and shortcut hints belong nowhere.
   const BANNED_EVERYWHERE = /\bMasar\b|مسار|\bATS\b|\bCtrl\b|⌘|\bshortcut|\bkeyboard\b|اختصار|لوحة المفاتيح|<kbd/i;
   const VENDORS = /Greenhouse|Workable|SmartRecruiters|Pinpoint|SuccessFactors|Workday|Eightfold|Talentera|Oracle Recruiting/i;
@@ -89,7 +100,7 @@ describe("contrast", () => {
     expect(outOfGamut).toEqual([]);
   });
   test("a failing pair is reported", () => {
-    const css = readFileSync(TOKENS_CSS, "utf8").replace("--color-text-muted: var(--mist-9);", "--color-text-muted: var(--mist-6);");
+    const css = readFileSync(TOKENS_CSS, "utf8").replace("--color-text-muted: var(--stone-10);", "--color-text-muted: var(--stone-8);");
     expect(measure(css).rows.some((r) => r.fg === "text-muted" && r.theme === "light" && !r.pass)).toBe(true);
   });
 });

@@ -30,6 +30,7 @@ test.skipIf(!hasBrowser)(
       "small-text",
       "body-text-size",
       "horizontal-scroll",
+      "mid-dot",
       "glass-off-surface",
       "glass-on-content",
       "glass-no-blur",

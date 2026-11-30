@@ -24,12 +24,23 @@ const VIEWPORTS = [
 const TIMEOUT_MS = 60_000;
 // The screen whose "Add a company" button opens the one sheet; it is shot open too.
 const SHEET_SCREEN = "companies";
-const SETTLED_JS = "document.fonts.ready.then(() => Promise.all(document.getAnimations().map((a) => a.finished))).then(() => '1')";
+// Two frames first: a transition that an opening dialog is about to start is not in getAnimations() until then.
+const SETTLED_JS = "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => document.fonts.ready).then(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => 0)))).then(() => '1')";
 // [horizontal centre offset, vertical centre offset, gap below] of the open dialog, in px.
 const PLACED_JS = `JSON.stringify((() => { const d = document.querySelector("[data-slot=dialog-content]"); const r = d.getBoundingClientRect();
   return { presentation: d.dataset.presentation, offset: [Math.round(r.left + r.width / 2 - innerWidth / 2), Math.round(r.top + r.height / 2 - innerHeight / 2), Math.round(innerHeight - r.bottom)] }; })())`;
 const LAYOUT_JS = `JSON.stringify(Object.fromEntries([["tabs", "nav"], ["top", "header"]].map(([k, root]) =>
   [k, [...document.querySelectorAll(root + " a[href]")].filter((a) => a.getClientRects().length).map((a) => a.getAttribute("href"))])))`;
+// The controls that name a language, by their label or by a language's own name. Only Settings may have any.
+const LANGUAGE_JS = `JSON.stringify([...document.querySelectorAll("a[href], button, select, input, [role=radio], [role=radiogroup], [role=combobox], [role=tab], [role=menuitem]")]
+  .filter((e) => e.getClientRects().length && /English|العربية|Language|اللغة/i.test((e.getAttribute("aria-label") ?? "") + " " + (e.textContent ?? "")))
+  .map((e) => e.tagName.toLowerCase() + ' "' + ((e.getAttribute("aria-label") ?? e.textContent) || "").trim().slice(0, 30) + '"'))`;
+// Where the last and next check are shown: as words in the bar from 1200px, on one line under the title below that.
+const STATUS_JS = `JSON.stringify([...document.querySelectorAll("[data-slot=refresh-status]")].filter((e) => e.getClientRects().length).map((e) => {
+  const cs = getComputedStyle(e);
+  return { inBar: e.closest("[data-surface=bar]") !== null, underTitle: e.closest("header")?.querySelector("h1") != null, lines: Math.round(e.getBoundingClientRect().height / parseFloat(cs.lineHeight)),
+    boxed: cs.backgroundColor !== "rgba(0, 0, 0, 0)" || parseFloat(cs.borderTopWidth) > 0 || cs.boxShadow !== "none" }; }))`;
+const STATUS_BAR_PX = 1200;
 const SOLID_JS = `JSON.stringify([...document.body.querySelectorAll("*")]
   .filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden")
   .flatMap((e) => {
@@ -96,7 +107,7 @@ async function runSession(base: string, tag: string, lang: Lang, viewport: (type
     media = await mediaEmulator(String((await ab("get", "cdp-url")).cdpUrl), base);
     if (phone) await media.touch();
 
-    // Settings is a sidebar row on wide screens and a top-bar button on phones; the language lives only there.
+    // Settings sits in the top bar on wide screens and is a glass button beside the title on phones; the language lives only there.
     await ab("open", `${base}/?lang=${lang}`);
     const layout = await evalJson<{ tabs: string[]; top: string[] }>(ab, LAYOUT_JS);
     const want = phone ? { tabs: ["/", "/tracker", "/companies", "/less"], top: ["/settings"] } : { tabs: SCREENS.map((s) => s.path), top: [] };
@@ -124,7 +135,7 @@ async function runSession(base: string, tag: string, lang: Lang, viewport: (type
       "JSON.stringify({ focus: document.activeElement?.tagName ?? '', kept: window.__shotsMarker === 1, path: location.pathname })",
     );
     if (nav.focus !== "H1" || !nav.kept || nav.path !== "/tracker") {
-      problems.push({ where: `${lang} ${viewport.width}`, rule: "navigation", detail: `sidebar link gave ${JSON.stringify(nav)}; expected /tracker, focus on the h1, no reload` });
+      problems.push({ where: `${lang} ${viewport.width}`, rule: "navigation", detail: `the Tracker link gave ${JSON.stringify(nav)}; expected /tracker, focus on the h1, no reload` });
     }
 
     for (const theme of THEMES) {
@@ -141,6 +152,16 @@ async function runSession(base: string, tag: string, lang: Lang, viewport: (type
           if (state.theme !== theme) problems.push({ where: name, rule: "theme", detail: `data-theme is ${state.theme}, expected ${theme}` });
           if (state.dir !== (lang === "ar" ? "rtl" : "ltr")) problems.push({ where: name, rule: "dir", detail: `dir is ${state.dir}` });
           problems.push(...(await checkPage(ab, name)));
+          const language = await evalJson<string[]>(ab, LANGUAGE_JS);
+          if (screen.id === "settings" ? language.length === 0 : language.length > 0) {
+            problems.push({ where: name, rule: "language-control", detail: screen.id === "settings" ? "Settings shows no language control" : `language is changed only in Settings, but this screen has ${language.join(", ")}` });
+          }
+          if (screen.id === "inbox") {
+            const shown = await evalJson<{ inBar: boolean; underTitle: boolean; lines: number; boxed: boolean }[]>(ab, STATUS_JS);
+            const want = viewport.width >= STATUS_BAR_PX ? { inBar: true, underTitle: false } : { inBar: false, underTitle: true };
+            const ok = shown.length === 1 && shown[0]!.inBar === want.inBar && shown[0]!.underTitle === want.underTitle && shown[0]!.lines === 1 && !shown[0]!.boxed;
+            if (!ok) problems.push({ where: name, rule: "refresh-status", detail: `the last and next check gave ${JSON.stringify(shown)}; expected one unboxed line with ${JSON.stringify(want)}` });
+          }
           await ab("screenshot", join(SHOTS_DIR, `${name}.png`));
           shots++;
           if (screen.id === SHEET_SCREEN) {
