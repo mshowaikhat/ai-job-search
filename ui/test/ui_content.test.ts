@@ -1,0 +1,94 @@
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { measure, table, TOKENS_CSS } from "../scripts/contrast.ts";
+import { ICONS } from "../src/components/icons.tsx";
+import { formatDate, formatNumber, formatRelative } from "../src/lib/format.ts";
+import { ar } from "../src/messages/ar.ts";
+import { en } from "../src/messages/en.ts";
+import { SCREENS } from "../src/screens.ts";
+
+const UI = join(import.meta.dir, "..");
+const ARABIC_INDIC = /[٠-٩۰-۹]/;
+const HIJRI_MONTHS = /محرم|صفر|ربيع|جمادى|رجب|شعبان|رمضان|شوال|ذو القعدة|ذو الحجة|هـ/;
+
+describe("format", () => {
+  const date = new Date(Date.UTC(2026, 10, 30, 12));
+  test("Arabic numbers use Western digits", () => {
+    const out = formatNumber(1234567.5, "ar");
+    expect(out).not.toMatch(ARABIC_INDIC);
+    expect(out).toMatch(/1.?234.?567/);
+  });
+  test("Arabic dates are Gregorian with Western digits", () => {
+    const out = formatDate(date, "ar");
+    expect(out).not.toMatch(ARABIC_INDIC);
+    expect(out).not.toMatch(HIJRI_MONTHS);
+    expect(out).toContain("2026");
+    expect(out).toContain("30");
+    expect(out).toContain("نوفمبر");
+  });
+  test("Arabic relative dates use Western digits", () => {
+    const out = formatRelative(new Date(date.getTime() - 3 * 86_400_000), date, "ar");
+    expect(out).not.toMatch(ARABIC_INDIC);
+    expect(out).toContain("3");
+  });
+  test("English formats stay readable", () => {
+    expect(formatDate(date, "en")).toBe("30 Nov 2026");
+    expect(formatRelative(new Date(date.getTime() - 86_400_000), date, "en")).toBe("yesterday");
+  });
+});
+
+describe("messages", () => {
+  test("en and ar have the same keys", () => {
+    expect(Object.keys(ar).sort()).toEqual(Object.keys(en).sort());
+  });
+  test("no empty values", () => {
+    for (const [key, value] of [...Object.entries(en), ...Object.entries(ar)]) expect(`${key}=${value.trim()}`).not.toBe(`${key}=`);
+  });
+  test("every screen has a title and an empty state in both languages", () => {
+    for (const s of SCREENS) {
+      for (const suffix of ["title", "empty.title", "empty.body"]) expect(Object.keys(en)).toContain(`${s.id}.${suffix}`);
+    }
+  });
+
+  // Vendor names belong on the Companies screen only; brand names and shortcut hints belong nowhere.
+  const BANNED_EVERYWHERE = /\bMasar\b|مسار|\bATS\b|\bCtrl\b|⌘|\bshortcut|\bkeyboard\b|اختصار|لوحة المفاتيح|<kbd/i;
+  const VENDORS = /Greenhouse|Workable|SmartRecruiters|Pinpoint|SuccessFactors|Workday|Eightfold|Talentera|Oracle Recruiting/i;
+  const shipped = [
+    ...[...Object.entries(en), ...Object.entries(ar)].map(([key, value]) => ({ where: key, text: value })),
+    { where: "index.html", text: readFileSync(join(UI, "index.html"), "utf8") },
+    { where: "manifest", text: readFileSync(join(UI, "public", "manifest.webmanifest"), "utf8") },
+  ];
+  test("no brand name, vendor name outside Companies, or advertised shortcut", () => {
+    const hits = shipped.filter(({ where, text }) => BANNED_EVERYWHERE.test(text) || (!where.startsWith("companies.") && VENDORS.test(text)));
+    expect(hits).toEqual([]);
+  });
+  test("the banned list catches its own fixtures", () => {
+    for (const bad of ["Welcome to Masar", "Press Ctrl+K", "⌘K", "<kbd>J</kbd>", "اضغط اختصار"]) expect(BANNED_EVERYWHERE.test(bad)).toBe(true);
+    expect(VENDORS.test("Synced from Greenhouse")).toBe(true);
+  });
+});
+
+describe("icons", () => {
+  const NEVER_MIRROR = ["search", "check", "close", "clock", "calendar", "refresh", "play", "settings", "inbox", "tracker", "companies", "less", "language"];
+  test("the never-mirror list is not mirrored", () => {
+    for (const [name, icon] of Object.entries(ICONS)) if (NEVER_MIRROR.includes(name)) expect(`${name}:${icon.mirror}`).toBe(`${name}:false`);
+  });
+  test("every icon is classified", () => {
+    for (const name of Object.keys(ICONS)) expect(NEVER_MIRROR.includes(name) || ICONS[name as keyof typeof ICONS].mirror).toBe(true);
+  });
+});
+
+describe("contrast", () => {
+  const { rows, outOfGamut } = measure(readFileSync(TOKENS_CSS, "utf8"));
+  test("every role pair meets its threshold in both themes", () => {
+    expect(table(rows.filter((r) => !r.pass))).not.toContain("FAIL");
+  });
+  test("every primitive is inside sRGB", () => {
+    expect(outOfGamut).toEqual([]);
+  });
+  test("a failing pair is reported", () => {
+    const css = readFileSync(TOKENS_CSS, "utf8").replace("--color-text-muted: var(--sand-9);", "--color-text-muted: var(--sand-6);");
+    expect(measure(css).rows.some((r) => r.fg === "text-muted" && r.theme === "light" && !r.pass)).toBe(true);
+  });
+});

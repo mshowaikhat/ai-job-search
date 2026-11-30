@@ -1,0 +1,72 @@
+@import "tailwindcss" source("..");
+@import "./tokens.css";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-sans/700.css";
+@import "@fontsource/ibm-plex-sans-arabic/400.css";
+@import "@fontsource/ibm-plex-sans-arabic/500.css";
+@import "@fontsource/ibm-plex-sans-arabic/600.css";
+@import "@fontsource/ibm-plex-sans-arabic/700.css";
+
+html {
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: 100%;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: var(--lh-body);
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Unlayered, so it beats any tracked or uppercased utility: tracking breaks the joins between Arabic letters. */
+:lang(ar) {
+  font-family: var(--font-arabic);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+[dir="rtl"] [data-mirror] {
+  transform: scaleX(-1);
+}
+
+/* In a layer, so md: utilities can turn the floating bar back into a solid sidebar. */
+@layer components {
+  .glass-bar {
+    background: var(--color-glass);
+    backdrop-filter: blur(20px) saturate(1.8);
+    box-shadow: inset 0 1px 0 var(--color-border);
+  }
+
+  @supports not (backdrop-filter: blur(1px)) {
+    .glass-bar {
+      background: var(--color-surface);
+    }
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .glass-bar {
+      background: var(--color-surface);
+      backdrop-filter: none;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .glass-bar {
+      background: Canvas;
+      backdrop-filter: none;
+      border-block-start: 1px solid CanvasText;
+    }
+  }
+}

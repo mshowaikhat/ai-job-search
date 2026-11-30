@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>shots scan fixture</title>
+    <style>
+      body { margin: 0; font-size: 17px; line-height: 1.7; background: #fff; color: #111; }
+      .physical { margin-left: 4px; }
+      .tracked { letter-spacing: 0.1em; }
+      .upper { text-transform: uppercase; }
+      .tight { line-height: 1.2; }
+      .row { height: 40px; line-height: 1.6; }
+      .tiny { font-size: 11px; line-height: 1.7; }
+      .small-body { font-size: 14px; line-height: 1.7; }
+      .wide { inline-size: 3000px; block-size: 8px; }
+      .faint { color: #ccc; }
+      .small-button { inline-size: 24px; block-size: 24px; font-size: 16px; line-height: 1.5; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p class="physical">هامش فعلي</p>
+      <p class="tracked">تباعد الأحرف</p>
+      <p class="upper">حروف كبيرة</p>
+      <p class="tight">سطر ضيق</p>
+      <div class="row" data-row>صف بارتفاع ثابت</div>
+      <p class="tiny">نص صغير جدا</p>
+      <p class="small-body">نص أساسي صغير</p>
+      <div class="wide"></div>
+      <p class="faint">تباين ضعيف</p>
+      <button class="small-button" data-row>ز</button>
+      <p style="padding-right: 2px">نمط مضمّن</p>
+    </main>
+  </body>
+</html>

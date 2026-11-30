@@ -8,7 +8,9 @@
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "skipLibCheck": true,
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
     "types": ["bun"]
   },
-  "include": ["server", "scripts", "test"]
+  "include": ["server", "scripts", "test", "src", "vite.config.ts"]
 }
