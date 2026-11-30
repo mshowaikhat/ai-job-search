@@ -56,7 +56,14 @@ export interface BrowserSettings {
   browseExtension: boolean;
 }
 
+// How much the user knows about computers and tools like this, asked first in
+// /setup. It changes only how the AI talks to them (CLAUDE.md, "Talk at the
+// user's level"), never the app's screens. Unset is "new", the safe side.
+export const TECH_LEVELS = ["new", "comfortable", "technical"] as const;
+export type TechLevel = (typeof TECH_LEVELS)[number];
+
 export interface Preferences {
+  techLevel: TechLevel;
   salaryMin?: Salary;
   // An empty `allowed` list allows every place; `remote` says whether remote jobs pass.
   locations: { allowed: string[]; remote: boolean };
@@ -75,6 +82,7 @@ export type ParsedPreferences = { ok: true; prefs: Preferences } | { ok: false; 
 export const PREFERENCES_PATH = join(import.meta.dir, "..", "..", "profile", "preferences.json");
 
 const defaults = (): Preferences => ({
+  techLevel: "new",
   locations: { allowed: [], remote: true },
   employmentTypes: [],
   excludeTitleTerms: [],
@@ -136,8 +144,12 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
   if (!isObject(raw)) return { ok: false, errors: ["preferences must be a JSON object"] };
   const errors: string[] = [];
   const prefs = defaults();
-  rejectUnknown(raw, ["salaryMin", "locations", "employmentTypes", "excludeTitleTerms", "linkedin", "schedule", "browser", "scoring"], "", errors);
+  rejectUnknown(raw, ["techLevel", "salaryMin", "locations", "employmentTypes", "excludeTitleTerms", "linkedin", "schedule", "browser", "scoring"], "", errors);
 
+  if (raw.techLevel !== undefined) {
+    if (TECH_LEVELS.includes(raw.techLevel as TechLevel)) prefs.techLevel = raw.techLevel as TechLevel;
+    else errors.push(`techLevel must be one of ${TECH_LEVELS.join(", ")}, got ${JSON.stringify(raw.techLevel)}`);
+  }
   if (raw.salaryMin != null) {
     const min = salary(raw.salaryMin, errors);
     if (min) prefs.salaryMin = min;

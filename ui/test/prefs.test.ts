@@ -31,6 +31,7 @@ test("a valid file parses into typed preferences", () => {
   expect(loadPreferences(join(FIXTURES, "valid.json"))).toEqual({
     ok: true,
     prefs: {
+      techLevel: "new",
       salaryMin: { amount: 180000, currency: "SAR", period: "year" },
       locations: { allowed: ["Riyadh", "Eastern Province"], remote: false },
       employmentTypes: ["full_time", "contract"],
@@ -46,7 +47,7 @@ test("a valid file parses into typed preferences", () => {
 test("a missing file gives the defaults, which filter nothing", () => {
   expect(loadPreferences(join(FIXTURES, "absent.json"))).toEqual({
     ok: true,
-    prefs: { locations: { allowed: [], remote: true }, employmentTypes: [], excludeTitleTerms: [], linkedin: LINKEDIN_OFF, schedule: SCHEDULE_DEFAULT, browser: BROWSER_DEFAULT, scoring: NO_SCORING_CHOICE },
+    prefs: { techLevel: "new", locations: { allowed: [], remote: true }, employmentTypes: [], excludeTitleTerms: [], linkedin: LINKEDIN_OFF, schedule: SCHEDULE_DEFAULT, browser: BROWSER_DEFAULT, scoring: NO_SCORING_CHOICE },
   });
 });
 
@@ -128,6 +129,21 @@ test("bad schedule settings are errors", () => {
     ],
   });
   expect(parsePreferences({ schedule: { time: "24:00" } })).toMatchObject({ ok: false });
+});
+
+test("the user's level is new until setup saves another, and takes only the three levels", () => {
+  expect(parsePreferences({})).toMatchObject({ ok: true, prefs: { techLevel: "new" } });
+  for (const techLevel of ["new", "comfortable", "technical"]) {
+    expect(parsePreferences({ techLevel })).toMatchObject({ ok: true, prefs: { techLevel } });
+  }
+  expect(parsePreferences({ techLevel: "expert" })).toEqual({
+    ok: false,
+    errors: ['techLevel must be one of new, comfortable, technical, got "expert"'],
+  });
+  expect(parsePreferences({ techLevel: null })).toEqual({
+    ok: false,
+    errors: ["techLevel must be one of new, comfortable, technical, got null"],
+  });
 });
 
 test("the browser stays in the background and the browse extension is off until the user says otherwise", () => {
