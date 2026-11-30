@@ -214,12 +214,15 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             // A dialog sits in the middle of the window; a sheet spans its width and rests on its bottom edge.
             const off = phone ? [shown.offset[0], shown.offset[2]] : [shown.offset[0], shown.offset[1]];
             if (off.some((d) => Math.abs(d!) > 2)) problems.push({ where: sheet, rule: "sheet-placement", detail: `off by ${JSON.stringify(shown.offset)} px` });
-            // Nothing typed yet: the field shows an example, and Add is unavailable.
-            const form = await evalJson<{ placeholder: string; disabled: boolean }>(
+            // Nothing typed yet: the field shows an example in the page's direction (an Arabic example holding a Latin
+            // link scrambles in a left-to-right field), and Add is unavailable.
+            const form = await evalJson<{ placeholder: string; dir: string; disabled: boolean }>(
               ab,
-              `JSON.stringify({ placeholder: document.querySelector("[data-surface=sheet] input")?.placeholder ?? "", disabled: !!document.querySelector("[data-surface=sheet] button[type=submit]")?.matches("[data-disabled], :disabled") })`,
+              `JSON.stringify({ placeholder: document.querySelector("[data-surface=sheet] input")?.placeholder ?? "", dir: document.querySelector("[data-surface=sheet] input")?.dir ?? "", disabled: !!document.querySelector("[data-surface=sheet] button[type=submit]")?.matches("[data-disabled], :disabled") })`,
             );
-            if (!form.placeholder || !form.disabled) problems.push({ where: sheet, rule: "sheet-form", detail: `empty field gave ${JSON.stringify(form)}; expected an example and an unavailable Add` });
+            if (!form.placeholder || form.dir !== (lang === "ar" ? "rtl" : "ltr") || !form.disabled) {
+              problems.push({ where: sheet, rule: "sheet-form", detail: `empty field gave ${JSON.stringify(form)}; expected an example in the page's direction and an unavailable Add` });
+            }
             problems.push(...(await checkPage(ab, sheet)));
             await ab("screenshot", join(SHOTS_DIR, `${sheet}.png`));
             shots++;

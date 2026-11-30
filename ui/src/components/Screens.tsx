@@ -280,7 +280,7 @@ function SuggestionRow({ suggestion: s, followed, onFollow }: { suggestion: Comp
 // Companies' action: a labelled button in the bar on wide screens, a round glass + beside the title on a phone, and
 // the empty screen's own filled button.
 export function AddCompany({ look }: { look: "bar" | "glass" | "primary" }) {
-  const { t } = useLang();
+  const { t, dir } = useLang();
   const act = useAct();
   const queries = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -329,9 +329,11 @@ export function AddCompany({ look }: { look: "bar" | "glass" | "primary" }) {
                 <FieldLabel data-row className="text-meta font-medium">
                   {t("companies.add.label")}
                 </FieldLabel>
+                {/* Empty, the field takes the page's direction, so the Arabic example with its Latin link reads in order;
+                    typed text then follows its own language. */}
                 <Input
                   required
-                  dir="auto"
+                  dir={name ? "auto" : dir}
                   autoComplete="off"
                   placeholder={t("companies.add.example")}
                   value={name}
