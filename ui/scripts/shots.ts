@@ -34,10 +34,11 @@ const SETTLED_JS = "new Promise((r) => requestAnimationFrame(() => requestAnimat
 // [horizontal centre offset, vertical centre offset, gap below] of the open dialog, in px.
 const PLACED_JS = `JSON.stringify((() => { const d = document.querySelector("[data-slot=dialog-content]"); const r = d.getBoundingClientRect();
   return { presentation: d.dataset.presentation, offset: [Math.round(r.left + r.width / 2 - innerWidth / 2), Math.round(r.top + r.height / 2 - innerHeight / 2), Math.round(innerHeight - r.bottom)] }; })())`;
-// What is on top at the middle of the floating bar while the sheet is open: the scrim, or what shows through.
+// What is on top at the middle of the floating bar while the sheet is open: the scrim (or, on a phone, the sheet
+// resting over the tab bar), or what shows through.
 const SCRIM_JS = `JSON.stringify((() => { const r = document.querySelector("nav[data-surface=bar]").getBoundingClientRect();
   const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-  return top?.closest(".dialog-backdrop") ? "scrim" : (top?.tagName.toLowerCase() ?? "nothing") + "." + String(top?.className ?? "").slice(0, 40); })())`;
+  return top?.closest(".dialog-backdrop, [data-slot=dialog-content]") ? "scrim" : (top?.tagName.toLowerCase() ?? "nothing") + "." + String(top?.className ?? "").slice(0, 40); })())`;
 const LAYOUT_JS = `JSON.stringify(Object.fromEntries([["tabs", "nav"], ["top", "header"]].map(([k, root]) =>
   [k, [...document.querySelectorAll(root + " a[href]")].filter((a) => a.getClientRects().length).map((a) => a.getAttribute("href"))])))`;
 // The controls that name a language, by their label or by a language's own name. Only Settings may have any.
