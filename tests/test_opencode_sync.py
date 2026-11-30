@@ -77,5 +77,28 @@ class Fixture(unittest.TestCase):
         self.assertTrue(text.endswith("\nPrompt\n"))
 
 
+class CommittedSettingsDecide(Fixture):
+    """A private working settings.json (skip-worktree in the owner's checkout) must not change the output."""
+
+    def git(self, *args: str) -> None:
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *args],
+            cwd=self.root, check=True, capture_output=True,
+        )
+
+    def test_working_settings_that_differ_from_head_do_not_fail_check(self):
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "fixture")
+        (self.root / ".claude" / "settings.json").write_text(
+            json.dumps({"permissions": {"allow": ["Bash(private-tool:*)"]}}), encoding="utf-8"
+        )
+        self.assertEqual(run(self.root, "--check").returncode, 0)
+        self.assertEqual(run(self.root).returncode, 0)
+        agent = (self.root / ".opencode" / "agents" / "scorer.md").read_text(encoding="utf-8")
+        self.assertNotIn("private-tool", agent)
+        self.assertIn("python tools/fetch_page.py*", agent)
+
+
 if __name__ == "__main__":
     unittest.main()

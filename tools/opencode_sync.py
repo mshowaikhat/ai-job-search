@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -49,8 +50,15 @@ def command_description(path: Path) -> str:
 
 
 def bash_allow_patterns(root: Path) -> list[str]:
-    """The workspace's Bash allow list, `Bash(cmd:*)` -> `cmd*` in OpenCode's wildcard syntax."""
-    settings = json.loads((root / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    """The workspace's Bash allow list, `Bash(cmd:*)` -> `cmd*` in OpenCode's wildcard syntax.
+
+    Reads the committed settings.json, so a private local copy never decides the tracked output;
+    outside a git checkout (the test fixtures) it reads the working file."""
+    shown = subprocess.run(
+        ["git", "-C", str(root), "show", "HEAD:./.claude/settings.json"], capture_output=True, encoding="utf-8"
+    )
+    text = shown.stdout if shown.returncode == 0 else (root / ".claude" / "settings.json").read_text(encoding="utf-8")
+    settings = json.loads(text)
     out = []
     for rule in settings.get("permissions", {}).get("allow", []):
         m = re.fullmatch(r"Bash\((.+?)(:\*)?\)", rule)
