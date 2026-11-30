@@ -1,40 +1,136 @@
-// The UI's only door to the server. Every function here throws NotAvailableError until the server API lands,
-// so each button already calls the function it will keep, and a person sees a toast instead of nothing.
+// The UI's only door to the server. Reads go through TanStack Query; one event
+// stream tells the query cache when the user's files change, from this page or
+// from anywhere else, and carries refresh progress.
+import type { QueryClient } from "@tanstack/react-query";
+import type {
+  ApiErrorBody, ApiErrorCode, CompanySuggestion, FollowedCompany, LiveEvent, RefreshRun, Status,
+} from "../../server/api.ts";
 
-export class NotAvailableError extends Error {
-  constructor(what: string) {
-    super(`${what}: not available yet`);
-    this.name = "NotAvailableError";
+export type { CompanySuggestion, FollowedCompany, RefreshRun, Status };
+
+export class ApiError extends Error {
+  constructor(readonly code: ApiErrorCode | "offline", message: string) {
+    super(message);
+    this.name = "ApiError";
   }
 }
 
-export type Status = {
-  followedCompanies: number;
-  linkedin: boolean;
-  newJobs: number;
-  lastRun: { at: string; ok: boolean } | null;
-};
-
-export type CompanySuggestion = {
-  name: string;
-  careersUrl: string;
-  openInKsa: number;
-  matching: number;
-  checkedAt: string;
-};
-
-export async function getStatus(): Promise<Status> {
-  throw new NotAvailableError("getStatus");
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, init);
+  } catch (err) {
+    throw new ApiError("offline", String(err));
+  }
+  if (res.ok) return (await res.json()) as T;
+  const body = (await res.json().catch(() => null)) as ApiErrorBody | null;
+  throw new ApiError(body?.code ?? "bad_request", body?.error ?? `${res.status} ${res.statusText}`);
 }
 
-export async function runRefresh(): Promise<void> {
-  throw new NotAvailableError("runRefresh");
+const post = <T>(path: string, body?: unknown) =>
+  call<T>(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+
+export const STATUS_KEY = ["status"] as const;
+
+export function getStatus(): Promise<Status> {
+  return call<Status>("/status");
 }
 
-export async function suggestCompanies(): Promise<CompanySuggestion[]> {
-  throw new NotAvailableError("suggestCompanies");
+export function suggestCompanies(): Promise<CompanySuggestion[]> {
+  return call<CompanySuggestion[]>("/suggestions");
 }
 
-export async function addCompany(nameOrCareersUrl: string): Promise<void> {
-  throw new NotAvailableError(`addCompany(${nameOrCareersUrl})`);
+export function addCompany(nameOrCareersUrl: string): Promise<FollowedCompany> {
+  return post<FollowedCompany>("/companies", { query: nameOrCareersUrl });
+}
+
+const listeners = new Set<(event: LiveEvent) => void>();
+// Called when the stream comes back after a gap, in which events were missed.
+const resumed = new Set<() => void>();
+let stream: EventSource | null = null;
+
+function connect(): EventSource {
+  if (stream) return stream;
+  const source = new EventSource("/api/events");
+  let dropped = false;
+  source.onmessage = (m) => {
+    const event = JSON.parse(m.data as string) as LiveEvent;
+    for (const l of listeners) l(event);
+  };
+  source.onerror = () => {
+    dropped = true;
+  };
+  source.onopen = () => {
+    if (dropped) for (const r of resumed) r();
+    dropped = false;
+  };
+  stream = source;
+  return source;
+}
+
+// A page being left closes its stream: the browser allows six connections per
+// server, and pages kept for Back would each hold one open.
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", () => {
+    stream?.close();
+    stream = null;
+  });
+  window.addEventListener("pageshow", (e) => {
+    if (!e.persisted || listeners.size === 0) return;
+    connect();
+    for (const r of resumed) r();
+  });
+}
+
+function listen(fn: (event: LiveEvent) => void): () => void {
+  listeners.add(fn);
+  connect();
+  return () => listeners.delete(fn);
+}
+
+function opened(source: EventSource): Promise<void> {
+  if (source.readyState === EventSource.OPEN) return Promise.resolve();
+  return new Promise((resolve) => source.addEventListener("open", () => resolve(), { once: true }));
+}
+
+// Starts a refresh, or joins the one running, and settles when it finishes.
+// Rejects when every source failed or the refresh could not start.
+export async function runRefresh(): Promise<RefreshRun> {
+  // Listening starts before the request, so a fast run's end is never missed.
+  let id: number | null = null;
+  const ended = new Map<number, RefreshRun>();
+  let resolveEnd = (_run: RefreshRun) => {};
+  const finished = new Promise<RefreshRun>((resolve) => (resolveEnd = resolve));
+  const stop = listen((e) => {
+    if (e.type !== "refresh" || !e.run.finished) return;
+    ended.set(e.run.id, e.run);
+    if (e.run.id === id) resolveEnd(e.run);
+  });
+  try {
+    await opened(connect());
+    const started = await post<RefreshRun>("/refresh");
+    id = started.id;
+    const run = started.finished ? started : (ended.get(id) ?? (await finished));
+    if (!run.finished!.ok) throw new ApiError("bad_request", run.finished!.error ?? "refresh failed");
+    return run;
+  } finally {
+    stop();
+  }
+}
+
+// Keeps the query cache in step with the server: a file change refetches what
+// is on screen, refresh progress lands in the status without a refetch, and a
+// stream that comes back after a gap (server restart, page restored from Back)
+// refetches everything.
+export function connectLive(client: QueryClient): () => void {
+  const stop = listen((e) => {
+    if (e.type === "changed") void client.invalidateQueries();
+    else client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, refresh: e.run });
+  });
+  const refetch = () => void client.invalidateQueries();
+  resumed.add(refetch);
+  return () => {
+    stop();
+    resumed.delete(refetch);
+  };
 }

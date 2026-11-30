@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Toast, ToastRegion, ToastTitle } from "@ui-sdk/react/toast";
 import { toaster } from "./components/actions.ts";
 import { GlassIconLink } from "./components/glass.tsx";
 import { Icon } from "./components/icons.tsx";
 import { ScreenBody } from "./components/Screens.tsx";
-import { getStatus, type Status } from "./lib/api.ts";
+import { getStatus, STATUS_KEY } from "./lib/api.ts";
 import { formatNumber } from "./lib/format.ts";
 import { useLang } from "./lib/i18n.tsx";
 import { SCREENS, screenForPath } from "./screens.ts";
@@ -12,7 +13,8 @@ import { SCREENS, screenForPath } from "./screens.ts";
 export function App() {
   const { t, lang } = useLang();
   const [path, setPath] = useState(location.pathname);
-  const [status, setStatus] = useState<Status | null>(null);
+  // Until the server answers, the shell shows no counts rather than a toast.
+  const status = useQuery({ queryKey: STATUS_KEY, queryFn: getStatus }).data ?? null;
   const screen = screenForPath(path);
   const title = t(`${screen.id}.title`);
 
@@ -20,11 +22,6 @@ export function App() {
     const onPop = () => setPath(location.pathname);
     addEventListener("popstate", onPop);
     return () => removeEventListener("popstate", onPop);
-  }, []);
-
-  // Background read: until the server answers, the shell shows no counts rather than a toast.
-  useEffect(() => {
-    getStatus().then(setStatus, () => setStatus(null));
   }, []);
 
   useEffect(() => {

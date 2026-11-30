@@ -5,10 +5,10 @@ import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import { addCompany, runRefresh, suggestCompanies, type CompanySuggestion, type Status } from "../lib/api.ts";
-import { formatRelative, type Lang } from "../lib/format.ts";
+import { formatNumber, formatRelative, type Lang } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import type { ScreenId } from "../screens.ts";
-import { PRIMARY, SECONDARY, useAct } from "./actions.ts";
+import { PRIMARY, SECONDARY, toaster, useAct } from "./actions.ts";
 import { Icon, type IconName } from "./icons.tsx";
 
 export type Go = (event: MouseEvent<HTMLAnchorElement>, to: string) => void;
@@ -21,7 +21,7 @@ export function ScreenBody({ id, ...props }: Props & { id: ScreenId }) {
     case "tracker":
       return <TrackerEmpty {...props} />;
     case "companies":
-      return <CompaniesEmpty />;
+      return <CompaniesBody status={props.status} />;
     case "less":
       return <LessEmpty />;
     case "settings":
@@ -74,12 +74,17 @@ function InboxEmpty({ status, go }: Props) {
           {t("inbox.check")}
         </Button>
       </div>
-      {status?.lastRun && <p className="mt-2 text-sm text-text-muted">{lastRunLine(status.lastRun.at, t("inbox.lastRun"), lang)}</p>}
+      {(status?.lastRun || status?.nextRun) && (
+        <div className="mt-2 text-sm text-text-muted">
+          {status.lastRun && <p>{whenLine(status.lastRun.at, t("inbox.lastRun"), lang)}</p>}
+          {status.nextRun && <p>{whenLine(status.nextRun, t("inbox.nextRun"), lang)}</p>}
+        </div>
+      )}
     </Empty>
   );
 }
 
-function lastRunLine(at: string, template: string, lang: Lang) {
+function whenLine(at: string, template: string, lang: Lang) {
   return template.replace("{when}", formatRelative(new Date(at), new Date(), lang));
 }
 
@@ -96,18 +101,25 @@ function TrackerEmpty({ go }: Props) {
   );
 }
 
-function CompaniesEmpty() {
-  const { t } = useLang();
+// Until PR 21 lists them, a user who follows companies sees how many instead of "No companies yet".
+function CompaniesBody({ status }: Pick<Props, "status">) {
+  const { t, lang } = useLang();
   const act = useAct();
   const [suggestions, setSuggestions] = useState<CompanySuggestion[]>([]);
 
   const onSuggest = async () => {
     const result = await act(suggestCompanies);
-    if (result) setSuggestions(result.value);
+    if (!result) return;
+    setSuggestions(result.value);
+    if (result.value.length === 0) toaster(t("companies.suggest.none"));
   };
 
   return (
-    <Empty icon="companies" title={t("companies.empty.title")} body={t("companies.empty.body")}>
+    <Empty
+      icon="companies"
+      title={status?.followedCompanies ? t("companies.following").replace("{n}", formatNumber(status.followedCompanies, lang)) : t("companies.empty.title")}
+      body={t("companies.empty.body")}
+    >
       <div className={ACTIONS}>
         <Button onClick={onSuggest} pendingAnnouncement={t("action.pending")} className={PRIMARY}>
           {t("companies.suggest")}
@@ -116,8 +128,14 @@ function CompaniesEmpty() {
       </div>
       <ul aria-live="polite" data-slot="suggestions" className="flex w-full flex-col gap-2">
         {suggestions.map((s) => (
-          <li key={s.careersUrl} dir="auto" className="text-start font-medium">
-            <bdi>{s.name}</bdi>
+          <li key={s.name} className="flex flex-col text-start">
+            <span className="font-medium">
+              <bdi>{s.name}</bdi>
+            </span>
+            <span className="flex flex-wrap gap-x-4 text-sm text-text-muted tabular-nums">
+              <span>{t("companies.suggestion.open").replace("{n}", formatNumber(s.open, lang))}</span>
+              <span>{t("companies.suggestion.matches").replace("{n}", formatNumber(s.matches, lang))}</span>
+            </span>
           </li>
         ))}
       </ul>
@@ -134,9 +152,11 @@ function AddCompany() {
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const value = name.trim();
-    if (!value || !(await act(() => addCompany(value)))) return;
+    const result = value && (await act(() => addCompany(value)));
+    if (!result) return;
     setName("");
     setOpen(false);
+    toaster(t("companies.added").replace("{name}", result.value.name));
   };
 
   return (

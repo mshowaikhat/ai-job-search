@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ScreenBody } from "../src/components/Screens.tsx";
-import { addCompany, getStatus, NotAvailableError, runRefresh, suggestCompanies, type Status } from "../src/lib/api.ts";
+import type { Status } from "../src/lib/api.ts";
 import type { Lang } from "../src/lib/format.ts";
 import { LangProvider } from "../src/lib/i18n.tsx";
 import { ar } from "../src/messages/ar.ts";
@@ -17,7 +17,7 @@ const render = (id: ScreenId, lang: Lang, status: Status | null = null) =>
       <ScreenBody id={id} status={status} go={go} />
     </LangProvider>,
   );
-const status = (over: Partial<Status>): Status => ({ followedCompanies: 2, linkedin: false, newJobs: 0, lastRun: null, ...over });
+const status = (over: Partial<Status>): Status => ({ followedCompanies: 2, linkedin: false, newJobs: 0, lastRun: null, nextRun: null, refresh: null, ...over });
 
 for (const lang of ["en", "ar"] as const) {
   const m = MESSAGES[lang];
@@ -34,6 +34,9 @@ for (const lang of ["en", "ar"] as const) {
       expect(render("inbox", lang)).not.toContain(m["inbox.lastRun"].split("{when}")[0]!.trim());
       const ran = render("inbox", lang, status({ lastRun: { at: new Date().toISOString(), ok: true } }));
       expect(ran).toContain(m["inbox.lastRun"].split("{when}")[0]!.trim());
+      expect(ran).not.toContain(m["inbox.nextRun"].split("{when}")[0]!.trim());
+      const scheduled = render("inbox", lang, status({ nextRun: new Date(Date.now() + 3_600_000).toISOString() }));
+      expect(scheduled).toContain(m["inbox.nextRun"].split("{when}")[0]!.trim());
     });
 
     test("Inbox points to Companies when nothing is followed and LinkedIn is off", () => {
@@ -41,6 +44,13 @@ for (const lang of ["en", "ar"] as const) {
       expect(html).toContain('href="/companies"');
       expect(html).not.toContain(m["inbox.check"]);
       expect(render("inbox", lang, status({ followedCompanies: 0, linkedin: true }))).toContain(m["inbox.check"]);
+    });
+
+    test("Companies counts the companies already followed instead of saying there are none", () => {
+      expect(render("companies", lang, status({ followedCompanies: 0 }))).toContain(m["companies.empty.title"]);
+      const html = render("companies", lang, status({ followedCompanies: 3 }));
+      expect(html).toContain(m["companies.following"].replace("{n}", "3"));
+      expect(html).not.toContain(m["companies.empty.title"]);
     });
 
     test("Tracker points back to Inbox", () => {
@@ -62,11 +72,3 @@ for (const lang of ["en", "ar"] as const) {
     });
   });
 }
-
-describe("api", () => {
-  test("every client function reports that it is not available yet", async () => {
-    for (const call of [getStatus, runRefresh, suggestCompanies, () => addCompany("stc")]) {
-      await expect(call()).rejects.toBeInstanceOf(NotAvailableError);
-    }
-  });
-});
