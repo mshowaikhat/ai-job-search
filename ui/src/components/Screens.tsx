@@ -70,7 +70,7 @@ function InboxEmpty({ status, go }: Props) {
   return (
     <Empty icon="inbox" title={t("inbox.empty.title")} body={t("inbox.empty.body")}>
       <div className={ACTIONS}>
-        <Button onClick={() => act(runRefresh)} pendingAnnouncement="" className={PRIMARY}>
+        <Button onClick={() => act(runRefresh)} pendingAnnouncement={t("action.pending")} className={PRIMARY}>
           {t("inbox.check")}
         </Button>
       </div>
@@ -109,7 +109,7 @@ function CompaniesEmpty() {
   return (
     <Empty icon="companies" title={t("companies.empty.title")} body={t("companies.empty.body")}>
       <div className={ACTIONS}>
-        <Button onClick={onSuggest} pendingAnnouncement="" className={PRIMARY}>
+        <Button onClick={onSuggest} pendingAnnouncement={t("action.pending")} className={PRIMARY}>
           {t("companies.suggest")}
         </Button>
         <AddCompany />
@@ -159,7 +159,7 @@ function AddCompany() {
           </Field>
           <div className="flex flex-wrap justify-end gap-2">
             <DialogClose className={SECONDARY}>{t("companies.add.cancel")}</DialogClose>
-            <Button type="submit" pendingAnnouncement="" className={PRIMARY}>
+            <Button type="submit" pendingAnnouncement={t("action.pending")} className={PRIMARY}>
               {t("companies.add.submit")}
             </Button>
           </div>

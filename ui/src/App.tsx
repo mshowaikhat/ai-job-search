@@ -65,17 +65,22 @@ export function App() {
                 data-row
                 aria-current={s.id === screen.id ? "page" : undefined}
                 onClick={(e) => go(e, s.path)}
-                className="group flex min-h-16 flex-col items-center justify-center gap-0.5 rounded-full px-1 py-1.5 text-label font-semibold text-text-muted transition-colors duration-(--dur-fast) ease-(--ease-hover) hover:text-text aria-[current=page]:bg-selected aria-[current=page]:text-accent-text aria-[current=page]:shadow-pill md:min-h-13 md:flex-row md:justify-start md:gap-3 md:rounded-item md:px-3.5 md:py-0 md:text-base md:font-medium md:hover:bg-fill md:aria-[current=page]:font-semibold md:aria-[current=page]:text-text md:aria-[current=page]:hover:bg-selected"
+                className="group flex min-h-16 flex-col items-center justify-center gap-0.5 rounded-full px-1 py-1.5 text-label font-semibold text-text-muted transition-[color,background-color,box-shadow] duration-(--dur-fast) ease-(--ease-hover) hover:text-text aria-[current=page]:bg-selected aria-[current=page]:text-accent-text aria-[current=page]:shadow-pill md:min-h-13 md:flex-row md:justify-start md:gap-3 md:rounded-item md:px-3.5 md:py-0 md:text-base md:font-medium md:hover:bg-fill md:aria-[current=page]:font-semibold md:aria-[current=page]:text-text md:aria-[current=page]:hover:bg-selected forced-colors:aria-[current=page]:outline-2 forced-colors:aria-[current=page]:outline-[Highlight]"
               >
-                <span className="flex md:group-aria-[current=page]:text-accent-solid">
+                <span className="relative flex md:group-aria-[current=page]:text-accent-solid">
                   <Icon name={s.icon} />
+                  {s.id === "inbox" && newJobs > 0 && (
+                    <span aria-hidden="true" className="absolute -end-1 -top-0.5 size-2.5 rounded-full bg-accent-solid md:hidden" />
+                  )}
                 </span>
-                <span className="text-center text-balance md:flex-1 md:text-start">{t(`${s.id}.title`)}</span>
+                <span className="text-center text-balance max-[359px]:sr-only md:flex-1 md:text-start">{t(`${s.id}.title`)}</span>
                 {s.id === "inbox" && newJobs > 0 && (
-                  <span className="hidden min-w-[26px] items-center justify-center rounded-full bg-accent-solid px-2 text-label font-bold text-on-accent tabular-nums md:inline-flex">
-                    <span aria-hidden="true">{formatNumber(newJobs, lang)}</span>
+                  <>
+                    <span aria-hidden="true" className="hidden min-w-7 items-center justify-center rounded-full bg-accent-solid px-2 text-label font-bold text-on-accent tabular-nums md:inline-flex">
+                      {formatNumber(newJobs, lang)}
+                    </span>
                     <span className="sr-only">{t("inbox.newCount").replace("{n}", formatNumber(newJobs, lang))}</span>
-                  </span>
+                  </>
                 )}
               </a>
             </li>

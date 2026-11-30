@@ -126,7 +126,6 @@ body {
 
 @layer components {
   .dialog-sheet {
-    --sheet-backdrop: var(--color-scrim);
     transition:
       opacity var(--dur-slow) var(--ease-out),
       scale var(--dur-slow) var(--ease-out);
@@ -166,6 +165,15 @@ body {
 
   .dialog-backdrop:is([data-starting-style], [data-ending-style]) {
     opacity: 0;
+  }
+
+  .dialog-backdrop[data-ending-style] {
+    transition-duration: var(--dur-fast);
+  }
+
+  /* As a sheet, ui-sdk sets the dim on every frame of a swipe; a transition would make it trail the finger. */
+  .dialog-backdrop[style*="opacity"] {
+    transition: none;
   }
 
   /* The whole page flips direction when the language changes, so the indicator jumps instead of sliding. */
@@ -231,6 +239,7 @@ body {
 
   .toast[data-starting-style][data-front] {
     --y: 100%;
+    opacity: 0;
   }
 
   .toast:is([data-starting-style]:not([data-front]), [data-ending-style]) {
