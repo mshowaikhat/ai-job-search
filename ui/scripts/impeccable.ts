@@ -73,7 +73,7 @@ async function runSession(servers: ReturnType<typeof serveScenarios>, cwd: strin
           await evalJson(ab, SETTLED_JS);
           scans.push(await scan(`${where} ${scenario}`, () => detect(cwd, cdpUrl, new URL(at).host)));
           if (screen.id === "companies" && scenario === "normal") {
-            await ab("click", "main section button:not([aria-haspopup])");
+            await ab("click", 'main [data-action="suggest"]');
             await ab("wait", '[data-slot="suggestions"] li');
             await evalJson(ab, SETTLED_JS);
             scans.push(await scan(`companies+suggested ${viewport.width}x${viewport.height} ${lang} ${theme}`, () => detect(cwd, cdpUrl, new URL(at).host)));
