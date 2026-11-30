@@ -138,6 +138,56 @@ describe("climb", () => {
   });
 });
 
+describe("climb with a robots override", () => {
+  const SINCE = "2026-11-30T09:00:00.000Z";
+  const overrideFor = (careersUrl: string) => ({ since: SINCE, covers: [careersUrl] });
+  const REASON = "DISALLOWED for * - do not retry";
+
+  test("off: a robots disallow still skips the browser rungs", async () => {
+    const f = fakeRunner({ plain: page("", 403), robots: 1, browser: { headless: page(LISTING) } });
+    expect(await climb(URL_, { maxRung: "headless", runner: f.runner })).toEqual({ kind: "robots_disallowed", url: URL_, reason: REASON });
+    expect(f.browserOpens()).toEqual([]);
+  });
+
+  test("on: the browser rung opens the page and the outcome says robots was overridden", async () => {
+    const f = fakeRunner({ plain: page("", 403), robots: 1, browser: { headless: page(LISTING) } });
+    const out = await climb(URL_, { maxRung: "headless", runner: f.runner, robotsOverride: overrideFor("https://careers.example.sa/") });
+    expect(out).toMatchObject({ kind: "ok", rung: "headless", robotsOverridden: { reason: REASON, since: SINCE } });
+    expect(f.browserOpens()).toHaveLength(1);
+  });
+
+  test("on: plain fetch still sends the honest User-Agent and carries no override flag", async () => {
+    const f = fakeRunner({ plain: page(LISTING), robots: 1 });
+    const out = await climb(URL_, { maxRung: "headless", runner: f.runner, robotsOverride: overrideFor(URL_) });
+    expect(out).toEqual({ kind: "ok", rung: "plain", html: LISTING, finalUrl: URL_ });
+    expect(f.headers[0]!["User-Agent"]).toBe(USER_AGENT);
+  });
+
+  test.each([
+    ["another company's site", "https://careers.other.sa/jobs"],
+    ["another board on the same ATS host", "https://careers.example.sa/jobsboard"],
+  ])("on for company A does not cover %s", async (_name, otherUrl) => {
+    const f = fakeRunner({ plain: page("", 403), robots: 1, browser: { headless: page(LISTING) } });
+    const out = await climb(otherUrl, { maxRung: "headless", runner: f.runner, robotsOverride: overrideFor(URL_) });
+    expect(out).toEqual({ kind: "robots_disallowed", url: otherUrl, reason: REASON });
+    expect(f.browserOpens()).toEqual([]);
+  });
+
+  test("on: a captcha still ends the climb before the visible window", async () => {
+    const f = fakeRunner({ plain: page(SHELL), robots: 1, browser: { headless: page(CF_CHALLENGE), visible: page(LISTING) } });
+    const out = await climb(URL_, { maxRung: "visible", runner: f.runner, profileDir: "C:/p", robotsOverride: overrideFor(URL_) });
+    expect(out).toEqual({ kind: "captcha", rung: "headless", url: URL_, robotsOverridden: { reason: REASON, since: SINCE } });
+    expect(f.browserOpens()).toHaveLength(1);
+  });
+
+  test("on: an allowed page carries no override flag", async () => {
+    const f = fakeRunner({ plain: page("", 403), browser: { headless: page(LISTING) } });
+    const out = await climb(URL_, { maxRung: "headless", runner: f.runner, robotsOverride: overrideFor(URL_) });
+    expect(out).toMatchObject({ kind: "ok", rung: "headless" });
+    expect(out).not.toHaveProperty("robotsOverridden");
+  });
+});
+
 describe("detectors", () => {
   test.each([
     ["Cloudflare challenge", CF_CHALLENGE],

@@ -1,19 +1,29 @@
 // The blocked-page ladder for followed companies whose careers site has no ATS
 // reader: plain fetch, then headless agent-browser, then a visible window on a
-// dedicated persistent profile. robots.txt gates the browser rungs, and a
-// captcha ends the climb with the URL handed back to the user.
+// dedicated persistent profile. robots.txt gates the browser rungs, unless the
+// user switched on a robots override for the company, and a captcha ends the
+// climb with the URL handed back to the user.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { judgePage, type BlockReason, type Page } from "./detect.ts";
 
 export type Rung = "plain" | "headless" | "visible";
 
+// A followed company's robots override: when it was switched on, and the URL
+// prefixes it covers (its careers_url first). Parsed in follow.ts.
+export type RobotsOverride = { since: string; covers: readonly string[] };
+
+// Set on a browser rung's outcome when robots.txt disallowed the page and the override let the rung open it.
+export type RobotsOverridden = { reason: string; since: string };
+
+type Overridable = { robotsOverridden?: RobotsOverridden };
+
 export type Outcome =
-  | { kind: "ok"; rung: Rung; html: string; finalUrl: string }
-  | { kind: "captcha"; rung: Rung; url: string }
+  | ({ kind: "ok"; rung: Rung; html: string; finalUrl: string } & Overridable)
+  | ({ kind: "captcha"; rung: Rung; url: string } & Overridable)
   | { kind: "robots_disallowed"; url: string; reason: string }
-  | { kind: "blocked"; rung: Rung; reason: BlockReason; status?: number }
-  | { kind: "error"; rung: Rung; message: string };
+  | ({ kind: "blocked"; rung: Rung; reason: BlockReason; status?: number } & Overridable)
+  | ({ kind: "error"; rung: Rung; message: string } & Overridable);
 
 export type Proc = { code: number; stdout: string; stderr: string };
 
@@ -25,11 +35,18 @@ export interface Runner {
 export type RobotsVerdict = { kind: "allowed" } | { kind: "disallowed"; reason: string } | { kind: "error"; message: string };
 
 // sessionPrefix keeps a measurement run off the agent-browser sessions of another run.
-export type RungContext = { runner: Runner; profileDir?: string; sessionPrefix?: string; robots: () => Promise<RobotsVerdict> };
+export type RungContext = {
+  runner: Runner;
+  profileDir?: string;
+  sessionPrefix?: string;
+  robots: () => Promise<RobotsVerdict>;
+  robotsOverride?: RobotsOverride;
+};
 
-export type ClimbOptions =
-  | { maxRung: "plain" | "headless"; runner: Runner; profileDir?: string }
-  | { maxRung: "visible"; runner: Runner; profileDir: string };
+export type ClimbOptions = { runner: Runner; robotsOverride?: RobotsOverride } & (
+  | { maxRung: "plain" | "headless"; profileDir?: string }
+  | { maxRung: "visible"; profileDir: string }
+);
 
 export const USER_AGENT = "Mozilla/5.0 (compatible; ksa-jobs/1.0)";
 const PLAIN_TIMEOUT_MS = 20_000;
@@ -123,6 +140,16 @@ export async function checkRobots(url: string, runner: Runner): Promise<RobotsVe
   return { kind: "error", message: `robots_check exited ${proc.code}: ${(proc.stderr || proc.stdout).trim().slice(0, 200)}` };
 }
 
+// A prefix covers the URL itself and what lies under it: careers_url
+// https://x.io/acme covers https://x.io/acme/jobs/1, not https://x.io/acmecorp.
+export function overrideCovers(override: RobotsOverride, url: string): boolean {
+  const href = new URL(url).href;
+  return override.covers.some((raw) => {
+    const prefix = new URL(raw).href;
+    return href === prefix || (href.startsWith(prefix) && (prefix.endsWith("/") || /[/?#&]/.test(href[prefix.length]!)));
+  });
+}
+
 // One robots.txt read per site, however many rungs ask.
 export function robotsOnce(url: string, runner: Runner): () => Promise<RobotsVerdict> {
   let verdict: Promise<RobotsVerdict> | undefined;
@@ -131,11 +158,22 @@ export function robotsOnce(url: string, runner: Runner): () => Promise<RobotsVer
 
 export async function attempt(rung: Rung, url: string, ctx: RungContext): Promise<Outcome> {
   const entry = RUNGS.find((r) => r.rung === rung)!;
+  let overridden: RobotsOverridden | undefined;
   if (entry.gatedByRobots) {
     const robots = await ctx.robots();
-    if (robots.kind === "disallowed") return { kind: "robots_disallowed", url, reason: robots.reason };
+    if (robots.kind === "disallowed") {
+      const override = ctx.robotsOverride;
+      if (!override || !overrideCovers(override, url)) return { kind: "robots_disallowed", url, reason: robots.reason };
+      overridden = { reason: robots.reason, since: override.since };
+    }
     if (robots.kind === "error") return { kind: "error", rung, message: robots.message };
   }
+  const outcome = await runRung(entry, url, ctx);
+  return overridden ? { ...outcome, robotsOverridden: overridden } : outcome;
+}
+
+async function runRung(entry: (typeof RUNGS)[number], url: string, ctx: RungContext): Promise<Exclude<Outcome, { kind: "robots_disallowed" }>> {
+  const { rung } = entry;
   let page: Page;
   try {
     page = await entry.fetch(url, ctx);
@@ -156,7 +194,12 @@ export async function attempt(rung: Rung, url: string, ctx: RungContext): Promis
 }
 
 export async function climb(url: string, opts: ClimbOptions): Promise<Outcome> {
-  const ctx: RungContext = { runner: opts.runner, profileDir: opts.profileDir, robots: robotsOnce(url, opts.runner) };
+  const ctx: RungContext = {
+    runner: opts.runner,
+    profileDir: opts.profileDir,
+    robots: robotsOnce(url, opts.runner),
+    robotsOverride: opts.robotsOverride,
+  };
   let last: Outcome | undefined;
   for (const rung of RUNG_ORDER.slice(0, RUNG_ORDER.indexOf(opts.maxRung) + 1)) {
     last = await attempt(rung, url, ctx);
