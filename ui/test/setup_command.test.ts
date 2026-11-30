@@ -1,7 +1,7 @@
 // /setup is a markdown spec an agent follows. These checks hold it to the code
 // it drives: every preference shape it shows parses the way the app reads it,
 // every script it runs exists, and the rule that reads its level answer names
-// the same key in CLAUDE.md and AGENTS.md.
+// the key the app reads and is loaded once by Claude Code and by OpenCode.
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -42,10 +42,15 @@ test("setup's level question offers each level the app parses, once in English a
   }
 });
 
-test("the always-loaded rule in CLAUDE.md and AGENTS.md reads the key and file the app reads, names every level, and both copies match", () => {
+test("the always-loaded level rule reads the key and file the app reads, names every level, and lives in one file both runtimes load", () => {
   const repo = join(UI, "..");
-  const rule = section(readFileSync(join(repo, "CLAUDE.md"), "utf8"), "## Talk at the User's Level");
-  expect(section(readFileSync(join(repo, "AGENTS.md"), "utf8"), "## Talk at the User's Level")).toBe(rule);
+  const RULE = ".claude/rules/talk-at-the-users-level.md";
+  const rule = readFileSync(join(repo, RULE), "utf8");
+  // Claude Code loads every .claude/rules/*.md; OpenCode loads only what opencode.json lists.
+  const opencode = JSON.parse(readFileSync(join(repo, "opencode.json"), "utf8")) as { instructions: string[] };
+  expect(opencode.instructions).toContain(RULE);
+  // A second copy in a file either runtime also loads would drift from this one.
+  for (const file of ["CLAUDE.md", "AGENTS.md"]) expect(readFileSync(join(repo, file), "utf8")).not.toContain("# Talk at the User's Level");
   const parsed = parsePreferences({});
   expect(parsed.ok && "techLevel" in parsed.prefs).toBe(true);
   expect(rule).toContain("`techLevel` in `profile/preferences.json`");
