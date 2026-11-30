@@ -10,7 +10,7 @@ import { judgePage, type BlockReason, type Page } from "./detect.ts";
 export type Rung = "plain" | "headless" | "visible";
 
 // A followed company's robots override: when it was switched on, and the URL
-// prefixes it covers (its careers_url first). Parsed in follow.ts.
+// prefixes it covers (its careers_url first). Parsed in companies.ts.
 export type RobotsOverride = { since: string; covers: readonly string[] };
 
 // Set on a browser rung's outcome when robots.txt disallowed the page and the override let the rung open it.

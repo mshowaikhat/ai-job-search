@@ -5,7 +5,7 @@
 // known ATS hosts only. robots.txt gates the browser rungs, and a captcha ends
 // the search with the page handed back to the user.
 import { jobLinks, visibleText } from "../fetch/detect.ts";
-import { attempt, checkRobots, robotsOnce, RUNG_ORDER, USER_AGENT, type Outcome, type Rung, type Runner } from "../fetch/ladder.ts";
+import { attempt, checkRobots, robotsOnce, RUNG_ORDER, USER_AGENT, type Outcome, type RobotsOverride, type Rung, type Runner } from "../fetch/ladder.ts";
 import { countReader, isAtsHost, listPage, matchPage, matchUrl, type Method, type ReaderCount, type SourceMethod } from "./ats.ts";
 
 // One page or link discovery looked at. `matched`: a link recognised as an ATS
@@ -28,6 +28,8 @@ export type DiscoverOptions = {
   maxRung: "plain" | "headless" | "visible";
   profileDir?: string;
   sessionPrefix?: string;
+  // The followed company's robots override, for the browser rungs.
+  robotsOverride?: RobotsOverride;
   maxDepth?: number;
   maxPages?: number;
   // Seeds for a company known only by name: result URLs for a query, best first.
@@ -119,7 +121,13 @@ type Ok = Extract<Outcome, { kind: "ok" }>;
 // loads but offers nothing to follow may be an app shell whose links render
 // only in a browser, so it climbs on, and is kept if no rung does better.
 async function render(url: string, opts: DiscoverOptions, worthFollowing: (page: Ok) => boolean): Promise<Outcome> {
-  const ctx = { runner: opts.runner, profileDir: opts.profileDir, sessionPrefix: opts.sessionPrefix, robots: robotsOnce(url, opts.runner) };
+  const ctx = {
+    runner: opts.runner,
+    profileDir: opts.profileDir,
+    sessionPrefix: opts.sessionPrefix,
+    robots: robotsOnce(url, opts.runner),
+    robotsOverride: opts.robotsOverride,
+  };
   let best: Outcome | undefined;
   for (const rung of RUNG_ORDER.slice(0, RUNG_ORDER.indexOf(opts.maxRung) + 1)) {
     const out = await attempt(rung, url, ctx);

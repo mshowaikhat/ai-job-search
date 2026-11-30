@@ -4,6 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadPreferences, parsePreferences } from "../server/prefs.ts";
 
+const LINKEDIN_OFF = {
+  enabled: false,
+  followedCompanies: true,
+  keywords: [],
+  locations: ["Riyadh, Saudi Arabia", "Jeddah, Saudi Arabia", "Dammam, Saudi Arabia"],
+};
+
 const FIXTURES = join(import.meta.dir, "fixtures", "preferences");
 const dirs: string[] = [];
 afterEach(() => {
@@ -24,6 +31,7 @@ test("a valid file parses into typed preferences", () => {
       locations: { allowed: ["Riyadh", "Eastern Province"], remote: false },
       employmentTypes: ["full_time", "contract"],
       excludeTitleTerms: ["Intern", "متدرب", "Sales Executive"],
+      linkedin: LINKEDIN_OFF,
     },
   });
 });
@@ -31,7 +39,7 @@ test("a valid file parses into typed preferences", () => {
 test("a missing file gives the defaults, which filter nothing", () => {
   expect(loadPreferences(join(FIXTURES, "absent.json"))).toEqual({
     ok: true,
-    prefs: { locations: { allowed: [], remote: true }, employmentTypes: [], excludeTitleTerms: [] },
+    prefs: { locations: { allowed: [], remote: true }, employmentTypes: [], excludeTitleTerms: [], linkedin: LINKEDIN_OFF },
   });
 });
 
@@ -67,4 +75,27 @@ test("broken JSON is reported with the path", () => {
 test("a byte-order mark from a Windows editor is accepted", () => {
   const path = scratch("preferences.json", '﻿{ "excludeTitleTerms": ["Intern"] }');
   expect(loadPreferences(path)).toMatchObject({ ok: true, prefs: { excludeTitleTerms: ["Intern"] } });
+});
+
+test("LinkedIn is off until opted in, and following companies there is on by default once it is", () => {
+  expect(parsePreferences({ linkedin: { enabled: true } })).toMatchObject({
+    ok: true,
+    prefs: { linkedin: { ...LINKEDIN_OFF, enabled: true } },
+  });
+  expect(parsePreferences({ linkedin: { enabled: true, followedCompanies: false, keywords: ["data analyst"], locations: ["Khobar, Saudi Arabia"] } }))
+    .toMatchObject({ ok: true, prefs: { linkedin: { enabled: true, followedCompanies: false, keywords: ["data analyst"], locations: ["Khobar, Saudi Arabia"] } } });
+});
+
+test("bad LinkedIn settings are errors", () => {
+  expect(parsePreferences({ linkedin: true })).toEqual({ ok: false, errors: ["linkedin must be an object with enabled, followedCompanies, keywords and locations"] });
+  const result = parsePreferences({ linkedin: { enabled: "yes", followedCompanies: 1, locations: [], pages: 9 } });
+  expect(result).toEqual({
+    ok: false,
+    errors: [
+      "linkedin.pages is not a preference (allowed: enabled, followedCompanies, keywords, locations)",
+      'linkedin.enabled must be true or false, got "yes"',
+      "linkedin.followedCompanies must be true or false, got 1",
+      "linkedin.locations must name at least one place",
+    ],
+  });
 });

@@ -3,13 +3,13 @@ import { getCompanySource, open, sourceRuns, type JobInput } from "../server/db/
 import type { Method } from "../server/discover/ats.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
 import type { Discovery } from "../server/discover/discover.ts";
-import type { Outcome } from "../server/fetch/ladder.ts";
+import type { Outcome, RobotsOverride } from "../server/fetch/ladder.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
 import { refreshSource, type SourceResult } from "../server/refresh.ts";
 import { html } from "./fake_web.ts";
 
 const NO_FILTERS = (parsePreferences({}) as { ok: true; prefs: Preferences }).prefs;
-const ACME = { name: "Acme", careersUrl: "https://www.acme.sa/careers" };
+const ACME = { name: "Acme", careersUrl: "https://www.acme.sa/careers", robotsOverride: null };
 const READER: Method = { kind: "reader", vendor: "oracle", board: "acme.fa.ocs.oraclecloud.com/CX_1", url: "https://acme.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/jobs" };
 const LIST: Method = { kind: "list", url: "https://jobs.acme.sa/search/", vendor: null };
 const LIST_PAGE = html(`<a href="/job/Riyadh-Analyst/2001/">Analyst</a><a href="/job/Jeddah-Engineer/2002/">Engineer</a>`);
@@ -19,16 +19,21 @@ const posting = (n: number): JobInput => ({ source: "ats-search", url: `https://
 // Discovery and reading answer from scripts, one entry per call.
 function deps(found: Method[], reads: SourceResult[], pages: Record<string, Outcome> = {}) {
   const starts: string[] = [];
+  const overrides: (RobotsOverride | null)[] = [];
   const d: CompanyDeps = {
-    async discover(start) {
+    async discover(start, robotsOverride) {
       starts.push("url" in start ? start.url : start.name);
+      overrides.push(robotsOverride);
       const method = found.shift() ?? { kind: "none" };
       return { method, trail: [{ url: ACME.careersUrl, depth: 0, result: "ok", jobLinks: 0 }] } satisfies Discovery;
     },
     readReader: async () => reads.shift() ?? { kind: "error", message: "script ran out" },
-    readList: async (url) => pages[url] ?? { kind: "error", rung: "plain", message: "HTTP 404" },
+    readList: async (url, robotsOverride) => {
+      overrides.push(robotsOverride);
+      return pages[url] ?? { kind: "error", rung: "plain", message: "HTTP 404" };
+    },
   };
-  return { d, starts };
+  return { d, starts, overrides };
 }
 
 test("the first refresh discovers the source, stores it, and reads through it", async () => {
@@ -101,4 +106,12 @@ test("a changed careers URL starts discovery over", async () => {
   await refreshSource(store, followedSource(store, moved, second.d), NO_FILTERS);
   expect(second.starts).toEqual([moved.careersUrl]);
   expect(getCompanySource(store, "Acme")).toMatchObject({ startUrl: moved.careersUrl, method: LIST });
+});
+
+test("a company's robots override reaches both discovery and the list climb", async () => {
+  const store = open(":memory:");
+  const robotsOverride = { since: "2026-11-30T09:00:00.000Z", covers: [ACME.careersUrl, LIST.url] };
+  const { d, overrides } = deps([LIST], [], { [LIST.url]: { kind: "ok", rung: "headless", html: LIST_PAGE, finalUrl: LIST.url } });
+  expect(await refreshSource(store, followedSource(store, { ...ACME, robotsOverride }, d), NO_FILTERS)).toMatchObject({ outcome: "ok", fetched: 2 });
+  expect(overrides).toEqual([robotsOverride, robotsOverride]);
 });

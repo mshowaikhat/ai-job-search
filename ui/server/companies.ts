@@ -1,5 +1,7 @@
-// Company lists: profile/followed_companies.json (the companies the user follows)
-// and the suggestion seed, both `[{ name, aliases?, careers_url, robots_override? }]`.
+// Company lists: profile/followed_companies.json (the companies the user follows,
+// the file ats-search also reads) and the suggestion seed, both
+// `[{ name?, aliases?, careers_url, robots_override? }]`. A company with no name
+// is named after its careers host, as ats-search does.
 //
 // robots_override is off unless present, and only a followed company may carry it:
 // `{ "on_since": "<ISO date-time>", "also_covers"?: ["<URL prefix>", ...] }`.
@@ -9,6 +11,7 @@
 // this on you take responsibility for reading them anyway.
 import { readFileSync } from "node:fs";
 import type { RobotsOverride } from "./fetch/ladder.ts";
+import { nameKey } from "./text.ts";
 
 export interface Company {
   name: string;
@@ -49,29 +52,61 @@ export function parseCompanies(raw: unknown, list: CompanyList): ParsedCompanies
   const errors: string[] = [];
   const companies: Company[] = [];
   raw.forEach((c, i) => {
-    if (!isObject(c) || typeof c.name !== "string" || !httpUrl(c.careers_url)) {
-      errors.push(`[${i}] needs a name and an http(s) careers_url`);
+    const url = isObject(c) && typeof c.careers_url === "string" ? c.careers_url.trim() : undefined;
+    if (!isObject(c) || !httpUrl(url)) {
+      errors.push(`[${i}] needs an http(s) careers_url`);
       return;
     }
+    if (c.name !== undefined && (typeof c.name !== "string" || !c.name.trim())) {
+      errors.push(`[${i}] name must be a non-empty string when given`);
+      return;
+    }
+    const name = typeof c.name === "string" ? c.name.trim() : new URL(url).hostname;
     if (list === "seed" && c.robots_override !== undefined) {
-      errors.push(`[${i}] ${c.name}: robots_override is only for a company you follow`);
+      errors.push(`[${i}] ${name}: robots_override is only for a company you follow`);
       return;
     }
-    const aliases = Array.isArray(c.aliases) ? c.aliases.filter((a): a is string => typeof a === "string") : [];
-    const override = robotsOverride(c.robots_override, c.careers_url, `[${i}] ${c.name}: robots_override`, errors);
-    companies.push({ name: c.name, aliases, careersUrl: c.careers_url, robotsOverride: override });
+    const aliases = Array.isArray(c.aliases) ? c.aliases.filter((a): a is string => typeof a === "string" && !!a.trim()) : [];
+    const override = robotsOverride(c.robots_override, url, `[${i}] ${name}: robots_override`, errors);
+    companies.push({ name, aliases, careersUrl: url, robotsOverride: override });
   });
   return errors.length ? { ok: false, errors } : { ok: true, companies };
 }
 
+// A missing follow list follows no company; a missing seed is an error.
 export function loadCompanies(path: string, list: CompanyList): ParsedCompanies {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (err) {
+    if (list === "followed" && (err as NodeJS.ErrnoException).code === "ENOENT") return { ok: true, companies: [] };
+    return { ok: false, errors: [`cannot read ${path}: ${(err as Error).message}`] };
+  }
   let raw: unknown;
   try {
     // Windows editors often save JSON with a byte-order mark.
-    raw = JSON.parse(readFileSync(path, "utf8").replace(/^﻿/, ""));
+    raw = JSON.parse(text.replace(/^﻿/, ""));
   } catch (err) {
-    return { ok: false, errors: [`cannot read ${path}: ${(err as Error).message}`] };
+    return { ok: false, errors: [`${path} is not valid JSON: ${(err as Error).message}`] };
   }
   const parsed = parseCompanies(raw, list);
   return parsed.ok ? parsed : { ok: false, errors: parsed.errors.map((e) => `${path}${e.startsWith("[") ? "" : " "}${e}`) };
+}
+
+// Finds the company a posting's company text names, through each company's
+// name and aliases. Whole names only: "stc pay" is not "stc". LinkedIn often
+// writes both names, "Tabby | تابي", so each side of a bar is tried too.
+export function companyMatcher(companies: readonly Company[]): (text: string | null) => Company | undefined {
+  const byName = new Map<string, Company>();
+  for (const c of companies) {
+    for (const n of [c.name, ...c.aliases]) if (!byName.has(nameKey(n))) byName.set(nameKey(n), c);
+  }
+  return (text) => {
+    if (!text) return undefined;
+    for (const part of [text, ...text.split("|")]) {
+      const found = byName.get(nameKey(part));
+      if (found) return found;
+    }
+    return undefined;
+  };
 }
