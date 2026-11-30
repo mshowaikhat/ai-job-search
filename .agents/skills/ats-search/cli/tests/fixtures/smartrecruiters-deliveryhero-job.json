@@ -1,0 +1,134 @@
+{
+  "id": "744000163825005",
+  "name": "Marketing Communications Specialist",
+  "uuid": "0aafa815-abd1-4825-b11a-ef5217de578a",
+  "jobId": "874c6014-442d-4b22-8b31-1b8a3ad0e2bb",
+  "jobAdId": "e39e9b30-a47b-4460-b057-533b05609048",
+  "defaultJobAd": true,
+  "refNumber": "JR0089965",
+  "company": {
+    "name": "Delivery Hero",
+    "identifier": "DeliveryHero"
+  },
+  "location": {
+    "city": "Riyadh",
+    "country": "sa",
+    "remote": false,
+    "hybrid": false,
+    "fullLocation": "Riyadh, , Saudi Arabia"
+  },
+  "customField": [
+    {
+      "fieldId": "6564ad3fee5f2f5b84045448",
+      "fieldLabel": "Job Family Group",
+      "valueId": "ef2e8d3982de01514833d7d2d1160f00",
+      "valueLabel": "Marketing"
+    },
+    {
+      "fieldId": "6564ae9ddd552072c3a97453",
+      "fieldLabel": "Time Type",
+      "valueId": "421938a4e1d40118e396324490147300",
+      "valueLabel": "Full time"
+    },
+    {
+      "fieldId": "6564aa853d74d30a33089d2a",
+      "fieldLabel": "Supervisory Organization",
+      "valueId": "aafd9796071810005268556ef73a0000",
+      "valueLabel": "Growth and Performance - Marketing - HIE16437"
+    },
+    {
+      "fieldId": "COUNTRY",
+      "fieldLabel": "Country/Region",
+      "valueId": "sa",
+      "valueLabel": "Saudi Arabia"
+    },
+    {
+      "fieldId": "6564ad09560ccd2ba9e90d24",
+      "fieldLabel": "Management Level",
+      "valueId": "ef2e8d3982de01acdf1d1c45d2163900",
+      "valueLabel": "IC1"
+    },
+    {
+      "fieldId": "6564ae71dd552072c3a97452",
+      "fieldLabel": "Worker Sub-Type",
+      "valueId": "ef2e8d3982de0123e1696445d2164400",
+      "valueLabel": "Permanent"
+    },
+    {
+      "fieldId": "655ce69d695b8c5663cf1f55",
+      "fieldLabel": "Brands",
+      "valueId": "Hungerstation",
+      "valueLabel": "HungerStation"
+    },
+    {
+      "fieldId": "6564ad6b1cf48c421e22419d",
+      "fieldLabel": "Job Family",
+      "valueId": "b475b918a29901298d5048344e010a05",
+      "valueLabel": "General Marketing"
+    },
+    {
+      "fieldId": "6564abc0d641ff6fc90ebd6d",
+      "fieldLabel": "Primary Location",
+      "valueId": "50e835a314760155615ca19a9f012ae9",
+      "valueLabel": "Riyadh - Headquarter"
+    },
+    {
+      "fieldId": "6564ada8e5ee8c3d9bec3405",
+      "fieldLabel": "Job Profile",
+      "valueId": "a2e7316c822c10009483009f55070000",
+      "valueLabel": "Marketing Generalist - IC1"
+    }
+  ],
+  "releasedDate": "2026-11-26T08:41:23.777Z",
+  "creator": {
+    "name": "",
+    "avatarUrl": ""
+  },
+  "postingUrl": "https://jobs.smartrecruiters.com/DeliveryHero/744000163825005-marketing-communications-specialist",
+  "applyUrl": "https://jobs.smartrecruiters.com/DeliveryHero/744000163825005-marketing-communications-specialist?oga=true",
+  "referralUrl": "https://jobs.smartrecruiters.com/external-referrals/company/DeliveryHero/publication/0aafa815-abd1-4825-b11a-ef5217de578a?dcr_ci=DeliveryHero",
+  "jobAd": {
+    "sections": {
+      "companyDescription": {
+        "title": "Company Description",
+        "text": "<p>Hungerstation is part of the Delivery Hero Group, the world’s pioneering local delivery platform, our mission is to deliver an amazing experience—fast, easy, and to your door. We operate in around 65 countries worldwide. Headquartered in Berlin, Germany. Delivery Hero has been listed on the Frankfurt Stock Exchange since 2017 and is part of the MDAX stock market index.</p>"
+      },
+      "jobDescription": {
+        "title": "Job Description",
+        "text": "<p><strong>Marketing Communication</strong></p><ul><li>Assist in the planning, execution, and optimization of marketing campaigns to promote new features, partnerships, and promotions, ensuring alignment with business objectives.</li><li>Assist in coordinating marketing events, both online and offline, to promote brand visibility and customer engagement.</li><li>Assist in utilizing analytics tools to track and measure the performance of marketing campaigns, providing insights and recommendations for continuous improvement.</li><li>Participate in managing Exhibitions and related events.</li><li>Deliver communication tools such as Brochures, presentations, visuals, and videos, and ensure all communication tools are conducted in Arabic and English.</li></ul><p><strong>Governance and Resilience</strong></p><ul><li>Follow all relevant policies, procedures, and processes for the daily work to be carried out in a controlled and consistent manner.&#xa0;</li><li>Contribute to the identification of opportunities for continuous improvement of processes and practices to enhance effectiveness.&#xa0;</li><li>Uphold a high-performance working environment and promote HS’s Values.</li></ul>"
+      },
+      "qualifications": {
+        "title": "Qualifications",
+        "text": "<ul><li>Bachelor’s degree in marketing, Business Administration, or a relevant field is required.</li><li>1 - 2 years of relevant experience.&#xa0;</li><li>Creative thinking and the ability to contribute innovative ideas.</li><li>Excellent written and verbal communication skills.</li></ul>"
+      },
+      "additionalInformation": {
+        "title": "Additional Information",
+        "text": ""
+      }
+    }
+  },
+  "active": true,
+  "visibility": "PUBLIC",
+  "unpublishOn": "2026-12-09T21:00:00.000Z",
+  "industry": {
+    "id": "internet",
+    "label": "Internet"
+  },
+  "function": {
+    "id": "marketing",
+    "label": "Marketing"
+  },
+  "experienceLevel": {
+    "id": "associate",
+    "label": "Associate"
+  },
+  "typeOfEmployment": {
+    "id": "permanent",
+    "label": "Full-time"
+  },
+  "language": {
+    "code": "en",
+    "label": "English",
+    "labelNative": "English (US)"
+  }
+}

@@ -1,0 +1,333 @@
+{
+  "offset": 0,
+  "limit": 100,
+  "totalFound": 5,
+  "content": [
+    {
+      "id": "744000164188729",
+      "name": "Tech Internship Program (They/She/He)",
+      "uuid": "76040ee2-e310-4f16-b8c2-c176b52839d1",
+      "jobAdId": "02081c47-9bf6-44dd-89d5-98a6a02df6b9",
+      "defaultJobAd": true,
+      "refNumber": "JR0074895",
+      "company": {
+        "identifier": "DeliveryHero",
+        "name": "Delivery Hero"
+      },
+      "releasedDate": "2026-11-29T21:55:13.464Z",
+      "location": {
+        "city": "Barcelona",
+        "country": "es",
+        "remote": false,
+        "hybrid": true,
+        "hybridDescription": "3 days office and 2 days remote",
+        "fullLocation": "Barcelona, , Spain"
+      },
+      "industry": {
+        "id": "internet",
+        "label": "Internet"
+      },
+      "department": {},
+      "function": {
+        "id": "information_technology",
+        "label": "Information Technology"
+      },
+      "typeOfEmployment": {
+        "id": "intern",
+        "label": "Intern"
+      },
+      "experienceLevel": {
+        "id": "entry_level",
+        "label": "Entry Level"
+      },
+      "customField": [
+        {
+          "fieldId": "6564ae9ddd552072c3a97453",
+          "fieldLabel": "Time Type",
+          "valueId": "421938a4e1d40118e396324490147300",
+          "valueLabel": "Full time"
+        },
+        {
+          "fieldId": "655ce69d695b8c5663cf1f55",
+          "fieldLabel": "Brands",
+          "valueId": "Glovo",
+          "valueLabel": "Glovo"
+        },
+        {
+          "fieldId": "6564ad6b1cf48c421e22419d",
+          "fieldLabel": "Job Family",
+          "valueId": "b475b918a29901e7cf4c4b344e011c05",
+          "valueLabel": "Software Engineering"
+        },
+        {
+          "fieldId": "6564ad3fee5f2f5b84045448",
+          "fieldLabel": "Job Family Group",
+          "valueId": "ef2e8d3982de01cea74d59c3d1160900",
+          "valueLabel": "Tech"
+        },
+        {
+          "fieldId": "6564aa853d74d30a33089d2a",
+          "fieldLabel": "Supervisory Organization",
+          "valueId": "1924780951e41001dfa2dd3f51f40000",
+          "valueLabel": "Engineering Candidate Pool - HIE95691"
+        },
+        {
+          "fieldId": "COUNTRY",
+          "fieldLabel": "Country/Region",
+          "valueId": "es",
+          "valueLabel": "Spain"
+        },
+        {
+          "fieldId": "6564ad09560ccd2ba9e90d24",
+          "fieldLabel": "Management Level",
+          "valueId": "ef2e8d3982de0110bf594345d2163f00",
+          "valueLabel": "S1"
+        },
+        {
+          "fieldId": "6564ae71dd552072c3a97452",
+          "fieldLabel": "Worker Sub-Type",
+          "valueId": "ef2e8d3982de017767d15645d2164200",
+          "valueLabel": "Intern (Fixed Term) (Trainee)"
+        },
+        {
+          "fieldId": "6564abc0d641ff6fc90ebd6d",
+          "fieldLabel": "Primary Location",
+          "valueId": "5abc96616cc11000ae713ac737c70000",
+          "valueLabel": "Barcelona - Yellow Park"
+        },
+        {
+          "fieldId": "6564ada8e5ee8c3d9bec3405",
+          "fieldLabel": "Job Profile",
+          "valueId": "a2e7316c822c100094ab1cf5417f0000",
+          "valueLabel": "Software Engineer - S1"
+        }
+      ],
+      "visibility": "PUBLIC",
+      "ref": "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings/744000164188729",
+      "language": {
+        "code": "en",
+        "label": "English",
+        "labelNative": "English (US)"
+      }
+    },
+    {
+      "id": "744000163825005",
+      "name": "Marketing Communications Specialist",
+      "uuid": "0aafa815-abd1-4825-b11a-ef5217de578a",
+      "jobAdId": "e39e9b30-a47b-4460-b057-533b05609048",
+      "defaultJobAd": true,
+      "refNumber": "JR0089965",
+      "company": {
+        "identifier": "DeliveryHero",
+        "name": "Delivery Hero"
+      },
+      "releasedDate": "2026-11-26T08:41:23.777Z",
+      "location": {
+        "city": "Riyadh",
+        "country": "sa",
+        "remote": false,
+        "hybrid": false,
+        "fullLocation": "Riyadh, , Saudi Arabia"
+      },
+      "industry": {
+        "id": "internet",
+        "label": "Internet"
+      },
+      "department": {},
+      "function": {
+        "id": "marketing",
+        "label": "Marketing"
+      },
+      "typeOfEmployment": {
+        "id": "permanent",
+        "label": "Full-time"
+      },
+      "experienceLevel": {
+        "id": "associate",
+        "label": "Associate"
+      },
+      "customField": [
+        {
+          "fieldId": "6564ae9ddd552072c3a97453",
+          "fieldLabel": "Time Type",
+          "valueId": "421938a4e1d40118e396324490147300",
+          "valueLabel": "Full time"
+        },
+        {
+          "fieldId": "655ce69d695b8c5663cf1f55",
+          "fieldLabel": "Brands",
+          "valueId": "Hungerstation",
+          "valueLabel": "HungerStation"
+        },
+        {
+          "fieldId": "6564ad6b1cf48c421e22419d",
+          "fieldLabel": "Job Family",
+          "valueId": "b475b918a29901298d5048344e010a05",
+          "valueLabel": "General Marketing"
+        },
+        {
+          "fieldId": "6564ad3fee5f2f5b84045448",
+          "fieldLabel": "Job Family Group",
+          "valueId": "ef2e8d3982de01514833d7d2d1160f00",
+          "valueLabel": "Marketing"
+        },
+        {
+          "fieldId": "6564aa853d74d30a33089d2a",
+          "fieldLabel": "Supervisory Organization",
+          "valueId": "aafd9796071810005268556ef73a0000",
+          "valueLabel": "Growth and Performance - Marketing - HIE16437"
+        },
+        {
+          "fieldId": "COUNTRY",
+          "fieldLabel": "Country/Region",
+          "valueId": "sa",
+          "valueLabel": "Saudi Arabia"
+        },
+        {
+          "fieldId": "6564ad09560ccd2ba9e90d24",
+          "fieldLabel": "Management Level",
+          "valueId": "ef2e8d3982de01acdf1d1c45d2163900",
+          "valueLabel": "IC1"
+        },
+        {
+          "fieldId": "6564ae71dd552072c3a97452",
+          "fieldLabel": "Worker Sub-Type",
+          "valueId": "ef2e8d3982de0123e1696445d2164400",
+          "valueLabel": "Permanent"
+        },
+        {
+          "fieldId": "6564abc0d641ff6fc90ebd6d",
+          "fieldLabel": "Primary Location",
+          "valueId": "50e835a314760155615ca19a9f012ae9",
+          "valueLabel": "Riyadh - Headquarter"
+        },
+        {
+          "fieldId": "6564ada8e5ee8c3d9bec3405",
+          "fieldLabel": "Job Profile",
+          "valueId": "a2e7316c822c10009483009f55070000",
+          "valueLabel": "Marketing Generalist - IC1"
+        }
+      ],
+      "visibility": "PUBLIC",
+      "ref": "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings/744000163825005",
+      "language": {
+        "code": "en",
+        "label": "English",
+        "labelNative": "English (US)"
+      },
+      "unpublishOn": "2026-12-09T21:00:00.000Z"
+    },
+    {
+      "id": "744000163661139",
+      "name": "Dispatcher (w/m/d) – Quick Commerce Operations",
+      "uuid": "d7221cc6-8d33-40be-8c8a-42b74a8f83d0",
+      "jobAdId": "93ff4f8a-ea25-49f3-bcb3-7c773f9a2f9b",
+      "defaultJobAd": true,
+      "refNumber": "REF19417L",
+      "company": {
+        "identifier": "DeliveryHero",
+        "name": "Delivery Hero"
+      },
+      "releasedDate": "2026-11-25T11:17:44.593Z",
+      "location": {
+        "city": "Vienna",
+        "region": "Vienna",
+        "country": "at",
+        "remote": true,
+        "hybrid": false,
+        "latitude": "48.20806959999999",
+        "longitude": "16.3713095",
+        "fullLocation": "Vienna, Vienna, Austria"
+      },
+      "industry": {
+        "id": "retail",
+        "label": "Retail"
+      },
+      "department": {},
+      "function": {
+        "id": "other",
+        "label": "Other"
+      },
+      "typeOfEmployment": {
+        "id": "permanent",
+        "label": "Full-time"
+      },
+      "experienceLevel": {
+        "id": "not_applicable",
+        "label": "Not Applicable"
+      },
+      "customField": [
+        {
+          "fieldId": "6564ae9ddd552072c3a97453",
+          "fieldLabel": "Time Type",
+          "valueId": "421938a4e1d40118e396324490147300",
+          "valueLabel": "Full time"
+        },
+        {
+          "fieldId": "655ce69d695b8c5663cf1f55",
+          "fieldLabel": "Brands",
+          "valueId": "Foodora",
+          "valueLabel": "foodora"
+        },
+        {
+          "fieldId": "6564ad6b1cf48c421e22419d",
+          "fieldLabel": "Job Family",
+          "valueId": "b475b918a29901bba09158344e016205",
+          "valueLabel": "General Operations"
+        },
+        {
+          "fieldId": "6564ad3fee5f2f5b84045448",
+          "fieldLabel": "Job Family Group",
+          "valueId": "ef2e8d3982de01af01204cd9d1161100",
+          "valueLabel": "Operations"
+        },
+        {
+          "fieldId": "6564aa853d74d30a33089d2a",
+          "fieldLabel": "Supervisory Organization",
+          "valueId": "87d8f700a12310018a9c373b32f00000",
+          "valueLabel": "Picking as a Service Regionen - HIE16676"
+        },
+        {
+          "fieldId": "COUNTRY",
+          "fieldLabel": "Country/Region",
+          "valueId": "at",
+          "valueLabel": "Austria"
+        },
+        {
+          "fieldId": "6564ad09560ccd2ba9e90d24",
+          "fieldLabel": "Management Level",
+          "valueId": "ef2e8d3982de012291a03645d2163d00",
+          "valueLabel": "S2"
+        },
+        {
+          "fieldId": "6564ae71dd552072c3a97452",
+          "fieldLabel": "Worker Sub-Type",
+          "valueId": "ef2e8d3982de01ee8bc85045d2164100",
+          "valueLabel": "Fixed Term (Fixed Term)"
+        },
+        {
+          "fieldId": "6564abc0d641ff6fc90ebd6d",
+          "fieldLabel": "Primary Location",
+          "valueId": "1d0b0ab583a8012a95eb9a7ab0000191",
+          "valueLabel": "Vienna - Barichgasse"
+        },
+        {
+          "fieldId": "6564ada8e5ee8c3d9bec3405",
+          "fieldLabel": "Job Profile",
+          "valueId": "0b9bd6d5dac71000948ab19bc7df0000",
+          "valueLabel": "Picker - S2"
+        }
+      ],
+      "visibility": "PUBLIC",
+      "ref": "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings/744000163661139",
+      "creator": {
+        "name": "Denise Knopf"
+      },
+      "language": {
+        "code": "en",
+        "label": "English",
+        "labelNative": "English (US)"
+      }
+    }
+  ]
+}

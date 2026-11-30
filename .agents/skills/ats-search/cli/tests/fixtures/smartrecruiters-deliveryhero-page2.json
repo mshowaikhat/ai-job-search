@@ -1,0 +1,226 @@
+{
+  "offset": 3,
+  "limit": 100,
+  "totalFound": 5,
+  "content": [
+    {
+      "id": "744000163378429",
+      "name": "Category Lead (Groceries)",
+      "uuid": "e1668d2f-5518-4b31-b943-c297beca4566",
+      "jobAdId": "57a5f492-4e3a-4d8d-9af5-32aef6ec39e0",
+      "defaultJobAd": false,
+      "refNumber": "JR0085563",
+      "company": {
+        "identifier": "DeliveryHero",
+        "name": "Delivery Hero"
+      },
+      "releasedDate": "2026-11-24T03:25:48.248Z",
+      "location": {
+        "city": "Singapore",
+        "country": "sg",
+        "remote": false,
+        "hybrid": false,
+        "fullLocation": "Singapore, , Singapore"
+      },
+      "industry": {
+        "id": "internet",
+        "label": "Internet"
+      },
+      "department": {},
+      "function": {
+        "id": "sales",
+        "label": "Sales"
+      },
+      "typeOfEmployment": {
+        "id": "permanent",
+        "label": "Full-time"
+      },
+      "experienceLevel": {
+        "id": "mid_senior_level",
+        "label": "Mid-Senior Level"
+      },
+      "customField": [
+        {
+          "fieldId": "6564ae9ddd552072c3a97453",
+          "fieldLabel": "Time Type",
+          "valueId": "421938a4e1d40118e396324490147300",
+          "valueLabel": "Full time"
+        },
+        {
+          "fieldId": "655ce69d695b8c5663cf1f55",
+          "fieldLabel": "Brands",
+          "valueId": "foodpanda",
+          "valueLabel": "foodpanda"
+        },
+        {
+          "fieldId": "6564ad6b1cf48c421e22419d",
+          "fieldLabel": "Job Family",
+          "valueId": "75439315e97510009157202c017a0000",
+          "valueLabel": "Sales Support"
+        },
+        {
+          "fieldId": "6564ad3fee5f2f5b84045448",
+          "fieldLabel": "Job Family Group",
+          "valueId": "75439315e97510004b9c1be43b920000",
+          "valueLabel": "Sales"
+        },
+        {
+          "fieldId": "6564aa853d74d30a33089d2a",
+          "fieldLabel": "Supervisory Organization",
+          "valueId": "427a67b3db9201e29ae61d7094011789",
+          "valueLabel": "QC - Dmart Commercial - SG - HIE02543"
+        },
+        {
+          "fieldId": "COUNTRY",
+          "fieldLabel": "Country/Region",
+          "valueId": "sg",
+          "valueLabel": "Singapore"
+        },
+        {
+          "fieldId": "6564ad09560ccd2ba9e90d24",
+          "fieldLabel": "Management Level",
+          "valueId": "ef2e8d3982de012e0493d244d2162d00",
+          "valueLabel": "M1"
+        },
+        {
+          "fieldId": "6564ae71dd552072c3a97452",
+          "fieldLabel": "Worker Sub-Type",
+          "valueId": "ef2e8d3982de0123e1696445d2164400",
+          "valueLabel": "Permanent"
+        },
+        {
+          "fieldId": "6564abc0d641ff6fc90ebd6d",
+          "fieldLabel": "Primary Location",
+          "valueId": "4820736af1fe0100a39c0856886e0000",
+          "valueLabel": "Singapore - Afro-Asia"
+        },
+        {
+          "fieldId": "6564ada8e5ee8c3d9bec3405",
+          "fieldLabel": "Job Profile",
+          "valueId": "236d799776b610015bef2e659beb0000",
+          "valueLabel": "Category Management - M1"
+        }
+      ],
+      "visibility": "PUBLIC",
+      "ref": "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings/744000163378429",
+      "language": {
+        "code": "en",
+        "label": "English",
+        "labelNative": "English (US)"
+      }
+    },
+    {
+      "id": "744000163220429",
+      "name": "Account Manager",
+      "uuid": "ddfd0cfe-88e3-4210-8fd4-22291701b294",
+      "jobAdId": "b6b2d8ad-5b3a-4b74-b88b-66f0096d0abb",
+      "defaultJobAd": true,
+      "refNumber": "JR0089121",
+      "company": {
+        "identifier": "DeliveryHero",
+        "name": "Delivery Hero"
+      },
+      "releasedDate": "2026-11-23T13:16:40.887Z",
+      "location": {
+        "city": "Jeddah",
+        "country": "sa",
+        "remote": false,
+        "hybrid": false,
+        "fullLocation": "Jeddah, , Saudi Arabia"
+      },
+      "industry": {
+        "id": "internet",
+        "label": "Internet"
+      },
+      "department": {},
+      "function": {
+        "id": "sales",
+        "label": "Sales"
+      },
+      "typeOfEmployment": {
+        "id": "permanent",
+        "label": "Full-time"
+      },
+      "experienceLevel": {
+        "id": "associate",
+        "label": "Associate"
+      },
+      "customField": [
+        {
+          "fieldId": "6564ae9ddd552072c3a97453",
+          "fieldLabel": "Time Type",
+          "valueId": "421938a4e1d40118e396324490147300",
+          "valueLabel": "Full time"
+        },
+        {
+          "fieldId": "655ce69d695b8c5663cf1f55",
+          "fieldLabel": "Brands",
+          "valueId": "Hungerstation",
+          "valueLabel": "HungerStation"
+        },
+        {
+          "fieldId": "6564ad6b1cf48c421e22419d",
+          "fieldLabel": "Job Family",
+          "valueId": "75439315e9751000915150c1ccdc0000",
+          "valueLabel": "Sales Account Management"
+        },
+        {
+          "fieldId": "6564ad3fee5f2f5b84045448",
+          "fieldLabel": "Job Family Group",
+          "valueId": "75439315e97510004b9c1be43b920000",
+          "valueLabel": "Sales"
+        },
+        {
+          "fieldId": "6564aa853d74d30a33089d2a",
+          "fieldLabel": "Supervisory Organization",
+          "valueId": "4ff3e8ce70f610018ddf9c19cc060000",
+          "valueLabel": "Sales - Account Management - West - HIE12571"
+        },
+        {
+          "fieldId": "6564abea6a548a7ffb668899",
+          "fieldLabel": "Additional Location",
+          "valueId": "dacb09813cc210018bbaf0bdb1090000",
+          "valueLabel": "Jeddah Office"
+        },
+        {
+          "fieldId": "COUNTRY",
+          "fieldLabel": "Country/Region",
+          "valueId": "sa",
+          "valueLabel": "Saudi Arabia"
+        },
+        {
+          "fieldId": "6564ad09560ccd2ba9e90d24",
+          "fieldLabel": "Management Level",
+          "valueId": "ef2e8d3982de01acdf1d1c45d2163900",
+          "valueLabel": "IC1"
+        },
+        {
+          "fieldId": "6564ae71dd552072c3a97452",
+          "fieldLabel": "Worker Sub-Type",
+          "valueId": "ef2e8d3982de0123e1696445d2164400",
+          "valueLabel": "Permanent"
+        },
+        {
+          "fieldId": "6564abc0d641ff6fc90ebd6d",
+          "fieldLabel": "Primary Location",
+          "valueId": "e5b50aadd67501112f59644fa901d7c1",
+          "valueLabel": "Jeddah - King Abdulah Road"
+        },
+        {
+          "fieldId": "6564ada8e5ee8c3d9bec3405",
+          "fieldLabel": "Job Profile",
+          "valueId": "0b9bd6d5dac71000949f9145f4ba0000",
+          "valueLabel": "Mid-Size Account Management - IC1"
+        }
+      ],
+      "visibility": "PUBLIC",
+      "ref": "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings/744000163220429",
+      "language": {
+        "code": "en",
+        "label": "English",
+        "labelNative": "English (US)"
+      },
+      "unpublishOn": "2026-12-22T21:00:00.000Z"
+    }
+  ]
+}
