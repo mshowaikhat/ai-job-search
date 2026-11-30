@@ -1,4 +1,4 @@
-import { CliError, stripInvisible } from "../helpers.js"
+import { CliError, factsLine, stripInvisible } from "../helpers.js"
 import { readerFor } from "../readers/index.js"
 
 // Board and job id go into the vendor's URL, so only slug characters are accepted, unless the
@@ -33,7 +33,7 @@ export async function runDetail(opts: DetailOpts): Promise<number> {
   if (opts.format === "plain") {
     const lines = [
       job.title,
-      `${job.company || "—"} · ${job.location || "—"} · ${job.date || "—"}`,
+      factsLine(job.company, job.location, job.date),
       job.employment_type ? `Employment: ${job.employment_type}` : "",
       "",
       job.description || "(no description)",

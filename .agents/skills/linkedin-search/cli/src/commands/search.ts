@@ -1,5 +1,6 @@
 import {
   SEARCH_URL,
+  factsLine,
   htmlFetch,
   parseJobCards,
   jobageToTPR,
@@ -67,7 +68,7 @@ export async function runSearch(opts: SearchOpts): Promise<number> {
         cards
           .map(
             (c) =>
-              `${c.title}\n  ${c.company || "—"} · ${c.location || "—"} · ${c.date || "—"}\n  id: ${c.id}\n  ${c.url}`,
+              `${c.title}\n  ${factsLine(c.company, c.location, c.date)}\n  id: ${c.id}\n  ${c.url}`,
           )
           .join("\n\n") + "\n",
       )

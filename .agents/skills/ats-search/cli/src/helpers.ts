@@ -232,3 +232,10 @@ export function isSaudi(location: string): boolean {
 export function saysRemote(location: string): boolean {
   return /remote|عن بعد/.test(fold(location))
 }
+
+// A posting's company, place and date as words, leaving out what it lacks:
+// "stc in Riyadh, posted 2026-11-28".
+export function factsLine(company: string | null | undefined, location: string | null | undefined, date?: string | null): string {
+  const where = company && location ? `${company} in ${location}` : company || location || ""
+  return [where, date ? `posted ${date}` : ""].filter(Boolean).join(", ") || "—"
+}

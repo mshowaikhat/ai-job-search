@@ -1,4 +1,4 @@
-import { DETAIL_URL, htmlFetch, parseJobDetail, stripInvisible, writeError } from "../helpers.js"
+import { DETAIL_URL, factsLine, htmlFetch, parseJobDetail, stripInvisible, writeError } from "../helpers.js"
 
 export interface DetailOpts {
   id: string
@@ -60,7 +60,7 @@ export async function runDetail(opts: DetailOpts): Promise<number> {
     if (opts.format === "plain") {
       const lines = [
         job.title,
-        `${job.company || "—"} · ${job.location || "—"}`,
+        factsLine(job.company, job.location),
         "",
         job.seniority ? `Seniority: ${job.seniority}` : "",
         job.employmentType ? `Employment: ${job.employmentType}` : "",

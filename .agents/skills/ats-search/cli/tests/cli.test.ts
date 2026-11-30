@@ -202,7 +202,7 @@ describe("SuccessFactors career sites end to end", () => {
     const { result, requests } = await runWithBoards(["detail", "successfactors:careers.stc.com.sa/stc:857465923", "--format", "plain"]);
     expect(result.exitCode).toBe(0);
     expect(requests).toEqual(["https://careers.stc.com.sa/job/-/857465923/"]);
-    expect(result.stdout).toStartWith("Media Analyst\nstc · Saudi Arabia · 2026-11-28\n\nJob Purpose\n");
+    expect(result.stdout).toStartWith("Media Analyst\nstc in Saudi Arabia, posted 2026-11-28\n\nJob Purpose\n");
     expect(result.stdout).toContain("URL: https://careers.stc.com.sa/job/Media-Analyst/857465923/");
   });
 
@@ -260,7 +260,7 @@ describe("Oracle Recruiting Cloud sites end to end", () => {
     expect(requests).toEqual([
       "https://careers.mobily.com.sa/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?onlyData=true&expand=secondaryLocations&finder=ById;Id=%222105%22,siteNumber=CX_4002",
     ]);
-    expect(result.stdout).toStartWith("Elite Program\n— · Riyadh, Central, Saudi Arabia · 2026-11-10\nEmployment: full_time\n\nElite Program\n");
+    expect(result.stdout).toStartWith("Elite Program\nRiyadh, Central, Saudi Arabia, posted 2026-11-10\nEmployment: full_time\n\nElite Program\n");
     expect(result.stdout).toContain("URL: https://careers.mobily.com.sa/hcmUI/CandidateExperience/en/sites/CX_4002/job/2105");
 
     // The live resource answers an unknown id with 200 and an empty items list.
@@ -286,7 +286,7 @@ describe("detail end to end", () => {
   test("Workable detail finds the posting in the board listing", async () => {
     const { result } = await runWithBoards(["detail", "workable:foodics:C479F570CF", "--format", "plain"]);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toStartWith("Junior AI Forward Engineer, Foodics Online\nFoodics · Amman, Jordan (remote)");
+    expect(result.stdout).toStartWith("Junior AI Forward Engineer, Foodics Online\nFoodics in Amman, Jordan (remote)");
     expect(result.stdout).toContain("URL: https://apply.workable.com/foodics/j/C479F570CF/");
   });
 
@@ -294,7 +294,7 @@ describe("detail end to end", () => {
     const { result, requests } = await runWithBoards(["detail", "smartrecruiters:DeliveryHero:744000163825005", "--format", "plain"]);
     expect(result.exitCode).toBe(0);
     expect(requests).toEqual(["https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings/744000163825005"]);
-    expect(result.stdout).toStartWith("Marketing Communications Specialist\nDelivery Hero · Riyadh, Saudi Arabia · 2026-11-26");
+    expect(result.stdout).toStartWith("Marketing Communications Specialist\nDelivery Hero in Riyadh, Saudi Arabia, posted 2026-11-26");
     expect(result.stdout).toContain("Job Description\nMarketing Communication");
     expect(result.stdout).toContain("URL: https://jobs.smartrecruiters.com/DeliveryHero/744000163825005-marketing-communications-specialist");
   });

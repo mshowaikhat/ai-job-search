@@ -1,5 +1,5 @@
 import type { FollowedCompany } from "../companies.js"
-import { CliError, fold, isSaudi, stripInvisible } from "../helpers.js"
+import { CliError, factsLine, fold, isSaudi, stripInvisible } from "../helpers.js"
 import type { Posting } from "../posting.js"
 import { detect } from "../readers/index.js"
 
@@ -139,7 +139,7 @@ export async function runSearch(opts: SearchOpts): Promise<number> {
     process.stdout.write(renderTable(results, problems) + "\n")
   } else if (opts.format === "plain") {
     const blocks = results.map(
-      (r) => `${r.title}\n  ${r.company || "—"} · ${r.location || "—"} · ${r.date || "—"}\n  id: ${r.id}\n  ${r.url}`,
+      (r) => `${r.title}\n  ${factsLine(r.company, r.location, r.date)}\n  id: ${r.id}\n  ${r.url}`,
     )
     process.stdout.write([...blocks, ...problems.map(problemLine)].join("\n\n") + "\n")
   } else {
