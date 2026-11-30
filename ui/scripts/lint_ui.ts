@@ -8,6 +8,8 @@ export type Finding = { file: string; line: number; rule: LintRule; text: string
 
 const SRC = join(import.meta.dir, "..", "src");
 const TOKENS_FILE = "styles/tokens.css";
+// A verbatim copy of Liquid Glass UI (MIT), whose rules forbid editing it; its own motion and colours are its look.
+const VENDORED = "liquid-glass";
 // Start of a class token: line start, whitespace, a quote or backtick, or the end of a variant (`md:`, `!`).
 const B = "(?<=^|[\\s\"'`:!])";
 const E = "(?=$|[\\s\"'`])";
@@ -53,7 +55,7 @@ export function lintSource(file: string, text: string): Finding[] {
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((d) =>
-    d.isDirectory() ? sourceFiles(join(dir, d.name)) : /\.(tsx?|css)$/.test(d.name) && !d.name.endsWith(".d.ts") ? [join(dir, d.name)] : [],
+    d.isDirectory() ? (d.name === VENDORED ? [] : sourceFiles(join(dir, d.name))) : /\.(tsx?|css)$/.test(d.name) && !d.name.endsWith(".d.ts") ? [join(dir, d.name)] : [],
   );
 }
 
