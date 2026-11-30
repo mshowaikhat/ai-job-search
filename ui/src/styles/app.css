@@ -123,6 +123,31 @@ body {
   }
 }
 
+/* The sheet's own scroll edge. The sheet is the backdrop root, so this blurs only the sheet's content and needs no
+   tint of its own; where the sheet turns solid, there is no edge to soften. */
+@utility progressive-sheet {
+  -webkit-backdrop-filter: blur(10px) saturate(150%);
+  backdrop-filter: blur(10px) saturate(150%);
+  -webkit-mask-image: linear-gradient(to bottom, var(--color-text) 30%, transparent);
+  mask-image: linear-gradient(to bottom, var(--color-text) 30%, transparent);
+
+  @supports not (backdrop-filter: blur(1px)) {
+    display: none;
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    display: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  @media (forced-colors: active) {
+    display: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
 @layer components {
   .dialog-sheet {
     transition:

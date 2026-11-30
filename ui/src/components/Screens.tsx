@@ -143,27 +143,34 @@ function AddCompany() {
     <Dialog open={open} onOpenChange={setOpen} presentation="auto">
       <DialogTrigger className={SECONDARY}>{t("companies.add")}</DialogTrigger>
       <DialogBackdrop className="dialog-backdrop" />
-      <DialogContent data-surface="sheet" className="dialog-sheet glass rounded-panel p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] data-[presentation=dialog]:w-[min(30rem,calc(100vw-2rem))] text-start text-text">
-        <form onSubmit={onSubmit} className="flex flex-col gap-5">
-          <DialogTitle className="text-xl font-semibold">{t("companies.add")}</DialogTitle>
-          <Field className="flex flex-col gap-2">
-            <FieldLabel className="text-base font-medium text-text-muted">{t("companies.add.label")}</FieldLabel>
-            <Input
-              required
-              dir="auto"
-              autoComplete="off"
-              value={name}
-              onValueChange={setName}
-              className="min-h-13 w-full rounded-item border border-border-strong bg-surface px-4 text-base"
-            />
-          </Field>
-          <div className="flex flex-wrap justify-end gap-2">
-            <DialogClose className={SECONDARY}>{t("companies.add.cancel")}</DialogClose>
-            <Button type="submit" pendingAnnouncement={t("action.pending")} className={PRIMARY}>
-              {t("companies.add.submit")}
-            </Button>
-          </div>
-        </form>
+      <DialogContent
+        data-surface="sheet"
+        className="dialog-sheet glass flex max-h-[calc(100dvh-2rem)] flex-col rounded-panel text-start text-text data-[presentation=dialog]:w-[min(30rem,calc(100vw-2rem))]"
+      >
+        <span aria-hidden="true" className="mx-auto mt-2 hidden h-1.5 w-9 shrink-0 rounded-full bg-border-strong in-data-[presentation=sheet]:block" />
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+          <div data-surface="sheet" data-progressive="sheet" aria-hidden="true" className="progressive-sheet pointer-events-none sticky top-0 z-1 -mx-6 -mb-6 h-6" />
+          <form onSubmit={onSubmit} className="flex flex-col gap-5 pt-6 in-data-[presentation=sheet]:pt-3">
+            <DialogTitle className="text-xl font-semibold">{t("companies.add")}</DialogTitle>
+            <Field className="flex flex-col gap-2">
+              <FieldLabel className="text-base font-medium text-text-muted">{t("companies.add.label")}</FieldLabel>
+              <Input
+                required
+                dir="auto"
+                autoComplete="off"
+                value={name}
+                onValueChange={setName}
+                className="min-h-13 w-full rounded-item border border-border-strong bg-surface px-4 text-base"
+              />
+            </Field>
+            <div className="flex flex-wrap justify-end gap-2">
+              <DialogClose className={SECONDARY}>{t("companies.add.cancel")}</DialogClose>
+              <Button type="submit" pendingAnnouncement={t("action.pending")} className={PRIMARY}>
+                {t("companies.add.submit")}
+              </Button>
+            </div>
+          </form>
+        </div>
       </DialogContent>
     </Dialog>
   );
