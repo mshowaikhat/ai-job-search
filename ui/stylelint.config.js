@@ -3,7 +3,7 @@ import useLogical from "stylelint-use-logical-spec";
 const COLOR_FUNCTIONS = ["rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color", "color-mix"];
 const LITERAL_DURATION = "/(?<![\\w-])\\d*\\.?\\d+m?s\\b/";
 const LITERAL_EASING = "/(?<![\\w-])(?:ease|ease-in|ease-out|ease-in-out|linear)(?![\\w-])|cubic-bezier|steps\\(/";
-const PRIMITIVE = "/var\\(--(?:sand|night|blue|glass)-/";
+const PRIMITIVE = "/var\\(--(?:mist|dusk|indigo|glass|fill|wash|edge|scrim|veil)-/";
 
 /** @type {import("stylelint").Config} */
 export default {

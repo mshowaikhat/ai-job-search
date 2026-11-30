@@ -21,7 +21,7 @@ const CHECKS: readonly { rule: LintRule; re: RegExp; why: string }[] = [
     ),
     why: "use logical classes (ms-, me-, ps-, pe-, start-, end-, border-s, rounded-s, text-start)",
   },
-  { rule: "color-literal", re: /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|oklch|oklab|lab|lch|color-mix)\(|--(?:sand|night|blue|glass)-[\w-]+/g, why: "use a role token" },
+  { rule: "color-literal", re: /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|oklch|oklab|lab|lch|color-mix)\(|--(?:mist|dusk|indigo|glass|fill|wash|edge|scrim|veil)-[\w-]+/g, why: "use a role token" },
   {
     rule: "palette-class",
     re: new RegExp(

@@ -45,9 +45,10 @@ describe("messages", () => {
   test("no empty values", () => {
     for (const [key, value] of [...Object.entries(en), ...Object.entries(ar)]) expect(`${key}=${value.trim()}`).not.toBe(`${key}=`);
   });
-  test("every screen has a title and an empty state in both languages", () => {
+  test("every screen has a title, and every screen with an empty scenario has an empty state", () => {
     for (const s of SCREENS) {
-      for (const suffix of ["title", "empty.title", "empty.body"]) expect(Object.keys(en)).toContain(`${s.id}.${suffix}`);
+      const suffixes = s.scenarios.includes("empty") ? ["title", "empty.title", "empty.body"] : ["title"];
+      for (const suffix of suffixes) expect(Object.keys(en)).toContain(`${s.id}.${suffix}`);
     }
   });
 
@@ -88,7 +89,7 @@ describe("contrast", () => {
     expect(outOfGamut).toEqual([]);
   });
   test("a failing pair is reported", () => {
-    const css = readFileSync(TOKENS_CSS, "utf8").replace("--color-text-muted: var(--sand-9);", "--color-text-muted: var(--sand-6);");
+    const css = readFileSync(TOKENS_CSS, "utf8").replace("--color-text-muted: var(--mist-9);", "--color-text-muted: var(--mist-6);");
     expect(measure(css).rows.some((r) => r.fg === "text-muted" && r.theme === "light" && !r.pass)).toBe(true);
   });
 });

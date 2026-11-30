@@ -10,7 +10,7 @@ export type Theme = "light" | "dark";
 export type Pair = { fg: string; bg: string; min: 3 | 4.5; over?: string };
 export type Row = Pair & { theme: Theme; ratio: number; pass: boolean };
 
-const TEXT_BGS = ["bg", "surface", "surface-raised", "surface-hover", "surface-active"];
+const TEXT_BGS = ["bg", "surface", "surface-raised", "surface-hover", "surface-active", "selected"];
 export const PAIRS: readonly Pair[] = [
   ...TEXT_BGS.map((bg) => ({ fg: "text", bg, min: 4.5 as const })),
   ...TEXT_BGS.map((bg) => ({ fg: "text-muted", bg, min: 4.5 as const })),

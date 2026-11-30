@@ -12,7 +12,7 @@ export const SCREENS: readonly { id: ScreenId; path: string; icon: IconName; sce
   { id: "tracker", path: "/tracker", icon: "tracker", scenarios: ["empty"] },
   { id: "companies", path: "/companies", icon: "companies", scenarios: ["empty"] },
   { id: "less", path: "/less", icon: "less", scenarios: ["empty"] },
-  { id: "settings", path: "/settings", icon: "settings", scenarios: ["empty"] },
+  { id: "settings", path: "/settings", icon: "settings", scenarios: ["normal"] },
 ];
 
 export function screenForPath(pathname: string) {

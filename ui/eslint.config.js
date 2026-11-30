@@ -4,6 +4,15 @@ const MOTION_PROPS = "/^(?:initial|animate|exit|transition|whileHover|whileTap|w
 
 export const RESTRICTED = [
   {
+    selector:
+      "JSXOpeningElement[name.name=/^[bB]utton$/]:not(:has(JSXAttribute[name.name='onClick'])):not(:has(JSXAttribute[name.name='type'][value.value='submit']))",
+    message: "Every <button> needs an onClick, or type=\"submit\" inside a form with onSubmit, so no dead buttons ship.",
+  },
+  {
+    selector: "JSXOpeningElement[name.name='form']:not(:has(JSXAttribute[name.name='onSubmit']))",
+    message: "Every <form> needs an onSubmit, so its submit button does something.",
+  },
+  {
     selector: "JSXText[value=/[A-Za-z\\u0600-\\u06FF]/]",
     message: "UI text goes in src/messages/en.ts and ar.ts, so both languages have it.",
   },

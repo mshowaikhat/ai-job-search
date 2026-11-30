@@ -24,6 +24,10 @@ describe("eslint", () => {
     ["motion literal duration", "export const A = () => <M.div transition={{ duration: 0.3 }} />;", /literal motion timing/],
     ["motion scale 0", "export const A = () => <M.div initial={{ scale: 0 }} />;", /scale from 0/],
     ["hard-coded text", "export const A = () => <p>Nothing here</p>;", /src\/messages/],
+    ["button without a handler", "export const A = () => <button type=\"button\" />;", /dead buttons/],
+    ["button with only a type=button", "export const A = () => <button type=\"button\" className=\"x\" />;", /dead buttons/],
+    ["ui-sdk Button without a handler", "export const A = () => <Button className=\"x\" />;", /dead buttons/],
+    ["form without onSubmit", "export const A = () => <form><button type=\"submit\" /></form>;", /onSubmit/],
     ["hard-coded Arabic text", "export const A = () => <p>لا شيء</p>;", /src\/messages/],
   ];
   for (const [name, code, expected] of bad) {
@@ -31,6 +35,11 @@ describe("eslint", () => {
       expect((await messages(code)).some((m) => expected.test(m))).toBe(true);
     });
   }
+
+  test("a button with onClick and a submit button in a handled form pass", async () => {
+    const code = "export const A = (f: () => void) => <form onSubmit={f}><button type=\"button\" onClick={f} /><button type=\"submit\" /></form>;";
+    expect(await messages(code)).toEqual([]);
+  });
 
   test("format.ts may use Intl", async () => {
     expect(await messages("export const f = (n: number) => new Intl.NumberFormat('en').format(n);", "src/lib/format.ts")).toEqual([]);
@@ -54,7 +63,7 @@ describe("stylelint", () => {
     ["text-align: right", "a { text-align: right; }", "liberty/use-logical-spec"],
     ["hex colour", "a { color: #fff; }", "color-no-hex"],
     ["oklch literal", "a { color: oklch(0.5 0.1 250); }", "function-disallowed-list"],
-    ["primitive token", "a { color: var(--sand-9); }", "declaration-property-value-disallowed-list"],
+    ["primitive token", "a { color: var(--mist-9); }", "declaration-property-value-disallowed-list"],
     ["ease-in", "a { transition: opacity var(--dur-fast) ease-in; }", "declaration-property-value-disallowed-list"],
     ["literal duration", "a { transition-duration: 200ms; }", "declaration-property-value-disallowed-list"],
     ["transition: all", "a { transition: all var(--dur-fast) var(--ease-out); }", "declaration-property-value-disallowed-list"],
@@ -86,7 +95,7 @@ describe("lint_ui", () => {
     ["rounded-tl", `<div className="rounded-tl-lg" />`, "physical-class"],
     ["hex in class", `<div className="bg-[#fff]" />`, "color-literal"],
     ["oklch in style", `<div style={{ color: "oklch(0.5 0.1 250)" }} />`, "color-literal"],
-    ["primitive token", `<div className="bg-(--sand-3)" />`, "color-literal"],
+    ["primitive token", `<div className="bg-(--mist-3)" />`, "color-literal"],
     ["palette class", `<div className="text-gray-500" />`, "palette-class"],
     ["ease-in class", `<div className="transition ease-in" />`, "motion-class"],
     ["transition-all", `<div className="transition-all" />`, "motion-class"],

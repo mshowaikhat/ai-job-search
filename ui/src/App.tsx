@@ -1,12 +1,18 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
-import { Toaster } from "sonner";
+import { Button } from "@ui-sdk/react/button";
+import { Toast, ToastRegion, ToastTitle } from "@ui-sdk/react/toast";
+import { toaster } from "./components/actions.ts";
 import { Icon } from "./components/icons.tsx";
+import { ScreenBody } from "./components/Screens.tsx";
+import { getStatus, type Status } from "./lib/api.ts";
+import { formatNumber } from "./lib/format.ts";
 import { useLang } from "./lib/i18n.tsx";
 import { SCREENS, screenForPath } from "./screens.ts";
 
 export function App() {
-  const { t, lang, dir, setLang } = useLang();
+  const { t, lang, setLang } = useLang();
   const [path, setPath] = useState(location.pathname);
+  const [status, setStatus] = useState<Status | null>(null);
   const screen = screenForPath(path);
   const title = t(`${screen.id}.title`);
 
@@ -14,6 +20,11 @@ export function App() {
     const onPop = () => setPath(location.pathname);
     addEventListener("popstate", onPop);
     return () => removeEventListener("popstate", onPop);
+  }, []);
+
+  // Background read: until the server answers, the shell shows no counts rather than a toast.
+  useEffect(() => {
+    getStatus().then(setStatus, () => setStatus(null));
   }, []);
 
   useEffect(() => {
@@ -36,62 +47,71 @@ export function App() {
   };
 
   const other = lang === "ar" ? "en" : "ar";
+  const newJobs = status?.newJobs ?? 0;
 
   return (
-    <div className="min-h-dvh md:grid md:grid-cols-[16rem_minmax(0,1fr)]">
+    <div className="min-h-dvh md:flex md:items-start md:gap-3 md:p-3">
       <nav
         aria-label={t("nav.label")}
-        className="glass-bar fixed inset-x-0 bottom-0 z-10 pb-[env(safe-area-inset-bottom)] md:sticky md:top-0 md:bottom-auto md:min-h-dvh md:self-start md:border-e md:border-border md:bg-bg md:p-4 md:pt-8 md:shadow-none md:backdrop-filter-none"
+        data-surface="bar"
+        data-edge="bottom"
+        className="glass fixed inset-x-4 bottom-4 z-10 mb-[env(safe-area-inset-bottom)] rounded-full p-1 md:sticky md:inset-x-auto md:top-3 md:bottom-auto md:mb-0 md:flex md:h-[calc(100dvh-1.5rem)] md:w-63 md:shrink-0 md:flex-col md:rounded-panel md:p-3"
       >
-        <ul className="flex md:flex-col md:gap-1">
+        <ul className="flex gap-0.5 md:flex-1 md:flex-col md:gap-1">
           {SCREENS.map((s) => (
-            <li key={s.id} className="flex-1">
+            <li key={s.id} className={`min-w-0 flex-1 md:flex-none ${s.id === "settings" ? "md:mt-auto" : ""}`}>
               <a
                 href={s.path}
                 data-row
                 aria-current={s.id === screen.id ? "page" : undefined}
                 onClick={(e) => go(e, s.path)}
-                className="group relative flex min-h-14 flex-col items-center justify-center gap-1 px-1 py-2 text-label font-medium text-text-muted hover:text-text aria-[current=page]:font-semibold aria-[current=page]:text-accent-text md:min-h-11 md:flex-row md:justify-start md:gap-3 md:rounded-md md:px-3 md:text-base md:hover:bg-surface-hover md:aria-[current=page]:bg-surface-active md:aria-[current=page]:text-text"
+                className="group flex min-h-16 flex-col items-center justify-center gap-0.5 rounded-full px-1 py-1.5 text-label font-semibold text-text-muted transition-colors duration-(--dur-fast) ease-(--ease-hover) hover:text-text aria-[current=page]:bg-selected aria-[current=page]:text-accent-text aria-[current=page]:shadow-pill md:min-h-13 md:flex-row md:justify-start md:gap-3 md:rounded-item md:px-3.5 md:py-0 md:text-base md:font-medium md:hover:bg-fill md:aria-[current=page]:font-semibold md:aria-[current=page]:text-text md:aria-[current=page]:hover:bg-selected"
               >
-                <span
-                  aria-hidden="true"
-                  className="absolute inset-x-0 top-0 mx-auto hidden h-[3px] w-8 rounded-full bg-accent-solid group-aria-[current=page]:block md:inset-y-0 md:end-auto md:my-auto md:h-6 md:w-[3px]"
-                />
-                <Icon name={s.icon} />
-                <span className="text-center text-balance">{t(`${s.id}.title`)}</span>
+                <span className="flex md:group-aria-[current=page]:text-accent-solid">
+                  <Icon name={s.icon} />
+                </span>
+                <span className="text-center text-balance md:flex-1 md:text-start">{t(`${s.id}.title`)}</span>
+                {s.id === "inbox" && newJobs > 0 && (
+                  <span className="hidden min-w-[26px] items-center justify-center rounded-full bg-accent-solid px-2 text-label font-bold text-on-accent tabular-nums md:inline-flex">
+                    <span aria-hidden="true">{formatNumber(newJobs, lang)}</span>
+                    <span className="sr-only">{t("inbox.newCount").replace("{n}", formatNumber(newJobs, lang))}</span>
+                  </span>
+                )}
               </a>
             </li>
           ))}
         </ul>
       </nav>
 
-      <main data-screen={screen.id} className="px-4 pt-6 pb-28 md:px-10 md:pt-8 md:pb-10">
-        <header className="flex flex-wrap items-center justify-between gap-4">
-          <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold outline-none">
+      <main data-screen={screen.id} className="flex min-w-0 flex-1 flex-col gap-3 px-4 pt-7 pb-32 md:p-0">
+        <div data-surface="bar" data-progressive="top" aria-hidden="true" className="progressive-top pointer-events-none fixed inset-x-0 top-0 z-5 h-20 md:h-28" />
+        <header className="relative z-10 flex items-center gap-3 md:sticky md:top-3 md:min-h-18 md:ps-6 md:pe-3">
+          <div data-surface="bar" data-edge="top" aria-hidden="true" className="glass absolute inset-0 -z-1 hidden rounded-full md:block" />
+          <h1 ref={heading} tabIndex={-1} className="flex-1 text-3xl font-bold outline-none md:text-2xl">
             {title}
           </h1>
-          <button
-            type="button"
+          <Button
             data-lang-toggle
             data-row
             onClick={() => setLang(other)}
-            className="inline-flex min-h-11 items-center gap-2 rounded-full border border-border-strong px-4 text-base transition-transform duration-(--dur-press) ease-out hover:bg-surface-hover active:scale-(--press-scale) motion-reduce:transition-none motion-reduce:active:scale-100"
+            className="inline-flex min-h-12 items-center gap-2 rounded-full bg-surface px-5 text-base font-semibold shadow-pill transition-transform duration-(--dur-press) ease-out active:scale-(--press-scale) md:bg-fill md:shadow-none motion-reduce:transition-none motion-reduce:active:scale-100"
           >
             <Icon name="language" size={20} />
             <span lang={other}>{t("lang.switch")}</span>
-          </button>
+          </Button>
         </header>
 
-        <section className="mx-auto mt-20 flex max-w-md flex-col items-center gap-3 text-center">
-          <span className="mb-2 grid size-16 place-items-center rounded-full bg-surface-active text-text-muted">
-            <Icon name={screen.icon} size={28} />
-          </span>
-          <h2 className="text-lg font-semibold">{t(`${screen.id}.empty.title`)}</h2>
-          <p className="text-text-muted">{t(`${screen.id}.empty.body`)}</p>
-        </section>
+        <ScreenBody id={screen.id} status={status} go={go} />
       </main>
+      <div data-surface="bar" data-progressive="bottom" aria-hidden="true" className="progressive-bottom pointer-events-none fixed inset-x-0 bottom-0 z-5 h-36 md:hidden" />
 
-      <Toaster dir={dir} position={dir === "rtl" ? "bottom-left" : "bottom-right"} theme="system" mobileOffset={{ bottom: 96 }} />
+      <ToastRegion toaster={toaster} side="bottom" align="end" shortcut={null} className="toast-region">
+        {() => (
+          <Toast data-surface="popover" className="toast glass flex min-h-14 items-center rounded-card px-5 py-3 text-base font-medium">
+            <ToastTitle />
+          </Toast>
+        )}
+      </ToastRegion>
     </div>
   );
 }
