@@ -62,11 +62,21 @@ for (const [name, runner] of [["claude", claudeRunner], ["opencode", opencodeRun
   }, 20_000);
 }
 
-test("an opencode run that goes quiet after a provider error fails with that error, long before its time limit", async () => {
-  const { error, ms, left } = await hang(opencodeRunner({ timeoutMs: 60_000, retryWaitMs: 1500 }), PROVIDER_ERROR);
+// Other log lines of the same runs: a failed title request, which no session
+// waits on, and the step's retry starting.
+const TITLE_ERROR = 'timestamp=2026-11-30T22:57:54.020Z level=ERROR run=9d544dc1 message="stream error" providerID=fake modelID=m session.id=ses_dd15243fbffe7uGwWTdh82dbCw small=true agent=title mode=primary error.error="AI_RetryError: Failed after 3 attempts. Last error: Free usage limit reached."';
+const RETRY = "timestamp=2026-11-30T21:10:46.000Z level=INFO run=cb207521 message=stream providerID=opencode modelID=deepseek-v4.1-flash-free session.id=ses_dd1b456a4ffeKTpuh13XqrsHZS small=false agent=build mode=primary";
+
+test("an opencode run that does not retry a refused request in time fails with the provider's answer, long before its time limit", async () => {
+  const { error, ms, left } = await hang(opencodeRunner({ timeoutMs: 60_000, retryWaitMs: 1500 }), `${PROVIDER_ERROR}\n${TITLE_ERROR}`);
   expect(error).toBe(
     "opencode waited over 1.5 s to retry the model provider, which answered: AI_APICallError: Free usage limit reached. Free models work in OpenCode (https://opencode.ai); subscribe to OpenCode Go to keep going: https://opencode.ai/go",
   );
   expect(ms).toBeLessThan(10_000);
   expect(left).toEqual([]);
+}, 20_000);
+
+test("a refused request that opencode retries in time is left to run", async () => {
+  const { error } = await hang(opencodeRunner({ timeoutMs: 4000, retryWaitMs: 1500 }), `${PROVIDER_ERROR}\n${RETRY}`);
+  expect(error).toBe("opencode did not finish within 4 s and was stopped");
 }, 20_000);

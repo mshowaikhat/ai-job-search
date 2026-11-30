@@ -258,9 +258,9 @@ test("a runtime's working directory is the one scoring runs it in, whatever PWD 
 
 test("opencode gets the chosen model, and --variant only when an effort is chosen", () => {
   expect(opencodeArgs("opencode/m", "high", "batch.json")).toEqual([
-    "opencode", "run", "--command", OPENCODE_COMMAND, "--format", "json", "-m", "opencode/m", "--variant", "high", "batch.json",
+    "opencode", "run", "--command", OPENCODE_COMMAND, "--format", "json", "--print-logs", "-m", "opencode/m", "--variant", "high", "batch.json",
   ]);
   expect(opencodeArgs("opencode/m", null, "batch.json")).toEqual([
-    "opencode", "run", "--command", OPENCODE_COMMAND, "--format", "json", "-m", "opencode/m", "batch.json",
+    "opencode", "run", "--command", OPENCODE_COMMAND, "--format", "json", "--print-logs", "-m", "opencode/m", "batch.json",
   ]);
 });
