@@ -266,6 +266,13 @@ class StagedContentTests(PrivacyRepoFixture):
 
         self.assert_refused("README.md adds your name on line 2.")
 
+    def test_name_from_the_profile_overlay_is_refused(self):
+        self.set_profile_name("[YOUR_NAME]")
+        self.write(self.clone / "profile" / "CLAUDE.md", "# CLAUDE.md\n- **Name:** Jane Testperson\n")
+        self.stage("notes/new.md", "Written by Jane Testperson\n")
+
+        self.assert_refused("notes/new.md adds your name on line 1.")
+
     def test_placeholder_name_turns_the_name_check_off(self):
         self.set_profile_name("[YOUR_NAME]")
         self.stage("notes/new.md", "Jane Testperson\n[YOUR_NAME]\n")

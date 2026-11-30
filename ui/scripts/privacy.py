@@ -219,12 +219,15 @@ def staged_problems(paths: list[str], added: list[tuple[str, int, str]], full_na
 
 
 def profile_name() -> str | None:
-    claude = Path("CLAUDE.md")
-    if not claude.is_file():
-        return None
-    text = claude.read_text(encoding="utf-8", errors="replace")
-    found = re.search(r"^- \*\*Name:\*\*[ \t]*(.*?)[ \t]*$", text, re.MULTILINE)
-    return found.group(1) if found else None
+    """The first real name in the overlay's profile/CLAUDE.md or, for a profile from before the overlay, CLAUDE.md."""
+    for claude in (Path("profile/CLAUDE.md"), Path("CLAUDE.md")):
+        if not claude.is_file():
+            continue
+        text = claude.read_text(encoding="utf-8", errors="replace")
+        found = re.search(r"^- \*\*Name:\*\*[ \t]*(.*?)[ \t]*$", text, re.MULTILINE)
+        if found and name_pattern(found.group(1)):
+            return found.group(1)
+    return None
 
 
 def staged_changes() -> tuple[list[str], list[tuple[str, int, str]]]:
