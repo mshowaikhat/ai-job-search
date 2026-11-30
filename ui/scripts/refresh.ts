@@ -2,7 +2,7 @@
 //
 // Runs every installed job source in turn, stores what each found, and prints
 // one summary line per source. Exits 1 only when every source errored.
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { loadCompanies } from "../server/companies.ts";
@@ -51,15 +51,16 @@ async function main(): Promise<void> {
 
   const followed = loadCompanies(resolve(values.companies));
   if (!followed.ok) fail(`cannot use ${values.companies}:\n${followed.errors.map((e) => `  ${e}`).join("\n")}`);
-  if (values.source === LINKEDIN && !prefs.prefs.linkedin.enabled) {
-    fail(`${LINKEDIN} is off: LinkedIn's terms and robots.txt disallow the pages it reads. To use it anyway, set "linkedin": { "enabled": true } in ${values.prefs}.`);
-  }
+  const linkedinOff = !prefs.prefs.linkedin.enabled && existsSync(join(REPO_ROOT, ".agents", "skills", LINKEDIN))
+    ? `${LINKEDIN} is installed but off: LinkedIn's terms and robots.txt disallow the pages it reads. To use it anyway, set "linkedin": { "enabled": true } in ${values.prefs}.`
+    : null;
+  if (values.source === LINKEDIN && linkedinOff) fail(linkedinOff);
 
   const all = discoverSources(REPO_ROOT, { linkedin: prefs.prefs.linkedin, followed: followed.companies, timeoutS: timeout });
   const sources = values.source ? all.filter((s) => s.name === values.source) : all;
   if (sources.length === 0) {
     const found = all.length ? `installed: ${all.map((s) => s.name).join(", ")}` : "none installed under .agents/skills/*/cli";
-    fail(values.source ? `no source named ${values.source} (${found})` : `no job sources: ${found}`);
+    fail([values.source ? `no source named ${values.source} (${found})` : `no job sources: ${found}`, linkedinOff].filter(Boolean).join("\n"));
   }
 
   const dbPath = resolve(values.db);
