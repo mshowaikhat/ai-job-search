@@ -5,7 +5,7 @@ import { OUTLINE, ROUND } from "./components/actions.ts";
 import { toaster } from "./components/actions.ts";
 import { GlassIconLink } from "./components/glass.tsx";
 import { Icon } from "./components/icons.tsx";
-import { hasNoSources, isRunning, RefreshButton, RefreshStatus } from "./components/Refresh.tsx";
+import { hasNoSources, isRunning, rememberStatus, RefreshButton, RefreshStatus } from "./components/Refresh.tsx";
 import { AddCompany } from "./components/Companies.tsx";
 import { NoiseArt } from "./components/NoiseArt.tsx";
 import { ScreenBody } from "./components/Screens.tsx";
@@ -49,6 +49,10 @@ export function App() {
   useEffect(() => {
     document.title = title;
   }, [title]);
+
+  useEffect(() => {
+    if (status) rememberStatus(status);
+  }, [status]);
 
   const heading = useRef<HTMLHeadingElement>(null);
   const shown = useRef(screen.id);

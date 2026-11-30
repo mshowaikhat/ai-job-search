@@ -26,7 +26,20 @@ const TIMEOUT_MS = 60_000;
 // listed, with a card's menu open, with the sheet open, and scrolled under the bars with long names; the Inbox is shot
 // while a check runs, and Companies with that check's source popover open over its cards.
 const SHEET_SCREEN = "companies";
-const EXTRA_SHOTS = ["companies-normal-suggested", "flow-company-menu", "flow-sheet-companies", "companies-large-scrolled", "flow-refresh-inbox", "flow-refresh-popover"];
+const EXTRA_SHOTS = [
+  "companies-normal-suggested", "flow-company-menu", "flow-sheet-companies", "companies-large-scrolled", "flow-refresh-inbox", "flow-refresh-popover",
+  "inbox-large-scrolled", "flow-skip-sheet", "flow-swipe", "flow-scoring-running", "flow-scoring-not-chosen",
+];
+// A touch drag halfway across the second Inbox row toward the inline end (save), held there.
+const SWIPE_JS = `JSON.stringify((() => { const s = document.querySelectorAll("[data-swipe-surface]")[1]; const r = s.getBoundingClientRect();
+  const fire = (type, x) => s.dispatchEvent(new PointerEvent(type, { pointerType: "touch", pointerId: 7, isPrimary: true, bubbles: true, clientX: x, clientY: r.top + r.height / 2 }));
+  const x0 = r.left + r.width / 2; const sign = document.documentElement.dir === "rtl" ? -1 : 1;
+  fire("pointerdown", x0); for (let i = 1; i <= 8; i++) fire("pointermove", x0 + sign * i * 18);
+  return { reveal: s.parentElement.dataset.reveal ?? null, moved: s.style.transform !== "" }; })())`;
+const UNSWIPE_JS = `JSON.stringify((() => { const s = document.querySelectorAll("[data-swipe-surface]")[1];
+  s.dispatchEvent(new PointerEvent("pointercancel", { pointerType: "touch", pointerId: 7, bubbles: true })); return s.parentElement.dataset.reveal ?? null; })())`;
+const SKIP_JS = `JSON.stringify({ submit: !!document.querySelector("[data-action=skip-submit]")?.matches("[data-disabled], :disabled"), presentation: document.querySelector("[data-slot=dialog-content]")?.dataset.presentation })`;
+const SCORING_JS = `JSON.stringify({ state: document.querySelector("[data-slot=scoring-status]")?.dataset.state ?? null, text: document.querySelector("[data-slot=scoring-status]")?.textContent ?? "" })`;
 const SLEEP_JS = (ms: number) => `new Promise((r) => setTimeout(r, ${ms})).then(() => '1')`;
 // Two frames first: a transition that an opening dialog is about to start is not in getAnimations() until then.
 // A working refresh icon turns for as long as the check runs, so endless animations are not waited on.
@@ -267,6 +280,41 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             await ab("screenshot", join(SHOTS_DIR, `${sheet}.png`));
             shots++;
           }
+          if (screen.id === "inbox" && scenario === "large") {
+            // Hundreds of jobs, long titles in both scripts, scrolled so rows pass under the floating bars.
+            const scrolled = `inbox-large-scrolled-${lang}-${theme}-${viewport.width}`;
+            await ab("eval", "window.scrollTo(0, Math.round(document.documentElement.scrollHeight / 3))");
+            await evalJson(ab, SETTLED_JS);
+            problems.push(...(await checkPage(ab, scrolled)));
+            await ab("screenshot", join(SHOTS_DIR, `${scrolled}.png`));
+            shots++;
+          }
+          if (screen.id === "inbox" && scenario === "normal") {
+            // Skip asks why: the reasons, a note, and a Skip button that waits for a reason.
+            const skip = `flow-skip-sheet-${lang}-${theme}-${viewport.width}`;
+            await ab("press", "x");
+            await ab("wait", "[data-slot=skip-sheet]");
+            await evalJson(ab, SETTLED_JS);
+            const before = await evalJson<{ submit: boolean; presentation?: string }>(ab, SKIP_JS);
+            await ab("click", "[data-slot=skip-sheet] [data-slot=checkbox]");
+            const after = await evalJson<{ submit: boolean }>(ab, SKIP_JS);
+            if (!before.submit || after.submit || before.presentation !== (phone ? "sheet" : "dialog")) {
+              problems.push({ where: skip, rule: "skip-sheet", detail: `gave ${JSON.stringify({ before, after })}; expected Skip unavailable until a reason is picked, as a ${phone ? "sheet" : "dialog"}` });
+            }
+            problems.push(...(await checkPage(ab, skip)));
+            await ab("screenshot", join(SHOTS_DIR, `${skip}.png`));
+            shots++;
+            await ab("press", "Escape");
+            await evalJson(ab, SETTLED_JS);
+            // A touch drag uncovers Save behind the row, toward the inline end; let go short, it goes back.
+            const swipe = `flow-swipe-${lang}-${theme}-${viewport.width}`;
+            const held = await evalJson<{ reveal: string | null; moved: boolean }>(ab, SWIPE_JS);
+            if (held.reveal !== "save" || !held.moved) problems.push({ where: swipe, rule: "swipe", detail: `a drag toward the inline end gave ${JSON.stringify(held)}; expected the row moved with Save uncovered` });
+            problems.push(...(await checkPage(ab, swipe)));
+            await ab("screenshot", join(SHOTS_DIR, `${swipe}.png`));
+            shots++;
+            if ((await evalJson<string | null>(ab, UNSWIPE_JS)) !== null) problems.push({ where: swipe, rule: "swipe", detail: "a cancelled drag left Save uncovered" });
+          }
           if (screen.id === SHEET_SCREEN && scenario === "large") {
             // Long names listed and suggested, scrolled so rows pass under the floating bars and their blur.
             const scrolled = `${screen.id}-large-scrolled-${lang}-${theme}-${viewport.width}`;
@@ -294,6 +342,31 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
         problems.push({ where: refreshing, rule: "refresh-running", detail: `gave ${JSON.stringify(running)}; expected a working button at full opacity and the last check beside the count` });
       }
       await ab("screenshot", join(SHOTS_DIR, `${refreshing}.png`));
+      shots++;
+
+      // Scoring with no AI chosen says so and offers the way to choose; never a default model.
+      const notChosen = `flow-scoring-not-chosen-${lang}-${theme}-${viewport.width}`;
+      await ab("open", `${servers.notChosen}/?lang=${lang}`);
+      await ab("wait", "[data-slot=scoring-status]");
+      await evalJson(ab, SETTLED_JS);
+      const unchosen = await evalJson<{ state: string | null }>(ab, SCORING_JS);
+      const offers = await evalJson<boolean>(ab, `JSON.stringify(!!document.querySelector("[data-slot=scoring-status] [data-action=choose-ai]"))`);
+      if (unchosen.state !== "not_chosen" || !offers) problems.push({ where: notChosen, rule: "scoring-not-chosen", detail: `gave ${JSON.stringify(unchosen)}; expected not_chosen with a Choose an AI button` });
+      problems.push(...(await checkPage(ab, notChosen)));
+      await ab("screenshot", join(SHOTS_DIR, `${notChosen}.png`));
+      shots++;
+
+      // Scoring under way, started from its button, streams how far it got as a line of text.
+      const scoringShot = `flow-scoring-running-${lang}-${theme}-${viewport.width}`;
+      await ab("open", `${servers.scoring}/?lang=${lang}`);
+      await ab("wait", "[data-slot=scoring-status]");
+      if ((await evalJson<{ state: string | null }>(ab, SCORING_JS)).state === "waiting") await ab("click", "[data-slot=scoring-status] [data-action=score]");
+      await ab("wait", "[data-slot=scoring-status][data-state=running]");
+      await evalJson(ab, SETTLED_JS);
+      const scoringNow = await evalJson<{ state: string | null; text: string }>(ab, SCORING_JS);
+      if (!/2/.test(scoringNow.text)) problems.push({ where: scoringShot, rule: "scoring-running", detail: `said "${scoringNow.text}"; expected the postings read so far` });
+      problems.push(...(await checkPage(ab, scoringShot)));
+      await ab("screenshot", join(SHOTS_DIR, `${scoringShot}.png`));
       shots++;
 
       // On Companies the card being read says so, and the status opens the list of sources over the cards: the one

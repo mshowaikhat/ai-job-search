@@ -91,7 +91,15 @@ export const ICONS = {
   plus: { mirror: false, body: <path d="M12 5v14M5 12h14" /> },
   check: { mirror: false, body: <path d="M5 12.5l4.5 4.5L19 7.5" /> },
   back: { mirror: true, body: <path d="M15 5l-7 7 7 7" /> },
-  // Company health: a solid dot for working, a warning triangle for needs a look, a crossed circle for can't reach,
+  external: {
+    mirror: true,
+    body: (
+      <>
+        <path d="M14 5h5v5M19 5l-8 8" />
+        <path d="M19 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h4" />
+      </>
+    ),
+  },  // Company health: a solid dot for working, a warning triangle for needs a look, a crossed circle for can't reach,
   // a clock for not checked yet. Each always sits beside its word.
   dot: { mirror: false, body: <circle cx="12" cy="12" r="6" fill="currentColor" stroke="none" /> },
   warning: {

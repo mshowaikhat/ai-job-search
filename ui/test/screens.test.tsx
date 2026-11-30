@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { refreshView, RefreshStatus } from "../src/components/Refresh.tsx";
 import { ScreenBody, type Loaded } from "../src/components/Screens.tsx";
-import { COMPANIES_KEY, SUGGESTIONS_KEY, type Followed, type Status } from "../src/lib/api.ts";
+import { COMPANIES_KEY, INBOX_KEY, SUGGESTIONS_KEY, type Followed, type InboxJob, type Status } from "../src/lib/api.ts";
 import { pluralForm, type Lang } from "../src/lib/format.ts";
 import { LangProvider } from "../src/lib/i18n.tsx";
 import { ar } from "../src/messages/ar.ts";
@@ -14,10 +14,12 @@ import { SCREENS, type ScreenId } from "../src/screens.ts";
 const MESSAGES = { en, ar };
 const go = () => {};
 const ready = (status: Status | null): Loaded => ({ status, pending: false, failed: false, retry: () => {} });
-// `companies` is what the follow list query already holds; without it the query is still loading.
-const render = (id: ScreenId, lang: Lang, loaded: Status | null | Loaded = null, companies?: Followed[]) => {
+// `companies` is what the follow list query already holds; without it the query is still loading. `inbox` is the
+// Inbox list, empty unless given.
+const render = (id: ScreenId, lang: Lang, loaded: Status | null | Loaded = null, companies?: Followed[], inbox: InboxJob[] = []) => {
   const client = new QueryClient();
   if (companies) client.setQueryData(COMPANIES_KEY, companies);
+  client.setQueryData(INBOX_KEY, inbox);
   const props = loaded !== null && "pending" in loaded ? loaded : ready(loaded);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
@@ -132,6 +134,39 @@ for (const lang of ["en", "ar"] as const) {
       expect(checked).toContain(m["inbox.empty.more"]);
       expect(checked).toContain('href="/companies"');
       expect(checked).not.toContain('data-action="refresh"');
+    });
+
+    test("Inbox rows show the posting date, the band word and never the score, and mark jobs not opened yet", () => {
+      const day = 86_400_000;
+      const job = (over: Partial<InboxJob>): InboxJob => ({
+        id: over.title ?? "x", title: "x", company: "Example Co", location: "Riyadh", remote: null, postedAt: null, firstSeen: new Date().toISOString(),
+        url: "https://jobs.example.com/1", salaryText: null, employmentType: null, summary: null, fresh: true, seen: true, score: null, labels: [], ...over,
+      });
+      const jobs = [
+        job({ title: "Senior Data Analyst", postedAt: new Date(Date.now() - 2 * day).toISOString(), seen: false, score: { score: 87, band: "strong", reasons: ["SQL"], gaps: [] } }),
+        job({ title: "Product Analyst", fresh: false }),
+      ];
+      const html = render("inbox", lang, status({ newJobs: 2, lastRun: { at: new Date().toISOString(), ok: true } }), undefined, jobs);
+      const rows = html.split("data-swipe-surface").slice(1);
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toContain(words(m["inbox.posted"])[0]!);
+      expect(rows[1]).toContain(words(m["inbox.found"])[0]!);
+      expect(rows[0]).toContain(m["inbox.band.strong"]);
+      expect(rows[0]).not.toContain("87");
+      expect(rows[0]).toContain(m["inbox.unseen"]);
+      expect(rows[1]).not.toContain(m["inbox.unseen"]);
+      expect(html).toContain(m["inbox.group.fresh"]);
+      expect(html).toContain(m["inbox.group.earlier"]);
+      expect(html).not.toContain(m["inbox.empty.title"]);
+    });
+
+    test("with no AI chosen, the Inbox says so plainly and offers the way to choose, never a model", () => {
+      const jobs: InboxJob[] = [{ id: "a", title: "Data Analyst", company: null, location: null, remote: null, postedAt: null, firstSeen: new Date().toISOString(),
+        url: "https://jobs.example.com/1", salaryText: null, employmentType: null, summary: null, fresh: true, seen: false, score: null, labels: [] }];
+      const html = render("inbox", lang, status({ newJobs: 1, scoring: { chosen: false, waiting: 1, run: null } }), undefined, jobs);
+      expect(html).toContain(m["scoring.notChosen"]);
+      expect(html).toContain('data-action="choose-ai"');
+      expect(html).not.toContain('data-action="score"');
     });
 
     test("Inbox points to Companies when nothing is followed and LinkedIn is off", () => {

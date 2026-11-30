@@ -47,6 +47,14 @@ export function formatTime(date: Date, lang: Lang): string {
 
 const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 
+// The day a date fell on, as a person says it: "today", "yesterday", "5 days ago", then the date itself after two
+// weeks. A posting's time of day means nothing to a reader.
+export function formatDayAgo(date: Date, now: Date, lang: Lang): string {
+  const days = Math.max(0, Math.round((dayStart(now) - dayStart(date)) / 86_400_000));
+  if (days > 13) return formatDate(date, lang);
+  return new Intl.RelativeTimeFormat(LOCALE[lang], { numeric: "auto" }).format(-days, "day");
+}
+
 // The day a time up to a week ahead falls on: "tomorrow", then the weekday. Null when it is today.
 export function formatDayAhead(date: Date, now: Date, lang: Lang): string | null {
   const days = Math.round((dayStart(date) - dayStart(now)) / 86_400_000);

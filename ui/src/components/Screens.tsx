@@ -6,6 +6,7 @@ import { useLang } from "../lib/i18n.tsx";
 import type { ScreenId } from "../screens.ts";
 import { PRIMARY } from "./actions.ts";
 import { CompaniesBody } from "./Companies.tsx";
+import { InboxList } from "./Inbox.tsx";
 import { hasNoSources, RefreshButton } from "./Refresh.tsx";
 import { Empty, GROUP, Loading, Unreachable } from "./states.tsx";
 
@@ -43,7 +44,7 @@ function InboxBody({ status, pending, failed, retry, go }: Props) {
     );
   }
   // Before the first check, checking is the next step. After one, an empty Inbox means the net is too small.
-  return (
+  const empty = (
     <Empty title={t("inbox.empty.title")} body={t("inbox.empty.body")}>
       {status !== null && !status.lastRun ? (
         <RefreshButton look="primary" />
@@ -54,6 +55,7 @@ function InboxBody({ status, pending, failed, retry, go }: Props) {
       )}
     </Empty>
   );
+  return status ? <InboxList status={status} empty={empty} /> : empty;
 }
 
 function TrackerEmpty({ go }: Props) {

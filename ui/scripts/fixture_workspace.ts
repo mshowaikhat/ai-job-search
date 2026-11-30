@@ -6,7 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApi, type ApiDeps } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
-import { finishRun, open, setCompanySource, startRun, upsertJob, type JobInput, type Store } from "../server/db/index.ts";
+import {
+  finishRun, finishScoreRun, markSeen, open, saveScores, setCompanySource, startRun, startScoreRun, upsertJob, type JobInput, type NewScore, type Store,
+} from "../server/db/index.ts";
+import type { ScoringChoice } from "../server/scoring/runtimes.ts";
 import type { Method } from "../server/discover/ats.ts";
 import { sourceName } from "../server/discover/company.ts";
 import type { Discovery } from "../server/discover/discover.ts";
@@ -39,7 +42,56 @@ export type FixtureOptions = {
   history?: Record<string, (number | "error")[]>;
   // How discovery found each named company, as the Companies screen names its source.
   found?: Record<string, Method>;
+  // Inbox jobs, each with what the made-up user has seen of it and its score.
+  inbox?: FixtureJob[];
+  // The AI the user chose for scoring; none chosen when absent.
+  scoring?: ScoringChoice;
+  // A scorer that opens two postings and then never finishes, for a scoring run in progress.
+  scorer?: "hang";
 };
+
+// One Inbox job. `foundDaysAgo` 0 is a job the latest check found; `postedDaysAgo` null is a posting with no date.
+export type FixtureJob = {
+  title: string;
+  company: string;
+  location?: string;
+  remote?: boolean;
+  salary?: string;
+  postedDaysAgo: number | null;
+  foundDaysAgo: number;
+  seen?: boolean;
+  score?: { score: number; reasons: string[]; gaps: string[]; summary: string };
+  description?: string;
+};
+
+const DAY_MS = 86_400_000;
+
+function addInbox(store: Store, jobs: readonly FixtureJob[]) {
+  const ago = (days: number, hours = 0) => new Date(Date.now() - days * DAY_MS - hours * 3_600_000).toISOString();
+  const scored: NewScore[] = [];
+  jobs.forEach((j, n) => {
+    const { id } = upsertJob(store, {
+      source: sourceName(j.company),
+      url: `https://jobs.example.com/postings/${n + 1}`,
+      company: j.company,
+      title: j.title,
+      location: j.location ?? null,
+      remote: j.remote ?? null,
+      postedAt: j.postedDaysAgo === null ? null : ago(j.postedDaysAgo),
+      salaryText: j.salary ?? null,
+      description: j.description ?? null,
+    });
+    // Found in the latest check: after its source's last run started. Earlier: days before it.
+    store.db.query("UPDATE jobs SET first_seen = ?, last_seen = ? WHERE id = ?").run(ago(j.foundDaysAgo, j.foundDaysAgo ? 0 : 1), ago(0, 1), id);
+    if (j.seen) markSeen(store, id);
+    if (j.score) scored.push({ jobId: id, aiScore: j.score.score, score: j.score.score, reasons: j.score.reasons, gaps: j.score.gaps, summary: j.score.summary, lang: "en", guard: "clean" });
+  });
+  if (scored.length) {
+    const run = startScoreRun(store, { runtime: "claude", model: "fixture", effort: null, lang: "en", jobs: scored.length });
+    saveScores(store, run, scored);
+    finishScoreRun(store, run, { outcome: "ok", scored: scored.length, durationMs: 1, usage: null });
+  }
+}
 
 const HOUR_MS = 3_600_000;
 
@@ -48,12 +100,12 @@ function backdate(store: Store, id: number, hoursAgo: number) {
   store.db.query("UPDATE source_runs SET started_at = ?, finished_at = ? WHERE id = ?").run(at, at, id);
 }
 
-export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {} }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
+export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, inbox = [], scoring }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
   const repo = mkdtempSync(join(tmpdir(), "ksa-fixture-"));
   const ws = workspace(repo);
   mkdirSync(join(repo, "profile"), { recursive: true });
   writeFileSync(ws.companies, JSON.stringify(followed, null, 2) + "\n");
-  writeFileSync(ws.prefs, JSON.stringify({ schedule: { cadence: "weekdays", time: "18:00", notify: true } }, null, 2) + "\n");
+  writeFileSync(ws.prefs, JSON.stringify({ schedule: { cadence: "weekdays", time: "18:00", notify: true }, ...(scoring ? { scoring } : {}) }, null, 2) + "\n");
   const store = open(ws.db, repo);
   for (let n = 1; n <= jobs; n++) upsertJob(store, fixtureJob(n));
   if (history) {
@@ -73,6 +125,7 @@ export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_CO
     const url = (followed as { name?: string; careers_url: string }[]).find((c) => c.name === company)!.careers_url;
     setCompanySource(store, company, { startUrl: url, method, trail: [] });
   }
+  addInbox(store, inbox);
   store.db.close();
   return { ws, cleanup: () => rmSync(repo, { recursive: true, force: true }) };
 }
@@ -91,7 +144,16 @@ export const fakeDiscover: ApiDeps["discover"] = async (start): Promise<Discover
 // The built UI and the API over a fixture workspace, on a free port.
 export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Workspace) => Source[]) {
   const fixture = fixtureWorkspace(options);
-  const api = createApi(fixture.ws, fakeDeps(sources, options.suggestions));
+  const deps = fakeDeps(sources, options.suggestions);
+  const hangs = new Set<() => void>();
+  if (options.scorer === "hang") {
+    deps.score = (_store, _choice, { onEvent }) =>
+      new Promise((resolve) => {
+        for (const n of [1, 2]) onEvent?.(JSON.stringify({ type: "tool_use", part: { tool: "read", state: { input: { filePath: `/tmp/ksa-score-fixture/${n}.txt` } } } }));
+        hangs.add(() => resolve({ runtime: null, report: { outcome: "error", error: "stopped" } }));
+      });
+  }
+  const api = createApi(fixture.ws, deps);
   const app = createApp({ api: api.routes });
   const hung = new Set<() => void>();
   const fetch = (req: Request) => {
@@ -104,7 +166,7 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
     ws: fixture.ws,
     base: server.url.origin,
     stop() {
-      for (const end of hung) end();
+      for (const end of [...hung, ...hangs]) end();
       server.stop(true);
       api.close();
       fixture.cleanup();

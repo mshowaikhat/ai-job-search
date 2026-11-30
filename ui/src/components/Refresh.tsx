@@ -35,8 +35,33 @@ function sourceRows(run: RefreshRun): SourceRow[] {
   }));
 }
 
+// The last and next check the page last heard, kept so that while the server is slow or out of reach the status
+// still says when it last checked instead of "unknown".
+const KNOWN_KEY = "lastStatus";
+type Known = Pick<Status, "lastRun" | "nextRun">;
+
+export function rememberStatus({ lastRun, nextRun }: Status) {
+  try {
+    localStorage.setItem(KNOWN_KEY, JSON.stringify({ lastRun, nextRun } satisfies Known));
+  } catch {}
+}
+
+function lastKnown(): Known | null {
+  try {
+    const known = JSON.parse(localStorage.getItem(KNOWN_KEY) ?? "null") as Known | null;
+    return known?.lastRun ? known : null;
+  } catch {
+    return null;
+  }
+}
+
 export function refreshView(status: Status | null, failed: boolean): RefreshView {
-  if (!status) return failed ? { kind: "unknown" } : { kind: "loading" };
+  if (!status) {
+    const known = lastKnown();
+    if (!known) return failed ? { kind: "unknown" } : { kind: "loading" };
+    const next = known.nextRun && Date.parse(known.nextRun) > Date.now() ? new Date(known.nextRun) : null;
+    return { kind: "ready", last: { at: new Date(known.lastRun!.at), ok: known.lastRun!.ok }, next, run: null };
+  }
   if (hasNoSources(status)) return { kind: "nothing" };
   const run = status.refresh;
   return {
@@ -59,12 +84,13 @@ function facts(view: Extract<RefreshView, { kind: "ready" }>, t: (key: MessageKe
   if (view.run?.running) {
     const done = view.run.sources.filter((s) => s.state === "done" || s.state === "failed").length;
     const progress = t("status.progress").replace("{done}", formatNumber(done, lang)).replace("{total}", formatNumber(view.run.sources.length, lang));
-    return { lead, second: progress, tone: "text-text-muted" };
+    return { lead, second: progress, tone: "text-text-muted", problem: false };
   }
-  if (view.last && !view.last.ok) return { lead, second: t("status.problem"), tone: "text-danger-text" };
-  if (!view.next) return { lead, second: null, tone: "" };
+  if (view.last && !view.last.ok) return { lead, second: t("status.problem"), tone: "text-danger-text", problem: true };
+  if (!view.next) return { lead, second: null, tone: "", problem: false };
   const day = formatDayAhead(view.next, now, lang);
-  return { lead, second: (day ? t("status.nextLater").replace("{day}", day) : t("status.nextToday")).replace("{time}", formatTime(view.next, lang)), tone: "text-text-muted" };
+  const next = (day ? t("status.nextLater").replace("{day}", day) : t("status.nextToday")).replace("{time}", formatTime(view.next, lang));
+  return { lead, second: next, tone: "text-text-muted", problem: false };
 }
 
 const STATE_TONE: Record<SourceState, string> = { waiting: "text-text-muted", working: "text-accent-text", done: "text-save-text", failed: "text-danger-text" };
@@ -95,17 +121,35 @@ export function RefreshStatus({ status, failed = false, className = "" }: { stat
     );
   }
 
-  const { lead, second, tone } = facts(view, t, lang, new Date());
+  const { lead, second, tone, problem } = facts(view, t, lang, new Date());
   const line = (
     <>
       <span className="whitespace-nowrap text-text">{lead}</span>
-      {second && <span className={`whitespace-nowrap ${tone}`}>{second}</span>}
+      {second && !problem && <span className={`whitespace-nowrap ${tone}`}>{second}</span>}
     </>
+  );
+  // The pages that could not be read belong to companies, so the words lead to them. The link keeps a 44px target
+  // without making the line taller.
+  const failing = problem && (
+    <a
+      href="/companies"
+      data-action="failing-companies"
+      onClick={(e) => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        history.pushState(null, "", `/companies${location.search}`);
+        dispatchEvent(new PopStateEvent("popstate"));
+      }}
+      className={`-mx-2 -my-3 inline-flex min-h-11 items-center rounded-full px-2 whitespace-nowrap underline-offset-4 hover:underline ${tone}`}
+    >
+      {second}
+    </a>
   );
   if (!view.run) {
     return (
       <p data-row data-slot="refresh-status" className={LINE}>
         {line}
+        {failing}
       </p>
     );
   }
@@ -144,11 +188,12 @@ export function RefreshStatus({ status, failed = false, className = "" }: { stat
           </ul>
         </PopoverContent>
       </Popover>
+      {failing}
     </div>
   );
 }
 
-function SpinningIcon({ size }: { size: number }) {
+export function SpinningIcon({ size }: { size: number }) {
   return (
     <span data-spin className="inline-flex">
       <Icon name="refresh" size={size} />
