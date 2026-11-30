@@ -390,3 +390,12 @@ body {
     }
   }
 }
+
+/* The Companies backdrop: faint enough to sit under text, a little stronger on dark, where grey reads weaker. */
+.noise-art {
+  opacity: 0.24;
+}
+
+[data-theme="dark"] .noise-art {
+  opacity: 0.3;
+}

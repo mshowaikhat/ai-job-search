@@ -7,6 +7,7 @@ import { GlassIconLink } from "./components/glass.tsx";
 import { Icon } from "./components/icons.tsx";
 import { hasNoSources, isRunning, RefreshButton, RefreshStatus } from "./components/Refresh.tsx";
 import { AddCompany } from "./components/Companies.tsx";
+import { NoiseArt } from "./components/NoiseArt.tsx";
 import { ScreenBody } from "./components/Screens.tsx";
 import { getStatus, STATUS_KEY } from "./lib/api.ts";
 import { formatNumber } from "./lib/format.ts";
@@ -97,7 +98,8 @@ export function App() {
   };
 
   return (
-    <div className="min-h-dvh">
+    <div className="relative isolate min-h-dvh">
+      {screen.id === "companies" && <NoiseArt />}
       <nav
         aria-label={t("nav.label")}
         data-surface="bar"
