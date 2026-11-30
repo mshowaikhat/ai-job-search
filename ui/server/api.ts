@@ -6,7 +6,10 @@ import { dirname } from "node:path";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { followCompany, isFollowed, loadCompanies, setCareersUrl, unfollowCompany, type ListChange } from "./companies.ts";
-import { inboxCount, lastCheck, open, setCompanySource, type Store } from "./db/index.ts";
+import {
+  IllegalTransition, inboxCount, inboxDetailOf, inboxJobs, lastCheck, markSeen, open, setCompanySource, setStatus, skip, SKIP_REASONS,
+  unscoredJobs, type InboxDetail, type InboxJob, type SkipReason, type Store,
+} from "./db/index.ts";
 import type { Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
 import { nextStep, type DiscoverStart, type Discovery } from "./discover/discover.ts";
@@ -14,7 +17,9 @@ import { companyHealth, type CompanyHealth, type ReadFrom } from "./health.ts";
 import { runPowerShell } from "./powershell.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import { refreshSource, type RunReport } from "./refresh.ts";
-import { discoverCompany, findSuggestions, planRefresh, RunError, score, scoreAfterRefresh, type Planned } from "./run.ts";
+import { describeScoring, discoverCompany, findSuggestions, planRefresh, RunError, score, scoringProblem, type Planned, type ScoringProblem } from "./run.ts";
+import { postingsOpened } from "./scoring/runtimes.ts";
+import { LANGS, trigger, type Lang } from "./scoring/score.ts";
 import { nextRun } from "./schedule.ts";
 import type { Suggestion } from "./suggest.ts";
 import { watchWorkspace, type Changed } from "./watch.ts";
@@ -32,7 +37,20 @@ export type RefreshRun = {
   finished: { at: string; ok: boolean; error: string | null } | null;
 };
 
-export type LiveEvent = { type: "changed"; what: Changed[] } | { type: "refresh"; run: RefreshRun };
+// One AI scoring run, as a snapshot like RefreshRun. `read` counts the postings the AI has opened so far.
+export type ScoringRun = {
+  id: number;
+  startedAt: string;
+  jobs: number;
+  read: number;
+  finished:
+    | { at: string; outcome: "ok"; scored: number }
+    | { at: string; outcome: "error"; problem: ScoringProblem; error: string }
+    | { at: string; outcome: "not_chosen" | "nothing" }
+    | null;
+};
+
+export type LiveEvent = { type: "changed"; what: Changed[] } | { type: "refresh"; run: RefreshRun } | { type: "scoring"; run: ScoringRun };
 
 export type Status = {
   followedCompanies: number;
@@ -45,7 +63,15 @@ export type Status = {
   nextRun: string | null;
   // The running refresh, or the last one this server ran.
   refresh: RefreshRun | null;
+  // Whether the user chose an AI to score jobs, how many Inbox jobs wait for a score, and the running scoring run or
+  // the last one this server ran.
+  scoring: { chosen: boolean; waiting: number; run: ScoringRun | null };
 };
+
+// A job's status as the Inbox sets it: saved, skipped with at least one reason and an optional note, or back to new.
+export type StatusChange = { status: "saved" | "new" } | { status: "skipped"; reasons: [SkipReason, ...SkipReason[]]; note?: string };
+
+export type { InboxDetail, InboxJob, ScoringProblem, SkipReason };
 
 export type CompanySuggestion = Omit<Suggestion, "evidence">;
 
@@ -110,6 +136,26 @@ const field = (sent: unknown, key: string): string => {
   return typeof value === "string" ? value.trim() : "";
 };
 
+const langOf = (sent: unknown): Lang => {
+  const lang = field(sent, "lang");
+  return (LANGS as readonly string[]).includes(lang) ? (lang as Lang) : "en";
+};
+
+const MAX_NOTE = 1000;
+
+function statusChange(sent: unknown): StatusChange {
+  const status = field(sent, "status");
+  if (status === "saved" || status === "new") return { status };
+  if (status !== "skipped") throw new Refused("bad_request", 'send { "status": "saved" | "new" | "skipped" }', 400);
+  const raw = typeof sent === "object" && sent !== null ? (sent as Record<string, unknown>).reasons : undefined;
+  const reasons = Array.isArray(raw) ? raw.filter((r): r is SkipReason => (SKIP_REASONS as readonly unknown[]).includes(r)) : [];
+  if (!Array.isArray(raw) || reasons.length === 0 || reasons.length !== raw.length) {
+    throw new Refused("bad_request", `send "reasons": one or more of ${SKIP_REASONS.join(", ")}`, 400);
+  }
+  const note = field(sent, "note").slice(0, MAX_NOTE);
+  return { status, reasons: reasons as [SkipReason, ...SkipReason[]], ...(note ? { note } : {}) };
+}
+
 export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   const listeners = new Set<(event: LiveEvent) => void>();
   const publish = (event: LiveEvent) => {
@@ -146,8 +192,46 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     publish({ type: "refresh", run: next });
   };
 
+  let scorings = 0;
+  let scoring: ScoringRun | null = null;
+  const updateScoring = (next: ScoringRun) => {
+    scoring = next;
+    publish({ type: "scoring", run: next });
+  };
+
+  // Starts scoring every Inbox job that waits for a score, with the AI the user chose, or returns the run going.
+  // Summaries are written in `lang`. With no AI chosen the run ends at once as not_chosen.
+  function startScoring(lang: Lang): ScoringRun {
+    if (scoring && !scoring.finished) return scoring;
+    const run: ScoringRun = { id: ++scorings, startedAt: new Date().toISOString(), jobs: unscoredJobs(db()).length, read: 0, finished: null };
+    updateScoring(run);
+    const opened = new Set<string>();
+    const onEvent = (line: string) => {
+      const before = opened.size;
+      for (const p of postingsOpened(line)) opened.add(p);
+      if (opened.size !== before) updateScoring({ ...scoring!, read: Math.min(opened.size, run.jobs) });
+    };
+    void (async () => {
+      const at = () => new Date().toISOString();
+      let finished: NonNullable<ScoringRun["finished"]>;
+      try {
+        const { runtime, report } = await deps.score(db(), prefs().scoring, { lang, onEvent });
+        for (const line of describeScoring(runtime, report)) console.log(line);
+        finished =
+          report.outcome === "ok" ? { at: at(), outcome: "ok", scored: report.scored }
+          : report.outcome === "error" ? { at: at(), outcome: "error", problem: scoringProblem(report.error), error: report.error }
+          : { at: at(), outcome: report.outcome };
+      } catch (err) {
+        const error = err instanceof Error ? err.message : String(err);
+        finished = { at: at(), outcome: "error", problem: scoringProblem(error), error };
+      }
+      updateScoring({ ...scoring!, finished });
+    })();
+    return run;
+  }
+
   // Starts a refresh, or returns the one already running.
-  function startRefresh(only?: string): RefreshRun {
+  function startRefresh(only?: string, lang: Lang = "en"): RefreshRun {
     if (refresh && !refresh.finished) return refresh;
     const base = { id: ++runs, startedAt: new Date().toISOString() };
     let plan: Planned;
@@ -160,11 +244,11 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     }
     update({ ...base, sources: plan.sources.map((s) => ({ source: s.name, state: "waiting" })), finished: null });
     const started = refresh!;
-    void runAll(plan);
+    void runAll(plan, lang);
     return started;
   }
 
-  async function runAll({ store: runStore, prefs: runPrefs, sources }: Planned) {
+  async function runAll({ store: runStore, prefs: runPrefs, sources }: Planned, lang: Lang) {
     const progress = [...refresh!.sources];
     const set = (i: number, p: SourceProgress) => {
       progress[i] = p;
@@ -179,17 +263,16 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
         if (report.outcome === "error") failed++;
         set(i, { source: source.name, state: "done", report });
       }
-      // Same rule as `bun run refresh`. The server has no UI language, so summaries are in English.
-      if (failed < sources.length) {
-        for (const line of await scoreAfterRefresh(runStore, runPrefs, { lang: "en", run: deps.score })) console.log(line);
-      }
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
     } finally {
       runStore.db.close();
     }
     const ok = error === null && failed < sources.length;
+    // The rule `bun run refresh` follows: with fewer than 15 jobs waiting, scoring starts on its own as a run of its
+    // own, in the language the refresh was asked in; with more, the user starts it.
     update({ ...refresh!, finished: { at: new Date().toISOString(), ok, error: error ?? (ok ? null : "every source failed") } });
+    if (ok && trigger(unscoredJobs(db()).length).kind === "auto") startScoring(lang);
   }
 
   const app = new Hono();
@@ -209,19 +292,56 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       lastRun: lastCheck(db(), refresh && !refresh.finished ? refresh.startedAt : undefined),
       nextRun: next,
       refresh,
+      scoring: { chosen: p.scoring !== null, waiting: unscoredJobs(db()).length, run: scoring },
     });
   });
+
+  app.get("/inbox", (c) => c.json<InboxJob[]>(inboxJobs(db())));
+
+  const inInbox = (id: string): InboxDetail => {
+    const job = inboxDetailOf(db(), id);
+    if (!job) throw new Refused("not_found", `${id} is not in the Inbox`, 404);
+    return job;
+  };
+
+  app.get("/jobs/:id", (c) => c.json<InboxDetail>(inInbox(c.req.param("id"))));
+
+  // The job was opened. It stays seen.
+  app.post("/jobs/:id/seen", (c) => {
+    markSeen(db(), inInbox(c.req.param("id")).id);
+    return c.body(null, 204);
+  });
+
+  // Body: a StatusChange. Saving or skipping takes the job out of the Inbox; `new` puts it back (Undo).
+  app.post("/jobs/:id/status", async (c) => {
+    const id = c.req.param("id");
+    const change = statusChange(await body(c));
+    try {
+      if (change.status === "skipped") skip(db(), id, change.reasons, change.note);
+      else setStatus(db(), id, change.status);
+    } catch (err) {
+      if (err instanceof IllegalTransition) throw new Refused("bad_request", err.message, 409);
+      if (err instanceof Error && err.message.startsWith("no job")) throw new Refused("not_found", err.message, 404);
+      throw err;
+    }
+    return c.body(null, 204);
+  });
+
+  // Body, optional: { lang: "en" | "ar" }, the language summaries are written in. Joins a run already going.
+  app.post("/score", async (c) => c.json<ScoringRun>(startScoring(langOf(await body(c))), 202));
 
   app.get("/companies", (c) =>
     c.json<Followed[]>(followed().map(({ name, careersUrl }) => ({ name, careersUrl, ...companyHealth(db(), { name }) }))),
   );
 
-  // Body, optional: { company: "<a followed company's name>" } checks that company alone. A check already running is
+  // Body, optional: { company: "<a followed company's name>", lang: "en" | "ar" } checks that company alone; `lang` is
+  // the language of the summaries scoring writes afterwards. A check already running is
   // joined, whatever it covers.
   app.post("/refresh", async (c) => {
-    const company = field(await body(c), "company");
+    const sent = await body(c);
+    const company = field(sent, "company");
     if (company && !followed().some((f) => f.name === company)) throw new Refused("not_found", `${company} is not followed`, 422);
-    return c.json<RefreshRun>(startRefresh(company ? sourceName(company) : undefined), 202);
+    return c.json<RefreshRun>(startRefresh(company ? sourceName(company) : undefined, langOf(sent)), 202);
   });
 
   // A company already followed is never suggested, whatever finds the suggestions.

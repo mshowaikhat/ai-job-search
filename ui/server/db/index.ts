@@ -22,7 +22,8 @@ export type PreStatus = "new" | "saved" | "skipped";
 export type TrackedStatus =
   | "drafted" | "applied" | "interview" | "offer"
   | "hired" | "rejected" | "no_response" | "offer_declined" | "withdrawn";
-export type SkipReason = "salary" | "location" | "seniority" | "company" | "role_type" | "other";
+export const SKIP_REASONS = ["salary", "location", "seniority", "company", "role_type", "other"] as const;
+export type SkipReason = (typeof SKIP_REASONS)[number];
 type Target = PreStatus | Extract<TrackedStatus, "drafted">;
 
 // A skipped job goes back through `saved` or `new` before it can be drafted,
@@ -316,6 +317,77 @@ export function finishRun({ db }: Store, id: number, run: RunOutcome): void {
   const counts = run.outcome === "ok" ? [run.fetched, run.new, run.merged, run.hidden] : [null, null, null, null];
   db.query("UPDATE source_runs SET finished_at = ?, outcome = ?, error = ?, fetched = ?, new = ?, merged = ?, hidden = ? WHERE id = ?")
     .run(now(), run.outcome, run.outcome === "error" ? run.error : null, ...counts, id);
+}
+
+// A job as the Inbox lists it. `fresh` is a job its source's latest finished read found (or one still reading);
+// `seen` is one the user has opened. `score` is null until the AI scored it.
+export interface InboxJob {
+  id: string;
+  title: string;
+  company: string | null;
+  location: string | null;
+  remote: boolean | null;
+  postedAt: string | null;
+  firstSeen: string;
+  url: string;
+  salaryText: string | null;
+  employmentType: EmploymentType | null;
+  summary: string | null;
+  fresh: boolean;
+  seen: boolean;
+  score: { score: number; band: Band; reasons: string[]; gaps: string[] } | null;
+  labels: Label[];
+}
+export type InboxDetail = InboxJob & { description: string | null };
+
+// The list leaves each posting's text out; one job's detail reads it.
+const inboxSql = (description: "j.description" | "NULL") => `
+  SELECT j.id, j.title, c.name AS company, j.location, j.remote, j.posted_at AS postedAt, j.first_seen AS firstSeen, j.url,
+    j.salary_text AS salaryText, j.employment_type AS employmentType, j.summary, ${description} AS description,
+    j.first_seen >= coalesce((SELECT max(r.started_at) FROM source_runs r WHERE r.source = j.source AND r.finished_at IS NOT NULL), '') AS fresh,
+    EXISTS (SELECT 1 FROM job_seen v WHERE v.job_id = j.id) AS seen,
+    x.score, x.band, x.reasons, x.gaps,
+    (SELECT json_group_array(f.name) FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'label') AS labels
+  FROM jobs j
+  JOIN job_status s ON s.job_id = j.id
+  LEFT JOIN companies c ON c.id = j.company_id
+  LEFT JOIN job_scores x ON x.job_id = j.id
+  WHERE s.status = 'new'
+    AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed')`;
+
+type InboxRow = Omit<InboxDetail, "remote" | "fresh" | "seen" | "score" | "labels"> & {
+  remote: number | null; fresh: number; seen: number; score: number | null; band: Band | null; reasons: string | null; gaps: string | null; labels: string;
+};
+const inboxDetail = ({ remote, fresh, seen, score, band, reasons, gaps, labels, ...row }: InboxRow): InboxDetail => ({
+  ...row,
+  remote: remote === null ? null : remote === 1,
+  fresh: fresh === 1,
+  seen: seen === 1,
+  score: score === null ? null : { score, band: band!, reasons: JSON.parse(reasons!) as string[], gaps: JSON.parse(gaps!) as string[] },
+  labels: JSON.parse(labels) as Label[],
+});
+
+// The Inbox: new jobs that passed the hard filters, without their posting text. Jobs from the latest check first,
+// then the best scored, then the most recently posted.
+export function inboxJobs({ db }: Store): InboxJob[] {
+  return db
+    .query<InboxRow, []>(`${inboxSql("NULL")} ORDER BY fresh DESC, x.score IS NULL, x.score DESC, coalesce(j.posted_at, j.first_seen) DESC, j.id`)
+    .all()
+    .map((row) => {
+      const { description: _, ...job } = inboxDetail(row);
+      return job;
+    });
+}
+
+// One Inbox job with its posting text, or null when it is not in the Inbox.
+export function inboxDetailOf({ db }: Store, id: string): InboxDetail | null {
+  const row = db.query<InboxRow, [string]>(`${inboxSql("j.description")} AND j.id = ?`).get(id);
+  return row && inboxDetail(row);
+}
+
+// Marks a job opened. Opening it again keeps the first time.
+export function markSeen({ db }: Store, id: string): void {
+  db.query("INSERT INTO job_seen (job_id, seen_at) VALUES (?, ?) ON CONFLICT DO NOTHING").run(id, now());
 }
 
 // New jobs that passed the hard filters: what the Inbox shows.

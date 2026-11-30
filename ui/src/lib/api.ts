@@ -3,10 +3,12 @@
 // from anywhere else, and carries refresh progress.
 import type { QueryClient } from "@tanstack/react-query";
 import type {
-  ApiErrorBody, ApiErrorCode, CompanySuggestion, Followed, FollowedCompany, LiveEvent, RefreshRun, Status,
+  ApiErrorBody, ApiErrorCode, CompanySuggestion, Followed, FollowedCompany, InboxDetail, InboxJob, LiveEvent, RefreshRun, ScoringProblem,
+  ScoringRun, SkipReason, Status, StatusChange,
 } from "../../server/api.ts";
+import type { Lang } from "./format.ts";
 
-export type { CompanySuggestion, Followed, FollowedCompany, RefreshRun, Status };
+export type { CompanySuggestion, Followed, FollowedCompany, InboxDetail, InboxJob, RefreshRun, ScoringProblem, ScoringRun, SkipReason, Status, StatusChange };
 
 export class ApiError extends Error {
   constructor(readonly code: ApiErrorCode | "offline", message: string) {
@@ -62,6 +64,35 @@ export function setCompanyLink(name: string, careersUrl: string): Promise<Follow
 
 export function unfollowCompany(name: string): Promise<null> {
   return call<null>(companyPath(name), { method: "DELETE" });
+}
+
+export const INBOX_KEY = ["inbox"] as const;
+
+export function getInbox(): Promise<InboxJob[]> {
+  return call<InboxJob[]>("/inbox");
+}
+
+const jobPath = (id: string) => `/jobs/${encodeURIComponent(id)}`;
+export const jobKey = (id: string) => ["job", id] as const;
+
+export function getJob(id: string): Promise<InboxDetail> {
+  return call<InboxDetail>(jobPath(id));
+}
+
+export function markSeen(id: string): Promise<null> {
+  return post<null>(`${jobPath(id)}/seen`);
+}
+
+export function setJobStatus(id: string, change: StatusChange): Promise<null> {
+  return post<null>(`${jobPath(id)}/status`, change);
+}
+
+// The page's language, set with its `lang` attribute by LangProvider. Scoring writes its summaries in it.
+const uiLang = (): Lang => (typeof document !== "undefined" && document.documentElement.lang === "ar" ? "ar" : "en");
+
+// Starts scoring the jobs that wait for a score, or joins the run going.
+export function startScoring(): Promise<ScoringRun> {
+  return post<ScoringRun>("/score", { lang: uiLang() });
 }
 
 const listeners = new Set<(event: LiveEvent) => void>();
@@ -128,7 +159,7 @@ export async function runRefresh(company?: string): Promise<RefreshRun> {
   });
   try {
     await opened(connect());
-    const started = await post<RefreshRun>("/refresh", company === undefined ? undefined : { company });
+    const started = await post<RefreshRun>("/refresh", { company, lang: uiLang() });
     id = started.id;
     const run = started.finished ? started : (ended.get(id) ?? (await finished));
     if (!run.finished!.ok) throw new ApiError("bad_request", run.finished!.error ?? "refresh failed");
@@ -147,6 +178,12 @@ export function connectLive(client: QueryClient): () => void {
   let read = 0;
   const stop = listen((e) => {
     if (e.type === "changed") return void client.invalidateQueries();
+    if (e.type === "scoring") {
+      client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, scoring: { ...s.scoring, run: e.run } });
+      // A finished run wrote its scores, and the waiting count changed with them.
+      if (e.run.finished) void client.invalidateQueries();
+      return;
+    }
     client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, refresh: e.run });
     const done = e.run.sources.filter((s) => s.state === "done").length;
     if (done !== read || e.run.finished) void client.invalidateQueries({ queryKey: COMPANIES_KEY });

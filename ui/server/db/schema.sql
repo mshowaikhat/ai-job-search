@@ -61,6 +61,12 @@ CREATE TABLE IF NOT EXISTS job_status (
   updated_at TEXT NOT NULL
 );
 
+-- When the user first opened a job in the Inbox. A job with no row is unseen.
+CREATE TABLE IF NOT EXISTS job_seen (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  seen_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS skip_reasons (
   job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
   reason TEXT NOT NULL CHECK (reason IN ('salary', 'location', 'seniority', 'company', 'role_type', 'other')),

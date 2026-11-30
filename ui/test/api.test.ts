@@ -5,9 +5,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeDeps, fakeDiscover, fixtureJob, fixtureWorkspace, FIXTURE_COMPANY } from "../scripts/fixture_workspace.ts";
 import { writeDrafted } from "../scripts/tracker_write.ts";
-import { createApi, type Followed, type LiveEvent, type RefreshRun, type Status } from "../server/api.ts";
+import { createApi, type Followed, type InboxJob, type LiveEvent, type RefreshRun, type Status } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
-import { getCompanySource, getJob, open, setFilterResult, unscoredJobs, upsertJob } from "../server/db/index.ts";
+import { getCompanySource, getJob, open, saveScores, setFilterResult, startScoreRun, unscoredJobs, upsertJob } from "../server/db/index.ts";
 import type { Source } from "../server/refresh.ts";
 import { score } from "../server/run.ts";
 import type { Workspace } from "../server/workspace.ts";
@@ -24,7 +24,7 @@ function setup(options: Parameters<typeof fixtureWorkspace>[0] = {}, sources?: (
   const app = createApp({ api: api.routes });
   const json = async <T>(path: string, init?: RequestInit) => {
     const res = await app.request(`/api${path}`, init);
-    return { status: res.status, body: (await res.json()) as T };
+    return { status: res.status, body: (res.status === 204 ? null : await res.json()) as T };
   };
   const post = <T>(path: string, body?: unknown) =>
     json<T>(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -303,8 +303,92 @@ test("a refresh scores the new jobs after its sources, by the CLI's rule, and on
   });
   cleanups.push(() => api.close());
   const scored = createApp({ api: api.routes });
-  await events(scored, (e) => e.type === "refresh" && e.run.finished !== null, () => scored.request("/api/refresh", { method: "POST" }));
-  expect(asked).toEqual([{ pending: 2, lang: "en" }]);
+  const seen = await events(
+    scored,
+    (e) => e.type === "scoring" && e.run.finished !== null,
+    () => scored.request("/api/refresh", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang: "ar" }) }),
+  );
+  expect(asked).toEqual([{ pending: 2, lang: "ar" }]);
+  // The refresh ends first; scoring is a run of its own after it.
+  const order = seen.filter((e) => e.type !== "changed").map((e) => `${e.type}:${e.run.finished ? "end" : "on"}`);
+  expect(order.indexOf("refresh:end")).toBeLessThan(order.indexOf("scoring:on"));
+  expect(seen.findLast((e) => e.type === "scoring")).toMatchObject({ run: { jobs: 2, finished: { outcome: "nothing" } } });
+});
+
+test("with 15 or more jobs waiting, a refresh leaves scoring to the user, who starts it with Score", async () => {
+  const many: Source = { name: "company:Example Co", run: async () => ({ kind: "ok", postings: Array.from({ length: 15 }, (_, i) => fixtureJob(i + 1)) }) };
+  const { ws } = setup();
+  let calls = 0;
+  const api = createApi(ws, { ...fakeDeps(() => [many]), score: async () => (calls++, { runtime: "claude", report: { outcome: "ok", runId: 1, jobs: 15, scored: 15, unscored: [] } }) });
+  cleanups.push(() => api.close());
+  const app = createApp({ api: api.routes });
+  await events(app, (e) => e.type === "refresh" && e.run.finished !== null, () => app.request("/api/refresh", { method: "POST" }));
+  const status = (await (await app.request("/api/status")).json()) as Status;
+  expect(status.scoring).toMatchObject({ waiting: 15, run: null });
+  expect(calls).toBe(0);
+  const seen = await events(app, (e) => e.type === "scoring" && e.run.finished !== null, () => app.request("/api/score", { method: "POST" }));
+  expect(calls).toBe(1);
+  expect(seen.findLast((e) => e.type === "scoring")).toMatchObject({ run: { jobs: 15, finished: { outcome: "ok", scored: 15 } } });
+});
+
+test("scoring counts the postings the AI opens, and names a failure's kind so the page can offer a next step", async () => {
+  const { ws } = setup({ jobs: 3 });
+  const api = createApi(ws, {
+    ...fakeDeps(),
+    score: async (_store, _choice, { onEvent }) => {
+      for (const n of [1, 2, 2]) onEvent?.(JSON.stringify({ type: "tool_use", part: { tool: "read", state: { input: { filePath: `C:\\tmp\\ksa-score-x\\${n}.txt` } } } }));
+      onEvent?.("not json");
+      return { runtime: "opencode", report: { outcome: "error", runId: 1, jobs: 3, error: "opencode waited over 2 min to retry the model provider, which answered: free usage exceeded" } };
+    },
+  });
+  cleanups.push(() => api.close());
+  const scorer = createApp({ api: api.routes });
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    const seen = await events(scorer, (e) => e.type === "scoring" && e.run.finished !== null, () => scorer.request("/api/score", { method: "POST" }));
+    const reads = seen.flatMap((e) => (e.type === "scoring" ? [e.run.read] : []));
+    expect(reads).toEqual([0, 1, 2, 2]);
+    expect(seen.at(-1)).toMatchObject({ type: "scoring", run: { finished: { outcome: "error", problem: "limit" } } });
+  } finally {
+    log.mockRestore();
+  }
+});
+
+test("the Inbox lists new jobs that passed the filters, the latest check's first, each with its score once scored", async () => {
+  const { ws, json } = setup({ jobs: 3, ranHoursAgo: 2 });
+  const store = open(ws.db, ws.repo);
+  setFilterResult(store, getJob(store, upsertJob(store, fixtureJob(3)).id)!.id, { failed: ["location"], labels: [] });
+  setFilterResult(store, upsertJob(store, fixtureJob(2)).id, { failed: [], labels: ["salary_not_stated"] });
+  const run = startScoreRun(store, { runtime: "claude", model: "m", effort: null, lang: "en", jobs: 1 });
+  saveScores(store, run, [{ jobId: upsertJob(store, fixtureJob(1)).id, aiScore: 80, score: 80, reasons: ["SQL"], gaps: [], summary: "Fits", lang: "en", guard: "clean" }]);
+  store.db.close();
+
+  const list = (await json<InboxJob[]>("/inbox")).body;
+  expect(list.map((j) => j.title)).toEqual(["Data Analyst 1", "Data Analyst 2"]);
+  expect(list[0]).toMatchObject({ fresh: true, seen: false, summary: "Fits", score: { score: 80, band: "strong", reasons: ["SQL"] } });
+  expect(list[1]).toMatchObject({ score: null, labels: ["salary_not_stated"] });
+  expect("description" in list[0]!).toBe(false);
+  expect((await json(`/jobs/${encodeURIComponent(list[1]!.id)}`)).status).toBe(200);
+  expect((await json("/jobs/nope")).status).toBe(404);
+});
+
+test("opening a job marks it seen, and Save, Skip with reasons and Undo move it in and out of the Inbox", async () => {
+  const { json, post } = setup({ jobs: 2 });
+  const [a, b] = (await json<InboxJob[]>("/inbox")).body;
+  const path = (id: string) => `/jobs/${encodeURIComponent(id)}`;
+  expect((await post(`${path(a!.id)}/seen`)).status).toBe(204);
+  expect((await json<InboxJob[]>("/inbox")).body.find((j) => j.id === a!.id)?.seen).toBe(true);
+
+  expect((await post(`${path(b!.id)}/status`, { status: "skipped", reasons: [] })).status).toBe(400);
+  expect((await post(`${path(b!.id)}/status`, { status: "skipped", reasons: ["salary", "nope"] })).status).toBe(400);
+  expect((await post(`${path(b!.id)}/status`, { status: "skipped", reasons: ["salary", "location"], note: " too far " })).status).toBe(204);
+  expect((await post(`${path(a!.id)}/status`, { status: "saved" })).status).toBe(204);
+  expect((await json<InboxJob[]>("/inbox")).body).toEqual([]);
+  expect((await json<Status>("/status")).body.newJobs).toBe(0);
+
+  expect((await post(`${path(b!.id)}/status`, { status: "new" })).status).toBe(204);
+  expect((await json<InboxJob[]>("/inbox")).body.map((j) => j.id)).toEqual([b!.id]);
+  expect((await post("/jobs/nope/status", { status: "saved" })).status).toBe(404);
 });
 
 test("a refresh with no AI chosen for scoring runs none, says how to choose, and still ends ok", async () => {
@@ -319,9 +403,11 @@ test("a refresh with no AI chosen for scoring runs none, says how to choose, and
   const logged: string[] = [];
   const log = spyOn(console, "log").mockImplementation((line: string) => void logged.push(line));
   try {
-    const seen = await events(app, (e) => e.type === "refresh" && e.run.finished !== null, () => app.request("/api/refresh", { method: "POST" }));
+    const seen = await events(app, (e) => e.type === "scoring" && e.run.finished !== null, () => app.request("/api/refresh", { method: "POST" }));
     const end = seen.findLast((e) => e.type === "refresh");
     expect(end?.type === "refresh" && end.run.finished).toMatchObject({ ok: true, error: null });
+    expect(seen.findLast((e) => e.type === "scoring")).toMatchObject({ run: { finished: { outcome: "not_chosen" } } });
+    expect(((await (await app.request("/api/status")).json()) as Status).scoring).toMatchObject({ chosen: false, waiting: 1 });
   } finally {
     log.mockRestore();
   }

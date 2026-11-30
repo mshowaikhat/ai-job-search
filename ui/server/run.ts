@@ -113,6 +113,16 @@ export function describeScoring(runtime: Runtime | null, r: ScoreOutcome["report
   ];
 }
 
+// What a failed scoring run's error means for the user, so the UI can name a next step: the provider refused for
+// its usage limit, the run outlived its time limit, the CLI is missing, or anything else.
+export type ScoringProblem = "limit" | "timeout" | "not_installed" | "failed";
+export function scoringProblem(error: string): ScoringProblem {
+  if (/did not finish within/.test(error)) return "timeout";
+  if (/is not installed/.test(error)) return "not_installed";
+  if (/to retry the model provider|\b429\b|rate.?limit|quota|usage limit|free usage|insufficient|credit balance|max.?budget/i.test(error)) return "limit";
+  return "failed";
+}
+
 // After a refresh, by the same rule for the CLI and the UI: the AI scores the
 // waiting jobs when fewer than 15 wait; with more, the user starts the run.
 // `score` is injected so tests never call a paid runtime.

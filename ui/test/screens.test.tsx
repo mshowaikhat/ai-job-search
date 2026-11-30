@@ -33,7 +33,7 @@ const renderStatus = (lang: Lang, status: Status | null, failed = false) =>
       <RefreshStatus status={status} failed={failed} />
     </LangProvider>,
   );
-const status = (over: Partial<Status>): Status => ({ followedCompanies: 2, linkedin: false, newJobs: 0, lastRun: null, nextRun: null, refresh: null, ...over });
+const status = (over: Partial<Status>): Status => ({ followedCompanies: 2, linkedin: false, newJobs: 0, lastRun: null, nextRun: null, refresh: null, scoring: { chosen: true, waiting: 0, run: null }, ...over });
 const followed: Followed[] = [{ name: "Example Co", careersUrl: "https://jobs.example.com/careers", health: { state: "unchecked" }, readFrom: null }];
 // The words of a message around its {placeholders}.
 const words = (message: string) => message.split(/\{\w+\}/).map((part) => part.trim()).filter(Boolean);

@@ -243,15 +243,29 @@ const slashes = (p: string) => p.replaceAll("\\", "/");
 const isAbsolute = (p: string) => /^([a-z]:)?\//i.test(slashes(p));
 const key = (p: string) => posix.normalize(slashes(p)).replace(/\/$/, "").toLowerCase();
 
-export function readsOutside(lines: readonly Line[], cwd: string, root = cwd): string[] {
-  const inputs = lines.flatMap((l): Line[] => {
-    if (l.type === "tool_use" && READ_TOOLS.has(l.part?.tool)) return [l.part.state?.input ?? {}];
-    if (l.type === "assistant" && Array.isArray(l.message?.content)) {
-      return l.message.content.filter((c: Line) => c.type === "tool_use" && READ_TOOLS.has(c.name)).map((c: Line) => c.input ?? {});
-    }
+function readPaths(l: Line): string[] {
+  const inputs: Line[] =
+    l.type === "tool_use" && READ_TOOLS.has(l.part?.tool) ? [l.part.state?.input ?? {}]
+    : l.type === "assistant" && Array.isArray(l.message?.content)
+      ? l.message.content.filter((c: Line) => c.type === "tool_use" && READ_TOOLS.has(c.name)).map((c: Line) => c.input ?? {})
+      : [];
+  return inputs.flatMap((i) => [i.filePath, i.file_path, i.path, i.pattern].filter((p): p is string => typeof p === "string" && p !== ""));
+}
+
+// The batch's posting files (score.ts writes them as <n>.txt) that one raw event line shows the AI opening.
+export function postingsOpened(raw: string): string[] {
+  let line: Line;
+  try {
+    line = JSON.parse(raw);
+  } catch {
     return [];
-  });
-  const paths = inputs.flatMap((i) => [i.filePath, i.file_path, i.path, i.pattern].filter((p): p is string => typeof p === "string" && p !== ""));
+  }
+  if (typeof line !== "object" || line === null) return [];
+  return readPaths(line).filter((p) => /(^|[\\/])\d+\.txt$/.test(p));
+}
+
+export function readsOutside(lines: readonly Line[], cwd: string, root = cwd): string[] {
+  const paths = lines.flatMap(readPaths);
   const r = key(root);
   const inside = (p: string) => {
     const k = key(isAbsolute(p) ? p : `${slashes(cwd)}/${p}`);
