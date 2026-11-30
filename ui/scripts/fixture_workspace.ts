@@ -35,7 +35,7 @@ export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_CO
   const ws = workspace(repo);
   mkdirSync(join(repo, "profile"), { recursive: true });
   writeFileSync(ws.companies, JSON.stringify(followed, null, 2) + "\n");
-  writeFileSync(ws.prefs, JSON.stringify({ schedule: { days: ["sun", "mon", "tue", "wed", "thu"], at: "18:00" } }, null, 2) + "\n");
+  writeFileSync(ws.prefs, JSON.stringify({ schedule: { cadence: "weekdays", time: "18:00", notify: true } }, null, 2) + "\n");
   const store = open(ws.db, repo);
   for (let n = 1; n <= jobs; n++) upsertJob(store, fixtureJob(n));
   if (ranHoursAgo !== undefined) {
@@ -84,5 +84,7 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => []): ApiDe
     },
     discover: fakeDiscover,
     suggest: async () => [{ name: "Sample Bank", careersUrl: "https://careers.example.org", open: 4, matches: 2, checkedAt: new Date().toISOString() }],
+    // An installed task that runs in five hours.
+    nextRun: async () => new Date(Date.now() + 5 * 3_600_000).toISOString(),
   };
 }

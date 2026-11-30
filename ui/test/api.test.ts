@@ -82,6 +82,15 @@ test("status counts followed companies, new jobs that passed the filters, the la
   expect(body.refresh).toBeNull();
 });
 
+test("the next run comes from the scheduled task, and is null when none is installed", async () => {
+  const { ws, app } = setup();
+  const api = createApi(ws, { ...fakeDeps(), nextRun: async () => null });
+  cleanups.push(() => api.close());
+  const res = await createApp({ api: api.routes }).request("/api/status");
+  expect(((await res.json()) as Status).nextRun).toBeNull();
+  expect(((await (await app.request("/api/status")).json()) as Status).nextRun).not.toBeNull();
+});
+
 test("a broken follow list is refused with a code the UI words, not a crash", async () => {
   const { ws, json, post } = setup();
   await Bun.write(ws.companies, "[{ not json");

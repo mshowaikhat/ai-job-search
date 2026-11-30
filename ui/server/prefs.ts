@@ -1,5 +1,5 @@
-// The user's hard filters, read from profile/preferences.json. There is no
-// nationality field and there never will be: unknown fields are rejected.
+// The user's hard filters and refresh schedule, read from profile/preferences.json.
+// There is no nationality field and there never will be: unknown fields are rejected.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -25,14 +25,21 @@ export interface LinkedInSettings {
   locations: string[];
 }
 
-export const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
-export type Day = (typeof DAYS)[number];
+// How often a scheduled refresh runs. "weekdays" is the Saudi working week,
+// Sunday to Thursday; "weekly" runs on Thursday and its notification is a
+// digest of the week. The schedule exists only once the user installs it
+// (`bun run schedule install`); these settings say what it does.
+export const CADENCES = ["weekdays", "daily", "every_3_days", "weekly"] as const;
+export type Cadence = (typeof CADENCES)[number];
 
-// When refresh runs on its own, in local time. Off unless set: the user opts in.
+// A 24-hour local time, "HH:MM".
+export type TimeOfDay = string & { readonly __brand: "TimeOfDay" };
+
 export interface Schedule {
-  days: Day[];
-  // "HH:MM", 24-hour.
-  at: string;
+  cadence: Cadence;
+  time: TimeOfDay;
+  // False is "silent": runs raise no notification. The UI badge still counts new jobs.
+  notify: boolean;
 }
 
 export interface Preferences {
@@ -43,7 +50,7 @@ export interface Preferences {
   employmentTypes: EmploymentType[];
   excludeTitleTerms: string[];
   linkedin: LinkedInSettings;
-  schedule: Schedule | null;
+  schedule: Schedule;
 }
 
 export type ParsedPreferences = { ok: true; prefs: Preferences } | { ok: false; errors: string[] };
@@ -60,7 +67,7 @@ const defaults = (): Preferences => ({
     keywords: [],
     locations: ["Riyadh, Saudi Arabia", "Jeddah, Saudi Arabia", "Dammam, Saudi Arabia"],
   },
-  schedule: null,
+  schedule: { cadence: "weekdays", time: "18:00" as TimeOfDay, notify: true },
 });
 
 type Obj = Record<string, unknown>;
@@ -138,7 +145,7 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
     prefs.excludeTitleTerms = strings(raw.excludeTitleTerms, "excludeTitleTerms", errors);
   }
   if (raw.linkedin !== undefined) linkedin(raw.linkedin, prefs.linkedin, errors);
-  if (raw.schedule != null) prefs.schedule = schedule(raw.schedule, errors);
+  if (raw.schedule !== undefined) schedule(raw.schedule, prefs.schedule, errors);
   return errors.length ? { ok: false, errors } : { ok: true, prefs };
 }
 
@@ -161,32 +168,24 @@ function linkedin(v: unknown, into: LinkedInSettings, errors: string[]): void {
   }
 }
 
-function schedule(v: unknown, errors: string[]): Schedule | null {
+function schedule(v: unknown, into: Schedule, errors: string[]): void {
   if (!isObject(v)) {
-    errors.push(`schedule must be an object with days and at, such as {"days": ["sun", "mon"], "at": "18:00"}`);
-    return null;
+    errors.push("schedule must be an object with cadence, time and notify");
+    return;
   }
-  rejectUnknown(v, ["days", "at"], "schedule.", errors);
-  const before = errors.length;
-  const days = strings(v.days, "schedule.days", errors);
-  const bad = days.filter((d) => !DAYS.includes(d as Day));
-  if (bad.length) errors.push(`schedule.days has ${bad.map((d) => JSON.stringify(d)).join(", ")}; use ${DAYS.join(", ")}`);
-  else if (Array.isArray(v.days) && days.length === 0) errors.push("schedule.days must name at least one day");
-  if (typeof v.at !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v.at)) {
-    errors.push(`schedule.at must be a 24-hour time such as "18:00", got ${JSON.stringify(v.at)}`);
+  rejectUnknown(v, ["cadence", "time", "notify"], "schedule.", errors);
+  if (v.cadence !== undefined) {
+    if (CADENCES.includes(v.cadence as Cadence)) into.cadence = v.cadence as Cadence;
+    else errors.push(`schedule.cadence must be one of ${CADENCES.join(", ")}, got ${JSON.stringify(v.cadence)}`);
   }
-  return errors.length > before ? null : { days: DAYS.filter((d) => days.includes(d)), at: v.at as string };
-}
-
-// The next scheduled run after `now`, in the machine's local time.
-export function nextRun(schedule: Schedule | null, now: Date): Date | null {
-  if (!schedule) return null;
-  const [hours, minutes] = schedule.at.split(":").map(Number) as [number, number];
-  for (let ahead = 0; ahead <= 7; ahead++) {
-    const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + ahead, hours, minutes);
-    if (at > now && schedule.days.includes(DAYS[at.getDay()]!)) return at;
+  if (v.time !== undefined) {
+    if (typeof v.time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v.time)) into.time = v.time as TimeOfDay;
+    else errors.push(`schedule.time must be a 24-hour time such as "18:00", got ${JSON.stringify(v.time)}`);
   }
-  return null;
+  if (v.notify !== undefined) {
+    if (typeof v.notify === "boolean") into.notify = v.notify;
+    else errors.push(`schedule.notify must be true or false, got ${JSON.stringify(v.notify)}`);
+  }
 }
 
 // A missing file means no filtering.

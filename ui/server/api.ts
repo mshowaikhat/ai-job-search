@@ -9,9 +9,11 @@ import { followCompany, loadCompanies } from "./companies.ts";
 import { inboxCount, lastCheck, open, setCompanySource, type Store } from "./db/index.ts";
 import type { Method } from "./discover/ats.ts";
 import { nextStep, type DiscoverStart, type Discovery } from "./discover/discover.ts";
-import { loadPreferences, nextRun, type Preferences } from "./prefs.ts";
+import { runPowerShell } from "./powershell.ts";
+import { loadPreferences, type Preferences } from "./prefs.ts";
 import { refreshSource, type RunReport } from "./refresh.ts";
 import { discoverCompany, findSuggestions, planRefresh, RunError, type Planned } from "./run.ts";
+import { nextRun } from "./schedule.ts";
 import type { Suggestion } from "./suggest.ts";
 import { watchWorkspace, type Changed } from "./watch.ts";
 import type { Workspace } from "./workspace.ts";
@@ -36,7 +38,8 @@ export type Status = {
   // New jobs that passed the hard filters.
   newJobs: number;
   lastRun: { at: string; ok: boolean } | null;
-  // Null until the user sets a schedule.
+  // When the installed scheduled task runs next (ISO 8601); null when it is
+  // not installed.
   nextRun: string | null;
   // The running refresh, or the last one this server ran.
   refresh: RefreshRun | null;
@@ -54,10 +57,23 @@ export interface ApiDeps {
   plan(ws: Workspace): Planned;
   discover(start: DiscoverStart): Promise<Discovery>;
   suggest(ws: Workspace, prefs: Preferences): Promise<CompanySuggestion[]>;
+  // The scheduled task's next run as Windows has it, or null.
+  nextRun(): Promise<string | null>;
 }
 
 const SUGGESTIONS_SHOWN = 20;
 const PING_MS = 5000;
+// Asking Task Scheduler takes about a second, and the page re-reads status on
+// every file change during a refresh, so one answer serves a minute.
+const NEXT_RUN_TTL_MS = 60_000;
+
+function everyMinute(read: () => Promise<string | null>): () => Promise<string | null> {
+  let cached: { at: number; value: Promise<string | null> } | null = null;
+  return () => {
+    if (!cached || Date.now() - cached.at > NEXT_RUN_TTL_MS) cached = { at: Date.now(), value: read() };
+    return cached.value;
+  };
+}
 
 export const liveDeps: ApiDeps = {
   plan: (ws) => planRefresh(ws),
@@ -67,6 +83,8 @@ export const liveDeps: ApiDeps = {
     (await findSuggestions(ws, prefs, { roles: prefs.linkedin.keywords, excludeFollowed: true })).suggestions
       .slice(0, SUGGESTIONS_SHOWN)
       .map(({ evidence: _, ...s }) => s),
+  // No Task Scheduler (not Windows, or PowerShell failed) reads as not installed.
+  nextRun: everyMinute(() => nextRun(runPowerShell).catch(() => null)),
 };
 
 class Refused extends Error {
@@ -162,14 +180,15 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     throw err;
   });
 
-  app.get("/status", (c) => {
+  app.get("/status", async (c) => {
     const p = prefs();
+    const next = await deps.nextRun();
     return c.json<Status>({
       followedCompanies: followed().length,
       linkedin: p.linkedin.enabled,
       newJobs: inboxCount(db()),
       lastRun: lastCheck(db()),
-      nextRun: nextRun(p.schedule, new Date())?.toISOString() ?? null,
+      nextRun: next,
       refresh,
     });
   });

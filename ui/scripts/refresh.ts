@@ -1,4 +1,4 @@
-// bun run refresh [--days 7|14|30] [--source <name>] [--timeout <s>] [--db <path>] [--prefs <path>] [--companies <path>]
+// bun run refresh [--days 7|14|30] [--source <name>] [--timeout <s>] [--root <dir>] [--db <path>] [--prefs <path>] [--companies <path>] [--notify]
 //
 // Runs every installed job source in turn, stores what each found, and prints
 // one summary line per source. Each company in the follow list (--companies,
@@ -6,8 +6,15 @@
 // `company:<name>`, read the way careers discovery found, through its robots
 // override when it has one; they replace the ats-search portal's own pass over
 // that file. Exits 1 only when every source errored.
-import { resolve } from "node:path";
+//
+// --root is the folder whose profile/ and .agents/skills/ are used (the repo
+// by default). --notify is the scheduled run: it raises one Windows
+// notification when new jobs passed the filters, per the schedule in the
+// preferences, and appends its output to <root>/profile/schedule.log.
+import { appendFileSync, mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { findUi, newPassed, notifyRun, windowsToast } from "../server/notify.ts";
 import { DAY_OVERRIDES, refreshSource, type DaysOverride, type RunReport } from "../server/refresh.ts";
 import { planRefresh, RunError, type Planned } from "../server/run.ts";
 import { DEFAULT_TIMEOUT_S } from "../server/sources.ts";
@@ -23,23 +30,41 @@ function summary(r: RunReport): string[] {
   ];
 }
 
+// Set on a scheduled run, so a run that stops early still leaves a trace.
+let logFile: string | null = null;
+
 function fail(message: string): never {
   console.error(message);
+  if (logFile) appendFileSync(logFile, `${message}\n`);
   process.exit(1);
 }
 
 async function main(): Promise<void> {
-  const ws = workspace();
   const { values } = parseArgs({
     options: {
       days: { type: "string" },
       source: { type: "string" },
       timeout: { type: "string", default: String(DEFAULT_TIMEOUT_S) },
-      db: { type: "string", default: ws.db },
-      prefs: { type: "string", default: ws.prefs },
-      companies: { type: "string", default: ws.companies },
+      root: { type: "string" },
+      db: { type: "string" },
+      prefs: { type: "string" },
+      companies: { type: "string" },
+      notify: { type: "boolean", default: false },
     },
   });
+  const base = workspace(values.root === undefined ? undefined : resolve(values.root));
+  const ws = {
+    ...base,
+    db: resolve(values.db ?? base.db),
+    prefs: resolve(values.prefs ?? base.prefs),
+    companies: resolve(values.companies ?? base.companies),
+  };
+  const startedAt = new Date().toISOString();
+  if (values.notify) {
+    logFile = resolve(dirname(base.prefs), "schedule.log");
+    mkdirSync(dirname(logFile), { recursive: true });
+    appendFileSync(logFile, `--- scheduled refresh ${startedAt}\n`);
+  }
   const days = values.days === undefined ? undefined : (Number(values.days) as DaysOverride);
   if (days !== undefined && !DAY_OVERRIDES.includes(days)) fail(`--days must be one of ${DAY_OVERRIDES.join(", ")}`);
   const timeout = Number(values.timeout);
@@ -47,20 +72,25 @@ async function main(): Promise<void> {
 
   let plan: Planned;
   try {
-    plan = planRefresh({ ...ws, db: resolve(values.db), prefs: resolve(values.prefs), companies: resolve(values.companies) }, { only: values.source, timeoutS: timeout });
+    plan = planRefresh(ws, { only: values.source, timeoutS: timeout });
   } catch (err) {
     if (err instanceof RunError) fail(err.message);
     throw err;
   }
   const { store, prefs, sources } = plan;
-  let errors = 0;
+  const reports: RunReport[] = [];
+  const log = (line: string) => {
+    console.log(line);
+    if (logFile) appendFileSync(logFile, `${line}\n`);
+  };
   for (const source of sources) {
     const report = await refreshSource(store, source, prefs, { days });
-    if (report.outcome === "error") errors++;
-    for (const line of summary(report)) console.log(line);
+    reports.push(report);
+    for (const line of summary(report)) log(line);
   }
   store.db.close();
-  if (errors === sources.length) process.exit(1);
+  if (values.notify) log(await notifyRun(newPassed(reports), prefs.schedule, startedAt, { findUi, send: windowsToast() }));
+  if (reports.every((r) => r.outcome === "error")) process.exit(1);
 }
 
 await main();
