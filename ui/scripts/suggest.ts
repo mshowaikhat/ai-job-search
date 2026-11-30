@@ -3,39 +3,24 @@
 // Reads every seed company's board with the installed ats-search CLI and
 // prints the companies worth following, best first, one evidence line each.
 // `--root` is the repo whose .agents/skills/ats-search and profile/ are used.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { loadCompanies, type Company, type CompanyList } from "../server/follow.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import { DEFAULT_TIMEOUT_S, runSearch } from "../server/sources.ts";
 import { suggest, type Candidate } from "../server/suggest.ts";
 import { normalize } from "../server/text.ts";
-
-interface Company {
-  name: string;
-  aliases: string[];
-  careersUrl: string;
-}
 
 function fail(message: string): never {
   console.error(message);
   process.exit(1);
 }
 
-// The followed_companies.json shape: `[{ name, aliases?, careers_url }]`.
-function readCompanies(path: string): Company[] {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(readFileSync(path, "utf8").replace(/^﻿/, ""));
-  } catch (err) {
-    fail(`cannot read ${path}: ${(err as Error).message}`);
-  }
-  if (!Array.isArray(raw)) fail(`${path} must be a list of companies`);
-  return raw.map((c, i) => {
-    if (typeof c?.name !== "string" || typeof c?.careers_url !== "string") fail(`${path}[${i}] needs a name and a careers_url`);
-    const aliases = Array.isArray(c.aliases) ? c.aliases.filter((a: unknown): a is string => typeof a === "string") : [];
-    return { name: c.name, aliases, careersUrl: c.careers_url };
-  });
+function readCompanies(path: string, list: CompanyList): Company[] {
+  const parsed = loadCompanies(path, list);
+  if (!parsed.ok) fail(parsed.errors.join("\n"));
+  return parsed.companies;
 }
 
 // One company is followed when its board URL or any of its names matches.
@@ -64,10 +49,10 @@ async function main(): Promise<void> {
   const prefs = loadPreferences(join(root, "profile", "preferences.json"));
   if (!prefs.ok) fail(`cannot use preferences:\n${prefs.errors.map((e) => `  ${e}`).join("\n")}`);
 
-  let companies = readCompanies(resolve(values.seed));
+  let companies = readCompanies(resolve(values.seed), "seed");
   if (values["exclude-followed"]) {
     const path = join(root, "profile", "followed_companies.json");
-    const followed = existsSync(path) ? readCompanies(path) : [];
+    const followed = existsSync(path) ? readCompanies(path, "followed") : [];
     companies = companies.filter((c) => !isFollowed(c, followed));
   }
 
