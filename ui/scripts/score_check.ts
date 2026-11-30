@@ -4,15 +4,17 @@
 // runtime. It runs in a throwaway copy of this checkout's HEAD whose candidate
 // profile is a fixture, so no real profile is read. Prints the recorded run
 // and each job, and exits 1 unless the run succeeded, every job has a score,
-// band, reasons and summary, and every title is stored unchanged. --events
-// saves the runtime's raw JSON events, one per line. The runtime and model
-// have no default: a check that pays for a run names what it pays for.
+// band, reasons and summary, every title is stored unchanged, and no read
+// tool opened a file outside the copy. --events saves the runtime's raw JSON
+// events, one per line. The runtime and model have no default: a check that
+// pays for a run names what it pays for.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { scoringChoice } from "../server/prefs.ts";
+import { readsOutside } from "../server/scoring/runtimes.ts";
 
 const REPO_ROOT = join(import.meta.dir, "..", "..");
 const FIXTURES = join(import.meta.dir, "..", "test", "fixtures", "scoring");
@@ -40,7 +42,14 @@ if (!choice) {
   process.exit(1);
 }
 
-const copy = mkdtempSync(join(tmpdir(), "ksa-score-check-"));
+// The check's root holds the copy and, beside it, scoring's batch directory
+// (posting_guard refuses to write inside a repo), so every read the run may
+// make is under the root.
+const root = mkdtempSync(join(tmpdir(), "ksa-score-check-"));
+const copy = join(root, "repo");
+const tmp = join(root, "tmp");
+mkdirSync(copy);
+mkdirSync(tmp);
 let failed = false;
 try {
   sh("git", ["archive", "--format=tar", "-o", join(copy, "head.tar"), "HEAD"], REPO_ROOT);
@@ -51,6 +60,8 @@ try {
   const evaluation = join(copy, SKILL, "04-job-evaluation.md");
   writeFileSync(evaluation, Object.entries(fill).reduce((text, [k, v]) => text.replaceAll(k, v), readFileSync(evaluation, "utf8")));
 
+  for (const k of ["TEMP", "TMP", "TMPDIR"]) process.env[k] = tmp;
+
   // The copy's own modules, so the runtime runs with the copy as its working directory.
   const db = await import(join(copy, "ui", "server", "db", "index.ts"));
   const { score, describeScoring: describe } = await import(join(copy, "ui", "server", "run.ts"));
@@ -58,10 +69,20 @@ try {
   const jobs = JSON.parse(readFileSync(join(FIXTURES, "jobs.json"), "utf8")) as { title: string }[];
   const ids: string[] = jobs.map((j) => db.upsertJob(store, j).id);
 
-  const events = values.events;
-  const onEvent = events ? (line: string) => appendFileSync(events, line + "\n") : undefined;
+  const seen: Record<string, unknown>[] = [];
+  const onEvent = (line: string) => {
+    if (values.events) appendFileSync(values.events, line + "\n");
+    try {
+      seen.push(JSON.parse(line));
+    } catch {}
+  };
   const { runtime, report } = await score(store, choice, { lang: values.lang, onEvent });
   for (const line of describe(runtime, report)) console.log(line);
+  const leaks = readsOutside(seen, copy, root);
+  if (leaks.length) {
+    failed = true;
+    console.log(`the runtime read outside the check's copy:\n${leaks.map((p) => `  ${p}`).join("\n")}`);
+  }
   console.log(JSON.stringify(db.scoreRuns(store), null, 2));
   ids.forEach((id, i) => {
     const job = db.getJob(store, id);
@@ -74,8 +95,8 @@ try {
   store.db.close();
   if (report.outcome !== "ok") failed = true;
 } finally {
-  if (values.keep) console.log(`kept ${copy}`);
-  else rmSync(copy, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); // a just-exited child can hold a file on Windows
+  if (values.keep) console.log(`kept ${root}`);
+  else rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); // a just-exited child can hold a file on Windows
 }
 console.log(failed ? "score check: FAILED" : "score check: passed");
 process.exit(failed ? 1 : 0);

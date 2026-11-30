@@ -2,7 +2,7 @@
 // runner starts its CLI, streams its JSON events to `onEvent`, and returns the
 // final answer with what the CLI reported about model, cost and tokens.
 import { spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import type { Gate, Runner, Usage } from "./score.ts";
 
 export const RUNTIMES = ["claude", "opencode"] as const;
@@ -26,13 +26,20 @@ export const isInstalled = (r: Runtime) => Bun.which(r) !== null;
 
 type Line = Record<string, any>;
 
+// A CLI's environment. `opencode run` tells the model PWD as its working
+// directory, not its real cwd, so an inherited PWD (the shell's folder) would
+// point the prompt's relative paths at another checkout's profile.
+export const cliEnv = (extra: Record<string, string> = {}): Record<string, string | undefined> => ({
+  ...process.env, ...extra, PWD: REPO_ROOT,
+});
+
 // Reads a CLI's JSON-lines stdout. Lines that are not JSON are passed to
 // onEvent and otherwise ignored.
 async function run(cmd: string[], opts: { stdin?: string; env?: Record<string, string>; onEvent?: (l: string) => void }): Promise<{ lines: Line[]; code: number; stderr: string }> {
   const exe = Bun.which(cmd[0]!) ?? cmd[0]!;
   const proc = Bun.spawn([exe, ...cmd.slice(1)], {
     cwd: REPO_ROOT, stdin: opts.stdin === undefined ? "ignore" : new Blob([opts.stdin]), stdout: "pipe", stderr: "pipe",
-    env: { ...process.env, ...opts.env }, timeout: TIMEOUT_MS,
+    env: cliEnv(opts.env), timeout: TIMEOUT_MS,
   });
   const stderr = new Response(proc.stderr).text();
   const lines: Line[] = [];
@@ -147,7 +154,32 @@ export function opencodeRunner(): Runner {
   };
 }
 
-export const runnerFor = (runtime: Runtime): Runner => (runtime === "claude" ? claudeRunner() : opencodeRunner());
+// The paths a run's read tools opened outside `root`, from its JSON events:
+// opencode's tool_use parts and claude's tool_use blocks, subagents'
+// included. A relative path counts from the CLI's `cwd`.
+const READ_TOOLS = new Set(["read", "glob", "grep", "list", "Read", "Glob", "Grep", "LS"]);
+const slashes = (p: string) => p.replaceAll("\\", "/");
+const isAbsolute = (p: string) => /^([a-z]:)?\//i.test(slashes(p));
+const key = (p: string) => posix.normalize(slashes(p)).replace(/\/$/, "").toLowerCase();
+
+export function readsOutside(lines: readonly Line[], cwd: string, root = cwd): string[] {
+  const inputs = lines.flatMap((l): Line[] => {
+    if (l.type === "tool_use" && READ_TOOLS.has(l.part?.tool)) return [l.part.state?.input ?? {}];
+    if (l.type === "assistant" && Array.isArray(l.message?.content)) {
+      return l.message.content.filter((c: Line) => c.type === "tool_use" && READ_TOOLS.has(c.name)).map((c: Line) => c.input ?? {});
+    }
+    return [];
+  });
+  const paths = inputs.flatMap((i) => [i.filePath, i.file_path, i.path, i.pattern].filter((p): p is string => typeof p === "string" && p !== ""));
+  const r = key(root);
+  const inside = (p: string) => {
+    const k = key(isAbsolute(p) ? p : `${slashes(cwd)}/${p}`);
+    return k === r || k.startsWith(`${r}/`);
+  };
+  return [...new Set(paths.filter((p) => !inside(p)))];
+}
+
+export const runnerFor =(runtime: Runtime): Runner => (runtime === "claude" ? claudeRunner() : opencodeRunner());
 
 // tools/posting_guard.py over stored posting text. Exit 1 is a body with no
 // posting text; exit 2 means the gate did not run, which fails the run.

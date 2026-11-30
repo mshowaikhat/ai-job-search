@@ -6,7 +6,7 @@ import {
   getJob, getScore, getStatus, open, saveScores, scoreRuns, setFilterResult, skip, unscoredJobs, upsertJob, type JobInput, type Store,
 } from "../server/db/index.ts";
 import {
-  claudeArgs, opencodeArgs, opencodeConfig, OPENCODE_COMMAND, parseOpencode, postingGuard,
+  claudeArgs, cliEnv, opencodeArgs, opencodeConfig, OPENCODE_COMMAND, parseOpencode, postingGuard, readsOutside,
 } from "../server/scoring/runtimes.ts";
 import {
   applyRules, AUTO_LIMIT, bandOf, overall, parseAnswer, scoreJobs, trigger, WEIGHTS, type Gate, type Lang, type Runner,
@@ -223,6 +223,37 @@ test("claude gets the chosen model, and --effort only when an effort is chosen",
   const plain = claudeArgs("C:\\Temp\\batch", "sonnet", null);
   expect(plain).toContain("sonnet");
   expect(plain).not.toContain("--effort");
+});
+
+// Recorded from a live opencode score:check whose inherited PWD named the
+// checkout: the model read the checkout's profile instead of the copy's.
+test("a read outside the copy is caught in a run's events, for both runtimes", () => {
+  expect(readsOutside(lines("opencode-reads.jsonl"), "C:\\COPY")).toEqual([
+    "C:\\CHECKOUT\\.claude\\commands\\rank.md",
+    "C:\\CHECKOUT\\.claude\\skills\\job-application-assistant\\04-job-evaluation.md",
+    "C:\\CHECKOUT\\.claude\\skills\\job-application-assistant\\01-candidate-profile.md",
+  ]);
+  const claude = (input: object, name = "Read") => ({ type: "assistant", message: { content: [{ type: "tool_use", name, input }] } });
+  expect(readsOutside([
+    claude({ file_path: "C:/copy/.claude/commands/rank.md" }),
+    claude({ file_path: ".claude/skills/job-application-assistant/01-candidate-profile.md" }),
+    claude({ file_path: "../profile/CLAUDE.md" }),
+    claude({ pattern: "C:\\COPY\\..\\CHECKOUT\\**\\*.md" }, "Glob"),
+    claude({ command: "cat /etc/hosts" }, "Bash"),
+  ], "C:\\COPY")).toEqual(["../profile/CLAUDE.md", "C:\\COPY\\..\\CHECKOUT\\**\\*.md"]);
+  // score:check's layout: the CLI runs in root/repo and the batch sits in root/tmp.
+  expect(readsOutside([claude({ file_path: "../tmp/ksa-score-1/batch.json" }), claude({ file_path: "../../x" })], "C:/ROOT/repo", "C:/ROOT"))
+    .toEqual(["../../x"]);
+});
+
+test("a runtime's working directory is the one scoring runs it in, whatever PWD the shell left", () => {
+  const before = process.env.PWD;
+  process.env.PWD = "C:\\some\\other\\checkout";
+  try {
+    expect(cliEnv({ X: "1" })).toMatchObject({ X: "1", PWD: join(import.meta.dir, "..", "..") });
+  } finally {
+    process.env.PWD = before;
+  }
 });
 
 test("opencode gets the chosen model, and --variant only when an effort is chosen", () => {
