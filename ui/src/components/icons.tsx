@@ -93,7 +93,7 @@ export const ICONS = {
   back: { mirror: true, body: <path d="M15 5l-7 7 7 7" /> },
   // Company health: a solid dot for working, a warning triangle for needs a look, a crossed circle for can't reach,
   // a clock for not checked yet. Each always sits beside its word.
-  dot: { mirror: false, body: <circle cx="12" cy="12" r="5" fill="currentColor" stroke="none" /> },
+  dot: { mirror: false, body: <circle cx="12" cy="12" r="6" fill="currentColor" stroke="none" /> },
   warning: {
     mirror: false,
     body: (

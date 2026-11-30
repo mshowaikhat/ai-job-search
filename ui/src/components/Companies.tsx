@@ -18,7 +18,8 @@ import { Icon, type IconName } from "./icons.tsx";
 import { Empty, Loading, Unreachable } from "./states.tsx";
 
 // A card is content, so it stays solid: one surface, a hairline edge, the content corner.
-const CARD = "rounded-group border border-border bg-surface";
+// min-w-0: a grid item is otherwise as wide as its longest unbroken line, and a long link would widen the column.
+const CARD = "min-w-0 rounded-group border border-border bg-surface";
 const HEADING = "text-section font-semibold";
 
 type Health = Followed["health"];
@@ -132,7 +133,7 @@ function Monogram({ name, small = false }: { name: string; small?: boolean }) {
   return (
     <span
       aria-hidden="true"
-      className={`flex shrink-0 items-center justify-center rounded-tile bg-fill leading-none font-semibold ${small ? "size-10 text-body" : "size-12 text-row"}`}
+      className={`flex shrink-0 items-center justify-center rounded-tile bg-fill font-semibold ${small ? "size-10 text-body" : "size-12 text-row"}`}
     >
       {[...name][0]}
     </span>
