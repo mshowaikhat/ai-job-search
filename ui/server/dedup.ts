@@ -116,8 +116,18 @@ function likely(a: DedupJob, b: DedupJob): boolean {
   return sameLocation(a.location, b.location);
 }
 
+// The employer board a certain key's ID comes from, or null for a URL or
+// LinkedIn key. A board gives each posting its own ID, so two IDs from one
+// board are two postings however alike they read. LinkedIn is left out
+// because one job is often posted there more than once.
+function board(key: string): string | null {
+  const m = /^([a-z]+):(?:(.*)\/)?[^/]+$/.exec(key);
+  return m && m[1] !== "url" && m[1] !== "linkedin" ? `${m[1]}:${m[2] ?? ""}` : null;
+}
+
 // Pairs [a, b] (a < b) at the same company, after aliases, that may be one
-// posting. Certain duplicates and pairs the user already answered are left out.
+// posting. Certain duplicates, two postings from one employer board and pairs
+// the user already answered are left out.
 export function likelyDuplicates(jobs: readonly DedupJob[], aliases: readonly CompanyAlias[], answered: readonly Pair[] = []): Pair[] {
   const name = (text: string) => tokens(text).join(" ");
   const canonical = new Map(aliases.map(({ company, alias }) => [name(alias), name(company)]));
@@ -137,6 +147,7 @@ export function likelyDuplicates(jobs: readonly DedupJob[], aliases: readonly Co
       for (let j = i + 1; j < group.length; j++) {
         const [a, b] = group[i]!.id < group[j]!.id ? [group[i]!, group[j]!] : [group[j]!, group[i]!];
         if (done.has(`${a.id}\n${b.id}`) || keys.get(a.id) === keys.get(b.id)) continue;
+        if (board(a.id) !== null && board(a.id) === board(b.id)) continue;
         if (likely(a, b)) pairs.push([a.id, b.id]);
       }
     }

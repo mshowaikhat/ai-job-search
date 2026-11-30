@@ -83,3 +83,16 @@ test("an answered pair is recorded and not resurfaced", () => {
   expect(answeredPairs(store)).toEqual([[a, b]]);
   store.db.close();
 });
+
+test("two IDs from one employer board are two postings, while LinkedIn and URL keys can still pair", () => {
+  const job = (id: string): DedupJob => ({ id, url: `https://example.com/${encodeURIComponent(id)}`, company: "Tabby", title: "Risk Analyst", location: "Remote" });
+  const boards = [job("pinpoint:tabby/aa11"), job("pinpoint:tabby/bb22"), job("greenhouse:1001"), job("greenhouse:1002")];
+  expect(likelyDuplicates(boards, [])).toEqual([
+    ["greenhouse:1001", "pinpoint:tabby/aa11"],
+    ["greenhouse:1001", "pinpoint:tabby/bb22"],
+    ["greenhouse:1002", "pinpoint:tabby/aa11"],
+    ["greenhouse:1002", "pinpoint:tabby/bb22"],
+  ]);
+  const elsewhere = [job("linkedin:1"), job("linkedin:2"), job("url:https://a.sa/1"), job("url:https://a.sa/2")];
+  expect(likelyDuplicates(elsewhere, [])).toHaveLength(6);
+});

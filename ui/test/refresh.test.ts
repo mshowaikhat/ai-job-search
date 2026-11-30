@@ -116,7 +116,7 @@ test("one title at one company posted in two cities is two new jobs", async () =
   const store = open(":memory:");
   const city = (n: number, location: string) => posting(n, { company: "Delivery Hero", title: "Sales Executive", location });
   const report = await refreshSource(store, scripted([ok([city(1, "Riyadh"), city(2, "Dhahran")])]), NO_FILTERS);
-  expect(report).toMatchObject({ outcome: "ok", fetched: 2, new: 2, merged: 0 });
+  expect(report).toMatchObject({ outcome: "ok", fetched: 2, new: 2, merged: 0, likelyPairs: 0 });
   expect(jobCount(store)).toBe(2);
 });
 
