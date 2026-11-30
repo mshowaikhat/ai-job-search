@@ -8,6 +8,8 @@ const EXAMPLE = join(import.meta.dir, "../followed_companies.example.json");
 const TAMARA = "https://job-boards.eu.greenhouse.io/tamara";
 const FOODICS = "https://apply.workable.com/foodics/";
 const LEVER = "https://jobs.lever.co/acme";
+const DELIVERY_HERO = "https://jobs.smartrecruiters.com/DeliveryHero";
+const TABBY = "https://tabby.pinpointhq.com/";
 
 const dirs: string[] = [];
 function tempDir(): string {
@@ -30,19 +32,29 @@ describe("search end to end over saved board responses", () => {
     const out = parseJSON<Output>(result);
     expect(result.stderr).toBe("");
     expect(requests.sort()).toEqual([
+      "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings?limit=100&offset=0",
+      "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings?limit=100&offset=3",
       "https://apply.workable.com/api/v1/widget/accounts/foodics?details=true",
       "https://boards-api.greenhouse.io/v1/boards/tamara/jobs?content=true",
+      "https://tabby.pinpointhq.com/postings.json",
     ]);
     expect(out.meta.companies).toEqual([
       { company: "Tamara", vendor: "greenhouse", board: "tamara", status: "ok", count: 4 },
       { company: "Foodics", vendor: "workable", board: "foodics", status: "ok", count: 3 },
+      { company: "Delivery Hero", vendor: "smartrecruiters", board: "DeliveryHero", status: "ok", count: 5 },
+      { company: "Tabby", vendor: "pinpoint", board: "tabby", status: "ok", count: 3 },
     ] as never);
-    // Newest first; Dubai, Abu Dhabi and Cairo postings are filtered out.
+    // Newest first, undated (Pinpoint) last; Dubai, Abu Dhabi, Cairo, Barcelona and Singapore are filtered out.
     expect(out.results.map((r) => r.id)).toEqual([
       "greenhouse:tamara:5047640101",
+      "smartrecruiters:DeliveryHero:744000163825005",
+      "smartrecruiters:DeliveryHero:744000163661139",
+      "smartrecruiters:DeliveryHero:744000163220429",
       "workable:foodics:FB74E1BE9C",
       "workable:foodics:C479F570CF",
       "greenhouse:tamara:4997585101",
+      "pinpoint:tabby:541833",
+      "pinpoint:tabby:574593",
     ]);
     expect(out.results[0]).toEqual({
       id: "greenhouse:tamara:5047640101",
@@ -107,6 +119,46 @@ describe("search end to end over saved board responses", () => {
   });
 });
 
+describe("SmartRecruiters and Pinpoint boards end to end", () => {
+  test("SmartRecruiters is read page by page until totalFound", async () => {
+    const { result, requests } = await runWithBoards(["search", "--company", DELIVERY_HERO, "--location", "any"]);
+    const out = parseJSON<Output>(result);
+    expect(requests).toEqual([
+      "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings?limit=100&offset=0",
+      "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings?limit=100&offset=3",
+    ]);
+    expect(out.meta.companies[0]).toMatchObject({ vendor: "smartrecruiters", board: "DeliveryHero", status: "ok", count: 5 });
+    expect(out.results.map((r) => r.location)).toEqual([
+      "Barcelona, Spain",
+      "Riyadh, Saudi Arabia",
+      "Vienna, Austria (remote)",
+      "Singapore",
+      "Jeddah, Saudi Arabia",
+    ]);
+  });
+
+  test("Pinpoint keeps Riyadh and remote postings by default", async () => {
+    const { result } = await runWithBoards(["search", "--company", TABBY, "--format", "table"]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("Senior Analyst, Vendor Management");
+    expect(result.stdout).toContain("Belgrade, Remote");
+    expect(result.stdout).not.toContain("Dubai");
+  });
+
+  test("a 404 from either vendor is board_not_found", async () => {
+    const srGone = "https://api.smartrecruiters.com/v1/companies/Gone/postings?limit=100&offset=0";
+    const ppGone = "https://gone.pinpointhq.com/postings.json";
+    const { result } = await runWithBoards(
+      ["search", "--company", "https://jobs.smartrecruiters.com/Gone", "--company", "https://gone.pinpointhq.com/", "--company", TABBY],
+      { status: { [srGone]: 404, [ppGone]: 404 } },
+    );
+    expect(parseJSON<Output>(result).meta.companies.slice(0, 2)).toEqual([
+      { company: "https://jobs.smartrecruiters.com/Gone", vendor: "smartrecruiters", board: "Gone", status: "board_not_found" },
+      { company: "https://gone.pinpointhq.com/", vendor: "pinpoint", board: "gone", status: "board_not_found" },
+    ] as never);
+  });
+});
+
 describe("detail end to end", () => {
   test("Greenhouse detail calls the single-job endpoint", async () => {
     const { result, requests } = await runWithBoards(["detail", "greenhouse:tamara:5047640101"]);
@@ -121,6 +173,23 @@ describe("detail end to end", () => {
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toStartWith("Junior AI Forward Engineer, Foodics Online\nFoodics · Amman, Jordan (remote)");
     expect(result.stdout).toContain("URL: https://apply.workable.com/foodics/j/C479F570CF/");
+  });
+
+  test("SmartRecruiters detail calls the single-posting endpoint", async () => {
+    const { result, requests } = await runWithBoards(["detail", "smartrecruiters:DeliveryHero:744000163825005", "--format", "plain"]);
+    expect(result.exitCode).toBe(0);
+    expect(requests).toEqual(["https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings/744000163825005"]);
+    expect(result.stdout).toStartWith("Marketing Communications Specialist\nDelivery Hero · Riyadh, Saudi Arabia · 2026-11-26");
+    expect(result.stdout).toContain("Job Description\nMarketing Communication");
+    expect(result.stdout).toContain("URL: https://jobs.smartrecruiters.com/DeliveryHero/744000163825005-marketing-communications-specialist");
+  });
+
+  test("Pinpoint detail finds the posting in the feed", async () => {
+    const { result, requests } = await runWithBoards(["detail", "pinpoint:tabby:541833"]);
+    const job = parseJSON<{ title: string; url: string; description: string }>(result);
+    expect(requests).toEqual(["https://tabby.pinpointhq.com/postings.json"]);
+    expect(job.title).toBe("Senior Analyst, Vendor Management");
+    expect(job.url).toBe("https://tabby.pinpointhq.com/en/postings/c68f0e5e-0f9d-4700-a940-68897bb4ce9c");
   });
 
   test("an unknown posting exits 1 with NOT_FOUND", async () => {

@@ -4,9 +4,9 @@ version: 1.0.0
 description: >
   Use this skill to read the careers pages of the companies the user follows, in
   Saudi Arabia (KSA) and the GCC, straight from their applicant tracking system
-  (Greenhouse, Workable). Invoke for open roles at a followed company, new
-  postings on a company's own job board, or the full text of one of those
-  postings. Trigger phrases: jobs at <company>, is <company> hiring, open roles
+  (Greenhouse, Workable, SmartRecruiters, Pinpoint). Invoke for open roles at a
+  followed company, new postings on a company's own job board, or the full text
+  of one of those postings. Trigger phrases: jobs at <company>, is <company> hiring, open roles
   at the companies I follow, company careers page, followed companies, Saudi
   jobs, Riyadh jobs, Jeddah jobs, وظائف, وظائف شاغرة, وظائف في الرياض, وظائف في
   السعودية, هل تقوم <الشركة> بالتوظيف, فرص عمل.
@@ -18,11 +18,22 @@ allowed-tools: Bash(bun run .agents/skills/ats-search/cli/src/cli.ts *)
 
 Reads the public job boards of the companies you follow, through each company's
 applicant tracking system (ATS). One reader per ATS vendor lives in
-`cli/src/readers/`; this version ships **Greenhouse** and **Workable**. No
-authentication, no API key and **zero runtime dependencies**: it runs with `bun`.
+`cli/src/readers/`; this version ships **Greenhouse**, **Workable**,
+**SmartRecruiters** and **Pinpoint**. No authentication, no API key and **zero
+runtime dependencies**: it runs with `bun`.
 
 Unlike a job-board search, this reads every posting a followed company publishes and
-filters client-side, so a run costs one request per company, whatever the query.
+filters client-side, so a run costs one request per company, whatever the query
+(SmartRecruiters: one per 100 postings).
+
+## ⚠️ SmartRecruiters: personal use only
+
+SmartRecruiters documents its Posting API as public and it answers without credentials,
+but `robots.txt` on `api.smartrecruiters.com` disallows every path for every crawler
+except LinkedInBot. Read SmartRecruiters boards for your own job search only: follow a
+few companies, keep runs occasional, and do not use this for bulk or commercial
+collection. You are responsible for how you use it. To stop reading SmartRecruiters
+entirely, remove its entries from `profile/followed_companies.json`.
 
 ## Setup: the companies you follow
 
@@ -32,7 +43,9 @@ from (the repo root, when `/scrape` runs it):
 ```json
 [
   { "name": "Tamara", "aliases": ["تمارا"], "careers_url": "https://job-boards.eu.greenhouse.io/tamara" },
-  { "name": "Foodics", "careers_url": "https://apply.workable.com/foodics/" }
+  { "name": "Foodics", "careers_url": "https://apply.workable.com/foodics/" },
+  { "name": "Delivery Hero", "aliases": ["HungerStation", "هنقرستيشن"], "careers_url": "https://jobs.smartrecruiters.com/DeliveryHero" },
+  { "name": "Tabby", "aliases": ["تابي"], "careers_url": "https://tabby.pinpointhq.com/" }
 ]
 ```
 
@@ -89,6 +102,9 @@ bun run .agents/skills/ats-search/cli/src/cli.ts search -q "sales" -l "Jeddah" -
 # One company's board, every location
 bun run .agents/skills/ats-search/cli/src/cli.ts search --company https://apply.workable.com/foodics/ --location any --format table
 
+# HungerStation roles: they sit on Delivery Hero's SmartRecruiters board
+bun run .agents/skills/ats-search/cli/src/cli.ts search --company https://jobs.smartrecruiters.com/DeliveryHero --format table
+
 # Full text of one posting
 bun run .agents/skills/ats-search/cli/src/cli.ts detail greenhouse:tamara:5047640101 --format plain
 ```
@@ -114,11 +130,24 @@ failed to load.
 
 ## Notes
 
-- Data comes from Greenhouse's public Job Board API and Workable's public careers
-  widget; both serve these paths to any client and neither needs credentials. See
-  `url-reference.md`.
-- Every followed company costs one request per search; up to 4 boards are read at once.
-  The CLI retries 429/5xx with exponential backoff.
+- Data comes from Greenhouse's public Job Board API, Workable's public careers widget,
+  SmartRecruiters' public Posting API and Pinpoint's careers-site `postings.json` feed;
+  none needs credentials. See `url-reference.md`, and the SmartRecruiters warning above.
+- Every followed company costs one request per search, except SmartRecruiters, which
+  pages 100 postings per request (Delivery Hero: 9 requests for ~800 postings). Up to 4
+  boards are read at once. The CLI retries 429/5xx with exponential backoff.
+- SmartRecruiters company identifiers are case-insensitive. An identifier that does not
+  exist answers with an empty board, not a 404, so a typo shows as `ok` with `count: 0`.
+  HungerStation has no SmartRecruiters company of its own: its Saudi postings are on
+  Delivery Hero's board (`DeliveryHero`), which also carries every other Delivery Hero
+  brand worldwide. The default location filter keeps the Saudi ones.
+- SmartRecruiters' `location.remote` sets `remote` and appends `(remote)`, as Workable's
+  `telecommuting` does. Its list pages carry no description, so `detail` calls the
+  single-posting endpoint.
+- Pinpoint's feed has no publish date: Pinpoint postings have `date: null`, sort after
+  dated ones, and always pass `--jobage`. It has no company name either, so `company` is
+  `null` unless the followed entry has a `name`. The feed lists a role once per location,
+  so a role open in several remote countries shows as several postings.
 - Greenhouse's `content` field is entity-escaped HTML; the reader decodes it once before
   stripping tags. Greenhouse has no employment type field, so it is always `null`.
 - Workable's `telecommuting` flag sets `remote` and appends `(remote)` to the location.

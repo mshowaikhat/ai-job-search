@@ -7,5 +7,15 @@
   {
     "name": "Foodics",
     "careers_url": "https://apply.workable.com/foodics/"
+  },
+  {
+    "name": "Delivery Hero",
+    "aliases": ["HungerStation", "هنقرستيشن"],
+    "careers_url": "https://jobs.smartrecruiters.com/DeliveryHero"
+  },
+  {
+    "name": "Tabby",
+    "aliases": ["تابي"],
+    "careers_url": "https://tabby.pinpointhq.com/"
   }
 ]

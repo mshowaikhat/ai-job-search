@@ -33,6 +33,10 @@ export const BOARD_FIXTURES: Record<string, string> = {
   "https://boards-api.greenhouse.io/v1/boards/tamara/jobs?content=true": "greenhouse-tamara-jobs.json",
   "https://boards-api.greenhouse.io/v1/boards/tamara/jobs/5047640101": "greenhouse-tamara-job.json",
   "https://apply.workable.com/api/v1/widget/accounts/foodics?details=true": "workable-foodics.json",
+  "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings?limit=100&offset=0": "smartrecruiters-deliveryhero-page1.json",
+  "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings?limit=100&offset=3": "smartrecruiters-deliveryhero-page2.json",
+  "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings/744000163825005": "smartrecruiters-deliveryhero-job.json",
+  "https://tabby.pinpointhq.com/postings.json": "pinpoint-tabby.json",
 };
 
 /**

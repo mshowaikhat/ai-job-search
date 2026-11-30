@@ -1,8 +1,8 @@
 # ats-search-cli
 
 Reads the public job boards of the companies you follow, one reader per applicant
-tracking system: Greenhouse and Workable. Zero runtime dependencies; `bun install`
-only pulls dev types for `typecheck`.
+tracking system: Greenhouse, Workable, SmartRecruiters and Pinpoint. Zero runtime
+dependencies; `bun install` only pulls dev types for `typecheck`.
 
 ```bash
 bun install
