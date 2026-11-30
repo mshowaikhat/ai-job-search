@@ -170,7 +170,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       followedCompanies: followed().length,
       linkedin: p.linkedin.enabled,
       newJobs: inboxCount(db()),
-      lastRun: lastCheck(db()),
+      lastRun: lastCheck(db(), refresh && !refresh.finished ? refresh.startedAt : undefined),
       nextRun: nextRun(p.schedule, new Date())?.toISOString() ?? null,
       refresh,
     });

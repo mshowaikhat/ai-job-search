@@ -175,6 +175,20 @@ test("a refresh streams each source's progress, then its end, and stores what it
   expect(status.refresh?.id).toBe(started!.id);
 });
 
+test("while a refresh runs, the last check is still the one that ended before it", async () => {
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  const quick: Source = { name: "company:Example Co", run: async () => ({ kind: "ok", postings: [] }) };
+  const waits: Source = { name: "company:Sample Health", run: async () => (await gate, { kind: "ok", postings: [] }) };
+  const { app, json, post } = setup({ ranHoursAgo: 2 }, () => [quick, waits]);
+  await events(app, (e) => e.type === "refresh" && e.run.sources[0]?.state === "done", () => post("/refresh"));
+  const during = (await json<Status>("/status")).body;
+  expect(Date.now() - Date.parse(during.lastRun!.at)).toBeGreaterThan(3_500_000);
+  await events(app, (e) => e.type === "refresh" && e.run.finished !== null, release);
+  const after = (await json<Status>("/status")).body;
+  expect(Date.now() - Date.parse(after.lastRun!.at)).toBeLessThan(60_000);
+});
+
 test("a refresh asked for while one runs joins it, and one with every source failing ends not ok", async () => {
   let release = () => {};
   const gate = new Promise<void>((r) => (release = r));
