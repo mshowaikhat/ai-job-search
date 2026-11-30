@@ -282,6 +282,11 @@ class StagedContentTests(PrivacyRepoFixture):
 
         self.assert_passes()
 
+    def test_removing_a_profile_file_from_the_index_is_refused(self):
+        git(self.clone, "rm", "-q", "--cached", "--sparse", "--", "CLAUDE.md")
+
+        self.assert_refused("CLAUDE.md is staged for commit")
+
     def test_a_clean_change_passes(self):
         self.stage("README.md", "readme v2\nJane wrote this. Testpersonality is not a name.\n")
         self.stage("cover_letters/cover_example.tex", "example letter\n")

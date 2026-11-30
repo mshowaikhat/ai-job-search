@@ -230,6 +230,10 @@ def profile_name() -> str | None:
 def staged_changes() -> tuple[list[str], list[tuple[str, int, str]]]:
     diff = ("diff", "--cached", "--no-renames", "--diff-filter=ACMR", "--no-ext-diff", "--no-color", "--no-relative")
     paths = [p for p in git(*diff, "--name-only", "-z").stdout.split("\0") if p]
+    # Deleting a profile file from the index would remove the template for everyone who pulls.
+    removed = git("diff", "--cached", "--no-renames", "--diff-filter=D", "--no-relative", "--name-only", "-z",
+                  "--", *PATHS)
+    paths += [p for p in removed.stdout.split("\0") if p]
     patch = git("-c", "core.quotePath=false", *diff, "-U0", "--src-prefix=a/", "--dst-prefix=b/").stdout
     added, path, number, in_header = [], "", 0, True
     for line in patch.split("\n"):
