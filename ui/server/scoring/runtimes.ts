@@ -36,10 +36,13 @@ export const cliEnv = (extra: Record<string, string> = {}): Record<string, strin
 // Reads a CLI's JSON-lines stdout. Lines that are not JSON are passed to
 // onEvent and otherwise ignored.
 async function run(cmd: string[], opts: { stdin?: string; env?: Record<string, string>; onEvent?: (l: string) => void }): Promise<{ lines: Line[]; code: number; stderr: string }> {
-  const exe = Bun.which(cmd[0]!) ?? cmd[0]!;
+  const env = cliEnv(opts.env);
+  // Bun.which reads the PATH Bun started with unless told otherwise; the CLI
+  // is looked up on the PATH it runs with.
+  const exe = Bun.which(cmd[0]!, { PATH: env.PATH }) ?? cmd[0]!;
   const proc = Bun.spawn([exe, ...cmd.slice(1)], {
     cwd: REPO_ROOT, stdin: opts.stdin === undefined ? "ignore" : new Blob([opts.stdin]), stdout: "pipe", stderr: "pipe",
-    env: cliEnv(opts.env), timeout: TIMEOUT_MS,
+    env, timeout: TIMEOUT_MS,
   });
   const stderr = new Response(proc.stderr).text();
   const lines: Line[] = [];
