@@ -1,0 +1,174 @@
+// The blocked-page ladder for followed companies whose careers site has no ATS
+// reader: plain fetch, then headless agent-browser, then a visible window on a
+// dedicated persistent profile. robots.txt gates the browser rungs, and a
+// captcha ends the climb with the URL handed back to the user.
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { judgePage, type BlockReason, type Page } from "./detect.ts";
+
+export type Rung = "plain" | "headless" | "visible";
+
+export type Outcome =
+  | { kind: "ok"; rung: Rung; html: string; finalUrl: string }
+  | { kind: "captcha"; rung: Rung; url: string }
+  | { kind: "robots_disallowed"; url: string; reason: string }
+  | { kind: "blocked"; rung: Rung; reason: BlockReason; status?: number }
+  | { kind: "error"; rung: Rung; message: string };
+
+export type Proc = { code: number; stdout: string; stderr: string };
+
+export interface Runner {
+  exec(cmd: string[], timeoutMs: number): Promise<Proc>;
+  http(url: string, init: { headers: Record<string, string>; timeoutMs: number }): Promise<Page>;
+}
+
+export type RobotsVerdict = { kind: "allowed" } | { kind: "disallowed"; reason: string } | { kind: "error"; message: string };
+
+export type RungContext = { runner: Runner; profileDir?: string; robots: () => Promise<RobotsVerdict> };
+
+export type ClimbOptions =
+  | { maxRung: "plain" | "headless"; runner: Runner; profileDir?: string }
+  | { maxRung: "visible"; runner: Runner; profileDir: string };
+
+export const USER_AGENT = "Mozilla/5.0 (compatible; ksa-jobs/1.0)";
+const PLAIN_TIMEOUT_MS = 20_000;
+const BROWSER_TIMEOUT_MS = 60_000;
+// Careers pages are mostly SPAs; this is how long a rendered page gets to fill in.
+const SETTLE_MS = 4_000;
+const ROBOTS_SCRIPT = join(import.meta.dir, "..", "..", "..", "tools", "robots_check.py");
+const PYTHON = process.platform === "win32" ? "python" : "python3";
+const TERMINAL: ReadonlySet<Outcome["kind"]> = new Set(["ok", "captcha", "robots_disallowed"]);
+
+const READ_PAGE_JS =
+  'JSON.stringify({url: location.href, status: performance.getEntriesByType("navigation")[0]?.responseStatus || null, html: document.documentElement.outerHTML})';
+
+export function sessionName(url: string): string {
+  return `ladder-${new URL(url).hostname.replace(/[^A-Za-z0-9]+/g, "-")}`;
+}
+
+function parseAgentJson(proc: Proc): { result?: string } {
+  let out: { success?: boolean; error?: string | null; data?: { result?: string } };
+  try {
+    out = JSON.parse(proc.stdout);
+  } catch {
+    throw new Error(`agent-browser exited ${proc.code}: ${(proc.stderr || proc.stdout).trim().slice(0, 200)}`);
+  }
+  if (!out.success) throw new Error(`agent-browser: ${out.error ?? `exit ${proc.code}`}`);
+  return out.data ?? {};
+}
+
+async function browse(url: string, runner: Runner, launchFlags: string[]): Promise<Page> {
+  const session = sessionName(url);
+  const ab = async (...args: string[]) =>
+    parseAgentJson(await runner.exec(["agent-browser", "--session", session, "--json", ...args], BROWSER_TIMEOUT_MS));
+  try {
+    await ab(...launchFlags, "open", url);
+    await ab("wait", String(SETTLE_MS));
+    const page = JSON.parse((await ab("eval", READ_PAGE_JS)).result ?? "null") as { url: string; status: number | null; html: string } | null;
+    if (!page) throw new Error("agent-browser eval returned nothing");
+    return { status: page.status, finalUrl: page.url, html: page.html };
+  } finally {
+    await runner.exec(["agent-browser", "--session", session, "close"], BROWSER_TIMEOUT_MS);
+  }
+}
+
+const RUNGS: readonly { rung: Rung; gatedByRobots: boolean; fetch: (url: string, ctx: RungContext) => Promise<Page> }[] = [
+  {
+    rung: "plain",
+    gatedByRobots: false,
+    fetch: (url, { runner }) =>
+      runner.http(url, { headers: { "User-Agent": USER_AGENT, Accept: "text/html,application/xhtml+xml" }, timeoutMs: PLAIN_TIMEOUT_MS }),
+  },
+  { rung: "headless", gatedByRobots: true, fetch: (url, { runner }) => browse(url, runner, []) },
+  {
+    rung: "visible",
+    gatedByRobots: true,
+    fetch: (url, { runner, profileDir }) => {
+      if (!profileDir) throw new Error("the visible rung needs a profile directory");
+      return browse(url, runner, ["--headed", "--profile", profileDir]);
+    },
+  },
+];
+
+export const RUNG_ORDER: readonly Rung[] = RUNGS.map((r) => r.rung);
+
+// Exit 0 allows. Exit 1 is the tool's "do not retry", which covers both an
+// explicit Disallow and a robots.txt it could not read.
+export async function checkRobots(url: string, runner: Runner): Promise<RobotsVerdict> {
+  const proc = await runner.exec([PYTHON, ROBOTS_SCRIPT, url], 30_000);
+  if (proc.code === 0) return { kind: "allowed" };
+  if (proc.code === 1) return { kind: "disallowed", reason: proc.stdout.trim() };
+  return { kind: "error", message: `robots_check exited ${proc.code}: ${(proc.stderr || proc.stdout).trim().slice(0, 200)}` };
+}
+
+// One robots.txt read per site, however many rungs ask.
+export function robotsOnce(url: string, runner: Runner): () => Promise<RobotsVerdict> {
+  let verdict: Promise<RobotsVerdict> | undefined;
+  return () => (verdict ??= checkRobots(url, runner));
+}
+
+export async function attempt(rung: Rung, url: string, ctx: RungContext): Promise<Outcome> {
+  const entry = RUNGS.find((r) => r.rung === rung)!;
+  if (entry.gatedByRobots) {
+    const robots = await ctx.robots();
+    if (robots.kind === "disallowed") return { kind: "robots_disallowed", url, reason: robots.reason };
+    if (robots.kind === "error") return { kind: "error", rung, message: robots.message };
+  }
+  let page: Page;
+  try {
+    page = await entry.fetch(url, ctx);
+  } catch (e) {
+    return { kind: "error", rung, message: e instanceof Error ? e.message : String(e) };
+  }
+  const verdict = judgePage(page);
+  switch (verdict.kind) {
+    case "ok":
+      return { kind: "ok", rung, html: page.html, finalUrl: page.finalUrl };
+    case "captcha":
+      return { kind: "captcha", rung, url: page.finalUrl || url };
+    case "blocked":
+      return { kind: "blocked", rung, reason: verdict.reason, ...(verdict.status === undefined ? {} : { status: verdict.status }) };
+    case "error":
+      return { kind: "error", rung, message: verdict.message };
+  }
+}
+
+export async function climb(url: string, opts: ClimbOptions): Promise<Outcome> {
+  const ctx: RungContext = { runner: opts.runner, profileDir: opts.profileDir, robots: robotsOnce(url, opts.runner) };
+  let last: Outcome | undefined;
+  for (const rung of RUNG_ORDER.slice(0, RUNG_ORDER.indexOf(opts.maxRung) + 1)) {
+    last = await attempt(rung, url, ctx);
+    if (TERMINAL.has(last.kind)) return last;
+  }
+  return last!;
+}
+
+// npm installs agent-browser on Windows as a .cmd shim around a native .exe.
+// Bun refuses to pass `"`, `%`, `&`, `|` or `<` to a .cmd (a URL query or the
+// eval script holds them), so run the .exe the shim names instead.
+function resolveExecutable(name: string): string {
+  const found = Bun.which(name);
+  if (!found || !/\.(cmd|bat)$/i.test(found)) return found ?? name;
+  const target = readFileSync(found, "utf8").match(/"%~?dp0%?\\?([^"]+\.exe)"/i)?.[1];
+  return target ? join(dirname(found), target) : found;
+}
+
+const executables = new Map<string, string>();
+
+export const systemRunner: Runner = {
+  async exec([name = "", ...args], timeoutMs) {
+    try {
+      const exe = executables.get(name) ?? resolveExecutable(name);
+      executables.set(name, exe);
+      const proc = Bun.spawn([exe, ...args], { stdout: "pipe", stderr: "pipe", timeout: timeoutMs });
+      const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      return { code, stdout, stderr };
+    } catch (e) {
+      return { code: -1, stdout: "", stderr: e instanceof Error ? e.message : String(e) };
+    }
+  },
+  async http(url, { headers, timeoutMs }) {
+    const res = await fetch(url, { headers, redirect: "follow", signal: AbortSignal.timeout(timeoutMs) });
+    return { status: res.status, finalUrl: res.url, html: await res.text() };
+  },
+};

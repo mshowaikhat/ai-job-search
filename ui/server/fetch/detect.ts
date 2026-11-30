@@ -1,0 +1,109 @@
+// Page judgements shared by every ladder rung. Pure: HTML in, verdict out.
+
+export type Page = { status: number | null; finalUrl: string; html: string };
+
+export type BlockReason = "status" | "waf" | "thin";
+
+export type Verdict =
+  | { kind: "ok" }
+  | { kind: "captcha" }
+  | { kind: "blocked"; reason: BlockReason; status?: number }
+  | { kind: "error"; message: string };
+
+export const BLOCK_STATUSES: ReadonlySet<number> = new Set([401, 403, 429, 503]);
+
+// Below this many characters of visible text a page holds no listing: an empty
+// SPA shell, a bare WAF reply or an interstitial.
+export const MIN_TEXT = 200;
+
+const WAF_PAGES: readonly RegExp[] = [
+  /Access Denied[\s\S]{0,600}Reference\s*#/i, // Akamai
+  /Request unsuccessful\. Incapsula incident ID/i, // Imperva
+  /The requested URL was rejected\. Please consult with your administrator/i, // F5 ASM
+  /Sorry, you have been blocked/i, // Cloudflare 1020
+  /<title>\s*Attention Required! \| Cloudflare\s*<\/title>/i,
+  /Request blocked\.[\s\S]{0,400}cloudfront/i, // AWS WAF on CloudFront
+  /Web Page Blocked!?/i, // FortiWeb / FortiGuard
+];
+
+// Always a challenge the user must solve. Cloudflare's challenge-platform
+// script alone is not here: it rides along on ordinary Cloudflare pages.
+const CHALLENGE_PAGES: readonly RegExp[] = [
+  /cf_chl_opt/,
+  /<title>\s*Just a moment\.\.\.\s*<\/title>/i,
+  /\bpx-captcha\b/, // PerimeterX "press and hold"
+  /captcha-delivery\.com/, // DataDome
+];
+
+const HUMAN_CHECK_TEXT = /verify(?:ing)? (?:that )?you are (?:a )?human/i;
+// Whole class tokens only: invisible reCAPTCHA adds a hidden `g-recaptcha-response` textarea.
+const WIDGET_CLASS = /<[a-z]+\b[^>]*\bclass=["'](?:[^"']*\s)?(?:g-recaptcha|h-captcha|cf-turnstile)(?=[\s"'])[^>]*>/gi;
+const IFRAME_SRC = /<iframe\b[^>]*\bsrc=["']([^"']+)["']/gi;
+const SCRIPT_SRC = /<script\b[^>]*\bsrc=["']([^"']*(?:recaptcha|hcaptcha|turnstile)[^"']*)["']/i;
+
+export function visibleText(html: string): string {
+  return html
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style|noscript|template|svg)\b[\s\S]*?<\/\1\s*>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// An invisible reCAPTCHA v3 / hCaptcha badge sits on many normal pages and
+// asks nothing of the user, so it does not count.
+function visibleChallengeFrame(src: string): boolean {
+  if (/recaptcha\/(?:api2|enterprise)\/anchor/.test(src)) return !/size=invisible/.test(src);
+  if (/hcaptcha\.com/.test(src)) return /frame=checkbox/.test(src);
+  return /challenges\.cloudflare\.com/.test(src);
+}
+
+export function hasCaptcha(html: string): boolean {
+  if (CHALLENGE_PAGES.some((re) => re.test(html))) return true;
+  const text = visibleText(html);
+  if (HUMAN_CHECK_TEXT.test(text)) return true;
+  for (const [tag] of html.matchAll(WIDGET_CLASS)) {
+    if (!/data-size=["']invisible["']/i.test(tag)) return true;
+  }
+  for (const [, src] of html.matchAll(IFRAME_SRC)) {
+    if (src && visibleChallengeFrame(src)) return true;
+  }
+  // A captcha script on a page with nothing else on it is the challenge itself.
+  return SCRIPT_SRC.test(html) && text.length < MIN_TEXT;
+}
+
+export function isWafPage(html: string): boolean {
+  return WAF_PAGES.some((re) => re.test(html));
+}
+
+// Captcha first: Cloudflare and DataDome serve their challenges with a 403.
+export function judgePage(page: Page): Verdict {
+  if (hasCaptcha(page.html)) return { kind: "captcha" };
+  if (page.status !== null && BLOCK_STATUSES.has(page.status)) return { kind: "blocked", reason: "status", status: page.status };
+  if (page.status !== null && (page.status < 200 || page.status > 299)) return { kind: "error", message: `HTTP ${page.status}` };
+  if (isWafPage(page.html)) return { kind: "blocked", reason: "waf" };
+  if (visibleText(page.html).length < MIN_TEXT) return { kind: "blocked", reason: "thin" };
+  return { kind: "ok" };
+}
+
+const JOB_WORD = /job|vacanc|position|requisition|opening|posting|career/i;
+const JOB_ID = /\d{3,}|[0-9a-f]{8}-[0-9a-f]{4}/i;
+
+// A link to one posting: the URL names a job and carries an id. Listing pages,
+// filters and "why work here" pages have the word but no id, so they drop out.
+export function jobLinkCount(html: string, baseUrl: string): number {
+  const seen = new Set<string>();
+  for (const [, href] of html.matchAll(/<a\b[^>]*\bhref=["']([^"'#][^"']*)["']/gi)) {
+    let u: URL;
+    try {
+      u = new URL(href!.replace(/&amp;/g, "&"), baseUrl);
+    } catch {
+      continue;
+    }
+    if (u.protocol !== "http:" && u.protocol !== "https:") continue;
+    const tail = u.pathname + u.search;
+    if (JOB_WORD.test(tail) && JOB_ID.test(tail)) seen.add(u.origin + tail);
+  }
+  return seen.size;
+}

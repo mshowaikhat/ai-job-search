@@ -1,0 +1,140 @@
+import { describe, expect, test } from "bun:test";
+import { hasCaptcha, jobLinkCount, judgePage, type Page } from "../server/fetch/detect.ts";
+import { climb, USER_AGENT, type Proc, type Runner } from "../server/fetch/ladder.ts";
+
+const URL_ = "https://careers.example.sa/jobs";
+const LISTING = `<html><body><h1>Open roles</h1><p>${"We are hiring across Riyadh and Jeddah. ".repeat(10)}</p>
+<a href="/job/Riyadh-Data-Analyst/10012345/">Data Analyst</a>
+<a href="/job/Jeddah-Engineer/10012346/">Engineer</a>
+<a href="/careers/students">Students</a></body></html>`;
+const CF_CHALLENGE = `<html><head><title>Just a moment...</title></head><body><script>window._cf_chl_opt={}</script></body></html>`;
+const SHELL = `<html><body><div id="root"></div><script src="/app.js"></script></body></html>`;
+
+type Script = { plain: Page | Error; browser?: Partial<Record<"headless" | "visible", Page>>; robots?: number };
+
+function fakeRunner(s: Script) {
+  const calls: string[][] = [];
+  const headers: Record<string, string>[] = [];
+  const ok = (data: object): Proc => ({ code: 0, stdout: JSON.stringify({ success: true, data, error: null }), stderr: "" });
+  let mode: "headless" | "visible" = "headless";
+  const runner: Runner = {
+    async exec(cmd) {
+      calls.push(cmd);
+      if (cmd[0] === "python" || cmd[0] === "python3") {
+        return { code: s.robots ?? 0, stdout: s.robots ? "DISALLOWED for * - do not retry" : "ALLOWED", stderr: "" };
+      }
+      if (cmd.includes("open")) mode = cmd.includes("--headed") ? "visible" : "headless";
+      if (cmd.includes("eval")) {
+        const page = s.browser?.[mode];
+        if (!page) return { code: 1, stdout: JSON.stringify({ success: false, error: "net::ERR_TIMED_OUT" }), stderr: "" };
+        return ok({ result: JSON.stringify({ url: page.finalUrl, status: page.status, html: page.html }) });
+      }
+      return ok({});
+    },
+    async http(_url, init) {
+      headers.push(init.headers);
+      if (s.plain instanceof Error) throw s.plain;
+      return s.plain;
+    },
+  };
+  const browserOpens = () => calls.filter((c) => c[0] === "agent-browser" && c.includes("open"));
+  return { runner, calls, headers, browserOpens };
+}
+
+const page = (html: string, status: number | null = 200): Page => ({ status, finalUrl: URL_, html });
+
+describe("climb", () => {
+  test("stops at ok on the plain rung, with an honest UA and no browser", async () => {
+    const f = fakeRunner({ plain: page(LISTING) });
+    const out = await climb(URL_, { maxRung: "headless", runner: f.runner });
+    expect(out).toMatchObject({ kind: "ok", rung: "plain" });
+    expect(f.headers[0]!["User-Agent"]).toBe(USER_AGENT);
+    expect(f.calls).toEqual([]);
+  });
+
+  test("a 403 escalates to headless", async () => {
+    const f = fakeRunner({ plain: page("<html>Forbidden</html>", 403), browser: { headless: page(LISTING) } });
+    expect(await climb(URL_, { maxRung: "headless", runner: f.runner })).toMatchObject({ kind: "ok", rung: "headless" });
+    expect(f.browserOpens()).toHaveLength(1);
+  });
+
+  test("a captcha on rung 1 does not escalate", async () => {
+    const f = fakeRunner({ plain: page(CF_CHALLENGE, 403), browser: { headless: page(LISTING) } });
+    expect(await climb(URL_, { maxRung: "visible", runner: f.runner, profileDir: "C:/p" })).toEqual({ kind: "captcha", rung: "plain", url: URL_ });
+    expect(f.calls).toEqual([]);
+  });
+
+  test("a captcha on headless stops before the visible window", async () => {
+    const f = fakeRunner({ plain: page(SHELL), browser: { headless: page(CF_CHALLENGE), visible: page(LISTING) } });
+    expect(await climb(URL_, { maxRung: "visible", runner: f.runner, profileDir: "C:/p" })).toMatchObject({ kind: "captcha", rung: "headless" });
+    expect(f.browserOpens()).toHaveLength(1);
+  });
+
+  test("a robots disallow skips rungs 2 and 3", async () => {
+    const f = fakeRunner({ plain: page("", 403), robots: 1, browser: { headless: page(LISTING) } });
+    expect(await climb(URL_, { maxRung: "visible", runner: f.runner, profileDir: "C:/p" })).toMatchObject({ kind: "robots_disallowed", url: URL_ });
+    expect(f.browserOpens()).toEqual([]);
+  });
+
+  test("maxRung plain never reads robots.txt or opens a browser", async () => {
+    const f = fakeRunner({ plain: page("", 503), browser: { headless: page(LISTING) } });
+    expect(await climb(URL_, { maxRung: "plain", runner: f.runner })).toEqual({ kind: "blocked", rung: "plain", reason: "status", status: 503 });
+    expect(f.calls).toEqual([]);
+  });
+
+  test("maxRung headless ends blocked without the visible window", async () => {
+    const f = fakeRunner({ plain: page(SHELL), browser: { headless: page(SHELL), visible: page(LISTING) } });
+    expect(await climb(URL_, { maxRung: "headless", runner: f.runner })).toMatchObject({ kind: "blocked", rung: "headless", reason: "thin" });
+  });
+
+  test("the visible rung opens a headed window on the given profile and reads robots.txt once", async () => {
+    const f = fakeRunner({ plain: new Error("timeout"), browser: { visible: page(LISTING) } });
+    expect(await climb(URL_, { maxRung: "visible", runner: f.runner, profileDir: "C:/p" })).toMatchObject({ kind: "ok", rung: "visible" });
+    expect(f.browserOpens()[1]).toEqual(expect.arrayContaining(["--headed", "--profile", "C:/p"]));
+    expect(f.calls.filter((c) => c[0]!.startsWith("python"))).toHaveLength(1);
+  });
+
+  test("every browser session it opens is closed, under its ladder-<host> name", async () => {
+    const f = fakeRunner({ plain: page(SHELL) });
+    expect(await climb(URL_, { maxRung: "headless", runner: f.runner })).toMatchObject({ kind: "error", rung: "headless" });
+    const closes = f.calls.filter((c) => c.includes("close"));
+    expect(closes).toEqual([["agent-browser", "--session", "ladder-careers-example-sa", "close"]]);
+  });
+});
+
+describe("detectors", () => {
+  test.each([
+    ["Cloudflare challenge", CF_CHALLENGE],
+    ["reCAPTCHA checkbox frame", `<iframe src="https://www.google.com/recaptcha/api2/anchor?k=x&size=normal"></iframe>${LISTING}`],
+    ["hCaptcha widget", `<div class="h-captcha" data-sitekey="x"></div>${LISTING}`],
+    ["Turnstile frame", `<iframe src="https://challenges.cloudflare.com/cdn-cgi/challenge-platform/turnstile"></iframe>`],
+    ["human check text", `<p>Please verify you are a human to continue.</p>`],
+    ["captcha script on an empty page", `<script src="https://www.google.com/recaptcha/api.js"></script>`],
+  ])("captcha: %s", (_name, html) => {
+    expect(hasCaptcha(html)).toBe(true);
+  });
+
+  test.each([
+    ["invisible reCAPTCHA v3 on a listing", `<script src="https://www.google.com/recaptcha/api.js?render=k"></script><iframe src="https://www.google.com/recaptcha/api2/anchor?k=x&size=invisible"></iframe>${LISTING}`],
+    ["invisible reCAPTCHA response field on a listing", `<textarea name="g-recaptcha-response" class="g-recaptcha-response" style="display: none"></textarea>${LISTING}`],
+    ["Cloudflare bot script on a listing", `<script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script>${LISTING}`],
+  ])("not a captcha: %s", (_name, html) => {
+    expect(hasCaptcha(html)).toBe(false);
+  });
+
+  test.each([
+    [page("", 401), { kind: "blocked", reason: "status", status: 401 }],
+    [page("x", 429), { kind: "blocked", reason: "status", status: 429 }],
+    [page(`<h1>Access Denied</h1><p>You don't have permission.</p><p>Reference #18.1234</p>${LISTING}`), { kind: "blocked", reason: "waf" }],
+    [page(`<p>Request unsuccessful. Incapsula incident ID: 123</p>${LISTING}`), { kind: "blocked", reason: "waf" }],
+    [page(SHELL), { kind: "blocked", reason: "thin" }],
+    [page(LISTING, 404), { kind: "error", message: "HTTP 404" }],
+    [page(LISTING, null), { kind: "ok" }],
+  ])("judgePage %#", (p, verdict) => {
+    expect(judgePage(p)).toEqual(verdict as ReturnType<typeof judgePage>);
+  });
+
+  test("job links need a job word and an id, counted once each", () => {
+    expect(jobLinkCount(LISTING + `<a href="/job/Riyadh-Data-Analyst/10012345/">again</a>`, URL_)).toBe(2);
+  });
+});
