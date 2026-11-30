@@ -47,8 +47,20 @@ export function sessionName(url: string, prefix = "ladder"): string {
   return `${prefix}-${new URL(url).hostname.replace(/[^A-Za-z0-9]+/g, "-")}`;
 }
 
-function parseAgentJson(proc: Proc): { result?: string } {
-  let out: { success?: boolean; error?: string | null; data?: { result?: string } };
+// The registrable domain, near enough without a suffix list: the last two labels, or
+// three under a country code with a generic second level (alahli.com.sa, x.co.uk).
+function siteOf(url: string): string {
+  const host = new URL(url).hostname;
+  if (/^[\d.]+$|^\[/.test(host)) return host;
+  const labels = host.split(".");
+  const n = /^[a-z]{2}$/.test(labels.at(-1)!) && /^(com|co|net|org|gov|edu|ac)$/.test(labels.at(-2) ?? "") ? 3 : 2;
+  return labels.slice(-n).join(".");
+}
+
+type AgentData = { result?: string; url?: string; lifecycle?: { launched?: boolean; relaunchedBrowser?: boolean } };
+
+function parseAgentJson(proc: Proc): AgentData {
+  let out: { success?: boolean; error?: string | null; data?: AgentData };
   try {
     out = JSON.parse(proc.stdout);
   } catch {
@@ -62,11 +74,20 @@ async function browse(url: string, { runner, sessionPrefix }: RungContext, launc
   const session = sessionName(url, sessionPrefix);
   const ab = async (...args: string[]) =>
     parseAgentJson(await runner.exec(["agent-browser", "--session", session, "--json", ...args], BROWSER_TIMEOUT_MS));
+  // agent-browser quietly relaunches a browser that died, and a relaunch on a persistent
+  // profile restores the last saved tabs, which can be the previous site's page.
+  const abSameBrowser = async (...args: string[]) => {
+    const data = await ab(...args);
+    if (data.lifecycle?.launched || data.lifecycle?.relaunchedBrowser) throw new Error(`the browser restarted after open, during ${args[0]}`);
+    return data;
+  };
   try {
-    await ab(...launchFlags, "open", url);
-    await ab("wait", String(SETTLE_MS));
-    const page = JSON.parse((await ab("eval", READ_PAGE_JS)).result ?? "null") as { url: string; status: number | null; html: string } | null;
+    const landed = (await ab(...launchFlags, "open", url)).url ?? url;
+    await abSameBrowser("wait", String(SETTLE_MS));
+    const page = JSON.parse((await abSameBrowser("eval", READ_PAGE_JS)).result ?? "null") as { url: string; status: number | null; html: string } | null;
     if (!page) throw new Error("agent-browser eval returned nothing");
+    const read = URL.canParse(page.url) ? siteOf(page.url) : "";
+    if (read !== siteOf(url) && read !== siteOf(landed)) throw new Error(`read a page from ${page.url}, not the site of ${url}`);
     return { status: page.status, finalUrl: page.url, html: page.html };
   } finally {
     await runner.exec(["agent-browser", "--session", session, "close"], BROWSER_TIMEOUT_MS);
