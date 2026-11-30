@@ -82,7 +82,7 @@ export const en = {
   "companies.suggest.body": "Companies hiring in Saudi Arabia for the roles you search for.",
   "companies.suggest.none": "No companies to suggest right now.",
   "companies.suggested": "Suggested for you",
-  "companies.suggestion.matches": "Match your search: {n}",
+  "companies.suggestion.matches": "{n} match your search",
   "companies.follow": "Follow",
   "companies.follow.done": "Following",
   "companies.added": "Following {name}",
