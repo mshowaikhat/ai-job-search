@@ -24,6 +24,7 @@ PERSONAL_NAME = "name: Jane Doe"
 # One file per .gitignore rule the pre-commit check mirrors for `git add -f`.
 IGNORED_PERSONAL_FILES = (
     "profile/backup/20261130/CLAUDE.md",
+    "profile/preferences.json",
     "job_search_tracker.csv",
     ".claude/skills/job-scraper/job_scraper/seen_jobs.json",
     ".claude/skills/job-scraper/job_scraper/seen_jobs.json.bak-20261130",

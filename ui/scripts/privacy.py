@@ -174,8 +174,8 @@ FAMILY_NAME_MIN = 4
 BLOCKED = (
     Blocked("profile file", lambda p: p in PATHS,
             STAGED + "holds your personal data. " + UNSTAGE + f" (then run: {SELF} protect)"),
-    Blocked("profile backup", lambda p: p.startswith("profile/"),
-            STAGED + "is a backup of your profile files or the update journal. " + UNSTAGE),
+    Blocked("profile folder", lambda p: p.startswith("profile/"),
+            STAGED + "is in profile/, which holds your profile, preferences and their backups. " + UNSTAGE),
     Blocked("job history", _files("job_search_tracker.csv", "seen_jobs.json", "seen_jobs.json.bak-*"),
             STAGED + "is your job-search history. " + UNSTAGE),
     Blocked("database", lambda p: p.lower().endswith((".db", ".sqlite", ".sqlite3")),
