@@ -1,0 +1,146 @@
+"""ui/scripts/profile_overlay.py keeps personal data out of tracked files.
+
+/setup used to write the candidate's real profile into tracked files. The hook
+redirects every Read/Edit/Write of a registered path to a gitignored copy under
+profile/, so upstream commands keep their paths while the data never reaches git.
+These tests pipe real hook JSON into the script inside a throwaway git repo.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+SCRIPT_DIR = REPO / "ui" / "scripts"
+REGISTRY = json.loads((SCRIPT_DIR / "profile_overlay.json").read_text(encoding="utf-8"))
+CV = "cv/main_example.tex"
+
+
+def git(cwd, *args):
+    return subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+        cwd=cwd, capture_output=True, text=True, check=True,
+    ).stdout.strip()
+
+
+class OverlayRepo(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        for rel in [*REGISTRY["paths"], ".gitignore"]:
+            (self.tmp / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO / rel, self.tmp / rel)
+        shutil.copytree(SCRIPT_DIR, self.tmp / "ui" / "scripts")
+        git(self.tmp, "init", "-q")
+        git(self.tmp, "add", "-A")
+        git(self.tmp, "commit", "-q", "-m", "init")
+        self.profile = self.tmp / REGISTRY["root"]
+
+    def run_hook(self, mode, stdin):
+        env = {**os.environ, "CLAUDE_PROJECT_DIR": str(self.tmp)}
+        result = subprocess.run(
+            [sys.executable, str(self.tmp / "ui" / "scripts" / "profile_overlay.py"), mode],
+            input=stdin, capture_output=True, text=True, encoding="utf-8", env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def pretool(self, tool, file_path, **extra):
+        event = {"tool_name": tool, "tool_input": {"file_path": file_path, **extra},
+                 "cwd": str(self.tmp)}
+        return self.run_hook("pretooluse", json.dumps(event))
+
+    def redirected(self, out):
+        hso = json.loads(out)["hookSpecificOutput"]
+        self.assertEqual(hso["hookEventName"], "PreToolUse")
+        self.assertNotIn("permissionDecision", hso)
+        return hso["updatedInput"]
+
+    def test_first_read_copies_and_redirects(self):
+        updated = self.redirected(self.pretool("Read", str(self.tmp / CV), limit=5))
+        target = self.profile / CV
+        self.assertEqual(Path(updated["file_path"]), target.resolve())
+        self.assertEqual(updated["limit"], 5)
+        self.assertEqual(target.read_bytes(), (self.tmp / CV).read_bytes())
+
+    def test_second_access_does_not_recopy(self):
+        self.pretool("Read", CV)
+        (self.profile / CV).write_text("real data", encoding="utf-8")
+        updated = self.redirected(self.pretool("Read", CV))
+        self.assertEqual(Path(updated["file_path"]), (self.profile / CV).resolve())
+        self.assertEqual((self.profile / CV).read_text(encoding="utf-8"), "real data")
+
+    def test_edit_and_write_redirect(self):
+        edit = self.redirected(self.pretool("Edit", "CLAUDE.md", old_string="a", new_string="b"))
+        self.assertEqual(Path(edit["file_path"]), (self.profile / "CLAUDE.md").resolve())
+        self.assertEqual(edit["old_string"], "a")
+        path = ".claude/skills/job-scraper/search-queries.md"
+        write = self.redirected(self.pretool("Write", path, content="x"))
+        self.assertEqual(Path(write["file_path"]), (self.profile / path).resolve())
+        self.assertEqual(write["content"], "x")
+
+    def test_windows_separators_and_case_match(self):
+        path = str(self.tmp / ".claude" / "skills" / "job-application-assistant"
+                   / "01-candidate-profile.md").replace("/", "\\")
+        updated = self.redirected(self.pretool("Read", path.replace("candidate", "CANDIDATE")))
+        self.assertTrue(updated["file_path"].endswith("01-candidate-profile.md"))
+
+    def test_unlisted_and_profile_paths_print_nothing(self):
+        self.assertEqual(self.pretool("Read", "README.md"), "")
+        self.assertEqual(self.pretool("Read", str(self.tmp / ".gitignore")), "")
+        self.pretool("Read", CV)
+        self.assertEqual(self.pretool("Edit", str(self.profile / CV)), "")
+
+    def test_other_tools_print_nothing(self):
+        self.assertEqual(self.pretool("Glob", CV), "")
+
+    def test_malformed_stdin_exits_silently(self):
+        for stdin in ["", "not json", "[1, 2]", '{"tool_name": "Read"}']:
+            self.assertEqual(self.run_hook("pretooluse", stdin), "")
+        self.assertFalse(self.profile.exists())
+
+    def test_base_records_tracked_blob(self):
+        self.pretool("Read", CV)
+        self.pretool("Read", "CLAUDE.md")
+        base = json.loads((self.profile / ".base.json").read_text(encoding="utf-8"))
+        self.assertEqual(base, {
+            CV: git(self.tmp, "rev-parse", f"HEAD:{CV}"),
+            "CLAUDE.md": git(self.tmp, "rev-parse", "HEAD:CLAUDE.md"),
+        })
+
+    def test_profile_folder_is_ignored_by_git(self):
+        self.pretool("Read", CV)
+        git(self.tmp, "check-ignore", "-q", f"{REGISTRY['root']}/{CV}")
+        self.assertEqual(git(self.tmp, "status", "--porcelain"), "")
+
+    def test_session_start_prints_only_with_profile(self):
+        self.assertEqual(self.run_hook("session-start", "{}"), "")
+        self.profile.mkdir()
+        (self.profile / "CLAUDE.md").write_text("Name: Real Person\n", encoding="utf-8")
+        out = self.run_hook("session-start", "{}")
+        first, rest = out.split("\n", 1)
+        self.assertIn("placeholder template", first)
+        self.assertIn("Name: Real Person", rest)
+
+
+class TestRegistry(unittest.TestCase):
+    def test_paths_exist_in_repo(self):
+        self.assertEqual(REGISTRY["root"], "profile")
+        for rel in REGISTRY["paths"]:
+            self.assertTrue((REPO / rel).is_file(), rel)
+
+    def test_settings_wire_both_hooks(self):
+        hooks = json.loads((REPO / ".claude" / "settings.json").read_text(encoding="utf-8"))["hooks"]
+        pre = hooks["PreToolUse"][0]
+        self.assertEqual(pre["matcher"], "Read|Edit|Write")
+        self.assertTrue(pre["hooks"][0]["command"].endswith("profile_overlay.py\" pretooluse"))
+        self.assertTrue(hooks["SessionStart"][0]["hooks"][0]["command"]
+                        .endswith("profile_overlay.py\" session-start"))
+
+
+if __name__ == "__main__":
+    unittest.main()

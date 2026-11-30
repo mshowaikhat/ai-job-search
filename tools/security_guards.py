@@ -276,6 +276,12 @@ UPSTREAM_REPO = "ai-job-search-dev/ai-job-search"
 # executed on session start:
 # https://research.jfrog.com/post/shai-hulud-is-back-august/
 ALLOWED_HOOKS: set[str] = set()
+# This fork ships one reviewed hook script: the profile/ overlay keeps personal
+# data out of tracked files by redirecting Read/Edit/Write to gitignored copies.
+ALLOWED_HOOKS |= {
+    f'{event}:python "$CLAUDE_PROJECT_DIR/ui/scripts/profile_overlay.py" {mode}'
+    for event, mode in (("PreToolUse", "pretooluse"), ("SessionStart", "session-start"))
+}
 
 # The only keys .claude/settings.json may carry, at the top level and inside
 # `permissions`. Everything the guard does not read is a way around it: `env`

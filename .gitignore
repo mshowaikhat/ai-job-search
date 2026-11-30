@@ -21,6 +21,9 @@ build/
 
 # Personal data (never commit these)
 salary_data.json
+# Real candidate profile: ui/scripts/profile_overlay.py redirects every
+# Read/Edit/Write of the tracked placeholder templates here.
+profile/
 # Match at any depth: the job-scraper skill resolves `job_scraper/` relative to
 # its own directory, so these land at .claude/skills/job-scraper/job_scraper/*.
 # A rooted `job_scraper/...` pattern silently fails to match them.
