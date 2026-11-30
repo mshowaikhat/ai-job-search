@@ -76,7 +76,6 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-# --- hooks ---------------------------------------------------------------
 
 def hook_script(args: str, blocking: bool) -> str:
     """A sh hook that runs privacy.py; a blocking hook fails closed if it cannot."""
@@ -132,7 +131,6 @@ def install_hooks() -> tuple[list[str], list[str]]:
     return changed, problems
 
 
-# --- protect / check -----------------------------------------------------
 
 def protect(quiet: bool = False) -> int:
     tags = flags()
@@ -172,7 +170,6 @@ def check(staged: bool) -> int:
     return 1 if problems else 0
 
 
-# --- update --------------------------------------------------------------
 
 def write_journal(journal: dict) -> None:
     tmp = JOURNAL.with_suffix(".tmp")
