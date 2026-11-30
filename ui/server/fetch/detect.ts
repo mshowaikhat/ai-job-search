@@ -90,9 +90,9 @@ export function judgePage(page: Page): Verdict {
 const JOB_WORD = /job|vacanc|position|requisition|opening|posting|career/i;
 const JOB_ID = /\d{3,}|[0-9a-f]{8}-[0-9a-f]{4}/i;
 
-// A link to one posting: the URL names a job and carries an id. Listing pages,
+// Links to single postings: the URL names a job and carries an id. Listing pages,
 // filters and "why work here" pages have the word but no id, so they drop out.
-export function jobLinkCount(html: string, baseUrl: string): number {
+export function jobLinks(html: string, baseUrl: string): Set<string> {
   const seen = new Set<string>();
   for (const [, href] of html.matchAll(/<a\b[^>]*\bhref=["']([^"'#][^"']*)["']/gi)) {
     let u: URL;
@@ -105,5 +105,5 @@ export function jobLinkCount(html: string, baseUrl: string): number {
     const tail = u.pathname + u.search;
     if (JOB_WORD.test(tail) && JOB_ID.test(tail)) seen.add(u.origin + tail);
   }
-  return seen.size;
+  return seen;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { hasCaptcha, jobLinkCount, judgePage, type Page } from "../server/fetch/detect.ts";
+import { hasCaptcha, jobLinks, judgePage, type Page } from "../server/fetch/detect.ts";
 import { climb, USER_AGENT, type Proc, type Runner } from "../server/fetch/ladder.ts";
 
 const URL_ = "https://careers.example.sa/jobs";
@@ -135,6 +135,6 @@ describe("detectors", () => {
   });
 
   test("job links need a job word and an id, counted once each", () => {
-    expect(jobLinkCount(LISTING + `<a href="/job/Riyadh-Data-Analyst/10012345/">again</a>`, URL_)).toBe(2);
+    expect(jobLinks(LISTING + `<a href="/job/Riyadh-Data-Analyst/10012345/">again</a>`, URL_).size).toBe(2);
   });
 });

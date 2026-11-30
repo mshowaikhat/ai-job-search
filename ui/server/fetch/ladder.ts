@@ -24,7 +24,8 @@ export interface Runner {
 
 export type RobotsVerdict = { kind: "allowed" } | { kind: "disallowed"; reason: string } | { kind: "error"; message: string };
 
-export type RungContext = { runner: Runner; profileDir?: string; robots: () => Promise<RobotsVerdict> };
+// sessionPrefix keeps a measurement run off the agent-browser sessions of another run.
+export type RungContext = { runner: Runner; profileDir?: string; sessionPrefix?: string; robots: () => Promise<RobotsVerdict> };
 
 export type ClimbOptions =
   | { maxRung: "plain" | "headless"; runner: Runner; profileDir?: string }
@@ -42,8 +43,8 @@ const TERMINAL: ReadonlySet<Outcome["kind"]> = new Set(["ok", "captcha", "robots
 const READ_PAGE_JS =
   'JSON.stringify({url: location.href, status: performance.getEntriesByType("navigation")[0]?.responseStatus || null, html: document.documentElement.outerHTML})';
 
-export function sessionName(url: string): string {
-  return `ladder-${new URL(url).hostname.replace(/[^A-Za-z0-9]+/g, "-")}`;
+export function sessionName(url: string, prefix = "ladder"): string {
+  return `${prefix}-${new URL(url).hostname.replace(/[^A-Za-z0-9]+/g, "-")}`;
 }
 
 function parseAgentJson(proc: Proc): { result?: string } {
@@ -57,8 +58,8 @@ function parseAgentJson(proc: Proc): { result?: string } {
   return out.data ?? {};
 }
 
-async function browse(url: string, runner: Runner, launchFlags: string[]): Promise<Page> {
-  const session = sessionName(url);
+async function browse(url: string, { runner, sessionPrefix }: RungContext, launchFlags: string[]): Promise<Page> {
+  const session = sessionName(url, sessionPrefix);
   const ab = async (...args: string[]) =>
     parseAgentJson(await runner.exec(["agent-browser", "--session", session, "--json", ...args], BROWSER_TIMEOUT_MS));
   try {
@@ -79,13 +80,13 @@ const RUNGS: readonly { rung: Rung; gatedByRobots: boolean; fetch: (url: string,
     fetch: (url, { runner }) =>
       runner.http(url, { headers: { "User-Agent": USER_AGENT, Accept: "text/html,application/xhtml+xml" }, timeoutMs: PLAIN_TIMEOUT_MS }),
   },
-  { rung: "headless", gatedByRobots: true, fetch: (url, { runner }) => browse(url, runner, []) },
+  { rung: "headless", gatedByRobots: true, fetch: (url, ctx) => browse(url, ctx, []) },
   {
     rung: "visible",
     gatedByRobots: true,
-    fetch: (url, { runner, profileDir }) => {
-      if (!profileDir) throw new Error("the visible rung needs a profile directory");
-      return browse(url, runner, ["--headed", "--profile", profileDir]);
+    fetch: (url, ctx) => {
+      if (!ctx.profileDir) throw new Error("the visible rung needs a profile directory");
+      return browse(url, ctx, ["--headed", "--profile", ctx.profileDir]);
     },
   },
 ];

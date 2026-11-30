@@ -1,14 +1,14 @@
 // Runs every ladder rung on its own against each site, so each rung gets its
 // own success rate, and prints a Markdown table plus a per-rung summary.
 //
-//   bun ui/scripts/measure_ladder.ts [--rungs 1,2,3] [--sites <file>] [--out <file>] [--profile <dir>]
+//   bun ui/scripts/measure_ladder.ts [--rungs 1,2,3] [--sites <file>] [--out <file>] [--profile <dir>] [--session <prefix>]
 //
 // Sites are visited one at a time with one attempt per rung. A robots.txt
 // "do not retry" skips the browser rungs, and a captcha skips every rung above it.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { jobLinkCount } from "../server/fetch/detect.ts";
+import { jobLinks } from "../server/fetch/detect.ts";
 import { attempt, robotsOnce, RUNG_ORDER, systemRunner, type Outcome, type Rung, type Runner } from "../server/fetch/ladder.ts";
 
 export type Site = { name: string; url: string };
@@ -23,8 +23,8 @@ export function parseRungs(spec: string): Rung[] {
   });
 }
 
-export async function measureSite(site: Site, rungs: Rung[], runner: Runner, profileDir?: string): Promise<Row> {
-  const ctx = { runner, profileDir, robots: robotsOnce(site.url, runner) };
+export async function measureSite(site: Site, rungs: Rung[], runner: Runner, profileDir?: string, sessionPrefix?: string): Promise<Row> {
+  const ctx = { runner, profileDir, sessionPrefix, robots: robotsOnce(site.url, runner) };
   const cells: Row["cells"] = {};
   let stop: string | undefined;
   for (const rung of RUNG_ORDER.filter((r) => rungs.includes(r))) {
@@ -33,7 +33,7 @@ export async function measureSite(site: Site, rungs: Rung[], runner: Runner, pro
       continue;
     }
     const outcome = await attempt(rung, site.url, ctx);
-    cells[rung] = { kind: "measured", outcome, jobs: outcome.kind === "ok" ? jobLinkCount(outcome.html, outcome.finalUrl) : null };
+    cells[rung] = { kind: "measured", outcome, jobs: outcome.kind === "ok" ? jobLinks(outcome.html, outcome.finalUrl).size : null };
     if (outcome.kind === "captcha") stop = `after captcha on ${rung}`;
     if (outcome.kind === "robots_disallowed") stop = "robots_disallowed";
   }
@@ -42,7 +42,7 @@ export async function measureSite(site: Site, rungs: Rung[], runner: Runner, pro
 
 const md = (s: string) => s.replace(/\|/g, "\\|").replace(/\s+/g, " ");
 
-function outcomeLabel(o: Outcome): string {
+export function outcomeLabel(o: Outcome): string {
   switch (o.kind) {
     case "blocked":
       return `blocked(${o.reason === "status" ? o.status : o.reason})`;
@@ -92,6 +92,7 @@ if (import.meta.main) {
       sites: { type: "string", default: join(import.meta.dir, "ladder_sites.json") },
       out: { type: "string" },
       profile: { type: "string" },
+      session: { type: "string" },
     },
   });
   const rungs = parseRungs(values.rungs);
@@ -100,7 +101,7 @@ if (import.meta.main) {
   const rows: Row[] = [];
   for (const site of sites) {
     console.error(`measuring ${site.name}`);
-    rows.push(await measureSite(site, rungs, systemRunner, values.profile));
+    rows.push(await measureSite(site, rungs, systemRunner, values.profile, values.session));
   }
   const report = formatReport(rows, rungs);
   process.stdout.write(report);
