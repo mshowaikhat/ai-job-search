@@ -1327,6 +1327,25 @@ class ManifestGuardTests(GuardRepoFixture):
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn(rel, result.stdout.replace("\\", "/"))
 
+    def test_ui_bunfig_with_only_install_hardening_passes(self):
+        config = self.root / "ui" / "bunfig.toml"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        hardening = '[install]\nminimumReleaseAge = 604800\n\n[install.security]\nscanner = "@socketsecurity/bun-security-scanner"\n'
+        try:
+            config.write_text(hardening, encoding="utf-8")
+            self.assertEqual(run_guards(self.root).returncode, 0)
+            for bad in ('preload = ["./x.js"]\n' + hardening,
+                        hardening.replace("[install]\n", '[install]\nregistry = "https://registry.example/"\n'),
+                        hardening.replace("@socketsecurity/bun-security-scanner", "./scanner.ts"),
+                        hardening + '\n[run]\nbun = true\n'):
+                with self.subTest(body=bad):
+                    config.write_text(bad, encoding="utf-8")
+                    result = run_guards(self.root)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn("ui/bunfig.toml", result.stdout.replace("\\", "/"))
+        finally:
+            config.unlink(missing_ok=True)
+
     def test_install_config_file_inside_node_modules_passes(self):
         # A dependency's own config file is not repo code, as with manifests.
         config = self.manifest.parent / "node_modules" / "some-dep" / "bunfig.toml"
