@@ -9,8 +9,9 @@ import { postingId, type Posting, type Reader } from "../posting.js"
 // check does not read them as installed portal boards.
 const BOARD = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+\/[A-Za-z0-9_-]+$/
 const JOB_ID = /^\d+$/
-// A search row's job link, `/job/<title slug>/<id>/`.
-const JOB_HREF = /^\/job\/[^/?#]+\/(\d+)\/?$/
+// A search row's job link, `/job/<title slug>/<id>/`. A multi-brand site puts the brand first,
+// `/<brand>/job/<title slug>/<id>/` (career.elm.sa lists `/elm/job/...`).
+const JOB_HREF = /^(?:\/[^/?#]+)?\/job\/[^/?#]+\/(\d+)\/?$/
 // SuccessFactors' own career-site hosts (`career23.sapsf.com/career?company=...`) disallow
 // every path in robots.txt, so they are not read.
 const CLASSIC_HOST = /^career[\w-]*\.(?:successfactors\.(?:com|eu)|sapsf\.(?:com|eu|cn)|hr\.cloud\.sap)$/

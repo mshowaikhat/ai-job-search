@@ -194,7 +194,7 @@ dropped from the page.
 
 | Field | Used as |
 |-------|---------|
-| `a.jobTitle-link` `href` (`/job/<slug>/<id>/`) | `job_id` (the last path part, digits only) and `url` |
+| `a.jobTitle-link` `href` (`/job/<slug>/<id>/`, or `/<brand>/job/<slug>/<id>/` on a multi-brand site) | `job_id` (the last path part, digits only) and `url` |
 | `a.jobTitle-link` text | `title` |
 | `span.jobLocation` | `location`; a bare ISO country code (`SA`) becomes its English name (`Saudi Arabia`), repeated parts dropped; `remote` when it says remote |
 | `span.jobDate` (`Nov 28, 2026`) | `date` |
