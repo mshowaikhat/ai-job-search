@@ -25,6 +25,9 @@ const TIMEOUT_MS = 60_000;
 // The screen whose "Add a company" button opens the one sheet; it is shot open too.
 const SHEET_SCREEN = "companies";
 const SETTLED_JS = "document.fonts.ready.then(() => Promise.all(document.getAnimations().map((a) => a.finished))).then(() => '1')";
+// [horizontal centre offset, vertical centre offset, gap below] of the open dialog, in px.
+const PLACED_JS = `JSON.stringify((() => { const d = document.querySelector("[data-slot=dialog-content]"); const r = d.getBoundingClientRect();
+  return { presentation: d.dataset.presentation, offset: [Math.round(r.left + r.width / 2 - innerWidth / 2), Math.round(r.top + r.height / 2 - innerHeight / 2), Math.round(innerHeight - r.bottom)] }; })())`;
 const LAYOUT_JS = `JSON.stringify(Object.fromEntries([["tabs", "nav"], ["top", "header"]].map(([k, root]) =>
   [k, [...document.querySelectorAll(root + " a[href]")].filter((a) => a.getClientRects().length).map((a) => a.getAttribute("href"))])))`;
 const SOLID_JS = `JSON.stringify([...document.body.querySelectorAll("*")]
@@ -145,8 +148,11 @@ async function runSession(base: string, tag: string, lang: Lang, viewport: (type
             await ab("click", 'main button[aria-haspopup="dialog"]');
             await ab("wait", '[data-surface="sheet"]');
             await evalJson(ab, SETTLED_JS);
-            const shown = await evalJson<{ presentation?: string }>(ab, "JSON.stringify({ presentation: document.querySelector('[data-slot=dialog-content]')?.dataset.presentation })");
+            const shown = await evalJson<{ presentation?: string; offset: number[] }>(ab, PLACED_JS);
             if (shown.presentation !== (phone ? "sheet" : "dialog")) problems.push({ where: sheet, rule: "sheet", detail: `presented as ${shown.presentation}` });
+            // A dialog sits in the middle of the window; a sheet spans its width and rests on its bottom edge.
+            const off = phone ? [shown.offset[0], shown.offset[2]] : [shown.offset[0], shown.offset[1]];
+            if (off.some((d) => Math.abs(d!) > 2)) problems.push({ where: sheet, rule: "sheet-placement", detail: `off by ${JSON.stringify(shown.offset)} px` });
             problems.push(...(await checkPage(ab, sheet)));
             await ab("screenshot", join(SHOTS_DIR, `${sheet}.png`));
             shots++;

@@ -1,6 +1,12 @@
 <!doctype html>
 <html lang="en" dir="ltr">
   <head>
+    <!-- Fixes the cascade-layer order before any stylesheet. Liquid Glass UI injects a style with its own
+         `@layer components`, which React hoists to the top of <head>, above app.css; that put components below
+         base and ui-sdk. data-precedence makes React place its hoisted styles after this one. -->
+    <style data-precedence="layer-order" data-href="layer-order">
+      @layer ui-sdk, theme, base, components, utilities;
+    </style>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#faf7f3" media="(prefers-color-scheme: light)" />
