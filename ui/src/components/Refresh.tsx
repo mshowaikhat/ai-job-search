@@ -9,12 +9,12 @@ import { BAR, PRIMARY, useAct } from "./actions.ts";
 import { GlassIconButton } from "./glass.tsx";
 import { Icon } from "./icons.tsx";
 
-export type SourceState = "waiting" | "working" | "done" | "failed";
-export type SourceRow = { name: string; state: SourceState };
+type SourceState = "waiting" | "working" | "done" | "failed";
+type SourceRow = { name: string; state: SourceState };
 
 // What the bar can say about refreshing. `last` is the last finished check and stays while a new one runs; `run` is
 // the check this server ran or is running, source by source.
-export type RefreshView =
+type RefreshView =
   | { kind: "loading" }
   | { kind: "unknown" }
   | { kind: "ready"; last: { at: Date; ok: boolean } | null; next: Date | null; run: { running: boolean; sources: SourceRow[] } | null };

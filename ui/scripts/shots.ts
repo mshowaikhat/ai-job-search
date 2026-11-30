@@ -47,7 +47,7 @@ const STATUS_JS = `JSON.stringify([...document.querySelectorAll("[data-slot=refr
 const STATUS_BAR_PX = 1200;
 // Refreshing is never buried: with something to check, every section shows its status once, in every state, in the
 // bar from 1200px and under the title below that (Settings has it only in the bar). With nothing to check, none.
-export function wantStatus(screen: string, scenario: string, width: number): { inBar: boolean; underTitle: boolean } | null {
+function wantStatus(screen: string, scenario: string, width: number): { inBar: boolean; underTitle: boolean } | null {
   if (scenario === "empty") return null;
   if (width >= STATUS_BAR_PX) return { inBar: true, underTitle: false };
   return screen === "settings" ? null : { inBar: false, underTitle: true };
