@@ -1,0 +1,61 @@
+// Text matching shared by the filters and dedup, for Arabic and English alike.
+
+// Harakat, Quranic marks, superscript alef and tatweel: spelling variants, not letters.
+const ARABIC_MARKS = /[ؐ-ًؚ-ٰٟۖ-ۭـ]/g;
+
+export function normalize(text: string): string {
+  return text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(ARABIC_MARKS, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ى/g, "ي")
+    .replace(/ة/g, "ه");
+}
+
+// Words, with the Arabic article dropped so "المدير" and "مدير" are one token.
+export function tokens(text: string): string[] {
+  return normalize(text)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean)
+    .map((t) => t.replace(/^و?ال(?=\p{L}{2})/u, ""));
+}
+
+// True when `phrase`'s tokens appear in `text`'s tokens, in order and adjacent.
+// Whole words only: "intern" does not match "Internal Auditor".
+export function containsPhrase(text: string, phrase: string): boolean {
+  const hay = tokens(text);
+  const needle = tokens(phrase);
+  if (needle.length === 0) return false;
+  for (let i = 0; i + needle.length <= hay.length; i++) {
+    if (needle.every((t, j) => hay[i + j] === t)) return true;
+  }
+  return false;
+}
+
+export const isArabic = (text: string): boolean => {
+  const letters = text.match(/\p{L}/gu) ?? [];
+  const arabic = text.match(/\p{Script=Arabic}/gu) ?? [];
+  return arabic.length * 2 > letters.length;
+};
+
+// Canonical place -> how postings write it. Lets "Riyadh" match "الرياض".
+const PLACES: Record<string, readonly string[]> = {
+  riyadh: ["riyadh", "الرياض"],
+  jeddah: ["jeddah", "jiddah", "jedda", "جدة"],
+  dammam: ["dammam", "الدمام"],
+  khobar: ["khobar", "الخبر"],
+  dhahran: ["dhahran", "الظهران"],
+  makkah: ["makkah", "mecca", "مكة"],
+  madinah: ["madinah", "medina", "المدينة المنورة"],
+  neom: ["neom", "نيوم"],
+  remote: ["remote", "work from home", "عن بعد", "من المنزل"],
+};
+
+export function places(text: string): Set<string> {
+  const found = new Set<string>();
+  for (const [place, names] of Object.entries(PLACES)) {
+    if (names.some((name) => containsPhrase(text, name))) found.add(place);
+  }
+  return found;
+}

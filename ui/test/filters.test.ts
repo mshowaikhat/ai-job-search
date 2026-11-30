@@ -1,0 +1,130 @@
+import { describe, expect, test } from "bun:test";
+import { applyFilters, type FilterJob } from "../server/filters.ts";
+import { parsePreferences, type Preferences } from "../server/prefs.ts";
+
+function prefs(raw: object): Preferences {
+  const parsed = parsePreferences(raw);
+  if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+  return parsed.prefs;
+}
+
+const job = (over: Partial<FilterJob> = {}): FilterJob => ({
+  title: "Data Analyst",
+  location: "Riyadh, Saudi Arabia",
+  salaryMin: null,
+  salaryMax: null,
+  salaryCurrency: null,
+  ...over,
+});
+
+describe("salary", () => {
+  const monthly15k = prefs({ salaryMin: { amount: 15000, currency: "SAR", period: "month" } });
+
+  test("stated and below the minimum fails", () => {
+    expect(applyFilters(job({ salaryMin: 9000, salaryMax: 12000, salaryCurrency: "SAR", salaryPeriod: "month" }), monthly15k))
+      .toEqual({ passed: false, failed: ["salary"], labels: [] });
+  });
+
+  test("stated and above the minimum passes", () => {
+    expect(applyFilters(job({ salaryMin: 16000, salaryCurrency: "SAR", salaryPeriod: "month" }), monthly15k))
+      .toEqual({ passed: true, failed: [], labels: [] });
+  });
+
+  test("a range whose top reaches the minimum passes", () => {
+    expect(applyFilters(job({ salaryMin: 12000, salaryMax: 15000, salaryCurrency: "SAR", salaryPeriod: "month" }), monthly15k).passed).toBe(true);
+  });
+
+  test("not stated passes with salary_not_stated", () => {
+    expect(applyFilters(job(), monthly15k)).toEqual({ passed: true, failed: [], labels: ["salary_not_stated"] });
+  });
+
+  test("a yearly posting is compared against a monthly minimum at 12 months a year", () => {
+    const yearly = (amount: number) => job({ salaryMin: amount, salaryCurrency: "sar", salaryPeriod: "year" });
+    expect(applyFilters(yearly(170000), monthly15k).failed).toEqual(["salary"]);
+    expect(applyFilters(yearly(180000), monthly15k).passed).toBe(true);
+  });
+
+  test("a monthly posting is compared against a yearly minimum", () => {
+    const perYear = prefs({ salaryMin: { amount: 240000, currency: "SAR", period: "year" } });
+    expect(applyFilters(job({ salaryMin: 19000, salaryCurrency: "SAR", salaryPeriod: "month" }), perYear).failed).toEqual(["salary"]);
+    expect(applyFilters(job({ salaryMin: 20000, salaryCurrency: "SAR", salaryPeriod: "month" }), perYear).passed).toBe(true);
+  });
+
+  test("another currency or no period passes as not comparable, never converted", () => {
+    for (const over of [
+      { salaryMin: 3000, salaryCurrency: "USD", salaryPeriod: "month" as const },
+      { salaryMin: 3000, salaryCurrency: "SAR", salaryPeriod: null },
+      { salaryMin: 3000, salaryCurrency: null, salaryPeriod: "month" as const },
+    ]) {
+      expect(applyFilters(job(over), monthly15k)).toEqual({ passed: true, failed: [], labels: ["salary_not_comparable"] });
+    }
+  });
+
+  test("with no minimum set, salary never hides or labels a job", () => {
+    expect(applyFilters(job({ salaryMin: 1, salaryCurrency: "SAR", salaryPeriod: "month" }), prefs({}))).toEqual({ passed: true, failed: [], labels: [] });
+  });
+});
+
+describe("excluded title terms", () => {
+  const exclude = prefs({ excludeTitleTerms: ["Intern", "Sales Executive", "متدرب", "مبيعات"] });
+
+  test.each([
+    ["Data Analyst Intern"],
+    ["SENIOR SALES EXECUTIVE"],
+    ["متدرب تحليل بيانات"],
+    ["مسؤول المبيعات"],
+    ["مُتَدَرِّب موارد بشرية"],
+  ])("%s fails", (title) => {
+    expect(applyFilters(job({ title }), exclude).failed).toEqual(["title_terms"]);
+  });
+
+  test.each([["Internal Auditor"], ["Sales Operations Analyst"], ["محلل بيانات"]])("%s passes", (title) => {
+    expect(applyFilters(job({ title }), exclude).passed).toBe(true);
+  });
+});
+
+describe("location", () => {
+  const riyadhOnly = prefs({ locations: { allowed: ["Riyadh", "Eastern Province"], remote: false } });
+
+  test("an allowed city passes in English and in Arabic", () => {
+    expect(applyFilters(job({ location: "Riyadh" }), riyadhOnly).passed).toBe(true);
+    expect(applyFilters(job({ location: "الرياض، المملكة العربية السعودية" }), riyadhOnly).passed).toBe(true);
+    expect(applyFilters(job({ location: "Dammam, Eastern Province" }), riyadhOnly).passed).toBe(true);
+  });
+
+  test("another city fails, and so does remote when remote is off", () => {
+    expect(applyFilters(job({ location: "جدة" }), riyadhOnly).failed).toEqual(["location"]);
+    expect(applyFilters(job({ location: "Remote" }), riyadhOnly).failed).toEqual(["location"]);
+  });
+
+  test("remote passes when remote is allowed", () => {
+    expect(applyFilters(job({ location: "عن بعد" }), prefs({ locations: { allowed: ["Riyadh"], remote: true } })).passed).toBe(true);
+  });
+
+  test("no location stated passes with a label", () => {
+    expect(applyFilters(job({ location: null }), riyadhOnly)).toEqual({ passed: true, failed: [], labels: ["location_not_stated"] });
+  });
+});
+
+describe("employment type", () => {
+  const fullTime = prefs({ employmentTypes: ["full_time"] });
+
+  test("a listed type passes and another fails", () => {
+    expect(applyFilters(job({ employmentType: "full_time" }), fullTime).passed).toBe(true);
+    expect(applyFilters(job({ employmentType: "contract" }), fullTime).failed).toEqual(["employment_type"]);
+  });
+
+  test("no type stated passes with a label", () => {
+    expect(applyFilters(job(), fullTime).labels).toEqual(["employment_type_not_stated"]);
+  });
+});
+
+test("every failing filter is reported, not just the first", () => {
+  const strict = prefs({
+    salaryMin: { amount: 15000, currency: "SAR", period: "month" },
+    locations: { allowed: ["Riyadh"], remote: false },
+    excludeTitleTerms: ["intern"],
+  });
+  const bad = job({ title: "Intern", location: "Jeddah", salaryMin: 4000, salaryCurrency: "SAR", salaryPeriod: "month" });
+  expect(applyFilters(bad, strict)).toEqual({ passed: false, failed: ["salary", "location", "title_terms"], labels: [] });
+});

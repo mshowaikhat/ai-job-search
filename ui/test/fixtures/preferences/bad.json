@@ -1,0 +1,7 @@
+{
+  "salaryMin": { "amount": -5, "currency": "riyal", "period": "week" },
+  "locations": { "allowed": ["Riyadh", ""], "remote": "yes" },
+  "employmentTypes": ["full_time", "internship"],
+  "excludeTitleTerms": "intern",
+  "nationality": "any"
+}
