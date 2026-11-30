@@ -28,7 +28,8 @@ export const PAIRS: readonly Pair[] = [
   ...["text", "text-muted"].flatMap((fg) => text(fg, ["glass-sheet", "scrim", "bg"], ["fill", "glass-sheet", "scrim", "bg"])),
   ...text("on-accent", ["accent-solid"], ["accent-hover"]),
   ...STATUS.flatMap((s) => text(`${s}-text`, [`${s}-soft`], ...solids)),
-  ...text("danger-text", ...glass),
+  // A failed check in the bar, and each source's state in the glass popover that lists them.
+  ...["danger-text", "save-text", "accent-text"].flatMap((fg) => text(fg, ...glass)),
   ...["border-strong", "focus"].flatMap((fg) => edge(fg, ...solids)),
   ...edge("focus", ...glass, ...lens),
   ...edge("accent-solid", ["bg"], ["surface"]),

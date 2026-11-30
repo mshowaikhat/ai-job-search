@@ -81,6 +81,12 @@ body {
   }
 }
 
+@keyframes spin {
+  to {
+    rotate: 360deg;
+  }
+}
+
 /* Glass goes only on elements marked data-surface (bar, sheet, popover, menu); scripts/shots_scan.ts checks it.
    A light inner edge on top, a hairline rim outside, and one soft shadow that lifts the surface off the page. */
 @utility glass {
@@ -111,13 +117,26 @@ body {
   }
 }
 
-/* Progressive blur: content sliding under a floating bar blurs in through a mask, with no hard edge. */
+/* The CSS glass a round Liquid Glass control shows before its first WebGL frame and without WebGL2: the bars' tint and
+   blur, their inner light edge, and one small ambient shadow close under it instead of the bars' lift. */
+@utility glass-control {
+  background: var(--color-glass);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid var(--color-glass-rim);
+  box-shadow:
+    inset 0 1px 0 var(--color-glass-edge),
+    var(--shadow-control);
+}
+
+/* Progressive blur: content sliding under a floating bar blurs in through a mask, with no hard edge. The tint is thin
+   and fades out early, so rows stay visible through the blur instead of behind a band of page colour. */
 @utility progressive-top {
-  background: linear-gradient(to bottom, var(--color-veil), transparent);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
-  -webkit-mask-image: linear-gradient(to bottom, var(--color-text) 30%, transparent);
-  mask-image: linear-gradient(to bottom, var(--color-text) 30%, transparent);
+  background: linear-gradient(to bottom, var(--color-veil), transparent 70%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-mask-image: linear-gradient(to bottom, var(--color-text) 40%, transparent);
+  mask-image: linear-gradient(to bottom, var(--color-text) 40%, transparent);
 
   @supports not (backdrop-filter: blur(1px)) {
     background: linear-gradient(to bottom, var(--color-bg) 45%, transparent);
@@ -137,11 +156,11 @@ body {
 }
 
 @utility progressive-bottom {
-  background: linear-gradient(to top, var(--color-veil), transparent);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
-  -webkit-mask-image: linear-gradient(to top, var(--color-text) 30%, transparent);
-  mask-image: linear-gradient(to top, var(--color-text) 30%, transparent);
+  background: linear-gradient(to top, var(--color-veil), transparent 70%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-mask-image: linear-gradient(to top, var(--color-text) 40%, transparent);
+  mask-image: linear-gradient(to top, var(--color-text) 40%, transparent);
 
   @supports not (backdrop-filter: blur(1px)) {
     background: linear-gradient(to top, var(--color-bg) 45%, transparent);
@@ -186,6 +205,37 @@ body {
 }
 
 @layer components {
+  /* A check at work turns its refresh icon at an even speed; with reduced motion the words alone say so. */
+  [data-pending] [data-spin],
+  [data-working] [data-spin],
+  [data-slot="refresh-status"] [data-spin],
+  [data-state="working"] [data-spin] {
+    animation: spin var(--dur-spin) var(--ease-spin) infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    [data-spin] {
+      animation: none !important;
+    }
+  }
+
+  /* The source list grows from the status line it opens from, and leaves the same way, faster. */
+  .popover {
+    transform-origin: var(--transform-origin);
+    transition:
+      opacity var(--dur-base) var(--ease-out),
+      scale var(--dur-base) var(--ease-out);
+  }
+
+  .popover:is([data-starting-style], [data-ending-style]) {
+    opacity: 0;
+    scale: 0.96;
+  }
+
+  .popover[data-ending-style] {
+    transition-duration: var(--dur-fast);
+  }
+
   /* The dialog scales; its glass panel fades. Opacity on the dialog itself would make it the backdrop root, and
      the panel's blur would only appear once the fade ended. */
   .dialog-sheet {
@@ -316,6 +366,15 @@ body {
 
     .dialog-sheet {
       transition-property: none;
+    }
+
+    .popover {
+      transition-property: opacity;
+      transition-duration: var(--dur-fast);
+    }
+
+    .popover:is([data-starting-style], [data-ending-style]) {
+      scale: 1;
     }
 
     .dialog-sheet[data-presentation="dialog"]:is([data-starting-style], [data-ending-style]) {

@@ -33,8 +33,8 @@
   --blue-8: oklch(0.52 0.2 262);
   --blue-9: oklch(0.4 0.17 264);
   --blue-10: oklch(0.34 0.15 264);
-  --blue-night-3: oklch(0.28 0.07 264);
   --blue-night-4: oklch(0.32 0.085 264);
+  --blue-night-5: oklch(0.37 0.1 264);
   --blue-night-8: oklch(0.47 0.18 264);
   --blue-night-9: oklch(0.53 0.19 264);
   --blue-night-11: oklch(0.78 0.112 258);
@@ -62,19 +62,20 @@
 
   /* Translucent layers, named by what they are made of and how much of it. */
   --white-a92: oklch(1 0 0 / 0.92);
-  --white-a86: oklch(1 0 0 / 0.86);
+  --white-a72: oklch(1 0 0 / 0.72);
   --white-a75: oklch(1 0 0 / 0.75);
   --white-a62: oklch(1 0 0 / 0.62);
+  --white-a14: oklch(1 0 0 / 0.14);
   --white-a10: oklch(1 0 0 / 0.1);
   --white-a7: oklch(1 0 0 / 0.07);
   --shade-a32: oklch(0.177 0.002 107 / 0.32);
   --shade-a8: oklch(0.177 0.002 107 / 0.08);
   --shade-a5: oklch(0.177 0.002 107 / 0.05);
   --black-a55: oklch(0 0 0 / 0.55);
-  --night-a86: oklch(0.232 0.026 264 / 0.86);
+  --night-a78: oklch(0.232 0.026 264 / 0.78);
   --night-a62: oklch(0.275 0.029 270 / 0.62);
-  --stone-a80: oklch(0.95 0.004 95 / 0.8);
-  --ink-a80: oklch(0.125 0.024 264 / 0.8);
+  --stone-a50: oklch(0.95 0.004 95 / 0.5);
+  --ink-a45: oklch(0.125 0.024 264 / 0.45);
 
   --ease-hover: ease;
   --press-scale: 0.97;
@@ -85,6 +86,9 @@
   --stagger: 40ms;
   /* How long a wait runs before the app says it is waiting. */
   --delay-late: 400ms;
+  /* One turn of a working refresh icon, at an even speed. */
+  --dur-spin: 800ms;
+  --ease-spin: linear;
 
   --ar-scale: 1;
   --lh-body: 1.5;
@@ -138,15 +142,16 @@
   /* Glass: the bar's tint and the thicker one a sheet takes, the inner light edge and outer rim, the lens under the
      current tab, and what dims or veils the page. */
   --color-glass: var(--white-a62);
-  --color-glass-sheet: var(--white-a86);
+  --color-glass-sheet: var(--white-a72);
   --color-glass-edge: var(--white-a75);
   --color-glass-rim: var(--shade-a8);
   --color-lens: var(--white-a92);
   --color-scrim: var(--shade-a32);
-  --color-veil: var(--stone-a80);
+  --color-veil: var(--stone-a50);
 
   --shadow-*: initial;
-  --shadow-float: 0 10px 30px oklch(0.177 0.002 107 / 0.1);
+  --shadow-float: 0 1px 2px oklch(0.177 0.002 107 / 0.06), 0 8px 24px oklch(0.177 0.002 107 / 0.08);
+  --shadow-control: 0 1px 3px oklch(0.177 0.002 107 / 0.12);
   --shadow-lens: 0 1px 2px oklch(0.177 0.002 107 / 0.1), 0 0 0 1px oklch(0.177 0.002 107 / 0.06);
 
   --font-*: initial;
@@ -209,8 +214,8 @@
   --color-accent-solid: var(--blue-night-9);
   --color-accent-hover: var(--blue-night-8);
   --color-accent-text: var(--blue-night-11);
-  --color-accent-soft: var(--blue-night-3);
-  --color-accent-soft-hover: var(--blue-night-4);
+  --color-accent-soft: var(--blue-night-4);
+  --color-accent-soft-hover: var(--blue-night-5);
   --color-on-accent: var(--stone-0);
   --color-focus: var(--blue-night-12);
   --color-save-solid: var(--green-night-9);
@@ -226,14 +231,15 @@
   --color-danger-soft: var(--red-night-3);
   --color-danger-text: var(--red-night-11);
   --color-glass: var(--night-a62);
-  --color-glass-sheet: var(--night-a86);
-  --color-glass-edge: var(--white-a10);
+  --color-glass-sheet: var(--night-a78);
+  --color-glass-edge: var(--white-a14);
   --color-glass-rim: var(--white-a7);
   --color-lens: var(--white-a10);
   --color-scrim: var(--black-a55);
-  --color-veil: var(--ink-a80);
+  --color-veil: var(--ink-a45);
 
-  --shadow-float: 0 10px 30px oklch(0 0 0 / 0.55);
+  --shadow-float: 0 1px 2px oklch(0 0 0 / 0.4), 0 8px 24px oklch(0 0 0 / 0.3);
+  --shadow-control: 0 1px 3px oklch(0 0 0 / 0.5);
   --shadow-lens: 0 0 0 0 transparent;
 }
 
