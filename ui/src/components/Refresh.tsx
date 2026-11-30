@@ -82,7 +82,8 @@ export function RefreshStatus({ status, failed = false, className = "" }: { stat
   if (view.kind === "loading") {
     return (
       <p data-row data-slot="refresh-status" aria-hidden="true" className={LINE}>
-        <span className="late-appear h-[1lh] w-60 max-w-full rounded-tile bg-fill" />
+        {/* As wide as a real status ("Checked 2 hours ago"), so the bar does not shift when it lands. */}
+        <span className="late-appear h-[1lh] w-35 max-w-full rounded-tile bg-fill" />
       </p>
     );
   }

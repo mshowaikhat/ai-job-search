@@ -34,6 +34,10 @@ const SETTLED_JS = "new Promise((r) => requestAnimationFrame(() => requestAnimat
 // [horizontal centre offset, vertical centre offset, gap below] of the open dialog, in px.
 const PLACED_JS = `JSON.stringify((() => { const d = document.querySelector("[data-slot=dialog-content]"); const r = d.getBoundingClientRect();
   return { presentation: d.dataset.presentation, offset: [Math.round(r.left + r.width / 2 - innerWidth / 2), Math.round(r.top + r.height / 2 - innerHeight / 2), Math.round(innerHeight - r.bottom)] }; })())`;
+// What is on top at the middle of the floating bar while the sheet is open: the scrim, or what shows through.
+const SCRIM_JS = `JSON.stringify((() => { const r = document.querySelector("nav[data-surface=bar]").getBoundingClientRect();
+  const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  return top?.closest(".dialog-backdrop") ? "scrim" : (top?.tagName.toLowerCase() ?? "nothing") + "." + String(top?.className ?? "").slice(0, 40); })())`;
 const LAYOUT_JS = `JSON.stringify(Object.fromEntries([["tabs", "nav"], ["top", "header"]].map(([k, root]) =>
   [k, [...document.querySelectorAll(root + " a[href]")].filter((a) => a.getClientRects().length).map((a) => a.getAttribute("href"))])))`;
 // The controls that name a language, by their label or by a language's own name. Only Settings may have any.
@@ -255,6 +259,9 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             if (!form.placeholder || form.dir !== (lang === "ar" ? "rtl" : "ltr") || !form.disabled) {
               problems.push({ where: sheet, rule: "sheet-form", detail: `empty field gave ${JSON.stringify(form)}; expected an example in the page's direction and an unavailable Add` });
             }
+            // The scrim dims the floating bar too, so nothing behind the sheet looks live while it is open.
+            const scrim = await evalJson<string>(ab, SCRIM_JS);
+            if (scrim !== "scrim") problems.push({ where: sheet, rule: "sheet-scrim", detail: `the bar's middle shows ${scrim}; expected the scrim over it` });
             problems.push(...(await checkPage(ab, sheet)));
             await ab("screenshot", join(SHOTS_DIR, `${sheet}.png`));
             shots++;
