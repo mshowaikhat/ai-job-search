@@ -1,5 +1,5 @@
-// The user's hard filters, read from profile/preferences.json. There is no
-// nationality field and there never will be: unknown fields are rejected.
+// The user's hard filters and refresh schedule, read from profile/preferences.json.
+// There is no nationality field and there never will be: unknown fields are rejected.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -25,6 +25,23 @@ export interface LinkedInSettings {
   locations: string[];
 }
 
+// How often a scheduled refresh runs. "weekdays" is the Saudi working week,
+// Sunday to Thursday; "weekly" runs on Thursday and its notification is a
+// digest of the week. The schedule exists only once the user installs it
+// (`bun run schedule install`); these settings say what it does.
+export const CADENCES = ["weekdays", "daily", "every_3_days", "weekly"] as const;
+export type Cadence = (typeof CADENCES)[number];
+
+// A 24-hour local time, "HH:MM".
+export type TimeOfDay = string & { readonly __brand: "TimeOfDay" };
+
+export interface Schedule {
+  cadence: Cadence;
+  time: TimeOfDay;
+  // False is "silent": runs raise no notification. The UI badge still counts new jobs.
+  notify: boolean;
+}
+
 export interface Preferences {
   salaryMin?: Salary;
   // An empty `allowed` list allows every place; `remote` says whether remote jobs pass.
@@ -33,6 +50,7 @@ export interface Preferences {
   employmentTypes: EmploymentType[];
   excludeTitleTerms: string[];
   linkedin: LinkedInSettings;
+  schedule: Schedule;
 }
 
 export type ParsedPreferences = { ok: true; prefs: Preferences } | { ok: false; errors: string[] };
@@ -49,6 +67,7 @@ const defaults = (): Preferences => ({
     keywords: [],
     locations: ["Riyadh, Saudi Arabia", "Jeddah, Saudi Arabia", "Dammam, Saudi Arabia"],
   },
+  schedule: { cadence: "weekdays", time: "18:00" as TimeOfDay, notify: true },
 });
 
 type Obj = Record<string, unknown>;
@@ -98,7 +117,7 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
   if (!isObject(raw)) return { ok: false, errors: ["preferences must be a JSON object"] };
   const errors: string[] = [];
   const prefs = defaults();
-  rejectUnknown(raw, ["salaryMin", "locations", "employmentTypes", "excludeTitleTerms", "linkedin"], "", errors);
+  rejectUnknown(raw, ["salaryMin", "locations", "employmentTypes", "excludeTitleTerms", "linkedin", "schedule"], "", errors);
 
   if (raw.salaryMin != null) {
     const min = salary(raw.salaryMin, errors);
@@ -126,6 +145,7 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
     prefs.excludeTitleTerms = strings(raw.excludeTitleTerms, "excludeTitleTerms", errors);
   }
   if (raw.linkedin !== undefined) linkedin(raw.linkedin, prefs.linkedin, errors);
+  if (raw.schedule !== undefined) schedule(raw.schedule, prefs.schedule, errors);
   return errors.length ? { ok: false, errors } : { ok: true, prefs };
 }
 
@@ -145,6 +165,26 @@ function linkedin(v: unknown, into: LinkedInSettings, errors: string[]): void {
     const locations = strings(v.locations, "linkedin.locations", errors);
     if (Array.isArray(v.locations) && v.locations.length === 0) errors.push("linkedin.locations must name at least one place");
     else into.locations = locations;
+  }
+}
+
+function schedule(v: unknown, into: Schedule, errors: string[]): void {
+  if (!isObject(v)) {
+    errors.push("schedule must be an object with cadence, time and notify");
+    return;
+  }
+  rejectUnknown(v, ["cadence", "time", "notify"], "schedule.", errors);
+  if (v.cadence !== undefined) {
+    if (CADENCES.includes(v.cadence as Cadence)) into.cadence = v.cadence as Cadence;
+    else errors.push(`schedule.cadence must be one of ${CADENCES.join(", ")}, got ${JSON.stringify(v.cadence)}`);
+  }
+  if (v.time !== undefined) {
+    if (typeof v.time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v.time)) into.time = v.time as TimeOfDay;
+    else errors.push(`schedule.time must be a 24-hour time such as "18:00", got ${JSON.stringify(v.time)}`);
+  }
+  if (v.notify !== undefined) {
+    if (typeof v.notify === "boolean") into.notify = v.notify;
+    else errors.push(`schedule.notify must be true or false, got ${JSON.stringify(v.notify)}`);
   }
 }
 

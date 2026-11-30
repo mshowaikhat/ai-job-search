@@ -1,0 +1,97 @@
+// After a scheduled refresh: one Windows notification when the run stored new
+// jobs that passed the hard filters, and none otherwise. Deciding is pure;
+// sending goes through an injected sender so tests can count the calls.
+import type { Schedule } from "./prefs.ts";
+import { runPowerShell, type RunPowerShell } from "./powershell.ts";
+import type { RunReport } from "./refresh.ts";
+
+// The sender Windows shows on the notification, registered per user.
+export const APP_ID = "JobSearch.Refresh";
+export const APP_NAME = "Job search";
+const UI_PORT = 5180;
+
+// New jobs the run stored that the hard filters did not hide.
+export function newPassed(reports: readonly RunReport[]): number {
+  return reports.reduce((n, r) => (r.outcome === "ok" ? n + r.new - r.hidden : n), 0);
+}
+
+export type Decision = { kind: "none"; why: "silent" | "nothing new" } | { kind: "notify"; count: number; digest: boolean };
+
+export function decide(passed: number, schedule: Schedule): Decision {
+  if (!schedule.notify) return { kind: "none", why: "silent" };
+  if (passed <= 0) return { kind: "none", why: "nothing new" };
+  return { kind: "notify", count: passed, digest: schedule.cadence === "weekly" };
+}
+
+const escapeXml = (s: string) => s.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+// `open` is the UI page listing the run's new jobs, or null when the UI is not
+// running; then the notification only says how many there are.
+export function toastXml({ count, digest }: Extract<Decision, { kind: "notify" }>, open: string | null): string {
+  const jobs = `${count} new job${count === 1 ? "" : "s"} passed your filters`;
+  const title = digest ? `This week: ${jobs}` : jobs;
+  const launch = open ? ` activationType="protocol" launch="${escapeXml(open)}"` : "";
+  const hint = open ? `<text>Select to see ${count === 1 ? "it" : "them"}.</text>` : "";
+  return `<toast${launch}><visual><binding template="ToastGeneric"><text>${escapeXml(title)}</text>${hint}</binding></visual></toast>`;
+}
+
+// The UI lists jobs first seen at or after `since`, the run's start.
+export const openUrl = (ui: string, since: string) => `${ui}/?since=${encodeURIComponent(since)}`;
+
+export type SendResult = { delivered: true } | { delivered: false; reason: string };
+
+export interface NotifyDeps {
+  // The UI's address when its server answers, else null.
+  findUi(): Promise<string | null>;
+  send(xml: string): Promise<SendResult>;
+}
+
+// Returns one line for the run log.
+export async function notifyRun(passed: number, schedule: Schedule, since: string, deps: NotifyDeps): Promise<string> {
+  const decision = decide(passed, schedule);
+  if (decision.kind === "none") return `notification: none (${decision.why})`;
+  const ui = await deps.findUi();
+  const sent = await deps.send(toastXml(decision, ui && openUrl(ui, since)));
+  const what = `${decision.count} new${decision.digest ? ", weekly digest" : ""}, ${ui ? `opens ${ui}` : "UI not running"}`;
+  return sent.delivered ? `notification: sent (${what})` : `notification: not delivered (${what}): ${sent.reason}`;
+}
+
+export async function findUi(port = UI_PORT): Promise<string | null> {
+  const base = `http://localhost:${port}`;
+  try {
+    const res = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(1500) });
+    return res.ok ? base : null;
+  } catch {
+    return null;
+  }
+}
+
+// Registers the sender under HKCU (no admin, no Start-menu shortcut), shows the
+// toast, then reads Windows' notification history to confirm it was kept. One
+// tag, so a newer notification replaces an unread older one.
+const TOAST_PS = `
+$ErrorActionPreference = 'Stop'
+$key = "HKCU:\\Software\\Classes\\AppUserModelId\\$env:TOAST_APP_ID"
+New-Item -Path $key -Force | Out-Null
+New-ItemProperty -Path $key -Name DisplayName -Value $env:TOAST_APP_NAME -PropertyType String -Force | Out-Null
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime] | Out-Null
+$xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+$xml.LoadXml($env:TOAST_XML)
+$toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
+$toast.Tag = 'refresh'
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:TOAST_APP_ID).Show($toast)
+Start-Sleep -Milliseconds 300
+@([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($env:TOAST_APP_ID) | Where-Object { $_.Tag -eq 'refresh' }).Count
+`;
+
+export function windowsToast(ps: RunPowerShell = runPowerShell): (xml: string) => Promise<SendResult> {
+  return async (xml) => {
+    if (process.platform !== "win32") return { delivered: false, reason: "notifications need Windows" };
+    const r = await ps(TOAST_PS, { TOAST_APP_ID: APP_ID, TOAST_APP_NAME: APP_NAME, TOAST_XML: xml });
+    if (r.code !== 0) return { delivered: false, reason: r.stderr.split("\n")[0] || `powershell exited ${r.code}` };
+    return r.stdout.endsWith("1")
+      ? { delivered: true }
+      : { delivered: false, reason: `Windows did not keep it; notifications may be off for "${APP_NAME}" in Settings > System > Notifications` };
+  };
+}
