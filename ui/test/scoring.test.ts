@@ -184,7 +184,7 @@ test("the posting integrity gate runs on stored text", () => {
 
 test("opencode's json events: a real rate-limit error is a failure, and an answer is the primary session's last text", () => {
   expect(() => parseOpencode(lines("opencode-429.jsonl"), "m")).toThrow("opencode: APIError (HTTP 429): Rate limit exceeded: free-models-per-day");
-  // The event shapes opencode 1.19.6 writes with --format json.
+  // The event shapes opencode 1.19.6 writes with --format json; a subagent's come from opencode export.
   const s = "ses_primary";
   const events = [
     { type: "step_start", sessionID: s, part: { type: "step-start" } },
