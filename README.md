@@ -1,3 +1,5 @@
+> Based on [ai-job-search](https://github.com/ai-job-search-dev/ai-job-search) by Mads Lorentzen, MIT License.
+
 <p align="center">
   <img src="assets/readme/hero.svg" alt="AI Job Search. Pip the courier bird carries an application along a flight path to its destination. The job search that runs on your machine." width="100%">
 </p>
