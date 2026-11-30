@@ -132,10 +132,16 @@ export function opencodeConfig(template: string, workDir: string): string {
   });
 }
 
+// OpenCode's own free model whose provider keeps no data and trains on none
+// (opencode.ai/docs/zen, 2026-11-30). Scoring sends the candidate profile, so
+// a free model that "collects feedback" is never the default.
+export const OPENCODE_DEFAULT_MODEL = "opencode/deepseek-v4.1-flash-free";
+
 export function opencodeRunner(): Runner {
-  return async ({ template, args, workDir, model, onEvent }) => {
+  return async ({ template, args, workDir, model: chosen, onEvent }) => {
+    const model = chosen ?? OPENCODE_DEFAULT_MODEL;
     const { lines, code, stderr } = await run(
-      ["opencode", "run", "--command", OPENCODE_COMMAND, "--format", "json", ...(model ? ["-m", model] : []), args],
+      ["opencode", "run", "--command", OPENCODE_COMMAND, "--format", "json", "-m", model, args],
       { env: { OPENCODE_CONFIG_CONTENT: opencodeConfig(template, workDir) }, onEvent },
     );
     if (lines.length === 0) throw new Error(`opencode exited ${code}: ${tail(stderr) || "no output"}`);

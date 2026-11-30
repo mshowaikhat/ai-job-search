@@ -44,7 +44,7 @@ try {
 
   // The copy's own modules, so the runtime runs with the copy as its working directory.
   const db = await import(join(copy, "ui", "server", "db", "index.ts"));
-  const { score, describe } = await import(join(copy, "ui", "scripts", "score.ts"));
+  const { score, describeScoring: describe } = await import(join(copy, "ui", "server", "run.ts"));
   const store = db.open(join(copy, "jobs.db"), copy);
   const jobs = JSON.parse(readFileSync(join(FIXTURES, "jobs.json"), "utf8")) as { title: string }[];
   const ids: string[] = jobs.map((j) => db.upsertJob(store, j).id);
@@ -66,7 +66,7 @@ try {
   if (report.outcome !== "ok") failed = true;
 } finally {
   if (values.keep) console.log(`kept ${copy}`);
-  else rmSync(copy, { recursive: true, force: true });
+  else rmSync(copy, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); // a just-exited child can hold a file on Windows
 }
 console.log(failed ? "score check: FAILED" : "score check: passed");
 process.exit(failed ? 1 : 0);
