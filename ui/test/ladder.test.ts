@@ -10,7 +10,15 @@ const LISTING = `<html><body><h1>Open roles</h1><p>${"We are hiring across Riyad
 const CF_CHALLENGE = `<html><head><title>Just a moment...</title></head><body><script>window._cf_chl_opt={}</script></body></html>`;
 const SHELL = `<html><body><div id="root"></div><script src="/app.js"></script></body></html>`;
 
-type Script = { plain: Page | Error; browser?: Partial<Record<"headless" | "visible", Page>>; robots?: number };
+// landed: the URL `open` reports it navigated to (default: the URL it was given).
+// relaunched: agent-browser restarted the browser on the command after `open`.
+type Script = {
+  plain: Page | Error;
+  browser?: Partial<Record<"headless" | "visible", Page>>;
+  robots?: number;
+  landed?: string;
+  relaunched?: boolean;
+};
 
 function fakeRunner(s: Script) {
   const calls: string[][] = [];
@@ -23,7 +31,11 @@ function fakeRunner(s: Script) {
       if (cmd[0] === "python" || cmd[0] === "python3") {
         return { code: s.robots ?? 0, stdout: s.robots ? "DISALLOWED for * - do not retry" : "ALLOWED", stderr: "" };
       }
-      if (cmd.includes("open")) mode = cmd.includes("--headed") ? "visible" : "headless";
+      if (cmd.includes("open")) {
+        mode = cmd.includes("--headed") ? "visible" : "headless";
+        return ok({ url: s.landed ?? cmd.at(-1) });
+      }
+      if (cmd.includes("wait") && s.relaunched) return ok({ lifecycle: { launched: true, relaunchedBrowser: true } });
       if (cmd.includes("eval")) {
         const page = s.browser?.[mode];
         if (!page) return { code: 1, stdout: JSON.stringify({ success: false, error: "net::ERR_TIMED_OUT" }), stderr: "" };
@@ -92,6 +104,30 @@ describe("climb", () => {
     expect(await climb(URL_, { maxRung: "visible", runner: f.runner, profileDir: "C:/p" })).toMatchObject({ kind: "ok", rung: "visible" });
     expect(f.browserOpens()[1]).toEqual(expect.arrayContaining(["--headed", "--profile", "C:/p"]));
     expect(f.calls.filter((c) => c[0]!.startsWith("python"))).toHaveLength(1);
+  });
+
+  // The SNB-read-Elm case: the visible rung opened one site and read a page from the site before it.
+  test("a page from another site is an error, not ok", async () => {
+    const elm = { status: 200, finalUrl: "https://career.elm.sa/elm/search/", html: LISTING };
+    const f = fakeRunner({ plain: page(SHELL), browser: { visible: elm } });
+    expect(await climb(URL_, { maxRung: "visible", runner: f.runner, profileDir: "C:/p" })).toMatchObject({
+      kind: "error",
+      rung: "visible",
+      message: expect.stringContaining("career.elm.sa"),
+    });
+  });
+
+  test("a browser that restarted after open is an error, even on the right site", async () => {
+    const f = fakeRunner({ plain: page(SHELL), browser: { visible: page(LISTING) }, relaunched: true });
+    expect(await climb(URL_, { maxRung: "visible", runner: f.runner, profileDir: "C:/p" })).toMatchObject({ kind: "error", rung: "visible" });
+  });
+
+  test.each([
+    ["a same-site redirect", "https://www.example.sa/en/jobs", undefined],
+    ["a cross-site redirect that open reported", "https://example.taleo.net/careers", "https://example.taleo.net/careers"],
+  ])("%s still reads ok", async (_name, finalUrl, landed) => {
+    const f = fakeRunner({ plain: page(SHELL), browser: { visible: { status: 200, finalUrl, html: LISTING } }, landed });
+    expect(await climb(URL_, { maxRung: "visible", runner: f.runner, profileDir: "C:/p" })).toMatchObject({ kind: "ok", rung: "visible", finalUrl });
   });
 
   test("every browser session it opens is closed, under its ladder-<host> name", async () => {
