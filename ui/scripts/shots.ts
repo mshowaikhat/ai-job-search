@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { createApp } from "../server/app.ts";
 import { systemRunner } from "../server/fetch/ladder.ts";
 import { SCREENS } from "../src/screens.ts";
+import { mediaEmulator, type MediaEmulator } from "./cdp_media.ts";
 import { scanPage, type ScanProblem } from "./shots_scan.ts";
 
 const UI_DIR = join(import.meta.dir, "..");
@@ -72,9 +73,11 @@ async function runSession(base: string, tag: string, lang: Lang, viewport: (type
   const ab = browserSession(session);
   const problems: Problem[] = [];
   let shots = 0;
+  let media: MediaEmulator | undefined;
   try {
     await ab("open", `${base}/?lang=${lang}`);
     await ab("set", "viewport", String(viewport.width), String(viewport.height));
+    media = await mediaEmulator(String((await ab("get", "cdp-url")).cdpUrl), base);
 
     const flip = lang === "en" ? { lang: "ar", dir: "rtl" } : { lang: "en", dir: "ltr" };
     await ab("eval", "window.__shotsMarker = 1");
@@ -98,7 +101,7 @@ async function runSession(base: string, tag: string, lang: Lang, viewport: (type
     }
 
     for (const theme of THEMES) {
-      await ab("set", "media", theme);
+      await media.set(theme);
       for (const screen of SCREENS) {
         for (const scenario of screen.scenarios) {
           const name = `${screen.id}-${scenario}-${lang}-${theme}-${viewport.width}`;
@@ -119,6 +122,7 @@ async function runSession(base: string, tag: string, lang: Lang, viewport: (type
   } catch (e) {
     problems.push({ where: session, rule: "driver", detail: e instanceof Error ? e.message : String(e) });
   } finally {
+    media?.close();
     await systemRunner.exec(["agent-browser", "--session", session, "close"], TIMEOUT_MS);
   }
   return { shots, problems };

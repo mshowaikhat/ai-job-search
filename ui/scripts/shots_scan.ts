@@ -9,7 +9,11 @@ export type ScanRule =
   | "small-target"
   | "small-text"
   | "body-text-size"
-  | "horizontal-scroll";
+  | "horizontal-scroll"
+  | "glass-off-surface"
+  | "glass-no-blur"
+  | "glass-no-fallback"
+  | "glass-no-progressive";
 
 export type ScanProblem = { rule: ScanRule; detail: string };
 
@@ -25,21 +29,26 @@ export function scanPage(): ScanProblem[] {
   const visible = (el: Element) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
 
   const styleRules: CSSStyleRule[] = [];
-  const walk = (rules: CSSRuleList) => {
+  const conditionOf = new Map<CSSStyleRule, string>();
+  const walk = (rules: CSSRuleList, condition: string) => {
     for (const rule of Array.from(rules)) {
-      if (rule instanceof CSSStyleRule) styleRules.push(rule);
-      if ("cssRules" in rule && (rule as CSSGroupingRule).cssRules) walk((rule as CSSGroupingRule).cssRules);
+      if (rule instanceof CSSStyleRule) {
+        styleRules.push(rule);
+        conditionOf.set(rule, condition);
+      }
+      const inner = rule instanceof CSSConditionRule ? `${condition} ${rule.conditionText}` : condition;
+      if ("cssRules" in rule && (rule as CSSGroupingRule).cssRules) walk((rule as CSSGroupingRule).cssRules, inner);
     }
   };
   for (const sheet of Array.from(document.styleSheets)) {
     try {
-      walk(sheet.cssRules);
+      walk(sheet.cssRules, "");
     } catch {}
   }
 
   for (const rule of styleRules) {
-    // Sonner places toasts with physical sides from its `position` prop, which App.tsx sets per direction.
-    if (rule.selectorText.includes("sonner")) continue;
+    // ui-sdk centres a toast region with left: 50%, which is the same in both directions.
+    if (rule.selectorText.includes('[data-align="center"]')) continue;
     const m = rule.style.cssText.match(PHYSICAL);
     if (m) add("physical-property", `${rule.selectorText} { ${m[0].replace(/^[\s;{]/, "").trim()} }`);
   }
@@ -53,7 +62,7 @@ export function scanPage(): ScanProblem[] {
 
   const INTERACTIVE = "a[href], button, input, select, textarea, summary, [role=button], [role=link], [tabindex]:not([tabindex='-1'])";
   for (const el of Array.from(document.querySelectorAll(INTERACTIVE))) {
-    if (!visible(el)) continue;
+    if (!visible(el) || (el.closest("[aria-hidden='true']") && el.getAttribute("tabindex") === "-1")) continue;
     const box = el.getBoundingClientRect();
     if (box.width < 44 || box.height < 44) add("small-target", `${describe(el)} is ${Math.round(box.width)}x${Math.round(box.height)}px`);
   }
@@ -78,6 +87,53 @@ export function scanPage(): ScanProblem[] {
     const ratio = cs.lineHeight === "normal" ? 0 : parseFloat(cs.lineHeight) / size;
     const need = inRow ? 1.5 : inHeading ? 1.35 : 1.7;
     if (ratio + 0.005 < need) add("arabic-line-height", `${describe(el)} has line-height ${ratio ? ratio.toFixed(2) : "normal"}, needs ${need}`);
+  }
+  // Glass (DESIGN §5): only on data-surface bar/sheet/popover/menu, always blurred, with a solid fallback for
+  // reduced transparency and forced colours, and a progressive-blur edge under every bar content scrolls beneath.
+  const SURFACES = ["bar", "sheet", "popover", "menu"];
+  const blurred = (cs: CSSStyleDeclaration) => /blur\(/.test(cs.backdropFilter || cs.getPropertyValue("-webkit-backdrop-filter"));
+  const matches = (el: Element, rule: CSSStyleRule) => {
+    try {
+      return el.matches(rule.selectorText);
+    } catch {
+      return false;
+    }
+  };
+  const hasFallback = (el: Element, media: string) =>
+    styleRules.some(
+      (r) => (conditionOf.get(r) ?? "").includes(media) && matches(el, r) && (r.style.backdropFilter === "none" || r.style.display === "none"),
+    );
+  for (const el of Array.from(document.body.querySelectorAll("*"))) {
+    if (!visible(el)) continue;
+    const surface = el.getAttribute("data-surface");
+    const cs = getComputedStyle(el);
+    if (!surface || !SURFACES.includes(surface)) {
+      if (cs.backdropFilter && cs.backdropFilter !== "none") add("glass-off-surface", `${describe(el)} has backdrop-filter ${cs.backdropFilter} but no data-surface`);
+      continue;
+    }
+    if (!blurred(cs)) add("glass-no-blur", `${describe(el)} is data-surface="${surface}" with no backdrop blur`);
+    for (const media of ["prefers-reduced-transparency", "forced-colors"]) {
+      if (!hasFallback(el, media)) add("glass-no-fallback", `${describe(el)} has no ${media} rule that turns its glass solid`);
+    }
+  }
+  const main = document.querySelector("main")?.getBoundingClientRect();
+  const floating = (el: Element) => {
+    for (let at: Element | null = el; at && at !== document.body; at = at.parentElement) {
+      if (["fixed", "sticky"].includes(getComputedStyle(at).position)) return true;
+    }
+    return false;
+  };
+  for (const bar of Array.from(document.querySelectorAll('[data-surface="bar"]:not([data-progressive])'))) {
+    if (!visible(bar) || !main || !floating(bar)) continue;
+    const box = bar.getBoundingClientRect();
+    if (box.right <= main.left || box.left >= main.right) continue;
+    const edge = bar.getAttribute("data-edge");
+    const layer = edge ? document.querySelector(`[data-progressive="${edge}"]`) : null;
+    const ls = layer && visible(layer) ? getComputedStyle(layer) : null;
+    const mask = ls ? ls.maskImage || ls.getPropertyValue("-webkit-mask-image") : "";
+    if (!ls || !/gradient/.test(mask) || !blurred(ls)) {
+      add("glass-no-progressive", `${describe(bar)} floats over the content with no progressive-blur layer (data-edge="${edge ?? ""}")`);
+    }
   }
   return problems;
 }

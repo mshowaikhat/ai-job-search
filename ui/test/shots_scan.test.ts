@@ -30,6 +30,10 @@ test.skipIf(!hasBrowser)(
       "small-text",
       "body-text-size",
       "horizontal-scroll",
+      "glass-off-surface",
+      "glass-no-blur",
+      "glass-no-fallback",
+      "glass-no-progressive",
       "axe:color-contrast",
       "console-error",
     ]) {
