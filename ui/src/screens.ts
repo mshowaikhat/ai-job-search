@@ -11,9 +11,9 @@ export type ScreenId = "inbox" | "tracker" | "companies" | "less" | "settings";
 // `phone` is where the screen's link sits below the md breakpoint: a tab in the bottom bar, or a glass button beside the title.
 export const SCREENS: readonly { id: ScreenId; path: string; icon: IconName; phone: "tab" | "top"; scenarios: readonly Scenario[] }[] = [
   { id: "inbox", path: "/", icon: "inbox", phone: "tab", scenarios: ["normal", "empty", "loading", "error"] },
-  { id: "tracker", path: "/tracker", icon: "tracker", phone: "tab", scenarios: ["empty"] },
+  { id: "tracker", path: "/tracker", icon: "tracker", phone: "tab", scenarios: ["normal", "empty"] },
   { id: "companies", path: "/companies", icon: "companies", phone: "tab", scenarios: ["normal", "empty", "large", "loading", "error"] },
-  { id: "less", path: "/less", icon: "less", phone: "tab", scenarios: ["empty"] },
+  { id: "less", path: "/less", icon: "less", phone: "tab", scenarios: ["normal", "empty"] },
   { id: "settings", path: "/settings", icon: "settings", phone: "top", scenarios: ["normal"] },
 ];
 

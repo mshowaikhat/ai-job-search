@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { RefreshStatus } from "../src/components/Refresh.tsx";
+import { refreshView, RefreshStatus } from "../src/components/Refresh.tsx";
 import { ScreenBody, type Loaded } from "../src/components/Screens.tsx";
 import { COMPANIES_KEY, type Followed, type Status } from "../src/lib/api.ts";
 import type { Lang } from "../src/lib/format.ts";
@@ -27,10 +27,10 @@ const render = (id: ScreenId, lang: Lang, loaded: Status | null | Loaded = null,
     </QueryClientProvider>,
   );
 };
-const renderStatus = (lang: Lang, status: Status | null) =>
+const renderStatus = (lang: Lang, status: Status | null, failed = false) =>
   renderToStaticMarkup(
     <LangProvider initial={lang}>
-      <RefreshStatus status={status} />
+      <RefreshStatus status={status} failed={failed} />
     </LangProvider>,
   );
 const status = (over: Partial<Status>): Status => ({ followedCompanies: 2, linkedin: false, newJobs: 0, lastRun: null, nextRun: null, refresh: null, ...over });
@@ -58,10 +58,12 @@ for (const lang of ["en", "ar"] as const) {
       expect(html).not.toContain(m["companies.empty.body"]);
     });
 
-    test("Companies with none followed says so and offers suggestions", () => {
+    test("Companies with none followed says so, offers adding one and lists suggestions under it", () => {
       const html = render("companies", lang, null, []);
       expect(html).toContain(m["companies.empty.title"]);
-      expect(html).toContain(m["companies.suggest"]);
+      expect(html).toContain('data-action="add-company"');
+      expect(html).toContain(m["companies.suggested"]);
+      expect(html).toContain('data-slot="suggestions"');
     });
 
     test("a screen waiting on the server says so instead of an empty state that may be untrue", () => {
@@ -73,7 +75,7 @@ for (const lang of ["en", "ar"] as const) {
 
     test("a screen that cannot reach the server says so and offers to try again", () => {
       const inbox = render("inbox", lang, { status: null, pending: false, failed: true, retry: () => {} });
-      expect(inbox).toContain(m["state.offline.title"]);
+      expect(inbox).toContain(m["state.failed.inbox"]);
       expect(inbox).toContain(m["state.retry"]);
       expect(inbox).not.toContain(m["inbox.empty.title"]);
     });
@@ -85,13 +87,13 @@ for (const lang of ["en", "ar"] as const) {
       const checked = render("inbox", lang, status({ lastRun: { at: new Date().toISOString(), ok: true } }));
       expect(checked).toContain(m["inbox.empty.more"]);
       expect(checked).toContain('href="/companies"');
-      expect(checked).not.toContain(m["inbox.refresh"]);
+      expect(checked).not.toContain('data-action="refresh"');
     });
 
     test("Inbox points to Companies when nothing is followed and LinkedIn is off", () => {
       const html = render("inbox", lang, status({ followedCompanies: 0 }));
       expect(html).toContain('href="/companies"');
-      expect(html).not.toContain(m["inbox.refresh"]);
+      expect(html).not.toContain('data-action="refresh"');
       expect(render("inbox", lang, status({ followedCompanies: 0, linkedin: true }))).toContain(m["inbox.refresh"]);
     });
 
@@ -114,8 +116,11 @@ for (const lang of ["en", "ar"] as const) {
   describe(`refresh status (${lang})`, () => {
     const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
 
-    test("says nothing until the server answers, then when it last checked", () => {
-      expect(renderStatus(lang, null)).toBe("");
+    test("holds its place until the server answers, says when it cannot know, then when it last checked", () => {
+      const waiting = renderStatus(lang, null);
+      expect(waiting).toContain('data-slot="refresh-status"');
+      expect(waiting).toContain('aria-hidden="true"');
+      expect(renderStatus(lang, null, true)).toContain(m["status.unknown"]);
       expect(renderStatus(lang, status({}))).toContain(m["status.never"]);
       const ran = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: true } }));
       for (const part of words(m["status.checked"])) expect(ran).toContain(part);
@@ -135,13 +140,45 @@ for (const lang of ["en", "ar"] as const) {
       expect(html).not.toContain(words(m["status.nextToday"])[0]!);
     });
 
-    test("a running check shows how far it is, in place of the last one", () => {
+    test("a running check keeps the last one in view, counts its sources and opens their list", () => {
       const run = (sources: NonNullable<Status["refresh"]>["sources"]) => status({ lastRun: { at: hourAgo, ok: true }, refresh: { id: 1, startedAt: hourAgo, sources, finished: null } });
-      expect(renderStatus(lang, run([{ source: "a", state: "running" }]))).toContain(m["status.running"]);
-      // The status reads only each source's state, so the finished one needs no report here.
-      const two = renderStatus(lang, run([{ source: "a", state: "done", report: undefined as never }, { source: "b", state: "running" }]));
+      // The status reads only whether a finished source failed, so the report needs nothing else here.
+      const ok = { outcome: "ok" } as never;
+      const two = renderStatus(lang, run([{ source: "company:Example Co", state: "done", report: ok }, { source: "company:Sample Health", state: "running" }]));
       expect(two).toContain(m["status.progress"].replace("{done}", "1").replace("{total}", "2"));
-      for (const part of words(m["status.checked"])) expect(two).not.toContain(part);
+      for (const part of words(m["status.checked"])) expect(two).toContain(part);
+      expect(two).toContain('aria-haspopup="dialog"');
+    });
+  });
+
+  describe(`refresh sources (${lang})`, () => {
+    test("names each source as a person knows it, with its state", () => {
+      const view = refreshView(
+        status({
+          refresh: {
+            id: 1,
+            startedAt: new Date().toISOString(),
+            finished: null,
+            sources: [
+              { source: "company:Example Co", state: "done", report: { outcome: "ok" } as never },
+              { source: "company:Sample Health", state: "done", report: { outcome: "error" } as never },
+              { source: "linkedin-search", state: "running" },
+              { source: "jobindex-search", state: "waiting" },
+            ],
+          },
+        }),
+        false,
+      );
+      expect(view.kind === "ready" && view.run).toEqual({
+        running: true,
+        sources: [
+          { name: "Example Co", state: "done" },
+          { name: "Sample Health", state: "failed" },
+          { name: "LinkedIn", state: "working" },
+          { name: "Jobindex", state: "waiting" },
+        ],
+      });
+      for (const s of ["waiting", "working", "done", "failed"] as const) expect(m[`refresh.source.${s}`]).toBeTruthy();
     });
   });
 }

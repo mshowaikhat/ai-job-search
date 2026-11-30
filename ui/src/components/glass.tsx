@@ -1,51 +1,57 @@
 import type { MouseEvent, ReactNode } from "react";
 import { Button } from "@ui-sdk/react/button";
-import { GlassButton } from "@/components/liquid-glass/glass-button";
+import { GlassLayer, type GlassOptics } from "@/components/liquid-glass/glass-layer";
 import { SOLID_GLASS, useMedia } from "../lib/media.ts";
 
-// The round glass controls that float beside a phone's screen title.
-const ROUND = "inline-flex size-12 items-center justify-center rounded-full";
-// Before the first glass frame, and for good without WebGL2, GlassButton shows its own CSS glass.
-// The `!` classes beat its `lg` size (padding, 18px icon), which the 48px circle replaces, and its own focus ring,
-// which the app's focus outline replaces.
-const GLASS = "!px-0 [&_svg]:!size-[22px] focus-visible:!ring-0 focus-visible:!ring-offset-0 aria-[current=page]:!text-accent-text";
+// The round glass controls that float beside a phone's screen title: Liquid Glass UI's layer on a 48px circle, as its
+// GlassButton builds it, tuned quieter. GlassButton passes no optics, and at its own strength the circle cast a wide
+// soft shadow and mirrored the accent around its rim, a halo beside a calm title. Here the shadow stays a small
+// ambient one close under the edge, and the rim mirrors nothing.
+const OPTICS: GlassOptics = { shadow: 0.3, shadowSoftness: 0.4, shadowOffset: 0.3, fresnel: 0.35, rim: 0.6, reflection: 0.6, caustic: 0, mirror: 0 };
+const ROUND = "relative inline-flex size-12 shrink-0 items-center justify-center rounded-full outline-offset-2 select-none";
+// Before the first glass frame, and for good without WebGL2: the CSS glass of the bars, an inner light edge and a
+// small ambient shadow.
+const GLASS = "glass-control text-text aria-[current=page]:text-accent-text";
 const SOLID =
   "border border-border-strong bg-surface-raised text-text aria-[current=page]:text-accent-text forced-colors:aria-[current=page]:outline-2 forced-colors:aria-[current=page]:outline-[Highlight]";
 
 export function GlassIconLink({
   href,
   label,
-  current,
+  current = false,
   onClick,
   children,
 }: {
   href: string;
   label: string;
-  current: boolean;
+  current?: boolean;
   onClick: (event: MouseEvent<HTMLAnchorElement>) => void;
   children: ReactNode;
 }) {
   const solid = useMedia(SOLID_GLASS);
-  const link = (look: string) => (
-    <a href={href} aria-label={label} aria-current={current ? "page" : undefined} onClick={onClick} className={`${ROUND} ${look}`}>
+  return (
+    <a
+      href={href}
+      aria-label={label}
+      aria-current={current ? "page" : undefined}
+      data-glass-host={solid ? undefined : ""}
+      onClick={onClick}
+      className={`${ROUND} ${solid ? SOLID : GLASS}`}
+    >
+      {!solid && <GlassLayer tint={0.6} pull={false} optics={OPTICS} />}
       {children}
     </a>
-  );
-  if (solid) return link(SOLID);
-  return (
-    <GlassButton asChild size="lg" pull={false} className={GLASS}>
-      {link("")}
-    </GlassButton>
   );
 }
 
 // `onClick` may return a Promise: the button stays pending, and says so to a screen reader, until it settles.
-// `action` names it for scripts/shots.ts.
+// `action` names it for scripts/shots.ts. `working` marks a check running from anywhere, not only this press.
 export function GlassIconButton({
   label,
   pending,
   action,
   popup,
+  working = false,
   onClick,
   children,
 }: {
@@ -54,20 +60,24 @@ export function GlassIconButton({
   action?: string;
   // Set when it opens a dialog, as a DialogTrigger would say.
   popup?: "dialog";
+  working?: boolean;
   onClick: () => Promise<unknown>;
   children: ReactNode;
 }) {
   const solid = useMedia(SOLID_GLASS);
-  if (solid) {
-    return (
-      <Button aria-label={label} aria-haspopup={popup} data-action={action} pendingAnnouncement={pending} onClick={onClick} className={`${ROUND} ${SOLID} data-pending:opacity-70`}>
-        {children}
-      </Button>
-    );
-  }
   return (
-    <GlassButton aria-label={label} aria-haspopup={popup} data-action={action} pendingAnnouncement={pending} onClick={onClick} size="lg" pull={false} className={`${ROUND} ${GLASS} data-pending:opacity-70`}>
+    <Button
+      aria-label={label}
+      aria-haspopup={popup}
+      data-action={action}
+      data-working={working ? "" : undefined}
+      data-glass-host={solid ? undefined : ""}
+      pendingAnnouncement={pending}
+      onClick={onClick}
+      className={`${ROUND} ${solid ? SOLID : GLASS}`}
+    >
+      {!solid && <GlassLayer tint={0.6} pull={false} optics={OPTICS} />}
       {children}
-    </GlassButton>
+    </Button>
   );
 }

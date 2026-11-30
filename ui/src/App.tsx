@@ -4,20 +4,24 @@ import { Toast, ToastRegion, ToastTitle } from "@ui-sdk/react/toast";
 import { toaster } from "./components/actions.ts";
 import { GlassIconLink } from "./components/glass.tsx";
 import { Icon } from "./components/icons.tsx";
-import { RefreshButton, RefreshStatus } from "./components/Refresh.tsx";
+import { isRunning, RefreshButton, RefreshStatus } from "./components/Refresh.tsx";
 import { AddCompany, hasNoSources, ScreenBody } from "./components/Screens.tsx";
 import { getStatus, STATUS_KEY } from "./lib/api.ts";
 import { formatNumber } from "./lib/format.ts";
 import { useLang } from "./lib/i18n.tsx";
 import { useMedia } from "./lib/media.ts";
-import { SCREENS, screenForPath, type Screen } from "./screens.ts";
+import { SCREENS, screenForPath, type Screen, type ScreenId } from "./screens.ts";
 
-// A section link. On a phone it is a tab, icon over a short label; from md up it sits in the top bar, icon beside label.
+// A section link. On a phone it is a tab, icon over a short label; from md up it sits in the top bar, icon beside
+// label. The current one sits on a tint of the accent, so it reads as chosen on a white bar and on a dark one.
 const TAB =
-  "relative flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-full px-1 text-label font-semibold text-text pressable border border-transparent hover:bg-hover aria-[current=page]:bg-lens aria-[current=page]:text-accent-text aria-[current=page]:shadow-lens md:min-h-12 md:min-w-12 md:flex-row md:gap-2.5 md:text-body md:font-medium md:aria-[current=page]:font-semibold forced-colors:aria-[current=page]:outline-2 forced-colors:aria-[current=page]:outline-[Highlight]";
+  "relative flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-full px-1 text-meta font-semibold text-text pressable border border-transparent hover:bg-hover aria-[current=page]:bg-accent-soft aria-[current=page]:text-accent-text md:min-h-12 md:min-w-12 md:flex-row md:gap-2.5 md:text-body md:font-medium md:aria-[current=page]:font-semibold forced-colors:aria-[current=page]:outline-2 forced-colors:aria-[current=page]:outline-[Highlight]";
 // From md up a link shows its label where the bar has room for it, and is a round icon button where it has not.
 const LABELLED = { always: "md:px-4.5", lg: "md:px-3 lg:px-4.5", "2xl": "md:px-3 2xl:px-4.5" };
 const LABEL = { always: "", lg: "md:max-lg:sr-only", "2xl": "md:max-2xl:sr-only" };
+// Content keeps to a measured column centred under the bar. Companies holds two kinds of content side by side, so it
+// takes the wider one.
+const WIDTH: Partial<Record<ScreenId, string>> = { companies: "max-w-300" };
 
 const TABS = SCREENS.filter((s) => s.phone === "tab");
 const SETTINGS = SCREENS.find((s) => s.phone === "top")!;
@@ -32,6 +36,9 @@ export function App() {
   const screen = screenForPath(path);
   const title = t(`${screen.id}.title`);
   const barOnTop = useMedia("(min-width: 48rem)");
+  // Where a phone's Settings goes back to: the last section shown before it.
+  const from = useRef<Screen>(screen.id === "settings" ? SCREENS[0]! : screen);
+  if (screen.id !== "settings") from.current = screen;
 
   useEffect(() => {
     const onPop = () => setPath(location.pathname);
@@ -59,9 +66,11 @@ export function App() {
   };
 
   const newJobs = status?.newJobs ?? 0;
-  const onInbox = screen.id === "inbox";
-  // With nothing to check, Inbox offers following companies, not a check or its schedule.
-  const checks = onInbox && !hasNoSources(status);
+  // Refreshing is the whole app's, so its status and button sit in the bar on every section, while loading and after
+  // a failure too. Only with nothing to check does the bar leave them out.
+  const checks = !hasNoSources(status);
+  const running = isRunning(status);
+  const onSettings = screen.id === "settings";
 
   const link = (s: Screen, label: keyof typeof LABEL) => {
     const current = s.id === screen.id;
@@ -101,38 +110,47 @@ export function App() {
             </li>
           ))}
           <li aria-hidden="true" className="flex-1 max-md:hidden" />
-          {/* Space, not a rule, sets the screen's own controls apart from Settings. */}
           {checks && (
-            <li className="flex min-w-0 items-center gap-1 max-md:hidden md:me-3">
-              <RefreshStatus status={status} className="hidden max-h-[1lh] min-w-0 justify-end overflow-hidden px-3 xl:flex" />
-              <RefreshButton look="bar" />
+            <li className="flex min-w-0 items-center gap-1 max-md:hidden">
+              <RefreshStatus status={status} failed={query.isError} className="hidden min-w-0 justify-end px-3 xl:flex" />
+              <RefreshButton look="bar" running={running} />
             </li>
           )}
           {screen.id === "companies" && barOnTop && (
-            <li className="max-md:hidden md:me-3">
+            <li className="max-md:hidden">
               <AddCompany look="bar" />
             </li>
           )}
           <li className="max-md:hidden">{link(SETTINGS, "2xl")}</li>
         </ul>
       </nav>
-      <div data-surface="bar" data-progressive="top" aria-hidden="true" className="progressive-top pointer-events-none fixed inset-x-0 top-0 z-5 h-[calc(3rem+env(safe-area-inset-top))] md:h-32" />
+      <div data-surface="bar" data-progressive="top" aria-hidden="true" className="progressive-top pointer-events-none fixed inset-x-0 top-0 z-5 h-[calc(3rem+env(safe-area-inset-top))] md:h-28" />
 
-      <main data-screen={screen.id} className="mx-auto flex max-w-360 flex-col gap-8 px-5 pt-7 pb-36 md:px-6 md:pt-26 md:pb-16">
-        <header className="flex flex-col gap-0.5 px-1">
-          <div className="flex items-center justify-between gap-3">
-            <h1 ref={heading} tabIndex={-1} className="min-w-0 text-title font-bold outline-none">
+      <main data-screen={screen.id} className={`mx-auto flex w-full flex-col gap-8 px-5 pt-7 pb-36 md:px-6 md:pt-28 md:pb-16 ${WIDTH[screen.id] ?? "max-w-190"}`}>
+        <header className="flex flex-col gap-1 px-1">
+          <div className="flex min-h-12 items-center justify-between gap-3">
+            {/* On a phone, Settings opens over the tabs, so its header leads with the way back instead of a Settings button. */}
+            {onSettings && (
+              <span className="flex md:hidden">
+                <GlassIconLink href={from.current.path} label={t("nav.back").replace("{screen}", t(`nav.${from.current.id}`))} onClick={(e) => go(e, from.current.path)}>
+                  <Icon name="back" />
+                </GlassIconLink>
+              </span>
+            )}
+            <h1 ref={heading} tabIndex={-1} className="min-w-0 flex-1 text-title font-bold outline-none">
               {title}
             </h1>
-            <div className="flex gap-2 md:hidden">
-              {checks && <RefreshButton look="glass" />}
+            <div className="flex gap-2.5 md:hidden">
+              {checks && screen.id === "inbox" && <RefreshButton look="glass" running={running} />}
               {screen.id === "companies" && !barOnTop && <AddCompany look="glass" />}
-              <GlassIconLink href={SETTINGS.path} label={t(`nav.${SETTINGS.id}`)} current={SETTINGS.id === screen.id} onClick={(e) => go(e, SETTINGS.path)}>
-                <Icon name={SETTINGS.icon} filled={SETTINGS.id === screen.id} />
-              </GlassIconLink>
+              {!onSettings && (
+                <GlassIconLink href={SETTINGS.path} label={t(`nav.${SETTINGS.id}`)} onClick={(e) => go(e, SETTINGS.path)}>
+                  <Icon name={SETTINGS.icon} />
+                </GlassIconLink>
+              )}
             </div>
           </div>
-          {checks && <RefreshStatus status={status} className="flex xl:hidden" />}
+          {checks && !onSettings && <RefreshStatus status={status} failed={query.isError} className="flex xl:hidden" />}
         </header>
 
         <ScreenBody id={screen.id} {...loaded} go={go} />

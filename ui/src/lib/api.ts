@@ -42,6 +42,8 @@ export function getCompanies(): Promise<Followed[]> {
   return call<Followed[]>("/companies");
 }
 
+export const SUGGESTIONS_KEY = ["suggestions"] as const;
+
 export function suggestCompanies(): Promise<CompanySuggestion[]> {
   return call<CompanySuggestion[]>("/suggestions");
 }

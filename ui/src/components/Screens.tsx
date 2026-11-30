@@ -5,7 +5,7 @@ import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle, Dialog
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
-import { addCompany, COMPANIES_KEY, getCompanies, suggestCompanies, type CompanySuggestion, type Followed, type Status } from "../lib/api.ts";
+import { addCompany, COMPANIES_KEY, getCompanies, suggestCompanies, SUGGESTIONS_KEY, type CompanySuggestion, type Followed, type Status } from "../lib/api.ts";
 import { formatNumber, type Lang } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import type { ScreenId } from "../screens.ts";
@@ -34,42 +34,65 @@ export function ScreenBody({ id, ...props }: Props & { id: ScreenId }) {
   }
 }
 
-// Every screen's content keeps to this column, so a title, a list and an empty screen share one leading edge.
-const COLUMN = "w-full max-w-170";
 // A solid inset list: one surface per group, hairlines between rows, a modest corner.
 const GROUP = "overflow-hidden rounded-group border border-border bg-surface";
 const LABEL = "px-1 text-meta font-semibold text-text-muted";
+const ROW = "flex min-h-18 items-center gap-3.5 border-border px-4 py-3 not-last:border-b";
 
-// What an empty screen says and offers, written on the page itself rather than boxed in a card: what this place is,
-// then its next step as a button. Space groups it; the list surface arrives with the first row.
-function Empty({ title, body, children }: { title: string; body: string; children: ReactNode }) {
+// What an empty screen says and offers, on the page itself rather than in a card: a measured block about a third of
+// the way down, what this place is, then its next step as a button. `after` is content that belongs under it.
+function Empty({ title, body, children, after }: { title: string; body?: string; children: ReactNode; after?: ReactNode }) {
   return (
-    <section aria-labelledby="empty-title" className={`${COLUMN} flex flex-col gap-5 px-1`}>
-      <div className="flex max-w-120 flex-col gap-1">
-        <h2 id="empty-title" className="text-section font-semibold text-balance">
-          {title}
-        </h2>
-        <p className="text-pretty text-text-muted">{body}</p>
+    <section aria-labelledby="empty-title" className="mx-auto flex w-full max-w-140 flex-col gap-12 pt-[10dvh]">
+      <div className="flex flex-col items-center gap-5 text-center">
+        <div className="flex flex-col gap-1.5">
+          <h2 id="empty-title" className="text-section font-semibold text-balance">
+            {title}
+          </h2>
+          {body && <p className="text-pretty text-text-muted">{body}</p>}
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-3">{children}</div>
       </div>
-      <div className="flex flex-wrap items-center gap-3">{children}</div>
+      {after}
     </section>
   );
 }
 
-// Until the server answers, a screen says only that, rather than showing an empty state that may be untrue.
-function Loading() {
-  const { t } = useLang();
+// Rows at their real height while the server answers, so nothing jumps when they arrive. Shown only once a wait
+// outlasts a blink.
+function SkeletonRows() {
   return (
-    <p role="status" className={`${COLUMN} late-appear px-1 text-text-muted`}>
-      {t("state.loading")}
-    </p>
+    <ul aria-hidden="true" data-slot="skeleton" className={`${GROUP} late-appear`}>
+      {[0, 1, 2].map((i) => (
+        <li key={i} className={ROW}>
+          <span className="size-11 shrink-0 rounded-tile bg-fill" />
+          <span className="flex flex-1 flex-col gap-2.5">
+            <span className="h-3.5 w-2/5 rounded-full bg-fill" />
+            <span className="h-3 w-1/4 rounded-full bg-fill" />
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
-function Unreachable({ retry }: { retry: () => unknown }) {
+// Until the server answers, a screen shows the shape of what is coming rather than an empty state that may be untrue.
+function Loading() {
   const { t } = useLang();
   return (
-    <Empty title={t("state.offline.title")} body={t("api.offline")}>
+    <div className="flex flex-col">
+      <p role="status" className="sr-only">
+        {t("state.loading")}
+      </p>
+      <SkeletonRows />
+    </div>
+  );
+}
+
+function Unreachable({ title, retry }: { title: string; retry: () => unknown }) {
+  const { t } = useLang();
+  return (
+    <Empty title={title}>
       <Button onClick={async () => void (await retry())} pendingAnnouncement={t("action.pending")} className={PRIMARY}>
         {t("state.retry")}
       </Button>
@@ -83,7 +106,7 @@ export function hasNoSources(status: Status | null): boolean {
 
 function InboxBody({ status, pending, failed, retry, go }: Props) {
   const { t } = useLang();
-  if (failed) return <Unreachable retry={retry} />;
+  if (failed) return <Unreachable title={t("state.failed.inbox")} retry={retry} />;
   if (pending) return <Loading />;
   if (hasNoSources(status)) {
     return (
@@ -119,72 +142,80 @@ function TrackerEmpty({ go }: Props) {
   );
 }
 
-// The companies themselves, then a way to find more. Adding one by name is the screen's action in the bar.
+// The companies followed beside the ones suggested: two kinds of content, side by side where the window has room.
+// With none followed, suggestions load at once under the empty state, because following one is the next step.
+// Otherwise they wait for a press, because finding them reads every suggested company's jobs page.
 function CompaniesBody() {
   const { t } = useLang();
   const act = useAct();
   const companies = useQuery({ queryKey: COMPANIES_KEY, queryFn: getCompanies });
+  const none = companies.data?.length === 0;
+  const suggestions = useQuery({ queryKey: SUGGESTIONS_KEY, queryFn: suggestCompanies, enabled: none, staleTime: Infinity, retry: false });
   const queries = useQueryClient();
-  const [suggestions, setSuggestions] = useState<CompanySuggestion[]>([]);
   const [followed, setFollowed] = useState<readonly string[]>([]);
 
-  if (companies.isError) return <Unreachable retry={() => companies.refetch()} />;
+  if (companies.isError) return <Unreachable title={t("state.failed.companies")} retry={() => companies.refetch()} />;
   if (companies.isPending) return <Loading />;
-
-  const onSuggest = async () => {
-    const result = await act(suggestCompanies);
-    if (!result) return;
-    setSuggestions(result.value);
-    if (result.value.length === 0) toaster(t("companies.suggest.none"));
-  };
 
   const onFollow = async (s: CompanySuggestion) => {
     const result = await act(() => addCompany(s.careersUrl ?? s.name, s.name));
     if (!result) return;
     setFollowed((names) => [...names, s.name]);
-    void queries.invalidateQueries();
+    void queries.invalidateQueries({ predicate: (q) => q.queryKey[0] !== SUGGESTIONS_KEY[0] });
     toaster(t("companies.added").replace("{name}", result.value.name));
   };
+  const onSuggest = async () => {
+    const result = await suggestions.refetch();
+    if (result.isError) toaster(t("api.failed"));
+  };
 
-  const suggest = (
-    <Button onClick={onSuggest} pendingAnnouncement={t("action.pending")} className={PRIMARY}>
-      {t("companies.suggest")}
-    </Button>
+  const list = suggestions.data;
+  const suggested = (
+    <section aria-labelledby="suggested-title" className="flex flex-col gap-3">
+      <div data-row className="flex min-h-11 items-center justify-between gap-3">
+        <h2 id="suggested-title" className={LABEL}>
+          {t("companies.suggested")}
+        </h2>
+        {!list && !suggestions.isFetching && (
+          <Button data-action="suggest" onClick={onSuggest} pendingAnnouncement={t("action.pending")} className={TINTED}>
+            {t("companies.suggest")}
+          </Button>
+        )}
+      </div>
+      {suggestions.isFetching && !list && <SkeletonRows />}
+      {list?.length === 0 && <p className="px-1 text-text-muted">{t("companies.suggest.none")}</p>}
+      {/* The list is on the page before it has rows, so a screen reader hears them arrive. */}
+      <ul aria-live="polite" data-slot="suggestions" className={list?.length ? GROUP : ""}>
+        {list?.map((s) => (
+          <SuggestionRow key={s.name} suggestion={s} followed={followed.includes(s.name)} onFollow={() => onFollow(s)} />
+        ))}
+      </ul>
+    </section>
   );
 
+  if (companies.data.length === 0) {
+    return (
+      <Empty title={t("companies.empty.title")} body={t("companies.empty.body")} after={suggested}>
+        <AddCompany look="primary" />
+      </Empty>
+    );
+  }
   return (
-    <>
-      {companies.data.length === 0 ? (
-        <Empty title={t("companies.empty.title")} body={t("companies.empty.body")}>
-          {suggest}
-        </Empty>
-      ) : (
-        <section aria-labelledby="following-title" className={`${COLUMN} flex flex-col gap-3`}>
+    <div className="grid items-start gap-x-8 gap-y-10 xl:grid-cols-2">
+      <section aria-labelledby="following-title" className="flex flex-col gap-3">
+        <div data-row className="flex min-h-11 items-center">
           <h2 id="following-title" className={LABEL}>
             {t("companies.followingTitle")}
           </h2>
-          <ul className={GROUP}>
-            {companies.data.map((c) => (
-              <CompanyRow key={c.careersUrl} company={c} />
-            ))}
-          </ul>
-          {suggestions.length === 0 && <div className="pt-5">{suggest}</div>}
-        </section>
-      )}
-      {/* The list is on the page before it has rows, so a screen reader hears them arrive. */}
-      <section aria-labelledby={suggestions.length ? "suggested-title" : undefined} className={`${COLUMN} flex flex-col gap-3`}>
-        {suggestions.length > 0 && (
-          <h2 id="suggested-title" className={LABEL}>
-            {t("companies.suggested")}
-          </h2>
-        )}
-        <ul aria-live="polite" data-slot="suggestions" className={suggestions.length ? GROUP : ""}>
-          {suggestions.map((s) => (
-            <SuggestionRow key={s.name} suggestion={s} followed={followed.includes(s.name)} onFollow={() => onFollow(s)} />
+        </div>
+        <ul className={GROUP}>
+          {companies.data.map((c) => (
+            <CompanyRow key={c.careersUrl} company={c} />
           ))}
         </ul>
       </section>
-    </>
+      {suggested}
+    </div>
   );
 }
 
@@ -196,8 +227,6 @@ function Monogram({ name }: { name: string }) {
     </span>
   );
 }
-
-const ROW = "flex min-h-18 items-center gap-3.5 border-border px-4 py-3 not-last:border-b";
 
 function CompanyRow({ company: c }: { company: Followed }) {
   return (
@@ -247,8 +276,9 @@ function SuggestionRow({ suggestion: s, followed, onFollow }: { suggestion: Comp
   );
 }
 
-// Companies' action: a labelled button in the bar on wide screens, a round glass + beside the title on a phone.
-export function AddCompany({ look }: { look: "bar" | "glass" }) {
+// Companies' action: a labelled button in the bar on wide screens, a round glass + beside the title on a phone, and
+// the empty screen's own filled button.
+export function AddCompany({ look }: { look: "bar" | "glass" | "primary" }) {
   const { t } = useLang();
   const act = useAct();
   const queries = useQueryClient();
@@ -268,15 +298,15 @@ export function AddCompany({ look }: { look: "bar" | "glass" }) {
 
   return (
     <Dialog open={open} onOpenChange={setOpen} presentation="auto">
-      {look === "bar" ? (
-        <DialogTrigger data-action="add-company" className={BAR}>
-          <Icon name="plus" size={20} />
-          <span className="max-lg:sr-only">{t("companies.add")}</span>
-        </DialogTrigger>
-      ) : (
+      {look === "glass" ? (
         <GlassIconButton label={t("companies.add")} action="add-company" popup="dialog" onClick={async () => setOpen(true)}>
           <Icon name="plus" />
         </GlassIconButton>
+      ) : (
+        <DialogTrigger data-action="add-company" className={look === "bar" ? BAR : PRIMARY}>
+          {look === "bar" && <Icon name="plus" size={20} />}
+          <span className={look === "bar" ? "max-lg:sr-only" : ""}>{t("companies.add")}</span>
+        </DialogTrigger>
       )}
       <DialogBackdrop className="dialog-backdrop" />
       <DialogContent className="dialog-sheet data-[presentation=dialog]:w-[min(26rem,calc(100vw-2rem))]">
@@ -302,12 +332,14 @@ export function AddCompany({ look }: { look: "bar" | "glass" }) {
                   required
                   dir="auto"
                   autoComplete="off"
+                  placeholder={t("companies.add.example")}
                   value={name}
                   onValueChange={setName}
-                  className="min-h-13 w-full rounded-field border border-border-strong bg-surface px-4 text-body"
+                  className="min-h-13 w-full rounded-field border border-border-strong bg-surface px-4 text-body placeholder:text-text-muted"
                 />
               </Field>
-              <Button type="submit" pendingAnnouncement={t("action.pending")} className={PRIMARY}>
+              {/* Unavailable until there is something to add; the label says what the button needs. */}
+              <Button type="submit" disabled={!name.trim()} pendingAnnouncement={t("action.pending")} className={`${PRIMARY} data-disabled:bg-fill data-disabled:text-text-muted`}>
                 {t("companies.add.submit")}
               </Button>
             </form>
@@ -342,7 +374,7 @@ const TABS =
 function SettingsBody() {
   const { t, lang, setLang } = useLang();
   return (
-    <ul data-slot="settings" className={`${COLUMN} ${GROUP}`}>
+    <ul data-slot="settings" className={GROUP}>
       <li data-row data-slot="language" className="flex min-h-14 flex-wrap items-center justify-between gap-3 py-1.5 ps-4 pe-1.5">
         <span className="text-body">{t("settings.language")}</span>
         <GlassTabs
