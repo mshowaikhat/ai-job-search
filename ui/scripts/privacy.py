@@ -228,6 +228,12 @@ def merge_upstream(journal: dict) -> str | None:
     )
 
 
+def same_endings(template: bytes, personal: bytes) -> bytes:
+    lf = template.replace(b"\r\n", b"\n")
+    crlf = personal.count(b"\r\n")
+    return lf.replace(b"\n", b"\r\n") if crlf and crlf * 2 >= personal.count(b"\n") else lf
+
+
 def merge_personal(journal: dict) -> dict[str, str]:
     """Three-way merge each backup with the old and new template. Rerunnable."""
     results = {}
@@ -241,10 +247,10 @@ def merge_personal(journal: dict) -> dict[str, str]:
                 continue
             ours, base, theirs = (Path(tmp) / f"{i}.{n}" for n in ("ours", "base", "theirs"))
             ours.write_bytes(personal)
-            # --filters gives the template as it looks on disk (line endings
-            # included), so it lines up with the personal file.
-            base.write_bytes(git_bytes("cat-file", "--filters", f"--path={p}", entry["old_blob"]))
-            theirs.write_bytes(git_bytes("cat-file", "--filters", f"--path={p}", new_blob))
+            # Give the templates the personal file's own line endings. Git's
+            # settings are not enough: an editor can save LF into a CRLF checkout.
+            base.write_bytes(same_endings(git_bytes("cat-file", "blob", entry["old_blob"]), personal))
+            theirs.write_bytes(same_endings(git_bytes("cat-file", "blob", new_blob), personal))
             merged = git(
                 "merge-file", "-L", "your version", "-L", "old template", "-L", "new template",
                 str(ours), str(base), str(theirs), check=False,

@@ -230,6 +230,23 @@ class UpdateTests(PrivacyRepoFixture):
         self.assertEqual(git(self.clone, "status", "--porcelain").stdout, "")
         self.assertFalse((self.clone / "profile" / "update-journal.json").exists())
 
+    def test_clean_merge_whatever_line_endings_the_personal_file_uses(self):
+        for path in PATHS:
+            data = (self.clone / path).read_bytes().replace(b"\r\n", b"\n")
+            if path == PATHS[0]:
+                data = data.replace(b"\n", b"\r\n")
+            (self.clone / path).write_bytes(data)
+        self.upstream_edit("footer: v1", "footer: v2")
+
+        result = self.privacy("update")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for path in PATHS:
+            data = (self.clone / path).read_bytes()
+            self.assertNotIn(b"<<<<<<<", data)
+            self.assertIn(b"footer: v2", data)
+            self.assertEqual(b"\r\n" in data, path == PATHS[0])
+
     def test_conflict_leaves_markers_a_verified_backup_and_every_bit_set(self):
         personal = (self.clone / "CLAUDE.md").read_bytes()
         self.upstream_edit("name: [YOUR_NAME]", "name: [FULL_NAME]")
