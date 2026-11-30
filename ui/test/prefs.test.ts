@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadPreferences, parsePreferences, type Schedule } from "../server/prefs.ts";
+import { loadPreferences, parsePreferences, type BrowserSettings, type Schedule } from "../server/prefs.ts";
 
 const LINKEDIN_OFF = {
   enabled: false,
@@ -13,6 +13,7 @@ const LINKEDIN_OFF = {
 const NO_SCORING_CHOICE = null;
 
 const SCHEDULE_DEFAULT = { cadence: "weekdays", time: "18:00", notify: true } as Schedule;
+const BROWSER_DEFAULT: BrowserSettings = { maxRung: "headless", browseExtension: false };
 
 const FIXTURES = join(import.meta.dir, "fixtures", "preferences");
 const dirs: string[] = [];
@@ -36,6 +37,7 @@ test("a valid file parses into typed preferences", () => {
       excludeTitleTerms: ["Intern", "متدرب", "Sales Executive"],
       linkedin: LINKEDIN_OFF,
       schedule: SCHEDULE_DEFAULT,
+      browser: BROWSER_DEFAULT,
       scoring: NO_SCORING_CHOICE,
     },
   });
@@ -44,7 +46,7 @@ test("a valid file parses into typed preferences", () => {
 test("a missing file gives the defaults, which filter nothing", () => {
   expect(loadPreferences(join(FIXTURES, "absent.json"))).toEqual({
     ok: true,
-    prefs: { locations: { allowed: [], remote: true }, employmentTypes: [], excludeTitleTerms: [], linkedin: LINKEDIN_OFF, schedule: SCHEDULE_DEFAULT, scoring: NO_SCORING_CHOICE },
+    prefs: { locations: { allowed: [], remote: true }, employmentTypes: [], excludeTitleTerms: [], linkedin: LINKEDIN_OFF, schedule: SCHEDULE_DEFAULT, browser: BROWSER_DEFAULT, scoring: NO_SCORING_CHOICE },
   });
 });
 
@@ -126,6 +128,24 @@ test("bad schedule settings are errors", () => {
     ],
   });
   expect(parsePreferences({ schedule: { time: "24:00" } })).toMatchObject({ ok: false });
+});
+
+test("the browser stays in the background and the browse extension is off until the user says otherwise", () => {
+  expect(parsePreferences({ browser: {} })).toMatchObject({ ok: true, prefs: { browser: BROWSER_DEFAULT } });
+  expect(parsePreferences({ browser: { maxRung: "visible", browseExtension: true } }))
+    .toMatchObject({ ok: true, prefs: { browser: { maxRung: "visible", browseExtension: true } } });
+});
+
+test("bad browser settings are errors", () => {
+  expect(parsePreferences({ browser: "visible" })).toEqual({ ok: false, errors: ["browser must be an object with maxRung and browseExtension"] });
+  expect(parsePreferences({ browser: { maxRung: "plain", browseExtension: "on", profile: "C:/p" } })).toEqual({
+    ok: false,
+    errors: [
+      "browser.profile is not a preference (allowed: maxRung, browseExtension)",
+      'browser.maxRung must be "headless" or "visible", got "plain"',
+      'browser.browseExtension must be true or false, got "on"',
+    ],
+  });
 });
 
 test("the AI for scoring is the user's choice of runtime, model and effort, and checked", () => {

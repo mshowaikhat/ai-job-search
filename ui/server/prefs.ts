@@ -1,4 +1,4 @@
-// The user's hard filters, refresh schedule and scoring choice, read from profile/preferences.json.
+// The user's hard filters, refresh schedule, browser and scoring choices, read from profile/preferences.json.
 // There is no nationality field and there never will be: unknown fields are rejected.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -43,6 +43,19 @@ export interface Schedule {
   notify: boolean;
 }
 
+// How far the blocked-page ladder may climb when a careers page blocks the
+// plain fetch: a browser in the background, or also a window the user can see
+// on its own dedicated profile. The plain fetch always comes first.
+export const BROWSER_WINDOWS = ["headless", "visible"] as const;
+export type BrowserWindow = (typeof BROWSER_WINDOWS)[number];
+
+export interface BrowserSettings {
+  maxRung: BrowserWindow;
+  // The user set up the optional browse extension for AI chats. Nothing reads
+  // it to fetch; it records the choice so Settings can show it.
+  browseExtension: boolean;
+}
+
 export interface Preferences {
   salaryMin?: Salary;
   // An empty `allowed` list allows every place; `remote` says whether remote jobs pass.
@@ -52,6 +65,7 @@ export interface Preferences {
   excludeTitleTerms: string[];
   linkedin: LinkedInSettings;
   schedule: Schedule;
+  browser: BrowserSettings;
   // Null until the user chooses an AI for scoring; until then nothing is scored.
   scoring: ScoringChoice | null;
 }
@@ -71,6 +85,7 @@ const defaults = (): Preferences => ({
     locations: ["Riyadh, Saudi Arabia", "Jeddah, Saudi Arabia", "Dammam, Saudi Arabia"],
   },
   schedule: { cadence: "weekdays", time: "18:00" as TimeOfDay, notify: true },
+  browser: { maxRung: "headless", browseExtension: false },
   scoring: null,
 });
 
@@ -121,7 +136,7 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
   if (!isObject(raw)) return { ok: false, errors: ["preferences must be a JSON object"] };
   const errors: string[] = [];
   const prefs = defaults();
-  rejectUnknown(raw, ["salaryMin", "locations", "employmentTypes", "excludeTitleTerms", "linkedin", "schedule", "scoring"], "", errors);
+  rejectUnknown(raw, ["salaryMin", "locations", "employmentTypes", "excludeTitleTerms", "linkedin", "schedule", "browser", "scoring"], "", errors);
 
   if (raw.salaryMin != null) {
     const min = salary(raw.salaryMin, errors);
@@ -150,6 +165,7 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
   }
   if (raw.linkedin !== undefined) linkedin(raw.linkedin, prefs.linkedin, errors);
   if (raw.schedule !== undefined) schedule(raw.schedule, prefs.schedule, errors);
+  if (raw.browser !== undefined) browser(raw.browser, prefs.browser, errors);
   if (raw.scoring != null) prefs.scoring = scoringChoice(raw.scoring, "scoring.", errors);
   return errors.length ? { ok: false, errors } : { ok: true, prefs };
 }
@@ -190,6 +206,22 @@ function schedule(v: unknown, into: Schedule, errors: string[]): void {
   if (v.notify !== undefined) {
     if (typeof v.notify === "boolean") into.notify = v.notify;
     else errors.push(`schedule.notify must be true or false, got ${JSON.stringify(v.notify)}`);
+  }
+}
+
+function browser(v: unknown, into: BrowserSettings, errors: string[]): void {
+  if (!isObject(v)) {
+    errors.push("browser must be an object with maxRung and browseExtension");
+    return;
+  }
+  rejectUnknown(v, ["maxRung", "browseExtension"], "browser.", errors);
+  if (v.maxRung !== undefined) {
+    if (BROWSER_WINDOWS.includes(v.maxRung as BrowserWindow)) into.maxRung = v.maxRung as BrowserWindow;
+    else errors.push(`browser.maxRung must be "headless" or "visible", got ${JSON.stringify(v.maxRung)}`);
+  }
+  if (v.browseExtension !== undefined) {
+    if (typeof v.browseExtension === "boolean") into.browseExtension = v.browseExtension;
+    else errors.push(`browser.browseExtension must be true or false, got ${JSON.stringify(v.browseExtension)}`);
   }
 }
 
