@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { hasCaptcha, jobLinks, judgePage, type Page } from "../server/fetch/detect.ts";
 import { climb, USER_AGENT, type Proc, type Runner } from "../server/fetch/ladder.ts";
+import { parsePreferences } from "../server/prefs.ts";
+import { BROWSER_PROFILE, ladderFor } from "../server/run.ts";
 
 const URL_ = "https://careers.example.sa/jobs";
 const LISTING = `<html><body><h1>Open roles</h1><p>${"We are hiring across Riyadh and Jeddah. ".repeat(10)}</p>
@@ -97,6 +99,26 @@ describe("climb", () => {
   test("maxRung headless ends blocked without the visible window", async () => {
     const f = fakeRunner({ plain: page(SHELL), browser: { headless: page(SHELL), visible: page(LISTING) } });
     expect(await climb(URL_, { maxRung: "headless", runner: f.runner })).toMatchObject({ kind: "blocked", rung: "headless", reason: "thin" });
+  });
+
+  // The ladder the refresh and discovery build from the user's saved answer.
+  const savedLadder = (browser: object | undefined, runner: Runner) => {
+    const parsed = parsePreferences(browser === undefined ? {} : { browser });
+    if (!parsed.ok) throw new Error(parsed.errors.join("\n"));
+    return ladderFor(parsed.prefs.browser, runner);
+  };
+
+  test("with no browser answer saved, the ladder stops at headless and never opens a window", async () => {
+    const f = fakeRunner({ plain: page(SHELL), browser: { headless: page(SHELL), visible: page(LISTING) } });
+    expect(await climb(URL_, savedLadder(undefined, f.runner))).toMatchObject({ kind: "blocked", rung: "headless" });
+    expect(f.browserOpens()).toHaveLength(1);
+    expect(f.calls.flat()).not.toContain("--headed");
+  });
+
+  test("when the user allows a window, the ladder reaches it on the dedicated profile", async () => {
+    const f = fakeRunner({ plain: page(SHELL), browser: { headless: page(SHELL), visible: page(LISTING) } });
+    expect(await climb(URL_, savedLadder({ maxRung: "visible" }, f.runner))).toMatchObject({ kind: "ok", rung: "visible" });
+    expect(f.browserOpens()[1]).toEqual(expect.arrayContaining(["--headed", "--profile", BROWSER_PROFILE]));
   });
 
   test("the visible rung opens a headed window on the given profile and reads robots.txt once", async () => {

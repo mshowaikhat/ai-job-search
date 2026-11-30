@@ -10,7 +10,7 @@ import { inboxCount, lastCheck, open, setCompanySource, type Store } from "./db/
 import type { Method } from "./discover/ats.ts";
 import { nextStep, type DiscoverStart, type Discovery } from "./discover/discover.ts";
 import { runPowerShell } from "./powershell.ts";
-import { loadPreferences, type Preferences } from "./prefs.ts";
+import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import { refreshSource, type RunReport } from "./refresh.ts";
 import { discoverCompany, findSuggestions, planRefresh, RunError, score, scoreAfterRefresh, type Planned } from "./run.ts";
 import { nextRun } from "./schedule.ts";
@@ -55,7 +55,7 @@ export type ApiErrorBody = { error: string; code: ApiErrorCode };
 
 export interface ApiDeps {
   plan(ws: Workspace): Planned;
-  discover(start: DiscoverStart): Promise<Discovery>;
+  discover(start: DiscoverStart, browser: BrowserSettings): Promise<Discovery>;
   suggest(ws: Workspace, prefs: Preferences): Promise<CompanySuggestion[]>;
   // The scheduled task's next run as Windows has it, or null.
   nextRun(): Promise<string | null>;
@@ -217,7 +217,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     if (!query) throw new Refused("bad_request", 'send { "query": "<company name or careers link>" }', 400);
     followed();
     const start: DiscoverStart = isHttpUrl(query) ? { url: query } : { name: query };
-    const found = await deps.discover(start);
+    const found = await deps.discover(start, prefs().browser);
     const careersUrl = "url" in start ? start.url : found.method.kind === "none" ? null : found.method.url;
     if (!careersUrl) throw new Refused("not_found", nextStep(query, found), 422);
     const result = followCompany(ws.companies, { name: "name" in start ? start.name : undefined, careersUrl });

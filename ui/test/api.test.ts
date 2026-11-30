@@ -1,9 +1,9 @@
 // The server API over a made-up user in a temp folder: what each route answers,
 // what it writes, and what reaches an open page over the event stream.
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fakeDeps, fixtureJob, fixtureWorkspace, FIXTURE_COMPANY } from "../scripts/fixture_workspace.ts";
+import { fakeDeps, fakeDiscover, fixtureJob, fixtureWorkspace, FIXTURE_COMPANY } from "../scripts/fixture_workspace.ts";
 import { writeDrafted } from "../scripts/tracker_write.ts";
 import { createApi, type LiveEvent, type RefreshRun, type Status } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
@@ -123,6 +123,16 @@ test("a careers link is followed as given, named after its host", async () => {
   const { body } = await post<{ name: string; added: boolean; found: string }>("/companies", { query: "https://careers.sample.sa/jobs" });
   expect(body).toMatchObject({ name: "careers.sample.sa", added: true, found: "list" });
   expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toEqual([{ careers_url: "https://careers.sample.sa/jobs" }]);
+});
+
+test("adding a company discovers it with the browser the user allowed", async () => {
+  const { ws } = setup({ followed: [] });
+  writeFileSync(ws.prefs, JSON.stringify({ browser: { maxRung: "visible" } }));
+  const seen: unknown[] = [];
+  const api = createApi(ws, { ...fakeDeps(), discover: async (start, browser) => (seen.push(browser), fakeDiscover(start, browser)) });
+  cleanups.push(() => api.close());
+  await createApp({ api: api.routes }).request("/api/companies", { method: "POST", body: JSON.stringify({ query: "https://careers.sample.sa/jobs" }) });
+  expect(seen).toEqual([{ maxRung: "visible", browseExtension: false }]);
 });
 
 test("a name discovery cannot place is refused with its next step, and nothing is written", async () => {

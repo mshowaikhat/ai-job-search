@@ -1,15 +1,16 @@
 // The work behind `bun run refresh` and `bun scripts/suggest.ts`, shared with
 // the UI server so a button and a script do the same thing.
 import { existsSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { loadCompanies, type Company, type CompanyList } from "./companies.ts";
 import { companyJobs, open, unscoredJobs, type Store } from "./db/index.ts";
 import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
 import { discover, type DiscoverStart, type Discovery } from "./discover/discover.ts";
-import { climb, systemRunner } from "./fetch/ladder.ts";
+import { climb, systemRunner, type ClimbOptions, type Runner } from "./fetch/ladder.ts";
 import { LINKEDIN, linkedinSource } from "./linkedin.ts";
-import { loadPreferences, type Preferences } from "./prefs.ts";
+import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import type { Source } from "./refresh.ts";
 import { isInstalled, postingGuard, runnerFor, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
 import { scoreJobs, trigger, type Lang, type ScoreReport } from "./scoring/score.ts";
@@ -18,23 +19,31 @@ import { MAX_AGE_DAYS, seenCandidates, suggest, type Candidate, type SeenPosting
 import { nameKey } from "./text.ts";
 import type { Workspace } from "./workspace.ts";
 
-const LADDER = { runner: systemRunner, maxRung: "headless" } as const;
+// The visible rung's dedicated persistent profile: one per user, outside the
+// repo so its cookies never reach git, and never the user's normal profile.
+export const BROWSER_PROFILE = join(process.env.LOCALAPPDATA ?? join(homedir(), ".local", "share"), "ksa-jobs", "browser-profile");
+
+// How far the ladder climbs: the user's answer to "may I open a window you can see?".
+export function ladderFor(browser: BrowserSettings, runner: Runner = systemRunner): ClimbOptions {
+  return browser.maxRung === "visible" ? { runner, maxRung: "visible", profileDir: BROWSER_PROFILE } : { runner, maxRung: "headless" };
+}
 
 const atsCli = (repo: string) => join(repo, ".agents", "skills", "ats-search", "cli", "src", "cli.ts");
 
-export function discoverCompany(start: DiscoverStart): Promise<Discovery> {
-  return discover(start, { ...LADDER, sessionPrefix: "discover" });
+export function discoverCompany(start: DiscoverStart, browser: BrowserSettings): Promise<Discovery> {
+  return discover(start, { ...ladderFor(browser), sessionPrefix: "discover" });
 }
 
 // Every installed source, with each followed company as its own source
 // `company:<name>`, read the way discovery found. These replace the ats-search
 // portal's own pass over the follow list.
 export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, followed: readonly Company[], timeoutS = DEFAULT_TIMEOUT_S): Source[] {
+  const ladder = ladderFor(prefs.browser);
   const deps: CompanyDeps = {
-    discover: (start, robotsOverride) => discover(start, { ...LADDER, sessionPrefix: "discover", robotsOverride: robotsOverride ?? undefined }),
+    discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: "discover", robotsOverride: robotsOverride ?? undefined }),
     readReader: (method, window) =>
       runSearch("ats-search", atsCli(ws.repo), ["--company", method.url, "-q", "", "--jobage", String(window.days)], ws.repo, timeoutS),
-    readList: (url, robotsOverride) => climb(url, { ...LADDER, robotsOverride: robotsOverride ?? undefined }),
+    readList: (url, robotsOverride) => climb(url, { ...ladder, robotsOverride: robotsOverride ?? undefined }),
   };
   return [
     ...discoverSources(ws.repo, { linkedin: prefs.linkedin, followed, timeoutS }).filter((s) => !(followed.length && s.name === "ats-search")),
