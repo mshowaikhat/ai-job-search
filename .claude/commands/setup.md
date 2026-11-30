@@ -595,6 +595,8 @@ Save `"schedule": { "cadence": "weekdays" | "daily" | "every_3_days" | "weekly",
 
 ## Step 3: Generate Profile Files
 
+Before writing any file, run `python ui/scripts/privacy.py protect` so git never commits the personal data these files are about to hold.
+
 Once data collection is complete, generate or finish populating the following files. **For Path A**, the seven skill files are already populated by Step A7; check each before writing and skip if its content is no longer placeholder text.
 
 ### 1. Update `CLAUDE.md`
@@ -672,10 +674,9 @@ Present a summary:
 > - `profile/preferences.json` - Your level, and which AI scores jobs, LinkedIn, the browser and the schedule (if Section 10 ran)
 > - `profile/followed_companies.json` - The companies you follow (if you picked any)
 >
-> **Privacy note:** the files above now contain your personal data and are *tracked by git*.
-> A GitHub fork of the template is always public (forks of public repos cannot be made
-> private), so do not push these commits to a fork. Keep them local, or push to a private
-> repository instead - see SETUP.md section 8 for the private-remote setup.
+> **Privacy note:** the files above now contain your personal data. They stay on this
+> machine, and git will never commit them. To pull template updates later, run
+> `python ui/scripts/privacy.py update` instead of `git pull`.
 >
 > **Try it out:**
 > - Run `/scrape` to search for matching jobs right now
