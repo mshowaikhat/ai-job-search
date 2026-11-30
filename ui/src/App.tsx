@@ -158,7 +158,7 @@ export function App() {
       </main>
       <div data-surface="bar" data-progressive="bottom" aria-hidden="true" className="progressive-bottom pointer-events-none fixed inset-x-0 bottom-0 z-5 h-34 md:hidden" />
 
-      <ToastRegion toaster={toaster} side="bottom" align="end" shortcut={null} className="toast-region">
+      <ToastRegion toaster={toaster} side="bottom" align="end" className="toast-region">
         {(item) => (
           <Toast data-surface="popover" className="toast glass flex min-h-14 items-center gap-2 rounded-group py-2 ps-5 pe-2 text-body font-medium">
             <ToastTitle className="me-auto py-1 pe-2" />

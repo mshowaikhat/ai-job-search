@@ -77,7 +77,22 @@ export function CompaniesBody({ status }: { status: Status | null }) {
   const none = companies.data?.length === 0;
 
   if (companies.isError) return <Unreachable title={t("state.failed.companies")} retry={() => companies.refetch()} />;
-  if (companies.isPending) return <Loading shape={<SkeletonCards count={3} />} />;
+  if (companies.isPending) {
+    return (
+      <Loading
+        shape={
+          <div className="flex flex-col gap-4">
+            {/* The count and its summary, at their real height. */}
+            <span aria-hidden="true" className="late-appear flex min-h-11 items-center gap-6 px-1">
+              <span className="h-5 w-40 rounded-full bg-fill" />
+              <span className="h-3 w-64 rounded-full bg-fill" />
+            </span>
+            <SkeletonCards count={3} />
+          </div>
+        }
+      />
+    );
+  }
   if (none) {
     return (
       <>
@@ -128,6 +143,9 @@ function Summary({ companies }: { companies: readonly Followed[] }) {
   );
 }
 
+// The letter a name is known by: in Arabic, past the article "ال", whose alef alone reads as a Latin l.
+const initial = (name: string) => [...name.replace(/^ال(?=\p{L}{2})/u, "")][0];
+
 // A company's first letter on a quiet tile, in place of a logo the app does not have.
 function Monogram({ name, small = false }: { name: string; small?: boolean }) {
   return (
@@ -135,7 +153,7 @@ function Monogram({ name, small = false }: { name: string; small?: boolean }) {
       aria-hidden="true"
       className={`flex shrink-0 items-center justify-center rounded-tile bg-fill font-semibold ${small ? "size-10 text-body" : "size-12 text-row"}`}
     >
-      {[...name][0]}
+      {initial(name)}
     </span>
   );
 }
@@ -166,8 +184,9 @@ function CompanyCard({ company: c, checking }: { company: Followed; checking: bo
   const health = c.health;
   const shown: Shown = checking ? "checking" : health.state;
   const { icon, tone } = STATUS[shown];
-  // While it is being read the facts of the last read stay, so nothing moves, and the action waits for the result.
-  const action = checking ? undefined : ACTION[health.state];
+  // While it is being read the facts of the last read stay, so nothing moves, and the action stays in place,
+  // unavailable, so the focus that pressed it is not dropped.
+  const action = ACTION[health.state];
   const facts = healthFacts(health, t, lang);
 
   return (
@@ -203,11 +222,19 @@ function CompanyCard({ company: c, checking }: { company: Followed; checking: bo
       {action && (
         <div className="mt-auto flex">
           {action === "fix" ? (
-            <Button data-action="fix-link" aria-describedby={`${id}-name`} onClick={async () => setLinkOpen(true)} className={OUTLINE}>
+            <Button data-action="fix-link" aria-describedby={`${id}-name`} disabled={checking} focusableWhenDisabled onClick={async () => setLinkOpen(true)} className={`${OUTLINE} ${UNAVAILABLE}`}>
               {t("companies.fixLink")}
             </Button>
           ) : (
-            <Button data-action="try-again" aria-describedby={`${id}-name`} onClick={() => act(() => runRefresh(c.name))} pendingAnnouncement={t("action.pending")} className={OUTLINE}>
+            <Button
+              data-action="try-again"
+              aria-describedby={`${id}-name`}
+              disabled={checking}
+              focusableWhenDisabled
+              onClick={() => act(() => runRefresh(c.name))}
+              pendingAnnouncement={t("action.pending")}
+              className={`${OUTLINE} ${UNAVAILABLE}`}
+            >
               {t("state.retry")}
             </Button>
           )}
@@ -227,11 +254,14 @@ function CompanyMenu({ company: c, onChangeLink }: { company: Followed; onChange
   const [instant, setInstant] = useState(false);
   const onUnfollow = async () => {
     if (!(await act(() => unfollowCompany(c.name)))) return;
-    // The card and the menu that held focus are about to go; focus rests on the list's heading.
-    document.getElementById("following-title")?.focus();
+    // The card and the menu that held focus are about to go; focus rests on the list's heading, or on the page title
+    // when this was the last card and the list gives way to the empty state.
+    const last = document.querySelectorAll('[data-slot="company"]').length === 1;
+    document.querySelector<HTMLElement>(last ? "main h1" : "#following-title")?.focus();
     void queries.invalidateQueries();
-    // The one way back stays until it is used or dismissed.
+    // The one way back stays until it is used or dismissed (F6 reaches it), and a later unfollow replaces it.
     toaster(t("companies.unfollowed").replace("{name}", c.name), {
+      id: "unfollowed",
       duration: Infinity,
       cancel: { label: t("dialog.close") },
       action: {
@@ -464,7 +494,8 @@ function Suggested({ auto }: { auto: boolean }) {
       <h2 id="suggested-title" className={`${HEADING} flex min-h-11 items-center px-1`}>
         {t("companies.suggested")}
       </h2>
-      {!list && !suggestions.isFetching && (
+      {/* Asked for, the line and its button stay while the button works, so nothing below jumps and focus stays put. */}
+      {!list && !(auto && suggestions.isFetching) && (
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3 px-1">
           <p className="max-w-120 text-pretty text-text-muted">{t("companies.suggest.body")}</p>
           <Button data-row data-action="suggest" onClick={onSuggest} pendingAnnouncement={t("action.pending")} className={TINTED}>
@@ -489,7 +520,7 @@ function SuggestionCard({ suggestion: s, followed, onFollow }: { suggestion: Com
   const id = useId();
   const facts: [MessageKey, number][] = [
     [`companies.openJobs.${pluralForm(s.open, lang)}`, s.open],
-    ["companies.suggestion.matches", s.matches],
+    [`companies.suggestion.matches.${pluralForm(s.matches, lang)}`, s.matches],
   ];
   return (
     <li data-row className={`${CARD} flex flex-col gap-4 p-4`}>
@@ -514,7 +545,7 @@ function SuggestionCard({ suggestion: s, followed, onFollow }: { suggestion: Com
         disabled={followed}
         focusableWhenDisabled
         pendingAnnouncement={t("action.pending")}
-        className={`${TINTED} mt-auto self-start data-disabled:bg-transparent data-disabled:px-2 data-disabled:text-save-text`}
+        className={`${TINTED} mt-auto self-start data-disabled:bg-transparent data-disabled:text-save-text`}
       >
         {followed && <Icon name="check" size={18} />}
         {t(followed ? "companies.follow.done" : "companies.follow")}

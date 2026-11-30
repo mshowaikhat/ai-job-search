@@ -56,7 +56,8 @@ body {
 @utility pressable {
   transition:
     scale var(--dur-press) var(--ease-out),
-    background-color var(--dur-fast) var(--ease-hover);
+    background-color var(--dur-fast) var(--ease-hover),
+    opacity var(--dur-fast) var(--ease-hover);
 
   /* A key press (Space on a focused button) stays instant, and an unavailable button does not answer at all. */
   &:active:not(:focus-visible, [data-disabled], [aria-disabled="true"]) {
