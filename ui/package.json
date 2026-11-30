@@ -5,6 +5,7 @@
   "scripts": {
     "test": "bun test",
     "refresh": "bun scripts/refresh.ts",
+    "score": "bun scripts/score.ts",
     "lint": "tsc --noEmit"
   },
   "devDependencies": {

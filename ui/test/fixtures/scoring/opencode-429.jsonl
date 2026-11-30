@@ -1,0 +1,1 @@
+{"type":"error","timestamp":1796065252154,"sessionID":"ses_dd22c50dbffetCdH1saJWKuNEP","error":{"name":"APIError","data":{"message":"Rate limit exceeded: free-models-per-day. Add 5 credits to unlock 1000 free model requests per day: https://openrouter.ai/settings/credits?utm_source=api&utm_campaign=free_daily_limit","statusCode":429,"isRetryable":true}}}

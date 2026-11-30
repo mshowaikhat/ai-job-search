@@ -10,6 +10,7 @@ const LINKEDIN_OFF = {
   keywords: [],
   locations: ["Riyadh, Saudi Arabia", "Jeddah, Saudi Arabia", "Dammam, Saudi Arabia"],
 };
+const NO_SCORING_CHOICE = { runtime: null, model: null };
 
 const FIXTURES = join(import.meta.dir, "fixtures", "preferences");
 const dirs: string[] = [];
@@ -32,6 +33,7 @@ test("a valid file parses into typed preferences", () => {
       employmentTypes: ["full_time", "contract"],
       excludeTitleTerms: ["Intern", "متدرب", "Sales Executive"],
       linkedin: LINKEDIN_OFF,
+      scoring: NO_SCORING_CHOICE,
     },
   });
 });
@@ -39,7 +41,7 @@ test("a valid file parses into typed preferences", () => {
 test("a missing file gives the defaults, which filter nothing", () => {
   expect(loadPreferences(join(FIXTURES, "absent.json"))).toEqual({
     ok: true,
-    prefs: { locations: { allowed: [], remote: true }, employmentTypes: [], excludeTitleTerms: [], linkedin: LINKEDIN_OFF },
+    prefs: { locations: { allowed: [], remote: true }, employmentTypes: [], excludeTitleTerms: [], linkedin: LINKEDIN_OFF, scoring: NO_SCORING_CHOICE },
   });
 });
 
@@ -96,6 +98,21 @@ test("bad LinkedIn settings are errors", () => {
       'linkedin.enabled must be true or false, got "yes"',
       "linkedin.followedCompanies must be true or false, got 1",
       "linkedin.locations must name at least one place",
+    ],
+  });
+});
+
+test("the scoring runtime and model are chosen in preferences, and checked", () => {
+  expect(parsePreferences({ scoring: { runtime: "opencode", model: "openrouter/some-model:free" } })).toMatchObject({
+    ok: true,
+    prefs: { scoring: { runtime: "opencode", model: "openrouter/some-model:free" } },
+  });
+  expect(parsePreferences({ scoring: { runtime: "gpt", model: "", extra: 1 } })).toEqual({
+    ok: false,
+    errors: [
+      "scoring.extra is not a preference (allowed: runtime, model)",
+      'scoring.runtime must be claude or opencode, got "gpt"',
+      'scoring.model must be a model name, got ""',
     ],
   });
 });
