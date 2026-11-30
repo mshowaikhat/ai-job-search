@@ -89,7 +89,7 @@ export function App() {
       </nav>
 
       <main data-screen={screen.id} className="flex min-w-0 flex-1 flex-col gap-3 px-4 pt-7 pb-32 md:p-0">
-        <div data-surface="bar" data-progressive="top" aria-hidden="true" className="progressive-top pointer-events-none fixed inset-x-0 top-0 z-5 h-20 md:h-28" />
+        <div data-surface="bar" data-progressive="top" aria-hidden="true" className="progressive-top pointer-events-none fixed inset-x-0 top-0 z-5 h-20 md:start-69 md:h-28" />
         <header className="relative z-10 flex items-center gap-3 md:sticky md:top-3 md:min-h-18 md:ps-6 md:pe-3">
           <div data-surface="bar" data-edge="top" aria-hidden="true" className="glass absolute inset-0 -z-1 hidden rounded-full md:block" />
           <h1 ref={heading} tabIndex={-1} className="flex-1 text-3xl font-bold outline-none md:text-2xl">
