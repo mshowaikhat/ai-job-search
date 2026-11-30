@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   company_id INTEGER REFERENCES companies(id),
   title TEXT NOT NULL,
   location TEXT,
+  remote INTEGER CHECK (remote IN (0, 1)),
   posted_at TEXT,
   salary_text TEXT,
   salary_min INTEGER,

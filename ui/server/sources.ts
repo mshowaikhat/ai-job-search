@@ -41,6 +41,7 @@ function toJob(source: string, r: unknown): JobInput | null {
     title,
     company: text(r.company),
     location: text(r.location),
+    remote: typeof r.remote === "boolean" ? r.remote : null,
     postedAt: date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null,
     employmentType: EMPLOYMENT_TYPES.includes(type as EmploymentType) ? (type as EmploymentType) : null,
     vendorKey: vendorKey(url, r),

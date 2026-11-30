@@ -56,6 +56,8 @@ export interface JobInput {
   company: string | null;
   title: string;
   location?: string | null;
+  // The source's own remote flag; null when the source did not say.
+  remote?: boolean | null;
   postedAt?: string | null;
   salaryText?: string | null;
   salaryMin?: number | null;
@@ -77,6 +79,7 @@ export interface Job {
   company: string | null;
   title: string;
   location: string | null;
+  remote: boolean | null;
   postedAt: string | null;
   salaryText: string | null;
   salaryMin: number | null;
@@ -108,13 +111,14 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
   return db.transaction(() => {
     const inserted = db
       .query(
-        `INSERT INTO jobs (id, upstream_key, source, url, url_clean, company_id, title, location, posted_at, salary_text,
+        `INSERT INTO jobs (id, upstream_key, source, url, url_clean, company_id, title, location, remote, posted_at, salary_text,
            salary_min, salary_max, salary_currency, salary_period, employment_type, description, first_seen, last_seen)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
       )
       .run(
         id, makeKey(job.company, job.title, job.url), job.source, job.url, cleanUrl(job.url),
-        job.company ? companyId(store, job.company) : null, job.title, job.location ?? null, job.postedAt ?? null,
+        job.company ? companyId(store, job.company) : null, job.title, job.location ?? null,
+        job.remote == null ? null : job.remote ? 1 : 0, job.postedAt ?? null,
         job.salaryText ?? null, job.salaryMin ?? null, job.salaryMax ?? null, job.salaryCurrency ?? null,
         job.salaryPeriod ?? null, job.employmentType ?? null, job.description ?? null, at, at,
       );
@@ -129,9 +133,9 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
 }
 
 export function getJob({ db }: Store, id: string): Job | null {
-  return db
-    .query<Job, [string]>(
-      `SELECT j.id, j.upstream_key AS upstreamKey, j.source, j.url, j.url_clean AS urlClean, c.name AS company, j.title, j.location,
+  const row = db
+    .query<Omit<Job, "remote"> & { remote: number | null }, [string]>(
+      `SELECT j.id, j.upstream_key AS upstreamKey, j.source, j.url, j.url_clean AS urlClean, c.name AS company, j.title, j.location, j.remote,
          j.posted_at AS postedAt, j.salary_text AS salaryText, j.salary_min AS salaryMin, j.salary_max AS salaryMax,
          j.salary_currency AS salaryCurrency, j.salary_period AS salaryPeriod,
          j.employment_type AS employmentType, j.description, j.summary, j.translation,
@@ -139,6 +143,7 @@ export function getJob({ db }: Store, id: string): Job | null {
        FROM jobs j LEFT JOIN companies c ON c.id = j.company_id WHERE j.id = ?`,
     )
     .get(id);
+  return row && { ...row, remote: row.remote === null ? null : row.remote === 1 };
 }
 
 // The pre-application status, or null once the job is tracked upstream.

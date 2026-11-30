@@ -62,6 +62,12 @@ export function places(text: string): Set<string> {
   return found;
 }
 
+// A posting is remote when its source says so, or when its location text does
+// (for sources without the flag).
+export function isRemote(job: { location: string | null; remote?: boolean | null }): boolean {
+  return job.remote === true || (!!job.location && places(job.location).has("remote"));
+}
+
 // The country itself, for a posting that names no city ("Saudi Arabia", "KSA").
 // Not in PLACES: two postings would then read as one place for sharing a country.
 const SAUDI_ARABIA = ["saudi", "ksa", "السعودية"];

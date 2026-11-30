@@ -43,15 +43,22 @@ test("search JSON maps to jobs, carrying a certain key from the vendor's job id"
     postings: [
       {
         source: "ats-search", url: OUTPUT.results[0]!.url, title: "Data Analyst", company: "Tamara",
-        location: "Riyadh, Saudi Arabia", postedAt: "2026-11-28", employmentType: null, vendorKey: "greenhouse:5047640101",
+        location: "Riyadh, Saudi Arabia", remote: false, postedAt: "2026-11-28", employmentType: null, vendorKey: "greenhouse:5047640101",
       },
       {
         source: "ats-search", url: OUTPUT.results[1]!.url, title: "محلل بيانات", company: "stc", location: "Saudi Arabia",
-        postedAt: null, employmentType: "full_time", vendorKey: "successfactors:stc/857465923",
+        remote: false, postedAt: null, employmentType: "full_time", vendorKey: "successfactors:stc/857465923",
       },
     ],
     warnings: ["Foodics: fetch_error (HTTP 503)", "1 result without a title or URL dropped"],
   });
+});
+
+test("the remote flag is kept only when it is a boolean", () => {
+  const base = { title: "Analyst", url: "https://boards.example/jobs/1" };
+  const results = [{ ...base, remote: true }, { ...base, remote: false }, base, { ...base, remote: "yes" }, { ...base, remote: 1 }];
+  const result = parseSearchOutput("x", JSON.stringify({ results }));
+  expect(result.kind === "ok" && result.postings.map((p) => p.remote)).toEqual([true, false, null, null, null]);
 });
 
 test("output that is not the search contract is an error, not an empty run", () => {

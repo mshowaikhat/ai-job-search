@@ -217,3 +217,11 @@ test("upstream's Python readers accept what the writer produced", () => {
   expect(run.stderr.toString()).toBe("");
   expect(run.stdout.toString().trim()).toBe("ok");
 });
+
+test("a stored job round-trips the source's remote flag", () => {
+  const { store } = setup();
+  const flagged = upsertJob(store, { ...JOB, remote: true }).id;
+  const unsaid = upsertJob(store, { ...JOB, url: "https://jobs.example.sa/posting/2" }).id;
+  const office = upsertJob(store, { ...JOB, url: "https://jobs.example.sa/posting/3", remote: false }).id;
+  expect([flagged, unsaid, office].map((id) => getJob(store, id)!.remote)).toEqual([true, null, false]);
+});

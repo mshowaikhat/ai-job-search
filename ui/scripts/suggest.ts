@@ -81,7 +81,7 @@ async function main(): Promise<void> {
     if (result.kind === "error") return console.error(`${c.name}: error: ${result.message}`);
     for (const w of result.warnings ?? []) console.error(`${c.name}: ! ${w}`);
     // ats-search has no first-seen date; an undated posting is first seen now.
-    const postings = result.postings.map((p) => ({ title: p.title, location: p.location ?? null, postedAt: p.postedAt ?? null, firstSeen: checkedAt }));
+    const postings = result.postings.map((p) => ({ title: p.title, location: p.location ?? null, remote: p.remote ?? null, postedAt: p.postedAt ?? null, firstSeen: checkedAt }));
     candidates.push({ ...c, postings, checkedAt });
   });
 

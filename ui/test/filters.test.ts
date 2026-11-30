@@ -102,6 +102,12 @@ describe("location", () => {
     expect(applyFilters(job({ location: "عن بعد" }), prefs({ locations: { allowed: ["Riyadh"], remote: true } })).passed).toBe(true);
   });
 
+  test("a posting the source flags remote counts as remote whatever its location text says", () => {
+    const amman = job({ location: "Amman, Jordan", remote: true });
+    expect(applyFilters(amman, prefs({ locations: { allowed: ["Riyadh"], remote: true } })).passed).toBe(true);
+    expect(applyFilters(amman, riyadhOnly).failed).toEqual(["location"]);
+  });
+
   test("no location stated passes with a label", () => {
     expect(applyFilters(job({ location: null }), riyadhOnly)).toEqual({ passed: true, failed: [], labels: ["location_not_stated"] });
   });

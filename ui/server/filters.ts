@@ -14,10 +14,10 @@
 // it with a label instead of hiding it.
 import type { Job } from "./db/index.ts";
 import type { Period, Preferences } from "./prefs.ts";
-import { containsPhrase, places } from "./text.ts";
+import { containsPhrase, isRemote, places } from "./text.ts";
 
 export type FilterJob = Pick<Job, "title" | "location" | "salaryMin" | "salaryMax" | "salaryCurrency"> &
-  Partial<Pick<Job, "salaryPeriod" | "employmentType">>;
+  Partial<Pick<Job, "salaryPeriod" | "employmentType" | "remote">>;
 
 export type Label = "salary_not_stated" | "salary_not_comparable" | "location_not_stated" | "employment_type_not_stated";
 type Outcome = { pass: true; label?: Label } | { pass: false };
@@ -37,10 +37,11 @@ function salary(job: FilterJob, { salaryMin: min }: Preferences): Outcome {
 
 function location(job: FilterJob, { locations: { allowed, remote } }: Preferences): Outcome {
   if (allowed.length === 0 && remote) return PASS;
-  if (!job.location) return label("location_not_stated");
+  const away = isRemote(job);
+  if (away && remote) return PASS;
+  if (!job.location) return away ? FAIL : label("location_not_stated");
+  if (allowed.length === 0) return away ? FAIL : PASS;
   const here = places(job.location);
-  if (here.has("remote") && remote) return PASS;
-  if (allowed.length === 0) return here.has("remote") ? FAIL : PASS;
   const text = job.location;
   return allowed.some((want) => containsPhrase(text, want) || [...places(want)].some((p) => here.has(p))) ? PASS : FAIL;
 }

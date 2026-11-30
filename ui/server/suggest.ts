@@ -5,11 +5,12 @@
 // A title matches a role when it holds the role's whole phrase, so "Senior Data
 // Analyst" matches "data analyst" and "Data Engineer" does not. Token overlap
 // would also count "Account Manager" for "product manager".
-import { containsPhrase, inSaudiArabia, places } from "./text.ts";
+import { containsPhrase, inSaudiArabia, isRemote } from "./text.ts";
 
 export interface Posting {
   title: string;
   location: string | null;
+  remote: boolean | null;
   postedAt: string | null;
   firstSeen: string;
 }
@@ -49,8 +50,8 @@ function daysOld(at: string, now: Date): number {
 }
 
 function eligible(p: Posting, { remoteAllowed, now }: SuggestOptions): boolean {
-  if (!(daysOld(p.postedAt ?? p.firstSeen, now) <= MAX_AGE_DAYS) || !p.location) return false;
-  return inSaudiArabia(p.location) || (remoteAllowed && places(p.location).has("remote"));
+  if (!(daysOld(p.postedAt ?? p.firstSeen, now) <= MAX_AGE_DAYS)) return false;
+  return (!!p.location && inSaudiArabia(p.location)) || (remoteAllowed && isRemote(p));
 }
 
 function evidence(s: Omit<Suggestion, "evidence">, now: Date): string {

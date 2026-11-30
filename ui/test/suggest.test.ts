@@ -6,7 +6,7 @@ const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000).toISOStr
 const OPTS = { targetRoles: ["data analyst", "product manager"], remoteAllowed: false, now: NOW };
 
 function posting(over: Partial<Posting> = {}): Posting {
-  return { title: "Software Engineer", location: "Riyadh, Saudi Arabia", postedAt: daysAgo(1), firstSeen: NOW.toISOString(), ...over };
+  return { title: "Software Engineer", location: "Riyadh, Saudi Arabia", remote: null, postedAt: daysAgo(1), firstSeen: NOW.toISOString(), ...over };
 }
 
 function company(name: string, postings: Posting[], checkedAt = NOW.toISOString()): Candidate {
@@ -32,6 +32,12 @@ test("remote postings count only when the user allows remote", () => {
   const candidates = [company("Anywhere", [posting({ location: "Remote" }), posting({ location: "عن بعد" })])];
   expect(names(candidates)).toEqual([]);
   expect(suggest(candidates, { ...OPTS, remoteAllowed: true })).toMatchObject([{ name: "Anywhere", open: 2 }]);
+});
+
+test("a posting the source flags remote counts only when the user allows remote", () => {
+  const candidates = [company("Amman", [posting({ location: "Amman, Jordan", remote: true })])];
+  expect(names(candidates)).toEqual([]);
+  expect(names(candidates, { ...OPTS, remoteAllowed: true })).toEqual(["Amman"]);
 });
 
 test("only postings in Saudi Arabia count, named by city or by country", () => {
