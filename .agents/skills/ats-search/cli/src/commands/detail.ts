@@ -1,7 +1,8 @@
 import { CliError, stripInvisible } from "../helpers.js"
 import { readerFor } from "../readers/index.js"
 
-// Board and job id go into the vendor's URL path, so only slug characters are accepted.
+// Board and job id go into the vendor's URL, so only slug characters are accepted, unless the
+// reader names its own board shape (one that still cannot hold a path).
 const PART = /^[A-Za-z0-9_-]+$/
 
 export interface DetailOpts {
@@ -12,7 +13,7 @@ export interface DetailOpts {
 export async function runDetail(opts: DetailOpts): Promise<number> {
   const [vendor, board, jobId, ...rest] = opts.id.trim().split(":")
   const reader = vendor ? readerFor(vendor) : undefined
-  if (!reader || !PART.test(board ?? "") || !PART.test(jobId ?? "") || rest.length > 0) {
+  if (!reader || !(reader.boardPattern ?? PART).test(board ?? "") || !PART.test(jobId ?? "") || rest.length > 0) {
     throw new CliError(
       `"${opts.id}" is not a search result id; pass the <vendor>:<board>:<job_id> id that search prints`,
       "BAD_ID",

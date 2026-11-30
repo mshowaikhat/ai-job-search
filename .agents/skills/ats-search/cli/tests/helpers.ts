@@ -37,6 +37,10 @@ export const BOARD_FIXTURES: Record<string, string> = {
   "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings?limit=100&offset=3": "smartrecruiters-deliveryhero-page2.json",
   "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings/744000163825005": "smartrecruiters-deliveryhero-job.json",
   "https://tabby.pinpointhq.com/postings.json": "pinpoint-tabby.json",
+  "https://careers.stc.com.sa/search/?q=&locationsearch=&locale=en_US&startrow=0": "successfactors-stc-search-page1.html",
+  "https://careers.stc.com.sa/search/?q=&locationsearch=&locale=en_US&startrow=3": "successfactors-stc-search-page2.html",
+  "https://careers.stc.com.sa/job/-/857465923/": "successfactors-stc-job.html",
+  "https://careers.sab.com/search/?q=&locationsearch=&locale=en_US&startrow=0": "successfactors-sab-search.html",
 };
 
 /**
@@ -50,13 +54,15 @@ export async function runWithBoards(
 ): Promise<{ result: CLIResult; requests: string[] }> {
   const requests: string[] = [];
   const allowed = [...Object.keys(BOARD_FIXTURES), ...Object.keys(status)];
-  const localPath = (url: string) => new URL(url).pathname + new URL(url).search;
+  // The vendor host leads the loopback path, so two boards that serve the same path stay apart.
+  const localPath = (url: string) => "/" + new URL(url).host + new URL(url).pathname + new URL(url).search;
   const byLocalPath = new Map(allowed.map((url) => [localPath(url), url]));
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch(request) {
-      const original = byLocalPath.get(localPath(request.url));
+      const { pathname, search } = new URL(request.url);
+      const original = byLocalPath.get(pathname + search);
       if (!original) return new Response("unexpected", { status: 500 });
       requests.push(original);
       if (status[original]) return new Response("{}", { status: status[original] });
@@ -74,7 +80,7 @@ export async function runWithBoards(
       const url = input instanceof Request ? input.url : String(input);
       if (!allowed.has(url)) throw new Error("Unexpected request in test: " + url);
       const u = new URL(url);
-      return originalFetch(${JSON.stringify(server.url.origin)} + u.pathname + u.search, init);
+      return originalFetch(${JSON.stringify(server.url.origin)} + "/" + u.host + u.pathname + u.search, init);
     };
   `);
   try {

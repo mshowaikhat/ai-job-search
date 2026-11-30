@@ -20,6 +20,8 @@ export interface Posting {
 /** One ATS vendor's public job board. The CLI talks to vendors only through this. */
 export interface Reader {
   vendor: string
+  /** The shape `detail` accepts for this reader's board ids; a plain slug when omitted. */
+  boardPattern?: RegExp
   /** The board slug a careers URL points at, or null when the URL is not this vendor's. */
   detect(url: URL): string | null
   /** Every published posting on the board, or null when the board does not exist. */

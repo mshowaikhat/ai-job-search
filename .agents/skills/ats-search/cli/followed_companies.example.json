@@ -17,5 +17,15 @@
     "name": "Tabby",
     "aliases": ["تابي"],
     "careers_url": "https://tabby.pinpointhq.com/"
+  },
+  {
+    "name": "stc",
+    "aliases": ["Saudi Telecom Company", "الاتصالات السعودية"],
+    "careers_url": "https://careers.stc.com.sa/?company=stc"
+  },
+  {
+    "name": "SAB",
+    "aliases": ["Saudi Awwal Bank", "البنك السعودي الأول", "ساب"],
+    "careers_url": "https://careers.sab.com/?company=saudibriti"
   }
 ]

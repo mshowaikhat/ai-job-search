@@ -4,7 +4,7 @@ version: 1.0.0
 description: >
   Use this skill to read the careers pages of the companies the user follows, in
   Saudi Arabia (KSA) and the GCC, straight from their applicant tracking system
-  (Greenhouse, Workable, SmartRecruiters, Pinpoint). Invoke for open roles at a
+  (Greenhouse, Workable, SmartRecruiters, Pinpoint, SAP SuccessFactors). Invoke for open roles at a
   followed company, new postings on a company's own job board, or the full text
   of one of those postings. Trigger phrases: jobs at <company>, is <company> hiring, open roles
   at the companies I follow, company careers page, followed companies, Saudi
@@ -19,12 +19,12 @@ allowed-tools: Bash(bun run .agents/skills/ats-search/cli/src/cli.ts *)
 Reads the public job boards of the companies you follow, through each company's
 applicant tracking system (ATS). One reader per ATS vendor lives in
 `cli/src/readers/`; this version ships **Greenhouse**, **Workable**,
-**SmartRecruiters** and **Pinpoint**. No authentication, no API key and **zero
-runtime dependencies**: it runs with `bun`.
+**SmartRecruiters**, **Pinpoint** and **SAP SuccessFactors** career sites. No
+authentication, no API key and **zero runtime dependencies**: it runs with `bun`.
 
 Unlike a job-board search, this reads every posting a followed company publishes and
 filters client-side, so a run costs one request per company, whatever the query
-(SmartRecruiters: one per 100 postings).
+(SmartRecruiters: one per 100 postings; SuccessFactors: one per search results page).
 
 ## ⚠️ SmartRecruiters: personal use only
 
@@ -45,12 +45,16 @@ from (the repo root, when `/scrape` runs it):
   { "name": "Tamara", "aliases": ["تمارا"], "careers_url": "https://job-boards.eu.greenhouse.io/tamara" },
   { "name": "Foodics", "careers_url": "https://apply.workable.com/foodics/" },
   { "name": "Delivery Hero", "aliases": ["HungerStation", "هنقرستيشن"], "careers_url": "https://jobs.smartrecruiters.com/DeliveryHero" },
-  { "name": "Tabby", "aliases": ["تابي"], "careers_url": "https://tabby.pinpointhq.com/" }
+  { "name": "Tabby", "aliases": ["تابي"], "careers_url": "https://tabby.pinpointhq.com/" },
+  { "name": "stc", "aliases": ["Saudi Telecom Company", "الاتصالات السعودية"], "careers_url": "https://careers.stc.com.sa/?company=stc" }
 ]
 ```
 
 `careers_url` is the company's board on its ATS; the vendor and board are worked out
-from it. `name` labels the company's postings; without it the vendor's own company
+from it. A SuccessFactors career site sits on the company's own domain, so its URL
+says which tenant it is with `?company=<id>`: the `ssoCompanyId` in the site's page
+source (`stc` for stc, `saudibriti` for SAB). The CLI checks the id on every read and
+names the right one when it is wrong. `name` labels the company's postings; without it the vendor's own company
 name is used. `aliases` is accepted and not used by the CLI yet. Copy
 `cli/followed_companies.example.json` to start. `--companies <file>` reads another
 file, and a repeated `--company <careers_url>` reads just those boards.
@@ -81,7 +85,8 @@ bun run .agents/skills/ats-search/cli/src/cli.ts detail <id> [--format json|plai
 ```
 
 `id` is the `id` field from `search` results, `<vendor>:<board>:<job_id>`, e.g.
-`greenhouse:tamara:5047640101`. A URL is not accepted: a Workable job URL does not
+`greenhouse:tamara:5047640101`; a SuccessFactors board is `<host>/<company id>`, as in
+`successfactors:careers.stc.com.sa/stc:857465923`. A URL is not accepted: a Workable job URL does not
 always name its board.
 
 ## Usage examples
@@ -105,8 +110,12 @@ bun run .agents/skills/ats-search/cli/src/cli.ts search --company https://apply.
 # HungerStation roles: they sit on Delivery Hero's SmartRecruiters board
 bun run .agents/skills/ats-search/cli/src/cli.ts search --company https://jobs.smartrecruiters.com/DeliveryHero --format table
 
+# stc's SuccessFactors career site
+bun run .agents/skills/ats-search/cli/src/cli.ts search --company "https://careers.stc.com.sa/?company=stc" --format table
+
 # Full text of one posting
 bun run .agents/skills/ats-search/cli/src/cli.ts detail greenhouse:tamara:5047640101 --format plain
+bun run .agents/skills/ats-search/cli/src/cli.ts detail successfactors:careers.stc.com.sa/stc:857465923 --format plain
 ```
 
 ## Output formats
@@ -131,11 +140,19 @@ failed to load.
 ## Notes
 
 - Data comes from Greenhouse's public Job Board API, Workable's public careers widget,
-  SmartRecruiters' public Posting API and Pinpoint's careers-site `postings.json` feed;
-  none needs credentials. See `url-reference.md`, and the SmartRecruiters warning above.
+  SmartRecruiters' public Posting API, Pinpoint's careers-site `postings.json` feed and
+  the HTML search and posting pages of SuccessFactors career sites (only paths their
+  `robots.txt` allows); none needs credentials. See `url-reference.md`, and the
+  SmartRecruiters warning above.
 - Every followed company costs one request per search, except SmartRecruiters, which
-  pages 100 postings per request (Delivery Hero: 9 requests for ~800 postings). Up to 4
-  boards are read at once. The CLI retries 429/5xx with exponential backoff.
+  pages 100 postings per request (Delivery Hero: 9 requests for ~800 postings), and
+  SuccessFactors, which pages its search results (stc: one request for 10 postings). Up
+  to 4 boards are read at once. The CLI retries 429/5xx with exponential backoff.
+- SuccessFactors search pages carry no description, company name or employment type:
+  `detail` reads the posting page, `company` is the followed entry's `name`, and
+  `employment_type` is `null`. A bare country code location (`SA`) is printed as its
+  name (`Saudi Arabia`). SAB's site (`careers.sab.com`) listed no open positions on
+  2026-11-30, so it reads as `ok` with `count: 0`.
 - SmartRecruiters company identifiers are case-insensitive. An identifier that does not
   exist answers with an empty board, not a 404, so a typo shows as `ok` with `count: 0`.
   HungerStation has no SmartRecruiters company of its own: its Saudi postings are on
@@ -155,8 +172,8 @@ failed to load.
   Saudi Arabia (e.g. `Amman, Jordan (remote)`); check the posting for where remote
   applies.
 - Adding a vendor: add `cli/src/readers/<vendor>.ts` exporting a `Reader`
-  (`vendor`, `detect`, `list`, optional `detail`) and list it in
-  `cli/src/readers/index.ts`. Nothing else branches on vendor names.
+  (`vendor`, `detect`, `list`, optional `detail`, and `boardPattern` when its board ids
+  are not plain slugs) and list it in `cli/src/readers/index.ts`. Nothing else branches on vendor names.
 - Not pre-approved for `/scrape`: this skill does not add itself to `.claude/settings.json`
   or `tools/security_guards.py` (both upstream files), so `/scrape` prompts on each call
   of this CLI. The `allowed-tools` line above covers turns that invoke this skill directly.

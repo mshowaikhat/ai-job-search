@@ -17,14 +17,31 @@ const UA = "Mozilla/5.0 (compatible; ats-search-cli/1.0)"
 
 /** Fetch JSON with exponential backoff and jitter on 429/5xx. Returns null on a 404. */
 export async function jsonFetch(url: string): Promise<unknown> {
+  const response = await fetchWithBackoff(url, "application/json")
+  return response === null ? null : response.json()
+}
+
+/**
+ * Fetch a page's HTML, with the same backoff as jsonFetch. Returns null on a 404 or a
+ * redirect: a career site sends a gone page to an error path that robots.txt may disallow,
+ * so the redirect is never followed.
+ */
+export async function htmlFetch(url: string): Promise<string | null> {
+  const response = await fetchWithBackoff(url, "text/html", "manual")
+  return response === null ? null : response.text()
+}
+
+/** null on a 404, and on a redirect when `redirect` is "manual". */
+async function fetchWithBackoff(url: string, accept: string, redirect: RequestRedirect = "follow"): Promise<Response | null> {
   const maxRetries = 6
   let delay = 500
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     const response = await fetch(url, {
-      headers: { "User-Agent": UA, Accept: "application/json" },
-      redirect: "follow",
+      headers: { "User-Agent": UA, Accept: accept },
+      redirect,
       signal: AbortSignal.timeout(15000),
     })
+    if (redirect === "manual" && response.status >= 300 && response.status < 400) return null
     if (response.status === 429 || response.status >= 500) {
       if (attempt === maxRetries) {
         throw new Error(`Request failed: ${response.status} ${response.statusText}`)
@@ -38,7 +55,7 @@ export async function jsonFetch(url: string): Promise<unknown> {
     if (!response.ok) {
       throw new Error(`Request failed: ${response.status} ${response.statusText}`)
     }
-    return response.json()
+    return response
   }
   throw new Error("Request failed after max retries")
 }
@@ -89,7 +106,25 @@ export function stripInvisible<T>(value: T): T {
 }
 
 // Quoted attribute values may hold `>` or a close-tag string; neither ends the tag.
-const ATTRS = String.raw`(?:[^>"']|"[^"]*"|'[^']*')*`
+export const ATTRS = String.raw`(?:[^>"']|"[^"]*"|'[^']*')*`
+
+/**
+ * Where the element whose opening `<tag ...>` ends at `from` closes, counting nested
+ * same-name elements; null when it never closes. Every tag is matched whole, so a close
+ * tag inside a quoted attribute is skipped.
+ */
+export function closeTag(src: string, from: number, tag: string): { start: number; end: number } | null {
+  const same = new RegExp(`<(/?)([a-zA-Z][a-zA-Z0-9-]*)${ATTRS}>`, "g")
+  same.lastIndex = from
+  let depth = 1
+  let s: RegExpExecArray | null
+  while ((s = same.exec(src)) !== null) {
+    if (s[2].toLowerCase() !== tag) continue
+    depth += s[1] ? -1 : 1
+    if (depth === 0) return { start: s.index, end: same.lastIndex }
+  }
+  return null
+}
 
 const VOID_TAGS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"])
 
@@ -126,27 +161,9 @@ export function visibleHtml(html: string): string {
   while ((m = open.exec(src)) !== null) {
     if (!m[2] || !isHiddenTag(m[2])) continue
     const tag = m[1].toLowerCase()
-    let end = open.lastIndex
-    if (!VOID_TAGS.has(tag)) {
-      // Skip to the matching close tag, counting nested same-name elements. An
-      // unclosed hidden element runs to the end: failing closed drops visible
-      // text, failing open would leak the hidden text.
-      // Every tag is matched whole, so a close tag inside a quoted attribute is skipped.
-      const same = new RegExp(`<(/?)([a-zA-Z][a-zA-Z0-9-]*)${ATTRS}>`, "g")
-      same.lastIndex = end
-      end = src.length
-      let depth = 1
-      let s: RegExpExecArray | null
-      while ((s = same.exec(src)) !== null) {
-        if (s[2].toLowerCase() !== tag) continue
-        if (s[1]) depth--
-        else depth++
-        if (depth === 0) {
-          end = same.lastIndex
-          break
-        }
-      }
-    }
+    // An unclosed hidden element runs to the end: failing closed drops visible
+    // text, failing open would leak the hidden text.
+    const end = VOID_TAGS.has(tag) ? open.lastIndex : (closeTag(src, open.lastIndex, tag)?.end ?? src.length)
     kept.push(src.slice(from, m.index))
     from = end
     open.lastIndex = end
@@ -159,7 +176,8 @@ function stripTags(html: string): string {
   return visibleHtml(html).replace(new RegExp(`<${ATTRS}>`, "g"), " ").replace(/\s+/g, " ").trim()
 }
 
-function clean(html: string): string {
+/** Visible text of an HTML fragment on one line, entities decoded. */
+export function clean(html: string): string {
   return decodeHtmlEntities(stripTags(html))
 }
 

@@ -145,9 +145,77 @@ appears once per location).
 There is no publish date or company name in the feed: `date` and `company` are `null`.
 `reporting_to` names the hiring manager and is not read.
 
+## SAP SuccessFactors (`readers/successfactors.ts`)
+
+```
+GET https://<rmk host>/search/?q=&locationsearch=&locale=en_US&startrow=<n>
+GET https://<rmk host>/job/-/<job_id>/
+```
+
+- These are the HTML pages of a SuccessFactors Recruiting Marketing (RMK) career site, the
+  company-branded site on the company's own domain. SAP documents no public API for them;
+  the reader parses the server-rendered HTML, which needs no JavaScript.
+- **`robots.txt`** (identical on `careers.stc.com.sa` and `careers.sab.com`) disallows
+  `/applybutton/`, `/talentcommunity/`, `/mobile/talentcommunity/`, `/emailsubscribe/`,
+  `/email/image/`, `/services/`, `/preapply/`, `/error`, `/unsubscribe/` and `/reset/`.
+  `/search/` and `/job/` are allowed. The RSS feed at `/services/rss/job/` is disallowed
+  and not used. `/sitemal.xml` (an allowed RSS-shaped feed with descriptions) is not used
+  either: it has no publish date and suffixes each title with its location.
+- SuccessFactors' own career-site hosts (`career<N>.sapsf.com/career?company=<id>`,
+  `career-sa20.hr.cloud.sap/...`, `career<N>.successfactors.com`/`.eu`) answer
+  `Disallow: /` in `robots.txt` and are not read.
+- Paging: the reader steps `startrow` by the number of rows each page held and stops at
+  the total in the `Results 1 – 10 of N` label or an empty page. `locale=en_US` pins the
+  date format and the postings: stc's `ar_SA` search page lists none of its English postings.
+- Every RMK page carries the tenant in its `j2w.init({ "ssoCompanyId" : '<id>' })`
+  settings. The reader checks it against the board's company on every read, so a wrong
+  company id or a site that is not RMK is a `fetch_error` naming the right id, not an
+  empty board. A `/search/` page that answers 404 is `board_not_found`. Other unknown
+  paths answer 200 with the site's shell.
+- An unknown or closed job id answers 302 to `/errorpage/?errortype=Exception`, under the
+  disallowed `/error`. The reader never follows a redirect on these sites: a 3xx reads like
+  a 404, so `detail` reports `NOT_FOUND`. The job URL needs a title slug but ignores its
+  value; the reader sends `-`.
+
+Careers URLs `detect` accepts: any `https://<host>/...?company=<id>` on a multi-label host
+with no port, where `<host>` is the RMK site and `<id>` is its `ssoCompanyId` (view the
+page source of the site's search page). The board is `<host>/<id>`, e.g.
+`careers.stc.com.sa/stc`, because job ids are per tenant. A bare RMK URL without `company`
+is not detected: nothing in the URL says it is SuccessFactors. The reader is tried after
+every other reader, so a vendor host wins over a stray `company` parameter.
+
+| Site | Careers URL | On 2026-11-30 |
+|------|-------------|---------------|
+| stc | `https://careers.stc.com.sa/?company=stc` | 10 postings |
+| SAB (Saudi Awwal Bank) | `https://careers.sab.com/?company=saudibriti` | 0 postings ("There are currently no open positions") |
+
+Search page: one `tr.data-row` per posting, each parsed on its own after hidden markup is
+dropped from the page.
+
+| Field | Used as |
+|-------|---------|
+| `a.jobTitle-link` `href` (`/job/<slug>/<id>/`) | `job_id` (the last path part, digits only) and `url` |
+| `a.jobTitle-link` text | `title` |
+| `span.jobLocation` | `location`; a bare ISO country code (`SA`) becomes its English name (`Saudi Arabia`), repeated parts dropped; `remote` when it says remote |
+| `span.jobDate` (`Nov 28, 2026`) | `date` |
+
+Posting page: the `schema.org/JobPosting` block.
+
+| Field | Used as |
+|-------|---------|
+| `itemprop="title"` | `title` |
+| `meta itemprop="hiringOrganization"` | `company` when the followed entry has no `name` (`detail` only) |
+| `meta itemprop="streetAddress"` | `location`, as on the search page |
+| `meta itemprop="datePosted"` (`Sat Nov 28 00:00:00 UTC 2026`) | `date` |
+| `itemprop="description"` | `description`, cleaned HTML |
+| `link rel="canonical"` | `url`, when it is on the board's host; else `https://<host>/job/-/<id>/` |
+
+The search page has no company name, employment type or description: `company` is `null`
+unless the followed entry has a `name`, and `employment_type` is always `null`.
+
 ## Notes
 
 - Greenhouse, Workable and Pinpoint return the whole board in one request;
-  SmartRecruiters pages it. No server-side search, location or date parameter is in
+  SmartRecruiters and SuccessFactors page it. No server-side search, location or date parameter is in
   use. All filtering is client-side.
 - 429 and 5xx are retried with exponential backoff and jitter, up to 6 times.

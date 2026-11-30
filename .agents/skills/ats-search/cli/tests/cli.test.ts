@@ -36,6 +36,9 @@ describe("search end to end over saved board responses", () => {
       "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings?limit=100&offset=3",
       "https://apply.workable.com/api/v1/widget/accounts/foodics?details=true",
       "https://boards-api.greenhouse.io/v1/boards/tamara/jobs?content=true",
+      "https://careers.sab.com/search/?q=&locationsearch=&locale=en_US&startrow=0",
+      "https://careers.stc.com.sa/search/?q=&locationsearch=&locale=en_US&startrow=0",
+      "https://careers.stc.com.sa/search/?q=&locationsearch=&locale=en_US&startrow=3",
       "https://tabby.pinpointhq.com/postings.json",
     ]);
     expect(out.meta.companies).toEqual([
@@ -43,12 +46,19 @@ describe("search end to end over saved board responses", () => {
       { company: "Foodics", vendor: "workable", board: "foodics", status: "ok", count: 3 },
       { company: "Delivery Hero", vendor: "smartrecruiters", board: "DeliveryHero", status: "ok", count: 5 },
       { company: "Tabby", vendor: "pinpoint", board: "tabby", status: "ok", count: 3 },
+      { company: "stc", vendor: "successfactors", board: "careers.stc.com.sa/stc", status: "ok", count: 5 },
+      { company: "SAB", vendor: "successfactors", board: "careers.sab.com/saudibriti", status: "ok", count: 0 },
     ] as never);
     // Newest first, undated (Pinpoint) last; Dubai, Abu Dhabi, Cairo, Barcelona and Singapore are filtered out.
     expect(out.results.map((r) => r.id)).toEqual([
+      "successfactors:careers.stc.com.sa/stc:857465923",
+      "successfactors:careers.stc.com.sa/stc:857466323",
+      "successfactors:careers.stc.com.sa/stc:857465523",
+      "successfactors:careers.stc.com.sa/stc:857466623",
       "greenhouse:tamara:5047640101",
       "smartrecruiters:DeliveryHero:744000163825005",
       "smartrecruiters:DeliveryHero:744000163661139",
+      "successfactors:careers.stc.com.sa/stc:857464323",
       "smartrecruiters:DeliveryHero:744000163220429",
       "workable:foodics:FB74E1BE9C",
       "workable:foodics:C479F570CF",
@@ -56,7 +66,7 @@ describe("search end to end over saved board responses", () => {
       "pinpoint:tabby:541833",
       "pinpoint:tabby:574593",
     ]);
-    expect(out.results[0]).toEqual({
+    expect(out.results.find((r) => r.id === "greenhouse:tamara:5047640101")).toEqual({
       id: "greenhouse:tamara:5047640101",
       title: "Collections Team Lead",
       company: "Tamara",
@@ -156,6 +166,53 @@ describe("SmartRecruiters and Pinpoint boards end to end", () => {
       { company: "https://jobs.smartrecruiters.com/Gone", vendor: "smartrecruiters", board: "Gone", status: "board_not_found" },
       { company: "https://gone.pinpointhq.com/", vendor: "pinpoint", board: "gone", status: "board_not_found" },
     ] as never);
+  });
+});
+
+describe("SuccessFactors career sites end to end", () => {
+  const STC = "https://careers.stc.com.sa/?company=stc";
+  const STC_PAGE1 = "https://careers.stc.com.sa/search/?q=&locationsearch=&locale=en_US&startrow=0";
+
+  test("search pages are read by startrow until the results total, the board id carries host and company", async () => {
+    const { result, requests } = await runWithBoards(["search", "--company", STC, "--format", "table", "--limit", "2"]);
+    expect(result.exitCode).toBe(0);
+    expect(requests).toEqual([STC_PAGE1, "https://careers.stc.com.sa/search/?q=&locationsearch=&locale=en_US&startrow=3"]);
+    expect(result.stdout).toContain("Media Analyst");
+    expect(result.stdout).toContain("Saudi Arabia");
+    expect(result.stdout).toContain("successfactors:careers.stc.com.sa/stc:857466323");
+    expect(result.stdout).not.toContain("Pre-Sales and Bidding Expert");
+  });
+
+  test("a 404 search page is board_not_found and a company id the site does not serve is fetch_error", async () => {
+    const gone = "https://careers.example.com/search/?q=&locationsearch=&locale=en_US&startrow=0";
+    const { result } = await runWithBoards(
+      ["search", "--company", "https://careers.example.com/?company=gone", "--company", "https://careers.stc.com.sa/?company=wrong", "--company", STC],
+      { status: { [gone]: 404 } },
+    );
+    const [missing, wrong] = parseJSON<Output>(result).meta.companies;
+    expect(missing).toEqual({ company: "https://careers.example.com/?company=gone", vendor: "successfactors", board: "careers.example.com/gone", status: "board_not_found" } as never);
+    expect(wrong).toMatchObject({ status: "fetch_error", error: 'careers.stc.com.sa serves SuccessFactors company "stc", not "wrong"; use ?company=stc' });
+  });
+
+  test("detail reads the posting page", async () => {
+    const { result, requests } = await runWithBoards(["detail", "successfactors:careers.stc.com.sa/stc:857465923", "--format", "plain"]);
+    expect(result.exitCode).toBe(0);
+    expect(requests).toEqual(["https://careers.stc.com.sa/job/-/857465923/"]);
+    expect(result.stdout).toStartWith("Media Analyst\nstc · Saudi Arabia · 2026-11-28\n\nJob Purpose\n");
+    expect(result.stdout).toContain("URL: https://careers.stc.com.sa/job/Media-Analyst/857465923/");
+  });
+
+  test("a job that has closed is NOT_FOUND, and a board id with a path is BAD_ID", async () => {
+    // The live site redirects a closed job to /errorpage/, which robots.txt disallows; it is not followed.
+    const closedUrl = "https://careers.stc.com.sa/job/-/999999999/";
+    const closed = await runWithBoards(["detail", "successfactors:careers.stc.com.sa/stc:999999999"], { status: { [closedUrl]: 302 } });
+    expect(closed.requests).toEqual([closedUrl]);
+    expect(closed.result.exitCode).toBe(1);
+    expect(errorOf(closed.result.stderr).code).toBe("NOT_FOUND");
+    for (const id of ["successfactors:careers.stc.com.sa/../x:1", "successfactors:careers.stc.com.sa/stc/x:1", "successfactors:careers.stc.com.sa:1"]) {
+      const bad = await runCLI(["detail", id]);
+      expect(errorOf(bad.stderr).code).toBe("BAD_ID");
+    }
   });
 });
 
