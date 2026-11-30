@@ -3,7 +3,13 @@
 // effects turned off reports `reduce`, which would screenshot every glass surface as its solid fallback.
 type Pending = (message: { result?: unknown; error?: { message: string } }) => void;
 
-export type MediaEmulator = { set: (theme: "light" | "dark") => Promise<void>; close: () => void };
+export type MediaFeature = { name: string; value: string };
+export type MediaEmulator = {
+  set: (theme: "light" | "dark", extra?: MediaFeature[]) => Promise<void>;
+  // A touch screen, so ui-sdk's presentation="auto" picks the sheet, as on a phone.
+  touch: () => Promise<void>;
+  close: () => void;
+};
 
 export async function mediaEmulator(cdpUrl: string, pageUrlPrefix: string): Promise<MediaEmulator> {
   const ws = new WebSocket(cdpUrl);
@@ -31,17 +37,24 @@ export async function mediaEmulator(cdpUrl: string, pageUrlPrefix: string): Prom
   const { sessionId } = await send<{ sessionId: string }>("Target.attachToTarget", { targetId: page.targetId, flatten: true });
 
   return {
-    set: async (theme) => {
+    set: async (theme, extra = []) => {
       await send(
         "Emulation.setEmulatedMedia",
         {
+          // Keyed by name, so an `extra` feature replaces a default (reduced transparency back on).
           features: [
-            { name: "prefers-color-scheme", value: theme },
-            { name: "prefers-reduced-transparency", value: "no-preference" },
+            ...new Map(
+              [{ name: "prefers-color-scheme", value: theme }, { name: "prefers-reduced-transparency", value: "no-preference" }, ...extra].map(
+                (f) => [f.name, f],
+              ),
+            ).values(),
           ],
         },
         sessionId,
       );
+    },
+    touch: async () => {
+      await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, sessionId);
     },
     close: () => ws.close(),
   };

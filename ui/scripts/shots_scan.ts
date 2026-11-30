@@ -11,6 +11,7 @@ export type ScanRule =
   | "body-text-size"
   | "horizontal-scroll"
   | "glass-off-surface"
+  | "glass-on-content"
   | "glass-no-blur"
   | "glass-no-fallback"
   | "glass-no-progressive";
@@ -53,8 +54,14 @@ export function scanPage(): ScanProblem[] {
     if (m) add("physical-property", `${rule.selectorText} { ${m[0].replace(/^[\s;{]/, "").trim()} }`);
   }
   for (const el of Array.from(document.querySelectorAll<HTMLElement>("[style]"))) {
+    // Equal left and right (ui-sdk's sheet) stretch the same in both directions. Liquid Glass UI's engine places
+    // its canvas at a box it measured on the page, so that left is already right in either direction.
+    if (el.style.left && el.style.left === el.style.right) continue;
+    if (el.tagName === "CANVAS" && el.parentElement?.hasAttribute("data-glass-host")) continue;
+    // ui-sdk's sheet snap points: invisible 1px scroll-snap anchors, which no reader sees in either direction.
+    if (el.style.scrollSnapAlign && el.style.width === "1px") continue;
     const m = el.style.cssText.match(PHYSICAL);
-    if (m) add("physical-property", `${describe(el)} style="${m[0].trim()}"`);
+    if (m) add("physical-property", `${describe(el)} style="${el.style.cssText.slice(0, 160)}"`);
   }
 
   const root = document.documentElement;
@@ -91,6 +98,7 @@ export function scanPage(): ScanProblem[] {
   // Glass: only on data-surface bar/sheet/popover/menu, always blurred, with a solid fallback for
   // reduced transparency and forced colours, and a progressive-blur edge under every bar content scrolls beneath.
   const SURFACES = ["bar", "sheet", "popover", "menu"];
+  const GLASS_CONTROL = "a[href], button, [role=button], [role=radiogroup], [role=tablist]";
   const blurred = (cs: CSSStyleDeclaration) => /blur\(/.test(cs.backdropFilter || cs.getPropertyValue("-webkit-backdrop-filter"));
   const matches = (el: Element, rule: CSSStyleRule) => {
     try {
@@ -108,7 +116,12 @@ export function scanPage(): ScanProblem[] {
     const surface = el.getAttribute("data-surface");
     const cs = getComputedStyle(el);
     if (!surface || !SURFACES.includes(surface)) {
-      if (cs.backdropFilter && cs.backdropFilter !== "none") add("glass-off-surface", `${describe(el)} has backdrop-filter ${cs.backdropFilter} but no data-surface`);
+      // A Liquid Glass UI control (data-glass-host) is glass by design; one on anything but a control is glass on content.
+      const control = el.matches(GLASS_CONTROL);
+      if (el.hasAttribute("data-glass-host") && !control) add("glass-on-content", `${describe(el)} is Liquid Glass but not a control; content stays solid`);
+      else if (cs.backdropFilter && cs.backdropFilter !== "none" && !(control && el.hasAttribute("data-glass-host"))) {
+        add("glass-off-surface", `${describe(el)} has backdrop-filter ${cs.backdropFilter} but no data-surface`);
+      }
       continue;
     }
     if (!blurred(cs)) add("glass-no-blur", `${describe(el)} is data-surface="${surface}" with no backdrop blur`);

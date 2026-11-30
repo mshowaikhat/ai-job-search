@@ -22,6 +22,18 @@ const VIEWPORTS = [
   { width: 390, height: 844 },
 ] as const;
 const TIMEOUT_MS = 60_000;
+// The screen whose "Add a company" button opens the one sheet; it is shot open too.
+const SHEET_SCREEN = "companies";
+const SETTLED_JS = "document.fonts.ready.then(() => Promise.all(document.getAnimations().map((a) => a.finished))).then(() => '1')";
+const LAYOUT_JS = `JSON.stringify(Object.fromEntries([["tabs", "nav"], ["top", "header"]].map(([k, root]) =>
+  [k, [...document.querySelectorAll(root + " a[href]")].filter((a) => a.getClientRects().length).map((a) => a.getAttribute("href"))])))`;
+const SOLID_JS = `JSON.stringify([...document.body.querySelectorAll("*")]
+  .filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden")
+  .flatMap((e) => {
+    const what = e.tagName.toLowerCase() + (e.getAttribute("aria-label") ? ' "' + e.getAttribute("aria-label") + '"' : "");
+    const bf = getComputedStyle(e).backdropFilter;
+    return [...(bf && bf !== "none" ? [what + " keeps backdrop-filter " + bf] : []), ...("glassReady" in e.dataset ? [what + " draws WebGL glass"] : [])];
+  }))`;
 
 type Lang = (typeof LANGS)[number];
 export type Problem = { where: string; rule: string; detail: string };
@@ -74,20 +86,32 @@ async function runSession(base: string, tag: string, lang: Lang, viewport: (type
   const problems: Problem[] = [];
   let shots = 0;
   let media: MediaEmulator | undefined;
+  const phone = viewport.width < 768;
   try {
     await ab("open", `${base}/?lang=${lang}`);
     await ab("set", "viewport", String(viewport.width), String(viewport.height));
     media = await mediaEmulator(String((await ab("get", "cdp-url")).cdpUrl), base);
+    if (phone) await media.touch();
+
+    // Settings is a sidebar row on wide screens and a top-bar button on phones; the language lives only there.
+    await ab("open", `${base}/?lang=${lang}`);
+    const layout = await evalJson<{ tabs: string[]; top: string[] }>(ab, LAYOUT_JS);
+    const want = phone ? { tabs: ["/", "/tracker", "/companies", "/less"], top: ["/settings"] } : { tabs: SCREENS.map((s) => s.path), top: [] };
+    if (JSON.stringify(layout) !== JSON.stringify(want)) {
+      problems.push({ where: `${lang} ${viewport.width}`, rule: "layout", detail: `nav and top bar gave ${JSON.stringify(layout)}; expected ${JSON.stringify(want)}` });
+    }
+    await ab("click", phone ? 'header a[href="/settings"]' : 'nav a[href="/settings"]');
+    await ab("wait", 'main[data-screen="settings"]');
 
     const flip = lang === "en" ? { lang: "ar", dir: "rtl" } : { lang: "en", dir: "ltr" };
     await ab("eval", "window.__shotsMarker = 1");
-    await ab("click", "[data-lang-toggle]");
+    await ab("click", 'main [role="radio"][aria-checked="false"]');
     const after = await evalJson<{ lang: string; dir: string; kept: boolean }>(
       ab,
       "JSON.stringify({ lang: document.documentElement.lang, dir: document.documentElement.dir, kept: window.__shotsMarker === 1 })",
     );
     if (after.lang !== flip.lang || after.dir !== flip.dir || !after.kept) {
-      problems.push({ where: `${lang} ${viewport.width}`, rule: "lang-switch", detail: `toggle gave ${JSON.stringify(after)}; expected ${JSON.stringify(flip)} without a reload` });
+      problems.push({ where: `${lang} ${viewport.width}`, rule: "lang-switch", detail: `the Settings language tabs gave ${JSON.stringify(after)}; expected ${JSON.stringify(flip)} without a reload` });
     }
 
     await ab("click", 'nav a[href="/tracker"]');
@@ -116,7 +140,28 @@ async function runSession(base: string, tag: string, lang: Lang, viewport: (type
           problems.push(...(await checkPage(ab, name)));
           await ab("screenshot", join(SHOTS_DIR, `${name}.png`));
           shots++;
+          if (screen.id === SHEET_SCREEN) {
+            const sheet = `${screen.id}-sheet-${lang}-${theme}-${viewport.width}`;
+            await ab("click", 'main button[aria-haspopup="dialog"]');
+            await ab("wait", '[data-surface="sheet"]');
+            await evalJson(ab, SETTLED_JS);
+            const shown = await evalJson<{ presentation?: string }>(ab, "JSON.stringify({ presentation: document.querySelector('[data-slot=dialog-content]')?.dataset.presentation })");
+            if (shown.presentation !== (phone ? "sheet" : "dialog")) problems.push({ where: sheet, rule: "sheet", detail: `presented as ${shown.presentation}` });
+            problems.push(...(await checkPage(ab, sheet)));
+            await ab("screenshot", join(SHOTS_DIR, `${sheet}.png`));
+            shots++;
+          }
         }
+      }
+    }
+
+    // Reduced transparency: every glass surface and Liquid Glass control must turn solid.
+    await media.set("light", [{ name: "prefers-reduced-transparency", value: "reduce" }]);
+    for (const path of ["/settings", "/companies"]) {
+      await ab("open", `${base}${path}?lang=${lang}&scenario=empty`);
+      await evalJson(ab, SETTLED_JS);
+      for (const left of await evalJson<string[]>(ab, SOLID_JS)) {
+        problems.push({ where: `${path} ${lang} ${viewport.width} reduced-transparency`, rule: "glass-not-solid", detail: left });
       }
     }
   } catch (e) {
@@ -145,7 +190,8 @@ if (import.meta.main) {
 
   const shots = results.reduce((n, r) => n + r.shots, 0);
   const problems = results.flatMap((r) => r.problems);
-  const scenarios = SCREENS.reduce((n, s) => n + s.scenarios.length, 0);
+  // Each scenario of the sheet's screen is shot once more with the sheet open.
+  const scenarios = SCREENS.reduce((n, s) => n + s.scenarios.length * (s.id === SHEET_SCREEN ? 2 : 1), 0);
   const expected = scenarios * LANGS.length * THEMES.length * VIEWPORTS.length;
   if (shots !== expected) problems.push({ where: "run", rule: "coverage", detail: `${shots} of ${expected} screenshots taken` });
   const summary =
