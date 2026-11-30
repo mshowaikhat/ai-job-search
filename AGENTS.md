@@ -17,6 +17,6 @@ To prevent duplication and configuration drift across different AI agent framewo
    - Do not duplicate these rules or specifications. Treat `.claude/` files as the single source of truth.
    - OpenCode loads the profile, the commands and the subagents through [opencode.json](opencode.json) and [.opencode/agents/](.opencode/agents/), both generated from `.claude/` by `python tools/opencode_sync.py`.
 3. **How to Talk to the User:**
-   - Match the user's level as [.claude/rules/talk-at-the-users-level.md](.claude/rules/talk-at-the-users-level.md) says. Claude Code loads every file in `.claude/rules/`, and OpenCode loads them through `opencode.json`'s `instructions`; any other runtime should read that file at the start of each conversation.
+   - Talk to beginners as [.claude/rules/beginner-users.md](.claude/rules/beginner-users.md) says. Claude Code loads every file in `.claude/rules/`, and OpenCode loads them through `opencode.json`'s `instructions`; any other runtime should read that file at the start of each conversation.
 4. **Portal Search Skills:**
    - Job-portal search CLIs are installed under `.agents/skills/` in the portable Agent Skills format (with a `SKILL.md` per portal). None ship with this repo: copy them in from [community-portals](https://github.com/ai-job-search-dev/community-portals). Codex and Antigravity discover these automatically; the `/scrape` workflow in [.claude/skills/job-scraper/](.claude/skills/job-scraper/) orchestrates them.

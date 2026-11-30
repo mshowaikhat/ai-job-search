@@ -2,8 +2,8 @@
   "$schema": "https://opencode.ai/config.json",
   "instructions": [
     "CLAUDE.md",
-    ".claude/rules/privacy.md",
-    ".claude/rules/talk-at-the-users-level.md"
+    ".claude/rules/beginner-users.md",
+    ".claude/rules/privacy.md"
   ],
   "command": {
     "add-ats": {

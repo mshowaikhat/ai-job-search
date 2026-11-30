@@ -14,45 +14,39 @@ Many people running setup are not technical. Every question you ask, in every pa
 
 Ask in the language the user writes in. "Your level" and Section 10 give each of their questions in English and Arabic; use that wording as written.
 
-Then fit the asking to the level saved in "Your level" (Step 0). The safety content is the same at every level: no level drops a **What this means for you:** line or a warning.
-
-- `new`: one question per message, each in the full shape above. Before running a command, say in plain words what it will do; do not show the command.
-- `comfortable`: one question per message in the full shape. Mention a command only when the user asks how something works.
-- `technical`: compact questions. You may ask several at once as a numbered list, and the user may answer them in one reply. Keep each **What this means for you:** line to one short sentence, and show each command before you run it.
+If "Your level" (Step 0) saved `"beginner": true`, keep it simple.
 
 ---
 
 ## Step 0: Welcome & Choose Path
 
-If `$ARGUMENTS` contains `--section <name>`, skip directly to that section in Path C for an update-only flow (`--section inbox` is Section 10, `--section level` is "Your level" below and asks it even when a level is saved). Do not run the path-selection prompt below. Every other section still reads the saved level for How to Ask.
+If `$ARGUMENTS` contains `--section <name>`, skip directly to that section in Path C for an update-only flow (`--section inbox` is Section 10, `--section level` is "Your level" below and asks it even when an answer is saved). Do not run the path-selection prompt below.
 
 ### Your level
 
-Ask this first, before anything else in setup, so every later question fits the user. If `profile/preferences.json` already has a `techLevel`, skip the question: say in one line which level is in use and that they can change it any time by telling the AI, then continue with the check below.
+Ask this first, before anything else in setup. If `profile/preferences.json` already has `"beginner": true`, skip the question and continue with the check below.
 
-> **How much do you already know about computers and tools like this one?**
-> What this means for you: the AI explains things at your level, in this setup and in every chat after it. The app's screens look the same whatever you pick. You can change it any time by telling the AI.
-> - New to this: one step at a time, in plain words, with nothing for you to type
-> - Comfortable with computers: plain words with short reasons, and commands only if you want them
-> - Technical: short answers with real commands and file paths, and you can answer several questions at once
+> **Is this your first time using tools like this one?**
+> What this means for you: if yes, the AI keeps its explanations simple, in this setup and in every chat after it. The app's screens look the same either way. You can change it any time by telling the AI.
+> - Yes
+> - No
 >
-> There's no right answer here. Pick the one that sounds like you.
+> There's no right answer here.
 
-> **ما مدى معرفتك بالحاسوب وبأدوات مثل هذه الأداة؟**
-> ماذا يعني هذا لك: يشرح لك الذكاء الاصطناعي الأمور بما يناسب مستواك، في هذا الإعداد وفي كل محادثة بعده. تبقى شاشات التطبيق كما هي مهما اخترت. يمكنك تغيير اختيارك في أي وقت بأن تخبر الذكاء الاصطناعي بذلك.
-> - جديد على هذا: خطوة واحدة في كل مرة، بكلمات بسيطة، ولن تحتاج إلى كتابة أي شيء
-> - معتاد على الحاسوب: كلمات بسيطة مع أسباب قصيرة، والأوامر فقط إذا أردتها
-> - تقني: إجابات مختصرة مع أوامر حقيقية ومسارات الملفات، ويمكنك الإجابة عن عدة أسئلة معًا
+> **هل هذه أول مرة تستخدم فيها أدوات مثل هذه الأداة؟**
+> ماذا يعني هذا لك: إذا كانت إجابتك نعم، يُبسّط الذكاء الاصطناعي شرحه لك، في هذا الإعداد وفي كل محادثة بعده. تبقى شاشات التطبيق كما هي في الحالتين. يمكنك تغيير إجابتك في أي وقت بأن تخبر الذكاء الاصطناعي بذلك.
+> - نعم
+> - لا
 >
-> لا توجد إجابة صحيحة هنا. اختر ما يشبهك.
+> لا توجد إجابة صحيحة هنا.
 
-Save the answer at once as `"techLevel": "new"`, `"comfortable"` or `"technical"` in `profile/preferences.json`. Read the file first if it exists and change only this key; if it does not exist, create it with only this key. If the user does not answer or is unsure, save `"new"`. When Bun and `ui/` are present, run `cd ui && bun run prefs` afterwards, as Section 10 does, and fix the file until it passes. The shape:
+On yes, save `"beginner": true` in `profile/preferences.json` at once. Read the file first if it exists and change only this key; if it does not exist, create it with only this key. On no, save nothing (remove the key if a previous answer saved it). When Bun and `ui/` are present and the file changed, run `cd ui && bun run prefs` afterwards, as Section 10 does, and fix the file until it passes. The shape:
 
 ```json preferences
-{ "techLevel": "new" }
+{ "beginner": true }
 ```
 
-After `--section level`, stop here: confirm the new level in one line at that level.
+After `--section level`, stop here: confirm what was saved in one line.
 
 ### Before the welcome
 
@@ -408,7 +402,7 @@ This proactive suggestion step helps users discover career paths they might not 
 ### Section 10: Your Job Inbox
 This section sets up the app that checks for jobs and scores them: which AI scores jobs, LinkedIn, the browser, the companies to follow and the schedule. It needs Bun and the `ui/` folder. If `bun --version` fails or `ui/` is missing, tell the user in one line that the job inbox is not installed, and go to Step 3.
 
-**Save each answer as soon as it is given.** Answers go into `profile/preferences.json`. Read the file first if it exists, change only the keys the question names, and keep every other key as it is (the salary and location filters and the user's level live there too). Use only the keys shown in this section. After each write, run `cd ui && bun run prefs`: it prints the preferences in effect, or lists each problem and exits 1. Fix the file and run it again until it passes; never leave a file that fails. The shape, with placeholders where the user's answers go:
+**Save each answer as soon as it is given.** Answers go into `profile/preferences.json`. Read the file first if it exists, change only the keys the question names, and keep every other key as it is (the salary and location filters and the beginner flag live there too). Use only the keys shown in this section. After each write, run `cd ui && bun run prefs`: it prints the preferences in effect, or lists each problem and exits 1. Fix the file and run it again until it passes; never leave a file that fails. The shape, with placeholders where the user's answers go:
 
 ```json preferences
 {
@@ -671,7 +665,7 @@ Present a summary:
 > - `.claude/skills/job-application-assistant/07-interview-prep.md` - STAR examples from your experience
 > - `cv/main_example.tex` - Your LaTeX CV template
 > - `.claude/skills/job-scraper/search-queries.md` - Job search queries for `/scrape`
-> - `profile/preferences.json` - Your level, and which AI scores jobs, LinkedIn, the browser and the schedule (if Section 10 ran)
+> - `profile/preferences.json` - Whether you are new to this, and which AI scores jobs, LinkedIn, the browser and the schedule (if Section 10 ran)
 > - `profile/followed_companies.json` - The companies you follow (if you picked any)
 >
 > **Privacy note:** your personal data was written to the gitignored `profile/` folder,
