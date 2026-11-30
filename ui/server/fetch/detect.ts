@@ -90,20 +90,38 @@ export function judgePage(page: Page): Verdict {
 const JOB_WORD = /job|vacanc|position|requisition|opening|posting|career/i;
 const JOB_ID = /\d{3,}|[0-9a-f]{8}-[0-9a-f]{4}/i;
 
-// Links to single postings: the URL names a job and carries an id. Listing pages,
-// filters and "why work here" pages have the word but no id, so they drop out.
+// A link to a single posting: the URL names a job and carries an id. Listing
+// pages, filters and "why work here" pages have the word but no id, so they drop out.
+function jobUrl(href: string, baseUrl: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(href.replace(/&amp;/g, "&"), baseUrl);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+  const tail = u.pathname + u.search;
+  return JOB_WORD.test(tail) && JOB_ID.test(tail) ? u.origin + tail : null;
+}
+
 export function jobLinks(html: string, baseUrl: string): Set<string> {
   const seen = new Set<string>();
   for (const [, href] of html.matchAll(/<a\b[^>]*\bhref=["']([^"'#][^"']*)["']/gi)) {
-    let u: URL;
-    try {
-      u = new URL(href!.replace(/&amp;/g, "&"), baseUrl);
-    } catch {
-      continue;
-    }
-    if (u.protocol !== "http:" && u.protocol !== "https:") continue;
-    const tail = u.pathname + u.search;
-    if (JOB_WORD.test(tail) && JOB_ID.test(tail)) seen.add(u.origin + tail);
+    const url = jobUrl(href!, baseUrl);
+    if (url) seen.add(url);
   }
   return seen;
+}
+
+export type JobAnchor = { url: string; title: string };
+
+// The postings a rendered job list links to, titled by each link's visible
+// text. A URL keeps its first non-empty title; a posting with none is dropped.
+export function jobAnchors(html: string, baseUrl: string): JobAnchor[] {
+  const found = new Map<string, string>();
+  for (const [, href, inner] of html.matchAll(/<a\b[^>]*\bhref=["']([^"'#][^"']*)["'][^>]*>([\s\S]*?)<\/a\s*>/gi)) {
+    const url = jobUrl(href!, baseUrl);
+    if (url && !found.get(url)) found.set(url, visibleText(inner!));
+  }
+  return [...found].filter(([, title]) => title).map(([url, title]) => ({ url, title }));
 }
