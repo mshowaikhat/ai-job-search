@@ -57,7 +57,15 @@ function wantStatus(screen: string, width: number): { inBar: boolean; underTitle
 const RUNNING_JS = `JSON.stringify((() => { const b = [...document.querySelectorAll('[data-action="refresh"]')].find((e) => e.getClientRects().length);
   const s = [...document.querySelectorAll('[data-slot=refresh-status]')].find((e) => e.getClientRects().length);
   return { opacity: b ? getComputedStyle(b).opacity : "none", working: b ? b.matches("[data-pending], [data-working]") : false, facts: s ? s.querySelectorAll("button > span.whitespace-nowrap").length : 0 }; })())`;
-const MENU_ITEMS_JS = `JSON.stringify(document.querySelectorAll('[data-surface="menu"] [role="menuitem"]').length)`;
+// The Companies backdrop: how many fields, whether assistive technology skips it, and whether anything was drawn in
+// the top inline-end corner, where it is heaviest.
+const NOISE_JS = `JSON.stringify((() => { const all = document.querySelectorAll("[data-slot=noise-art]"); const c = all[0];
+  if (!c) return { count: 0, hidden: false, inked: false };
+  const w = Math.min(200, c.width); const x = document.documentElement.dir === "rtl" ? 0 : c.width - w;
+  const px = c.getContext("2d").getImageData(x, 0, w, Math.min(200, c.height)).data;
+  let inked = false; for (let i = 3; i < px.length; i += 4) if (px[i]) { inked = true; break; }
+  return { count: all.length, hidden: c.getAttribute("aria-hidden") === "true", inked }; })())`;
+const MENU_ITEMS_JS =`JSON.stringify(document.querySelectorAll('[data-surface="menu"] [role="menuitem"]').length)`;
 const SOURCES_JS = `JSON.stringify([...document.querySelectorAll("[data-slot=refresh-sources] [data-state]")].map((e) => e.dataset.state))`;
 const SOLID_JS = `JSON.stringify([...document.body.querySelectorAll("*")]
   .filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden")
@@ -194,6 +202,17 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             // On a phone, Settings leads with the way back, and offers no Settings button on Settings itself.
             const { top } = await evalJson<{ top: string[] }>(ab, LAYOUT_JS);
             if (top.includes("/settings") || top.length !== 1) problems.push({ where: name, rule: "settings-back", detail: `the Settings header links to ${JSON.stringify(top)}; expected one way back` });
+            // The way back points toward the start edge: right in Arabic.
+            const flipped = await evalJson<boolean>(ab, `JSON.stringify(getComputedStyle(document.querySelector("header a svg")).transform.startsWith("matrix(-1"))`);
+            if (flipped !== (lang === "ar")) problems.push({ where: name, rule: "settings-back", detail: `the back chevron is ${flipped ? "" : "not "}mirrored in ${lang}` });
+          }
+          {
+            // Only Companies has the noise art, drawn (not blank) and hidden from assistive technology.
+            const art = await evalJson<{ count: number; hidden: boolean; inked: boolean }>(ab, NOISE_JS);
+            const want = screen.id === "companies";
+            if (want ? art.count !== 1 || !art.hidden || !art.inked : art.count !== 0) {
+              problems.push({ where: name, rule: "noise-art", detail: `gave ${JSON.stringify(art)}; expected ${want ? "one drawn, aria-hidden field" : "none"}` });
+            }
           }
           await ab("screenshot", join(SHOTS_DIR, `${name}.png`));
           shots++;
