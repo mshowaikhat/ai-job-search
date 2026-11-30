@@ -10,6 +10,7 @@ export type ScanRule =
   | "small-text"
   | "body-text-size"
   | "horizontal-scroll"
+  | "mid-dot"
   | "glass-off-surface"
   | "glass-on-content"
   | "glass-no-blur"
@@ -86,6 +87,8 @@ export function scanPage(): ScanProblem[] {
     const size = parseFloat(cs.fontSize);
     const inRow = el.closest("[data-row]") !== null;
     const inHeading = el.closest("h1, h2, h3, h4, h5, h6") !== null;
+    // Facts are separate elements or sentences, never joined by a mid dot.
+    if (Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").includes(String.fromCharCode(183)))) add("mid-dot", `${describe(el)} joins text with a mid dot`);
     if (size < 13) add("small-text", `${describe(el)} is ${size}px`);
     else if (!inRow && !inHeading && size < 16) add("body-text-size", `${describe(el)} is ${size}px; body text is at least 16px`);
     if (!el.closest("[lang]")?.getAttribute("lang")?.startsWith("ar")) continue;

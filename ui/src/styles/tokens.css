@@ -1,49 +1,61 @@
 /* The only file allowed to hold colour, shadow, duration and easing literals (stylelint and lint_ui enforce it). */
 
 :root {
-  --mist-0: oklch(1 0 0);
-  --mist-1: oklch(0.975 0.004 271);
-  --mist-2: oklch(0.949 0.008 271);
-  --mist-3: oklch(0.915 0.01 271);
-  --mist-4: oklch(0.87 0.012 271);
-  --mist-6: oklch(0.74 0.018 271);
-  --mist-8: oklch(0.56 0.024 270);
-  --mist-9: oklch(0.432 0.028 269);
-  --mist-12: oklch(0.201 0.012 271);
-  --dusk-0: oklch(0.185 0.014 272);
-  --dusk-1: oklch(0.225 0.016 272);
-  --dusk-2: oklch(0.26 0.018 272);
-  --dusk-3: oklch(0.3 0.02 272);
-  --dusk-4: oklch(0.35 0.022 272);
-  --dusk-6: oklch(0.5 0.024 272);
-  --dusk-7: oklch(0.56 0.024 272);
-  --dusk-9: oklch(0.79 0.016 272);
-  --dusk-12: oklch(0.955 0.006 272);
+  /* Neutrals: six achromatic greys per theme, one per job, close to Geist's (set A). Every role below maps onto
+     these, so another neutral set is a change to these twelve lines. */
+  --light-page: oklch(0.9851 0 0);
+  --light-card: oklch(1 0 0);
+  --light-fill: oklch(0.9612 0 0);
+  --light-line: oklch(0.9401 0 0);
+  --light-muted: oklch(0.4997 0 0);
+  --light-text: oklch(0.2046 0 0);
+  --dark-page: oklch(0 0 0);
+  --dark-card: oklch(0.1776 0 0);
+  --dark-fill: oklch(0.2393 0 0);
+  --dark-line: oklch(0.3012 0 0);
+  --dark-muted: oklch(0.709 0 0);
+  --dark-text: oklch(0.9461 0 0);
 
-  --indigo-3: oklch(0.935 0.03 275);
-  --indigo-9: oklch(0.483 0.22 275.5);
-  --indigo-10: oklch(0.441 0.21 275);
-  --indigo-night-3: oklch(0.32 0.075 275);
-  --indigo-night-9: oklch(0.7 0.14 275);
-  --indigo-night-10: oklch(0.8 0.1 275);
-  --indigo-night-0: oklch(0.2 0.04 275);
+  /* Status: save (green), attention (amber), danger (red). Skip uses the neutrals. */
+  --green-3: oklch(0.95 0.035 158);
+  --green-9: oklch(0.52 0.12 158);
+  --green-11: oklch(0.38 0.088 158);
+  --green-night-3: oklch(0.27 0.04 158);
+  --green-night-9: oklch(0.7 0.14 158);
+  --green-night-11: oklch(0.82 0.12 158);
+  --amber-3: oklch(0.955 0.045 90);
+  --amber-9: oklch(0.62 0.128 78);
+  --amber-11: oklch(0.42 0.09 70);
+  --amber-night-3: oklch(0.28 0.04 85);
+  --amber-night-9: oklch(0.8 0.14 85);
+  --amber-night-11: oklch(0.86 0.12 88);
+  --red-3: oklch(0.95 0.024 25);
+  --red-9: oklch(0.53 0.19 27);
+  --red-11: oklch(0.42 0.15 27);
+  --red-night-3: oklch(0.27 0.05 27);
+  --red-night-9: oklch(0.66 0.19 27);
+  --red-night-11: oklch(0.8 0.11 25);
 
-  --glass-mist: oklch(1 0 0 / 0.76);
-  --glass-dusk: oklch(0.26 0.018 272 / 0.84);
-  --fill-mist: oklch(0.25 0.03 271 / 0.055);
-  --fill-dusk: oklch(1 0 0 / 0.08);
-  --wash-indigo: oklch(0.539 0.214 277.7 / 0.2);
-  --wash-teal: oklch(0.615 0.101 203.5 / 0.18);
-  --wash-light: oklch(1 0 0 / 0.55);
-  --wash-indigo-night: oklch(0.45 0.18 277.7 / 0.22);
-  --wash-teal-night: oklch(0.5 0.08 203.5 / 0.14);
-  --wash-light-night: oklch(1 0 0 / 0.02);
-  --edge-mist: oklch(1 0 0 / 0.8);
-  --veil-mist: oklch(0.949 0.008 271 / 0.55);
-  --veil-dusk: oklch(0.185 0.014 272 / 0.6);
-  --scrim-mist: oklch(0.2 0.03 271 / 0.22);
-  --scrim-dusk: oklch(0 0 0 / 0.5);
-  --edge-dusk: oklch(1 0 0 / 0.1);
+  /* Translucent layers, named by what they are made of and how much of it. */
+  --white-a92: oklch(1 0 0 / 0.92);
+  --white-a72: oklch(1 0 0 / 0.72);
+  --white-a75: oklch(1 0 0 / 0.75);
+  --white-a62: oklch(1 0 0 / 0.62);
+  --white-a14: oklch(1 0 0 / 0.14);
+  --white-a10: oklch(1 0 0 / 0.1);
+  --white-a7: oklch(1 0 0 / 0.07);
+  /* Hover: the text colour laid thinly over whatever is under it, so hover stays inside the six greys. */
+  --light-text-a6: oklch(0.2046 0 0 / 0.06);
+  --light-text-a10: oklch(0.2046 0 0 / 0.1);
+  --dark-text-a8: oklch(0.9461 0 0 / 0.08);
+  --dark-text-a16: oklch(0.9461 0 0 / 0.16);
+  --shade-a32: oklch(0.2046 0 0 / 0.32);
+  --shade-a8: oklch(0.2046 0 0 / 0.08);
+  --black-a55: oklch(0 0 0 / 0.55);
+  --night-a78: oklch(0.1776 0 0 / 0.78);
+  --night-a62: oklch(0.1776 0 0 / 0.62);
+  --page-a50: oklch(0.9851 0 0 / 0.5);
+  --black-a45: oklch(0 0 0 / 0.45);
 
   --ease-hover: ease;
   --press-scale: 0.97;
@@ -52,11 +64,19 @@
   --dur-base: 200ms;
   --dur-slow: 300ms;
   --stagger: 40ms;
+  /* How long a wait runs before the app says it is waiting. */
+  --delay-late: 400ms;
+  /* One turn of a working refresh icon, at an even speed. */
+  --dur-spin: 800ms;
+  --ease-spin: linear;
 
   --ar-scale: 1;
   --lh-body: 1.5;
   --lh-head: 1.2;
   --lh-row: 1.3;
+  /* A row's name that may wrap to three lines needs more room than a one-line row. */
+  --lh-name: 1.4;
+  --track-title: -0.01em;
 }
 
 :lang(ar) {
@@ -64,69 +84,93 @@
   --lh-body: 1.7;
   --lh-head: 1.35;
   --lh-row: 1.5;
+  --lh-name: 1.5;
+  --track-title: 0;
 }
 
 @theme {
   --color-*: initial;
-  --color-bg: var(--mist-2);
-  --color-surface: var(--mist-0);
-  --color-surface-raised: var(--mist-0);
-  --color-surface-hover: var(--mist-1);
-  --color-surface-active: var(--mist-3);
-  --color-selected: var(--mist-0);
-  --color-glass: var(--glass-mist);
-  --color-glass-edge: var(--edge-mist);
-  --color-scrim: var(--scrim-mist);
-  --color-veil: var(--veil-mist);
-  --color-fill: var(--fill-mist);
-  --color-wash-1: var(--wash-indigo);
-  --color-wash-2: var(--wash-teal);
-  --color-wash-3: var(--wash-light);
-  --color-border: var(--mist-4);
-  --color-border-strong: var(--mist-8);
-  --color-text: var(--mist-12);
-  --color-text-muted: var(--mist-9);
-  --color-text-faint: var(--mist-6);
-  --color-accent-solid: var(--indigo-9);
-  --color-accent-text: var(--indigo-10);
-  --color-accent-soft: var(--indigo-3);
-  --color-on-accent: var(--mist-0);
-  --color-focus: var(--indigo-9);
+  --color-bg: var(--light-page);
+  --color-surface: var(--light-card);
+  --color-surface-raised: var(--light-card);
+  --color-fill: var(--light-fill);
+  --color-fill-hover: var(--light-text-a10);
+  --color-hover: var(--light-text-a6);
+  --color-border: var(--light-line);
+  --color-border-strong: var(--light-muted);
+  --color-text: var(--light-text);
+  --color-text-muted: var(--light-muted);
+  --color-accent-solid: var(--light-text);
+  --color-accent-text: var(--light-text);
+  --color-accent-soft: var(--light-fill);
+  --color-accent-soft-hover: var(--light-text-a10);
+  --color-on-accent: var(--light-card);
+  --color-focus: var(--light-text);
+  --color-save-solid: var(--green-9);
+  --color-save-soft: var(--green-3);
+  --color-save-text: var(--green-11);
+  --color-attention-solid: var(--amber-9);
+  --color-attention-soft: var(--amber-3);
+  --color-attention-text: var(--amber-11);
+  --color-skip-solid: var(--light-muted);
+  --color-skip-soft: var(--light-fill);
+  --color-skip-text: var(--light-muted);
+  --color-danger-solid: var(--red-9);
+  --color-danger-soft: var(--red-3);
+  --color-danger-text: var(--red-11);
+  /* Glass: the bar's tint and the thicker one a sheet takes, the inner light edge and outer rim, the lens under the
+     current tab, and what dims or veils the page. */
+  --color-glass: var(--white-a62);
+  --color-glass-sheet: var(--white-a72);
+  --color-glass-edge: var(--white-a75);
+  --color-glass-rim: var(--shade-a8);
+  --color-lens: var(--white-a92);
+  --color-scrim: var(--shade-a32);
+  --color-veil: var(--page-a50);
 
   --shadow-*: initial;
-  --shadow-float:
-    inset 0 1px 0 oklch(1 0 0 / 0.95), inset 0 -1px 0 oklch(1 0 0 / 0.3), 0 12px 32px oklch(0.24 0.05 275 / 0.13),
-    0 1px 2px oklch(0.24 0.05 275 / 0.08);
-  --shadow-pill: 0 1px 3px oklch(0.24 0.05 275 / 0.12);
-  --shadow-card: 0 1px 2px oklch(0.24 0.05 275 / 0.06);
-  --shadow-accent: inset 0 1px 0 oklch(1 0 0 / 0.28), 0 6px 16px oklch(0.24 0.08 275 / 0.18);
+  --shadow-float: 0 1px 2px oklch(0.2046 0 0 / 0.06), 0 8px 24px oklch(0.2046 0 0 / 0.08);
+  --shadow-control: 0 1px 3px oklch(0.2046 0 0 / 0.12);
+  --shadow-lens: 0 1px 2px oklch(0.2046 0 0 / 0.1), 0 0 0 1px oklch(0.2046 0 0 / 0.06);
 
   --font-*: initial;
   --font-sans: "IBM Plex Sans", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, sans-serif;
   --font-arabic: "IBM Plex Sans Arabic", "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
 
+  /* Seven sizes, one job each: 34, 28, 22, 18, 17, 15 and 13 px, with Arabic one notch larger. */
   --text-*: initial;
-  --text-label: calc(0.875rem * var(--ar-scale));
+  --text-title: calc(2.125rem * var(--ar-scale));
+  --text-title--line-height: var(--lh-head);
+  --text-title--letter-spacing: var(--track-title);
+  --text-heading: calc(1.75rem * var(--ar-scale));
+  --text-heading--line-height: var(--lh-head);
+  --text-section: calc(1.375rem * var(--ar-scale));
+  --text-section--line-height: var(--lh-head);
+  --text-row: calc(1.125rem * var(--ar-scale));
+  --text-row--line-height: var(--lh-row);
+  --text-body: calc(1.0625rem * var(--ar-scale));
+  --text-body--line-height: var(--lh-body);
+  --text-meta: calc(0.9375rem * var(--ar-scale));
+  --text-meta--line-height: var(--lh-row);
+  --text-label: calc(0.8125rem * var(--ar-scale));
   --text-label--line-height: var(--lh-row);
-  --text-sm: calc(1rem * var(--ar-scale));
-  --text-sm--line-height: var(--lh-body);
-  --text-base: calc(1.0625rem * var(--ar-scale));
-  --text-base--line-height: var(--lh-body);
-  --text-lg: calc(1.1875rem * var(--ar-scale));
-  --text-lg--line-height: var(--lh-head);
-  --text-xl: calc(1.5rem * var(--ar-scale));
-  --text-xl--line-height: var(--lh-head);
-  --text-2xl: calc(1.75rem * var(--ar-scale));
-  --text-2xl--line-height: var(--lh-head);
-  --text-3xl: calc(2.125rem * var(--ar-scale));
-  --text-3xl--line-height: var(--lh-head);
 
+  /* Capsules for the floating bars and their controls. Content takes modest corners: a control or a field, a tile
+     inside a row, a list group. A sheet is its field plus its padding. */
   --radius-*: initial;
-  --radius-sm: 14px;
-  --radius-item: 16px;
-  --radius-card: 22px;
-  --radius-section: 26px;
-  --radius-panel: 28px;
+  --radius-control: 12px;
+  --radius-field: 12px;
+  --radius-tile: 10px;
+  --radius-group: 12px;
+  --radius-sheet: 32px;
+
+  /* md: the bar moves from the bottom to the top. lg: every section shows its label.
+     xl: the last and next check are text in the bar. 2xl: Settings shows its label. */
+  --breakpoint-*: initial;
+  --breakpoint-md: 48rem;
+  --breakpoint-lg: 56.25rem;
+  --breakpoint-xl: 75rem;
+  --breakpoint-2xl: 85rem;
 
   --ease-*: initial;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -136,36 +180,45 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --color-bg: var(--dusk-0);
-  --color-surface: var(--dusk-1);
-  --color-surface-raised: var(--dusk-2);
-  --color-surface-hover: var(--dusk-2);
-  --color-surface-active: var(--dusk-3);
-  --color-selected: var(--dusk-4);
-  --color-glass: var(--glass-dusk);
-  --color-glass-edge: var(--edge-dusk);
-  --color-scrim: var(--scrim-dusk);
-  --color-veil: var(--veil-dusk);
-  --color-fill: var(--fill-dusk);
-  --color-wash-1: var(--wash-indigo-night);
-  --color-wash-2: var(--wash-teal-night);
-  --color-wash-3: var(--wash-light-night);
-  --color-border: var(--dusk-4);
-  --color-border-strong: var(--dusk-7);
-  --color-text: var(--dusk-12);
-  --color-text-muted: var(--dusk-9);
-  --color-text-faint: var(--dusk-6);
-  --color-accent-solid: var(--indigo-night-9);
-  --color-accent-text: var(--indigo-night-10);
-  --color-accent-soft: var(--indigo-night-3);
-  --color-on-accent: var(--indigo-night-0);
-  --color-focus: var(--indigo-night-9);
+  --color-bg: var(--dark-page);
+  --color-surface: var(--dark-card);
+  --color-surface-raised: var(--dark-fill);
+  --color-fill: var(--dark-fill);
+  --color-fill-hover: var(--dark-text-a16);
+  --color-hover: var(--dark-text-a8);
+  --color-border: var(--dark-line);
+  --color-border-strong: var(--dark-muted);
+  --color-text: var(--dark-text);
+  --color-text-muted: var(--dark-muted);
+  --color-accent-solid: var(--dark-text);
+  --color-accent-text: var(--dark-text);
+  --color-accent-soft: var(--dark-fill);
+  --color-accent-soft-hover: var(--dark-text-a16);
+  --color-on-accent: var(--dark-page);
+  --color-focus: var(--dark-text);
+  --color-save-solid: var(--green-night-9);
+  --color-save-soft: var(--green-night-3);
+  --color-save-text: var(--green-night-11);
+  --color-attention-solid: var(--amber-night-9);
+  --color-attention-soft: var(--amber-night-3);
+  --color-attention-text: var(--amber-night-11);
+  --color-skip-solid: var(--dark-muted);
+  --color-skip-soft: var(--dark-fill);
+  --color-skip-text: var(--dark-muted);
+  --color-danger-solid: var(--red-night-9);
+  --color-danger-soft: var(--red-night-3);
+  --color-danger-text: var(--red-night-11);
+  --color-glass: var(--night-a62);
+  --color-glass-sheet: var(--night-a78);
+  --color-glass-edge: var(--white-a14);
+  --color-glass-rim: var(--white-a7);
+  --color-lens: var(--white-a10);
+  --color-scrim: var(--black-a55);
+  --color-veil: var(--black-a45);
 
-  --shadow-float:
-    inset 0 1px 0 oklch(1 0 0 / 0.1), 0 12px 32px oklch(0 0 0 / 0.35), 0 1px 2px oklch(0 0 0 / 0.3);
-  --shadow-pill: 0 1px 3px oklch(0 0 0 / 0.4);
-  --shadow-card: 0 1px 2px oklch(0 0 0 / 0.3);
-  --shadow-accent: inset 0 1px 0 oklch(1 0 0 / 0.2), 0 6px 16px oklch(0 0 0 / 0.35);
+  --shadow-float: 0 1px 2px oklch(0 0 0 / 0.4), 0 8px 24px oklch(0 0 0 / 0.3);
+  --shadow-control: 0 1px 3px oklch(0 0 0 / 0.5);
+  --shadow-lens: 0 0 0 0 transparent;
 }
 
 [data-theme="light"] {

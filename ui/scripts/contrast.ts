@@ -7,23 +7,34 @@ export const TOKENS_CSS = join(import.meta.dir, "..", "src", "styles", "tokens.c
 
 type Rgba = { r: number; g: number; b: number; a: number };
 export type Theme = "light" | "dark";
-export type Pair = { fg: string; bg: string; min: 3 | 4.5; over?: string };
+// `on` lists what the foreground sits on, top layer first; translucent layers are blended down to the last, solid one.
+export type Pair = { fg: string; on: readonly string[]; min: 3 | 4.5 };
 export type Row = Pair & { theme: Theme; ratio: number; pass: boolean };
 
-const TEXT_BGS = ["bg", "surface", "surface-raised", "surface-hover", "surface-active", "selected"];
+const SOLID = ["bg", "surface", "surface-raised"];
+const STATUS = ["save", "attention", "skip", "danger"];
+const text = (fg: string, ...grounds: string[][]): Pair[] => grounds.map((on) => ({ fg, on, min: 4.5 }));
+const edge = (fg: string, ...grounds: string[][]): Pair[] => grounds.map((on) => ({ fg, on, min: 3 }));
+const solids = SOLID.map((bg) => [bg]);
+// The bars float over the page ground and over list surfaces.
+const glass = [["glass", "bg"], ["glass", "surface"]];
+const lens = glass.map((g) => ["lens", ...g]);
+
 export const PAIRS: readonly Pair[] = [
-  ...TEXT_BGS.map((bg) => ({ fg: "text", bg, min: 4.5 as const })),
-  ...TEXT_BGS.map((bg) => ({ fg: "text-muted", bg, min: 4.5 as const })),
-  ...[...TEXT_BGS, "accent-soft"].map((bg) => ({ fg: "accent-text", bg, min: 4.5 as const })),
-  { fg: "on-accent", bg: "accent-solid", min: 4.5 },
-  ...["text", "text-muted", "accent-text"].flatMap((fg) => [
-    { fg, bg: "glass", over: "bg", min: 4.5 as const },
-    { fg, bg: "glass", over: "text", min: 4.5 as const },
-  ]),
-  ...["bg", "surface"].map((bg) => ({ fg: "border-strong", bg, min: 3 as const })),
-  ...["bg", "surface", "surface-active"].map((bg) => ({ fg: "accent-solid", bg, min: 3 as const })),
-  ...["bg", "text"].map((under) => ({ fg: "accent-solid", bg: "glass", over: under, min: 3 as const })),
-  ...TEXT_BGS.map((bg) => ({ fg: "focus", bg, min: 3 as const })),
+  // Hover tints are translucent, so they are measured over what they sit on: the page, a card, the bar.
+  ...["text", "text-muted"].flatMap((fg) => text(fg, ...solids, ["fill"], ["fill-hover", "bg"], ["fill-hover", "surface"], ["accent-soft"], ["accent-soft-hover", "bg"], ["accent-soft-hover", ...glass[0]!], ["hover", "bg"], ["hover", "surface"], ...glass, ["hover", ...glass[0]!])),
+  // Accent words: links, the plain action (also under its hover tint), the tinted row action, the current tab.
+  ...text("accent-text", ...solids, ["accent-soft"], ["hover", "bg"], ["hover", "surface"], ...lens),
+  ...text("text", ...lens, ["lens", "fill"]),
+  ...["text", "text-muted"].flatMap((fg) => text(fg, ["glass-sheet", "scrim", "bg"], ["fill", "glass-sheet", "scrim", "bg"])),
+  ...text("on-accent", ["accent-solid"]),
+  ...STATUS.flatMap((s) => text(`${s}-text`, [`${s}-soft`], ...solids)),
+  // A failed check in the bar, and each source's state in the glass popover that lists them.
+  ...["danger-text", "save-text", "accent-text"].flatMap((fg) => text(fg, ...glass)),
+  ...["border-strong", "focus"].flatMap((fg) => edge(fg, ...solids)),
+  ...edge("focus", ...glass, ...lens),
+  ...edge("accent-solid", ["bg"], ["surface"]),
+  ...STATUS.flatMap((s) => edge(`${s}-solid`, ["surface"])),
 ];
 
 function block(css: string, head: string): string {
@@ -101,7 +112,7 @@ export function measure(css: string): { rows: Row[]; outOfGamut: string[] } {
         if (!c) throw new Error(`no --color-${name} in the ${theme} theme`);
         return c;
       };
-      const bg = pair.over ? over(get(pair.bg), get(pair.over)) : get(pair.bg);
+      const bg = pair.on.map(get).reduceRight((under, top) => over(top, under));
       const value = ratio(get(pair.fg), bg);
       return { ...pair, theme, ratio: value, pass: value >= pair.min };
     }),
@@ -113,20 +124,44 @@ export function measure(css: string): { rows: Row[]; outOfGamut: string[] } {
   return { rows, outOfGamut };
 }
 
+// The accent is black and white: every accent role, in both themes, must point at a grey (OKLCH chroma under 0.01),
+// so a blue (or any hue) cannot come back as the accent.
+export const ACCENT_ROLES = ["accent-solid", "accent-text", "accent-soft", "accent-soft-hover", "on-accent", "focus"];
+const MAX_ACCENT_CHROMA = 0.01;
+
+export function chromaticAccents(css: string): string[] {
+  const chroma = new Map(
+    [...decls(block(css, ":root"))].flatMap(([k, v]) => {
+      const m = v.match(/^oklch\(\s*[\d.]+\s+([\d.]+)/);
+      return m ? [[k, Number(m[1])] as const] : [];
+    }),
+  );
+  return (["@theme", '[data-theme="dark"]'] as const).flatMap((head) =>
+    [...decls(block(css, head))]
+      .filter(([k]) => ACCENT_ROLES.includes(k.slice("--color-".length)))
+      .flatMap(([k, v]) => {
+        const c = chroma.get(v.match(/^var\((--[\w-]+)\)$/)?.[1] ?? "");
+        return c !== undefined && c < MAX_ACCENT_CHROMA ? [] : [`${head} ${k}: ${v} (chroma ${c ?? "unknown"})`];
+      }),
+  );
+}
+
 export function table(rows: Row[]): string {
   const lines = ["| Theme | Foreground | Background | Ratio | Needs | |", "|---|---|---|---|---|---|"];
   for (const r of rows) {
-    const bg = r.over ? `${r.bg} over ${r.over}` : r.bg;
-    lines.push(`| ${r.theme} | ${r.fg} | ${bg} | ${r.ratio.toFixed(2)} | ${r.min} | ${r.pass ? "pass" : "FAIL"} |`);
+    lines.push(`| ${r.theme} | ${r.fg} | ${r.on.join(" over ")} | ${r.ratio.toFixed(2)} | ${r.min} | ${r.pass ? "pass" : "FAIL"} |`);
   }
   return lines.join("\n");
 }
 
 if (import.meta.main) {
-  const { rows, outOfGamut } = measure(readFileSync(TOKENS_CSS, "utf8"));
+  const css = readFileSync(TOKENS_CSS, "utf8");
+  const { rows, outOfGamut } = measure(css);
+  const hued = chromaticAccents(css);
   console.log(table(rows));
   const failed = rows.filter((r) => !r.pass);
   console.log(`\ncontrast: ${rows.length} pairs, ${failed.length} below threshold, ${outOfGamut.length} primitives outside sRGB`);
   if (outOfGamut.length) console.log(`outside sRGB: ${outOfGamut.join(", ")}`);
-  process.exit(failed.length || outOfGamut.length ? 1 : 0);
+  console.log(`accent: ${hued.length ? `FAIL, not achromatic: ${hued.join("; ")}` : `${ACCENT_ROLES.length} roles achromatic in both themes`}`);
+  process.exit(failed.length || outOfGamut.length || hued.length ? 1 : 0);
 }

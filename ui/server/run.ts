@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { loadCompanies, type Company, type CompanyList } from "./companies.ts";
+import { isFollowed, loadCompanies, type Company, type CompanyList } from "./companies.ts";
 import { companyJobs, open, unscoredJobs, type Store } from "./db/index.ts";
 import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
@@ -16,7 +16,6 @@ import { isInstalled, postingGuard, runnerFor, type Runtime, type ScoringChoice 
 import { scoreJobs, trigger, type Lang, type ScoreReport } from "./scoring/score.ts";
 import { DEFAULT_TIMEOUT_S, discoverSources, runSearch } from "./sources.ts";
 import { MAX_AGE_DAYS, seenCandidates, suggest, type Candidate, type SeenPosting, type Suggestion } from "./suggest.ts";
-import { nameKey } from "./text.ts";
 import type { Workspace } from "./workspace.ts";
 
 // The visible rung's dedicated persistent profile: one per user, outside the
@@ -134,15 +133,6 @@ function companies(path: string, list: CompanyList): Company[] {
   const loaded = loadCompanies(path, list);
   if (!loaded.ok) throw new RunError(loaded.errors.join("\n"));
   return loaded.companies;
-}
-
-// One company is followed when its board URL or any of its names matches.
-function isFollowed(c: Pick<Candidate, "name" | "aliases" | "careersUrl">, followed: readonly Company[]): boolean {
-  const url = (u: string) => u.toLowerCase().replace(/\/+$/, "");
-  const mine = [c.name, ...c.aliases].map(nameKey);
-  return followed.some(
-    (f) => (c.careersUrl !== null && url(f.careersUrl) === url(c.careersUrl)) || [f.name, ...f.aliases].some((n) => mine.includes(nameKey(n))),
-  );
 }
 
 async function readBoards(cli: string, seed: readonly Company[], root: string, timeout: number, checkedAt: string, warn: (line: string) => void): Promise<Candidate[]> {

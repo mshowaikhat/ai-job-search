@@ -18,6 +18,14 @@ export function formatDate(date: Date, lang: Lang): string {
   }).format(date);
 }
 
+// The plural form a count takes in the language. Arabic has six; every counted message carries a key for each.
+export type PluralForm = Intl.LDMLPluralRule;
+export const PLURAL_FORMS: readonly PluralForm[] = ["zero", "one", "two", "few", "many", "other"];
+
+export function pluralForm(count: number, lang: Lang): PluralForm {
+  return new Intl.PluralRules(LOCALE[lang]).select(count);
+}
+
 const UNITS: readonly [Intl.RelativeTimeFormatUnit, number][] = [
   ["year", 365 * 86_400_000],
   ["month", 30 * 86_400_000],
@@ -31,4 +39,18 @@ export function formatRelative(date: Date, now: Date, lang: Lang): string {
   const diff = date.getTime() - now.getTime();
   const [unit, ms] = UNITS.find(([, size]) => Math.abs(diff) >= size) ?? ["minute", 60_000];
   return new Intl.RelativeTimeFormat(LOCALE[lang], { numeric: "auto" }).format(Math.round(diff / ms), unit);
+}
+
+export function formatTime(date: Date, lang: Lang): string {
+  return new Intl.DateTimeFormat(LOCALE[lang], { calendar: "gregory", numberingSystem: "latn", hour: "numeric", minute: "2-digit", hour12: true }).format(date);
+}
+
+const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+
+// The day a time up to a week ahead falls on: "tomorrow", then the weekday. Null when it is today.
+export function formatDayAhead(date: Date, now: Date, lang: Lang): string | null {
+  const days = Math.round((dayStart(date) - dayStart(now)) / 86_400_000);
+  if (days <= 0) return null;
+  if (days === 1) return new Intl.RelativeTimeFormat(LOCALE[lang], { numeric: "auto" }).format(1, "day");
+  return new Intl.DateTimeFormat(LOCALE[lang], { calendar: "gregory", weekday: "long" }).format(date);
 }

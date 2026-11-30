@@ -49,7 +49,7 @@ export const ICONS = {
       <>
         <path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16z" fill="currentColor" />
         <path d="M16 9h2a2 2 0 0 1 2 2v10M3 21h18" />
-        <path d="M8 7h4M8 11h4M8 15h4" stroke="var(--color-selected)" />
+        <path d="M8 7h4M8 11h4M8 15h4" stroke="var(--color-surface-raised)" />
       </>
     ),
   },
@@ -72,17 +72,63 @@ export const ICONS = {
     mirror: false,
     body: (
       <>
-        <path d="M4 7h10M18 7h2M4 17h2M10 17h10" />
-        <circle cx="16" cy="7" r="2" />
-        <circle cx="8" cy="17" r="2" />
+        <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+        <circle cx="12" cy="12" r="3" />
       </>
     ),
-    filled: (
+    filled: <path fillRule="evenodd" fill="currentColor" d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z" />,
+  },
+  refresh: {
+    mirror: false,
+    body: (
       <>
-        <path d="M4 7h10M18 7h2M4 17h2M10 17h10" />
-        <circle cx="16" cy="7" r="2.5" fill="currentColor" />
-        <circle cx="8" cy="17" r="2.5" fill="currentColor" />
+        <path d="M20 11a8 8 0 0 0-14.3-4.4L4 8.5M4 4v4.5h4.5" />
+        <path d="M4 13a8 8 0 0 0 14.3 4.4L20 15.5M20 20v-4.5h-4.5" />
       </>
+    ),
+  },
+  close: { mirror: false, body: <path d="M6 6l12 12M18 6L6 18" /> },
+  plus: { mirror: false, body: <path d="M12 5v14M5 12h14" /> },
+  check: { mirror: false, body: <path d="M5 12.5l4.5 4.5L19 7.5" /> },
+  back: { mirror: true, body: <path d="M15 5l-7 7 7 7" /> },
+  // Company health: a solid dot for working, a warning triangle for needs a look, a crossed circle for can't reach,
+  // a clock for not checked yet. Each always sits beside its word.
+  dot: { mirror: false, body: <circle cx="12" cy="12" r="6" fill="currentColor" stroke="none" /> },
+  warning: {
+    mirror: false,
+    body: (
+      <>
+        <path d="M10.3 4.2L2.6 17.5A2 2 0 0 0 4.3 20.5h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z" />
+        <path d="M12 10v3.5M12 17h.01" />
+      </>
+    ),
+  },
+  unreachable: {
+    mirror: false,
+    body: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M9 9l6 6M15 9l-6 6" />
+      </>
+    ),
+  },
+  clock: {
+    mirror: false,
+    body: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7.5V12l3 2" />
+      </>
+    ),
+  },
+  more: {
+    mirror: false,
+    body: (
+      <g fill="currentColor" stroke="none">
+        <circle cx="5.5" cy="12" r="1.75" />
+        <circle cx="12" cy="12" r="1.75" />
+        <circle cx="18.5" cy="12" r="1.75" />
+      </g>
     ),
   },
 } satisfies Record<string, IconDef>;

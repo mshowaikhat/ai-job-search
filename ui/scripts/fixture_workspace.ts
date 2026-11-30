@@ -6,7 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApi, type ApiDeps } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
-import { finishRun, open, startRun, upsertJob, type JobInput } from "../server/db/index.ts";
+import { finishRun, open, setCompanySource, startRun, upsertJob, type JobInput, type Store } from "../server/db/index.ts";
+import type { Method } from "../server/discover/ats.ts";
+import { sourceName } from "../server/discover/company.ts";
 import type { Discovery } from "../server/discover/discover.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import type { Source } from "../server/refresh.ts";
@@ -28,9 +30,25 @@ export type FixtureOptions = {
   // Hours since the last finished run; none when absent.
   ranHoursAgo?: number;
   followed?: unknown[];
+  // What Suggest companies returns; three made-up companies when absent.
+  suggestions?: { name: string; careersUrl: string | null; open: number; matches: number }[];
+  // A server that never answers /api (the UI's loading state) or answers it with a failure (its error state).
+  api?: "hang" | "fail";
+  // Each named company's reads, oldest first, a day apart, the last one `ranHoursAgo` (default 1) hours ago: a number
+  // is a read that listed that many jobs, "error" one that failed. Given, it replaces the one Example Co run.
+  history?: Record<string, (number | "error")[]>;
+  // How discovery found each named company, as the Companies screen names its source.
+  found?: Record<string, Method>;
 };
 
-export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY] }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
+const HOUR_MS = 3_600_000;
+
+function backdate(store: Store, id: number, hoursAgo: number) {
+  const at = new Date(Date.now() - hoursAgo * HOUR_MS).toISOString();
+  store.db.query("UPDATE source_runs SET started_at = ?, finished_at = ? WHERE id = ?").run(at, at, id);
+}
+
+export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {} }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
   const repo = mkdtempSync(join(tmpdir(), "ksa-fixture-"));
   const ws = workspace(repo);
   mkdirSync(join(repo, "profile"), { recursive: true });
@@ -38,11 +56,22 @@ export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_CO
   writeFileSync(ws.prefs, JSON.stringify({ schedule: { cadence: "weekdays", time: "18:00", notify: true } }, null, 2) + "\n");
   const store = open(ws.db, repo);
   for (let n = 1; n <= jobs; n++) upsertJob(store, fixtureJob(n));
-  if (ranHoursAgo !== undefined) {
+  if (history) {
+    for (const [company, reads] of Object.entries(history)) {
+      reads.forEach((read, i) => {
+        const id = startRun(store, sourceName(company));
+        finishRun(store, id, read === "error" ? { outcome: "error", error: "timed out after 120s" } : { outcome: "ok", fetched: read, new: 0, merged: read, hidden: 0 });
+        backdate(store, id, (ranHoursAgo ?? 1) + (reads.length - 1 - i) * 24);
+      });
+    }
+  } else if (ranHoursAgo !== undefined) {
     const id = startRun(store, "company:Example Co");
     finishRun(store, id, { outcome: "ok", fetched: jobs, new: jobs, merged: 0, hidden: 0 });
-    const at = new Date(Date.now() - ranHoursAgo * 3_600_000).toISOString();
-    store.db.query("UPDATE source_runs SET started_at = ?, finished_at = ? WHERE id = ?").run(at, at, id);
+    backdate(store, id, ranHoursAgo);
+  }
+  for (const [company, method] of Object.entries(found)) {
+    const url = (followed as { name?: string; careers_url: string }[]).find((c) => c.name === company)!.careers_url;
+    setCompanySource(store, company, { startUrl: url, method, trail: [] });
   }
   store.db.close();
   return { ws, cleanup: () => rmSync(repo, { recursive: true, force: true }) };
@@ -62,12 +91,20 @@ export const fakeDiscover: ApiDeps["discover"] = async (start): Promise<Discover
 // The built UI and the API over a fixture workspace, on a free port.
 export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Workspace) => Source[]) {
   const fixture = fixtureWorkspace(options);
-  const api = createApi(fixture.ws, fakeDeps(sources));
-  const server = Bun.serve({ port: 0, fetch: createApp({ api: api.routes }).fetch });
+  const api = createApi(fixture.ws, fakeDeps(sources, options.suggestions));
+  const app = createApp({ api: api.routes });
+  const hung = new Set<() => void>();
+  const fetch = (req: Request) => {
+    if (!options.api || !new URL(req.url).pathname.startsWith("/api/")) return app.fetch(req);
+    if (options.api === "fail") return new Response("unavailable", { status: 503 });
+    return new Promise<Response>((resolve) => hung.add(() => resolve(new Response(null, { status: 503 }))));
+  };
+  const server = Bun.serve({ port: 0, idleTimeout: 0, fetch });
   return {
     ws: fixture.ws,
     base: server.url.origin,
     stop() {
+      for (const end of hung) end();
       server.stop(true);
       api.close();
       fixture.cleanup();
@@ -75,15 +112,21 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
   };
 }
 
-export function fakeDeps(sources: (ws: Workspace) => Source[] = () => []): ApiDeps {
+export const FIXTURE_SUGGESTIONS = [
+  { name: "Sample Bank", careersUrl: "https://careers.example.org", open: 4, matches: 2 },
+  { name: "مثال القابضة", careersUrl: "https://jobs.example.net", open: 12, matches: 5 },
+  { name: "Example Logistics", careersUrl: null, open: 3, matches: 1 },
+];
+
+export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], suggestions = FIXTURE_SUGGESTIONS): ApiDeps {
   return {
-    plan(ws) {
+    plan(ws, only) {
       const prefs = loadPreferences(ws.prefs);
       if (!prefs.ok) throw new Error(prefs.errors.join("\n"));
-      return { store: open(ws.db, ws.repo), prefs: prefs.prefs, sources: sources(ws) };
+      return { store: open(ws.db, ws.repo), prefs: prefs.prefs, sources: sources(ws).filter((s) => !only || s.name === only) };
     },
     discover: fakeDiscover,
-    suggest: async () => [{ name: "Sample Bank", careersUrl: "https://careers.example.org", open: 4, matches: 2, checkedAt: new Date().toISOString() }],
+    suggest: async () => suggestions.map((s) => ({ ...s, checkedAt: new Date().toISOString() })),
     // An installed task that runs in five hours.
     nextRun: async () => new Date(Date.now() + 5 * 3_600_000).toISOString(),
     // Never a paid runtime: every waiting job is reported unscored.

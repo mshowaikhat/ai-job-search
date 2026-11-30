@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { measure, table, TOKENS_CSS } from "../scripts/contrast.ts";
+import { chromaticAccents, measure, table, TOKENS_CSS } from "../scripts/contrast.ts";
 import { ICONS } from "../src/components/icons.tsx";
 import { formatDate, formatNumber, formatRelative } from "../src/lib/format.ts";
 import { ar } from "../src/messages/ar.ts";
@@ -52,6 +52,17 @@ describe("messages", () => {
     }
   });
 
+  // A phone tab holds one short word: no spaces, and at most 10 characters as a reader counts them.
+  const letters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  const fitsTab = (label: string) => /^\S+$/.test(label) && [...letters.segment(label)].length <= 10;
+  test("every section's nav label fits a phone tab in both languages", () => {
+    const labels = SCREENS.flatMap((s) => [`en ${en[`nav.${s.id}`]}`, `ar ${ar[`nav.${s.id}`]}`]);
+    expect(labels.filter((label) => !fitsTab(label.slice(3)))).toEqual([]);
+  });
+  test("the tab rule rejects a phrase and a long word", () => {
+    for (const bad of ["Less of this", "أقلّ من هذا", "Preferences"]) expect(`${bad}: ${fitsTab(bad)}`).toBe(`${bad}: false`);
+  });
+
   // Vendor names belong on the Companies screen only; brand names and shortcut hints belong nowhere.
   const BANNED_EVERYWHERE = /\bMasar\b|مسار|\bATS\b|\bCtrl\b|⌘|\bshortcut|\bkeyboard\b|اختصار|لوحة المفاتيح|<kbd/i;
   const VENDORS = /Greenhouse|Workable|SmartRecruiters|Pinpoint|SuccessFactors|Workday|Eightfold|Talentera|Oracle Recruiting/i;
@@ -71,7 +82,7 @@ describe("messages", () => {
 });
 
 describe("icons", () => {
-  const NEVER_MIRROR = ["search", "check", "close", "clock", "calendar", "refresh", "play", "settings", "inbox", "tracker", "companies", "less", "language"];
+  const NEVER_MIRROR = ["search", "check", "close", "clock", "calendar", "refresh", "play", "plus", "settings", "inbox", "tracker", "companies", "less", "language", "dot", "warning", "unreachable", "more"];
   test("the never-mirror list is not mirrored", () => {
     for (const [name, icon] of Object.entries(ICONS)) if (NEVER_MIRROR.includes(name)) expect(`${name}:${icon.mirror}`).toBe(`${name}:false`);
   });
@@ -89,7 +100,16 @@ describe("contrast", () => {
     expect(outOfGamut).toEqual([]);
   });
   test("a failing pair is reported", () => {
-    const css = readFileSync(TOKENS_CSS, "utf8").replace("--color-text-muted: var(--mist-9);", "--color-text-muted: var(--mist-6);");
+    const css = readFileSync(TOKENS_CSS, "utf8").replace("--color-text-muted: var(--light-muted);", "--color-text-muted: var(--light-line);");
     expect(measure(css).rows.some((r) => r.fg === "text-muted" && r.theme === "light" && !r.pass)).toBe(true);
+  });
+  test("the accent is black and white in both themes", () => {
+    expect(chromaticAccents(readFileSync(TOKENS_CSS, "utf8"))).toEqual([]);
+  });
+  test("a hued accent is reported", () => {
+    const css = readFileSync(TOKENS_CSS, "utf8")
+      .replace("--light-card: oklch(1 0 0);", "--light-card: oklch(1 0 0); --blue-9: oklch(0.4 0.17 264);")
+      .replace("--color-accent-solid: var(--dark-text);", "--color-accent-solid: var(--blue-9);");
+    expect(chromaticAccents(css)).toEqual(['[data-theme="dark"] --color-accent-solid: var(--blue-9) (chroma 0.17)']);
   });
 });

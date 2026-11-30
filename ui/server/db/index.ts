@@ -328,14 +328,16 @@ export function inboxCount({ db }: Store): number {
     .get()!.n;
 }
 
-// When the last run finished, and whether every source's latest finished run is ok.
-export function lastCheck({ db }: Store): { at: string; ok: boolean } | null {
+// When the last run finished, and whether every source's latest finished run is ok. `before` leaves out runs started
+// at or after it, so a check still under way does not stand in for the last one that ended.
+export function lastCheck({ db }: Store, before = "9999"): { at: string; ok: boolean } | null {
   const row = db
-    .query<{ at: string | null; errors: number }, []>(
+    .query<{ at: string | null; errors: number }, [string, string]>(
       `SELECT max(finished_at) AS at, count(*) FILTER (WHERE outcome = 'error') AS errors FROM source_runs r
-       WHERE finished_at IS NOT NULL AND id = (SELECT max(id) FROM source_runs WHERE source = r.source AND finished_at IS NOT NULL)`,
+       WHERE finished_at IS NOT NULL AND started_at < ?
+         AND id = (SELECT max(id) FROM source_runs WHERE source = r.source AND finished_at IS NOT NULL AND started_at < ?)`,
     )
-    .get()!;
+    .get(before, before)!;
   return row.at === null ? null : { at: row.at, ok: row.errors === 0 };
 }
 

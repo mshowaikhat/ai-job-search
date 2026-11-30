@@ -3,12 +3,14 @@
 // change to the user's files reaches open pages over one server-sent event stream.
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
-import { followCompany, loadCompanies } from "./companies.ts";
+import { followCompany, isFollowed, loadCompanies, setCareersUrl, unfollowCompany, type ListChange } from "./companies.ts";
 import { inboxCount, lastCheck, open, setCompanySource, type Store } from "./db/index.ts";
 import type { Method } from "./discover/ats.ts";
+import { sourceName } from "./discover/company.ts";
 import { nextStep, type DiscoverStart, type Discovery } from "./discover/discover.ts";
+import { companyHealth, type CompanyHealth, type ReadFrom } from "./health.ts";
 import { runPowerShell } from "./powershell.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import { refreshSource, type RunReport } from "./refresh.ts";
@@ -47,6 +49,8 @@ export type Status = {
 
 export type CompanySuggestion = Omit<Suggestion, "evidence">;
 
+// A company on the follow list, as the Companies screen lists it: how well it is being read, and from where.
+export type Followed = { name: string; careersUrl: string; health: CompanyHealth; readFrom: ReadFrom };
 export type FollowedCompany = { name: string; careersUrl: string; added: boolean; found: Method["kind"] };
 
 // `code` names an error the UI words itself; `error` is the detail for logs.
@@ -54,7 +58,8 @@ export type ApiErrorCode = "bad_files" | "not_found" | "bad_request";
 export type ApiErrorBody = { error: string; code: ApiErrorCode };
 
 export interface ApiDeps {
-  plan(ws: Workspace): Planned;
+  // `only` names the one source to run; every source when absent.
+  plan(ws: Workspace, only?: string): Planned;
   discover(start: DiscoverStart, browser: BrowserSettings): Promise<Discovery>;
   suggest(ws: Workspace, prefs: Preferences): Promise<CompanySuggestion[]>;
   // The scheduled task's next run as Windows has it, or null.
@@ -78,7 +83,7 @@ function everyMinute(read: () => Promise<string | null>): () => Promise<string |
 }
 
 export const liveDeps: ApiDeps = {
-  plan: (ws) => planRefresh(ws),
+  plan: (ws, only) => planRefresh(ws, { only }),
   discover: discoverCompany,
   // The user's LinkedIn keywords are the roles they look for.
   suggest: async (ws, prefs) =>
@@ -91,12 +96,19 @@ export const liveDeps: ApiDeps = {
 };
 
 class Refused extends Error {
-  constructor(readonly code: ApiErrorCode, message: string, readonly status: 400 | 409 | 422) {
+  constructor(readonly code: ApiErrorCode, message: string, readonly status: 400 | 404 | 409 | 422) {
     super(message);
   }
 }
 
 const isHttpUrl = (text: string) => URL.canParse(text) && /^https?:$/.test(new URL(text).protocol);
+
+// A JSON request body, or null when there is none or it is not JSON.
+const body = (c: Context): Promise<unknown> => c.req.json().catch(() => null);
+const field = (sent: unknown, key: string): string => {
+  const value = typeof sent === "object" && sent !== null ? (sent as Record<string, unknown>)[key] : undefined;
+  return typeof value === "string" ? value.trim() : "";
+};
 
 export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   const listeners = new Set<(event: LiveEvent) => void>();
@@ -135,12 +147,12 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   };
 
   // Starts a refresh, or returns the one already running.
-  function startRefresh(): RefreshRun {
+  function startRefresh(only?: string): RefreshRun {
     if (refresh && !refresh.finished) return refresh;
     const base = { id: ++runs, startedAt: new Date().toISOString() };
     let plan: Planned;
     try {
-      plan = deps.plan(ws);
+      plan = deps.plan(ws, only);
     } catch (err) {
       const error = err instanceof RunError ? err.message : String(err);
       update({ ...base, sources: [], finished: { at: new Date().toISOString(), ok: false, error } });
@@ -194,36 +206,73 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       followedCompanies: followed().length,
       linkedin: p.linkedin.enabled,
       newJobs: inboxCount(db()),
-      lastRun: lastCheck(db()),
+      lastRun: lastCheck(db(), refresh && !refresh.finished ? refresh.startedAt : undefined),
       nextRun: next,
       refresh,
     });
   });
 
-  app.post("/refresh", (c) => c.json<RefreshRun>(startRefresh(), 202));
+  app.get("/companies", (c) =>
+    c.json<Followed[]>(followed().map(({ name, careersUrl }) => ({ name, careersUrl, ...companyHealth(db(), { name }) }))),
+  );
 
-  app.get("/suggestions", async (c) => {
-    followed();
-    return c.json<CompanySuggestion[]>(await deps.suggest(ws, prefs()));
+  // Body, optional: { company: "<a followed company's name>" } checks that company alone. A check already running is
+  // joined, whatever it covers.
+  app.post("/refresh", async (c) => {
+    const company = field(await body(c), "company");
+    if (company && !followed().some((f) => f.name === company)) throw new Refused("not_found", `${company} is not followed`, 422);
+    return c.json<RefreshRun>(startRefresh(company ? sourceName(company) : undefined), 202);
   });
 
-  // Body: { query: "<company name or careers link>" }. Discovery finds how to
+  // A company already followed is never suggested, whatever finds the suggestions.
+  app.get("/suggestions", async (c) => {
+    const following = followed();
+    const found = await deps.suggest(ws, prefs());
+    return c.json<CompanySuggestion[]>(found.filter((s) => !isFollowed(s, following)));
+  });
+
+  // Body: { query: "<company name or careers link>", name?: "<what to call a link>" }. Discovery finds how to
   // read the company, it joins the follow list, and the first refresh reads it
   // the way discovery found. A name discovery cannot place is refused, since
   // there is no careers link to follow; a link is followed either way.
   app.post("/companies", async (c) => {
-    const body: unknown = await c.req.json().catch(() => null);
-    const query = typeof body === "object" && body !== null && "query" in body && typeof body.query === "string" ? body.query.trim() : "";
+    const sent = await body(c);
+    const query = field(sent, "query");
     if (!query) throw new Refused("bad_request", 'send { "query": "<company name or careers link>" }', 400);
     followed();
     const start: DiscoverStart = isHttpUrl(query) ? { url: query } : { name: query };
     const found = await deps.discover(start, prefs().browser);
     const careersUrl = "url" in start ? start.url : found.method.kind === "none" ? null : found.method.url;
     if (!careersUrl) throw new Refused("not_found", nextStep(query, found), 422);
-    const result = followCompany(ws.companies, { name: "name" in start ? start.name : undefined, careersUrl });
+    const result = followCompany(ws.companies, { name: "name" in start ? start.name : field(sent, "name") || undefined, careersUrl });
     if (!result.ok) throw new Refused("bad_files", result.errors.join("\n"), 409);
     if (result.added) setCompanySource(db(), result.company.name, { startUrl: careersUrl, method: found.method, trail: found.trail });
     return c.json<FollowedCompany>({ name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: found.method.kind });
+  });
+
+  const changed = (result: ListChange, name: string) => {
+    if (result.ok) return result.company;
+    if ("missing" in result) throw new Refused("not_found", `${name} is not followed`, 404);
+    throw new Refused("bad_files", result.errors.join("\n"), 409);
+  };
+
+  // Body: { careersUrl: "<http(s) link>" }. The company is read from the new link from the next check on, the way
+  // discovery finds it there.
+  app.put("/companies/:name", async (c) => {
+    const name = c.req.param("name");
+    const careersUrl = field(await body(c), "careersUrl");
+    if (!isHttpUrl(careersUrl)) throw new Refused("bad_request", 'send { "careersUrl": "<http(s) link>" }', 400);
+    const found = await deps.discover({ url: careersUrl }, prefs().browser);
+    const company = changed(setCareersUrl(ws.companies, name, careersUrl), name);
+    setCompanySource(db(), company.name, { startUrl: careersUrl, method: found.method, trail: found.trail });
+    return c.json<Followed>({ name: company.name, careersUrl, ...companyHealth(db(), company) });
+  });
+
+  // The company leaves the follow list; what was found from it stays in the jobs DB.
+  app.delete("/companies/:name", (c) => {
+    const name = c.req.param("name");
+    changed(unfollowCompany(ws.companies, name), name);
+    return c.body(null, 204);
   });
 
   app.get("/events", (c) =>

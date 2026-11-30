@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { systemRunner } from "../server/fetch/ladder.ts";
 import { SCREENS } from "../src/screens.ts";
 import { mediaEmulator, type MediaEmulator } from "./cdp_media.ts";
-import { serveFixture } from "./fixture_workspace.ts";
+import { serveScenarios } from "./scenarios.ts";
 import { scanPage, type ScanProblem } from "./shots_scan.ts";
 
 const UI_DIR = join(import.meta.dir, "..");
@@ -22,14 +22,56 @@ const VIEWPORTS = [
   { width: 390, height: 844 },
 ] as const;
 const TIMEOUT_MS = 60_000;
-// The screen whose "Add a company" button opens the one sheet; it is shot open too.
+// The screen whose "Add a company" button opens the one sheet. Besides its scenarios it is shot with its suggestions
+// listed, with a card's menu open, with the sheet open, and scrolled under the bars with long names; the Inbox is shot
+// while a check runs, and Companies with that check's source popover open over its cards.
 const SHEET_SCREEN = "companies";
-const SETTLED_JS = "document.fonts.ready.then(() => Promise.all(document.getAnimations().map((a) => a.finished))).then(() => '1')";
+const EXTRA_SHOTS = ["companies-normal-suggested", "flow-company-menu", "flow-sheet-companies", "companies-large-scrolled", "flow-refresh-inbox", "flow-refresh-popover"];
+const SLEEP_JS = (ms: number) => `new Promise((r) => setTimeout(r, ${ms})).then(() => '1')`;
+// Two frames first: a transition that an opening dialog is about to start is not in getAnimations() until then.
+// A working refresh icon turns for as long as the check runs, so endless animations are not waited on.
+const SETTLED_JS = "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => document.fonts.ready).then(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => 0)))).then(() => '1')";
 // [horizontal centre offset, vertical centre offset, gap below] of the open dialog, in px.
 const PLACED_JS = `JSON.stringify((() => { const d = document.querySelector("[data-slot=dialog-content]"); const r = d.getBoundingClientRect();
   return { presentation: d.dataset.presentation, offset: [Math.round(r.left + r.width / 2 - innerWidth / 2), Math.round(r.top + r.height / 2 - innerHeight / 2), Math.round(innerHeight - r.bottom)] }; })())`;
+// What is on top at the middle of the floating bar while the sheet is open: the scrim (or, on a phone, the sheet
+// resting over the tab bar), or what shows through.
+const SCRIM_JS = `JSON.stringify((() => { const r = document.querySelector("nav[data-surface=bar]").getBoundingClientRect();
+  const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  return top?.closest(".dialog-backdrop, [data-slot=dialog-content]") ? "scrim" : (top?.tagName.toLowerCase() ?? "nothing") + "." + String(top?.className ?? "").slice(0, 40); })())`;
 const LAYOUT_JS = `JSON.stringify(Object.fromEntries([["tabs", "nav"], ["top", "header"]].map(([k, root]) =>
   [k, [...document.querySelectorAll(root + " a[href]")].filter((a) => a.getClientRects().length).map((a) => a.getAttribute("href"))])))`;
+// The controls that name a language, by their label or by a language's own name. Only Settings may have any.
+const LANGUAGE_JS = `JSON.stringify([...document.querySelectorAll("a[href], button, select, input, [role=radio], [role=radiogroup], [role=combobox], [role=tab], [role=menuitem]")]
+  .filter((e) => e.getClientRects().length && /English|العربية|Language|اللغة/i.test((e.getAttribute("aria-label") ?? "") + " " + (e.textContent ?? "")))
+  .map((e) => e.tagName.toLowerCase() + ' "' + ((e.getAttribute("aria-label") ?? e.textContent) || "").trim().slice(0, 30) + '"'))`;
+// Where the last and next check are shown: as words in the bar from 1200px, on one line under the title below that.
+const STATUS_JS = `JSON.stringify([...document.querySelectorAll("[data-slot=refresh-status]")].filter((e) => e.getClientRects().length).map((e) => {
+  const cs = getComputedStyle(e);
+  return { inBar: e.closest("[data-surface=bar]") !== null, underTitle: e.closest("header")?.querySelector("h1") != null, lines: Math.round(e.getBoundingClientRect().height / parseFloat(cs.lineHeight)),
+    boxed: cs.backgroundColor !== "rgba(0, 0, 0, 0)" || parseFloat(cs.borderTopWidth) > 0 || cs.boxShadow !== "none" }; }))`;
+const STATUS_BAR_PX = 1200;
+// Refreshing is never buried: every section shows its status once, in every state, in the bar from 1200px and under
+// the title below that (Settings has it only in the bar). With nothing to check, the status says so.
+function wantStatus(screen: string, width: number): { inBar: boolean; underTitle: boolean } | null {
+  if (width >= STATUS_BAR_PX) return { inBar: true, underTitle: false };
+  return screen === "settings" ? null : { inBar: false, underTitle: true };
+}
+// While a check runs: the Refresh button keeps its label and full opacity, the status keeps the last check beside the
+// count, and the status opens a list of every source with its state.
+const RUNNING_JS = `JSON.stringify((() => { const b = [...document.querySelectorAll('[data-action="refresh"]')].find((e) => e.getClientRects().length);
+  const s = [...document.querySelectorAll('[data-slot=refresh-status]')].find((e) => e.getClientRects().length);
+  return { opacity: b ? getComputedStyle(b).opacity : "none", working: b ? b.matches("[data-pending], [data-working]") : false, facts: s ? s.querySelectorAll("button > span.whitespace-nowrap").length : 0 }; })())`;
+// The Companies backdrop: how many fields, whether assistive technology skips it, and whether anything was drawn in
+// the top inline-end corner, where it is heaviest.
+const NOISE_JS = `JSON.stringify((() => { const all = document.querySelectorAll("[data-slot=noise-art]"); const c = all[0];
+  if (!c) return { count: 0, hidden: false, inked: false };
+  const w = Math.min(200, c.width); const x = document.documentElement.dir === "rtl" ? 0 : c.width - w;
+  const px = c.getContext("2d").getImageData(x, 0, w, Math.min(200, c.height)).data;
+  let inked = false; for (let i = 3; i < px.length; i += 4) if (px[i]) { inked = true; break; }
+  return { count: all.length, hidden: c.getAttribute("aria-hidden") === "true", inked }; })())`;
+const MENU_ITEMS_JS =`JSON.stringify(document.querySelectorAll('[data-surface="menu"] [role="menuitem"]').length)`;
+const SOURCES_JS = `JSON.stringify([...document.querySelectorAll("[data-slot=refresh-sources] [data-state]")].map((e) => e.dataset.state))`;
 const SOLID_JS = `JSON.stringify([...document.body.querySelectorAll("*")]
   .filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden")
   .flatMap((e) => {
@@ -83,7 +125,10 @@ export async function checkPage(ab: ReturnType<typeof browserSession>, where: st
   return problems;
 }
 
-async function runSession(base: string, tag: string, lang: Lang, viewport: (typeof VIEWPORTS)[number]) {
+type Servers = ReturnType<typeof serveScenarios>;
+
+async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (typeof VIEWPORTS)[number]) {
+  const base = servers.base("normal");
   const session = `shots-${tag}-${lang}-${viewport.width}`;
   const ab = browserSession(session);
   const problems: Problem[] = [];
@@ -96,7 +141,7 @@ async function runSession(base: string, tag: string, lang: Lang, viewport: (type
     media = await mediaEmulator(String((await ab("get", "cdp-url")).cdpUrl), base);
     if (phone) await media.touch();
 
-    // Settings is a sidebar row on wide screens and a top-bar button on phones; the language lives only there.
+    // Settings sits in the top bar on wide screens and is a glass button beside the title on phones; the language lives only there.
     await ab("open", `${base}/?lang=${lang}`);
     const layout = await evalJson<{ tabs: string[]; top: string[] }>(ab, LAYOUT_JS);
     const want = phone ? { tabs: ["/", "/tracker", "/companies", "/less"], top: ["/settings"] } : { tabs: SCREENS.map((s) => s.path), top: [] };
@@ -124,7 +169,7 @@ async function runSession(base: string, tag: string, lang: Lang, viewport: (type
       "JSON.stringify({ focus: document.activeElement?.tagName ?? '', kept: window.__shotsMarker === 1, path: location.pathname })",
     );
     if (nav.focus !== "H1" || !nav.kept || nav.path !== "/tracker") {
-      problems.push({ where: `${lang} ${viewport.width}`, rule: "navigation", detail: `sidebar link gave ${JSON.stringify(nav)}; expected /tracker, focus on the h1, no reload` });
+      problems.push({ where: `${lang} ${viewport.width}`, rule: "navigation", detail: `the Tracker link gave ${JSON.stringify(nav)}; expected /tracker, focus on the h1, no reload` });
     }
 
     for (const theme of THEMES) {
@@ -132,8 +177,13 @@ async function runSession(base: string, tag: string, lang: Lang, viewport: (type
       for (const screen of SCREENS) {
         for (const scenario of screen.scenarios) {
           const name = `${screen.id}-${scenario}-${lang}-${theme}-${viewport.width}`;
-          await ab("open", `${base}${screen.path}?lang=${lang}&scenario=${scenario}`);
+          const at = servers.base(scenario);
+          await ab("open", `${at}${screen.path}?lang=${lang}&scenario=${scenario}`);
           await ab("wait", `main[data-screen="${screen.id}"]`);
+          await ab("wait", "main h2, main ul, main [role=status]");
+          // With none followed, Companies lists its suggestions on its own.
+          if (screen.id === SHEET_SCREEN && scenario === "empty") await ab("wait", '[data-slot="suggestions"] li');
+          await evalJson(ab, SETTLED_JS);
           const state = await evalJson<{ theme?: string; dir: string }>(
             ab,
             "document.fonts.ready.then(() => JSON.stringify({ theme: document.documentElement.dataset.theme, dir: document.documentElement.dir }))",
@@ -141,11 +191,59 @@ async function runSession(base: string, tag: string, lang: Lang, viewport: (type
           if (state.theme !== theme) problems.push({ where: name, rule: "theme", detail: `data-theme is ${state.theme}, expected ${theme}` });
           if (state.dir !== (lang === "ar" ? "rtl" : "ltr")) problems.push({ where: name, rule: "dir", detail: `dir is ${state.dir}` });
           problems.push(...(await checkPage(ab, name)));
+          const language = await evalJson<string[]>(ab, LANGUAGE_JS);
+          if (screen.id === "settings" ? language.length === 0 : language.length > 0) {
+            problems.push({ where: name, rule: "language-control", detail: screen.id === "settings" ? "Settings shows no language control" : `language is changed only in Settings, but this screen has ${language.join(", ")}` });
+          }
+          {
+            const shown = await evalJson<{ inBar: boolean; underTitle: boolean; lines: number; boxed: boolean }[]>(ab, STATUS_JS);
+            const want = wantStatus(screen.id, viewport.width);
+            const ok = want
+              ? shown.length === 1 && shown[0]!.inBar === want.inBar && shown[0]!.underTitle === want.underTitle && shown[0]!.lines === 1 && !shown[0]!.boxed
+              : shown.length === 0;
+            if (!ok) problems.push({ where: name, rule: "refresh-status", detail: `the last and next check gave ${JSON.stringify(shown)}; expected ${want ? `one unboxed line with ${JSON.stringify(want)}` : "none"}` });
+          }
+          if (phone && screen.id === "settings") {
+            // On a phone, Settings leads with the way back, and offers no Settings button on Settings itself.
+            const { top } = await evalJson<{ top: string[] }>(ab, LAYOUT_JS);
+            if (top.includes("/settings") || top.length !== 1) problems.push({ where: name, rule: "settings-back", detail: `the Settings header links to ${JSON.stringify(top)}; expected one way back` });
+            // The way back points toward the start edge: right in Arabic.
+            const flipped = await evalJson<boolean>(ab, `JSON.stringify(getComputedStyle(document.querySelector("header a svg")).transform.startsWith("matrix(-1"))`);
+            if (flipped !== (lang === "ar")) problems.push({ where: name, rule: "settings-back", detail: `the back chevron is ${flipped ? "" : "not "}mirrored in ${lang}` });
+          }
+          {
+            // Only Companies has the noise art, drawn (not blank) and hidden from assistive technology.
+            const art = await evalJson<{ count: number; hidden: boolean; inked: boolean }>(ab, NOISE_JS);
+            const want = screen.id === "companies";
+            if (want ? art.count !== 1 || !art.hidden || !art.inked : art.count !== 0) {
+              problems.push({ where: name, rule: "noise-art", detail: `gave ${JSON.stringify(art)}; expected ${want ? "one drawn, aria-hidden field" : "none"}` });
+            }
+          }
           await ab("screenshot", join(SHOTS_DIR, `${name}.png`));
           shots++;
-          if (screen.id === SHEET_SCREEN) {
-            const sheet = `${screen.id}-sheet-${lang}-${theme}-${viewport.width}`;
-            await ab("click", 'main button[aria-haspopup="dialog"]');
+          if (screen.id === SHEET_SCREEN && scenario === "normal") {
+            // Its suggestions are shot as a list, and stay under the sheet so the glass has rows behind it.
+            const suggested = `${screen.id}-normal-suggested-${lang}-${theme}-${viewport.width}`;
+            await ab("click", 'main [data-action="suggest"]');
+            await ab("wait", '[data-slot="suggestions"] li');
+            await evalJson(ab, SETTLED_JS);
+            problems.push(...(await checkPage(ab, suggested)));
+            await ab("screenshot", join(SHOTS_DIR, `${suggested}.png`));
+            shots++;
+            // A card's own menu: change its link or unfollow it.
+            const menu = `flow-company-menu-${lang}-${theme}-${viewport.width}`;
+            await ab("scroll", "up", "2000");
+            await ab("click", 'main [data-action="company-menu"]');
+            await ab("wait", '[data-surface="menu"] [role="menuitem"]');
+            await evalJson(ab, SETTLED_JS);
+            const items = await evalJson<number>(ab, MENU_ITEMS_JS);
+            if (items !== 2) problems.push({ where: menu, rule: "company-menu", detail: `the menu lists ${items} items; expected Change link and Unfollow` });
+            problems.push(...(await checkPage(ab, menu)));
+            await ab("screenshot", join(SHOTS_DIR, `${menu}.png`));
+            shots++;
+            await ab("press", "Escape");
+            const sheet = `flow-sheet-${screen.id}-${lang}-${theme}-${viewport.width}`;
+            await ab("click", `${phone ? "header" : "nav"} [data-action="add-company"]`);
             await ab("wait", '[data-surface="sheet"]');
             await evalJson(ab, SETTLED_JS);
             const shown = await evalJson<{ presentation?: string; offset: number[] }>(ab, PLACED_JS);
@@ -153,18 +251,70 @@ async function runSession(base: string, tag: string, lang: Lang, viewport: (type
             // A dialog sits in the middle of the window; a sheet spans its width and rests on its bottom edge.
             const off = phone ? [shown.offset[0], shown.offset[2]] : [shown.offset[0], shown.offset[1]];
             if (off.some((d) => Math.abs(d!) > 2)) problems.push({ where: sheet, rule: "sheet-placement", detail: `off by ${JSON.stringify(shown.offset)} px` });
+            // Nothing typed yet: the field shows an example in the page's direction (an Arabic example holding a Latin
+            // link scrambles in a left-to-right field), and Add is unavailable.
+            const form = await evalJson<{ placeholder: string; dir: string; disabled: boolean }>(
+              ab,
+              `JSON.stringify({ placeholder: document.querySelector("[data-surface=sheet] input")?.placeholder ?? "", dir: document.querySelector("[data-surface=sheet] input")?.dir ?? "", disabled: !!document.querySelector("[data-surface=sheet] button[type=submit]")?.matches("[data-disabled], :disabled") })`,
+            );
+            if (!form.placeholder || form.dir !== (lang === "ar" ? "rtl" : "ltr") || !form.disabled) {
+              problems.push({ where: sheet, rule: "sheet-form", detail: `empty field gave ${JSON.stringify(form)}; expected an example in the page's direction and an unavailable Add` });
+            }
+            // The scrim dims the floating bar too, so nothing behind the sheet looks live while it is open.
+            const scrim = await evalJson<string>(ab, SCRIM_JS);
+            if (scrim !== "scrim") problems.push({ where: sheet, rule: "sheet-scrim", detail: `the bar's middle shows ${scrim}; expected the scrim over it` });
             problems.push(...(await checkPage(ab, sheet)));
             await ab("screenshot", join(SHOTS_DIR, `${sheet}.png`));
             shots++;
           }
+          if (screen.id === SHEET_SCREEN && scenario === "large") {
+            // Long names listed and suggested, scrolled so rows pass under the floating bars and their blur.
+            const scrolled = `${screen.id}-large-scrolled-${lang}-${theme}-${viewport.width}`;
+            await ab("click", 'main [data-action="suggest"]');
+            await ab("wait", '[data-slot="suggestions"] li');
+            await ab("eval", "window.scrollTo(0, Math.round(document.documentElement.scrollHeight / 3))");
+            await evalJson(ab, SETTLED_JS);
+            problems.push(...(await checkPage(ab, scrolled)));
+            await ab("screenshot", join(SHOTS_DIR, `${scrolled}.png`));
+            shots++;
+          }
         }
       }
+
+      // A check in progress: one company read, the other still being read.
+      const refreshing = `flow-refresh-inbox-${lang}-${theme}-${viewport.width}`;
+      await ab("open", `${servers.refreshing}/?lang=${lang}`);
+      await ab("wait", "main h2");
+      await ab("click", `${phone ? "header" : "nav"} [data-action="refresh"]`);
+      await evalJson(ab, SLEEP_JS(800));
+      await evalJson(ab, SETTLED_JS);
+      problems.push(...(await checkPage(ab, refreshing)));
+      const running = await evalJson<{ opacity: string; working: boolean; facts: number }>(ab, RUNNING_JS);
+      if (running.opacity !== "1" || !running.working || running.facts !== 2) {
+        problems.push({ where: refreshing, rule: "refresh-running", detail: `gave ${JSON.stringify(running)}; expected a working button at full opacity and the last check beside the count` });
+      }
+      await ab("screenshot", join(SHOTS_DIR, `${refreshing}.png`));
+      shots++;
+
+      // On Companies the card being read says so, and the status opens the list of sources over the cards: the one
+      // read is done, the other still being read.
+      const sources = `flow-refresh-popover-${lang}-${theme}-${viewport.width}`;
+      await ab("open", `${servers.refreshing}/companies?lang=${lang}`);
+      await ab("wait", '[data-health="checking"]');
+      await ab("click", `${phone ? "header" : "nav"} [data-action="refresh-sources"]`);
+      await ab("wait", '[data-slot="refresh-sources"] li');
+      await evalJson(ab, SETTLED_JS);
+      const states = await evalJson<string[]>(ab, SOURCES_JS);
+      if (JSON.stringify(states) !== JSON.stringify(["done", "working"])) problems.push({ where: sources, rule: "refresh-sources", detail: `listed ${JSON.stringify(states)}; expected ["done","working"]` });
+      problems.push(...(await checkPage(ab, sources)));
+      await ab("screenshot", join(SHOTS_DIR, `${sources}.png`));
+      shots++;
     }
 
     // Reduced transparency: every glass surface and Liquid Glass control must turn solid.
     await media.set("light", [{ name: "prefers-reduced-transparency", value: "reduce" }]);
     for (const path of ["/settings", "/companies"]) {
-      await ab("open", `${base}${path}?lang=${lang}&scenario=empty`);
+      await ab("open", `${base}${path}?lang=${lang}&scenario=normal`);
       await evalJson(ab, SETTLED_JS);
       for (const left of await evalJson<string[]>(ab, SOLID_JS)) {
         problems.push({ where: `${path} ${lang} ${viewport.width} reduced-transparency`, rule: "glass-not-solid", detail: left });
@@ -188,18 +338,15 @@ if (import.meta.main) {
   }
   rmSync(SHOTS_DIR, { recursive: true, force: true });
   mkdirSync(SHOTS_DIR, { recursive: true });
-  // A made-up user who follows one company, last refreshed two hours ago, with no new jobs.
-  const server = serveFixture({ ranHoursAgo: 2 });
-  const base = server.base;
-
-  const results = await Promise.all(LANGS.flatMap((lang) => VIEWPORTS.map((vp) => runSession(base, tag, lang, vp))));
-  server.stop();
+  // Made-up users, one per scenario (scripts/scenarios.ts).
+  const servers = serveScenarios();
+  const results = await Promise.all(LANGS.flatMap((lang) => VIEWPORTS.map((vp) => runSession(servers, tag, lang, vp))));
+  await servers.stop();
 
   const shots = results.reduce((n, r) => n + r.shots, 0);
   const problems = results.flatMap((r) => r.problems);
-  // Each scenario of the sheet's screen is shot once more with the sheet open.
-  const scenarios = SCREENS.reduce((n, s) => n + s.scenarios.length * (s.id === SHEET_SCREEN ? 2 : 1), 0);
-  const expected = scenarios * LANGS.length * THEMES.length * VIEWPORTS.length;
+  const scenarios = SCREENS.reduce((n, s) => n + s.scenarios.length, 0);
+  const expected = (scenarios + EXTRA_SHOTS.length) * LANGS.length * THEMES.length * VIEWPORTS.length;
   if (shots !== expected) problems.push({ where: "run", rule: "coverage", detail: `${shots} of ${expected} screenshots taken` });
   const summary =
     `shots: ${problems.length ? "FAIL" : "pass"}, ${shots}/${expected} screenshots, ${problems.length} problems ` +
