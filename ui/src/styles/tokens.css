@@ -1,44 +1,20 @@
 /* The only file allowed to hold colour, shadow, duration and easing literals (stylelint and lint_ui enforce it). */
 
 :root {
-  /* Light neutrals: a warm console grey, hue 95. */
-  --stone-0: oklch(1 0 0);
-  --stone-1: oklch(0.985 0.002 95);
-  --stone-2: oklch(0.95 0.004 95);
-  --stone-3: oklch(0.925 0.005 95);
-  --stone-4: oklch(0.905 0.006 95);
-  --stone-5: oklch(0.895 0.005 95);
-  --stone-6: oklch(0.87 0.006 95);
-  --stone-8: oklch(0.62 0.006 95);
-  --stone-9: oklch(0.56 0.006 95);
-  --stone-10: oklch(0.46 0.006 95);
-  --stone-11: oklch(0.4 0.006 95);
-  --stone-12: oklch(0.17 0.003 95);
-  /* Dark neutrals: a matte blue-black, hue 264, four steps that separate by lightness. */
-  --ink-0: oklch(0.125 0.024 264);
-  --ink-1: oklch(0.18 0.024 264);
-  --ink-2: oklch(0.232 0.026 264);
-  --ink-3: oklch(0.278 0.026 264);
-  --ink-4: oklch(0.3 0.024 264);
-  --ink-5: oklch(0.325 0.026 264);
-  --ink-8: oklch(0.6 0.018 264);
-  --ink-9: oklch(0.62 0.016 264);
-  --ink-10: oklch(0.74 0.016 264);
-  --ink-11: oklch(0.8 0.014 264);
-  --ink-12: oklch(0.95 0.006 264);
-
-  /* The one accent: a deep blue. */
-  --blue-3: oklch(0.94 0.028 264);
-  --blue-4: oklch(0.905 0.045 264);
-  --blue-8: oklch(0.52 0.2 262);
-  --blue-9: oklch(0.4 0.17 264);
-  --blue-10: oklch(0.34 0.15 264);
-  --blue-night-4: oklch(0.32 0.085 264);
-  --blue-night-5: oklch(0.37 0.1 264);
-  --blue-night-8: oklch(0.47 0.18 264);
-  --blue-night-9: oklch(0.53 0.19 264);
-  --blue-night-11: oklch(0.78 0.112 258);
-  --blue-night-12: oklch(0.74 0.138 252);
+  /* Neutrals: six achromatic greys per theme, one per job, close to Geist's (set A). Every role below maps onto
+     these, so another neutral set is a change to these twelve lines. */
+  --light-page: oklch(0.9851 0 0);
+  --light-card: oklch(1 0 0);
+  --light-fill: oklch(0.9612 0 0);
+  --light-line: oklch(0.9401 0 0);
+  --light-muted: oklch(0.4997 0 0);
+  --light-text: oklch(0.2046 0 0);
+  --dark-page: oklch(0 0 0);
+  --dark-card: oklch(0.1776 0 0);
+  --dark-fill: oklch(0.2393 0 0);
+  --dark-line: oklch(0.3012 0 0);
+  --dark-muted: oklch(0.709 0 0);
+  --dark-text: oklch(0.9461 0 0);
 
   /* Status: save (green), attention (amber), danger (red). Skip uses the neutrals. */
   --green-3: oklch(0.95 0.035 158);
@@ -68,14 +44,13 @@
   --white-a14: oklch(1 0 0 / 0.14);
   --white-a10: oklch(1 0 0 / 0.1);
   --white-a7: oklch(1 0 0 / 0.07);
-  --shade-a32: oklch(0.177 0.002 107 / 0.32);
-  --shade-a8: oklch(0.177 0.002 107 / 0.08);
-  --shade-a5: oklch(0.177 0.002 107 / 0.05);
+  --shade-a32: oklch(0.2046 0 0 / 0.32);
+  --shade-a8: oklch(0.2046 0 0 / 0.08);
   --black-a55: oklch(0 0 0 / 0.55);
-  --night-a78: oklch(0.232 0.026 264 / 0.78);
-  --night-a62: oklch(0.275 0.029 270 / 0.62);
-  --stone-a50: oklch(0.95 0.004 95 / 0.5);
-  --ink-a45: oklch(0.125 0.024 264 / 0.45);
+  --night-a78: oklch(0.1776 0 0 / 0.78);
+  --night-a62: oklch(0.1776 0 0 / 0.62);
+  --page-a50: oklch(0.9851 0 0 / 0.5);
+  --black-a45: oklch(0 0 0 / 0.45);
 
   --ease-hover: ease;
   --press-scale: 0.97;
@@ -110,32 +85,32 @@
 
 @theme {
   --color-*: initial;
-  --color-bg: var(--stone-2);
-  --color-surface: var(--stone-1);
-  --color-surface-raised: var(--stone-0);
-  --color-fill: var(--stone-4);
-  --color-fill-hover: var(--stone-6);
-  --color-hover: var(--shade-a5);
-  --color-border: var(--stone-5);
-  --color-border-strong: var(--stone-8);
-  --color-text: var(--stone-12);
-  --color-text-muted: var(--stone-10);
-  --color-accent-solid: var(--blue-9);
-  --color-accent-hover: var(--blue-10);
-  --color-accent-text: var(--blue-9);
-  --color-accent-soft: var(--blue-3);
-  --color-accent-soft-hover: var(--blue-4);
-  --color-on-accent: var(--stone-0);
-  --color-focus: var(--blue-8);
+  --color-bg: var(--light-page);
+  --color-surface: var(--light-card);
+  --color-surface-raised: var(--light-card);
+  --color-fill: var(--light-fill);
+  --color-fill-hover: var(--light-fill);
+  --color-hover: var(--light-fill);
+  --color-border: var(--light-line);
+  --color-border-strong: var(--light-muted);
+  --color-text: var(--light-text);
+  --color-text-muted: var(--light-muted);
+  --color-accent-solid: var(--light-text);
+  --color-accent-hover: var(--light-muted);
+  --color-accent-text: var(--light-text);
+  --color-accent-soft: var(--light-fill);
+  --color-accent-soft-hover: var(--light-fill);
+  --color-on-accent: var(--light-card);
+  --color-focus: var(--light-text);
   --color-save-solid: var(--green-9);
   --color-save-soft: var(--green-3);
   --color-save-text: var(--green-11);
   --color-attention-solid: var(--amber-9);
   --color-attention-soft: var(--amber-3);
   --color-attention-text: var(--amber-11);
-  --color-skip-solid: var(--stone-9);
-  --color-skip-soft: var(--stone-3);
-  --color-skip-text: var(--stone-11);
+  --color-skip-solid: var(--light-muted);
+  --color-skip-soft: var(--light-fill);
+  --color-skip-text: var(--light-muted);
   --color-danger-solid: var(--red-9);
   --color-danger-soft: var(--red-3);
   --color-danger-text: var(--red-11);
@@ -147,12 +122,12 @@
   --color-glass-rim: var(--shade-a8);
   --color-lens: var(--white-a92);
   --color-scrim: var(--shade-a32);
-  --color-veil: var(--stone-a50);
+  --color-veil: var(--page-a50);
 
   --shadow-*: initial;
-  --shadow-float: 0 1px 2px oklch(0.177 0.002 107 / 0.06), 0 8px 24px oklch(0.177 0.002 107 / 0.08);
-  --shadow-control: 0 1px 3px oklch(0.177 0.002 107 / 0.12);
-  --shadow-lens: 0 1px 2px oklch(0.177 0.002 107 / 0.1), 0 0 0 1px oklch(0.177 0.002 107 / 0.06);
+  --shadow-float: 0 1px 2px oklch(0.2046 0 0 / 0.06), 0 8px 24px oklch(0.2046 0 0 / 0.08);
+  --shadow-control: 0 1px 3px oklch(0.2046 0 0 / 0.12);
+  --shadow-lens: 0 1px 2px oklch(0.2046 0 0 / 0.1), 0 0 0 1px oklch(0.2046 0 0 / 0.06);
 
   --font-*: initial;
   --font-sans: "IBM Plex Sans", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, sans-serif;
@@ -201,32 +176,32 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --color-bg: var(--ink-0);
-  --color-surface: var(--ink-1);
-  --color-surface-raised: var(--ink-2);
-  --color-fill: var(--ink-3);
-  --color-fill-hover: var(--ink-5);
-  --color-hover: var(--white-a7);
-  --color-border: var(--ink-4);
-  --color-border-strong: var(--ink-8);
-  --color-text: var(--ink-12);
-  --color-text-muted: var(--ink-10);
-  --color-accent-solid: var(--blue-night-9);
-  --color-accent-hover: var(--blue-night-8);
-  --color-accent-text: var(--blue-night-11);
-  --color-accent-soft: var(--blue-night-4);
-  --color-accent-soft-hover: var(--blue-night-5);
-  --color-on-accent: var(--stone-0);
-  --color-focus: var(--blue-night-12);
+  --color-bg: var(--dark-page);
+  --color-surface: var(--dark-card);
+  --color-surface-raised: var(--dark-fill);
+  --color-fill: var(--dark-fill);
+  --color-fill-hover: var(--dark-fill);
+  --color-hover: var(--dark-fill);
+  --color-border: var(--dark-line);
+  --color-border-strong: var(--dark-muted);
+  --color-text: var(--dark-text);
+  --color-text-muted: var(--dark-muted);
+  --color-accent-solid: var(--dark-text);
+  --color-accent-hover: var(--dark-muted);
+  --color-accent-text: var(--dark-text);
+  --color-accent-soft: var(--dark-fill);
+  --color-accent-soft-hover: var(--dark-fill);
+  --color-on-accent: var(--dark-page);
+  --color-focus: var(--dark-text);
   --color-save-solid: var(--green-night-9);
   --color-save-soft: var(--green-night-3);
   --color-save-text: var(--green-night-11);
   --color-attention-solid: var(--amber-night-9);
   --color-attention-soft: var(--amber-night-3);
   --color-attention-text: var(--amber-night-11);
-  --color-skip-solid: var(--ink-9);
-  --color-skip-soft: var(--ink-3);
-  --color-skip-text: var(--ink-11);
+  --color-skip-solid: var(--dark-muted);
+  --color-skip-soft: var(--dark-fill);
+  --color-skip-text: var(--dark-muted);
   --color-danger-solid: var(--red-night-9);
   --color-danger-soft: var(--red-night-3);
   --color-danger-text: var(--red-night-11);
@@ -236,7 +211,7 @@
   --color-glass-rim: var(--white-a7);
   --color-lens: var(--white-a10);
   --color-scrim: var(--black-a55);
-  --color-veil: var(--ink-a45);
+  --color-veil: var(--black-a45);
 
   --shadow-float: 0 1px 2px oklch(0 0 0 / 0.4), 0 8px 24px oklch(0 0 0 / 0.3);
   --shadow-control: 0 1px 3px oklch(0 0 0 / 0.5);

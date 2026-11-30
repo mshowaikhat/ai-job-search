@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { measure, table, TOKENS_CSS } from "../scripts/contrast.ts";
+import { chromaticAccents, measure, table, TOKENS_CSS } from "../scripts/contrast.ts";
 import { ICONS } from "../src/components/icons.tsx";
 import { formatDate, formatNumber, formatRelative } from "../src/lib/format.ts";
 import { ar } from "../src/messages/ar.ts";
@@ -100,7 +100,16 @@ describe("contrast", () => {
     expect(outOfGamut).toEqual([]);
   });
   test("a failing pair is reported", () => {
-    const css = readFileSync(TOKENS_CSS, "utf8").replace("--color-text-muted: var(--stone-10);", "--color-text-muted: var(--stone-8);");
+    const css = readFileSync(TOKENS_CSS, "utf8").replace("--color-text-muted: var(--light-muted);", "--color-text-muted: var(--light-line);");
     expect(measure(css).rows.some((r) => r.fg === "text-muted" && r.theme === "light" && !r.pass)).toBe(true);
+  });
+  test("the accent is black and white in both themes", () => {
+    expect(chromaticAccents(readFileSync(TOKENS_CSS, "utf8"))).toEqual([]);
+  });
+  test("a hued accent is reported", () => {
+    const css = readFileSync(TOKENS_CSS, "utf8")
+      .replace("--light-card: oklch(1 0 0);", "--light-card: oklch(1 0 0); --blue-9: oklch(0.4 0.17 264);")
+      .replace("--color-accent-solid: var(--dark-text);", "--color-accent-solid: var(--blue-9);");
+    expect(chromaticAccents(css)).toEqual(['[data-theme="dark"] --color-accent-solid: var(--blue-9) (chroma 0.17)']);
   });
 });

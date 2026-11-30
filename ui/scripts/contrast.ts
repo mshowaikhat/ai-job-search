@@ -123,6 +123,28 @@ export function measure(css: string): { rows: Row[]; outOfGamut: string[] } {
   return { rows, outOfGamut };
 }
 
+// The accent is black and white: every accent role, in both themes, must point at a grey (OKLCH chroma under 0.01),
+// so a blue (or any hue) cannot come back as the accent.
+export const ACCENT_ROLES = ["accent-solid", "accent-hover", "accent-text", "accent-soft", "accent-soft-hover", "on-accent", "focus"];
+const MAX_ACCENT_CHROMA = 0.01;
+
+export function chromaticAccents(css: string): string[] {
+  const chroma = new Map(
+    [...decls(block(css, ":root"))].flatMap(([k, v]) => {
+      const m = v.match(/^oklch\(\s*[\d.]+\s+([\d.]+)/);
+      return m ? [[k, Number(m[1])] as const] : [];
+    }),
+  );
+  return (["@theme", '[data-theme="dark"]'] as const).flatMap((head) =>
+    [...decls(block(css, head))]
+      .filter(([k]) => ACCENT_ROLES.includes(k.slice("--color-".length)))
+      .flatMap(([k, v]) => {
+        const c = chroma.get(v.match(/^var\((--[\w-]+)\)$/)?.[1] ?? "");
+        return c !== undefined && c < MAX_ACCENT_CHROMA ? [] : [`${head} ${k}: ${v} (chroma ${c ?? "unknown"})`];
+      }),
+  );
+}
+
 export function table(rows: Row[]): string {
   const lines = ["| Theme | Foreground | Background | Ratio | Needs | |", "|---|---|---|---|---|---|"];
   for (const r of rows) {
@@ -132,10 +154,13 @@ export function table(rows: Row[]): string {
 }
 
 if (import.meta.main) {
-  const { rows, outOfGamut } = measure(readFileSync(TOKENS_CSS, "utf8"));
+  const css = readFileSync(TOKENS_CSS, "utf8");
+  const { rows, outOfGamut } = measure(css);
+  const hued = chromaticAccents(css);
   console.log(table(rows));
   const failed = rows.filter((r) => !r.pass);
   console.log(`\ncontrast: ${rows.length} pairs, ${failed.length} below threshold, ${outOfGamut.length} primitives outside sRGB`);
   if (outOfGamut.length) console.log(`outside sRGB: ${outOfGamut.join(", ")}`);
-  process.exit(failed.length || outOfGamut.length ? 1 : 0);
+  console.log(`accent: ${hued.length ? `FAIL, not achromatic: ${hued.join("; ")}` : `${ACCENT_ROLES.length} roles achromatic in both themes`}`);
+  process.exit(failed.length || outOfGamut.length || hued.length ? 1 : 0);
 }
