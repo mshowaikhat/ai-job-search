@@ -5,19 +5,23 @@ const RAMP = " .:-=+*#%@";
 // One character per cell, so the field is a grid whatever the font.
 const CELL = { width: 7, height: 13, font: 11 };
 
-// How much ink a cell gets, 0 to 1: a slow wave field, strongest at the top inline-end corner and thinning to nothing
-// toward the far corner. `x` and `y` are in cells, `w` and `h` the field's size in cells.
+// How far the ink reaches from its corner, as a share of the field's width and of its height.
+const REACH = 0.4;
+
+// How much ink a cell gets, 0 to 1: a slow wave field, strongest at the top inline-end corner and gone by REACH of the
+// way across and down, so it reads as a fade from the corner and never as a shape of its own. `x` and `y` are in
+// cells, `w` and `h` the field's size in cells.
 export function inkAt(x: number, y: number, w: number, h: number, rtl: boolean): number {
   const wave =
     0.5 +
     0.25 * Math.sin(x * 0.09 + Math.sin(y * 0.07) * 2.2) +
     0.15 * Math.sin(y * 0.13 - x * 0.04) +
     0.1 * Math.sin((x + y) * 0.05 + Math.cos(x * 0.03) * 1.5);
-  const fromCorner = Math.hypot((rtl ? x : w - x) / w, (y / h) * 0.8);
-  const near = Math.max(0, 1 - fromCorner / 1.15);
+  const fromCorner = Math.hypot((rtl ? x : w - x) / w, y / h) / REACH;
+  const near = Math.max(0, 1 - fromCorner);
   // The corner sets the weight and the wave only shapes it. Capped so the peaks reach `*`, as on the board, and no
   // heavier, even on a phone, where the corner is close to the title.
-  return Math.min(0.69, 0.7 * (0.4 + 0.6 * wave) * near ** 1.5);
+  return Math.min(0.69, 0.7 * (0.4 + 0.6 * wave) * near);
 }
 
 // The Companies page's backdrop: a field of characters in the muted grey, drawn once for the page's size and theme
