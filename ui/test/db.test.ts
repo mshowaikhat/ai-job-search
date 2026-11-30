@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getHistory, getSkip, getStatus, IllegalTransition, open, setStatus, skip, upsertJob, type Store } from "../server/db/index.ts";
+import { getHistory, getJob, getSkip, getStatus, IllegalTransition, open, setStatus, skip, upsertJob, type Store } from "../server/db/index.ts";
 import { TRACKER_HEADER, writeDrafted } from "../scripts/tracker_write.ts";
 
 const repos: string[] = [];
@@ -30,13 +30,14 @@ const JOB = {
 };
 
 const read = (path: string) => readFileSync(path, "utf8");
+const jobCount = (store: Store) => store.db.query<{ n: number }, []>("SELECT count(*) AS n FROM jobs").get()!.n;
 
 test("the schema applies twice without error", () => {
   const { repo } = setup();
   const path = join(repo, "jobs.db");
   open(path, repo).db.close();
   const { db } = open(path, repo);
-  expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version).toBe(2);
+  expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version).toBe(1);
   db.close();
 });
 
@@ -52,7 +53,8 @@ test("saved -> drafted writes one tracker row, adds the job to seen_jobs.json an
   const row = Object.fromEntries(TRACKER_HEADER.map((name, i) => [name, lines[1]!.split(",")[i]]));
   expect(row).toMatchObject({ company: "Acme Riyadh", role: "Data Analyst", status: "drafted", fit_rating: "78", source: JOB.url });
 
-  const entry = JSON.parse(read(seen)).seen[id];
+  expect(id).toBe("url:https://jobs.example.sa/posting/48213377");
+  const entry = JSON.parse(read(seen)).seen["acme-riyadh_data-analyst"];
   expect(entry).toMatchObject({ title: "Data Analyst", company: "Acme Riyadh", url: JOB.url, status: "new", portal: "bayt" });
 
   expect(getStatus(store, id)).toBeNull();
@@ -65,7 +67,7 @@ test("writing the same job twice leaves both files byte-identical", () => {
   setStatus(store, id, "drafted");
   const first = [readFileSync(tracker), readFileSync(seen)];
   setStatus(store, id, "drafted");
-  const job = { id, company: JOB.company, title: JOB.title, url: JOB.url, source: JOB.source, firstSeen: "2026-11-30", postedAt: null };
+  const job = { upstreamKey: getJob(store, id)!.upstreamKey, company: JOB.company, title: JOB.title, url: JOB.url, source: JOB.source, firstSeen: "2026-11-30", postedAt: null };
   writeDrafted({ repo, job, today: "2026-12-25" });
   expect([readFileSync(tracker), readFileSync(seen)]).toEqual(first);
   expect(getHistory(store, id).filter((h) => h.to === "drafted")).toHaveLength(1);
@@ -97,7 +99,7 @@ test("existing tracker rows, seen_jobs entries and CRLF endings survive", () => 
   const json = read(seen);
   expect(json.replace(/\r\n/g, "")).not.toContain("\n");
   const doc = JSON.parse(json);
-  expect(Object.keys(doc.seen)).toEqual(["globex_buyer", id]);
+  expect(Object.keys(doc.seen)).toEqual(["globex_buyer", "acme-riyadh_data-analyst"]);
   expect(doc.seen.globex_buyer).toEqual(existing.seen.globex_buyer);
 });
 
@@ -107,6 +109,49 @@ test("an open row for the same company and role is left alone", () => {
   writeFileSync(tracker, before);
   setStatus(store, upsertJob(store, JOB).id, "drafted");
   expect(read(tracker)).toBe(before);
+});
+
+test("postings that share a company and title but not a vendor id or URL are separate jobs", () => {
+  const { store } = setup();
+  const ids = [
+    upsertJob(store, { ...JOB, url: "https://boards.greenhouse.io/acme/jobs/1001", location: "Riyadh" }).id,
+    upsertJob(store, { ...JOB, url: "https://boards.greenhouse.io/acme/jobs/1002", location: "Dhahran" }).id,
+    upsertJob(store, { ...JOB, url: "https://careers.acme.sa/x", vendorKey: "successfactors:acme/1" }).id,
+    upsertJob(store, { ...JOB, url: "https://careers.acme.sa/x", vendorKey: "successfactors:acme/2" }).id,
+    upsertJob(store, { ...JOB, url: "https://jobs.example.sa/posting/1" }).id,
+    upsertJob(store, { ...JOB, url: "https://jobs.example.sa/posting/2" }).id,
+  ];
+  expect(new Set(ids).size).toBe(6);
+  expect(new Set(ids.map((id) => getJob(store, id)!.upstreamKey))).toEqual(new Set(["acme-riyadh_data-analyst"]));
+});
+
+test("the same posting seen twice, through tracking noise, is one job", () => {
+  const { store } = setup();
+  const first = upsertJob(store, JOB);
+  const again = upsertJob(store, { ...JOB, url: "https://jobs.example.sa/posting/48213377/?gclid=9", title: "Data Analyst (Riyadh)" });
+  expect([first.created, again.created, again.id]).toEqual([true, false, first.id]);
+  expect(jobCount(store)).toBe(1);
+});
+
+// apply.md Step 6b matches tracker rows on company and role, and an open match
+// is the same application: upstream holds one open row per company and role.
+// The second draft therefore adds no row and no seen_jobs.json entry, while the
+// DB keeps both postings as their own drafted jobs.
+test("two saved postings with one company and title both drafted share the one open tracker row", () => {
+  const { store, tracker, seen } = setup();
+  const riyadh = upsertJob(store, { ...JOB, url: "https://boards.greenhouse.io/acme/jobs/1001" }).id;
+  const dhahran = upsertJob(store, { ...JOB, url: "https://boards.greenhouse.io/acme/jobs/1002", location: "Dhahran" }).id;
+  for (const id of [riyadh, dhahran]) setStatus(store, id, "saved");
+  setStatus(store, riyadh, "drafted");
+  const after = [read(tracker), read(seen)];
+  setStatus(store, dhahran, "drafted");
+
+  expect([read(tracker), read(seen)]).toEqual(after);
+  expect(read(tracker).split("\n").filter(Boolean)).toHaveLength(2);
+  expect(read(tracker)).toContain(",https://boards.greenhouse.io/acme/jobs/1001,");
+  expect(Object.keys(JSON.parse(read(seen)).seen)).toEqual(["acme-riyadh_data-analyst"]);
+  expect([getStatus(store, riyadh), getStatus(store, dhahran)]).toEqual([null, null]);
+  expect(getHistory(store, dhahran).at(-1)).toMatchObject({ from: "saved", to: "drafted" });
 });
 
 test("commas, double quotes and line breaks are stripped from free text", () => {

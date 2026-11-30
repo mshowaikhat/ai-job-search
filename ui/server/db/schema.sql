@@ -15,9 +15,13 @@ CREATE TABLE IF NOT EXISTS company_aliases (
 );
 CREATE INDEX IF NOT EXISTS company_aliases_alias ON company_aliases(alias);
 
--- id is tools/job_key.py's make_key, the key seen_jobs.json uses.
+-- id is the posting's certain key: dedup.ts's certainKey, or the source's own
+-- vendor key. Two postings with one id are one job; upsertJob merges on it.
+-- upstream_key is tools/job_key.py's make_key, the key upstream's
+-- seen_jobs.json uses. Different postings may share it.
 CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY,
+  upstream_key TEXT NOT NULL,
   source TEXT NOT NULL,
   url TEXT NOT NULL,
   url_clean TEXT NOT NULL,
@@ -36,13 +40,9 @@ CREATE TABLE IF NOT EXISTS jobs (
   translation TEXT,
   first_seen TEXT NOT NULL,
   last_seen TEXT NOT NULL,
-  -- dedup.ts's certainKey, or the source's own vendor key. Two rows with one
-  -- key are one posting; upsertJob merges on it.
-  certain_key TEXT,
   CHECK (salary_min IS NULL OR salary_max IS NULL OR salary_min <= salary_max)
 );
 CREATE INDEX IF NOT EXISTS jobs_url_clean ON jobs(url_clean);
-CREATE INDEX IF NOT EXISTS jobs_certain_key ON jobs(certain_key);
 
 -- The refresh's hard-filter verdict for a job. A job with a `failed` row is
 -- hidden; `label` rows name what an active filter could not judge.
@@ -123,4 +123,4 @@ CREATE TABLE IF NOT EXISTS duplicate_pairs (
   CHECK ((answer IS NULL) = (answered_at IS NULL))
 );
 
-PRAGMA user_version = 2;
+PRAGMA user_version = 1;

@@ -82,10 +82,13 @@ function cliError(stderr: string, code: number): string {
   return `search exited ${code}${last ? `: ${last.slice(0, 200)}` : ""}`;
 }
 
+export const DEFAULT_TIMEOUT_S = 120;
+
 // `-q ""` lists every posting and `--jobage` bounds it to the window. The
 // portal's own default location filter (Saudi Arabia, remote, or no location)
-// stays on. The CLI runs from `root`, where it finds profile/.
-function portalSource(name: string, cli: string, root: string): Source {
+// stays on. The CLI runs from `root`, where it finds profile/. A CLI still
+// running after `timeoutS` seconds is killed.
+function portalSource(name: string, cli: string, root: string, timeoutS: number): Source {
   return {
     name,
     async run({ days }) {
@@ -94,7 +97,14 @@ function portalSource(name: string, cli: string, root: string): Source {
         stdout: "pipe",
         stderr: "pipe",
       });
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        proc.kill();
+      }, timeoutS * 1000);
       const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      clearTimeout(timer);
+      if (timedOut) return { kind: "error", message: `timed out after ${timeoutS}s` };
       return code === 0 ? parseSearchOutput(name, stdout) : { kind: "error", message: cliError(stderr, code) };
     },
   };
@@ -102,12 +112,12 @@ function portalSource(name: string, cli: string, root: string): Source {
 
 // One source per `.agents/skills/<name>/cli/src/cli.ts` under `root`, named
 // after its skill, in name order.
-export function discoverSources(root: string): Source[] {
+export function discoverSources(root: string, timeoutS = DEFAULT_TIMEOUT_S): Source[] {
   const skills = join(root, ".agents", "skills");
   if (!existsSync(skills)) return [];
   return readdirSync(skills, { withFileTypes: true })
     .filter((d) => d.isDirectory() && existsSync(join(skills, d.name, "cli", "src", "cli.ts")))
     .map((d) => d.name)
     .sort()
-    .map((name) => portalSource(name, join(skills, name, "cli", "src", "cli.ts"), root));
+    .map((name) => portalSource(name, join(skills, name, "cli", "src", "cli.ts"), root, timeoutS));
 }

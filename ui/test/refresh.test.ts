@@ -1,8 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { Database } from "bun:sqlite";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { getFilterResult, getJob, open, pendingPairs, sourceRuns, type JobInput, type Store } from "../server/db/index.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
 import { needsAttention, refreshSource, windowFor, type Source, type SourceResult, type Window } from "../server/refresh.ts";
@@ -116,6 +112,14 @@ test("the same posting from two runs merges into one job", async () => {
   expect(jobCount(store)).toBe(1);
 });
 
+test("one title at one company posted in two cities is two new jobs", async () => {
+  const store = open(":memory:");
+  const city = (n: number, location: string) => posting(n, { company: "Delivery Hero", title: "Sales Executive", location });
+  const report = await refreshSource(store, scripted([ok([city(1, "Riyadh"), city(2, "Dhahran")])]), NO_FILTERS);
+  expect(report).toMatchObject({ outcome: "ok", fetched: 2, new: 2, merged: 0 });
+  expect(jobCount(store)).toBe(2);
+});
+
 test("a filtered-out job is stored, hidden by the filters it failed, with its labels", async () => {
   const store = open(":memory:");
   const prefs = (parsePreferences({ locations: { allowed: ["Riyadh"], remote: false }, excludeTitleTerms: ["Intern"], employmentTypes: ["full_time"] }) as
@@ -123,7 +127,7 @@ test("a filtered-out job is stored, hidden by the filters it failed, with its la
   const source = scripted([ok([posting(1, { title: "Data Intern", location: "Jeddah" }), posting(2, { employmentType: "full_time" })])]);
 
   expect(await refreshSource(store, source, prefs)).toMatchObject({ new: 2, hidden: 1 });
-  const [hidden, shown] = ["acme_data-intern", "acme_role-2"];
+  const [hidden, shown] = ["greenhouse:1001", "greenhouse:1002"];
   expect(getJob(store, hidden)).not.toBeNull();
   expect(getFilterResult(store, hidden)).toEqual({ failed: ["location", "title_terms"], labels: ["employment_type_not_stated"] });
   expect(getFilterResult(store, shown)).toEqual({ failed: [], labels: [] });
@@ -145,30 +149,4 @@ test("an Arabic and an English posting of one company, via an alias, come out as
   const again = await refreshSource(store, scripted([ok([ar])], "bayt"), NO_FILTERS);
   expect(again).toMatchObject({ outcome: "ok", merged: 1, likelyPairs: 0 });
   expect(pendingPairs(store)).toHaveLength(1);
-});
-
-test("a version-1 database migrates: counts columns, certain keys backfilled, new tables", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "ksa-migrate-"));
-  try {
-    const path = join(dir, "jobs.db");
-    const v1 = new Database(path);
-    v1.exec(readFileSync(join(import.meta.dir, "fixtures", "schema_v1.sql"), "utf8"));
-    v1.exec(`INSERT INTO jobs (id, source, url, url_clean, title, first_seen, last_seen)
-             VALUES ('acme_role-1', 'old', 'https://boards.greenhouse.io/acme/jobs/1001?gh_src=x', 'https://boards.greenhouse.io/acme/jobs/1001', 'Role 1', '2026-11-01', '2026-11-01');
-             INSERT INTO source_runs (source, started_at, finished_at, outcome) VALUES ('fixture', '2026-11-01', '2026-11-01', 'ok')`);
-    v1.close();
-
-    const store = open(path);
-    expect(store.db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version).toBe(2);
-    expect(store.db.query<{ k: string }, []>("SELECT certain_key AS k FROM jobs").get()!.k).toBe("greenhouse:1001");
-
-    // The old run has no counts; the backfilled key merges the job a source finds again.
-    const report = await refreshSource(store, scripted([ok([posting(1, { company: null })])]), NO_FILTERS);
-    expect(report).toMatchObject({ outcome: "ok", new: 0, merged: 1 });
-    expect(jobCount(store)).toBe(1);
-    store.db.close();
-    open(path).db.close();
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
 });

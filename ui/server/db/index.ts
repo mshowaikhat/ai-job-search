@@ -8,7 +8,7 @@ import type { FilterName, Label } from "../filters.ts";
 import { makeKey } from "./job_key.ts";
 import type { EmploymentType, Period } from "../prefs.ts";
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 1;
 const SCHEMA = readFileSync(join(import.meta.dir, "schema.sql"), "utf8");
 const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
 
@@ -39,24 +39,6 @@ export interface Store {
   readonly repo: string;
 }
 
-// MIGRATIONS[v] changes the tables of a version-v DB in place; schema.sql then
-// adds the new tables and indexes and sets the version.
-const MIGRATIONS: Record<number, (db: Database) => void> = {
-  1: (db) => {
-    db.exec(`
-      ALTER TABLE jobs ADD COLUMN certain_key TEXT;
-      ALTER TABLE source_runs ADD COLUMN fetched INTEGER;
-      ALTER TABLE source_runs ADD COLUMN new INTEGER;
-      ALTER TABLE source_runs ADD COLUMN merged INTEGER;
-      ALTER TABLE source_runs ADD COLUMN hidden INTEGER;
-    `);
-    const set = db.query("UPDATE jobs SET certain_key = ? WHERE id = ?");
-    for (const { id, url } of db.query<{ id: string; url: string }, []>("SELECT id, url FROM jobs").all()) {
-      set.run(certainKey({ url }), id);
-    }
-  },
-};
-
 export function open(path: string, repo = REPO_ROOT): Store {
   const db = new Database(path, { create: true, strict: true });
   db.exec("PRAGMA foreign_keys = ON");
@@ -64,10 +46,7 @@ export function open(path: string, repo = REPO_ROOT): Store {
   if (user_version > SCHEMA_VERSION) {
     throw new Error(`${path} has schema version ${user_version}; this code knows ${SCHEMA_VERSION}`);
   }
-  db.transaction(() => {
-    for (let v = user_version; v > 0 && v < SCHEMA_VERSION; v++) MIGRATIONS[v]!(db);
-    db.exec(SCHEMA);
-  })();
+  db.exec(SCHEMA);
   return { db, repo };
 }
 
@@ -91,6 +70,7 @@ export interface JobInput {
 
 export interface Job {
   id: string;
+  upstreamKey: string;
   source: string;
   url: string;
   urlClean: string;
@@ -118,27 +98,25 @@ function companyId({ db }: Store, name: string): number {
   return db.query<{ id: number }, [string]>("SELECT id FROM companies WHERE name = ?").get(name)!.id;
 }
 
-// Inserts a job as `new`. A job already stored under the same certain key or
-// id is the same posting: it is only marked as seen again, and `created` is false.
+// Inserts a job as `new`, under its certain key. A job already stored under
+// that key is the same posting: it is only marked as seen again, and `created`
+// is false.
 export function upsertJob(store: Store, job: JobInput): { id: string; created: boolean } {
   const { db } = store;
-  const key = job.vendorKey ?? certainKey(job);
+  const id = job.vendorKey ?? certainKey(job);
   const at = now();
   return db.transaction(() => {
-    const id =
-      db.query<{ id: string }, [string]>("SELECT id FROM jobs WHERE certain_key = ? ORDER BY first_seen LIMIT 1").get(key)?.id ??
-      makeKey(job.company, job.title, job.url);
     const inserted = db
       .query(
-        `INSERT INTO jobs (id, source, url, url_clean, company_id, title, location, posted_at, salary_text, salary_min,
-           salary_max, salary_currency, salary_period, employment_type, description, first_seen, last_seen, certain_key)
+        `INSERT INTO jobs (id, upstream_key, source, url, url_clean, company_id, title, location, posted_at, salary_text,
+           salary_min, salary_max, salary_currency, salary_period, employment_type, description, first_seen, last_seen)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
       )
       .run(
-        id, job.source, job.url, cleanUrl(job.url), job.company ? companyId(store, job.company) : null, job.title,
-        job.location ?? null, job.postedAt ?? null, job.salaryText ?? null, job.salaryMin ?? null,
-        job.salaryMax ?? null, job.salaryCurrency ?? null, job.salaryPeriod ?? null, job.employmentType ?? null,
-        job.description ?? null, at, at, key,
+        id, makeKey(job.company, job.title, job.url), job.source, job.url, cleanUrl(job.url),
+        job.company ? companyId(store, job.company) : null, job.title, job.location ?? null, job.postedAt ?? null,
+        job.salaryText ?? null, job.salaryMin ?? null, job.salaryMax ?? null, job.salaryCurrency ?? null,
+        job.salaryPeriod ?? null, job.employmentType ?? null, job.description ?? null, at, at,
       );
     if (inserted.changes === 0) {
       db.query("UPDATE jobs SET last_seen = ? WHERE id = ?").run(at, id);
@@ -153,7 +131,7 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
 export function getJob({ db }: Store, id: string): Job | null {
   return db
     .query<Job, [string]>(
-      `SELECT j.id, j.source, j.url, j.url_clean AS urlClean, c.name AS company, j.title, j.location,
+      `SELECT j.id, j.upstream_key AS upstreamKey, j.source, j.url, j.url_clean AS urlClean, c.name AS company, j.title, j.location,
          j.posted_at AS postedAt, j.salary_text AS salaryText, j.salary_min AS salaryMin, j.salary_max AS salaryMax,
          j.salary_currency AS salaryCurrency, j.salary_period AS salaryPeriod,
          j.employment_type AS employmentType, j.description, j.summary, j.translation,
@@ -329,8 +307,7 @@ export function sourceRuns({ db }: Store, source: string): SourceRun[] {
     .all(source)
     .map(({ id, source, startedAt, outcome, error, fetched, new: added, merged, hidden }): SourceRun => {
       const base = { id, source, startedAt };
-      // Runs recorded before schema version 2 have no counts.
-      if (outcome === "ok") return { ...base, outcome, fetched: fetched ?? 0, new: added ?? 0, merged: merged ?? 0, hidden: hidden ?? 0 };
+      if (outcome === "ok") return { ...base, outcome, fetched: fetched!, new: added!, merged: merged!, hidden: hidden! };
       if (outcome === "error") return { ...base, outcome, error: error ?? "" };
       return { ...base, outcome };
     });

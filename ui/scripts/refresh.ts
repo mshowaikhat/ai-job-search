@@ -1,4 +1,4 @@
-// bun run refresh [--days 7|14|30] [--source <name>] [--db <path>] [--prefs <path>]
+// bun run refresh [--days 7|14|30] [--source <name>] [--timeout <s>] [--db <path>] [--prefs <path>]
 //
 // Runs every installed job source in turn, stores what each found, and prints
 // one summary line per source. Exits 1 only when every source errored.
@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 import { open } from "../server/db/index.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import { DAY_OVERRIDES, refreshSource, type DaysOverride, type RunReport } from "../server/refresh.ts";
-import { discoverSources } from "../server/sources.ts";
+import { DEFAULT_TIMEOUT_S, discoverSources } from "../server/sources.ts";
 
 const REPO_ROOT = join(import.meta.dir, "..", "..");
 
@@ -32,6 +32,7 @@ async function main(): Promise<void> {
     options: {
       days: { type: "string" },
       source: { type: "string" },
+      timeout: { type: "string", default: String(DEFAULT_TIMEOUT_S) },
       db: { type: "string", default: join(REPO_ROOT, "profile", "jobs.db") },
       prefs: { type: "string", default: join(REPO_ROOT, "profile", "preferences.json") },
     },
@@ -39,10 +40,13 @@ async function main(): Promise<void> {
   const days = values.days === undefined ? undefined : (Number(values.days) as DaysOverride);
   if (days !== undefined && !DAY_OVERRIDES.includes(days)) fail(`--days must be one of ${DAY_OVERRIDES.join(", ")}`);
 
+  const timeout = Number(values.timeout);
+  if (!(timeout > 0)) fail("--timeout must be a number of seconds above 0");
+
   const prefs = loadPreferences(resolve(values.prefs));
   if (!prefs.ok) fail(`cannot use ${values.prefs}:\n${prefs.errors.map((e) => `  ${e}`).join("\n")}`);
 
-  const all = discoverSources(REPO_ROOT);
+  const all = discoverSources(REPO_ROOT, timeout);
   const sources = values.source ? all.filter((s) => s.name === values.source) : all;
   if (sources.length === 0) {
     const found = all.length ? `installed: ${all.map((s) => s.name).join(", ")}` : "none installed under .agents/skills/*/cli";

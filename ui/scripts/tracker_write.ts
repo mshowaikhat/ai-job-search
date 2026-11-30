@@ -24,7 +24,8 @@ export const OPTIONAL_FIELDS = [
 export type TrackerFields = Partial<Record<(typeof OPTIONAL_FIELDS)[number], string>>;
 
 export interface TrackedJob {
-  id: string;
+  // tools/job_key.py's make_key: the seen_jobs.json key.
+  upstreamKey: string;
   company: string | null;
   title: string;
   url: string;
@@ -108,10 +109,10 @@ function withSeenEntry(text: string | null, job: TrackedJob, fields: TrackerFiel
   }
   const seen: Record<string, Record<string, unknown>> = doc && typeof doc === "object" && "seen" in doc ? doc.seen : doc;
   const url = job.url.replace(/\/+$/, "");
-  const known = job.id in seen || Object.values(seen).some((e) => typeof e.url === "string" && e.url.replace(/\/+$/, "") === url);
+  const known = job.upstreamKey in seen || Object.values(seen).some((e) => typeof e.url === "string" && e.url.replace(/\/+$/, "") === url);
   if (known && text !== null) return text;
   // The job-scraper SKILL.md Step 4 entry shape. The DB holds no fit band.
-  seen[job.id] = {
+  seen[job.upstreamKey] = {
     title: job.title,
     company: job.company,
     url: job.url,

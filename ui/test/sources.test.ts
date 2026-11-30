@@ -2,7 +2,12 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { open, sourceRuns } from "../server/db/index.ts";
+import { parsePreferences, type Preferences } from "../server/prefs.ts";
+import { refreshSource } from "../server/refresh.ts";
 import { discoverSources, parseSearchOutput } from "../server/sources.ts";
+
+const NO_FILTERS = (parsePreferences({}) as { ok: true; prefs: Preferences }).prefs;
 
 // The shape ats-search's `search --format json` prints.
 const OUTPUT = {
@@ -64,6 +69,23 @@ test("every .agents/skills/*/cli/src/cli.ts is a source named after its skill", 
     mkdirSync(join(root, ".agents", "skills", "notes"), { recursive: true });
     expect(discoverSources(root).map((s) => s.name)).toEqual(["ats-search", "linkedin-search"]);
     expect(discoverSources(join(root, "nowhere"))).toEqual([]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a source that hangs is killed at the timeout and its run recorded as an error", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ksa-sources-"));
+  try {
+    const cli = join(root, ".agents", "skills", "stuck", "cli", "src");
+    mkdirSync(cli, { recursive: true });
+    writeFileSync(join(cli, "cli.ts"), "await Bun.sleep(60_000);\n");
+    const store = open(":memory:");
+    const started = Date.now();
+    const report = await refreshSource(store, discoverSources(root, 0.5)[0]!, NO_FILTERS);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(report).toMatchObject({ outcome: "error", error: "timed out after 0.5s", needsAttention: true });
+    expect(sourceRuns(store, "stuck")).toMatchObject([{ outcome: "error", error: "timed out after 0.5s" }]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
