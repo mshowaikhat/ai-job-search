@@ -35,8 +35,8 @@ function Empty({ icon, title, body, children }: { icon: IconName; title: string;
       aria-labelledby="empty-title"
       className="mx-auto mt-2 flex w-full max-w-xl flex-col items-center gap-2 rounded-section border border-glass-edge bg-surface px-8 py-12 text-center shadow-card md:mt-14"
     >
-      <span className="mb-2 grid size-16 place-items-center rounded-item bg-accent-soft text-accent-solid">
-        <Icon name={icon} size={30} />
+      <span className="mb-3 flex text-accent-solid">
+        <Icon name={icon} size={44} />
       </span>
       <h2 id="empty-title" className="text-xl font-semibold text-balance">
         {title}
