@@ -12,7 +12,7 @@ import {
 import { formatNumber, formatRelative, pluralForm, type Lang } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import type { MessageKey } from "../messages/en.ts";
-import { BAR, OUTLINE, PRIMARY, ROUND, TINTED, toaster, useAct } from "./actions.ts";
+import { BAR, OUTLINE, PRIMARY, ROUND, toaster, useAct } from "./actions.ts";
 import { GlassIconButton } from "./glass.tsx";
 import { Icon, type IconName } from "./icons.tsx";
 import { Empty, Loading, Unreachable } from "./states.tsx";
@@ -21,6 +21,8 @@ import { Empty, Loading, Unreachable } from "./states.tsx";
 // min-w-0: a grid item is otherwise as wide as its longest unbroken line, and a long link would widen the column.
 const CARD = "min-w-0 rounded-group border border-border bg-surface";
 const HEADING = "text-section font-semibold";
+// One column grid for followed and suggested cards, so the two sections line up and a row of suggestions fills it.
+const GRID = "grid gap-4 md:grid-cols-2 xl:grid-cols-3";
 
 type Health = Followed["health"];
 // What a card shows about how a company is being read. `checking` is a check of it under way right now.
@@ -108,7 +110,7 @@ export function CompaniesBody({ status }: { status: Status | null }) {
     <div className="flex flex-col gap-14">
       <section aria-labelledby="following-title" className="flex flex-col gap-4">
         <Summary companies={companies.data} />
-        <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <ul className={GRID}>
           {companies.data.map((c) => (
             <CompanyCard key={c.name} company={c} checking={now.has(c.name)} />
           ))}
@@ -338,7 +340,7 @@ function LinkDialog({ company: c, open, onOpenChange }: { company: Followed; ope
               className={FIELD}
             />
           </Field>
-          <Button type="submit" disabled={!link.trim()} focusableWhenDisabled pendingAnnouncement={t("action.pending")} className={`${PRIMARY} ${UNAVAILABLE}`}>
+          <Button type="submit" disabled={!link.trim()} focusableWhenDisabled pendingAnnouncement={t("action.pending")} className={`${PRIMARY} ${WAITING}`}>
             {t("companies.link.submit")}
           </Button>
         </form>
@@ -348,8 +350,12 @@ function LinkDialog({ company: c, open, onOpenChange }: { company: Followed; ope
 }
 
 const FIELD = "min-h-13 w-full rounded-field border border-border-strong bg-surface px-4 text-body placeholder:text-text-muted";
-// Unavailable, the filled button keeps its shape and fades, so it reads as the same action waiting for input.
+// Unavailable while a check of its company runs, an outlined button keeps its shape and fades.
 const UNAVAILABLE = "data-disabled:opacity-35";
+// The sheet's filled button, until there is something to send: the quiet fill with muted words, so it reads as
+// waiting for input rather than broken. A hairline inside keeps its shape where the dark sheet is the fill's own grey.
+// It stays focusable next to the field it waits on.
+const WAITING = "data-disabled:bg-fill data-disabled:text-text-muted data-disabled:inset-ring data-disabled:inset-ring-border data-disabled:hover:opacity-100";
 
 // The glass sheet a company dialog sits in: a sheet on phones, a centred dialog on wide screens.
 function SheetFrame({ title, children }: { title: string; children: ReactNode }) {
@@ -432,7 +438,7 @@ export function AddCompany({ look }: { look: "bar" | "glass" | "primary" }) {
             />
           </Field>
           {/* Unavailable until there is something to add, and still reachable by Tab next to the field it waits on. */}
-          <Button type="submit" disabled={!name.trim()} focusableWhenDisabled pendingAnnouncement={t("action.pending")} className={`${PRIMARY} ${UNAVAILABLE}`}>
+          <Button type="submit" disabled={!name.trim()} focusableWhenDisabled pendingAnnouncement={t("action.pending")} className={`${PRIMARY} ${WAITING}`}>
             {t("companies.add.submit")}
           </Button>
         </form>
@@ -444,7 +450,7 @@ export function AddCompany({ look }: { look: "bar" | "glass" | "primary" }) {
 // Cards at their real size while the server answers, so nothing jumps when they arrive.
 function SkeletonCards({ count, small = false }: { count: number; small?: boolean }) {
   return (
-    <ul aria-hidden="true" data-slot="skeleton" className={`late-appear grid gap-4 ${small ? GRID_SMALL : "md:grid-cols-2 xl:grid-cols-3"}`}>
+    <ul aria-hidden="true" data-slot="skeleton" className={`late-appear ${GRID}`}>
       {Array.from({ length: count }, (_, i) => (
         <li key={i} className={`${CARD} flex flex-col gap-5 p-5`}>
           <span className="flex items-center gap-3.5">
@@ -464,8 +470,6 @@ function SkeletonCards({ count, small = false }: { count: number; small?: boolea
     </ul>
   );
 }
-
-const GRID_SMALL = "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4";
 
 // Companies worth following, as smaller cards. Until asked for, a line says what they would be, beside the button that
 // finds them.
@@ -498,15 +502,15 @@ function Suggested({ auto }: { auto: boolean }) {
       {!list && !(auto && suggestions.isFetching) && (
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3 px-1">
           <p className="max-w-120 text-pretty text-text-muted">{t("companies.suggest.body")}</p>
-          <Button data-row data-action="suggest" onClick={onSuggest} pendingAnnouncement={t("action.pending")} className={TINTED}>
+          <Button data-row data-action="suggest" onClick={onSuggest} pendingAnnouncement={t("action.pending")} className={OUTLINE}>
             {t("companies.suggest")}
           </Button>
         </div>
       )}
-      {suggestions.isFetching && !list && <SkeletonCards count={4} small />}
+      {suggestions.isFetching && !list && <SkeletonCards count={3} small />}
       {list?.length === 0 && <p className="px-1 text-text-muted">{t("companies.suggest.none")}</p>}
       {/* The list is on the page before it has cards, so a screen reader hears them arrive. */}
-      <ul aria-live="polite" data-slot="suggestions" className={list?.length ? `grid gap-4 ${GRID_SMALL}` : ""}>
+      <ul aria-live="polite" data-slot="suggestions" className={list?.length ? GRID : ""}>
         {list?.map((s) => (
           <SuggestionCard key={s.name} suggestion={s} followed={followed.includes(s.name)} onFollow={() => onFollow(s)} />
         ))}
@@ -545,7 +549,7 @@ function SuggestionCard({ suggestion: s, followed, onFollow }: { suggestion: Com
         disabled={followed}
         focusableWhenDisabled
         pendingAnnouncement={t("action.pending")}
-        className={`${TINTED} mt-auto self-start data-disabled:bg-transparent data-disabled:text-save-text`}
+        className={`${OUTLINE} mt-auto self-start data-disabled:border-transparent data-disabled:text-save-text`}
       >
         {followed && <Icon name="check" size={18} />}
         {t(followed ? "companies.follow.done" : "companies.follow")}

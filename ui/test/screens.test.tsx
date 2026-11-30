@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { refreshView, RefreshStatus } from "../src/components/Refresh.tsx";
 import { ScreenBody, type Loaded } from "../src/components/Screens.tsx";
-import { COMPANIES_KEY, type Followed, type Status } from "../src/lib/api.ts";
+import { COMPANIES_KEY, SUGGESTIONS_KEY, type Followed, type Status } from "../src/lib/api.ts";
 import { pluralForm, type Lang } from "../src/lib/format.ts";
 import { LangProvider } from "../src/lib/i18n.tsx";
 import { ar } from "../src/messages/ar.ts";
@@ -89,6 +89,25 @@ for (const lang of ["en", "ar"] as const) {
       expect(html).toContain('data-action="add-company"');
       expect(html).toContain(m["companies.suggested"]);
       expect(html).toContain('data-slot="suggestions"');
+    });
+
+    test("a suggestion counts the jobs that match in the grammatical number of that count", () => {
+      const client = new QueryClient();
+      client.setQueryData(COMPANIES_KEY, []);
+      const suggestion = (name: string, matches: number) => ({ name, careersUrl: null, open: 4, matches, checkedAt: "2026-12-01T00:00:00Z" });
+      client.setQueryData(SUGGESTIONS_KEY, [suggestion("One Co", 1), suggestion("Two Co", 2), suggestion("Five Co", 5)]);
+      const html = renderToStaticMarkup(
+        <QueryClientProvider client={client}>
+          <LangProvider initial={lang}>
+            <ScreenBody id="companies" {...ready(null)} go={go} />
+          </LangProvider>
+        </QueryClientProvider>,
+      );
+      for (const n of [1, 2, 5]) expect(html).toContain(m[`companies.suggestion.matches.${pluralForm(n, lang)}`].replace("{n}", String(n)));
+      if (lang === "en") {
+        expect(html).toContain("1 job matches your search");
+        expect(html).toContain("2 jobs match your search");
+      }
     });
 
     test("a screen waiting on the server says so instead of an empty state that may be untrue", () => {
