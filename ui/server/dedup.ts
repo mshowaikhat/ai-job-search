@@ -1,11 +1,133 @@
 // Duplicate detection. Certain duplicates merge automatically; likely ones are
-// put to the user once.
+// put to the user once, and the answer is kept in duplicate_pairs.
+import type { Job } from "./db/index.ts";
+import { isArabic, places, tokens } from "./text.ts";
 
-// Drops the fragment, utm_* parameters and a trailing slash. Throws on a URL
-// that does not parse.
+const TRACKING = /^(utm_.*|gclid|fbclid|msclkid|trk|refid|trackingid|gh_src|lever-source.*|lever-origin)$/i;
+// LinkedIn adds these to job links from search, feeds and email.
+const LINKEDIN_NOISE = /^(currentjobid|trkinfo|ebp|lipi|licu|recommendedflavor|position|pagenum|originalsubdomain|original_referer|alternatechannel)$/i;
+const isLinkedIn = (host: string) => /(^|\.)linkedin\.com$/.test(host);
+
+// The URL with tracking parameters, the fragment and a trailing slash removed,
+// the host lowercased and the remaining parameters sorted. Idempotent. Throws
+// on a URL that does not parse.
 export function cleanUrl(raw: string): string {
   const url = new URL(raw.trim());
-  url.hash = "";
-  for (const key of [...url.searchParams.keys()]) if (/^utm_/i.test(key)) url.searchParams.delete(key);
-  return url.toString().replace(/\/+$/, "");
+  const params = [...url.searchParams]
+    .filter(([key]) => !TRACKING.test(key) && !(isLinkedIn(url.hostname) && LINKEDIN_NOISE.test(key)))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const query = new URLSearchParams(params).toString();
+  return `${url.origin}${url.pathname.replace(/\/+$/, "")}${query ? `?${query}` : ""}`;
+}
+
+// How each vendor puts its own job ID in a URL. IDs that are only unique
+// within one employer carry the employer's tenant name.
+const VENDORS: readonly { vendor: string; host: RegExp; id: (url: URL) => string | null | undefined }[] = [
+  {
+    vendor: "linkedin",
+    host: /(^|\.)linkedin\.com$/,
+    id: (u) => /\/jobs\/view\/(?:[^/]*-)?(\d+)\/?$/.exec(u.pathname)?.[1] ?? u.searchParams.get("currentJobId")?.match(/^\d+$/)?.[0],
+  },
+  { vendor: "greenhouse", host: /(^|\.)greenhouse\.io$/, id: (u) => /\/jobs\/(\d+)/.exec(u.pathname)?.[1] ?? u.searchParams.get("gh_jid") },
+  { vendor: "workable", host: /(^|\.)workable\.com$/, id: (u) => /\/j\/([0-9a-f]{6,})/i.exec(u.pathname)?.[1]?.toUpperCase() },
+  { vendor: "lever", host: /(^|\.)lever\.co$/, id: (u) => /^\/[^/]+\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/i.exec(u.pathname)?.[1]?.toLowerCase() },
+  { vendor: "smartrecruiters", host: /(^|\.)smartrecruiters\.com$/, id: (u) => /^\/[^/]+\/(\d+)/.exec(u.pathname)?.[1] },
+  {
+    vendor: "pinpoint",
+    host: /^[a-z0-9-]+\.pinpointhq\.com$/,
+    id: (u) => {
+      const id = /\/(?:postings|jobs)\/([0-9a-z-]+)/i.exec(u.pathname)?.[1];
+      return id && `${u.hostname.split(".")[0]}/${id.toLowerCase()}`;
+    },
+  },
+  {
+    vendor: "successfactors",
+    host: /(^|\.)(successfactors|sapsf)\.(com|eu)$/,
+    id: (u) => {
+      const company = u.searchParams.get("company");
+      const req = u.searchParams.get("career_job_req_id") ?? u.searchParams.get("jobId");
+      return company && req && `${company.toLowerCase()}/${req}`;
+    },
+  },
+  // A Greenhouse board embedded in the employer's own careers page.
+  { vendor: "greenhouse", host: /./, id: (u) => u.searchParams.get("gh_jid")?.match(/^\d+$/)?.[0] },
+];
+
+// `vendor:id` when the URL carries a job board's own ID, else `url:<cleanUrl>`.
+// Two jobs are the same posting exactly when their keys are equal.
+export function certainKey(job: Pick<Job, "url">): string {
+  const url = new URL(job.url.trim());
+  for (const { vendor, host, id } of VENDORS) {
+    if (!host.test(url.hostname)) continue;
+    const found = id(url);
+    if (found) return `${vendor}:${found}`;
+  }
+  return `url:${cleanUrl(job.url)}`;
+}
+
+export type Pair = readonly [string, string];
+export interface CompanyAlias {
+  company: string;
+  alias: string;
+}
+export type DedupJob = Pick<Job, "id" | "url" | "company" | "title" | "location">;
+
+// Dice coefficient over normalised title token sets. Order does not matter
+// ("Analyst, Data" = "Data Analyst"), and at 0.75 a title of two or three
+// words may gain one word ("Senior Data Analyst" ~ "Data Analyst") while one
+// different word in a short title is enough to tell jobs apart
+// ("Data Analyst" vs "Data Engineer" is 0.5).
+const SIMILAR_TITLE = 0.75;
+
+function dice(a: string, b: string): number {
+  const x = new Set(tokens(a));
+  const y = new Set(tokens(b));
+  if (x.size === 0 || y.size === 0) return 0;
+  let shared = 0;
+  for (const t of x) if (y.has(t)) shared++;
+  return (2 * shared) / (x.size + y.size);
+}
+
+function sameLocation(a: string | null, b: string | null): boolean {
+  if (!a || !b) return false;
+  const pa = places(a);
+  const pb = places(b);
+  if (pa.size && pb.size) return [...pa].some((p) => pb.has(p));
+  return tokens(a).join(" ") === tokens(b).join(" ");
+}
+
+// Same-script titles must be similar. An Arabic and an English title cannot be
+// compared word by word, so the pair is likely when the location matches too;
+// the AI check during scoring decides it.
+function likely(a: DedupJob, b: DedupJob): boolean {
+  if (isArabic(a.title) === isArabic(b.title)) return dice(a.title, b.title) >= SIMILAR_TITLE;
+  return sameLocation(a.location, b.location);
+}
+
+// Pairs [a, b] (a < b) at the same company, after aliases, that may be one
+// posting. Certain duplicates and pairs the user already answered are left out.
+export function likelyDuplicates(jobs: readonly DedupJob[], aliases: readonly CompanyAlias[], answered: readonly Pair[] = []): Pair[] {
+  const name = (text: string) => tokens(text).join(" ");
+  const canonical = new Map(aliases.map(({ company, alias }) => [name(alias), name(company)]));
+  const byCompany = new Map<string, DedupJob[]>();
+  for (const job of jobs) {
+    if (!job.company) continue;
+    const key = canonical.get(name(job.company)) ?? name(job.company);
+    const group = byCompany.get(key);
+    if (group) group.push(job);
+    else byCompany.set(key, [job]);
+  }
+  const done = new Set(answered.map(([a, b]) => `${a}\n${b}`));
+  const keys = new Map(jobs.map((job) => [job.id, certainKey(job)]));
+  const pairs: Pair[] = [];
+  for (const group of byCompany.values()) {
+    for (let i = 0; i < group.length; i++) {
+      for (let j = i + 1; j < group.length; j++) {
+        const [a, b] = group[i]!.id < group[j]!.id ? [group[i]!, group[j]!] : [group[j]!, group[i]!];
+        if (done.has(`${a.id}\n${b.id}`) || keys.get(a.id) === keys.get(b.id)) continue;
+        if (likely(a, b)) pairs.push([a.id, b.id]);
+      }
+    }
+  }
+  return pairs.sort(([a1, b1], [a2, b2]) => (a1 === a2 ? (b1 < b2 ? -1 : 1) : a1 < a2 ? -1 : 1));
 }

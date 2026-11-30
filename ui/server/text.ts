@@ -33,11 +33,12 @@ export function containsPhrase(text: string, phrase: string): boolean {
   return false;
 }
 
-export const isArabic = (text: string): boolean => {
-  const letters = text.match(/\p{L}/gu) ?? [];
-  const arabic = text.match(/\p{Script=Arabic}/gu) ?? [];
-  return arabic.length * 2 > letters.length;
-};
+// Mostly Arabic letters, so "محلل بيانات SQL" counts as Arabic.
+export function isArabic(text: string): boolean {
+  const letters = text.match(/\p{L}/gu)?.length ?? 0;
+  const arabic = text.match(/(?=\p{L})\p{Script=Arabic}/gu)?.length ?? 0;
+  return arabic * 2 > letters;
+}
 
 // Canonical place -> how postings write it. Lets "Riyadh" match "الرياض".
 const PLACES: Record<string, readonly string[]> = {

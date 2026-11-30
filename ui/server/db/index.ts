@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeDrafted, type TrackerFields } from "../../scripts/tracker_write.ts";
-import { cleanUrl } from "../dedup.ts";
+import { cleanUrl, type Pair } from "../dedup.ts";
 import { makeKey } from "./job_key.ts";
 
 const SCHEMA_VERSION = 1;
@@ -189,4 +189,22 @@ function move(store: Store, id: string, to: Target, effect: () => void): void {
     // Inside the transaction: a failed file write rolls the status back.
     effect();
   })();
+}
+
+export type DuplicateAnswer = "same" | "different";
+
+export function answeredPairs({ db }: Store): Pair[] {
+  return db
+    .query<{ a: string; b: string }, []>("SELECT job_a AS a, job_b AS b FROM duplicate_pairs WHERE answer IS NOT NULL")
+    .all()
+    .map(({ a, b }) => [a, b] as const);
+}
+
+// Records the user's "Same job?" answer. A later answer replaces an earlier one.
+export function answerPair({ db }: Store, x: string, y: string, answer: DuplicateAnswer): void {
+  const [a, b] = x < y ? [x, y] : [y, x];
+  db.query(
+    `INSERT INTO duplicate_pairs (job_a, job_b, answer, answered_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT (job_a, job_b) DO UPDATE SET answer = excluded.answer, answered_at = excluded.answered_at`,
+  ).run(a, b, answer, now());
 }
