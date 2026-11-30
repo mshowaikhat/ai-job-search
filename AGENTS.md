@@ -1,5 +1,5 @@
 ---
-framework_version: 1.0.1
+framework_version: 1.0.2
 ---
 
 # Agent Guidelines: AI Job Search
@@ -15,5 +15,6 @@ To prevent duplication and configuration drift across different AI agent framewo
 2. **Canonical Workflow Specifications:**
    - The step-by-step instructions and triggers for tasks (setup, scrape, rank, apply, upskill, interview) are defined in the [.claude/](.claude/) directory (specifically under `.claude/skills/` and `.claude/commands/`).
    - Do not duplicate these rules or specifications. Treat `.claude/` files as the single source of truth.
+   - OpenCode loads the profile, the commands and the subagents through [opencode.json](opencode.json) and [.opencode/agents/](.opencode/agents/), both generated from `.claude/` by `python tools/opencode_sync.py`.
 3. **Portal Search Skills:**
    - Job-portal search CLIs are installed under `.agents/skills/` in the portable Agent Skills format (with a `SKILL.md` per portal). None ship with this repo: copy them in from [community-portals](https://github.com/ai-job-search-dev/community-portals). Codex and Antigravity discover these automatically; the `/scrape` workflow in [.claude/skills/job-scraper/](.claude/skills/job-scraper/) orchestrates them.
