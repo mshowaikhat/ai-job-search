@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
-import { followCompany, loadCompanies } from "./companies.ts";
+import { followCompany, isFollowed, loadCompanies } from "./companies.ts";
 import { inboxCount, lastCheck, open, setCompanySource, type Store } from "./db/index.ts";
 import type { Method } from "./discover/ats.ts";
 import { nextStep, type DiscoverStart, type Discovery } from "./discover/discover.ts";
@@ -180,9 +180,11 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
 
   app.post("/refresh", (c) => c.json<RefreshRun>(startRefresh(), 202));
 
+  // A company already followed is never suggested, whatever finds the suggestions.
   app.get("/suggestions", async (c) => {
-    followed();
-    return c.json<CompanySuggestion[]>(await deps.suggest(ws, prefs()));
+    const following = followed();
+    const found = await deps.suggest(ws, prefs());
+    return c.json<CompanySuggestion[]>(found.filter((s) => !isFollowed(s, following)));
   });
 
   // Body: { query: "<company name or careers link>", name?: "<what to call a link>" }. Discovery finds how to

@@ -151,6 +151,16 @@ test("suggestions come back without the English evidence line", async () => {
   expect(body[0]).not.toHaveProperty("evidence");
 });
 
+test("a company already followed is never suggested, matched by name or by careers link", async () => {
+  // The fake finder suggests Sample Bank (careers.example.org), مثال القابضة and Example Logistics, as a finder that
+  // ignores the follow list would.
+  const { json } = setup({
+    followed: [{ name: "example logistics", careers_url: "https://jobs.example-logistics.com/careers" }, { name: "Bank Two", careers_url: "https://careers.example.org" }],
+  });
+  const { body } = await json<{ name: string }[]>("/suggestions");
+  expect(body.map((s) => s.name)).toEqual(["مثال القابضة"]);
+});
+
 test("a refresh streams each source's progress, then its end, and stores what it found", async () => {
   const slow: Source = { name: "company:Example Co", run: async () => ({ kind: "ok", postings: [fixtureJob(7), fixtureJob(8)] }) };
   const broken: Source = { name: "linkedin-search", run: async () => ({ kind: "error", message: "blocked" }) };

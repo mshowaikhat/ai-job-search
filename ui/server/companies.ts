@@ -106,6 +106,14 @@ export type Followed = { ok: true; company: Company; added: boolean } | { ok: fa
 
 const sameUrl = (a: string, b: string) => a.toLowerCase().replace(/\/+$/, "") === b.toLowerCase().replace(/\/+$/, "");
 
+// One company is followed when its board URL or any of its names matches.
+export function isFollowed(c: { name: string; aliases?: readonly string[]; careersUrl: string | null }, followed: readonly Company[]): boolean {
+  const mine = [c.name, ...(c.aliases ?? [])].map(nameKey);
+  return followed.some(
+    (f) => (c.careersUrl !== null && sameUrl(f.careersUrl, c.careersUrl)) || [f.name, ...f.aliases].some((n) => mine.includes(nameKey(n))),
+  );
+}
+
 // Adds a company to the follow list, keeping every entry already there as it is
 // written. A company already followed, by careers URL or by name, is returned
 // unchanged. With no name, the company is named after its careers host.
