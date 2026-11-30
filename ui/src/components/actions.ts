@@ -7,7 +7,7 @@ import type { MessageKey } from "../messages/en.ts";
 const ACTION = "inline-flex items-center justify-center gap-2 text-center text-balance data-pending:opacity-70 pressable";
 // Capsules belong to the floating bars; actions in content take the modest control corner.
 // The one filled action per view; a phone gives it the taller target.
-export const PRIMARY = `${ACTION} min-h-13 rounded-control bg-accent-solid px-6 py-2 text-body font-semibold text-on-accent hover:bg-accent-hover md:min-h-12`;
+export const PRIMARY = `${ACTION} min-h-13 rounded-control bg-accent-solid px-6 py-2 text-body font-semibold text-on-accent hover:opacity-85 md:min-h-12`;
 // The action inside a list row: small and tinted, so a column of them stays calm.
 export const TINTED = `${ACTION} min-h-11 rounded-control bg-accent-soft px-4 text-meta font-semibold text-accent-text hover:bg-accent-soft-hover`;
 // The one action on a content card when something needs doing: outlined, so a grid of cards keeps the view's one fill.

@@ -21,12 +21,13 @@ const glass = [["glass", "bg"], ["glass", "surface"]];
 const lens = glass.map((g) => ["lens", ...g]);
 
 export const PAIRS: readonly Pair[] = [
-  ...["text", "text-muted"].flatMap((fg) => text(fg, ...solids, ["fill"], ["fill-hover"], ["accent-soft"], ["accent-soft-hover"], ["hover", "bg"], ["hover", "surface"], ...glass, ["hover", ...glass[0]!])),
+  // Hover tints are translucent, so they are measured over what they sit on: the page, a card, the bar.
+  ...["text", "text-muted"].flatMap((fg) => text(fg, ...solids, ["fill"], ["fill-hover", "bg"], ["fill-hover", "surface"], ["accent-soft"], ["accent-soft-hover", "bg"], ["accent-soft-hover", ...glass[0]!], ["hover", "bg"], ["hover", "surface"], ...glass, ["hover", ...glass[0]!])),
   // Accent words: links, the plain action (also under its hover tint), the tinted row action, the current tab.
   ...text("accent-text", ...solids, ["accent-soft"], ["hover", "bg"], ["hover", "surface"], ...lens),
   ...text("text", ...lens, ["lens", "fill"]),
   ...["text", "text-muted"].flatMap((fg) => text(fg, ["glass-sheet", "scrim", "bg"], ["fill", "glass-sheet", "scrim", "bg"])),
-  ...text("on-accent", ["accent-solid"], ["accent-hover"]),
+  ...text("on-accent", ["accent-solid"]),
   ...STATUS.flatMap((s) => text(`${s}-text`, [`${s}-soft`], ...solids)),
   // A failed check in the bar, and each source's state in the glass popover that lists them.
   ...["danger-text", "save-text", "accent-text"].flatMap((fg) => text(fg, ...glass)),
@@ -125,7 +126,7 @@ export function measure(css: string): { rows: Row[]; outOfGamut: string[] } {
 
 // The accent is black and white: every accent role, in both themes, must point at a grey (OKLCH chroma under 0.01),
 // so a blue (or any hue) cannot come back as the accent.
-export const ACCENT_ROLES = ["accent-solid", "accent-hover", "accent-text", "accent-soft", "accent-soft-hover", "on-accent", "focus"];
+export const ACCENT_ROLES = ["accent-solid", "accent-text", "accent-soft", "accent-soft-hover", "on-accent", "focus"];
 const MAX_ACCENT_CHROMA = 0.01;
 
 export function chromaticAccents(css: string): string[] {
