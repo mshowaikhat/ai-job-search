@@ -1,7 +1,7 @@
 // Duplicate detection. Certain duplicates merge automatically; likely ones are
 // put to the user once, and the answer is kept in duplicate_pairs.
 import type { Job } from "./db/index.ts";
-import { isArabic, places, tokens } from "./text.ts";
+import { isArabic, nameKey, places, tokens } from "./text.ts";
 
 const TRACKING = /^(utm_.*|gclid|fbclid|msclkid|trk|refid|trackingid|gh_src|lever-source.*|lever-origin)$/i;
 // LinkedIn adds these to job links from search, feeds and email.
@@ -105,7 +105,7 @@ function sameLocation(a: string | null, b: string | null): boolean {
   const pa = places(a);
   const pb = places(b);
   if (pa.size && pb.size) return [...pa].some((p) => pb.has(p));
-  return tokens(a).join(" ") === tokens(b).join(" ");
+  return nameKey(a) === nameKey(b);
 }
 
 // Same-script titles must be similar. An Arabic and an English title cannot be
@@ -129,12 +129,11 @@ function board(key: string): string | null {
 // posting. Certain duplicates, two postings from one employer board and pairs
 // the user already answered are left out.
 export function likelyDuplicates(jobs: readonly DedupJob[], aliases: readonly CompanyAlias[], answered: readonly Pair[] = []): Pair[] {
-  const name = (text: string) => tokens(text).join(" ");
-  const canonical = new Map(aliases.map(({ company, alias }) => [name(alias), name(company)]));
+  const canonical = new Map(aliases.map(({ company, alias }) => [nameKey(alias), nameKey(company)]));
   const byCompany = new Map<string, DedupJob[]>();
   for (const job of jobs) {
     if (!job.company) continue;
-    const key = canonical.get(name(job.company)) ?? name(job.company);
+    const key = canonical.get(nameKey(job.company)) ?? nameKey(job.company);
     const group = byCompany.get(key);
     if (group) group.push(job);
     else byCompany.set(key, [job]);

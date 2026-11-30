@@ -1,7 +1,7 @@
 [
   { "name": "Tamara", "aliases": ["تمارا"], "careers_url": "https://job-boards.eu.greenhouse.io/tamara" },
   { "name": "Careem", "careers_url": "https://job-boards.greenhouse.io/careem" },
-  { "name": "Lucid", "aliases": ["Lucid Motors"], "careers_url": "https://job-boards.greenhouse.io/lucidmotors" },
+  { "name": "Lucid", "aliases": ["Lucid Motors", "Lucid Motors Middle East"], "careers_url": "https://job-boards.greenhouse.io/lucidmotors" },
   { "name": "Foodics", "careers_url": "https://apply.workable.com/foodics/" },
   { "name": "Salla", "careers_url": "https://apply.workable.com/salla/" },
   { "name": "Mozn", "careers_url": "https://apply.workable.com/mozn-ai/" },

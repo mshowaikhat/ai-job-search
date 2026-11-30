@@ -1,10 +1,13 @@
 // The job sources a refresh runs: every portal CLI installed under
-// .agents/skills/*/cli, each run as `search` over the whole window.
+// .agents/skills/*/cli, each run as `search` over the whole window, and
+// linkedin-search only when the user opted in.
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import type { Company } from "./companies.ts";
 import type { JobInput } from "./db/index.ts";
 import { portalKey } from "./dedup.ts";
-import { EMPLOYMENT_TYPES, type EmploymentType } from "./prefs.ts";
+import { LINKEDIN, linkedinSource } from "./linkedin.ts";
+import { EMPLOYMENT_TYPES, type EmploymentType, type LinkedInSettings } from "./prefs.ts";
 import type { Source, SourceResult } from "./refresh.ts";
 
 type Obj = Record<string, unknown>;
@@ -111,14 +114,25 @@ function portalSource(name: string, cli: string, root: string, timeoutS: number)
   return { name, run: ({ days }) => runSearch(name, cli, ["-q", "", "--jobage", String(days)], root, timeoutS) };
 }
 
+export interface SourceOptions {
+  linkedin: LinkedInSettings;
+  // The followed companies LinkedIn is searched for.
+  followed: readonly Company[];
+  timeoutS?: number;
+}
+
 // One source per `.agents/skills/<name>/cli/src/cli.ts` under `root`, named
-// after its skill, in name order.
-export function discoverSources(root: string, timeoutS = DEFAULT_TIMEOUT_S): Source[] {
+// after its skill, in name order. linkedin-search is left out unless enabled.
+export function discoverSources(root: string, { linkedin, followed, timeoutS = DEFAULT_TIMEOUT_S }: SourceOptions): Source[] {
   const skills = join(root, ".agents", "skills");
   if (!existsSync(skills)) return [];
   return readdirSync(skills, { withFileTypes: true })
     .filter((d) => d.isDirectory() && existsSync(join(skills, d.name, "cli", "src", "cli.ts")))
     .map((d) => d.name)
+    .filter((name) => name !== LINKEDIN || linkedin.enabled)
     .sort()
-    .map((name) => portalSource(name, join(skills, name, "cli", "src", "cli.ts"), root, timeoutS));
+    .map((name) => {
+      const cli = join(skills, name, "cli", "src", "cli.ts");
+      return name === LINKEDIN ? linkedinSource(cli, root, timeoutS, linkedin, followed) : portalSource(name, cli, root, timeoutS);
+    });
 }

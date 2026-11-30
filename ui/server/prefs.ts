@@ -14,6 +14,17 @@ export interface Salary {
   period: Period;
 }
 
+export interface LinkedInSettings {
+  // Off until the user opts in: LinkedIn's terms and robots.txt disallow the /jobs-guest/ pages the portal reads.
+  enabled: boolean;
+  // Also search LinkedIn for each followed company. Read only while `enabled`.
+  followedCompanies: boolean;
+  // Each keyword is searched in each location. With none, each location's newest postings are read.
+  keywords: string[];
+  // LinkedIn place strings.
+  locations: string[];
+}
+
 export interface Preferences {
   salaryMin?: Salary;
   // An empty `allowed` list allows every place; `remote` says whether remote jobs pass.
@@ -21,6 +32,7 @@ export interface Preferences {
   // Empty allows every type.
   employmentTypes: EmploymentType[];
   excludeTitleTerms: string[];
+  linkedin: LinkedInSettings;
 }
 
 export type ParsedPreferences = { ok: true; prefs: Preferences } | { ok: false; errors: string[] };
@@ -31,6 +43,12 @@ const defaults = (): Preferences => ({
   locations: { allowed: [], remote: true },
   employmentTypes: [],
   excludeTitleTerms: [],
+  linkedin: {
+    enabled: false,
+    followedCompanies: true,
+    keywords: [],
+    locations: ["Riyadh, Saudi Arabia", "Jeddah, Saudi Arabia", "Dammam, Saudi Arabia"],
+  },
 });
 
 type Obj = Record<string, unknown>;
@@ -80,7 +98,7 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
   if (!isObject(raw)) return { ok: false, errors: ["preferences must be a JSON object"] };
   const errors: string[] = [];
   const prefs = defaults();
-  rejectUnknown(raw, ["salaryMin", "locations", "employmentTypes", "excludeTitleTerms"], "", errors);
+  rejectUnknown(raw, ["salaryMin", "locations", "employmentTypes", "excludeTitleTerms", "linkedin"], "", errors);
 
   if (raw.salaryMin != null) {
     const min = salary(raw.salaryMin, errors);
@@ -107,7 +125,27 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
   if (raw.excludeTitleTerms !== undefined) {
     prefs.excludeTitleTerms = strings(raw.excludeTitleTerms, "excludeTitleTerms", errors);
   }
+  if (raw.linkedin !== undefined) linkedin(raw.linkedin, prefs.linkedin, errors);
   return errors.length ? { ok: false, errors } : { ok: true, prefs };
+}
+
+function linkedin(v: unknown, into: LinkedInSettings, errors: string[]): void {
+  if (!isObject(v)) {
+    errors.push("linkedin must be an object with enabled, followedCompanies, keywords and locations");
+    return;
+  }
+  rejectUnknown(v, ["enabled", "followedCompanies", "keywords", "locations"], "linkedin.", errors);
+  for (const key of ["enabled", "followedCompanies"] as const) {
+    if (v[key] === undefined) continue;
+    if (typeof v[key] === "boolean") into[key] = v[key];
+    else errors.push(`linkedin.${key} must be true or false, got ${JSON.stringify(v[key])}`);
+  }
+  if (v.keywords !== undefined) into.keywords = strings(v.keywords, "linkedin.keywords", errors);
+  if (v.locations !== undefined) {
+    const locations = strings(v.locations, "linkedin.locations", errors);
+    if (Array.isArray(v.locations) && v.locations.length === 0) errors.push("linkedin.locations must name at least one place");
+    else into.locations = locations;
+  }
 }
 
 // A missing file means no filtering.

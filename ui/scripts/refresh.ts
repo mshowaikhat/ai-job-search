@@ -1,11 +1,13 @@
-// bun run refresh [--days 7|14|30] [--source <name>] [--timeout <s>] [--db <path>] [--prefs <path>]
+// bun run refresh [--days 7|14|30] [--source <name>] [--timeout <s>] [--db <path>] [--prefs <path>] [--companies <path>]
 //
 // Runs every installed job source in turn, stores what each found, and prints
 // one summary line per source. Exits 1 only when every source errored.
 import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { loadCompanies } from "../server/companies.ts";
 import { open } from "../server/db/index.ts";
+import { LINKEDIN } from "../server/linkedin.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import { DAY_OVERRIDES, refreshSource, type DaysOverride, type RunReport } from "../server/refresh.ts";
 import { DEFAULT_TIMEOUT_S, discoverSources } from "../server/sources.ts";
@@ -35,6 +37,7 @@ async function main(): Promise<void> {
       timeout: { type: "string", default: String(DEFAULT_TIMEOUT_S) },
       db: { type: "string", default: join(REPO_ROOT, "profile", "jobs.db") },
       prefs: { type: "string", default: join(REPO_ROOT, "profile", "preferences.json") },
+      companies: { type: "string", default: join(REPO_ROOT, "profile", "followed_companies.json") },
     },
   });
   const days = values.days === undefined ? undefined : (Number(values.days) as DaysOverride);
@@ -46,7 +49,13 @@ async function main(): Promise<void> {
   const prefs = loadPreferences(resolve(values.prefs));
   if (!prefs.ok) fail(`cannot use ${values.prefs}:\n${prefs.errors.map((e) => `  ${e}`).join("\n")}`);
 
-  const all = discoverSources(REPO_ROOT, timeout);
+  const followed = loadCompanies(resolve(values.companies));
+  if (!followed.ok) fail(`cannot use ${values.companies}:\n${followed.errors.map((e) => `  ${e}`).join("\n")}`);
+  if (values.source === LINKEDIN && !prefs.prefs.linkedin.enabled) {
+    fail(`${LINKEDIN} is off: LinkedIn's terms and robots.txt disallow the pages it reads. To use it anyway, set "linkedin": { "enabled": true } in ${values.prefs}.`);
+  }
+
+  const all = discoverSources(REPO_ROOT, { linkedin: prefs.prefs.linkedin, followed: followed.companies, timeoutS: timeout });
   const sources = values.source ? all.filter((s) => s.name === values.source) : all;
   if (sources.length === 0) {
     const found = all.length ? `installed: ${all.map((s) => s.name).join(", ")}` : "none installed under .agents/skills/*/cli";

@@ -21,6 +21,10 @@ export function tokens(text: string): string[] {
     .map((t) => t.replace(/^و?ال(?=\p{L}{2})/u, ""));
 }
 
+// A company or place name reduced to its words, so "Saudi Awwal Bank" and
+// "saudi-awwal bank" are one name and "الشركة" matches "شركة".
+export const nameKey = (text: string): string => tokens(text).join(" ");
+
 // True when `phrase`'s tokens appear in `text`'s tokens, in order and adjacent.
 // Whole words only: "intern" does not match "Internal Auditor".
 export function containsPhrase(text: string, phrase: string): boolean {

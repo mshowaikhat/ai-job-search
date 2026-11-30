@@ -66,16 +66,18 @@ test("output that is not the search contract is an error, not an empty run", () 
   expect(parseSearchOutput("x", JSON.stringify({ meta: {} }))).toEqual({ kind: "error", message: "search JSON has no results list" });
 });
 
+const OPTIONS = { linkedin: NO_FILTERS.linkedin, followed: [] };
+
 test("every .agents/skills/*/cli/src/cli.ts is a source named after its skill", () => {
   const root = mkdtempSync(join(tmpdir(), "ksa-sources-"));
   try {
-    for (const skill of ["linkedin-search", "ats-search"]) {
+    for (const skill of ["jobindex-search", "ats-search"]) {
       mkdirSync(join(root, ".agents", "skills", skill, "cli", "src"), { recursive: true });
       writeFileSync(join(root, ".agents", "skills", skill, "cli", "src", "cli.ts"), "");
     }
     mkdirSync(join(root, ".agents", "skills", "notes"), { recursive: true });
-    expect(discoverSources(root).map((s) => s.name)).toEqual(["ats-search", "linkedin-search"]);
-    expect(discoverSources(join(root, "nowhere"))).toEqual([]);
+    expect(discoverSources(root, OPTIONS).map((s) => s.name)).toEqual(["ats-search", "jobindex-search"]);
+    expect(discoverSources(join(root, "nowhere"), OPTIONS)).toEqual([]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -89,7 +91,7 @@ test("a source that hangs is killed at the timeout and its run recorded as an er
     writeFileSync(join(cli, "cli.ts"), "await Bun.sleep(60_000);\n");
     const store = open(":memory:");
     const started = Date.now();
-    const report = await refreshSource(store, discoverSources(root, 0.5)[0]!, NO_FILTERS);
+    const report = await refreshSource(store, discoverSources(root, { ...OPTIONS, timeoutS: 0.5 })[0]!, NO_FILTERS);
     expect(Date.now() - started).toBeLessThan(10_000);
     expect(report).toMatchObject({ outcome: "error", error: "timed out after 0.5s", needsAttention: true });
     expect(sourceRuns(store, "stuck")).toMatchObject([{ outcome: "error", error: "timed out after 0.5s" }]);
