@@ -111,7 +111,7 @@ function Summary({ companies }: { companies: readonly Followed[] }) {
   const allWorking = parts.length === 1 && parts[0] === "working";
   return (
     <div className="flex min-h-11 flex-wrap items-baseline gap-x-6 gap-y-1 px-1">
-      <h2 id="following-title" className={HEADING}>
+      <h2 id="following-title" tabIndex={-1} className={`${HEADING} outline-none`}>
         {t(`companies.count.${pluralForm(companies.length, lang)}`).replace("{n}", formatNumber(companies.length, lang))}
       </h2>
       <p data-row className="flex flex-wrap gap-x-4 text-meta text-text-muted tabular-nums">
@@ -132,7 +132,7 @@ function Monogram({ name, small = false }: { name: string; small?: boolean }) {
   return (
     <span
       aria-hidden="true"
-      className={`flex shrink-0 items-center justify-center rounded-tile bg-fill font-semibold ${small ? "size-10 text-body" : "size-12 text-row"}`}
+      className={`flex shrink-0 items-center justify-center rounded-tile bg-fill leading-none font-semibold ${small ? "size-10 text-body" : "size-12 text-row"}`}
     >
       {[...name][0]}
     </span>
@@ -165,9 +165,9 @@ function CompanyCard({ company: c, checking }: { company: Followed; checking: bo
   const health = c.health;
   const shown: Shown = checking ? "checking" : health.state;
   const { icon, tone } = STATUS[shown];
-  // While it is being read, what the last read found is about to change, so the card says only that it is checking.
+  // While it is being read the facts of the last read stay, so nothing moves, and the action waits for the result.
   const action = checking ? undefined : ACTION[health.state];
-  const facts = checking ? [] : healthFacts(health, t, lang);
+  const facts = healthFacts(health, t, lang);
 
   return (
     <li data-row data-slot="company" data-health={shown} className={`${CARD} flex flex-col gap-5 p-5`}>
@@ -177,15 +177,18 @@ function CompanyCard({ company: c, checking }: { company: Followed; checking: bo
           <h3 id={`${id}-name`} className="text-row leading-(--lh-name) font-semibold break-words">
             <bdi>{c.name}</bdi>
           </h3>
-          <p className="text-meta wrap-anywhere text-text-muted">
-            <bdi dir="ltr">{readFromText(c)}</bdi>
+          {/* A link reads left to right in both languages; in Arabic it keeps to the page's start edge and is cut at its end. */}
+          <p dir="ltr" title={readFromText(c)} className="truncate text-meta text-text-muted rtl:text-end">
+            {readFromText(c)}
           </p>
         </div>
         <CompanyMenu company={c} onChangeLink={() => setLinkOpen(true)} />
       </div>
       <div className="flex flex-col gap-1">
-        <p data-slot="health" className={`flex items-center gap-2 text-body font-semibold ${tone}`}>
-          <Icon name={icon} size={18} />
+        <p data-slot="health" data-working={checking ? "" : undefined} className={`flex items-center gap-2 text-body font-semibold ${tone}`}>
+          <span data-spin={checking ? "" : undefined} className="inline-flex">
+            <Icon name={icon} size={18} />
+          </span>
           {t(`companies.health.${shown}`)}
         </p>
         {facts.length > 0 && (
@@ -219,10 +222,17 @@ function CompanyMenu({ company: c, onChangeLink }: { company: Followed; onChange
   const { t } = useLang();
   const act = useAct();
   const queries = useQueryClient();
+  // Opened or closed from the keyboard, the menu appears and leaves at once.
+  const [instant, setInstant] = useState(false);
   const onUnfollow = async () => {
     if (!(await act(() => unfollowCompany(c.name)))) return;
+    // The card and the menu that held focus are about to go; focus rests on the list's heading.
+    document.getElementById("following-title")?.focus();
     void queries.invalidateQueries();
+    // The one way back stays until it is used or dismissed.
     toaster(t("companies.unfollowed").replace("{name}", c.name), {
+      duration: Infinity,
+      cancel: { label: t("dialog.close") },
       action: {
         label: t("companies.undo"),
         onAction: async () => {
@@ -233,12 +243,13 @@ function CompanyMenu({ company: c, onChangeLink }: { company: Followed; onChange
     });
   };
   return (
-    <Menu>
+    <Menu onOpenChange={(_, details) => setInstant(details.source === "keyboard")}>
       <MenuTrigger data-action="company-menu" aria-label={t("companies.menu").replace("{name}", c.name)} className={`${ROUND} -me-2 -mt-1 bg-transparent hover:bg-hover`}>
         <Icon name="more" size={20} />
       </MenuTrigger>
       <MenuContent
         data-surface="menu"
+        data-instant={instant ? "" : undefined}
         side="bottom"
         align="end"
         sideOffset={4}
@@ -256,7 +267,9 @@ function CompanyMenu({ company: c, onChangeLink }: { company: Followed; onChange
   );
 }
 
-const MENU_ITEM = "flex min-h-11 cursor-default items-center rounded-control px-3 text-body outline-none data-highlighted:bg-hover";
+// The item under the pointer or the keyboard is inverted, as a system menu marks it, so it reads on any material.
+const MENU_ITEM =
+  "flex min-h-11 cursor-default items-center rounded-control px-3 text-body outline-none data-highlighted:bg-accent-solid data-highlighted:text-on-accent forced-colors:data-highlighted:outline-2";
 
 // A company's careers link, to fix or change. Saving reads the company from the new link at once.
 function LinkDialog({ company: c, open, onOpenChange }: { company: Followed; open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -266,8 +279,10 @@ function LinkDialog({ company: c, open, onOpenChange }: { company: Followed; ope
   const [link, setLink] = useState(c.careersUrl);
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const value = link.trim();
-    if (!value || !(await act(() => setCompanyLink(c.name, value)))) return;
+    const typed = link.trim();
+    // A link pasted without its scheme is still a link.
+    const value = /^https?:\/\//i.test(typed) ? typed : `https://${typed}`;
+    if (!typed || !(await act(() => setCompanyLink(c.name, value)))) return;
     onOpenChange(false);
     void queries.invalidateQueries();
     toaster(t("companies.link.saved").replace("{name}", c.name));
@@ -283,7 +298,6 @@ function LinkDialog({ company: c, open, onOpenChange }: { company: Followed; ope
             </FieldLabel>
             <Input
               required
-              type="url"
               inputMode="url"
               dir="ltr"
               autoComplete="url"
@@ -409,7 +423,11 @@ function SkeletonCards({ count, small = false }: { count: number; small?: boolea
               <span className="h-3 w-2/5 rounded-full bg-fill" />
             </span>
           </span>
-          <span className="h-3 w-1/2 rounded-full bg-fill" />
+          <span className="flex flex-col gap-2.5 py-1">
+            <span className="h-4 w-1/3 rounded-full bg-fill" />
+            <span className="h-3 w-1/2 rounded-full bg-fill" />
+          </span>
+          {!small && <span className="h-11 w-24 rounded-control bg-fill" />}
         </li>
       ))}
     </ul>

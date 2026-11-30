@@ -27,7 +27,7 @@ export const en = {
   "refresh.source.working": "Checking",
   "refresh.source.done": "Done",
   "refresh.source.failed": "Couldn’t read",
-  "status.problem": "Some couldn’t be read",
+  "status.problem": "Some pages failed",
   "inbox.title": "Inbox",
   "inbox.newCount": "{n} new",
   "inbox.refresh": "Refresh",

@@ -27,7 +27,7 @@ export function Empty({ title, body, children }: { title: string; body?: string;
 // outlasts a blink.
 function SkeletonRows() {
   return (
-    <ul aria-hidden="true" data-slot="skeleton" className={`${GROUP} late-appear`}>
+    <ul aria-hidden="true" data-slot="skeleton" className={`${GROUP} late-appear max-w-190`}>
       {[0, 1, 2].map((i) => (
         <li key={i} className={ROW}>
           <span className="size-11 shrink-0 rounded-tile bg-fill" />

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Toast, ToastAction, ToastRegion, ToastTitle } from "@ui-sdk/react/toast";
-import { TINTED } from "./components/actions.ts";
+import { Toast, ToastAction, ToastClose, ToastRegion, ToastTitle } from "@ui-sdk/react/toast";
+import { OUTLINE, ROUND } from "./components/actions.ts";
 import { toaster } from "./components/actions.ts";
 import { GlassIconLink } from "./components/glass.tsx";
 import { Icon } from "./components/icons.tsx";
@@ -157,10 +157,15 @@ export function App() {
       <div data-surface="bar" data-progressive="bottom" aria-hidden="true" className="progressive-bottom pointer-events-none fixed inset-x-0 bottom-0 z-5 h-34 md:hidden" />
 
       <ToastRegion toaster={toaster} side="bottom" align="end" shortcut={null} className="toast-region">
-        {() => (
-          <Toast data-surface="popover" className="toast glass flex min-h-14 items-center justify-between gap-4 rounded-group py-2 ps-5 pe-2 text-body font-medium">
-            <ToastTitle className="py-1" />
-            <ToastAction className={`${TINTED} empty:hidden`} />
+        {(item) => (
+          <Toast data-surface="popover" className="toast glass flex min-h-14 items-center gap-2 rounded-group py-2 ps-5 pe-2 text-body font-medium">
+            <ToastTitle className="me-auto py-1 pe-2" />
+            {item.action && <ToastAction className={OUTLINE} />}
+            {item.cancel && (
+              <ToastClose action={item.cancel.onCancel} aria-label={String(item.cancel.label)} className={`${ROUND} bg-transparent hover:bg-hover`}>
+                <Icon name="close" size={18} />
+              </ToastClose>
+            )}
           </Toast>
         )}
       </ToastRegion>
