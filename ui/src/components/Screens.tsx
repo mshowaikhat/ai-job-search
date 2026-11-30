@@ -3,7 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@ui-sdk/react/dialog";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
-import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import { addCompany, runRefresh, suggestCompanies, type CompanySuggestion, type Status } from "../lib/api.ts";
 import { formatRelative, type Lang } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
@@ -174,35 +174,33 @@ function LessEmpty() {
   return <Empty icon="less" title={t("less.empty.title")} body={t("less.empty.body")} />;
 }
 
-const LANGUAGES: readonly { lang: Lang; name: string }[] = [
-  { lang: "en", name: "English" },
-  { lang: "ar", name: "العربية" },
-];
+// Each name is written in its own language, so it reads the same whichever language the page is in.
+const ENDONYMS: Record<Lang, string> = { en: "English", ar: "العربية" };
+const LANGUAGES = (["en", "ar"] as const).map((value) => ({ value, label: <span lang={value}>{ENDONYMS[value]}</span> }));
+
+// GlassTabs sizes its items for dense UIs and greys its labels below 4.5:1 on the fill; these lift them to
+// 48px targets that may grow with the text, body-size text and the role tokens (DESIGN §5, §1).
+const TABS =
+  "!bg-fill max-w-full [&_[role=radio]]:!h-auto [&_[role=radio]]:min-h-12 [&_[role=radio]]:min-w-0 [&_[role=radio]]:!px-5 [&_[role=radio]]:!text-base [&_[role=radio]]:!whitespace-normal [&_[aria-checked=false]]:!text-text-muted [&_[aria-checked=true]]:!text-text";
 
 function SettingsBody() {
   const { t, lang, setLang } = useLang();
   return (
     <section className="w-full max-w-2xl rounded-section border border-glass-edge bg-surface p-2 shadow-card">
-      <Field data-row className="flex min-h-15 flex-wrap items-center justify-between gap-3 ps-4">
-        <FieldLabel className="text-base font-semibold">{t("settings.language")}</FieldLabel>
-        <SegmentedControl
+      <div data-row className="flex min-h-15 flex-wrap items-center justify-between gap-3 ps-4">
+        <span className="text-base font-semibold">
+          {t("settings.language")}
+        </span>
+        <GlassTabs
+          aria-label={t("settings.language")}
           value={lang}
-          onValueChange={(next) => next && setLang(next)}
-          className="relative isolate inline-flex rounded-full bg-fill p-1"
-        >
-          <SegmentedControlIndicator className="segment-indicator rounded-full bg-selected shadow-pill" />
-          {LANGUAGES.map((l) => (
-            <SegmentedControlItem
-              key={l.lang}
-              value={l.lang}
-              lang={l.lang}
-              className="relative min-h-12 rounded-full px-5 text-base font-medium text-text-muted data-checked:font-semibold data-checked:text-text"
-            >
-              {l.name}
-            </SegmentedControlItem>
-          ))}
-        </SegmentedControl>
-      </Field>
+          onValueChange={setLang}
+          options={LANGUAGES}
+          size="lg"
+          highlightClassName="bg-selected shadow-pill forced-colors:outline-2 forced-colors:outline-[Highlight]"
+          className={TABS}
+        />
+      </div>
     </section>
   );
 }

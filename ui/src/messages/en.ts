@@ -1,6 +1,5 @@
 export const en = {
   "nav.label": "Sections",
-  "lang.switch": "العربية",
   "api.notAvailable": "This isn't ready yet",
   "api.failed": "Something went wrong. Try again.",
   "action.pending": "Working on it",

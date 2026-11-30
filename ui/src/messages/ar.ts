@@ -2,7 +2,6 @@ import type { Messages } from "./en.ts";
 
 export const ar: Messages = {
   "nav.label": "الأقسام",
-  "lang.switch": "English",
   "api.notAvailable": "هذه الميزة غير جاهزة بعد",
   "api.failed": "حدث خطأ. حاول مرة أخرى.",
   "action.pending": "جارٍ التنفيذ",
