@@ -194,7 +194,7 @@ function CompanyCard({ company: c, checking }: { company: Followed; checking: bo
       <div className="flex items-start gap-3.5">
         <Monogram name={c.name} />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5 pt-0.5">
-          <h3 id={`${id}-name`} className="text-row leading-(--lh-name) font-semibold break-words">
+          <h3 id={`${id}-name`} className="text-row leading-(--lh-name) font-semibold text-balance break-words">
             <bdi>{c.name}</bdi>
           </h3>
           {/* A link reads left to right in both languages; in Arabic it keeps to the page's start edge and is cut at its end. */}
