@@ -56,6 +56,8 @@ SEARCH FLAGS
   --page <n>              1-indexed page of --limit results. Default 1.
   --limit, -n <n>         Cap results emitted.
   --format <fmt>          json (default) | table | plain.
+  --with-description      JSON only: keep each posting's description where the board's list carries it
+                          (Greenhouse, Workable, Pinpoint); null elsewhere, where detail fetches it.
 
 EXAMPLES
   bun run src/cli.ts search -q "engineer" --format table
@@ -65,7 +67,7 @@ EXAMPLES
 `
 
 const KNOWN_FLAGS: Record<string, Set<string>> = {
-  search: new Set(["query", "location", "jobage", "page", "limit", "format", "companies", "company", "help", "h"]),
+  search: new Set(["query", "location", "jobage", "page", "limit", "format", "companies", "company", "with-description", "help", "h"]),
   detail: new Set(["format", "help", "h"]),
 }
 
@@ -139,6 +141,7 @@ async function main(): Promise<number> {
       limit: intFlag(flags, "limit"),
       format: formatFlag(flags, ["json", "table", "plain"]),
       companies: loadCompanies(urls, stringFlag(flags, "companies")),
+      withDescription: flags.values.has("with-description"),
     })
   }
 
