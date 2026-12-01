@@ -46,10 +46,11 @@ const UNITS: readonly [Intl.RelativeTimeFormatUnit, number][] = [
   ["minute", 60_000],
 ];
 
-export function formatRelative(date: Date, now: Date, lang: Lang): string {
+// "2 hours ago", or with `style` "short", "2 hr ago".
+export function formatRelative(date: Date, now: Date, lang: Lang, style: Intl.RelativeTimeFormatStyle = "long"): string {
   const diff = date.getTime() - now.getTime();
   const [unit, ms] = UNITS.find(([, size]) => Math.abs(diff) >= size) ?? ["minute", 60_000];
-  return new Intl.RelativeTimeFormat(LOCALE[lang], { numeric: "auto" }).format(Math.round(diff / ms), unit);
+  return new Intl.RelativeTimeFormat(LOCALE[lang], { numeric: "auto", style }).format(Math.round(diff / ms), unit);
 }
 
 export function formatTime(date: Date, lang: Lang): string {

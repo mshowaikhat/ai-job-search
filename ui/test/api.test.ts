@@ -431,6 +431,16 @@ test("while a refresh runs, the last check is still the one that ended before it
   expect(Date.now() - Date.parse(after.lastRun!.at)).toBeLessThan(60_000);
 });
 
+test("after a check whose every read failed, okAt is still the check before it", async () => {
+  const fails: Source = { name: "company:Example Co", run: async () => ({ kind: "error", message: "timed out after 120s" }) };
+  const { app, json, post } = setup({ ranHoursAgo: 2 }, () => [fails]);
+  await events(app, (e) => e.type === "refresh" && e.run.finished !== null, () => post("/refresh"));
+  const { lastRun } = (await json<Status>("/status")).body;
+  expect(lastRun!.ok).toBe(false);
+  expect(Date.now() - Date.parse(lastRun!.at)).toBeLessThan(60_000);
+  expect(Date.now() - Date.parse(lastRun!.okAt!)).toBeGreaterThan(3_500_000);
+});
+
 test("a refresh asked for while one runs joins it, and one with every source failing ends not ok", async () => {
   let release = () => {};
   const gate = new Promise<void>((r) => (release = r));

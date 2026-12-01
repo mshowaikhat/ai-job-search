@@ -59,7 +59,8 @@ export type Status = {
   linkedin: boolean;
   // New jobs that passed the hard filters.
   newJobs: number;
-  lastRun: { at: string; ok: boolean } | null;
+  // The last check, and when a read last worked (null if none ever did).
+  lastRun: { at: string; ok: boolean; okAt: string | null } | null;
   // When the installed scheduled task runs next (ISO 8601); null when it is
   // not installed.
   nextRun: string | null;

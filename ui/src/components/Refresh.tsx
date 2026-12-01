@@ -3,8 +3,9 @@ import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-quer
 import { Button } from "@ui-sdk/react/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/react/popover";
 import { COMPANIES_KEY, getCompanies, runRefresh, STATUS_KEY, type Followed, type RefreshRun, type Status } from "../lib/api.ts";
-import { formatNumber, formatRelative, type Lang } from "../lib/format.ts";
+import { formatNumber, formatRelative, pluralForm, type Lang } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
+import { useScrollEdges } from "../lib/media.ts";
 import type { MessageKey } from "../messages/en.ts";
 import { BAR, OUTLINE, PRIMARY, useAct } from "./actions.ts";
 import { Icon } from "./icons.tsx";
@@ -87,10 +88,12 @@ export function refreshView(status: Status | null, failed: boolean, companies?: 
   if (!status) {
     const known = lastKnown();
     if (!known) return failed ? { kind: "unknown" } : { kind: "loading" };
-    return { kind: "idle", last: new Date(known.lastRun!.at), failed: [], problem: false, total: 0 };
+    const okAt = known.lastRun!.okAt === undefined ? known.lastRun!.at : known.lastRun!.okAt;
+    return { kind: "idle", last: okAt ? new Date(okAt) : null, failed: [], problem: false, total: 0 };
   }
   if (hasNoSources(status)) return { kind: "nothing" };
-  const last = status.lastRun ? new Date(status.lastRun.at) : null;
+  // "Checked" is when a read last worked: after a check whose every read failed, that is the check before it.
+  const last = status.lastRun?.okAt ? new Date(status.lastRun.okAt) : null;
   const run = status.refresh;
   if (run && !run.finished && run.sources.length) {
     const rows = sourceRows(run);
@@ -140,10 +143,12 @@ export function RefreshControl({ status, failed = false }: { status: Status | nu
   const said = useFinishedAnnouncement(status);
 
   if (view.kind === "loading") {
-    // A line the height of the words to come, not a control: nothing can be pressed yet.
+    // The button's outline and icon, with a line the height of its words to come: the bar keeps its shape when the
+    // status arrives, and nothing can be pressed yet.
     return (
-      <span data-slot="refresh-status" aria-hidden="true" className="flex min-h-12 items-center px-3">
-        <span className="late-appear h-3 w-35 rounded-full bg-fill" />
+      <span data-slot="refresh-status" aria-hidden="true" className="flex min-h-12 items-center gap-2.5 rounded-full px-3 text-text-muted inset-ring inset-ring-border xl:ps-3.5 xl:pe-4.5">
+        <Icon name="refresh" size={20} />
+        <span className="late-appear h-3 w-28 rounded-full bg-fill" />
       </span>
     );
   }
@@ -156,12 +161,16 @@ export function RefreshControl({ status, failed = false }: { status: Status | nu
   }
 
   const now = new Date();
-  const checked = view.kind !== "unknown" && view.last ? t("status.checked").replace("{when}", formatRelative(view.last, now, lang)) : t("refresh.checkNow");
   const running = view.kind === "running";
   const problem = view.kind === "idle" && view.problem;
+  const last = view.kind !== "unknown" ? view.last : null;
+  // With nothing ever read, a check that failed has not checked anything yet; with no check at all, pressing checks.
+  const checked = last ? t("status.checked").replace("{when}", formatRelative(last, now, lang)) : problem ? t("status.never") : t("refresh.checkNow");
+  // In a half-screen window the label drops "Checked" and shortens the time, so the failure keeps its words.
+  const short = last ? formatRelative(last, now, lang, "short") : checked;
   const failures = view.kind === "idle" ? view.failed.length : 0;
   const label = running ? count(t("refresh.running"), { done: view.done, total: view.rows.length }, lang) : checked;
-  const warning = problem ? (failures ? count(t("refresh.failed"), { n: failures }, lang) : t("refresh.someFailed")) : null;
+  const warning = problem ? (failures ? count(t(`refresh.failed.${pluralForm(failures, lang)}`), { n: failures }, lang) : t("refresh.someFailed")) : null;
   // The name says what pressing does, and holds the visible words so speech control finds it by what it shows.
   const name = running || problem ? `${t("refresh.showList")}. ${label}${warning ? `. ${warning}` : ""}` : `${t("refresh.action")}. ${label}`;
 
@@ -193,12 +202,19 @@ export function RefreshControl({ status, failed = false }: { status: Status | nu
         >
           {running ? <SpinningIcon size={20} /> : <Icon name="refresh" size={20} />}
           <span data-fact={running ? "progress" : "last"} className="min-w-0 truncate tabular-nums">
-            {label}
+            {running ? (
+              label
+            ) : (
+              <>
+                <span className="max-[56rem]:hidden">{label}</span>
+                <span className="min-[56rem]:hidden">{short}</span>
+              </>
+            )}
           </span>
           {warning && (
-            <span data-fact="failed" className="flex items-center gap-1.5 border-s border-border ps-2.5 text-danger-text">
+            <span data-fact="failed" className="flex shrink-0 items-center gap-1.5 border-s border-border ps-2.5 text-danger-text tabular-nums">
               <Icon name="warning" size={18} />
-              <span className="max-[56rem]:sr-only">{warning}</span>
+              <span>{warning}</span>
             </span>
           )}
         </PopoverTrigger>
@@ -262,8 +278,9 @@ function SourceList({ view, onAgain }: { view: RefreshView; onAgain: () => void 
   const { t, lang } = useLang();
   const act = useAct();
   const queries = useQueryClient();
-  // While a check runs, what needs a person comes first, then what is being read, so with sixty companies the list
-  // opens on what matters instead of on rows long done (found by the break scenarios).
+  // While a check runs the order is failed, checking, waiting, done: what needs a person comes first, then what is
+  // being read, so with sixty companies the list opens on what matters instead of on rows long done (found by the
+  // break scenarios). A row moves down as it finishes well.
   const rows = view.kind === "running" ? [...view.rows].sort((a, b) => ORDER[a.state] - ORDER[b.state]) : view.kind === "idle" ? view.failed : [];
   const title =
     view.kind === "running" ? count(t("refresh.running"), { done: view.done, total: view.rows.length }, lang)
@@ -271,13 +288,17 @@ function SourceList({ view, onAgain }: { view: RefreshView; onAgain: () => void 
     : view.kind === "idle" && view.problem ? t("refresh.listFailed")
     : t("refresh.starting");
   const offline = rows.length > 1 && rows.every((r) => r.state === "failed" && r.reason === "offline");
+  const edges = useScrollEdges<HTMLUListElement>("y");
   return (
     <>
-      <PopoverTitle className="shrink-0 px-5 pt-4 pb-2 text-meta font-medium text-text-muted tabular-nums">{title}</PopoverTitle>
-      {offline && <p data-slot="refresh-offline" className="shrink-0 px-5 pb-2 text-body text-text">{t("refresh.offline")}</p>}
+      {/* The button it opens from already says how far the check got and what failed, so the title names the list for
+          assistive technology only; while a check is starting, with no rows yet, it is the list's one line. */}
+      <PopoverTitle className={rows.length ? "sr-only" : "shrink-0 px-5 pt-4 pb-2 text-meta text-text-muted"}>{title}</PopoverTitle>
+      {offline && <p data-slot="refresh-offline" className="shrink-0 px-5 pt-4 pb-2 text-body text-text">{t("refresh.offline")}</p>}
       {rows.length > 0 && (
-        // Focusable, so a long list scrolls from the keyboard even while no row has a button.
-        <ul data-slot="refresh-sources" tabIndex={0} aria-label={title} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2">
+        // Focusable, so a long list scrolls from the keyboard even while no row has a button. Its ends fade where
+        // there is more to scroll to, so a row cut by the edge reads as more below, not as a broken row.
+        <ul ref={edges} data-slot="refresh-sources" tabIndex={0} aria-label={title} className={`scroll-fade min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2 ${offline ? "" : "pt-2"}`}>
           {rows.map((s) => {
             const icon = STATE_ICON[s.state];
             return (
@@ -294,14 +315,7 @@ function SourceList({ view, onAgain }: { view: RefreshView; onAgain: () => void 
                     {s.reason && <p className="text-meta text-text-muted">{t(REASON[s.reason])}</p>}
                     {view.kind === "idle" && (
                       <div className="flex flex-wrap items-center gap-2 pt-1">
-                        <Button
-                          data-action="source-retry"
-                          onClick={() => act(() => quietWhenListed(queries, () => runRefresh(s.company ?? undefined)))}
-                          pendingAnnouncement={t("action.pending")}
-                          className={`${OUTLINE} min-h-11`}
-                        >
-                          {t("state.retry")}
-                        </Button>
+                        {/* A gone page is fixed by a new link, so that comes first, as a button like Try again. */}
                         {s.company && (s.reason === "gone" || s.reason === null) && (
                           <a
                             href="/companies"
@@ -312,11 +326,19 @@ function SourceList({ view, onAgain }: { view: RefreshView; onAgain: () => void 
                               history.pushState(null, "", `/companies${location.search}`);
                               dispatchEvent(new PopStateEvent("popstate"));
                             }}
-                            className="inline-flex min-h-11 items-center rounded-control px-2 text-meta font-medium text-text underline underline-offset-4"
+                            className={OUTLINE}
                           >
                             {t("companies.fixLink")}
                           </a>
                         )}
+                        <Button
+                          data-action="source-retry"
+                          onClick={() => act(() => quietWhenListed(queries, () => runRefresh(s.company ?? undefined)))}
+                          pendingAnnouncement={t("action.pending")}
+                          className={OUTLINE}
+                        >
+                          {t("state.retry")}
+                        </Button>
                       </div>
                     )}
                   </>

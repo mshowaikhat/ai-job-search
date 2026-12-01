@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { reasonOf, refreshView, RefreshControl } from "../src/components/Refresh.tsx";
 import { ScreenBody, type Loaded } from "../src/components/Screens.tsx";
 import { COMPANIES_KEY, INBOX_KEY, SUGGESTIONS_KEY, TRACKER_KEY, type Application, type Followed, type InboxJob, type Status } from "../src/lib/api.ts";
-import { pluralForm, type Lang } from "../src/lib/format.ts";
+import { formatRelative, pluralForm, type Lang } from "../src/lib/format.ts";
 import { LangProvider } from "../src/lib/i18n.tsx";
 import { ar } from "../src/messages/ar.ts";
 import { en } from "../src/messages/en.ts";
@@ -133,7 +133,7 @@ for (const lang of ["en", "ar"] as const) {
       const first = render("inbox", lang, status({}));
       expect(first).toContain(m["inbox.refresh"]);
       expect(first).not.toContain(m["inbox.empty.more"]);
-      const checked = render("inbox", lang, status({ lastRun: { at: new Date().toISOString(), ok: true } }));
+      const checked = render("inbox", lang, status({ lastRun: { at: new Date().toISOString(), ok: true, okAt: new Date().toISOString() } }));
       expect(checked).toContain(m["inbox.empty.more"]);
       expect(checked).toContain('href="/companies"');
       expect(checked).not.toContain('data-action="refresh-first"');
@@ -149,7 +149,7 @@ for (const lang of ["en", "ar"] as const) {
         job({ title: "Senior Data Analyst", postedAt: new Date(Date.now() - 2 * day).toISOString(), seen: false, score: { score: 87, band: "strong", reasons: ["SQL"], gaps: [] } }),
         job({ title: "Product Analyst", fresh: false }),
       ];
-      const html = render("inbox", lang, status({ newJobs: 2, lastRun: { at: new Date().toISOString(), ok: true } }), undefined, jobs);
+      const html = render("inbox", lang, status({ newJobs: 2, lastRun: { at: new Date().toISOString(), ok: true, okAt: new Date().toISOString() } }), undefined, jobs);
       const rows = html.split("data-row-button").slice(1);
       expect(rows).toHaveLength(2);
       expect(rows[0]).toContain(words(m["inbox.posted"])[0]!);
@@ -204,7 +204,7 @@ for (const lang of ["en", "ar"] as const) {
     });
 
     test("while a check runs, an empty Inbox says it is checking, not that there is nothing", () => {
-      const running = status({ lastRun: { at: new Date().toISOString(), ok: true }, refresh: { id: 1, startedAt: new Date().toISOString(), finished: null, sources: [] } as never });
+      const running = status({ lastRun: { at: new Date().toISOString(), ok: true, okAt: new Date().toISOString() }, refresh: { id: 1, startedAt: new Date().toISOString(), finished: null, sources: [] } as never });
       const html = render("inbox", lang, running);
       expect(html).toContain(m["inbox.checking.title"]);
       expect(html).not.toContain(m["inbox.empty.title"]);
@@ -253,7 +253,7 @@ for (const lang of ["en", "ar"] as const) {
   describe(`refresh button (${lang})`, () => {
     const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
     const run = (sources: NonNullable<Status["refresh"]>["sources"], finished = false) =>
-      status({ lastRun: { at: hourAgo, ok: true }, refresh: { id: 1, startedAt: hourAgo, sources, finished: finished ? { at: hourAgo, ok: true, error: null } : null } });
+      status({ lastRun: { at: hourAgo, ok: true, okAt: hourAgo }, refresh: { id: 1, startedAt: hourAgo, sources, finished: finished ? { at: hourAgo, ok: true, error: null } : null } });
     const ok = { outcome: "ok" } as never;
     const error = (message: string) => ({ outcome: "error", error: message }) as never;
 
@@ -264,24 +264,37 @@ for (const lang of ["en", "ar"] as const) {
       // Out of reach with nothing remembered, it still offers to check, so Refresh is never buried.
       expect(renderStatus(lang, null, true)).toContain(m["refresh.checkNow"]);
       expect(renderStatus(lang, status({}))).toContain(m["refresh.checkNow"]);
-      const ran = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: true } }));
+      const ran = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: true, okAt: hourAgo } }));
       for (const part of words(m["status.checked"])) expect(ran).toContain(part);
       expect((ran.match(/<button/g) ?? []).length).toBe(1);
       expect(ran).toContain(m["refresh.action"]);
     });
 
     test("never names the next check: it lives in Settings", () => {
-      const html = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: true }, nextRun: new Date(Date.now() + 60_000).toISOString() }));
+      const html = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: true, okAt: hourAgo }, nextRun: new Date(Date.now() + 60_000).toISOString() }));
       expect(html).not.toContain(words(m["status.nextToday"])[0]!);
       expect(html).not.toContain(m["status.noSchedule"]);
     });
 
     test("a check that could not read every page says so with a word and an icon on the button", () => {
-      const html = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: false } }));
+      const html = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: false, okAt: null } }));
       expect(html).toContain('data-problem=""');
       expect(html).toContain(m["refresh.someFailed"]);
       const counted = renderStatus(lang, run([{ source: "company:Example Co", state: "done", report: ok }, { source: "company:Sample Health", state: "done", report: error("timed out after 120s") }], true));
-      expect(counted).toContain(m["refresh.failed"].replace("{n}", "1"));
+      expect(counted).toContain(m["refresh.failed.one"].replace("{n}", "1"));
+    });
+
+    test("after a check whose every read failed, the button says when a read last worked, and names what failed", () => {
+      const now = new Date().toISOString();
+      const html = renderStatus(lang, status({ lastRun: { at: now, ok: false, okAt: hourAgo }, refresh: { id: 1, startedAt: now, finished: { at: now, ok: true, error: null }, sources: [
+        { source: "company:Example Co", state: "done", report: error("timed out after 120s") },
+        { source: "company:Sample Health", state: "done", report: error("HTTP 410 gone") },
+      ] } }));
+      expect(html).toContain(m["status.checked"].replace("{when}", formatRelative(new Date(hourAgo), new Date(), lang)));
+      expect(html).not.toContain(formatRelative(new Date(), new Date(), lang));
+      expect(html).toContain(m[`refresh.failed.${pluralForm(2, lang)}`].replace("{n}", "2"));
+      // Nothing ever read: it has not checked yet, whatever the time of the failed check.
+      expect(renderStatus(lang, status({ lastRun: { at: now, ok: false, okAt: null } }))).toContain(m["status.never"]);
     });
 
     test("a running check counts its sources on the button, which opens their list", () => {
@@ -332,7 +345,7 @@ for (const lang of ["en", "ar"] as const) {
         { ...followed[0]!, health: { state: "cant_reach", checkedAt: new Date().toISOString(), lastReachedAt: null } },
         { ...followed[0]!, name: "Sample Health", health: { state: "working", openJobs: 2, checkedAt: new Date().toISOString() } },
       ];
-      const view = refreshView(status({ lastRun: { at: new Date().toISOString(), ok: false } }), false, companies);
+      const view = refreshView(status({ lastRun: { at: new Date().toISOString(), ok: false, okAt: null } }), false, companies);
       expect(view.kind === "idle" && view.failed.map((r) => r.name)).toEqual(["Example Co"]);
     });
   });

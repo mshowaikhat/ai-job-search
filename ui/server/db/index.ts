@@ -407,8 +407,12 @@ export function inboxCount({ db }: Store): number {
 }
 
 // When the last run finished, and whether every source's latest finished run is ok. `before` leaves out runs started
-// at or after it, so a check still under way does not stand in for the last one that ended.
-export function lastCheck({ db }: Store, before = "9999"): { at: string; ok: boolean } | null {
+// at or after it, so a check still under way does not stand in for the last one that ended. `okAt` is when a read last
+// worked, which is what "Checked 2 hours ago" means after a check whose every read failed.
+export function lastCheck({ db }: Store, before = "9999"): { at: string; ok: boolean; okAt: string | null } | null {
+  const okAt = db
+    .query<{ at: string | null }, [string]>(`SELECT max(finished_at) AS at FROM source_runs WHERE outcome = 'ok' AND finished_at IS NOT NULL AND started_at < ?`)
+    .get(before)!.at;
   const row = db
     .query<{ at: string | null; errors: number }, [string, string]>(
       `SELECT max(finished_at) AS at, count(*) FILTER (WHERE outcome = 'error') AS errors FROM source_runs r
@@ -416,7 +420,7 @@ export function lastCheck({ db }: Store, before = "9999"): { at: string; ok: boo
          AND id = (SELECT max(id) FROM source_runs WHERE source = r.source AND finished_at IS NOT NULL AND started_at < ?)`,
     )
     .get(before, before)!;
-  return row.at === null ? null : { at: row.at, ok: row.errors === 0 };
+  return row.at === null ? null : { at: row.at, ok: row.errors === 0, okAt };
 }
 
 // Oldest first.

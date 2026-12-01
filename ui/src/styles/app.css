@@ -116,6 +116,24 @@ body {
   }
 }
 
+/* A scrolling list fades out at an end with more to scroll to (useScrollEdges marks the ends), so the row the edge
+   cuts reads as more to come. Only the mask's alpha counts, so any opaque colour does. */
+.scroll-fade {
+  --fade: 2.5rem;
+}
+
+.scroll-fade[data-more-end] {
+  mask-image: linear-gradient(to bottom, currentcolor calc(100% - var(--fade)), transparent);
+}
+
+.scroll-fade[data-more-start] {
+  mask-image: linear-gradient(to bottom, transparent, currentcolor var(--fade));
+}
+
+.scroll-fade[data-more-start][data-more-end] {
+  mask-image: linear-gradient(to bottom, transparent, currentcolor var(--fade), currentcolor calc(100% - var(--fade)), transparent);
+}
+
 /* Shown only when a wait outlasts a blink, so a fast answer never flashes "Loading". Opacity only. */
 @utility late-appear {
   animation: appear var(--dur-fast) var(--ease-out) var(--delay-late) both;
