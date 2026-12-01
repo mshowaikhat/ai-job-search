@@ -105,7 +105,7 @@ export function ScoreNext({ scoring }: { scoring: Status["scoring"] }) {
 }
 
 // Choosing the AI happens in Settings, so Set up scoring goes there (no model is ever picked for the user).
-function ChooseAi({ label }: { label: string }) {
+export function ChooseAi({ label, look = OUTLINE }: { label: string; look?: string }) {
   return (
     <a
       href="/settings"
@@ -117,7 +117,7 @@ function ChooseAi({ label }: { label: string }) {
         history.pushState(null, "", `/settings${location.search}`);
         dispatchEvent(new PopStateEvent("popstate"));
       }}
-      className={OUTLINE}
+      className={look}
     >
       {label}
     </a>

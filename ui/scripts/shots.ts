@@ -36,6 +36,9 @@ const EXTRA_SHOTS = [
   // Settings: a save under way, a save that failed, an update running and one that failed, and the models a runtime
   // lists with its free ones marked, and scoring with nothing chosen.
   "flow-settings-not-chosen", "flow-settings-saving", "flow-settings-save-failed", "flow-settings-update-running", "flow-settings-update-failed", "flow-settings-models",
+  // "Less of this": the turned-down rules opened, a rule being edited, the Inbox nudge, and the states before any rule
+  // (skips waiting with an AI chosen or not, proposing under way, proposing failed).
+  "less-normal-rejected", "flow-less-edit", "flow-less-nudge", "flow-less-ready", "flow-less-not-chosen", "flow-less-proposing", "flow-less-failed",
   "tracker-large-scrolled", "flow-tracker-drag", "flow-tracker-keyboard", "flow-tracker-end", "flow-tracker-end-picked", "flow-tracker-menu",
   // The Refresh list under stress (DESIGN: break it): one company, sixty with long names in both scripts, every read
   // failing, a second check started from the open list, and no network.
@@ -173,6 +176,16 @@ const SAVE_JS = `JSON.stringify((() => { const b = document.querySelector("[data
   return { disabled: !!b?.matches("[data-disabled], :disabled"), filled: !!b && getComputedStyle(b).backgroundColor === getComputedStyle(document.documentElement).color }; })())`;
 type SaveLook = { disabled: boolean; filled: boolean };
 const MENU_ITEMS_JS =`JSON.stringify(document.querySelectorAll('[data-surface="menu"] [role="menuitem"]').length)`;
+// "Less of this": which rule lists show, whether any words talk in points (DESIGN: a strength, never "Lower by N
+// points"), the one line saying rules never hide a job, each approved rule's switch and three-step strength, and the
+// buttons and links the page offers.
+const LESS_JS = `JSON.stringify((() => { const main = document.querySelector("main"); const shown = (e) => e.getClientRects().length > 0;
+  const approved = [...main.querySelectorAll("li[data-state=approved]")];
+  return { lists: [...main.querySelectorAll("[data-rules]")].filter(shown).map((e) => e.dataset.rules), points: /\\bpoints?\\b|نقاط|نقطة/i.test(main.innerText),
+    lead: main.querySelectorAll("[data-slot=less-lead]").length, approved: approved.length,
+    controls: approved.filter((li) => li.querySelector("[role=switch]") && li.querySelectorAll("[role=radiogroup] [role=radio]").length === 3).length,
+    actions: [...main.querySelectorAll("button, a[href]")].filter(shown).length, line: main.querySelector("[data-slot=less-line]")?.dataset.state ?? null }; })())`;
+type LessLook = { lists: string[]; points: boolean; lead: number; approved: number; controls: number; actions: number; line: string | null };
 const SOLID_JS = `JSON.stringify([...document.body.querySelectorAll("*")]
   .filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden")
   .flatMap((e) => {
@@ -482,6 +495,41 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             await ab("screenshot", join(SHOTS_DIR, `${scrolled}.png`));
             shots++;
           }
+          if (screen.id === "less" && scenario !== "loading" && scenario !== "error") {
+            const look = await evalJson<LessLook>(ab, LESS_JS);
+            const listed = scenario !== "empty";
+            // Turned-down rules start folded away; to review comes first, then the rules in use.
+            const want = listed
+              ? JSON.stringify(look.lists) === '["proposed","approved"]' && look.lead === 1 && look.approved > 0 && look.controls === look.approved
+              : look.actions > 0 && look.lists.length === 0;
+            if (!want || look.points) {
+              problems.push({ where: name, rule: "less", detail: `gave ${JSON.stringify(look)}; expected ${listed ? "to review then in use, one lead line, a switch and three strengths on every rule in use" : "a next step as a button"}, and no points` });
+            }
+            if (scenario === "normal") {
+              const opened = `less-normal-rejected-${lang}-${theme}-${viewport.width}`;
+              await ab("click", 'main [data-action="show-rejected"]');
+              await ab("wait", '[data-rules="rejected"] li');
+              await evalJson(ab, SETTLED_JS);
+              const after = await evalJson<LessLook>(ab, LESS_JS);
+              if (JSON.stringify(after.lists) !== '["proposed","approved","rejected"]') problems.push({ where: opened, rule: "less", detail: `opened the turned-down rules and gave ${JSON.stringify(after.lists)}` });
+              problems.push(...(await checkPage(ab, opened)));
+              await ab("screenshot", join(SHOTS_DIR, `${opened}.png`));
+              shots++;
+              // Editing a rule to review: its phrase and what it matches, in plain words.
+              const edit = `flow-less-edit-${lang}-${theme}-${viewport.width}`;
+              await ab("scroll", "up", "2000");
+              await ab("click", '[data-rules="proposed"] [data-action="edit-rule"]');
+              await ab("wait", '[data-surface="sheet"] input');
+              await evalJson(ab, SETTLED_JS);
+              const fields = await evalJson<number>(ab, `JSON.stringify(document.querySelectorAll('[data-surface="sheet"] input').length)`);
+              if (fields !== 4) problems.push({ where: edit, rule: "less-edit", detail: `the edit sheet has ${fields} fields; expected the phrase, title words, companies and places` });
+              problems.push(...(await checkPage(ab, edit)));
+              await ab("screenshot", join(SHOTS_DIR, `${edit}.png`));
+              shots++;
+              await ab("press", "Escape");
+              await evalJson(ab, SETTLED_JS);
+            }
+          }
           if (screen.id === "tracker" && scenario === "large") {
             // Long names in every column, scrolled so cards pass under the floating bars and their blur.
             const scrolled = `tracker-large-scrolled-${lang}-${theme}-${viewport.width}`;
@@ -611,6 +659,30 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           return out.models === 3 && out.free === 2 && out.note && out.picked === 0 && out.save ? null : `gave ${JSON.stringify(out)}; expected OpenCode's 3 models, 2 marked free with the note, none picked and Save waiting`;
         });
       }
+
+      // "Less of this" before any rule. Each shot checks what the line or empty state offers.
+      const lessShot = async (shot: string, url: string, ready: string, want: (l: LessLook) => boolean, expect: string, click?: string) => {
+        const where = `flow-less-${shot}-${lang}-${theme}-${viewport.width}`;
+        await ab("open", url);
+        if (click) {
+          await ab("wait", click);
+          await ab("click", click);
+        }
+        await ab("wait", ready);
+        await evalJson(ab, SETTLED_JS);
+        const look = await evalJson<LessLook>(ab, LESS_JS);
+        if (!want(look) || look.points) problems.push({ where, rule: "less", detail: `gave ${JSON.stringify(look)}; expected ${expect}` });
+        problems.push(...(await checkPage(ab, where)));
+        await ab("screenshot", join(SHOTS_DIR, `${where}.png`));
+        shots++;
+      };
+      // The nudge sits in the Inbox, where the skips are, as one line with its one button.
+      await lessShot("nudge", `${servers.less.ready(lang)}/?lang=${lang}`, '[data-slot="less-line"][data-state="nudge"] [data-action="propose"]', (l) => l.line === "nudge", "the nudge line in the Inbox");
+      const propose = 'main [data-action="propose"]';
+      await lessShot("ready", `${servers.less.ready(lang)}/less?lang=${lang}`, propose, (l) => l.actions === 1, "no rules yet, with Suggest rules as its one button");
+      await lessShot("not-chosen", `${servers.less.notChosen}/less?lang=${lang}`, 'main [data-action="choose-ai"]', (l) => l.actions === 1, "no rules yet, with Set up scoring and no model chosen for the user");
+      await lessShot("proposing", `${servers.less.hang}/less?lang=${lang}`, '[data-slot="less-running"]', (l) => l.actions === 0, "the AI at work, with nothing to press", propose);
+      await lessShot("failed", `${servers.less.fail}/less?lang=${lang}`, 'main [data-state="error"] [data-action="propose"]', (l) => l.actions === 1, "a failure in words with Try again", propose);
 
       // On Companies the card being read says so, and Refresh opens the list of sources over the cards: the one
       // read is done, the other still being read.

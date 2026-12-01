@@ -16,7 +16,7 @@ import { dayAhead, formatDate, formatTime, type Lang } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { applyTextSize, storedTextSize, TEXT_SIZES, type TextSize } from "../lib/textSize.ts";
 import type { MessageKey } from "../messages/en.ts";
-import { OUTLINE, PRIMARY } from "./actions.ts";
+import { OUTLINE, PRIMARY, SEGMENTED, SEGMENTED_LENS } from "./actions.ts";
 import { Icon } from "./icons.tsx";
 import { SpinningIcon } from "./Refresh.tsx";
 import { FIELD, WAITING } from "./sheet.tsx";
@@ -28,16 +28,8 @@ const LANGUAGES = (["en", "ar"] as const).map((value) => ({ value, label: <span 
 // Product names stay in Latin script in either language.
 const RUNTIME_NAMES: Record<Runtime, string> = { claude: "Claude Code", opencode: "OpenCode" };
 
-// GlassTabs sizes its items for dense UIs, sets them semibold (DESIGN keeps semibold for two things) and adds its own
-// focus ring; these give 40px targets that grow with the text, body-size text, role-token colours and the app's focus
-// outline. Its track stays the translucent tint it ships with (the text colour thinly over the card), with a hairline
-// edge, so it reads as the bar's glass control rather than a flat grey slab.
-const TABS =
-  "!bg-hover inset-ring inset-ring-border max-w-full flex-wrap [&_[role=radio]]:!h-auto [&_[role=radio]]:min-h-10 [&_[role=radio]]:min-w-0 [&_[role=radio]]:!px-4.5 [&_[role=radio]]:!text-body [&_[role=radio]]:!font-medium [&_[role=radio]]:!whitespace-normal [&_[role=radio]]:focus-visible:!ring-0 [&_[aria-checked=false]]:!text-text-muted [&_[aria-checked=true]]:!text-text";
-const LENS = "bg-lens shadow-lens forced-colors:outline-2 forced-colors:outline-[Highlight]";
-
 function Tabs<T extends string>({ label, value, options, onChange }: { label: string; value: T | null; options: readonly { value: T; label: ReactNode }[]; onChange: (v: T) => void }) {
-  return <GlassTabs aria-label={label} value={value} onValueChange={onChange} options={options} size="lg" highlightClassName={LENS} className={TABS} />;
+  return <GlassTabs aria-label={label} value={value} onValueChange={onChange} options={options} size="lg" highlightClassName={SEGMENTED_LENS} className={SEGMENTED} />;
 }
 
 // One row of a group: its label at the start and its control at the end, wrapping under the label when the window

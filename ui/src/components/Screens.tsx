@@ -5,6 +5,7 @@ import type { ScreenId } from "../screens.ts";
 import { PRIMARY } from "./actions.ts";
 import { CompaniesBody } from "./Companies.tsx";
 import { InboxList, SkeletonJobs } from "./Inbox.tsx";
+import { LessBody } from "./Less.tsx";
 import { hasNoSources, isRunning, lastCheckMissed, RefreshButton } from "./Refresh.tsx";
 import { SettingsBody } from "./Settings.tsx";
 import { Empty, Loading, Unreachable } from "./states.tsx";
@@ -29,7 +30,7 @@ export function ScreenBody({ id, ...props }: Props & { id: ScreenId }) {
     case "companies":
       return <CompaniesBody status={props.status} />;
     case "less":
-      return <LessEmpty {...props} />;
+      return <LessBody {...props} />;
     case "settings":
       return <SettingsBody status={props.status} />;
   }
@@ -74,15 +75,4 @@ function InboxBody({ status, pending, failed, retry, go }: Props) {
     </Empty>
   );
   return status ? <InboxList status={status} empty={empty} /> : empty;
-}
-
-function LessEmpty({ go }: Props) {
-  const { t } = useLang();
-  return (
-    <Empty title={t("less.empty.title")} body={t("less.empty.body")}>
-      <a href="/" onClick={(e) => go(e, "/")} className={PRIMARY}>
-        {t("less.empty.action")}
-      </a>
-    </Empty>
-  );
 }

@@ -18,6 +18,7 @@ import { groups, keyAction, nextAfter, type Triage } from "../lib/triage.ts";
 import type { MessageKey } from "../messages/en.ts";
 import { OUTLINE, PRIMARY, toaster, useAct } from "./actions.ts";
 import { Icon } from "./icons.tsx";
+import { LessNudge } from "./Less.tsx";
 import { ScoreNext, ScoringLine } from "./Scoring.tsx";
 import { FIELD, SheetFrame, SUBMIT, WAITING } from "./sheet.tsx";
 import { Loading, Unreachable } from "./states.tsx";
@@ -221,6 +222,7 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
   const list = (
     <div className="@container/list flex flex-col gap-3">
       <ScoringLine scoring={status.scoring} besideJob={!onePane} />
+      <LessNudge status={status} />
       <div ref={listRef} className="flex flex-col gap-3">
         {[
         { key: "fresh", label: t("inbox.group.fresh"), list: fresh },

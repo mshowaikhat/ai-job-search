@@ -17,6 +17,15 @@ export const BAR = `${ACTION} min-h-12 min-w-12 rounded-full px-3 text-body font
 // A round control inside a sheet header.
 export const ROUND = "inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-fill text-text hover:bg-fill-hover pressable";
 
+// GlassTabs sizes its items for dense UIs, sets them semibold (DESIGN keeps semibold for two things) and adds its own
+// focus ring; these give 40px targets that grow with the text, body-size text, role-token colours and the app's focus
+// outline. Its track stays the translucent tint it ships with (the text colour thinly over the card), with a hairline
+// edge, so it reads as the bar's glass control rather than a flat grey slab. One look for every segmented control.
+export const SEGMENTED =
+  "!bg-hover inset-ring inset-ring-border max-w-full flex-wrap [&_[role=radio]]:!h-auto [&_[role=radio]]:min-h-10 [&_[role=radio]]:min-w-0 [&_[role=radio]]:!px-4.5 [&_[role=radio]]:!text-body [&_[role=radio]]:!font-medium [&_[role=radio]]:!whitespace-normal [&_[role=radio]]:focus-visible:!ring-0 [&_[aria-checked=false]]:!text-text-muted [&_[aria-checked=true]]:!text-text";
+// The sliding lens under the chosen segment.
+export const SEGMENTED_LENS = "bg-lens shadow-lens forced-colors:outline-2 forced-colors:outline-[Highlight]";
+
 export const toaster = createToaster();
 
 // The errors a person can act on get their own words; the rest say "try again".

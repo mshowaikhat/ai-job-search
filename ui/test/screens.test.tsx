@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { reasonOf, refreshView, RefreshControl } from "../src/components/Refresh.tsx";
 import { ScreenBody, type Loaded } from "../src/components/Screens.tsx";
-import { COMPANIES_KEY, INBOX_KEY, SUGGESTIONS_KEY, TRACKER_KEY, type Application, type Followed, type InboxJob, type Status } from "../src/lib/api.ts";
+import { COMPANIES_KEY, INBOX_KEY, RULES_KEY, SUGGESTIONS_KEY, TRACKER_KEY, type Application, type Followed, type InboxJob, type Status } from "../src/lib/api.ts";
 import { formatRelative, pluralForm, type Lang } from "../src/lib/format.ts";
 import { LangProvider } from "../src/lib/i18n.tsx";
 import { ar } from "../src/messages/ar.ts";
@@ -15,12 +15,13 @@ const MESSAGES = { en, ar };
 const go = () => {};
 const ready = (status: Status | null): Loaded => ({ status, pending: false, failed: false, retry: () => {} });
 // `companies` is what the follow list query already holds; without it the query is still loading. `inbox` is the
-// Inbox list and `tracker` the Tracker's applications, each empty unless given.
+// Inbox list and `tracker` the Tracker's applications, each empty unless given. No "Less of this" rules yet.
 const render = (id: ScreenId, lang: Lang, loaded: Status | null | Loaded = null, companies?: Followed[], inbox: InboxJob[] = [], tracker: Application[] = []) => {
   const client = new QueryClient();
   if (companies) client.setQueryData(COMPANIES_KEY, companies);
   client.setQueryData(INBOX_KEY, inbox);
   client.setQueryData(TRACKER_KEY, tracker);
+  client.setQueryData(RULES_KEY, []);
   const props = loaded !== null && "pending" in loaded ? loaded : ready(loaded);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
@@ -285,12 +286,11 @@ for (const lang of ["en", "ar"] as const) {
       expect(render("inbox", lang, status({ followedCompanies: 0, linkedin: true }))).toContain(m["inbox.refresh"]);
     });
 
-    test("Tracker and Less of this point back to Inbox", () => {
-      for (const id of ["tracker", "less"] as const) {
-        const html = render(id, lang);
-        expect(html).toContain('href="/"');
-        expect(html).toContain(m[`${id}.empty.body`]);
-      }
+    // Less of this has its own tests in less_screen.test.tsx.
+    test("Tracker points back to Inbox", () => {
+      const html = render("tracker", lang);
+      expect(html).toContain('href="/"');
+      expect(html).toContain(m["tracker.empty.body"]);
     });
 
     test("Tracker shows a column per stage in pipeline order, and a quiet application says how long it has waited", () => {
