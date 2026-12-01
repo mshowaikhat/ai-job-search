@@ -1,7 +1,7 @@
 // The Tracker board: every application in job_search_tracker.csv, in one column per stage, pipeline order from the
 // inline-start edge. A card moves by dragging it, by keyboard (board.ts), or from the menu a click opens; each move
 // writes the CSV row through the server. Applications quiet for 30 days say so in a line of text.
-import { useId, useMemo, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useId, useLayoutEffect, useMemo, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TransferLists, TransferMessage } from "@ui-sdk/core";
 import { Button } from "@ui-sdk/react/button";
@@ -73,7 +73,7 @@ export function TrackerBody({ go }: { go: Go }) {
         <div aria-hidden="true" data-slot="board-outline" className={`${BOARD} max-lg:hidden`}>
           {STAGES.map((s) => (
             <div key={s} className="flex flex-col gap-2.5">
-              <ColumnHeading stage={s} count={0} />
+              <ColumnHeading stage={s} />
               <p data-row className="flex min-h-24 items-center justify-center rounded-group border border-dashed border-border-strong px-4 text-center text-meta text-text-muted">
                 {t(`tracker.none.${s}`)}
               </p>
@@ -86,41 +86,52 @@ export function TrackerBody({ go }: { go: Go }) {
   return <Board apps={tracker.data} />;
 }
 
-function ColumnHeading({ stage, count, id }: { stage: Stage; count: number; id?: string }) {
+function ColumnHeading({ stage, count, id }: { stage: Stage; count?: number; id?: string }) {
   const { t, lang } = useLang();
   return (
     <h2 id={id} className="flex min-h-9 items-center gap-2 px-1 text-row font-semibold">
       {t(`tracker.stage.${stage}`)}
-      <span className="font-medium text-text-muted tabular-nums">{formatNumber(count, lang)}</span>
+      {count !== undefined && <span className="font-medium text-text-muted tabular-nums">{formatNumber(count, lang)}</span>}
     </h2>
   );
 }
 
 type Asking = { app: Application; lists: TransferLists };
 
-// The release half of a drag (DESIGN §2, layout spring): when the pointer lets go, the card glides from where its copy
-// was to its place, instead of jumping there. Tracking stays 1:1 (createTransfer moves the copy); keyboard moves and
-// reduced motion land at once. A new press on a settling card stops the glide, so it can be caught.
+// The release half of a drag (DESIGN §2, layout spring, 0.35s): when the pointer lets go, the card glides from where
+// its copy was to the place it keeps, instead of jumping there. Tracking stays 1:1 (createTransfer moves the copy);
+// keyboard moves and reduced motion land at once. A new press on a settling card stops the glide, so it can be caught.
+const SETTLE_MS = 350;
+let settling: { key: string; from: { x: number; y: number } } | null = null;
+
+function settle() {
+  const s = settling;
+  settling = null;
+  const placed = s && document.querySelector<HTMLElement>(`[data-slot="board-card"][data-key="${s.key}"]`);
+  if (!s || !placed) return;
+  const to = placed.getBoundingClientRect();
+  const ease = getComputedStyle(document.documentElement).getPropertyValue("--ease-out").trim();
+  // Applied before the browser paints the card in its new place, and held there until it starts, so it never flashes.
+  placed.animate([{ translate: `${s.from.x - to.left}px ${s.from.y - to.top}px`, scale: "1.02" }, { translate: "0 0", scale: "1" }], {
+    duration: SETTLE_MS,
+    easing: ease || "ease-out",
+    fill: "backwards",
+  });
+}
+
 function settleOnRelease(event: ReactPointerEvent<HTMLDivElement>) {
   const card = (event.target as Element).closest<HTMLElement>('[data-slot="board-card"]');
   if (!card || event.pointerType === "touch" || event.button !== 0) return;
   for (const a of card.getAnimations()) a.cancel();
   const grabbed = card.getBoundingClientRect();
   const offset = { x: event.clientX - grabbed.left, y: event.clientY - grabbed.top };
-  const key = card.dataset.key;
-  // Capture phase: this runs before the drag ends, while the card still says it was being dragged.
+  const key = card.dataset.key!;
+  // Capture phase: this runs before the drag ends, while the card still says it was being dragged. The board's
+  // layout effect plays the glide right after the drop's render; a drop that changes nothing plays it next frame.
   const up = (u: PointerEvent) => {
     if (!card.hasAttribute("data-dragging") || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const from = { x: u.clientX - offset.x, y: u.clientY - offset.y };
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        const placed = document.querySelector<HTMLElement>(`[data-slot="board-card"][data-key="${key}"]`);
-        if (!placed) return;
-        const to = placed.getBoundingClientRect();
-        const ease = getComputedStyle(document.documentElement).getPropertyValue("--ease-out").trim();
-        placed.animate([{ translate: `${from.x - to.left}px ${from.y - to.top}px`, scale: "1.02" }, { translate: "0 0", scale: "1" }], { duration: 350, easing: ease || "ease-out" });
-      }),
-    );
+    settling = { key, from: { x: u.clientX - offset.x, y: u.clientY - offset.y } };
+    requestAnimationFrame(settle);
   };
   addEventListener("pointerup", up, { once: true, capture: true });
 }
@@ -137,6 +148,7 @@ function Board({ apps }: { apps: readonly Application[] }) {
   const [shown, setShown] = useState<TransferLists | null>(null);
   const [asking, setAsking] = useState<Asking | null>(null);
   const [menu, setMenu] = useState<{ key: string; el: HTMLElement } | null>(null);
+  useLayoutEffect(settle);
 
   const move = async (app: Application, to: TrackerStatus, showing: TransferLists) => {
     setShown(showing);
@@ -173,13 +185,14 @@ function Board({ apps }: { apps: readonly Application[] }) {
         order={() => [...STAGES]}
         onListsChange={(next, d) => {
           const app = d.key ? byKey.get(d.key) : undefined;
-          // Within a column the order is by date, so a card dropped where it started settles back into place.
+          // Within a column the order is by date, so a card dropped where it started settles back into place. A card
+          // moved to another column shows at the top, where its new dated note sorts it once the write is back.
           if (!app || !d.to || d.to === d.from) return;
-          moveTo(app, d.to as Stage, next);
+          moveTo(app, d.to as Stage, placed(app.key, d.to as Stage));
         }}
         cardLabel={(key) => {
           const a = byKey.get(key);
-          return a && `${a.role}, ${a.company}`;
+          return a && t("tracker.cardLabel").replace("{role}", a.role).replace("{company}", a.company);
         }}
         columnLabel={(s) => t(`tracker.stage.${s as Stage}`)}
         message={say}
@@ -228,7 +241,7 @@ function Board({ apps }: { apps: readonly Application[] }) {
           {menuApp &&
             STAGES.filter((s) => s !== menuApp.stage || s === "ended").map((s) => (
               <MenuItem key={s} value={s} data-stage={s} onSelect={() => moveTo(menuApp, s, placed(menuApp.key, s))} className={MENU_ITEM}>
-                {s === "ended" && menuApp.stage === "ended" ? t("tracker.end.change") : t(`tracker.stage.${s}`)}
+                {s === "ended" && menuApp.stage === "ended" ? t("tracker.end.change") : t("tracker.moveTo").replace("{stage}", t(`tracker.stage.${s}`))}
               </MenuItem>
             ))}
         </MenuContent>
@@ -292,7 +305,17 @@ function Fact({ app, now, date }: { app: Application; now: Date; date: (iso: str
         </span>
       );
     }
-    return <span className="font-semibold text-text-muted">{isEnding(app.status) ? t(`tracker.ending.${app.status}`) : app.status.replace(/_/g, " ")}</span>;
+    if (isEnding(app.status)) return <span className="font-semibold text-text-muted">{t(`tracker.ending.${app.status}`)}</span>;
+    // A status written by hand or by another tool is shown as written, or said to be missing.
+    if (!app.status) return <span className="font-semibold text-text-muted">{t("tracker.ending.none")}</span>;
+    const [lead, rest] = t("tracker.ending.other").split("{status}");
+    return (
+      <span className="font-semibold text-text-muted">
+        {lead}
+        <bdi>{app.status.replace(/_/g, " ")}</bdi>
+        {rest}
+      </span>
+    );
   }
   if (app.stage === "drafted" && app.deadline) {
     if (daysSince(app.deadline, now) > 0) {
@@ -331,8 +354,10 @@ function EndDialog({ asking, onDone, onCancel }: { asking: Asking | null; onDone
     >
       <SheetFrame title={t("tracker.end.title")}>
         {asking && (
-          <p dir="auto" className="-mt-2 text-text-muted">
-            <bdi>{asking.app.role}</bdi>, <bdi>{asking.app.company}</bdi>
+          <p className="-mt-2 text-text-muted">
+            {t("tracker.cardLabel")
+              .split(/(\{role\}|\{company\})/)
+              .map((part, i) => (part === "{role}" ? <bdi key={i}>{asking.app.role}</bdi> : part === "{company}" ? <bdi key={i}>{asking.app.company}</bdi> : part))}
           </p>
         )}
         <RadioGroup<Ending> value={value} onValueChange={(v) => v && setPicked(v)} aria-label={t("tracker.end.title")} className="flex flex-col">

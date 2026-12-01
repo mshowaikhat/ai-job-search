@@ -29,7 +29,7 @@ const TIMEOUT_MS = 60_000;
 // listed, with a card's menu open, with the sheet open, and scrolled under the bars with long names; the Inbox is shot
 // while a check runs, and Companies with that check's source popover open over its cards.
 const SHEET_SCREEN = "companies";
-const EXTRA_SHOTS = ["companies-normal-suggested", "flow-company-menu", "flow-sheet-companies", "companies-large-scrolled", "flow-refresh-inbox", "flow-refresh-popover", "tracker-large-scrolled", "flow-tracker-drag", "flow-tracker-keyboard", "flow-tracker-end"];
+const EXTRA_SHOTS = ["companies-normal-suggested", "flow-company-menu", "flow-sheet-companies", "companies-large-scrolled", "flow-refresh-inbox", "flow-refresh-popover", "tracker-large-scrolled", "flow-tracker-drag", "flow-tracker-keyboard", "flow-tracker-end", "flow-tracker-menu"];
 // The Tracker board: the first card of a column, and the middle of a column's drop area, in viewport px.
 const CARD_IN = (stage: string) => `[data-slot="board-column"][data-stage="${stage}"] [data-slot="board-card"]`;
 const BOX_JS = (selector: string, scroll = true) => `JSON.stringify((() => { const e = document.querySelector('${selector}'); if (${scroll}) e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect();
@@ -376,8 +376,17 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
 
       const end = `flow-tracker-end-${lang}-${theme}-${viewport.width}`;
       const ending = await evalJson<{ key: string }>(ab, BOX_JS(CARD_IN("interview")));
-      await ab("click", `[data-slot="board-card"][data-key="${ending.key}"]`);
+      // The card's menu from the keyboard (Shift+F10, as the menu key does), shot open: every other stage as "Move to".
+      const menuShot = `flow-tracker-menu-${lang}-${theme}-${viewport.width}`;
+      await ab("focus", `[data-slot="board-card"][data-key="${ending.key}"]`);
+      await ab("press", "Shift+F10");
       await ab("wait", '[data-surface="menu"] [role="menuitem"][data-stage="ended"]');
+      await evalJson(ab, SETTLED_JS);
+      const items = await evalJson<number>(ab, MENU_ITEMS_JS);
+      if (items !== 4) problems.push({ where: menuShot, rule: "tracker-menu", detail: `the menu lists ${items} stages; expected the four other stages` });
+      problems.push(...(await checkPage(ab, menuShot)));
+      await ab("screenshot", join(SHOTS_DIR, `${menuShot}.png`));
+      shots++;
       await ab("click", '[data-surface="menu"] [role="menuitem"][data-stage="ended"]');
       await ab("wait", '[data-surface="sheet"] [role="radio"]');
       await evalJson(ab, SETTLED_JS);

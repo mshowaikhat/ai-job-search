@@ -4,8 +4,8 @@
 //
 // Keys on a card: Space or Enter picks it up; then Up and Down move it in its column, Left and Right move it to the
 // column visually beside it (mirrored in Arabic by createTransfer), Space or Enter drops it, Escape puts it back.
-// Before it is picked up, the arrows move focus between cards the same way. A click (a press with no drag) opens
-// the card's own menu, the single-pointer way to move it.
+// Before it is picked up, the arrows move focus between cards the same way. A click (a press with no drag), the menu
+// key or Shift+F10 opens the card's own menu, the single-pointer way to move it.
 import {
   createChange,
   createRovingFocus,
@@ -122,7 +122,7 @@ export const board = definePrimitive({
       props: { value: "string" },
       role: "option",
       focus: "roving",
-      keys: ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "Enter", " ", "Escape"],
+      keys: ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "Enter", " ", "Escape", "ContextMenu", "F10"],
       attrs: (state, part) => ({
         tabindex: part.api.roving.tabIndex(state, part),
         "aria-selected": String(part.api.transfer.moving(state, part.key)),
@@ -135,6 +135,12 @@ export const board = definePrimitive({
       },
       on: {
         keydown: (event, { el, api, key }) => {
+          // The menu key, or Shift+F10, opens the card's menu, as a click does: the platform's own keys, never advertised.
+          if (api.idle() && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
+            event.preventDefault();
+            api.press(key, el!);
+            return;
+          }
           if (api.transfer.keydown(event, key)) return;
           api.roving.keydown(event, el!);
         },

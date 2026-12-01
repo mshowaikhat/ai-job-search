@@ -72,6 +72,17 @@ try {
   await Bun.sleep(500);
   console.log(`keyboard ${next.key}\n  before: ${was}\n  after:  ${rowOf(next.key)}`);
   if (stageOf(next.key) !== "interview") problems.push(`keyboard: ${next.key} is ${stageOf(next.key)} in the CSV, not interview`);
+
+  // Single pointer (WCAG 2.5.7): a click opens the card's menu, and "Move to Offer" moves it.
+  const clicked = await evalJson<{ key: string }>(ab, box(card("interview")));
+  const had = rowOf(clicked.key);
+  await ab("click", `[data-slot="board-card"][data-key="${clicked.key}"]`);
+  await ab("wait", '[data-surface="menu"] [role="menuitem"][data-stage="offer"]');
+  await ab("click", '[data-surface="menu"] [role="menuitem"][data-stage="offer"]');
+  await ab("wait", `${card("offer")}[data-key="${clicked.key}"]`);
+  await Bun.sleep(300);
+  console.log(`menu ${clicked.key}\n  before: ${had}\n  after:  ${rowOf(clicked.key)}`);
+  if (stageOf(clicked.key) !== "offer") problems.push(`menu: ${clicked.key} is ${stageOf(clicked.key)} in the CSV, not offer`);
 } catch (e) {
   problems.push(e instanceof Error ? e.message : String(e));
 } finally {

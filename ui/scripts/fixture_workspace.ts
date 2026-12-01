@@ -13,7 +13,7 @@ import type { Discovery } from "../server/discover/discover.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import type { Source } from "../server/refresh.ts";
 import { workspace, type Workspace } from "../server/workspace.ts";
-import { TRACKER_HEADER } from "./tracker_write.ts";
+import { csvSafe, TRACKER_HEADER } from "./tracker_write.ts";
 
 export const FIXTURE_COMPANY = { name: "Example Co", careers_url: "https://jobs.example.com/careers" };
 
@@ -60,7 +60,7 @@ export function trackerCsv(rows: FixtureApplication[]): string {
       notes: r.noteDaysAgo === undefined ? "" : `${isoDaysFrom(-r.noteDaysAgo)} recruiter replied`,
       deadline: r.deadlineIn === undefined ? "" : isoDaysFrom(r.deadlineIn),
     };
-    return TRACKER_HEADER.map((h) => values[h] ?? "").join(",");
+    return TRACKER_HEADER.map((h) => csvSafe(values[h] ?? "")).join(",");
   });
   return [TRACKER_HEADER.join(","), ...lines].join("\n") + "\n";
 }
