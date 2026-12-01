@@ -61,6 +61,16 @@ test("remove says whether there was a task, and status reads not installed and i
   ]);
 });
 
+test("remove also clears the sender's notifications and its Windows notification settings entry", async () => {
+  const scripts: string[] = [];
+  const envs: Record<string, string>[] = [];
+  await remove(async (script, env = {}) => (scripts.push(script), envs.push(env), { code: 0, stdout: "removed", stderr: "" }));
+  expect(envs[0]).toMatchObject({ TASK_NAME, APP_ID: "JobSearch.Refresh" });
+  expect(scripts[0]).toContain("History.Clear($env:APP_ID)");
+  expect(scripts[0]).toContain("Classes\\AppUserModelId\\$env:APP_ID");
+  expect(scripts[0]).toContain("Notifications\\Settings\\$env:APP_ID");
+});
+
 test("the next run is the installed task's own, and null when there is no task", async () => {
   const installed = '{"installed":true,"state":"Ready","arguments":"","nextRun":"2026-12-01T18:00:00+03:00","lastRun":null,"lastResult":267011}';
   expect(await nextRun(fakePs({ code: 0, stdout: installed, stderr: "" }).ps)).toBe("2026-12-01T18:00:00+03:00");

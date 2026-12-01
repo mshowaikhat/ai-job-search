@@ -61,8 +61,10 @@ const REMOVE_PS = `
 $ErrorActionPreference = 'Stop'
 $task = Get-ScheduledTask -TaskName $env:TASK_NAME -ErrorAction SilentlyContinue
 if ($task) { Unregister-ScheduledTask -TaskName $env:TASK_NAME -Confirm:$false; 'removed' } else { 'absent' }
-$key = "HKCU:\\Software\\Classes\\AppUserModelId\\$env:APP_ID"
-if (Test-Path $key) { Remove-Item -Path $key -Recurse -Force }
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.UI.Notifications.ToastNotificationManager]::History.Clear($env:APP_ID)
+$keys = "HKCU:\\Software\\Classes\\AppUserModelId\\$env:APP_ID", "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\$env:APP_ID"
+foreach ($key in $keys) { if (Test-Path $key) { Remove-Item -Path $key -Recurse -Force } }
 `;
 
 const STATUS_PS = `
@@ -96,7 +98,9 @@ export async function install(ps: RunPowerShell, spec: TaskSpec): Promise<void> 
   await run(ps, INSTALL_PS, { TASK_SPEC: JSON.stringify(spec) });
 }
 
-// Also unregisters the notification sender, so nothing is left behind.
+// Also unregisters the notification sender, clears its notifications from the
+// Action Center and drops the sender entry Windows adds under Settings >
+// Notifications on its first notification, so nothing is left behind.
 export async function remove(ps: RunPowerShell): Promise<"removed" | "absent"> {
   return (await run(ps, REMOVE_PS, { TASK_NAME, APP_ID })) === "removed" ? "removed" : "absent";
 }
