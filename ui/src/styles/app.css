@@ -403,11 +403,21 @@ body {
     box-shadow: var(--shadow-float);
   }
 
-  /* The copy under the pointer, lifted a little off the page. */
+  /* The copy under the pointer, lifted off the board: a little larger, a deeper shadow and the stronger edge (on dark a
+     shadow alone barely shows), rising from the card's resting look as it is picked up. */
   .board-card[data-drag-preview] {
     cursor: grabbing;
-    scale: 1.02;
-    box-shadow: var(--shadow-float);
+    scale: 1.03;
+    border-color: var(--color-border-strong);
+    box-shadow: var(--shadow-lift);
+    transition:
+      scale var(--dur-fast) var(--ease-out),
+      box-shadow var(--dur-fast) var(--ease-out);
+
+    @starting-style {
+      scale: 1;
+      box-shadow: none;
+    }
   }
 
   /* The fill under a pointer drag fades; carried by keyboard, a column marks itself at once (DESIGN §2). */

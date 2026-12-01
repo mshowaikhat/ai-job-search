@@ -9,6 +9,8 @@ export type ScanRule =
   | "small-target"
   | "tall-control"
   | "band-wrap"
+  | "hard-clip"
+  | "heavy-weight"
   | "small-text"
   | "body-text-size"
   | "horizontal-scroll"
@@ -109,6 +111,8 @@ export function scanPage(): ScanProblem[] {
     const inHeading = el.closest("h1, h2, h3, h4, h5, h6") !== null;
     // Facts are separate elements or sentences, never joined by a mid dot.
     if (Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").includes(String.fromCharCode(183)))) add("mid-dot", `${describe(el)} joins text with a mid dot`);
+    // Regular and medium everywhere; only the job title and the big score number take the display weight (DESIGN §3).
+    if (Number(cs.fontWeight) > 500 && !el.closest("#job-title, [data-slot=score-number]")) add("heavy-weight", `${describe(el)} is weight ${cs.fontWeight}; only the job title and the score number are heavier than medium`);
     if (size < 13) add("small-text", `${describe(el)} is ${size}px`);
     else if (!inRow && !inHeading && size < 16) add("body-text-size", `${describe(el)} is ${size}px; body text is at least 16px`);
     if (!el.closest("[lang]")?.getAttribute("lang")?.startsWith("ar")) continue;
@@ -117,6 +121,15 @@ export function scanPage(): ScanProblem[] {
     const ratio = cs.lineHeight === "normal" ? 0 : parseFloat(cs.lineHeight) / size;
     const need = inRow ? 1.5 : inHeading ? 1.35 : 1.7;
     if (ratio + 0.005 < need) add("arabic-line-height", `${describe(el)} has line-height ${ratio ? ratio.toFixed(2) : "normal"}, needs ${need}`);
+  }
+  // A single line of words cut by its box ends in an ellipsis, never a hard clip mid-letter (taste review: "Telecom
+  // Jedda" cut with no ellipsis).
+  for (const el of Array.from(document.body.querySelectorAll<HTMLElement>("*"))) {
+    const cs = getComputedStyle(el);
+    if (cs.whiteSpace !== "nowrap" || !/hidden|clip/.test(cs.overflowX) || cs.textOverflow === "ellipsis") continue;
+    // A visually hidden label (1px, clipped on purpose) is for assistive technology, not a cut line.
+    if (!(el.textContent ?? "").trim() || !visible(el) || el.closest("[aria-hidden=true]") || el.getBoundingClientRect().width <= 1) continue;
+    if (el.scrollWidth > el.clientWidth + 1) add("hard-clip", `${describe(el)} cuts its text off with no ellipsis`);
   }
   // Glass: only on data-surface bar/sheet/popover/menu, always blurred, with a solid fallback for
   // reduced transparency and forced colours, and a progressive-blur edge under every bar content scrolls beneath.

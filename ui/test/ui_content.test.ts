@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromaticAccents, measure, table, TOKENS_CSS } from "../scripts/contrast.ts";
 import { ICONS } from "../src/components/icons.tsx";
-import { formatDate, formatDayAgo, formatNumber, formatRelative } from "../src/lib/format.ts";
+import { dayAhead, formatDate, formatDayAgo, formatNumber, formatRelative } from "../src/lib/format.ts";
 import { ar } from "../src/messages/ar.ts";
 import { en } from "../src/messages/en.ts";
 import { SCREENS } from "../src/screens.ts";
@@ -20,7 +20,7 @@ describe("format", () => {
     expect(out).toMatch(/1.?234.?567/);
   });
   test("Arabic dates are Gregorian with Western digits", () => {
-    const out = formatDate(date, "ar");
+    const out = formatDate(date, "ar", new Date(Date.UTC(2027, 0, 2)));
     expect(out).not.toMatch(ARABIC_INDIC);
     expect(out).not.toMatch(HIJRI_MONTHS);
     expect(out).toContain("2026");
@@ -35,17 +35,26 @@ describe("format", () => {
   test("one date rule: relative up to 7 days, the date after, in both languages and both formatters", () => {
     const daysAgo = (n: number) => new Date(date.getTime() - n * 86_400_000);
     for (const lang of ["en", "ar"] as const) {
-      expect(formatDayAgo(daysAgo(7), date, lang)).not.toBe(formatDate(daysAgo(7), lang));
-      expect(formatDayAgo(daysAgo(8), date, lang)).toBe(formatDate(daysAgo(8), lang));
-      expect(formatRelative(daysAgo(7), date, lang)).not.toBe(formatDate(daysAgo(7), lang));
-      expect(formatRelative(daysAgo(11), date, lang)).toBe(formatDate(daysAgo(11), lang));
+      expect(formatDayAgo(daysAgo(7), date, lang)).not.toBe(formatDate(daysAgo(7), lang, date));
+      expect(formatDayAgo(daysAgo(8), date, lang)).toBe(formatDate(daysAgo(8), lang, date));
+      expect(formatRelative(daysAgo(7), date, lang)).not.toBe(formatDate(daysAgo(7), lang, date));
+      expect(formatRelative(daysAgo(11), date, lang)).toBe(formatDate(daysAgo(11), lang, date));
     }
     expect(formatDayAgo(daysAgo(7), date, "en")).toBe("7 days ago");
     expect(formatRelative(daysAgo(7), date, "en")).toBe("7 days ago");
   });
   test("English formats stay readable", () => {
-    expect(formatDate(date, "en")).toBe("30 Nov 2026");
+    expect(formatDate(date, "en", new Date(Date.UTC(2027, 0, 2)))).toBe("30 Nov 2026");
+    // The current year is noise on every date, so a date this year drops it.
+    expect(formatDate(date, "en", date)).toBe("30 Nov");
+    expect(formatDate(date, "ar", date)).not.toContain("2026");
     expect(formatRelative(new Date(date.getTime() - 86_400_000), date, "en")).toBe("yesterday");
+  });
+  test("a time ahead names its day: today, tomorrow, or later (for the date)", () => {
+    const at = (hours: number) => new Date(date.getTime() + hours * 3_600_000);
+    expect(dayAhead(at(1), date)).toBe("today");
+    expect(dayAhead(at(24), date)).toBe("tomorrow");
+    expect(dayAhead(at(72), date)).toBe("later");
   });
 });
 

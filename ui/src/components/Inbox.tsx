@@ -18,7 +18,7 @@ import { groups, keyAction, nextAfter, type Triage } from "../lib/triage.ts";
 import type { MessageKey } from "../messages/en.ts";
 import { OUTLINE, PRIMARY, toaster, useAct } from "./actions.ts";
 import { Icon } from "./icons.tsx";
-import { ScoringLine } from "./Scoring.tsx";
+import { ScoreNext, ScoringLine } from "./Scoring.tsx";
 import { FIELD, SheetFrame, WAITING } from "./sheet.tsx";
 import { Loading, Unreachable } from "./states.tsx";
 
@@ -54,7 +54,7 @@ export function InboxList({ status, empty }: { status: Status; empty: ReactNode 
   const { t } = useLang();
   const query = useQuery({ queryKey: INBOX_KEY, queryFn: getInbox });
   if (query.isError) return <Unreachable title={t("state.failed.inbox")} retry={() => query.refetch()} />;
-  if (!query.data) return <Loading shape={<SkeletonJobs status={status} />} />;
+  if (!query.data) return <Loading shape={<SkeletonJobs />} />;
   if (query.data.length === 0) return empty;
   return <Triaging jobs={query.data} status={status} />;
 }
@@ -200,7 +200,8 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
       <JobRow
         key={job.id}
         job={job}
-        selected={job.id === selected?.id}
+        // In one pane no job shows beside the list, so no row is marked as the one shown; focus marks where the keys are.
+        selected={!onePane && job.id === selected?.id}
         focusable={job.id === focusable}
         marksUnscored={someScored}
         onOpen={() => open(job.id)}
@@ -252,7 +253,7 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
               <Icon name="back" size={20} />
               {t("inbox.backToList")}
             </button>
-            <JobDetail key={selected.id} job={selected} alone {...actions(selected)} />
+            <JobDetail key={selected.id} job={selected} scoring={status.scoring} alone {...actions(selected)} />
           </div>
         ) : (
           list
@@ -274,7 +275,7 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
             />
           </ResizableHandle>
         }
-        detail={selected && <JobDetail key={selected.id} job={selected} {...actions(selected)} />}
+        detail={selected && <JobDetail key={selected.id} job={selected} scoring={status.scoring} {...actions(selected)} />}
       />
       )}
       <SkipSheet job={skipping?.job ?? null} onSkip={skipJob} onKeep={keepJob} finalFocus={surfaceOf} />
@@ -378,7 +379,7 @@ function BandMark({ band, size }: { band: Band; size: number }) {
 }
 
 // The job beside the list: what it is, how well it fits and why, the actions, then the posting in its own language.
-function JobDetail({ job, alone = false, onSave, onSkip }: { job: InboxJob; alone?: boolean; onSave: () => void; onSkip: () => void }) {
+function JobDetail({ job, scoring, alone = false, onSave, onSkip }: { job: InboxJob; scoring: Status["scoring"]; alone?: boolean; onSave: () => void; onSkip: () => void }) {
   const { t, lang } = useLang();
   const detail = useQuery({ queryKey: jobKey(job.id), queryFn: () => getJob(job.id) });
   const score = job.score;
@@ -391,8 +392,9 @@ function JobDetail({ job, alone = false, onSave, onSkip }: { job: InboxJob; alon
   ];
   return (
     // Every section shares one column, capped at a reading measure, so a posting in the other language starts and ends
-    // where the sections above it do. 65ch, not 75: an Arabic page's ch is narrower, and 75 gave English 90 a line.
-    <article aria-labelledby="job-title" data-slot="job-detail" className={`flex flex-col gap-6 *:max-w-[65ch] ${alone ? "px-1 pb-10" : `max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain ${PANE_INSET}`}`}>
+    // where the sections above it do. In em, not ch: ch is a digit's width, so 65ch gave English about 89 characters a
+    // line. 31em keeps a line near 70 in either page language (posting-measure in shots.ts).
+    <article aria-labelledby="job-title" data-slot="job-detail" className={`flex flex-col gap-6 *:max-w-[31em] ${alone ? "px-1 pb-10" : `max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain ${PANE_INSET}`}`}>
       <header className="flex flex-col gap-2">
         <p className="text-body text-text-muted">{posted(job, t, lang)}</p>
         {/* The block keeps the page's direction, so it lines up with the rest; the title inside keeps its own. */}
@@ -416,7 +418,10 @@ function JobDetail({ job, alone = false, onSave, onSkip }: { job: InboxJob; alon
           </span>
         </p>
       ) : (
-        <p className="text-body text-text-muted">{t("inbox.notScored")}</p>
+        <div data-slot="not-scored-next" className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <p className="text-body text-text-muted">{t("inbox.notScored")}</p>
+          <ScoreNext scoring={scoring} />
+        </div>
       )}
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" data-row data-action="save" onClick={onSave} className={PRIMARY}>
@@ -444,8 +449,9 @@ function JobDetail({ job, alone = false, onSave, onSkip }: { job: InboxJob; alon
           <bdi dir="auto">{job.summary}</bdi>
         </p>
       )}
-      {score && score.reasons.length > 0 && <Points title={t("inbox.why")} items={score.reasons} icon="check" tone="text-save-text" />}
-      {/* A caveat is not company health, so it takes the muted grey, never amber (DESIGN: one colour, one meaning). */}
+      {/* Reasons and caveats are neither a band nor company health, so both take the muted grey, never the Strong match
+          green or amber (DESIGN: one colour, one meaning); the check and the triangle tell them apart. */}
+      {score && score.reasons.length > 0 && <Points title={t("inbox.why")} items={score.reasons} icon="check" tone="text-text-muted" />}
       {score && score.gaps.length > 0 && <Points title={t("inbox.gaps")} items={score.gaps} icon="warning" tone="text-text-muted" />}
       {detail.data?.description && (
         <section className="flex flex-col gap-3">
@@ -592,7 +598,7 @@ const BONE = "rounded-full bg-fill";
 
 // Job rows with no words yet: a title, two fact lines, and at the inline end the band's icon and word, as a loaded
 // row has. The loading list and the Inbox that waits on a check both use them.
-export function SkeletonJobRows() {
+function SkeletonJobRows() {
   return (
     <ul aria-hidden="true" data-slot="skeleton-rows" className="border-y border-border">
       {[0, 1, 2, 3].map((i) => (
@@ -615,11 +621,16 @@ export function SkeletonJobRows() {
 // Rows at their real height while the list loads: a title bar, two fact lines and a band word at the inline end;
 // beside the outline of a job's detail, inset as the loaded pane is. The refresh status heads the list column as it
 // does once the jobs arrive; only the bones are hidden from assistive technology.
-export function SkeletonJobs({ status = null }: { status?: Status | null }) {
+// `line` heads the list column, as the scoring line does once jobs arrive: the Inbox that waits on a check says so there,
+// in the same list and job frame it will fill, so nothing jumps when the check starts or ends. In one pane only the list
+// shows, as it does once loaded.
+export function SkeletonJobs({ line }: { line?: ReactNode }) {
+  const onePane = useMedia(ONE_PANE);
   // The group's heading first, as the loaded list has, then its rows.
   const list = (
     <div className="flex flex-col gap-3">
-      <div aria-hidden="true" className="late-appear flex flex-col gap-2">
+      {line}
+      <div aria-hidden="true" className={`flex flex-col gap-2 ${line ? "" : "late-appear"}`}>
         <div className="flex min-h-11 items-center px-1">
           <span className={`h-4 w-20 ${BONE}`} />
         </div>
@@ -627,6 +638,7 @@ export function SkeletonJobs({ status = null }: { status?: Status | null }) {
       </div>
     </div>
   );
+  if (onePane) return <div data-slot="skeleton">{list}</div>;
   return (
     <div data-slot="skeleton">
       <Split

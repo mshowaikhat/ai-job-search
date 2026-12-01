@@ -94,6 +94,21 @@ export function ScoringLine({ scoring }: { scoring: Status["scoring"] }) {
   );
 }
 
+// The next step beside a job's "Not scored yet": start scoring, or set it up when no AI is chosen (never a model picked
+// for the user). Nothing while a run is under way; the line above the list already says how far it got.
+export function ScoreNext({ scoring }: { scoring: Status["scoring"] }) {
+  const { t } = useLang();
+  const act = useAct();
+  const view = scoringView(scoring);
+  if (view.kind === "not_chosen") return <ChooseAi label={t("scoring.choose")} />;
+  if (view.kind !== "waiting" && view.kind !== "problem") return null;
+  return (
+    <Button data-action="score-from-job" onClick={() => act(startScoring)} pendingAnnouncement={t("action.pending")} className={OUTLINE}>
+      {t("scoring.startOne")}
+    </Button>
+  );
+}
+
 // Settings is still to come, so choosing an AI is setup's question: this says where to answer it.
 function ChooseAi({ label }: { label: string }) {
   const { t } = useLang();

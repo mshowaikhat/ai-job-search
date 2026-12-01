@@ -19,13 +19,14 @@ export function currencySymbol(code: string, lang: Lang): string {
   }
 }
 
-export function formatDate(date: Date, lang: Lang): string {
+// "16 Nov", with the year only when it is not the year of `now`: the current year on every date is noise.
+export function formatDate(date: Date, lang: Lang, now: Date = new Date()): string {
   return new Intl.DateTimeFormat(LOCALE[lang], {
     calendar: "gregory",
     numberingSystem: "latn",
     day: "numeric",
     month: "short",
-    year: "numeric",
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
   }).format(date);
 }
 
@@ -35,11 +36,6 @@ export const PLURAL_FORMS: readonly PluralForm[] = ["zero", "one", "two", "few",
 
 export function pluralForm(count: number, lang: Lang): PluralForm {
   return new Intl.PluralRules(LOCALE[lang]).select(count);
-}
-
-// Phrases joined as a sentence says them: "2 need a look and 1 can’t be reached", in Arabic with و.
-export function formatList(items: readonly string[], lang: Lang): string {
-  return new Intl.ListFormat(LOCALE[lang], { type: "conjunction" }).format(items);
 }
 
 const UNITS: readonly [Intl.RelativeTimeFormatUnit, number][] = [
@@ -55,7 +51,7 @@ const RELATIVE_DAYS = 7;
 // "2 hours ago", or with `style` "short", "2 hr ago"; past a week, the date.
 export function formatRelative(date: Date, now: Date, lang: Lang, style: Intl.RelativeTimeFormatStyle = "long"): string {
   const diff = date.getTime() - now.getTime();
-  if (Math.round(Math.abs(diff) / 86_400_000) > RELATIVE_DAYS) return formatDate(date, lang);
+  if (Math.round(Math.abs(diff) / 86_400_000) > RELATIVE_DAYS) return formatDate(date, lang, now);
   const [unit, ms] = UNITS.find(([, size]) => Math.abs(diff) >= size) ?? ["minute", 60_000];
   return new Intl.RelativeTimeFormat(LOCALE[lang], { numeric: "auto", style }).format(Math.round(diff / ms), unit);
 }
@@ -70,14 +66,12 @@ const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate(
 // week. A posting's time of day means nothing to a reader.
 export function formatDayAgo(date: Date, now: Date, lang: Lang): string {
   const days = Math.max(0, Math.round((dayStart(now) - dayStart(date)) / 86_400_000));
-  if (days > RELATIVE_DAYS) return formatDate(date, lang);
+  if (days > RELATIVE_DAYS) return formatDate(date, lang, now);
   return new Intl.RelativeTimeFormat(LOCALE[lang], { numeric: "auto" }).format(-days, "day");
 }
 
-// The day a time up to a week ahead falls on: "tomorrow", then the weekday. Null when it is today.
-export function formatDayAhead(date: Date, now: Date, lang: Lang): string | null {
+// Which day a time ahead falls on: today, tomorrow, or later (when the caller names the date).
+export function dayAhead(date: Date, now: Date): "today" | "tomorrow" | "later" {
   const days = Math.round((dayStart(date) - dayStart(now)) / 86_400_000);
-  if (days <= 0) return null;
-  if (days === 1) return new Intl.RelativeTimeFormat(LOCALE[lang], { numeric: "auto" }).format(1, "day");
-  return new Intl.DateTimeFormat(LOCALE[lang], { calendar: "gregory", weekday: "long" }).format(date);
+  return days <= 0 ? "today" : days === 1 ? "tomorrow" : "later";
 }
