@@ -390,9 +390,9 @@ function JobDetail({ job, alone = false, onSave, onSkip }: { job: InboxJob; alon
       : []),
   ];
   return (
-    // Every section shares one column, capped at a reading measure (DESIGN: 65 to 75 characters), so a posting in the
-    // other language starts and ends where the sections above it do.
-    <article aria-labelledby="job-title" data-slot="job-detail" className={`flex flex-col gap-6 *:max-w-[75ch] ${alone ? "px-1 pb-10" : `max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain ${PANE_INSET}`}`}>
+    // Every section shares one column, capped at a reading measure, so a posting in the other language starts and ends
+    // where the sections above it do. 65ch, not 75: an Arabic page's ch is narrower, and 75 gave English 90 a line.
+    <article aria-labelledby="job-title" data-slot="job-detail" className={`flex flex-col gap-6 *:max-w-[65ch] ${alone ? "px-1 pb-10" : `max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain ${PANE_INSET}`}`}>
       <header className="flex flex-col gap-2">
         <p className="text-body text-text-muted">{posted(job, t, lang)}</p>
         {/* The block keeps the page's direction, so it lines up with the rest; the title inside keeps its own. */}
