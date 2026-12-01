@@ -212,7 +212,7 @@ function unseenSubagents(lines: readonly Line[]): string[] {
 // `opencode export <id>` prints a session as { info, messages: [{ parts }] }.
 // Its parts become the events `run --format json` writes for them.
 const EVENT: Record<string, string> = { "step-start": "step_start", "step-finish": "step_finish", tool: "tool_use", text: "text", reasoning: "reasoning" };
-export const exportedEvents = (session: Line): Line[] =>
+const exportedEvents =(session: Line): Line[] =>
   (session.messages ?? []).flatMap((m: Line) =>
     (m.parts ?? []).filter((p: Line) => EVENT[p.type]).map((part: Line) => ({ type: EVENT[part.type], sessionID: session.info?.id, part })),
   );
