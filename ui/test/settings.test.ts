@@ -1,0 +1,151 @@
+// The Settings routes over a made-up user: what they read, what they write into preferences.json, and the update run
+// streamed to open pages. Every model list, schedule and `git pull` here is a fake.
+import { afterEach, expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { fakeDeps, fixtureWorkspace, FIXTURE_MODELS } from "../scripts/fixture_workspace.ts";
+import { createApi, type ApiDeps, type LiveEvent, type ModelList, type SettingsView, type UpdateRun } from "../server/api.ts";
+import { createApp } from "../server/app.ts";
+import { loadPreferences } from "../server/prefs.ts";
+import { alreadyCurrent } from "../server/settings.ts";
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const c of cleanups.splice(0).reverse()) c();
+});
+
+function setup(options: Parameters<typeof fixtureWorkspace>[0] = {}, deps: Partial<ApiDeps> = {}) {
+  const { ws, cleanup } = fixtureWorkspace(options);
+  const api = createApi(ws, { ...fakeDeps(), ...deps });
+  cleanups.push(cleanup, () => api.close());
+  const app = createApp({ api: api.routes });
+  const call = async <T>(path: string, method = "GET", body?: unknown) => {
+    const res = await app.request(`/api${path}`, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: res.status, body: (await res.json()) as T };
+  };
+  return { ws, app, call, raw: () => JSON.parse(readFileSync(ws.prefs, "utf8")) };
+}
+
+test("settings read the scoring choice, schedule, browser and filters, with nothing chosen for a new user", async () => {
+  const { call } = setup();
+  const { status, body } = await call<SettingsView>("/settings");
+  expect(status).toBe(200);
+  expect(body.scoring).toBeNull();
+  expect(body.schedule).toEqual({ cadence: "weekdays", time: "18:00", notify: true } as SettingsView["schedule"]);
+  expect(body.browser).toBe("headless");
+  expect(body.filters).toEqual({ salaryMin: null, places: [], remote: true, employmentTypes: [], excludeTitleTerms: [] });
+  expect(body.installed).toEqual({ claude: true, opencode: true });
+});
+
+test("a change is merged into preferences.json, keeping what Settings does not show", async () => {
+  const { ws, call, raw } = setup();
+  writeFileSync(ws.prefs, JSON.stringify({ beginner: true, linkedin: { enabled: true }, salaryMin: { amount: 120000, currency: "SAR", period: "year" } }));
+  expect((await call<SettingsView>("/settings")).body.filters.salaryMin).toBe(10000);
+  const change = {
+    scoring: { runtime: "opencode", model: "opencode/beam-free", effort: null },
+    browser: "visible",
+    filters: { salaryMin: 15000, places: ["Riyadh", " Jeddah ", "Riyadh"], employmentTypes: ["full_time"], excludeTitleTerms: ["intern"] },
+  };
+  const { status, body } = await call<SettingsView>("/settings", "PUT", change);
+  expect(status).toBe(200);
+  expect(body.scoring).toEqual(change.scoring as SettingsView["scoring"]);
+  expect(body.filters).toEqual({ salaryMin: 15000, places: ["Riyadh", "Jeddah"], remote: true, employmentTypes: ["full_time"], excludeTitleTerms: ["intern"] });
+  const file = raw();
+  expect(file.beginner).toBe(true);
+  expect(file.linkedin).toEqual({ enabled: true });
+  expect(file.salaryMin).toEqual({ amount: 15000, currency: "SAR", period: "month" });
+  expect(file.browser).toEqual({ maxRung: "visible" });
+  expect(loadPreferences(ws.prefs).ok).toBe(true);
+  // The same change twice leaves the same file.
+  const before = readFileSync(ws.prefs, "utf8");
+  await call("/settings", "PUT", change);
+  expect(readFileSync(ws.prefs, "utf8")).toBe(before);
+  // No minimum takes the minimum out.
+  await call("/settings", "PUT", { filters: { salaryMin: null } });
+  expect(raw().salaryMin).toBeUndefined();
+});
+
+test("a change that is not a setting, or would not parse, is refused and nothing is written", async () => {
+  const { ws, call } = setup();
+  const before = readFileSync(ws.prefs, "utf8");
+  for (const bad of [{}, { nationality: "x" }, { browser: "kiosk" }, { scoring: { runtime: "gpt", model: "x" } }, { filters: { salaryMin: -5 } }, { filters: { employmentTypes: ["gig"] } }, { schedule: { cadence: "hourly", time: "18:00", notify: true } }]) {
+    expect((await call("/settings", "PUT", bad)).status).toBe(400);
+  }
+  expect(readFileSync(ws.prefs, "utf8")).toBe(before);
+});
+
+test("a new schedule moves the installed task and asks for the next run afresh", async () => {
+  const moved: unknown[] = [];
+  const asked: (boolean | undefined)[] = [];
+  const { call, raw } = setup({}, { reschedule: async (_ws, s) => void moved.push(s), nextRun: async (fresh) => (asked.push(fresh), null) });
+  const schedule = { cadence: "daily", time: "07:30", notify: false };
+  expect((await call("/settings", "PUT", { schedule })).status).toBe(200);
+  expect(moved).toEqual([schedule]);
+  expect(asked).toContain(true);
+  expect(raw().schedule).toEqual(schedule);
+  await call("/settings", "PUT", { browser: "visible" });
+  expect(moved).toHaveLength(1);
+});
+
+test("models are listed live from the runtime's CLI, free ones marked, and a missing runtime says so", async () => {
+  const { call } = setup({}, { models: async (r) => (r === "opencode" ? null : FIXTURE_MODELS.claude) });
+  const claude = await call<ModelList>("/models/claude");
+  expect(claude.body).toEqual({ installed: true, models: FIXTURE_MODELS.claude });
+  expect(claude.body.models.every((m) => !m.free)).toBe(true);
+  expect((await call<ModelList>("/models/opencode")).body).toEqual({ installed: false, models: [] });
+  expect((await call("/models/gpt")).status).toBe(400);
+  expect(FIXTURE_MODELS.opencode.filter((m) => m.free).map((m) => m.id)).toEqual(["opencode/beam-free", "opencode/big-pickle"]);
+});
+
+async function updateEvents(app: ReturnType<typeof createApp>, act: () => unknown): Promise<UpdateRun[]> {
+  const controller = new AbortController();
+  const res = await app.request("/api/events", { signal: controller.signal });
+  const reader = res.body!.getReader();
+  const runs: UpdateRun[] = [];
+  const deadline = setTimeout(() => controller.abort(), 3000);
+  void act();
+  let text = "";
+  try {
+    while (!runs.at(-1)?.finished) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      text += new TextDecoder().decode(value);
+      const parts = text.split("\n\n");
+      text = parts.pop()!;
+      for (const p of parts) {
+        const data = p.split("\n").find((l) => l.startsWith("data:"));
+        if (!data) continue;
+        const e = JSON.parse(data.slice(5)) as LiveEvent;
+        if (e.type === "update") runs.push(e.run);
+      }
+    }
+  } catch {}
+  clearTimeout(deadline);
+  controller.abort();
+  return runs;
+}
+
+test("Update runs git pull and streams each line to open pages, then says whether anything changed", async () => {
+  const pulled: string[] = [];
+  const { ws, app, call } = setup({}, {
+    update: async (repo, onLine) => {
+      pulled.push(repo);
+      onLine("Updating 1111111..2222222");
+      onLine("Fast-forward");
+      return 0;
+    },
+  });
+  const runs = await updateEvents(app, () => call<UpdateRun>("/update", "POST"));
+  expect(pulled).toEqual([ws.repo]);
+  expect(runs.map((r) => r.lines.length)).toEqual([0, 1, 2, 2]);
+  expect(runs.at(-1)!.finished).toMatchObject({ ok: true, changed: true });
+  expect((await call<UpdateRun>("/update")).body.lines).toEqual(["Updating 1111111..2222222", "Fast-forward"]);
+});
+
+test("an update that fails keeps git's words and is not ok; an up-to-date folder has nothing changed", async () => {
+  const { app, call } = setup({}, { update: async (_r, onLine) => (onLine("fatal: unable to access the remote"), 128) });
+  const runs = await updateEvents(app, () => call("/update", "POST"));
+  expect(runs.at(-1)!.finished).toMatchObject({ ok: false, changed: false });
+  expect(runs.at(-1)!.lines).toEqual(["fatal: unable to access the remote"]);
+  expect(alreadyCurrent(["Already up to date."])).toBe(true);
+  expect(alreadyCurrent(["Fast-forward"])).toBe(false);
+});

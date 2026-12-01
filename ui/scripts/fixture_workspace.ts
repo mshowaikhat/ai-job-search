@@ -1,7 +1,8 @@
 // A made-up user in a temp folder, for tests, shots.ts, impeccable.ts and
 // live_check.ts: the real profile is never read or written. Its sources and
 // discovery are fakes, so nothing reaches the network.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { parseClaudeHelp, parseOpencodeModels } from "./models.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApi, type ApiDeps, type CompanySuggestion } from "../server/api.ts";
@@ -50,6 +51,10 @@ export type FixtureOptions = {
   scoring?: ScoringChoice;
   // A scorer that opens two postings and then never finishes, for a scoring run in progress.
   scorer?: "hang";
+  // Settings saves that never answer, or fail (the Settings screen's saving and save-failed states).
+  save?: "hang" | "fail";
+  // An update (`git pull`) that prints its first lines and never ends, or one that cannot reach the remote.
+  update?: "hang" | "fail";
   // The language the user scored in: scoring writes the summary, reasons and gaps in it, as a real run does.
   lang?: Lang;
   // Rows of job_search_tracker.csv, dated relative to today so a 30-day-quiet row stays quiet; none when absent.
@@ -195,8 +200,25 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
   const api = createApi(fixture.ws, deps);
   const app = createApp({ api: api.routes });
   const hung = new Set<() => void>();
+  if (options.update === "hang") {
+    deps.update = (_repo, onLine) =>
+      new Promise((resolve) => {
+        for (const line of UPDATE_START) onLine(line);
+        hangs.add(() => resolve(1));
+      });
+  } else if (options.update === "fail") {
+    deps.update = async (_repo, onLine) => {
+      for (const line of UPDATE_FAIL) onLine(line);
+      return 1;
+    };
+  }
   const fetch = (req: Request) => {
-    if (!options.api || !new URL(req.url).pathname.startsWith("/api/")) return app.fetch(req);
+    const url = new URL(req.url);
+    if (options.save && req.method === "PUT" && url.pathname === "/api/settings") {
+      if (options.save === "fail") return new Response(JSON.stringify({ error: "disk full", code: "bad_request" }), { status: 500, headers: { "Content-Type": "application/json" } });
+      return new Promise<Response>((resolve) => hung.add(() => resolve(new Response(null, { status: 503 }))));
+    }
+    if (!options.api || !url.pathname.startsWith("/api/")) return app.fetch(req);
     if (options.api === "fail") return new Response("unavailable", { status: 503 });
     return new Promise<Response>((resolve) => hung.add(() => resolve(new Response(null, { status: 503 }))));
   };
@@ -224,6 +246,15 @@ export const FIXTURE_SUGGESTIONS: FixtureSuggestion[] = [
 // The made-up schedule's next run: fixed once per process, on the minute.
 const FIXTURE_NEXT_RUN = new Date(Math.floor((Date.now() + 5 * 3_600_000) / 60_000) * 60_000).toISOString();
 
+const MODEL_FIXTURES = join(import.meta.dir, "..", "test", "fixtures", "models");
+export const FIXTURE_MODELS = {
+  claude: parseClaudeHelp(readFileSync(join(MODEL_FIXTURES, "claude-help.txt"), "utf8")),
+  opencode: parseOpencodeModels(readFileSync(join(MODEL_FIXTURES, "opencode-models-verbose.txt"), "utf8")),
+};
+// What `git pull` prints on its way, and when the remote cannot be reached; the host is a made-up one.
+const UPDATE_START = ["From https://git.example.com/ai-job-search", "   3943bdf..82e0b43  master     -> origin/master", "Updating 3943bdf..82e0b43"];
+const UPDATE_FAIL = ["fatal: unable to access 'https://git.example.com/ai-job-search/': Could not resolve host: git.example.com"];
+
 export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], suggestions = FIXTURE_SUGGESTIONS): ApiDeps {
   return {
     plan(ws, only) {
@@ -242,6 +273,16 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     // Never a model: no translation is made.
     translate: async () => {
       throw new Error("no translation in fixtures");
+    },
+    // Never Task Scheduler.
+    reschedule: async () => {},
+    // Never a CLI: the lists the fixture CLIs print, Claude Code's aliases and OpenCode's models with its free ones.
+    models: async (runtime) => (runtime === "claude" ? FIXTURE_MODELS.claude : FIXTURE_MODELS.opencode),
+    installed: () => ({ claude: true, opencode: true }),
+    // Never a git remote: the folder is already current.
+    update: async (_repo, onLine) => {
+      onLine("Already up to date.");
+      return 0;
     },
   };
 }

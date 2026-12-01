@@ -1,0 +1,178 @@
+// What the Settings screen reads and changes in profile/preferences.json. A change is merged into the file as it is
+// on disk, so fields Settings does not show (LinkedIn, beginner) stay as /setup wrote them, and the result is checked
+// by the same parser every reader uses before anything is written.
+import { readFileSync, writeFileSync } from "node:fs";
+import {
+  BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, parsePreferences, scoringChoice, type BrowserWindow, type EmploymentType, type Preferences,
+  type Schedule,
+} from "./prefs.ts";
+import type { Runtime, ScoringChoice } from "./scoring/runtimes.ts";
+
+export type Filters = {
+  // Monthly pay in riyals, or null for no minimum.
+  salaryMin: number | null;
+  places: string[];
+  remote: boolean;
+  employmentTypes: EmploymentType[];
+  excludeTitleTerms: string[];
+};
+
+export type SettingsView = {
+  scoring: ScoringChoice | null;
+  // Which scoring runtimes this computer has.
+  installed: Record<Runtime, boolean>;
+  schedule: Schedule;
+  browser: BrowserWindow;
+  filters: Filters;
+};
+
+export type SettingsChange = { scoring?: ScoringChoice; schedule?: Schedule; browser?: BrowserWindow; filters?: Partial<Filters> };
+
+export function settingsView(prefs: Preferences, installed: Record<Runtime, boolean>): SettingsView {
+  const salary = prefs.salaryMin;
+  return {
+    scoring: prefs.scoring,
+    installed,
+    schedule: prefs.schedule,
+    browser: prefs.browser.maxRung,
+    filters: {
+      // A minimum stated per year reads as its monthly share, the only period Settings shows.
+      salaryMin: salary ? Math.round(salary.period === "year" ? salary.amount / 12 : salary.amount) : null,
+      places: prefs.locations.allowed,
+      remote: prefs.locations.remote,
+      employmentTypes: prefs.employmentTypes,
+      excludeTitleTerms: prefs.excludeTitleTerms,
+    },
+  };
+}
+
+type Obj = Record<string, unknown>;
+const isObject = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+
+export class BadChange extends Error {}
+
+const FILTER_KEYS = ["salaryMin", "places", "remote", "employmentTypes", "excludeTitleTerms"];
+
+// A change from a request body, every field checked; unknown fields are refused.
+export function parseChange(sent: unknown): SettingsChange {
+  if (!isObject(sent) || Object.keys(sent).length === 0) throw new BadChange("send any of scoring, schedule, browser, filters");
+  const unknown = Object.keys(sent).filter((k) => !["scoring", "schedule", "browser", "filters"].includes(k));
+  if (unknown.length) throw new BadChange(`not a setting: ${unknown.join(", ")}`);
+  const change: SettingsChange = {};
+  if ("scoring" in sent) {
+    const errors: string[] = [];
+    const choice = scoringChoice(sent.scoring, "scoring.", errors);
+    if (!choice) throw new BadChange(errors.join("; "));
+    change.scoring = choice;
+  }
+  if ("schedule" in sent) {
+    const s = sent.schedule;
+    if (!isObject(s) || !CADENCES.includes(s.cadence as never) || typeof s.time !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(s.time) || typeof s.notify !== "boolean") {
+      throw new BadChange(`schedule must be { cadence: ${CADENCES.join(" | ")}, time: "HH:MM", notify: true | false }`);
+    }
+    change.schedule = { cadence: s.cadence, time: s.time, notify: s.notify } as Schedule;
+  }
+  if ("browser" in sent) {
+    if (!BROWSER_WINDOWS.includes(sent.browser as BrowserWindow)) throw new BadChange(`browser must be ${BROWSER_WINDOWS.join(" or ")}`);
+    change.browser = sent.browser as BrowserWindow;
+  }
+  if ("filters" in sent) {
+    const f = sent.filters;
+    if (!isObject(f) || Object.keys(f).some((k) => !FILTER_KEYS.includes(k))) throw new BadChange(`filters may hold ${FILTER_KEYS.join(", ")}`);
+    const words = (v: unknown, key: string): string[] => {
+      if (!Array.isArray(v) || v.some((w) => typeof w !== "string")) throw new BadChange(`filters.${key} must be a list of words`);
+      return [...new Set((v as string[]).map((w) => w.trim()).filter(Boolean))];
+    };
+    const filters: Partial<Filters> = {};
+    if ("salaryMin" in f) {
+      if (f.salaryMin !== null && (typeof f.salaryMin !== "number" || !Number.isFinite(f.salaryMin) || f.salaryMin <= 0)) throw new BadChange("filters.salaryMin must be a positive number or null");
+      filters.salaryMin = f.salaryMin === null ? null : Math.round(f.salaryMin as number);
+    }
+    if ("places" in f) filters.places = words(f.places, "places");
+    if ("excludeTitleTerms" in f) filters.excludeTitleTerms = words(f.excludeTitleTerms, "excludeTitleTerms");
+    if ("remote" in f) {
+      if (typeof f.remote !== "boolean") throw new BadChange("filters.remote must be true or false");
+      filters.remote = f.remote;
+    }
+    if ("employmentTypes" in f) {
+      const types = words(f.employmentTypes, "employmentTypes");
+      if (types.some((t) => !EMPLOYMENT_TYPES.includes(t as EmploymentType))) throw new BadChange(`filters.employmentTypes may hold ${EMPLOYMENT_TYPES.join(", ")}`);
+      filters.employmentTypes = types as EmploymentType[];
+    }
+    change.filters = filters;
+  }
+  return change;
+}
+
+function readRaw(path: string): Obj {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw err;
+  }
+  const raw: unknown = JSON.parse(text.replace(/^﻿/, ""));
+  if (!isObject(raw)) throw new BadChange(`${path} is not a JSON object`);
+  return raw;
+}
+
+// Writes the change into the preferences file and returns the preferences now in effect. Applying the same change
+// twice leaves the same file. Throws BadChange when the file would no longer parse.
+export function applyChange(path: string, change: SettingsChange): Preferences {
+  const raw = readRaw(path);
+  if (change.scoring) raw.scoring = change.scoring;
+  if (change.schedule) raw.schedule = change.schedule;
+  if (change.browser) raw.browser = { ...(isObject(raw.browser) ? raw.browser : {}), maxRung: change.browser };
+  const f = change.filters;
+  if (f) {
+    if (f.salaryMin !== undefined) {
+      if (f.salaryMin === null) delete raw.salaryMin;
+      else {
+        const currency = isObject(raw.salaryMin) && typeof raw.salaryMin.currency === "string" ? raw.salaryMin.currency : "SAR";
+        raw.salaryMin = { amount: f.salaryMin, currency, period: "month" };
+      }
+    }
+    const locations = isObject(raw.locations) ? raw.locations : {};
+    if (f.places !== undefined) locations.allowed = f.places;
+    if (f.remote !== undefined) locations.remote = f.remote;
+    if (f.places !== undefined || f.remote !== undefined) raw.locations = locations;
+    if (f.employmentTypes !== undefined) raw.employmentTypes = f.employmentTypes;
+    if (f.excludeTitleTerms !== undefined) raw.excludeTitleTerms = f.excludeTitleTerms;
+  }
+  const parsed = parsePreferences(raw);
+  if (!parsed.ok) throw new BadChange(parsed.errors.join("\n"));
+  writeFileSync(path, JSON.stringify(raw, null, 2) + "\n");
+  return parsed.prefs;
+}
+
+// One `git pull` of the app's own folder, as a snapshot: every event carries the whole output so far.
+export type UpdateRun = {
+  id: number;
+  startedAt: string;
+  lines: string[];
+  // `changed` is false when git found nothing new.
+  finished: { at: string; ok: boolean; changed: boolean } | null;
+};
+
+// Output git prints when the folder already has everything.
+export const alreadyCurrent = (lines: readonly string[]) => lines.some((l) => /already up[ -]to[ -]date/i.test(l));
+
+// Runs `git pull --ff-only` in `repo`, passing each line of output as it comes, and resolves with the exit code.
+// Fast-forward only: an update never writes a merge commit into the user's folder; a folder that has drifted fails
+// with git's own words instead.
+export async function gitPull(repo: string, onLine: (line: string) => void): Promise<number> {
+  const proc = Bun.spawn(["git", "pull", "--ff-only"], { cwd: repo, stdout: "pipe", stderr: "pipe", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+  const pump = async (stream: ReadableStream<Uint8Array>) => {
+    const decoder = new TextDecoder();
+    let rest = "";
+    for await (const chunk of stream) {
+      const parts = (rest + decoder.decode(chunk, { stream: true })).split(/\r\n|\r|\n/);
+      rest = parts.pop() ?? "";
+      for (const p of parts) if (p.trim()) onLine(p);
+    }
+    if (rest.trim()) onLine(rest);
+  };
+  await Promise.all([pump(proc.stdout), pump(proc.stderr)]);
+  return proc.exited;
+}

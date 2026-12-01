@@ -3,9 +3,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RUNTIMES, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
-
-export const EMPLOYMENT_TYPES = ["full_time", "part_time", "contract", "freelance"] as const;
-export type EmploymentType = (typeof EMPLOYMENT_TYPES)[number];
+import { BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, type BrowserWindow, type Cadence, type EmploymentType } from "./choices.ts";
+export { BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, type BrowserWindow, type Cadence, type EmploymentType };
 export const PERIODS = ["month", "year"] as const;
 export type Period = (typeof PERIODS)[number];
 
@@ -29,9 +28,7 @@ export interface LinkedInSettings {
 // How often a scheduled refresh runs. "weekdays" is the Saudi working week,
 // Sunday to Thursday; "weekly" runs on Thursday and its notification is a
 // digest of the week. The schedule exists only once the user installs it
-// (`bun run schedule install`); these settings say what it does.
-export const CADENCES = ["weekdays", "daily", "every_3_days", "weekly"] as const;
-export type Cadence = (typeof CADENCES)[number];
+// (`bun run schedule install`); these settings say what it does. The cadences are in choices.ts.
 
 // A 24-hour local time, "HH:MM".
 export type TimeOfDay = string & { readonly __brand: "TimeOfDay" };
@@ -45,9 +42,7 @@ export interface Schedule {
 
 // How far the blocked-page ladder may climb when a careers page blocks the
 // plain fetch: a browser in the background, or also a window the user can see
-// on its own dedicated profile. The plain fetch always comes first.
-export const BROWSER_WINDOWS = ["headless", "visible"] as const;
-export type BrowserWindow = (typeof BROWSER_WINDOWS)[number];
+// on its own dedicated profile (BROWSER_WINDOWS, in choices.ts). The plain fetch always comes first.
 
 export interface BrowserSettings {
   maxRung: BrowserWindow;

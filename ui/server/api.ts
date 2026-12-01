@@ -2,7 +2,7 @@
 // existing modules only (db, companies, prefs, refresh, discovery), and every
 // change to the user's files reaches open pages over one server-sent event stream.
 import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { followCompany, isFollowed, loadCompanies, setCareersUrl, unfollowCompany, type ListChange } from "./companies.ts";
@@ -23,8 +23,10 @@ import {
   describeScoring, discoverCompany, findSuggestions, planRefresh, proposeRules, RunError, score, scoringProblem, type Planned,
   type ProposeOutcome, type ScoringProblem,
 } from "./run.ts";
-import { postingsOpened } from "./scoring/runtimes.ts";
-import { nextRun } from "./schedule.ts";
+import { isInstalled, postingsOpened, RUNTIMES, type Runtime } from "./scoring/runtimes.ts";
+import { install, nextRun, status as taskStatus, taskSpec } from "./schedule.ts";
+import { alreadyCurrent, applyChange, BadChange, gitPull, parseChange, settingsView, type SettingsView, type UpdateRun } from "./settings.ts";
+import { listModelsLive, type ModelOption } from "../scripts/models.ts";
 import { LANGS, trigger, type Lang } from "./scoring/score.ts";
 import type { Suggestion } from "./suggest.ts";
 import { BadTracker, readApplications, TRACKER_STATUSES, type Application, type TrackerStatus } from "./tracker.ts";
@@ -58,7 +60,15 @@ export type ScoringRun = {
     | null;
 };
 
-export type LiveEvent = { type: "changed"; what: Changed[] } | { type: "refresh"; run: RefreshRun } | { type: "scoring"; run: ScoringRun };
+export type LiveEvent =
+  | { type: "changed"; what: Changed[] }
+  | { type: "refresh"; run: RefreshRun }
+  | { type: "scoring"; run: ScoringRun }
+  | { type: "update"; run: UpdateRun };
+
+export type { ModelOption, SettingsView, UpdateRun };
+// The models a runtime offers for scoring, listed live from its CLI; `installed` is false when this computer lacks it.
+export type ModelList = { installed: boolean; models: ModelOption[] };
 
 export type Status = {
   followedCompanies: number;
@@ -101,8 +111,18 @@ export interface ApiDeps {
   plan(ws: Workspace, only?: string): Planned;
   discover(start: DiscoverStart, browser: BrowserSettings): Promise<Discovery>;
   suggest(ws: Workspace, prefs: Preferences): Promise<CompanySuggestion[]>;
-  // The scheduled task's next run as Windows has it, or null.
-  nextRun(): Promise<string | null>;
+  // The scheduled task's next run as Windows has it, or null. `fresh` skips any cached answer.
+  nextRun(fresh?: boolean): Promise<string | null>;
+  // Moves the installed scheduled task to a new schedule; does nothing when no task is installed. A fake in tests,
+  // which must never touch Task Scheduler.
+  reschedule(ws: Workspace, schedule: Preferences["schedule"]): Promise<void>;
+  // The models a scoring runtime offers, or null when it is not installed. A fake in tests, which must never start a CLI.
+  models(runtime: Runtime): Promise<ModelOption[] | null>;
+  // Which scoring runtimes this computer has.
+  installed(): Record<Runtime, boolean>;
+  // Runs `git pull` in the app's folder, passing each output line, and resolves with the exit code. A fake in tests,
+  // which must never reach a git remote.
+  update(repo: string, onLine: (line: string) => void): Promise<number>;
   // The AI scoring run after a refresh; a fake in tests, which must never pay for one.
   score: typeof score;
   // Proposes "Less of this" rules from skips; a fake in tests, which must never call a model.
@@ -117,10 +137,10 @@ const PING_MS = 5000;
 // every file change during a refresh, so one answer serves a minute.
 const NEXT_RUN_TTL_MS = 60_000;
 
-function everyMinute(read: () => Promise<string | null>): () => Promise<string | null> {
+function everyMinute(read: () => Promise<string | null>): (fresh?: boolean) => Promise<string | null> {
   let cached: { at: number; value: Promise<string | null> } | null = null;
-  return () => {
-    if (!cached || Date.now() - cached.at > NEXT_RUN_TTL_MS) cached = { at: Date.now(), value: read() };
+  return (fresh = false) => {
+    if (fresh || !cached || Date.now() - cached.at > NEXT_RUN_TTL_MS) cached = { at: Date.now(), value: read() };
     return cached.value;
   };
 }
@@ -135,6 +155,15 @@ export const liveDeps: ApiDeps = {
       .map(({ evidence: _, ...s }) => s),
   // No Task Scheduler (not Windows, or PowerShell failed) reads as not installed.
   nextRun: everyMinute(() => nextRun(runPowerShell).catch(() => null)),
+  async reschedule(ws, schedule) {
+    if (process.platform !== "win32" || !(await taskStatus(runPowerShell)).installed) return;
+    const uiDir = join(import.meta.dir, "..");
+    const root = resolve(ws.repo) === resolve(uiDir, "..") ? undefined : ws.repo;
+    await install(runPowerShell, taskSpec(schedule, { bun: process.execPath, uiDir, root }));
+  },
+  models: listModelsLive,
+  installed: () => Object.fromEntries(RUNTIMES.map((r) => [r, isInstalled(r)])) as Record<Runtime, boolean>,
+  update: gitPull,
   score,
   propose: liveProposer(),
   translate: liveTranslator(),
@@ -544,6 +573,69 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       if (err instanceof PairRefused) throw new Refused("bad_request", err.message, 409);
       throw err;
     }
+  });
+
+  // Settings: the scoring choice, the schedule, the browser window and the filters, as preferences.json has them.
+  app.get("/settings", (c) => c.json<SettingsView>(settingsView(prefs(), deps.installed())));
+
+  // Body: any of { scoring, schedule, browser, filters } (filters may be partial). Merged into preferences.json and
+  // checked before it is written; a new schedule also moves the installed scheduled task.
+  app.put("/settings", async (c) => {
+    let change;
+    try {
+      change = parseChange(await body(c));
+    } catch (err) {
+      if (err instanceof BadChange) throw new Refused("bad_request", err.message, 400);
+      throw err;
+    }
+    let saved: Preferences;
+    try {
+      saved = applyChange(ws.prefs, change);
+    } catch (err) {
+      if (err instanceof BadChange || err instanceof SyntaxError) throw new Refused("bad_files", err.message, 409);
+      throw err;
+    }
+    if (change.schedule) {
+      await deps.reschedule(ws, saved.schedule);
+      await deps.nextRun(true);
+    }
+    return c.json<SettingsView>(settingsView(saved, deps.installed()));
+  });
+
+  // The models a scoring runtime offers, listed live from its CLI.
+  app.get("/models/:runtime", async (c) => {
+    const runtime = c.req.param("runtime") as Runtime;
+    if (!RUNTIMES.includes(runtime)) throw new Refused("bad_request", `runtime must be ${RUNTIMES.join(" or ")}`, 400);
+    const models = await deps.models(runtime);
+    return c.json<ModelList>({ installed: models !== null, models: models ?? [] });
+  });
+
+  // Update: `git pull` in the app's folder, its output streamed as "update" events. Starting while one runs joins it.
+  let updates = 0;
+  let updating: UpdateRun | null = null;
+  const setUpdate = (next: UpdateRun) => {
+    updating = next;
+    publish({ type: "update", run: next });
+  };
+  app.get("/update", (c) => c.json<UpdateRun | null>(updating));
+  app.post("/update", (c) => {
+    if (updating && !updating.finished) return c.json<UpdateRun>(updating, 202);
+    setUpdate({ id: ++updates, startedAt: new Date().toISOString(), lines: [], finished: null });
+    const lines: string[] = [];
+    void (async () => {
+      let code: number;
+      try {
+        code = await deps.update(ws.repo, (line) => {
+          lines.push(line);
+          setUpdate({ ...updating!, lines: [...lines] });
+        });
+      } catch (err) {
+        lines.push(err instanceof Error ? err.message : String(err));
+        code = 1;
+      }
+      setUpdate({ ...updating!, lines: [...lines], finished: { at: new Date().toISOString(), ok: code === 0, changed: code === 0 && !alreadyCurrent(lines) } });
+    })();
+    return c.json<UpdateRun>(updating!, 202);
   });
 
   app.get("/events", (c) =>

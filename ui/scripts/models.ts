@@ -54,7 +54,18 @@ export function listModels(runtime: Runtime): ModelOption[] {
   return runtime === "claude" ? parseClaudeHelp(cli(["claude", "--help"])) : parseOpencodeModels(cli(["opencode", "models", "--verbose"]));
 }
 
-const describe = (m: ModelOption) => `${m.id}${m.free ? "  (free)" : ""}  effort: ${m.efforts.length ? m.efforts.join(", ") : "no setting"}`;
+// The same list for the UI server, without holding the server while the CLI answers. Null when the runtime is not
+// installed on this computer.
+export async function listModelsLive(runtime: Runtime): Promise<ModelOption[] | null> {
+  if (!isInstalled(runtime)) return null;
+  const cmd = runtime === "claude" ? ["claude", "--help"] : ["opencode", "models", "--verbose"];
+  const proc = Bun.spawn([Bun.which(cmd[0]!) ?? cmd[0]!, ...cmd.slice(1)], { stdout: "pipe", stderr: "pipe", timeout: 120_000 });
+  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  if (code !== 0) throw new Error(`${cmd.join(" ")} failed: ${(err || `exit ${code}`).trim().slice(0, 300)}`);
+  return runtime === "claude" ? parseClaudeHelp(out) : parseOpencodeModels(out);
+}
+
+const describe =(m: ModelOption) => `${m.id}${m.free ? "  (free)" : ""}  effort: ${m.efforts.length ? m.efforts.join(", ") : "no setting"}`;
 
 if (import.meta.main) {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: { json: { type: "boolean", default: false } } });

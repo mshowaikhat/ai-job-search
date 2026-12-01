@@ -5,8 +5,8 @@ import { spawnSync } from "node:child_process";
 import { join, posix } from "node:path";
 import type { Gate, Runner, Usage } from "./score.ts";
 
-export const RUNTIMES = ["claude", "opencode"] as const;
-export type Runtime = (typeof RUNTIMES)[number];
+import { RUNTIMES, type Runtime } from "../choices.ts";
+export { RUNTIMES, type Runtime };
 
 const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
 const PYTHON = process.platform === "win32" ? "python" : "python3";
