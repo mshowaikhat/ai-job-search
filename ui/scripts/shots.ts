@@ -51,21 +51,22 @@ const LAYOUT_JS = `JSON.stringify(Object.fromEntries([["tabs", "nav"], ["top", "
 const LANGUAGE_JS = `JSON.stringify([...document.querySelectorAll("a[href], button, select, input, [role=radio], [role=radiogroup], [role=combobox], [role=tab], [role=menuitem]")]
   .filter((e) => e.getClientRects().length && /English|العربية|Language|اللغة/i.test((e.getAttribute("aria-label") ?? "") + " " + (e.textContent ?? "")))
   .map((e) => e.tagName.toLowerCase() + ' "' + ((e.getAttribute("aria-label") ?? e.textContent) || "").trim().slice(0, 30) + '"'))`;
-// Where the last and next check are shown: as words in the bar from 1200px, as a line under the title below that.
+// Where the last and next check are shown: as words in the bar from 1200px, below that as a line at the top of the page
+// (on the Inbox, at the top of the list column, so it never runs onto the job pane).
 const STATUS_JS = `JSON.stringify([...document.querySelectorAll("[data-slot=refresh-status]")].filter((e) => e.getClientRects().length).map((e) => {
   const cs = getComputedStyle(e);
   const facts = [...e.querySelectorAll("[data-fact]")].map((f) => f.dataset.fact);
-  return { inBar: e.closest("[data-surface=bar]") !== null, underTitle: e.closest("header")?.querySelector("h1") != null, lines: Math.round(e.getBoundingClientRect().height / parseFloat(cs.lineHeight)),
+  return { inBar: e.closest("[data-surface=bar]") !== null, atTop: e.closest("main") !== null, lines: Math.round(e.getBoundingClientRect().height / parseFloat(cs.lineHeight)),
     boxed: cs.backgroundColor !== "rgba(0, 0, 0, 0)" || parseFloat(cs.borderTopWidth) > 0 || cs.boxShadow !== "none",
     next: facts.indexOf("next") > facts.indexOf("last") && facts.includes("last") ? (e.querySelector("[data-fact=next]").textContent ?? "").trim() : null }; }))`;
 const STATUS_BAR_PX = 1200;
 // Refreshing is never buried: every section shows its status once, in every state, in the bar from 1200px and under
 // the title below that (Settings has it only in the bar). With nothing to check, the status says so. With the server
 // out of reach and no check remembered there is nothing true to say, so the error state shows no status.
-function wantStatus(screen: string, scenario: string, width: number): { inBar: boolean; underTitle: boolean } | null {
+function wantStatus(screen: string, scenario: string, width: number): { inBar: boolean; atTop: boolean } | null {
   if (scenario === "error") return null;
-  if (width >= STATUS_BAR_PX) return { inBar: true, underTitle: false };
-  return screen === "settings" ? null : { inBar: false, underTitle: true };
+  if (width >= STATUS_BAR_PX) return { inBar: true, atTop: false };
+  return screen === "settings" ? null : { inBar: false, atTop: true };
 }
 // Scenarios whose server has run a check and has a schedule installed: the status names the next check after the last.
 const HAS_NEXT = new Set(["normal", "large"]);
@@ -208,12 +209,13 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             problems.push({ where: name, rule: "language-control", detail: screen.id === "settings" ? "Settings shows no language control" : `language is changed only in Settings, but this screen has ${language.join(", ")}` });
           }
           {
-            const shown = await evalJson<{ inBar: boolean; underTitle: boolean; lines: number; boxed: boolean; next: string | null }[]>(ab, STATUS_JS);
+            const shown = await evalJson<{ inBar: boolean; atTop: boolean; lines: number; boxed: boolean; next: string | null }[]>(ab, STATUS_JS);
             const want = wantStatus(screen.id, scenario, viewport.width);
-            // One line, in the bar and under the title of a half-screen window alike.
-            const maxLines = 1;
+            // One line in the bar and at the top of a column. The Inbox's list column in a half-screen window is too
+            // narrow for the last check, the next and a failure side by side, so there each fact may take its own line.
+            const maxLines = screen.id === "inbox" && viewport.width < STATUS_BAR_PX ? 3 : 1;
             const ok = want
-              ? shown.length === 1 && shown[0]!.inBar === want.inBar && shown[0]!.underTitle === want.underTitle && shown[0]!.lines <= maxLines && !shown[0]!.boxed
+              ? shown.length === 1 && shown[0]!.inBar === want.inBar && shown[0]!.atTop === want.atTop && shown[0]!.lines <= maxLines && !shown[0]!.boxed
               : shown.length === 0;
             if (!ok) problems.push({ where: name, rule: "refresh-status", detail: `the last and next check gave ${JSON.stringify(shown)}; expected ${want ? `unboxed, at most ${maxLines} line(s), with ${JSON.stringify(want)}` : "none"}` });
             if (want && HAS_NEXT.has(scenario) && !shown[0]?.next) {
@@ -363,8 +365,8 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       const sources = `flow-refresh-popover-${lang}-${theme}-${viewport.width}`;
       await ab("open", `${servers.refreshing}/companies?lang=${lang}`);
       await ab("wait", '[data-health="checking"]');
-      // The status sits in the bar from 1200px and under the title below that.
-      await ab("click", `${viewport.width >= STATUS_BAR_PX ? "nav" : "header"} [data-action="refresh-sources"]`);
+      // The status sits in the bar from 1200px and at the top of the page below that.
+      await ab("click", `${viewport.width >= STATUS_BAR_PX ? "nav" : "main"} [data-action="refresh-sources"]`);
       await ab("wait", '[data-slot="refresh-sources"] li');
       await evalJson(ab, SETTLED_JS);
       const states = await evalJson<string[]>(ab, SOURCES_JS);

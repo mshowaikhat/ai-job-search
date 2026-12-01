@@ -129,7 +129,7 @@ function Summary({ companies }: { companies: readonly Followed[] }) {
   const allWorking = parts.length === 1 && parts[0] === "working";
   return (
     <div className="flex min-h-11 flex-wrap items-baseline gap-x-6 gap-y-1 px-1">
-      <h2 id="following-title" tabIndex={-1} className={`${HEADING} outline-none`}>
+      <h2 id="following-title" tabIndex={-1} className="text-heading font-medium outline-none">
         {t(`companies.count.${pluralForm(companies.length, lang)}`).replace("{n}", formatNumber(companies.length, lang))}
       </h2>
       <p data-row className="flex flex-wrap gap-x-4 text-meta text-text-muted tabular-nums">

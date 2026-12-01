@@ -16,6 +16,7 @@ import { groups, keyAction, nextAfter, type Triage } from "../lib/triage.ts";
 import type { MessageKey } from "../messages/en.ts";
 import { OUTLINE, PRIMARY, toaster, useAct } from "./actions.ts";
 import { Icon } from "./icons.tsx";
+import { RefreshStatus } from "./Refresh.tsx";
 import { ScoringLine } from "./Scoring.tsx";
 import { FIELD, SheetFrame, WAITING } from "./sheet.tsx";
 import { Loading, Unreachable } from "./states.tsx";
@@ -25,9 +26,11 @@ type Band = NonNullable<InboxJob["score"]>["band"];
 const BAND_TONE: Record<Band, string> = { strong: "text-save-text", worth_a_look: "text-attention-text", weak: "text-text-muted" };
 // A job not opened yet: a gold dot before its title. In forced colours it keeps a shape as text colour.
 const NEW_DOT = "size-2.5 shrink-0 rounded-full bg-new forced-colors:bg-[CanvasText]";
+// The job pane's inset from the seam and the window's edge, shared by the loaded pane and its skeleton.
+const PANE_INSET = "ps-3 pe-8 pb-10";
 // The band word sits at the row's inline end, or under its facts when the list is narrow.
 const BAND_PLACE = "max-w-28 shrink-0 text-end text-meta text-balance @max-[26rem]/list:max-w-none @max-[26rem]/list:text-start";
-const REASONS: readonly SkipReason[] =["salary", "location", "seniority", "company", "role_type", "other"];
+const REASONS: readonly SkipReason[] = ["salary", "location", "seniority", "company", "role_type", "other"];
 // A job shown this long in the detail pane counts as opened.
 const SEEN_AFTER_MS = 1000;
 
@@ -41,7 +44,7 @@ export function InboxList({ status, empty }: { status: Status; empty: ReactNode 
   const { t } = useLang();
   const query = useQuery({ queryKey: INBOX_KEY, queryFn: getInbox });
   if (query.isError) return <Unreachable title={t("state.failed.inbox")} retry={() => query.refetch()} />;
-  if (!query.data) return <Loading shape={<SkeletonJobs />} />;
+  if (!query.data) return <Loading shape={<SkeletonJobs status={status} />} />;
   if (query.data.length === 0) return empty;
   return <Triaging jobs={query.data} status={status} />;
 }
@@ -175,10 +178,14 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
     ));
   // The rows sit on the page itself, so the job beside them is the one lighter surface. Narrowed below 26rem (a
   // half-screen window), a row puts its band word under its facts so the title keeps the width.
+  // The refresh status (below 1200px, where the bar has no room for it) and the scoring line head the list column,
+  // so neither runs across the pane's surface; they sit outside `listRef`, so arrow keys there do not move rows.
   const list = (
-    <div ref={listRef} className="@container/list flex flex-col gap-3">
+    <div className="@container/list flex flex-col gap-3">
+      <RefreshStatus status={status} className="flex px-1 xl:hidden" />
       <ScoringLine scoring={status.scoring} />
-      {[
+      <div ref={listRef} className="flex flex-col gap-3">
+        {[
         { key: "fresh", label: t("inbox.group.fresh"), list: fresh },
         { key: "earlier", label: t("inbox.group.earlier"), list: earlier },
       ]
@@ -191,11 +198,13 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
               <span>{g.label}</span>
               <span className="tabular-nums">{formatNumber(g.list.length, lang)}</span>
             </h2>
-            <ul aria-label={g.label} className="relative border-y border-border">
+            {/* Clipped across, so a row leaving toward the pane stays inside its list. */}
+            <ul aria-label={g.label} className="relative overflow-x-clip border-y border-border">
               {rows(g.list)}
             </ul>
           </section>
         ))}
+      </div>
     </div>
   );
   const actions = (job: InboxJob) => ({
@@ -211,11 +220,15 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
         list={list}
         handle={
           // The seam is the pane's own edge; the grip shows in the middle of the window on hover and on focus.
-          <ResizableHandle aria-label={t("inbox.resize")} className="group/handle flex w-11 shrink-0 cursor-col-resize justify-center self-stretch outline-none">
+          // It stays as tall as the window under the bar, so the whole drawn seam can be grabbed however short the list.
+          <ResizableHandle
+            aria-label={t("inbox.resize")}
+            className="group/handle sticky top-28 flex h-[calc(100dvh-7rem)] w-11 shrink-0 cursor-col-resize justify-center self-start outline-none"
+          >
             <span
               aria-hidden="true"
               data-slot="pane-grip"
-              className="sticky top-[calc(50dvh-1.25rem)] h-10 w-1 self-start rounded-full bg-border-strong opacity-0 transition-opacity duration-(--dur-fast) group-hover/handle:opacity-100 group-focus-visible/handle:bg-focus group-focus-visible/handle:opacity-100 forced-colors:bg-[CanvasText]"
+              className="h-10 w-1 self-center rounded-full bg-border-strong opacity-0 transition-opacity duration-(--dur-fast) group-hover/handle:opacity-100 group-focus-visible/handle:bg-focus group-focus-visible/handle:opacity-100 forced-colors:bg-[CanvasText]"
             />
           </ResizableHandle>
         }
@@ -264,7 +277,7 @@ function JobRow({ job, selected, focusable, marksUnscored, onOpen }: { job: Inbo
         tabIndex={focusable ? 0 : -1}
         aria-current={selected ? "true" : undefined}
         onClick={onOpen}
-        className="relative flex min-h-22 w-full items-center gap-x-4 gap-y-1 px-4 py-3.5 text-start outline-offset-[-2px] select-none hover:bg-hover aria-[current=true]:bg-fill forced-colors:aria-[current=true]:outline-2 @max-[26rem]/list:flex-col @max-[26rem]/list:items-start"
+        className="relative flex min-h-22 w-full items-center gap-x-4 gap-y-1 bg-bg px-4 py-3.5 text-start outline-offset-[-2px] select-none hover:bg-hover aria-[current=true]:bg-fill forced-colors:aria-[current=true]:outline-2 @max-[26rem]/list:flex-col @max-[26rem]/list:items-start"
       >
         <span className="flex w-full min-w-0 flex-1 flex-col gap-1">
           <span className="flex items-start gap-2.5">
@@ -317,7 +330,7 @@ function JobDetail({ job, onSave, onSkip }: { job: InboxJob; onSave: () => void;
     ...(job.location || job.remote ? [[t("inbox.where"), <bdi key="where">{[job.location, job.remote ? t("inbox.remote") : null].filter(Boolean).join(", ")}</bdi>] as [string, ReactNode]] : []),
   ];
   return (
-    <article aria-labelledby="job-title" data-slot="job-detail" className="flex max-h-[calc(100dvh-7rem)] flex-col gap-6 overflow-y-auto overscroll-contain ps-3 pe-8 pb-10">
+    <article aria-labelledby="job-title" data-slot="job-detail" className={`flex max-h-[calc(100dvh-7rem)] flex-col gap-6 overflow-y-auto overscroll-contain ${PANE_INSET}`}>
       <header className="flex flex-col gap-2">
         <p className="text-body text-text-muted">{posted(job, t, lang)}</p>
         {/* The block keeps the page's direction, so it lines up with the rest; the title inside keeps its own. */}
@@ -372,7 +385,7 @@ function JobDetail({ job, onSave, onSkip }: { job: InboxJob; onSave: () => void;
       {detail.data?.description && (
         <section className="flex flex-col gap-3">
           <h3 className="text-section font-medium">{t("inbox.posting")}</h3>
-          <p dir="auto" className="max-w-[70ch] text-body leading-(--lh-read) break-words whitespace-pre-line text-text-muted">
+          <p dir="auto" className="max-w-[62ch] text-body leading-(--lh-read) break-words whitespace-pre-line text-text-muted">
             {detail.data.description}
           </p>
         </section>
@@ -469,11 +482,12 @@ function SkipSheet({ job, onSkip, onKeep, finalFocus }: {
 // window. The loading skeleton uses the same split, so nothing moves when the jobs arrive.
 // The pane's surface runs the whole inline-end side of the window, top to bottom under the floating bar, from the
 // middle of the handle to the window's edge. It is drawn fixed behind the page and follows the handle as the split
-// moves or the window resizes; the pane's content scrolls on it.
+// moves or the window resizes; the pane's content scrolls on it. The position is written straight to the surface,
+// so it keeps up with a drag frame by frame without a React render.
 function Split({ list, handle, detail }: { list: ReactNode; handle: ReactNode; detail: ReactNode }) {
   const { dir } = useLang();
   const pane = useRef<HTMLDivElement>(null);
-  const [start, setStart] = useState<number | null>(null);
+  const surface = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = pane.current;
     if (!el) return;
@@ -481,7 +495,10 @@ function Split({ list, handle, detail }: { list: ReactNode; handle: ReactNode; d
     const half = (el.previousElementSibling?.getBoundingClientRect().width ?? 0) / 2;
     const measure = () => {
       const r = el.getBoundingClientRect();
-      setStart(Math.round((dir === "rtl" ? document.documentElement.clientWidth - r.right : r.left) - half));
+      // Measured from the root's own box, so a scrollbar on either side does not shift the seam.
+      const root = document.documentElement.getBoundingClientRect();
+      const start = Math.round((dir === "rtl" ? root.right - r.right : r.left - root.left) - half);
+      if (surface.current) surface.current.style.insetInlineStart = `${start}px`;
     };
     measure();
     const resized = new ResizeObserver(measure);
@@ -493,10 +510,8 @@ function Split({ list, handle, detail }: { list: ReactNode; handle: ReactNode; d
     };
   }, [dir]);
   return (
-    <Resizable autoSaveId="inbox-split" className="flex items-start">
-      {start !== null && (
-        <div aria-hidden="true" data-slot="detail-surface" style={{ insetInlineStart: start }} className="pointer-events-none fixed inset-y-0 end-0 -z-10 border-s border-border bg-surface" />
-      )}
+    <Resizable autoSaveId="inbox-split" data-split className="flex items-start">
+      <div ref={surface} aria-hidden="true" data-slot="detail-surface" className="pointer-events-none fixed inset-y-0 end-0 -z-10 border-s border-border bg-surface" />
       <ResizablePanel id="list" defaultSize={46} minSize="18rem" className="min-w-0 pe-1">
         {list}
       </ResizablePanel>
@@ -511,39 +526,39 @@ function Split({ list, handle, detail }: { list: ReactNode; handle: ReactNode; d
 const BONE = "rounded-full bg-fill";
 
 // Rows at their real height while the list loads: a title bar, two fact lines and a band word at the inline end;
-// beside the outline of a job's detail.
-export function SkeletonJobs() {
+// beside the outline of a job's detail, inset as the loaded pane is. The refresh status heads the list column as it
+// does once the jobs arrive; only the bones are hidden from assistive technology.
+export function SkeletonJobs({ status = null }: { status?: Status | null }) {
   // The group's heading first, as the loaded list has, then its rows.
   const list = (
-    <div className="flex flex-col gap-2">
-      <div className="flex min-h-11 items-center px-1">
-        <span className={`h-4 w-20 ${BONE}`} />
+    <div className="flex flex-col gap-3">
+      <RefreshStatus status={status} className="flex px-1 xl:hidden" />
+      <div aria-hidden="true" className="late-appear flex flex-col gap-2">
+        <div className="flex min-h-11 items-center px-1">
+          <span className={`h-4 w-20 ${BONE}`} />
+        </div>
+        <ul className="border-y border-border">
+          {[0, 1, 2, 3].map((i) => (
+            <li key={i} className="flex min-h-22 items-center gap-4 border-border px-4 py-3.5 not-last:border-b">
+              <span className="flex flex-1 flex-col gap-2.5">
+                <span className={`h-4 w-1/2 ${BONE}`} />
+                <span className={`h-3 w-1/3 ${BONE}`} />
+                <span className={`h-3 w-1/4 ${BONE}`} />
+              </span>
+              <span className={`h-3 w-16 ${BONE}`} />
+            </li>
+          ))}
+        </ul>
       </div>
-      <ul className="border-y border-border">
-        {[0, 1, 2, 3].map((i) => (
-          <li key={i} className="flex min-h-22 items-center gap-4 border-border px-5 py-3.5 not-last:border-b">
-            <span className="flex flex-1 flex-col gap-2.5">
-              <span className={`h-4 w-1/2 ${BONE}`} />
-              <span className={`h-3 w-1/3 ${BONE}`} />
-              <span className={`h-3 w-1/4 ${BONE}`} />
-            </span>
-            <span className={`h-3 w-16 ${BONE}`} />
-          </li>
-        ))}
-      </ul>
     </div>
   );
   return (
-    <div aria-hidden="true" data-slot="skeleton" className="late-appear">
+    <div data-slot="skeleton">
       <Split
         list={list}
-        handle={
-          <span className="flex w-11 shrink-0 justify-center self-stretch">
-            <span className="h-full w-px bg-border" />
-          </span>
-        }
+        handle={<span className="w-11 shrink-0" />}
         detail={
-          <span className="flex flex-col gap-6">
+          <span aria-hidden="true" className={`late-appear flex flex-col gap-6 ${PANE_INSET}`}>
             <span className="flex flex-col gap-3">
               <span className={`h-3.5 w-24 ${BONE}`} />
               <span className={`h-6 w-3/5 ${BONE}`} />
@@ -564,3 +579,4 @@ export function SkeletonJobs() {
     </div>
   );
 }
+

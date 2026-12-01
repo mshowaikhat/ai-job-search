@@ -118,16 +118,19 @@ export function App() {
       </nav>
       <div data-surface="bar" data-progressive="top" aria-hidden="true" className="progressive-top pointer-events-none fixed inset-x-0 top-0 z-5 h-28" />
 
-      {/* The Inbox runs to the window's inline-end edge, where the job pane's surface sits; every other section keeps
-          one centred column. */}
-      <main data-screen={screen.id} className={`mx-auto flex w-full flex-col gap-6 pt-24 pb-16 ${screen.id === "inbox" ? "ps-6" : "max-w-300 px-6"}`}>
+      {/* Every section keeps one centred column, except the Inbox's list and job split, which runs to the window's
+          inline-end edge where the job pane's surface sits; its list column then carries the refresh status. */}
+      <main
+        data-screen={screen.id}
+        className="mx-auto flex w-full max-w-300 flex-col gap-6 px-6 pt-24 pb-16 has-[[data-split]]:max-w-none has-[[data-split]]:pe-0"
+      >
         {/* The selected section in the bar already says where you are, so the title is for screen readers only. It
             stays the place focus lands on arriving at a section. */}
-        <header className="flex flex-col px-1 empty:hidden">
+        <header className="flex flex-col px-1">
           <h1 ref={heading} tabIndex={-1} className="sr-only">
             {title}
           </h1>
-          {screen.id !== "settings" && <RefreshStatus status={status} failed={query.isError} className="flex xl:hidden" />}
+          {screen.id !== "settings" && <RefreshStatus status={status} failed={query.isError} className="flex xl:hidden [main:has([data-split])_&]:hidden" />}
         </header>
 
         <ScreenBody id={screen.id} {...loaded} go={go} />
