@@ -131,9 +131,9 @@ export function scanPage(): ScanProblem[] {
     if (!(el.textContent ?? "").trim() || !visible(el) || el.closest("[aria-hidden=true]") || el.getBoundingClientRect().width <= 1) continue;
     if (el.scrollWidth > el.clientWidth + 1) add("hard-clip", `${describe(el)} cuts its text off with no ellipsis`);
   }
-  // Glass: only on data-surface bar/sheet/popover/menu, always blurred, with a solid fallback for
+  // Glass: only on data-surface bar/sheet/popover/menu (and the dialog's own scrim), always blurred, with a solid fallback for
   // reduced transparency and forced colours, and a progressive-blur edge under every bar content scrolls beneath.
-  const SURFACES = ["bar", "sheet", "popover", "menu"];
+  const SURFACES = ["bar", "sheet", "scrim", "popover", "menu"];
   const GLASS_CONTROL = "a[href], button, [role=button], [role=radiogroup], [role=tablist]";
   const blurred = (cs: CSSStyleDeclaration) => /blur\(/.test(cs.backdropFilter || cs.getPropertyValue("-webkit-backdrop-filter"));
   const matches = (el: Element, rule: CSSStyleRule) => {
