@@ -1,5 +1,6 @@
 // The only writer of upstream's job_search_tracker.csv and seen_jobs.json for
-// this edition. It copies a job across when it reaches `drafted`, in the
+// this edition, besides scores, which ui/server/scoring/shared.ts writes
+// through tools/rank_state.py apply. It copies a job across when it reaches `drafted`, in the
 // formats /apply Step 6b and tools/rank_state.py write, and moves a tracked
 // row to another status for the Tracker board, the way /outcome Step 4 does.
 //

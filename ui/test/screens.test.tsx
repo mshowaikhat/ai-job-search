@@ -41,7 +41,7 @@ const renderStatus = (lang: Lang, status: Status | null, failed = false) =>
   );
 const status = (over: Partial<Status>): Status => ({
   followedCompanies: 2, linkedin: false, newJobs: 0, freshJobs: 0, newSince: null, lessOfThis: { unreviewedSkips: 0, nudge: false, proposed: 0 }, lastRun: null, nextRun: null,
-  refresh: null, scoring: { chosen: true, waiting: 0, run: null }, ...over,
+  refresh: null, activity: { phase: "idle" }, scoring: { chosen: true, waiting: 0, waitingText: 0, failed: 0, run: null }, ...over,
 });
 const followed: Followed[] = [{ name: "Example Co", careersUrl: "https://jobs.example.com/careers", health: { state: "unchecked" }, readFrom: null }];
 // The words of a message around its {placeholders}.
@@ -193,7 +193,7 @@ for (const lang of ["en", "ar"] as const) {
         url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: true, score: null, labels: [], ...over,
       });
       const jobs = [
-        job({ title: "Senior Data Analyst", postedAt: new Date(Date.now() - 2 * day).toISOString(), seen: false, score: { score: 87, band: "strong", reasons: ["SQL"], gaps: [] } }),
+        job({ title: "Senior Data Analyst", postedAt: new Date(Date.now() - 2 * day).toISOString(), seen: false, score: { score: 87, band: "strong", fit: "strong", reasons: ["SQL"], gaps: [], verdicts: null } }),
         job({ title: "Product Analyst", fresh: false }),
       ];
       const html = render("inbox", lang, status({ newJobs: 2, freshJobs: 2, lastRun: { at: new Date().toISOString(), ok: true, okAt: new Date().toISOString() } }), undefined, jobs);
@@ -239,7 +239,7 @@ for (const lang of ["en", "ar"] as const) {
     test("with no AI chosen, the Inbox says so plainly and offers the way to choose, never a model", () => {
       const jobs: InboxJob[] = [{ id: "a", title: "Data Analyst", company: null, location: null, remote: null, postedAt: null, firstSeen: new Date().toISOString(),
         url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: false, score: null, labels: [] }];
-      const html = render("inbox", lang, status({ newJobs: 1, freshJobs: 1, scoring: { chosen: false, waiting: 1, run: null } }), undefined, jobs);
+      const html = render("inbox", lang, status({ newJobs: 1, freshJobs: 1, scoring: { chosen: false, waiting: 1, waitingText: 0, failed: 0, run: null } }), undefined, jobs);
       expect(html).toContain(m["scoring.choose"]);
       expect(html).toContain('data-action="choose-ai"');
       expect(html).not.toContain('data-action="score"');
@@ -254,7 +254,7 @@ for (const lang of ["en", "ar"] as const) {
     test("jobs waiting for a score get one muted line with Score now, and no row repeats it while none is scored", () => {
       const jobs: InboxJob[] = ["a", "b"].map((id) => ({ id, title: `Job ${id}`, company: null, location: null, remote: null, postedAt: null, firstSeen: new Date().toISOString(),
         url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: true, score: null, labels: [] }));
-      const html = render("inbox", lang, status({ newJobs: 2, freshJobs: 2, scoring: { chosen: true, waiting: 2, run: null } }), undefined, jobs);
+      const html = render("inbox", lang, status({ newJobs: 2, freshJobs: 2, scoring: { chosen: true, waiting: 2, waitingText: 0, failed: 0, run: null } }), undefined, jobs);
       expect(html.split(m[`scoring.unscored.${pluralForm(2, lang)}`].replace("{n}", "2"))).toHaveLength(2);
       expect(html.split(m["scoring.scoreNow"])).toHaveLength(2);
       expect(html.split("data-row-button").slice(1).map((r) => r.includes('data-slot="not-scored"'))).toEqual([false, false]);
@@ -263,7 +263,7 @@ for (const lang of ["en", "ar"] as const) {
     test("scoring and suggested rules share one status line over the list, each with its own action that does not repeat it", () => {
       const jobs: InboxJob[] = ["a", "b"].map((id) => ({ id, title: `Job ${id}`, company: null, location: null, remote: null, postedAt: null, firstSeen: new Date().toISOString(),
         url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: true, score: null, labels: [] }));
-      const html = render("inbox", lang, status({ newJobs: 2, freshJobs: 2, scoring: { chosen: true, waiting: 2, run: null }, lessOfThis: { unreviewedSkips: 0, nudge: false, proposed: 2 } }), undefined, jobs);
+      const html = render("inbox", lang, status({ newJobs: 2, freshJobs: 2, scoring: { chosen: true, waiting: 2, waitingText: 0, failed: 0, run: null }, lessOfThis: { unreviewedSkips: 0, nudge: false, proposed: 2 } }), undefined, jobs);
       const line = html.split('data-slot="inbox-line"')[1]!.split('aria-labelledby="group-')[0]!;
       expect(line).toContain('data-slot="scoring-status"');
       expect(line).toContain('data-slot="less-line"');

@@ -168,7 +168,7 @@ test("the AI for scoring is the user's choice of runtime, model and effort, and 
   expect(parsePreferences({ scoring: { runtime: "gpt", model: "", effort: 3, extra: 1 } })).toEqual({
     ok: false,
     errors: [
-      "scoring.extra is not a preference (allowed: runtime, model, effort)",
+      "scoring.extra is not a preference (allowed: runtime, model, effort, auto, perCheck)",
       'scoring.runtime must be claude or opencode, got "gpt"',
       'scoring.model must be a model name, got ""',
       'scoring.effort must be an effort level such as "high", or null, got 3',

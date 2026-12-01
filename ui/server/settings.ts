@@ -127,7 +127,8 @@ function readRaw(path: string): Obj {
 // twice leaves the same file. Throws BadChange when the file would no longer parse.
 export function applyChange(path: string, change: SettingsChange): Preferences {
   const raw = readRaw(path);
-  if (change.scoring) raw.scoring = change.scoring;
+  // A new runtime and model keep the user's auto and perCheck answers.
+  if (change.scoring) raw.scoring = { ...(isObject(raw.scoring) ? raw.scoring : {}), ...change.scoring };
   if (change.schedule) raw.schedule = change.schedule;
   if (change.browser) raw.browser = { ...(isObject(raw.browser) ? raw.browser : {}), maxRung: change.browser };
   const f = change.filters;

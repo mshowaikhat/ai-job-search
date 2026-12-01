@@ -12,7 +12,6 @@
     "refresh": "bun scripts/refresh.ts",
     "schedule": "bun scripts/schedule.ts",
     "score": "bun scripts/score.ts",
-    "score:check": "bun scripts/score_check.ts",
     "models": "bun scripts/models.ts",
     "prefs": "bun scripts/prefs.ts",
     "follow": "bun scripts/follow.ts",

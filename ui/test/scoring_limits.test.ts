@@ -2,8 +2,8 @@ import { afterAll, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { claudeRunner, opencodeRunner } from "../server/scoring/runtimes.ts";
-import type { Runner } from "../server/scoring/score.ts";
+import { claudeBatchRunner, claudeRunner, opencodeBatchRunner, opencodeRunner } from "../server/scoring/runtimes.ts";
+import { Stop, type Runner } from "../server/scoring/score.ts";
 
 // Each runtime's CLI is replaced on PATH by a shim, as npm installs opencode
 // on Windows (opencode.cmd starts opencode.exe), around a CLI that starts a
@@ -74,6 +74,29 @@ test("an opencode run that does not retry a refused request in time fails with t
   );
   expect(ms).toBeLessThan(10_000);
   expect(left).toEqual([]);
+}, 20_000);
+
+// The scoring batch runners stop the same way, and say which kind of stop it was.
+for (const [name, batch] of [["claude", claudeBatchRunner], ["opencode", opencodeBatchRunner]] as const) {
+  test(`a ${name} scoring batch that outlives its time limit stops as a timeout, with every process it started`, async () => {
+    const pids = join(bin, `pids-${Math.random()}.json`);
+    process.env.HANG_PIDS = pids;
+    delete process.env.HANG_LOG;
+    const stop = await batch({ timeoutMs: 3000, retryWaitMs: 60_000 })({ system: "R", input: "{}", schema: {}, model: "m", effort: null }).then(
+      () => null,
+      (err: Stop) => err,
+    );
+    expect(stop).toBeInstanceOf(Stop);
+    expect(stop).toMatchObject({ problem: "timeout", message: `${name} did not finish within 3 s and was stopped` });
+    expect((JSON.parse(readFileSync(pids, "utf8")) as number[]).filter(alive)).toEqual([]);
+  }, 20_000);
+}
+
+test("an opencode scoring batch whose provider refused it and never retried stops as the user's limit", async () => {
+  process.env.HANG_PIDS = join(bin, `pids-${Math.random()}.json`);
+  process.env.HANG_LOG = PROVIDER_ERROR;
+  const stop = await opencodeBatchRunner({ timeoutMs: 60_000, retryWaitMs: 1500 })({ system: "R", input: "{}", schema: {}, model: "m", effort: null }).catch((e: Stop) => e);
+  expect(stop).toMatchObject({ problem: "limit" });
 }, 20_000);
 
 test("a refused request that opencode retries in time is left to run", async () => {

@@ -4,7 +4,7 @@ framework_version: 1.2.0
 
 # Candidate Profile
 
-<!-- A fixture candidate for ui/scripts/score_check.ts. Not a real person. -->
+<!-- A fixture candidate for ui/scripts/score_spike.ts and the scoring tests. Not a real person. -->
 
 ## Identity
 - **Name:** Test Candidate

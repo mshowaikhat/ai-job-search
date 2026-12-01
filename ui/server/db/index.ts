@@ -11,7 +11,7 @@ import type { Method } from "../discover/ats.ts";
 import type { TrailStep } from "../discover/discover.ts";
 import type { SeenPosting } from "../suggest.ts";
 import type { Runtime } from "../scoring/runtimes.ts";
-import type { Band, Lang, Usage } from "../scoring/score.ts";
+import { fitOf, type Band, type FailReason, type Fit, type Lang, type Usage, type Verdict, type Verdicts } from "../scoring/score.ts";
 import {
   applyRules, NEW_RULE_STRENGTH, penalties, type Proposal, type Rule, type RuleMatch, type RuleState, type SkipEvidence, type Strength,
 } from "../less.ts";
@@ -427,7 +427,9 @@ export interface InboxJob {
   summary: string | null;
   fresh: boolean;
   seen: boolean;
-  score: { score: number; band: Band; reasons: string[]; gaps: string[] } | null;
+  // `band` is the Inbox's three bands; `fit` is upstream /rank's five. `verdicts` is null for a job scored before they
+  // were stored.
+  score: { score: number; band: Band; fit: Fit; reasons: string[]; gaps: string[]; verdicts: Verdicts | null } | null;
   labels: Label[];
 }
 export type InboxDetail = InboxJob & { description: string | null };
@@ -441,11 +443,13 @@ const inboxSql = (description: "j.description" | "NULL") => `
       ELSE j.first_seen >= coalesce((SELECT max(r.started_at) FROM source_runs r WHERE r.source = j.source AND r.finished_at IS NOT NULL), '') END AS fresh,
     EXISTS (SELECT 1 FROM job_seen v WHERE v.job_id = j.id) AS seen,
     x.score, x.band, x.reasons, x.gaps,
+    sv.location AS locationVerdict, sv.language AS languageGate, sv.language_note AS languageNote, sv.deadline,
     (SELECT json_group_array(f.name) FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'label') AS labels
   FROM jobs j
   JOIN job_status s ON s.job_id = j.id
   LEFT JOIN companies c ON c.id = j.company_id
   LEFT JOIN job_scores x ON x.job_id = j.id
+  LEFT JOIN score_verdicts sv ON sv.job_id = j.id
   WHERE s.status = 'new'
     AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed')
     AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id)`;
@@ -453,14 +457,21 @@ const inboxSql = (description: "j.description" | "NULL") => `
 type InboxRow = Omit<InboxDetail, "remote" | "fresh" | "seen" | "score" | "labels" | "salary"> & {
   remote: number | null; fresh: number; seen: number; score: number | null; band: Band | null; reasons: string | null; gaps: string | null; labels: string;
   salaryMin: number | null; salaryMax: number | null; salaryCurrency: string | null; salaryPeriod: Period | null;
+  locationVerdict: Verdict | null; languageGate: Verdict | null; languageNote: string | null; deadline: string | null;
 };
-const inboxDetail = ({ remote, fresh, seen, score, band, reasons, gaps, labels, salaryMin, salaryMax, salaryCurrency, salaryPeriod, ...row }: InboxRow): InboxDetail => ({
+const inboxDetail = ({
+  remote, fresh, seen, score, band, reasons, gaps, labels, salaryMin, salaryMax, salaryCurrency, salaryPeriod, locationVerdict, languageGate, languageNote, deadline,
+  ...row
+}: InboxRow): InboxDetail => ({
   ...row,
   salary: salaryMin === null && salaryMax === null ? null : { min: salaryMin, max: salaryMax, currency: salaryCurrency, period: salaryPeriod },
   remote: remote === null ? null : remote === 1,
   fresh: fresh === 1,
   seen: seen === 1,
-  score: score === null ? null : { score, band: band!, reasons: JSON.parse(reasons!) as string[], gaps: JSON.parse(gaps!) as string[] },
+  score: score === null ? null : {
+    score, band: band!, fit: fitOf(score), reasons: JSON.parse(reasons!) as string[], gaps: JSON.parse(gaps!) as string[],
+    verdicts: locationVerdict && languageGate ? { location: locationVerdict, language: languageGate, languageNote, deadline } : null,
+  },
   labels: JSON.parse(labels) as Label[],
 });
 
@@ -629,15 +640,17 @@ export interface NewScore {
   aiScore: number;
   reasons: readonly string[];
   gaps: readonly string[];
-  summary: string;
+  // Null keeps the job's summary as it is: /rank writes none.
+  summary: string | null;
   lang: Lang;
   guard: string;
+  verdicts?: Verdicts;
 }
 // score is aiScore lowered by the "Less of this" rules that apply now.
-export type JobScore = Omit<NewScore, "summary"> & { score: number; band: Band; runId: number; scoredAt: string };
+export type JobScore = Omit<NewScore, "summary" | "verdicts"> & { score: number; band: Band; runId: number; scoredAt: string; verdicts: Verdicts | null };
 
-// Writes a run's scores and each job's summary, all or none, each score lowered by the rules that apply now. Never
-// touches a title.
+// Writes scores, each job's summary and verdicts, all or none, each score lowered by the rules that apply now, and
+// ends each job's failed tries. Never touches a title.
 export function saveScores(store: Store, runId: number, scores: readonly NewScore[]): void {
   const { db } = store;
   const at = now();
@@ -652,20 +665,110 @@ export function saveScores(store: Store, runId: number, scores: readonly NewScor
            reasons = excluded.reasons, gaps = excluded.gaps, guard = excluded.guard, summary_lang = excluded.summary_lang,
            scored_at = excluded.scored_at`,
       ).run(s.jobId, runId, s.aiScore, applyRules(s.aiScore, penalties(rules, job)), JSON.stringify(s.reasons), JSON.stringify(s.gaps), s.guard, s.lang, at);
-      db.query("UPDATE jobs SET summary = ? WHERE id = ?").run(s.summary, s.jobId);
+      db.query("UPDATE jobs SET summary = coalesce(?, summary) WHERE id = ?").run(s.summary, s.jobId);
+      db.query("DELETE FROM score_attempts WHERE job_id = ?").run(s.jobId);
+      const v = s.verdicts;
+      if (!v) continue;
+      db.query(
+        `INSERT INTO score_verdicts (job_id, location, language, language_note, deadline) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (job_id) DO UPDATE SET location = excluded.location, language = excluded.language,
+           language_note = excluded.language_note, deadline = excluded.deadline`,
+      ).run(s.jobId, v.location, v.language, v.languageNote, v.deadline);
     }
   })();
 }
 
 export function getScore({ db }: Store, id: string): JobScore | null {
-  type Row = Omit<JobScore, "reasons" | "gaps"> & { reasons: string; gaps: string };
+  type Row = Omit<JobScore, "reasons" | "gaps" | "verdicts"> & { reasons: string; gaps: string } & {
+    location: Verdict | null; language: Verdict | null; languageNote: string | null; deadline: string | null;
+  };
   const row = db
     .query<Row, [string]>(
-      `SELECT job_id AS jobId, run_id AS runId, ai_score AS aiScore, score, band, reasons, gaps, guard, summary_lang AS lang,
-         scored_at AS scoredAt FROM job_scores WHERE job_id = ?`,
+      `SELECT x.job_id AS jobId, x.run_id AS runId, x.ai_score AS aiScore, x.score, x.band, x.reasons, x.gaps, x.guard,
+         x.summary_lang AS lang, x.scored_at AS scoredAt, v.location, v.language, v.language_note AS languageNote, v.deadline
+       FROM job_scores x LEFT JOIN score_verdicts v ON v.job_id = x.job_id WHERE x.job_id = ?`,
     )
     .get(id);
-  return row && { ...row, reasons: JSON.parse(row.reasons) as string[], gaps: JSON.parse(row.gaps) as string[] };
+  if (!row) return null;
+  const { location, language, languageNote, deadline, ...score } = row;
+  return {
+    ...score, reasons: JSON.parse(row.reasons) as string[], gaps: JSON.parse(row.gaps) as string[],
+    verdicts: location && language ? { location, language, languageNote, deadline } : null,
+  };
+}
+
+// Scoring's queue. A job takes part while it is new, passed the filters, is not merged into another and has no score.
+// Of those, a job whose relevance tier is off_target is left to the user, and one whose stored posting text is shorter
+// than MIN_POSTING_CHARS waits for text: scoring never works from a title. The rest are queued, on_target before
+// maybe, then newest first, less any whose tries have failed for good.
+export const MIN_POSTING_CHARS = 400;
+const TAKES_PART = `s.status = 'new'
+  AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed')
+  AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id)
+  AND NOT EXISTS (SELECT 1 FROM job_scores x WHERE x.job_id = j.id)`;
+const HAS_TEXT = `length(trim(coalesce(j.description, ''))) >= ${MIN_POSTING_CHARS}`;
+const NOT_FAILED = "NOT EXISTS (SELECT 1 FROM score_attempts a WHERE a.job_id = j.id AND a.failed = 1)";
+
+// The jobs table has a relevance tier once the code that sets it has run on this DB.
+const hasTier = ({ db }: Store) => db.query("SELECT 1 FROM pragma_table_info('jobs') WHERE name = 'tier'").get() !== null;
+
+export function scoringQueue(store: Store): Job[] {
+  const tier = hasTier(store);
+  return store.db
+    .query<{ id: string }, []>(
+      `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id
+       WHERE ${TAKES_PART} AND ${HAS_TEXT} AND ${NOT_FAILED}${tier ? " AND j.tier IS NOT 'off_target'" : ""}
+       ORDER BY ${tier ? "CASE j.tier WHEN 'on_target' THEN 0 WHEN 'maybe' THEN 1 ELSE 2 END, " : ""}coalesce(j.posted_at, j.first_seen) DESC, j.id`,
+    )
+    .all()
+    .map(({ id }) => getJob(store, id)!);
+}
+
+export function waitingForText(store: Store): string[] {
+  return store.db
+    .query<{ id: string }, []>(
+      `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id
+       WHERE ${TAKES_PART} AND NOT (${HAS_TEXT}) AND ${NOT_FAILED}${hasTier(store) ? " AND j.tier IS NOT 'off_target'" : ""} ORDER BY j.id`,
+    )
+    .all()
+    .map(({ id }) => id);
+}
+
+export type ScoreAttempt = { jobId: string; attempts: number; reason: FailReason; detail: string | null; failed: boolean };
+
+export function scoreAttempts({ db }: Store): ScoreAttempt[] {
+  return db
+    .query<Omit<ScoreAttempt, "failed"> & { failed: number }, []>(
+      "SELECT job_id AS jobId, attempts, reason, detail, failed FROM score_attempts ORDER BY job_id",
+    )
+    .all()
+    .map((a) => ({ ...a, failed: a.failed === 1 }));
+}
+
+// Counts one try at a job that gave no score. At `limit` tries, or with `final`, the job has failed for good. Returns
+// whether it has.
+export function recordAttempt({ db }: Store, jobId: string, reason: FailReason, detail: string | null, { limit, final = false }: { limit: number; final?: boolean }): boolean {
+  const { attempts } = db
+    .query<{ attempts: number }, [string, string, string | null, string, string]>(
+      `INSERT INTO score_attempts (job_id, attempts, reason, detail, failed, updated_at) VALUES (?, 1, ?, ?, 0, ?)
+       ON CONFLICT (job_id) DO UPDATE SET attempts = attempts + 1, reason = excluded.reason, detail = excluded.detail,
+         updated_at = ? RETURNING attempts`,
+    )
+    .get(jobId, reason, detail?.slice(0, 200) ?? null, now(), now())!;
+  const failed = final || attempts >= limit;
+  if (failed) db.query("UPDATE score_attempts SET failed = 1 WHERE job_id = ?").run(jobId);
+  return failed;
+}
+
+// The user asked for these jobs again: their failed tries no longer count.
+export function clearAttempts({ db }: Store, ids: readonly string[]): void {
+  const del = db.query("DELETE FROM score_attempts WHERE job_id = ?");
+  for (const id of ids) del.run(id);
+}
+
+// Whether a job takes part in scoring at all (see scoringQueue), whatever its tier, text or tries.
+export function takesPart({ db }: Store, id: string): boolean {
+  return db.query(`SELECT 1 FROM jobs j JOIN job_status s ON s.job_id = j.id WHERE j.id = ? AND ${TAKES_PART}`).get(id) !== null;
 }
 
 // Jobs waiting for a score: new, not hidden by a filter, not merged into another, never scored. Oldest first.

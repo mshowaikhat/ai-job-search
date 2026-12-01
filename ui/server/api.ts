@@ -8,12 +8,14 @@ import { streamSSE } from "hono/streaming";
 import { followCompany, isFollowed, loadCompanies, setCareersUrl, unfollowCompany, type ListChange } from "./companies.ts";
 import {
   answerDuplicate, duplicatePairs, findPair, getJob, IllegalTransition, inboxDetailOf, inboxJobs, inboxMark, lastCheck, listRules, markSeen, open,
-  PairRefused, setCompanySource, setInboxMark, setStatus, skip, SKIP_REASONS, unreviewedSkips, unscoredJobs, updateRule, type DuplicatePair, type DuplicateResult,
+  PairRefused, scoreAttempts, scoringQueue, setCompanySource, setInboxMark, setStatus, skip, SKIP_REASONS, unreviewedSkips, updateRule, waitingForText,
+  type DuplicatePair, type DuplicateResult,
   type InboxDetail, type InboxJob, type RuleChange, type SkipReason, type Store,
 } from "./db/index.ts";
 import type { Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
 import { nextStep, type DiscoverStart, type Discovery } from "./discover/discover.ts";
+import { activityOf, type Activity } from "./activity.ts";
 import { companyHealth, type CompanyHealth, type ReadFrom } from "./health.ts";
 import { heldBack } from "./held.ts";
 import { liveProposer, NUDGE_AFTER, parseMatch, parsePhrase, STRENGTHS, type Proposer, type Rule, type Strength } from "./less.ts";
@@ -22,13 +24,13 @@ import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs
 import { DAY_OVERRIDES, refreshSource, type DaysOverride, type RunReport } from "./refresh.ts";
 import {
   describeScoring, discoverCompany, findSuggestions, planRefresh, proposeRules, RunError, score, scoringProblem, type Planned,
-  type ProposeOutcome, type ScoringProblem,
+  type ProposeOutcome,
 } from "./run.ts";
-import { isInstalled, postingsOpened, RUNTIMES, type Runtime } from "./scoring/runtimes.ts";
+import { isInstalled, RUNTIMES, type Runtime } from "./scoring/runtimes.ts";
 import { install, nextRun, status as taskStatus, taskSpec } from "./schedule.ts";
 import { alreadyCurrent, applyChange, BadChange, gitPull, parseChange, settingsView, type SettingsView, type UpdateRun } from "./settings.ts";
 import { listModelsLive, type ModelOption } from "../scripts/models.ts";
-import { LANGS, trigger, type Lang } from "./scoring/score.ts";
+import { autoScoring, LANGS, type FailReason, type JobState, type Lang, type ScoringProblem } from "./scoring/score.ts";
 import type { Suggestion } from "./suggest.ts";
 import { BadTracker, readApplications, TRACKER_STATUSES, type Application, type TrackerStatus } from "./tracker.ts";
 import { liveTranslator, translatePosting, type TranslateOutcome, type Translator } from "./translate.ts";
@@ -48,17 +50,34 @@ export type RefreshRun = {
   finished: { at: string; ok: boolean; error: string | null } | null;
 };
 
-// One AI scoring run, as a snapshot like RefreshRun. `read` counts the postings the AI has opened so far.
+// One AI scoring run, as a snapshot like RefreshRun. `jobs` is how many it set out to score (it grows when the user
+// asks for one more job mid-run), `read` how many of them are done either way, `scored` and `failed` the split, and
+// `states` where each job it touched is now. `remaining` is the queue left after it: "Score N more". A run stopped by
+// a limit, a timeout, a missing CLI or an unreadable answer ends as `error` with that `problem`; what it saved stays.
 export type ScoringRun = {
   id: number;
   startedAt: string;
   jobs: number;
   read: number;
+  scored: number;
+  failed: number;
+  states: Record<string, JobState>;
+  remaining: number;
   finished:
     | { at: string; outcome: "ok"; scored: number }
     | { at: string; outcome: "error"; problem: ScoringProblem; error: string }
     | { at: string; outcome: "not_chosen" | "nothing" }
     | null;
+};
+
+// Where scoring stands for every Inbox job without a score: queued in order, waiting for posting text, or failed for
+// good with its reason. `auto` is the user's choice for scoring after each check.
+export type ScoringQueue = {
+  queued: string[];
+  waitingText: string[];
+  failed: { id: string; reason: FailReason; detail: string | null }[];
+  auto: { on: boolean; perCheck: number };
+  run: ScoringRun | null;
 };
 
 export type LiveEvent =
@@ -91,15 +110,16 @@ export type Status = {
   nextRun: string | null;
   // The running refresh, or the last one this server ran.
   refresh: RefreshRun | null;
-  // Whether the user chose an AI to score jobs, how many Inbox jobs wait for a score, and the running scoring run or
-  // the last one this server ran.
-  scoring: { chosen: boolean; waiting: number; run: ScoringRun | null };
+  // Whether the user chose an AI to score jobs, how many Inbox jobs are queued for a score, how many wait for posting
+  // text or failed for good, and the running scoring run or the last one this server ran.
+  scoring: { chosen: boolean; waiting: number; waitingText: number; failed: number; run: ScoringRun | null };
+  activity: Activity;
 };
 
 // A job's status as the Inbox sets it: saved, skipped with at least one reason and an optional note, or back to new.
 export type StatusChange = { status: "saved" | "new" } | { status: "skipped"; reasons: [SkipReason, ...SkipReason[]]; note?: string };
 
-export type { DuplicatePair, DuplicateResult, InboxDetail, InboxJob, ScoringProblem, SkipReason, TranslateOutcome };
+export type { Activity, DuplicatePair, DuplicateResult, FailReason, InboxDetail, InboxJob, JobState, ScoringProblem, SkipReason, TranslateOutcome };
 
 export type CompanySuggestion = Omit<Suggestion, "evidence">;
 
@@ -293,35 +313,57 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     publish({ type: "scoring", run: next });
   };
 
-  // Starts scoring every Inbox job that waits for a score, with the AI the user chose, or returns the run going.
-  // Summaries are written in `lang`. With no AI chosen the run ends at once as not_chosen.
-  function startScoring(lang: Lang): ScoringRun {
-    if (scoring && !scoring.finished) return scoring;
-    const run: ScoringRun = { id: ++scorings, startedAt: new Date().toISOString(), jobs: unscoredJobs(db()).length, read: 0, finished: null };
-    updateScoring(run);
-    const opened = new Set<string>();
-    const onEvent = (line: string) => {
-      const before = opened.size;
-      for (const p of postingsOpened(line)) opened.add(p);
-      if (opened.size !== before) updateScoring({ ...scoring!, read: Math.min(opened.size, run.jobs) });
+  // Jobs the user asked for by id while a run goes: the run takes them first in its next batch.
+  let asked: string[] = [];
+
+  // Starts scoring with the AI the user chose, or returns the run going: `ids` alone, or the queue, at most `limit`
+  // jobs of it. Summaries are written in `lang`. With no AI chosen the run ends at once as not_chosen.
+  function startScoring(lang: Lang, { ids, limit }: { ids?: string[]; limit?: number } = {}): ScoringRun {
+    if (scoring && !scoring.finished) {
+      if (!ids) return scoring;
+      const fresh = ids.filter((id) => !(id in scoring!.states) || scoring!.states[id] !== "scoring");
+      asked.push(...fresh);
+      updateScoring({ ...scoring, jobs: scoring.jobs + fresh.length, states: { ...scoring.states, ...Object.fromEntries(fresh.map((id) => [id, "queued" as const])) } });
+      return scoring;
+    }
+    asked = [];
+    const queued = scoringQueue(db()).length;
+    const jobs = ids ? ids.length : Math.min(queued, limit ?? queued);
+    const states = Object.fromEntries((ids ?? []).map((id) => [id, "queued" as const]));
+    updateScoring({ id: ++scorings, startedAt: new Date().toISOString(), jobs, read: 0, scored: 0, failed: 0, states, remaining: queued, finished: null });
+    const started = scoring!;
+    const onJob = (id: string, state: JobState) => {
+      const run = scoring!;
+      const done = state === "scored" || state === "failed" || state === "waiting_text";
+      updateScoring({
+        ...run,
+        jobs: Math.max(run.jobs, run.read + (done ? 1 : 0)),
+        read: run.read + (done ? 1 : 0),
+        scored: run.scored + (state === "scored" ? 1 : 0),
+        failed: run.failed + (state === "failed" ? 1 : 0),
+        states: { ...run.states, [id]: state },
+      });
     };
+    const take = () => asked.splice(0);
     void (async () => {
       const at = () => new Date().toISOString();
       let finished: NonNullable<ScoringRun["finished"]>;
+      let remaining = scoring!.remaining;
       try {
-        const { runtime, report } = await deps.score(db(), prefs().scoring, { lang, onEvent });
+        const { runtime, report } = await deps.score(db(), prefs().scoring, { lang, ids, limit, asked: take, onJob });
         for (const line of describeScoring(runtime, report)) console.log(line);
+        if (report.outcome !== "not_chosen") remaining = report.remaining;
         finished =
-          report.outcome === "ok" ? { at: at(), outcome: "ok", scored: report.scored }
-          : report.outcome === "error" ? { at: at(), outcome: "error", problem: scoringProblem(report.error), error: report.error }
+          report.outcome === "done" ? { at: at(), outcome: "ok", scored: report.scored }
+          : report.outcome === "stopped" ? { at: at(), outcome: "error", problem: report.problem, error: report.error }
           : { at: at(), outcome: report.outcome };
       } catch (err) {
         const error = err instanceof Error ? err.message : String(err);
         finished = { at: at(), outcome: "error", problem: scoringProblem(error), error };
       }
-      updateScoring({ ...scoring!, finished });
+      updateScoring({ ...scoring!, remaining, finished });
     })();
-    return run;
+    return started;
   }
 
   // Starts a refresh, or returns the one already running. `days` widens this one check's look-back; the next check
@@ -364,10 +406,12 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       runStore.db.close();
     }
     const ok = error === null && failed < sources.length;
-    // The rule `bun run refresh` follows: with fewer than 15 jobs waiting, scoring starts on its own as a run of its
-    // own, in the language the refresh was asked in; with more, the user starts it.
+    // The rule `bun run refresh` follows: with scoring.auto on, scoring starts on its own once per check, in the
+    // language the check was asked in, for at most scoring.perCheck jobs. A run already going takes the new jobs as
+    // it reaches them.
     update({ ...refresh!, finished: { at: new Date().toISOString(), ok, error: error ?? (ok ? null : "every source failed") } });
-    if (ok && trigger(unscoredJobs(db()).length).kind === "auto") startScoring(lang);
+    const auto = autoScoring(prefs().scoring);
+    if (ok && auto.on && scoringQueue(db()).length > 0) startScoring(lang, { limit: auto.perCheck });
   }
 
   const app = new Hono();
@@ -394,7 +438,11 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       lastRun: lastCheck(db(), refresh && !refresh.finished ? refresh.startedAt : undefined),
       nextRun: next,
       refresh,
-      scoring: { chosen: p.scoring !== null, waiting: unscoredJobs(db()).length, run: scoring },
+      scoring: {
+        chosen: p.scoring !== null, waiting: scoringQueue(db()).length, waitingText: waitingForText(db()).length,
+        failed: scoreAttempts(db()).filter((a) => a.failed).length, run: scoring,
+      },
+      activity: activityOf(refresh, scoring),
     });
   });
 
@@ -440,8 +488,30 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.body(null, 204);
   });
 
-  // Body, optional: { lang: "en" | "ar" }, the language summaries are written in. Joins a run already going.
-  app.post("/score", async (c) => c.json<ScoringRun>(startScoring(langOf(await body(c))), 202));
+  // Body, optional: { lang: "en" | "ar", ids: ["<job id>", …] }. With ids, scores those jobs, whatever their tier, and
+  // tries again any that failed; during a run they go first in its next batch. Without ids, scores the whole queue, or
+  // joins the run going. `lang` is the language summaries are written in.
+  app.post("/score", async (c) => {
+    const sent = await body(c);
+    const raw = typeof sent === "object" && sent !== null ? (sent as Record<string, unknown>).ids : undefined;
+    if (raw !== undefined && !(Array.isArray(raw) && raw.length > 0 && raw.every((id) => typeof id === "string"))) {
+      throw new Refused("bad_request", 'send "ids" as a list of job ids', 400);
+    }
+    const ids = raw as string[] | undefined;
+    for (const id of ids ?? []) if (!getJob(db(), id)) throw new Refused("not_found", `no job ${id}`, 404);
+    return c.json<ScoringRun>(startScoring(langOf(sent), { ids }), 202);
+  });
+
+  app.get("/score", (c) => {
+    const p = prefs();
+    return c.json<ScoringQueue>({
+      queued: scoringQueue(db()).map((j) => j.id),
+      waitingText: waitingForText(db()),
+      failed: scoreAttempts(db()).filter((a) => a.failed).map(({ jobId, reason, detail }) => ({ id: jobId, reason, detail })),
+      auto: autoScoring(p.scoring),
+      run: scoring,
+    });
+  });
 
   app.get("/companies", (c) =>
     c.json<Followed[]>(followed().map(({ name, careersUrl }) => ({ name, careersUrl, ...companyHealth(db(), { name }) }))),

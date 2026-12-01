@@ -244,4 +244,25 @@ CREATE TABLE IF NOT EXISTS job_scores (
   scored_at TEXT NOT NULL
 );
 
+-- A job's scoring tries that gave no score (ui/server/scoring/score.ts). attempts counts them; at the limit, or on a
+-- reason no retry can fix (no_posting), failed is 1 and the queue leaves the job out until the user asks for it.
+-- The row goes when the job is scored or asked for again.
+CREATE TABLE IF NOT EXISTS score_attempts (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  attempts INTEGER NOT NULL CHECK (attempts > 0),
+  reason TEXT NOT NULL CHECK (reason IN ('missing', 'invalid', 'no_posting', 'timeout', 'parse', 'failed')),
+  detail TEXT,
+  failed INTEGER NOT NULL CHECK (failed IN (0, 1)),
+  updated_at TEXT NOT NULL
+);
+
+-- The AI's gate verdicts for a scored job, as /rank stores them: a FAIL sets the job aside whatever its score.
+CREATE TABLE IF NOT EXISTS score_verdicts (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  location TEXT NOT NULL CHECK (location IN ('PASS', 'FAIL', 'FLAG')),
+  language TEXT NOT NULL CHECK (language IN ('PASS', 'FAIL', 'FLAG')),
+  language_note TEXT,
+  deadline TEXT
+);
+
 PRAGMA user_version = 1;

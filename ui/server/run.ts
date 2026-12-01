@@ -4,7 +4,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { companyMatcher, isFollowed, loadCompanies, type Company, type CompanyList } from "./companies.ts";
-import { addProposals, companyJobs, listRules, open, unreviewedSkips, unscoredJobs, type Store } from "./db/index.ts";
+import { addProposals, companyJobs, listRules, open, scoringQueue, unreviewedSkips, type Store } from "./db/index.ts";
 import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
 import { discover, type DiscoverStart, type Discovery } from "./discover/discover.ts";
@@ -13,8 +13,10 @@ import { checkProposals, type Proposer, type Rule } from "./less.ts";
 import { LINKEDIN, linkedinSource } from "./linkedin.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import type { Source } from "./refresh.ts";
-import { isInstalled, postingGuard, runnerFor, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
-import { scoreJobs, trigger, type Lang, type ScoreReport } from "./scoring/score.ts";
+import { buildRubric } from "./scoring/rubric.ts";
+import { batchRunnerFor, isInstalled, postingGuard, scoringProblem, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
+import { autoScoring, scoreJobs, tallyOf, type Lang, type ScoreOptions, type ScoreReport } from "./scoring/score.ts";
+import { rankedEntries, shareWithRank, type RankResult } from "./scoring/shared.ts";
 import { DEFAULT_TIMEOUT_S, discoverSources, runSearch } from "./sources.ts";
 import { MAX_AGE_DAYS, seenCandidates, suggest, type Candidate, type SeenPosting, type Suggestion } from "./suggest.ts";
 import type { Workspace } from "./workspace.ts";
@@ -85,44 +87,41 @@ export function planRefresh(ws: Workspace, { only, timeoutS = DEFAULT_TIMEOUT_S 
   return { store, prefs: prefs.prefs, sources };
 }
 
-export type ScoreOutcome = {
-  runtime: Runtime | null;
-  report: ScoreReport | { outcome: "error"; error: string } | { outcome: "not_chosen" };
-};
+export type ScoreOutcome = { runtime: Runtime | null; report: ScoreReport | { outcome: "not_chosen" } };
 
-// Scores the stored jobs that wait for a score (or `ids`) with the AI the user
-// chose. With no choice it does nothing; no CLI is ever picked for the user.
-export async function score(
-  store: Store,
-  choice: ScoringChoice | null,
-  { installed = isInstalled, ...opts }: { lang: Lang; ids?: string[]; onEvent?: (line: string) => void; installed?: (r: Runtime) => boolean },
-): Promise<ScoreOutcome> {
+export type ScoreRequest = Pick<ScoreOptions, "lang" | "ids" | "asked" | "onJob" | "limit"> & { installed?: (r: Runtime) => boolean };
+
+// Scores the queued jobs (or `ids`) with the AI the user chose, against the rubric built from the store's repo, and
+// shares the results with /rank's record in that repo. With no choice it does nothing; no CLI is ever picked for the
+// user.
+export async function score(store: Store, choice: ScoringChoice | null, { installed = isInstalled, ...opts }: ScoreRequest): Promise<ScoreOutcome> {
   if (choice === null) return { runtime: null, report: { outcome: "not_chosen" } };
   const { runtime } = choice;
-  if (!installed(runtime)) return { runtime, report: { outcome: "error", error: `${runtime} is not installed` } };
-  return { runtime, report: await scoreJobs(store, { choice, runner: runnerFor(runtime), gate: postingGuard, ...opts }) };
+  if (!installed(runtime)) {
+    const report = { outcome: "stopped", problem: "not_installed", error: `${runtime} is not installed`, ...tallyOf({ remaining: scoringQueue(store).length }) } as const;
+    return { runtime, report };
+  }
+  const { text: rubric } = buildRubric(store.repo);
+  const shared = { ranked: () => rankedEntries(store.repo), write: (results: RankResult[]) => shareWithRank(store.repo, results) };
+  return { runtime, report: await scoreJobs(store, { choice, runner: batchRunnerFor(runtime), gate: postingGuard, rubric, shared, ...opts }) };
 }
 
 export function describeScoring(runtime: Runtime | null, r: ScoreOutcome["report"]): string[] {
   if (r.outcome === "not_chosen") return ["scoring: no AI is chosen for scoring yet. Choose one in Settings, or run /setup."];
-  if (r.outcome === "nothing") return ["scoring: no jobs wait for a score"];
-  const head = `scoring with ${runtime ?? "no runtime"}`;
-  if (r.outcome === "error") return [`${head}: error: ${r.error}${"runId" in r ? ` (run ${r.runId})` : ""}`];
+  const waiting = r.waitingText.length ? [`  ${r.waitingText.length} waiting for posting text`] : [];
+  if (r.outcome === "nothing") return ["scoring: no jobs wait for a score", ...waiting];
+  const head = `scoring with ${runtime ?? "no runtime"}: ${r.scored} scored in ${r.batches} call(s)`;
   return [
-    `${head}: ${r.scored} of ${r.jobs} scored (run ${r.runId})`,
-    ...r.unscored.map((u) => `  ${u.id}: ${u.status}${u.reason ? `: ${u.reason}` : ""}`),
+    r.outcome === "stopped" ? `${head}, then stopped (${r.problem}): ${r.error}` : head,
+    ...(r.fromRank ? [`  ${r.fromRank} taken from /rank's scores`] : []),
+    ...r.failed.map((f) => `  ${f.id}: failed (${f.reason})${f.detail ? `: ${f.detail}` : ""}`),
+    ...waiting,
+    ...(r.remaining ? [`  ${r.remaining} still queued: bun run score`] : []),
+    ...(r.notShared ? [`  not written to seen_jobs.json: ${r.notShared}`] : []),
   ];
 }
 
-// What a failed scoring run's error means for the user, so the UI can name a next step: the provider refused for
-// its usage limit, the run outlived its time limit, the CLI is missing, or anything else.
-export type ScoringProblem = "limit" | "timeout" | "not_installed" | "failed";
-export function scoringProblem(error: string): ScoringProblem {
-  if (/did not finish within/.test(error)) return "timeout";
-  if (/is not installed/.test(error)) return "not_installed";
-  if (/to retry the model provider|\b429\b|rate.?limit|quota|usage limit|free usage|insufficient|credit balance|max.?budget/i.test(error)) return "limit";
-  return "failed";
-}
+export { scoringProblem };
 
 export type ProposeOutcome =
   | { outcome: "not_chosen" }
@@ -147,19 +146,20 @@ export async function proposeRules(store: Store, choice: ScoringChoice | null, p
   }
 }
 
-// After a refresh, by the same rule for the CLI and the UI: the AI scores the
-// waiting jobs when fewer than 15 wait; with more, the user starts the run.
-// `score` is injected so tests never call a paid runtime.
+// After a check, by the same rule for the CLI and the UI: with `scoring.auto` on, the AI scores up to
+// `scoring.perCheck` jobs from the head of the queue; the rest stay queued. `score` is injected so tests never call a
+// paid runtime.
 export async function scoreAfterRefresh(
   store: Store,
   prefs: Preferences,
   { lang, skip = false, run = score }: { lang: Lang; skip?: boolean; run?: typeof score },
 ): Promise<string[]> {
-  const next = trigger(unscoredJobs(store).length);
-  if (next.kind === "none") return [];
+  const queued = scoringQueue(store).length;
+  if (queued === 0) return [];
   // With no choice, the run below says so; "bun run score" would only say the same.
-  if (prefs.scoring !== null && (next.kind === "button" || skip)) return [`Score ${next.pending} jobs pending: bun run score`];
-  const { runtime, report } = await run(store, prefs.scoring, { lang });
+  const auto = autoScoring(prefs.scoring);
+  if (prefs.scoring !== null && (!auto.on || skip)) return [`${queued} jobs queued for scoring: bun run score`];
+  const { runtime, report } = await run(store, prefs.scoring, { lang, limit: auto.perCheck });
   return describeScoring(runtime, report);
 }
 

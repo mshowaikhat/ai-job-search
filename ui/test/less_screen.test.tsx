@@ -17,7 +17,8 @@ const MESSAGES = { en, ar };
 const status = (lessOfThis: Partial<Status["lessOfThis"]> = {}, scoring: Partial<Status["scoring"]> = {}): Status => ({
   followedCompanies: 2, linkedin: false, newJobs: 3, freshJobs: 3, newSince: null, lastRun: null, nextRun: null, refresh: null,
   lessOfThis: { unreviewedSkips: 0, nudge: false, proposed: 0, ...lessOfThis },
-  scoring: { chosen: true, waiting: 0, run: null, ...scoring },
+  activity: { phase: "idle" },
+  scoring: { chosen: true, waiting: 0, waitingText: 0, failed: 0, run: null, ...scoring },
 });
 
 const rule = (id: number, state: Rule["state"], over: Partial<Rule> = {}): Rule => ({

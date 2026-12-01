@@ -7,9 +7,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getTranslation, saveTranslation, type Job, type Store } from "./db/index.ts";
-import { scoringProblem, type ScoringProblem } from "./run.ts";
-import { isInstalled, runnerFor, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
-import type { Lang, Runner } from "./scoring/score.ts";
+import { isInstalled, runnerFor, scoringProblem, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
+import type { Lang, Runner, ScoringProblem } from "./scoring/score.ts";
 import { isArabic } from "./text.ts";
 
 // Translates `text` into `to` and returns the translation. Injected everywhere, so tests use a fake and never call

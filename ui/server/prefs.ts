@@ -244,16 +244,23 @@ export function scoringChoice(v: unknown, at: string, errors: string[]): Scoring
     errors.push("scoring must be an object with runtime, model and effort");
     return null;
   }
-  rejectUnknown(v, ["runtime", "model", "effort"], at, errors);
+  rejectUnknown(v, ["runtime", "model", "effort", "auto", "perCheck"], at, errors);
   const before = errors.length;
-  const { runtime, model, effort = null } = v;
+  const { runtime, model, effort = null, auto, perCheck } = v;
   if (!RUNTIMES.includes(runtime as Runtime)) errors.push(`${at}runtime must be ${RUNTIMES.join(" or ")}, got ${JSON.stringify(runtime)}`);
   if (typeof model !== "string" || !model.trim()) errors.push(`${at}model must be a model name, got ${JSON.stringify(model)}`);
   if (effort !== null && (typeof effort !== "string" || !effort.trim())) {
     errors.push(`${at}effort must be an effort level such as "high", or null, got ${JSON.stringify(effort)}`);
   }
+  if (auto !== undefined && typeof auto !== "boolean") errors.push(`${at}auto must be true or false, got ${JSON.stringify(auto)}`);
+  if (perCheck !== undefined && !(Number.isInteger(perCheck) && (perCheck as number) > 0)) {
+    errors.push(`${at}perCheck must be a whole number of jobs above 0, got ${JSON.stringify(perCheck)}`);
+  }
   if (errors.length > before) return null;
-  return { runtime: runtime as Runtime, model: (model as string).trim(), effort: effort === null ? null : (effort as string).trim() };
+  return {
+    runtime: runtime as Runtime, model: (model as string).trim(), effort: effort === null ? null : (effort as string).trim(),
+    ...(auto !== undefined && { auto: auto as boolean }), ...(perCheck !== undefined && { perCheck: perCheck as number }),
+  };
 }
 
 // A missing file means no filtering.
