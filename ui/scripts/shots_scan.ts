@@ -229,6 +229,15 @@ export function scanPage(): ScanProblem[] {
       if (solidTo + 1 < box.bottom || l.bottom < box.bottom + 24) {
         add("bar-fade-short", `${describe(bar)} ends at ${Math.round(box.bottom)}px; its blur is whole to ${Math.round(solidTo)}px and gone at ${Math.round(l.bottom)}px`);
       }
+      // From the bar's lower edge the band veils with the page colour at 0.6 or more, so a line leaving the page fades
+      // into it rather than showing half-erased (release review). Each stop: its alpha and where it sits, in px.
+      const stops = [...ls.backgroundImage.matchAll(/(?:oklch|rgba?)\(([^)]*)\)\s*(\d+(?:\.\d+)?)%/g)].map((m) => {
+        const alpha = m[1]!.includes("/") ? parseFloat(m[1]!.split("/")[1]!) : m[1]!.split(",").length === 4 ? parseFloat(m[1]!.split(",")[3]!) : 1;
+        return { alpha, at: l.top + (parseFloat(m[2]!) / 100) * l.height };
+      });
+      if (!stops.some((s) => s.alpha >= 0.6 && s.at >= box.bottom - 2 && s.at <= box.bottom + 8)) {
+        add("bar-fade-short", `${describe(bar)} ends at ${Math.round(box.bottom)}px with no page-colour veil of 0.6 or more starting there (${ls.backgroundImage.slice(0, 120)})`);
+      }
     }
   }
   return problems;

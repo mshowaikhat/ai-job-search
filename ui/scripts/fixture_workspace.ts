@@ -298,8 +298,15 @@ export const FIXTURE_SUGGESTIONS: FixtureSuggestion[] = [
   { name: "Sample Pay", careersUrl: "https://careers.example.com", open: 6, matches: 3, sector: "fintech", city: "riyadh" },
 ];
 
-// The made-up schedule's next run: fixed once per process, on the minute.
-const FIXTURE_NEXT_RUN = new Date(Math.floor((Date.now() + 5 * 3_600_000) / 60_000) * 60_000).toISOString();
+// The made-up schedule's next run, as Task Scheduler would give it for the made-up preferences (weekdays, Sunday to
+// Thursday, at 18:00): the next such day and time after now, fixed once per process. Settings shows it above the
+// schedule's own time, so the two must agree (release review: "today 11:21 pm" over a 6:00 PM schedule).
+export const FIXTURE_NEXT_RUN = (() => {
+  const at = new Date();
+  at.setHours(18, 0, 0, 0);
+  while (at.getTime() <= Date.now() || at.getDay() === 5 || at.getDay() === 6) at.setDate(at.getDate() + 1);
+  return at.toISOString();
+})();
 
 const MODEL_FIXTURES = join(import.meta.dir, "..", "test", "fixtures", "models");
 export const FIXTURE_MODELS = {
