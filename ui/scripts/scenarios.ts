@@ -191,6 +191,9 @@ function refreshBreak(kind: RefreshBreak, hung: Set<() => void>) {
   });
 }
 
+// Settings while a save is under way, after a save failed, while an update runs, and after an update failed.
+const SETTINGS_STATES = { saving: { save: "hang" }, saveFailed: { save: "fail" }, updating: { update: "hang" }, updateFailed: { update: "fail" } } as const;
+
 // One server per scenario and language (the user scored in the language they read in), plus one whose refresh is
 // still running: one company read, one that never answers.
 export function serveScenarios() {
@@ -207,13 +210,13 @@ export function serveScenarios() {
   const waiting = INBOX_NORMAL.map(({ score: _, ...job }) => job).slice(0, 4);
   const notChosen = serveFixture({ ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: waiting });
   const scoring = serveFixture({ ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: waiting, scoring: CHOICE, scorer: "hang" });
-  // Settings while a save is under way, after a save failed, while an update runs, and after an update failed.
+  // The Settings states for a person to open (shots.ts takes a fresh one per shot).
   const settingsBase = { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, scoring: CHOICE } as const;
   const settings = {
-    saving: serveFixture({ ...settingsBase, save: "hang" }),
-    saveFailed: serveFixture({ ...settingsBase, save: "fail" }),
-    updating: serveFixture({ ...settingsBase, update: "hang" }),
-    updateFailed: serveFixture({ ...settingsBase, update: "fail" }),
+    saving: serveFixture({ ...settingsBase, ...SETTINGS_STATES.saving }),
+    saveFailed: serveFixture({ ...settingsBase, ...SETTINGS_STATES.saveFailed }),
+    updating: serveFixture({ ...settingsBase, ...SETTINGS_STATES.updating }),
+    updateFailed: serveFixture({ ...settingsBase, ...SETTINGS_STATES.updateFailed }),
   };
   // A flow that writes (a Tracker move) gets a server of its own, so no other shot sees what it changed.
   const own: ReturnType<typeof serveFixture>[] = [];
@@ -231,7 +234,12 @@ export function serveScenarios() {
     refreshing: refreshing.base,
     notChosen: notChosen.base,
     scoring: scoring.base,
-    settings: Object.fromEntries(Object.entries(settings).map(([k, v]) => [k, v.base])) as Record<keyof typeof settings, string>,
+    // A fresh server per call, so one session's update or save never shows in another's shot.
+    settings(kind: keyof typeof SETTINGS_STATES) {
+      const s = serveFixture({ ...settingsBase, ...SETTINGS_STATES[kind] });
+      own.push(s);
+      return s.base;
+    },
     own(scenario: Scenario) {
       const s = serveFixture(SCENARIO_FIXTURES[scenario]);
       own.push(s);

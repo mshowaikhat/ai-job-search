@@ -108,7 +108,7 @@ function SaveState({ save }: { save: ReturnType<typeof useSave> }) {
   const { t } = useLang();
   const { state } = save;
   return (
-    <div data-slot="save-state" data-state={state.kind} className="flex min-h-10 items-center gap-3">
+    <div data-row data-slot="save-state" data-state={state.kind} className="flex min-h-10 items-center gap-3">
       <span role="status" className="flex items-center gap-2 text-meta">
         {state.kind === "saving" && (
           <span className="flex items-center gap-2 text-text-muted">
@@ -522,7 +522,9 @@ function Update() {
     setAsking(true);
     setUnsent(false);
     try {
-      queries.setQueryData<UpdateRun | null>(UPDATE_KEY, await startUpdate());
+      const started = await startUpdate();
+      // The run's own events can arrive before this answer does; a quick update may already be over.
+      queries.setQueryData<UpdateRun | null>(UPDATE_KEY, (seen) => (seen?.id === started.id && (seen.finished || seen.lines.length > started.lines.length) ? seen : started));
     } catch {
       setUnsent(true);
     } finally {

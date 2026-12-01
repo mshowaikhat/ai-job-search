@@ -567,7 +567,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
         };
         const saveState = `JSON.stringify(document.querySelector("[data-slot=settings-browser] [data-slot=save-state]")?.dataset.state ?? null)`;
         const pickWindow = async () => void (await ab("click", '[data-slot=settings-browser] [role=radio][aria-checked="false"]'));
-        await settingsShot("saving", servers.settings.saving, async () => {
+        await settingsShot("saving", servers.settings("saving"), async () => {
           await pickWindow();
           await ab("wait", "[data-slot=settings-browser] [data-slot=save-state][data-state=saving]");
         }, async () => {
@@ -575,21 +575,21 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           const kept = await evalJson<boolean>(ab, `JSON.stringify(document.querySelector('[data-slot=settings-browser] [role=radio][aria-checked="true"]')?.textContent === ${JSON.stringify(m["settings.browser.visible"])})`);
           return state === "saving" && kept ? null : `gave ${state}, choice shown ${kept}; expected saving with the new choice shown at once`;
         });
-        await settingsShot("save-failed", servers.settings.saveFailed, async () => {
+        await settingsShot("save-failed", servers.settings("saveFailed"), async () => {
           await pickWindow();
           await ab("wait", "[data-slot=settings-browser] [data-action=save-retry]");
         }, async () => {
           const state = await evalJson<string | null>(ab, saveState);
           return state === "failed" ? null : `gave ${state}; expected failed with Try again`;
         });
-        await settingsShot("update-running", servers.settings.updating, async () => {
+        await settingsShot("update-running", servers.settings("updating"), async () => {
           await ab("click", "[data-slot=settings-update] [data-action=update]");
           await ab("wait", "[data-slot=update][data-state=running] [data-slot=update-output] li");
         }, async () => {
           const lines = await evalJson<number>(ab, `JSON.stringify(document.querySelectorAll("[data-slot=update-output] li").length)`);
           return lines >= 3 ? null : `the output shows ${lines} lines; expected the first lines streamed while it runs`;
         });
-        await settingsShot("update-failed", servers.settings.updateFailed, async () => {
+        await settingsShot("update-failed", servers.settings("updateFailed"), async () => {
           await ab("click", "[data-slot=settings-update] [data-action=update]");
           await ab("wait", "[data-slot=update][data-state=failed]");
         }, async () => {
@@ -601,7 +601,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           const out = await evalJson<{ line: boolean; picked: number; models: boolean }>(ab, `JSON.stringify({ line: !!document.querySelector("[data-slot=not-chosen]"), picked: document.querySelectorAll('[data-slot=runtime] [role=radio][aria-checked="true"]').length, models: !!document.querySelector("[data-slot=models]") })`);
           return out.line && out.picked === 0 && !out.models ? null : `gave ${JSON.stringify(out)}; expected the not-chosen line with no runtime picked and no model list`;
         });
-        await settingsShot("models", servers.settings.saving, async () => {
+        await settingsShot("models", servers.settings("saving"), async () => {
           await ab("click", '[data-slot=runtime] [role=radio][aria-checked="false"]');
           await ab("wait", "[data-slot=models] [data-model]");
         }, async () => {
