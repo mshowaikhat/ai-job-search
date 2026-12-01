@@ -588,16 +588,16 @@ export function SkeletonJobs() {
         <span className={`h-4 w-20 ${BONE}`} />
       </div>
       <ul className={GROUP}>
-      {[0, 1, 2, 3].map((i) => (
-        <li key={i} className="flex min-h-22 items-center gap-4 border-border px-5 py-3.5 not-last:border-b">
-          <span className="flex flex-1 flex-col gap-2.5">
-            <span className={`h-4 w-1/2 ${BONE}`} />
-            <span className={`h-3 w-1/3 ${BONE}`} />
-            <span className={`h-3 w-1/4 ${BONE}`} />
-          </span>
-          <span className={`h-3 w-16 ${BONE}`} />
-        </li>
-      ))}
+        {[0, 1, 2, 3].map((i) => (
+          <li key={i} className="flex min-h-22 items-center gap-4 border-border px-5 py-3.5 not-last:border-b">
+            <span className="flex flex-1 flex-col gap-2.5">
+              <span className={`h-4 w-1/2 ${BONE}`} />
+              <span className={`h-3 w-1/3 ${BONE}`} />
+              <span className={`h-3 w-1/4 ${BONE}`} />
+            </span>
+            <span className={`h-3 w-16 ${BONE}`} />
+          </li>
+        ))}
       </ul>
     </div>
   );
