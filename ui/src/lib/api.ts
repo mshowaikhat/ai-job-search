@@ -6,9 +6,11 @@ import type {
   ApiErrorBody, ApiErrorCode, CompanySuggestion, Followed, FollowedCompany, InboxDetail, InboxJob, LiveEvent, RefreshRun, ScoringProblem,
   ScoringRun, SkipReason, Status, StatusChange,
 } from "../../server/api.ts";
+import type { Application, TrackerStatus } from "../../server/tracker.ts";
 import type { Lang } from "./format.ts";
 
 export type { CompanySuggestion, Followed, FollowedCompany, InboxDetail, InboxJob, RefreshRun, ScoringProblem, ScoringRun, SkipReason, Status, StatusChange };
+export type { Application, TrackerStatus };
 
 export class ApiError extends Error {
   constructor(readonly code: ApiErrorCode | "offline", message: string) {
@@ -93,6 +95,19 @@ const uiLang = (): Lang => (typeof document !== "undefined" && document.document
 // Starts scoring the jobs that wait for a score, or joins the run going.
 export function startScoring(): Promise<ScoringRun> {
   return post<ScoringRun>("/score", { lang: uiLang() });
+}
+
+export const TRACKER_KEY = ["tracker"] as const;
+
+export function getTracker(): Promise<Application[]> {
+  return call<Application[]>("/tracker");
+}
+
+// Writes the row's new status to the tracker CSV. The row as the board shows it goes along, so a row changed
+// elsewhere meanwhile is refused instead of overwritten.
+export function moveApplication(app: Application, to: TrackerStatus): Promise<Application> {
+  const body = { company: app.company, role: app.role, from: app.status, to };
+  return call<Application>(`/tracker/${encodeURIComponent(app.key)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
 
 const listeners = new Set<(event: LiveEvent) => void>();

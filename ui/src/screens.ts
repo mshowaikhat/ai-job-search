@@ -10,7 +10,7 @@ export type ScreenId = "inbox" | "tracker" | "companies" | "less" | "settings";
 // server state behind each one.
 export const SCREENS: readonly { id: ScreenId; path: string; icon: IconName; scenarios: readonly Scenario[] }[] = [
   { id: "inbox", path: "/", icon: "inbox", scenarios: ["normal", "empty", "large", "loading", "error"] },
-  { id: "tracker", path: "/tracker", icon: "tracker", scenarios: ["normal", "empty"] },
+  { id: "tracker", path: "/tracker", icon: "tracker", scenarios: ["normal", "empty", "large", "loading", "error"] },
   { id: "companies", path: "/companies", icon: "companies", scenarios: ["normal", "empty", "large", "loading", "error"] },
   { id: "less", path: "/less", icon: "less", scenarios: ["normal", "empty"] },
   { id: "settings", path: "/settings", icon: "settings", scenarios: ["normal"] },

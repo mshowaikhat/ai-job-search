@@ -301,7 +301,7 @@ function CompanyMenu({ company: c, onChangeLink }: { company: Followed; onChange
 }
 
 // The item under the pointer or the keyboard is inverted, as a system menu marks it, so it reads on any material.
-const MENU_ITEM =
+export const MENU_ITEM =
   "flex min-h-11 cursor-default items-center rounded-control px-3 text-body outline-none data-highlighted:bg-accent-solid data-highlighted:text-on-accent forced-colors:data-highlighted:outline-2";
 
 // A company's careers link, to fix or change. Saving reads the company from the new link at once.

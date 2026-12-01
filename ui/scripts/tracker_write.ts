@@ -1,6 +1,7 @@
 // The only writer of upstream's job_search_tracker.csv and seen_jobs.json for
 // this edition. It copies a job across when it reaches `drafted`, in the
-// formats /apply Step 6b and tools/rank_state.py write.
+// formats /apply Step 6b and tools/rank_state.py write, and moves a tracked
+// row to another status for the Tracker board, the way /outcome Step 4 does.
 //
 //   bun ui/scripts/tracker_write.ts --job <id> --status drafted [--repo <dir>] [--db <path>]
 //     [--sector ..] [--role-type ..] [--channel ..] [--contact-person ..]
@@ -8,6 +9,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { columnIndex, parseTracker, trackerPath, type TrackerStatus } from "../server/tracker.ts";
 
 // /apply Step 6b's standard header, shared with /outcome Step 1.1.
 export const TRACKER_HEADER = [
@@ -94,6 +96,44 @@ function withDraftedRow(text: string | null, job: TrackedJob, fields: TrackerFie
   const out = [header, ...lines.slice(1)];
   if (!open) out.push(row.join(","));
   return bom + out.join(eol) + eol;
+}
+
+// A move on the Tracker board. `from`, `company` and `role` are what the board showed, so a row changed elsewhere since
+// is refused rather than overwritten.
+export type TrackerMove = { key: string; company: string; role: string; from: string; to: TrackerStatus };
+
+export class MoveRefused extends Error {
+  constructor(readonly why: "gone" | "changed", message: string) {
+    super(message);
+  }
+}
+
+// Sets one row's status the way /outcome Step 4 does: only `status` and `notes` change (plus `date` when the row
+// leaves `drafted`, which then becomes the day it was sent), a dated note is appended, and every other cell and row
+// is written back byte for byte. Moving a row to the status it already has writes nothing.
+export function moveTracked(repo: string, move: TrackerMove, today = localDate()): void {
+  const path = trackerPath(repo);
+  const text = readIfExists(path);
+  if (text === null) throw new MoveRefused("gone", "job_search_tracker.csv does not exist");
+  const table = parseTracker(text);
+  const [company, role, status, notes, date] = (["company", "role", "status", "notes", "date"] as const).map((c) => columnIndex(table, c)) as [number, number, number, number, number];
+  const index = Number(/^row-(\d+)$/.exec(move.key)?.[1] ?? 0) - 1;
+  const row = table.rows[index];
+  const same = (a: string | undefined, b: string) => (a ?? "").trim().toLowerCase() === b.trim().toLowerCase();
+  if (!row || !same(row[company], move.company) || !same(row[role], move.role)) {
+    throw new MoveRefused("gone", `${move.key} is no longer ${move.company} ${move.role}`);
+  }
+  const now = (row[status] ?? "").trim().toLowerCase().replace(/\s+/g, "_");
+  if (now === move.to) return;
+  if (now !== move.from) throw new MoveRefused("changed", `${move.key} is ${now} now, not ${move.from}`);
+  while (row.length < table.header.length) row.push("");
+  row[status] = move.to;
+  const note = csvSafe(`${today} moved to ${move.to}`);
+  row[notes] = row[notes]!.trim() ? `${row[notes]!.trim()}; ${note}` : note;
+  if (now === "drafted") row[date] = today;
+  const lines = text.slice(table.bom.length).split(table.eol);
+  lines[index + 1] = row.join(",");
+  writeAtomic(path, table.bom + lines.join(table.eol));
 }
 
 // tools/rank_state.save_state: json.dump(indent=2, ensure_ascii=False) plus a

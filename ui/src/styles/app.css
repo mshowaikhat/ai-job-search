@@ -298,6 +298,67 @@ body {
     transition-property: none;
   }
 
+  /* Tracker board (desktop only): a card under the pointer grabs, and a drag owns the pointer, not the page scroll. */
+  .board-card {
+    cursor: grab;
+    touch-action: none;
+    transition:
+      border-color var(--dur-fast) var(--ease-hover),
+      box-shadow var(--dur-fast) var(--ease-hover);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .board-card:hover {
+      border-color: var(--color-border-strong);
+    }
+  }
+
+  /* Where the card would land: its own place, emptied to a dashed outline while its copy follows the pointer. */
+  /* A drag selects no text on its way; at rest a name can still be selected and copied. */
+  [data-slot="board"]:has([data-dragging]) {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .board-card[data-dragging] {
+    border-style: dashed;
+    border-color: var(--color-border-strong);
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .board-card[data-dragging] > * {
+    opacity: 0;
+  }
+
+  /* Picked up from the keyboard: a ring that stays while the arrows carry it from column to column. */
+  .board-card[data-moving]:not([data-dragging]) {
+    transition: none;
+    outline: 2px solid var(--color-focus);
+    outline-offset: 3px;
+    box-shadow: var(--shadow-float);
+  }
+
+  /* The copy under the pointer, lifted a little off the page. */
+  .board-card[data-drag-preview] {
+    cursor: grabbing;
+    scale: 1.02;
+    box-shadow: var(--shadow-float);
+  }
+
+  /* The fill under a pointer drag fades; carried by keyboard, a column marks itself at once (DESIGN §2). */
+  [data-slot="board"]:has([data-dragging]) .board-column {
+    transition: background-color var(--dur-fast) var(--ease-hover);
+  }
+
+  .board-column:empty {
+    border: 1px dashed var(--color-border-strong);
+  }
+
+  .board-column[data-over] {
+    background: var(--color-fill);
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .dialog-sheet > [data-surface="sheet"],
     .dialog-backdrop,
@@ -326,6 +387,10 @@ body {
     .toast[data-starting-style][data-front] {
       --y: 0px;
       opacity: 0;
+    }
+
+    .board-card[data-drag-preview] {
+      scale: 1;
     }
   }
 }

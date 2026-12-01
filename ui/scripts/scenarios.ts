@@ -2,7 +2,7 @@
 // state, never a switch inside the UI: the page under test is the page a user gets.
 import type { Scenario } from "../src/screens.ts";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
-import { FIXTURE_COMPANY, FIXTURE_SUGGESTIONS, serveFixture, type FixtureJob, type FixtureOptions, type Said } from "./fixture_workspace.ts";
+import { FIXTURE_COMPANY, FIXTURE_SUGGESTIONS, serveFixture, type FixtureApplication, type FixtureJob, type FixtureOptions, type Said } from "./fixture_workspace.ts";
 
 const company = (name: string, host: string) => ({ name, careers_url: `https://${host}/careers` });
 
@@ -114,10 +114,42 @@ const INBOX_LARGE: FixtureJob[] = Array.from({ length: 480 }, (_, i) => ({
   score: i % 5 === 4 ? undefined : fits(40 + ((i * 7) % 55), [said("Asks for the SQL you use daily", "يطلب SQL الذي تستخدمه يوميًا")], []),
 }));
 
+// Applications in every stage but Offer, in both scripts: a draft with a deadline, two waiting past the 30-day nudge
+// (one sent 41 days ago, one interview last heard of 33 days ago), and two that ended.
+export const NORMAL_TRACKER: FixtureApplication[] = [
+  { company: "Example Co", role: "Senior Data Analyst", status: "drafted", daysAgo: 1, deadlineIn: 6 },
+  { company: "مثال للتقنية", role: "محلل بيانات", status: "drafted", daysAgo: 3 },
+  { company: "Sample Health", role: "Product Designer", status: "applied", daysAgo: 12 },
+  { company: "مجموعة مثال الطبية", role: "أخصائي موارد بشرية", status: "applied", daysAgo: 20 },
+  { company: "Riyadh Digital Payments", role: "Accountant", status: "applied", daysAgo: 41 },
+  { company: "Sample Retail Group", role: "Project Coordinator", status: "interview", daysAgo: 25, noteDaysAgo: 4 },
+  { company: "Example Co", role: "Business Analyst", status: "interview", daysAgo: 60, noteDaysAgo: 33 },
+  { company: "Sample Bank", role: "Customer Success Lead", status: "rejected", daysAgo: 50, noteDaysAgo: 30 },
+  { company: "مثال القابضة", role: "مهندس بيانات", status: "no_response", daysAgo: 90 },
+];
+
+// Enough applications to scroll every column under the bars, with long names in both scripts in every stage.
+const LONG_ROLES = [
+  "Senior Manager, Enterprise Data Governance and Regulatory Reporting",
+  "أخصائي أول تطوير الأعمال والشراكات الاستراتيجية في القطاع الحكومي",
+  "Data Analyst",
+  "مهندس برمجيات",
+  "Principal Product Designer for Payments and Digital Banking Experiences",
+  "محلل بيانات",
+];
+const LONG_STATUSES = ["drafted", "applied", "applied", "interview", "offer", "rejected", "applied", "no_response", "interview", "hired", "withdrawn", "drafted"];
+const LONG_TRACKER: FixtureApplication[] = Array.from({ length: 36 }, (_, i) => ({
+  company: LONG[i % LONG.length]!.name,
+  role: LONG_ROLES[i % LONG_ROLES.length]!,
+  status: LONG_STATUSES[i % LONG_STATUSES.length]!,
+  daysAgo: 2 + i * 3,
+  deadlineIn: i % 12 === 0 ? 5 : i % 12 === 11 ? -2 : undefined,
+}));
+
 export const SCENARIO_FIXTURES: Record<Scenario, FixtureOptions> = {
-  normal: { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: INBOX_NORMAL, scoring: CHOICE },
+  normal: { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: INBOX_NORMAL, scoring: CHOICE, tracker: NORMAL_TRACKER },
   empty: { followed: [] },
-  large: { ranHoursAgo: 2, followed: LONG, suggestions: LONG_SUGGESTIONS, history: LONG_HISTORY, inbox: INBOX_LARGE, scoring: CHOICE },
+  large: { ranHoursAgo: 2, followed: LONG, suggestions: LONG_SUGGESTIONS, history: LONG_HISTORY, inbox: INBOX_LARGE, scoring: CHOICE, tracker: LONG_TRACKER },
   loading: { ranHoursAgo: 2, api: "hang" },
   error: { ranHoursAgo: 2, api: "fail" },
 };
@@ -137,16 +169,23 @@ export function serveScenarios() {
   const waiting = INBOX_NORMAL.map(({ score: _, ...job }) => job).slice(0, 4);
   const notChosen = serveFixture({ ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: waiting });
   const scoring = serveFixture({ ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: waiting, scoring: CHOICE, scorer: "hang" });
+  // A flow that writes (a Tracker move) gets a server of its own, so no other shot sees what it changed.
+  const own: ReturnType<typeof serveFixture>[] = [];
   return {
     base: (scenario: Scenario, lang: Lang) => servers[`${scenario}-${lang}`].base,
     refreshing: refreshing.base,
     notChosen: notChosen.base,
     scoring: scoring.base,
+    own(scenario: Scenario) {
+      const s = serveFixture(SCENARIO_FIXTURES[scenario]);
+      own.push(s);
+      return s;
+    },
     // The hung read ends first, and its run closes its database before the folders are removed.
     async stop() {
       for (const end of hung) end();
       await Bun.sleep(300);
-      for (const s of [...Object.values(servers), refreshing, notChosen, scoring]) s.stop();
+      for (const s of [...Object.values(servers), refreshing, notChosen, scoring, ...own]) s.stop();
     },
   };
 }

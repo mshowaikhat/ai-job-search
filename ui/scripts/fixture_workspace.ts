@@ -17,6 +17,7 @@ import type { Discovery } from "../server/discover/discover.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import type { Source } from "../server/refresh.ts";
 import { workspace, type Workspace } from "../server/workspace.ts";
+import { csvSafe, TRACKER_HEADER } from "./tracker_write.ts";
 
 export const FIXTURE_COMPANY = { name: "Example Co", careers_url: "https://jobs.example.com/careers" };
 
@@ -51,6 +52,8 @@ export type FixtureOptions = {
   scorer?: "hang";
   // The language the user scored in: scoring writes the summary, reasons and gaps in it, as a real run does.
   lang?: Lang;
+  // Rows of job_search_tracker.csv, dated relative to today so a 30-day-quiet row stays quiet; none when absent.
+  tracker?: FixtureApplication[];
 };
 
 // Words scoring writes, in each language a run can ask for.
@@ -107,6 +110,27 @@ function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang) {
   }
 }
 
+// One tracker row. `daysAgo` is its date column; `noteDaysAgo` adds a dated note that many days back; `deadlineIn` sets
+// its deadline that many days ahead (negative for a passed one).
+export type FixtureApplication = { company: string; role: string; status: string; daysAgo: number; noteDaysAgo?: number; deadlineIn?: number };
+
+const isoDaysFrom = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+
+export function trackerCsv(rows: FixtureApplication[]): string {
+  const lines = rows.map((r) => {
+    const values: Record<string, string> = {
+      date: isoDaysFrom(-r.daysAgo),
+      company: r.company,
+      role: r.role,
+      status: r.status,
+      notes: r.noteDaysAgo === undefined ? "" : `${isoDaysFrom(-r.noteDaysAgo)} recruiter replied`,
+      deadline: r.deadlineIn === undefined ? "" : isoDaysFrom(r.deadlineIn),
+    };
+    return TRACKER_HEADER.map((h) => csvSafe(values[h] ?? "")).join(",");
+  });
+  return [TRACKER_HEADER.join(","), ...lines].join("\n") + "\n";
+}
+
 const HOUR_MS = 3_600_000;
 
 function backdate(store: Store, id: number, hoursAgo: number) {
@@ -114,10 +138,11 @@ function backdate(store: Store, id: number, hoursAgo: number) {
   store.db.query("UPDATE source_runs SET started_at = ?, finished_at = ? WHERE id = ?").run(at, at, id);
 }
 
-export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, inbox = [], scoring, lang = "en" }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
+export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, inbox = [], scoring, lang = "en", tracker }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
   const repo = mkdtempSync(join(tmpdir(), "ksa-fixture-"));
   const ws = workspace(repo);
   mkdirSync(join(repo, "profile"), { recursive: true });
+  if (tracker) writeFileSync(join(repo, "job_search_tracker.csv"), trackerCsv(tracker));
   writeFileSync(ws.companies, JSON.stringify(followed, null, 2) + "\n");
   writeFileSync(ws.prefs, JSON.stringify({ schedule: { cadence: "weekdays", time: "18:00", notify: true }, ...(scoring ? { scoring } : {}) }, null, 2) + "\n");
   const store = open(ws.db, repo);

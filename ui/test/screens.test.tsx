@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { refreshView, RefreshStatus } from "../src/components/Refresh.tsx";
 import { ScreenBody, type Loaded } from "../src/components/Screens.tsx";
-import { COMPANIES_KEY, INBOX_KEY, SUGGESTIONS_KEY, type Followed, type InboxJob, type Status } from "../src/lib/api.ts";
+import { COMPANIES_KEY, INBOX_KEY, SUGGESTIONS_KEY, TRACKER_KEY, type Application, type Followed, type InboxJob, type Status } from "../src/lib/api.ts";
 import { pluralForm, type Lang } from "../src/lib/format.ts";
 import { LangProvider } from "../src/lib/i18n.tsx";
 import { ar } from "../src/messages/ar.ts";
@@ -15,11 +15,12 @@ const MESSAGES = { en, ar };
 const go = () => {};
 const ready = (status: Status | null): Loaded => ({ status, pending: false, failed: false, retry: () => {} });
 // `companies` is what the follow list query already holds; without it the query is still loading. `inbox` is the
-// Inbox list, empty unless given.
-const render = (id: ScreenId, lang: Lang, loaded: Status | null | Loaded = null, companies?: Followed[], inbox: InboxJob[] = []) => {
+// Inbox list and `tracker` the Tracker's applications, each empty unless given.
+const render = (id: ScreenId, lang: Lang, loaded: Status | null | Loaded = null, companies?: Followed[], inbox: InboxJob[] = [], tracker: Application[] = []) => {
   const client = new QueryClient();
   if (companies) client.setQueryData(COMPANIES_KEY, companies);
   client.setQueryData(INBOX_KEY, inbox);
+  client.setQueryData(TRACKER_KEY, tracker);
   const props = loaded !== null && "pending" in loaded ? loaded : ready(loaded);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
@@ -221,6 +222,23 @@ for (const lang of ["en", "ar"] as const) {
         expect(html).toContain('href="/"');
         expect(html).toContain(m[`${id}.empty.body`]);
       }
+    });
+
+    test("Tracker shows a column per stage in pipeline order, and a quiet application says how long it has waited", () => {
+      const iso = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10);
+      const app = (key: string, stage: Application["stage"], status: string, daysAgo: number): Application => ({
+        key, company: "Example Co", role: `Role ${key}`, status, stage, date: iso(daysAgo), deadline: null, lastActivity: iso(daysAgo),
+      });
+      const html = render("tracker", lang, null, undefined, [], [app("row-1", "applied", "applied", 41), app("row-2", "applied", "applied", 3), app("row-3", "ended", "rejected", 50), app("row-4", "drafted", "drafted", 45)]);
+      const at = (key: string) => html.indexOf(m[key as keyof typeof m]);
+      const stages = ["drafted", "applied", "interview", "offer", "ended"].map((s) => at(`tracker.stage.${s}`));
+      expect(stages.every((p, i) => p > 0 && (i === 0 || p > stages[i - 1]!))).toBe(true);
+      // Only the application sent 41 days ago is nudged; a draft is never waiting on a reply.
+      expect(html.split('data-slot="nudge"').length - 1).toBe(1);
+      expect(html).toContain("41");
+      expect(html).toContain(m["tracker.ending.rejected"]);
+      expect(html).toContain(m["tracker.none.offer"]);
+      expect(html).not.toContain("·");
     });
 
     test("Settings is never empty, and is the only screen with a language control", () => {

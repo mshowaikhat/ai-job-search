@@ -22,6 +22,8 @@ import { postingsOpened } from "./scoring/runtimes.ts";
 import { LANGS, trigger, type Lang } from "./scoring/score.ts";
 import { nextRun } from "./schedule.ts";
 import type { Suggestion } from "./suggest.ts";
+import { BadTracker, readApplications, TRACKER_STATUSES, type Application, type TrackerStatus } from "./tracker.ts";
+import { moveTracked, MoveRefused } from "../scripts/tracker_write.ts";
 import { watchWorkspace, type Changed } from "./watch.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -80,7 +82,8 @@ export type Followed = { name: string; careersUrl: string; health: CompanyHealth
 export type FollowedCompany = { name: string; careersUrl: string; added: boolean; found: Method["kind"] };
 
 // `code` names an error the UI words itself; `error` is the detail for logs.
-export type ApiErrorCode = "bad_files" | "not_found" | "bad_request";
+export type ApiErrorCode = "bad_files" | "not_found" | "bad_request" | "changed";
+export type { Application };
 export type ApiErrorBody = { error: string; code: ApiErrorCode };
 
 export interface ApiDeps {
@@ -393,6 +396,35 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const name = c.req.param("name");
     changed(unfollowCompany(ws.companies, name), name);
     return c.body(null, 204);
+  });
+
+  // The Tracker board: every row of the tracker CSV, read fresh each time. None when there is no file yet.
+  const applications = () => {
+    try {
+      return readApplications(ws.repo);
+    } catch (err) {
+      if (err instanceof BadTracker) throw new Refused("bad_files", err.message, 409);
+      throw err;
+    }
+  };
+  app.get("/tracker", (c) => c.json<Application[]>(applications()));
+
+  // Body: { company, role, from, to }, as the board showed the row. The row's status becomes `to` in the CSV; a row
+  // that has changed or gone since is refused, and the board reloads it.
+  app.put("/tracker/:key", async (c) => {
+    const sent = await body(c);
+    const move = { key: c.req.param("key"), company: field(sent, "company"), role: field(sent, "role"), from: field(sent, "from"), to: field(sent, "to") as TrackerStatus };
+    if (!move.company || !move.from || !TRACKER_STATUSES.includes(move.to)) {
+      throw new Refused("bad_request", `send { "company", "role", "from", "to": one of ${TRACKER_STATUSES.join(", ")} }`, 400);
+    }
+    applications();
+    try {
+      moveTracked(ws.repo, move);
+    } catch (err) {
+      if (err instanceof MoveRefused) throw new Refused(err.why === "gone" ? "not_found" : "changed", err.message, err.why === "gone" ? 404 : 409);
+      throw err;
+    }
+    return c.json<Application>(applications().find((a) => a.key === move.key)!);
   });
 
   app.get("/events", (c) =>
