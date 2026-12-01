@@ -16,6 +16,9 @@ export type ScanRule =
   | "horizontal-scroll"
   | "bar-spill"
   | "mid-dot"
+  | "arabic-indic-digit"
+  | "latin-on-arabic"
+  | "bar-fade-short"
   | "glass-off-surface"
   | "glass-on-content"
   | "glass-no-blur"
@@ -132,6 +135,30 @@ export function scanPage(): ScanProblem[] {
     const need = inRow ? 1.5 : inHeading ? 1.35 : 1.7;
     if (ratio + 0.005 < need) add("arabic-line-height", `${describe(el)} has line-height ${ratio ? ratio.toFixed(2) : "normal"}, needs ${need}`);
   }
+  // Digits are Latin (0 to 9) in both languages, never Arabic-Indic, in text, labels and field values alike (owner,
+  // 2026-12-01). On an Arabic page every interface word is Arabic: Latin script may appear only in content (a posting,
+  // a company, job or model name, a city, a link: dir="auto" or "ltr", <bdi>, a non-Arabic lang, or inside the
+  // first-strong isolates a plain-string message puts around a name), in URLs and domains, and in the runtime names
+  // people install (DESIGN §1: "Claude Code", "OpenCode").
+  const INDIC = /[\u0660-\u0669\u06F0-\u06F9]/;
+  const arabicPage = root.lang.startsWith("ar");
+  const ALLOWED_LATIN = /\u2068[^\u2069]*\u2069|https?:\/\/\S+|\b[\w-]+(?:\.[\w-]+)+(?:\/\S*)?|Claude Code|OpenCode/gi;
+  const content = (el: Element) => el.closest("bdi, [dir=auto], [dir=ltr], [aria-hidden=true], [data-content]") !== null || !(el.closest("[lang]")?.getAttribute("lang") ?? "ar").startsWith("ar");
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const el = n.parentElement;
+    const text = n.textContent ?? "";
+    if (!el || !text.trim() || el.closest("script, style, noscript") || !visible(el)) continue;
+    if (INDIC.test(text)) add("arabic-indic-digit", `${describe(el)} writes Arabic-Indic digits`);
+    if (arabicPage && !content(el) && /[A-Za-z]{2,}/.test(text.replace(ALLOWED_LATIN, ""))) add("latin-on-arabic", `${describe(el)} has Latin-script words on an Arabic page`);
+  }
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>("[aria-label], [title], [placeholder], input, textarea"))) {
+    const said = ["aria-label", "title", "placeholder"].map((a) => el.getAttribute(a) ?? "").join(" ") + " " + ((el as HTMLInputElement).value ?? "");
+    if (INDIC.test(said)) add("arabic-indic-digit", `${describe(el)} has Arabic-Indic digits in its label or value`);
+    const label = el.getAttribute("aria-label") ?? "";
+    if (arabicPage && visible(el) && !content(el) && /[A-Za-z]{2,}/.test(label.replace(ALLOWED_LATIN, ""))) add("latin-on-arabic", `${describe(el)} has a Latin-script label on an Arabic page`);
+  }
+
   // A single line of words cut by its box ends in an ellipsis, never a hard clip mid-letter (taste review: "Telecom
   // Jedda" cut with no ellipsis).
   for (const el of Array.from(document.body.querySelectorAll<HTMLElement>("*"))) {
@@ -192,6 +219,16 @@ export function scanPage(): ScanProblem[] {
     const mask = ls ? ls.maskImage || ls.getPropertyValue("-webkit-mask-image") : "";
     if (!ls || !/gradient/.test(mask) || !blurred(ls)) {
       add("glass-no-progressive", `${describe(bar)} floats over the content with no progressive-blur layer (data-edge="${edge ?? ""}")`);
+      continue;
+    }
+    // The blur is whole down to the bar's lower edge and fades out over at least 24px below it, so content leaving the
+    // page dissolves instead of being cut crisp at the bar's edge (taste review: headings half-hidden at y 75 to 98).
+    if (edge === "top") {
+      const l = layer!.getBoundingClientRect();
+      const solidTo = l.top + (parseFloat(mask.match(/(\d+(?:\.\d+)?)%/)?.[1] ?? "0") / 100) * l.height;
+      if (solidTo + 1 < box.bottom || l.bottom < box.bottom + 24) {
+        add("bar-fade-short", `${describe(bar)} ends at ${Math.round(box.bottom)}px; its blur is whole to ${Math.round(solidTo)}px and gone at ${Math.round(l.bottom)}px`);
+      }
     }
   }
   return problems;

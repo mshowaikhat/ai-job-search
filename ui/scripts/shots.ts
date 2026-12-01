@@ -94,11 +94,13 @@ const STATUS_JS = `JSON.stringify((() => {
     name: b?.getAttribute("aria-label") ?? "", nextInBar: document.querySelectorAll("nav [data-fact=next]").length, nextInPage: document.querySelectorAll("main [data-fact=next]").length,
     last: shown.some((e) => e.querySelector("[data-fact=last]")),
     remembered: (() => { try { return !!JSON.parse(localStorage.getItem("lastStatus") ?? "null")?.lastRun; } catch { return false; } })() }; })())`;
-// The posting body starts where the job's other sections do, at the page's start edge, whichever language it is in
-// (taste, 2026-12-01); only reading text keeps a measure, so the facts above it may run wider.
+// The posting body's lines start on the pane's edge on their own start side, where the facts' box ends on that side:
+// the page's start edge for a posting in the page's language, the other edge for one in the other language (taste
+// reviews, 2026-12-01: never a gutter before an English posting in an Arabic pane). Only reading text keeps a
+// measure, so the facts above it may run wider.
 const POSTING_JS = `JSON.stringify((() => { const body = document.querySelector("[data-slot=posting-body]"); const facts = document.querySelector("[data-slot=job-detail] dl");
   if (!body || !body.getClientRects().length || !facts) return null; const b = body.getBoundingClientRect(); const f = facts.getBoundingClientRect();
-  const rtl = document.documentElement.dir === "rtl"; return { body: Math.round(rtl ? b.right : b.left), facts: Math.round(rtl ? f.right : f.left), wider: f.width > b.width + 1 }; })())`;
+  const rtl = getComputedStyle(body).direction === "rtl"; return { body: Math.round(rtl ? b.right : b.left), facts: Math.round(rtl ? f.right : f.left), wider: f.width > b.width + 1 }; })())`;
 // At the one-pane width every row's band word sits on its title's first line, at that line's inline end, so the eye
 // meets the band with the title it scores (taste review: on the third line it sat across the row from its title).
 const BAND_JS = `JSON.stringify((() => { const rtl = document.documentElement.dir === "rtl"; const off = [];
@@ -121,10 +123,13 @@ const INBOX_LINE_JS = `JSON.stringify((() => { const lines = [...document.queryS
   const parts = [...line.querySelectorAll(PARTS)].map((p) => p.getBoundingClientRect()).filter((r) => r.width);
   const rtl = document.documentElement.dir === "rtl"; const gaps = parts.slice(1).map((p, i) => [parts[i], p]).filter(([a, b]) => Math.abs(a.top - b.top) < 4).map(([a, b]) => Math.round(rtl ? a.left - b.right : b.left - a.right));
   const between = gaps.length ? Math.min(...gaps) : null;
-  return { lines: lines.length, parts: line.querySelectorAll(PARTS).length, height: Math.round(line.getBoundingClientRect().height), tall: Math.round(Math.max(0, ...parts.map((p) => p.height))), between,
+  // Rows the facts take, and how far apart their start edges sit: one row, or one fact a row on one start edge, never
+  // two on a row and the third alone under them (taste review, feat/qol).
+  const rows = new Set(parts.map((p) => Math.round(p.top))).size; const starts = parts.map((p) => (rtl ? p.right : p.left)); const ragged = Math.round(Math.max(...starts) - Math.min(...starts));
+  return { lines: lines.length, parts: line.querySelectorAll(PARTS).length, rows, ragged, height: Math.round(line.getBoundingClientRect().height), tall: Math.round(Math.max(0, ...parts.map((p) => p.height))), between,
     outlined: actions.filter((a) => parseFloat(getComputedStyle(a).borderTopWidth) > 0 && getComputedStyle(a).borderTopStyle !== "none").map((a) => a.textContent.trim()),
     repeated: actions.map((a) => a.textContent.trim().toLowerCase()).filter((w) => w && fact.includes(w)) }; })())`;
-type InboxLine = { lines: number; parts: number; height: number; tall: number; between: number | null; outlined: string[]; repeated: string[] } | null;
+type InboxLine = { lines: number; parts: number; rows: number; ragged: number; height: number; tall: number; between: number | null; outlined: string[]; repeated: string[] } | null;
 // The posting body: no line keeps a plain-text list marker, and its line height follows the language it is written
 // in, whatever the page's (DESIGN §7: Latin 1.5 to 1.6, Arabic 1.7 and up; taste review: an English posting in an
 // Arabic page stepped 31px a line).
@@ -183,10 +188,11 @@ const TRANSLATE_JS = `JSON.stringify((() => { const s = document.querySelector("
     boxed: acts.filter((e) => { const c = getComputedStyle(e); return (parseFloat(c.borderTopWidth) > 0 && c.borderTopStyle !== "none") || c.backgroundColor !== "rgba(0, 0, 0, 0)"; }).length,
     // A pane scrolled away from its top fades its top edge, so a cut line never shows as a stray mark.
     cut: (() => { const pane = document.querySelector("[data-slot=job-detail]"); const fade = pane?.querySelector("[data-slot=pane-fade]"); return !!pane && pane.scrollTop > 1 && (!fade || getComputedStyle(fade).opacity !== "1"); })(),
-    // "Translated by AI" on the line of Show original, not a line of its own (taste review: a 40px band for one word);
-    // and a failed translation says the text below is the original (taste review: the switch of language read as a bug).
-    note: (() => { const n = sec.querySelector("[data-slot=translated-note]"); const c = sec.querySelector("[data-action=show-original]"); if (!n || !c) return false;
-      const a = n.getBoundingClientRect(); const b = c.getBoundingClientRect(); return Math.abs((a.top + a.bottom) / 2 - (b.top + b.bottom) / 2) <= 4; })(),
+    // "Translated by AI" is the status line under the heading and Show original, no taller than its words (taste
+    // reviews: beside Show original it read as a third, disabled action; in a 40px band it held one word); and a failed
+    // translation says the text below is the original (taste review: the switch of language read as a bug).
+    note: (() => { const n = sec.querySelector("[data-slot=translated-note]"); const c = sec.querySelector("[data-action=show-original]"); const s = n?.closest("[data-slot=translate-status]"); if (!n || !c || !s) return false;
+      const a = n.getBoundingClientRect(); const b = c.getBoundingClientRect(); return a.top >= b.bottom - 2 && s.getBoundingClientRect().height < 36; })(),
     labelled: !!sec.querySelector("[data-slot=original-label]")?.getClientRects().length,
     // How far Translate or Show original sits from the end of its heading's words, in px (taste review: 400px away).
     far: (() => { const c = sec.querySelector("[data-action=translate], [data-action=show-original]"); const h = sec.querySelector("h3"); if (!c || !h) return 0;
@@ -234,9 +240,11 @@ const NEXT_JS = `JSON.stringify([...document.querySelectorAll("main section:has(
   .flatMap((s) => [...s.querySelectorAll("a[href], button")]).filter((e) => e.getClientRects().length).filter((e) => { const c = getComputedStyle(e); const h = e.getBoundingClientRect().height;
     const edged = (parseFloat(c.borderTopWidth) > 0 && c.borderTopStyle !== "none" && c.borderTopColor !== "rgba(0, 0, 0, 0)") || c.backgroundColor !== "rgba(0, 0, 0, 0)";
     return !edged || h < 35.5 || h > 40.5; }).map((e) => e.textContent.trim().slice(0, 30) + " (" + Math.round(e.getBoundingClientRect().height) + "px)"))`;
-// The headings of one screen's empty state and of what it suggests share one size and weight (taste review: "No
-// companies yet" and "Suggested for you" read as two styles).
-const HEADS_JS = `JSON.stringify([...new Set([...document.querySelectorAll("main h2")].filter((h) => h.getClientRects().length && !h.closest("[data-slot=companies-header]")).map((h) => getComputedStyle(h).fontSize + " " + getComputedStyle(h).fontWeight))])`;
+// The empty state's title leads and the suggestions' heading sits under it, smaller at the same medium weight (taste
+// review, feat/qol: at one size "Suggested for you" outweighed "No companies yet", the next step).
+const HEADS_JS = `JSON.stringify((() => { const look = (sel) => { const h = document.querySelector(sel); if (!h || !h.getClientRects().length) return null; const c = getComputedStyle(h); return { size: parseFloat(c.fontSize), weight: c.fontWeight }; };
+  return { empty: look("main #empty-title"), suggested: look("main #suggested-title") }; })())`;
+type Heads = { empty: { size: number; weight: string } | null; suggested: { size: number; weight: string } | null };
 // A screen that could not load says so in a title at body size and medium, red, behind its icon (taste review: a 22px
 // red title outweighed every section heading). Null when the screen shows no failure.
 const ERROR_TITLE_JS = `JSON.stringify((() => { const h = document.querySelector("main [data-state=error] h2"); if (!h) return null; const c = getComputedStyle(h);
@@ -275,10 +283,10 @@ const CARDS_JS = `JSON.stringify((() => { const rows = new Map();
   const ragged = []; const loose = [];
   for (const [top, cards] of rows) { const hs = cards.map((c) => Math.round(c.getBoundingClientRect().height)); if (Math.max(...hs) - Math.min(...hs) > 1) ragged.push(top + ": " + hs.join("/"));
     for (const c of cards) { const a = c.querySelector("[data-slot=card-action]"); if (a && Math.round(c.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom) > 24) loose.push(c.textContent.trim().slice(0, 30)); } }
-  // A card's status, facts and action keep to its bottom edge together, so a card shorter than its row's tallest has no
-  // empty body under its words (taste review: 117px of empty card beside a card with a button); and a card that was
-  // never checked says so once, with Check now, not a fact line saying "refresh" again.
-  const bare = [...document.querySelectorAll("[data-slot=company]")].filter((c) => { const f = c.querySelector("[data-slot=card-foot]"); return !f || Math.round(c.getBoundingClientRect().bottom - f.getBoundingClientRect().bottom) > 24; }).map((c) => c.querySelector("h3")?.textContent ?? "");
+  // A card's status and facts sit right under its name (16px), and only its action keeps to the bottom edge (taste
+  // review, feat/qol: a status pinned to the foot left 100px between it and its company); and a card that was never
+  // checked says so once, with Check now, not a fact line saying "refresh" again.
+  const bare = [...document.querySelectorAll("[data-slot=company]")].filter((c) => { const s = c.querySelector("[data-slot=card-status]"); const head = c.firstElementChild; return !s || !head || Math.round(s.getBoundingClientRect().top - head.getBoundingClientRect().bottom) > 17; }).map((c) => c.querySelector("h3")?.textContent ?? "");
   const said = [...document.querySelectorAll('[data-slot=company][data-health="unchecked"]')].filter((c) => c.querySelector("[data-slot=health] + p")).map((c) => c.querySelector("h3")?.textContent ?? "");
   return { ragged, loose, bare, said }; })())`;
 // No date on a Tracker card spells out the current year.
@@ -561,8 +569,10 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             if (title && (!title.body || title.weight !== "500" || !title.red || !title.icon)) problems.push({ where: name, rule: "error-title", detail: `gave ${JSON.stringify(title)}; expected the failure's title at body size and medium, red, with its icon` });
           }
           if (screen.id === "companies") {
-            const heads = await evalJson<string[]>(ab, HEADS_JS);
-            if (heads.length > 1) problems.push({ where: name, rule: "heading-styles", detail: `the screen's headings come in ${heads.join(", ")}; expected one size and weight` });
+            const heads = await evalJson<Heads>(ab, HEADS_JS);
+            if (heads.empty && heads.suggested && (heads.suggested.size >= heads.empty.size || heads.suggested.weight !== heads.empty.weight)) {
+              problems.push({ where: name, rule: "heading-styles", detail: `gave ${JSON.stringify(heads)}; expected "Suggested for you" smaller than the empty state's title, at its weight` });
+            }
           }
           // Latin letters are drawn in IBM Plex Sans in both languages (DESIGN §7), whatever face the Arabic around
           // them takes: taste review, a Latin title in an Arabic page fell back to the Arabic face's Latin glyphs.
@@ -664,8 +674,10 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             const badge = await evalJson<{ count: number; fresh: number }>(ab, BADGE_JS);
             if (!badge.fresh || badge.count !== badge.fresh) problems.push({ where: name, rule: "inbox-badge", detail: `the bar's Inbox count says ${badge.count} and the New group lists ${badge.fresh}; expected the count to say the New group` });
             const line = await evalJson<InboxLine>(ab, INBOX_LINE_JS);
-            if (!line || line.lines !== 1 || line.parts < 2 || line.tall > 44 || line.height > (line.parts > 2 ? 100 : 44) || line.between === null || line.between < 46 || line.outlined.length || line.repeated.length) {
-              problems.push({ where: name, rule: "inbox-line", detail: `gave ${JSON.stringify(line)}; expected what is new, scoring and the suggested rules in one line (two rows at most for three facts), each fact whole and at most 44px tall, at least 48px apart, with text actions that repeat none of its words` });
+            const oneRow = line?.rows === 1 && line.between !== null && line.between >= 46;
+            const stacked = line !== null && line.rows === line.parts && line.ragged <= 1;
+            if (!line || line.lines !== 1 || line.parts < 2 || line.tall > 44 || line.height > line.parts * 44 || !(oneRow || stacked) || line.outlined.length || line.repeated.length) {
+              problems.push({ where: name, rule: "inbox-line", detail: `gave ${JSON.stringify(line)}; expected what is new, scoring and the suggested rules on one row at least 48px apart, or one fact a row on one start edge, each fact whole and at most 44px tall, with text actions that repeat none of its words` });
             }
           }
           if (screen.id === "inbox") problems.push(...postingLook(name, await evalJson<PostingLook>(ab, POSTING_LOOK_JS)));
@@ -688,7 +700,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           if (screen.id === SHEET_SCREEN && scenario === "empty") problems.push(...suggestLook(name, await evalJson<Suggest>(ab, SUGGEST_JS), viewport.width));
           if (screen.id === SHEET_SCREEN) {
             const cards = await evalJson<{ ragged: string[]; loose: string[]; bare: string[]; said: string[] }>(ab, CARDS_JS);
-            if (cards.ragged.length || cards.loose.length || cards.bare.length || cards.said.length) problems.push({ where: name, rule: "card-grid", detail: `rows of unequal cards ${JSON.stringify(cards.ragged)}, actions off the bottom edge ${JSON.stringify(cards.loose)}, words not kept to the bottom edge ${JSON.stringify(cards.bare)}, not-checked cards with a fact line ${JSON.stringify(cards.said)}; expected one height per row, status, facts and action kept to the bottom together, and no fact under "Not checked yet"` });
+            if (cards.ragged.length || cards.loose.length || cards.bare.length || cards.said.length) problems.push({ where: name, rule: "card-grid", detail: `rows of unequal cards ${JSON.stringify(cards.ragged)}, actions off the bottom edge ${JSON.stringify(cards.loose)}, status not right under the name ${JSON.stringify(cards.bare)}, not-checked cards with a fact line ${JSON.stringify(cards.said)}; expected one height per row, status and facts under the name, the action at the bottom, and no fact under "Not checked yet"` });
             const weight = await evalJson<string | null>(ab, COUNT_WEIGHT_JS);
             if (weight !== null && weight !== "400") problems.push({ where: name, rule: "count-weight", detail: `the companies count is weight ${weight}; expected 400, with size carrying the hierarchy` });
             if ((scenario === "normal" || scenario === "large") && weight === null) problems.push({ where: name, rule: "count-weight", detail: "no companies count rendered, so its weight went unchecked" });
@@ -696,6 +708,10 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           if (screen.id === "tracker") {
             const dated = await evalJson<string[]>(ab, YEAR_JS);
             if (dated.length) problems.push({ where: name, rule: "current-year", detail: `${dated.length} card(s) spell out this year, e.g. "${dated[0]}"; a date in the current year drops it` });
+            // A closing date is a muted line behind the clock, like "No reply": no fill, no capsule (taste review: the
+            // only filled chip on the board read as a badge).
+            const chips = await evalJson<string[]>(ab, `JSON.stringify([...document.querySelectorAll("[data-slot=closes]")].filter((e) => getComputedStyle(e).backgroundColor !== "rgba(0, 0, 0, 0)" || !e.querySelector("svg")).map((e) => e.textContent.trim()))`);
+            if (chips.length) problems.push({ where: name, rule: "closes-line", detail: `${JSON.stringify(chips)} drawn as a chip or with no clock; expected a muted line with the clock icon` });
           }
           if (screen.id === "settings" && scenario === "normal") {
             const m = lang === "ar" ? ar : en;
@@ -837,6 +853,11 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             if (!want || look.points) {
               problems.push({ where: name, rule: "less", detail: `gave ${JSON.stringify(look)}; expected ${listed ? "to review then your rules, one lead line, no Suggest rules line above rules to review, a switch on every rule and three strengths on each one that is on" : "a next step as a button"}, and no points` });
             }
+            // Each rule in use keeps Edit in its header row, on the switch's line (taste review: alone at the far end of
+            // the strength row it read as detached from its rule).
+            const apart = await evalJson<string[]>(ab, `JSON.stringify([...document.querySelectorAll("li[data-state=approved]")].filter((li) => { const e = li.querySelector("[data-action=edit-rule]"); const s = li.querySelector("[data-action=rule-switch]");
+              if (!e || !s) return true; const a = e.getBoundingClientRect(); const b = s.getBoundingClientRect(); const mid = (a.top + a.bottom) / 2; return mid < b.top || mid > b.bottom; }).map((li) => li.dataset.rule))`);
+            if (apart.length) problems.push({ where: name, rule: "less-edit", detail: `rule(s) ${JSON.stringify(apart)} keep Edit off their switch's line` });
             if (scenario === "normal") {
               const opened = `less-normal-rejected-${lang}-${theme}-${viewport.width}`;
               await ab("click", 'main [data-action="show-rejected"]');
@@ -967,7 +988,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
         await openJob(servers.translate("done", lang));
         await ab("click", "[data-action=translate]");
         await ab("wait", "[data-slot=posting-body][data-translated]");
-        await shoot("done", (l) => l.state === "translated" && l.translated && l.lang === lang && l.control === "show-original" && l.note, `the posting in ${lang}, said to be translated by AI on the line of Show original`);
+        await shoot("done", (l) => l.state === "translated" && l.translated && l.lang === lang && l.control === "show-original" && l.note, `the posting in ${lang}, with Show original and "Translated by AI" as the status line under it`);
         await ab("click", "[data-action=show-original]");
         await ab("wait", "[data-action=translate]");
         await shoot("original", (l) => l.state === "original" && !l.translated && l.lang === source && l.control === "translate", `the posting back in ${source} with Translate offered again`);
@@ -993,7 +1014,12 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
         await ab("wait", "[data-slot=same-job]");
         await evalJson(ab, SETTLED_JS);
         const before = await evalJson<SameLook>(ab, SAME_JS);
-        if (before.cards !== 1 || JSON.stringify(before.answers) !== '["same-job","different-jobs"]' || before.short.length || !before.solid || !before.title || !before.oneLine || before.repeats || before.shown !== 1 || before.badge !== before.fresh) {
+        // On the selected row's fill the two answers keep an edge 3:1 or more off it: the strong line, which contrast.ts
+        // measures on every surface (taste review: the line grey on the fill nearly vanished).
+        const edged = await evalJson<string[]>(ab, `JSON.stringify((() => { const i = document.createElement("i"); i.style.color = "var(--color-border-strong)"; document.body.append(i); const strong = getComputedStyle(i).color; i.remove();
+          return [...document.querySelectorAll("li:has([aria-current=true]) [data-slot=same-job] button")].filter((b) => getComputedStyle(b).borderTopColor !== strong).map((b) => b.textContent.trim()); })())`);
+        if (edged.length) problems.push({ where: shot, rule: "same-job-edge", detail: `${JSON.stringify(edged)} on the selected row lack the strong edge` });
+        if (before.cards !== 1|| JSON.stringify(before.answers) !== '["same-job","different-jobs"]' || before.short.length || !before.solid || !before.title || !before.oneLine || before.repeats || before.shown !== 1 || before.badge !== before.fresh) {
           problems.push({ where: shot, rule: "same-job", detail: `gave ${JSON.stringify(before)}; expected one solid line folded into the first job's row, its words and Same job and Different jobs (40px) on one line, not repeating the row's title, the other job not listed as a row, and the bar's count equal to the New group's rows` });
         }
         problems.push(...(await checkPage(ab, shot)));
@@ -1026,9 +1052,11 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
         await evalJson(ab, SETTLED_JS);
         const before = await evalJson<NewLook>(ab, NEW_LINE_JS);
         // The words for this count's plural form (Arabic: "4 وظائف", "11 وظيفة").
-        const since = m[`inbox.since.${pluralForm(before.rows, lang)}`].split("{when}")[0]!.replace("{n}", "").trim();
-        if (!before.mark || !before.rows || before.badge !== before.rows || !before.line?.includes(String(before.rows)) || !before.line.includes(since) || /\d/.test(before.heading ?? "")) {
-          problems.push({ where: shot, rule: "new-line", detail: `before Mark all seen gave ${JSON.stringify(before)}; expected "${before.rows} … ${since} …" with Mark all seen in the status line, the bar's count equal to the New rows, and no count in the New heading` });
+        // One phrasing for what is new, in both languages, before and after a mark (taste review: "since yesterday" and
+        // "from the last check" for the same group).
+        const said = m[`inbox.new.${pluralForm(before.rows, lang)}`].replace("{n}", String(before.rows));
+        if (!before.mark || !before.rows || before.badge !== before.rows || !before.line?.startsWith(said) || /\d/.test(before.heading ?? "")) {
+          problems.push({ where: shot, rule: "new-line", detail: `before Mark all as read gave ${JSON.stringify(before)}; expected "${said}" with Mark all as read in the status line, the bar's count equal to the New rows, and no count in the New heading` });
         }
         await ab("click", "[data-slot=new-line] [data-action=mark-seen]");
         await evalJson(ab, `new Promise((r) => { const gone = () => (document.querySelector("[data-slot=new-line]") ? setTimeout(gone, 50) : r("1")); gone(); })`);
@@ -1040,6 +1068,12 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
         problems.push(...(await checkPage(ab, shot)));
         await ab("screenshot", join(SHOTS_DIR, `${shot}.png`));
         shots++;
+        // Scrolled to the end with the toast up, the last row clears it (taste review: at 720 the toast covered the
+        // last row's band word).
+        const clear = await evalJson<{ row: number; toast: number; across: boolean } | null>(ab, `JSON.stringify((() => { scrollTo(0, document.documentElement.scrollHeight); const t = document.querySelector(".toast"); const rows = [...document.querySelectorAll("main li[data-job]")];
+          const last = rows[rows.length - 1]; if (!t || !last) return null; const r = last.getBoundingClientRect(); const b = t.getBoundingClientRect();
+          return { row: Math.round(r.bottom), toast: Math.round(b.top), across: r.left < b.right && b.left < r.right }; })())`);
+        if (!clear || (clear.across && clear.row > clear.toast)) problems.push({ where: shot, rule: "toast-clear", detail: `scrolled to the end gave ${JSON.stringify(clear)}; expected the last row to end above the toast` });
       }
 
       // Text size at its largest: every screen scales words, icons and controls together, with nothing spilling out of
