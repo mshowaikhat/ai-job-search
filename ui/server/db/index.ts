@@ -472,7 +472,7 @@ export function getRelevance({ db }: Store, id: string): { tier: Tier; why: Why 
 }
 
 // Bump when filters.ts, relevance.ts or text.ts's places change what they decide, so stored verdicts are recomputed.
-const DERIVED_VERSION = 1;
+const DERIVED_VERSION = 2;
 
 // The preferences the stored verdicts depend on, as a hash.
 export function prefsHash(prefs: Preferences): string {

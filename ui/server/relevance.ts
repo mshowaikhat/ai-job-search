@@ -4,8 +4,9 @@
 //
 //   on_target   the title holds one of the roles ("Cloud Engineer"), or a role's field and its kind of role
 //               ("Cloud Infrastructure Engineer" for "Cloud Engineer").
-//   maybe       only the kind of role ("Java Developer"), only the field ("Cloud Support Associate"), or an entry
-//               programme whose track the title does not name ("Graduate Development Program").
+//   maybe       only the kind of role near the user's fields ("Java Developer"), only the field ("Cloud Support
+//               Associate"), or an entry programme with no track or a track near those fields ("Graduate
+//               Development Program").
 //   off_target  a left-out word, a career stage the user does not look for, a field far from the roles (sales,
 //               marketing, media), or nothing of the roles at all.
 import type { ExperienceLevel } from "./choices.ts";
@@ -88,11 +89,32 @@ export function stageOf(title: string): { stage: ExperienceLevel; word: string }
   return null;
 }
 
+// Words of software and IT work. When the user's own fields are among them, a title holding one sits near their
+// roles: "Network Engineer" is worth a look for a cloud engineer, "Safety Engineer" is not.
+const TECH = new Set([
+  "software", "data", "it", "system", "systems", "network", "cyber", "cybersecurity", "security", "cloud", "devops", "platform", "backend",
+  "web", "application", "applications", "integration", "qa", "test", "automation", "ai", "digital", "computer", "database", "infrastructure",
+  "sre", "python", "java", "net", "sap", "erp", "oracle", "api", "programming", "technology", "tech", "برمجيات", "سحابه", "بيانات", "شبكات",
+]);
+// Kinds of role that are software work whatever the field.
+const TECH_KINDS = ["developer", "programmer", "مطور", "مبرمج"];
+// Words an entry programme's title uses beside the programme itself.
+const PROGRAMME_WORDS = new Set([
+  ...PROGRAMMES.flatMap((p) => tokens(p)), ...STAGE_WORDS, "training", "program", "programme", "summer", "trainee", "برنامج",
+]);
+
+// A programme role ("Graduate Development Program") names no role of its own: the programme rule covers it.
+const isProgrammeOnly = (r: Role) => r.kinds.length === 0 && tokens(r.phrase).every((w) => PROGRAMME_WORDS.has(w) || FILLER.has(w));
+
 // Builds the gate once per preferences; the returned function tiers one title.
 export function titleGate(prefs: RelevancePrefs): (title: string) => Relevance {
-  const roles = prefs.roles.map(parseRole);
+  const roles = prefs.roles.map(parseRole).filter((r) => !isProgrammeOnly(r));
   const kinds = [...new Set(roles.flatMap((r) => r.kinds))];
   const fields = [...new Set(roles.flatMap((r) => (r.field ? [r.field] : [])))];
+  const fieldWords = new Set(fields.flatMap((f) => f.split(" ")));
+  const tech = [...fieldWords].some((w) => TECH.has(w));
+  // A word of the title near the user's fields: one of their field words, or, for a software profile, any tech word.
+  const near = (title: string) => tokens(title).some((w) => fieldWords.has(w) || (tech && TECH.has(w))) || (tech && !!firstIn(title, TECH_KINDS));
   const off = (code: WhyCode, term: string | null): Relevance => ({ tier: "off_target", why: { code, term } });
   const maybe = (code: WhyCode, term: string | null): Relevance => ({ tier: "maybe", why: { code, term } });
   return (title) => {
@@ -109,10 +131,15 @@ export function titleGate(prefs: RelevancePrefs): (title: string) => Relevance {
     if (field && kind) return { tier: "on_target", why: { code: "field_and_kind", term: field } };
     const other = firstIn(title, OTHER_FIELDS);
     if (other) return off("other_field", other);
-    const programme = firstIn(title, PROGRAMMES);
-    if (programme) return maybe("programme", programme);
-    if (kind) return maybe("kind_only", kind);
     if (field) return maybe("field_only", field);
+    // An entry programme is kept when it names no track ("Graduate Development Program") or a track near the user's
+    // fields; one for another track ("Graphic Designer Internship") is not.
+    const programme = firstIn(title, PROGRAMMES);
+    const track = tokens(title).filter((w) => !PROGRAMME_WORDS.has(w) && !FILLER.has(w) && !/^\d+$/.test(w));
+    if (programme && (track.length === 0 || near(title))) return maybe("programme", programme);
+    // The user's kind of role in another field is worth a look only near their fields ("Network Engineer", not
+    // "Safety Engineer").
+    if (kind && near(title)) return maybe("kind_only", kind);
     return off("no_match", null);
   };
 }

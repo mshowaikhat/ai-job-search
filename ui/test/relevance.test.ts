@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { stageOf, titleGate, type Tier } from "../server/relevance.ts";
 
 const ROLES = [
-  "AI Engineer", "Generative AI Engineer", "Cloud Engineer", "Platform Engineer", "DevOps Engineer", "Site Reliability Engineer",
+  "Graduate Development Program", "AI Engineer", "Generative AI Engineer", "Cloud Engineer", "Platform Engineer", "DevOps Engineer", "Site Reliability Engineer",
   "Software Engineer", "Backend Engineer", "Python Developer", "مهندس ذكاء اصطناعي", "مهندس سحابة",
 ];
 const gate = titleGate({ roles: ROLES, experience: ["intern", "entry"], excludeTitleTerms: ["Frontend", "Mobile"] });
@@ -15,6 +15,9 @@ describe("the owner's first Inbox", () => {
     "Media Analyst", "Compliance & Business Integrity", "Marketing Communications Specialist", "Sales Executive", "Field Sales Representative",
     "Customer Service Representative", "Account Management Executive", "Cards Portfolio Specialist", "Enterprise Account Executive",
     "Billing Analyst I", "Commissioning Engineer", "Semiconductor Engineer", "Sales Engineer",
+    // From the second check: an engineer or a programme in another field is not worth a look.
+    "Factory Safety Engineer", "Project Engineer", "Graphic Designer Internship", "Co-op Trainee (Agriculture Engineering)",
+    "Graduate Development Program (GDP) - Buyer",
   ])("%s is off target", (title) => {
     expect(tier(title)).toBe("off_target");
   });
@@ -26,7 +29,10 @@ describe("the owner's first Inbox", () => {
     expect(tier(title)).toBe("on_target");
   });
 
-  test.each(["Graduate Development Program", "Summer Internship 2027", "Co-op Training Program", "برنامج تطوير الخريجين", "Java Developer", "Data Engineer"])(
+  test.each([
+    "Graduate Development Program", "Summer Internship 2027", "Co-op Training Program", "برنامج تطوير الخريجين", "Java Developer", "Data Engineer",
+    "Network Engineer", "Transformation Intern - Digital Workplace",
+  ])(
     "%s is a maybe, never lost",
     (title) => {
       expect(tier(title)).toBe("maybe");
