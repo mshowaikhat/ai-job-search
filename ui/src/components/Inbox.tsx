@@ -11,6 +11,7 @@ import {
 } from "../lib/api.ts";
 import { currencySymbol, formatDayAgo, formatNumber } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
+import { useMedia } from "../lib/media.ts";
 import { closeGap, leave, snapshot } from "../lib/motion.ts";
 import { groups, keyAction, nextAfter, type Triage } from "../lib/triage.ts";
 import type { MessageKey } from "../messages/en.ts";
@@ -37,6 +38,9 @@ const BAND_PLACE = "max-w-28 shrink-0 text-end text-meta text-balance @max-[26re
 const REASONS: readonly SkipReason[] = ["salary", "location", "seniority", "company", "role_type", "other"];
 // A job shown this long in the detail pane counts as opened.
 const SEEN_AFTER_MS = 1000;
+// Below this width (a half-screen window) the list and the job do not fit side by side: a 420px job beside the list
+// leaves the list too narrow for a title, so the list shows alone and a job opens in its place, with a way back.
+const ONE_PANE = "(max-width: 63.99rem)";
 
 // How a triage was asked for: a key acts at once (DESIGN §2: 100+/day keyboard actions do not animate); a press lets
 // the row leave.
@@ -59,6 +63,9 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
   const act = useAct();
   const listRef = useRef<HTMLDivElement>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const onePane = useMedia(ONE_PANE);
+  // In one pane, whether the job is open in place of the list.
+  const [reading, setReading] = useState(false);
   const [skipping, setSkipping] = useState<{ job: InboxJob; how: How } | null>(null);
   const returnTo = useRef<string | null>(null);
   const selected = jobs.find((j) => j.id === selectedId) ?? jobs[0];
@@ -82,6 +89,23 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
     setSelectedId(id);
     focusRow(id);
     if (id) rowOf(id)?.scrollIntoView({ block: "nearest" });
+    if (!id) setReading(false);
+  };
+  // Opening a job: beside the list it is only selecting it; in one pane the job takes the list's place, from its top.
+  const open = (id: string) => {
+    select(id);
+    if (!onePane) return;
+    setReading(true);
+    scrollTo({ top: 0 });
+    requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-action=back-to-list]")?.focus({ preventScroll: true }));
+  };
+  const back = () => {
+    setReading(false);
+    requestAnimationFrame(() => {
+      const row = rowOf(selected?.id ?? "")?.querySelector<HTMLElement>("[data-row-button]");
+      row?.focus({ preventScroll: true });
+      row?.scrollIntoView({ block: "center" });
+    });
   };
 
   // Takes the job out of the list (and the Inbox count) for the server to confirm; a failure puts it back. After a
@@ -163,7 +187,7 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
     else if (action === "previous") select(jobs[Math.max(0, i - 1)]!.id);
     else if (action === "save") void save(current, { by: "key" });
     else if (action === "skip") askSkip(current, { by: "key" });
-    else select(current.id);
+    else open(current.id);
   };
 
   const { fresh, earlier } = groups(jobs);
@@ -177,7 +201,7 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
         selected={job.id === selected?.id}
         focusable={job.id === focusable}
         marksUnscored={someScored}
-        onOpen={() => select(job.id)}
+        onOpen={() => open(job.id)}
       />
     ));
   // The rows sit on the page itself, so the job beside them is the one lighter surface. Narrowed below 26rem (a
@@ -219,6 +243,19 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
 
   return (
     <div data-slot="inbox" onKeyDown={onKeyDown}>
+      {onePane ? (
+        reading && selected ? (
+          <div data-slot="job-alone" className="flex max-w-190 flex-col gap-2">
+            <button type="button" data-action="back-to-list" onClick={back} className="-ms-2 inline-flex min-h-10 items-center gap-1.5 self-start rounded-full ps-2 pe-3.5 text-body font-medium hover:bg-hover pressable">
+              <Icon name="back" size={20} />
+              {t("inbox.backToList")}
+            </button>
+            <JobDetail key={selected.id} job={selected} alone {...actions(selected)} />
+          </div>
+        ) : (
+          list
+        )
+      ) : (
       <Split
         list={list}
         handle={
@@ -237,6 +274,7 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
         }
         detail={selected && <JobDetail key={selected.id} job={selected} {...actions(selected)} />}
       />
+      )}
       <SkipSheet job={skipping?.job ?? null} onSkip={skipJob} onKeep={keepJob} finalFocus={surfaceOf} />
     </div>
   );
@@ -338,7 +376,7 @@ function BandMark({ band, size }: { band: Band; size: number }) {
 }
 
 // The job beside the list: what it is, how well it fits and why, the actions, then the posting in its own language.
-function JobDetail({ job, onSave, onSkip }: { job: InboxJob; onSave: () => void; onSkip: () => void }) {
+function JobDetail({ job, alone = false, onSave, onSkip }: { job: InboxJob; alone?: boolean; onSave: () => void; onSkip: () => void }) {
   const { t, lang } = useLang();
   const detail = useQuery({ queryKey: jobKey(job.id), queryFn: () => getJob(job.id) });
   const score = job.score;
@@ -348,7 +386,7 @@ function JobDetail({ job, onSave, onSkip }: { job: InboxJob; onSave: () => void;
     ...(job.location || job.remote ? [[t("inbox.where"), <bdi key="where">{[job.location, job.remote ? t("inbox.remote") : null].filter(Boolean).join(", ")}</bdi>] as [string, ReactNode]] : []),
   ];
   return (
-    <article aria-labelledby="job-title" data-slot="job-detail" className={`flex max-h-[calc(100dvh-7rem)] flex-col gap-6 overflow-y-auto overscroll-contain ${PANE_INSET}`}>
+    <article aria-labelledby="job-title" data-slot="job-detail" className={`flex flex-col gap-6 ${alone ? "px-1 pb-10" : `max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain ${PANE_INSET}`}`}>
       <header className="flex flex-col gap-2">
         <p className="text-body text-text-muted">{posted(job, t, lang)}</p>
         {/* The block keeps the page's direction, so it lines up with the rest; the title inside keeps its own. */}
