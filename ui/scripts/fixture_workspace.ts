@@ -218,6 +218,7 @@ export const FIXTURE_SUGGESTIONS: FixtureSuggestion[] = [
   { name: "Sample Bank", careersUrl: "https://careers.example.org", open: 4, matches: 2, sector: "banking", city: "riyadh" },
   { name: "مثال القابضة", careersUrl: "https://jobs.example.net", open: 12, matches: 5, sector: "telecom", city: "jeddah" },
   { name: "Example Logistics", careersUrl: null, open: 3, matches: 1 },
+  { name: "Sample Pay", careersUrl: "https://careers.example.com", open: 6, matches: 3, sector: "fintech", city: "riyadh" },
 ];
 
 // The made-up schedule's next run: fixed once per process, on the minute.

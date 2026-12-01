@@ -81,7 +81,7 @@ for (const lang of ["en", "ar"] as const) {
       lacks("works", "data-action=\"fix-link\"", "data-action=\"try-again\"");
       has("quiet", m["companies.health.needs_look"], m["companies.fact.found_none"], 'data-action="fix-link"');
       has("down", m["companies.health.cant_reach"], m["companies.fact.neverReached"], 'data-action="try-again"');
-      has("fresh", m["companies.health.unchecked"]);
+      has("fresh", m["companies.health.unchecked"], 'data-action="check-now"');
       lacks("fresh", "data-action=\"fix-link\"", "data-action=\"try-again\"");
       // Every card has its menu, and every status has an icon beside its word.
       expect(html.split('data-action="company-menu"').length - 1).toBe(4);
@@ -96,11 +96,11 @@ for (const lang of ["en", "ar"] as const) {
       expect(html).toContain('data-slot="suggestions"');
     });
 
-    test("a suggestion counts the jobs that match in the grammatical number of that count", () => {
+    test("a suggestion's second line is its sector and city when known, and nothing otherwise", () => {
       const client = new QueryClient();
       client.setQueryData(COMPANIES_KEY, []);
-      const suggestion = (name: string, matches: number) => ({ name, careersUrl: null, open: 4, matches, checkedAt: "2026-12-01T00:00:00Z" });
-      client.setQueryData(SUGGESTIONS_KEY, [suggestion("One Co", 1), suggestion("Two Co", 2), suggestion("Five Co", 5)]);
+      const suggestion = (name: string, more: object = {}) => ({ name, careersUrl: null, open: 4, matches: 2, checkedAt: "2026-12-01T00:00:00Z", ...more });
+      client.setQueryData(SUGGESTIONS_KEY, [suggestion("Known Co", { sector: "banking", city: "riyadh" }), suggestion("Unknown Co")]);
       const html = renderToStaticMarkup(
         <QueryClientProvider client={client}>
           <LangProvider initial={lang}>
@@ -108,11 +108,25 @@ for (const lang of ["en", "ar"] as const) {
           </LangProvider>
         </QueryClientProvider>,
       );
-      for (const n of [1, 2, 5]) expect(html).toContain(m[`companies.suggestion.matches.${pluralForm(n, lang)}`].replace("{n}", String(n)));
-      if (lang === "en") {
-        expect(html).toContain("1 job matches your search");
-        expect(html).toContain("2 jobs match your search");
-      }
+      const card = (name: string) => html.split('data-slot="suggestion"').find((part) => part.includes(name)) ?? "";
+      expect(card("Known Co")).toContain(m["companies.sector.banking"]);
+      expect(card("Known Co")).toContain(m["companies.city.riyadh"]);
+      expect(card("Unknown Co")).not.toContain('data-slot="sector"');
+    });
+
+    test("the companies header says what needs acting on, in the number of each count", () => {
+      const at = new Date().toISOString();
+      const card = (name: string, health: Followed["health"]): Followed => ({ name, careersUrl: `https://${name}.example/careers`, health, readFrom: null });
+      const html = render("companies", lang, null, [
+        card("a", { state: "needs_look", reason: "found_none", checkedAt: at }),
+        card("b", { state: "needs_look", reason: "found_none", checkedAt: at }),
+        card("c", { state: "cant_reach", checkedAt: at, lastReachedAt: null }),
+        card("d", { state: "working", openJobs: 2, checkedAt: at }),
+      ]);
+      expect(html).toContain(m[`companies.summary.needs_look.${pluralForm(2, lang)}`].replace("{n}", "2"));
+      expect(html).toContain(m[`companies.summary.cant_reach.${pluralForm(1, lang)}`].replace("{n}", "1"));
+      // The header holds Add a company; the bar does not.
+      expect(html.split('data-slot="companies-header"')[1]).toContain('data-action="add-company"');
     });
 
     test("a screen waiting on the server says so instead of an empty state that may be untrue", () => {

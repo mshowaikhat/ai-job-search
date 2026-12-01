@@ -33,7 +33,7 @@ const SHEET_SCREEN = "companies";
 const EXTRA_SHOTS = [
   "companies-normal-suggested", "flow-company-menu", "flow-sheet-companies", "companies-large-scrolled", "flow-refresh-inbox", "flow-refresh-popover",
   "inbox-large-scrolled", "flow-skip-sheet", "flow-scoring-running", "flow-scoring-not-chosen",
-  "tracker-large-scrolled", "flow-tracker-drag", "flow-tracker-keyboard", "flow-tracker-end", "flow-tracker-menu",
+  "tracker-large-scrolled", "flow-tracker-drag", "flow-tracker-keyboard", "flow-tracker-end", "flow-tracker-end-picked", "flow-tracker-menu",
   // The Refresh list under stress (DESIGN: break it): one company, sixty with long names in both scripts, every read
   // failing, a second check started from the open list, and no network.
   "flow-refresh-one", "flow-refresh-sixty", "flow-refresh-failed", "flow-refresh-restart", "flow-refresh-offline",
@@ -110,6 +110,10 @@ const WEIGHTS_JS = `document.fonts.ready.then(() => JSON.stringify((() => {
     faces: [...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family + " " + f.weight).sort(),
     heavy: heavy.map((e) => e.tagName.toLowerCase() + ' "' + e.textContent.trim().slice(0, 30) + '" ' + getComputedStyle(e).fontWeight) }; })()))`;
 type Weights = { text: string[]; faces: string[]; heavy: string[] };
+// The end dialog's Save: unavailable or not, and whether its fill is the text colour (the primary look).
+const SAVE_JS = `JSON.stringify((() => { const b = document.querySelector("[data-action=end-save]");
+  return { disabled: !!b?.matches("[data-disabled], :disabled"), filled: !!b && getComputedStyle(b).backgroundColor === getComputedStyle(document.documentElement).color }; })())`;
+type SaveLook = { disabled: boolean; filled: boolean };
 const MENU_ITEMS_JS =`JSON.stringify(document.querySelectorAll('[data-surface="menu"] [role="menuitem"]').length)`;
 const SOLID_JS = `JSON.stringify([...document.body.querySelectorAll("*")]
   .filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden")
@@ -295,7 +299,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             shots++;
             await ab("press", "Escape");
             const sheet = `flow-sheet-${screen.id}-${lang}-${theme}-${viewport.width}`;
-            await ab("click", 'nav [data-action="add-company"]');
+            await ab("click", 'main [data-action="add-company"]');
             await ab("wait", '[data-surface="sheet"]');
             await evalJson(ab, SETTLED_JS);
             const shown = await evalJson<{ presentation?: string; offset: number[] }>(ab, PLACED_JS);
@@ -528,9 +532,19 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       await ab("wait", '[data-surface="sheet"] [role="radio"]');
       await evalJson(ab, SETTLED_JS);
       const radios = await evalJson<number>(ab, `JSON.stringify(document.querySelectorAll('[data-surface="sheet"] [role="radio"][aria-checked="false"]').length)`);
-      if (radios !== 5) problems.push({ where: end, rule: "tracker-end", detail: `${radios} unpicked endings; expected all five, none chosen for the person` });
+      // Save is the dialog's filled button: waiting (unavailable) until an ending is picked, then filled in the text colour.
+      const before = await evalJson<SaveLook>(ab, SAVE_JS);
+      if (radios !== 5 || !before.disabled) problems.push({ where: end, rule: "tracker-end", detail: `${radios} unpicked endings, Save ${JSON.stringify(before)}; expected all five unpicked and Save unavailable` });
       problems.push(...(await checkPage(ab, end)));
       await ab("screenshot", join(SHOTS_DIR, `${end}.png`));
+      shots++;
+      const picked = `flow-tracker-end-picked-${lang}-${theme}-${viewport.width}`;
+      await ab("click", '[data-surface="sheet"] [role="radio"]');
+      await evalJson(ab, SETTLED_JS);
+      const after = await evalJson<SaveLook>(ab, SAVE_JS);
+      if (after.disabled || !after.filled) problems.push({ where: picked, rule: "tracker-end", detail: `Save ${JSON.stringify(after)} once an ending is picked; expected available and filled in the text colour` });
+      problems.push(...(await checkPage(ab, picked)));
+      await ab("screenshot", join(SHOTS_DIR, `${picked}.png`));
       shots++;
       await ab("press", "Escape");
     }

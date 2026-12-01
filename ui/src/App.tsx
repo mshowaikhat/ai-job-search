@@ -6,7 +6,6 @@ import { OUTLINE, ROUND } from "./components/actions.ts";
 import { toaster } from "./components/actions.ts";
 import { Icon } from "./components/icons.tsx";
 import { rememberStatus, RefreshControl } from "./components/Refresh.tsx";
-import { AddCompany } from "./components/Companies.tsx";
 import { NoiseArt } from "./components/NoiseArt.tsx";
 import { ScreenBody } from "./components/Screens.tsx";
 import { getStatus, STATUS_KEY } from "./lib/api.ts";
@@ -69,8 +68,6 @@ export function App() {
   };
 
   const newJobs = status?.newJobs ?? 0;
-  // Companies offers Add in the bar once something is followed; with nothing followed its empty state offers it.
-  const adds = screen.id === "companies" && (status?.followedCompanies ?? 0) > 0;
 
   const link = (s: Screen, label: keyof typeof LABEL) => {
     const current = s.id === screen.id;
@@ -116,7 +113,7 @@ export function App() {
       <nav aria-label={t("nav.label")} data-surface="bar" data-edge="top" className="glass fixed inset-x-6 top-4 z-10 mx-auto max-w-348 rounded-full px-2">
         <ul className="flex min-h-16 items-center gap-1">
           {TABS.map((s) => (
-            <li key={s.id} className="min-w-0">
+            <li key={s.id} className="shrink-0">
               {link(s, "lg")}
             </li>
           ))}
@@ -124,12 +121,7 @@ export function App() {
           <li className="flex min-w-0 items-center">
             <RefreshControl status={status} failed={query.isError} />
           </li>
-          {adds && (
-            <li>
-              <AddCompany look="bar" />
-            </li>
-          )}
-          <li>{link(SETTINGS, "wide")}</li>
+          <li className="shrink-0">{link(SETTINGS, "wide")}</li>
         </ul>
       </nav>
       <div data-surface="bar" data-progressive="top" aria-hidden="true" className="progressive-top pointer-events-none fixed inset-x-0 top-0 z-5 h-28" />

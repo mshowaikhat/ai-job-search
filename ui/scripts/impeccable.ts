@@ -77,7 +77,7 @@ async function runSession(servers: ReturnType<typeof serveScenarios>, cwd: strin
             await ab("wait", '[data-slot="suggestions"] li');
             await evalJson(ab, SETTLED_JS);
             scans.push(await scan(`companies+suggested ${viewport.width}x${viewport.height} ${lang} ${theme}`, () => detect(cwd, cdpUrl, new URL(at).host)));
-            await ab("click", 'nav [data-action="add-company"]');
+            await ab("click", 'main [data-action="add-company"]');
             await ab("wait", '[data-surface="sheet"]');
             await evalJson(ab, SETTLED_JS);
             scans.push(await scan(`companies+add ${viewport.width}x${viewport.height} ${lang} ${theme}`, () => detect(cwd, cdpUrl, new URL(at).host)));

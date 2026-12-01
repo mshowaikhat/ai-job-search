@@ -37,6 +37,11 @@ export function pluralForm(count: number, lang: Lang): PluralForm {
   return new Intl.PluralRules(LOCALE[lang]).select(count);
 }
 
+// Phrases joined as a sentence says them: "2 need a look and 1 can’t be reached", in Arabic with و.
+export function formatList(items: readonly string[], lang: Lang): string {
+  return new Intl.ListFormat(LOCALE[lang], { type: "conjunction" }).format(items);
+}
+
 const UNITS: readonly [Intl.RelativeTimeFormatUnit, number][] = [
   ["year", 365 * 86_400_000],
   ["month", 30 * 86_400_000],
