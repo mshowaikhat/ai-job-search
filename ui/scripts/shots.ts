@@ -256,9 +256,9 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             await ab("wait", '[data-surface="sheet"]');
             await evalJson(ab, SETTLED_JS);
             const shown = await evalJson<{ presentation?: string; offset: number[] }>(ab, PLACED_JS);
-            if (shown.presentation !== (phone ? "sheet" : "dialog")) problems.push({ where: sheet, rule: "sheet", detail: `presented as ${shown.presentation}` });
-            // A dialog sits in the middle of the window; a sheet spans its width and rests on its bottom edge.
-            const off = phone ? [shown.offset[0], shown.offset[2]] : [shown.offset[0], shown.offset[1]];
+            if (shown.presentation !== "dialog") problems.push({ where: sheet, rule: "sheet", detail: `presented as ${shown.presentation}` });
+            // Desktop only: at 1440 and in a 720 half-screen window the sheet is a dialog in the middle of the window.
+            const off = [shown.offset[0], shown.offset[1]];
             if (off.some((d) => Math.abs(d!) > 2)) problems.push({ where: sheet, rule: "sheet-placement", detail: `off by ${JSON.stringify(shown.offset)} px` });
             // Nothing typed yet: the field shows an example in the page's direction (an Arabic example holding a Latin
             // link scrambles in a left-to-right field), and Add is unavailable.
