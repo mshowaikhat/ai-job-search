@@ -37,6 +37,9 @@ export const PAIRS: readonly Pair[] = [
   ...edge("focus", ...glass, ...lens),
   ...edge("accent-solid", ["bg"], ["surface"]),
   ...STATUS.flatMap((s) => edge(`${s}-solid`, ["surface"])),
+  // The gold new dot: on the page beside a list row, under a row's hover tint, on the selected row's fill, and on
+  // the job pane's card.
+  ...edge("new", ["bg"], ["hover", "bg"], ["fill"], ["surface"]),
 ];
 
 function block(css: string, head: string): string {

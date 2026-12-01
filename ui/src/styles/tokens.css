@@ -35,6 +35,9 @@
   --red-night-3: oklch(0.27 0.05 27);
   --red-night-9: oklch(0.66 0.19 27);
   --red-night-11: oklch(0.8 0.11 25);
+  /* New: the gold mark before a job not opened yet, beside the "New" heading so it never stands alone. */
+  --gold-9: oklch(0.62 0.125 70);
+  --gold-night-9: oklch(0.8 0.14 82);
 
   /* Translucent layers, named by what they are made of and how much of it. */
   --white-a92: oklch(1 0 0 / 0.92);
@@ -116,6 +119,7 @@
   --color-danger-solid: var(--red-9);
   --color-danger-soft: var(--red-3);
   --color-danger-text: var(--red-11);
+  --color-new: var(--gold-9);
   /* Glass: the bar's tint; the sheet's, thick enough
      that a bright button behind it does not glow through as a halo; the inner light edge and outer rim, the lens under
      the current tab, and what dims or veils the page. */
@@ -202,6 +206,7 @@
   --color-danger-solid: var(--red-night-9);
   --color-danger-soft: var(--red-night-3);
   --color-danger-text: var(--red-night-11);
+  --color-new: var(--gold-night-9);
   --color-glass: var(--night-a62);
   --color-glass-sheet: var(--night-a90);
   --color-glass-edge: var(--white-a14);

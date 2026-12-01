@@ -23,6 +23,8 @@ import { Loading, Unreachable } from "./states.tsx";
 type Band = NonNullable<InboxJob["score"]>["band"];
 // Colour only beside its word: the band name carries the meaning.
 const BAND_TONE: Record<Band, string> = { strong: "text-save-text", worth_a_look: "text-attention-text", weak: "text-text-muted" };
+// A job not opened yet: a gold dot before its title. In forced colours it keeps a shape as text colour.
+const NEW_DOT = "size-2.5 shrink-0 rounded-full bg-new forced-colors:bg-[CanvasText]";
 // The band word sits at the row's inline end, or under its facts when the list is narrow.
 const BAND_PLACE = "max-w-28 shrink-0 text-end text-meta text-balance @max-[26rem]/list:max-w-none @max-[26rem]/list:text-start";
 const REASONS: readonly SkipReason[] =["salary", "location", "seniority", "company", "role_type", "other"];
@@ -182,6 +184,8 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
         .map((g) => (
           <section key={g.key} aria-labelledby={`group-${g.key}`} data-job={`group-${g.key}`} className="flex flex-col gap-2">
             <h2 id={`group-${g.key}`} className="flex min-h-11 items-center gap-2.5 px-1 text-body font-semibold text-text-muted">
+              {/* The heading wears the rows' gold dot, so the dot's meaning is said in words beside it. */}
+              {g.key === "fresh" && <span aria-hidden="true" className={NEW_DOT} />}
               <span>{g.label}</span>
               <span className="tabular-nums">{formatNumber(g.list.length, lang)}</span>
             </h2>
@@ -260,8 +264,13 @@ function JobRow({ job, selected, focusable, onOpen }: { job: InboxJob; selected:
         className="relative flex min-h-22 w-full items-center gap-x-4 gap-y-1 px-4 py-3.5 text-start outline-offset-[-2px] select-none hover:bg-hover aria-[current=true]:bg-fill forced-colors:aria-[current=true]:outline-2 @max-[26rem]/list:flex-col @max-[26rem]/list:items-start"
       >
         <span className="flex w-full min-w-0 flex-1 flex-col gap-1">
-          <span className="flex items-baseline gap-2.5">
-            {!job.seen && <span aria-hidden="true" className="size-2.5 shrink-0 translate-y-[-0.1em] self-center rounded-full bg-accent-solid" />}
+          <span className="flex items-start gap-2.5">
+            {/* Centred on the title's first line, however many lines it takes. */}
+            {!job.seen && (
+              <span aria-hidden="true" className="flex h-[1lh] shrink-0 items-center text-row">
+                <span data-slot="new-dot" className={NEW_DOT} />
+              </span>
+            )}
             {!job.seen && <span className="sr-only">{t("inbox.unseen")}</span>}
             <span dir="auto" className={`line-clamp-2 text-row break-words ${job.seen ? "font-medium" : "font-semibold"}`}>
               {job.title}

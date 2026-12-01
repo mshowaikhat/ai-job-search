@@ -157,6 +157,10 @@ for (const lang of ["en", "ar"] as const) {
       expect(rows[0]).not.toContain("87");
       expect(rows[0]).toContain(m["inbox.unseen"]);
       expect(rows[1]).not.toContain(m["inbox.unseen"]);
+      // The gold dot marks only the job not opened yet, and the "New" heading says what it means.
+      expect(rows[0]).toContain('data-slot="new-dot"');
+      expect(rows[1]).not.toContain('data-slot="new-dot"');
+      expect(html.split(m["inbox.group.fresh"])[0]).toContain("bg-new");
       expect(html).toContain(m["inbox.group.fresh"]);
       expect(html).toContain(m["inbox.group.earlier"]);
       expect(html).not.toContain(m["inbox.empty.title"]);
