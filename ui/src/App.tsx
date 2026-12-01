@@ -123,15 +123,17 @@ export function App() {
           <li className="shrink-0">{link(SETTINGS, "wide")}</li>
         </ul>
       </nav>
-      <div data-surface="bar" data-progressive="top" aria-hidden="true" className="progressive-top pointer-events-none fixed inset-x-0 top-0 z-5 h-28" />
+      <div data-surface="bar" data-progressive="top" aria-hidden="true" className="progressive-top pointer-events-none fixed inset-x-0 top-0 z-5 h-34" />
 
       {/* Every section keeps one centred column, except the Inbox, whose every state starts at the bar's start edge
           where its list does (taste review: the error block sat 124px inside the list's edge) and whose list and job
           split runs to the window's inline-end edge where the job pane's surface sits, and the Tracker, whose five columns take the bar's own width,
-          edge to edge under it, so the board and the bar share both inline margins (about 270px a column at 1440). */}
+          edge to edge under it, so the board and the bar share both inline margins (about 270px a column at 1440).
+          The 96px under the content clears a toast (56px, 16px off the edge) with room to spare, so scrolled to the
+          end the last row's band never sits under one (taste review at 720). */}
       <main
         data-screen={screen.id}
-        className="mx-auto flex w-full max-w-300 flex-col gap-6 px-6 pt-24 pb-16 data-[screen=inbox]:max-w-none has-[[data-split]]:pe-0 data-[screen=tracker]:lg:max-w-360"
+        className="mx-auto flex w-full max-w-300 flex-col gap-6 px-6 pt-24 pb-24 data-[screen=inbox]:max-w-none has-[[data-split]]:pe-0 data-[screen=tracker]:lg:max-w-360"
       >
         {/* The selected section in the bar already says where you are, so the title is for screen readers only. It
             stays the place focus lands on arriving at a section. */}
@@ -144,7 +146,7 @@ export function App() {
         <ScreenBody id={screen.id} {...loaded} go={go} />
       </main>
 
-      <ToastRegion toaster={toaster} side="bottom" align="end" className="toast-region">
+      <ToastRegion toaster={toaster} side="bottom" align="end" aria-label={t("toasts.label")} className="toast-region">
         {(item) => (
           <Toast data-surface="popover" className="toast glass flex min-h-14 items-center gap-2 rounded-group py-2 ps-5 pe-2 text-body font-medium">
             <ToastTitle className="me-auto py-1 pe-2" />

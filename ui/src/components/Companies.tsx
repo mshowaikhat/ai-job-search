@@ -9,7 +9,7 @@ import {
   addCompany, COMPANIES_KEY, getCompanies, runRefresh, setCompanyLink, suggestCompanies, SUGGESTIONS_KEY, unfollowCompany,
   type CompanySuggestion, type Followed, type Status,
 } from "../lib/api.ts";
-import { formatNumber, formatRelative, pluralForm, type Lang } from "../lib/format.ts";
+import { formatNumber, formatRelative, isolate, pluralForm, type Lang } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { textLang } from "../lib/posting.ts";
 import type { MessageKey } from "../messages/en.ts";
@@ -22,7 +22,9 @@ import { Empty, Loading, Unreachable } from "./states.tsx";
 // A card is content, so it stays solid: one surface, a hairline edge, the content corner.
 // min-w-0: a grid item is otherwise as wide as its longest unbroken line, and a long link would widen the column.
 const CARD = "min-w-0 rounded-group border border-border bg-surface";
-const HEADING = "text-section font-medium";
+// Suggestions sit below the companies you follow and below an empty state's own title, so their heading is body size
+// (taste review: at section size "Suggested for you" outweighed "No companies yet", the next step).
+const HEADING = "text-body font-medium";
 // A small card's one action: outlined like every secondary action, at the 36px floor so it fits the card's fact line
 // (taste review: Follow as bare words read as a link, not a button).
 const COMPACT = OUTLINE.replace("min-h-10", "min-h-9").replace("px-4", "px-3");
@@ -129,12 +131,13 @@ export function CompaniesBody({ status }: { status: Status | null }) {
   );
 }
 
-// "6 companies", beside it the one fact to act on ("3 need attention": the cards with a button), and at the line's
-// inline end the way to add another. The cards say what each needs, so the line does not list it again.
+// "6 companies", beside it the one fact to act on ("2 need attention": the companies with a health problem, a link to
+// fix or a site out of reach; one not checked yet is waiting, not a problem, taste review), and at the line's inline
+// end the way to add another. The cards say what each needs, so the line does not list it again.
 // The count is regular weight: its size carries the hierarchy (medium read as semibold in Arabic at this size).
 function Summary({ companies }: { companies: readonly Followed[] }) {
   const { t, lang } = useLang();
-  const acting = companies.filter((c) => ACTION[c.health.state]).length;
+  const acting = companies.filter((c) => c.health.state === "needs_look" || c.health.state === "cant_reach").length;
   return (
     <div data-slot="companies-header" className="flex min-h-12 flex-wrap items-center gap-x-6 gap-y-2 px-1">
       <h2 id="following-title" tabIndex={-1} className="text-heading font-normal outline-none">
@@ -213,10 +216,10 @@ function CompanyCard({ company: c, checking, lastCheck }: { company: Followed; c
         </div>
         <CompanyMenu company={c} onChangeLink={() => setLinkOpen(true)} />
       </div>
-      {/* The status, its facts and the action, when there is one, keep to the bottom edge together, so a card beside a
-          taller one in its row leaves its room above them, under the name, not as an empty card body (taste review). */}
-      <div data-slot="card-foot" className="mt-auto flex flex-col gap-4">
-      <div className="flex flex-col gap-1">
+      {/* The status and its facts sit right under the name they describe; only the action, when there is one, keeps to
+          the bottom edge, so cards in a row line their buttons up (taste review: a status pinned to the foot left 100px
+          between it and its company). */}
+      <div data-slot="card-status" className="flex flex-col gap-1">
         <p data-slot="health" data-working={checking ? "" : undefined} className={`flex items-center gap-2 text-body font-medium ${tone}`}>
           <span data-spin={checking ? "" : undefined} className="inline-flex">
             <Icon name={icon} size={18} />
@@ -232,7 +235,7 @@ function CompanyCard({ company: c, checking, lastCheck }: { company: Followed; c
         )}
       </div>
       {action && (
-        <div data-slot="card-action" className="flex">
+        <div data-slot="card-action" className="mt-auto flex">
           {action === "fix" ? (
             <Button data-action="fix-link" aria-describedby={`${id}-name`} disabled={checking} focusableWhenDisabled onClick={async () => setLinkOpen(true)} className={`${OUTLINE} ${UNAVAILABLE}`}>
               {t("companies.fixLink")}
@@ -252,7 +255,6 @@ function CompanyCard({ company: c, checking, lastCheck }: { company: Followed; c
           )}
         </div>
       )}
-      </div>
       <LinkDialog company={c} open={linkOpen} onOpenChange={setLinkOpen} />
     </li>
   );
@@ -273,7 +275,7 @@ function CompanyMenu({ company: c, onChangeLink }: { company: Followed; onChange
     document.querySelector<HTMLElement>(last ? "main h1" : "#following-title")?.focus();
     void queries.invalidateQueries();
     // The one way back stays until it is used or dismissed (F6 reaches it), and a later unfollow replaces it.
-    toaster(t("companies.unfollowed").replace("{name}", c.name), {
+    toaster(t("companies.unfollowed").replace("{name}", isolate(c.name)), {
       id: "unfollowed",
       duration: Infinity,
       cancel: { label: t("dialog.close") },
@@ -288,7 +290,7 @@ function CompanyMenu({ company: c, onChangeLink }: { company: Followed; onChange
   };
   return (
     <Menu onOpenChange={(_, details) => setInstant(details.source === "keyboard")}>
-      <MenuTrigger data-action="company-menu" aria-label={t("companies.menu").replace("{name}", c.name)} className={`${ROUND} -me-2 -mt-1 bg-transparent hover:bg-hover`}>
+      <MenuTrigger data-action="company-menu" aria-label={t("companies.menu").replace("{name}", isolate(c.name))} className={`${ROUND} -me-2 -mt-1 bg-transparent hover:bg-hover`}>
         <Icon name="more" size={20} />
       </MenuTrigger>
       <MenuContent
@@ -329,12 +331,12 @@ function LinkDialog({ company: c, open, onOpenChange }: { company: Followed; ope
     if (!typed || !(await act(() => setCompanyLink(c.name, value)))) return;
     onOpenChange(false);
     void queries.invalidateQueries();
-    toaster(t("companies.link.saved").replace("{name}", c.name));
+    toaster(t("companies.link.saved").replace("{name}", isolate(c.name)));
     void act(() => runRefresh(c.name));
   };
   return (
     <Dialog open={open} onOpenChange={(next) => (setLink(c.careersUrl), onOpenChange(next))} presentation="dialog">
-      <SheetFrame title={t("companies.link.title").replace("{name}", c.name)}>
+      <SheetFrame title={t("companies.link.title").replace("{name}", isolate(c.name))}>
         <form onSubmit={onSubmit} className="flex flex-col gap-4">
           <Field className="flex flex-col gap-2">
             <FieldLabel data-row className="text-meta font-medium">
@@ -388,7 +390,7 @@ export function AddCompany({ look }: { look: "outline" | "primary" }) {
     setName("");
     setOpen(false);
     void queries.invalidateQueries();
-    toaster(t("companies.added").replace("{name}", result.value.name));
+    toaster(t("companies.added").replace("{name}", isolate(result.value.name)));
   };
 
   return (
@@ -487,7 +489,7 @@ function Suggested({ auto }: { auto: boolean }) {
     if (!result) return;
     setFollowed((names) => [...names, s.name]);
     void queries.invalidateQueries({ predicate: (q) => q.queryKey[0] !== SUGGESTIONS_KEY[0] });
-    toaster(t("companies.added").replace("{name}", result.value.name));
+    toaster(t("companies.added").replace("{name}", isolate(result.value.name)));
   };
   const onSuggest = async () => {
     const result = await suggestions.refetch();

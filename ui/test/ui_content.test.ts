@@ -65,6 +65,17 @@ describe("messages", () => {
   test("no empty values", () => {
     for (const [key, value] of [...Object.entries(en), ...Object.entries(ar)]) expect(`${key}=${value.trim()}`).not.toBe(`${key}=`);
   });
+  test("no message writes Arabic-Indic digits (digits are 0 to 9 in both languages)", () => {
+    for (const [key, value] of Object.entries(ar)) expect(`${key}=${value}`).not.toMatch(ARABIC_INDIC);
+  });
+  // A field's error says what is wrong, not the label again (taste review: "Type a company name or its careers link"
+  // under "Company name or careers link").
+  test("the add-company error repeats none of its label's words", () => {
+    for (const m of [en, ar]) {
+      const words = m["companies.add.label"].split(/\s+/).filter((w) => w.length >= 4);
+      for (const w of words) expect(m["companies.add.missing"]).not.toContain(w);
+    }
+  });
   // An empty state is a heading and its sentence, or (the Inbox) one line per reason there are no jobs.
   test("every screen has a title, and every screen with an empty scenario has an empty state", () => {
     for (const s of SCREENS) {

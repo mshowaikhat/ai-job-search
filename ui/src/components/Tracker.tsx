@@ -10,7 +10,7 @@ import { Menu, MenuContent, MenuItem } from "@ui-sdk/react/menu";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { ENDINGS, NUDGE_DAYS, STAGES, type Ending, type Stage } from "../../server/tracker.ts";
 import { getTracker, moveApplication, TRACKER_KEY, type Application, type TrackerStatus } from "../lib/api.ts";
-import { formatDate, formatNumber, pluralForm } from "../lib/format.ts";
+import { formatDate, formatNumber, isolate, pluralForm } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useScrollEdges } from "../lib/media.ts";
 import type { MessageKey } from "../messages/en.ts";
@@ -84,7 +84,8 @@ export function TrackerBody({ go }: { go: Go }) {
           {STAGES.map((s) => (
             <div key={s} className="flex flex-col gap-2.5">
               <ColumnHeading stage={s} />
-              <p data-row className="flex min-h-24 items-center justify-center px-4 text-center text-meta text-text-muted">
+              {/* At the start edge like a board column's empty words (DESIGN, settled), not centred under its heading. */}
+              <p data-row data-slot="column-none" className="min-h-24 p-4 text-start text-meta text-text-muted">
                 {t(`tracker.none.${s}`)}
               </p>
             </div>
@@ -205,7 +206,7 @@ function Board({ apps }: { apps: readonly Application[] }) {
           }}
           cardLabel={(key) => {
             const a = byKey.get(key);
-            return a && t("tracker.cardLabel").replace("{role}", a.role).replace("{company}", a.company);
+            return a && t("tracker.cardLabel").replace("{role}", isolate(a.role)).replace("{company}", isolate(a.company));
           }}
           columnLabel={(s) => t(`tracker.stage.${s as Stage}`)}
           message={say}
@@ -253,7 +254,7 @@ function Board({ apps }: { apps: readonly Application[] }) {
           align="start"
           sideOffset={6}
           collisionPadding={16}
-          aria-label={menuApp ? t("tracker.menu").replace("{role}", menuApp.role) : undefined}
+          aria-label={menuApp ? t("tracker.menu").replace("{role}", isolate(menuApp.role)) : undefined}
           className="popover glass z-30 min-w-56 rounded-group p-1.5 text-text"
         >
           {menuApp &&
@@ -359,8 +360,9 @@ function Fact({ app, now, date }: { app: Application; now: Date; date: (iso: str
       </span>
     );
   }
-  // A draft whose posting gives a closing date carries it as a chip until it closes, muted like every fact: closing is
-  // a date to plan around, not an alarm (DESIGN: amber and red mean company health and errors). Once closed it says when.
+  // A draft whose posting gives a closing date says it until it closes, as a muted line behind the clock like "No reply"
+  // (taste review: a filled chip, the only one on the board, read as a badge): closing is a date to plan around, not an
+  // alarm (DESIGN: amber and red mean company health and errors). Once closed it says when.
   if (app.stage === "drafted" && app.deadline) {
     const left = -daysSince(app.deadline, now);
     if (left < 0) return <span className={muted}>{t("tracker.closed").replace("{date}", date(app.deadline))}</span>;
@@ -369,7 +371,10 @@ function Fact({ app, now, date }: { app: Application; now: Date; date: (iso: str
       : left === 1 ? t("tracker.closes.tomorrow")
       : t(`tracker.closes.${pluralForm(left, lang)}` as MessageKey).replace("{n}", formatNumber(left, lang));
     return (
-      <span data-slot="closes" className="inline-flex min-h-7 items-center self-start rounded-full bg-fill px-2.5 text-meta text-text-muted tabular-nums">
+      <span data-slot="closes" className="flex items-center gap-1.5 text-text-muted tabular-nums">
+        <span className="inline-flex">
+          <Icon name="clock" size={16} />
+        </span>
         {words}
       </span>
     );

@@ -30,9 +30,13 @@ export function formatDate(date: Date, lang: Lang, now: Date = new Date()): stri
   }).format(date);
 }
 
+// A name put into a sentence that is a plain string (a toast, an accessible name, an announcement), where no <bdi>
+// can go: first-strong isolates, so a Latin name keeps its own direction inside an Arabic sentence and the
+// punctuation around it stays put (DESIGN §7). Screen readers skip the two marks.
+export const isolate = (text: string) => `\u2068${text}\u2069`;
+
 // The plural form a count takes in the language. Arabic has six; every counted message carries a key for each.
 export type PluralForm = Intl.LDMLPluralRule;
-export const PLURAL_FORMS: readonly PluralForm[] = ["zero", "one", "two", "few", "many", "other"];
 
 export function pluralForm(count: number, lang: Lang): PluralForm {
   return new Intl.PluralRules(LOCALE[lang]).select(count);
@@ -68,21 +72,6 @@ export function formatDayAgo(date: Date, now: Date, lang: Lang): string {
   const days = Math.max(0, Math.round((dayStart(now) - dayStart(date)) / 86_400_000));
   if (days > RELATIVE_DAYS) return formatDate(date, lang, now);
   return new Intl.RelativeTimeFormat(LOCALE[lang], { numeric: "auto" }).format(-days, "day");
-}
-
-// A moment behind as "since …" names it: the time today, "yesterday", the weekday within a week, else the date.
-export function formatSince(date: Date, now: Date, lang: Lang): string {
-  const days = Math.round((dayStart(now) - dayStart(date)) / 86_400_000);
-  if (days <= 0) return formatTime(date, lang);
-  if (days === 1) return new Intl.RelativeTimeFormat(LOCALE[lang], { numeric: "auto" }).format(-1, "day");
-  if (days < RELATIVE_DAYS) return new Intl.DateTimeFormat(LOCALE[lang], { calendar: "gregory", weekday: "long" }).format(date);
-  return formatDate(date, lang, now);
-}
-
-// Whole days from `now`'s day to a "YYYY-MM-DD" day: 0 today, 1 tomorrow, negative once it has passed.
-export function daysUntil(day: string, now: Date): number {
-  const [y, m, d] = day.split("-").map(Number) as [number, number, number];
-  return Math.round((new Date(y, m - 1, d).getTime() - dayStart(now)) / 86_400_000);
 }
 
 // A "YYYY-MM-DD" day as a date with its weekday, "Thursday 10 Dec", for a day ahead a person plans around.

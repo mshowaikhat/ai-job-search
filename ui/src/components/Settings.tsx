@@ -13,7 +13,7 @@ import {
   getModels, getSettings, getUpdate, modelsKey, runRefresh, saveSettings, SETTINGS_KEY, startUpdate, STATUS_KEY, UPDATE_KEY, type ModelOption, type Runtime,
   type SettingsChange, type SettingsView, type Status, type UpdateRun,
 } from "../lib/api.ts";
-import { dayAhead, formatDate, formatDay, formatTime, type Lang } from "../lib/format.ts";
+import { dayAhead, formatDate, formatDay, formatTime, isolate, type Lang } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { applyTextSize, storedTextSize, TEXT_SIZES, type TextSize } from "../lib/textSize.ts";
 import type { MessageKey } from "../messages/en.ts";
@@ -318,7 +318,7 @@ function ModelList({ models, value, labelledBy, onChange }: { models: ModelOptio
     >
       {models.map((m) => (
         <label key={m.id} data-model={m.id} className="flex min-h-10 cursor-pointer items-center gap-3 rounded-control px-2 text-body hover:bg-hover">
-          <Radio value={m.id} aria-label={[m.name, shared.has(m.name) ? m.id : null, m.free ? t("settings.scoring.free") : null].filter(Boolean).join(", ")} className="group inline-flex size-6 shrink-0 items-center justify-center rounded-full">
+          <Radio value={m.id} aria-label={[isolate(m.name), shared.has(m.name) ? isolate(m.id) : null, m.free ? t("settings.scoring.free") : null].filter(Boolean).join(", ")} className="group inline-flex size-6 shrink-0 items-center justify-center rounded-full">
             <span className="inline-flex size-5.5 items-center justify-center rounded-full border-2 border-border-strong group-data-checked:border-accent-solid">
               <RadioIndicator className="size-2.5 rounded-full bg-accent-solid" />
             </span>

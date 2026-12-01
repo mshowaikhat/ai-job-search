@@ -92,10 +92,6 @@ export function ratio(fg: Rgba, bg: Rgba): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-export function toHex(c: Rgba): string {
-  return "#" + [c.r, c.g, c.b].map((v) => Math.round(encode(clamp(v)) * 255).toString(16).padStart(2, "0")).join("");
-}
-
 export function loadThemes(css: string): { primitives: Map<string, Rgba>; roles: Record<Theme, Map<string, Rgba>> } {
   const primitives = new Map([...decls(block(css, ":root"))].filter(([, v]) => v.startsWith("oklch(")).map(([k, v]) => [k, oklchToRgba(v)]));
   const resolve = (map: Map<string, string>) =>

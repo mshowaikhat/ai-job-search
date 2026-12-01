@@ -11,7 +11,7 @@ import {
   answerDuplicate, DUPLICATES_KEY, getDuplicates, getInbox, getJob, INBOX_KEY, jobKey, markInbox, markSeen, setJobStatus, STATUS_KEY, translatePosting,
   translationKey, type DuplicatePair, type InboxJob, type SkipReason, type Status,
 } from "../lib/api.ts";
-import { currencySymbol, formatDayAgo, formatNumber, formatSince, pluralForm } from "../lib/format.ts";
+import { currencySymbol, formatDayAgo, formatNumber, pluralForm } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useMedia, useScrollEdges } from "../lib/media.ts";
 import { joinPlaces, placeName } from "../lib/places.ts";
@@ -253,11 +253,12 @@ function Triaging({ jobs: all, status }: { jobs: InboxJob[]; status: Status }) {
   // half-screen window), a row puts its band word on its date line so the title keeps the width.
   // What scoring and "Less of this" have to say share one muted line heading the list column, each fact with its own
   // text action (taste review: a sentence and an outlined button repeating it, stacked 130px tall above "New"), 48px
-  // between facts so each reads with its own action (taste review: 33px ran the pairs together). It sits
-  // outside `listRef`, so arrow keys there do not move rows, and empty it takes no room.
+  // between facts so each reads with its own action (taste review: 33px ran the pairs together). Three facts never
+  // share two rows raggedly: each takes its own row, start-aligned (taste review: two pairs on one row, the third
+  // alone under them). It sits outside `listRef`, so arrow keys there do not move rows, and empty it takes no room.
   const list = (
     <div className="@container/list flex flex-col gap-3">
-      <div data-slot="inbox-line" className="flex flex-wrap items-center gap-x-12 px-1 text-body text-text-muted empty:hidden">
+      <div data-slot="inbox-line" className="flex flex-wrap items-center gap-x-12 px-1 text-body text-text-muted empty:hidden [&:has(>:nth-child(3))]:flex-col [&:has(>:nth-child(3))]:items-start">
         <NewLine
           status={status}
           count={fresh.length}
@@ -467,11 +468,12 @@ function SameJobLine({ pair, job }: { pair: DuplicatePair; job: InboxJob }) {
         {rest !== undefined && <bdi dir="auto">{other.title}</bdi>}
         {rest}
       </p>
+      {/* On the selected row's fill the hairline nearly vanishes, so there the answers take the strong edge (3:1). */}
       <div className="flex flex-wrap gap-3">
-        <Button data-action="same-job" onClick={() => answer("same")} pendingAnnouncement={t("action.pending")} className={OUTLINE}>
+        <Button data-action="same-job" onClick={() => answer("same")} pendingAnnouncement={t("action.pending")} className={`${OUTLINE} [li:has([aria-current=true])_&]:border-border-strong`}>
           {t("same.same")}
         </Button>
-        <Button data-action="different-jobs" onClick={() => answer("different")} pendingAnnouncement={t("action.pending")} className={OUTLINE}>
+        <Button data-action="different-jobs" onClick={() => answer("different")} pendingAnnouncement={t("action.pending")} className={`${OUTLINE} [li:has([aria-current=true])_&]:border-border-strong`}>
           {t("same.different")}
         </Button>
       </div>
@@ -497,18 +499,15 @@ function useAnswer(pair: DuplicatePair) {
   };
 }
 
-// The New group's count and since when, in the Inbox's status line, with "Mark all seen", which empties the group and
-// the bar's count, and offers Undo. "Since" is the last time the user marked all seen; before the first time, the New
-// group is what the last check found, and the line says so.
+// The New group's count in the Inbox's status line, with "Mark all as read", which empties the group and the bar's
+// count, and offers Undo. One phrasing whether or not the user has marked before (taste review: "since yesterday" in
+// one state and "from the last check" in the other read as two features).
 function NewLine({ status, count, onMarked }: { status: Status; count: number; onMarked: () => void }) {
   const { t, lang } = useLang();
   const act = useAct();
   const queries = useQueryClient();
   if (count === 0) return null;
-  const form = pluralForm(count, lang);
-  const said = status.newSince
-    ? t(`inbox.since.${form}`).replace("{when}", formatSince(new Date(status.newSince), new Date(), lang))
-    : t(`inbox.fromCheck.${form}`);
+  const said = t(`inbox.new.${pluralForm(count, lang)}`);
   const mark = async (at: "now" | string | null) => {
     const done = await act(() => markInbox(at));
     if (!done) return null;
@@ -605,8 +604,8 @@ function JobDetail({ job, scoring, alone = false, onSave, onSkip }: { job: Inbox
   ];
   return (
     // The header, the actions and the facts use the pane's width; only reading text (the summary, the reasons and the
-    // posting) keeps a reading measure, from the same start edge, so a posting in the other language starts where the
-    // sections above it do.
+    // posting) keeps a reading measure, each from the pane edge where its own lines start (the posting body: see
+    // PostingBody).
     // Beside the list the pane scrolls on its own, so it takes focus to scroll from the keyboard.
     <article ref={alone ? undefined : edges} aria-labelledby="job-title" data-slot="job-detail" tabIndex={alone ? undefined : 0} className={`group/pane flex flex-col gap-6 ${alone ? "px-1 pb-10" : `max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain ${PANE_INSET}`}`}>
       {/* Scrolled, the pane's top edge fades its words into the card, so a line it cuts never shows as a stray mark
@@ -721,16 +720,11 @@ function Posting({ jobId, text }: { jobId: string; text: string }) {
       );
       break;
     case "translated":
-      // "Translated by AI" sits on the heading's line beside Show original, not on a line of its own (taste review: a
-      // 40px band holding one word).
-      control = (
-        <>
-          {action("translate.original", () => setWanted(false), "show-original")}
-          <span data-slot="translated-note" className="text-body text-text-muted">
-            {t("translate.from")}
-          </span>
-        </>
-      );
+      // Show original is the heading's one action; "Translated by AI" is the status line under it, a text line no taller
+      // than its words, where "Translating…" stood (taste reviews: beside the action it read as a third, disabled one;
+      // alone in a 40px band it held one word).
+      control = action("translate.original", () => setWanted(false), "show-original");
+      line = <span data-slot="translated-note">{t("translate.from")}</span>;
       break;
     case "not_chosen":
       line = (
@@ -759,7 +753,7 @@ function Posting({ jobId, text }: { jobId: string; text: string }) {
       break;
   }
   return (
-    <section data-slot="posting" className={`${MEASURE} flex flex-col gap-3`}>
+    <section data-slot="posting" className="flex flex-col gap-3">
       {/* The action sits right after the heading it acts on (taste review: 400px away, at the far edge, it read as orphaned). */}
       <div className="flex flex-wrap items-center gap-x-6">
         <h3 className="flex min-h-10 items-center text-row font-medium">{t("inbox.posting")}</h3>
@@ -776,10 +770,12 @@ function Posting({ jobId, text }: { jobId: string; text: string }) {
 
 // The posting in its own language: `lang` from its script, so its line height and face follow the text, not the page
 // (Latin 1.6 inside an Arabic page, Arabic 1.8), and its plain-text lists as real ones with markers drawn at the
-// text's own start edge.
+// text's own start edge. Its reading measure sits on the pane's edge where its own lines start (self-start), so an
+// English posting in an Arabic pane starts at the pane's left edge like any English text, with no gutter before it
+// (taste review: it began 166px inside the pane, a second left edge in one column).
 function PostingBody({ text, translated = false }: { text: string; translated?: boolean }) {
   return (
-    <div dir="auto" lang={textLang(text)} data-slot="posting-body" data-translated={translated ? "" : undefined} className="flex flex-col gap-3 text-body leading-(--lh-read) break-words text-text-muted">
+    <div dir="auto" lang={textLang(text)} data-slot="posting-body" data-translated={translated ? "" : undefined} className={`${MEASURE} flex flex-col gap-3 [align-self:self-start] text-body leading-(--lh-read) break-words text-text-muted`}>
       {postingBlocks(text).map((block, i) =>
         block.kind === "heading" ? (
           <h4 key={i} data-slot="posting-head" className={`text-body font-medium text-text ${i ? "-mb-2 pt-2" : "-mb-2"}`}>

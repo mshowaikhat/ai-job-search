@@ -391,19 +391,24 @@ function ApprovedRule({ rule }: { rule: Rule }) {
   const options = STRENGTHS.map((value) => ({ value, label: t(`less.strength.${value}`) }));
   return (
     <li data-rule={rule.id} data-state="approved" data-enabled={rule.enabled ? "" : undefined} className={ROW}>
+      {/* Edit sits in the rule's own header row beside its switch, where the eye already is (taste review: alone at
+          the far end of the strength row it read as detached from the rule it edits). */}
       <div className="flex items-start justify-between gap-6">
         <Said rule={rule} muted={!rule.enabled} />
-        <Switch
-          data-action="rule-switch"
-          checked={rule.enabled}
-          onCheckedChange={(enabled) => void change(rule, { enabled })}
-          aria-labelledby={`rule-${rule.id}`}
-          className={`mt-0.5 ${SWITCH}`}
-        >
-          <SwitchThumb className={SWITCH_THUMB} />
-        </Switch>
+        <div data-slot="rule-head-actions" className="flex shrink-0 items-center gap-3">
+          <EditRule rule={rule} />
+          <Switch
+            data-action="rule-switch"
+            checked={rule.enabled}
+            onCheckedChange={(enabled) => void change(rule, { enabled })}
+            aria-labelledby={`rule-${rule.id}`}
+            className={SWITCH}
+          >
+            <SwitchThumb className={SWITCH_THUMB} />
+          </Switch>
+        </div>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         {/* A rule that is off lowers nothing, so it offers no strength to set; turning it on brings its own back. */}
         {rule.enabled ? (
           <div data-row className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -425,7 +430,6 @@ function ApprovedRule({ rule }: { rule: Rule }) {
             {t("less.off")}
           </p>
         )}
-        <EditRule rule={rule} />
       </div>
     </li>
   );

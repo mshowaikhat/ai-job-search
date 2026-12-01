@@ -193,13 +193,15 @@ body {
 }
 
 /* Progressive blur: content sliding under a floating bar blurs in through a mask, with no hard edge. The tint is thin
-   and fades out early, so rows stay visible through the blur instead of behind a band of page colour. */
+   and fades out early, so rows stay visible through the blur instead of behind a band of page colour. The blur is
+   whole down to the bar's lower edge (80px of 136px) and fades over the next 56px, so a heading leaving the page
+   dissolves below the bar instead of being cut there (taste review: headings crisp and half-hidden at y 75 to 98). */
 @utility progressive-top {
   background: linear-gradient(to bottom, var(--color-veil), transparent 70%);
   -webkit-backdrop-filter: blur(12px) saturate(140%);
   backdrop-filter: blur(12px) saturate(140%);
-  -webkit-mask-image: linear-gradient(to bottom, var(--color-text) 40%, transparent);
-  mask-image: linear-gradient(to bottom, var(--color-text) 40%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, var(--color-text) 60%, transparent);
+  mask-image: linear-gradient(to bottom, var(--color-text) 60%, transparent);
 
   @supports not (backdrop-filter: blur(1px)) {
     background: linear-gradient(to bottom, var(--color-bg) 45%, transparent);

@@ -144,8 +144,10 @@ for (const lang of ["en", "ar"] as const) {
         card("b", { state: "needs_look", reason: "found_none", checkedAt: at }),
         card("c", { state: "cant_reach", checkedAt: at, lastReachedAt: null }),
         card("d", { state: "working", openJobs: 2, checkedAt: at }),
+        card("e", { state: "unchecked" }),
       ]);
-      // Two that need a look and one that cannot be reached: three cards with something to do, said once.
+      // Two that need a look and one that cannot be reached: three with a health problem, said once. The one not checked
+      // yet has Check now on its card but is waiting, not a problem, so it is not counted.
       expect(html).toContain(m[`companies.summary.acting.${pluralForm(3, lang)}`].replace("{n}", "3"));
       // The header holds Add a company; the bar does not.
       expect(html.split('data-slot="companies-header"')[1]).toContain('data-action="add-company"');
