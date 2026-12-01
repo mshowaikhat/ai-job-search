@@ -336,6 +336,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       await evalJson(ab, SETTLED_JS);
 
       const drag = `flow-tracker-drag-${lang}-${theme}-${viewport.width}`;
+      await ab("wait", CARD_IN("drafted"));
       const from = await evalJson<{ x: number; y: number; key: string }>(ab, BOX_JS(CARD_IN("drafted")));
       await ab("mouse", "move", String(from.x), String(from.y));
       await ab("mouse", "down");
@@ -356,6 +357,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       problems.push(...(await checkPage(ab, drag)));
 
       const keys = `flow-tracker-keyboard-${lang}-${theme}-${viewport.width}`;
+      await ab("wait", CARD_IN("applied"));
       const card = await evalJson<{ key: string }>(ab, BOX_JS(CARD_IN("applied")));
       await ab("focus", `[data-slot="board-card"][data-key="${card.key}"]`);
       await ab("press", " ");
@@ -364,6 +366,8 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       await evalJson(ab, SETTLED_JS);
       await ab("screenshot", join(SHOTS_DIR, `${keys}.png`));
       shots++;
+      // ui-sdk writes the announcement a moment after the move; keyboard moves do not animate, so nothing above waited.
+      await evalJson(ab, SLEEP_JS(400));
       const said = await evalJson<string>(ab, `JSON.stringify([...document.querySelectorAll("[aria-live]")].map((e) => e.textContent).join(" "))`);
       await ab("press", " ");
       await evalJson(ab, SLEEP_JS(400));
@@ -375,6 +379,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       problems.push(...(await checkPage(ab, keys)));
 
       const end = `flow-tracker-end-${lang}-${theme}-${viewport.width}`;
+      await ab("wait", CARD_IN("interview"));
       const ending = await evalJson<{ key: string }>(ab, BOX_JS(CARD_IN("interview")));
       // The card's menu from the keyboard (Shift+F10, as the menu key does), shot open: every other stage as "Move to".
       const menuShot = `flow-tracker-menu-${lang}-${theme}-${viewport.width}`;
