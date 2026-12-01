@@ -172,13 +172,13 @@ test("suggestions come back without the English evidence line", async () => {
 });
 
 test("a company already followed is never suggested, matched by name or by careers link", async () => {
-  // The fake finder suggests Sample Bank (careers.example.org), مثال القابضة and Example Logistics, as a finder that
-  // ignores the follow list would.
+  // The fake finder suggests Sample Bank (careers.example.org), مثال القابضة, Example Logistics and Sample Pay, as a
+  // finder that ignores the follow list would.
   const { json } = setup({
     followed: [{ name: "example logistics", careers_url: "https://jobs.example-logistics.com/careers" }, { name: "Bank Two", careers_url: "https://careers.example.org" }],
   });
   const { body } = await json<{ name: string }[]>("/suggestions");
-  expect(body.map((s) => s.name)).toEqual(["مثال القابضة"]);
+  expect(body.map((s) => s.name)).toEqual(["مثال القابضة", "Sample Pay"]);
 });
 
 const careers = (name: string, host: string) => ({ name, careers_url: `https://${host}/careers` });
