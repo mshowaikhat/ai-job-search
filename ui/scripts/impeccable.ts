@@ -21,7 +21,7 @@ const LANGS = ["en", "ar"] as const;
 const THEMES = ["light", "dark"] as const;
 const VIEWPORTS = [
   { width: 1440, height: 900 },
-  { width: 390, height: 844 },
+  { width: 720, height: 900 },
 ] as const;
 const TIMEOUT_MS = 120_000;
 // Two frames first: a transition that an opening dialog is about to start is not in getAnimations() until then.

@@ -360,18 +360,13 @@ body {
     transition-property: none;
   }
 
-  /* Tracker board. A card under a mouse grabs; a finger scrolls the page past it and moves it from its menu. */
+  /* Tracker board (desktop only): a card under the pointer grabs, and a drag owns the pointer, not the page scroll. */
   .board-card {
     cursor: grab;
+    touch-action: none;
     transition:
       border-color var(--dur-fast) var(--ease-hover),
       box-shadow var(--dur-fast) var(--ease-hover);
-  }
-
-  @media (pointer: fine) {
-    .board-card {
-      touch-action: none;
-    }
   }
 
   @media (hover: hover) and (pointer: fine) {

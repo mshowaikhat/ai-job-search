@@ -22,7 +22,8 @@ const LANGS = ["en", "ar"] as const;
 const THEMES = ["light", "dark"] as const;
 const VIEWPORTS = [
   { width: 1440, height: 900 },
-  { width: 390, height: 844 },
+  // Desktop only (owner, 2026-12-01): a full window and a half-screen snapped one.
+  { width: 720, height: 900 },
 ] as const;
 const TIMEOUT_MS = 60_000;
 // The screen whose "Add a company" button opens the one sheet. Besides its scenarios it is shot with its suggestions
@@ -141,12 +142,13 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
   const problems: Problem[] = [];
   let shots = 0;
   let media: MediaEmulator | undefined;
+  // Below md the shell still lays out its narrow bar (bottom tabs, Settings beside the title) until feat/desktop-only
+  // removes it; the checks below follow whichever shell is built.
   const phone = viewport.width < 768;
   try {
     await ab("open", `${base}/?lang=${lang}`);
     await ab("set", "viewport", String(viewport.width), String(viewport.height));
     media = await mediaEmulator(String((await ab("get", "cdp-url")).cdpUrl), base);
-    if (phone) await media.touch();
 
     // Settings sits in the top bar on wide screens and is a glass button beside the title on phones; the language lives only there.
     await ab("open", `${base}/?lang=${lang}`);

@@ -144,10 +144,7 @@ export const board = definePrimitive({
           if (api.transfer.keydown(event, key)) return;
           api.roving.keydown(event, el!);
         },
-        // A finger scrolls the page; on touch the card's menu moves it instead.
-        pointerdown: (event, { api, key }) => {
-          if (event.pointerType !== "touch") api.transfer.pointerdown(event, key);
-        },
+        pointerdown: (event, { api, key }) => api.transfer.pointerdown(event, key),
       },
       bind: (el, part) => {
         const cleanups = [part.api.roving.bind(el, part), part.api.transfer.bindItem(el, part.key)];

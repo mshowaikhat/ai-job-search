@@ -121,7 +121,7 @@ function settle() {
 
 function settleOnRelease(event: ReactPointerEvent<HTMLDivElement>) {
   const card = (event.target as Element).closest<HTMLElement>('[data-slot="board-card"]');
-  if (!card || event.pointerType === "touch" || event.button !== 0) return;
+  if (!card || event.button !== 0) return;
   for (const a of card.getAnimations()) a.cancel();
   const grabbed = card.getBoundingClientRect();
   const offset = { x: event.clientX - grabbed.left, y: event.clientY - grabbed.top };
