@@ -6,15 +6,20 @@ import { dirname } from "node:path";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { followCompany, isFollowed, loadCompanies, setCareersUrl, unfollowCompany, type ListChange } from "./companies.ts";
-import { inboxCount, lastCheck, open, setCompanySource, type Store } from "./db/index.ts";
+import {
+  inboxCount, lastCheck, listRules, open, setCompanySource, unreviewedSkips, updateRule, type RuleChange, type Store,
+} from "./db/index.ts";
 import type { Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
 import { nextStep, type DiscoverStart, type Discovery } from "./discover/discover.ts";
 import { companyHealth, type CompanyHealth, type ReadFrom } from "./health.ts";
+import { liveProposer, NUDGE_AFTER, parseMatch, parsePhrase, STRENGTHS, type Proposer, type Rule, type Strength } from "./less.ts";
 import { runPowerShell } from "./powershell.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import { refreshSource, type RunReport } from "./refresh.ts";
-import { discoverCompany, findSuggestions, planRefresh, RunError, score, scoreAfterRefresh, type Planned } from "./run.ts";
+import {
+  discoverCompany, findSuggestions, planRefresh, proposeRules, RunError, score, scoreAfterRefresh, type Planned, type ProposeOutcome,
+} from "./run.ts";
 import { nextRun } from "./schedule.ts";
 import type { Suggestion } from "./suggest.ts";
 import { watchWorkspace, type Changed } from "./watch.ts";
@@ -39,6 +44,9 @@ export type Status = {
   linkedin: boolean;
   // New jobs that passed the hard filters.
   newJobs: number;
+  // "Less of this": skips the AI has not turned into proposals yet, whether the nudge to do it is due, and how many
+  // proposed rules wait for the user's answer.
+  lessOfThis: { unreviewedSkips: number; nudge: boolean; proposed: number };
   lastRun: { at: string; ok: boolean } | null;
   // When the installed scheduled task runs next (ISO 8601); null when it is
   // not installed.
@@ -66,6 +74,8 @@ export interface ApiDeps {
   nextRun(): Promise<string | null>;
   // The AI scoring run after a refresh; a fake in tests, which must never pay for one.
   score: typeof score;
+  // Proposes "Less of this" rules from skips; a fake in tests, which must never call a model.
+  propose: Proposer;
 }
 
 const SUGGESTIONS_SHOWN = 20;
@@ -93,6 +103,7 @@ export const liveDeps: ApiDeps = {
   // No Task Scheduler (not Windows, or PowerShell failed) reads as not installed.
   nextRun: everyMinute(() => nextRun(runPowerShell).catch(() => null)),
   score,
+  propose: liveProposer(),
 };
 
 class Refused extends Error {
@@ -110,6 +121,41 @@ const field = (sent: unknown, key: string): string => {
   return typeof value === "string" ? value.trim() : "";
 };
 
+const RULE_CHANGE_KEYS = ["phrase", "match", "state", "enabled", "strength"];
+
+// A rule change from a request body, every field checked; unknown fields are refused.
+function ruleChange(sent: unknown): RuleChange {
+  const bad = (msg: string) => new Refused("bad_request", msg, 400);
+  if (typeof sent !== "object" || sent === null || Array.isArray(sent)) throw bad(`send an object with any of ${RULE_CHANGE_KEYS.join(", ")}`);
+  const v = sent as Record<string, unknown>;
+  const unknown = Object.keys(v).filter((k) => !RULE_CHANGE_KEYS.includes(k));
+  if (unknown.length || Object.keys(v).length === 0) throw bad(`send any of ${RULE_CHANGE_KEYS.join(", ")}`);
+  const change: RuleChange = {};
+  if ("phrase" in v) {
+    const phrase = parsePhrase(v.phrase);
+    if (phrase instanceof Error) throw bad(phrase.message);
+    change.phrase = phrase;
+  }
+  if ("match" in v) {
+    const match = parseMatch(v.match);
+    if (match instanceof Error) throw bad(match.message);
+    change.match = match;
+  }
+  if ("state" in v) {
+    if (v.state !== "approved" && v.state !== "rejected") throw bad('state must be "approved" or "rejected"');
+    change.state = v.state;
+  }
+  if ("enabled" in v) {
+    if (typeof v.enabled !== "boolean") throw bad("enabled must be true or false");
+    change.enabled = v.enabled;
+  }
+  if ("strength" in v) {
+    if (!(STRENGTHS as readonly unknown[]).includes(v.strength)) throw bad(`strength must be one of ${STRENGTHS.join(", ")}`);
+    change.strength = v.strength as Strength;
+  }
+  return change;
+}
+
 export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   const listeners = new Set<(event: LiveEvent) => void>();
   const publish = (event: LiveEvent) => {
@@ -126,6 +172,11 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       store = open(ws.db, ws.repo);
     }
     return store;
+  };
+
+  const lessOfThis = (): Status["lessOfThis"] => {
+    const unreviewed = unreviewedSkips(db()).length;
+    return { unreviewedSkips: unreviewed, nudge: unreviewed >= NUDGE_AFTER, proposed: listRules(db()).filter((r) => r.state === "proposed").length };
   };
 
   const prefs = () => {
@@ -206,6 +257,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       followedCompanies: followed().length,
       linkedin: p.linkedin.enabled,
       newJobs: inboxCount(db()),
+      lessOfThis: lessOfThis(),
       lastRun: lastCheck(db(), refresh && !refresh.finished ? refresh.startedAt : undefined),
       nextRun: next,
       refresh,
@@ -273,6 +325,30 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const name = c.req.param("name");
     changed(unfollowCompany(ws.companies, name), name);
     return c.body(null, 204);
+  });
+
+  // "Less of this" rules: proposed first, then approved, then rejected.
+  app.get("/rules", (c) => c.json<Rule[]>(listRules(db())));
+
+  // The AI the user chose for scoring proposes rules from the skips it has not reviewed yet. Answers once the AI is
+  // done; `outcome` says whether anything was proposed, and `not_chosen` when no AI is chosen yet. A request while a
+  // run is going joins it, so the same skips are never proposed from twice.
+  let proposing: Promise<ProposeOutcome> | null = null;
+  app.post("/rules/propose", async (c) => {
+    proposing ??= proposeRules(db(), prefs().scoring, deps.propose).finally(() => {
+      proposing = null;
+    });
+    return c.json<ProposeOutcome>(await proposing);
+  });
+
+  // Body: any of { phrase, match, state: "approved" | "rejected", enabled, strength: "low" | "medium" | "high" }.
+  // Approve, edit, reject, switch on or off, and set the strength, in one change or several. Every stored score is
+  // recomputed; a rule only ever lowers one.
+  app.patch("/rules/:id", async (c) => {
+    const change = ruleChange(await body(c));
+    const rule = updateRule(db(), Number(c.req.param("id")), change);
+    if (!rule) throw new Refused("not_found", `no rule ${c.req.param("id")}`, 404);
+    return c.json<Rule>(rule);
   });
 
   app.get("/events", (c) =>

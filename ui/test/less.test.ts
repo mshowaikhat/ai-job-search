@@ -1,12 +1,16 @@
-// "Less of this" rules: how they apply to scores, and how they are proposed. Every
+// "Less of this" rules: how they apply to scores, how they are proposed, and the API the screen will wire. Every
 // proposer here is a fake; no test calls a model.
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { fakeDeps, fixtureJob, fixtureWorkspace } from "../scripts/fixture_workspace.ts";
+import { createApi, type Status } from "../server/api.ts";
+import { createApp } from "../server/app.ts";
 import {
   addProposals, getFilterResult, getScore, getStatus, inboxCount, listRules, open, saveScores, setStatus, skip, startScoreRun,
   unreviewedSkips, updateRule, upsertJob, type JobInput, type SkipReason, type Store,
 } from "../server/db/index.ts";
 import {
-  applyRules, checkProposals, matches, parseProposerAnswer, STRENGTH_POINTS, type Proposal, type Proposer, type Rule,
+  applyRules, checkProposals, matches, NUDGE_AFTER, parseProposerAnswer, STRENGTH_POINTS, type Proposal, type Proposer, type Rule,
 } from "../server/less.ts";
 import { proposeRules, type ProposeOutcome } from "../server/run.ts";
 import type { ScoringChoice } from "../server/scoring/runtimes.ts";
@@ -230,4 +234,87 @@ test("checkProposals keeps at most five, and the proposer's answer must be JSON"
   expect(dropped).toEqual(["proposal 5: more than 5 proposals"]);
   expect(parseProposerAnswer('Here.\n```json\n[{"phrase":"x"}]\n```')).toEqual([{ phrase: "x" }]);
   expect(() => parseProposerAnswer("I found no pattern.")).toThrow("the answer is not JSON");
+});
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const c of cleanups.splice(0).reverse()) c();
+});
+
+function api(propose: Proposer, choice: ScoringChoice | null = CHOICE) {
+  const { ws, cleanup } = fixtureWorkspace({ jobs: 2 });
+  writeFileSync(ws.prefs, JSON.stringify({ scoring: choice }));
+  const server = createApi(ws, { ...fakeDeps(), propose });
+  cleanups.push(cleanup, () => server.close());
+  const app = createApp({ api: server.routes });
+  const call = async <T>(method: string, path: string, body?: unknown) => {
+    const res = await app.request(`/api${path}`, {
+      method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: res.status, body: (await res.json()) as T };
+  };
+  return { ws, call };
+}
+
+test("status says the nudge is due from five unreviewed skips, and proposing clears it", async () => {
+  const { ws, call } = api(async () => [{ phrase: "Fewer roles in Jeddah", match: { location: ["jeddah"] }, reasons: ["location"] }]);
+  const store = open(ws.db, ws.repo);
+  for (let n = 1; n < NUDGE_AFTER; n++) skip(store, upsertJob(store, { ...fixtureJob(10 + n), location: "Jeddah" }).id, ["location"]);
+  store.db.close();
+  expect((await call<Status>("GET", "/status")).body.lessOfThis).toEqual({ unreviewedSkips: 4, nudge: false, proposed: 0 });
+
+  const again = open(ws.db, ws.repo);
+  skip(again, upsertJob(again, { ...fixtureJob(20), location: "Jeddah" }).id, ["location"]);
+  again.db.close();
+  expect((await call<Status>("GET", "/status")).body.lessOfThis).toEqual({ unreviewedSkips: 5, nudge: true, proposed: 0 });
+
+  const proposed = await call<ProposeOutcome>("POST", "/rules/propose");
+  expect(proposed.status).toBe(200);
+  expect(proposed.body).toMatchObject({ outcome: "ok", reviewed: 5, dropped: [] });
+  expect((await call<Status>("GET", "/status")).body.lessOfThis).toEqual({ unreviewedSkips: 0, nudge: false, proposed: 1 });
+});
+
+test("the rules API lists, approves, edits, switches, sets strength and rejects, and refuses bad changes", async () => {
+  const { ws, call } = api(async () => [], null);
+  expect((await call<ProposeOutcome>("POST", "/rules/propose")).body).toEqual({ outcome: "not_chosen" });
+
+  const store = open(ws.db, ws.repo);
+  const [rule] = addProposals(store, [{ phrase: "Fewer analyst roles", match: { title: ["analyst"] }, reasons: ["role_type"], jobIds: [] }], []);
+  store.db.close();
+  const path = `/rules/${rule!.id}`;
+
+  expect((await call<Rule[]>("GET", "/rules")).body.map((r) => r.phrase)).toEqual(["Fewer analyst roles"]);
+  expect((await call<Rule>("PATCH", path, { state: "approved" })).body).toMatchObject({ state: "approved", enabled: true, strength: "medium" });
+  expect((await call<Rule>("PATCH", path, { phrase: "  Fewer data roles ", match: { title: ["data"] } })).body).toMatchObject({ phrase: "Fewer data roles", match: { title: ["data"] } });
+  expect((await call<Rule>("PATCH", path, { enabled: false })).body.enabled).toBe(false);
+  expect((await call<Rule>("PATCH", path, { strength: "high" })).body.strength).toBe("high");
+  expect((await call<Rule>("PATCH", path, { state: "rejected" })).body.state).toBe("rejected");
+
+  for (const bad of [{}, { state: "proposed" }, { strength: 3 }, { enabled: "yes" }, { phrase: " " }, { match: {} }, { match: { salary: ["low"] } }, { points: 10 }]) {
+    const res = await call<{ code: string }>("PATCH", path, bad);
+    expect([JSON.stringify(bad), res.status, res.body.code]).toEqual([JSON.stringify(bad), 400, "bad_request"]);
+  }
+  expect((await call<{ code: string }>("PATCH", "/rules/999", { state: "approved" })).status).toBe(404);
+  expect((await call<Rule[]>("GET", "/rules")).body[0]).toMatchObject({ phrase: "Fewer data roles", state: "rejected", enabled: false, strength: "high" });
+});
+
+test("a second propose request while one runs joins it, so the AI runs once", async () => {
+  let calls = 0;
+  let finish = () => {};
+  const { ws, call } = api(async () => {
+    calls++;
+    await new Promise<void>((resolve) => (finish = resolve));
+    return [{ phrase: "Fewer roles in Jeddah", match: { location: ["jeddah"] }, reasons: ["location"] }];
+  });
+  const store = open(ws.db, ws.repo);
+  skip(store, upsertJob(store, { ...fixtureJob(30), location: "Jeddah" }).id, ["location"]);
+  store.db.close();
+  const first = call<ProposeOutcome>("POST", "/rules/propose");
+  const second = call<ProposeOutcome>("POST", "/rules/propose");
+  while (calls === 0) await Bun.sleep(5);
+  finish();
+  const answers = await Promise.all([first, second]);
+  expect(calls).toBe(1);
+  expect(answers.map((a) => a.body.outcome)).toEqual(["ok", "ok"]);
+  expect((await call<Rule[]>("GET", "/rules")).body).toHaveLength(1);
 });
