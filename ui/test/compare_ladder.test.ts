@@ -31,6 +31,7 @@ function fakeRunner(pages: Partial<Record<Rung, Page>>, robots = 0) {
     async http() {
       return pages.plain!;
     },
+    daemonPid: () => null,
   };
   return { runner, opens };
 }

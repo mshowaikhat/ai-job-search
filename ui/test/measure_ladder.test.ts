@@ -44,6 +44,7 @@ test("measureSite runs each rung on its own and skips the browser rungs on a rob
   const runner: Runner = {
     exec: async () => ({ code: 1, stdout: "DISALLOWED for * - do not retry", stderr: "" }),
     http: async (url) => ({ status: 200, finalUrl: url, html: `<p>${"Careers at Example. ".repeat(20)}</p>` }),
+    daemonPid: () => null,
   };
   const row = await measureSite({ name: "X", url: "https://x.sa/careers" }, ["plain", "headless"], runner);
   expect(row.cells.plain).toMatchObject({ kind: "measured", outcome: { kind: "ok" }, jobs: 0 });
