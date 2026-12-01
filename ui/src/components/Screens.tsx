@@ -5,9 +5,10 @@ import { formatDayAhead, formatTime, type Lang } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import type { MessageKey } from "../messages/en.ts";
 import type { ScreenId } from "../screens.ts";
-import { PRIMARY } from "./actions.ts";
+import { PRIMARY, SEGMENTED } from "./actions.ts";
 import { CompaniesBody } from "./Companies.tsx";
 import { InboxList, SkeletonJobRows, SkeletonJobs } from "./Inbox.tsx";
+import { LessBody } from "./Less.tsx";
 import { hasNoSources, isRunning, RefreshButton } from "./Refresh.tsx";
 import { Empty, GROUP, Loading, Unreachable } from "./states.tsx";
 import { TrackerBody } from "./Tracker.tsx";
@@ -26,7 +27,7 @@ export function ScreenBody({ id, ...props }: Props & { id: ScreenId }) {
     case "companies":
       return <CompaniesBody status={props.status} />;
     case "less":
-      return <LessEmpty {...props} />;
+      return <LessBody {...props} />;
     case "settings":
       return <SettingsBody status={props.status} />;
   }
@@ -69,25 +70,9 @@ function InboxBody({ status, pending, failed, retry, go }: Props) {
   return status ? <InboxList status={status} empty={empty} /> : empty;
 }
 
-function LessEmpty({ go }: Props) {
-  const { t } = useLang();
-  return (
-    <Empty title={t("less.empty.title")} body={t("less.empty.body")}>
-      <a href="/" onClick={(e) => go(e, "/")} className={PRIMARY}>
-        {t("less.empty.action")}
-      </a>
-    </Empty>
-  );
-}
-
 // Each name is written in its own language, so it reads the same whichever language the page is in.
 const ENDONYMS: Record<Lang, string> = { en: "English", ar: "العربية" };
 const LANGUAGES = (["en", "ar"] as const).map((value) => ({ value, label: <span lang={value}>{ENDONYMS[value]}</span> }));
-
-// GlassTabs sizes its items for dense UIs, sets them semibold (DESIGN keeps semibold for two things), greys its labels below 4.5:1 on the fill and adds its own focus ring;
-// these give 44px targets that grow with the text, body-size text, role-token colours and the app's focus outline.
-const TABS =
-  "!bg-fill max-w-full [&_[role=radio]]:!h-auto [&_[role=radio]]:min-h-10 [&_[role=radio]]:min-w-0 [&_[role=radio]]:!px-4.5 [&_[role=radio]]:!text-body [&_[role=radio]]:!font-medium [&_[role=radio]]:!whitespace-normal [&_[role=radio]]:focus-visible:!ring-0 [&_[aria-checked=false]]:!text-text-muted [&_[aria-checked=true]]:!text-text";
 
 // When the scheduled check runs next, as words; null while the server has not said.
 function nextCheck(status: Status | null, t: (key: MessageKey) => string, lang: Lang): string | null {
@@ -126,7 +111,7 @@ function SettingsBody({ status }: { status: Status | null }) {
           options={LANGUAGES}
           size="lg"
           highlightClassName="bg-lens shadow-lens forced-colors:outline-2 forced-colors:outline-[Highlight]"
-          className={TABS}
+          className={SEGMENTED}
         />
       </li>
     </ul>

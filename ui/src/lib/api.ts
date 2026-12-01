@@ -7,10 +7,13 @@ import type {
   ScoringRun, SkipReason, Status, StatusChange,
 } from "../../server/api.ts";
 import type { Application, TrackerStatus } from "../../server/tracker.ts";
+import type { Rule, Strength } from "../../server/less.ts";
+import type { ProposeOutcome } from "../../server/run.ts";
 import type { Lang } from "./format.ts";
 
 export type { CompanySuggestion, Followed, FollowedCompany, InboxDetail, InboxJob, RefreshRun, ScoringProblem, ScoringRun, SkipReason, Status, StatusChange };
 export type { Application, TrackerStatus };
+export type { ProposeOutcome, Rule, Strength };
 
 export class ApiError extends Error {
   constructor(readonly code: ApiErrorCode | "offline", message: string) {
@@ -108,6 +111,23 @@ export function getTracker(): Promise<Application[]> {
 export function moveApplication(app: Application, to: TrackerStatus): Promise<Application> {
   const body = { company: app.company, role: app.role, from: app.status, to };
   return call<Application>(`/tracker/${encodeURIComponent(app.key)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
+
+export const RULES_KEY = ["rules"] as const;
+
+export function getRules(): Promise<Rule[]> {
+  return call<Rule[]>("/rules");
+}
+
+// Asks the AI chosen for scoring to turn the skips it has not seen into proposed rules. Settles when it is done.
+export function proposeRules(): Promise<ProposeOutcome> {
+  return post<ProposeOutcome>("/rules/propose");
+}
+
+export type RuleChange = Partial<Pick<Rule, "phrase" | "match" | "enabled" | "strength">> & { state?: "approved" | "rejected" };
+
+export function changeRule(id: number, change: RuleChange): Promise<Rule> {
+  return call<Rule>(`/rules/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change) });
 }
 
 const listeners = new Set<(event: LiveEvent) => void>();

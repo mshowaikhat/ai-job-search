@@ -82,7 +82,7 @@ describe("messages", () => {
 });
 
 describe("icons", () => {
-  const NEVER_MIRROR = ["search", "check", "close", "clock", "calendar", "refresh", "play", "plus", "settings", "inbox", "tracker", "companies", "less", "language", "dot", "warning", "unreachable", "more", "bandStrong", "bandWorth", "bandWeak"];
+  const NEVER_MIRROR = ["search", "check", "close", "clock", "calendar", "refresh", "play", "plus", "settings", "inbox", "tracker", "companies", "less", "language", "dot", "warning", "unreachable", "more", "chevronDown", "bandStrong", "bandWorth", "bandWeak"];
   test("the never-mirror list is not mirrored", () => {
     for (const [name, icon] of Object.entries(ICONS)) if (NEVER_MIRROR.includes(name)) expect(`${name}:${icon.mirror}`).toBe(`${name}:false`);
   });

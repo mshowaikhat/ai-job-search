@@ -90,6 +90,8 @@ export const ICONS = {
   close: { mirror: false, body: <path d="M6 6l12 12M18 6L6 18" /> },
   plus: { mirror: false, body: <path d="M12 5v14M5 12h14" /> },
   check: { mirror: false, body: <path d="M5 12.5l4.5 4.5L19 7.5" /> },
+  // Opens and closes a section in place: it points down, the same in both directions.
+  chevronDown: { mirror: false, body: <path d="M6 9.5l6 6 6-6" /> },
   back: { mirror: true, body: <path d="M15 5l-7 7 7 7" /> },
   external: {
     mirror: true,

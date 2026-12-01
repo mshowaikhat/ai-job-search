@@ -17,6 +17,11 @@ export const BAR = `${ACTION} min-h-12 min-w-12 rounded-full px-3 text-body font
 // A round control inside a sheet header.
 export const ROUND = "inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-fill text-text hover:bg-fill-hover pressable";
 
+// GlassTabs sizes its items for dense UIs, sets them semibold (DESIGN keeps semibold for two things), greys its labels below 4.5:1 on the fill and adds its own focus ring;
+// these give 40px targets that grow with the text, body-size text, role-token colours and the app's focus outline.
+export const SEGMENTED =
+  "!bg-fill max-w-full [&_[role=radio]]:!h-auto [&_[role=radio]]:min-h-10 [&_[role=radio]]:min-w-0 [&_[role=radio]]:!px-4.5 [&_[role=radio]]:!text-body [&_[role=radio]]:!font-medium [&_[role=radio]]:!whitespace-normal [&_[role=radio]]:focus-visible:!ring-0 [&_[aria-checked=false]]:!text-text-muted [&_[aria-checked=true]]:!text-text";
+
 export const toaster = createToaster();
 
 // The errors a person can act on get their own words; the rest say "try again".

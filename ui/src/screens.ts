@@ -12,7 +12,7 @@ export const SCREENS: readonly { id: ScreenId; path: string; icon: IconName; sce
   { id: "inbox", path: "/", icon: "inbox", scenarios: ["normal", "empty", "large", "loading", "error"] },
   { id: "tracker", path: "/tracker", icon: "tracker", scenarios: ["normal", "empty", "large", "loading", "error"] },
   { id: "companies", path: "/companies", icon: "companies", scenarios: ["normal", "empty", "large", "loading", "error"] },
-  { id: "less", path: "/less", icon: "less", scenarios: ["normal", "empty"] },
+  { id: "less", path: "/less", icon: "less", scenarios: ["normal", "empty", "large", "loading", "error"] },
   { id: "settings", path: "/settings", icon: "settings", scenarios: ["normal"] },
 ];
 
