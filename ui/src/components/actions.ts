@@ -7,10 +7,10 @@ import type { MessageKey } from "../messages/en.ts";
 const ACTION = "inline-flex items-center justify-center gap-2 text-center text-balance data-pending:opacity-70 pressable";
 // Capsules belong to the floating bars; actions in content take the modest control corner.
 // The one filled action per view.
-export const PRIMARY = `${ACTION} min-h-12 rounded-control bg-accent-solid px-6 py-2 text-body font-semibold text-on-accent hover:opacity-85`;
+export const PRIMARY = `${ACTION} min-h-12 rounded-control bg-accent-solid px-6 py-2 text-body font-medium text-on-accent hover:opacity-85`;
 // Every secondary action in content (a card's Fix link, Try again or Follow, Suggest, a toast's Undo): outlined with the
 // hairline, so a view keeps its one fill and the fill grey stays for hover, the selected tab and monogram tiles.
-export const OUTLINE = `${ACTION} min-h-11 rounded-control border border-border px-4 text-meta font-semibold text-text hover:bg-hover`;
+export const OUTLINE = `${ACTION} min-h-11 rounded-control border border-border px-4 text-meta font-medium text-text hover:bg-hover`;
 // A button in the floating bar, shaped and weighted like the section links beside it, so the tint marks only the current one.
 export const BAR = `${ACTION} min-h-12 min-w-12 rounded-full px-3 text-body font-medium text-text hover:bg-hover xl:ps-3.5 xl:pe-4.5`;
 // A round control inside a sheet header.

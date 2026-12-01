@@ -183,7 +183,7 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
         .filter((g) => g.list.length)
         .map((g) => (
           <section key={g.key} aria-labelledby={`group-${g.key}`} data-job={`group-${g.key}`} className="flex flex-col gap-2">
-            <h2 id={`group-${g.key}`} className="flex min-h-11 items-center gap-2.5 px-1 text-body font-semibold text-text-muted">
+            <h2 id={`group-${g.key}`} className="flex min-h-11 items-center gap-2.5 px-1 text-body font-medium text-text-muted">
               {/* The heading wears the rows' gold dot, so the dot's meaning is said in words beside it. */}
               {g.key === "fresh" && <span aria-hidden="true" className={NEW_DOT} />}
               <span>{g.label}</span>
@@ -272,7 +272,7 @@ function JobRow({ job, selected, focusable, onOpen }: { job: InboxJob; selected:
               </span>
             )}
             {!job.seen && <span className="sr-only">{t("inbox.unseen")}</span>}
-            <span dir="auto" className={`line-clamp-2 text-row break-words ${job.seen ? "font-medium" : "font-semibold"}`}>
+            <span dir="auto" className="line-clamp-2 text-row font-medium break-words">
               {job.title}
             </span>
           </span>
@@ -285,7 +285,7 @@ function JobRow({ job, selected, focusable, onOpen }: { job: InboxJob; selected:
             </span>
           )}
           <span className="flex flex-wrap gap-x-3 text-meta text-text-muted">
-            <span className={job.fresh ? "font-semibold text-text" : ""}>{posted(job, t, lang)}</span>
+            <span>{posted(job, t, lang)}</span>
             {salary && (
               <bdi dir={salary.own ? "auto" : undefined} data-slot="salary" className="whitespace-nowrap">
                 {salary.text}
@@ -294,7 +294,7 @@ function JobRow({ job, selected, focusable, onOpen }: { job: InboxJob; selected:
           </span>
         </span>
         {band ? (
-          <span className={`${BAND_PLACE} font-semibold ${BAND_TONE[band]}`}>{t(`inbox.band.${band}`)}</span>
+          <span className={`${BAND_PLACE} font-medium ${BAND_TONE[band]}`}>{t(`inbox.band.${band}`)}</span>
         ) : (
           <span data-slot="not-scored" className={`${BAND_PLACE} text-text-muted`}>{t("inbox.notScored")}</span>
         )}
@@ -329,11 +329,11 @@ function JobDetail({ job, onSave, onSkip }: { job: InboxJob; onSave: () => void;
       </header>
       {score ? (
         <p data-row className="flex items-baseline gap-3">
-          <span aria-hidden="true" className="text-heading leading-(--lh-row) font-semibold tabular-nums">
+          <span aria-hidden="true" className="text-heading leading-(--lh-row) font-medium tabular-nums">
             {formatNumber(score.score, lang)}
           </span>
           <span className="sr-only">{t("inbox.score").replace("{n}", formatNumber(score.score, lang))}</span>
-          <span className={`text-body font-semibold ${BAND_TONE[score.band]}`}>{t(`inbox.band.${score.band}`)}</span>
+          <span className={`text-body font-medium ${BAND_TONE[score.band]}`}>{t(`inbox.band.${score.band}`)}</span>
         </p>
       ) : (
         <p className="text-body text-text-muted">{t("inbox.notScored")}</p>
@@ -345,7 +345,7 @@ function JobDetail({ job, onSave, onSkip }: { job: InboxJob; onSave: () => void;
         <button type="button" data-row data-action="skip" onClick={onSkip} className={`${OUTLINE} min-h-12 px-5`}>
           {t("inbox.skip")}
         </button>
-        <a href={job.url} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-control px-2 text-body font-semibold text-text underline-offset-4 hover:underline">
+        <a href={job.url} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-control px-2 text-body font-medium text-text underline-offset-4 hover:underline">
           {t("inbox.openPosting")}
           <Icon name="external" size={18} />
           <span className="sr-only">({t("inbox.newTab")})</span>
@@ -355,7 +355,7 @@ function JobDetail({ job, onSave, onSkip }: { job: InboxJob; onSave: () => void;
         {facts.map(([label, value]) => (
           <div key={label} className="flex flex-col gap-0.5">
             <dt className="text-body text-text-muted">{label}</dt>
-            <dd className="text-body font-medium break-words">{value}</dd>
+            <dd className="text-body break-words">{value}</dd>
           </div>
         ))}
       </dl>
@@ -368,8 +368,8 @@ function JobDetail({ job, onSave, onSkip }: { job: InboxJob; onSave: () => void;
       {score && score.gaps.length > 0 && <Points title={t("inbox.gaps")} items={score.gaps} icon="warning" tone="text-attention-text" />}
       {detail.data?.description && (
         <section className="flex flex-col gap-3">
-          <h3 className="text-section font-semibold">{t("inbox.posting")}</h3>
-          <p dir="auto" className="text-body break-words whitespace-pre-line">
+          <h3 className="text-section font-medium">{t("inbox.posting")}</h3>
+          <p dir="auto" className="max-w-[70ch] text-body leading-(--lh-read) break-words whitespace-pre-line text-text-muted">
             {detail.data.description}
           </p>
         </section>
@@ -382,7 +382,7 @@ function JobDetail({ job, onSave, onSkip }: { job: InboxJob; onSave: () => void;
 function Points({ title, items, icon, tone }: { title: string; items: string[]; icon: "check" | "warning"; tone: string }) {
   return (
     <section className="flex flex-col gap-3">
-      <h3 className="text-section font-semibold">{title}</h3>
+      <h3 className="text-section font-medium">{title}</h3>
       <ul className="flex flex-col gap-2.5">
         {items.map((item) => (
           <li key={item} className="flex items-start gap-3 text-body">

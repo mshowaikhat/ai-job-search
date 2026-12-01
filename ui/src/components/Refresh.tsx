@@ -105,7 +105,7 @@ export function RefreshStatus({ status, failed = false, className = "" }: { stat
   const view = refreshView(status, failed);
   // Opened or closed from the keyboard, the list appears and leaves at once.
   const [instant, setInstant] = useState(false);
-  const LINE = `flex-wrap items-center gap-x-5 text-meta font-medium text-text-muted ${className}`;
+  const LINE = `flex-wrap items-center gap-x-5 text-meta text-text-muted ${className}`;
 
   if (view.kind === "loading") {
     return (
@@ -128,7 +128,7 @@ export function RefreshStatus({ status, failed = false, className = "" }: { stat
   const { lead, next, third, problem } = facts(view, t, lang, new Date());
   const line = (
     <>
-      <span data-fact="last" className="whitespace-nowrap text-text">{lead}</span>
+      <span data-fact="last" className="whitespace-nowrap">{lead}</span>
       {next && <span data-fact="next" className="whitespace-nowrap">{next}</span>}
       {third && !problem && <span data-fact="progress" className="whitespace-nowrap">{third}</span>}
     </>
@@ -178,7 +178,7 @@ export function RefreshStatus({ status, failed = false, className = "" }: { stat
           collisionPadding={16}
           className="popover glass z-30 w-[min(22rem,calc(100vw-2rem))] rounded-group p-2 text-text"
         >
-          <PopoverTitle className="px-3 pt-2 pb-1 text-meta font-semibold text-text-muted">{run.running ? third : lead}</PopoverTitle>
+          <PopoverTitle className="px-3 pt-2 pb-1 text-meta font-medium text-text-muted">{run.running ? third : lead}</PopoverTitle>
           <ul data-slot="refresh-sources">
             {run.sources.map((s) => (
               <li key={s.name} data-row className="flex min-h-11 items-center justify-between gap-4 px-3 py-1.5">

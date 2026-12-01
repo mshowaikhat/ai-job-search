@@ -13,7 +13,7 @@ export function Empty({ title, body, children }: { title: string; body?: string;
   return (
     <section aria-labelledby="empty-title" className="flex w-full max-w-140 flex-col items-start gap-5 px-1">
       <div className="flex flex-col gap-1.5">
-        <h2 id="empty-title" className="text-section font-semibold text-balance">
+        <h2 id="empty-title" className="text-section font-medium text-balance">
           {title}
         </h2>
         {body && <p className="text-pretty text-text-muted">{body}</p>}

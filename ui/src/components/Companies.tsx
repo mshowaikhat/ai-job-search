@@ -20,7 +20,7 @@ import { Empty, Loading, Unreachable } from "./states.tsx";
 // A card is content, so it stays solid: one surface, a hairline edge, the content corner.
 // min-w-0: a grid item is otherwise as wide as its longest unbroken line, and a long link would widen the column.
 const CARD = "min-w-0 rounded-group border border-border bg-surface";
-const HEADING = "text-section font-semibold";
+const HEADING = "text-section font-medium";
 // One column grid for followed and suggested cards, so the two sections line up and a row of suggestions fills it.
 const GRID = "grid gap-4 md:grid-cols-2 xl:grid-cols-3";
 
@@ -153,7 +153,7 @@ function Monogram({ name, small = false }: { name: string; small?: boolean }) {
   return (
     <span
       aria-hidden="true"
-      className={`flex shrink-0 items-center justify-center rounded-tile bg-fill font-semibold ${small ? "size-10 text-body" : "size-12 text-row"}`}
+      className={`flex shrink-0 items-center justify-center rounded-tile bg-fill font-medium ${small ? "size-10 text-body" : "size-12 text-row"}`}
     >
       {initial(name)}
     </span>
@@ -196,7 +196,7 @@ function CompanyCard({ company: c, checking }: { company: Followed; checking: bo
       <div className="flex items-start gap-3.5">
         <Monogram name={c.name} />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5 pt-0.5">
-          <h3 id={`${id}-name`} className="text-row leading-(--lh-name) font-semibold text-balance break-words">
+          <h3 id={`${id}-name`} className="text-row leading-(--lh-name) font-medium text-balance break-words">
             <bdi>{c.name}</bdi>
           </h3>
           {/* A link reads left to right in both languages; in Arabic it keeps to the page's start edge and is cut at its end. */}
@@ -207,7 +207,7 @@ function CompanyCard({ company: c, checking }: { company: Followed; checking: bo
         <CompanyMenu company={c} onChangeLink={() => setLinkOpen(true)} />
       </div>
       <div className="flex flex-col gap-1">
-        <p data-slot="health" data-working={checking ? "" : undefined} className={`flex items-center gap-2 text-body font-semibold ${tone}`}>
+        <p data-slot="health" data-working={checking ? "" : undefined} className={`flex items-center gap-2 text-body font-medium ${tone}`}>
           <span data-spin={checking ? "" : undefined} className="inline-flex">
             <Icon name={icon} size={18} />
           </span>
@@ -489,7 +489,7 @@ function SuggestionCard({ suggestion: s, followed, onFollow }: { suggestion: Com
       <div className="flex items-start gap-3">
         <Monogram name={s.name} small />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span id={`${id}-name`} className="text-body leading-(--lh-name) font-semibold break-words">
+          <span id={`${id}-name`} className="text-body leading-(--lh-name) font-medium break-words">
             <bdi>{s.name}</bdi>
           </span>
           {facts.map(([key, n]) => (

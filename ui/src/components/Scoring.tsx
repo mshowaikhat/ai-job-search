@@ -103,7 +103,7 @@ export function ScoringLine({ scoring }: { scoring: Status["scoring"] }) {
 function ChooseAi({ label }: { label: string }) {
   const { t } = useLang();
   const [open, setOpen] = useState(false);
-  const name = (text: string) => <bdi className="font-semibold">{text}</bdi>;
+  const name = (text: string) => <bdi className="font-medium">{text}</bdi>;
   return (
     <Dialog open={open} onOpenChange={setOpen} presentation="dialog">
       <DialogTrigger data-row data-action="choose-ai" className={OUTLINE}>
