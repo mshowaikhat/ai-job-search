@@ -10,3 +10,16 @@ export const CADENCES = ["weekdays", "daily", "every_3_days", "weekly"] as const
 export type Cadence = (typeof CADENCES)[number];
 export const BROWSER_WINDOWS = ["headless", "visible"] as const;
 export type BrowserWindow = (typeof BROWSER_WINDOWS)[number];
+
+// A local day, "YYYY-MM-DD", as schedule.pausedUntil is written.
+const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+export const isDay = (v: unknown): v is string => typeof v === "string" && DAY.test(v) && !Number.isNaN(Date.parse(v));
+
+// The local day of `now` as "YYYY-MM-DD", the way pausedUntil is written.
+export const localDay = (now: Date) =>
+  `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+
+// Whether scheduled checks are paused on `now`'s local day: paused before pausedUntil, running again on it.
+export function pausedOn(schedule: { pausedUntil?: string }, now: Date): boolean {
+  return !!schedule.pausedUntil && localDay(now) < schedule.pausedUntil;
+}

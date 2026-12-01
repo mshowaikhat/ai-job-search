@@ -7,18 +7,19 @@ import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { followCompany, isFollowed, loadCompanies, setCareersUrl, unfollowCompany, type ListChange } from "./companies.ts";
 import {
-  answerDuplicate, duplicatePairs, findPair, getJob, IllegalTransition, freshCount, inboxCount, inboxDetailOf, inboxJobs, lastCheck, listRules, markSeen, open,
-  PairRefused, setCompanySource, setStatus, skip, SKIP_REASONS, unreviewedSkips, unscoredJobs, updateRule, type DuplicatePair, type DuplicateResult,
+  answerDuplicate, duplicatePairs, findPair, getJob, IllegalTransition, inboxDetailOf, inboxJobs, inboxMark, lastCheck, listRules, markSeen, open,
+  PairRefused, setCompanySource, setInboxMark, setStatus, skip, SKIP_REASONS, unreviewedSkips, unscoredJobs, updateRule, type DuplicatePair, type DuplicateResult,
   type InboxDetail, type InboxJob, type RuleChange, type SkipReason, type Store,
 } from "./db/index.ts";
 import type { Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
 import { nextStep, type DiscoverStart, type Discovery } from "./discover/discover.ts";
 import { companyHealth, type CompanyHealth, type ReadFrom } from "./health.ts";
+import { heldBack } from "./held.ts";
 import { liveProposer, NUDGE_AFTER, parseMatch, parsePhrase, STRENGTHS, type Proposer, type Rule, type Strength } from "./less.ts";
 import { runPowerShell } from "./powershell.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
-import { refreshSource, type RunReport } from "./refresh.ts";
+import { DAY_OVERRIDES, refreshSource, type DaysOverride, type RunReport } from "./refresh.ts";
 import {
   describeScoring, discoverCompany, findSuggestions, planRefresh, proposeRules, RunError, score, scoringProblem, type Planned,
   type ProposeOutcome, type ScoringProblem,
@@ -73,10 +74,13 @@ export type ModelList = { installed: boolean; models: ModelOption[] };
 export type Status = {
   followedCompanies: number;
   linkedin: boolean;
-  // New jobs that passed the hard filters.
+  // New jobs that passed the hard filters, less any a "Same job?" question holds out of the list.
   newJobs: number;
-  // Of those, the ones the latest check found: the Inbox's "New" group, which the bar's Inbox count says.
+  // Of those, the ones the latest check found (or, once the user marked the Inbox seen, found since): the Inbox's "New"
+  // group, which the bar's Inbox count says.
   freshJobs: number;
+  // When the user last marked the Inbox seen (ISO 8601), or null before the first time.
+  newSince: string | null;
   // "Less of this": skips the AI has not turned into proposals yet, whether the nudge to do it is due, and how many
   // proposed rules wait for the user's answer.
   lessOfThis: { unreviewedSkips: number; nudge: boolean; proposed: number };
@@ -320,8 +324,9 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return run;
   }
 
-  // Starts a refresh, or returns the one already running.
-  function startRefresh(only?: string, lang: Lang = "en"): RefreshRun {
+  // Starts a refresh, or returns the one already running. `days` widens this one check's look-back; the next check
+  // goes back to its usual window, from the last read that worked.
+  function startRefresh(only?: string, lang: Lang = "en", days?: DaysOverride): RefreshRun {
     if (refresh && !refresh.finished) return refresh;
     const base = { id: ++runs, startedAt: new Date().toISOString() };
     let plan: Planned;
@@ -334,11 +339,11 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     }
     update({ ...base, sources: plan.sources.map((s) => ({ source: s.name, state: "waiting" })), finished: null });
     const started = refresh!;
-    void runAll(plan, lang);
+    void runAll(plan, lang, days);
     return started;
   }
 
-  async function runAll({ store: runStore, prefs: runPrefs, sources }: Planned, lang: Lang) {
+  async function runAll({ store: runStore, prefs: runPrefs, sources }: Planned, lang: Lang, days?: DaysOverride) {
     const progress = [...refresh!.sources];
     const set = (i: number, p: SourceProgress) => {
       progress[i] = p;
@@ -349,7 +354,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     try {
       for (const [i, source] of sources.entries()) {
         set(i, { source: source.name, state: "running" });
-        const report = await refreshSource(runStore, source, runPrefs);
+        const report = await refreshSource(runStore, source, runPrefs, { days });
         if (report.outcome === "error") failed++;
         set(i, { source: source.name, state: "done", report });
       }
@@ -375,11 +380,16 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   app.get("/status", async (c) => {
     const p = prefs();
     const next = await deps.nextRun();
+    // The list as the Inbox shows it: a job a "Same job?" question holds back is not counted until it is answered.
+    const listed = inboxJobs(db());
+    const held = heldBack(listed, duplicatePairs(db()));
+    const shown = listed.filter((j) => !held.has(j.id));
     return c.json<Status>({
       followedCompanies: followed().length,
       linkedin: p.linkedin.enabled,
-      newJobs: inboxCount(db()),
-      freshJobs: freshCount(db()),
+      newJobs: shown.length,
+      freshJobs: shown.filter((j) => j.fresh).length,
+      newSince: inboxMark(db()),
       lessOfThis: lessOfThis(),
       lastRun: lastCheck(db(), refresh && !refresh.finished ? refresh.startedAt : undefined),
       nextRun: next,
@@ -389,6 +399,17 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   });
 
   app.get("/inbox", (c) => c.json<InboxJob[]>(inboxJobs(db())));
+
+  // Body: { at: "now" | "<ISO 8601>" | null }. "Mark all seen" sends "now", and its Undo sends back the mark it replaced
+  // (null when there was none). Sending the same value twice leaves the same mark.
+  app.put("/inbox/mark", async (c) => {
+    const sent = await body(c);
+    const at = typeof sent === "object" && sent !== null && "at" in sent ? (sent as { at: unknown }).at : undefined;
+    if (!(at === null || at === "now" || (typeof at === "string" && !Number.isNaN(Date.parse(at))))) {
+      throw new Refused("bad_request", 'send { at: "now" | an ISO 8601 time | null }', 400);
+    }
+    return c.json<{ at: string | null }>({ at: setInboxMark(db(), at) });
+  });
 
   const inInbox = (id: string): InboxDetail => {
     const job = inboxDetailOf(db(), id);
@@ -426,14 +447,16 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     c.json<Followed[]>(followed().map(({ name, careersUrl }) => ({ name, careersUrl, ...companyHealth(db(), { name }) }))),
   );
 
-  // Body, optional: { company: "<a followed company's name>", lang: "en" | "ar" } checks that company alone; `lang` is
-  // the language of the summaries scoring writes afterwards. A check already running is
-  // joined, whatever it covers.
+  // Body, optional: { company: "<a followed company's name>", lang: "en" | "ar", days: 7 | 14 | 30 } checks that
+  // company alone; `lang` is the language of the summaries scoring writes afterwards; `days` looks that far back this
+  // once. A check already running is joined, whatever it covers.
   app.post("/refresh", async (c) => {
     const sent = await body(c);
     const company = field(sent, "company");
     if (company && !followed().some((f) => f.name === company)) throw new Refused("not_found", `${company} is not followed`, 422);
-    return c.json<RefreshRun>(startRefresh(company ? sourceName(company) : undefined, langOf(sent)), 202);
+    const days = typeof sent === "object" && sent !== null && "days" in sent ? (sent as { days: unknown }).days : undefined;
+    if (days !== undefined && !DAY_OVERRIDES.includes(days as DaysOverride)) throw new Refused("bad_request", `days must be one of ${DAY_OVERRIDES.join(", ")}`, 400);
+    return c.json<RefreshRun>(startRefresh(company ? sourceName(company) : undefined, langOf(sent), days as DaysOverride | undefined), 202);
   });
 
   // A company already followed is never suggested, whatever finds the suggestions.

@@ -3,7 +3,7 @@
 // by the same parser every reader uses before anything is written.
 import { readFileSync, writeFileSync } from "node:fs";
 import {
-  BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, parsePreferences, scoringChoice, type BrowserWindow, type EmploymentType, type Preferences,
+  BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, isDay, parsePreferences, scoringChoice, type BrowserWindow, type EmploymentType, type Preferences,
   type Schedule,
 } from "./prefs.ts";
 import type { Runtime, ScoringChoice } from "./scoring/runtimes.ts";
@@ -26,7 +26,9 @@ export type SettingsView = {
   filters: Filters;
 };
 
-export type SettingsChange = { scoring?: ScoringChoice; schedule?: Schedule; browser?: BrowserWindow; filters?: Partial<Filters> };
+// A schedule as Settings sends it: pausedUntil null (or left out) resumes the checks.
+export type ScheduleChange = Omit<Schedule, "pausedUntil"> & { pausedUntil?: string | null };
+export type SettingsChange = { scoring?: ScoringChoice; schedule?: ScheduleChange; browser?: BrowserWindow; filters?: Partial<Filters> };
 
 export function settingsView(prefs: Preferences, installed: Record<Runtime, boolean>): SettingsView {
   const salary = prefs.salaryMin;
@@ -67,10 +69,14 @@ export function parseChange(sent: unknown): SettingsChange {
   }
   if ("schedule" in sent) {
     const s = sent.schedule;
-    if (!isObject(s) || !CADENCES.includes(s.cadence as never) || typeof s.time !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(s.time) || typeof s.notify !== "boolean") {
-      throw new BadChange(`schedule must be { cadence: ${CADENCES.join(" | ")}, time: "HH:MM", notify: true | false }`);
+    const paused = isObject(s) ? s.pausedUntil : undefined;
+    if (
+      !isObject(s) || !CADENCES.includes(s.cadence as never) || typeof s.time !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(s.time) || typeof s.notify !== "boolean" ||
+      !(paused === undefined || paused === null || isDay(paused))
+    ) {
+      throw new BadChange(`schedule must be { cadence: ${CADENCES.join(" | ")}, time: "HH:MM", notify: true | false, pausedUntil?: "YYYY-MM-DD" | null }`);
     }
-    change.schedule = { cadence: s.cadence, time: s.time, notify: s.notify } as Schedule;
+    change.schedule = { cadence: s.cadence, time: s.time, notify: s.notify, ...(isDay(paused) ? { pausedUntil: paused } : {}) } as Schedule;
   }
   if ("browser" in sent) {
     if (!BROWSER_WINDOWS.includes(sent.browser as BrowserWindow)) throw new BadChange(`browser must be ${BROWSER_WINDOWS.join(" or ")}`);

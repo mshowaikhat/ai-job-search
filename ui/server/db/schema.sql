@@ -186,6 +186,13 @@ CREATE TABLE IF NOT EXISTS merged_jobs (
   CHECK (job_id <> into_id)
 );
 
+-- When the user last pressed "Mark all seen" in the Inbox: from then on its New group is the jobs found after it.
+-- One row at most; none until the first press.
+CREATE TABLE IF NOT EXISTS inbox_mark (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  seen_through TEXT NOT NULL
+);
+
 -- answer is NULL while the pair waits for the user's "Same job?" answer.
 CREATE TABLE IF NOT EXISTS duplicate_pairs (
   job_a TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,

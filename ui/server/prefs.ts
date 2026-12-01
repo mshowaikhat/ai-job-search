@@ -3,8 +3,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RUNTIMES, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
-import { BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, type BrowserWindow, type Cadence, type EmploymentType } from "./choices.ts";
-export { BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, type BrowserWindow, type Cadence, type EmploymentType };
+import { BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, isDay, localDay, pausedOn, type BrowserWindow, type Cadence, type EmploymentType } from "./choices.ts";
+export { BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, isDay, localDay, pausedOn, type BrowserWindow, type Cadence, type EmploymentType };
 export const PERIODS = ["month", "year"] as const;
 export type Period = (typeof PERIODS)[number];
 
@@ -38,7 +38,13 @@ export interface Schedule {
   time: TimeOfDay;
   // False is "silent": runs raise no notification. The UI badge still counts new jobs.
   notify: boolean;
+  // A local day, "YYYY-MM-DD": scheduled checks stop until that day and run again from it. Absent when not paused.
+  // A check the user starts runs whatever this says.
+  pausedUntil?: string;
 }
+
+// isDay, localDay and pausedOn live in choices.ts, which the page can import.
+
 
 // How far the blocked-page ladder may climb when a careers page blocks the
 // plain fetch: a browser in the background, or also a window the user can see
@@ -196,7 +202,11 @@ function schedule(v: unknown, into: Schedule, errors: string[]): void {
     errors.push("schedule must be an object with cadence, time and notify");
     return;
   }
-  rejectUnknown(v, ["cadence", "time", "notify"], "schedule.", errors);
+  rejectUnknown(v, ["cadence", "time", "notify", "pausedUntil"], "schedule.", errors);
+  if (v.pausedUntil !== undefined) {
+    if (isDay(v.pausedUntil)) into.pausedUntil = v.pausedUntil;
+    else errors.push(`schedule.pausedUntil must be a day such as "2026-12-24", got ${JSON.stringify(v.pausedUntil)}`);
+  }
   if (v.cadence !== undefined) {
     if (CADENCES.includes(v.cadence as Cadence)) into.cadence = v.cadence as Cadence;
     else errors.push(`schedule.cadence must be one of ${CADENCES.join(", ")}, got ${JSON.stringify(v.cadence)}`);

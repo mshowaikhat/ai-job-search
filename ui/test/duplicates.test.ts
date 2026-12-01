@@ -67,7 +67,7 @@ test("an Arabic and an English posting of one job come back as one pair, naming 
 test("Same keeps the most complete posting; the other stays in the database with its history, out of the Inbox and scoring", async () => {
   const { store, call, refresh } = setup();
   await refresh([ENGLISH, ARABIC]);
-  expect((await call<Status>("GET", "/status")).body.newJobs).toBe(2);
+  expect((await call<Status>("GET", "/status")).body.newJobs).toBe(1); // the second of the pair is held out of the list (and the count) until answered
   const [pair] = (await call<DuplicatePair[]>("GET", "/duplicates")).body;
   const ar = pair!.jobs.find((j) => j.company === "تمارا")!.id;
   const historyBefore = getHistory(store, ar);

@@ -390,7 +390,25 @@ export function finishRun({ db }: Store, id: number, run: RunOutcome): void {
     .run(now(), run.outcome, run.outcome === "error" ? run.error : null, ...counts, id);
 }
 
-// A job as the Inbox lists it. `fresh` is a job its source's latest finished read found (or one still reading);
+// When the user last marked the whole Inbox seen, or null before the first time.
+export function inboxMark({ db }: Store): string | null {
+  return db.query<{ at: string }, []>("SELECT seen_through AS at FROM inbox_mark").get()?.at ?? null;
+}
+
+// Sets the mark ("now" for the present moment), or clears it with null (Undo of the first press). Setting the same
+// value twice leaves the same row. Returns the mark now in effect.
+export function setInboxMark({ db }: Store, at: string | null | "now"): string | null {
+  if (at === null) {
+    db.query("DELETE FROM inbox_mark").run();
+    return null;
+  }
+  const value = at === "now" ? now() : at;
+  db.query("INSERT INTO inbox_mark (id, seen_through) VALUES (1, ?) ON CONFLICT DO UPDATE SET seen_through = excluded.seen_through").run(value);
+  return value;
+}
+
+// A job as the Inbox lists it. `fresh` is a job its source's latest finished read found (or one still reading), or,
+// once the user has marked the Inbox seen, one found after that mark;
 // `seen` is one the user has opened. `score` is null until the AI scored it.
 export interface InboxJob {
   id: string;
@@ -419,7 +437,8 @@ const inboxSql = (description: "j.description" | "NULL") => `
   SELECT j.id, j.title, c.name AS company, j.location, j.remote, j.posted_at AS postedAt, j.first_seen AS firstSeen, j.url,
     j.salary_text AS salaryText, j.salary_min AS salaryMin, j.salary_max AS salaryMax, j.salary_currency AS salaryCurrency,
     j.salary_period AS salaryPeriod, j.employment_type AS employmentType, j.summary, ${description} AS description,
-    j.first_seen >= coalesce((SELECT max(r.started_at) FROM source_runs r WHERE r.source = j.source AND r.finished_at IS NOT NULL), '') AS fresh,
+    CASE WHEN EXISTS (SELECT 1 FROM inbox_mark) THEN j.first_seen > (SELECT seen_through FROM inbox_mark)
+      ELSE j.first_seen >= coalesce((SELECT max(r.started_at) FROM source_runs r WHERE r.source = j.source AND r.finished_at IS NOT NULL), '') END AS fresh,
     EXISTS (SELECT 1 FROM job_seen v WHERE v.job_id = j.id) AS seen,
     x.score, x.band, x.reasons, x.gaps,
     (SELECT json_group_array(f.name) FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'label') AS labels
@@ -477,11 +496,6 @@ export function inboxCount({ db }: Store): number {
          AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = s.job_id)`,
     )
     .get()!.n;
-}
-
-// The Inbox jobs its latest check found: the "New" group.
-export function freshCount({ db }: Store): number {
-  return db.query<{ n: number }, []>(`SELECT count(*) AS n FROM (${inboxSql("NULL")}) WHERE fresh`).get()!.n;
 }
 
 // When the last run finished, and whether every source's latest finished run is ok. `before` leaves out runs started

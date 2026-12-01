@@ -12,11 +12,14 @@
 // --root is the folder whose profile/ and .agents/skills/ are used (the repo
 // by default). --notify is the scheduled run: it raises one Windows
 // notification when new jobs passed the filters, per the schedule in the
-// preferences, and appends its output to <root>/profile/schedule.log.
+// preferences, and appends its output to <root>/profile/schedule.log. While
+// the schedule is paused (Settings: pause until a day) it logs that and reads
+// nothing; a check run without --notify is the user's own and always runs.
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { findUi, newPassed, notifyRun, windowsToast } from "../server/notify.ts";
+import { loadPreferences, pausedOn } from "../server/prefs.ts";
 import { DAY_OVERRIDES, refreshSource, type DaysOverride, type RunReport } from "../server/refresh.ts";
 import { planRefresh, RunError, scoreAfterRefresh, type Planned } from "../server/run.ts";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
@@ -76,6 +79,16 @@ async function main(): Promise<void> {
   if (!LANGS.includes(lang)) fail(`--lang must be one of ${LANGS.join(", ")}`);
   const timeout = Number(values.timeout);
   if (!(timeout > 0)) fail("--timeout must be a number of seconds above 0");
+
+  if (values.notify) {
+    const read = loadPreferences(ws.prefs);
+    if (read.ok && pausedOn(read.prefs.schedule, new Date())) {
+      appendFileSync(logFile!, `paused until ${read.prefs.schedule.pausedUntil}; nothing checked
+`);
+      console.log(`paused until ${read.prefs.schedule.pausedUntil}; nothing checked`);
+      return;
+    }
+  }
 
   let plan: Planned;
   try {
