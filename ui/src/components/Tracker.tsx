@@ -12,20 +12,24 @@ import { ENDINGS, NUDGE_DAYS, STAGES, type Ending, type Stage } from "../../serv
 import { getTracker, moveApplication, TRACKER_KEY, type Application, type TrackerStatus } from "../lib/api.ts";
 import { formatDate, formatNumber, pluralForm } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
+import { useScrollEdges } from "../lib/media.ts";
 import type { MessageKey } from "../messages/en.ts";
 import { PRIMARY, useAct } from "./actions.ts";
 import { BoardCard, BoardColumn, BoardRoot } from "./board-parts.tsx";
 import { MENU_ITEM } from "./Companies.tsx";
-import { SheetFrame } from "./sheet.tsx";
+import { SheetFrame, WAITING } from "./sheet.tsx";
 import { Icon } from "./icons.tsx";
 import { Empty, Loading, Unreachable } from "./states.tsx";
 
 type Go = (event: MouseEvent<HTMLAnchorElement>, to: string) => void;
 
 // Five columns side by side from lg up. In a half-screen window the stages would stack and push Offer and Ended far
-// down, so there the board scrolls sideways, a column at a time, with every heading in view.
+// down, so there the board scrolls sideways, a column at a time, with every heading in view: two columns fit whole
+// and 2.5rem of the next one shows past them, faded into the page, so there is plainly more to the side.
 const BOARD =
-  "grid items-start gap-x-4 gap-y-8 lg:grid-cols-5 max-lg:-mx-6 max-lg:grid-flow-col max-lg:auto-cols-[minmax(15rem,1fr)] max-lg:snap-x max-lg:overflow-x-auto max-lg:scroll-px-6 max-lg:px-6 max-lg:pb-4";
+  "grid items-start gap-x-4 gap-y-8 lg:grid-cols-5 max-lg:-mx-6 max-lg:grid-flow-col max-lg:auto-cols-[calc((100%-1rem-2.5rem)/2)] max-lg:snap-x max-lg:overflow-x-auto max-lg:scroll-px-6 max-lg:px-6 max-lg:pb-4";
+// The fade over a sideways board's edge where more columns wait (useScrollEdges marks the scroller's ends).
+const EDGE = "pointer-events-none absolute inset-y-0 z-1 w-16 opacity-0 transition-opacity duration-(--dur-fast) ease-(--ease-hover) max-lg:block hidden";
 const CARD =
   "board-card flex min-h-24 flex-col gap-1 rounded-group border border-border bg-surface p-4 text-start outline-offset-2 " +
   // Where the card being dragged will land: its own size, emptied to a dashed outline. As utilities, so the card's own
@@ -181,12 +185,15 @@ function Board({ apps }: { apps: readonly Application[] }) {
   };
 
   const menuApp = menu ? byKey.get(menu.key) : undefined;
+  const edges = useScrollEdges<HTMLDivElement>("x");
   return (
     <>
       <p id={`${id}-hint`} className="sr-only">
         {t("tracker.hint")}
       </p>
+      <div className="relative">
       <BoardRoot
+        ref={edges}
         lists={shown ?? lists}
         order={() => [...STAGES]}
         onListsChange={(next, d) => {
@@ -232,6 +239,9 @@ function Board({ apps }: { apps: readonly Application[] }) {
           ))
         }
       </BoardRoot>
+        <span aria-hidden="true" data-slot="board-edge" data-edge="start" className={`${EDGE} -start-6 bg-linear-to-l from-transparent to-bg rtl:bg-linear-to-r`} />
+        <span aria-hidden="true" data-slot="board-edge" data-edge="end" className={`${EDGE} -end-6 bg-linear-to-r from-transparent to-bg rtl:bg-linear-to-l`} />
+      </div>
       <Menu open={menu !== null} onOpenChange={(open) => !open && setMenu(null)}>
         <MenuContent
           data-surface="menu"
@@ -396,7 +406,8 @@ function EndDialog({ asking, onDone, onCancel }: { asking: Asking | null; onDone
             setPicked(null);
             onDone(value);
           }}
-          className={`${PRIMARY} data-disabled:bg-transparent data-disabled:text-text-muted data-disabled:inset-ring data-disabled:inset-ring-border-strong data-disabled:hover:opacity-100`}
+          data-action="end-save"
+          className={`${PRIMARY} ${WAITING}`}
         >
           {t("tracker.end.save")}
         </Button>

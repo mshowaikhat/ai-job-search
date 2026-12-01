@@ -134,6 +134,12 @@ body {
   mask-image: linear-gradient(to bottom, transparent, currentcolor var(--fade), currentcolor calc(100% - var(--fade)), transparent);
 }
 
+/* A sideways Tracker board fades into the page at an edge with more columns past it. */
+[data-slot="board"][data-more-start] ~ [data-slot="board-edge"][data-edge="start"],
+[data-slot="board"][data-more-end] ~ [data-slot="board-edge"][data-edge="end"] {
+  opacity: 1;
+}
+
 /* Shown only when a wait outlasts a blink, so a fast answer never flashes "Loading". Opacity only. */
 @utility late-appear {
   animation: appear var(--dur-fast) var(--ease-out) var(--delay-late) both;

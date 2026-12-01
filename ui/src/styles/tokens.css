@@ -168,13 +168,13 @@
   --text-label--line-height: var(--lh-row);
 
   /* Capsules for the floating bars and their controls. Content takes modest corners: a control or a field, a tile
-     inside a row, a list group. A sheet is its field plus its padding. */
+     inside a row, a list group. Every rectangular surface, cards, popovers, menus, toasts and dialogs alike, takes the
+     group corner, so a dialog reads as one of the system and not as a bigger, rounder thing. */
   --radius-*: initial;
   --radius-control: 12px;
   --radius-field: 12px;
   --radius-tile: 10px;
   --radius-group: 12px;
-  --radius-sheet: 32px;
 
   /* Desktop windows only, from a half-screen 720px up. md: Companies takes two columns. lg: every section shows its
      label. xl: the last and next check are text in the bar. */

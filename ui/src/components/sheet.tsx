@@ -20,7 +20,7 @@ export function SheetFrame({ title, initialFocus, finalFocus, children }: { titl
       <DialogContent initialFocus={initialFocus} finalFocus={finalFocus} className="dialog-sheet data-[presentation=dialog]:w-[min(26rem,calc(100vw-2rem))]">
         <div
           data-surface="sheet"
-          className="glass flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-sheet text-start text-text [--color-glass:var(--color-glass-sheet)]"
+          className="glass flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-group text-start text-text [--color-glass:var(--color-glass-sheet)]"
         >
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-5">
             <div data-surface="sheet" data-progressive="sheet" aria-hidden="true" className="progressive-sheet pointer-events-none sticky top-0 z-1 -mx-5 -mb-5 h-5" />
