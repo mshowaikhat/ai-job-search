@@ -230,7 +230,9 @@ function Board({ apps }: { apps: readonly Application[] }) {
                     })}
                   </BoardColumn>
                   {live[s]!.length === 0 && (
-                    <p data-row className="pointer-events-none absolute inset-0 flex items-center justify-center px-4 text-center text-meta text-text-muted">
+                    // At the start edge where a card's words would begin, as every column's first words are (taste
+                    // review: centred, it read unlike the columns beside it).
+                    <p data-row data-slot="column-none" className="pointer-events-none absolute inset-0 p-4 text-start text-meta text-text-muted">
                       {t(`tracker.none.${s}`)}
                     </p>
                   )}

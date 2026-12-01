@@ -2,10 +2,11 @@ import type { MouseEvent, ReactNode } from "react";
 import type { Status } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
 import type { ScreenId } from "../screens.ts";
-import { PRIMARY, TEXT } from "./actions.ts";
+import { OUTLINE, PRIMARY } from "./actions.ts";
 import { CompaniesBody } from "./Companies.tsx";
 import { InboxList, SkeletonJobs } from "./Inbox.tsx";
 import { LessBody } from "./Less.tsx";
+import { NoiseArt } from "./NoiseArt.tsx";
 import { hasNoSources, isRunning, lastCheckMissed, RefreshButton } from "./Refresh.tsx";
 import { SettingsBody } from "./Settings.tsx";
 import { Loading, Unreachable } from "./states.tsx";
@@ -22,7 +23,13 @@ export function ScreenBody({ id, ...props }: Props & { id: ScreenId }) {
     case "tracker":
       return <TrackerBody go={props.go} />;
     case "companies":
-      return <CompaniesBody status={props.status} />;
+      // The backdrop is the screen's in every state; it keeps to the open space around whatever the state draws.
+      return (
+        <>
+          <NoiseArt />
+          <CompaniesBody status={props.status} />
+        </>
+      );
     case "less":
       return <LessBody {...props} />;
     case "settings":
@@ -35,7 +42,7 @@ function InboxBody({ status, pending, failed, retry, go }: Props) {
   if (failed) return <Unreachable title={t("state.failed.inbox")} retry={retry} />;
   if (pending) return <Loading shape={<SkeletonJobs />} />;
   const follow = (label: string, look = PRIMARY) => (
-    <a href="/companies" onClick={(e) => go(e, "/companies")} className={look}>
+    <a href="/companies" data-row={look === OUTLINE ? "" : undefined} onClick={(e) => go(e, "/companies")} className={look}>
       {label}
     </a>
   );
@@ -43,13 +50,14 @@ function InboxBody({ status, pending, failed, retry, go }: Props) {
   // With no jobs the Inbox is one line saying what that means and the one next step, in the same place whatever the
   // reason (taste review: a blank job pane beside an empty list, and "New jobs appear here." with nothing to do).
   // While a check runs the bar's button counts the companies, so the line says only what this check found so far, and
-  // its step is a text action: the check is the thing under way, and the open list leaves the line little room at 720.
+  // its step is an outlined button: the check is the thing under way, so following more is the quieter of the two, but
+  // still a button like every empty state's next step (DESIGN §5; taste review: bare bold words read as no action).
   // Before the first check, checking is the next step. After a check that could not read some companies, checking
   // again is: the bar's button already says the failure in red, so the line says what it means and the page owns the
   // one Check all again. After one that read them all, an empty Inbox means the net is too small.
   const missed = lastCheckMissed(status);
   const empty = isRunning(status) ? (
-    <NoJobs slot="inbox-checking" line={t("inbox.none.checking")}>{follow(t("inbox.empty.more"), TEXT)}</NoJobs>
+    <NoJobs slot="inbox-checking" line={t("inbox.none.checking")}>{follow(t("inbox.empty.more"), OUTLINE)}</NoJobs>
   ) : missed ? (
     <NoJobs slot="inbox-missed" line={t(`inbox.missed.${missed}`)} error>
       <RefreshButton label={t("refresh.again")} />

@@ -9,6 +9,7 @@ const PEAK = RAMP.indexOf("*");
 
 // How far the ink reaches from its corner, as a share of the field's width and of its height.
 const REACH = 0.4;
+const ACROSS = 1.6;
 // Rows over which the ink comes in under its top edge, eased, and how many rows each column's start may sit lower than
 // its neighbour's, so the field has no hard, straight line of its own (taste review: a hard top edge).
 const RAMP_IN = 6;
@@ -27,7 +28,10 @@ export function inkAt(x: number, y: number, w: number, h: number, rtl: boolean, 
   // less, so the last glyph's own height, nudged down by placeAt, stays above the line too.
   const down = REACH * h - top - 1.5;
   if (down <= 0) return 0;
-  const fromCorner = Math.hypot((rtl ? x : w - x) / (w * REACH), (y - top) / down);
+  // Across, it reaches no further than ACROSS times as far as it reaches down, in px, so on a wide window it stays a
+  // corner rather than a long, low strip under the bar (taste review: a strip across the top read as banding).
+  const across = Math.min(w * REACH, (ACROSS * down * CELL.height) / CELL.width);
+  const fromCorner = Math.hypot((rtl ? x : w - x) / across, (y - top) / down);
   if (fromCorner >= 1) return 0;
   // A smoothstep from the reach's edge to the corner: flat at both ends, so the field neither stops on a step at its
   // edge nor peaks to a point in its corner.
@@ -52,8 +56,8 @@ function noise(x: number, y: number): number {
 // character and line up as bands (taste review: "===---" runs read as bands). The two flat strokes, `-` and `=`, join
 // into a rule when they sit side by side, so about half of them take the upright mark beside them on the ramp instead.
 const UPRIGHT: Record<string, string> = { "-": ":", "=": "+" };
-export function charAt(x: number, y: number, w: number, h: number, rtl: boolean, top = 0): string {
-  const ink = inkAt(x, y, w, h, rtl, top);
+export function charAt(x: number, y: number, w: number, h: number, rtl: boolean, top = 0, open = 1): string {
+  const ink = inkAt(x, y, w, h, rtl, top) * open;
   if (ink <= 0 || noise(x + 7919, 3 * y + 104729) > Math.min(0.95, 1.4 * ink)) return " ";
   const level = Math.floor(ink * (PEAK + 1) + (noise(x, y) - 0.5) * 2.4);
   const mark = RAMP[Math.max(1, Math.min(PEAK, level))]!;
@@ -68,13 +72,30 @@ export function placeAt(x: number, y: number): [number, number] {
   return [(x + 0.5 + (noise(x + 17, y) - 0.5) * 0.5) * CELL.width, (y + 0.5 + noise(x, y + 53) * DROP) * CELL.height];
 }
 
-// Cards on the page: the field ends a cell above the first, so no card's edge cuts it (taste review: a sliver cut hard
-// by the first card column read as rendering dirt).
-const CARDS = "main [data-slot=suggestion], main [data-slot=company], main ul[data-slot=skeleton]";
+// What the page draws on: the field stays in the open space around it, so no card, heading or button sits on ink.
+export const CONTENT = "main [data-slot=company], main [data-slot=suggestion], main ul[data-slot=skeleton], main [data-slot=skeleton], main h2, main p, main button, main a[href], main [role=status]";
+// How many cells of open space the ink takes to come in beside content, so it thins toward a card's edge rather than
+// stopping on it (taste review: a sliver cut hard by a card read as rendering dirt).
+const SOFT = 3;
+export type Box = { left: number; top: number; right: number; bottom: number };
 
-// The page's backdrop on an empty Companies: a field of characters in the muted grey, drawn once for the page's size
-// and theme (never per frame), behind the content, in the open space above the suggested cards. Still, so reduced
-// motion needs nothing of it. The ink keeps clear of a bar floating at the top by the bar's own height.
+// How much of a cell's ink is left beside content, 0 to 1: none on or right at a box, full SOFT cells away. `x` and `y`
+// are the cell's centre in px.
+export function openAt(x: number, y: number, boxes: readonly Box[]): number {
+  let near = Infinity;
+  for (const b of boxes) {
+    const dx = Math.max(b.left - x, 0, x - b.right);
+    const dy = Math.max(b.top - y, 0, y - b.bottom);
+    near = Math.min(near, Math.hypot(dx / CELL.width, dy / CELL.height));
+  }
+  const t = Math.max(0, Math.min(1, (near - 1.5) / SOFT));
+  return t * t * (3 - 2 * t);
+}
+
+// The page's backdrop on Companies, in every state: a field of characters in the muted grey, drawn once for the page's
+// size, theme and content (never per frame), behind the content and only in the open space around it, heaviest in the
+// top inline-end corner and gone by 40% of the width and height. Still, so reduced motion needs nothing of it. The ink
+// keeps clear of a bar floating at the top by the bar's own height.
 export function NoiseArt() {
   const canvas = useRef<HTMLCanvasElement>(null);
 
@@ -104,23 +125,28 @@ export function NoiseArt() {
         const rows = Math.ceil(height / CELL.height);
         const top = Math.max(0, Math.ceil(clear / CELL.height));
         el.dataset.clear = String(top * CELL.height);
-        // The field's reach counts down from a height that ends it a cell above the first card.
-        const cardTop = Math.min(...[...document.querySelectorAll(CARDS)].map((c) => c.getBoundingClientRect().top - at));
-        const field = Math.min(height / CELL.height, (cardTop / CELL.height - 1) / REACH);
+        const left = el.getBoundingClientRect().left;
+        const boxes = [...document.querySelectorAll(CONTENT)]
+          .map((c) => c.getBoundingClientRect())
+          .filter((r) => r.width && r.height)
+          .map((r) => ({ left: r.left - left, right: r.right - left, top: r.top - at, bottom: r.bottom - at }));
         for (let y = 0; y < rows; y++) {
           for (let x = 0; x < cols; x++) {
-            const char = charAt(x, y, cols, field, rtl, top);
-            if (char !== " ") ctx.fillText(char, ...placeAt(x, y));
+            const [px, py] = placeAt(x, y);
+            const char = charAt(x, y, cols, rows, rtl, top, openAt(px, py, boxes));
+            if (char !== " ") ctx.fillText(char, px, py);
           }
         }
       });
     };
-    // A new size redraws the field, so the glyphs are never stretched.
-    // Cards arriving below (the suggestions load after the page) move where the field must end.
+    // A new size redraws the field, so the glyphs are never stretched; content arriving or changing (the cards load
+    // after the page, a card's button comes and goes) moves where the open space is.
     const resized = new ResizeObserver(draw);
     resized.observe(el);
     const main = document.querySelector("main");
     if (main) resized.observe(main);
+    const changed = new MutationObserver(draw);
+    if (main) changed.observe(main, { childList: true, subtree: true });
     // Drawn first in whatever font is ready, then again once the page's own font has loaded.
     void document.fonts.ready.then(draw);
     // A new theme or language repaints it in the new grey, or from the other corner.
@@ -129,6 +155,7 @@ export function NoiseArt() {
     return () => {
       cancelAnimationFrame(frame);
       resized.disconnect();
+      changed.disconnect();
       switched.disconnect();
     };
   }, []);

@@ -31,7 +31,7 @@ export function SheetFrame({ title, initialFocus, finalFocus, children }: { titl
             <div data-surface="sheet" data-progressive="sheet" aria-hidden="true" className="progressive-sheet pointer-events-none sticky top-0 z-1 -mx-5 -mb-5 h-5" />
             <div className="flex flex-col gap-4 pt-5">
               <div className="flex items-center justify-between gap-3">
-                <DialogTitle className="min-w-0 text-section font-medium break-words">{title}</DialogTitle>
+                <DialogTitle className="min-w-0 text-row font-medium break-words">{title}</DialogTitle>
                 <DialogClose aria-label={t("dialog.close")} className={ROUND}>
                   <Icon name="close" size={20} />
                 </DialogClose>

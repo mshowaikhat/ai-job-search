@@ -46,7 +46,7 @@ const LONG = [
 ];
 // Most read well; a long name in each script needs a look or cannot be reached, so long names meet long facts.
 const LONG_HISTORY = Object.fromEntries(
-  LONG.map((c, i): [string, (number | "error")[]] => [c.name, i === 0 ? [9, 0] : i === 1 ? [3, "error"] : i === 8 ? ["error"] : [i + 2, i * 3 + 1]]),
+  LONG.map((c, i): [string, (number | "error")[]] => [c.name, i === 0 ? [9, 0] : i === 1 ? [3, "error"] : i === 8 ? [5, "error"] : [i + 2, i * 3 + 1]]),
 );
 const LONG_SUGGESTIONS: FixtureSuggestion[] = [
   { name: "Kingdom Advanced Manufacturing and Industrial Automation Company", careersUrl: "https://careers.example-mfg.com", open: 128, matches: 37, sector: "automotive", city: "riyadh" },
@@ -239,7 +239,7 @@ export const SCENARIO_FIXTURES: Record<Scenario, FixtureOptions> = {
 // The Refresh list under stress (DESIGN: the list is stress-tested): one company, sixty with long names in both
 // scripts, every read failing for a different reason, no network at all, and a second check started from the list
 // while it is open. Each is a real server whose reads answer the way the name says.
-export type RefreshBreak = "one" | "sixty" | "failed" | "offline";
+export type RefreshBreak = "one" | "sixty" | "failed" | "failed-jobs" | "offline";
 const LONG_PARTS = [
   "International Industrial Investment and Development Holding Company",
   "الشركة السعودية المتحدة للخدمات اللوجستية والتخزين المتكامل",
@@ -265,8 +265,9 @@ function refreshBreak(kind: RefreshBreak, hung: Set<() => void>) {
   // Every read fails; a check started again from the list reads the first company forever, so it is caught running.
   let rounds = 0;
   const message = (i: number) => (kind === "offline" ? "fetch failed: getaddrinfo ENOTFOUND jobs.example.com" : FAILURES[i % FAILURES.length]!);
-  // Checked well two hours ago, so the button is at rest and pressing it starts the check.
-  return serveFixture({ ranHoursAgo: 2, followed: NORMAL }, () => {
+  // Checked well two hours ago, so the button is at rest and pressing it starts the check. "failed-jobs" has jobs in
+  // the Inbox from before, which must stay listed when the check fails.
+  return serveFixture({ ranHoursAgo: 2, followed: NORMAL, ...(kind === "failed-jobs" ? { inbox: INBOX_NORMAL } : {}) }, () => {
     rounds++;
     return NORMAL.map((c, i) => ({ name: `company:${c.name}`, run: rounds > 1 && i === 0 ? hang : fail(message(i)) }));
   });

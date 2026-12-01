@@ -13,16 +13,18 @@ import { formatNumber, formatRelative, pluralForm, type Lang } from "../lib/form
 import { useLang } from "../lib/i18n.tsx";
 import { textLang } from "../lib/posting.ts";
 import type { MessageKey } from "../messages/en.ts";
-import { OUTLINE, PRIMARY, ROUND, TEXT, toaster, useAct } from "./actions.ts";
+import { OUTLINE, PRIMARY, ROUND, toaster, useAct } from "./actions.ts";
 import { Icon, type IconName } from "./icons.tsx";
 import { FIELD, SheetFrame, SUBMIT, WAITING } from "./sheet.tsx";
-import { NoiseArt } from "./NoiseArt.tsx";
 import { Empty, Loading, Unreachable } from "./states.tsx";
 
 // A card is content, so it stays solid: one surface, a hairline edge, the content corner.
 // min-w-0: a grid item is otherwise as wide as its longest unbroken line, and a long link would widen the column.
 const CARD = "min-w-0 rounded-group border border-border bg-surface";
 const HEADING = "text-section font-medium";
+// A small card's one action: outlined like every secondary action, at the 36px floor so it fits the card's fact line
+// (taste review: Follow as bare words read as a link, not a button).
+const COMPACT = OUTLINE.replace("min-h-10", "min-h-9").replace("px-4", "px-3");
 // Followed companies: three cards across at 1440, two in a half-screen window. Cards in a row share its height (the
 // grid stretches them), so the grid reads as rows, not masonry; inside, the status sits under the name and the action,
 // when there is one, keeps to the bottom edge.
@@ -103,12 +105,9 @@ export function CompaniesBody({ status }: { status: Status | null }) {
       />
     );
   }
-  // The backdrop only where the page has open space for it: with companies followed, the grid fills the page and left a
-  // sliver of it beside the first column (taste review).
   if (none) {
     return (
       <>
-        <NoiseArt />
         <Empty title={t("companies.empty.title")} body={t("companies.empty.body")}>
           <AddCompany look="primary" />
         </Empty>
@@ -186,7 +185,7 @@ function healthFacts(health: Health, t: (key: MessageKey) => string, lang: Lang,
     case "cant_reach":
       return [health.lastReachedAt ? t("companies.fact.lastReached").replace("{when}", when(health.lastReachedAt)) : t("companies.fact.neverReached")];
     case "unchecked":
-      return [];
+      return [t("companies.fact.unchecked")];
   }
 }
 
@@ -373,11 +372,19 @@ export function AddCompany({ look }: { look: "outline" | "primary" }) {
   const queries = useQueryClient();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
+  // Pressed with nothing typed: the field says what it needs, in place, until something is typed.
+  const [missing, setMissing] = useState(false);
+  const whyId = useId();
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const value = name.trim();
-    const result = value && (await act(() => addCompany(value)));
+    if (!value) {
+      setMissing(true);
+      (event.currentTarget.querySelector("input") as HTMLInputElement | null)?.focus();
+      return;
+    }
+    const result = await act(() => addCompany(value));
     if (!result) return;
     setName("");
     setOpen(false);
@@ -386,13 +393,13 @@ export function AddCompany({ look }: { look: "outline" | "primary" }) {
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen} presentation="dialog">
+    <Dialog open={open} onOpenChange={(next) => (setOpen(next), setMissing(false))} presentation="dialog">
       <DialogTrigger data-action="add-company" data-row={look === "outline" ? "" : undefined} className={look === "outline" ? `${OUTLINE} gap-2` : PRIMARY}>
         {look === "outline" && <Icon name="plus" size={18} />}
         <span className="whitespace-nowrap">{t("companies.add")}</span>
       </DialogTrigger>
       <SheetFrame title={t("companies.add")}>
-        <form onSubmit={onSubmit} className="flex flex-col gap-4">
+        <form noValidate onSubmit={onSubmit} className="flex flex-col gap-4">
           <Field className="flex flex-col gap-2">
             <FieldLabel data-row className="text-meta font-medium">
               {t("companies.add.label")}
@@ -405,12 +412,21 @@ export function AddCompany({ look }: { look: "outline" | "primary" }) {
               autoComplete="off"
               placeholder={t("companies.add.example")}
               value={name}
-              onValueChange={setName}
-              className={FIELD}
+              onValueChange={(v) => (setName(v), v.trim() && setMissing(false))}
+              aria-invalid={missing || undefined}
+              aria-describedby={missing ? whyId : undefined}
+              className={`${FIELD} aria-invalid:border-danger-text`}
             />
+            {missing && (
+              <p id={whyId} role="alert" data-row data-slot="field-why" className="flex items-center gap-2 text-meta text-danger-text">
+                <Icon name="warning" size={16} />
+                {t("companies.add.missing")}
+              </p>
+            )}
           </Field>
-          {/* Unavailable until there is something to add, and still reachable by Tab next to the field it waits on. */}
-          <Button type="submit" disabled={!name.trim()} focusableWhenDisabled pendingAnnouncement={t("action.pending")} className={`${PRIMARY} ${WAITING} ${SUBMIT}`}>
+          {/* Always pressable: pressed too early, the field says what it needs (taste review: a grey-on-grey Add read
+              as broken). */}
+          <Button type="submit" data-action="add-submit" pendingAnnouncement={t("action.pending")} className={`${PRIMARY} ${SUBMIT}`}>
             {t("companies.add.submit")}
           </Button>
         </form>
@@ -545,7 +561,7 @@ function SuggestionCard({ suggestion: s, followed, onFollow }: { suggestion: Com
             disabled={followed}
             focusableWhenDisabled
             pendingAnnouncement={t("action.pending")}
-            className={`${TEXT} ms-auto shrink-0 data-disabled:text-save-text data-disabled:no-underline`}
+            className={`${COMPACT} ms-auto shrink-0 data-disabled:text-save-text`}
           >
             {followed && <Icon name="check" size={18} />}
             {t(followed ? "companies.follow.done" : "companies.follow")}

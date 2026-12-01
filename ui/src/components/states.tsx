@@ -17,7 +17,9 @@ export function Empty({ title, body, failed = false, children }: { title: string
   return (
     <section aria-labelledby="empty-title" data-state={failed ? "error" : undefined} className="flex w-full max-w-140 flex-col items-start gap-5 px-1">
       <div className="flex flex-col gap-1.5">
-        <h2 id="empty-title" className={`flex items-start gap-2.5 text-section font-medium text-balance ${failed ? "text-danger-text" : ""}`}>
+        {/* A failure's title is body size: the red and the icon carry it, so it never outweighs the screen's own
+            section headings (taste review: a 22px red title was the heaviest thing on the page). */}
+        <h2 id="empty-title" className={`flex items-start gap-2.5 font-medium text-balance ${failed ? "text-body text-danger-text" : "text-section"}`}>
           {failed && (
             <span className="flex h-[1lh] shrink-0 items-center">
               <Icon name="unreachable" size={20} />

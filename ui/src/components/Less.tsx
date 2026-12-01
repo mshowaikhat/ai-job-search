@@ -177,10 +177,12 @@ export function LessBody({ status, pending, failed, retry }: Loaded) {
 
   if (rules.length === 0) return <NoRules view={view} start={start} unreviewed={unreviewedSkips} chosen={chosen} />;
 
+  // While suggested rules wait to be reviewed, they are the next step: no line above them offers to suggest more.
+  const waiting = rules.some((r) => r.state === "proposed");
   let line: ReactNode = null;
   if (view === "running") line = <Running />;
   else if (view === "failed") line = <Failed retry={start} />;
-  else if (unreviewedSkips > 0) line = <PassedLine n={unreviewedSkips} chosen={chosen} start={start} />;
+  else if (unreviewedSkips > 0 && !waiting) line = <PassedLine n={unreviewedSkips} chosen={chosen} start={start} />;
   else if (view === "none") line = <Line state="none" tone="text-text-muted">{t("less.none")}</Line>;
 
   return (
@@ -402,20 +404,27 @@ function ApprovedRule({ rule }: { rule: Rule }) {
         </Switch>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <div data-row className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <span id={`strength-${rule.id}`} className="text-meta text-text-muted">
-            {t("less.strength")}
-          </span>
-          <GlassTabs
-            aria-label={`${t("less.strength")}: ${rule.phrase}`}
-            value={rule.strength}
-            onValueChange={(strength) => void change(rule, { strength })}
-            options={options}
-            size="lg"
-            highlightClassName={SEGMENTED_LENS}
-            className={SEGMENTED}
-          />
-        </div>
+        {/* A rule that is off lowers nothing, so it offers no strength to set; turning it on brings its own back. */}
+        {rule.enabled ? (
+          <div data-row className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <span id={`strength-${rule.id}`} className="text-meta text-text-muted">
+              {t("less.strength")}
+            </span>
+            <GlassTabs
+              aria-label={`${t("less.strength")}: ${rule.phrase}`}
+              value={rule.strength}
+              onValueChange={(strength) => void change(rule, { strength })}
+              options={options}
+              size="lg"
+              highlightClassName={SEGMENTED_LENS}
+              className={SEGMENTED}
+            />
+          </div>
+        ) : (
+          <p data-row data-slot="rule-off" className="flex min-h-10 items-center text-meta text-text-muted">
+            {t("less.off")}
+          </p>
+        )}
         <EditRule rule={rule} />
       </div>
     </li>

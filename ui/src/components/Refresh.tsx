@@ -316,18 +316,15 @@ function useFinishedAnnouncement(status: Status | null): string {
 
 const REASON: Record<Reason, MessageKey> = { timeout: "refresh.reason.timeout", offline: "refresh.reason.offline", gone: "refresh.reason.gone", other: "refresh.reason.other" };
 
-const ORDER: Record<SourceState, number> = { failed: 0, working: 1, waiting: 2, done: 3 };
-
 // A1's per-company list: each source with where it got to, and for one that failed, why and what to do.
 function SourceList({ view, onAgain }: { view: RefreshView; onAgain: () => void }) {
   const { t, lang } = useLang();
   const act = useAct();
   const queries = useQueryClient();
   const pageHasAgain = usePageAgain();
-  // While a check runs the order is failed, checking, waiting, done: what needs a person comes first, then what is
-  // being read, so with sixty companies the list opens on what matters instead of on rows long done (found by the
-  // break scenarios). A row moves down as it finishes well.
-  const rows = view.kind === "running" ? [...view.rows].sort((a, b) => ORDER[a.state] - ORDER[b.state]) : view.kind === "idle" ? view.failed : [];
+  // Rows keep the companies' own order while a check runs, so none jumps as it finishes and "Checking 2 of 2" reads
+  // down the list (taste review: the row being checked listed first read as out of order).
+  const rows = view.kind === "running" ? view.rows : view.kind === "idle" ? view.failed : [];
   const title =
     view.kind === "running" ? count(t("refresh.running"), { at: checkingAt(view), total: view.rows.length }, lang)
     : view.kind === "idle" && view.total ? count(t("refresh.listDone"), { done: view.total - view.failed.length, total: view.total }, lang)
@@ -348,7 +345,9 @@ function SourceList({ view, onAgain }: { view: RefreshView; onAgain: () => void 
           {rows.map((s) => {
             const icon = STATE_ICON[s.state];
             return (
-              <li key={s.key} data-row data-state={s.state} className="flex flex-col gap-1 rounded-control px-3 py-2.5">
+              // Tight inside an entry, a hairline and room between entries, so each company reads as one group (taste
+              // review: 31 and 36px inside an entry against 54px between them blurred the six together).
+              <li key={s.key} data-row data-state={s.state} className="flex flex-col gap-0.5 border-border px-3 py-4 not-last:border-b">
                 <div className="flex min-h-7 items-start justify-between gap-4">
                   <bdi className="line-clamp-2 min-w-0 text-body break-words">{s.name}</bdi>
                   {/* After a check the list holds only what failed, and the button already says so: each row keeps its
@@ -372,7 +371,8 @@ function SourceList({ view, onAgain }: { view: RefreshView; onAgain: () => void 
                       {t(s.reason ? REASON[s.reason] : "refresh.source.failed")}
                     </p>
                     {view.kind === "idle" && (
-                      <div className="flex flex-wrap items-center gap-x-6">
+                      // Their 40px targets reach into the space around them, so the words sit close under the reason.
+                      <div data-slot="source-actions" className="-my-2 flex flex-wrap items-center gap-x-6">
                         {/* A gone page is fixed by a new link, so that comes first. Both are text actions, so six failed
                             rows are not six rows of outlined buttons. */}
                         {s.company && (s.reason === "gone" || s.reason === null) && (
@@ -421,9 +421,25 @@ function SourceList({ view, onAgain }: { view: RefreshView; onAgain: () => void 
   );
 }
 
+// With jobs in the Inbox after a check that read none of the companies, the list stays and the failure is its part of
+// the Inbox's status line, the same words as the empty Inbox's, with the page's one Check all again as a text action
+// (owner, 2026-12-01: one retry-all, owned by the page; taste review: the jobs vanished behind the failure). While it
+// shows, the bar's list leaves its own Check all again out. When only some failed, the bar's red button already says
+// so and its list names them, so a line here would say it twice.
+export function MissedLine({ status }: { status: Status }) {
+  const { t } = useLang();
+  if (lastCheckMissed(status) !== "all") return null;
+  return (
+    <p data-slot="missed-line" className="inline-flex min-h-10 flex-wrap items-center gap-x-4">
+      <span className="text-pretty">{t("inbox.missed.all")}</span>
+      <RefreshButton label={t("refresh.again")} look={TEXT} />
+    </p>
+  );
+}
+
 // The Inbox's own first step when nothing was ever checked, or checking again after a check that missed companies:
 // the same action, filled. While it is on screen the page owns the action, so the bar's list leaves its own out.
-export function RefreshButton({ running = false, label }: { running?: boolean; label?: string }) {
+export function RefreshButton({ running = false, label, look = PRIMARY }: { running?: boolean; label?: string; look?: string }) {
   const { t } = useLang();
   const act = useAct();
   useEffect(() => {
@@ -436,7 +452,7 @@ export function RefreshButton({ running = false, label }: { running?: boolean; l
       data-working={running ? "" : undefined}
       onClick={() => act(runRefresh)}
       pendingAnnouncement={t("action.pending")}
-      className={`whitespace-nowrap data-pending:opacity-100 ${PRIMARY}`}
+      className={`whitespace-nowrap data-pending:opacity-100 ${look}`}
     >
       <SpinningIcon size={20} />
       <span>{label ?? t("inbox.refresh")}</span>

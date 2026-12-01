@@ -204,8 +204,11 @@ function Scoring({ view }: { view: SettingsView }) {
   const runtimeName = runtime ? RUNTIME_NAMES[runtime] : "";
   const modelLabel = useId();
   const whyId = useId();
-  // Why Save waits, once there are models to pick from.
-  const why: MessageKey | null = !models.data?.models.length ? null : !picked ? "settings.scoring.needModel" : needsEffort && !whole ? "settings.scoring.needEffort" : null;
+  // What is still missing, said only once Save is pressed without it (taste review: "Pick a model to save." beside a
+  // disabled Save said it twice); a new pick clears it.
+  const [tried, setTried] = useState(false);
+  const missing: MessageKey | null = !models.data?.models.length ? null : !picked ? "settings.scoring.needModel" : needsEffort && !whole ? "settings.scoring.needEffort" : null;
+  const why = tried ? missing : null;
 
   let list: ReactNode = null;
   if (runtime && models.isPending) {
@@ -229,7 +232,7 @@ function Scoring({ view }: { view: SettingsView }) {
   } else if (runtime && models.data && models.data.models.length === 0) {
     list = <p className="text-meta text-text-muted">{fill(t("settings.scoring.noModels"), { runtime: runtimeName })}</p>;
   } else if (models.data) {
-    list = <ModelList models={models.data.models} value={model} labelledBy={modelLabel} onChange={(id) => (setModel(id), setEffort(null))} />;
+    list = <ModelList models={models.data.models} value={model} labelledBy={modelLabel} onChange={(id) => (setModel(id), setEffort(null), setTried(false))} />;
   }
 
   return (
@@ -240,6 +243,7 @@ function Scoring({ view }: { view: SettingsView }) {
           value={runtime}
           options={RUNTIMES.map((r) => ({ value: r, label: <bdi>{RUNTIME_NAMES[r]}</bdi> }))}
           onChange={(r) => {
+            setTried(false);
             setRuntime(r);
             if (r !== runtime) (setModel(null), setEffort(null));
           }}
@@ -260,24 +264,28 @@ function Scoring({ view }: { view: SettingsView }) {
             label={t("settings.scoring.effort")}
             value={effort}
             options={picked!.efforts.map((e) => ({ value: e, label: EFFORTS.has(e) ? t(`settings.effort.${e}` as MessageKey) : <bdi>{e}</bdi> }))}
-            onChange={setEffort}
+            onChange={(e) => (setEffort(e), setTried(false))}
           />
         </Row>
       )}
       {runtime && (
-        // Save waits on a choice, so the line beside it says which one; never an unavailable button with no reason.
+        // Save is always pressable; pressed before the choice is whole, the line beside it says what is missing.
         <li data-row className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 px-4 py-3">
           {why && (
-            <p id={whyId} data-slot="save-why" className="text-meta text-text-muted">
+            <p id={whyId} role="alert" data-slot="save-why" className="flex items-center gap-2 text-meta text-danger-text">
+              <Icon name="warning" size={16} />
               {t(why)}
             </p>
           )}
           <Button
             data-action="scoring-save"
-            disabled={!whole || !changed || save.state.kind === "saving"}
+            disabled={save.state.kind === "saving"}
             aria-describedby={why ? whyId : undefined}
             focusableWhenDisabled
-            onClick={() => save.save({ scoring: { runtime, model: model!, effort: needsEffort ? effort : null } })}
+            onClick={() => {
+              if (!whole) return setTried(true);
+              if (changed) save.save({ scoring: { runtime, model: model!, effort: needsEffort ? effort : null } });
+            }}
             className={`${PRIMARY} ${WAITING}`}
           >
             {t("settings.scoring.save")}

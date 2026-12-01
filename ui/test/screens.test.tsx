@@ -74,6 +74,7 @@ for (const lang of ["en", "ar"] as const) {
         card("works", { state: "working", openJobs: 6, checkedAt: at }),
         card("quiet", { state: "needs_look", reason: "found_none", checkedAt: at }),
         card("down", { state: "cant_reach", checkedAt: at, lastReachedAt: null }),
+        card("lost", { state: "cant_reach", checkedAt: at, lastReachedAt: new Date(Date.now() - 2 * 86_400_000).toISOString() }),
         card("fresh", { state: "unchecked" }),
       ];
       const html = render("companies", lang, null, cards);
@@ -85,10 +86,14 @@ for (const lang of ["en", "ar"] as const) {
       lacks("works", "data-action=\"fix-link\"", "data-action=\"try-again\"");
       has("quiet", m["companies.health.needs_look"], m["companies.fact.found_none"], 'data-action="fix-link"');
       has("down", m["companies.health.cant_reach"], m["companies.fact.neverReached"], 'data-action="try-again"');
-      has("fresh", m["companies.health.unchecked"], 'data-action="check-now"');
+      // Reached before, it says when (taste review: "not reached yet" on a company that had been reached).
+      has("lost", m["companies.health.cant_reach"], m["companies.fact.lastReached"].replace("{when}", ""), 'data-action="try-again"');
+      lacks("lost", m["companies.fact.neverReached"]);
+      // Not checked yet, it still has its fact line, so its action sits under words like every other card's.
+      has("fresh", m["companies.health.unchecked"], m["companies.fact.unchecked"], 'data-action="check-now"');
       lacks("fresh", "data-action=\"fix-link\"", "data-action=\"try-again\"");
       // Every card has its menu, and every status has an icon beside its word.
-      expect(html.split('data-action="company-menu"').length - 1).toBe(4);
+      expect(html.split('data-action="company-menu"').length - 1).toBe(5);
       expect(html.split('data-slot="health"').slice(1).every((part) => part.slice(0, part.indexOf("</p>")).includes("<svg"))).toBe(true);
     });
 
@@ -203,6 +208,9 @@ for (const lang of ["en", "ar"] as const) {
       expect(rows[0]).not.toContain(m["inbox.notScored"]);
       expect(rows[1]).toContain(m["inbox.notScored"]);
       expect(rows[0]).not.toContain("87");
+      // With no job scored at all, each row still says so, the same way.
+      const none = render("inbox", lang, status({ newJobs: 2, freshJobs: 2 }), undefined, [job({ title: "A" }), job({ title: "B" })]).split("data-row-button").slice(1);
+      expect(none.map((r) => r.includes(m["inbox.notScored"]))).toEqual([true, true]);
       // The blue dot marks every job in the "New" group, opened or not, and the heading says what it means.
       expect(rows[0]).toContain('data-slot="new-dot"');
       expect(rows[1]).not.toContain('data-slot="new-dot"');
@@ -241,13 +249,13 @@ for (const lang of ["en", "ar"] as const) {
       if (lang === "en") expect(m["scoring.choose"]).not.toMatch(/\bAI\b/);
     });
 
-    test("jobs waiting for a score get one muted line with Score now, and no row says it is not scored while none are", () => {
+    test("jobs waiting for a score get one muted line with Score now, and each row says it is not scored yet", () => {
       const jobs: InboxJob[] = ["a", "b"].map((id) => ({ id, title: `Job ${id}`, company: null, location: null, remote: null, postedAt: null, firstSeen: new Date().toISOString(),
         url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: true, score: null, labels: [] }));
       const html = render("inbox", lang, status({ newJobs: 2, freshJobs: 2, scoring: { chosen: true, waiting: 2, run: null } }), undefined, jobs);
       expect(html.split(m[`scoring.unscored.${pluralForm(2, lang)}`].replace("{n}", "2"))).toHaveLength(2);
       expect(html.split(m["scoring.scoreNow"])).toHaveLength(2);
-      expect(html).not.toContain('data-slot="not-scored"');
+      expect(html.split("data-row-button").slice(1).map((r) => r.includes('data-slot="not-scored"'))).toEqual([true, true]);
     });
 
     test("scoring and suggested rules share one status line over the list, each with its own action that does not repeat it", () => {
@@ -290,7 +298,7 @@ for (const lang of ["en", "ar"] as const) {
       expect(render("inbox", lang, status({ lastRun: { at, ok: false, okAt: at } }))).toContain(m["inbox.missed.some"]);
     });
 
-    test("a failed check never hides jobs already in the Inbox", () => {
+    test("a failed check never hides jobs already in the Inbox: it is the status line over them, with Check all again", () => {
       const at = new Date().toISOString();
       const all = status({ newJobs: 1, freshJobs: 1, lastRun: { at, ok: false, okAt: null }, refresh: { id: 1, startedAt: at, finished: { at, ok: false, error: null }, sources: [{ source: "company:A", state: "done", report: { outcome: "error", error: "timed out" } }] } as never });
       const kept: InboxJob = { id: "k", title: "Data Analyst", company: "Example Co", location: null, remote: null, postedAt: null, firstSeen: at,
@@ -298,7 +306,10 @@ for (const lang of ["en", "ar"] as const) {
       const html = render("inbox", lang, all, undefined, [kept]);
       expect(html).toContain("data-row-button");
       expect(html).toContain("Data Analyst");
-      expect(html).not.toContain(m["inbox.missed.all"]);
+      const line = html.split('data-slot="inbox-line"')[1]!.split('aria-labelledby="group-')[0]!;
+      expect(line).toContain(m["inbox.missed.all"]);
+      expect(line).toContain(m["refresh.again"]);
+      expect(html.indexOf("Data Analyst")).toBeGreaterThan(html.indexOf(m["inbox.missed.all"]));
       expect(html).not.toContain('data-state="error"');
     });
 

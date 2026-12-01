@@ -12,7 +12,7 @@ import {
 } from "../lib/api.ts";
 import { currencySymbol, formatDayAgo, formatNumber } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
-import { useMedia } from "../lib/media.ts";
+import { useMedia, useScrollEdges } from "../lib/media.ts";
 import { joinPlaces, placeName } from "../lib/places.ts";
 import { closeGap, leave, snapshot } from "../lib/motion.ts";
 import { postingBlocks, textLang } from "../lib/posting.ts";
@@ -22,7 +22,7 @@ import type { MessageKey } from "../messages/en.ts";
 import { OUTLINE, PRIMARY, TEXT, toaster, useAct } from "./actions.ts";
 import { Icon } from "./icons.tsx";
 import { LessNudge } from "./Less.tsx";
-import { SpinningIcon } from "./Refresh.tsx";
+import { MissedLine, SpinningIcon } from "./Refresh.tsx";
 import { ChooseAi, ScoreNext, ScoringLine } from "./Scoring.tsx";
 import { FIELD, SheetFrame, SUBMIT, WAITING } from "./sheet.tsx";
 import { Loading, Unreachable } from "./states.tsx";
@@ -69,9 +69,23 @@ export function InboxList({ status, empty }: { status: Status; empty: ReactNode 
   return <Triaging jobs={query.data} status={status} />;
 }
 
-function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
+function Triaging({ jobs: all, status }: { jobs: InboxJob[]; status: Status }) {
   const { t, dir, lang } = useLang();
   const queries = useQueryClient();
+  // Each "Same job?" card sits just above the first of its two jobs in the list, so the question is asked where those
+  // jobs are; a pair with neither job in the Inbox (both saved or passed on since) heads the list. While it is open the
+  // card stands for its second job, which leaves the list (and the keys) until the answer: "Different jobs" brings it
+  // back, "Same job" merges it (taste review: the duplicate showed twice while being asked about).
+  const duplicates = useQuery({ queryKey: DUPLICATES_KEY, queryFn: getDuplicates });
+  const asked = new Map<string, DuplicatePair[]>();
+  const held = new Set<string>();
+  for (const pair of duplicates.data ?? []) {
+    const inList = all.filter((j) => pair.jobs.some((p) => p.id === j.id));
+    const at = inList[0]?.id ?? "top";
+    for (const j of inList.slice(1)) held.add(j.id);
+    asked.set(at, [...(asked.get(at) ?? []), pair]);
+  }
+  const jobs = held.size ? all.filter((j) => !held.has(j.id)) : all;
   const act = useAct();
   const listRef = useRef<HTMLDivElement>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -205,15 +219,6 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
 
   const { fresh, earlier } = groups(jobs);
   const focusable = selected?.id ?? jobs[0]?.id;
-  const someScored = jobs.some((j) => j.score);
-  // Each "Same job?" card sits just above the first of its two jobs in the list, so the question is asked where those
-  // jobs are; a pair with neither job in the Inbox (both saved or passed on since) heads the list.
-  const duplicates = useQuery({ queryKey: DUPLICATES_KEY, queryFn: getDuplicates });
-  const asked = new Map<string, DuplicatePair[]>();
-  for (const pair of duplicates.data ?? []) {
-    const at = jobs.find((j) => pair.jobs.some((p) => p.id === j.id))?.id ?? "top";
-    asked.set(at, [...(asked.get(at) ?? []), pair]);
-  }
   const sameJob = (at: string) => (asked.get(at) ?? []).map((pair) => <SameJob key={pair.id} pair={pair} />);
   const rows = (list: InboxJob[]) =>
     list.flatMap((job) => [
@@ -224,7 +229,6 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
         // In one pane no job shows beside the list, so no row is marked as the one shown; focus marks where the keys are.
         selected={!onePane && job.id === selected?.id}
         focusable={job.id === focusable}
-        marksUnscored={someScored}
         onOpen={() => open(job.id)}
       />,
     ]);
@@ -237,6 +241,7 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
   const list = (
     <div className="@container/list flex flex-col gap-3">
       <div data-slot="inbox-line" className="flex flex-wrap items-center gap-x-12 px-1 text-body text-text-muted empty:hidden">
+        <MissedLine status={status} />
         <ScoringLine scoring={status.scoring} besideJob={!onePane} />
         <LessNudge status={status} />
       </div>
@@ -331,10 +336,10 @@ function pay(job: InboxJob, t: (key: MessageKey) => string, lang: "en" | "ar"): 
   return { text, own: false };
 }
 
-// One job: the title, then who and where, then when and the pay, and its band word at the inline end. A job not
-// opened yet carries the gold dot. "Not scored yet" shows only where it tells this row from scored ones
-// (`marksUnscored`); when no row is scored, saying it on every row is noise.
-function JobRow({ job, selected, focusable, marksUnscored, onOpen }: { job: InboxJob; selected: boolean; focusable: boolean; marksUnscored: boolean; onOpen: () => void }) {
+// One job: the title, then who and where, then when and the pay, and its band word at the inline end, or the muted
+// "Not scored yet" in every list, whatever its neighbours (taste review: the same job read "Not scored yet" in one
+// list and nothing in another).
+function JobRow({ job, selected, focusable, onOpen }: { job: InboxJob; selected: boolean; focusable: boolean; onOpen: () => void }) {
   const { t, lang } = useLang();
   const band = job.score?.band;
   const salary = pay(job, t, lang);
@@ -346,7 +351,7 @@ function JobRow({ job, selected, focusable, marksUnscored, onOpen }: { job: Inbo
         <BandMark band={band} size={16} />
       </span>
     ) : (
-      marksUnscored && <span data-slot="not-scored" className={`${where} text-text-muted`}>{t("inbox.notScored")}</span>
+      <span data-slot="not-scored" className={`${where} text-text-muted`}>{t("inbox.notScored")}</span>
     );
   return (
     <li data-job={job.id} className="relative overflow-hidden border-border not-last:border-b">
@@ -468,6 +473,7 @@ function BandMark({ band, size }: { band: Band; size: number }) {
 function JobDetail({ job, scoring, alone = false, onSave, onSkip }: { job: InboxJob; scoring: Status["scoring"]; alone?: boolean; onSave: () => void; onSkip: () => void }) {
   const { t, lang } = useLang();
   const detail = useQuery({ queryKey: jobKey(job.id), queryFn: () => getJob(job.id) });
+  const edges = useScrollEdges<HTMLElement>("y");
   const score = job.score;
   const salary = pay(job, t, lang);
   const facts: [string, ReactNode][] = [
@@ -481,19 +487,29 @@ function JobDetail({ job, scoring, alone = false, onSave, onSkip }: { job: Inbox
     // posting) keeps a reading measure, from the same start edge, so a posting in the other language starts where the
     // sections above it do.
     // Beside the list the pane scrolls on its own, so it takes focus to scroll from the keyboard.
-    <article aria-labelledby="job-title" data-slot="job-detail" tabIndex={alone ? undefined : 0} className={`flex flex-col gap-6 ${alone ? "px-1 pb-10" : `max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain ${PANE_INSET}`}`}>
-      {/* The title leads the pane; who posted it and when follow (taste review: the date above the title led with meta). */}
-      <header data-slot="job-head" className="flex flex-col gap-1.5">
+    <article ref={alone ? undefined : edges} aria-labelledby="job-title" data-slot="job-detail" tabIndex={alone ? undefined : 0} className={`group/pane flex flex-col gap-6 ${alone ? "px-1 pb-10" : `max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain ${PANE_INSET}`}`}>
+      {/* Scrolled, the pane's top edge fades its words into the card, so a line it cuts never shows as a stray mark
+          (taste review: the foot of a cut line read as a lone hyphen above "Why it fits"). It takes no room: the
+          negative margin gives back its height and the gap after it. */}
+      {!alone && (
+        <div
+          aria-hidden="true"
+          data-slot="pane-fade"
+          className="pointer-events-none sticky top-0 z-1 -mb-16 h-10 shrink-0 bg-linear-to-b from-surface from-25% to-transparent opacity-0 group-data-more-start/pane:opacity-100 forced-colors:hidden"
+        />
+      )}
+      {/* The title leads the pane; who posted it and when follow on one line as two facts (taste review: two loose lines
+          pushed the score and the actions down), and the score sits close under them, in the first screenful. */}
+      <div className="flex flex-col gap-3">
+      <header data-slot="job-head" className="flex flex-col gap-1">
         {/* The block keeps the page's direction, so it lines up with the rest; the title inside keeps its own. */}
-        <h2 id="job-title" className="mb-0.5 text-heading font-semibold text-balance break-words">
+        <h2 id="job-title" className="text-heading font-semibold text-balance break-words">
           <bdi dir="auto">{job.title}</bdi>
         </h2>
-        {job.company && (
-          <p className="text-body text-text-muted">
-            <bdi>{job.company}</bdi>
-          </p>
-        )}
-        <p data-slot="posted" className="text-body text-text-muted">{posted(job, t, lang)}</p>
+        <p data-slot="job-meta" className="flex flex-wrap gap-x-4 text-body text-text-muted">
+          {job.company && <bdi>{job.company}</bdi>}
+          <span data-slot="posted">{posted(job, t, lang)}</span>
+        </p>
       </header>
       {score ? (
         <p data-row className="flex items-baseline gap-3">
@@ -511,6 +527,7 @@ function JobDetail({ job, scoring, alone = false, onSave, onSkip }: { job: Inbox
           <ScoreNext scoring={scoring} />
         </div>
       )}
+      </div>
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" data-row data-action="save" onClick={onSave} className={PRIMARY}>
           {t("inbox.save")}
@@ -610,7 +627,8 @@ function Posting({ jobId, text }: { jobId: string; text: string }) {
   }
   return (
     <section data-slot="posting" className={`${MEASURE} flex flex-col gap-3`}>
-      <div className="flex flex-wrap items-center justify-between gap-x-6">
+      {/* The action sits right after the heading it acts on (taste review: 400px away, at the far edge, it read as orphaned). */}
+      <div className="flex flex-wrap items-center gap-x-6">
         <h3 className="flex min-h-10 items-center text-section font-medium">{t("inbox.posting")}</h3>
         {control}
       </div>
@@ -630,7 +648,11 @@ function PostingBody({ text, translated = false }: { text: string; translated?: 
   return (
     <div dir="auto" lang={textLang(text)} data-slot="posting-body" data-translated={translated ? "" : undefined} className="flex flex-col gap-3 text-body leading-(--lh-read) break-words text-text-muted">
       {postingBlocks(text).map((block, i) =>
-        block.kind === "text" ? (
+        block.kind === "heading" ? (
+          <h4 key={i} data-slot="posting-head" className={`text-body font-medium text-text ${i ? "-mb-2 pt-2" : "-mb-2"}`}>
+            {block.text}
+          </h4>
+        ) : block.kind === "text" ? (
           <p key={i} className="whitespace-pre-line">
             {block.text}
           </p>

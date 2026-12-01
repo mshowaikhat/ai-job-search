@@ -1,8 +1,13 @@
 // A posting's text as the page shows it: paragraphs, and the "- " or "* " lists that postings write in plain text
-// drawn as real lists, so no line starts with a stray dash (taste review: markdown markers shown as typed).
-export type PostingBlock = { kind: "text"; text: string } | { kind: "list"; items: string[] };
+// drawn as real lists, so no line starts with a stray dash (taste review: markdown markers shown as typed). A short
+// line that opens a block and has more under it ("About the role", "What you will do:") is the posting's own sub-head,
+// set apart from the reading text (taste review: the sub-heads were muted like the body, so they vanished).
+export type PostingBlock = { kind: "heading"; text: string } | { kind: "text"; text: string } | { kind: "list"; items: string[] };
 
 const MARKER = /^\s*(?:[-*•▪–])\s+/;
+// A sub-head is a label, not a sentence: short, and ending without a full stop or question mark.
+const HEADING = /^[^.!?؟]{1,60}$/u;
+const SENTENCE_END = /[.!?؟،,;؛]$/u;
 
 export function postingBlocks(text: string): PostingBlock[] {
   const blocks: PostingBlock[] = [];
@@ -11,8 +16,13 @@ export function postingBlocks(text: string): PostingBlock[] {
     if (para.length) blocks.push({ kind: "text", text: para.join("\n") });
     para = [];
   };
-  for (const line of text.replace(/\r\n?/g, "\n").split("\n")) {
-    if (MARKER.test(line)) {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  lines.forEach((line, i) => {
+    const next = lines[i + 1]?.trim();
+    if (!para.length && !MARKER.test(line) && next && HEADING.test(line.trim()) && !SENTENCE_END.test(line.trim())) {
+      flush();
+      blocks.push({ kind: "heading", text: line.trim().replace(/[:：]$/u, "") });
+    } else if (MARKER.test(line)) {
       flush();
       const item = line.replace(MARKER, "").trim();
       const last = blocks.at(-1);
@@ -23,7 +33,7 @@ export function postingBlocks(text: string): PostingBlock[] {
     } else {
       flush();
     }
-  }
+  });
   flush();
   return blocks;
 }
