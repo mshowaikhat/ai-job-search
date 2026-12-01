@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { charAt, inkAt } from "../src/components/NoiseArt.tsx";
+import { charAt, inkAt, placeAt } from "../src/components/NoiseArt.tsx";
 
 const [W, H] = [200, 70];
 // The mean ink of a block of cells, so one wave crest does not decide the result.
@@ -113,4 +113,35 @@ describe("noise art under the bar", () => {
       expect(tenths.at(-1)!).toBeLessThan(tenths[0]! / 4);
     });
   }
+});
+
+describe("noise art's top edge", () => {
+  for (const rtl of [false, true]) {
+    const dir = rtl ? "Arabic" : "English";
+    const ink = (y: number) => Array.from({ length: PW }, (_, x) => inkAt(x, y, PW, PH, rtl, TOP)).reduce((a, b) => a + b, 0);
+
+    test(`is feathered: the ink grows row by row over its first rows, from almost none (${dir})`, () => {
+      const rows = Array.from({ length: 6 }, (_, i) => ink(TOP + i));
+      const heaviest = Math.max(...Array.from({ length: PH - TOP }, (_, i) => ink(TOP + i)));
+      expect(rows[0]!).toBeLessThan(heaviest / 20);
+      for (let i = 1; i < rows.length; i++) expect(rows[i]!).toBeGreaterThan(rows[i - 1]!);
+    });
+
+    test(`is ragged: columns start their ink on different rows, never one straight line (${dir})`, () => {
+      const first = new Set<number>();
+      for (let x = 0; x < PW; x++) {
+        const y = Array.from({ length: PH }, (_, i) => i).find((i) => inkAt(x, i, PW, PH, rtl, TOP) > 0);
+        if (y !== undefined) first.add(y);
+      }
+      expect(first.size).toBeGreaterThanOrEqual(3);
+    });
+  }
+
+  test("draws the marks of a row off one baseline, and never above their own cell's middle", () => {
+    for (let y = 0; y < 10; y++) {
+      const ys = Array.from({ length: 40 }, (_, x) => placeAt(x, y)[1]);
+      expect(new Set(ys.map((v) => Math.round(v))).size).toBeGreaterThan(2);
+      for (const v of ys) expect(v).toBeGreaterThanOrEqual((y + 0.5) * 13);
+    }
+  });
 });

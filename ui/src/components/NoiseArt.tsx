@@ -9,8 +9,10 @@ const PEAK = RAMP.indexOf("*");
 
 // How far the ink reaches from its corner, as a share of the field's width and of its height.
 const REACH = 0.4;
-// Rows over which the ink comes in under its top edge, so the field has no hard line of its own.
-const RAMP_IN = 5;
+// Rows over which the ink comes in under its top edge, eased, and how many rows each column's start may sit lower than
+// its neighbour's, so the field has no hard, straight line of its own (taste review: a hard top edge).
+const RAMP_IN = 8;
+const RAGGED = 3;
 
 // How much ink a cell gets, 0 to 1: a slow wave field, strongest just under the top inline-end corner and gone by
 // REACH of the way across and down, so it reads as a fade from the corner and never as a shape of its own. `x` and `y`
@@ -24,14 +26,16 @@ export function inkAt(x: number, y: number, w: number, h: number, rtl: boolean, 
     0.15 * Math.sin(y * 0.13 - x * 0.04) +
     0.1 * Math.sin((x + y) * 0.05 + Math.cos(x * 0.03) * 1.5);
   // Across, gone by REACH of the width; down, gone by REACH of the whole field's height counted from its top, so the
-  // rows the bar keeps clear come out of the reach rather than pushing the ink further down the page. One row less,
-  // so the last glyph's own height stays above the line too.
-  const down = REACH * h - top - 1;
+  // rows the bar keeps clear come out of the reach rather than pushing the ink further down the page. A row and a half
+  // less, so the last glyph's own height, nudged down by placeAt, stays above the line too.
+  const down = REACH * h - top - 1.5;
   if (down <= 0) return 0;
   const fromCorner = Math.hypot((rtl ? x : w - x) / (w * REACH), (y - top) / down);
   // Eased, so the tail thins out gradually instead of ending on a step.
   const near = Math.max(0, 1 - fromCorner) ** 1.6;
-  const comeIn = Math.min(1, (y - top + 1) / RAMP_IN);
+  // Feathered: each column starts a little lower than `top` by its own amount, then fades in along a smoothstep.
+  const s = Math.max(0, Math.min(1, (y - top - noise(x, 31337) * RAGGED + 1) / RAMP_IN));
+  const comeIn = s * s * (3 - 2 * s);
   return Math.min(0.7, 0.75 * (0.4 + 0.6 * wave) * near * comeIn);
 }
 
@@ -50,6 +54,14 @@ export function charAt(x: number, y: number, w: number, h: number, rtl: boolean,
   if (ink <= 0 || noise(x + 7919, 3 * y + 104729) > 0.5 + 0.4 * ink) return " ";
   const level = Math.floor(ink * RAMP.length + (noise(x, y) - 0.5) * 2.2);
   return RAMP[Math.max(0, Math.min(PEAK, level))]!;
+}
+
+// Where a cell's mark is drawn, in px: the cell's centre, nudged by a fixed per-cell amount, up to a quarter cell
+// across and up to DROP of a cell down (never up, so the rows kept clear of the bar stay clear), so the marks of a row
+// do not sit on one baseline and read as stripes in a narrow margin.
+const DROP = 0.35;
+export function placeAt(x: number, y: number): [number, number] {
+  return [(x + 0.5 + (noise(x + 17, y) - 0.5) * 0.5) * CELL.width, (y + 0.5 + noise(x, y + 53) * DROP) * CELL.height];
 }
 
 // The page's backdrop on Companies: a field of characters in the muted grey, drawn once for the page's size and theme
@@ -87,7 +99,7 @@ export function NoiseArt() {
         for (let y = 0; y < rows; y++) {
           for (let x = 0; x < cols; x++) {
             const char = charAt(x, y, cols, height / CELL.height, rtl, top);
-            if (char !== " ") ctx.fillText(char, (x + 0.5) * CELL.width, (y + 0.5) * CELL.height);
+            if (char !== " ") ctx.fillText(char, ...placeAt(x, y));
           }
         }
       });
