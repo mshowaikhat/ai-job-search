@@ -10,6 +10,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -25,7 +26,12 @@ DRIVER = """
 . '{script}' -Path '{repo}' -ShortcutFolder '{desktop}' -NoBrowser
 $saved = Join-Path $env:STUB_STATE 'user-path.txt'
 function Update-SessionPath {{ if (Test-Path $saved) {{ $env:Path = "$env:Path;" + ((Get-Content $saved) -join ';') }} }}
-function Add-UserPath([string]$dir) {{ Add-Content $saved $dir; Update-SessionPath }}
+function Add-UserPath([string]$dir, [switch]$First) {{
+  Add-Content $saved $dir; Update-SessionPath
+  if ($First) {{ Add-Content (Join-Path $env:STUB_STATE 'path-first.txt') $dir; $env:Path = "$dir;$env:Path" }}
+}}
+if ($env:TEST_HEARTBEAT_SECONDS) {{ $HeartbeatSeconds = [double]$env:TEST_HEARTBEAT_SECONDS }}
+if ($env:TEST_STEP_TIMEOUT_MINUTES) {{ $StepTimeoutMinutes = [double]$env:TEST_STEP_TIMEOUT_MINUTES }}
 Update-SessionPath
 Invoke-Install
 """
@@ -58,9 +64,11 @@ def machine(tmp_path):
         env = {
             "SystemRoot": WINDOWS, "windir": WINDOWS, "OS": "Windows_NT", "TEMP": str(tmp_path), "TMP": str(tmp_path),
             "PATHEXT": ".COM;.EXE;.BAT;.CMD",
-            "PATH": ";".join([str(bin_dir), rf"{WINDOWS}\System32", rf"{WINDOWS}\System32\WindowsPowerShell\v1.0", WINDOWS]),
+            # Not the Windows folder itself: a py.exe there would find the real Python.
+            "PATH": ";".join([str(bin_dir), rf"{WINDOWS}\System32", rf"{WINDOWS}\System32\WindowsPowerShell\v1.0"]),
             "PSModulePath": rf"{WINDOWS}\System32\WindowsPowerShell\v1.0\Modules",
             "SystemDrive": os.environ.get("SystemDrive", "C:"), "ProgramData": str(tmp_path / "ProgramData"),
+            "ProgramFiles": str(tmp_path / "Program Files"),
             "USERPROFILE": str(home), "LOCALAPPDATA": str(home / "AppData" / "Local"),
             "APPDATA": str(home / "AppData" / "Roaming"),
             "PORT": str(free_port()),
@@ -68,10 +76,16 @@ def machine(tmp_path):
             "STUB_BUN_BIN": str(tmp_path / "bunbin"), "STUB_REPO_SOURCE": str(source),
         }
 
-        def has(self, *names):
+        def has(self, *names, folder=bin_dir):
+            folder.mkdir(parents=True, exist_ok=True)
             for name in names:
-                stub = bin_dir / f"{name}.cmd"
+                stub = folder / f"{name}.cmd"
                 stub.write_text(f'@"{sys.executable}" "{STUB}" {name} %*\r\n', encoding="ascii")
+
+        def put_first_on_path(self):
+            """The folders install.ps1 put ahead of everything else on the user's PATH."""
+            first = tmp_path / "state" / "path-first.txt"
+            return first.read_text(encoding="utf-8").splitlines() if first.exists() else []
 
         def run(self, **extra_env):
             (tmp_path / "state" / "calls.log").write_text("", encoding="utf-8")
@@ -99,7 +113,12 @@ def test_fresh_machine_installs_everything_and_opens_the_app(machine):
     machine.has("winget")
     code, out, calls = machine.run()
     assert code == 0, out
-    assert winget_ids(calls) == ["Git.Git", "Python.Python.3.13", "Oven-sh.Bun"]
+    # Python comes from uv, not from python.org's MSI installer.
+    assert winget_ids(calls) == ["Git.Git", "astral-sh.uv", "Oven-sh.Bun"]
+    assert ["uv", "python", "install", "3.13", "--default"] in calls
+    # uv's VC++ runtime dependency has no per-user installer, so winget would refuse uv without this.
+    assert [("--skip-dependencies" in c) for c in calls if c[0] == "winget"] == [False, True, False]
+    assert machine.put_first_on_path() == [str(machine.root / "uvbin")]
     assert all("--scope" in c and c[c.index("--scope") + 1] == "user" for c in calls if c[0] == "winget")
     assert ["bun", "add", "-g", "agent-browser", "--ignore-scripts", "--minimum-release-age=604800"] in calls
     assert ["agent-browser", "install"] in calls
@@ -162,3 +181,139 @@ def test_a_foreign_folder_at_the_target_is_left_alone(machine):
     assert "already exists and is not this app's folder" in out
     assert not [c for c in calls if c[1:2] == ["clone"]]
     assert (machine.repo / "notes.txt").read_text(encoding="utf-8") == "mine"
+
+
+def real_exe(folder: Path, name: str) -> Path:
+    """A real <name>.exe in folder that runs the Python running these tests (a venv launcher)."""
+    nt = Path(sys.base_prefix, "Lib", "venv", "scripts", "nt")
+    launcher = next(f for f in (nt / "venvlauncher.exe", nt / "python.exe") if f.exists())
+    folder.mkdir(parents=True, exist_ok=True)
+    shutil.copy(launcher, folder / f"{name}.exe")
+    (folder / "pyvenv.cfg").write_text(f"home = {sys.base_prefix}\n", encoding="utf-8")
+    return folder / f"{name}.exe"
+
+
+@pytest.mark.parametrize("base, folder", [
+    ("LOCALAPPDATA", r"Programs\Python\Python312"),
+    ("ProgramFiles", "Python313"),
+    ("USERPROFILE", "miniconda3"),
+    ("USERPROFILE", "anaconda3"),
+    ("USERPROFILE", "miniforge3"),
+    ("LOCALAPPDATA", "miniconda3"),
+    ("ProgramData", "miniconda3"),
+    ("ProgramData", "anaconda3"),
+])
+def test_python_in_a_usual_folder_is_used_and_put_first_on_path(machine, base, folder):
+    machine.has("winget", "git", "bun", "agent-browser")
+    home = Path(machine.env[base], folder)
+    real_exe(home, "python")
+    code, out, calls = machine.run()
+    assert code == 0, out
+    assert winget_ids(calls) == []
+    assert f"Python: already installed, added {home} to PATH" in out
+    assert machine.put_first_on_path() == [str(home)]
+
+
+def test_python_of_the_active_conda_env_is_used(machine):
+    machine.has("winget", "git", "bun", "agent-browser")
+    env = machine.root / "conda" / "envs" / "work"
+    real_exe(env, "python")
+    code, out, calls = machine.run(CONDA_PREFIX=str(env))
+    assert code == 0, out
+    assert winget_ids(calls) == []
+    assert machine.put_first_on_path() == [str(env)]
+
+
+@pytest.mark.parametrize("launcher", ["py", "python3"])
+def test_python_found_by_a_launcher_is_used_by_its_real_path(machine, launcher):
+    machine.has("winget", "git", "bun", "agent-browser", launcher)
+    home = machine.root / "pyhome"
+    machine.has("python", folder=home)
+    code, out, calls = machine.run(STUB_PYTHON_TARGET=str(home / "python.cmd"))
+    assert code == 0, out
+    assert winget_ids(calls) == []
+    assert f"Python: already installed, added {home} to PATH" in out
+
+
+def test_store_python_alias_is_skipped_and_the_real_one_goes_ahead_of_it(machine):
+    store = machine.root / "WindowsApps"
+    machine.has("python", folder=store)
+    machine.env["PATH"] = f"{store};{machine.env['PATH']}"
+    machine.has("winget", "git", "bun", "agent-browser")
+    code, out, calls = machine.run()
+    assert code == 0, out
+    assert winget_ids(calls) == ["astral-sh.uv"]
+    assert machine.put_first_on_path() == [str(machine.root / "uvbin")]
+
+
+def test_python_comes_from_an_installed_uv_without_winget_for_it(machine):
+    machine.has("winget", "git", "bun", "agent-browser", "uv")
+    code, out, calls = machine.run()
+    assert code == 0, out
+    assert winget_ids(calls) == []
+    assert ["uv", "python", "install", "3.13", "--default"] in calls
+    assert "Python: installing... done" in out.splitlines()
+
+
+def test_uv_failing_to_get_python_stops_with_a_next_step(machine):
+    machine.has("winget", "git", "bun", "agent-browser")
+    code, out, _ = machine.run(STUB_UV_FAIL="1")
+    assert code == 1
+    assert ("Stopped: uv could not install Python (error: Failed to download "
+            "https://github.com/astral-sh/python-build-standalone/releases). Check your internet connection") in out
+    assert not any(marker in out for marker in TRACE_MARKERS), out
+
+
+def test_git_in_program_files_is_used_and_put_on_path(machine):
+    machine.has("winget", "python", "bun", "agent-browser")
+    cmd = Path(machine.env["ProgramFiles"], "Git", "cmd")
+    real_exe(cmd, "git")
+    code, out, calls = machine.run()
+    assert winget_ids(calls) == []
+    assert f"Git: already installed, added {cmd} to PATH" in out
+    # The stand-in git.exe is Python, so the clone fails, which shows this git is the one used.
+    assert code == 1 and "Stopped: git could not clone" in out
+
+
+def test_bun_in_its_own_folder_is_used_and_put_on_path(machine):
+    machine.has("winget", "git", "python", "agent-browser")
+    bun = Path(machine.env["USERPROFILE"], ".bun", "bin")
+    real_exe(bun, "bun")
+    _, out, calls = machine.run()
+    assert winget_ids(calls) == []
+    assert f"Bun: already installed, added {bun} to PATH" in out
+    assert machine.put_first_on_path() == [str(bun)]
+
+
+def test_a_slow_install_says_it_is_still_working(machine):
+    machine.has("winget")
+    code, out, _ = machine.run(STUB_WINGET_SECONDS="2.5", TEST_HEARTBEAT_SECONDS="1")
+    assert code == 0, out
+    lines = out.splitlines()
+    assert lines[:3] == ["Git: installing... ", "Git: still installing, 0 min 01 s so far",
+                         "Git: still installing, 0 min 02 s so far"], out
+    assert "Git: done" in lines
+
+
+def test_a_stuck_install_is_stopped_with_a_next_step(machine):
+    machine.has("winget")
+    started = time.monotonic()
+    code, out, _ = machine.run(STUB_WINGET_SECONDS="60", TEST_STEP_TIMEOUT_MINUTES="0.05")
+    assert time.monotonic() - started < 40
+    assert code == 1
+    assert ("Stopped: Git was still installing after 0.05 minutes, so this script stopped it. "
+            "Restart the PC, then run this script again. If it stops here again, install Git from "
+            "https://git-scm.com/download/win.") in out
+    assert not any(marker in out for marker in TRACE_MARKERS), out
+    assert not (machine.root / "bin" / "git.cmd").exists()
+
+
+def test_a_working_python_shim_on_path_is_left_first(machine):
+    machine.has("winget", "git", "bun", "agent-browser", "python")
+    real = machine.root / "pyenv" / "versions" / "3.12"
+    machine.has("python", folder=real)
+    code, out, calls = machine.run(STUB_SHIM_TARGET=str(real / "python.cmd"))
+    assert code == 0, out
+    assert winget_ids(calls) == []
+    assert "Python: already installed" in out.splitlines()
+    assert machine.put_first_on_path() == []

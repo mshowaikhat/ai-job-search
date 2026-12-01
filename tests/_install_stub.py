@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import sys
+import time
 from pathlib import Path
 
 STATE = Path(os.environ["STUB_STATE"])
@@ -16,7 +17,8 @@ BIN = Path(os.environ["STUB_BIN"])
 BUN_BIN = Path(os.environ["STUB_BUN_BIN"])
 REPO_SOURCE = Path(os.environ["STUB_REPO_SOURCE"])
 HEAD = "0123456789abcdef0123456789abcdef01234567"
-WINGET_IDS = {"Git.Git": "git", "Python.Python.3.13": "python", "Oven-sh.Bun": "bun"}
+WINGET_IDS = {"Git.Git": "git", "astral-sh.uv": "uv", "Oven-sh.Bun": "bun"}
+UV_BIN = BUN_BIN.parent / "uvbin"
 
 
 def write_stub(folder: Path, name: str) -> None:
@@ -46,13 +48,30 @@ def main(name: str, args: list[str]) -> int:
     with open(STATE / "calls.log", "a", encoding="utf-8") as log:
         log.write(json.dumps([name, *args]) + "\n")
     if name == "winget":
+        time.sleep(float(os.environ.get("STUB_WINGET_SECONDS", "0")))
         if os.environ.get("STUB_WINGET_FAIL"):
             print("Installer hash does not match; this cannot be overridden when running as admin")
             return 1
         write_stub(BIN, WINGET_IDS[args[args.index("--id") + 1]])
         return 0
+    if name == "uv":
+        if args == ["python", "install", "3.13", "--default"]:
+            if os.environ.get("STUB_UV_FAIL"):
+                print("error: Failed to download https://github.com/astral-sh/python-build-standalone/releases")
+                return 2
+            write_stub(UV_BIN, "python")
+            return 0
+        if args == ["python", "dir", "--bin"]:
+            print(UV_BIN)
+            return 0
+    if name in ("py", "python3"):
+        # A launcher answers with the real python it found, as sys.executable.
+        print(os.environ["STUB_PYTHON_TARGET"])
+        return 0
     if name == "python":
         if args[:1] == ["-c"]:
+            # A shim (pyenv-win, scoop) reports the python it runs, as sys.executable.
+            print(os.environ.get("STUB_SHIM_TARGET", ""))
             return 0
         marker = STATE / "hook-installed"
         print("Already protected: 10 profile files and the git hooks." if marker.exists()
