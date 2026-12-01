@@ -15,7 +15,7 @@ import {
 } from "../lib/api.ts";
 import { formatNumber, pluralForm } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
-import { OUTLINE, PRIMARY, SEGMENTED, SEGMENTED_LENS, toaster, useAct } from "./actions.ts";
+import { OUTLINE, PRIMARY, SEGMENTED, SEGMENTED_LENS, TEXT, toaster, useAct } from "./actions.ts";
 import { Icon } from "./icons.tsx";
 import { SpinningIcon } from "./Refresh.tsx";
 import { ChooseAi, scoringView } from "./Scoring.tsx";
@@ -64,23 +64,33 @@ function goTo(event: MouseEvent<HTMLAnchorElement>, to: string) {
 
 function useCount() {
   const { t, lang } = useLang();
-  return (key: "less.source" | "less.passed" | "less.toReview", n: number) => t(`${key}.${pluralForm(n, lang)}`).replace("{n}", formatNumber(n, lang));
+  return (key: "less.source" | "less.passed" | "less.suggested", n: number) => t(`${key}.${pluralForm(n, lang)}`).replace("{n}", formatNumber(n, lang));
 }
 
-// One line, never a card: what proposing is doing, or the nudge, and its one next step.
-function Line({ state, tone = "text-text", children, action }: { state: string; tone?: string; children: ReactNode; action?: ReactNode }) {
+// One line, never a card: what proposing is doing, or the nudge, and its one next step. `inline` is its part of the
+// Inbox's status line (`inbox-line` in Inbox.tsx), muted words with a text action, beside what scoring says.
+// A `tone` sets its words apart (a failure in red); without one they take the line's own colour.
+function Line({ state, tone = "", inline = false, children, action }: { state: string; tone?: string; inline?: boolean; children: ReactNode; action?: ReactNode }) {
+  if (inline) {
+    return (
+      <p data-slot="less-line" data-state={state} className="inline-flex min-h-10 flex-wrap items-center gap-x-4">
+        <span className={`inline-flex flex-wrap items-center gap-x-2.5 text-pretty ${tone}`}>{children}</span>
+        {action}
+      </p>
+    );
+  }
   return (
     <div data-slot="less-line" data-state={state} className="flex flex-wrap items-center gap-x-5 gap-y-2 px-1">
-      <p className={`flex min-h-10 flex-wrap items-center gap-x-2.5 text-body text-pretty ${tone}`}>{children}</p>
+      <p className={`flex min-h-10 flex-wrap items-center gap-x-2.5 text-body text-pretty ${tone || "text-text"}`}>{children}</p>
       {action}
     </div>
   );
 }
 
-function Running() {
+function Running({ inline = false }: { inline?: boolean }) {
   const { t } = useLang();
   return (
-    <Line state="running">
+    <Line state="running" inline={inline}>
       <span data-state="working" className="inline-flex text-text-muted">
         <SpinningIcon size={20} />
       </span>
@@ -89,14 +99,15 @@ function Running() {
   );
 }
 
-function Failed({ retry }: { retry: () => void }) {
+function Failed({ retry, inline = false }: { retry: () => void; inline?: boolean }) {
   const { t } = useLang();
   return (
     <Line
       state="failed"
       tone="text-danger-text"
+      inline={inline}
       action={
-        <button type="button" data-row data-action="propose" onClick={retry} className={OUTLINE}>
+        <button type="button" data-row={inline ? undefined : ""} data-action="propose" onClick={retry} className={inline ? TEXT : OUTLINE}>
           {t("less.retry")}
         </button>
       }
@@ -108,34 +119,36 @@ function Failed({ retry }: { retry: () => void }) {
 }
 
 // The nudge in the Inbox, where the skips happen: once five skips wait, one quiet line offers to turn them into rules.
-// Proposing runs in place, so triage goes on while the AI works; then the line points to the rules to review. With no
-// AI chosen, the Inbox's scoring line already offers to set one up, so this says nothing rather than say it twice.
+// Proposing runs in place, so triage goes on while the AI works; then the line says how many were suggested, with
+// Review. It is a part of the Inbox's one status line. With no AI chosen, scoring's part already offers to set one
+// up, so this says nothing rather than say it twice.
 export function LessNudge({ status }: { status: Status }) {
   const { t } = useLang();
   const count = useCount();
   const { start, view } = useProposal();
   const { nudge, proposed, unreviewedSkips } = status.lessOfThis;
-  if (view === "running") return <Running />;
-  if (view === "failed") return <Failed retry={start} />;
+  if (view === "running") return <Running inline />;
+  if (view === "failed") return <Failed retry={start} inline />;
   if (proposed > 0) {
     return (
       <Line
         state="review"
+        inline
         action={
-          <a href="/less" data-row data-action="review-rules" onClick={(e) => goTo(e, "/less")} className={OUTLINE}>
+          <a href="/less" data-action="review-rules" onClick={(e) => goTo(e, "/less")} className={TEXT}>
             {t("less.review")}
           </a>
         }
       >
-        {count("less.toReview", proposed)}
+        {count("less.suggested", proposed)}
       </Line>
     );
   }
-  if (view === "none") return <Line state="none" tone="text-text-muted">{t("less.none")}</Line>;
+  if (view === "none") return <Line state="none" inline>{t("less.none")}</Line>;
   if (!nudge) return null;
   if (!status.scoring.chosen && scoringView(status.scoring).kind === "not_chosen") return null;
   return (
-    <Line state="nudge" action={<SuggestButton chosen={status.scoring.chosen} start={start} look={OUTLINE} />}>
+    <Line state="nudge" inline action={<SuggestButton chosen={status.scoring.chosen} start={start} look={TEXT} />}>
       {count("less.passed", unreviewedSkips)}
     </Line>
   );

@@ -316,12 +316,31 @@ body {
     transition-duration: var(--dur-fast);
   }
 
+  /* The scrim dims the page and blurs it, so a dialog owns the window and the cards behind it cannot be read (taste
+     review: they could, through the dim alone). Without the blur it dims further instead. */
   .dialog-backdrop {
     position: fixed;
     inset: 0;
     z-index: 40;
     background: var(--color-scrim);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
     transition: opacity var(--dur-slow) var(--ease-out);
+
+    @supports not (backdrop-filter: blur(1px)) {
+      background: var(--color-scrim-solid);
+    }
+
+    @media (prefers-reduced-transparency: reduce) {
+      background: var(--color-scrim-solid);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+
+    @media (forced-colors: active) {
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
   }
 
   .dialog-backdrop:is([data-starting-style], [data-ending-style]) {

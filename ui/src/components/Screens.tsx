@@ -15,12 +15,6 @@ export type Go = (event: MouseEvent<HTMLAnchorElement>, to: string) => void;
 // What the shell knows from the server: the status once it answers, or that it is still asking, or that it failed.
 export type Loaded = { status: Status | null; pending: boolean; failed: boolean; retry: () => unknown };
 type Props = Loaded & { go: Go };
-// The checking line in one pane (the ONE_PANE width in Inbox.tsx): the bar's source list opens over the end of the
-// page, so the line keeps to the room at the start beside it and wraps there (taste review: the list covered it). The
-// list is 24rem wide and opens from the bar's Refresh, whose end sits about 5.5rem in from the window's end: 29rem in
-// all, less the page's own 1.5rem inset, plus a 1rem gap.
-const CHECKING_LINE = "max-[64rem]:max-w-[calc(100%-29rem)]";
-
 export function ScreenBody({ id, ...props }: Props & { id: ScreenId }) {
   switch (id) {
     case "inbox":
@@ -50,19 +44,20 @@ function InboxBody({ status, pending, failed, retry, go }: Props) {
     );
   }
   // While a check runs, nothing new may still be on its way, so the Inbox says it is looking: one line, in the list and
-  // job frame the jobs will fill (the bar's button already counts the companies). In one pane the open source list
-  // covers the bar's end of the page, so there the line wraps short of it (CHECKING_LINE). Before
-  // the first check, checking is the next step. After a check that could not read some companies, checking again is;
-  // after one that read them all, an empty Inbox means the net is too small.
+  // job frame the jobs will fill (the bar's button already counts the companies), across the list's whole width. Before
+  // the first check, checking is the next step. After a check that could not read some companies, checking again is:
+  // the bar's button already says the failure in red, so the page says what it means in one muted line and owns the
+  // one Check all again. After one that read them all, an empty Inbox means the net is too small.
   const missed = lastCheckMissed(status);
   const empty = isRunning(status) ? (
     <div data-slot="inbox-checking">
-      <SkeletonJobs line={<p data-slot="checking-line" className={`flex min-h-10 items-center px-1 text-body text-text-muted ${CHECKING_LINE}`}>{t("inbox.checking.body")}</p>} />
+      <SkeletonJobs line={<p data-slot="checking-line" className="flex min-h-10 items-center px-1 text-body text-text-muted">{t("inbox.checking.body")}</p>} />
     </div>
   ) : missed ? (
-    <Empty title={t(`inbox.missed.${missed}`)} body={t("inbox.missed.body")} failed>
+    <section aria-label={t(`inbox.missed.${missed}`)} data-state="error" data-slot="inbox-missed" className="flex w-full max-w-140 flex-col items-start gap-5 px-1">
+      <p className="text-pretty text-text-muted">{t(`inbox.missed.${missed}`)}</p>
       <RefreshButton label={t("refresh.again")} />
-    </Empty>
+    </section>
   ) : (
     <Empty title={t("inbox.empty.title")} body={t("inbox.empty.body")}>
       {status !== null && !status.lastRun ? (

@@ -236,13 +236,27 @@ for (const lang of ["en", "ar"] as const) {
       if (lang === "en") expect(m["scoring.choose"]).not.toMatch(/\bAI\b/);
     });
 
-    test("jobs waiting for a score get one Score button, and no row says it is not scored while none are", () => {
+    test("jobs waiting for a score get one muted line with Score now, and no row says it is not scored while none are", () => {
       const jobs: InboxJob[] = ["a", "b"].map((id) => ({ id, title: `Job ${id}`, company: null, location: null, remote: null, postedAt: null, firstSeen: new Date().toISOString(),
         url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: true, score: null, labels: [] }));
       const html = render("inbox", lang, status({ newJobs: 2, scoring: { chosen: true, waiting: 2, run: null } }), undefined, jobs);
-      const button = m[`scoring.start.${pluralForm(2, lang)}`].replace("{n}", "2");
-      expect(html.split(button)).toHaveLength(2);
+      expect(html.split(m[`scoring.unscored.${pluralForm(2, lang)}`].replace("{n}", "2"))).toHaveLength(2);
+      expect(html.split(m["scoring.scoreNow"])).toHaveLength(2);
       expect(html).not.toContain('data-slot="not-scored"');
+    });
+
+    test("scoring and suggested rules share one status line over the list, each with its own action that does not repeat it", () => {
+      const jobs: InboxJob[] = ["a", "b"].map((id) => ({ id, title: `Job ${id}`, company: null, location: null, remote: null, postedAt: null, firstSeen: new Date().toISOString(),
+        url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: true, score: null, labels: [] }));
+      const html = render("inbox", lang, status({ newJobs: 2, scoring: { chosen: true, waiting: 2, run: null }, lessOfThis: { unreviewedSkips: 0, nudge: false, proposed: 2 } }), undefined, jobs);
+      const line = html.split('data-slot="inbox-line"')[1]!.split('aria-labelledby="group-')[0]!;
+      expect(line).toContain('data-slot="scoring-status"');
+      expect(line).toContain('data-slot="less-line"');
+      const fact = m[`less.suggested.${pluralForm(2, lang)}`].replace("{n}", "2");
+      expect(line).toContain(fact);
+      // Neither action's words are already in the facts beside them (DESIGN: nothing said twice).
+      for (const action of [m["less.review"], m["scoring.scoreNow"]]) expect(fact.toLowerCase()).not.toContain(action.toLowerCase());
+      expect(html.split('data-slot="inbox-line"')).toHaveLength(2);
     });
 
     test("while a check runs, an empty Inbox says it is checking, not that there is nothing", () => {
@@ -257,13 +271,16 @@ for (const lang of ["en", "ar"] as const) {
       expect(html).not.toContain(m["inbox.empty.title"]);
     });
 
-    test("after a check that could not read every company, an empty Inbox says so and offers to check again", () => {
+    test("after a check that could not read every company, an empty Inbox says what it means in a muted line and offers to check again", () => {
       const at = new Date().toISOString();
       const all = status({ lastRun: { at, ok: false, okAt: null }, refresh: { id: 1, startedAt: at, finished: { at, ok: false, error: null }, sources: [{ source: "company:A", state: "done", report: { outcome: "error", error: "timed out" } }] } as never });
       const html = render("inbox", lang, all);
       expect(html).toContain(m["inbox.missed.all"]);
-      expect(html).toContain(m["refresh.again"]);
+      expect(html.split(m["refresh.again"])).toHaveLength(2);
       expect(html).not.toContain(m["inbox.empty.more"]);
+      // The bar's button already says the failure in red; the page has no second red heading.
+      expect(html).not.toContain("<h2");
+      expect(html).not.toContain("text-danger-text");
       expect(render("inbox", lang, status({ lastRun: { at, ok: false, okAt: at } }))).toContain(m["inbox.missed.some"]);
     });
 
@@ -329,9 +346,14 @@ for (const lang of ["en", "ar"] as const) {
       const waiting = renderStatus(lang, null);
       expect(waiting).toContain('aria-hidden="true"');
       expect(waiting).not.toContain("<button");
-      // Out of reach with no check remembered, the bar shows nothing: the screen's Try again is the one retry, and a
-      // bare icon would read as a button disabled for no stated reason.
-      expect(renderStatus(lang, null, true)).toBe("");
+      // Out of reach with no check remembered, the bar draws nothing: the screen's Try again is the one retry, and a
+      // bare icon would read as a button disabled for no stated reason. Its slot stays reserved, empty and hidden, so
+      // the gear beside it keeps its place.
+      const out = renderStatus(lang, null, true);
+      expect(out).toContain('data-slot="refresh-slot"');
+      expect(out).toContain('aria-hidden="true"');
+      expect(out.replace(/<[^>]+>/g, "")).toBe("");
+      expect(out).not.toContain("<button");
       expect(renderStatus(lang, status({}))).toContain(m["refresh.checkNow"]);
       const ran = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: true, okAt: hourAgo } }));
       for (const part of words(m["status.checked"])) expect(ran).toContain(part);
@@ -366,9 +388,13 @@ for (const lang of ["en", "ar"] as const) {
       expect(renderStatus(lang, status({ lastRun: { at: now, ok: false, okAt: null } }))).toContain(m["status.never"]);
     });
 
-    test("a running check counts its sources on the button, which opens their list", () => {
+    test("a running check counts the company being checked on the button, which opens their list", () => {
+      // One done and the second under way: the second of two (taste review: it read "1 of 2").
       const two = renderStatus(lang, run([{ source: "company:Example Co", state: "done", report: ok }, { source: "company:Sample Health", state: "running" }]));
-      expect(two).toContain(m["refresh.running"].replace("{done}", "1").replace("{total}", "2"));
+      expect(two).toContain(m["refresh.running"].replace("{at}", "2").replace("{total}", "2"));
+      // The first being read is the first of two, and the count never runs past the total.
+      expect(renderStatus(lang, run([{ source: "company:Example Co", state: "running" }, { source: "company:Sample Health", state: "waiting" }]))).toContain(m["refresh.running"].replace("{at}", "1").replace("{total}", "2"));
+      expect(renderStatus(lang, run([{ source: "company:Example Co", state: "done", report: ok }, { source: "company:Sample Health", state: "done", report: ok }]))).toContain(m["refresh.running"].replace("{at}", "2").replace("{total}", "2"));
       expect(two).toContain('data-working=""');
       expect(two).toContain('aria-haspopup="dialog"');
     });

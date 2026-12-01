@@ -14,6 +14,7 @@ import { useLang } from "../lib/i18n.tsx";
 import { useMedia } from "../lib/media.ts";
 import { joinPlaces, placeName } from "../lib/places.ts";
 import { closeGap, leave, snapshot } from "../lib/motion.ts";
+import { postingBlocks, textLang } from "../lib/posting.ts";
 import { groups, keyAction, nextAfter, type Triage } from "../lib/triage.ts";
 import type { MessageKey } from "../messages/en.ts";
 import { OUTLINE, PRIMARY, toaster, useAct } from "./actions.ts";
@@ -36,12 +37,10 @@ const NEW_DOT = "size-2.5 shrink-0 rounded-full bg-new forced-colors:bg-[CanvasT
 // The job pane's inset from the seam and the window's edge, shared by the loaded pane and its skeleton.
 const PANE_INSET = "ps-3 pe-8 pb-10";
 // The band word sits at the row's inline end on one line, in a column as wide as the longest band word in either
-// language, so icons and words line up row to row; under its date line, at the row's start, when the list is narrow
-// or shows alone (ONE_PANE), where the row's inline end is too far from its title to read as one.
-const BAND_PLACE =
-  "flex min-w-32 shrink-0 justify-end text-meta whitespace-nowrap @max-[26rem]/list:min-w-0 @max-[26rem]/list:justify-start max-[64rem]:min-w-0 max-[64rem]:justify-start";
-// The row's layout once the band word moves under the facts.
-const STACKED = "@max-[26rem]/list:flex-col @max-[26rem]/list:items-start max-[64rem]:flex-col max-[64rem]:items-start";
+// language, so icons and words line up row to row. When the list is narrow or shows alone (ONE_PANE) it moves onto the
+// date line, at that line's inline end, so a row keeps three lines (taste review: a fourth line for the band alone).
+const BAND_PLACE = "flex min-w-32 shrink-0 justify-end text-meta whitespace-nowrap @max-[26rem]/list:hidden max-[64rem]:hidden";
+const BAND_ON_DATE = "ms-auto hidden whitespace-nowrap @max-[26rem]/list:inline-flex max-[64rem]:inline-flex";
 // The reading measure of the job's longer text. In em, not ch: ch is a digit's width, so 65ch gave English about 89
 // characters a line. 31em keeps a line near 70 in either page language (posting-measure in shots.ts).
 const MEASURE = "max-w-[31em]";
@@ -216,13 +215,16 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
       />
     ));
   // The rows sit on the page itself, so the job beside them is the one lighter surface. Narrowed below 26rem (a
-  // half-screen window), a row puts its band word under its facts so the title keeps the width.
-  // The refresh status (below 1200px, where the bar has no room for it) and the scoring line head the list column,
-  // so neither runs across the pane's surface; they sit outside `listRef`, so arrow keys there do not move rows.
+  // half-screen window), a row puts its band word on its date line so the title keeps the width.
+  // What scoring and "Less of this" have to say share one muted line heading the list column, each fact with its own
+  // text action (taste review: a sentence and an outlined button repeating it, stacked 130px tall above "New"). It sits
+  // outside `listRef`, so arrow keys there do not move rows, and empty it takes no room.
   const list = (
     <div className="@container/list flex flex-col gap-3">
-      <ScoringLine scoring={status.scoring} besideJob={!onePane} />
-      <LessNudge status={status} />
+      <div data-slot="inbox-line" className="flex flex-wrap items-center gap-x-8 px-1 text-body text-text-muted empty:hidden">
+        <ScoringLine scoring={status.scoring} besideJob={!onePane} />
+        <LessNudge status={status} />
+      </div>
       <div ref={listRef} className="flex flex-col gap-3">
         {[
         { key: "fresh", label: t("inbox.group.fresh"), list: fresh },
@@ -321,6 +323,15 @@ function JobRow({ job, selected, focusable, marksUnscored, onOpen }: { job: Inbo
   const band = job.score?.band;
   const salary = pay(job, t, lang);
   const place = [job.location && placeName(job.location, lang), job.remote ? t("inbox.remote") : null].filter(Boolean) as string[];
+  // Drawn in both places; CSS shows the one that fits the width, so a resize never re-renders the list.
+  const mark = (where: string) =>
+    band ? (
+      <span className={where}>
+        <BandMark band={band} size={16} />
+      </span>
+    ) : (
+      marksUnscored && <span data-slot="not-scored" className={`${where} text-text-muted`}>{t("inbox.notScored")}</span>
+    );
   return (
     <li data-job={job.id} className="relative overflow-hidden border-border not-last:border-b">
       <button
@@ -330,7 +341,7 @@ function JobRow({ job, selected, focusable, marksUnscored, onOpen }: { job: Inbo
         tabIndex={focusable ? 0 : -1}
         aria-current={selected ? "true" : undefined}
         onClick={onOpen}
-        className={`relative flex min-h-22 w-full items-center gap-x-4 gap-y-1 bg-bg px-4 py-3.5 text-start outline-offset-[-2px] select-none hover:bg-hover aria-[current=true]:bg-fill forced-colors:aria-[current=true]:outline-2 ${STACKED}`}
+        className="relative flex min-h-22 w-full items-center gap-x-4 gap-y-1 bg-bg px-4 py-3.5 text-start outline-offset-[-2px] select-none hover:bg-hover aria-[current=true]:bg-fill forced-colors:aria-[current=true]:outline-2"
       >
         <span className="flex w-full min-w-0 flex-1 flex-col gap-1">
           <span className="flex items-start gap-2.5">
@@ -360,15 +371,10 @@ function JobRow({ job, selected, focusable, marksUnscored, onOpen }: { job: Inbo
                 {salary.text}
               </bdi>
             )}
+            {mark(BAND_ON_DATE)}
           </span>
         </span>
-        {band ? (
-          <span className={BAND_PLACE}>
-            <BandMark band={band} size={16} />
-          </span>
-        ) : (
-          marksUnscored && <span data-slot="not-scored" className={`${BAND_PLACE} text-text-muted`}>{t("inbox.notScored")}</span>
-        )}
+        {mark(BAND_PLACE)}
       </button>
     </li>
   );
@@ -465,13 +471,34 @@ function JobDetail({ job, scoring, alone = false, onSave, onSkip }: { job: Inbox
       {detail.data?.description && (
         <section className={`${MEASURE} flex flex-col gap-3`}>
           <h3 className="text-section font-medium">{t("inbox.posting")}</h3>
-          <p dir="auto" data-slot="posting-body" className="text-body leading-(--lh-read) break-words whitespace-pre-line text-text-muted">
-            {detail.data.description}
-          </p>
+          <PostingBody text={detail.data.description} />
         </section>
       )}
       {detail.isError && <p className="text-body text-text-muted">{t("inbox.detail.failed")}</p>}
     </article>
+  );
+}
+
+// The posting in its own language: `lang` from its script, so its line height and face follow the text, not the page
+// (Latin 1.6 inside an Arabic page, Arabic 1.8), and its plain-text lists as real ones with markers drawn at the
+// text's own start edge.
+function PostingBody({ text }: { text: string }) {
+  return (
+    <div dir="auto" lang={textLang(text)} data-slot="posting-body" className="flex flex-col gap-3 text-body leading-(--lh-read) break-words text-text-muted">
+      {postingBlocks(text).map((block, i) =>
+        block.kind === "text" ? (
+          <p key={i} className="whitespace-pre-line">
+            {block.text}
+          </p>
+        ) : (
+          <ul key={i} className="flex list-disc flex-col gap-1 ps-5 marker:text-text-muted">
+            {block.items.map((item, j) => (
+              <li key={j}>{item}</li>
+            ))}
+          </ul>
+        ),
+      )}
+    </div>
   );
 }
 
@@ -611,13 +638,17 @@ function SkeletonJobRows() {
   return (
     <ul aria-hidden="true" data-slot="skeleton-rows" className="border-y border-border">
       {[0, 1, 2, 3].map((i) => (
-        <li key={i} className="flex min-h-22 items-center gap-x-4 gap-y-2.5 border-border px-4 py-3.5 not-last:border-b max-[64rem]:flex-col max-[64rem]:items-start">
+        <li key={i} className="flex min-h-22 items-center gap-x-4 border-border px-4 py-3.5 not-last:border-b">
           <span className="flex w-full flex-1 flex-col gap-2.5">
             <span className={`h-4 w-1/2 ${BONE}`} />
             <span className={`h-3 w-1/3 ${BONE}`} />
-            <span className={`h-3 w-1/4 ${BONE}`} />
+            {/* In one pane the band waits on the date line's inline end, as a loaded row has it. */}
+            <span className="flex items-center justify-between gap-4">
+              <span className={`h-3 w-1/4 ${BONE}`} />
+              <span className={`hidden h-3 w-20 max-[64rem]:block ${BONE}`} />
+            </span>
           </span>
-          <span className="flex items-center gap-1.5">
+          <span className="flex items-center gap-1.5 max-[64rem]:hidden">
             <span className="size-4 rounded-full bg-fill" />
             <span className={`h-3 w-14 ${BONE}`} />
           </span>

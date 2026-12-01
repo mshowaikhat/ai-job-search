@@ -12,6 +12,9 @@ export const PRIMARY = `${ACTION} min-h-10 rounded-control bg-accent-solid px-6 
 // Every secondary action in content (a card's Fix link, Try again or Follow, Suggest, a toast's Undo): outlined with the
 // hairline, so a view keeps its one fill and the fill grey stays for hover, the selected tab and monogram tiles.
 export const OUTLINE = `${ACTION} min-h-10 rounded-control border border-border px-4 text-meta font-medium text-text hover:bg-hover`;
+// An action inside a line of text or a list row: words in the text colour, no edge, underlined on hover. It keeps a
+// 40px target, pulled into the line by its own inline padding so its words sit where the text around them would.
+export const TEXT = `${ACTION} -mx-2 min-h-10 rounded-control px-2 text-body font-medium text-text underline-offset-4 hover:underline`;
 // A button in the floating bar, shaped and weighted like the section links beside it, so the tint marks only the current one.
 export const BAR = `${ACTION} min-h-12 min-w-12 rounded-full px-3 text-body font-medium text-text hover:bg-hover xl:ps-3.5 xl:pe-4.5`;
 // A round control inside a sheet header.

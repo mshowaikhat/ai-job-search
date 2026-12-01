@@ -78,6 +78,19 @@ describe("noise art under the bar", () => {
       expect(banded / marks).toBeLessThan(0.03);
     });
 
+    test(`is a dense texture in its corner that thins out toward its edge (${dir})`, () => {
+      // Under the bar, past the feathered top rows, nearly every cell of the corner carries a mark; halfway along the
+      // reach far fewer do (taste review: a sparse field read as scattered specks, debris rather than texture).
+      const rows = field(rtl);
+      const drawn = (x0: number, y0: number) => {
+        let n = 0;
+        for (let y = y0; y < y0 + 4; y++) for (let x = x0; x < x0 + 16; x++) if (rows[y]![rtl ? x : PW - 1 - x] !== " ") n++;
+        return n / 64;
+      };
+      expect(drawn(0, TOP + 6)).toBeGreaterThan(0.75);
+      expect(drawn(40, TOP + 6)).toBeLessThan(drawn(0, TOP + 6) * 0.75);
+    });
+
     test(`is gone by 40% of the page's height, the rows kept clear of the bar included (${dir})`, () => {
       const rows = field(rtl);
       for (let y = Math.ceil(0.4 * PH); y < PH; y++) expect(rows[y]!.trim()).toBe("");

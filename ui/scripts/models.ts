@@ -13,6 +13,8 @@ import { isInstalled, RUNTIMES, type Runtime } from "../server/scoring/runtimes.
 export interface ModelOption {
   // What goes in the "scoring.model" preference.
   id: string;
+  // What a person reads: the name the runtime gives the model, or one made from Claude Code's alias.
+  name: string;
   free: boolean;
   // What goes in "scoring.effort"; empty when the model takes no effort level.
   efforts: string[];
@@ -23,8 +25,8 @@ export interface ModelOption {
 export function parseOpencodeModels(text: string): ModelOption[] {
   const models: ModelOption[] = [];
   for (const [, id, json] of text.replace(/\r\n/g, "\n").matchAll(/^(\S+\/\S+)\n(\{[\s\S]*?\n\})$/gm)) {
-    const meta = JSON.parse(json!) as { cost?: { input?: number; output?: number }; variants?: Record<string, unknown> };
-    models.push({ id: id!, free: meta.cost?.input === 0 && meta.cost?.output === 0, efforts: Object.keys(meta.variants ?? {}) });
+    const meta = JSON.parse(json!) as { name?: string; cost?: { input?: number; output?: number }; variants?: Record<string, unknown> };
+    models.push({ id: id!, name: meta.name?.trim() || id!, free: meta.cost?.input === 0 && meta.cost?.output === 0, efforts: Object.keys(meta.variants ?? {}) });
   }
   return models;
 }
@@ -40,7 +42,7 @@ export function parseClaudeHelp(text: string): ModelOption[] {
   };
   const aliases = [...option("--model").matchAll(/'([a-z][\w.-]*)'/g)].map((m) => m[1]!);
   const efforts = option("--effort").match(/\(([a-z, ]+)\)/)?.[1]!.split(",").map((e) => e.trim()).filter(Boolean) ?? [];
-  return aliases.map((id) => ({ id, free: false, efforts }));
+  return aliases.map((id) => ({ id, name: `Claude ${id.charAt(0).toUpperCase()}${id.slice(1)}`, free: false, efforts }));
 }
 
 // Bun.spawnSync, not node's: node refuses to start the .cmd shim npm installs opencode as on Windows.

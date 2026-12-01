@@ -7,7 +7,7 @@ import { formatNumber, formatRelative, pluralForm, type Lang } from "../lib/form
 import { useLang } from "../lib/i18n.tsx";
 import { useScrollEdges } from "../lib/media.ts";
 import type { MessageKey } from "../messages/en.ts";
-import { BAR, OUTLINE, PRIMARY, useAct } from "./actions.ts";
+import { BAR, PRIMARY, TEXT, useAct } from "./actions.ts";
 import { Icon } from "./icons.tsx";
 
 type SourceState = "waiting" | "working" | "done" | "failed";
@@ -106,6 +106,10 @@ export function refreshView(status: Status | null, failed: boolean, companies?: 
   return { kind: "idle", last, failed: failedRows, problem, total: ran?.length ?? 0 };
 }
 
+// "Checking N of M" counts the company being checked: with one done and the second under way it is the second of two
+// (taste review: "1 of 2" while the second was being read). Never past the total.
+export const checkingAt = (view: { rows: readonly SourceRow[]; done: number }) => Math.min(view.rows.length, view.done + 1);
+
 // With no company followed and LinkedIn off, there is nothing to check.
 export function hasNoSources(status: Status | null): boolean {
   return status !== null && status.followedCompanies === 0 && !status.linkedin;
@@ -122,17 +126,17 @@ export function lastCheckMissed(status: Status | null): "all" | "some" | null {
   return all ? "all" : "some";
 }
 
-// Whether the bar's source list is open, for the page's own Check all again: the list has one, so the page's hides
-// while it shows (nothing said twice).
-let listOpen = false;
-const openListeners = new Set<() => void>();
-function setListOpen(open: boolean) {
-  if (open === listOpen) return;
-  listOpen = open;
-  for (const l of openListeners) l();
+// How many of the page's own Check all again buttons are on screen. Where the page offers one (the empty Inbox after a
+// failed check), the page owns the action and the bar's list leaves it out; elsewhere the list's footer is the one
+// place to check every company again (nothing said twice, and never nowhere).
+let pageAgain = 0;
+const againListeners = new Set<() => void>();
+function countPageAgain(change: 1 | -1) {
+  pageAgain += change;
+  for (const l of againListeners) l();
 }
-const subscribeOpen = (l: () => void) => (openListeners.add(l), () => void openListeners.delete(l));
-const useListOpen = () => useSyncExternalStore(subscribeOpen, () => listOpen, () => false);
+const subscribeAgain = (l: () => void) => (againListeners.add(l), () => void againListeners.delete(l));
+const usePageAgain = () => useSyncExternalStore(subscribeAgain, () => pageAgain > 0, () => false);
 
 const count = (template: string, values: Record<string, number>, lang: Lang) =>
   Object.entries(values).reduce((out, [k, v]) => out.replace(`{${k}}`, formatNumber(v, lang)), template);
@@ -162,8 +166,6 @@ export function RefreshControl({ status, failed = false }: { status: Status | nu
   const [instant, setInstant] = useState(false);
   const [starting, setStarting] = useState(false);
   const said = useFinishedAnnouncement(status);
-  useEffect(() => setListOpen(open), [open]);
-  useEffect(() => () => setListOpen(false), []);
 
   if (view.kind === "loading") {
     // The button's outline and icon, with a line the height of its words to come: the bar keeps its shape when the
@@ -192,7 +194,7 @@ export function RefreshControl({ status, failed = false }: { status: Status | nu
   // In a half-screen window the label drops "Checked" and shortens the time, so the failure keeps its words.
   const short = last ? formatRelative(last, now, lang, "short") : checked;
   const failures = view.kind === "idle" ? view.failed.length : 0;
-  const label = running ? count(t("refresh.running"), { done: view.done, total: view.rows.length }, lang) : checked;
+  const label = running ? count(t("refresh.running"), { at: checkingAt(view), total: view.rows.length }, lang) : checked;
   const warning = problem ? (failures ? count(t(`refresh.failed.${pluralForm(failures, lang)}`), { n: failures }, lang) : t("refresh.someFailed")) : null;
   // The name says what pressing does, and holds the visible words so speech control finds it by what it shows.
   const name = running || problem ? `${t("refresh.showList")}. ${label}${warning ? `. ${warning}` : ""}` : `${t("refresh.action")}. ${label}`;
@@ -200,8 +202,10 @@ export function RefreshControl({ status, failed = false }: { status: Status | nu
   // The app itself did not answer: the screen offers the one Try again, so the bar keeps its last known time as plain
   // words in the button's outline, with nothing to press (a check would fail the same way). With no check remembered it
   // shows nothing: a bare icon reads as a button disabled for no stated reason, and "Check now" offers what cannot be done.
+  // The slot stays reserved at the loading outline's width, so the bar's group keeps its shape and the gear its place
+  // when the server fails while the bar waits on it.
   if (failed && !status) {
-    if (!last) return null;
+    if (!last) return <span aria-hidden="true" data-slot="refresh-slot" className="flex min-h-12 w-41.5 shrink-0 xl:w-43.5" />;
     return (
       <span data-row data-slot="refresh-status" className="flex min-h-12 min-w-0 items-center gap-2.5 rounded-full px-3 whitespace-nowrap text-text-muted inset-ring inset-ring-border xl:ps-3.5 xl:pe-4.5">
         <Icon name="refresh" size={20} />
@@ -319,12 +323,13 @@ function SourceList({ view, onAgain }: { view: RefreshView; onAgain: () => void 
   const { t, lang } = useLang();
   const act = useAct();
   const queries = useQueryClient();
+  const pageHasAgain = usePageAgain();
   // While a check runs the order is failed, checking, waiting, done: what needs a person comes first, then what is
   // being read, so with sixty companies the list opens on what matters instead of on rows long done (found by the
   // break scenarios). A row moves down as it finishes well.
   const rows = view.kind === "running" ? [...view.rows].sort((a, b) => ORDER[a.state] - ORDER[b.state]) : view.kind === "idle" ? view.failed : [];
   const title =
-    view.kind === "running" ? count(t("refresh.running"), { done: view.done, total: view.rows.length }, lang)
+    view.kind === "running" ? count(t("refresh.running"), { at: checkingAt(view), total: view.rows.length }, lang)
     : view.kind === "idle" && view.total ? count(t("refresh.listDone"), { done: view.total - view.failed.length, total: view.total }, lang)
     : view.kind === "idle" && view.problem ? t("refresh.listFailed")
     : t("refresh.starting");
@@ -367,8 +372,9 @@ function SourceList({ view, onAgain }: { view: RefreshView; onAgain: () => void 
                       {t(s.reason ? REASON[s.reason] : "refresh.source.failed")}
                     </p>
                     {view.kind === "idle" && (
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        {/* A gone page is fixed by a new link, so that comes first, as a button like Try again. */}
+                      <div className="flex flex-wrap items-center gap-x-6">
+                        {/* A gone page is fixed by a new link, so that comes first. Both are text actions, so six failed
+                            rows are not six rows of outlined buttons. */}
                         {s.company && (s.reason === "gone" || s.reason === null) && (
                           <a
                             href="/companies"
@@ -379,7 +385,7 @@ function SourceList({ view, onAgain }: { view: RefreshView; onAgain: () => void 
                               history.pushState(null, "", `/companies${location.search}`);
                               dispatchEvent(new PopStateEvent("popstate"));
                             }}
-                            className={OUTLINE}
+                            className={TEXT}
                           >
                             {t("companies.fixLink")}
                           </a>
@@ -388,7 +394,7 @@ function SourceList({ view, onAgain }: { view: RefreshView; onAgain: () => void 
                           data-action="source-retry"
                           onClick={() => act(() => quietWhenListed(queries, () => runRefresh(s.company ?? undefined)))}
                           pendingAnnouncement={t("action.pending")}
-                          className={OUTLINE}
+                          className={TEXT}
                         >
                           {t("state.retry")}
                         </Button>
@@ -401,7 +407,7 @@ function SourceList({ view, onAgain }: { view: RefreshView; onAgain: () => void 
           })}
         </ul>
       )}
-      {(view.kind === "idle" || view.kind === "unknown") && (
+      {(view.kind === "idle" || view.kind === "unknown") && !pageHasAgain && (
         <div className="shrink-0 border-t border-border p-3">
           <Button data-action="refresh-again" onClick={async () => onAgain()} className={`${PRIMARY} w-full`}>
             {t("refresh.again")}
@@ -413,19 +419,21 @@ function SourceList({ view, onAgain }: { view: RefreshView; onAgain: () => void 
 }
 
 // The Inbox's own first step when nothing was ever checked, or checking again after a check that missed companies:
-// the same action, filled.
-// While the bar's source list is open it is the one place to check again, so this button keeps its place, unseen.
+// the same action, filled. While it is on screen the page owns the action, so the bar's list leaves its own out.
 export function RefreshButton({ running = false, label }: { running?: boolean; label?: string }) {
   const { t } = useLang();
   const act = useAct();
-  const covered = useListOpen();
+  useEffect(() => {
+    countPageAgain(1);
+    return () => countPageAgain(-1);
+  }, []);
   return (
     <Button
       data-action="refresh-first"
       data-working={running ? "" : undefined}
       onClick={() => act(runRefresh)}
       pendingAnnouncement={t("action.pending")}
-      className={`whitespace-nowrap data-pending:opacity-100 ${PRIMARY} ${covered ? "invisible" : ""}`}
+      className={`whitespace-nowrap data-pending:opacity-100 ${PRIMARY}`}
     >
       <SpinningIcon size={20} />
       <span>{label ?? t("inbox.refresh")}</span>

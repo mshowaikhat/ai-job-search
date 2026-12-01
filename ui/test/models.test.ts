@@ -5,11 +5,11 @@ import { parseClaudeHelp, parseOpencodeModels } from "../scripts/models.ts";
 
 const fixture = (name: string) => readFileSync(join(import.meta.dir, "fixtures", "models", name), "utf8");
 
-test("opencode models are listed with their price and the effort levels they take", () => {
+test("opencode models are listed with their names, their price and the effort levels they take", () => {
   expect(parseOpencodeModels(fixture("opencode-models-verbose.txt"))).toEqual([
-    { id: "opencode/beam-free", free: true, efforts: ["low", "medium", "high", "xhigh", "max"] },
-    { id: "opencode/big-pickle", free: true, efforts: [] },
-    { id: "google-vertex/claude-sonnet-5-5@default", free: false, efforts: ["low", "medium", "high", "xhigh", "max"] },
+    { id: "opencode/beam-free", name: "Beam Free", free: true, efforts: ["low", "medium", "high", "xhigh", "max"] },
+    { id: "opencode/big-pickle", name: "Big Pickle", free: true, efforts: [] },
+    { id: "google-vertex/claude-sonnet-5-5@default", name: "Claude Sonnet 5.5", free: false, efforts: ["low", "medium", "high", "xhigh", "max"] },
   ]);
 });
 
@@ -18,12 +18,12 @@ test("Windows line endings do not hide any opencode model", () => {
   expect(parseOpencodeModels(crlf).map((m) => m.id)).toHaveLength(3);
 });
 
-test("Claude's aliases and effort levels come from its help, and none is free", () => {
+test("Claude's aliases, named for people, and effort levels come from its help, and none is free", () => {
   const efforts = ["low", "medium", "high", "xhigh", "max"];
   expect(parseClaudeHelp(fixture("claude-help.txt"))).toEqual([
-    { id: "fable", free: false, efforts },
-    { id: "opus", free: false, efforts },
-    { id: "sonnet", free: false, efforts },
+    { id: "fable", name: "Claude Fable", free: false, efforts },
+    { id: "opus", name: "Claude Opus", free: false, efforts },
+    { id: "sonnet", name: "Claude Sonnet", free: false, efforts },
   ]);
 });
 

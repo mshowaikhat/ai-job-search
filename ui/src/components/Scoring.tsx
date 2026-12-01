@@ -3,7 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { startScoring, type ScoringProblem, type Status } from "../lib/api.ts";
 import { formatNumber, pluralForm } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
-import { OUTLINE, useAct } from "./actions.ts";
+import { OUTLINE, TEXT, useAct } from "./actions.ts";
 import { Icon } from "./icons.tsx";
 import { SpinningIcon } from "./Refresh.tsx";
 
@@ -24,26 +24,26 @@ export function scoringView(scoring: Status["scoring"]): ScoringView {
   return { kind: "waiting", jobs: waiting };
 }
 
-// One line of text over the Inbox list, never a card: what scoring is doing, or why it is not, and the one next step.
-// With a job open beside the list (`besideJob`), that job's own "Not scored yet" carries Set up scoring, so the list
-// does not say it a second time (taste review: nothing said twice).
+// What scoring is doing, or why it is not, and the one next step, as one part of the Inbox's status line (`inbox-line`
+// in Inbox.tsx): muted words with a text action that never repeats them. With a job open beside the list
+// (`besideJob`), that job's own "Not scored yet" carries Set up scoring, so the line does not say it a second time.
 export function ScoringLine({ scoring, besideJob = false }: { scoring: Status["scoring"]; besideJob?: boolean }) {
   const { t, lang } = useLang();
   const act = useAct();
   const view = scoringView(scoring);
   if (view.kind === "none" || (view.kind === "not_chosen" && besideJob)) return null;
   const n = (count: number) => formatNumber(count, lang);
-  const counted = (key: "scoring.running" | "scoring.start", count: number) =>
+  const counted = (key: "scoring.running" | "scoring.unscored", count: number) =>
     t(`${key}.${pluralForm(count, lang)}`).replace("{n}", n(count));
   const score = (label: string) => (
-    <Button data-row data-action="score" onClick={() => act(startScoring)} pendingAnnouncement={t("action.pending")} className={OUTLINE}>
+    <Button data-action="score" onClick={() => act(startScoring)} pendingAnnouncement={t("action.pending")} className={TEXT}>
       {label}
     </Button>
   );
 
   let line: ReactNode = null;
   let action: ReactNode = null;
-  let tone = "text-text";
+  let tone = "";
   // What a screen reader hears: one sentence per state, not every "read N of M" tick.
   let said = "";
   switch (view.kind) {
@@ -55,16 +55,17 @@ export function ScoringLine({ scoring, besideJob = false }: { scoring: Status["s
             <SpinningIcon size={20} />
           </span>
           <span>{counted("scoring.running", view.jobs)}</span>
-          <span className="text-text-muted">{view.read ? t("scoring.read").replace("{read}", n(view.read)).replace("{n}", n(view.jobs)) : t("scoring.starting")}</span>
+          <span>{view.read ? t("scoring.read").replace("{read}", n(view.read)).replace("{n}", n(view.jobs)) : t("scoring.starting")}</span>
         </>
       );
       break;
-    // Waiting, or with nothing set up to score, the one button says it all; a line beside it would say it twice.
     case "not_chosen":
-      action = <ChooseAi label={t("scoring.choose")} />;
+      line = <span>{counted("scoring.unscored", scoring.waiting)}</span>;
+      action = <ChooseAi label={t("scoring.choose")} look={TEXT} />;
       break;
     case "waiting":
-      action = score(counted("scoring.start", view.jobs));
+      line = <span>{counted("scoring.unscored", view.jobs)}</span>;
+      action = score(t("scoring.scoreNow"));
       break;
     case "problem":
       tone = "text-danger-text";
@@ -75,17 +76,17 @@ export function ScoringLine({ scoring, besideJob = false }: { scoring: Status["s
           <span>{said}</span>
         </>
       );
-      action = view.problem === "not_installed" ? <ChooseAi label={t("scoring.fix")} /> : score(t("scoring.retry"));
+      action = view.problem === "not_installed" ? <ChooseAi label={t("scoring.fix")} look={TEXT} /> : score(t("scoring.retry"));
       break;
   }
   return (
-    <div data-slot="scoring-status" data-state={view.kind} className="flex flex-wrap items-center gap-x-5 gap-y-2 px-1">
+    <p data-slot="scoring-status" data-state={view.kind} className="inline-flex min-h-10 flex-wrap items-center gap-x-4">
       <span aria-live="polite" className="sr-only">
         {said}
       </span>
-      {line && <p className={`flex min-h-10 flex-wrap items-center gap-x-2.5 text-body ${tone}`}>{line}</p>}
+      <span className={`inline-flex flex-wrap items-center gap-x-2.5 text-pretty ${tone}`}>{line}</span>
       {action}
-    </div>
+    </p>
   );
 }
 

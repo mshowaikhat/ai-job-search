@@ -203,6 +203,9 @@ function Scoring({ view }: { view: SettingsView }) {
   const changed = !saved || saved.runtime !== runtime || saved.model !== model || (saved.effort ?? null) !== (needsEffort ? effort : null);
   const runtimeName = runtime ? RUNTIME_NAMES[runtime] : "";
   const modelLabel = useId();
+  const whyId = useId();
+  // Why Save waits, once there are models to pick from.
+  const why: MessageKey | null = !models.data?.models.length ? null : !picked ? "settings.scoring.needModel" : needsEffort && !whole ? "settings.scoring.needEffort" : null;
 
   let list: ReactNode = null;
   if (runtime && models.isPending) {
@@ -262,10 +265,17 @@ function Scoring({ view }: { view: SettingsView }) {
         </Row>
       )}
       {runtime && (
-        <li className="flex justify-end px-4 py-3">
+        // Save waits on a choice, so the line beside it says which one; never an unavailable button with no reason.
+        <li data-row className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 px-4 py-3">
+          {why && (
+            <p id={whyId} data-slot="save-why" className="text-meta text-text-muted">
+              {t(why)}
+            </p>
+          )}
           <Button
             data-action="scoring-save"
             disabled={!whole || !changed || save.state.kind === "saving"}
+            aria-describedby={why ? whyId : undefined}
             focusableWhenDisabled
             onClick={() => save.save({ scoring: { runtime, model: model!, effort: needsEffort ? effort : null } })}
             className={`${PRIMARY} ${WAITING}`}
@@ -280,9 +290,12 @@ function Scoring({ view }: { view: SettingsView }) {
 
 const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 
-// The runtime's models, one radio each, free ones marked in words beside the name. A long list scrolls inside itself.
+// The runtime's models, one radio each, by the name a person reads (DESIGN: no IDs), free ones marked in words beside
+// it. Only where two models share a name does the runtime's id follow, muted, on a line of its own, as the one thing
+// that tells them apart. A long list scrolls inside itself.
 function ModelList({ models, value, labelledBy, onChange }: { models: ModelOption[]; value: string | null; labelledBy: string; onChange: (id: string) => void }) {
   const { t } = useLang();
+  const shared = new Set(models.filter((m, i) => models.findIndex((o) => o.name === m.name) !== i).map((m) => m.name));
   return (
     <RadioGroup<string>
       value={value}
@@ -292,14 +305,21 @@ function ModelList({ models, value, labelledBy, onChange }: { models: ModelOptio
     >
       {models.map((m) => (
         <label key={m.id} data-model={m.id} className="flex min-h-10 cursor-pointer items-center gap-3 rounded-control px-2 text-body hover:bg-hover">
-          <Radio value={m.id} aria-label={m.free ? `${m.id}, ${t("settings.scoring.free")}` : m.id} className="group inline-flex size-6 shrink-0 items-center justify-center rounded-full">
+          <Radio value={m.id} aria-label={[m.name, shared.has(m.name) ? m.id : null, m.free ? t("settings.scoring.free") : null].filter(Boolean).join(", ")} className="group inline-flex size-6 shrink-0 items-center justify-center rounded-full">
             <span className="inline-flex size-5.5 items-center justify-center rounded-full border-2 border-border-strong group-data-checked:border-accent-solid">
               <RadioIndicator className="size-2.5 rounded-full bg-accent-solid" />
             </span>
           </Radio>
-          <bdi dir="ltr" className="min-w-0 break-all">
-            {m.id}
-          </bdi>
+          <span className="flex min-w-0 flex-col py-1.5">
+            <bdi dir="auto" data-slot="model-name" className="min-w-0 break-words">
+              {m.name}
+            </bdi>
+            {shared.has(m.name) && (
+              <bdi dir="ltr" data-slot="model-id" className="min-w-0 text-meta break-all text-text-muted">
+                {m.id}
+              </bdi>
+            )}
+          </span>
           {m.free && (
             <span data-slot="free" className="shrink-0 rounded-full bg-fill px-2.5 py-0.5 text-label font-medium text-text-muted">
               {t("settings.scoring.free")}

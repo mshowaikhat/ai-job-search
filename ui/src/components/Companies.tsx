@@ -25,8 +25,10 @@ const HEADING = "text-section font-medium";
 // grid stretches them), so the grid reads as rows, not masonry; inside, the status sits under the name and the action,
 // when there is one, keeps to the bottom edge.
 const GRID = "grid gap-4 md:grid-cols-2 xl:grid-cols-3";
-// Suggested companies (owner pick F2): a row of smaller, quieter cards, four across at 1440 and two at 720.
-const SUGGEST_GRID = "grid gap-3 grid-cols-2 xl:grid-cols-4";
+// Suggested companies (owner pick F2): a row of smaller, quieter cards, two at 720. Three across at 1440, not four: at
+// four a card left a name about 130px, so long names were cut to "Kingdom Adva…" (taste review); at three a name
+// keeps two whole lines and sector and city keep one.
+const SUGGEST_GRID = "grid gap-3 grid-cols-2 xl:grid-cols-3";
 
 type Health = Followed["health"];
 // What a card shows about how a company is being read. `checking` is a check of it under way right now.
@@ -485,7 +487,7 @@ function Suggested({ auto }: { auto: boolean }) {
           </Button>
         </div>
       )}
-      {suggestions.isFetching && !list && <SkeletonCards count={4} small />}
+      {suggestions.isFetching && !list && <SkeletonCards count={3} small />}
       {list?.length === 0 && <p className="px-1 text-text-muted">{t("companies.suggest.none")}</p>}
       {/* The list is on the page before it has cards, so a screen reader hears them arrive. */}
       <ul aria-live="polite" data-slot="suggestions" className={list?.length ? SUGGEST_GRID : ""}>
@@ -500,24 +502,26 @@ function Suggested({ auto }: { auto: boolean }) {
 function SuggestionCard({ suggestion: s, followed, onFollow }: { suggestion: CompanySuggestion; followed: boolean; onFollow: () => Promise<void> }) {
   const { t } = useLang();
   const id = useId();
-  // One line for the name, then an ellipsis (the full name on hover), so every card in the row has the same shape; under
-  // it what the company does and where, each its own element, only where the seed knows them, always whole: they wrap
-  // to a second line rather than cut the city short. Cards with neither keep the name alone, centred on the tile.
+  // The name takes up to two lines (taste review: a name cut to "Kingdom Adva…" cannot be acted on); under it
+  // what the company does and where, each its own element, on one line, only where the seed knows them. Cards in a row
+  // share its height (the grid stretches them) and centre their content, so a one-line card sits level with a
+  // two-line one. Cards with neither fact keep the name alone, centred on the tile.
   const facts = [s.sector && t(`companies.sector.${s.sector}`), s.city && t(`companies.city.${s.city}`)].filter((f): f is string => !!f);
   return (
     <li data-row data-slot="suggestion" className={`${CARD} flex items-center gap-3 p-3`}>
       <Monogram name={s.name} small />
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* The clamped element takes the name's own direction, so its ellipsis lands at the end the name reads to (a
-            Latin name in an Arabic page is cut at its right). As a flex item no wider than its text, it still sits at the
-            page's start edge beside the tile (start-edge in shots.ts). */}
+        {/* The name keeps its own direction, so the ellipsis ending a longer name's second line lands at the end it
+            reads to (a Latin name in an Arabic page is cut at its right). Its lines align to the page's start edge, not
+            its own (match-parent), so a wrapped name in the other script still sits beside the tile (start-edge in
+            shots.ts). */}
         <span className="flex min-w-0">
-          <bdi id={`${id}-name`} dir="auto" title={s.name} className="min-w-0 truncate text-body leading-(--lh-name) font-medium">
+          <bdi id={`${id}-name`} dir="auto" title={s.name} className="line-clamp-2 min-w-0 text-body leading-(--lh-name) font-medium break-words [text-align:match-parent]">
             {s.name}
           </bdi>
         </span>
         {facts.length > 0 && (
-          <span data-slot="sector" className="flex flex-wrap gap-x-2.5 text-meta text-text-muted">
+          <span data-slot="sector" className="flex gap-x-2.5 text-meta whitespace-nowrap text-text-muted">
             {facts.map((f) => (
               <span key={f}>{f}</span>
             ))}

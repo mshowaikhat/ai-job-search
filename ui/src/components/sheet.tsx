@@ -13,18 +13,19 @@ export const WAITING = "data-disabled:bg-fill data-disabled:text-text-muted data
 // the dialog.
 export const SUBMIT = "self-end";
 
-// The glass sheet a dialog sits in, centred in the window. It takes the hairline colour for its rim and the dialog's
+// The glass sheet a dialog sits in, centred in the window, over a scrim dark enough that the cards behind it cannot be
+// read (taste review: they could). Its rim is the hairline in light and a brighter line in dark, with the dialog's
 // own shadow, so in dark, over the dimmed cards, it still has an edge and stands above them. `finalFocus` is where focus
 // goes on close when the control that opened it is gone.
 export function SheetFrame({ title, initialFocus, finalFocus, children }: { title: string; initialFocus?: string; finalFocus?: () => HTMLElement | null; children: ReactNode }) {
   const { t } = useLang();
   return (
     <>
-      <DialogBackdrop className="dialog-backdrop" />
+      <DialogBackdrop data-surface="scrim" className="dialog-backdrop" />
       <DialogContent initialFocus={initialFocus} finalFocus={finalFocus} className="dialog-sheet data-[presentation=dialog]:w-[min(26rem,calc(100vw-2rem))]">
         <div
           data-surface="sheet"
-          className="glass flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-group text-start text-text [--color-glass:var(--color-glass-sheet)] [--color-glass-rim:var(--color-border)] [--shadow-float:var(--shadow-dialog)]"
+          className="glass flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-group text-start text-text [--color-glass:var(--color-glass-sheet)] [--color-glass-rim:var(--color-sheet-rim)] [--shadow-float:var(--shadow-dialog)]"
         >
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-5">
             <div data-surface="sheet" data-progressive="sheet" aria-hidden="true" className="progressive-sheet pointer-events-none sticky top-0 z-1 -mx-5 -mb-5 h-5" />

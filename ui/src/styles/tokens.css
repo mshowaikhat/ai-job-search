@@ -58,9 +58,12 @@
   --light-text-a10: oklch(0.2046 0 0 / 0.1);
   --dark-text-a8: oklch(0.9461 0 0 / 0.08);
   --dark-text-a16: oklch(0.9461 0 0 / 0.16);
-  --shade-a32: oklch(0.2046 0 0 / 0.32);
+  --shade-a40: oklch(0.2046 0 0 / 0.4);
+  --shade-a72: oklch(0.2046 0 0 / 0.72);
   --shade-a8: oklch(0.2046 0 0 / 0.08);
-  --black-a55: oklch(0 0 0 / 0.55);
+  --black-a70: oklch(0 0 0 / 0.7);
+  --black-a85: oklch(0 0 0 / 0.85);
+  --white-a20: oklch(1 0 0 / 0.2);
   --night-a90: oklch(0.1776 0 0 / 0.9);
   --night-a62: oklch(0.1776 0 0 / 0.62);
   --page-a50: oklch(0.9851 0 0 / 0.5);
@@ -86,6 +89,17 @@
   --lh-head: 1.2;
   --lh-row: 1.3;
   /* A row's name that may wrap to three lines needs more room than a one-line row. */
+  --lh-name: 1.4;
+}
+
+/* Latin text marked as such inside an Arabic page (a posting in English) takes Latin sizes back: the Arabic values
+   below would otherwise reach it by inheritance. */
+:lang(en) {
+  --ar-scale: 1;
+  --lh-body: 1.5;
+  --lh-read: 1.6;
+  --lh-head: 1.2;
+  --lh-row: 1.3;
   --lh-name: 1.4;
 }
 
@@ -140,7 +154,9 @@
   --color-glass-edge: var(--white-a75);
   --color-glass-rim: var(--shade-a8);
   --color-lens: var(--white-a92);
-  --color-scrim: var(--shade-a32);
+  --color-scrim: var(--shade-a40);
+  --color-scrim-solid: var(--shade-a72);
+  --color-sheet-rim: var(--light-line);
   --color-veil: var(--page-a50);
 
   --shadow-*: initial;
@@ -231,7 +247,9 @@
   --color-glass-edge: var(--white-a14);
   --color-glass-rim: var(--white-a7);
   --color-lens: var(--white-a10);
-  --color-scrim: var(--black-a55);
+  --color-scrim: var(--black-a70);
+  --color-scrim-solid: var(--black-a85);
+  --color-sheet-rim: var(--white-a20);
   --color-veil: var(--black-a45);
 
   --shadow-float: 0 1px 2px oklch(0 0 0 / 0.4), 0 8px 24px oklch(0 0 0 / 0.3);
