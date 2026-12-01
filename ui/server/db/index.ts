@@ -252,7 +252,7 @@ export function answerDuplicate(store: Store, [x, y]: Pair, answer: DuplicateAns
       .get(a, b, b, a);
     if (before === "same" && merge) return { answer: "same", ...merge };
     if (before === "different") return { answer: "different" };
-    if (mergedIds(store, [a, b]).length) throw new PairRefused("one of these jobs was already merged into another");
+    if (isMerged(store, a) || isMerged(store, b)) throw new PairRefused("one of these jobs was already merged into another");
     const jobs = [getJob(store, a), getJob(store, b)];
     if (!jobs[0] || !jobs[1]) throw new PairRefused(`no job ${jobs[0] ? b : a}`);
     db.query(
@@ -268,9 +268,7 @@ export function answerDuplicate(store: Store, [x, y]: Pair, answer: DuplicateAns
   })();
 }
 
-function mergedIds({ db }: Store, ids: readonly string[]): string[] {
-  return ids.filter((id) => db.query("SELECT 1 FROM merged_jobs WHERE job_id = ?").get(id) !== null);
-}
+const isMerged = ({ db }: Store, id: string): boolean => db.query("SELECT 1 FROM merged_jobs WHERE job_id = ?").get(id) !== null;
 
 // Pairs waiting for the user's "Same job?" answer. A pair with a job merged since it was queued is left out: the
 // next refresh pairs the job it was merged into instead, if they still look alike.
