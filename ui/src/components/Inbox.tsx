@@ -12,6 +12,7 @@ import {
 import { currencySymbol, formatDayAgo, formatNumber } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useMedia } from "../lib/media.ts";
+import { joinPlaces, placeName } from "../lib/places.ts";
 import { closeGap, leave, snapshot } from "../lib/motion.ts";
 import { groups, keyAction, nextAfter, type Triage } from "../lib/triage.ts";
 import type { MessageKey } from "../messages/en.ts";
@@ -309,7 +310,7 @@ function JobRow({ job, selected, focusable, marksUnscored, onOpen }: { job: Inbo
   const { t, lang } = useLang();
   const band = job.score?.band;
   const salary = pay(job, t, lang);
-  const place = [job.location, job.remote ? t("inbox.remote") : null].filter(Boolean) as string[];
+  const place = [job.location && placeName(job.location, lang), job.remote ? t("inbox.remote") : null].filter(Boolean) as string[];
   return (
     <li data-job={job.id} className="relative overflow-hidden border-border not-last:border-b">
       <button
@@ -384,7 +385,9 @@ function JobDetail({ job, alone = false, onSave, onSkip }: { job: InboxJob; alon
   const salary = pay(job, t, lang);
   const facts: [string, ReactNode][] = [
     [t("inbox.salary"), salary ? <bdi dir={salary.own ? "auto" : undefined}>{salary.text}</bdi> : t("inbox.salaryNotStated")],
-    ...(job.location || job.remote ? [[t("inbox.where"), <bdi key="where">{[job.location, job.remote ? t("inbox.remote") : null].filter(Boolean).join(", ")}</bdi>] as [string, ReactNode]] : []),
+    ...(job.location || job.remote
+      ? [[t("inbox.where"), <bdi key="where">{joinPlaces([job.location && placeName(job.location, lang), job.remote ? t("inbox.remote") : null].filter(Boolean) as string[], lang)}</bdi>] as [string, ReactNode]]
+      : []),
   ];
   return (
     <article aria-labelledby="job-title" data-slot="job-detail" className={`flex flex-col gap-6 ${alone ? "px-1 pb-10" : `max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain ${PANE_INSET}`}`}>
