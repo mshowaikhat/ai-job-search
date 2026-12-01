@@ -271,10 +271,10 @@ function useChangeRule() {
 
 // A row that leaves its list takes focus with it; focus moves to what is left to review, or the next section.
 function refocus() {
-  requestAnimationFrame(() => {
-    const next = document.querySelector<HTMLElement>('[data-rules="proposed"] [data-action="approve"], #rules-approved, #rules-rejected');
-    next?.focus();
-  });
+  // Two frames, so the list has re-rendered without the row first.
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-rules="proposed"] [data-action="approve"], #rules-approved, #rules-rejected')?.focus()),
+  );
 }
 
 function Rules({ rules }: { rules: Rule[] }) {
