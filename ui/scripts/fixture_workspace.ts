@@ -100,7 +100,7 @@ function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang) {
     if (j.seen) markSeen(store, id);
     if (j.score) {
       const { score, reasons, gaps, summary } = j.score;
-      scored.push({ jobId: id, aiScore: score, score, reasons: reasons.map((r) => r[lang]), gaps: gaps.map((g) => g[lang]), summary: summary[lang], lang, guard: "clean" });
+      scored.push({ jobId: id, aiScore: score, reasons: reasons.map((r) => r[lang]), gaps: gaps.map((g) => g[lang]), summary: summary[lang], lang, guard: "clean" });
     }
   });
   if (scored.length) {
@@ -237,5 +237,11 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     nextRun: async () => FIXTURE_NEXT_RUN,
     // Never a paid runtime: every waiting job is reported unscored.
     score: async () => ({ runtime: null, report: { outcome: "error", error: "no scoring in fixtures" } }),
+    // Never a model: no skip pattern is found.
+    propose: async () => [],
+    // Never a model: no translation is made.
+    translate: async () => {
+      throw new Error("no translation in fixtures");
+    },
   };
 }

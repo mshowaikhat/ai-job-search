@@ -360,7 +360,7 @@ test("the Inbox lists new jobs that passed the filters, the latest check's first
   setFilterResult(store, getJob(store, upsertJob(store, fixtureJob(3)).id)!.id, { failed: ["location"], labels: [] });
   setFilterResult(store, upsertJob(store, fixtureJob(2)).id, { failed: [], labels: ["salary_not_stated"] });
   const run = startScoreRun(store, { runtime: "claude", model: "m", effort: null, lang: "en", jobs: 1 });
-  saveScores(store, run, [{ jobId: upsertJob(store, fixtureJob(1)).id, aiScore: 80, score: 80, reasons: ["SQL"], gaps: [], summary: "Fits", lang: "en", guard: "clean" }]);
+  saveScores(store, run, [{ jobId: upsertJob(store, fixtureJob(1)).id, aiScore: 80, reasons: ["SQL"], gaps: [], summary: "Fits", lang: "en", guard: "clean" }]);
   store.db.close();
 
   const list = (await json<InboxJob[]>("/inbox")).body;

@@ -1,5 +1,6 @@
 // Duplicate detection. Certain duplicates merge automatically; likely ones are
 // put to the user once, and the answer is kept in duplicate_pairs.
+import { createHash } from "node:crypto";
 import type { Job } from "./db/index.ts";
 import { isArabic, nameKey, places, tokens } from "./text.ts";
 
@@ -152,4 +153,18 @@ export function likelyDuplicates(jobs: readonly DedupJob[], aliases: readonly Co
     }
   }
   return pairs.sort(([a1, b1], [a2, b2]) => (a1 === a2 ? (b1 < b2 ? -1 : 1) : a1 < a2 ? -1 : 1));
+}
+
+// A pair's name in a URL. Job ids hold ":" and "/", so the pair is named by a hash of its two ids.
+export const pairId = ([a, b]: Pair): string => createHash("sha256").update(`${a}\n${b}`).digest("hex").slice(0, 16);
+
+export type KeepCandidate = Pick<Job, "id" | "description" | "firstSeen">;
+
+// The job a "Same job?" answer keeps: the one with the most complete posting, which is the longer posting text;
+// on a tie the one first seen earliest, then the lower id so the choice never depends on order.
+export function keeper(x: KeepCandidate, y: KeepCandidate): string {
+  const size = (j: KeepCandidate) => j.description?.trim().length ?? 0;
+  if (size(x) !== size(y)) return size(x) > size(y) ? x.id : y.id;
+  if (x.firstSeen !== y.firstSeen) return x.firstSeen < y.firstSeen ? x.id : y.id;
+  return x.id < y.id ? x.id : y.id;
 }

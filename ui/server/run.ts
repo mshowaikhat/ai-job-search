@@ -4,11 +4,12 @@ import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { companyMatcher, isFollowed, loadCompanies, type Company, type CompanyList } from "./companies.ts";
-import { companyJobs, open, unscoredJobs, type Store } from "./db/index.ts";
+import { addProposals, companyJobs, listRules, open, unreviewedSkips, unscoredJobs, type Store } from "./db/index.ts";
 import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
 import { discover, type DiscoverStart, type Discovery } from "./discover/discover.ts";
 import { climb, systemRunner, type ClimbOptions, type Runner } from "./fetch/ladder.ts";
+import { checkProposals, type Proposer, type Rule } from "./less.ts";
 import { LINKEDIN, linkedinSource } from "./linkedin.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import type { Source } from "./refresh.ts";
@@ -121,6 +122,29 @@ export function scoringProblem(error: string): ScoringProblem {
   if (/is not installed/.test(error)) return "not_installed";
   if (/to retry the model provider|\b429\b|rate.?limit|quota|usage limit|free usage|insufficient|credit balance|max.?budget/i.test(error)) return "limit";
   return "failed";
+}
+
+export type ProposeOutcome =
+  | { outcome: "not_chosen" }
+  | { outcome: "nothing" }
+  | { outcome: "error"; error: string }
+  // `dropped` names the AI's proposals that failed checkProposals, and why.
+  | { outcome: "ok"; proposed: Rule[]; reviewed: number; dropped: string[] };
+
+// Turns the skips the AI has not reviewed yet into proposed "Less of this" rules, with the AI the user chose for
+// scoring. With no choice it does nothing; no AI is ever picked for the user. The skips count as reviewed only when
+// the proposals are stored, so a failed run leaves the nudge in place.
+export async function proposeRules(store: Store, choice: ScoringChoice | null, propose: Proposer): Promise<ProposeOutcome> {
+  if (choice === null) return { outcome: "not_chosen" };
+  const skips = unreviewedSkips(store);
+  if (skips.length === 0) return { outcome: "nothing" };
+  const existing = listRules(store).map(({ phrase, state }) => ({ phrase, state }));
+  try {
+    const { proposals, dropped } = checkProposals(await propose({ skips, existing }, choice), skips);
+    return { outcome: "ok", proposed: addProposals(store, proposals, skips.map((s) => s.jobId)), reviewed: skips.length, dropped };
+  } catch (err) {
+    return { outcome: "error", error: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 // After a refresh, by the same rule for the CLI and the UI: the AI scores the

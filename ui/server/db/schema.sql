@@ -38,7 +38,6 @@ CREATE TABLE IF NOT EXISTS jobs (
   employment_type TEXT CHECK (employment_type IN ('full_time', 'part_time', 'contract', 'freelance')),
   description TEXT,
   summary TEXT,
-  translation TEXT,
   first_seen TEXT NOT NULL,
   last_seen TEXT NOT NULL,
   CHECK (salary_min IS NULL OR salary_max IS NULL OR salary_min <= salary_max)
@@ -89,12 +88,38 @@ CREATE TABLE IF NOT EXISTS status_history (
 );
 CREATE INDEX IF NOT EXISTS status_history_job ON status_history(job_id);
 
-CREATE TABLE IF NOT EXISTS rules (
+-- The first draft of rules, which no code ever wrote; less_rules replaces it.
+DROP TABLE IF EXISTS rules;
+
+-- "Less of this" rules (ui/server/less.ts). The AI proposes a rule from the
+-- user's skips; the user approves, edits or rejects it. An approved, enabled
+-- rule lowers the score of every job its match covers, by its strength; it
+-- never hides one. match is a JSON object of field to terms; reasons is the
+-- JSON list of skip reasons it came from.
+CREATE TABLE IF NOT EXISTS less_rules (
   id INTEGER PRIMARY KEY,
-  status TEXT NOT NULL CHECK (status IN ('proposed', 'approved', 'rejected')),
-  text TEXT NOT NULL,
-  reason TEXT,
-  created_at TEXT NOT NULL
+  phrase TEXT NOT NULL CHECK (length(trim(phrase)) > 0),
+  match TEXT NOT NULL CHECK (json_valid(match)),
+  reasons TEXT NOT NULL CHECK (json_valid(reasons)),
+  state TEXT NOT NULL CHECK (state IN ('proposed', 'approved', 'rejected')),
+  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  strength TEXT NOT NULL CHECK (strength IN ('low', 'medium', 'high')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- The skipped jobs a rule came from: its source line.
+CREATE TABLE IF NOT EXISTS less_rule_sources (
+  rule_id INTEGER NOT NULL REFERENCES less_rules(id) ON DELETE CASCADE,
+  job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  PRIMARY KEY (rule_id, job_id)
+);
+
+-- Skips the AI has already turned into proposals. A skipped job without a row
+-- counts toward the nudge. The row goes when the job leaves `skipped`.
+CREATE TABLE IF NOT EXISTS reviewed_skips (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  reviewed_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS notes (
@@ -136,6 +161,29 @@ CREATE TABLE IF NOT EXISTS company_sources (
   trail TEXT NOT NULL CHECK (json_valid(trail)),
   CHECK ((kind = 'reader') = (board IS NOT NULL AND vendor IS NOT NULL)),
   CHECK ((kind = 'none') = (url IS NULL))
+);
+
+-- The posting translated on demand into one UI language. source_hash is the
+-- SHA-256 of the description it was made from: a row whose hash is not the
+-- current description's is stale and never served, so a changed posting is
+-- translated again.
+CREATE TABLE IF NOT EXISTS job_translations (
+  job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  lang TEXT NOT NULL CHECK (lang IN ('en', 'ar')),
+  source_hash TEXT NOT NULL,
+  text TEXT NOT NULL CHECK (length(trim(text)) > 0),
+  translated_at TEXT NOT NULL,
+  PRIMARY KEY (job_id, lang)
+);
+
+-- A job the user said is the same as another ("Same job?"). It stays in jobs
+-- with its status and history; it is only left out of the Inbox, scoring and
+-- duplicate detection, which show the job it was merged into.
+CREATE TABLE IF NOT EXISTS merged_jobs (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  into_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  merged_at TEXT NOT NULL,
+  CHECK (job_id <> into_id)
 );
 
 -- answer is NULL while the pair waits for the user's "Same job?" answer.

@@ -3,13 +3,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  getJob, getScore, getStatus, open, saveScores, scoreRuns, setFilterResult, skip, unscoredJobs, upsertJob, type JobInput, type Store,
+  getJob, getScore, open, scoreRuns, setFilterResult, skip, unscoredJobs, upsertJob, type JobInput, type Store,
 } from "../server/db/index.ts";
 import {
   claudeArgs, cliEnv, opencodeArgs, opencodeConfig, OPENCODE_COMMAND, parseOpencode, postingGuard, readsOutside,
 } from "../server/scoring/runtimes.ts";
 import {
-  applyRules, AUTO_LIMIT, bandOf, overall, parseAnswer, scoreJobs, trigger, WEIGHTS, type Gate, type Lang, type Runner,
+  AUTO_LIMIT, bandOf, overall, parseAnswer, scoreJobs, trigger, WEIGHTS, type Gate, type Lang, type Runner,
 } from "../server/scoring/score.ts";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "scoring");
@@ -43,8 +43,8 @@ function fakeRunner(answer: (keys: string[], lang: Lang) => unknown, usage = { m
   };
 }
 const allScored = (extra: object = {}) => fakeRunner((keys, lang) => keys.map((k) => scored(k, lang, extra)));
-const run = (store: Store, runner: Runner, lang: Lang = "en", rules?: Parameters<typeof scoreJobs>[1]["rules"]) =>
-  scoreJobs(store, { choice: { runtime: "claude", model: "haiku", effort: "high" }, runner, gate: fakeGate, lang, rules });
+const run = (store: Store, runner: Runner, lang: Lang = "en") =>
+  scoreJobs(store, { choice: { runtime: "claude", model: "haiku", effort: "high" }, runner, gate: fakeGate, lang });
 
 test("scoring fills score, band, reasons and summary for every fixture job, and records the run", async () => {
   const { store, ids } = setup();
@@ -143,21 +143,6 @@ test("bands follow DESIGN §1", () => {
   expect([100, 75, 74, 55, 54, 0].map(bandOf)).toEqual(["strong", "strong", "worth_a_look", "worth_a_look", "weak", "weak"]);
 });
 
-test("a rule can only lower a score, and never hides the job", async () => {
-  expect(applyRules(60, [{ ruleId: 1, points: -40 }])).toBe(60);
-  expect(applyRules(60, [{ ruleId: 1, points: 10 }, { ruleId: 2, points: -5 }])).toBe(50);
-  expect(applyRules(20, [{ ruleId: 1, points: 50 }])).toBe(0);
-
-  const { store, ids } = setup();
-  await run(store, allScored(), "en", (job) => (job.title === "Senior Data Analyst" ? [{ ruleId: 7, points: 30 }] : [{ ruleId: 8, points: -30 }]));
-  expect(getScore(store, ids[0]!)).toMatchObject({ aiScore: 78, score: 48, band: "weak" });
-  expect(getScore(store, ids[2]!)).toMatchObject({ aiScore: 78, score: 78, band: "strong" });
-  expect(getStatus(store, ids[0]!)).toBe("new");
-  expect(getJob(store, ids[0]!)).not.toBeNull();
-  // The store itself refuses a score above the AI's.
-  expect(() => saveScores(store, 1, [{ jobId: ids[0]!, aiScore: 50, score: 60, reasons: [], gaps: [], summary: "x", lang: "en", guard: "clean" }])).toThrow();
-});
-
 test("the overall score uses rank_state.py's weights", () => {
   const source = readFileSync(join(import.meta.dir, "..", "..", "tools", "rank_state.py"), "utf8");
   const line = source.match(/^WEIGHTS = (\{.*\})$/m)![1]!;
@@ -184,7 +169,7 @@ test("the posting integrity gate runs on stored text", () => {
 
 test("opencode's json events: a real rate-limit error is a failure, and an answer is the primary session's last text", () => {
   expect(() => parseOpencode(lines("opencode-429.jsonl"), "m")).toThrow("opencode: APIError (HTTP 429): Rate limit exceeded: free-models-per-day");
-  // The event shapes opencode 1.19.6 writes with --format json.
+  // The event shapes opencode 1.19.6 writes with --format json; a subagent's come from opencode export.
   const s = "ses_primary";
   const events = [
     { type: "step_start", sessionID: s, part: { type: "step-start" } },

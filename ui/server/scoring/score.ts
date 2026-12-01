@@ -34,19 +34,6 @@ export type Dimensions = Record<keyof typeof WEIGHTS, number>;
 export const overall = (s: Dimensions): number =>
   Math.floor(((Object.keys(WEIGHTS) as (keyof Dimensions)[]).reduce((t, k) => t + s[k] * WEIGHTS[k], 0) + 50) / 100);
 
-// An approved "Less of this" rule that applies to a job. PR 22 supplies them;
-// until then no rule applies.
-export interface RulePenalty {
-  ruleId: number;
-  points: number;
-}
-export type RuleHook = (job: Job) => readonly RulePenalty[];
-export const NO_RULES: RuleHook = () => [];
-// Rules only lower a score: a negative penalty counts as zero, and the score
-// never drops below 0. Hiding a job is a filter's job, never a rule's.
-export const applyRules = (aiScore: number, penalties: readonly RulePenalty[]): number =>
-  Math.max(0, aiScore - penalties.reduce((sum, p) => sum + Math.max(0, p.points), 0));
-
 // One job in the AI's answer: /rank Step 2's object plus `summary`.
 export type ScorerResult =
   | { key: string; status: "scored"; scores: Dimensions; strengths: string[]; gaps: string[]; summary: string; guard: string }
@@ -161,7 +148,6 @@ export interface ScoreOptions {
   lang: Lang;
   // Job ids to score; all unscored jobs when absent.
   ids?: readonly string[];
-  rules?: RuleHook;
   onEvent?: (line: string) => void;
 }
 
@@ -195,14 +181,12 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
     const answer = await opts.runner({ template: PROMPT, args: index, workDir, model, effort, onEvent: opts.onEvent });
     usage = answer.usage;
     const results = parseAnswer(answer.text, jobs.map((j) => j.id), opts.lang);
-    const rules = opts.rules ?? NO_RULES;
-    const byId = new Map(jobs.map((j) => [j.id, j]));
     const gateVerdict = new Map(batch.map((b) => [b.key, b.guard]));
+    // saveScores lowers each by the "Less of this" rules that apply.
     const scored = results.flatMap((r) => {
       if (r.status !== "scored") return [];
-      const aiScore = overall(r.scores);
       return [{
-        jobId: r.key, aiScore, score: applyRules(aiScore, rules(byId.get(r.key)!)), reasons: r.strengths, gaps: r.gaps,
+        jobId: r.key, aiScore: overall(r.scores), reasons: r.strengths, gaps: r.gaps,
         summary: r.summary, lang: opts.lang, guard: gateVerdict.get(r.key) ?? r.guard,
       }];
     });

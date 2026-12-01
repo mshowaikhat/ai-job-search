@@ -7,22 +7,28 @@ import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { followCompany, isFollowed, loadCompanies, setCareersUrl, unfollowCompany, type ListChange } from "./companies.ts";
 import {
-  IllegalTransition, inboxCount, inboxDetailOf, inboxJobs, lastCheck, markSeen, open, setCompanySource, setStatus, skip, SKIP_REASONS,
-  unscoredJobs, type InboxDetail, type InboxJob, type SkipReason, type Store,
+  answerDuplicate, duplicatePairs, findPair, getJob, IllegalTransition, inboxCount, inboxDetailOf, inboxJobs, lastCheck, listRules, markSeen, open,
+  PairRefused, setCompanySource, setStatus, skip, SKIP_REASONS, unreviewedSkips, unscoredJobs, updateRule, type DuplicatePair, type DuplicateResult,
+  type InboxDetail, type InboxJob, type RuleChange, type SkipReason, type Store,
 } from "./db/index.ts";
 import type { Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
 import { nextStep, type DiscoverStart, type Discovery } from "./discover/discover.ts";
 import { companyHealth, type CompanyHealth, type ReadFrom } from "./health.ts";
+import { liveProposer, NUDGE_AFTER, parseMatch, parsePhrase, STRENGTHS, type Proposer, type Rule, type Strength } from "./less.ts";
 import { runPowerShell } from "./powershell.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import { refreshSource, type RunReport } from "./refresh.ts";
-import { describeScoring, discoverCompany, findSuggestions, planRefresh, RunError, score, scoringProblem, type Planned, type ScoringProblem } from "./run.ts";
+import {
+  describeScoring, discoverCompany, findSuggestions, planRefresh, proposeRules, RunError, score, scoringProblem, type Planned,
+  type ProposeOutcome, type ScoringProblem,
+} from "./run.ts";
 import { postingsOpened } from "./scoring/runtimes.ts";
-import { LANGS, trigger, type Lang } from "./scoring/score.ts";
 import { nextRun } from "./schedule.ts";
+import { LANGS, trigger, type Lang } from "./scoring/score.ts";
 import type { Suggestion } from "./suggest.ts";
 import { BadTracker, readApplications, TRACKER_STATUSES, type Application, type TrackerStatus } from "./tracker.ts";
+import { liveTranslator, translatePosting, type TranslateOutcome, type Translator } from "./translate.ts";
 import { moveTracked, MoveRefused } from "../scripts/tracker_write.ts";
 import { watchWorkspace, type Changed } from "./watch.ts";
 import type { Workspace } from "./workspace.ts";
@@ -59,6 +65,9 @@ export type Status = {
   linkedin: boolean;
   // New jobs that passed the hard filters.
   newJobs: number;
+  // "Less of this": skips the AI has not turned into proposals yet, whether the nudge to do it is due, and how many
+  // proposed rules wait for the user's answer.
+  lessOfThis: { unreviewedSkips: number; nudge: boolean; proposed: number };
   // The last check, and when a read last worked (null if none ever did).
   lastRun: { at: string; ok: boolean; okAt: string | null } | null;
   // When the installed scheduled task runs next (ISO 8601); null when it is
@@ -96,6 +105,10 @@ export interface ApiDeps {
   nextRun(): Promise<string | null>;
   // The AI scoring run after a refresh; a fake in tests, which must never pay for one.
   score: typeof score;
+  // Proposes "Less of this" rules from skips; a fake in tests, which must never call a model.
+  propose: Proposer;
+  // Translates a posting for Job detail; a fake in tests, which must never call a model.
+  translate: Translator;
 }
 
 const SUGGESTIONS_SHOWN = 20;
@@ -123,6 +136,8 @@ export const liveDeps: ApiDeps = {
   // No Task Scheduler (not Windows, or PowerShell failed) reads as not installed.
   nextRun: everyMinute(() => nextRun(runPowerShell).catch(() => null)),
   score,
+  propose: liveProposer(),
+  translate: liveTranslator(),
 };
 
 class Refused extends Error {
@@ -160,6 +175,41 @@ function statusChange(sent: unknown): StatusChange {
   return { status, reasons: reasons as [SkipReason, ...SkipReason[]], ...(note ? { note } : {}) };
 }
 
+const RULE_CHANGE_KEYS = ["phrase", "match", "state", "enabled", "strength"];
+
+// A rule change from a request body, every field checked; unknown fields are refused.
+function ruleChange(sent: unknown): RuleChange {
+  const bad = (msg: string) => new Refused("bad_request", msg, 400);
+  if (typeof sent !== "object" || sent === null || Array.isArray(sent)) throw bad(`send an object with any of ${RULE_CHANGE_KEYS.join(", ")}`);
+  const v = sent as Record<string, unknown>;
+  const unknown = Object.keys(v).filter((k) => !RULE_CHANGE_KEYS.includes(k));
+  if (unknown.length || Object.keys(v).length === 0) throw bad(`send any of ${RULE_CHANGE_KEYS.join(", ")}`);
+  const change: RuleChange = {};
+  if ("phrase" in v) {
+    const phrase = parsePhrase(v.phrase);
+    if (phrase instanceof Error) throw bad(phrase.message);
+    change.phrase = phrase;
+  }
+  if ("match" in v) {
+    const match = parseMatch(v.match);
+    if (match instanceof Error) throw bad(match.message);
+    change.match = match;
+  }
+  if ("state" in v) {
+    if (v.state !== "approved" && v.state !== "rejected") throw bad('state must be "approved" or "rejected"');
+    change.state = v.state;
+  }
+  if ("enabled" in v) {
+    if (typeof v.enabled !== "boolean") throw bad("enabled must be true or false");
+    change.enabled = v.enabled;
+  }
+  if ("strength" in v) {
+    if (!(STRENGTHS as readonly unknown[]).includes(v.strength)) throw bad(`strength must be one of ${STRENGTHS.join(", ")}`);
+    change.strength = v.strength as Strength;
+  }
+  return change;
+}
+
 export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   const listeners = new Set<(event: LiveEvent) => void>();
   const publish = (event: LiveEvent) => {
@@ -176,6 +226,11 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       store = open(ws.db, ws.repo);
     }
     return store;
+  };
+
+  const lessOfThis = (): Status["lessOfThis"] => {
+    const unreviewed = unreviewedSkips(db()).length;
+    return { unreviewedSkips: unreviewed, nudge: unreviewed >= NUDGE_AFTER, proposed: listRules(db()).filter((r) => r.state === "proposed").length };
   };
 
   const prefs = () => {
@@ -293,6 +348,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       followedCompanies: followed().length,
       linkedin: p.linkedin.enabled,
       newJobs: inboxCount(db()),
+      lessOfThis: lessOfThis(),
       lastRun: lastCheck(db(), refresh && !refresh.finished ? refresh.startedAt : undefined),
       nextRun: next,
       refresh,
@@ -426,6 +482,68 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       throw err;
     }
     return c.json<Application>(applications().find((a) => a.key === move.key)!);
+  });
+
+  // "Less of this" rules: proposed first, then approved, then rejected.
+  app.get("/rules", (c) => c.json<Rule[]>(listRules(db())));
+
+  // The AI the user chose for scoring proposes rules from the skips it has not reviewed yet. Answers once the AI is
+  // done; `outcome` says whether anything was proposed, and `not_chosen` when no AI is chosen yet. A request while a
+  // run is going joins it, so the same skips are never proposed from twice.
+  let proposing: Promise<ProposeOutcome> | null = null;
+  app.post("/rules/propose", async (c) => {
+    proposing ??= proposeRules(db(), prefs().scoring, deps.propose).finally(() => {
+      proposing = null;
+    });
+    return c.json<ProposeOutcome>(await proposing);
+  });
+
+  // Body: any of { phrase, match, state: "approved" | "rejected", enabled, strength: "low" | "medium" | "high" }.
+  // Approve, edit, reject, switch on or off, and set the strength, in one change or several. Every stored score is
+  // recomputed; a rule only ever lowers one.
+  app.patch("/rules/:id", async (c) => {
+    const change = ruleChange(await body(c));
+    const rule = updateRule(db(), Number(c.req.param("id")), change);
+    if (!rule) throw new Refused("not_found", `no rule ${c.req.param("id")}`, 404);
+    return c.json<Rule>(rule);
+  });
+
+  // Body: { lang: "en" | "ar" }, the UI language. The job's posting in that language: as it is when it is already
+  // in it, else translated by the AI the user chose for scoring and cached until the posting text changes. Answers
+  // once the AI is done; a second request for the same job and language joins the first.
+  const translating = new Map<string, Promise<TranslateOutcome>>();
+  app.post("/jobs/:id/translate", async (c) => {
+    const id = c.req.param("id");
+    const lang = field(await body(c), "lang");
+    if (!(LANGS as readonly string[]).includes(lang)) throw new Refused("bad_request", `send { "lang": ${LANGS.map((l) => `"${l}"`).join(" | ")} }`, 400);
+    const job = getJob(db(), id);
+    if (!job) throw new Refused("not_found", `no job ${id}`, 404);
+    const key = `${id}\n${lang}`;
+    let running = translating.get(key);
+    if (!running) {
+      running = translatePosting(db(), job, lang as Lang, prefs().scoring, deps.translate).finally(() => translating.delete(key));
+      translating.set(key, running);
+    }
+    return c.json<TranslateOutcome>(await running);
+  });
+
+  // Likely duplicates waiting for the user's "Same job?" answer, as refresh found them.
+  app.get("/duplicates", (c) => c.json<DuplicatePair[]>(duplicatePairs(db())));
+
+  // Body: { answer: "same" | "different" }. "same" keeps the job with the most complete posting and marks the other
+  // merged; "different" keeps the pair from coming back. The same answer again returns the first result; another
+  // answer to an answered pair, or a pair whose job was merged elsewhere, is refused.
+  app.post("/duplicates/:pair", async (c) => {
+    const answer = field(await body(c), "answer");
+    if (answer !== "same" && answer !== "different") throw new Refused("bad_request", 'send { "answer": "same" | "different" }', 400);
+    const pair = findPair(db(), c.req.param("pair"));
+    if (!pair) throw new Refused("not_found", `no pair ${c.req.param("pair")}`, 404);
+    try {
+      return c.json<DuplicateResult>(answerDuplicate(db(), pair, answer));
+    } catch (err) {
+      if (err instanceof PairRefused) throw new Refused("bad_request", err.message, 409);
+      throw err;
+    }
   });
 
   app.get("/events", (c) =>
