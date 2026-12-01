@@ -7,9 +7,13 @@ import type {
   ScoringRun, SkipReason, Status, StatusChange,
 } from "../../server/api.ts";
 import type { Application, TrackerStatus } from "../../server/tracker.ts";
+import type { ModelList, ModelOption, SettingsView, UpdateRun } from "../../server/api.ts";
+import type { Filters, SettingsChange } from "../../server/settings.ts";
+import type { Runtime } from "../../server/scoring/runtimes.ts";
 import type { Lang } from "./format.ts";
 
 export type { CompanySuggestion, Followed, FollowedCompany, InboxDetail, InboxJob, RefreshRun, ScoringProblem, ScoringRun, SkipReason, Status, StatusChange };
+export type { Filters, ModelList, ModelOption, Runtime, SettingsChange, SettingsView, UpdateRun };
 export type { Application, TrackerStatus };
 
 export class ApiError extends Error {
@@ -110,6 +114,33 @@ export function moveApplication(app: Application, to: TrackerStatus): Promise<Ap
   return call<Application>(`/tracker/${encodeURIComponent(app.key)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
 
+export const SETTINGS_KEY = ["settings"] as const;
+
+export function getSettings(): Promise<SettingsView> {
+  return call<SettingsView>("/settings");
+}
+
+export function saveSettings(change: SettingsChange): Promise<SettingsView> {
+  return call<SettingsView>("/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change) });
+}
+
+export const modelsKey = (runtime: Runtime) => ["models", runtime] as const;
+
+export function getModels(runtime: Runtime): Promise<ModelList> {
+  return call<ModelList>(`/models/${runtime}`);
+}
+
+export const UPDATE_KEY = ["update"] as const;
+
+export function getUpdate(): Promise<UpdateRun | null> {
+  return call<UpdateRun | null>("/update");
+}
+
+// Starts `git pull`, or joins the one running; its output arrives as "update" events.
+export function startUpdate(): Promise<UpdateRun> {
+  return post<UpdateRun>("/update");
+}
+
 const listeners = new Set<(event: LiveEvent) => void>();
 // Called when the stream comes back after a gap, in which events were missed.
 const resumed = new Set<() => void>();
@@ -199,6 +230,7 @@ export function connectLive(client: QueryClient): () => void {
       if (e.run.finished) void client.invalidateQueries();
       return;
     }
+    if (e.type === "update") return void client.setQueryData<UpdateRun | null>(UPDATE_KEY, e.run);
     client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, refresh: e.run });
     const done = e.run.sources.filter((s) => s.state === "done").length;
     if (done !== read || e.run.finished) void client.invalidateQueries({ queryKey: COMPANIES_KEY });

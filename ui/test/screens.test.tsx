@@ -227,9 +227,10 @@ for (const lang of ["en", "ar"] as const) {
       expect(html).toContain(m["scoring.choose"]);
       expect(html).toContain('data-action="choose-ai"');
       expect(html).not.toContain('data-action="score"');
-      // In words an everyday user knows: once over the list, and once beside the shown job's "Not scored yet", so the
-      // job's own state carries its next step.
-      expect(html.split(m["scoring.choose"])).toHaveLength(3);
+      // In words an everyday user knows, once: beside the shown job's "Not scored yet", so the job's own state carries its
+      // next step and the list does not repeat it; it leads to Settings, where the AI is chosen.
+      expect(html.split(m["scoring.choose"])).toHaveLength(2);
+      expect(html).toContain('href="/settings"');
       expect(html.split('data-slot="not-scored-next"')[1]).toContain('data-action="choose-ai"');
       if (lang === "en") expect(m["scoring.choose"]).not.toMatch(/\bAI\b/);
     });

@@ -1,13 +1,11 @@
-import { Fragment, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Button } from "@ui-sdk/react/button";
-import { Dialog, DialogTrigger } from "@ui-sdk/react/dialog";
 import { startScoring, type ScoringProblem, type Status } from "../lib/api.ts";
 import { formatNumber, pluralForm } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { OUTLINE, useAct } from "./actions.ts";
 import { Icon } from "./icons.tsx";
 import { SpinningIcon } from "./Refresh.tsx";
-import { SheetFrame } from "./sheet.tsx";
 
 // What the Inbox says about scoring, from the status alone. Nothing is said when nothing waits for a score.
 export type ScoringView =
@@ -26,17 +24,14 @@ export function scoringView(scoring: Status["scoring"]): ScoringView {
   return { kind: "waiting", jobs: waiting };
 }
 
-// A message with {placeholders} filled by nodes, so a product name or a command keeps its own direction.
-function fill(message: string, parts: Record<string, ReactNode>): ReactNode {
-  return message.split(/(\{\w+\})/).map((piece, i) => <Fragment key={i}>{parts[piece.slice(1, -1)] ?? piece}</Fragment>);
-}
-
-// One line of text under the Inbox title, never a card: what scoring is doing, or why it is not, and the one next step.
-export function ScoringLine({ scoring }: { scoring: Status["scoring"] }) {
+// One line of text over the Inbox list, never a card: what scoring is doing, or why it is not, and the one next step.
+// With a job open beside the list (`besideJob`), that job's own "Not scored yet" carries Set up scoring, so the list
+// does not say it a second time (taste review: nothing said twice).
+export function ScoringLine({ scoring, besideJob = false }: { scoring: Status["scoring"]; besideJob?: boolean }) {
   const { t, lang } = useLang();
   const act = useAct();
   const view = scoringView(scoring);
-  if (view.kind === "none") return null;
+  if (view.kind === "none" || (view.kind === "not_chosen" && besideJob)) return null;
   const n = (count: number) => formatNumber(count, lang);
   const counted = (key: "scoring.running" | "scoring.start", count: number) =>
     t(`${key}.${pluralForm(count, lang)}`).replace("{n}", n(count));
@@ -109,22 +104,22 @@ export function ScoreNext({ scoring }: { scoring: Status["scoring"] }) {
   );
 }
 
-// Settings is still to come, so choosing an AI is setup's question: this says where to answer it.
+// Choosing the AI happens in Settings, so Set up scoring goes there (no model is ever picked for the user).
 function ChooseAi({ label }: { label: string }) {
-  const { t } = useLang();
-  const [open, setOpen] = useState(false);
-  const name = (text: string) => <bdi className="font-medium">{text}</bdi>;
   return (
-    <Dialog open={open} onOpenChange={setOpen} presentation="dialog">
-      <DialogTrigger data-row data-action="choose-ai" className={OUTLINE}>
-        {label}
-      </DialogTrigger>
-      <SheetFrame title={t("choose.title")}>
-        <div className="flex flex-col gap-3 text-body">
-          <p className="text-pretty">{fill(t("choose.body"), { claude: name("Claude Code"), opencode: name("OpenCode"), setup: name("/setup") })}</p>
-          <p className="text-pretty text-text-muted">{t("choose.after")}</p>
-        </div>
-      </SheetFrame>
-    </Dialog>
+    <a
+      href="/settings"
+      data-row
+      data-action="choose-ai"
+      onClick={(e) => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        history.pushState(null, "", `/settings${location.search}`);
+        dispatchEvent(new PopStateEvent("popstate"));
+      }}
+      className={OUTLINE}
+    >
+      {label}
+    </a>
   );
 }

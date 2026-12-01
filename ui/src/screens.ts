@@ -13,7 +13,7 @@ export const SCREENS: readonly { id: ScreenId; path: string; icon: IconName; sce
   { id: "tracker", path: "/tracker", icon: "tracker", scenarios: ["normal", "empty", "large", "loading", "error"] },
   { id: "companies", path: "/companies", icon: "companies", scenarios: ["normal", "empty", "large", "loading", "error"] },
   { id: "less", path: "/less", icon: "less", scenarios: ["normal", "empty"] },
-  { id: "settings", path: "/settings", icon: "settings", scenarios: ["normal"] },
+  { id: "settings", path: "/settings", icon: "settings", scenarios: ["normal", "loading", "error"] },
 ];
 
 export type Screen = (typeof SCREENS)[number];

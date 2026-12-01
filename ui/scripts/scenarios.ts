@@ -207,9 +207,18 @@ export function serveScenarios() {
   const waiting = INBOX_NORMAL.map(({ score: _, ...job }) => job).slice(0, 4);
   const notChosen = serveFixture({ ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: waiting });
   const scoring = serveFixture({ ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: waiting, scoring: CHOICE, scorer: "hang" });
+  // Settings while a save is under way, after a save failed, while an update runs, and after an update failed.
+  const settingsBase = { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, scoring: CHOICE } as const;
+  const settings = {
+    saving: serveFixture({ ...settingsBase, save: "hang" }),
+    saveFailed: serveFixture({ ...settingsBase, save: "fail" }),
+    updating: serveFixture({ ...settingsBase, update: "hang" }),
+    updateFailed: serveFixture({ ...settingsBase, update: "fail" }),
+  };
   // A flow that writes (a Tracker move) gets a server of its own, so no other shot sees what it changed.
   const own: ReturnType<typeof serveFixture>[] = [];
-  const urls = () => ({ ...Object.fromEntries(Object.entries(servers).map(([k, v]) => [k, v.base])), refreshing: refreshing.base, notChosen: notChosen.base, scoring: scoring.base });
+  const urls = () => ({ ...Object.fromEntries(Object.entries(servers).map(([k, v]) => [k, v.base])), refreshing: refreshing.base, notChosen: notChosen.base, scoring: scoring.base,
+    ...Object.fromEntries(Object.entries(settings).map(([k, v]) => [`settings-${k}`, v.base])) });
   return {
     urls,
     base: (scenario: Scenario, lang: Lang) => servers[`${scenario}-${lang}`].base,
@@ -222,6 +231,7 @@ export function serveScenarios() {
     refreshing: refreshing.base,
     notChosen: notChosen.base,
     scoring: scoring.base,
+    settings: Object.fromEntries(Object.entries(settings).map(([k, v]) => [k, v.base])) as Record<keyof typeof settings, string>,
     own(scenario: Scenario) {
       const s = serveFixture(SCENARIO_FIXTURES[scenario]);
       own.push(s);
@@ -238,7 +248,7 @@ export function serveScenarios() {
         await Bun.sleep(20);
       }
       await Bun.sleep(300);
-      for (const s of [...Object.values(servers), refreshing, notChosen, scoring, ...own]) s.stop();
+      for (const s of [...Object.values(servers), refreshing, notChosen, scoring, ...Object.values(settings), ...own]) s.stop();
     },
   };
 }

@@ -33,6 +33,9 @@ const SHEET_SCREEN = "companies";
 const EXTRA_SHOTS = [
   "companies-normal-suggested", "flow-company-menu", "flow-sheet-companies", "companies-large-scrolled", "flow-refresh-inbox", "flow-refresh-popover",
   "inbox-large-scrolled", "flow-skip-sheet", "flow-scoring-running", "flow-scoring-not-chosen",
+  // Settings: a save under way, a save that failed, an update running and one that failed, and the models a runtime
+  // lists with its free ones marked, and scoring with nothing chosen.
+  "flow-settings-not-chosen", "flow-settings-saving", "flow-settings-save-failed", "flow-settings-update-running", "flow-settings-update-failed", "flow-settings-models",
   "tracker-large-scrolled", "flow-tracker-drag", "flow-tracker-keyboard", "flow-tracker-end", "flow-tracker-end-picked", "flow-tracker-menu",
   // The Refresh list under stress (DESIGN: break it): one company, sixty with long names in both scripts, every read
   // failing, a second check started from the open list, and no network.
@@ -318,6 +321,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             if (shown.count !== wantCount || !shown.inBar || shown.button !== wantButton || (wantButton && (shown.height < 36 || shown.likeTab || !shown.name)) || (scenario === "error" && wantCount && !shown.last)) {
               problems.push({ where: name, rule: "refresh-button", detail: `gave ${JSON.stringify(shown)}; expected ${wantCount ? "one status in the bar" : "no status in the bar (no check remembered)"}${wantButton ? ", a named button at least 36px tall that does not look like the selected tab" : scenario === "error" && wantCount ? " saying the remembered last check, with no button" : ", with no button"}` });
             }
+            // Settings names the next check once the server has answered (not while loading or unreachable).
             const wantNext = screen.id === "settings" && scenario === "normal" ? 1 : 0;
             if (shown.nextInBar !== 0 || shown.nextInPage !== wantNext) {
               problems.push({ where: name, rule: "next-check", detail: `next check shown ${shown.nextInBar} time(s) in the bar and ${shown.nextInPage} in the page; expected only once, in Settings` });
@@ -509,14 +513,16 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       // Scoring with no AI chosen says so and offers the way to choose; never a default model.
       const notChosen = `flow-scoring-not-chosen-${lang}-${theme}-${viewport.width}`;
       await ab("open", `${servers.notChosen}/?lang=${lang}`);
-      await ab("wait", "[data-slot=scoring-status]");
+      // Beside the list (1440) the open job's own "Not scored yet" carries Set up scoring; alone (720) the list's line
+      // does. Either way it shows once (taste review: nothing said twice), and it leads to Settings.
+      const besideJob = viewport.width === 1440;
+      await ab("wait", besideJob ? "[data-slot=job-detail] [data-action=choose-ai]" : "[data-slot=scoring-status]");
       await evalJson(ab, SETTLED_JS);
       const unchosen = await evalJson<{ state: string | null }>(ab, SCORING_JS);
-      const offers = await evalJson<boolean>(ab, `JSON.stringify(!!document.querySelector("[data-slot=scoring-status] [data-action=choose-ai]"))`);
-      if (unchosen.state !== "not_chosen" || !offers) problems.push({ where: notChosen, rule: "scoring-not-chosen", detail: `gave ${JSON.stringify(unchosen)}; expected not_chosen with a Set up scoring button` });
-      // Beside the list, the job's own "Not scored yet" carries the same next step.
-      if (viewport.width === 1440 && !(await evalJson<boolean>(ab, `JSON.stringify(!!document.querySelector("[data-slot=job-detail] [data-slot=not-scored-next] [data-action=choose-ai]"))`))) {
-        problems.push({ where: notChosen, rule: "scoring-not-chosen", detail: "the job's Not scored yet has no Set up scoring beside it" });
+      const setUp = await evalJson<{ shown: number; inDetail: number; href: string | null }>(ab, `JSON.stringify((() => { const all = [...document.querySelectorAll("[data-action=choose-ai]")].filter((e) => e.getClientRects().length);
+        return { shown: all.length, inDetail: all.filter((e) => e.closest("[data-slot=not-scored-next]")).length, href: all[0]?.getAttribute("href") ?? null }; })())`);
+      if (setUp.shown !== 1 || setUp.inDetail !== (besideJob ? 1 : 0) || setUp.href !== "/settings" || unchosen.state !== (besideJob ? null : "not_chosen")) {
+        problems.push({ where: notChosen, rule: "scoring-not-chosen", detail: `gave ${JSON.stringify({ ...setUp, ...unchosen })}; expected one Set up scoring linking to Settings, ${besideJob ? "beside the job's Not scored yet" : "in the list's line"}` });
       }
       // An English posting in an Arabic page keeps the reading measure too (taste review counted about 85 a line).
       if (viewport.width === 1440) {
@@ -542,6 +548,67 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       problems.push(...(await checkPage(ab, scoringShot)));
       await ab("screenshot", join(SHOTS_DIR, `${scoringShot}.png`));
       shots++;
+
+      // Settings states, each from its own made-up user: a save that never answers, a save that fails, an update
+      // printing its first lines and still running, an update that cannot reach the remote, and OpenCode's models.
+      {
+        const m = lang === "ar" ? ar : en;
+        const settingsShot = async (name: string, at: string, act: () => Promise<void>, check: () => Promise<string | null>) => {
+          const shot = `flow-settings-${name}-${lang}-${theme}-${viewport.width}`;
+          await ab("open", `${at}/settings?lang=${lang}`);
+          await ab("wait", "[data-slot=settings-browser] [role=radio]");
+          await act();
+          await evalJson(ab, SETTLED_JS);
+          const wrong = await check();
+          if (wrong) problems.push({ where: shot, rule: "settings-state", detail: wrong });
+          problems.push(...(await checkPage(ab, shot)));
+          await ab("screenshot", join(SHOTS_DIR, `${shot}.png`));
+          shots++;
+        };
+        const saveState = `JSON.stringify(document.querySelector("[data-slot=settings-browser] [data-slot=save-state]")?.dataset.state ?? null)`;
+        const pickWindow = async () => void (await ab("click", '[data-slot=settings-browser] [role=radio][aria-checked="false"]'));
+        await settingsShot("saving", servers.settings.saving, async () => {
+          await pickWindow();
+          await ab("wait", "[data-slot=settings-browser] [data-slot=save-state][data-state=saving]");
+        }, async () => {
+          const state = await evalJson<string | null>(ab, saveState);
+          const kept = await evalJson<boolean>(ab, `JSON.stringify(document.querySelector('[data-slot=settings-browser] [role=radio][aria-checked="true"]')?.textContent === ${JSON.stringify(m["settings.browser.visible"])})`);
+          return state === "saving" && kept ? null : `gave ${state}, choice shown ${kept}; expected saving with the new choice shown at once`;
+        });
+        await settingsShot("save-failed", servers.settings.saveFailed, async () => {
+          await pickWindow();
+          await ab("wait", "[data-slot=settings-browser] [data-action=save-retry]");
+        }, async () => {
+          const state = await evalJson<string | null>(ab, saveState);
+          return state === "failed" ? null : `gave ${state}; expected failed with Try again`;
+        });
+        await settingsShot("update-running", servers.settings.updating, async () => {
+          await ab("click", "[data-slot=settings-update] [data-action=update]");
+          await ab("wait", "[data-slot=update][data-state=running] [data-slot=update-output] li");
+        }, async () => {
+          const lines = await evalJson<number>(ab, `JSON.stringify(document.querySelectorAll("[data-slot=update-output] li").length)`);
+          return lines >= 3 ? null : `the output shows ${lines} lines; expected the first lines streamed while it runs`;
+        });
+        await settingsShot("update-failed", servers.settings.updateFailed, async () => {
+          await ab("click", "[data-slot=settings-update] [data-action=update]");
+          await ab("wait", "[data-slot=update][data-state=failed]");
+        }, async () => {
+          const out = await evalJson<{ lines: number; retry: boolean }>(ab, `JSON.stringify({ lines: document.querySelectorAll("[data-slot=update-output] li").length, retry: !!document.querySelector("[data-slot=update] [data-action=update]") })`);
+          return out.lines && out.retry ? null : `gave ${JSON.stringify(out)}; expected the printed words kept and Try again`;
+        });
+        // With no AI chosen, nothing is picked for the user: no runtime, no model, and a plain line saying jobs wait.
+        await settingsShot("not-chosen", servers.notChosen, async () => {}, async () => {
+          const out = await evalJson<{ line: boolean; picked: number; models: boolean }>(ab, `JSON.stringify({ line: !!document.querySelector("[data-slot=not-chosen]"), picked: document.querySelectorAll('[data-slot=runtime] [role=radio][aria-checked="true"]').length, models: !!document.querySelector("[data-slot=models]") })`);
+          return out.line && out.picked === 0 && !out.models ? null : `gave ${JSON.stringify(out)}; expected the not-chosen line with no runtime picked and no model list`;
+        });
+        await settingsShot("models", servers.settings.saving, async () => {
+          await ab("click", '[data-slot=runtime] [role=radio][aria-checked="false"]');
+          await ab("wait", "[data-slot=models] [data-model]");
+        }, async () => {
+          const out = await evalJson<{ models: number; free: number; note: boolean; picked: number; save: boolean }>(ab, `JSON.stringify({ models: document.querySelectorAll("[data-slot=models] [data-model]").length, free: document.querySelectorAll("[data-slot=models] [data-slot=free]").length, note: !!document.querySelector("[data-slot=free-note]"), picked: document.querySelectorAll('[data-slot=models] [role=radio][aria-checked="true"]').length, save: !!document.querySelector("[data-action=scoring-save]")?.matches("[data-disabled], :disabled") })`);
+          return out.models === 3 && out.free === 2 && out.note && out.picked === 0 && out.save ? null : `gave ${JSON.stringify(out)}; expected OpenCode's 3 models, 2 marked free with the note, none picked and Save waiting`;
+        });
+      }
 
       // On Companies the card being read says so, and Refresh opens the list of sources over the cards: the one
       // read is done, the other still being read.

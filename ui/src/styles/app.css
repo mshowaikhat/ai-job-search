@@ -73,6 +73,15 @@ html {
   scroll-padding-block: 6.5rem 0;
 }
 
+/* Text size from Settings: every size is in rem, so the root size scales the whole page together. */
+html[data-text-size="large"] {
+  font-size: 112.5%;
+}
+
+html[data-text-size="larger"] {
+  font-size: 125%;
+}
+
 body {
   margin: 0;
   font-size: var(--text-body);

@@ -1,15 +1,13 @@
 import type { MouseEvent } from "react";
-import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import type { Status } from "../lib/api.ts";
-import { dayAhead, formatDate, formatTime, type Lang } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
-import type { MessageKey } from "../messages/en.ts";
 import type { ScreenId } from "../screens.ts";
 import { PRIMARY } from "./actions.ts";
 import { CompaniesBody } from "./Companies.tsx";
 import { InboxList, SkeletonJobs } from "./Inbox.tsx";
 import { hasNoSources, isRunning, lastCheckMissed, RefreshButton } from "./Refresh.tsx";
-import { Empty, GROUP, Loading, Unreachable } from "./states.tsx";
+import { SettingsBody } from "./Settings.tsx";
+import { Empty, Loading, Unreachable } from "./states.tsx";
 import { TrackerBody } from "./Tracker.tsx";
 
 export type Go = (event: MouseEvent<HTMLAnchorElement>, to: string) => void;
@@ -86,60 +84,5 @@ function LessEmpty({ go }: Props) {
         {t("less.empty.action")}
       </a>
     </Empty>
-  );
-}
-
-// Each name is written in its own language, so it reads the same whichever language the page is in.
-const ENDONYMS: Record<Lang, string> = { en: "English", ar: "العربية" };
-const LANGUAGES = (["en", "ar"] as const).map((value) => ({ value, label: <span lang={value}>{ENDONYMS[value]}</span> }));
-
-// GlassTabs sizes its items for dense UIs, sets them semibold (DESIGN keeps semibold for two things), greys its labels below 4.5:1 on the fill and adds its own focus ring;
-// these give 44px targets that grow with the text, body-size text, role-token colours and the app's focus outline.
-const TABS =
-  "!bg-fill max-w-full [&_[role=radio]]:!h-auto [&_[role=radio]]:min-h-10 [&_[role=radio]]:min-w-0 [&_[role=radio]]:!px-4.5 [&_[role=radio]]:!text-body [&_[role=radio]]:!font-medium [&_[role=radio]]:!whitespace-normal [&_[role=radio]]:focus-visible:!ring-0 [&_[aria-checked=false]]:!text-text-muted [&_[aria-checked=true]]:!text-text";
-
-// When the scheduled check runs next, naming its day ("Next: Today 12:26 pm", "Tomorrow", else the date), so a time is
-// never read as today when it is tomorrow; null while the server has not said.
-function nextCheck(status: Status | null, t: (key: MessageKey) => string, lang: Lang, now = new Date()): string | null {
-  if (!status) return null;
-  if (!status.nextRun) return t("status.noSchedule");
-  const next = new Date(status.nextRun);
-  const when = dayAhead(next, now);
-  const day = when === "later" ? formatDate(next, lang, now) : t(`status.${when}`);
-  return t("status.next").replace("{day}", day).replace("{time}", formatTime(next, lang));
-}
-
-// Settings as an inset list: each row a 56px line with its label at the start and its control at the end. The schedule
-// lives here only (DESIGN: the schedule is secondary): the task needs the PC on and the user signed in, so the app
-// says when it is due and what it depends on, and never promises the time in the bar.
-function SettingsBody({ status }: { status: Status | null }) {
-  const { t, lang, setLang } = useLang();
-  const next = nextCheck(status, t, lang);
-  return (
-    <ul data-slot="settings" className={`${GROUP} max-w-190`}>
-      <li data-row data-slot="checks" className="flex min-h-14 flex-col gap-1 border-b border-border px-4 py-3.5">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-          <span className="text-body">{t("settings.checks")}</span>
-          {next && (
-            <span data-fact="next" className="text-body text-text-muted tabular-nums">
-              {next}
-            </span>
-          )}
-        </div>
-        <p className="max-w-[65ch] text-meta text-pretty text-text-muted">{t("settings.checksNote")}</p>
-      </li>
-      <li data-row data-slot="language" className="flex min-h-14 flex-wrap items-center justify-between gap-3 py-1.5 ps-4 pe-1.5">
-        <span className="text-body">{t("settings.language")}</span>
-        <GlassTabs
-          aria-label={t("settings.language")}
-          value={lang}
-          onValueChange={setLang}
-          options={LANGUAGES}
-          size="lg"
-          highlightClassName="bg-lens shadow-lens forced-colors:outline-2 forced-colors:outline-[Highlight]"
-          className={TABS}
-        />
-      </li>
-    </ul>
   );
 }

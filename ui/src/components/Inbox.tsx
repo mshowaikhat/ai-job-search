@@ -220,7 +220,7 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
   // so neither runs across the pane's surface; they sit outside `listRef`, so arrow keys there do not move rows.
   const list = (
     <div className="@container/list flex flex-col gap-3">
-      <ScoringLine scoring={status.scoring} />
+      <ScoringLine scoring={status.scoring} besideJob={!onePane} />
       <div ref={listRef} className="flex flex-col gap-3">
         {[
         { key: "fresh", label: t("inbox.group.fresh"), list: fresh },
