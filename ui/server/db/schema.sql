@@ -38,7 +38,6 @@ CREATE TABLE IF NOT EXISTS jobs (
   employment_type TEXT CHECK (employment_type IN ('full_time', 'part_time', 'contract', 'freelance')),
   description TEXT,
   summary TEXT,
-  translation TEXT,
   first_seen TEXT NOT NULL,
   last_seen TEXT NOT NULL,
   CHECK (salary_min IS NULL OR salary_max IS NULL OR salary_min <= salary_max)
@@ -156,6 +155,19 @@ CREATE TABLE IF NOT EXISTS company_sources (
   trail TEXT NOT NULL CHECK (json_valid(trail)),
   CHECK ((kind = 'reader') = (board IS NOT NULL AND vendor IS NOT NULL)),
   CHECK ((kind = 'none') = (url IS NULL))
+);
+
+-- The posting translated on demand into one UI language. source_hash is the
+-- SHA-256 of the description it was made from: a row whose hash is not the
+-- current description's is stale and never served, so a changed posting is
+-- translated again.
+CREATE TABLE IF NOT EXISTS job_translations (
+  job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  lang TEXT NOT NULL CHECK (lang IN ('en', 'ar')),
+  source_hash TEXT NOT NULL,
+  text TEXT NOT NULL CHECK (length(trim(text)) > 0),
+  translated_at TEXT NOT NULL,
+  PRIMARY KEY (job_id, lang)
 );
 
 -- answer is NULL while the pair waits for the user's "Same job?" answer.

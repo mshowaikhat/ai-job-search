@@ -133,5 +133,9 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     score: async () => ({ runtime: null, report: { outcome: "error", error: "no scoring in fixtures" } }),
     // Never a model: no skip pattern is found.
     propose: async () => [],
+    // Never a model: no translation is made.
+    translate: async () => {
+      throw new Error("no translation in fixtures");
+    },
   };
 }

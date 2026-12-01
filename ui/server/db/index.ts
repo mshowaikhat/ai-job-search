@@ -99,7 +99,6 @@ export interface Job {
   employmentType: EmploymentType | null;
   description: string | null;
   summary: string | null;
-  translation: string | null;
   firstSeen: string;
   lastSeen: string;
 }
@@ -148,7 +147,7 @@ export function getJob({ db }: Store, id: string): Job | null {
       `SELECT j.id, j.upstream_key AS upstreamKey, j.source, j.url, j.url_clean AS urlClean, c.name AS company, j.title, j.location, j.remote,
          j.posted_at AS postedAt, j.salary_text AS salaryText, j.salary_min AS salaryMin, j.salary_max AS salaryMax,
          j.salary_currency AS salaryCurrency, j.salary_period AS salaryPeriod,
-         j.employment_type AS employmentType, j.description, j.summary, j.translation,
+         j.employment_type AS employmentType, j.description, j.summary,
          j.first_seen AS firstSeen, j.last_seen AS lastSeen
        FROM jobs j LEFT JOIN companies c ON c.id = j.company_id WHERE j.id = ?`,
     )
@@ -614,4 +613,20 @@ function reapplyRules(store: Store): void {
     const score = applyRules(row.aiScore, penalties(rules, row));
     if (score !== row.score) set.run(score, row.id);
   }
+}
+
+// On-demand translations (ui/server/translate.ts), one per job and UI language. A stored translation is served only
+// while `sourceHash` is the hash of the posting it was made from.
+export function getTranslation({ db }: Store, id: string, lang: Lang, sourceHash: string): string | null {
+  return db
+    .query<{ text: string }, [string, Lang, string]>("SELECT text FROM job_translations WHERE job_id = ? AND lang = ? AND source_hash = ?")
+    .get(id, lang, sourceHash)?.text ?? null;
+}
+
+// Replaces the job's translation into `lang`, a stale one included.
+export function saveTranslation({ db }: Store, id: string, lang: Lang, sourceHash: string, text: string): void {
+  db.query(
+    `INSERT INTO job_translations (job_id, lang, source_hash, text, translated_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (job_id, lang) DO UPDATE SET source_hash = excluded.source_hash, text = excluded.text, translated_at = excluded.translated_at`,
+  ).run(id, lang, sourceHash, text, now());
 }

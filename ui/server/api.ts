@@ -7,7 +7,7 @@ import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { followCompany, isFollowed, loadCompanies, setCareersUrl, unfollowCompany, type ListChange } from "./companies.ts";
 import {
-  inboxCount, lastCheck, listRules, open, setCompanySource, unreviewedSkips, updateRule, type RuleChange, type Store,
+  getJob, inboxCount, lastCheck, listRules, open, setCompanySource, unreviewedSkips, updateRule, type RuleChange, type Store,
 } from "./db/index.ts";
 import type { Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
@@ -21,7 +21,9 @@ import {
   discoverCompany, findSuggestions, planRefresh, proposeRules, RunError, score, scoreAfterRefresh, type Planned, type ProposeOutcome,
 } from "./run.ts";
 import { nextRun } from "./schedule.ts";
+import { LANGS, type Lang } from "./scoring/score.ts";
 import type { Suggestion } from "./suggest.ts";
+import { liveTranslator, translatePosting, type TranslateOutcome, type Translator } from "./translate.ts";
 import { watchWorkspace, type Changed } from "./watch.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -76,6 +78,8 @@ export interface ApiDeps {
   score: typeof score;
   // Proposes "Less of this" rules from skips; a fake in tests, which must never call a model.
   propose: Proposer;
+  // Translates a posting for Job detail; a fake in tests, which must never call a model.
+  translate: Translator;
 }
 
 const SUGGESTIONS_SHOWN = 20;
@@ -104,6 +108,7 @@ export const liveDeps: ApiDeps = {
   nextRun: everyMinute(() => nextRun(runPowerShell).catch(() => null)),
   score,
   propose: liveProposer(),
+  translate: liveTranslator(),
 };
 
 class Refused extends Error {
@@ -349,6 +354,25 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const rule = updateRule(db(), Number(c.req.param("id")), change);
     if (!rule) throw new Refused("not_found", `no rule ${c.req.param("id")}`, 404);
     return c.json<Rule>(rule);
+  });
+
+  // Body: { lang: "en" | "ar" }, the UI language. The job's posting in that language: as it is when it is already
+  // in it, else translated by the AI the user chose for scoring and cached until the posting text changes. Answers
+  // once the AI is done; a second request for the same job and language joins the first.
+  const translating = new Map<string, Promise<TranslateOutcome>>();
+  app.post("/jobs/:id/translate", async (c) => {
+    const id = c.req.param("id");
+    const lang = field(await body(c), "lang");
+    if (!(LANGS as readonly string[]).includes(lang)) throw new Refused("bad_request", `send { "lang": ${LANGS.map((l) => `"${l}"`).join(" | ")} }`, 400);
+    const job = getJob(db(), id);
+    if (!job) throw new Refused("not_found", `no job ${id}`, 404);
+    const key = `${id}\n${lang}`;
+    let running = translating.get(key);
+    if (!running) {
+      running = translatePosting(db(), job, lang as Lang, prefs().scoring, deps.translate).finally(() => translating.delete(key));
+      translating.set(key, running);
+    }
+    return c.json<TranslateOutcome>(await running);
   });
 
   app.get("/events", (c) =>
