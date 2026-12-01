@@ -213,7 +213,7 @@ test("upstream's Python readers accept what the writer produced", () => {
     "assert len(tracker_pairs(repo / 'job_search_tracker.csv')) == 1",
     "print('ok')",
   ].join("\n");
-  const run = Bun.spawnSync(["python", "-I", "-c", code, repo]);
+  const run = Bun.spawnSync(["python", "-I", "-c", code, repo], { windowsHide: true });
   expect(run.stderr.toString()).toBe("");
   expect(run.stdout.toString().trim()).toBe("ok");
 });

@@ -25,7 +25,7 @@ function countProcesses(): { daemons: number; chrome: number } {
     "-Command",
     "$p = Get-CimInstance Win32_Process; " +
       "\"$(@($p | ? { $_.Name -like 'agent-browser*' }).Count) $(@($p | ? { $_.ExecutablePath -like '*\\.agent-browser\\browsers\\*' }).Count)\"",
-  ]);
+  ], { windowsHide: true });
   const [daemons, chrome] = ps.stdout.toString().trim().split(" ").map(Number);
   return { daemons: daemons!, chrome: chrome! };
 }
@@ -68,5 +68,5 @@ server.stop();
 console.log(`before: ${before.daemons} agent-browser, ${before.chrome} chrome`);
 console.log(`after:  ${after.daemons} agent-browser, ${after.chrome} chrome`);
 console.log(`daemons the pages started: ${seen.size}; still running: ${left.length}${left.length ? ` (${left.join(", ")})` : ""}`);
-for (const pid of left) Bun.spawnSync(["taskkill", "/F", "/T", "/FI", "IMAGENAME eq agent-browser*", "/PID", String(pid)]);
+for (const pid of left) Bun.spawnSync(["taskkill", "/F", "/T", "/FI", "IMAGENAME eq agent-browser*", "/PID", String(pid)], { windowsHide: true });
 process.exit(left.length ? 1 : 0);

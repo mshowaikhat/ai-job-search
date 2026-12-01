@@ -22,7 +22,7 @@ const FIXTURES = join(import.meta.dir, "..", "test", "fixtures", "scoring");
 const SKILL = join(".claude", "skills", "job-application-assistant");
 
 function sh(cmd: string, args: string[], cwd: string): void {
-  const r = spawnSync(cmd, args, { cwd, encoding: "utf8" });
+  const r = spawnSync(cmd, args, { cwd, encoding: "utf8", windowsHide: true });
   if (r.status !== 0) throw new Error(`${cmd} ${args.join(" ")}: ${r.stderr || r.error}`);
 }
 

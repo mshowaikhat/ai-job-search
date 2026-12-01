@@ -1120,7 +1120,7 @@ if (import.meta.main) {
   const args = process.argv.slice(2);
   const tag = args.includes("--tag") ? args[args.indexOf("--tag") + 1] ?? "local" : "local";
   if (!args.includes("--skip-build")) {
-    const build = Bun.spawnSync([process.execPath, "run", "build"], { cwd: UI_DIR, stdout: "inherit", stderr: "inherit" });
+    const build = Bun.spawnSync([process.execPath, "run", "build"], { cwd: UI_DIR, stdout: "inherit", stderr: "inherit", windowsHide: true });
     if (build.exitCode !== 0) process.exit(1);
   }
   rmSync(SHOTS_DIR, { recursive: true, force: true });
