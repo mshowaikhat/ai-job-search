@@ -109,7 +109,6 @@ export const ar: Messages = {
   "choose.title": "اختر ذكاءً اصطناعيًا لتقييم الوظائف",
   "choose.body": "يجري التقييم على هذا الجهاز عبر {claude} أو {opencode}. افتح الذي تستخدمه في هذا المجلد واكتب {setup}، وسيسألك أي ذكاء اصطناعي ونموذج تستخدم.",
   "choose.after": "بعد اختيارك، يبدأ التقييم بعد التحديث القادم.",
-  "choose.done": "حسنًا",
   "tracker.title": "المتابعة",
   "tracker.empty.title": "لا شيء تتابعه بعد",
   "tracker.empty.body": "احفظ وظيفة لتبدأ متابعتها.",

@@ -313,7 +313,7 @@ function JobRow({ job, selected, focusable, onOpen, onSwipe }: {
   const place = [job.location, job.remote ? t("inbox.remote") : null].filter(Boolean) as string[];
   return (
     <li data-job={job.id} className="group/row relative overflow-hidden border-border not-last:border-b data-[reveal=save]:bg-save-soft data-[reveal=skip]:bg-fill">
-      <div aria-hidden="true" className="absolute inset-0 flex items-center justify-between px-6 text-meta font-semibold">
+      <div aria-hidden="true" data-row className="absolute inset-0 flex items-center justify-between px-6 text-meta font-semibold">
         <span className="invisible flex items-center gap-2 text-save-text group-data-[reveal=save]/row:visible">
           <Icon name="check" size={20} />
           {t("inbox.swipe.save")}
@@ -382,8 +382,8 @@ function JobDetail({ job, inSheet = false, onSave, onSkip }: { job: InboxJob; in
         )}
       </header>
       {score ? (
-        <p className="flex items-baseline gap-3">
-          <span aria-hidden="true" className="text-heading font-semibold tabular-nums">
+        <p data-row className="flex items-baseline gap-3">
+          <span aria-hidden="true" className="text-heading leading-(--lh-row) font-semibold tabular-nums">
             {formatNumber(score.score, lang)}
           </span>
           <span className="sr-only">{t("inbox.score").replace("{n}", formatNumber(score.score, lang))}</span>
@@ -393,10 +393,10 @@ function JobDetail({ job, inSheet = false, onSave, onSkip }: { job: InboxJob; in
         <p className="text-body text-text-muted">{t("inbox.notScored")}</p>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" data-action="save" onClick={onSave} className={PRIMARY}>
+        <button type="button" data-row data-action="save" onClick={onSave} className={PRIMARY}>
           {t("inbox.save")}
         </button>
-        <button type="button" data-action="skip" onClick={onSkip} className={`${OUTLINE} min-h-13 px-5 text-body md:min-h-12`}>
+        <button type="button" data-row data-action="skip" onClick={onSkip} className={`${OUTLINE} min-h-13 px-5 md:min-h-12`}>
           {t("inbox.skip")}
         </button>
         <a href={job.url} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-control px-2 text-body font-semibold text-text underline-offset-4 hover:underline">

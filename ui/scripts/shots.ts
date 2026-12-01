@@ -52,8 +52,9 @@ const PLACED_JS = `JSON.stringify((() => { const d = document.querySelector("[da
 const SCRIM_JS = `JSON.stringify((() => { const r = document.querySelector("nav[data-surface=bar]").getBoundingClientRect();
   const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
   return top?.closest(".dialog-backdrop, [data-slot=dialog-content]") ? "scrim" : (top?.tagName.toLowerCase() ?? "nothing") + "." + String(top?.className ?? "").slice(0, 40); })())`;
+// Section links only: a status fact that links somewhere (data-action) is not a section.
 const LAYOUT_JS = `JSON.stringify(Object.fromEntries([["tabs", "nav"], ["top", "header"]].map(([k, root]) =>
-  [k, [...document.querySelectorAll(root + " a[href]")].filter((a) => a.getClientRects().length).map((a) => a.getAttribute("href"))])))`;
+  [k, [...document.querySelectorAll(root + " a[href]:not([data-action])")].filter((a) => a.getClientRects().length).map((a) => a.getAttribute("href"))])))`;
 // The controls that name a language, by their label or by a language's own name. Only Settings may have any.
 const LANGUAGE_JS = `JSON.stringify([...document.querySelectorAll("a[href], button, select, input, [role=radio], [role=radiogroup], [role=combobox], [role=tab], [role=menuitem]")]
   .filter((e) => e.getClientRects().length && /English|العربية|Language|اللغة/i.test((e.getAttribute("aria-label") ?? "") + " " + (e.textContent ?? "")))

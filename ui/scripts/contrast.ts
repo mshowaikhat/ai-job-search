@@ -31,6 +31,8 @@ export const PAIRS: readonly Pair[] = [
   ...STATUS.flatMap((s) => text(`${s}-text`, [`${s}-soft`], ...solids)),
   // A failed check in the bar, and each source's state in the glass popover that lists them.
   ...["danger-text", "save-text", "accent-text"].flatMap((fg) => text(fg, ...glass)),
+  // An Inbox row's band word on the selected row's fill and under a row's hover tint.
+  ...["save-text", "attention-text"].flatMap((fg) => text(fg, ["fill"], ["hover", "surface"])),
   ...["border-strong", "focus"].flatMap((fg) => edge(fg, ...solids)),
   ...edge("focus", ...glass, ...lens),
   ...edge("accent-solid", ["bg"], ["surface"]),

@@ -382,7 +382,8 @@ export function AddCompany({ look }: { look: "bar" | "glass" | "primary" }) {
       ) : (
         <DialogTrigger data-action="add-company" className={look === "bar" ? BAR : PRIMARY}>
           {look === "bar" && <Icon name="plus" size={20} />}
-          <span className={look === "bar" ? "max-lg:sr-only" : ""}>{t("companies.add")}</span>
+          {/* With the Inbox count and a problem in the status, the bar runs out of room for this label below 100rem. */}
+          <span className={look === "bar" ? "whitespace-nowrap max-[100rem]:sr-only" : ""}>{t("companies.add")}</span>
         </DialogTrigger>
       )}
       <SheetFrame title={t("companies.add")}>

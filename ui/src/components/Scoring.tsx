@@ -1,10 +1,10 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { Button } from "@ui-sdk/react/button";
-import { Dialog, DialogClose, DialogTrigger } from "@ui-sdk/react/dialog";
+import { Dialog, DialogTrigger } from "@ui-sdk/react/dialog";
 import { startScoring, type ScoringProblem, type Status } from "../lib/api.ts";
 import { formatNumber, pluralForm } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
-import { OUTLINE, PRIMARY, useAct } from "./actions.ts";
+import { OUTLINE, useAct } from "./actions.ts";
 import { Icon } from "./icons.tsx";
 import { SpinningIcon } from "./Refresh.tsx";
 import { SheetFrame } from "./sheet.tsx";
@@ -41,7 +41,7 @@ export function ScoringLine({ scoring }: { scoring: Status["scoring"] }) {
   const counted = (key: "scoring.running" | "scoring.waiting" | "scoring.start", count: number) =>
     t(`${key}.${pluralForm(count, lang)}`).replace("{n}", n(count));
   const score = (label: string) => (
-    <Button data-action="score" onClick={() => act(startScoring)} pendingAnnouncement={t("action.pending")} className={OUTLINE}>
+    <Button data-row data-action="score" onClick={() => act(startScoring)} pendingAnnouncement={t("action.pending")} className={OUTLINE}>
       {label}
     </Button>
   );
@@ -97,7 +97,7 @@ function ChooseAi({ label }: { label: string }) {
   const name = (text: string) => <bdi className="font-semibold">{text}</bdi>;
   return (
     <Dialog open={open} onOpenChange={setOpen} presentation="auto">
-      <DialogTrigger data-action="choose-ai" className={OUTLINE}>
+      <DialogTrigger data-row data-action="choose-ai" className={OUTLINE}>
         {label}
       </DialogTrigger>
       <SheetFrame title={t("choose.title")}>
@@ -105,7 +105,6 @@ function ChooseAi({ label }: { label: string }) {
           <p className="text-pretty">{fill(t("choose.body"), { claude: name("Claude Code"), opencode: name("OpenCode"), setup: name("/setup") })}</p>
           <p className="text-pretty text-text-muted">{t("choose.after")}</p>
         </div>
-        <DialogClose className={PRIMARY}>{t("choose.done")}</DialogClose>
       </SheetFrame>
     </Dialog>
   );

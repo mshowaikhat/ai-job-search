@@ -107,7 +107,6 @@ export const en = {
   "choose.title": "Choose an AI to score jobs",
   "choose.body": "Scoring runs on this computer with {claude} or {opencode}. Open the one you use in this folder and type {setup}. It asks which AI and model to use.",
   "choose.after": "Once you choose, scoring starts after the next refresh.",
-  "choose.done": "Got it",
   "tracker.title": "Tracker",
   "tracker.empty.title": "Nothing tracked yet",
   "tracker.empty.body": "Save a job to start tracking it.",
