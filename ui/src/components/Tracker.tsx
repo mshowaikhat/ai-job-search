@@ -192,53 +192,53 @@ function Board({ apps }: { apps: readonly Application[] }) {
         {t("tracker.hint")}
       </p>
       <div className="relative">
-      <BoardRoot
-        ref={edges}
-        lists={shown ?? lists}
-        order={() => [...STAGES]}
-        onListsChange={(next, d) => {
-          const app = d.key ? byKey.get(d.key) : undefined;
-          // Within a column the order is by date, so a card dropped where it started settles back into place. A card
-          // moved to another column shows at the top, where its new dated note sorts it once the write is back.
-          if (!app || !d.to || d.to === d.from) return;
-          moveTo(app, d.to as Stage, placed(app.key, d.to as Stage));
-        }}
-        cardLabel={(key) => {
-          const a = byKey.get(key);
-          return a && t("tracker.cardLabel").replace("{role}", a.role).replace("{company}", a.company);
-        }}
-        columnLabel={(s) => t(`tracker.stage.${s as Stage}`)}
-        message={say}
-        onPress={(key, el) => setMenu({ key, el })}
-        onPointerDownCapture={settleOnRelease}
-        data-slot="board"
-        className={BOARD}
-      >
-        {(live) =>
-          STAGES.map((s) => (
-            <section key={s} aria-labelledby={`${id}-${s}`} className="flex min-w-0 snap-start flex-col gap-2.5">
-              <ColumnHeading stage={s} count={live[s]!.length} id={`${id}-${s}`} />
-              <div className="relative">
-                <BoardColumn value={s} aria-labelledby={`${id}-${s}`} data-slot="board-column" data-stage={s} className="board-column flex min-h-24 flex-col gap-2.5 rounded-group">
-                  {live[s]!.map((key) => {
-                    const app = byKey.get(key);
-                    return (
-                      <BoardCard key={key} value={key} data-row aria-describedby={`${id}-hint`} data-slot="board-card" data-key={key} className={CARD}>
-                        {app && <CardBody app={app} />}
-                      </BoardCard>
-                    );
-                  })}
-                </BoardColumn>
-                {live[s]!.length === 0 && (
-                  <p data-row className="pointer-events-none absolute inset-0 flex items-center justify-center px-4 text-center text-meta text-text-muted">
-                    {t(`tracker.none.${s}`)}
-                  </p>
-                )}
-              </div>
-            </section>
-          ))
-        }
-      </BoardRoot>
+        <BoardRoot
+          ref={edges}
+          lists={shown ?? lists}
+          order={() => [...STAGES]}
+          onListsChange={(next, d) => {
+            const app = d.key ? byKey.get(d.key) : undefined;
+            // Within a column the order is by date, so a card dropped where it started settles back into place. A card
+            // moved to another column shows at the top, where its new dated note sorts it once the write is back.
+            if (!app || !d.to || d.to === d.from) return;
+            moveTo(app, d.to as Stage, placed(app.key, d.to as Stage));
+          }}
+          cardLabel={(key) => {
+            const a = byKey.get(key);
+            return a && t("tracker.cardLabel").replace("{role}", a.role).replace("{company}", a.company);
+          }}
+          columnLabel={(s) => t(`tracker.stage.${s as Stage}`)}
+          message={say}
+          onPress={(key, el) => setMenu({ key, el })}
+          onPointerDownCapture={settleOnRelease}
+          data-slot="board"
+          className={BOARD}
+        >
+          {(live) =>
+            STAGES.map((s) => (
+              <section key={s} aria-labelledby={`${id}-${s}`} className="flex min-w-0 snap-start flex-col gap-2.5">
+                <ColumnHeading stage={s} count={live[s]!.length} id={`${id}-${s}`} />
+                <div className="relative">
+                  <BoardColumn value={s} aria-labelledby={`${id}-${s}`} data-slot="board-column" data-stage={s} className="board-column flex min-h-24 flex-col gap-2.5 rounded-group">
+                    {live[s]!.map((key) => {
+                      const app = byKey.get(key);
+                      return (
+                        <BoardCard key={key} value={key} data-row aria-describedby={`${id}-hint`} data-slot="board-card" data-key={key} className={CARD}>
+                          {app && <CardBody app={app} />}
+                        </BoardCard>
+                      );
+                    })}
+                  </BoardColumn>
+                  {live[s]!.length === 0 && (
+                    <p data-row className="pointer-events-none absolute inset-0 flex items-center justify-center px-4 text-center text-meta text-text-muted">
+                      {t(`tracker.none.${s}`)}
+                    </p>
+                  )}
+                </div>
+              </section>
+            ))
+          }
+        </BoardRoot>
         <span aria-hidden="true" data-slot="board-edge" data-edge="start" className={`${EDGE} -start-6 bg-linear-to-l from-transparent to-bg rtl:bg-linear-to-r`} />
         <span aria-hidden="true" data-slot="board-edge" data-edge="end" className={`${EDGE} -end-6 bg-linear-to-r from-transparent to-bg rtl:bg-linear-to-l`} />
       </div>

@@ -2,7 +2,7 @@
 // in both languages, both widths and both themes, with transparency forced on. Same page setup as shots.ts:
 // headless agent-browser drives the page and impeccable scans it as shown through the session's CDP port.
 //
-//   bun scripts/impeccable.ts [--skip-build]
+//   bun scripts/impeccable.ts [--tag <pr>] [--skip-build]
 //
 // impeccable is not a dependency. It runs through npx at the pinned version below, from a scratch folder
 // outside the repo, with telemetry off, and only its `detect` command. Exits 1 when it finds anything.
@@ -50,9 +50,12 @@ async function detect(cwd: string, cdpUrl: string, host: string): Promise<Findin
   }
 }
 
+const TAG = process.argv.includes("--tag") ? process.argv[process.argv.indexOf("--tag") + 1] ?? "local" : "local";
+
 async function runSession(servers: ReturnType<typeof serveScenarios>, cwd: string, lang: (typeof LANGS)[number], viewport: (typeof VIEWPORTS)[number]) {
   const base = servers.base("normal", lang);
-  const session = `impeccable-${lang}-${viewport.width}`;
+  // Named by the run's tag too, so runs from two checkouts at once never share a browser.
+  const session = `impeccable-${TAG}-${lang}-${viewport.width}`;
   const ab = browserSession(session);
   const scans: Scan[] = [];
   let media: MediaEmulator | undefined;
