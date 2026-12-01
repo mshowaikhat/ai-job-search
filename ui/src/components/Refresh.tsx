@@ -271,7 +271,7 @@ export function RefreshControl({ status, failed = false }: { status: Status | nu
           sideOffset={8}
           collisionPadding={16}
           data-refresh-list=""
-          className="popover glass z-30 flex max-h-[min(34rem,calc(100dvh-7rem))] w-[min(24rem,calc(100vw-2rem))] flex-col rounded-group text-text"
+          className="popover glass z-30 flex max-h-[calc(100dvh-7rem)] w-[min(24rem,calc(100vw-2rem))] flex-col rounded-group text-text"
         >
           <SourceList view={starting && view.kind !== "running" ? { kind: "loading" } : view} onAgain={() => void start()} />
         </PopoverContent>
@@ -407,6 +407,9 @@ function SourceList({ view, onAgain }: { view: RefreshView; onAgain: () => void 
           })}
         </ul>
       )}
+      {/* The list grows to the window first; past that, a hairline marks its lower edge while more rows wait below it,
+          so a cut row reads as more to scroll to (taste review: six failed, four shown, and no cue). */}
+      {rows.length > 0 && <span aria-hidden="true" data-slot="scroll-edge" className="mx-3 h-px shrink-0 bg-border-strong opacity-0 transition-opacity duration-(--dur-fast)" />}
       {(view.kind === "idle" || view.kind === "unknown") && !pageHasAgain && (
         <div className="shrink-0 border-t border-border p-3">
           <Button data-action="refresh-again" onClick={async () => onAgain()} className={`${PRIMARY} w-full`}>

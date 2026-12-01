@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createApi, type ApiDeps, type CompanySuggestion } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import {
-  addProposals, finishRun, finishScoreRun, markSeen, open, saveScores, setCompanySource, skip, startRun, startScoreRun, updateRule, upsertJob, type JobInput,
+  addLikelyPairs, addProposals, finishRun, finishScoreRun, markSeen, open, saveScores, setCompanySource, skip, startRun, startScoreRun, updateRule, upsertJob, type JobInput,
   type NewScore, type SkipReason, type Store,
 } from "../server/db/index.ts";
 import { matches, type RuleMatch, type RuleState, type Strength } from "../server/less.ts";
@@ -66,6 +66,10 @@ export type FixtureOptions = {
   rules?: FixtureRule[];
   // A proposer that never answers (proposing in progress) or answers with something that is not rules.
   proposer?: "hang" | "fail";
+  // Likely duplicates waiting for the "Same job?" answer, as pairs of indexes into `inbox`.
+  duplicates?: [number, number][];
+  // What Translate gets: a made-up translation per language (never a model), or an AI that never answers or fails.
+  translator?: Partial<Record<Lang, string>> | "hang" | "fail";
 };
 
 // A job the user skipped, with why. `reviewed` skips were already turned into proposals; the rest count toward the nudge.
@@ -93,10 +97,11 @@ export type FixtureJob = {
 
 const DAY_MS = 86_400_000;
 
-function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang) {
+// Stores the jobs and returns their ids, in order.
+function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang): string[] {
   const ago = (days: number, hours = 0) => new Date(Date.now() - days * DAY_MS - hours * 3_600_000).toISOString();
   const scored: NewScore[] = [];
-  jobs.forEach((j, n) => {
+  const ids = jobs.map((j, n) => {
     const { id } = upsertJob(store, {
       source: sourceName(j.company),
       url: `https://jobs.example.com/postings/${n + 1}`,
@@ -119,12 +124,14 @@ function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang) {
       const { score, reasons, gaps, summary } = j.score;
       scored.push({ jobId: id, aiScore: score, reasons: reasons.map((r) => r[lang]), gaps: gaps.map((g) => g[lang]), summary: summary[lang], lang, guard: "clean" });
     }
+    return id;
   });
   if (scored.length) {
     const run = startScoreRun(store, { runtime: "claude", model: "fixture", effort: null, lang, jobs: scored.length });
     saveScores(store, run, scored);
     finishScoreRun(store, run, { outcome: "ok", scored: scored.length, durationMs: 1, usage: null });
   }
+  return ids;
 }
 
 function addRules(store: Store, skips: readonly FixtureSkip[], rules: readonly FixtureRule[], lang: Lang) {
@@ -171,7 +178,7 @@ function backdate(store: Store, id: number, hoursAgo: number) {
   store.db.query("UPDATE source_runs SET started_at = ?, finished_at = ? WHERE id = ?").run(at, at, id);
 }
 
-export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, inbox = [], scoring, lang = "en", tracker, skips = [], rules = [] }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
+export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, inbox = [], scoring, lang = "en", tracker, skips = [], rules = [], duplicates = [] }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
   const repo = mkdtempSync(join(tmpdir(), "ksa-fixture-"));
   const ws = workspace(repo);
   mkdirSync(join(repo, "profile"), { recursive: true });
@@ -197,7 +204,8 @@ export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_CO
     const url = (followed as { name?: string; careers_url: string }[]).find((c) => c.name === company)!.careers_url;
     setCompanySource(store, company, { startUrl: url, method, trail: [] });
   }
-  addInbox(store, inbox, lang);
+  const ids = addInbox(store, inbox, lang);
+  addLikelyPairs(store, duplicates.map(([a, b]) => [ids[a]!, ids[b]!] as const));
   addRules(store, skips, rules, lang);
   store.db.close();
   return { ws, cleanup: () => rmSync(repo, { recursive: true, force: true }) };
@@ -227,6 +235,16 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
       });
   }
   if (options.proposer === "hang") deps.propose = () => new Promise((resolve) => hangs.add(() => resolve([])));
+  const translator = options.translator;
+  if (translator === "hang") deps.translate = () => new Promise((_, reject) => hangs.add(() => reject(new Error("stopped"))));
+  else if (translator === "fail") deps.translate = async () => Promise.reject(new Error("the AI stopped before it answered: fixture"));
+  else if (translator) {
+    deps.translate = async ({ to }) => {
+      const text = translator[to];
+      if (!text) throw new Error(`no ${to} translation in this fixture`);
+      return text;
+    };
+  }
   if (options.proposer === "fail") deps.propose = async () => Promise.reject(new Error("the answer is not JSON: fixture"));
   const api = createApi(fixture.ws, deps);
   const app = createApp({ api: api.routes });

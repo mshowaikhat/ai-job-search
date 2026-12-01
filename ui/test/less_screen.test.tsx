@@ -15,7 +15,7 @@ import { SCENARIO_FIXTURES } from "../scripts/scenarios.ts";
 const MESSAGES = { en, ar };
 
 const status = (lessOfThis: Partial<Status["lessOfThis"]> = {}, scoring: Partial<Status["scoring"]> = {}): Status => ({
-  followedCompanies: 2, linkedin: false, newJobs: 3, lastRun: null, nextRun: null, refresh: null,
+  followedCompanies: 2, linkedin: false, newJobs: 3, freshJobs: 3, lastRun: null, nextRun: null, refresh: null,
   lessOfThis: { unreviewedSkips: 0, nudge: false, proposed: 0, ...lessOfThis },
   scoring: { chosen: true, waiting: 0, run: null, ...scoring },
 });

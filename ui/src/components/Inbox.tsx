@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui-sdk/react/button";
 import { Checkbox, CheckboxGroup, CheckboxIndicator } from "@ui-sdk/react/checkbox";
@@ -7,7 +7,8 @@ import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Resizable, ResizableHandle, ResizablePanel } from "@ui-sdk/react/resizable";
 import { Textarea } from "@ui-sdk/react/textarea";
 import {
-  getInbox, getJob, INBOX_KEY, jobKey, markSeen, setJobStatus, STATUS_KEY, type InboxJob, type SkipReason, type Status,
+  answerDuplicate, DUPLICATES_KEY, getDuplicates, getInbox, getJob, INBOX_KEY, jobKey, markSeen, setJobStatus, STATUS_KEY, translatePosting,
+  translationKey, type DuplicatePair, type InboxJob, type SkipReason, type Status,
 } from "../lib/api.ts";
 import { currencySymbol, formatDayAgo, formatNumber } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
@@ -16,11 +17,13 @@ import { joinPlaces, placeName } from "../lib/places.ts";
 import { closeGap, leave, snapshot } from "../lib/motion.ts";
 import { postingBlocks, textLang } from "../lib/posting.ts";
 import { groups, keyAction, nextAfter, type Triage } from "../lib/triage.ts";
+import { translateView } from "../lib/translate.ts";
 import type { MessageKey } from "../messages/en.ts";
-import { OUTLINE, PRIMARY, toaster, useAct } from "./actions.ts";
+import { OUTLINE, PRIMARY, TEXT, toaster, useAct } from "./actions.ts";
 import { Icon } from "./icons.tsx";
 import { LessNudge } from "./Less.tsx";
-import { ScoreNext, ScoringLine } from "./Scoring.tsx";
+import { SpinningIcon } from "./Refresh.tsx";
+import { ChooseAi, ScoreNext, ScoringLine } from "./Scoring.tsx";
 import { FIELD, SheetFrame, SUBMIT, WAITING } from "./sheet.tsx";
 import { Loading, Unreachable } from "./states.tsx";
 
@@ -123,7 +126,7 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
     const next = nextAfter(jobs, job.id);
     const before = how.by === "key" ? null : snapshot(listRef.current);
     queries.setQueryData<InboxJob[]>(INBOX_KEY, (list) => list?.filter((j) => j.id !== job.id));
-    queries.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, newJobs: Math.max(0, s.newJobs - 1) });
+    queries.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, newJobs: Math.max(0, s.newJobs - 1), freshJobs: Math.max(0, s.freshJobs - (job.fresh ? 1 : 0)) });
     if (before) requestAnimationFrame(() => closeGap(listRef.current, before));
     if (selected?.id === job.id) select(next);
     const done = await act(() => setJobStatus(job.id, change));
@@ -184,7 +187,8 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
   // here (WCAG 2.1.4).
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const action = keyAction(e.nativeEvent);
-    if (!action || skipping) return;
+    // A "Same job?" card's own buttons are not a job: the triage keys pass it by.
+    if (!action || skipping || (e.target as Element).closest("[data-slot=same-job]")) return;
     const inList = listRef.current?.contains(e.target as Node) ?? false;
     if (e.code.startsWith("Arrow") && !inList) return;
     const rowId = inList ? (e.target as Element).closest<HTMLElement>("li[data-job]")?.dataset.job : undefined;
@@ -202,8 +206,18 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
   const { fresh, earlier } = groups(jobs);
   const focusable = selected?.id ?? jobs[0]?.id;
   const someScored = jobs.some((j) => j.score);
+  // Each "Same job?" card sits just above the first of its two jobs in the list, so the question is asked where those
+  // jobs are; a pair with neither job in the Inbox (both saved or passed on since) heads the list.
+  const duplicates = useQuery({ queryKey: DUPLICATES_KEY, queryFn: getDuplicates });
+  const asked = new Map<string, DuplicatePair[]>();
+  for (const pair of duplicates.data ?? []) {
+    const at = jobs.find((j) => pair.jobs.some((p) => p.id === j.id))?.id ?? "top";
+    asked.set(at, [...(asked.get(at) ?? []), pair]);
+  }
+  const sameJob = (at: string) => (asked.get(at) ?? []).map((pair) => <SameJob key={pair.id} pair={pair} />);
   const rows = (list: InboxJob[]) =>
-    list.map((job) => (
+    list.flatMap((job) => [
+      ...sameJob(job.id),
       <JobRow
         key={job.id}
         job={job}
@@ -212,20 +226,22 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
         focusable={job.id === focusable}
         marksUnscored={someScored}
         onOpen={() => open(job.id)}
-      />
-    ));
+      />,
+    ]);
   // The rows sit on the page itself, so the job beside them is the one lighter surface. Narrowed below 26rem (a
   // half-screen window), a row puts its band word on its date line so the title keeps the width.
   // What scoring and "Less of this" have to say share one muted line heading the list column, each fact with its own
-  // text action (taste review: a sentence and an outlined button repeating it, stacked 130px tall above "New"). It sits
+  // text action (taste review: a sentence and an outlined button repeating it, stacked 130px tall above "New"), 48px
+  // between facts so each reads with its own action (taste review: 33px ran the pairs together). It sits
   // outside `listRef`, so arrow keys there do not move rows, and empty it takes no room.
   const list = (
     <div className="@container/list flex flex-col gap-3">
-      <div data-slot="inbox-line" className="flex flex-wrap items-center gap-x-8 px-1 text-body text-text-muted empty:hidden">
+      <div data-slot="inbox-line" className="flex flex-wrap items-center gap-x-12 px-1 text-body text-text-muted empty:hidden">
         <ScoringLine scoring={status.scoring} besideJob={!onePane} />
         <LessNudge status={status} />
       </div>
       <div ref={listRef} className="flex flex-col gap-3">
+        {asked.has("top") && <ul className="border-y border-border">{sameJob("top")}</ul>}
         {[
         { key: "fresh", label: t("inbox.group.fresh"), list: fresh },
         { key: "earlier", label: t("inbox.group.earlier"), list: earlier },
@@ -380,6 +396,61 @@ function JobRow({ job, selected, focusable, marksUnscored, onOpen }: { job: Inbo
   );
 }
 
+// Two postings that look like one job, asked about where they sit in the list: one press answers, and the server keeps
+// the answer, so the pair never comes back. "Same job" keeps the fuller posting and the other leaves the list;
+// "Different jobs" keeps both. Focus goes on to the job that stays, so it is never lost with the card.
+function SameJob({ pair }: { pair: DuplicatePair }) {
+  const { t, lang } = useLang();
+  const act = useAct();
+  const queries = useQueryClient();
+  const id = useId();
+  const answer = async (said: "same" | "different") => {
+    const done = await act(() => answerDuplicate(pair.id, said));
+    if (!done) return;
+    const result = done.value;
+    queries.setQueryData<DuplicatePair[]>(DUPLICATES_KEY, (list) => list?.filter((p) => p.id !== pair.id));
+    if (result.answer === "same") {
+      queries.setQueryData<InboxJob[]>(INBOX_KEY, (list) => list?.filter((j) => j.id !== result.merged));
+      void queries.invalidateQueries({ queryKey: STATUS_KEY });
+    }
+    toaster(t(said === "same" ? "same.merged" : "same.kept"), { id: "same-job" });
+    const stays = result.answer === "same" ? result.kept : pair.jobs[0].id;
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`li[data-job="${escape(stays)}"] [data-row-button]`)?.focus());
+  };
+  const when = (iso: string | null) => (iso ? t("inbox.posted").replace("{when}", formatDayAgo(new Date(iso), new Date(), lang)) : t("inbox.postedUnknown"));
+  return (
+    <li data-row data-slot="same-job" className="border-border bg-surface not-last:border-b">
+      <section aria-labelledby={`${id}-title`} className="flex flex-col gap-3 px-4 py-4">
+        <h3 id={`${id}-title`} className="text-body font-medium">
+          {t("same.title")}
+        </h3>
+        <ul className="flex flex-col gap-2.5">
+          {pair.jobs.map((job) => (
+            <li key={job.id} data-slot="same-job-item" className="flex flex-col gap-0.5">
+              <span dir="auto" className="text-body break-words">
+                {job.title}
+              </span>
+              <span className="flex flex-wrap gap-x-3 text-meta text-text-muted">
+                {job.company && <bdi>{job.company}</bdi>}
+                {job.location && <bdi>{placeName(job.location, lang)}</bdi>}
+                <span>{when(job.postedAt)}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+        <div className="flex flex-wrap gap-3">
+          <Button data-action="same-job" onClick={() => answer("same")} pendingAnnouncement={t("action.pending")} className={OUTLINE}>
+            {t("same.same")}
+          </Button>
+          <Button data-action="different-jobs" onClick={() => answer("different")} pendingAnnouncement={t("action.pending")} className={OUTLINE}>
+            {t("same.different")}
+          </Button>
+        </div>
+      </section>
+    </li>
+  );
+}
+
 function BandMark({ band, size }: { band: Band; size: number }) {
   const { t } = useLang();
   const { icon, tone } = BAND_ICON[band];
@@ -409,11 +480,12 @@ function JobDetail({ job, scoring, alone = false, onSave, onSkip }: { job: Inbox
     // The header, the actions and the facts use the pane's width; only reading text (the summary, the reasons and the
     // posting) keeps a reading measure, from the same start edge, so a posting in the other language starts where the
     // sections above it do.
-    <article aria-labelledby="job-title" data-slot="job-detail" className={`flex flex-col gap-6 ${alone ? "px-1 pb-10" : `max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain ${PANE_INSET}`}`}>
-      <header className="flex flex-col gap-2">
-        <p data-slot="posted" className="text-body text-text-muted">{posted(job, t, lang)}</p>
+    // Beside the list the pane scrolls on its own, so it takes focus to scroll from the keyboard.
+    <article aria-labelledby="job-title" data-slot="job-detail" tabIndex={alone ? undefined : 0} className={`flex flex-col gap-6 ${alone ? "px-1 pb-10" : `max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain ${PANE_INSET}`}`}>
+      {/* The title leads the pane; who posted it and when follow (taste review: the date above the title led with meta). */}
+      <header data-slot="job-head" className="flex flex-col gap-1.5">
         {/* The block keeps the page's direction, so it lines up with the rest; the title inside keeps its own. */}
-        <h2 id="job-title" className="text-heading font-semibold text-balance break-words">
+        <h2 id="job-title" className="mb-0.5 text-heading font-semibold text-balance break-words">
           <bdi dir="auto">{job.title}</bdi>
         </h2>
         {job.company && (
@@ -421,6 +493,7 @@ function JobDetail({ job, scoring, alone = false, onSave, onSkip }: { job: Inbox
             <bdi>{job.company}</bdi>
           </p>
         )}
+        <p data-slot="posted" className="text-body text-text-muted">{posted(job, t, lang)}</p>
       </header>
       {score ? (
         <p data-row className="flex items-baseline gap-3">
@@ -468,23 +541,94 @@ function JobDetail({ job, scoring, alone = false, onSave, onSkip }: { job: Inbox
           green or amber (DESIGN: one colour, one meaning); the check and the triangle tell them apart. */}
       {score && score.reasons.length > 0 && <Points title={t("inbox.why")} items={score.reasons} icon="check" tone="text-text-muted" />}
       {score && score.gaps.length > 0 && <Points title={t("inbox.gaps")} items={score.gaps} icon="warning" tone="text-text-muted" />}
-      {detail.data?.description && (
-        <section className={`${MEASURE} flex flex-col gap-3`}>
-          <h3 className="text-section font-medium">{t("inbox.posting")}</h3>
-          <PostingBody text={detail.data.description} />
-        </section>
-      )}
+      {detail.data?.description && <Posting jobId={job.id} text={detail.data.description} />}
       {detail.isError && <p className="text-body text-text-muted">{t("inbox.detail.failed")}</p>}
     </article>
+  );
+}
+
+// The posting in its own language, and on demand in the page's. Translate is offered only for a posting in the other
+// language; it asks the AI chosen for scoring once, and the server keeps the translation, so pressing it again (here, or
+// after coming back to the job) shows it at once. Show original goes back. The original stays on screen while the AI
+// works, fails or waits to be chosen, so reading never stops; the line under the heading says which state it is in.
+function Posting({ jobId, text }: { jobId: string; text: string }) {
+  const { t, lang } = useLang();
+  const [wanted, setWanted] = useState(false);
+  // Never run by itself: a refetch of everything on screen must not start the AI again.
+  const translation = useQuery({ queryKey: translationKey(jobId, lang), queryFn: () => translatePosting(jobId, lang), enabled: false, staleTime: Infinity, retry: false });
+  const view = translateView({ other: textLang(text) !== lang, wanted, fetching: translation.isFetching, result: translation.data, failed: translation.isError });
+  const ask = () => {
+    setWanted(true);
+    if (translation.data?.outcome !== "ok") void translation.refetch();
+  };
+  const action = (key: "translate.action" | "translate.original" | "state.retry", onClick: () => void, name: string) => (
+    <Button data-action={name} onClick={onClick} className={TEXT}>
+      {t(key)}
+    </Button>
+  );
+  let control: ReactNode = null;
+  let line: ReactNode = null;
+  switch (view.kind) {
+    case "original":
+      control = action("translate.action", ask, "translate");
+      break;
+    case "running":
+      line = (
+        <>
+          <span data-state="working" className="inline-flex">
+            <SpinningIcon size={20} />
+          </span>
+          {t("translate.running")}
+        </>
+      );
+      break;
+    case "translated":
+      control = action("translate.original", () => setWanted(false), "show-original");
+      line = t("translate.from");
+      break;
+    case "not_chosen":
+      line = (
+        <>
+          <span>{t("translate.notChosen")}</span>
+          <ChooseAi label={t("translate.choose")} look={TEXT} />
+        </>
+      );
+      break;
+    case "failed":
+      line = (
+        <>
+          <span className="inline-flex items-start gap-2.5 text-danger-text">
+            <span className="flex h-[1lh] shrink-0 items-center">
+              <Icon name="warning" size={20} />
+            </span>
+            {t(`translate.problem.${view.problem}`)}
+          </span>
+          {view.problem === "not_installed" ? <ChooseAi label={t("scoring.fix")} look={TEXT} /> : action("state.retry", () => void translation.refetch(), "translate-retry")}
+        </>
+      );
+      break;
+  }
+  return (
+    <section data-slot="posting" className={`${MEASURE} flex flex-col gap-3`}>
+      <div className="flex flex-wrap items-center justify-between gap-x-6">
+        <h3 className="flex min-h-10 items-center text-section font-medium">{t("inbox.posting")}</h3>
+        {control}
+      </div>
+      {/* Said once when it changes; the working icon turns only while the AI is at it. */}
+      <p data-slot="translate-status" data-state={view.kind} aria-live="polite" className="-mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-body text-text-muted empty:hidden">
+        {line}
+      </p>
+      <PostingBody text={view.kind === "translated" ? view.text : text} translated={view.kind === "translated"} />
+    </section>
   );
 }
 
 // The posting in its own language: `lang` from its script, so its line height and face follow the text, not the page
 // (Latin 1.6 inside an Arabic page, Arabic 1.8), and its plain-text lists as real ones with markers drawn at the
 // text's own start edge.
-function PostingBody({ text }: { text: string }) {
+function PostingBody({ text, translated = false }: { text: string; translated?: boolean }) {
   return (
-    <div dir="auto" lang={textLang(text)} data-slot="posting-body" className="flex flex-col gap-3 text-body leading-(--lh-read) break-words text-text-muted">
+    <div dir="auto" lang={textLang(text)} data-slot="posting-body" data-translated={translated ? "" : undefined} className="flex flex-col gap-3 text-body leading-(--lh-read) break-words text-text-muted">
       {postingBlocks(text).map((block, i) =>
         block.kind === "text" ? (
           <p key={i} className="whitespace-pre-line">
@@ -632,47 +776,35 @@ function Split({ list, handle, detail }: { list: ReactNode; handle: ReactNode; d
 
 const BONE = "rounded-full bg-fill";
 
-// Job rows with no words yet: a title, two fact lines, and at the inline end the band's icon and word, as a loaded
-// row has. The loading list and the Inbox that waits on a check both use them.
-function SkeletonJobRows() {
-  return (
-    <ul aria-hidden="true" data-slot="skeleton-rows" className="border-y border-border">
-      {[0, 1, 2, 3].map((i) => (
-        <li key={i} className="flex min-h-22 items-center gap-x-4 border-border px-4 py-3.5 not-last:border-b">
-          <span className="flex w-full flex-1 flex-col gap-2.5">
-            <span className={`h-4 w-1/2 ${BONE}`} />
-            <span className={`h-3 w-1/3 ${BONE}`} />
-            {/* In one pane the band waits on the date line's inline end, as a loaded row has it. */}
-            <span className="flex items-center justify-between gap-4">
-              <span className={`h-3 w-1/4 ${BONE}`} />
-              <span className={`hidden h-3 w-20 max-[64rem]:block ${BONE}`} />
-            </span>
-          </span>
-          <span className="flex items-center gap-1.5 max-[64rem]:hidden">
-            <span className="size-4 rounded-full bg-fill" />
-            <span className={`h-3 w-14 ${BONE}`} />
-          </span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-// Rows at their real height while the list loads: a title bar, two fact lines and a band word at the inline end;
-// beside the outline of a job's detail, inset as the loaded pane is. Only the bones are hidden from assistive technology.
-// With a `line`, the Inbox waits on a check: the line alone heads the list column, as the scoring line does once jobs
-// arrive, in the same list and job frame the jobs will fill, so nothing jumps when the check starts or ends. It shows no
-// placeholder rows: those promise jobs already on their way, and the line says they come as each company is checked.
-// In one pane only the list shows, as it does once loaded.
-export function SkeletonJobs({ line }: { line?: ReactNode }) {
+// Rows at their real height while the list loads: the group's heading, then rows with a title bar, two fact lines and
+// at the inline end the band's icon and word; beside the outline of a job's detail, inset as the loaded pane is. Only
+// the bones are hidden from assistive technology. In one pane only the list shows, as it does once loaded.
+export function SkeletonJobs() {
   const onePane = useMedia(ONE_PANE);
-  // The group's heading first, as the loaded list has, then its rows.
-  const list = line ?? (
+  const list = (
     <div aria-hidden="true" className="late-appear flex flex-col gap-2">
       <div className="flex min-h-11 items-center px-1">
         <span className={`h-4 w-20 ${BONE}`} />
       </div>
-      <SkeletonJobRows />
+      <ul data-slot="skeleton-rows" className="border-y border-border">
+        {[0, 1, 2, 3].map((i) => (
+          <li key={i} className="flex min-h-22 items-center gap-x-4 border-border px-4 py-3.5 not-last:border-b">
+            <span className="flex w-full flex-1 flex-col gap-2.5">
+              <span className={`h-4 w-1/2 ${BONE}`} />
+              <span className={`h-3 w-1/3 ${BONE}`} />
+              {/* In one pane the band waits on the date line's inline end, as a loaded row has it. */}
+              <span className="flex items-center justify-between gap-4">
+                <span className={`h-3 w-1/4 ${BONE}`} />
+                <span className={`hidden h-3 w-20 max-[64rem]:block ${BONE}`} />
+              </span>
+            </span>
+            <span className="flex items-center gap-1.5 max-[64rem]:hidden">
+              <span className="size-4 rounded-full bg-fill" />
+              <span className={`h-3 w-14 ${BONE}`} />
+            </span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
   if (onePane) return <div data-slot="skeleton">{list}</div>;
@@ -682,11 +814,11 @@ export function SkeletonJobs({ line }: { line?: ReactNode }) {
         list={list}
         handle={<span className="w-11 shrink-0" />}
         detail={
-          !line && <span aria-hidden="true" className={`late-appear flex flex-col gap-6 ${PANE_INSET}`}>
+          <span aria-hidden="true" className={`late-appear flex flex-col gap-6 ${PANE_INSET}`}>
             <span className="flex flex-col gap-3">
-              <span className={`h-3.5 w-24 ${BONE}`} />
               <span className={`h-6 w-3/5 ${BONE}`} />
               <span className={`h-3.5 w-32 ${BONE}`} />
+              <span className={`h-3.5 w-24 ${BONE}`} />
             </span>
             <span className={`h-6 w-28 ${BONE}`} />
             <span className="flex gap-3">
@@ -703,4 +835,3 @@ export function SkeletonJobs({ line }: { line?: ReactNode }) {
     </div>
   );
 }
-

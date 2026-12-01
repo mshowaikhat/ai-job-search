@@ -11,10 +11,12 @@ import {
 } from "../lib/api.ts";
 import { formatNumber, formatRelative, pluralForm, type Lang } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
+import { textLang } from "../lib/posting.ts";
 import type { MessageKey } from "../messages/en.ts";
-import { OUTLINE, PRIMARY, ROUND, toaster, useAct } from "./actions.ts";
+import { OUTLINE, PRIMARY, ROUND, TEXT, toaster, useAct } from "./actions.ts";
 import { Icon, type IconName } from "./icons.tsx";
 import { FIELD, SheetFrame, SUBMIT, WAITING } from "./sheet.tsx";
+import { NoiseArt } from "./NoiseArt.tsx";
 import { Empty, Loading, Unreachable } from "./states.tsx";
 
 // A card is content, so it stays solid: one surface, a hairline edge, the content corner.
@@ -25,17 +27,16 @@ const HEADING = "text-section font-medium";
 // grid stretches them), so the grid reads as rows, not masonry; inside, the status sits under the name and the action,
 // when there is one, keeps to the bottom edge.
 const GRID = "grid gap-4 md:grid-cols-2 xl:grid-cols-3";
-// Suggested companies (owner pick F2): a row of smaller, quieter cards, two at 720. Three across at 1440, not four: at
-// four a card left a name about 130px, so long names were cut to "Kingdom Adva…" (taste review); at three a name
-// keeps two whole lines and sector and city keep one.
-const SUGGEST_GRID = "grid gap-3 grid-cols-2 xl:grid-cols-3";
+// Suggested companies (owner pick F2): a row of smaller, quieter cards, four across at 1440 and two at 720. Follow sits
+// under the name, so a name keeps two lines at four across (taste review: three across broke F2).
+const SUGGEST_GRID = "grid gap-3 grid-cols-2 xl:grid-cols-4";
 
 type Health = Followed["health"];
 // What a card shows about how a company is being read. `checking` is a check of it under way right now.
 type Shown = Health["state"] | "checking";
 
 const STATUS: Record<Shown, { icon: IconName; tone: string }> = {
-  working: { icon: "dot", tone: "text-save-text" },
+  working: { icon: "working", tone: "text-save-text" },
   needs_look: { icon: "warning", tone: "text-attention-text" },
   cant_reach: { icon: "unreachable", tone: "text-danger-text" },
   unchecked: { icon: "clock", tone: "text-text-muted" },
@@ -102,9 +103,12 @@ export function CompaniesBody({ status }: { status: Status | null }) {
       />
     );
   }
+  // The backdrop only where the page has open space for it: with companies followed, the grid fills the page and left a
+  // sliver of it beside the first column (taste review).
   if (none) {
     return (
       <>
+        <NoiseArt />
         <Empty title={t("companies.empty.title")} body={t("companies.empty.body")}>
           <AddCompany look="primary" />
         </Empty>
@@ -421,14 +425,16 @@ function SkeletonCards({ count, small = false }: { count: number; small?: boolea
     <ul aria-hidden="true" data-slot="skeleton" className={`late-appear ${small ? SUGGEST_GRID : GRID}`}>
       {Array.from({ length: count }, (_, i) =>
         small ? (
-          // A suggestion: tile, name and sector lines, and Follow, on one line.
-          <li key={i} className={`${CARD} flex items-center gap-3 p-3`}>
+          // A suggestion: tile, the name, then sector and city with Follow at the line's end.
+          <li key={i} className={`${CARD} flex items-start gap-3 p-3`}>
             <span className="size-10 shrink-0 rounded-tile bg-fill" />
-            <span className="flex flex-1 flex-col gap-2">
+            <span className="flex flex-1 flex-col gap-2 pt-1">
               <span className="h-3.5 w-3/4 rounded-full bg-fill" />
-              <span className="h-3 w-1/2 rounded-full bg-fill" />
+              <span className="flex min-h-10 items-center justify-between">
+                <span className="h-3 w-1/2 rounded-full bg-fill" />
+                <span className="h-3 w-12 rounded-full bg-fill" />
+              </span>
             </span>
-            <span className="h-10 w-18 shrink-0 rounded-control bg-fill" />
           </li>
         ) : (
           <li key={i} className={`${CARD} flex flex-col gap-5 p-5`}>
@@ -500,44 +506,52 @@ function Suggested({ auto }: { auto: boolean }) {
 }
 
 function SuggestionCard({ suggestion: s, followed, onFollow }: { suggestion: CompanySuggestion; followed: boolean; onFollow: () => Promise<void> }) {
-  const { t } = useLang();
+  const { t, dir } = useLang();
   const id = useId();
-  // The name takes up to two lines (taste review: a name cut to "Kingdom Adva…" cannot be acted on); under it
-  // what the company does and where, each its own element, on one line, only where the seed knows them. Cards in a row
-  // share its height (the grid stretches them) and centre their content, so a one-line card sits level with a
-  // two-line one. Cards with neither fact keep the name alone, centred on the tile.
+  // Four across at 1440 (owner pick F2), so Follow leaves the name's line: the name takes up to two lines beside the
+  // tile (taste review: a name cut to "Kingdom Adva…" cannot be acted on), and under it what the company does and
+  // where, each its own element, on one line, with Follow at that line's inline end. Cards in a row share its height
+  // (the grid stretches them), with that line at the bottom.
   const facts = [s.sector && t(`companies.sector.${s.sector}`), s.city && t(`companies.city.${s.city}`)].filter((f): f is string => !!f);
+  // The clamp sits on the name's own direction, so a cut name keeps its first letters and ends in its own ellipsis
+  // (taste review: "…anufacturing" in an Arabic page); a name in the other script aligns to its end, which is the
+  // page's start edge, beside the tile (start-edge in shots.ts).
+  const nameDir = textLang(s.name) === "ar" ? "rtl" : "ltr";
   return (
-    <li data-row data-slot="suggestion" className={`${CARD} flex items-center gap-3 p-3`}>
+    <li data-row data-slot="suggestion" className={`${CARD} flex items-start gap-3 p-3`}>
       <Monogram name={s.name} small />
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* The clamped box keeps the page's direction, so a name's lines, wrapped or not and in either script, start at
-            the page's start edge beside the tile (start-edge in shots.ts); the name inside keeps its own direction, so
-            its words read in their order. */}
-        <span id={`${id}-name`} title={s.name} className="line-clamp-2 min-w-0 text-body leading-(--lh-name) font-medium break-words">
-          <bdi dir="auto">{s.name}</bdi>
+      <div className="flex min-w-0 flex-1 flex-col gap-1 self-stretch">
+        <span
+          id={`${id}-name`}
+          dir={nameDir}
+          title={s.name}
+          className={`line-clamp-2 min-w-0 text-body leading-(--lh-name) font-medium break-words ${nameDir === dir ? "text-start" : "text-end"}`}
+        >
+          {s.name}
         </span>
-        {facts.length > 0 && (
-          <span data-slot="sector" className="flex gap-x-2.5 text-meta whitespace-nowrap text-text-muted">
-            {facts.map((f) => (
-              <span key={f}>{f}</span>
-            ))}
-          </span>
-        )}
+        <div className="mt-auto flex min-h-10 items-center justify-between gap-x-3">
+          {facts.length > 0 && (
+            <span data-slot="sector" className="flex gap-x-2.5 text-meta whitespace-nowrap text-text-muted">
+              {facts.map((f) => (
+                <span key={f}>{f}</span>
+              ))}
+            </span>
+          )}
+          {/* Once followed the button stays, unavailable, so the keyboard focus that pressed it has somewhere to rest. */}
+          <Button
+            id={`${id}-follow`}
+            aria-labelledby={`${id}-follow ${id}-name`}
+            onClick={onFollow}
+            disabled={followed}
+            focusableWhenDisabled
+            pendingAnnouncement={t("action.pending")}
+            className={`${TEXT} ms-auto shrink-0 data-disabled:text-save-text data-disabled:no-underline`}
+          >
+            {followed && <Icon name="check" size={18} />}
+            {t(followed ? "companies.follow.done" : "companies.follow")}
+          </Button>
+        </div>
       </div>
-      {/* Once followed the button stays, unavailable, so the keyboard focus that pressed it has somewhere to rest. */}
-      <Button
-        id={`${id}-follow`}
-        aria-labelledby={`${id}-follow ${id}-name`}
-        onClick={onFollow}
-        disabled={followed}
-        focusableWhenDisabled
-        pendingAnnouncement={t("action.pending")}
-        className={`${OUTLINE} min-h-10 shrink-0 px-3.5 data-disabled:border-transparent data-disabled:text-save-text`}
-      >
-        {followed && <Icon name="check" size={18} />}
-        {t(followed ? "companies.follow.done" : "companies.follow")}
-      </Button>
     </li>
   );
 }

@@ -3,8 +3,8 @@
 // from anywhere else, and carries refresh progress.
 import type { QueryClient } from "@tanstack/react-query";
 import type {
-  ApiErrorBody, ApiErrorCode, CompanySuggestion, Followed, FollowedCompany, InboxDetail, InboxJob, LiveEvent, RefreshRun, ScoringProblem,
-  ScoringRun, SkipReason, Status, StatusChange,
+  ApiErrorBody, ApiErrorCode, CompanySuggestion, DuplicatePair, DuplicateResult, Followed, FollowedCompany, InboxDetail, InboxJob, LiveEvent, RefreshRun, ScoringProblem,
+  ScoringRun, SkipReason, Status, StatusChange, TranslateOutcome,
 } from "../../server/api.ts";
 import type { Application, TrackerStatus } from "../../server/tracker.ts";
 import type { ModelList, ModelOption, SettingsView, UpdateRun } from "../../server/api.ts";
@@ -14,7 +14,7 @@ import type { Rule, Strength } from "../../server/less.ts";
 import type { ProposeOutcome } from "../../server/run.ts";
 import type { Lang } from "./format.ts";
 
-export type { CompanySuggestion, Followed, FollowedCompany, InboxDetail, InboxJob, RefreshRun, ScoringProblem, ScoringRun, SkipReason, Status, StatusChange };
+export type { CompanySuggestion, DuplicatePair, DuplicateResult, Followed, FollowedCompany, InboxDetail, InboxJob, RefreshRun, ScoringProblem, ScoringRun, SkipReason, Status, StatusChange, TranslateOutcome };
 export type { Filters, ModelList, ModelOption, Runtime, SettingsChange, SettingsView, UpdateRun };
 export type { Application, TrackerStatus };
 export type { ProposeOutcome, Rule, Strength };
@@ -94,6 +94,25 @@ export function markSeen(id: string): Promise<null> {
 
 export function setJobStatus(id: string, change: StatusChange): Promise<null> {
   return post<null>(`${jobPath(id)}/status`, change);
+}
+
+// A job's posting in `lang`, asked for only when the user presses Translate: the query never runs by itself, so a
+// refetch of everything on screen never starts the AI again.
+export const translationKey = (id: string, lang: Lang) => ["translation", id, lang] as const;
+
+export function translatePosting(id: string, lang: Lang): Promise<TranslateOutcome> {
+  return post<TranslateOutcome>(`${jobPath(id)}/translate`, { lang });
+}
+
+// Likely duplicates waiting for the user's "Same job?" answer.
+export const DUPLICATES_KEY = ["duplicates"] as const;
+
+export function getDuplicates(): Promise<DuplicatePair[]> {
+  return call<DuplicatePair[]>("/duplicates");
+}
+
+export function answerDuplicate(pair: string, answer: "same" | "different"): Promise<DuplicateResult> {
+  return post<DuplicateResult>(`/duplicates/${encodeURIComponent(pair)}`, { answer });
 }
 
 // The page's language, set with its `lang` attribute by LangProvider. Scoring writes its summaries in it.
@@ -254,6 +273,8 @@ export function connectLive(client: QueryClient): () => void {
     client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, refresh: e.run });
     const done = e.run.sources.filter((s) => s.state === "done").length;
     if (done !== read || e.run.finished) void client.invalidateQueries({ queryKey: COMPANIES_KEY });
+    // A check queues the likely duplicates it found for the user's "Same job?" answer.
+    if (e.run.finished) void client.invalidateQueries({ queryKey: DUPLICATES_KEY });
     read = e.run.finished ? 0 : done;
   });
   const refetch = () => void client.invalidateQueries();

@@ -81,13 +81,54 @@ What we look for
 
 // Eight jobs across the four states a row can be in: from the latest check or earlier, opened or not, scored in each
 // band or not yet; titles in both scripts, one with no posting date, pay stated or not.
+// The same kind of posting written in Arabic, and each posting as Translate gives it in the other language (made up,
+// never a model's output).
+const POSTING_AR = `عن الدور
+نبحث عن محلل بيانات أول ينضم إلى فريق البيانات في الرياض. ستبني لوحات معلومات، وتجيب عن أسئلة الإدارات باستخدام SQL، وتساعد الفرق على اتخاذ قراراتها بالبيانات.
+
+ما ستقوم به
+- بناء لوحات المعلومات وتحديثها لإدارتي المالية والعمليات.
+- كتابة استعلامات SQL للإجابة عن أسئلة من مختلف الإدارات.
+- عرض النتائج على المديرين بالعربية والإنجليزية.
+
+ما نبحث عنه
+- خبرة ثلاث سنوات أو أكثر في البيانات أو التحليلات.
+- إتقان SQL، وPower BI أو Tableau.
+- إجادة العربية والإنجليزية.`;
+const TRANSLATED = {
+  ar: `عن الدور
+نبحث عن محلل ينضم إلى فريق البيانات في الرياض. ستبني لوحات معلومات، وتجيب عن أسئلة الأعمال باستخدام SQL، وتساعد الفرق على اتخاذ القرارات بالبيانات.
+
+ما ستقوم به
+- بناء لوحات المعلومات وتحديثها لإدارتي المالية والعمليات.
+- كتابة استعلامات SQL للإجابة عن أسئلة من أنحاء الشركة.
+- عرض النتائج على المديرين بالعربية والإنجليزية.
+
+ما نبحث عنه
+- ثلاث سنوات أو أكثر في دور للبيانات أو التحليلات.
+- إتقان SQL، وPower BI أو Tableau.
+- إجادة الإنجليزية، والعربية ميزة إضافية.`,
+  en: `About the role
+We are looking for a senior data analyst to join our data team in Riyadh. You will build dashboards, answer questions from departments with SQL, and help teams make their decisions with data.
+
+What you will do
+- Build and update dashboards for finance and operations.
+- Write SQL queries to answer questions from across departments.
+- Present results to managers in Arabic and English.
+
+What we look for
+- Three or more years in data or analytics.
+- Strong SQL, and Power BI or Tableau.
+- Fluent Arabic and English.`,
+};
+
 const INBOX_NORMAL: FixtureJob[] = [
   { title: "Senior Data Analyst", company: "Example Co", location: "Riyadh", salary: sar(18_000, 24_000), postedDaysAgo: 0, foundDaysAgo: 0,
     score: fits(86, [said("Matches your SQL and dashboard experience", "يطابق خبرتك في SQL ولوحات المعلومات"), said("In Riyadh, inside your commute", "في الرياض، ضمن مسافة تنقلك")],
       [said("Asks for insurance experience you have not listed", "يطلب خبرة في التأمين لم تذكرها")]), description: POSTING },
   { title: "محلل بيانات أول", company: "مثال للتقنية", location: "الرياض", postedDaysAgo: 1, foundDaysAgo: 0,
     score: fits(78, [said("Uses the SQL and dashboards you work with", "يستخدم SQL ولوحات المعلومات التي تعمل بها"), said("Based in Riyadh", "مقر العمل في الرياض")], [],
-      said("A data analysis role close to what you do now.", "دور في تحليل البيانات قريب مما تعمل عليه.")) },
+      said("A data analysis role close to what you do now.", "دور في تحليل البيانات قريب مما تعمل عليه.")), description: POSTING_AR },
   { title: "Business Intelligence Developer", company: "Riyadh Digital Payments", location: "Riyadh", remote: true, postedDaysAgo: 2, foundDaysAgo: 0,
     score: fits(64, [said("Power BI, which you know, is listed first", "يضع Power BI الذي تعرفه أولًا")], [said("Wants five years; you have four", "يطلب خمس سنوات ولديك أربع")]) },
   { title: "Product Analyst", company: "Sample Health", location: "Jeddah", postedDaysAgo: null, foundDaysAgo: 0 },
@@ -266,6 +307,13 @@ export function serveScenarios() {
   const lessHang = serveFixture({ ...lessBase, scoring: CHOICE, proposer: "hang" });
   const lessFail = serveFixture({ ...lessBase, scoring: CHOICE, proposer: "fail" });
   const less = { ready: (lang: Lang) => lessReady[lang].base, notChosen: lessNotChosen.base, hang: lessHang.base, fail: lessFail.base };
+  // Translate in each language: an AI that answers with the made-up translation, one that never answers, one that fails,
+  // and none chosen. The posting to translate is the first job's (English) in Arabic and the second's (Arabic) in English.
+  const translateBase = { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: INBOX_NORMAL } satisfies FixtureOptions;
+  const translateKinds = { done: { scoring: CHOICE, translator: TRANSLATED }, running: { scoring: CHOICE, translator: "hang" }, failed: { scoring: CHOICE, translator: "fail" }, notChosen: {} } as const;
+  const translating = Object.fromEntries(
+    Object.entries(translateKinds).flatMap(([kind, options]) => LANGS.map((lang) => [`${kind}-${lang}`, serveFixture({ ...translateBase, ...options, lang })])),
+  ) as Record<`${keyof typeof translateKinds}-${Lang}`, ReturnType<typeof serveFixture>>;
   // A flow that writes (a Tracker move) gets a server of its own, so no other shot sees what it changed.
   const own: ReturnType<typeof serveFixture>[] = [];
   const urls = () => ({ ...Object.fromEntries(Object.entries(servers).map(([k, v]) => [k, v.base])), refreshing: refreshing.base, notChosen: notChosen.base, scoring: scoring.base,
@@ -289,6 +337,15 @@ export function serveScenarios() {
       return s.base;
     },
     less,
+    translate: (kind: keyof typeof translateKinds, lang: Lang) => translating[`${kind}-${lang}`].base,
+    // The Inbox with the first job found twice, the pair waiting for "Same job?". A fresh server per call, since an
+    // answer changes the list.
+    sameJob(lang: Lang) {
+      const twice: FixtureJob = { title: "Senior Data Analyst", company: "Example Co", location: "Riyadh", postedDaysAgo: 1, foundDaysAgo: 0 };
+      const s = serveFixture({ ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: [...INBOX_NORMAL, twice], scoring: CHOICE, lang, duplicates: [[0, INBOX_NORMAL.length]] });
+      own.push(s);
+      return s.base;
+    },
     own(scenario: Scenario) {
       const s = serveFixture(SCENARIO_FIXTURES[scenario]);
       own.push(s);
@@ -305,7 +362,7 @@ export function serveScenarios() {
         await Bun.sleep(20);
       }
       await Bun.sleep(300);
-      for (const s of [...Object.values(servers), refreshing, notChosen, scoring, ...Object.values(settings), ...Object.values(lessReady), lessNotChosen, lessHang, lessFail, ...own]) s.stop();
+      for (const s of [...Object.values(servers), refreshing, notChosen, scoring, ...Object.values(settings), ...Object.values(lessReady), lessNotChosen, lessHang, lessFail, ...Object.values(translating), ...own]) s.stop();
     },
   };
 }

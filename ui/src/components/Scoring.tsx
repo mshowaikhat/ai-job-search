@@ -91,15 +91,16 @@ export function ScoringLine({ scoring, besideJob = false }: { scoring: Status["s
 }
 
 // The next step beside a job's "Not scored yet": start scoring, or set it up when no AI is chosen (never a model picked
-// for the user). Nothing while a run is under way; the line above the list already says how far it got.
+// for the user). Nothing while a run is under way; the line above the list already says how far it got. A text action,
+// so Save stays the job's one strong button (taste review: an outlined Set up scoring competed with Save).
 export function ScoreNext({ scoring }: { scoring: Status["scoring"] }) {
   const { t } = useLang();
   const act = useAct();
   const view = scoringView(scoring);
-  if (view.kind === "not_chosen") return <ChooseAi label={t("scoring.choose")} />;
+  if (view.kind === "not_chosen") return <ChooseAi label={t("scoring.choose")} look={TEXT} />;
   if (view.kind !== "waiting" && view.kind !== "problem") return null;
   return (
-    <Button data-action="score-from-job" onClick={() => act(startScoring)} pendingAnnouncement={t("action.pending")} className={OUTLINE}>
+    <Button data-action="score-from-job" onClick={() => act(startScoring)} pendingAnnouncement={t("action.pending")} className={TEXT}>
       {t("scoring.startOne")}
     </Button>
   );

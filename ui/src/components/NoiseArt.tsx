@@ -68,9 +68,13 @@ export function placeAt(x: number, y: number): [number, number] {
   return [(x + 0.5 + (noise(x + 17, y) - 0.5) * 0.5) * CELL.width, (y + 0.5 + noise(x, y + 53) * DROP) * CELL.height];
 }
 
-// The page's backdrop on Companies: a field of characters in the muted grey, drawn once for the page's size and theme
-// (never per frame), behind the content. Still, so reduced motion needs nothing of it. The ink keeps clear of a bar
-// floating at the top by the bar's own height.
+// Cards on the page: the field ends a cell above the first, so no card's edge cuts it (taste review: a sliver cut hard
+// by the first card column read as rendering dirt).
+const CARDS = "main [data-slot=suggestion], main [data-slot=company], main ul[data-slot=skeleton]";
+
+// The page's backdrop on an empty Companies: a field of characters in the muted grey, drawn once for the page's size
+// and theme (never per frame), behind the content, in the open space above the suggested cards. Still, so reduced
+// motion needs nothing of it. The ink keeps clear of a bar floating at the top by the bar's own height.
 export function NoiseArt() {
   const canvas = useRef<HTMLCanvasElement>(null);
 
@@ -100,17 +104,23 @@ export function NoiseArt() {
         const rows = Math.ceil(height / CELL.height);
         const top = Math.max(0, Math.ceil(clear / CELL.height));
         el.dataset.clear = String(top * CELL.height);
+        // The field's reach counts down from a height that ends it a cell above the first card.
+        const cardTop = Math.min(...[...document.querySelectorAll(CARDS)].map((c) => c.getBoundingClientRect().top - at));
+        const field = Math.min(height / CELL.height, (cardTop / CELL.height - 1) / REACH);
         for (let y = 0; y < rows; y++) {
           for (let x = 0; x < cols; x++) {
-            const char = charAt(x, y, cols, height / CELL.height, rtl, top);
+            const char = charAt(x, y, cols, field, rtl, top);
             if (char !== " ") ctx.fillText(char, ...placeAt(x, y));
           }
         }
       });
     };
     // A new size redraws the field, so the glyphs are never stretched.
+    // Cards arriving below (the suggestions load after the page) move where the field must end.
     const resized = new ResizeObserver(draw);
     resized.observe(el);
+    const main = document.querySelector("main");
+    if (main) resized.observe(main);
     // Drawn first in whatever font is ready, then again once the page's own font has loaded.
     void document.fonts.ready.then(draw);
     // A new theme or language repaints it in the new grey, or from the other corner.

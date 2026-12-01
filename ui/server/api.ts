@@ -7,7 +7,7 @@ import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { followCompany, isFollowed, loadCompanies, setCareersUrl, unfollowCompany, type ListChange } from "./companies.ts";
 import {
-  answerDuplicate, duplicatePairs, findPair, getJob, IllegalTransition, inboxCount, inboxDetailOf, inboxJobs, lastCheck, listRules, markSeen, open,
+  answerDuplicate, duplicatePairs, findPair, getJob, IllegalTransition, freshCount, inboxCount, inboxDetailOf, inboxJobs, lastCheck, listRules, markSeen, open,
   PairRefused, setCompanySource, setStatus, skip, SKIP_REASONS, unreviewedSkips, unscoredJobs, updateRule, type DuplicatePair, type DuplicateResult,
   type InboxDetail, type InboxJob, type RuleChange, type SkipReason, type Store,
 } from "./db/index.ts";
@@ -75,6 +75,8 @@ export type Status = {
   linkedin: boolean;
   // New jobs that passed the hard filters.
   newJobs: number;
+  // Of those, the ones the latest check found: the Inbox's "New" group, which the bar's Inbox count says.
+  freshJobs: number;
   // "Less of this": skips the AI has not turned into proposals yet, whether the nudge to do it is due, and how many
   // proposed rules wait for the user's answer.
   lessOfThis: { unreviewedSkips: number; nudge: boolean; proposed: number };
@@ -93,7 +95,7 @@ export type Status = {
 // A job's status as the Inbox sets it: saved, skipped with at least one reason and an optional note, or back to new.
 export type StatusChange = { status: "saved" | "new" } | { status: "skipped"; reasons: [SkipReason, ...SkipReason[]]; note?: string };
 
-export type { InboxDetail, InboxJob, ScoringProblem, SkipReason };
+export type { DuplicatePair, DuplicateResult, InboxDetail, InboxJob, ScoringProblem, SkipReason, TranslateOutcome };
 
 export type CompanySuggestion = Omit<Suggestion, "evidence">;
 
@@ -377,6 +379,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       followedCompanies: followed().length,
       linkedin: p.linkedin.enabled,
       newJobs: inboxCount(db()),
+      freshJobs: freshCount(db()),
       lessOfThis: lessOfThis(),
       lastRun: lastCheck(db(), refresh && !refresh.finished ? refresh.startedAt : undefined),
       nextRun: next,

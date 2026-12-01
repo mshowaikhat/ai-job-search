@@ -65,10 +65,13 @@ describe("messages", () => {
   test("no empty values", () => {
     for (const [key, value] of [...Object.entries(en), ...Object.entries(ar)]) expect(`${key}=${value.trim()}`).not.toBe(`${key}=`);
   });
+  // An empty state is a heading and its sentence, or (the Inbox) one line per reason there are no jobs.
   test("every screen has a title, and every screen with an empty scenario has an empty state", () => {
     for (const s of SCREENS) {
-      const suffixes = s.scenarios.includes("empty") ? ["title", "empty.title", "empty.body"] : ["title"];
-      for (const suffix of suffixes) expect(Object.keys(en)).toContain(`${s.id}.${suffix}`);
+      expect(Object.keys(en)).toContain(`${s.id}.title`);
+      if (!s.scenarios.includes("empty")) continue;
+      const keys = Object.keys(en);
+      expect(keys.includes(`${s.id}.empty.title`) && keys.includes(`${s.id}.empty.body`) || keys.some((k) => k.startsWith(`${s.id}.none.`))).toBe(true);
     }
   });
 
@@ -91,7 +94,7 @@ describe("messages", () => {
 });
 
 describe("icons", () => {
-  const NEVER_MIRROR = ["search", "check", "close", "clock", "calendar", "refresh", "play", "plus", "settings", "inbox", "tracker", "companies", "less", "language", "dot", "warning", "unreachable", "more", "chevronDown", "bandStrong", "bandWorth", "bandWeak"];
+  const NEVER_MIRROR = ["search", "check", "close", "clock", "calendar", "refresh", "play", "plus", "settings", "inbox", "tracker", "companies", "less", "language", "working", "warning", "unreachable", "more", "chevronDown", "bandStrong", "bandWorth", "bandWeak"];
   test("the never-mirror list is not mirrored", () => {
     for (const [name, icon] of Object.entries(ICONS)) if (NEVER_MIRROR.includes(name)) expect(`${name}:${icon.mirror}`).toBe(`${name}:false`);
   });

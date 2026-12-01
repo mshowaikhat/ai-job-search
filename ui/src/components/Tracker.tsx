@@ -84,7 +84,7 @@ export function TrackerBody({ go }: { go: Go }) {
           {STAGES.map((s) => (
             <div key={s} className="flex flex-col gap-2.5">
               <ColumnHeading stage={s} />
-              <p data-row className="flex min-h-24 items-center justify-center rounded-group border border-dashed border-border-strong px-4 text-center text-meta text-text-muted">
+              <p data-row className="flex min-h-24 items-center justify-center px-4 text-center text-meta text-text-muted">
                 {t(`tracker.none.${s}`)}
               </p>
             </div>

@@ -6,7 +6,6 @@ import { OUTLINE, ROUND } from "./components/actions.ts";
 import { toaster } from "./components/actions.ts";
 import { Icon } from "./components/icons.tsx";
 import { rememberStatus, RefreshControl } from "./components/Refresh.tsx";
-import { NoiseArt } from "./components/NoiseArt.tsx";
 import { ScreenBody } from "./components/Screens.tsx";
 import { getStatus, STATUS_KEY } from "./lib/api.ts";
 import { formatNumber } from "./lib/format.ts";
@@ -67,7 +66,8 @@ export function App() {
     setPath(to);
   };
 
-  const newJobs = status?.newJobs ?? 0;
+  // The Inbox's count is its "New" group, the jobs the latest check found (taste review: 480 beside a "New" of 40).
+  const newJobs = status?.freshJobs ?? 0;
 
   const link = (s: Screen, label: keyof typeof LABEL) => {
     const current = s.id === screen.id;
@@ -79,7 +79,7 @@ export function App() {
         <span className={LABEL[shows]}>{t(`nav.${s.id}`)}</span>
         {count && (
           <>
-            <span aria-hidden="true" className="inline-flex h-6 min-w-6.5 items-center justify-center rounded-full bg-accent-solid px-2 text-label font-medium text-on-accent tabular-nums">
+            <span aria-hidden="true" data-slot="inbox-count" className="inline-flex h-6 min-w-6.5 items-center justify-center rounded-full bg-accent-solid px-2 text-label font-medium text-on-accent tabular-nums">
               {formatNumber(newJobs, lang)}
             </span>
             <span className="sr-only">{t("inbox.newCount").replace("{n}", formatNumber(newJobs, lang))}</span>
@@ -101,7 +101,6 @@ export function App() {
 
   return (
     <div className="relative isolate min-h-dvh">
-      {screen.id === "companies" && <NoiseArt />}
       {/* The first stop for the keyboard: past the bar to the screen itself (its hidden title takes focus). */}
       <a
         href="#screen-title"
@@ -126,12 +125,13 @@ export function App() {
       </nav>
       <div data-surface="bar" data-progressive="top" aria-hidden="true" className="progressive-top pointer-events-none fixed inset-x-0 top-0 z-5 h-28" />
 
-      {/* Every section keeps one centred column, except the Inbox's list and job split, which runs to the window's
-          inline-end edge where the job pane's surface sits, and the Tracker, whose five columns take the bar's own width,
+      {/* Every section keeps one centred column, except the Inbox, whose every state starts at the bar's start edge
+          where its list does (taste review: the error block sat 124px inside the list's edge) and whose list and job
+          split runs to the window's inline-end edge where the job pane's surface sits, and the Tracker, whose five columns take the bar's own width,
           edge to edge under it, so the board and the bar share both inline margins (about 270px a column at 1440). */}
       <main
         data-screen={screen.id}
-        className="mx-auto flex w-full max-w-300 flex-col gap-6 px-6 pt-24 pb-16 has-[[data-split]]:max-w-none has-[[data-split]]:pe-0 data-[screen=tracker]:lg:max-w-360"
+        className="mx-auto flex w-full max-w-300 flex-col gap-6 px-6 pt-24 pb-16 data-[screen=inbox]:max-w-none has-[[data-split]]:pe-0 data-[screen=tracker]:lg:max-w-360"
       >
         {/* The selected section in the bar already says where you are, so the title is for screen readers only. It
             stays the place focus lands on arriving at a section. */}

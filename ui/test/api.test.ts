@@ -66,6 +66,15 @@ async function events(app: ReturnType<typeof createApp>, until: (e: LiveEvent, s
   return seen;
 }
 
+test("status counts the Inbox's New group apart from every new job, so the bar's count says the group", async () => {
+  const job = (title: string, foundDaysAgo: number) => ({ title, company: "Example Co", postedDaysAgo: foundDaysAgo, foundDaysAgo });
+  const { json } = setup({ ranHoursAgo: 2, inbox: [job("Found now", 0), job("Also now", 0), job("Found before", 3)] });
+  const { body } = await json<Status>("/status");
+  expect(body.newJobs).toBe(3);
+  expect(body.freshJobs).toBe(2);
+  expect((await json<{ fresh: boolean }[]>("/inbox")).body.filter((j) => j.fresh)).toHaveLength(body.freshJobs);
+});
+
 test("status counts followed companies, new jobs that passed the filters, the last run and the next one", async () => {
   const { ws, json } = setup({ jobs: 3, ranHoursAgo: 2 });
   const store = open(ws.db, ws.repo);

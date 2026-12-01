@@ -479,6 +479,11 @@ export function inboxCount({ db }: Store): number {
     .get()!.n;
 }
 
+// The Inbox jobs its latest check found: the "New" group.
+export function freshCount({ db }: Store): number {
+  return db.query<{ n: number }, []>(`SELECT count(*) AS n FROM (${inboxSql("NULL")}) WHERE fresh`).get()!.n;
+}
+
 // When the last run finished, and whether every source's latest finished run is ok. `before` leaves out runs started
 // at or after it, so a check still under way does not stand in for the last one that ended. `okAt` is when a read last
 // worked, which is what "Checked 2 hours ago" means after a check whose every read failed.

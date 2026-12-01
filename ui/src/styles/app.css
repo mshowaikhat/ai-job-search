@@ -139,6 +139,10 @@ body {
   mask-image: linear-gradient(to bottom, transparent, currentcolor var(--fade));
 }
 
+[data-slot="refresh-sources"][data-more-end] + [data-slot="scroll-edge"] {
+  opacity: 1;
+}
+
 .scroll-fade[data-more-start][data-more-end] {
   mask-image: linear-gradient(to bottom, transparent, currentcolor var(--fade), currentcolor calc(100% - var(--fade)), transparent);
 }
@@ -455,7 +459,9 @@ body {
     transition: background-color var(--dur-fast) var(--ease-hover);
   }
 
-  .board-column:empty {
+  /* A dashed edge means "drop here", so an empty column wears it only while a card is being carried; at rest it is
+     its muted words alone (taste review: an empty column read as a drop target). */
+  [data-slot="board"]:has([data-dragging]) .board-column:empty {
     border: 1px dashed var(--color-border-strong);
   }
 

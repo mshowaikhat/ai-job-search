@@ -40,7 +40,7 @@ const renderStatus = (lang: Lang, status: Status | null, failed = false) =>
     </QueryClientProvider>,
   );
 const status = (over: Partial<Status>): Status => ({
-  followedCompanies: 2, linkedin: false, newJobs: 0, lessOfThis: { unreviewedSkips: 0, nudge: false, proposed: 0 }, lastRun: null, nextRun: null,
+  followedCompanies: 2, linkedin: false, newJobs: 0, freshJobs: 0, lessOfThis: { unreviewedSkips: 0, nudge: false, proposed: 0 }, lastRun: null, nextRun: null,
   refresh: null, scoring: { chosen: true, waiting: 0, run: null }, ...over,
 });
 const followed: Followed[] = [{ name: "Example Co", careersUrl: "https://jobs.example.com/careers", health: { state: "unchecked" }, readFrom: null }];
@@ -149,7 +149,7 @@ for (const lang of ["en", "ar"] as const) {
     test("a screen waiting on the server says so instead of an empty state that may be untrue", () => {
       const inbox = render("inbox", lang, { status: null, pending: true, failed: false, retry: () => {} });
       expect(inbox).toContain(m["state.loading"]);
-      expect(inbox).not.toContain(m["inbox.empty.title"]);
+      expect(inbox).not.toContain(m["inbox.none.checked"]);
       expect(render("companies", lang)).toContain(m["state.loading"]);
     });
 
@@ -158,7 +158,7 @@ for (const lang of ["en", "ar"] as const) {
       expect(inbox).toContain(m["state.failed.inbox"]);
       expect(inbox).toContain(m["state.retry"]);
       expect(inbox).toContain(m["state.failed.why"]);
-      expect(inbox).not.toContain(m["inbox.empty.title"]);
+      expect(inbox).not.toContain(m["inbox.none.checked"]);
       // It reads as a failure, not an empty screen: the heading is red and wears the error icon.
       expect(inbox).toMatch(/data-state="error"/);
       expect(inbox).toMatch(/<h2 id="empty-title" class="[^"]*text-danger-text[^"]*"><span[^>]*><svg/);
@@ -166,12 +166,17 @@ for (const lang of ["en", "ar"] as const) {
 
     test("Inbox offers the first check, and after one a way to follow more companies", () => {
       const first = render("inbox", lang, status({}));
+      expect(first).toContain(m["inbox.none.first"]);
       expect(first).toContain(m["inbox.refresh"]);
       expect(first).not.toContain(m["inbox.empty.more"]);
       const checked = render("inbox", lang, status({ lastRun: { at: new Date().toISOString(), ok: true, okAt: new Date().toISOString() } }));
       expect(checked).toContain(m["inbox.empty.more"]);
       expect(checked).toContain('href="/companies"');
       expect(checked).not.toContain('data-action="refresh-first"');
+      // One line and one next step, the same layout as every Inbox with no jobs: no heading, no list and job frame.
+      expect(checked).toContain(m["inbox.none.checked"]);
+      expect(checked).not.toContain("<h2");
+      expect(checked).not.toContain("data-split");
     });
 
     test("Inbox rows show the posting date, the band word and never the score, and mark the jobs of the New group", () => {
@@ -184,7 +189,7 @@ for (const lang of ["en", "ar"] as const) {
         job({ title: "Senior Data Analyst", postedAt: new Date(Date.now() - 2 * day).toISOString(), seen: false, score: { score: 87, band: "strong", reasons: ["SQL"], gaps: [] } }),
         job({ title: "Product Analyst", fresh: false }),
       ];
-      const html = render("inbox", lang, status({ newJobs: 2, lastRun: { at: new Date().toISOString(), ok: true, okAt: new Date().toISOString() } }), undefined, jobs);
+      const html = render("inbox", lang, status({ newJobs: 2, freshJobs: 2, lastRun: { at: new Date().toISOString(), ok: true, okAt: new Date().toISOString() } }), undefined, jobs);
       const rows = html.split("data-row-button").slice(1);
       expect(rows).toHaveLength(2);
       // One date vocabulary: every row's date line says when the job was posted, or that the posting gives no date.
@@ -204,27 +209,27 @@ for (const lang of ["en", "ar"] as const) {
       expect(html.split(m["inbox.group.fresh"])[0]).toContain("bg-new");
       expect(html).toContain(m["inbox.group.fresh"]);
       expect(html).toContain(m["inbox.group.earlier"]);
-      expect(html).not.toContain(m["inbox.empty.title"]);
+      expect(html).not.toContain(m["inbox.none.checked"]);
     });
 
     test("pay read as numbers is said in the page's language; pay only in words stays as the posting wrote it", () => {
       const base = { id: "p", title: "Data Analyst", company: null, location: null, remote: null, postedAt: null, firstSeen: new Date().toISOString(),
         url: "https://jobs.example.com/1", employmentType: null, summary: null, fresh: true, seen: false, score: null, labels: [] };
       const text = "SAR 15,000 to 19,000 a month";
-      const read = render("inbox", lang, status({ newJobs: 1 }), undefined, [{ ...base, salaryText: text, salary: { min: 15_000, max: 19_000, currency: "SAR", period: "month" } }]);
+      const read = render("inbox", lang, status({ newJobs: 1, freshJobs: 1 }), undefined, [{ ...base, salaryText: text, salary: { min: 15_000, max: 19_000, currency: "SAR", period: "month" } }]);
       const salary = read.split('data-slot="salary"')[1]!.split("</bdi>")[0]!;
       expect(salary).toContain("15,000");
       expect(salary).toContain("19,000");
       expect(salary).toContain(m["salary.period.month"]);
       expect(salary.includes("SAR")).toBe(lang === "en");
-      const words = render("inbox", lang, status({ newJobs: 1 }), undefined, [{ ...base, salaryText: "Competitive", salary: null }]);
+      const words = render("inbox", lang, status({ newJobs: 1, freshJobs: 1 }), undefined, [{ ...base, salaryText: "Competitive", salary: null }]);
       expect(words).toContain("Competitive");
     });
 
     test("with no AI chosen, the Inbox says so plainly and offers the way to choose, never a model", () => {
       const jobs: InboxJob[] = [{ id: "a", title: "Data Analyst", company: null, location: null, remote: null, postedAt: null, firstSeen: new Date().toISOString(),
         url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: false, score: null, labels: [] }];
-      const html = render("inbox", lang, status({ newJobs: 1, scoring: { chosen: false, waiting: 1, run: null } }), undefined, jobs);
+      const html = render("inbox", lang, status({ newJobs: 1, freshJobs: 1, scoring: { chosen: false, waiting: 1, run: null } }), undefined, jobs);
       expect(html).toContain(m["scoring.choose"]);
       expect(html).toContain('data-action="choose-ai"');
       expect(html).not.toContain('data-action="score"');
@@ -239,7 +244,7 @@ for (const lang of ["en", "ar"] as const) {
     test("jobs waiting for a score get one muted line with Score now, and no row says it is not scored while none are", () => {
       const jobs: InboxJob[] = ["a", "b"].map((id) => ({ id, title: `Job ${id}`, company: null, location: null, remote: null, postedAt: null, firstSeen: new Date().toISOString(),
         url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: true, score: null, labels: [] }));
-      const html = render("inbox", lang, status({ newJobs: 2, scoring: { chosen: true, waiting: 2, run: null } }), undefined, jobs);
+      const html = render("inbox", lang, status({ newJobs: 2, freshJobs: 2, scoring: { chosen: true, waiting: 2, run: null } }), undefined, jobs);
       expect(html.split(m[`scoring.unscored.${pluralForm(2, lang)}`].replace("{n}", "2"))).toHaveLength(2);
       expect(html.split(m["scoring.scoreNow"])).toHaveLength(2);
       expect(html).not.toContain('data-slot="not-scored"');
@@ -248,7 +253,7 @@ for (const lang of ["en", "ar"] as const) {
     test("scoring and suggested rules share one status line over the list, each with its own action that does not repeat it", () => {
       const jobs: InboxJob[] = ["a", "b"].map((id) => ({ id, title: `Job ${id}`, company: null, location: null, remote: null, postedAt: null, firstSeen: new Date().toISOString(),
         url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: true, score: null, labels: [] }));
-      const html = render("inbox", lang, status({ newJobs: 2, scoring: { chosen: true, waiting: 2, run: null }, lessOfThis: { unreviewedSkips: 0, nudge: false, proposed: 2 } }), undefined, jobs);
+      const html = render("inbox", lang, status({ newJobs: 2, freshJobs: 2, scoring: { chosen: true, waiting: 2, run: null }, lessOfThis: { unreviewedSkips: 0, nudge: false, proposed: 2 } }), undefined, jobs);
       const line = html.split('data-slot="inbox-line"')[1]!.split('aria-labelledby="group-')[0]!;
       expect(line).toContain('data-slot="scoring-status"');
       expect(line).toContain('data-slot="less-line"');
@@ -262,13 +267,14 @@ for (const lang of ["en", "ar"] as const) {
     test("while a check runs, an empty Inbox says it is checking, not that there is nothing", () => {
       const running = status({ lastRun: { at: new Date().toISOString(), ok: true, okAt: new Date().toISOString() }, refresh: { id: 1, startedAt: new Date().toISOString(), finished: null, sources: [] } as never });
       const html = render("inbox", lang, running);
-      expect(html).toContain(m["inbox.checking.body"]);
-      // The line alone, in the list and job frame the jobs will fill: no placeholder rows promising jobs on their way,
-      // and no heading repeating the bar's "Checking 1 of 2".
+      expect(html).toContain(m["inbox.none.checking"]);
+      // One line and its next step, as every Inbox with no jobs has: no placeholder rows promising jobs on their way, no
+      // empty list and job frame, and no heading repeating the bar's "Checking 1 of 2".
       expect(html).not.toContain(`data-slot="skeleton-rows"`);
-      expect(html).toContain("data-split");
+      expect(html).not.toContain("data-split");
+      expect(html.split('data-slot="inbox-checking"')[1]).toContain('href="/companies"');
       expect(html.split('data-slot="inbox-checking"')[1]).not.toContain("<h2");
-      expect(html).not.toContain(m["inbox.empty.title"]);
+      expect(html).not.toContain(m["inbox.none.checked"]);
     });
 
     test("after a check that could not read every company, an empty Inbox says what it means in a muted line and offers to check again", () => {
@@ -286,7 +292,7 @@ for (const lang of ["en", "ar"] as const) {
 
     test("a failed check never hides jobs already in the Inbox", () => {
       const at = new Date().toISOString();
-      const all = status({ newJobs: 1, lastRun: { at, ok: false, okAt: null }, refresh: { id: 1, startedAt: at, finished: { at, ok: false, error: null }, sources: [{ source: "company:A", state: "done", report: { outcome: "error", error: "timed out" } }] } as never });
+      const all = status({ newJobs: 1, freshJobs: 1, lastRun: { at, ok: false, okAt: null }, refresh: { id: 1, startedAt: at, finished: { at, ok: false, error: null }, sources: [{ source: "company:A", state: "done", report: { outcome: "error", error: "timed out" } }] } as never });
       const kept: InboxJob = { id: "k", title: "Data Analyst", company: "Example Co", location: null, remote: null, postedAt: null, firstSeen: at,
         url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: false, score: null, labels: [] };
       const html = render("inbox", lang, all, undefined, [kept]);

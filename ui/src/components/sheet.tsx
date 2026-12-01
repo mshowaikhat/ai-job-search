@@ -22,7 +22,7 @@ export function SheetFrame({ title, initialFocus, finalFocus, children }: { titl
   return (
     <>
       <DialogBackdrop data-surface="scrim" className="dialog-backdrop" />
-      <DialogContent initialFocus={initialFocus} finalFocus={finalFocus} className="dialog-sheet data-[presentation=dialog]:w-[min(26rem,calc(100vw-2rem))]">
+      <DialogContent initialFocus={initialFocus} finalFocus={finalFocus} className="dialog-sheet data-[presentation=dialog]:w-[min(30rem,calc(100vw-2rem))]">
         <div
           data-surface="sheet"
           className="glass flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-group text-start text-text [--color-glass:var(--color-glass-sheet)] [--color-glass-rim:var(--color-sheet-rim)] [--shadow-float:var(--shadow-dialog)]"
