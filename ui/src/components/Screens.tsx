@@ -7,7 +7,7 @@ import type { MessageKey } from "../messages/en.ts";
 import type { ScreenId } from "../screens.ts";
 import { PRIMARY } from "./actions.ts";
 import { CompaniesBody } from "./Companies.tsx";
-import { InboxList, SkeletonJobs } from "./Inbox.tsx";
+import { InboxList, SkeletonJobRows, SkeletonJobs } from "./Inbox.tsx";
 import { hasNoSources, isRunning, RefreshButton } from "./Refresh.tsx";
 import { Empty, GROUP, Loading, Unreachable } from "./states.tsx";
 import { TrackerBody } from "./Tracker.tsx";
@@ -47,8 +47,14 @@ function InboxBody({ status, pending, failed, retry, go }: Props) {
   }
   // While a check runs, nothing new may still be on its way, so the Inbox says it is looking. Before the first check,
   // checking is the next step. After one, an empty Inbox means the net is too small.
+  // Rows with no words yet sit under the line, so the Inbox reads as filling up rather than empty.
   const empty = isRunning(status) ? (
-    <Empty title={t("inbox.checking.title")} body={t("inbox.checking.body")} />
+    <div data-slot="inbox-checking" className="flex flex-col gap-8">
+      <Empty title={t("inbox.checking.title")} body={t("inbox.checking.body")} />
+      <div className="w-full max-w-190">
+        <SkeletonJobRows />
+      </div>
+    </div>
   ) : (
     <Empty title={t("inbox.empty.title")} body={t("inbox.empty.body")}>
       {status !== null && !status.lastRun ? (

@@ -207,6 +207,8 @@ for (const lang of ["en", "ar"] as const) {
       const running = status({ lastRun: { at: new Date().toISOString(), ok: true, okAt: new Date().toISOString() }, refresh: { id: 1, startedAt: new Date().toISOString(), finished: null, sources: [] } as never });
       const html = render("inbox", lang, running);
       expect(html).toContain(m["inbox.checking.title"]);
+      // Placeholder rows under the line: the Inbox is filling up, not empty.
+      expect(html).toContain(`data-slot="skeleton-rows"`);
       expect(html).not.toContain(m["inbox.empty.title"]);
     });
 

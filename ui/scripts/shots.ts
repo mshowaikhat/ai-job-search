@@ -76,10 +76,11 @@ const STATUS_JS = `JSON.stringify((() => {
 const NEW_DOT_JS = `JSON.stringify((() => { const rows = (k) => [...document.querySelectorAll('[data-job="group-' + k + '"] li[data-job]')];
   return { freshRows: rows("fresh").length, freshMissing: rows("fresh").filter((r) => !r.querySelector("[data-slot=new-dot]")).map((r) => r.textContent.slice(0, 40)),
     earlierDotted: rows("earlier").filter((r) => r.querySelector("[data-slot=new-dot]")).length }; })())`;
-// While a check runs: the button reads the count at full opacity with its icon turning, and its list is open.
+// While a check runs: the button reads the count at full opacity with its icon turning, its list is open, and the
+// empty Inbox shows placeholder rows under its line.
 const RUNNING_JS = `JSON.stringify((() => { const b = document.querySelector('nav [data-action="refresh"]');
   return { opacity: b ? getComputedStyle(b).opacity : "none", working: b ? b.matches("[data-working]") : false, progress: !!b?.querySelector("[data-fact=progress]"),
-    open: !!document.querySelector("[data-refresh-list]") }; })())`;
+    open: !!document.querySelector("[data-refresh-list]"), filling: !!document.querySelector("[data-slot=inbox-checking] [data-slot=skeleton-rows]") }; })())`;
 // The open list: inside the window, its rows inside its width, scrolling inside itself when long, and what each row says.
 const LIST_JS = `JSON.stringify((() => { const p = document.querySelector("[data-refresh-list]"); if (!p) return null; const r = p.getBoundingClientRect();
   const ul = p.querySelector("[data-slot=refresh-sources]"); const rows = [...p.querySelectorAll("[data-slot=refresh-sources] > li")];
@@ -379,9 +380,9 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       await ab("wait", '[data-slot="refresh-sources"] [data-state="working"]');
       await evalJson(ab, SETTLED_JS);
       problems.push(...(await checkPage(ab, refreshing)));
-      const running = await evalJson<{ opacity: string; working: boolean; progress: boolean; open: boolean }>(ab, RUNNING_JS);
-      if (running.opacity !== "1" || !running.working || !running.progress || !running.open) {
-        problems.push({ where: refreshing, rule: "refresh-running", detail: `gave ${JSON.stringify(running)}; expected a working button at full opacity reading the count, with its list open` });
+      const running = await evalJson<{ opacity: string; working: boolean; progress: boolean; open: boolean; filling: boolean }>(ab, RUNNING_JS);
+      if (running.opacity !== "1" || !running.working || !running.progress || !running.open || !running.filling) {
+        problems.push({ where: refreshing, rule: "refresh-running", detail: `gave ${JSON.stringify(running)}; expected a working button at full opacity reading the count, with its list open, and the empty Inbox filling with placeholder rows` });
       }
       await ab("screenshot", join(SHOTS_DIR, `${refreshing}.png`));
       shots++;

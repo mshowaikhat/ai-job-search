@@ -583,6 +583,28 @@ function Split({ list, handle, detail }: { list: ReactNode; handle: ReactNode; d
 
 const BONE = "rounded-full bg-fill";
 
+// Job rows with no words yet: a title, two fact lines, and at the inline end the band's icon and word, as a loaded
+// row has. The loading list and the Inbox that waits on a check both use them.
+export function SkeletonJobRows() {
+  return (
+    <ul aria-hidden="true" data-slot="skeleton-rows" className="border-y border-border">
+      {[0, 1, 2, 3].map((i) => (
+        <li key={i} className="flex min-h-22 items-center gap-4 border-border px-4 py-3.5 not-last:border-b">
+          <span className="flex flex-1 flex-col gap-2.5">
+            <span className={`h-4 w-1/2 ${BONE}`} />
+            <span className={`h-3 w-1/3 ${BONE}`} />
+            <span className={`h-3 w-1/4 ${BONE}`} />
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="size-4 rounded-full bg-fill" />
+            <span className={`h-3 w-14 ${BONE}`} />
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 // Rows at their real height while the list loads: a title bar, two fact lines and a band word at the inline end;
 // beside the outline of a job's detail, inset as the loaded pane is. The refresh status heads the list column as it
 // does once the jobs arrive; only the bones are hidden from assistive technology.
@@ -594,18 +616,7 @@ export function SkeletonJobs({ status = null }: { status?: Status | null }) {
         <div className="flex min-h-11 items-center px-1">
           <span className={`h-4 w-20 ${BONE}`} />
         </div>
-        <ul className="border-y border-border">
-          {[0, 1, 2, 3].map((i) => (
-            <li key={i} className="flex min-h-22 items-center gap-4 border-border px-4 py-3.5 not-last:border-b">
-              <span className="flex flex-1 flex-col gap-2.5">
-                <span className={`h-4 w-1/2 ${BONE}`} />
-                <span className={`h-3 w-1/3 ${BONE}`} />
-                <span className={`h-3 w-1/4 ${BONE}`} />
-              </span>
-              <span className={`h-3 w-16 ${BONE}`} />
-            </li>
-          ))}
-        </ul>
+        <SkeletonJobRows />
       </div>
     </div>
   );
