@@ -401,7 +401,7 @@ function JobDetail({ job, alone = false, onSave, onSkip }: { job: InboxJob; alon
       </header>
       {score ? (
         <p data-row className="flex items-baseline gap-3">
-          <span aria-hidden="true" className="text-heading leading-(--lh-row) font-semibold tabular-nums">
+          <span aria-hidden="true" data-slot="score-number" className="text-heading leading-(--lh-row) font-semibold tabular-nums">
             {formatNumber(score.score, lang)}
           </span>
           <span className="sr-only">{t("inbox.score").replace("{n}", formatNumber(score.score, lang))}</span>

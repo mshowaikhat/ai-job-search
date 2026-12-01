@@ -98,6 +98,17 @@ const NOISE_JS = `JSON.stringify((() => { const all = document.querySelectorAll(
   const bar = document.querySelector('nav[data-surface="bar"][data-edge="top"]')?.getBoundingClientRect();
   const need = bar ? Math.round((bar.bottom + bar.height - c.getBoundingClientRect().top) * ratio) : 0;
   return { count: all.length, hidden: c.getAttribute("aria-hidden") === "true", inked: any(need, Math.min(Math.round(300 * ratio), c.height - need)), clear: !any(0, Math.min(need, c.height)) }; })())`;
+// Every element that draws words, with the weight and family it is drawn in, and the faces the page loaded. A theme
+// changes colours only, so the light and dark shots of one page must give the same list (taste review, 2026-12-01:
+// buttons read bold in light and regular in dark). Only the job title and the score number may be heavier than
+// medium (DESIGN §3).
+const WEIGHTS_JS = `document.fonts.ready.then(() => JSON.stringify((() => {
+  const drawn = [...document.body.querySelectorAll("*")].filter((e) => e.getClientRects().length && [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()));
+  const heavy = drawn.filter((e) => Number(getComputedStyle(e).fontWeight) > 500 && !e.closest("#job-title, [data-slot=score-number]"));
+  return { text: drawn.map((e, i) => i + " " + e.textContent.trim().slice(0, 24) + ": " + getComputedStyle(e).fontWeight + " " + getComputedStyle(e).fontFamily.split(",")[0]),
+    faces: [...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family + " " + f.weight).sort(),
+    heavy: heavy.map((e) => e.tagName.toLowerCase() + ' "' + e.textContent.trim().slice(0, 30) + '" ' + getComputedStyle(e).fontWeight) }; })()))`;
+type Weights = { text: string[]; faces: string[]; heavy: string[] };
 const MENU_ITEMS_JS =`JSON.stringify(document.querySelectorAll('[data-surface="menu"] [role="menuitem"]').length)`;
 const SOLID_JS = `JSON.stringify([...document.body.querySelectorAll("*")]
   .filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden")
@@ -197,6 +208,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       problems.push({ where: `${lang} ${viewport.width}`, rule: "navigation", detail: `the Tracker link gave ${JSON.stringify(nav)}; expected /tracker, focus on the h1, no reload` });
     }
 
+    const lightWeights = new Map<string, Weights>();
     for (const theme of THEMES) {
       await media.set(theme);
       for (const screen of SCREENS) {
@@ -216,7 +228,19 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           if (state.theme !== theme) problems.push({ where: name, rule: "theme", detail: `data-theme is ${state.theme}, expected ${theme}` });
           if (state.dir !== (lang === "ar" ? "rtl" : "ltr")) problems.push({ where: name, rule: "dir", detail: `dir is ${state.dir}` });
           problems.push(...(await checkPage(ab, name)));
-          const language = await evalJson<string[]>(ab, LANGUAGE_JS);
+          {
+            const weights = await evalJson<Weights>(ab, WEIGHTS_JS);
+            for (const h of weights.heavy) problems.push({ where: name, rule: "weight", detail: `${h}; only the job title and the score number are heavier than medium` });
+            const twin = `${screen.id}-${scenario}`;
+            const light = lightWeights.get(twin);
+            if (theme === "light") lightWeights.set(twin, weights);
+            else if (light) {
+              const differ = weights.text.filter((line, i) => line !== light.text[i]);
+              if (differ.length || light.text.length !== weights.text.length) problems.push({ where: name, rule: "weight-theme", detail: `dark draws ${differ.slice(0, 3).join("; ")} unlike light (${light.text.length} vs ${weights.text.length} lines)` });
+              if (JSON.stringify(light.faces) !== JSON.stringify(weights.faces)) problems.push({ where: name, rule: "weight-theme", detail: `faces loaded differ: light ${light.faces.join(", ")}; dark ${weights.faces.join(", ")}` });
+            }
+          }
+          const language =await evalJson<string[]>(ab, LANGUAGE_JS);
           if (screen.id === "settings" ? language.length === 0 : language.length > 0) {
             problems.push({ where: name, rule: "language-control", detail: screen.id === "settings" ? "Settings shows no language control" : `language is changed only in Settings, but this screen has ${language.join(", ")}` });
           }
