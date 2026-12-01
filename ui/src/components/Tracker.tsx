@@ -1,7 +1,7 @@
 // The Tracker board: every application in job_search_tracker.csv, in one column per stage, pipeline order from the
 // inline-start edge. A card moves by dragging it, by keyboard (board.ts), or from the menu a click opens; each move
 // writes the CSV row through the server. Applications quiet for 30 days say so in a line of text.
-import { useId, useLayoutEffect, useMemo, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TransferLists, TransferMessage } from "@ui-sdk/core";
 import { Button } from "@ui-sdk/react/button";
@@ -17,7 +17,7 @@ import type { MessageKey } from "../messages/en.ts";
 import { PRIMARY, useAct } from "./actions.ts";
 import { BoardCard, BoardColumn, BoardRoot } from "./board-parts.tsx";
 import { MENU_ITEM } from "./Companies.tsx";
-import { SheetFrame, WAITING } from "./sheet.tsx";
+import { SheetFrame, SUBMIT, WAITING } from "./sheet.tsx";
 import { Icon } from "./icons.tsx";
 import { Empty, Loading, Unreachable } from "./states.tsx";
 
@@ -224,7 +224,7 @@ function Board({ apps }: { apps: readonly Application[] }) {
                       const app = byKey.get(key);
                       return (
                         <BoardCard key={key} value={key} data-row aria-describedby={`${id}-hint`} data-slot="board-card" data-key={key} className={CARD}>
-                          {app && <CardBody app={app} />}
+                          {app && <CardBody app={app} stage={s} />}
                         </BoardCard>
                       );
                     })}
@@ -280,11 +280,28 @@ function Board({ apps }: { apps: readonly Application[] }) {
   );
 }
 
-function CardBody({ app }: { app: Application }) {
+// A card shown in another column than its own (carried there, or dropped and still being written) as it will read once
+// the move is written: leaving a draft makes today the day it was sent, and every move is today's activity
+// (moveTracked in tracker_write.ts). How an ending went is asked after the drop, so an Ended card says nothing yet.
+function asMoved(app: Application, stage: Stage, now: Date): Application {
+  if (stage === app.stage) return app;
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  return { ...app, stage, date: app.stage === "drafted" ? today : app.date, lastActivity: today };
+}
+
+// `stage` is the column the card shows in. The copy under a dragged pointer was cloned when the drag began, so its
+// facts are rewritten from the card's own as it crosses columns: it never says "Send by" over Applied.
+function CardBody({ app: own, stage }: { app: Application; stage: Stage }) {
   const { t, lang } = useLang();
   const now = new Date();
+  const app = asMoved(own, stage, now);
   const quiet = quietDays(app, now);
   const date = (iso: string) => formatDate(day(iso), lang);
+  const facts = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const copy = document.querySelector(`[data-drag-preview][data-key="${CSS.escape(own.key)}"] [data-slot="card-facts"]`);
+    if (copy && facts.current) copy.innerHTML = facts.current.innerHTML;
+  }, [own.key, stage]);
   return (
     <>
       {/* Each name keeps its own direction inside <bdi>, while the card's lines all align to the page's start edge. */}
@@ -295,8 +312,8 @@ function CardBody({ app }: { app: Application }) {
       <span className="truncate text-meta text-text-muted">
         <bdi>{app.company}</bdi>
       </span>
-      <span className="mt-1.5 flex flex-col gap-1 text-meta">
-        <Fact app={app} now={now} date={date} />
+      <span ref={facts} data-slot="card-facts" className="mt-1.5 flex flex-col gap-1 text-meta">
+        {!(stage === "ended" && own.stage !== "ended") && <Fact app={app} now={now} date={date} />}
         {quiet !== null && (
           <span data-slot="nudge" className="flex items-center gap-1.5 text-text-muted tabular-nums">
             {/* Muted: waiting is not a warning, and a meaning colour here would read as the new dot's or a band's. */}
@@ -407,7 +424,7 @@ function EndDialog({ asking, onDone, onCancel }: { asking: Asking | null; onDone
             onDone(value);
           }}
           data-action="end-save"
-          className={`${PRIMARY} ${WAITING}`}
+          className={`${PRIMARY} ${WAITING} ${SUBMIT}`}
         >
           {t("tracker.end.save")}
         </Button>

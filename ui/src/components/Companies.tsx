@@ -14,7 +14,7 @@ import { useLang } from "../lib/i18n.tsx";
 import type { MessageKey } from "../messages/en.ts";
 import { OUTLINE, PRIMARY, ROUND, toaster, useAct } from "./actions.ts";
 import { Icon, type IconName } from "./icons.tsx";
-import { FIELD, SheetFrame, WAITING } from "./sheet.tsx";
+import { FIELD, SheetFrame, SUBMIT, WAITING } from "./sheet.tsx";
 import { Empty, Loading, Unreachable } from "./states.tsx";
 
 // A card is content, so it stays solid: one surface, a hairline edge, the content corner.
@@ -131,12 +131,13 @@ export function CompaniesBody({ status }: { status: Status | null }) {
 
 // "6 companies", beside it the one fact to act on ("3 need attention": the cards with a button), and at the line's
 // inline end the way to add another. The cards say what each needs, so the line does not list it again.
+// The count is regular weight: its size carries the hierarchy (medium read as semibold in Arabic at this size).
 function Summary({ companies }: { companies: readonly Followed[] }) {
   const { t, lang } = useLang();
   const acting = companies.filter((c) => ACTION[c.health.state]).length;
   return (
     <div data-slot="companies-header" className="flex min-h-12 flex-wrap items-center gap-x-6 gap-y-2 px-1">
-      <h2 id="following-title" tabIndex={-1} className="text-heading font-medium outline-none">
+      <h2 id="following-title" tabIndex={-1} className="text-heading font-normal outline-none">
         {t(`companies.count.${pluralForm(companies.length, lang)}`).replace("{n}", formatNumber(companies.length, lang))}
       </h2>
       <p data-row className="text-body text-text-muted tabular-nums">
@@ -346,7 +347,7 @@ function LinkDialog({ company: c, open, onOpenChange }: { company: Followed; ope
               className={FIELD}
             />
           </Field>
-          <Button type="submit" disabled={!link.trim()} focusableWhenDisabled pendingAnnouncement={t("action.pending")} className={`${PRIMARY} ${WAITING}`}>
+          <Button type="submit" disabled={!link.trim()} focusableWhenDisabled pendingAnnouncement={t("action.pending")} className={`${PRIMARY} ${WAITING} ${SUBMIT}`}>
             {t("companies.link.submit")}
           </Button>
         </form>
@@ -403,7 +404,7 @@ export function AddCompany({ look }: { look: "outline" | "primary" }) {
             />
           </Field>
           {/* Unavailable until there is something to add, and still reachable by Tab next to the field it waits on. */}
-          <Button type="submit" disabled={!name.trim()} focusableWhenDisabled pendingAnnouncement={t("action.pending")} className={`${PRIMARY} ${WAITING}`}>
+          <Button type="submit" disabled={!name.trim()} focusableWhenDisabled pendingAnnouncement={t("action.pending")} className={`${PRIMARY} ${WAITING} ${SUBMIT}`}>
             {t("companies.add.submit")}
           </Button>
         </form>
@@ -499,22 +500,24 @@ function Suggested({ auto }: { auto: boolean }) {
 function SuggestionCard({ suggestion: s, followed, onFollow }: { suggestion: CompanySuggestion; followed: boolean; onFollow: () => Promise<void> }) {
   const { t } = useLang();
   const id = useId();
-  // Up to two lines for the name, then an ellipsis (the full name on hover); under it what the company does and where,
-  // each its own element, only where the seed knows them, on one line that ends in an ellipsis when it runs long.
-  // Cards with neither keep the name alone, centred on the tile.
+  // One line for the name, then an ellipsis (the full name on hover), so every card in the row has the same shape; under
+  // it what the company does and where, each its own element, only where the seed knows them, always whole: they wrap
+  // to a second line rather than cut the city short. Cards with neither keep the name alone, centred on the tile.
   const facts = [s.sector && t(`companies.sector.${s.sector}`), s.city && t(`companies.city.${s.city}`)].filter((f): f is string => !!f);
   return (
     <li data-row data-slot="suggestion" className={`${CARD} flex items-center gap-3 p-3`}>
       <Monogram name={s.name} small />
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* The lines keep the page's direction, so a name in either script starts beside the tile on every line it
-            takes (start-edge in shots.ts: a dir=auto block left an Arabic name at the far end of an English card); the
-            name inside keeps its own direction. */}
-        <span id={`${id}-name`} title={s.name} className="line-clamp-2 text-body leading-(--lh-name) font-medium break-words">
-          <bdi dir="auto">{s.name}</bdi>
+        {/* The clamped element takes the name's own direction, so its ellipsis lands at the end the name reads to (a
+            Latin name in an Arabic page is cut at its right). As a flex item no wider than its text, it still sits at the
+            page's start edge beside the tile (start-edge in shots.ts). */}
+        <span className="flex min-w-0">
+          <bdi id={`${id}-name`} dir="auto" title={s.name} className="min-w-0 truncate text-body leading-(--lh-name) font-medium">
+            {s.name}
+          </bdi>
         </span>
         {facts.length > 0 && (
-          <span data-slot="sector" className="truncate text-meta text-text-muted [&>span+span]:ms-2.5">
+          <span data-slot="sector" className="flex flex-wrap gap-x-2.5 text-meta text-text-muted">
             {facts.map((f) => (
               <span key={f}>{f}</span>
             ))}

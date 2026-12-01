@@ -403,12 +403,14 @@ body {
     box-shadow: var(--shadow-float);
   }
 
-  /* The copy under the pointer, lifted off the board: a little larger, a deeper shadow and the stronger edge (on dark a
-     shadow alone barely shows), rising from the card's resting look as it is picked up. */
+  /* The copy under the pointer, lifted off the board: a little larger, a deeper shadow, the hairline edge and the raised
+     fill (on dark a shadow alone barely shows), rising from the card's resting look as it is picked up. ui-sdk copies
+     the card's own fill and edge onto the copy as inline styles, so only !important lifts them. */
   .board-card[data-drag-preview] {
     cursor: grabbing;
     scale: 1.03;
-    border-color: var(--color-border-strong);
+    border-color: var(--color-border) !important;
+    background-color: var(--color-surface-raised) !important;
     box-shadow: var(--shadow-lift);
     transition:
       scale var(--dur-fast) var(--ease-out),

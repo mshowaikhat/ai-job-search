@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Button } from "@ui-sdk/react/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/react/popover";
@@ -122,6 +122,18 @@ export function lastCheckMissed(status: Status | null): "all" | "some" | null {
   return all ? "all" : "some";
 }
 
+// Whether the bar's source list is open, for the page's own Check all again: the list has one, so the page's hides
+// while it shows (nothing said twice).
+let listOpen = false;
+const openListeners = new Set<() => void>();
+function setListOpen(open: boolean) {
+  if (open === listOpen) return;
+  listOpen = open;
+  for (const l of openListeners) l();
+}
+const subscribeOpen = (l: () => void) => (openListeners.add(l), () => void openListeners.delete(l));
+const useListOpen = () => useSyncExternalStore(subscribeOpen, () => listOpen, () => false);
+
 const count = (template: string, values: Record<string, number>, lang: Lang) =>
   Object.entries(values).reduce((out, [k, v]) => out.replace(`{${k}}`, formatNumber(v, lang)), template);
 
@@ -150,6 +162,8 @@ export function RefreshControl({ status, failed = false }: { status: Status | nu
   const [instant, setInstant] = useState(false);
   const [starting, setStarting] = useState(false);
   const said = useFinishedAnnouncement(status);
+  useEffect(() => setListOpen(open), [open]);
+  useEffect(() => () => setListOpen(false), []);
 
   if (view.kind === "loading") {
     // The button's outline and icon, with a line the height of its words to come: the bar keeps its shape when the
@@ -183,19 +197,18 @@ export function RefreshControl({ status, failed = false }: { status: Status | nu
   // The name says what pressing does, and holds the visible words so speech control finds it by what it shows.
   const name = running || problem ? `${t("refresh.showList")}. ${label}${warning ? `. ${warning}` : ""}` : `${t("refresh.action")}. ${label}`;
 
-  // The app itself did not answer: the screen offers the one Try again, so the bar keeps the button's outline and its
-  // last known time as plain words, with nothing to press (a check would fail the same way).
+  // The app itself did not answer: the screen offers the one Try again, so the bar keeps its last known time as plain
+  // words in the button's outline, with nothing to press (a check would fail the same way). With no check remembered it
+  // shows nothing: a bare icon reads as a button disabled for no stated reason, and "Check now" offers what cannot be done.
   if (failed && !status) {
+    if (!last) return null;
     return (
       <span data-row data-slot="refresh-status" className="flex min-h-12 min-w-0 items-center gap-2.5 rounded-full px-3 whitespace-nowrap text-text-muted inset-ring inset-ring-border xl:ps-3.5 xl:pe-4.5">
         <Icon name="refresh" size={20} />
-        {/* Only a check it remembers; "Check now" would offer what cannot be done. */}
-        {last && (
-          <span data-fact="last" className="min-w-0 truncate tabular-nums">
-            <span className="max-[56rem]:hidden">{label}</span>
-            <span className="min-[56rem]:hidden">{short}</span>
-          </span>
-        )}
+        <span data-fact="last" className="min-w-0 truncate tabular-nums">
+          <span className="max-[56rem]:hidden">{label}</span>
+          <span className="min-[56rem]:hidden">{short}</span>
+        </span>
       </span>
     );
   }
@@ -344,7 +357,15 @@ function SourceList({ view, onAgain }: { view: RefreshView; onAgain: () => void 
                 </div>
                 {s.state === "failed" && (
                   <>
-                    <p className="text-meta text-text-muted">{t(s.reason ? REASON[s.reason] : "refresh.source.failed")}</p>
+                    {/* After the check the row has no state word, so its reason wears the warning the bar's button does. */}
+                    <p data-slot="reason" className="flex items-start gap-1.5 text-meta text-text-muted">
+                      {view.kind === "idle" && (
+                        <span className="flex h-[1lh] shrink-0 items-center text-danger-text">
+                          <Icon name="warning" size={16} />
+                        </span>
+                      )}
+                      {t(s.reason ? REASON[s.reason] : "refresh.source.failed")}
+                    </p>
                     {view.kind === "idle" && (
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         {/* A gone page is fixed by a new link, so that comes first, as a button like Try again. */}
@@ -393,16 +414,18 @@ function SourceList({ view, onAgain }: { view: RefreshView; onAgain: () => void 
 
 // The Inbox's own first step when nothing was ever checked, or checking again after a check that missed companies:
 // the same action, filled.
+// While the bar's source list is open it is the one place to check again, so this button keeps its place, unseen.
 export function RefreshButton({ running = false, label }: { running?: boolean; label?: string }) {
   const { t } = useLang();
   const act = useAct();
+  const covered = useListOpen();
   return (
     <Button
       data-action="refresh-first"
       data-working={running ? "" : undefined}
       onClick={() => act(runRefresh)}
       pendingAnnouncement={t("action.pending")}
-      className={`whitespace-nowrap data-pending:opacity-100 ${PRIMARY}`}
+      className={`whitespace-nowrap data-pending:opacity-100 ${PRIMARY} ${covered ? "invisible" : ""}`}
     >
       <SpinningIcon size={20} />
       <span>{label ?? t("inbox.refresh")}</span>

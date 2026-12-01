@@ -186,8 +186,12 @@ for (const lang of ["en", "ar"] as const) {
       const html = render("inbox", lang, status({ newJobs: 2, lastRun: { at: new Date().toISOString(), ok: true, okAt: new Date().toISOString() } }), undefined, jobs);
       const rows = html.split("data-row-button").slice(1);
       expect(rows).toHaveLength(2);
-      expect(rows[0]).toContain(words(m["inbox.posted"])[0]!);
-      expect(rows[1]).toContain(words(m["inbox.found"])[0]!);
+      // One date vocabulary: every row's date line says when the job was posted, or that the posting gives no date.
+      const posted = new RegExp(`^${m["inbox.posted"].replace("{when}", ".+")}$`);
+      const dates = rows.map((r) => r.split('data-slot="posted">')[1]?.split("</span>")[0] ?? "");
+      expect(dates.every((d) => posted.test(d) || d === m["inbox.postedUnknown"])).toBe(true);
+      expect(posted.test(dates[0]!)).toBe(true);
+      expect(dates[1]).toBe(m["inbox.postedUnknown"]);
       expect(rows[0]).toContain(m["inbox.band.strong"]);
       expect(rows[0]).toContain('data-band="strong"');
       expect(rows[0]).not.toContain(m["inbox.notScored"]);
@@ -243,9 +247,9 @@ for (const lang of ["en", "ar"] as const) {
       const running = status({ lastRun: { at: new Date().toISOString(), ok: true, okAt: new Date().toISOString() }, refresh: { id: 1, startedAt: new Date().toISOString(), finished: null, sources: [] } as never });
       const html = render("inbox", lang, running);
       expect(html).toContain(m["inbox.checking.body"]);
-      // Placeholder rows under the line, in the list and job frame: the Inbox is filling up, not empty, and no heading
-      // repeats the bar's "Checking 1 of 2".
-      expect(html).toContain(`data-slot="skeleton-rows"`);
+      // The line alone, in the list and job frame the jobs will fill: no placeholder rows promising jobs on their way,
+      // and no heading repeating the bar's "Checking 1 of 2".
+      expect(html).not.toContain(`data-slot="skeleton-rows"`);
       expect(html).toContain("data-split");
       expect(html.split('data-slot="inbox-checking"')[1]).not.toContain("<h2");
       expect(html).not.toContain(m["inbox.empty.title"]);
@@ -259,6 +263,18 @@ for (const lang of ["en", "ar"] as const) {
       expect(html).toContain(m["refresh.again"]);
       expect(html).not.toContain(m["inbox.empty.more"]);
       expect(render("inbox", lang, status({ lastRun: { at, ok: false, okAt: at } }))).toContain(m["inbox.missed.some"]);
+    });
+
+    test("a failed check never hides jobs already in the Inbox", () => {
+      const at = new Date().toISOString();
+      const all = status({ newJobs: 1, lastRun: { at, ok: false, okAt: null }, refresh: { id: 1, startedAt: at, finished: { at, ok: false, error: null }, sources: [{ source: "company:A", state: "done", report: { outcome: "error", error: "timed out" } }] } as never });
+      const kept: InboxJob = { id: "k", title: "Data Analyst", company: "Example Co", location: null, remote: null, postedAt: null, firstSeen: at,
+        url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: false, score: null, labels: [] };
+      const html = render("inbox", lang, all, undefined, [kept]);
+      expect(html).toContain("data-row-button");
+      expect(html).toContain("Data Analyst");
+      expect(html).not.toContain(m["inbox.missed.all"]);
+      expect(html).not.toContain('data-state="error"');
     });
 
     test("Inbox points to Companies when nothing is followed and LinkedIn is off", () => {
@@ -312,12 +328,9 @@ for (const lang of ["en", "ar"] as const) {
       const waiting = renderStatus(lang, null);
       expect(waiting).toContain('aria-hidden="true"');
       expect(waiting).not.toContain("<button");
-      // Out of reach, the bar keeps the button's place with nothing to press: the screen's Try again is the one retry,
-      // and with nothing remembered it offers no "Check now" it cannot do.
-      const unreached = renderStatus(lang, null, true);
-      expect(unreached).not.toContain("<button");
-      expect(unreached).not.toContain(m["refresh.checkNow"]);
-      expect(unreached).toContain('data-slot="refresh-status"');
+      // Out of reach with no check remembered, the bar shows nothing: the screen's Try again is the one retry, and a
+      // bare icon would read as a button disabled for no stated reason.
+      expect(renderStatus(lang, null, true)).toBe("");
       expect(renderStatus(lang, status({}))).toContain(m["refresh.checkNow"]);
       const ran = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: true, okAt: hourAgo } }));
       for (const part of words(m["status.checked"])) expect(ran).toContain(part);

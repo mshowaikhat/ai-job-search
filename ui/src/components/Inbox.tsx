@@ -19,7 +19,7 @@ import type { MessageKey } from "../messages/en.ts";
 import { OUTLINE, PRIMARY, toaster, useAct } from "./actions.ts";
 import { Icon } from "./icons.tsx";
 import { ScoreNext, ScoringLine } from "./Scoring.tsx";
-import { FIELD, SheetFrame, WAITING } from "./sheet.tsx";
+import { FIELD, SheetFrame, SUBMIT, WAITING } from "./sheet.tsx";
 import { Loading, Unreachable } from "./states.tsx";
 
 type Band = NonNullable<InboxJob["score"]>["band"];
@@ -35,8 +35,15 @@ const NEW_DOT = "size-2.5 shrink-0 rounded-full bg-new forced-colors:bg-[CanvasT
 // The job pane's inset from the seam and the window's edge, shared by the loaded pane and its skeleton.
 const PANE_INSET = "ps-3 pe-8 pb-10";
 // The band word sits at the row's inline end on one line, in a column as wide as the longest band word in either
-// language, so icons and words line up row to row; under its facts when the list is narrow.
-const BAND_PLACE = "flex min-w-32 shrink-0 justify-end text-meta whitespace-nowrap @max-[26rem]/list:min-w-0 @max-[26rem]/list:justify-start";
+// language, so icons and words line up row to row; under its date line, at the row's start, when the list is narrow
+// or shows alone (ONE_PANE), where the row's inline end is too far from its title to read as one.
+const BAND_PLACE =
+  "flex min-w-32 shrink-0 justify-end text-meta whitespace-nowrap @max-[26rem]/list:min-w-0 @max-[26rem]/list:justify-start max-[64rem]:min-w-0 max-[64rem]:justify-start";
+// The row's layout once the band word moves under the facts.
+const STACKED = "@max-[26rem]/list:flex-col @max-[26rem]/list:items-start max-[64rem]:flex-col max-[64rem]:items-start";
+// The reading measure of the job's longer text. In em, not ch: ch is a digit's width, so 65ch gave English about 89
+// characters a line. 31em keeps a line near 70 in either page language (posting-measure in shots.ts).
+const MEASURE = "max-w-[31em]";
 const REASONS: readonly SkipReason[] = ["salary", "location", "seniority", "company", "role_type", "other"];
 // A job shown this long in the detail pane counts as opened.
 const SEEN_AFTER_MS = 1000;
@@ -286,7 +293,7 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
 
 function posted(job: InboxJob, t: (key: MessageKey) => string, lang: "en" | "ar") {
   const when = (iso: string) => formatDayAgo(new Date(iso), new Date(), lang);
-  return job.postedAt ? t("inbox.posted").replace("{when}", when(job.postedAt)) : t("inbox.found").replace("{when}", when(job.firstSeen));
+  return job.postedAt ? t("inbox.posted").replace("{when}", when(job.postedAt)) : t("inbox.postedUnknown");
 }
 
 // The pay in the page's language when a source read it as numbers; otherwise as the posting wrote it, which keeps
@@ -321,7 +328,7 @@ function JobRow({ job, selected, focusable, marksUnscored, onOpen }: { job: Inbo
         tabIndex={focusable ? 0 : -1}
         aria-current={selected ? "true" : undefined}
         onClick={onOpen}
-        className="relative flex min-h-22 w-full items-center gap-x-4 gap-y-1 bg-bg px-4 py-3.5 text-start outline-offset-[-2px] select-none hover:bg-hover aria-[current=true]:bg-fill forced-colors:aria-[current=true]:outline-2 @max-[26rem]/list:flex-col @max-[26rem]/list:items-start"
+        className={`relative flex min-h-22 w-full items-center gap-x-4 gap-y-1 bg-bg px-4 py-3.5 text-start outline-offset-[-2px] select-none hover:bg-hover aria-[current=true]:bg-fill forced-colors:aria-[current=true]:outline-2 ${STACKED}`}
       >
         <span className="flex w-full min-w-0 flex-1 flex-col gap-1">
           <span className="flex items-start gap-2.5">
@@ -332,7 +339,7 @@ function JobRow({ job, selected, focusable, marksUnscored, onOpen }: { job: Inbo
               </span>
             )}
             {job.fresh && <span className="sr-only">{t("inbox.group.fresh")}</span>}
-            <span dir="auto" className="line-clamp-2 text-row font-medium break-words">
+            <span dir="auto" data-slot="row-title" className="line-clamp-2 text-row font-medium break-words">
               {job.title}
             </span>
           </span>
@@ -345,7 +352,7 @@ function JobRow({ job, selected, focusable, marksUnscored, onOpen }: { job: Inbo
             </span>
           )}
           <span className="flex flex-wrap gap-x-3 text-meta text-text-muted">
-            <span>{posted(job, t, lang)}</span>
+            <span data-slot="posted">{posted(job, t, lang)}</span>
             {salary && (
               <bdi dir={salary.own ? "auto" : undefined} data-slot="salary" className="whitespace-nowrap">
                 {salary.text}
@@ -391,12 +398,12 @@ function JobDetail({ job, scoring, alone = false, onSave, onSkip }: { job: Inbox
       : []),
   ];
   return (
-    // Every section shares one column, capped at a reading measure, so a posting in the other language starts and ends
-    // where the sections above it do. In em, not ch: ch is a digit's width, so 65ch gave English about 89 characters a
-    // line. 31em keeps a line near 70 in either page language (posting-measure in shots.ts).
-    <article aria-labelledby="job-title" data-slot="job-detail" className={`flex flex-col gap-6 *:max-w-[31em] ${alone ? "px-1 pb-10" : `max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain ${PANE_INSET}`}`}>
+    // The header, the actions and the facts use the pane's width; only reading text (the summary, the reasons and the
+    // posting) keeps a reading measure, from the same start edge, so a posting in the other language starts where the
+    // sections above it do.
+    <article aria-labelledby="job-title" data-slot="job-detail" className={`flex flex-col gap-6 ${alone ? "px-1 pb-10" : `max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain ${PANE_INSET}`}`}>
       <header className="flex flex-col gap-2">
-        <p className="text-body text-text-muted">{posted(job, t, lang)}</p>
+        <p data-slot="posted" className="text-body text-text-muted">{posted(job, t, lang)}</p>
         {/* The block keeps the page's direction, so it lines up with the rest; the title inside keeps its own. */}
         <h2 id="job-title" className="text-heading font-semibold text-balance break-words">
           <bdi dir="auto">{job.title}</bdi>
@@ -445,7 +452,7 @@ function JobDetail({ job, scoring, alone = false, onSave, onSkip }: { job: Inbox
         ))}
       </dl>
       {job.summary && (
-        <p className="text-body text-pretty">
+        <p className={`${MEASURE} text-body text-pretty`}>
           <bdi dir="auto">{job.summary}</bdi>
         </p>
       )}
@@ -454,7 +461,7 @@ function JobDetail({ job, scoring, alone = false, onSave, onSkip }: { job: Inbox
       {score && score.reasons.length > 0 && <Points title={t("inbox.why")} items={score.reasons} icon="check" tone="text-text-muted" />}
       {score && score.gaps.length > 0 && <Points title={t("inbox.gaps")} items={score.gaps} icon="warning" tone="text-text-muted" />}
       {detail.data?.description && (
-        <section className="flex flex-col gap-3">
+        <section className={`${MEASURE} flex flex-col gap-3`}>
           <h3 className="text-section font-medium">{t("inbox.posting")}</h3>
           <p dir="auto" data-slot="posting-body" className="text-body leading-(--lh-read) break-words whitespace-pre-line text-text-muted">
             {detail.data.description}
@@ -468,7 +475,7 @@ function JobDetail({ job, scoring, alone = false, onSave, onSkip }: { job: Inbox
 
 function Points({ title, items, icon, tone }: { title: string; items: string[]; icon: "check" | "warning"; tone: string }) {
   return (
-    <section className="flex flex-col gap-3">
+    <section className={`${MEASURE} flex flex-col gap-3`}>
       <h3 className="text-section font-medium">{title}</h3>
       <ul className="flex flex-col gap-2.5">
         {items.map((item) => (
@@ -540,7 +547,7 @@ function SkipSheet({ job, onSkip, onKeep, finalFocus }: {
             <FieldLabel className="text-body font-medium">{t("skip.note")}</FieldLabel>
             <Textarea value={note} onValueChange={setNote} rows={2} dir="auto" maxLength={1000} className={`${FIELD} py-3`} />
           </Field>
-          <Button type="submit" data-action="skip-submit" disabled={reasons.length === 0} focusableWhenDisabled className={`${PRIMARY} ${WAITING}`}>
+          <Button type="submit" data-action="skip-submit" disabled={reasons.length === 0} focusableWhenDisabled className={`${PRIMARY} ${WAITING} ${SUBMIT}`}>
             {t("skip.submit")}
           </Button>
         </form>
@@ -602,8 +609,8 @@ function SkeletonJobRows() {
   return (
     <ul aria-hidden="true" data-slot="skeleton-rows" className="border-y border-border">
       {[0, 1, 2, 3].map((i) => (
-        <li key={i} className="flex min-h-22 items-center gap-4 border-border px-4 py-3.5 not-last:border-b">
-          <span className="flex flex-1 flex-col gap-2.5">
+        <li key={i} className="flex min-h-22 items-center gap-x-4 gap-y-2.5 border-border px-4 py-3.5 not-last:border-b max-[64rem]:flex-col max-[64rem]:items-start">
+          <span className="flex w-full flex-1 flex-col gap-2.5">
             <span className={`h-4 w-1/2 ${BONE}`} />
             <span className={`h-3 w-1/3 ${BONE}`} />
             <span className={`h-3 w-1/4 ${BONE}`} />
@@ -619,23 +626,20 @@ function SkeletonJobRows() {
 }
 
 // Rows at their real height while the list loads: a title bar, two fact lines and a band word at the inline end;
-// beside the outline of a job's detail, inset as the loaded pane is. The refresh status heads the list column as it
-// does once the jobs arrive; only the bones are hidden from assistive technology.
-// `line` heads the list column, as the scoring line does once jobs arrive: the Inbox that waits on a check says so there,
-// in the same list and job frame it will fill, so nothing jumps when the check starts or ends. In one pane only the list
-// shows, as it does once loaded.
+// beside the outline of a job's detail, inset as the loaded pane is. Only the bones are hidden from assistive technology.
+// With a `line`, the Inbox waits on a check: the line alone heads the list column, as the scoring line does once jobs
+// arrive, in the same list and job frame the jobs will fill, so nothing jumps when the check starts or ends. It shows no
+// placeholder rows: those promise jobs already on their way, and the line says they come as each company is checked.
+// In one pane only the list shows, as it does once loaded.
 export function SkeletonJobs({ line }: { line?: ReactNode }) {
   const onePane = useMedia(ONE_PANE);
   // The group's heading first, as the loaded list has, then its rows.
-  const list = (
-    <div className="flex flex-col gap-3">
-      {line}
-      <div aria-hidden="true" className={`flex flex-col gap-2 ${line ? "" : "late-appear"}`}>
-        <div className="flex min-h-11 items-center px-1">
-          <span className={`h-4 w-20 ${BONE}`} />
-        </div>
-        <SkeletonJobRows />
+  const list = line ?? (
+    <div aria-hidden="true" className="late-appear flex flex-col gap-2">
+      <div className="flex min-h-11 items-center px-1">
+        <span className={`h-4 w-20 ${BONE}`} />
       </div>
+      <SkeletonJobRows />
     </div>
   );
   if (onePane) return <div data-slot="skeleton">{list}</div>;
@@ -645,7 +649,7 @@ export function SkeletonJobs({ line }: { line?: ReactNode }) {
         list={list}
         handle={<span className="w-11 shrink-0" />}
         detail={
-          <span aria-hidden="true" className={`late-appear flex flex-col gap-6 ${PANE_INSET}`}>
+          !line && <span aria-hidden="true" className={`late-appear flex flex-col gap-6 ${PANE_INSET}`}>
             <span className="flex flex-col gap-3">
               <span className={`h-3.5 w-24 ${BONE}`} />
               <span className={`h-6 w-3/5 ${BONE}`} />
