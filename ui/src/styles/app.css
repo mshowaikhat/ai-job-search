@@ -373,22 +373,10 @@ body {
     }
   }
 
-  /* Where the card would land: its own place, emptied to a dashed outline while its copy follows the pointer. */
   /* A drag selects no text on its way; at rest a name can still be selected and copied. */
   [data-slot="board"]:has([data-dragging]) {
     user-select: none;
     -webkit-user-select: none;
-  }
-
-  .board-card[data-dragging] {
-    border-style: dashed;
-    border-color: var(--color-border-strong);
-    background: transparent;
-    box-shadow: none;
-  }
-
-  .board-card[data-dragging] > * {
-    opacity: 0;
   }
 
   /* Picked up from the keyboard: a ring that stays while the arrows carry it from column to column. */

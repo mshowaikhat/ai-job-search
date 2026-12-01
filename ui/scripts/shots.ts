@@ -440,12 +440,14 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
 
       const drag = `flow-tracker-drag-${lang}-${theme}-${viewport.width}`;
       await ab("wait", CARD_IN("drafted"));
-      const from = await evalJson<{ x: number; y: number; key: string }>(ab, BOX_JS(CARD_IN("drafted")));
+      const from = await evalJson<{ x: number; y: number; key: string; top: number }>(ab, BOX_JS(CARD_IN("drafted")));
       await ab("mouse", "move", String(from.x), String(from.y));
       await ab("mouse", "down");
       const to = await evalJson<{ x: number; top: number }>(ab, BOX_JS('[data-slot="board-column"][data-stage="applied"]', false));
+      // Held where the copy's top sits just inside the column, as a person aims a card at a column, so the copy shows
+      // over the cards it joins and not over the heading (taste review: the copy covered "Applied 4").
       for (const step of [0.2, 0.5, 0.8, 1]) {
-        await ab("mouse", "move", String(Math.round(from.x + (to.x - from.x) * step)), String(Math.round(from.y + (to.top + 30 - from.y) * step)));
+        await ab("mouse", "move", String(Math.round(from.x + (to.x - from.x) * step)), String(Math.round(from.y + (to.top + (from.y - from.top) + 4 - from.y) * step)));
       }
       await evalJson(ab, SETTLED_JS);
       const over = await evalJson<string | null>(ab, `JSON.stringify(document.querySelector('[data-slot="board-column"][data-over]')?.dataset.stage ?? null)`);

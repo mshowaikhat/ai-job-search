@@ -22,10 +22,15 @@ import { Empty, Loading, Unreachable } from "./states.tsx";
 
 type Go = (event: MouseEvent<HTMLAnchorElement>, to: string) => void;
 
-// Five columns side by side from lg up; below that each stage is a section of its own, one under the other.
-const BOARD = "grid items-start gap-x-4 gap-y-8 lg:grid-cols-5";
+// Five columns side by side from lg up. In a half-screen window the stages would stack and push Offer and Ended far
+// down, so there the board scrolls sideways, a column at a time, with every heading in view.
+const BOARD =
+  "grid items-start gap-x-4 gap-y-8 lg:grid-cols-5 max-lg:-mx-6 max-lg:grid-flow-col max-lg:auto-cols-[minmax(15rem,1fr)] max-lg:snap-x max-lg:overflow-x-auto max-lg:scroll-px-6 max-lg:px-6 max-lg:pb-4";
 const CARD =
-  "board-card flex min-h-24 flex-col gap-1 rounded-group border border-border bg-surface p-4 text-start outline-offset-2";
+  "board-card flex min-h-24 flex-col gap-1 rounded-group border border-border bg-surface p-4 text-start outline-offset-2 " +
+  // Where the card being dragged will land: its own size, emptied to a dashed outline. As utilities, so the card's own
+  // fill and edge (also utilities) give way to it; the copy under the pointer keeps the card's look.
+  "[&[data-dragging]:not([data-drag-preview])]:border-dashed [&[data-dragging]:not([data-drag-preview])]:border-border-strong [&[data-dragging]:not([data-drag-preview])]:bg-transparent [&[data-dragging]:not([data-drag-preview])>*]:opacity-0";
 
 const DAY_MS = 86_400_000;
 const day = (iso: string) => {
@@ -71,7 +76,7 @@ export function TrackerBody({ go }: { go: Go }) {
           </a>
         </Empty>
         {/* On a wide screen the columns stand ready, so the page shows what it will become instead of a blank. */}
-        <div aria-hidden="true" data-slot="board-outline" className={`${BOARD} max-lg:hidden`}>
+        <div aria-hidden="true" data-slot="board-outline" className="grid grid-cols-5 items-start gap-x-4 max-lg:hidden">
           {STAGES.map((s) => (
             <div key={s} className="flex flex-col gap-2.5">
               <ColumnHeading stage={s} />
@@ -204,7 +209,7 @@ function Board({ apps }: { apps: readonly Application[] }) {
       >
         {(live) =>
           STAGES.map((s) => (
-            <section key={s} aria-labelledby={`${id}-${s}`} className="flex min-w-0 flex-col gap-2.5">
+            <section key={s} aria-labelledby={`${id}-${s}`} className="flex min-w-0 snap-start flex-col gap-2.5">
               <ColumnHeading stage={s} count={live[s]!.length} id={`${id}-${s}`} />
               <div className="relative">
                 <BoardColumn value={s} aria-labelledby={`${id}-${s}`} data-slot="board-column" data-stage={s} className="board-column flex min-h-24 flex-col gap-2.5 rounded-group">
@@ -273,17 +278,19 @@ function CardBody({ app }: { app: Application }) {
   return (
     <>
       {/* Each name keeps its own direction inside <bdi>, while the card's lines all align to the page's start edge. */}
-      <span className="text-row leading-(--lh-name) font-medium text-balance break-words">
+      {/* Two lines of title and one of company keep the cards even; the whole name is the card's label and is on the job. */}
+      <span className="line-clamp-2 text-row leading-(--lh-name) font-medium break-words">
         <bdi>{app.role}</bdi>
       </span>
-      <span className="text-meta text-text-muted break-words">
+      <span className="truncate text-meta text-text-muted">
         <bdi>{app.company}</bdi>
       </span>
       <span className="mt-1.5 flex flex-col gap-1 text-meta">
         <Fact app={app} now={now} date={date} />
         {quiet !== null && (
           <span data-slot="nudge" className="flex items-center gap-1.5 text-text-muted tabular-nums">
-            <span className="inline-flex text-attention-text">
+            {/* Muted: waiting is not a warning, and a meaning colour here would read as the new dot's or a band's. */}
+            <span className="inline-flex">
               <Icon name="clock" size={16} />
             </span>
             {t(`tracker.quiet.${pluralForm(quiet, lang)}` as MessageKey).replace("{n}", formatNumber(quiet, lang))}
@@ -360,7 +367,8 @@ function EndDialog({ asking, onDone, onCancel }: { asking: Asking | null; onDone
       }}
       presentation="auto"
     >
-      <SheetFrame title={t("tracker.end.title")}>
+      {/* Focus starts on the first ending, the choice the dialog is for, not on its close button. */}
+      <SheetFrame title={t("tracker.end.title")} initialFocus='[role="radio"]'>
         {asking && (
           <p className="-mt-2 text-text-muted">
             {t("tracker.cardLabel")
@@ -388,7 +396,7 @@ function EndDialog({ asking, onDone, onCancel }: { asking: Asking | null; onDone
             setPicked(null);
             onDone(value);
           }}
-          className={`${PRIMARY} data-disabled:bg-fill data-disabled:text-text-muted data-disabled:inset-ring data-disabled:inset-ring-border data-disabled:hover:opacity-100`}
+          className={`${PRIMARY} data-disabled:bg-transparent data-disabled:text-text-muted data-disabled:inset-ring data-disabled:inset-ring-border-strong data-disabled:hover:opacity-100`}
         >
           {t("tracker.end.save")}
         </Button>

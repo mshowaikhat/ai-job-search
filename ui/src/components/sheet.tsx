@@ -12,12 +12,12 @@ export const WAITING = "data-disabled:bg-fill data-disabled:text-text-muted data
 
 // The glass sheet a dialog sits in, centred in the window. `finalFocus` is where focus goes on close when the control
 // that opened it is gone.
-export function SheetFrame({ title, finalFocus, children }: { title: string; finalFocus?: () => HTMLElement | null; children: ReactNode }) {
+export function SheetFrame({ title, initialFocus, finalFocus, children }: { title: string; initialFocus?: string; finalFocus?: () => HTMLElement | null; children: ReactNode }) {
   const { t } = useLang();
   return (
     <>
       <DialogBackdrop className="dialog-backdrop" />
-      <DialogContent finalFocus={finalFocus} className="dialog-sheet data-[presentation=dialog]:w-[min(26rem,calc(100vw-2rem))]">
+      <DialogContent initialFocus={initialFocus} finalFocus={finalFocus} className="dialog-sheet data-[presentation=dialog]:w-[min(26rem,calc(100vw-2rem))]">
         <div
           data-surface="sheet"
           className="glass flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-sheet text-start text-text [--color-glass:var(--color-glass-sheet)]"
