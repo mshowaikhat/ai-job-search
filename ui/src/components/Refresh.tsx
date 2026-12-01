@@ -149,7 +149,7 @@ export function RefreshControl({ status, failed = false }: { status: Status | nu
   }
   if (view.kind === "nothing") {
     return (
-      <span data-slot="refresh-status" className="flex min-h-12 items-center px-3 text-meta whitespace-nowrap text-text-muted">
+      <span data-row data-slot="refresh-status" className="flex min-h-12 items-center px-3 text-meta whitespace-nowrap text-text-muted">
         {t("status.nothing")}
       </span>
     );
@@ -187,7 +187,9 @@ export function RefreshControl({ status, failed = false }: { status: Status | nu
           data-working={running ? "" : undefined}
           data-problem={problem ? "" : undefined}
           aria-label={name}
-          className={`${BAR} refresh-button min-w-0 gap-2.5 whitespace-nowrap`}
+          // A capsule outlined in the hairline (options page A2), so open, hovered or running it never reads as the
+          // selected tab, which is a filled capsule.
+          className={`${BAR} refresh-button min-w-0 gap-2.5 whitespace-nowrap inset-ring inset-ring-border aria-expanded:bg-transparent`}
         >
           {running ? <SpinningIcon size={20} /> : <Icon name="refresh" size={20} />}
           <span data-fact={running ? "progress" : "last"} className="min-w-0 truncate tabular-nums">
@@ -272,9 +274,10 @@ function SourceList({ view, onAgain }: { view: RefreshView; onAgain: () => void 
   return (
     <>
       <PopoverTitle className="shrink-0 px-5 pt-4 pb-2 text-meta font-medium text-text-muted tabular-nums">{title}</PopoverTitle>
-      {offline && <p data-slot="refresh-offline" className="shrink-0 px-5 pb-2 text-meta text-text">{t("refresh.offline")}</p>}
+      {offline && <p data-slot="refresh-offline" className="shrink-0 px-5 pb-2 text-body text-text">{t("refresh.offline")}</p>}
       {rows.length > 0 && (
-        <ul data-slot="refresh-sources" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2">
+        // Focusable, so a long list scrolls from the keyboard even while no row has a button.
+        <ul data-slot="refresh-sources" tabIndex={0} aria-label={title} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2">
           {rows.map((s) => {
             const icon = STATE_ICON[s.state];
             return (

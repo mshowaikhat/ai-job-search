@@ -198,7 +198,8 @@ export function serveScenarios() {
     Object.entries(SCENARIO_FIXTURES).flatMap(([s, options]) => LANGS.map((lang) => [`${s}-${lang}`, serveFixture({ ...options, lang })])),
   ) as Record<`${Scenario}-${Lang}`, ReturnType<typeof serveFixture>>;
   const hung = new Set<() => void>();
-  const refreshing = serveFixture({ ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY }, () => [
+  // Checked well two hours ago, so pressing Refresh starts the check rather than opening the last one's failures.
+  const refreshing = serveFixture({ ranHoursAgo: 2, followed: NORMAL }, () => [
     { name: "company:Example Co", run: async () => ({ kind: "ok", postings: [] }) },
     { name: "company:Sample Health", run: () => new Promise((resolve) => hung.add(() => resolve({ kind: "ok", postings: [] }))) },
   ]);
@@ -227,8 +228,15 @@ export function serveScenarios() {
       return s;
     },
     // The hung read ends first, and its run closes its database before the folders are removed.
+    // A check reads its sources one after another, so ending one hung read lets the next one hang: end them until none
+    // is left (sixty companies take as many rounds).
     async stop() {
-      for (const end of hung) end();
+      for (let round = 0; round < 200 && hung.size; round++) {
+        const ending = [...hung];
+        hung.clear();
+        for (const end of ending) end();
+        await Bun.sleep(20);
+      }
       await Bun.sleep(300);
       for (const s of [...Object.values(servers), refreshing, notChosen, scoring, ...own]) s.stop();
     },
