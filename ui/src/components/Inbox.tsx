@@ -33,8 +33,9 @@ const BAND_ICON: Record<Band, { icon: "bandStrong" | "bandWorth" | "bandWeak"; t
 const NEW_DOT = "size-2.5 shrink-0 rounded-full bg-new forced-colors:bg-[CanvasText]";
 // The job pane's inset from the seam and the window's edge, shared by the loaded pane and its skeleton.
 const PANE_INSET = "ps-3 pe-8 pb-10";
-// The band word sits at the row's inline end, or under its facts when the list is narrow.
-const BAND_PLACE = "max-w-28 shrink-0 text-end text-meta text-balance @max-[26rem]/list:max-w-none @max-[26rem]/list:text-start";
+// The band word sits at the row's inline end on one line, in a column as wide as the longest band word in either
+// language, so icons and words line up row to row; under its facts when the list is narrow.
+const BAND_PLACE = "flex min-w-32 shrink-0 justify-end text-meta whitespace-nowrap @max-[26rem]/list:min-w-0 @max-[26rem]/list:justify-start";
 const REASONS: readonly SkipReason[] = ["salary", "location", "seniority", "company", "role_type", "other"];
 // A job shown this long in the detail pane counts as opened.
 const SEEN_AFTER_MS = 1000;
@@ -366,7 +367,7 @@ function BandMark({ band, size }: { band: Band; size: number }) {
   const { t } = useLang();
   const { icon, tone } = BAND_ICON[band];
   return (
-    <span data-band={band} className="inline-flex items-center gap-1.5 text-text-muted">
+    <span data-band={band} className="inline-flex items-center gap-2 whitespace-nowrap text-text-muted">
       <span className={`inline-flex shrink-0 ${tone} forced-colors:text-[CanvasText]`}>
         <Icon name={icon} size={size} />
       </span>

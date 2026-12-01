@@ -8,6 +8,7 @@ export type ScanRule =
   | "row-fixed-height"
   | "small-target"
   | "tall-control"
+  | "band-wrap"
   | "small-text"
   | "body-text-size"
   | "horizontal-scroll"
@@ -85,6 +86,13 @@ export function scanPage(): ScanProblem[] {
     if (!visible(el) || el.closest(NOT_CONTROL)) continue;
     const h = el.getBoundingClientRect().height;
     if (h > 40.5) add("tall-control", `${describe(el)} is ${Math.round(h)}px tall; desktop controls are 36 to 40px`);
+  }
+
+  // A band label (icon and word) stays on one line: a wrapped "Strong match" strands its icon (taste, 2026-12-01).
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>("[data-band]"))) {
+    if (!visible(el)) continue;
+    const line = parseFloat(getComputedStyle(el).lineHeight) || parseFloat(getComputedStyle(el).fontSize) * 1.5;
+    if (el.getBoundingClientRect().height > line * 1.5) add("band-wrap", `${describe(el)} takes more than one line`);
   }
 
   for (const el of Array.from(document.querySelectorAll<HTMLElement>("[data-row]"))) {
