@@ -102,6 +102,29 @@ export const ICONS = {
   },  // Company health: a solid dot for working, a warning triangle for needs a look, a crossed circle for can't reach,
   // a clock for not checked yet. Each always sits beside its word.
   dot: { mirror: false, body: <circle cx="12" cy="12" r="6" fill="currentColor" stroke="none" /> },
+  // Score bands (owner pick C3): the shape carries the band, so it reads without colour. Strong is a full disc with
+  // the check cut through it, Worth a look a half-filled disc, Weak an empty ring. None mirrors: they are not directions.
+  bandStrong: {
+    mirror: false,
+    body: (
+      <path
+        fill="currentColor"
+        stroke="none"
+        fillRule="evenodd"
+        d="M12 3a9 9 0 1 1 0 18a9 9 0 0 1 0-18zM6.7 12.9l1.4-1.4l2.4 2.4l5.4-5.4l1.4 1.4l-6.8 6.8z"
+      />
+    ),
+  },
+  bandWorth: {
+    mirror: false,
+    body: (
+      <>
+        <circle cx="12" cy="12" r="8" />
+        <path d="M12 4a8 8 0 0 0 0 16z" fill="currentColor" stroke="none" />
+      </>
+    ),
+  },
+  bandWeak: { mirror: false, body: <circle cx="12" cy="12" r="8" /> },
   warning: {
     mirror: false,
     body: (

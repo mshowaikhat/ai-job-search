@@ -31,15 +31,18 @@ export const PAIRS: readonly Pair[] = [
   ...STATUS.flatMap((s) => text(`${s}-text`, [`${s}-soft`], ...solids)),
   // A failed check in the bar, and each source's state in the glass popover that lists them.
   ...["danger-text", "save-text", "accent-text"].flatMap((fg) => text(fg, ...glass)),
-  // An Inbox row's band word on the selected row's fill and under a row's hover tint.
+  // A gap's warning word on the selected row's fill and under a row's hover tint.
   ...["save-text", "attention-text"].flatMap((fg) => text(fg, ["fill"], ["hover", "surface"])),
+  // The band icons (C3): beside a list row on the page, under its hover tint, on the selected row's fill, and on the
+  // job pane's card and its hover.
+  ...["band-strong", "band-worth", "band-weak"].flatMap((fg) => edge(fg, ["bg"], ["hover", "bg"], ["fill"], ["surface"], ["hover", "surface"])),
   ...["border-strong", "focus"].flatMap((fg) => edge(fg, ...solids)),
   ...edge("focus", ...glass, ...lens),
   ...edge("accent-solid", ["bg"], ["surface"]),
   ...STATUS.flatMap((s) => edge(`${s}-solid`, ["surface"])),
-  // The gold new dot: on the page beside a list row, under a row's hover tint, on the selected row's fill, and on
-  // the job pane's card.
-  ...edge("new", ["bg"], ["hover", "bg"], ["fill"], ["surface"]),
+  // The blue new dot: on the page beside a list row, under a row's hover tint, on the selected row's fill, and on
+  // the job pane's card and its hover.
+  ...edge("new", ["bg"], ["hover", "bg"], ["fill"], ["surface"], ["hover", "surface"]),
 ];
 
 function block(css: string, head: string): string {

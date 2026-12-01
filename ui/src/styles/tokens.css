@@ -35,9 +35,15 @@
   --red-night-3: oklch(0.27 0.05 27);
   --red-night-9: oklch(0.66 0.19 27);
   --red-night-11: oklch(0.8 0.11 25);
-  /* New: the gold mark before a job not opened yet, beside the "New" heading so it never stands alone. */
-  --gold-9: oklch(0.62 0.125 70);
-  --gold-night-9: oklch(0.8 0.14 82);
+  /* New: the blue mark before a job the latest check found, beside the "New" heading so it never stands alone. */
+  --blue-9: oklch(0.5608 0.1782 260.27);
+  --blue-night-9: oklch(0.7292 0.1411 258.28);
+  /* Score bands, as the shape of an icon beside the band word (owner pick C3, 2026-12-01): Strong a filled check in
+     green, Worth a look a half disc in slate (neither attention nor danger), Weak an empty ring in the muted grey. */
+  --band-green-9: oklch(0.6 0.1605 149.88);
+  --band-green-night-9: oklch(0.759 0.1797 152.07);
+  --slate-9: oklch(0.5233 0.0413 257.42);
+  --slate-night-9: oklch(0.7211 0.0344 258.37);
 
   /* Translucent layers, named by what they are made of and how much of it. */
   --white-a92: oklch(1 0 0 / 0.92);
@@ -122,7 +128,10 @@
   --color-danger-solid: var(--red-9);
   --color-danger-soft: var(--red-3);
   --color-danger-text: var(--red-11);
-  --color-new: var(--gold-9);
+  --color-new: var(--blue-9);
+  --color-band-strong: var(--band-green-9);
+  --color-band-worth: var(--slate-9);
+  --color-band-weak: var(--light-muted);
   /* Glass: the bar's tint; the sheet's, thick enough
      that a bright button behind it does not glow through as a halo; the inner light edge and outer rim, the lens under
      the current tab, and what dims or veils the page. */
@@ -209,7 +218,10 @@
   --color-danger-solid: var(--red-night-9);
   --color-danger-soft: var(--red-night-3);
   --color-danger-text: var(--red-night-11);
-  --color-new: var(--gold-night-9);
+  --color-new: var(--blue-night-9);
+  --color-band-strong: var(--band-green-night-9);
+  --color-band-worth: var(--slate-night-9);
+  --color-band-weak: var(--dark-muted);
   --color-glass: var(--night-a62);
   --color-glass-sheet: var(--night-a90);
   --color-glass-edge: var(--white-a14);

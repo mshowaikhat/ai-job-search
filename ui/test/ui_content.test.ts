@@ -71,7 +71,7 @@ describe("messages", () => {
 });
 
 describe("icons", () => {
-  const NEVER_MIRROR = ["search", "check", "close", "clock", "calendar", "refresh", "play", "plus", "settings", "inbox", "tracker", "companies", "less", "language", "dot", "warning", "unreachable", "more"];
+  const NEVER_MIRROR = ["search", "check", "close", "clock", "calendar", "refresh", "play", "plus", "settings", "inbox", "tracker", "companies", "less", "language", "dot", "warning", "unreachable", "more", "bandStrong", "bandWorth", "bandWeak"];
   test("the never-mirror list is not mirrored", () => {
     for (const [name, icon] of Object.entries(ICONS)) if (NEVER_MIRROR.includes(name)) expect(`${name}:${icon.mirror}`).toBe(`${name}:false`);
   });
@@ -97,8 +97,8 @@ describe("contrast", () => {
   });
   test("a hued accent is reported", () => {
     const css = readFileSync(TOKENS_CSS, "utf8")
-      .replace("--light-card: oklch(1 0 0);", "--light-card: oklch(1 0 0); --blue-9: oklch(0.4 0.17 264);")
-      .replace("--color-accent-solid: var(--dark-text);", "--color-accent-solid: var(--blue-9);");
-    expect(chromaticAccents(css)).toEqual(['[data-theme="dark"] --color-accent-solid: var(--blue-9) (chroma 0.17)']);
+      .replace("--light-card: oklch(1 0 0);", "--light-card: oklch(1 0 0); --hue-test-9: oklch(0.4 0.17 264);")
+      .replace("--color-accent-solid: var(--dark-text);", "--color-accent-solid: var(--hue-test-9);");
+    expect(chromaticAccents(css)).toEqual(['[data-theme="dark"] --color-accent-solid: var(--hue-test-9) (chroma 0.17)']);
   });
 });
