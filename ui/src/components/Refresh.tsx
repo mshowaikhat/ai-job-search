@@ -12,13 +12,14 @@ import { Icon } from "./icons.tsx";
 type SourceState = "waiting" | "working" | "done" | "failed";
 type SourceRow = { name: string; state: SourceState };
 
-// What the bar can say about refreshing. `last` is the last finished check and stays while a new one runs; `run` is
+// What the bar can say about refreshing. `last` is the last finished check and stays while a new one runs; `next` is
+// the installed schedule's next run, "none" when no schedule is installed, null when the page cannot know; `run` is
 // the check this server ran or is running, source by source.
 type RefreshView =
   | { kind: "loading" }
   | { kind: "unknown" }
   | { kind: "nothing" }
-  | { kind: "ready"; last: { at: Date; ok: boolean } | null; next: Date | null; run: { running: boolean; sources: SourceRow[] } | null };
+  | { kind: "ready"; last: { at: Date; ok: boolean } | null; next: Date | "none" | null; run: { running: boolean; sources: SourceRow[] } | null };
 
 // A followed company runs as `company:<name>`; LinkedIn and the job-site portals run under their folder name.
 function sourceName(source: string): string {
@@ -67,7 +68,7 @@ export function refreshView(status: Status | null, failed: boolean): RefreshView
   return {
     kind: "ready",
     last: status.lastRun ? { at: new Date(status.lastRun.at), ok: status.lastRun.ok } : null,
-    next: status.nextRun ? new Date(status.nextRun) : null,
+    next: status.nextRun ? new Date(status.nextRun) : "none",
     run: run && run.sources.length ? { running: !run.finished, sources: sourceRows(run) } : null,
   };
 }
@@ -81,16 +82,18 @@ export const isRunning = (status: Status | null) => !!status?.refresh && !status
 
 function facts(view: Extract<RefreshView, { kind: "ready" }>, t: (key: MessageKey) => string, lang: Lang, now: Date) {
   const lead = view.last ? t("status.checked").replace("{when}", formatRelative(view.last.at, now, lang)) : t("status.never");
+  const day = view.next instanceof Date ? formatDayAhead(view.next, now, lang) : null;
+  const next =
+    view.next === null ? null
+    : view.next === "none" ? t("status.noSchedule")
+    : (day ? t("status.nextLater").replace("{day}", day) : t("status.nextToday")).replace("{time}", formatTime(view.next, lang));
   if (view.run?.running) {
     const done = view.run.sources.filter((s) => s.state === "done" || s.state === "failed").length;
     const progress = t("status.progress").replace("{done}", formatNumber(done, lang)).replace("{total}", formatNumber(view.run.sources.length, lang));
-    return { lead, second: progress, tone: "text-text-muted", problem: false };
+    return { lead, next, third: progress, problem: false };
   }
-  if (view.last && !view.last.ok) return { lead, second: t("status.problem"), tone: "text-danger-text", problem: true };
-  if (!view.next) return { lead, second: null, tone: "", problem: false };
-  const day = formatDayAhead(view.next, now, lang);
-  const next = (day ? t("status.nextLater").replace("{day}", day) : t("status.nextToday")).replace("{time}", formatTime(view.next, lang));
-  return { lead, second: next, tone: "text-text-muted", problem: false };
+  if (view.last && !view.last.ok) return { lead, next, third: t("status.problem"), problem: true };
+  return { lead, next, third: null, problem: false };
 }
 
 const STATE_TONE: Record<SourceState, string> = { waiting: "text-text-muted", working: "text-accent-text", done: "text-save-text", failed: "text-danger-text" };
@@ -113,19 +116,22 @@ export function RefreshStatus({ status, failed = false, className = "" }: { stat
       </p>
     );
   }
-  if (view.kind === "unknown" || view.kind === "nothing") {
+  // With the server out of reach and no check remembered, nothing true can be said here; the screen says what to do.
+  if (view.kind === "unknown") return null;
+  if (view.kind === "nothing") {
     return (
       <p data-row data-slot="refresh-status" className={LINE}>
-        <span className="whitespace-nowrap">{t(view.kind === "unknown" ? "status.unknown" : "status.nothing")}</span>
+        <span className="whitespace-nowrap">{t("status.nothing")}</span>
       </p>
     );
   }
 
-  const { lead, second, tone, problem } = facts(view, t, lang, new Date());
+  const { lead, next, third, problem } = facts(view, t, lang, new Date());
   const line = (
     <>
-      <span className="whitespace-nowrap text-text">{lead}</span>
-      {second && !problem && <span className={`whitespace-nowrap ${tone}`}>{second}</span>}
+      <span data-fact="last" className="whitespace-nowrap text-text">{lead}</span>
+      {next && <span data-fact="next" className="whitespace-nowrap">{next}</span>}
+      {third && !problem && <span data-fact="progress" className="whitespace-nowrap">{third}</span>}
     </>
   );
   // The pages that could not be read belong to companies, so the words lead to them. The link keeps a 44px target
@@ -140,9 +146,9 @@ export function RefreshStatus({ status, failed = false, className = "" }: { stat
         history.pushState(null, "", `/companies${location.search}`);
         dispatchEvent(new PopStateEvent("popstate"));
       }}
-      className={`-mx-2 -my-3 inline-flex min-h-11 items-center rounded-full px-2 whitespace-nowrap underline decoration-1 underline-offset-4 hover:decoration-2 ${tone}`}
+      className="-mx-2 -my-3 inline-flex min-h-11 items-center rounded-full px-2 whitespace-nowrap text-danger-text underline decoration-1 underline-offset-4 hover:decoration-2"
     >
-      {second}
+      {third}
     </a>
   );
   if (!view.run) {
@@ -173,7 +179,7 @@ export function RefreshStatus({ status, failed = false, className = "" }: { stat
           collisionPadding={16}
           className="popover glass z-30 w-[min(22rem,calc(100vw-2rem))] rounded-group p-2 text-text"
         >
-          <PopoverTitle className="px-3 pt-2 pb-1 text-meta font-semibold text-text-muted">{run.running ? second : lead}</PopoverTitle>
+          <PopoverTitle className="px-3 pt-2 pb-1 text-meta font-semibold text-text-muted">{run.running ? third : lead}</PopoverTitle>
           <ul data-slot="refresh-sources">
             {run.sources.map((s) => (
               <li key={s.name} data-row className="flex min-h-11 items-center justify-between gap-4 px-3 py-1.5">
@@ -204,8 +210,9 @@ export function SpinningIcon({ size }: { size: number }) {
 // One refresh control per layout, always in the same place: in the bar from md up, a glass button beside the title
 // on a phone. A first check that has never run is also the Inbox's own next step, so that screen offers it filled.
 // While a check runs, from here or from anywhere else, the button keeps its label and its icon turns.
-// `beside` says the bar also holds Add a company: then Refresh, whose arrow reads on its own, gives up its word first.
-export function RefreshButton({ look, running = false, beside = false }: { look: "primary" | "bar" | "glass"; running?: boolean; beside?: boolean }) {
+// In the bar, Refresh, whose arrow reads on its own, gives up its word below 100rem on every screen alike, so the bar
+// keeps room for the status and for Add a company; its word stays its accessible name and its target stays 48px.
+export function RefreshButton({ look, running = false }: { look: "primary" | "bar" | "glass"; running?: boolean }) {
   const { t } = useLang();
   const act = useAct();
   const working = running ? "" : undefined;
@@ -225,7 +232,7 @@ export function RefreshButton({ look, running = false, beside = false }: { look:
       className={`whitespace-nowrap data-pending:opacity-100 ${look === "bar" ? BAR : PRIMARY}`}
     >
       <SpinningIcon size={20} />
-      <span className={look !== "bar" ? "" : beside ? "max-[100rem]:sr-only" : "max-xl:sr-only"}>{t("inbox.refresh")}</span>
+      <span className={look === "bar" ? "max-[100rem]:sr-only" : ""}>{t("inbox.refresh")}</span>
     </Button>
   );
 }

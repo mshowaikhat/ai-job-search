@@ -1,7 +1,8 @@
 // The made-up users behind each `?scenario=` that shots.ts and impeccable.ts shoot. Every scenario is a real server
 // state, never a switch inside the UI: the page under test is the page a user gets.
 import type { Scenario } from "../src/screens.ts";
-import { FIXTURE_COMPANY, FIXTURE_SUGGESTIONS, serveFixture, type FixtureJob, type FixtureOptions } from "./fixture_workspace.ts";
+import { LANGS, type Lang } from "../server/scoring/score.ts";
+import { FIXTURE_COMPANY, FIXTURE_SUGGESTIONS, serveFixture, type FixtureJob, type FixtureOptions, type Said } from "./fixture_workspace.ts";
 
 const company = (name: string, host: string) => ({ name, careers_url: `https://${host}/careers` });
 
@@ -51,7 +52,17 @@ const LONG_SUGGESTIONS = [
 ];
 
 const CHOICE = { runtime: "claude", model: "sonnet", effort: null } as const;
-const fits = (score: number, reasons: string[], gaps: string[] = [], summary = "A data role close to what you do now.") => ({ score, reasons, gaps, summary });
+// What scoring wrote about a job, in the language the user scored in (a run writes the summary, reasons and gaps in
+// its language): each reason and gap a short plain phrase, never a bare keyword.
+const said = (en: string, ar: string): Said => ({ en, ar });
+const CLOSE = said("A data role close to what you do now.", "دور في البيانات قريب مما تعمل عليه الآن.");
+const fits = (score: number, reasons: Said[], gaps: Said[] = [], summary = CLOSE) => ({ score, reasons, gaps, summary });
+// Monthly pay in riyals as an English posting writes it, with the numbers a source reads from it.
+const grouped = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+const sar = (min: number, max?: number) => ({
+  text: max ? `SAR ${grouped(min)} to ${grouped(max)} a month` : `SAR ${grouped(min)} a month`,
+  min, max, currency: "SAR", period: "month" as const,
+});
 const POSTING = `About the role
 We are looking for an analyst to join our data team in Riyadh. You will build dashboards, answer questions from the business with SQL, and help teams make decisions from data.
 
@@ -68,15 +79,21 @@ What we look for
 // Eight jobs across the four states a row can be in: from the latest check or earlier, opened or not, scored in each
 // band or not yet; titles in both scripts, one with no posting date, pay stated or not.
 const INBOX_NORMAL: FixtureJob[] = [
-  { title: "Senior Data Analyst", company: "Example Co", location: "Riyadh", salary: "SAR 18,000 to 24,000 a month", postedDaysAgo: 0, foundDaysAgo: 0,
-    score: fits(86, ["Matches your SQL and dashboard experience", "In Riyadh, inside your commute"], ["Asks for insurance experience you have not listed"]), description: POSTING },
+  { title: "Senior Data Analyst", company: "Example Co", location: "Riyadh", salary: sar(18_000, 24_000), postedDaysAgo: 0, foundDaysAgo: 0,
+    score: fits(86, [said("Matches your SQL and dashboard experience", "يطابق خبرتك في SQL ولوحات المعلومات"), said("In Riyadh, inside your commute", "في الرياض، ضمن مسافة تنقلك")],
+      [said("Asks for insurance experience you have not listed", "يطلب خبرة في التأمين لم تذكرها")]), description: POSTING },
   { title: "محلل بيانات أول", company: "مثال للتقنية", location: "الرياض", postedDaysAgo: 1, foundDaysAgo: 0,
-    score: fits(78, ["خبرتك في SQL ولوحات المعلومات", "الدور في الرياض"], [], "دور في تحليل البيانات قريب مما تعمل عليه.") },
-  { title: "Business Intelligence Developer", company: "Riyadh Digital Payments", location: "Riyadh", remote: true, postedDaysAgo: 2, foundDaysAgo: 0, score: fits(64, ["Power BI is listed first"], ["Wants five years; you have four"]) },
+    score: fits(78, [said("Uses the SQL and dashboards you work with", "يستخدم SQL ولوحات المعلومات التي تعمل بها"), said("Based in Riyadh", "مقر العمل في الرياض")], [],
+      said("A data analysis role close to what you do now.", "دور في تحليل البيانات قريب مما تعمل عليه.")) },
+  { title: "Business Intelligence Developer", company: "Riyadh Digital Payments", location: "Riyadh", remote: true, postedDaysAgo: 2, foundDaysAgo: 0,
+    score: fits(64, [said("Power BI, which you know, is listed first", "يضع Power BI الذي تعرفه أولًا")], [said("Wants five years; you have four", "يطلب خمس سنوات ولديك أربع")]) },
   { title: "Product Analyst", company: "Sample Health", location: "Jeddah", postedDaysAgo: null, foundDaysAgo: 0 },
-  { title: "Data Engineer", company: "Example Co", location: "Riyadh", salary: "SAR 20,000 a month", postedDaysAgo: 5, foundDaysAgo: 4, seen: true, score: fits(71, ["Python and SQL"], ["Spark is required"]) },
-  { title: "أخصائي تقارير مالية", company: "مثال للتقنية", location: "الخبر", postedDaysAgo: 6, foundDaysAgo: 5, seen: true, score: fits(58, ["التقارير المالية"], ["المحاسبة شرط أساسي"]) },
-  { title: "Marketing Data Specialist", company: "Sample Health", location: "Riyadh", postedDaysAgo: 8, foundDaysAgo: 7, score: fits(41, ["Dashboards"], ["Mostly campaign work", "Needs a marketing degree"]) },
+  { title: "Data Engineer", company: "Example Co", location: "Riyadh", salary: sar(20_000), postedDaysAgo: 5, foundDaysAgo: 4, seen: true,
+    score: fits(71, [said("Asks for the Python and SQL you use daily", "يطلب Python وSQL اللذين تستخدمهما يوميًا")], [said("Spark is required and new to you", "يشترط Spark وهو جديد عليك")]) },
+  { title: "أخصائي تقارير مالية", company: "مثال للتقنية", location: "الخبر", postedDaysAgo: 6, foundDaysAgo: 5, seen: true,
+    score: fits(58, [said("Builds on your financial reporting work", "يبني على خبرتك في التقارير المالية")], [said("An accounting degree is required", "يشترط شهادة في المحاسبة")]) },
+  { title: "Marketing Data Specialist", company: "Sample Health", location: "Riyadh", postedDaysAgo: 8, foundDaysAgo: 7,
+    score: fits(41, [said("You would build dashboards, as you do now", "ستبني لوحات معلومات كما تفعل الآن")], [said("Mostly campaign work", "معظمه عمل على الحملات"), said("Needs a marketing degree", "يتطلب شهادة في التسويق")]) },
   { title: "Operations Analyst", company: "Riyadh Digital Payments", location: "Dammam", postedDaysAgo: 9, foundDaysAgo: 8, seen: true },
 ];
 
@@ -90,11 +107,11 @@ const INBOX_LARGE: FixtureJob[] = Array.from({ length: 480 }, (_, i) => ({
   title: i < LONG_TITLES.length ? LONG_TITLES[i]! : `${["Data Analyst", "محلل بيانات", "BI Developer", "Reporting Specialist"][i % 4]} ${i + 1}`,
   company: LONG[i % LONG.length]!.name,
   location: i % 3 ? "Riyadh" : "الرياض",
-  salary: i % 4 === 0 ? "SAR 15,000 to 19,000 a month" : undefined,
+  salary: i % 4 === 0 ? sar(15_000, 19_000) : undefined,
   postedDaysAgo: i % 7 === 0 ? null : i % 20,
   foundDaysAgo: i < 40 ? 0 : 1 + (i % 9),
   seen: i % 3 === 0,
-  score: i % 5 === 4 ? undefined : fits(40 + ((i * 7) % 55), ["SQL"], []),
+  score: i % 5 === 4 ? undefined : fits(40 + ((i * 7) % 55), [said("Asks for the SQL you use daily", "يطلب SQL الذي تستخدمه يوميًا")], []),
 }));
 
 export const SCENARIO_FIXTURES: Record<Scenario, FixtureOptions> = {
@@ -105,9 +122,12 @@ export const SCENARIO_FIXTURES: Record<Scenario, FixtureOptions> = {
   error: { ranHoursAgo: 2, api: "fail" },
 };
 
-// One server per scenario, plus one whose refresh is still running: one company read, one that never answers.
+// One server per scenario and language (the user scored in the language they read in), plus one whose refresh is
+// still running: one company read, one that never answers.
 export function serveScenarios() {
-  const servers = Object.fromEntries(Object.entries(SCENARIO_FIXTURES).map(([s, options]) => [s, serveFixture(options)])) as Record<Scenario, ReturnType<typeof serveFixture>>;
+  const servers = Object.fromEntries(
+    Object.entries(SCENARIO_FIXTURES).flatMap(([s, options]) => LANGS.map((lang) => [`${s}-${lang}`, serveFixture({ ...options, lang })])),
+  ) as Record<`${Scenario}-${Lang}`, ReturnType<typeof serveFixture>>;
   const hung = new Set<() => void>();
   const refreshing = serveFixture({ ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY }, () => [
     { name: "company:Example Co", run: async () => ({ kind: "ok", postings: [] }) },
@@ -118,7 +138,7 @@ export function serveScenarios() {
   const notChosen = serveFixture({ ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: waiting });
   const scoring = serveFixture({ ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: waiting, scoring: CHOICE, scorer: "hang" });
   return {
-    base: (scenario: Scenario) => servers[scenario].base,
+    base: (scenario: Scenario, lang: Lang) => servers[`${scenario}-${lang}`].base,
     refreshing: refreshing.base,
     notChosen: notChosen.base,
     scoring: scoring.base,

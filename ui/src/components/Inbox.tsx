@@ -9,7 +9,7 @@ import { Textarea } from "@ui-sdk/react/textarea";
 import {
   getInbox, getJob, INBOX_KEY, jobKey, markSeen, setJobStatus, STATUS_KEY, type InboxJob, type SkipReason, type Status,
 } from "../lib/api.ts";
-import { formatDayAgo, formatNumber } from "../lib/format.ts";
+import { currencySymbol, formatDayAgo, formatNumber } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useMedia } from "../lib/media.ts";
 import { closeGap, comeBack, leave, settle, snapshot } from "../lib/motion.ts";
@@ -213,20 +213,18 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
     <div data-slot="inbox" onKeyDown={onKeyDown} className="flex flex-col gap-4">
       <ScoringLine scoring={status.scoring} />
       {wide ? (
-        <Resizable autoSaveId="inbox-split" className="flex items-start">
-          <ResizablePanel id="list" defaultSize={46} minSize="22rem" className="min-w-0">
-            {list}
-          </ResizablePanel>
-          <ResizableHandle
-            aria-label={t("inbox.resize")}
-            className="group/handle sticky top-28 flex w-11 shrink-0 cursor-col-resize justify-center self-stretch outline-none"
-          >
-            <span aria-hidden="true" className="h-full w-px bg-border group-hover/handle:bg-border-strong group-focus-visible/handle:w-0.5 group-focus-visible/handle:bg-focus" />
-          </ResizableHandle>
-          <ResizablePanel id="detail" minSize="24rem" className="sticky top-28 min-w-0 self-start">
-            {selected && <JobDetail key={selected.id} job={selected} {...actions(selected)} />}
-          </ResizablePanel>
-        </Resizable>
+        <Split
+          list={list}
+          handle={
+            <ResizableHandle
+              aria-label={t("inbox.resize")}
+              className="group/handle sticky top-28 flex w-11 shrink-0 cursor-col-resize justify-center self-stretch outline-none"
+            >
+              <span aria-hidden="true" className="h-full w-px bg-border group-hover/handle:bg-border-strong group-focus-visible/handle:w-0.5 group-focus-visible/handle:bg-focus" />
+            </ResizableHandle>
+          }
+          detail={selected && <JobDetail key={selected.id} job={selected} {...actions(selected)} />}
+        />
       ) : (
         list
       )}
@@ -248,6 +246,21 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
 function posted(job: InboxJob, t: (key: MessageKey) => string, lang: "en" | "ar") {
   const when = (iso: string) => formatDayAgo(new Date(iso), new Date(), lang);
   return job.postedAt ? t("inbox.posted").replace("{when}", when(job.postedAt)) : t("inbox.found").replace("{when}", when(job.firstSeen));
+}
+
+// The pay in the page's language when a source read it as numbers; otherwise as the posting wrote it, which keeps
+// its own language like the title does. Null when the posting states none.
+function pay(job: InboxJob, t: (key: MessageKey) => string, lang: "en" | "ar"): { text: string; own: boolean } | null {
+  const s = job.salary;
+  if (!s) return job.salaryText ? { text: job.salaryText, own: true } : null;
+  const fill = (template: string, values: Record<string, string>) =>
+    Object.entries(values).reduce((out, [k, v]) => out.replace(`{${k}}`, v), template).replace(/\s+/g, " ").trim();
+  const common = { currency: s.currency ? currencySymbol(s.currency, lang) : "", period: s.period ? t(`salary.period.${s.period}`) : "" };
+  const text =
+    s.min !== null && s.max !== null && s.min !== s.max
+      ? fill(t("salary.range"), { ...common, min: formatNumber(s.min, lang), max: formatNumber(s.max, lang) })
+      : fill(t("salary.amount"), { ...common, amount: formatNumber((s.max ?? s.min)!, lang) });
+  return { text, own: false };
 }
 
 // A touch drag along the row: it follows the finger, past 40% or with a flick it lands (save toward the inline end,
@@ -332,6 +345,7 @@ function JobRow({ job, selected, focusable, onOpen, onSwipe }: {
   const { t, lang } = useLang();
   const swipe = useSwipe(onSwipe);
   const band = job.score?.band;
+  const salary = pay(job, t, lang);
   const place = [job.location, job.remote ? t("inbox.remote") : null].filter(Boolean) as string[];
   return (
     <li data-job={job.id} className="group/row relative overflow-hidden border-border not-last:border-b data-[reveal=save]:bg-save-soft data-[reveal=skip]:bg-fill">
@@ -367,10 +381,18 @@ function JobRow({ job, selected, focusable, onOpen, onSwipe }: {
           )}
           <span className="flex flex-wrap gap-x-3 text-meta text-text-muted">
             <span className={job.fresh ? "font-semibold text-text" : ""}>{posted(job, t, lang)}</span>
-            {job.salaryText && <bdi className="whitespace-nowrap">{job.salaryText}</bdi>}
+            {salary && (
+              <bdi dir={salary.own ? "auto" : undefined} data-slot="salary" className="whitespace-nowrap">
+                {salary.text}
+              </bdi>
+            )}
           </span>
         </span>
-        {band && <span className={`max-w-28 shrink-0 text-end text-meta font-semibold text-balance ${BAND_TONE[band]}`}>{t(`inbox.band.${band}`)}</span>}
+        {band ? (
+          <span className={`max-w-28 shrink-0 text-end text-meta font-semibold text-balance ${BAND_TONE[band]}`}>{t(`inbox.band.${band}`)}</span>
+        ) : (
+          <span data-slot="not-scored" className="max-w-28 shrink-0 text-end text-meta text-balance text-text-muted">{t("inbox.notScored")}</span>
+        )}
       </button>
     </li>
   );
@@ -381,8 +403,9 @@ function JobDetail({ job, inSheet = false, onSave, onSkip }: { job: InboxJob; in
   const { t, lang } = useLang();
   const detail = useQuery({ queryKey: jobKey(job.id), queryFn: () => getJob(job.id) });
   const score = job.score;
+  const salary = pay(job, t, lang);
   const facts: [string, ReactNode][] = [
-    [t("inbox.salary"), job.salaryText ? <bdi>{job.salaryText}</bdi> : t("inbox.salaryNotStated")],
+    [t("inbox.salary"), salary ? <bdi dir={salary.own ? "auto" : undefined}>{salary.text}</bdi> : t("inbox.salaryNotStated")],
     ...(job.location || job.remote ? [[t("inbox.where"), <bdi key="where">{[job.location, job.remote ? t("inbox.remote") : null].filter(Boolean).join(", ")}</bdi>] as [string, ReactNode]] : []),
   ];
   return (
@@ -509,7 +532,7 @@ function SkipSheet({ job, onSkip, onKeep, finalFocus }: {
               <label key={r} className="inline-flex">
                 <Checkbox
                   value={r}
-                  className="group/chip inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-control border border-border-strong bg-surface ps-3 pe-4 text-body pressable hover:bg-hover data-checked:border-accent-solid data-checked:bg-accent-solid data-checked:text-on-accent"
+                  className="group/chip inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full bg-fill ps-3 pe-4 text-body font-medium pressable hover:bg-fill-hover data-checked:bg-accent-solid data-checked:text-on-accent forced-colors:border forced-colors:data-checked:outline-2"
                 >
                   {/* A plus that turns to a check, so a chip keeps its width when it is picked. */}
                   <span className="inline-flex group-data-checked/chip:hidden">
@@ -536,20 +559,80 @@ function SkipSheet({ job, onSkip, onKeep, finalFocus }: {
   );
 }
 
-// Rows at their real height while the list loads: a title bar, two fact lines and a band word.
-function SkeletonJobs() {
+// The list beside the detail pane on a wide screen, split where the user last left it. The loading skeleton uses the
+// same split, so nothing moves when the jobs arrive.
+function Split({ list, handle, detail }: { list: ReactNode; handle: ReactNode; detail: ReactNode }) {
   return (
-    <ul aria-hidden="true" data-slot="skeleton" className={`${GROUP} late-appear`}>
+    <Resizable autoSaveId="inbox-split" className="flex items-start">
+      <ResizablePanel id="list" defaultSize={46} minSize="22rem" className="min-w-0">
+        {list}
+      </ResizablePanel>
+      {handle}
+      <ResizablePanel id="detail" minSize="24rem" className="sticky top-28 min-w-0 self-start">
+        {detail}
+      </ResizablePanel>
+    </Resizable>
+  );
+}
+
+const BONE = "rounded-full bg-fill";
+
+// Rows at their real height while the list loads: a title bar, two fact lines and a band word at the inline end;
+// on a wide screen beside the outline of a job's detail.
+export function SkeletonJobs() {
+  const wide = useMedia(WIDE);
+  // The group's heading first, as the loaded list has, then its rows.
+  const list = (
+    <div className="flex flex-col gap-2">
+      <div className="flex min-h-11 items-center px-1">
+        <span className={`h-4 w-20 ${BONE}`} />
+      </div>
+      <ul className={GROUP}>
       {[0, 1, 2, 3].map((i) => (
         <li key={i} className="flex min-h-22 items-center gap-4 border-border px-5 py-3.5 not-last:border-b">
           <span className="flex flex-1 flex-col gap-2.5">
-            <span className="h-4 w-1/2 rounded-full bg-fill" />
-            <span className="h-3 w-1/3 rounded-full bg-fill" />
-            <span className="h-3 w-1/4 rounded-full bg-fill" />
+            <span className={`h-4 w-1/2 ${BONE}`} />
+            <span className={`h-3 w-1/3 ${BONE}`} />
+            <span className={`h-3 w-1/4 ${BONE}`} />
           </span>
-          <span className="h-3 w-16 rounded-full bg-fill" />
+          <span className={`h-3 w-16 ${BONE}`} />
         </li>
       ))}
-    </ul>
+      </ul>
+    </div>
+  );
+  return (
+    <div aria-hidden="true" data-slot="skeleton" className="late-appear">
+      {wide ? (
+        <Split
+          list={list}
+          handle={
+            <span className="flex w-11 shrink-0 justify-center self-stretch">
+              <span className="h-full w-px bg-border" />
+            </span>
+          }
+          detail={
+            <span className="flex flex-col gap-6">
+              <span className="flex flex-col gap-3">
+                <span className={`h-3.5 w-24 ${BONE}`} />
+                <span className={`h-6 w-3/5 ${BONE}`} />
+                <span className={`h-3.5 w-32 ${BONE}`} />
+              </span>
+              <span className={`h-6 w-28 ${BONE}`} />
+              <span className="flex gap-3">
+                <span className="h-12 w-24 rounded-control bg-fill" />
+                <span className="h-12 w-28 rounded-control bg-fill" />
+              </span>
+              <span className="flex flex-col gap-2.5 border-y border-border py-4">
+                <span className={`h-3.5 w-20 ${BONE}`} />
+                <span className={`h-3.5 w-40 ${BONE}`} />
+              </span>
+            </span>
+          }
+        />
+      ) : (
+        list
+      )}
+    </div>
   );
 }

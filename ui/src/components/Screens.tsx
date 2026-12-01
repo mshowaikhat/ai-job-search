@@ -6,7 +6,7 @@ import { useLang } from "../lib/i18n.tsx";
 import type { ScreenId } from "../screens.ts";
 import { PRIMARY } from "./actions.ts";
 import { CompaniesBody } from "./Companies.tsx";
-import { InboxList } from "./Inbox.tsx";
+import { InboxList, SkeletonJobs } from "./Inbox.tsx";
 import { hasNoSources, RefreshButton } from "./Refresh.tsx";
 import { Empty, GROUP, Loading, Unreachable } from "./states.tsx";
 
@@ -33,7 +33,7 @@ export function ScreenBody({ id, ...props }: Props & { id: ScreenId }) {
 function InboxBody({ status, pending, failed, retry, go }: Props) {
   const { t } = useLang();
   if (failed) return <Unreachable title={t("state.failed.inbox")} retry={retry} />;
-  if (pending) return <Loading />;
+  if (pending) return <Loading shape={<SkeletonJobs />} />;
   if (hasNoSources(status)) {
     return (
       <Empty title={t("inbox.noSources.title")} body={t("inbox.noSources.body")}>

@@ -330,7 +330,10 @@ export interface InboxJob {
   postedAt: string | null;
   firstSeen: string;
   url: string;
+  // The pay as the posting wrote it, and as numbers when a source could read them, so the page can say it in its own
+  // language. `salary` is null when no amount was read.
   salaryText: string | null;
+  salary: { min: number | null; max: number | null; currency: string | null; period: Period | null } | null;
   employmentType: EmploymentType | null;
   summary: string | null;
   fresh: boolean;
@@ -343,7 +346,8 @@ export type InboxDetail = InboxJob & { description: string | null };
 // The list leaves each posting's text out; one job's detail reads it.
 const inboxSql = (description: "j.description" | "NULL") => `
   SELECT j.id, j.title, c.name AS company, j.location, j.remote, j.posted_at AS postedAt, j.first_seen AS firstSeen, j.url,
-    j.salary_text AS salaryText, j.employment_type AS employmentType, j.summary, ${description} AS description,
+    j.salary_text AS salaryText, j.salary_min AS salaryMin, j.salary_max AS salaryMax, j.salary_currency AS salaryCurrency,
+    j.salary_period AS salaryPeriod, j.employment_type AS employmentType, j.summary, ${description} AS description,
     j.first_seen >= coalesce((SELECT max(r.started_at) FROM source_runs r WHERE r.source = j.source AND r.finished_at IS NOT NULL), '') AS fresh,
     EXISTS (SELECT 1 FROM job_seen v WHERE v.job_id = j.id) AS seen,
     x.score, x.band, x.reasons, x.gaps,
@@ -355,11 +359,13 @@ const inboxSql = (description: "j.description" | "NULL") => `
   WHERE s.status = 'new'
     AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed')`;
 
-type InboxRow = Omit<InboxDetail, "remote" | "fresh" | "seen" | "score" | "labels"> & {
+type InboxRow = Omit<InboxDetail, "remote" | "fresh" | "seen" | "score" | "labels" | "salary"> & {
   remote: number | null; fresh: number; seen: number; score: number | null; band: Band | null; reasons: string | null; gaps: string | null; labels: string;
+  salaryMin: number | null; salaryMax: number | null; salaryCurrency: string | null; salaryPeriod: Period | null;
 };
-const inboxDetail = ({ remote, fresh, seen, score, band, reasons, gaps, labels, ...row }: InboxRow): InboxDetail => ({
+const inboxDetail = ({ remote, fresh, seen, score, band, reasons, gaps, labels, salaryMin, salaryMax, salaryCurrency, salaryPeriod, ...row }: InboxRow): InboxDetail => ({
   ...row,
+  salary: salaryMin === null && salaryMax === null ? null : { min: salaryMin, max: salaryMax, currency: salaryCurrency, period: salaryPeriod },
   remote: remote === null ? null : remote === 1,
   fresh: fresh === 1,
   seen: seen === 1,

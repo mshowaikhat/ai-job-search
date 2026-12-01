@@ -10,6 +10,7 @@ import {
   finishRun, finishScoreRun, markSeen, open, saveScores, setCompanySource, startRun, startScoreRun, upsertJob, type JobInput, type NewScore, type Store,
 } from "../server/db/index.ts";
 import type { ScoringChoice } from "../server/scoring/runtimes.ts";
+import type { Lang } from "../server/scoring/score.ts";
 import type { Method } from "../server/discover/ats.ts";
 import { sourceName } from "../server/discover/company.ts";
 import type { Discovery } from "../server/discover/discover.ts";
@@ -48,25 +49,31 @@ export type FixtureOptions = {
   scoring?: ScoringChoice;
   // A scorer that opens two postings and then never finishes, for a scoring run in progress.
   scorer?: "hang";
+  // The language the user scored in: scoring writes the summary, reasons and gaps in it, as a real run does.
+  lang?: Lang;
 };
 
+// Words scoring writes, in each language a run can ask for.
+export type Said = Record<Lang, string>;
+
 // One Inbox job. `foundDaysAgo` 0 is a job the latest check found; `postedDaysAgo` null is a posting with no date.
+// `salary` is the pay as a source reads it: the posting's own words and, when it states them, the numbers.
 export type FixtureJob = {
   title: string;
   company: string;
   location?: string;
   remote?: boolean;
-  salary?: string;
+  salary?: { text: string; min: number; max?: number; currency: string; period: "month" | "year" };
   postedDaysAgo: number | null;
   foundDaysAgo: number;
   seen?: boolean;
-  score?: { score: number; reasons: string[]; gaps: string[]; summary: string };
+  score?: { score: number; reasons: Said[]; gaps: Said[]; summary: Said };
   description?: string;
 };
 
 const DAY_MS = 86_400_000;
 
-function addInbox(store: Store, jobs: readonly FixtureJob[]) {
+function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang) {
   const ago = (days: number, hours = 0) => new Date(Date.now() - days * DAY_MS - hours * 3_600_000).toISOString();
   const scored: NewScore[] = [];
   jobs.forEach((j, n) => {
@@ -78,16 +85,23 @@ function addInbox(store: Store, jobs: readonly FixtureJob[]) {
       location: j.location ?? null,
       remote: j.remote ?? null,
       postedAt: j.postedDaysAgo === null ? null : ago(j.postedDaysAgo),
-      salaryText: j.salary ?? null,
+      salaryText: j.salary?.text ?? null,
+      salaryMin: j.salary?.min ?? null,
+      salaryMax: j.salary?.max ?? null,
+      salaryCurrency: j.salary?.currency ?? null,
+      salaryPeriod: j.salary?.period ?? null,
       description: j.description ?? null,
     });
     // Found in the latest check: after its source's last run started. Earlier: days before it.
     store.db.query("UPDATE jobs SET first_seen = ?, last_seen = ? WHERE id = ?").run(ago(j.foundDaysAgo, j.foundDaysAgo ? 0 : 1), ago(0, 1), id);
     if (j.seen) markSeen(store, id);
-    if (j.score) scored.push({ jobId: id, aiScore: j.score.score, score: j.score.score, reasons: j.score.reasons, gaps: j.score.gaps, summary: j.score.summary, lang: "en", guard: "clean" });
+    if (j.score) {
+      const { score, reasons, gaps, summary } = j.score;
+      scored.push({ jobId: id, aiScore: score, score, reasons: reasons.map((r) => r[lang]), gaps: gaps.map((g) => g[lang]), summary: summary[lang], lang, guard: "clean" });
+    }
   });
   if (scored.length) {
-    const run = startScoreRun(store, { runtime: "claude", model: "fixture", effort: null, lang: "en", jobs: scored.length });
+    const run = startScoreRun(store, { runtime: "claude", model: "fixture", effort: null, lang, jobs: scored.length });
     saveScores(store, run, scored);
     finishScoreRun(store, run, { outcome: "ok", scored: scored.length, durationMs: 1, usage: null });
   }
@@ -100,7 +114,7 @@ function backdate(store: Store, id: number, hoursAgo: number) {
   store.db.query("UPDATE source_runs SET started_at = ?, finished_at = ? WHERE id = ?").run(at, at, id);
 }
 
-export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, inbox = [], scoring }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
+export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, inbox = [], scoring, lang = "en" }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
   const repo = mkdtempSync(join(tmpdir(), "ksa-fixture-"));
   const ws = workspace(repo);
   mkdirSync(join(repo, "profile"), { recursive: true });
@@ -125,7 +139,7 @@ export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_CO
     const url = (followed as { name?: string; careers_url: string }[]).find((c) => c.name === company)!.careers_url;
     setCompanySource(store, company, { startUrl: url, method, trail: [] });
   }
-  addInbox(store, inbox);
+  addInbox(store, inbox, lang);
   store.db.close();
   return { ws, cleanup: () => rmSync(repo, { recursive: true, force: true }) };
 }

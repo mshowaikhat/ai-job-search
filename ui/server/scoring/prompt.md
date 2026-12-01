@@ -22,7 +22,8 @@ Dispatch `posting-scorer` subagents (the shipped agent of that name), about 5 jo
   - A job whose `text_file` is null has no stored text. Fetch it and gate it by your own escalation and gate rules.
 - the return shape: `/rank` Step 2's JSON object for each job, with every score an integer from 0 to 100, and one more field for each scored job, `"summary"`.
   - `summary` is 2 to 3 plain sentences on what the role is and how it fits the candidate, from the posting text and the rubric.
-  - Write `summary` in the batch's `lang`: `en` is English, `ar` is Modern Standard Arabic. Keep the job title, company and product names as the posting writes them; never translate a title.
+  - Write `summary`, `strengths` and `gaps` in the batch's `lang`: `en` is English, `ar` is Modern Standard Arabic. Keep the job title, company and product names as the posting writes them; never translate a title.
+  - Each entry in `strengths` and `gaps` is one short plain phrase a person reads on its own, under about 10 words, such as "Asks for the SQL and dashboards you use daily" or "Wants five years; you have four". Never a bare keyword such as "SQL".
   - Plain text only in `strengths`, `gaps` and `summary`: no markup, no URLs.
   - Add no other fields. Never return a `title`.
 

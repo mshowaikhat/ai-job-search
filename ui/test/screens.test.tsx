@@ -140,7 +140,7 @@ for (const lang of ["en", "ar"] as const) {
       const day = 86_400_000;
       const job = (over: Partial<InboxJob>): InboxJob => ({
         id: over.title ?? "x", title: "x", company: "Example Co", location: "Riyadh", remote: null, postedAt: null, firstSeen: new Date().toISOString(),
-        url: "https://jobs.example.com/1", salaryText: null, employmentType: null, summary: null, fresh: true, seen: true, score: null, labels: [], ...over,
+        url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: true, score: null, labels: [], ...over,
       });
       const jobs = [
         job({ title: "Senior Data Analyst", postedAt: new Date(Date.now() - 2 * day).toISOString(), seen: false, score: { score: 87, band: "strong", reasons: ["SQL"], gaps: [] } }),
@@ -152,6 +152,8 @@ for (const lang of ["en", "ar"] as const) {
       expect(rows[0]).toContain(words(m["inbox.posted"])[0]!);
       expect(rows[1]).toContain(words(m["inbox.found"])[0]!);
       expect(rows[0]).toContain(m["inbox.band.strong"]);
+      expect(rows[0]).not.toContain(m["inbox.notScored"]);
+      expect(rows[1]).toContain(m["inbox.notScored"]);
       expect(rows[0]).not.toContain("87");
       expect(rows[0]).toContain(m["inbox.unseen"]);
       expect(rows[1]).not.toContain(m["inbox.unseen"]);
@@ -160,9 +162,23 @@ for (const lang of ["en", "ar"] as const) {
       expect(html).not.toContain(m["inbox.empty.title"]);
     });
 
+    test("pay read as numbers is said in the page's language; pay only in words stays as the posting wrote it", () => {
+      const base = { id: "p", title: "Data Analyst", company: null, location: null, remote: null, postedAt: null, firstSeen: new Date().toISOString(),
+        url: "https://jobs.example.com/1", employmentType: null, summary: null, fresh: true, seen: false, score: null, labels: [] };
+      const text = "SAR 15,000 to 19,000 a month";
+      const read = render("inbox", lang, status({ newJobs: 1 }), undefined, [{ ...base, salaryText: text, salary: { min: 15_000, max: 19_000, currency: "SAR", period: "month" } }]);
+      const salary = read.split('data-slot="salary"')[1]!.split("</bdi>")[0]!;
+      expect(salary).toContain("15,000");
+      expect(salary).toContain("19,000");
+      expect(salary).toContain(m["salary.period.month"]);
+      expect(salary.includes("SAR")).toBe(lang === "en");
+      const words = render("inbox", lang, status({ newJobs: 1 }), undefined, [{ ...base, salaryText: "Competitive", salary: null }]);
+      expect(words).toContain("Competitive");
+    });
+
     test("with no AI chosen, the Inbox says so plainly and offers the way to choose, never a model", () => {
       const jobs: InboxJob[] = [{ id: "a", title: "Data Analyst", company: null, location: null, remote: null, postedAt: null, firstSeen: new Date().toISOString(),
-        url: "https://jobs.example.com/1", salaryText: null, employmentType: null, summary: null, fresh: true, seen: false, score: null, labels: [] }];
+        url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: false, score: null, labels: [] }];
       const html = render("inbox", lang, status({ newJobs: 1, scoring: { chosen: false, waiting: 1, run: null } }), undefined, jobs);
       expect(html).toContain(m["scoring.notChosen"]);
       expect(html).toContain('data-action="choose-ai"');
@@ -199,7 +215,8 @@ for (const lang of ["en", "ar"] as const) {
       const waiting = renderStatus(lang, null);
       expect(waiting).toContain('data-slot="refresh-status"');
       expect(waiting).toContain('aria-hidden="true"');
-      expect(renderStatus(lang, null, true)).toContain(m["status.unknown"]);
+      // Out of reach with nothing remembered: no line at all, rather than "unknown".
+      expect(renderStatus(lang, null, true)).toBe("");
       expect(renderStatus(lang, status({}))).toContain(m["status.never"]);
       const ran = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: true } }));
       for (const part of words(m["status.checked"])) expect(ran).toContain(part);
@@ -207,16 +224,20 @@ for (const lang of ["en", "ar"] as const) {
       expect(ran).not.toContain(m["status.problem"]);
     });
 
-    test("names the next check only once there is a schedule", () => {
+    test("names the next check as its own fact after the last, or says plainly that none is scheduled", () => {
       const next = words(m["status.nextToday"])[0]!;
-      expect(renderStatus(lang, status({ lastRun: { at: hourAgo, ok: true } }))).not.toContain(next);
-      expect(renderStatus(lang, status({ lastRun: { at: hourAgo, ok: true }, nextRun: new Date(Date.now() + 60_000).toISOString() }))).toContain(next);
+      const none = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: true } }));
+      expect(none).not.toContain(next);
+      expect(none).toContain(m["status.noSchedule"]);
+      const scheduled = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: true }, nextRun: new Date(Date.now() + 60_000).toISOString() }));
+      expect(scheduled).toContain(next);
+      expect(scheduled.indexOf('data-fact="next"')).toBeGreaterThan(scheduled.indexOf('data-fact="last"'));
     });
 
-    test("a check that could not read every page says so, in place of the next check", () => {
+    test("a check that could not read every page says so after the next check", () => {
       const html = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: false }, nextRun: new Date(Date.now() + 60_000).toISOString() }));
       expect(html).toContain(m["status.problem"]);
-      expect(html).not.toContain(words(m["status.nextToday"])[0]!);
+      expect(html.indexOf(m["status.problem"])).toBeGreaterThan(html.indexOf(words(m["status.nextToday"])[0]!));
     });
 
     test("a running check keeps the last one in view, counts its sources and opens their list", () => {

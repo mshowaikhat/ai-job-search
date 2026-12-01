@@ -59,31 +59,48 @@ const LAYOUT_JS = `JSON.stringify(Object.fromEntries([["tabs", "nav"], ["top", "
 const LANGUAGE_JS = `JSON.stringify([...document.querySelectorAll("a[href], button, select, input, [role=radio], [role=radiogroup], [role=combobox], [role=tab], [role=menuitem]")]
   .filter((e) => e.getClientRects().length && /English|العربية|Language|اللغة/i.test((e.getAttribute("aria-label") ?? "") + " " + (e.textContent ?? "")))
   .map((e) => e.tagName.toLowerCase() + ' "' + ((e.getAttribute("aria-label") ?? e.textContent) || "").trim().slice(0, 30) + '"'))`;
-// Where the last and next check are shown: as words in the bar from 1200px, on one line under the title below that.
+// Where the last and next check are shown: as words in the bar from 1200px, as a line under the title below that.
 const STATUS_JS = `JSON.stringify([...document.querySelectorAll("[data-slot=refresh-status]")].filter((e) => e.getClientRects().length).map((e) => {
   const cs = getComputedStyle(e);
+  const facts = [...e.querySelectorAll("[data-fact]")].map((f) => f.dataset.fact);
   return { inBar: e.closest("[data-surface=bar]") !== null, underTitle: e.closest("header")?.querySelector("h1") != null, lines: Math.round(e.getBoundingClientRect().height / parseFloat(cs.lineHeight)),
-    boxed: cs.backgroundColor !== "rgba(0, 0, 0, 0)" || parseFloat(cs.borderTopWidth) > 0 || cs.boxShadow !== "none" }; }))`;
+    boxed: cs.backgroundColor !== "rgba(0, 0, 0, 0)" || parseFloat(cs.borderTopWidth) > 0 || cs.boxShadow !== "none",
+    next: facts.indexOf("next") > facts.indexOf("last") && facts.includes("last") ? (e.querySelector("[data-fact=next]").textContent ?? "").trim() : null }; }))`;
 const STATUS_BAR_PX = 1200;
 // Refreshing is never buried: every section shows its status once, in every state, in the bar from 1200px and under
-// the title below that (Settings has it only in the bar). With nothing to check, the status says so.
-function wantStatus(screen: string, width: number): { inBar: boolean; underTitle: boolean } | null {
+// the title below that (Settings has it only in the bar). With nothing to check, the status says so. With the server
+// out of reach and no check remembered there is nothing true to say, so the error state shows no status.
+function wantStatus(screen: string, scenario: string, width: number): { inBar: boolean; underTitle: boolean } | null {
+  if (scenario === "error") return null;
   if (width >= STATUS_BAR_PX) return { inBar: true, underTitle: false };
   return screen === "settings" ? null : { inBar: false, underTitle: true };
 }
+// Scenarios whose server has run a check and has a schedule installed: the status names the next check after the last.
+const HAS_NEXT = new Set(["normal", "large"]);
 // While a check runs: the Refresh button keeps its label and full opacity, the status keeps the last check beside the
 // count, and the status opens a list of every source with its state.
 const RUNNING_JS = `JSON.stringify((() => { const b = [...document.querySelectorAll('[data-action="refresh"]')].find((e) => e.getClientRects().length);
   const s = [...document.querySelectorAll('[data-slot=refresh-status]')].find((e) => e.getClientRects().length);
-  return { opacity: b ? getComputedStyle(b).opacity : "none", working: b ? b.matches("[data-pending], [data-working]") : false, facts: s ? s.querySelectorAll("button > span.whitespace-nowrap").length : 0 }; })())`;
-// The Companies backdrop: how many fields, whether assistive technology skips it, and whether anything was drawn in
-// the top inline-end corner, where it is heaviest.
+  return { opacity: b ? getComputedStyle(b).opacity : "none", working: b ? b.matches("[data-pending], [data-working]") : false, facts: s ? [...s.querySelectorAll("button > [data-fact]")].map((f) => f.dataset.fact).join(",") : "" }; })())`;
+// The Companies backdrop: how many fields, whether assistive technology skips it, whether anything was drawn in the
+// top inline-end corner, where it is heaviest, and whether it kept clear of a top bar by the bar's height.
 const NOISE_JS = `JSON.stringify((() => { const all = document.querySelectorAll("[data-slot=noise-art]"); const c = all[0];
-  if (!c) return { count: 0, hidden: false, inked: false };
-  const w = Math.min(200, c.width); const x = document.documentElement.dir === "rtl" ? 0 : c.width - w;
-  const px = c.getContext("2d").getImageData(x, 0, w, Math.min(200, c.height)).data;
-  let inked = false; for (let i = 3; i < px.length; i += 4) if (px[i]) { inked = true; break; }
-  return { count: all.length, hidden: c.getAttribute("aria-hidden") === "true", inked }; })())`;
+  if (!c) return { count: 0, hidden: false, inked: false, clear: true };
+  const ratio = c.width / c.getBoundingClientRect().width; const ctx = c.getContext("2d");
+  const w = Math.min(Math.round(300 * ratio), c.width); const x = document.documentElement.dir === "rtl" ? 0 : c.width - w;
+  const any = (y, h) => { if (h <= 0) return false; const px = ctx.getImageData(x, y, w, h).data; for (let i = 3; i < px.length; i += 4) if (px[i]) return true; return false; };
+  const bar = document.querySelector('nav[data-surface="bar"][data-edge="top"]')?.getBoundingClientRect();
+  const need = bar ? Math.round((bar.bottom + bar.height - c.getBoundingClientRect().top) * ratio) : 0;
+  return { count: all.length, hidden: c.getAttribute("aria-hidden") === "true", inked: any(need, Math.min(Math.round(300 * ratio), c.height - need)), clear: !any(0, Math.min(need, c.height)) }; })())`;
+// The phone tab bar as Liquid Glass: a see-through tint (rows show through, blurred and saturated), an inner light edge,
+// no heavy lift; and with rows actually under it when the list is scrolled. `alpha` is its tint's opacity.
+const TABBAR_JS = `JSON.stringify((() => { const n = document.querySelector('nav[data-surface="bar"][data-edge="bottom"]'); if (!n) return null;
+  const cs = getComputedStyle(n); const bf = cs.backdropFilter || cs.getPropertyValue("-webkit-backdrop-filter");
+  const a = cs.backgroundColor.match(/\\/\\s*([\\d.]+)\\s*\\)$/) || cs.backgroundColor.match(/^rgba\\([^,]+,[^,]+,[^,]+,\\s*([\\d.]+)\\)$/);
+  const alpha = a ? parseFloat(a[1]) : 1;
+  const lifts = cs.boxShadow.split(/,(?![^(]*\\))/).filter((s) => !/inset/.test(s)).map((s) => (s.match(/(-?[\\d.]+)px/g) || []).map(parseFloat)[2] || 0);
+  const r = n.getBoundingClientRect(); const under = document.elementsFromPoint(r.left + r.width / 2, r.top + 4).some((e) => e.closest("[data-swipe-surface]"));
+  return { blur: /blur\\(/.test(bf), saturate: /saturate\\(/.test(bf), alpha, edge: /inset/.test(cs.boxShadow), lift: Math.max(0, ...lifts), under }; })())`;
 const MENU_ITEMS_JS =`JSON.stringify(document.querySelectorAll('[data-surface="menu"] [role="menuitem"]').length)`;
 const SOURCES_JS = `JSON.stringify([...document.querySelectorAll("[data-slot=refresh-sources] [data-state]")].map((e) => e.dataset.state))`;
 const SOLID_JS = `JSON.stringify([...document.body.querySelectorAll("*")]
@@ -142,7 +159,7 @@ export async function checkPage(ab: ReturnType<typeof browserSession>, where: st
 type Servers = ReturnType<typeof serveScenarios>;
 
 async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (typeof VIEWPORTS)[number]) {
-  const base = servers.base("normal");
+  const base = servers.base("normal", lang);
   const session = `shots-${tag}-${lang}-${viewport.width}`;
   const ab = browserSession(session);
   const problems: Problem[] = [];
@@ -191,7 +208,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       for (const screen of SCREENS) {
         for (const scenario of screen.scenarios) {
           const name = `${screen.id}-${scenario}-${lang}-${theme}-${viewport.width}`;
-          const at = servers.base(scenario);
+          const at = servers.base(scenario, lang);
           await ab("open", `${at}${screen.path}?lang=${lang}&scenario=${scenario}`);
           await ab("wait", `main[data-screen="${screen.id}"]`);
           await ab("wait", "main h2, main ul, main [role=status]");
@@ -210,12 +227,18 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             problems.push({ where: name, rule: "language-control", detail: screen.id === "settings" ? "Settings shows no language control" : `language is changed only in Settings, but this screen has ${language.join(", ")}` });
           }
           {
-            const shown = await evalJson<{ inBar: boolean; underTitle: boolean; lines: number; boxed: boolean }[]>(ab, STATUS_JS);
-            const want = wantStatus(screen.id, viewport.width);
+            const shown = await evalJson<{ inBar: boolean; underTitle: boolean; lines: number; boxed: boolean; next: string | null }[]>(ab, STATUS_JS);
+            const want = wantStatus(screen.id, scenario, viewport.width);
+            // One line in the bar and under a tablet's title. A phone is too narrow for the last check, the next and a
+            // failure side by side, so there the failure may take a second line.
+            const maxLines = phone ? 2 : 1;
             const ok = want
-              ? shown.length === 1 && shown[0]!.inBar === want.inBar && shown[0]!.underTitle === want.underTitle && shown[0]!.lines === 1 && !shown[0]!.boxed
+              ? shown.length === 1 && shown[0]!.inBar === want.inBar && shown[0]!.underTitle === want.underTitle && shown[0]!.lines <= maxLines && !shown[0]!.boxed
               : shown.length === 0;
-            if (!ok) problems.push({ where: name, rule: "refresh-status", detail: `the last and next check gave ${JSON.stringify(shown)}; expected ${want ? `one unboxed line with ${JSON.stringify(want)}` : "none"}` });
+            if (!ok) problems.push({ where: name, rule: "refresh-status", detail: `the last and next check gave ${JSON.stringify(shown)}; expected ${want ? `unboxed, at most ${maxLines} line(s), with ${JSON.stringify(want)}` : "none"}` });
+            if (want && HAS_NEXT.has(scenario) && !shown[0]?.next) {
+              problems.push({ where: name, rule: "next-check", detail: `the status gave ${JSON.stringify(shown)}; expected the next check as its own fact after the last` });
+            }
           }
           if (phone && screen.id === "settings") {
             // On a phone, Settings leads with the way back, and offers no Settings button on Settings itself.
@@ -227,10 +250,10 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           }
           {
             // Only Companies has the noise art, drawn (not blank) and hidden from assistive technology.
-            const art = await evalJson<{ count: number; hidden: boolean; inked: boolean }>(ab, NOISE_JS);
+            const art = await evalJson<{ count: number; hidden: boolean; inked: boolean; clear: boolean }>(ab, NOISE_JS);
             const want = screen.id === "companies";
-            if (want ? art.count !== 1 || !art.hidden || !art.inked : art.count !== 0) {
-              problems.push({ where: name, rule: "noise-art", detail: `gave ${JSON.stringify(art)}; expected ${want ? "one drawn, aria-hidden field" : "none"}` });
+            if (want ? art.count !== 1 || !art.hidden || !art.inked || !art.clear : art.count !== 0) {
+              problems.push({ where: name, rule: "noise-art", detail: `gave ${JSON.stringify(art)}; expected ${want ? "one drawn, aria-hidden field, clear of the bar by its height" : "none"}` });
             }
           }
           await ab("screenshot", join(SHOTS_DIR, `${name}.png`));
@@ -287,6 +310,12 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             await ab("eval", "window.scrollTo(0, Math.round(document.documentElement.scrollHeight / 3))");
             await evalJson(ab, SETTLED_JS);
             problems.push(...(await checkPage(ab, scrolled)));
+            if (phone) {
+              const bar = await evalJson<{ blur: boolean; saturate: boolean; alpha: number; edge: boolean; lift: number; under: boolean } | null>(ab, TABBAR_JS);
+              if (!bar || !bar.blur || !bar.saturate || bar.alpha > 0.5 || !bar.edge || bar.lift > 4 || !bar.under) {
+                problems.push({ where: scrolled, rule: "tabbar-glass", detail: `gave ${JSON.stringify(bar)}; expected rows under a blurred, saturated tint of at most 50% with an inner edge and a lift of 4px or less` });
+              }
+            }
             await ab("screenshot", join(SHOTS_DIR, `${scrolled}.png`));
             shots++;
           }
@@ -340,9 +369,9 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       await evalJson(ab, SLEEP_JS(800));
       await evalJson(ab, SETTLED_JS);
       problems.push(...(await checkPage(ab, refreshing)));
-      const running = await evalJson<{ opacity: string; working: boolean; facts: number }>(ab, RUNNING_JS);
-      if (running.opacity !== "1" || !running.working || running.facts !== 2) {
-        problems.push({ where: refreshing, rule: "refresh-running", detail: `gave ${JSON.stringify(running)}; expected a working button at full opacity and the last check beside the count` });
+      const running = await evalJson<{ opacity: string; working: boolean; facts: string }>(ab, RUNNING_JS);
+      if (running.opacity !== "1" || !running.working || running.facts !== "last,next,progress") {
+        problems.push({ where: refreshing, rule: "refresh-running", detail: `gave ${JSON.stringify(running)}; expected a working button at full opacity and the last and next check beside the count` });
       }
       await ab("screenshot", join(SHOTS_DIR, `${refreshing}.png`));
       shots++;
@@ -394,6 +423,11 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       await evalJson(ab, SETTLED_JS);
       for (const left of await evalJson<string[]>(ab, SOLID_JS)) {
         problems.push({ where: `${path} ${lang} ${viewport.width} reduced-transparency`, rule: "glass-not-solid", detail: left });
+      }
+      // The phone tab bar's own thin glass turns into a solid surface too.
+      const bar = phone ? await evalJson<{ alpha: number } | null>(ab, TABBAR_JS) : null;
+      if (phone && (!bar || bar.alpha < 1)) {
+        problems.push({ where: `${path} ${lang} ${viewport.width} reduced-transparency`, rule: "glass-not-solid", detail: `the tab bar gave ${JSON.stringify(bar)}; expected an opaque surface` });
       }
     }
   } catch (e) {

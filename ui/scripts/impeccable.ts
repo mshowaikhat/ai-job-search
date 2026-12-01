@@ -50,7 +50,7 @@ async function detect(cwd: string, cdpUrl: string, host: string): Promise<Findin
 }
 
 async function runSession(servers: ReturnType<typeof serveScenarios>, cwd: string, lang: (typeof LANGS)[number], viewport: (typeof VIEWPORTS)[number]) {
-  const base = servers.base("normal");
+  const base = servers.base("normal", lang);
   const phone = viewport.width < 768;
   const session = `impeccable-${lang}-${viewport.width}`;
   const ab = browserSession(session);
@@ -65,7 +65,7 @@ async function runSession(servers: ReturnType<typeof serveScenarios>, cwd: strin
       await media.set(theme);
       for (const screen of SCREENS) {
         for (const scenario of screen.scenarios) {
-          const at = servers.base(scenario);
+          const at = servers.base(scenario, lang);
           const url = `${at}${screen.path}?lang=${lang}&scenario=${scenario}`;
           const where = `${screen.id} ${viewport.width}x${viewport.height} ${lang} ${theme}`;
           await ab("open", url);

@@ -8,6 +8,17 @@ export function formatNumber(value: number, lang: Lang): string {
   return new Intl.NumberFormat(LOCALE[lang], { numberingSystem: "latn" }).format(value);
 }
 
+// A currency as the language writes it beside an amount: "SAR" in English, "ر.س.‏" in Arabic. An unknown code is
+// shown as given.
+export function currencySymbol(code: string, lang: Lang): string {
+  try {
+    const parts = new Intl.NumberFormat(LOCALE[lang], { style: "currency", currency: code }).formatToParts(0);
+    return parts.find((p) => p.type === "currency")?.value.trim() ?? code;
+  } catch {
+    return code;
+  }
+}
+
 export function formatDate(date: Date, lang: Lang): string {
   return new Intl.DateTimeFormat(LOCALE[lang], {
     calendar: "gregory",
