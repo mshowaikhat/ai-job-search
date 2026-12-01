@@ -105,6 +105,14 @@ export function App() {
   return (
     <div className="relative isolate min-h-dvh">
       {screen.id === "companies" && <NoiseArt />}
+      {/* The first stop for the keyboard: past the bar to the screen itself (its hidden title takes focus). */}
+      <a
+        href="#screen-title"
+        data-action="skip-to-content"
+        className="fixed start-6 top-24 z-40 -translate-y-40 rounded-full bg-accent-solid px-4 py-2.5 text-body font-medium text-on-accent focus-visible:translate-y-0"
+      >
+        {t("nav.skip")}
+      </a>
       <nav aria-label={t("nav.label")} data-surface="bar" data-edge="top" className="glass fixed inset-x-6 top-4 z-10 mx-auto max-w-348 rounded-full px-2">
         <ul className="flex min-h-16 items-center gap-1">
           {TABS.map((s) => (
@@ -136,7 +144,7 @@ export function App() {
         {/* The selected section in the bar already says where you are, so the title is for screen readers only. It
             stays the place focus lands on arriving at a section. */}
         <header className="flex flex-col px-1">
-          <h1 ref={heading} tabIndex={-1} className="sr-only">
+          <h1 id="screen-title" ref={heading} tabIndex={-1} className="sr-only">
             {title}
           </h1>
         </header>

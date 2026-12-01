@@ -5,6 +5,7 @@ export const en = {
   "nav.companies": "Companies",
   "nav.less": "Less of this",
   "nav.settings": "Settings",
+  "nav.skip": "Skip to content",
   "api.notFound": "We couldn’t find a jobs page. Paste the careers link instead.",
   "api.badFiles": "Your saved settings couldn’t be read. Run setup again to fix them.",
   "api.offline": "Couldn’t connect. Try again in a moment.",
