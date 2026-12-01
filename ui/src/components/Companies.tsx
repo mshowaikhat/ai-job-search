@@ -13,7 +13,6 @@ import { formatNumber, formatRelative, pluralForm, type Lang } from "../lib/form
 import { useLang } from "../lib/i18n.tsx";
 import type { MessageKey } from "../messages/en.ts";
 import { BAR, OUTLINE, PRIMARY, ROUND, toaster, useAct } from "./actions.ts";
-import { GlassIconButton } from "./glass.tsx";
 import { Icon, type IconName } from "./icons.tsx";
 import { FIELD, SheetFrame, WAITING } from "./sheet.tsx";
 import { Empty, Loading, Unreachable } from "./states.tsx";
@@ -323,7 +322,7 @@ function LinkDialog({ company: c, open, onOpenChange }: { company: Followed; ope
     void act(() => runRefresh(c.name));
   };
   return (
-    <Dialog open={open} onOpenChange={(next) => (setLink(c.careersUrl), onOpenChange(next))} presentation="auto">
+    <Dialog open={open} onOpenChange={(next) => (setLink(c.careersUrl), onOpenChange(next))} presentation="dialog">
       <SheetFrame title={t("companies.link.title").replace("{name}", c.name)}>
         <form onSubmit={onSubmit} className="flex flex-col gap-4">
           <Field className="flex flex-col gap-2">
@@ -353,9 +352,8 @@ function LinkDialog({ company: c, open, onOpenChange }: { company: Followed; ope
 // Unavailable while a check of its company runs, an outlined button keeps its shape and fades.
 const UNAVAILABLE = "data-disabled:opacity-35";
 
-// Companies' action: a labelled button in the bar on wide screens, a round glass + beside the title on a phone, and
-// the empty screen's own filled button.
-export function AddCompany({ look }: { look: "bar" | "glass" | "primary" }) {
+// Companies' action: a labelled button in the bar, and the empty screen's own filled button.
+export function AddCompany({ look }: { look: "bar" | "primary" }) {
   const { t, dir } = useLang();
   const act = useAct();
   const queries = useQueryClient();
@@ -374,17 +372,11 @@ export function AddCompany({ look }: { look: "bar" | "glass" | "primary" }) {
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen} presentation="auto">
-      {look === "glass" ? (
-        <GlassIconButton label={t("companies.add")} action="add-company" popup="dialog" onClick={async () => setOpen(true)}>
-          <Icon name="plus" />
-        </GlassIconButton>
-      ) : (
-        <DialogTrigger data-action="add-company" className={look === "bar" ? BAR : PRIMARY}>
-          {look === "bar" && <Icon name="plus" size={20} />}
-          <span className={look === "bar" ? "whitespace-nowrap max-lg:sr-only" : ""}>{t("companies.add")}</span>
-        </DialogTrigger>
-      )}
+    <Dialog open={open} onOpenChange={setOpen} presentation="dialog">
+      <DialogTrigger data-action="add-company" className={look === "bar" ? BAR : PRIMARY}>
+        {look === "bar" && <Icon name="plus" size={20} />}
+        <span className={look === "bar" ? "whitespace-nowrap max-lg:sr-only" : ""}>{t("companies.add")}</span>
+      </DialogTrigger>
       <SheetFrame title={t("companies.add")}>
         <form onSubmit={onSubmit} className="flex flex-col gap-4">
           <Field className="flex flex-col gap-2">

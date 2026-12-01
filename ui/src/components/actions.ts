@@ -6,8 +6,8 @@ import type { MessageKey } from "../messages/en.ts";
 // Two weights of action, so a view's one filled button stands out from everything else it offers.
 const ACTION = "inline-flex items-center justify-center gap-2 text-center text-balance data-pending:opacity-70 pressable";
 // Capsules belong to the floating bars; actions in content take the modest control corner.
-// The one filled action per view; a phone gives it the taller target.
-export const PRIMARY = `${ACTION} min-h-13 rounded-control bg-accent-solid px-6 py-2 text-body font-semibold text-on-accent hover:opacity-85 md:min-h-12`;
+// The one filled action per view.
+export const PRIMARY = `${ACTION} min-h-12 rounded-control bg-accent-solid px-6 py-2 text-body font-semibold text-on-accent hover:opacity-85`;
 // Every secondary action in content (a card's Fix link, Try again or Follow, Suggest, a toast's Undo): outlined with the
 // hairline, so a view keeps its one fill and the fill grey stays for hover, the selected tab and monogram tiles.
 export const OUTLINE = `${ACTION} min-h-11 rounded-control border border-border px-4 text-meta font-semibold text-text hover:bg-hover`;

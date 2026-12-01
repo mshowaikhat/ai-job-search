@@ -19,7 +19,6 @@ const solids = SOLID.map((bg) => [bg]);
 // The bars float over the page ground and over list surfaces.
 const glass = [["glass", "bg"], ["glass", "surface"]];
 const lens = glass.map((g) => ["lens", ...g]);
-const tabbar = [["glass-tabbar", "bg"], ["glass-tabbar", "surface"]];
 
 export const PAIRS: readonly Pair[] = [
   // Hover tints are translucent, so they are measured over what they sit on: the page, a card, the bar.
@@ -35,9 +34,7 @@ export const PAIRS: readonly Pair[] = [
   // An Inbox row's band word on the selected row's fill and under a row's hover tint.
   ...["save-text", "attention-text"].flatMap((fg) => text(fg, ["fill"], ["hover", "surface"])),
   ...["border-strong", "focus"].flatMap((fg) => edge(fg, ...solids)),
-  // The phone tab bar's thinner glass, with its sheen at full strength, over the page and over a list row.
-  ...["text", "accent-text"].flatMap((fg) => text(fg, ...tabbar, ...tabbar.map((g) => ["glass-sheen", ...g]))),
-  ...edge("focus", ...glass, ...lens, ...tabbar),
+  ...edge("focus", ...glass, ...lens),
   ...edge("accent-solid", ["bg"], ["surface"]),
   ...STATUS.flatMap((s) => edge(`${s}-solid`, ["surface"])),
 ];

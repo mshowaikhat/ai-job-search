@@ -105,7 +105,7 @@ function ChooseAi({ label }: { label: string }) {
   const [open, setOpen] = useState(false);
   const name = (text: string) => <bdi className="font-semibold">{text}</bdi>;
   return (
-    <Dialog open={open} onOpenChange={setOpen} presentation="auto">
+    <Dialog open={open} onOpenChange={setOpen} presentation="dialog">
       <DialogTrigger data-row data-action="choose-ai" className={OUTLINE}>
         {label}
       </DialogTrigger>

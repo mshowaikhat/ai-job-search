@@ -19,7 +19,8 @@ const LANGS = ["en", "ar"] as const;
 const THEMES = ["light", "dark"] as const;
 const VIEWPORTS = [
   { width: 1440, height: 900 },
-  { width: 390, height: 844 },
+  // A half-screen snapped window: the narrowest the desktop app is designed for.
+  { width: 720, height: 900 },
 ] as const;
 const TIMEOUT_MS = 60_000;
 // The screen whose "Add a company" button opens the one sheet. Besides its scenarios it is shot with its suggestions
@@ -28,16 +29,8 @@ const TIMEOUT_MS = 60_000;
 const SHEET_SCREEN = "companies";
 const EXTRA_SHOTS = [
   "companies-normal-suggested", "flow-company-menu", "flow-sheet-companies", "companies-large-scrolled", "flow-refresh-inbox", "flow-refresh-popover",
-  "inbox-large-scrolled", "flow-skip-sheet", "flow-swipe", "flow-scoring-running", "flow-scoring-not-chosen",
+  "inbox-large-scrolled", "flow-skip-sheet", "flow-scoring-running", "flow-scoring-not-chosen",
 ];
-// A touch drag halfway across the second Inbox row toward the inline end (save), held there.
-const SWIPE_JS = `JSON.stringify((() => { const s = document.querySelectorAll("[data-swipe-surface]")[1]; const r = s.getBoundingClientRect();
-  const fire = (type, x) => s.dispatchEvent(new PointerEvent(type, { pointerType: "touch", pointerId: 7, isPrimary: true, bubbles: true, clientX: x, clientY: r.top + r.height / 2 }));
-  const x0 = r.left + r.width / 2; const sign = document.documentElement.dir === "rtl" ? -1 : 1;
-  fire("pointerdown", x0); for (let i = 1; i <= 8; i++) fire("pointermove", x0 + sign * i * 18);
-  return { reveal: s.parentElement.dataset.reveal ?? null, moved: s.style.transform !== "" }; })())`;
-const UNSWIPE_JS = `JSON.stringify((() => { const s = document.querySelectorAll("[data-swipe-surface]")[1];
-  s.dispatchEvent(new PointerEvent("pointercancel", { pointerType: "touch", pointerId: 7, bubbles: true })); return s.parentElement.dataset.reveal ?? null; })())`;
 const SKIP_JS = `JSON.stringify({ submit: !!document.querySelector("[data-action=skip-submit]")?.matches("[data-disabled], :disabled"), presentation: document.querySelector("[data-slot=dialog-content]")?.dataset.presentation })`;
 const SCORING_JS = `JSON.stringify({ state: document.querySelector("[data-slot=scoring-status]")?.dataset.state ?? null, text: document.querySelector("[data-slot=scoring-status]")?.textContent ?? "" })`;
 const SLEEP_JS = (ms: number) => `new Promise((r) => setTimeout(r, ${ms})).then(() => '1')`;
@@ -47,8 +40,7 @@ const SETTLED_JS = "new Promise((r) => requestAnimationFrame(() => requestAnimat
 // [horizontal centre offset, vertical centre offset, gap below] of the open dialog, in px.
 const PLACED_JS = `JSON.stringify((() => { const d = document.querySelector("[data-slot=dialog-content]"); const r = d.getBoundingClientRect();
   return { presentation: d.dataset.presentation, offset: [Math.round(r.left + r.width / 2 - innerWidth / 2), Math.round(r.top + r.height / 2 - innerHeight / 2), Math.round(innerHeight - r.bottom)] }; })())`;
-// What is on top at the middle of the floating bar while the sheet is open: the scrim (or, on a phone, the sheet
-// resting over the tab bar), or what shows through.
+// What is on top at the middle of the floating bar while the sheet is open: the scrim, or what shows through.
 const SCRIM_JS = `JSON.stringify((() => { const r = document.querySelector("nav[data-surface=bar]").getBoundingClientRect();
   const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
   return top?.closest(".dialog-backdrop, [data-slot=dialog-content]") ? "scrim" : (top?.tagName.toLowerCase() ?? "nothing") + "." + String(top?.className ?? "").slice(0, 40); })())`;
@@ -92,15 +84,6 @@ const NOISE_JS = `JSON.stringify((() => { const all = document.querySelectorAll(
   const bar = document.querySelector('nav[data-surface="bar"][data-edge="top"]')?.getBoundingClientRect();
   const need = bar ? Math.round((bar.bottom + bar.height - c.getBoundingClientRect().top) * ratio) : 0;
   return { count: all.length, hidden: c.getAttribute("aria-hidden") === "true", inked: any(need, Math.min(Math.round(300 * ratio), c.height - need)), clear: !any(0, Math.min(need, c.height)) }; })())`;
-// The phone tab bar as Liquid Glass: a see-through tint (rows show through, blurred and saturated), an inner light edge,
-// no heavy lift; and with rows actually under it when the list is scrolled. `alpha` is its tint's opacity.
-const TABBAR_JS = `JSON.stringify((() => { const n = document.querySelector('nav[data-surface="bar"][data-edge="bottom"]'); if (!n) return null;
-  const cs = getComputedStyle(n); const bf = cs.backdropFilter || cs.getPropertyValue("-webkit-backdrop-filter");
-  const a = cs.backgroundColor.match(/\\/\\s*([\\d.]+)\\s*\\)$/) || cs.backgroundColor.match(/^rgba\\([^,]+,[^,]+,[^,]+,\\s*([\\d.]+)\\)$/);
-  const alpha = a ? parseFloat(a[1]) : 1;
-  const lifts = cs.boxShadow.split(/,(?![^(]*\\))/).filter((s) => !/inset/.test(s)).map((s) => (s.match(/(-?[\\d.]+)px/g) || []).map(parseFloat)[2] || 0);
-  const r = n.getBoundingClientRect(); const under = document.elementsFromPoint(r.left + r.width / 2, r.top + 4).some((e) => e.closest("[data-swipe-surface]"));
-  return { blur: /blur\\(/.test(bf), saturate: /saturate\\(/.test(bf), alpha, edge: /inset/.test(cs.boxShadow), lift: Math.max(0, ...lifts), under }; })())`;
 const MENU_ITEMS_JS =`JSON.stringify(document.querySelectorAll('[data-surface="menu"] [role="menuitem"]').length)`;
 const SOURCES_JS = `JSON.stringify([...document.querySelectorAll("[data-slot=refresh-sources] [data-state]")].map((e) => e.dataset.state))`;
 const SOLID_JS = `JSON.stringify([...document.body.querySelectorAll("*")]
@@ -165,21 +148,19 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
   const problems: Problem[] = [];
   let shots = 0;
   let media: MediaEmulator | undefined;
-  const phone = viewport.width < 768;
   try {
     await ab("open", `${base}/?lang=${lang}`);
     await ab("set", "viewport", String(viewport.width), String(viewport.height));
     media = await mediaEmulator(String((await ab("get", "cdp-url")).cdpUrl), base);
-    if (phone) await media.touch();
 
-    // Settings sits in the top bar on wide screens and is a glass button beside the title on phones; the language lives only there.
+    // Every section, Settings included, sits in the top bar at every width; the language lives only in Settings.
     await ab("open", `${base}/?lang=${lang}`);
     const layout = await evalJson<{ tabs: string[]; top: string[] }>(ab, LAYOUT_JS);
-    const want = phone ? { tabs: ["/", "/tracker", "/companies", "/less"], top: ["/settings"] } : { tabs: SCREENS.map((s) => s.path), top: [] };
+    const want = { tabs: SCREENS.map((s) => s.path), top: [] };
     if (JSON.stringify(layout) !== JSON.stringify(want)) {
       problems.push({ where: `${lang} ${viewport.width}`, rule: "layout", detail: `nav and top bar gave ${JSON.stringify(layout)}; expected ${JSON.stringify(want)}` });
     }
-    await ab("click", phone ? 'header a[href="/settings"]' : 'nav a[href="/settings"]');
+    await ab("click", 'nav a[href="/settings"]');
     await ab("wait", 'main[data-screen="settings"]');
 
     const flip = lang === "en" ? { lang: "ar", dir: "rtl" } : { lang: "en", dir: "ltr" };
@@ -229,9 +210,8 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           {
             const shown = await evalJson<{ inBar: boolean; underTitle: boolean; lines: number; boxed: boolean; next: string | null }[]>(ab, STATUS_JS);
             const want = wantStatus(screen.id, scenario, viewport.width);
-            // One line in the bar and under a tablet's title. A phone is too narrow for the last check, the next and a
-            // failure side by side, so there the failure may take a second line.
-            const maxLines = phone ? 2 : 1;
+            // One line, in the bar and under the title of a half-screen window alike.
+            const maxLines = 1;
             const ok = want
               ? shown.length === 1 && shown[0]!.inBar === want.inBar && shown[0]!.underTitle === want.underTitle && shown[0]!.lines <= maxLines && !shown[0]!.boxed
               : shown.length === 0;
@@ -239,14 +219,6 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             if (want && HAS_NEXT.has(scenario) && !shown[0]?.next) {
               problems.push({ where: name, rule: "next-check", detail: `the status gave ${JSON.stringify(shown)}; expected the next check as its own fact after the last` });
             }
-          }
-          if (phone && screen.id === "settings") {
-            // On a phone, Settings leads with the way back, and offers no Settings button on Settings itself.
-            const { top } = await evalJson<{ top: string[] }>(ab, LAYOUT_JS);
-            if (top.includes("/settings") || top.length !== 1) problems.push({ where: name, rule: "settings-back", detail: `the Settings header links to ${JSON.stringify(top)}; expected one way back` });
-            // The way back points toward the start edge: right in Arabic.
-            const flipped = await evalJson<boolean>(ab, `JSON.stringify(getComputedStyle(document.querySelector("header a svg")).transform.startsWith("matrix(-1"))`);
-            if (flipped !== (lang === "ar")) problems.push({ where: name, rule: "settings-back", detail: `the back chevron is ${flipped ? "" : "not "}mirrored in ${lang}` });
           }
           {
             // Only Companies has the noise art, drawn (not blank) and hidden from assistive technology.
@@ -280,14 +252,13 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             shots++;
             await ab("press", "Escape");
             const sheet = `flow-sheet-${screen.id}-${lang}-${theme}-${viewport.width}`;
-            await ab("click", `${phone ? "header" : "nav"} [data-action="add-company"]`);
+            await ab("click", 'nav [data-action="add-company"]');
             await ab("wait", '[data-surface="sheet"]');
             await evalJson(ab, SETTLED_JS);
             const shown = await evalJson<{ presentation?: string; offset: number[] }>(ab, PLACED_JS);
-            if (shown.presentation !== (phone ? "sheet" : "dialog")) problems.push({ where: sheet, rule: "sheet", detail: `presented as ${shown.presentation}` });
-            // A dialog sits in the middle of the window; a sheet spans its width and rests on its bottom edge.
-            const off = phone ? [shown.offset[0], shown.offset[2]] : [shown.offset[0], shown.offset[1]];
-            if (off.some((d) => Math.abs(d!) > 2)) problems.push({ where: sheet, rule: "sheet-placement", detail: `off by ${JSON.stringify(shown.offset)} px` });
+            if (shown.presentation !== "dialog") problems.push({ where: sheet, rule: "sheet", detail: `presented as ${shown.presentation}` });
+            // A dialog sits in the middle of the window.
+            if ([shown.offset[0], shown.offset[1]].some((d) => Math.abs(d!) > 2)) problems.push({ where: sheet, rule: "sheet-placement", detail: `off by ${JSON.stringify(shown.offset)} px` });
             // Nothing typed yet: the field shows an example in the page's direction (an Arabic example holding a Latin
             // link scrambles in a left-to-right field), and Add is unavailable.
             const form = await evalJson<{ placeholder: string; dir: string; disabled: boolean }>(
@@ -310,12 +281,6 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             await ab("eval", "window.scrollTo(0, Math.round(document.documentElement.scrollHeight / 3))");
             await evalJson(ab, SETTLED_JS);
             problems.push(...(await checkPage(ab, scrolled)));
-            if (phone) {
-              const bar = await evalJson<{ blur: boolean; saturate: boolean; alpha: number; edge: boolean; lift: number; under: boolean } | null>(ab, TABBAR_JS);
-              if (!bar || !bar.blur || !bar.saturate || bar.alpha > 0.5 || !bar.edge || bar.lift > 4 || !bar.under) {
-                problems.push({ where: scrolled, rule: "tabbar-glass", detail: `gave ${JSON.stringify(bar)}; expected rows under a blurred, saturated tint of at most 50% with an inner edge and a lift of 4px or less` });
-              }
-            }
             await ab("screenshot", join(SHOTS_DIR, `${scrolled}.png`));
             shots++;
           }
@@ -323,29 +288,21 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             // Skip asks why: the reasons, a note, and a Skip button that waits for a reason.
             const skip = `flow-skip-sheet-${lang}-${theme}-${viewport.width}`;
             // Triage keys act only while focus is in the Inbox, so focus the first row first.
-            await ab("eval", "document.querySelector('[data-swipe-surface]').focus({ preventScroll: true })");
+            await ab("eval", "document.querySelector('[data-row-button]').focus({ preventScroll: true })");
             await ab("press", "x");
             await ab("wait", "[data-slot=skip-sheet]");
             await evalJson(ab, SETTLED_JS);
             const before = await evalJson<{ submit: boolean; presentation?: string }>(ab, SKIP_JS);
             await ab("click", "[data-slot=skip-sheet] [data-slot=checkbox]");
             const after = await evalJson<{ submit: boolean }>(ab, SKIP_JS);
-            if (!before.submit || after.submit || before.presentation !== (phone ? "sheet" : "dialog")) {
-              problems.push({ where: skip, rule: "skip-sheet", detail: `gave ${JSON.stringify({ before, after })}; expected Skip unavailable until a reason is picked, as a ${phone ? "sheet" : "dialog"}` });
+            if (!before.submit || after.submit || before.presentation !== "dialog") {
+              problems.push({ where: skip, rule: "skip-sheet", detail: `gave ${JSON.stringify({ before, after })}; expected Skip unavailable until a reason is picked, as a dialog` });
             }
             problems.push(...(await checkPage(ab, skip)));
             await ab("screenshot", join(SHOTS_DIR, `${skip}.png`));
             shots++;
             await ab("press", "Escape");
             await evalJson(ab, SETTLED_JS);
-            // A touch drag uncovers Save behind the row, toward the inline end; let go short, it goes back.
-            const swipe = `flow-swipe-${lang}-${theme}-${viewport.width}`;
-            const held = await evalJson<{ reveal: string | null; moved: boolean }>(ab, SWIPE_JS);
-            if (held.reveal !== "save" || !held.moved) problems.push({ where: swipe, rule: "swipe", detail: `a drag toward the inline end gave ${JSON.stringify(held)}; expected the row moved with Save uncovered` });
-            problems.push(...(await checkPage(ab, swipe)));
-            await ab("screenshot", join(SHOTS_DIR, `${swipe}.png`));
-            shots++;
-            if ((await evalJson<string | null>(ab, UNSWIPE_JS)) !== null) problems.push({ where: swipe, rule: "swipe", detail: "a cancelled drag left Save uncovered" });
           }
           if (screen.id === SHEET_SCREEN && scenario === "large") {
             // Long names listed and suggested, scrolled so rows pass under the floating bars and their blur.
@@ -365,7 +322,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       const refreshing = `flow-refresh-inbox-${lang}-${theme}-${viewport.width}`;
       await ab("open", `${servers.refreshing}/?lang=${lang}`);
       await ab("wait", "main h2");
-      await ab("click", `${phone ? "header" : "nav"} [data-action="refresh"]`);
+      await ab("click", 'nav [data-action="refresh"]');
       await evalJson(ab, SLEEP_JS(800));
       await evalJson(ab, SETTLED_JS);
       problems.push(...(await checkPage(ab, refreshing)));
@@ -406,7 +363,8 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       const sources = `flow-refresh-popover-${lang}-${theme}-${viewport.width}`;
       await ab("open", `${servers.refreshing}/companies?lang=${lang}`);
       await ab("wait", '[data-health="checking"]');
-      await ab("click", `${phone ? "header" : "nav"} [data-action="refresh-sources"]`);
+      // The status sits in the bar from 1200px and under the title below that.
+      await ab("click", `${viewport.width >= STATUS_BAR_PX ? "nav" : "header"} [data-action="refresh-sources"]`);
       await ab("wait", '[data-slot="refresh-sources"] li');
       await evalJson(ab, SETTLED_JS);
       const states = await evalJson<string[]>(ab, SOURCES_JS);
@@ -423,11 +381,6 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       await evalJson(ab, SETTLED_JS);
       for (const left of await evalJson<string[]>(ab, SOLID_JS)) {
         problems.push({ where: `${path} ${lang} ${viewport.width} reduced-transparency`, rule: "glass-not-solid", detail: left });
-      }
-      // The phone tab bar's own thin glass turns into a solid surface too.
-      const bar = phone ? await evalJson<{ alpha: number } | null>(ab, TABBAR_JS) : null;
-      if (phone && (!bar || bar.alpha < 1)) {
-        problems.push({ where: `${path} ${lang} ${viewport.width} reduced-transparency`, rule: "glass-not-solid", detail: `the tab bar gave ${JSON.stringify(bar)}; expected an opaque surface` });
       }
     }
   } catch (e) {

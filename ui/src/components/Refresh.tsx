@@ -6,7 +6,6 @@ import { formatDayAhead, formatNumber, formatRelative, formatTime, type Lang } f
 import { useLang } from "../lib/i18n.tsx";
 import type { MessageKey } from "../messages/en.ts";
 import { BAR, PRIMARY, useAct } from "./actions.ts";
-import { GlassIconButton } from "./glass.tsx";
 import { Icon } from "./icons.tsx";
 
 type SourceState = "waiting" | "working" | "done" | "failed";
@@ -207,22 +206,15 @@ export function SpinningIcon({ size }: { size: number }) {
   );
 }
 
-// One refresh control per layout, always in the same place: in the bar from md up, a glass button beside the title
-// on a phone. A first check that has never run is also the Inbox's own next step, so that screen offers it filled.
-// While a check runs, from here or from anywhere else, the button keeps its label and its icon turns.
+// One refresh control, always in the same place in the bar. A first check that has never run is also the Inbox's own
+// next step, so that screen offers it filled. While a check runs, from here or from anywhere else, the button keeps
+// its label and its icon turns.
 // In the bar, Refresh, whose arrow reads on its own, gives up its word below 100rem on every screen alike, so the bar
 // keeps room for the status and for Add a company; its word stays its accessible name and its target stays 48px.
-export function RefreshButton({ look, running = false }: { look: "primary" | "bar" | "glass"; running?: boolean }) {
+export function RefreshButton({ look, running = false }: { look: "primary" | "bar"; running?: boolean }) {
   const { t } = useLang();
   const act = useAct();
   const working = running ? "" : undefined;
-  if (look === "glass") {
-    return (
-      <GlassIconButton label={t("inbox.refresh")} pending={t("action.pending")} action="refresh" working={running} onClick={() => act(runRefresh)}>
-        <SpinningIcon size={22} />
-      </GlassIconButton>
-    );
-  }
   return (
     <Button
       data-action="refresh"

@@ -1,5 +1,5 @@
-// The Inbox's triage rules, free of React and the DOM so tests can hold them: what a key does, where a swipe lands,
-// and how a list of jobs splits into the latest check's and the rest.
+// The Inbox's triage rules, free of React and the DOM so tests can hold them: what a key does, and how a list of
+// jobs splits into the latest check's and the rest.
 import type { InboxJob } from "./api.ts";
 
 export type Triage = "save" | "skip";
@@ -29,24 +29,6 @@ export function keyAction(e: KeyLike): KeyAction | null {
   // Enter on a button or link already presses it.
   if (action === "open" && el?.closest("a[href], button")) return null;
   return action;
-}
-
-// A swipe's outcome. `dx` is the travel in px and `vx` the release speed in px/ms, both physical (positive is
-// rightward); `dir` turns them into reading direction, where save is toward the inline end. It lands past 40% of the
-// row's width, or with a flick in one direction that already travelled a little.
-export function swipeOutcome(dx: number, vx: number, width: number, dir: "ltr" | "rtl"): Triage | null {
-  const sign = dir === "rtl" ? -1 : 1;
-  const travel = dx * sign;
-  const speed = vx * sign;
-  const flick = Math.abs(speed) > 0.5 && Math.abs(travel) > 24 && Math.sign(speed) === Math.sign(travel);
-  if (Math.abs(travel) < width * 0.4 && !flick) return null;
-  return travel > 0 ? "save" : "skip";
-}
-
-// Past the row's edge a drag moves a fifth as far: there is nothing further, and it says so.
-export function rubberBand(dx: number, limit: number): number {
-  const over = Math.abs(dx) - limit;
-  return over <= 0 ? dx : Math.sign(dx) * (limit + over * 0.2);
 }
 
 export function groups(jobs: readonly InboxJob[]): { fresh: InboxJob[]; earlier: InboxJob[] } {

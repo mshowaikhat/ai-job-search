@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui-sdk/react/button";
 import { Checkbox, CheckboxGroup, CheckboxIndicator } from "@ui-sdk/react/checkbox";
@@ -11,9 +11,8 @@ import {
 } from "../lib/api.ts";
 import { currencySymbol, formatDayAgo, formatNumber } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
-import { useMedia } from "../lib/media.ts";
-import { closeGap, comeBack, leave, settle, snapshot } from "../lib/motion.ts";
-import { groups, keyAction, nextAfter, rubberBand, swipeOutcome, type Triage } from "../lib/triage.ts";
+import { closeGap, leave, snapshot } from "../lib/motion.ts";
+import { groups, keyAction, nextAfter, type Triage } from "../lib/triage.ts";
 import type { MessageKey } from "../messages/en.ts";
 import { OUTLINE, PRIMARY, toaster, useAct } from "./actions.ts";
 import { Icon } from "./icons.tsx";
@@ -27,11 +26,10 @@ const BAND_TONE: Record<Band, string> = { strong: "text-save-text", worth_a_look
 const REASONS: readonly SkipReason[] = ["salary", "location", "seniority", "company", "role_type", "other"];
 // A job shown this long in the detail pane counts as opened.
 const SEEN_AFTER_MS = 1000;
-const WIDE = "(min-width: 56.25rem)";
 
-// How a triage was asked for: a key acts at once (DESIGN §2: 100+/day keyboard actions do not animate); a press or a
-// swipe lets the row leave, a swipe from where the finger let go and at its speed.
-type How = { by: "key" } | { by: "press" } | { by: "swipe"; from: number; speed: number };
+// How a triage was asked for: a key acts at once (DESIGN §2: 100+/day keyboard actions do not animate); a press lets
+// the row leave.
+type How = { by: "key" } | { by: "press" };
 
 const escape = (id: string) => (typeof CSS !== "undefined" ? CSS.escape(id) : id);
 
@@ -46,18 +44,15 @@ export function InboxList({ status, empty }: { status: Status; empty: ReactNode 
 
 function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
   const { t, dir, lang } = useLang();
-  const wide = useMedia(WIDE);
   const queries = useQueryClient();
   const act = useAct();
   const listRef = useRef<HTMLDivElement>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
   const [skipping, setSkipping] = useState<{ job: InboxJob; how: How } | null>(null);
   const returnTo = useRef<string | null>(null);
-  const selected = jobs.find((j) => j.id === selectedId) ?? (wide ? jobs[0] : undefined);
-  const opened = jobs.find((j) => j.id === openId);
-  // Only a job the user picked counts: the one the wide layout shows by itself on arrival stays new.
-  const shown = wide ? (selectedId ? selected : undefined) : opened;
+  const selected = jobs.find((j) => j.id === selectedId) ?? jobs[0];
+  // Only a job the user picked counts: the one the pane shows by itself on arrival stays new.
+  const shown = selectedId ? selected : undefined;
   // Jobs on their way out, so a second press during the exit does not save or skip them again.
   const leaving = useRef(new Set<string>());
 
@@ -70,7 +65,7 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
 
   const rowOf = (id: string) => listRef.current?.querySelector<HTMLElement>(`[data-job="${escape(id)}"]`) ?? null;
   const focusRow = (id: string | null) => {
-    if (id && listRef.current?.contains(document.activeElement)) rowOf(id)?.querySelector<HTMLElement>("[data-swipe-surface]")?.focus();
+    if (id && listRef.current?.contains(document.activeElement)) rowOf(id)?.querySelector<HTMLElement>("[data-row-button]")?.focus();
   };
   const select = (id: string | null) => {
     setSelectedId(id);
@@ -79,7 +74,7 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
   };
 
   // Takes the job out of the list (and the Inbox count) for the server to confirm; a failure puts it back. After a
-  // press or a swipe, a group header that goes with its last row lets the rows below close up too.
+  // press, a group header that goes with its last row lets the rows below close up too.
   const commit = async (job: InboxJob, change: Parameters<typeof setJobStatus>[1], said: MessageKey, how: How) => {
     const next = nextAfter(jobs, job.id);
     const before = how.by === "key" ? null : snapshot(listRef.current);
@@ -103,12 +98,12 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
     });
   };
 
-  // The row leaves first when a press or a swipe asked, with the rows below closing its gap as it goes.
+  // The row leaves first when a press asked, with the rows below closing its gap as it goes.
   const exit = async (job: InboxJob, toward: Triage, how: How) => {
     const row = rowOf(job.id);
     if (!row || how.by === "key") return;
     const before = snapshot(listRef.current);
-    const going = leave(row, toward, dir, how.by === "swipe" ? how.from : 0, how.by === "swipe" ? how.speed : 0);
+    const going = leave(row, toward, dir);
     closeGap(listRef.current, before);
     await going;
   };
@@ -116,17 +111,14 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
   const save = async (job: InboxJob, how: How) => {
     if (leaving.current.has(job.id)) return;
     leaving.current.add(job.id);
-    setOpenId(null);
     await exit(job, "save", how);
     await commit(job, { status: "saved" }, "inbox.saved", how);
   };
 
-  // Skipping asks why first. A swiped row has already left and waits outside for the answer.
+  // Skipping asks why first.
   const askSkip = (job: InboxJob, how: How) => {
     if (leaving.current.has(job.id)) return;
     leaving.current.add(job.id);
-    setOpenId(null);
-    if (how.by === "swipe") void exit(job, "skip", how);
     returnTo.current = job.id;
     setSkipping({ job, how });
   };
@@ -140,12 +132,6 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
   };
   const keepJob = () => {
     if (skipping) leaving.current.delete(skipping.job.id);
-    if (skipping?.how.by === "swipe") {
-      const row = rowOf(skipping.job.id);
-      const before = snapshot(listRef.current);
-      if (row) comeBack(row, dir);
-      closeGap(listRef.current, before);
-    }
     setSkipping(null);
   };
 
@@ -154,11 +140,11 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
   // here (WCAG 2.1.4).
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const action = keyAction(e.nativeEvent);
-    if (!action || skipping || openId) return;
+    if (!action || skipping) return;
     const inList = listRef.current?.contains(e.target as Node) ?? false;
     if (e.code.startsWith("Arrow") && !inList) return;
     const rowId = inList ? (e.target as Element).closest<HTMLElement>("li[data-job]")?.dataset.job : undefined;
-    const current = jobs.find((j) => j.id === rowId) ?? (wide ? selected : undefined);
+    const current = jobs.find((j) => j.id === rowId) ?? selected;
     if (!current) return;
     const i = jobs.indexOf(current);
     e.preventDefault();
@@ -166,7 +152,7 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
     else if (action === "previous") select(jobs[Math.max(0, i - 1)]!.id);
     else if (action === "save") void save(current, { by: "key" });
     else if (action === "skip") askSkip(current, { by: "key" });
-    else if (!wide) setOpenId(current.id);
+    else select(current.id);
   };
 
   const { fresh, earlier } = groups(jobs);
@@ -176,10 +162,9 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
       <JobRow
         key={job.id}
         job={job}
-        selected={wide && job.id === selected?.id}
+        selected={job.id === selected?.id}
         focusable={job.id === focusable}
-        onOpen={() => (wide ? select(job.id) : setOpenId(job.id))}
-        onSwipe={(outcome, from, speed) => (outcome === "save" ? void save(job, { by: "swipe", from, speed }) : askSkip(job, { by: "swipe", from, speed }))}
+        onOpen={() => select(job.id)}
       />
     ));
   const list = (
@@ -207,36 +192,23 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
     onSkip: () => askSkip(job, { by: "press" }),
   });
   // Where focus lands when the sheet closes: the next row once the job is skipped, its own row when it is kept.
-  const surfaceOf = () => rowOf(returnTo.current ?? "")?.querySelector<HTMLElement>("[data-swipe-surface]") ?? null;
+  const surfaceOf = () => rowOf(returnTo.current ?? "")?.querySelector<HTMLElement>("[data-row-button]") ?? null;
 
   return (
     <div data-slot="inbox" onKeyDown={onKeyDown} className="flex flex-col gap-4">
       <ScoringLine scoring={status.scoring} />
-      {wide ? (
-        <Split
-          list={list}
-          handle={
-            <ResizableHandle
-              aria-label={t("inbox.resize")}
-              className="group/handle sticky top-28 flex w-11 shrink-0 cursor-col-resize justify-center self-stretch outline-none"
-            >
-              <span aria-hidden="true" className="h-full w-px bg-border group-hover/handle:bg-border-strong group-focus-visible/handle:w-0.5 group-focus-visible/handle:bg-focus" />
-            </ResizableHandle>
-          }
-          detail={selected && <JobDetail key={selected.id} job={selected} {...actions(selected)} />}
-        />
-      ) : (
-        list
-      )}
-      {!wide && (
-        <Dialog open={!!opened} onOpenChange={(open) => !open && setOpenId(null)} presentation="auto">
-          {opened && (
-            <SheetFrame title={opened.title}>
-              <JobDetail job={opened} inSheet {...actions(opened)} />
-            </SheetFrame>
-          )}
-        </Dialog>
-      )}
+      <Split
+        list={list}
+        handle={
+          <ResizableHandle
+            aria-label={t("inbox.resize")}
+            className="group/handle sticky top-28 flex w-11 shrink-0 cursor-col-resize justify-center self-stretch outline-none"
+          >
+            <span aria-hidden="true" className="h-full w-px bg-border group-hover/handle:bg-border-strong group-focus-visible/handle:w-0.5 group-focus-visible/handle:bg-focus" />
+          </ResizableHandle>
+        }
+        detail={selected && <JobDetail key={selected.id} job={selected} {...actions(selected)} />}
+      />
       <SkipSheet job={skipping?.job ?? null} onSkip={skipJob} onKeep={keepJob} finalFocus={surfaceOf} />
     </div>
   );
@@ -263,105 +235,23 @@ function pay(job: InboxJob, t: (key: MessageKey) => string, lang: "en" | "ar"): 
   return { text, own: false };
 }
 
-// A touch drag along the row: it follows the finger, past 40% or with a flick it lands (save toward the inline end,
-// skip toward the inline start), and short of that it springs back. Vertical drags stay the page's scroll.
-function useSwipe(onLand: (outcome: Triage, from: number, speed: number) => void) {
-  const { dir } = useLang();
-  const dragged = useRef(false);
-  const onPointerDown = (e: ReactPointerEvent<HTMLElement>) => {
-    if (e.pointerType !== "touch") return;
-    const surface = e.currentTarget;
-    const row = surface.parentElement!;
-    const width = surface.getBoundingClientRect().width;
-    // A finger that lands on a row still springing back catches it where it is, and drags on from there.
-    const caught = new DOMMatrixReadOnly(getComputedStyle(surface).transform === "none" ? undefined : getComputedStyle(surface).transform).m41;
-    for (const a of surface.getAnimations()) a.cancel();
-    surface.style.transform = caught ? `translateX(${caught}px)` : "";
-    const x0 = e.clientX - caught;
-    const y0 = e.clientY;
-    let along: boolean | null = null;
-    let x = caught;
-    const samples: [number, number][] = [[e.timeStamp, e.clientX]];
-    dragged.current = false;
-    const move = (ev: PointerEvent) => {
-      const dx = ev.clientX - x0;
-      if (along === null) {
-        if (Math.hypot(dx, ev.clientY - y0) < 8) return;
-        along = Math.abs(dx) > Math.abs(ev.clientY - y0);
-        if (!along) {
-          end();
-          return caught && settle(surface, caught);
-        }
-        // A pointer the page made up (tests, automation) cannot be captured; a real one can.
-        try {
-          surface.setPointerCapture(ev.pointerId);
-        } catch {}
-        dragged.current = true;
-      }
-      x = rubberBand(dx, width);
-      surface.style.transform = `translateX(${x}px)`;
-      row.dataset.reveal = (dir === "rtl" ? -x : x) > 0 ? "save" : "skip";
-      samples.push([ev.timeStamp, ev.clientX]);
-      if (samples.length > 6) samples.shift();
-    };
-    const up = (ev: PointerEvent) => {
-      end();
-      if (!along) return caught && settle(surface, caught);
-      const [t0, xa] = samples.find(([at]) => ev.timeStamp - at < 100) ?? samples[0]!;
-      const vx = ev.timeStamp > t0 ? (ev.clientX - xa) / (ev.timeStamp - t0) : 0;
-      const outcome = ev.type === "pointerup" ? swipeOutcome(x, vx, width, dir) : null;
-      if (outcome) return onLand(outcome, x, Math.abs(vx));
-      delete row.dataset.reveal;
-      settle(surface, x, vx);
-    };
-    const end = () => {
-      surface.removeEventListener("pointermove", move);
-      surface.removeEventListener("pointerup", up);
-      surface.removeEventListener("pointercancel", up);
-    };
-    surface.addEventListener("pointermove", move);
-    surface.addEventListener("pointerup", up);
-    surface.addEventListener("pointercancel", up);
-  };
-  // The click that ends a drag is not a tap.
-  const onClickCapture = (e: { preventDefault(): void; stopPropagation(): void }) => {
-    if (!dragged.current) return;
-    dragged.current = false;
-    e.preventDefault();
-    e.stopPropagation();
-  };
-  return { onPointerDown, onClickCapture };
-}
-
 // One job: the title, then who and where, then when and the pay, and its band word at the inline end. A job not
-// opened yet carries a dot and a heavier title. Behind it, the action a swipe would take shows as it uncovers.
-function JobRow({ job, selected, focusable, onOpen, onSwipe }: {
-  job: InboxJob;
-  selected: boolean;
-  focusable: boolean;
-  onOpen: () => void;
-  onSwipe: (outcome: Triage, from: number, speed: number) => void;
-}) {
+// opened yet carries a dot and a heavier title.
+function JobRow({ job, selected, focusable, onOpen }: { job: InboxJob; selected: boolean; focusable: boolean; onOpen: () => void }) {
   const { t, lang } = useLang();
-  const swipe = useSwipe(onSwipe);
   const band = job.score?.band;
   const salary = pay(job, t, lang);
   const place = [job.location, job.remote ? t("inbox.remote") : null].filter(Boolean) as string[];
   return (
-    <li data-job={job.id} className="group/row relative overflow-hidden border-border not-last:border-b data-[reveal=save]:bg-save-soft data-[reveal=skip]:bg-fill">
-      <div aria-hidden="true" data-row className="absolute inset-0 flex items-center justify-between px-6 text-meta font-semibold">
-        <span className="invisible text-save-text group-data-[reveal=save]/row:visible">{t("inbox.swipe.save")}</span>
-        <span className="invisible text-text group-data-[reveal=skip]/row:visible">{t("inbox.swipe.skip")}</span>
-      </div>
+    <li data-job={job.id} className="relative overflow-hidden border-border not-last:border-b">
       <button
         type="button"
         data-row
-        data-swipe-surface
+        data-row-button
         tabIndex={focusable ? 0 : -1}
         aria-current={selected ? "true" : undefined}
         onClick={onOpen}
-        {...swipe}
-        className="relative flex min-h-22 w-full touch-pan-y items-center gap-4 bg-surface px-5 py-3.5 text-start outline-offset-[-2px] select-none hover:bg-hover aria-[current=true]:bg-fill forced-colors:aria-[current=true]:outline-2"
+        className="relative flex min-h-22 w-full items-center gap-4 bg-surface px-5 py-3.5 text-start outline-offset-[-2px] select-none hover:bg-hover aria-[current=true]:bg-fill forced-colors:aria-[current=true]:outline-2"
       >
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="flex items-baseline gap-2.5">
@@ -399,7 +289,7 @@ function JobRow({ job, selected, focusable, onOpen, onSwipe }: {
 }
 
 // The job beside the list: what it is, how well it fits and why, the actions, then the posting in its own language.
-function JobDetail({ job, inSheet = false, onSave, onSkip }: { job: InboxJob; inSheet?: boolean; onSave: () => void; onSkip: () => void }) {
+function JobDetail({ job, onSave, onSkip }: { job: InboxJob; onSave: () => void; onSkip: () => void }) {
   const { t, lang } = useLang();
   const detail = useQuery({ queryKey: jobKey(job.id), queryFn: () => getJob(job.id) });
   const score = job.score;
@@ -409,15 +299,13 @@ function JobDetail({ job, inSheet = false, onSave, onSkip }: { job: InboxJob; in
     ...(job.location || job.remote ? [[t("inbox.where"), <bdi key="where">{[job.location, job.remote ? t("inbox.remote") : null].filter(Boolean).join(", ")}</bdi>] as [string, ReactNode]] : []),
   ];
   return (
-    <article aria-labelledby={inSheet ? undefined : "job-title"} data-slot="job-detail" className={`flex flex-col gap-6 ${inSheet ? "" : "max-h-[calc(100dvh-8rem)] overflow-y-auto overscroll-contain pe-2 pb-8"}`}>
+    <article aria-labelledby="job-title" data-slot="job-detail" className="flex max-h-[calc(100dvh-8rem)] flex-col gap-6 overflow-y-auto overscroll-contain pe-2 pb-8">
       <header className="flex flex-col gap-2">
         <p className="text-body text-text-muted">{posted(job, t, lang)}</p>
-        {!inSheet && (
-          // The block keeps the page's direction, so it lines up with the rest; the title inside keeps its own.
-          <h2 id="job-title" className="text-heading font-semibold text-balance break-words">
-            <bdi dir="auto">{job.title}</bdi>
-          </h2>
-        )}
+        {/* The block keeps the page's direction, so it lines up with the rest; the title inside keeps its own. */}
+        <h2 id="job-title" className="text-heading font-semibold text-balance break-words">
+          <bdi dir="auto">{job.title}</bdi>
+        </h2>
         {job.company && (
           <p className="text-body text-text-muted">
             <bdi>{job.company}</bdi>
@@ -439,7 +327,7 @@ function JobDetail({ job, inSheet = false, onSave, onSkip }: { job: InboxJob; in
         <button type="button" data-row data-action="save" onClick={onSave} className={PRIMARY}>
           {t("inbox.save")}
         </button>
-        <button type="button" data-row data-action="skip" onClick={onSkip} className={`${OUTLINE} min-h-13 px-5 md:min-h-12`}>
+        <button type="button" data-row data-action="skip" onClick={onSkip} className={`${OUTLINE} min-h-12 px-5`}>
           {t("inbox.skip")}
         </button>
         <a href={job.url} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-control px-2 text-body font-semibold text-text underline-offset-4 hover:underline">
@@ -512,7 +400,7 @@ function SkipSheet({ job, onSkip, onKeep, finalFocus }: {
     setNote("");
   }, [job?.id]);
   return (
-    <Dialog open={job !== null} onOpenChange={(open) => !open && onKeep()} presentation="auto">
+    <Dialog open={job !== null} onOpenChange={(open) => !open && onKeep()} presentation="dialog">
       <SheetFrame title={t("skip.title")} finalFocus={finalFocus}>
         <form
           data-slot="skip-sheet"
@@ -559,16 +447,16 @@ function SkipSheet({ job, onSkip, onKeep, finalFocus }: {
   );
 }
 
-// The list beside the detail pane on a wide screen, split where the user last left it. The loading skeleton uses the
-// same split, so nothing moves when the jobs arrive.
+// The list beside the detail pane, split where the user last left it. The minimum sizes still fit a half-screen
+// window. The loading skeleton uses the same split, so nothing moves when the jobs arrive.
 function Split({ list, handle, detail }: { list: ReactNode; handle: ReactNode; detail: ReactNode }) {
   return (
     <Resizable autoSaveId="inbox-split" className="flex items-start">
-      <ResizablePanel id="list" defaultSize={46} minSize="22rem" className="min-w-0">
+      <ResizablePanel id="list" defaultSize={46} minSize="18rem" className="min-w-0">
         {list}
       </ResizablePanel>
       {handle}
-      <ResizablePanel id="detail" minSize="24rem" className="sticky top-28 min-w-0 self-start">
+      <ResizablePanel id="detail" minSize="20rem" className="sticky top-28 min-w-0 self-start">
         {detail}
       </ResizablePanel>
     </Resizable>
@@ -578,9 +466,8 @@ function Split({ list, handle, detail }: { list: ReactNode; handle: ReactNode; d
 const BONE = "rounded-full bg-fill";
 
 // Rows at their real height while the list loads: a title bar, two fact lines and a band word at the inline end;
-// on a wide screen beside the outline of a job's detail.
+// beside the outline of a job's detail.
 export function SkeletonJobs() {
-  const wide = useMedia(WIDE);
   // The group's heading first, as the loaded list has, then its rows.
   const list = (
     <div className="flex flex-col gap-2">
@@ -603,36 +490,32 @@ export function SkeletonJobs() {
   );
   return (
     <div aria-hidden="true" data-slot="skeleton" className="late-appear">
-      {wide ? (
-        <Split
-          list={list}
-          handle={
-            <span className="flex w-11 shrink-0 justify-center self-stretch">
-              <span className="h-full w-px bg-border" />
+      <Split
+        list={list}
+        handle={
+          <span className="flex w-11 shrink-0 justify-center self-stretch">
+            <span className="h-full w-px bg-border" />
+          </span>
+        }
+        detail={
+          <span className="flex flex-col gap-6">
+            <span className="flex flex-col gap-3">
+              <span className={`h-3.5 w-24 ${BONE}`} />
+              <span className={`h-6 w-3/5 ${BONE}`} />
+              <span className={`h-3.5 w-32 ${BONE}`} />
             </span>
-          }
-          detail={
-            <span className="flex flex-col gap-6">
-              <span className="flex flex-col gap-3">
-                <span className={`h-3.5 w-24 ${BONE}`} />
-                <span className={`h-6 w-3/5 ${BONE}`} />
-                <span className={`h-3.5 w-32 ${BONE}`} />
-              </span>
-              <span className={`h-6 w-28 ${BONE}`} />
-              <span className="flex gap-3">
-                <span className="h-12 w-24 rounded-control bg-fill" />
-                <span className="h-12 w-28 rounded-control bg-fill" />
-              </span>
-              <span className="flex flex-col gap-2.5 border-y border-border py-4">
-                <span className={`h-3.5 w-20 ${BONE}`} />
-                <span className={`h-3.5 w-40 ${BONE}`} />
-              </span>
+            <span className={`h-6 w-28 ${BONE}`} />
+            <span className="flex gap-3">
+              <span className="h-12 w-24 rounded-control bg-fill" />
+              <span className="h-12 w-28 rounded-control bg-fill" />
             </span>
-          }
-        />
-      ) : (
-        list
-      )}
+            <span className="flex flex-col gap-2.5 border-y border-border py-4">
+              <span className={`h-3.5 w-20 ${BONE}`} />
+              <span className={`h-3.5 w-40 ${BONE}`} />
+            </span>
+          </span>
+        }
+      />
     </div>
   );
 }

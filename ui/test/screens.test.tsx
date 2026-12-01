@@ -147,7 +147,7 @@ for (const lang of ["en", "ar"] as const) {
         job({ title: "Product Analyst", fresh: false }),
       ];
       const html = render("inbox", lang, status({ newJobs: 2, lastRun: { at: new Date().toISOString(), ok: true } }), undefined, jobs);
-      const rows = html.split("data-swipe-surface").slice(1);
+      const rows = html.split("data-row-button").slice(1);
       expect(rows).toHaveLength(2);
       expect(rows[0]).toContain(words(m["inbox.posted"])[0]!);
       expect(rows[1]).toContain(words(m["inbox.found"])[0]!);

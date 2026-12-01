@@ -41,9 +41,6 @@
   --white-a88: oklch(1 0 0 / 0.88);
   --white-a75: oklch(1 0 0 / 0.75);
   --white-a62: oklch(1 0 0 / 0.62);
-  --white-a36: oklch(1 0 0 / 0.36);
-  --white-a40: oklch(1 0 0 / 0.4);
-  --white-a24: oklch(1 0 0 / 0.24);
   --white-a14: oklch(1 0 0 / 0.14);
   --white-a10: oklch(1 0 0 / 0.1);
   --white-a7: oklch(1 0 0 / 0.07);
@@ -57,7 +54,6 @@
   --black-a55: oklch(0 0 0 / 0.55);
   --night-a90: oklch(0.1776 0 0 / 0.9);
   --night-a62: oklch(0.1776 0 0 / 0.62);
-  --night-a32: oklch(0.1776 0 0 / 0.32);
   --page-a50: oklch(0.9851 0 0 / 0.5);
   --black-a45: oklch(0 0 0 / 0.45);
 
@@ -122,13 +118,10 @@
   --color-danger-solid: var(--red-9);
   --color-danger-soft: var(--red-3);
   --color-danger-text: var(--red-11);
-  /* Glass: the bar's tint; the phone tab bar's thinner one with its sheen and specular edge; the sheet's, thick enough
+  /* Glass: the bar's tint; the sheet's, thick enough
      that a bright button behind it does not glow through as a halo; the inner light edge and outer rim, the lens under
      the current tab, and what dims or veils the page. */
   --color-glass: var(--white-a62);
-  --color-glass-tabbar: var(--white-a36);
-  --color-glass-sheen: var(--white-a40);
-  --color-glass-specular: var(--white-a92);
   --color-glass-sheet: var(--white-a88);
   --color-glass-edge: var(--white-a75);
   --color-glass-rim: var(--shade-a8);
@@ -172,18 +165,16 @@
   --radius-group: 12px;
   --radius-sheet: 32px;
 
-  /* md: the bar moves from the bottom to the top. lg: every section shows its label.
-     xl: the last and next check are text in the bar. 2xl: Settings shows its label. */
+  /* Desktop windows only, from a half-screen 720px up. md: Companies takes two columns. lg: every section shows its
+     label. xl: the last and next check are text in the bar. */
   --breakpoint-*: initial;
   --breakpoint-md: 48rem;
   --breakpoint-lg: 56.25rem;
   --breakpoint-xl: 75rem;
-  --breakpoint-2xl: 85rem;
 
   --ease-*: initial;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
-  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 [data-theme="dark"] {
@@ -217,9 +208,6 @@
   --color-danger-soft: var(--red-night-3);
   --color-danger-text: var(--red-night-11);
   --color-glass: var(--night-a62);
-  --color-glass-tabbar: var(--night-a32);
-  --color-glass-sheen: var(--white-a7);
-  --color-glass-specular: var(--white-a24);
   --color-glass-sheet: var(--night-a90);
   --color-glass-edge: var(--white-a14);
   --color-glass-rim: var(--white-a7);

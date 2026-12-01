@@ -17,15 +17,8 @@ html {
   font-family: var(--font-sans);
   font-size: 100%;
   -webkit-text-size-adjust: 100%;
-  -webkit-tap-highlight-color: transparent;
-  /* Keeps a focused or anchored element clear of the floating bar: at the bottom on a phone, at the top from md up. */
-  scroll-padding-block-end: 7.5rem;
-}
-
-@media (width >= 48rem) {
-  html {
-    scroll-padding-block: 6.5rem 0;
-  }
+  /* Keeps a focused or anchored element clear of the floating top bar. */
+  scroll-padding-block: 6.5rem 0;
 }
 
 body {
@@ -118,53 +111,6 @@ body {
   }
 }
 
-/* The phone tab bar, as Liquid Glass draws one (liquidglass.onemorethink.dev, its CSS fallback): a thin tint, so rows
-   scrolling beneath show through blurred and saturated; a sheen and an inner light edge for the specular rim; and a
-   small ambient shadow instead of the bars' lift. Solid, as every glass surface, without transparency. */
-@utility glass-tabbar {
-  background:
-    linear-gradient(to bottom, var(--color-glass-sheen), transparent 60%),
-    var(--color-glass-tabbar);
-  -webkit-backdrop-filter: blur(6px) saturate(190%);
-  backdrop-filter: blur(6px) saturate(190%);
-  border: 1px solid var(--color-glass-rim);
-  box-shadow:
-    inset 0 1px 0 var(--color-glass-specular),
-    inset 0 -1px 0 var(--color-glass-rim),
-    var(--shadow-control);
-
-  @supports not (backdrop-filter: blur(1px)) {
-    background: var(--color-surface-raised);
-  }
-
-  @media (prefers-reduced-transparency: reduce) {
-    background: var(--color-surface-raised);
-    border-color: var(--color-border);
-    box-shadow: var(--shadow-control);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-
-  @media (forced-colors: active) {
-    background: Canvas;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    border-color: CanvasText;
-  }
-}
-
-/* The CSS glass a round Liquid Glass control shows before its first WebGL frame and without WebGL2: the bars' tint and
-   blur, their inner light edge, and one small ambient shadow close under it instead of the bars' lift. */
-@utility glass-control {
-  background: var(--color-glass);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  backdrop-filter: blur(24px) saturate(180%);
-  border: 1px solid var(--color-glass-rim);
-  box-shadow:
-    inset 0 1px 0 var(--color-glass-edge),
-    var(--shadow-control);
-}
-
 /* Progressive blur: content sliding under a floating bar blurs in through a mask, with no hard edge. The tint is thin
    and fades out early, so rows stay visible through the blur instead of behind a band of page colour. */
 @utility progressive-top {
@@ -180,30 +126,6 @@ body {
 
   @media (prefers-reduced-transparency: reduce) {
     background: linear-gradient(to bottom, var(--color-bg) 45%, transparent);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-
-  @media (forced-colors: active) {
-    display: none;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-}
-
-@utility progressive-bottom {
-  background: linear-gradient(to top, var(--color-veil), transparent 70%);
-  -webkit-backdrop-filter: blur(12px) saturate(140%);
-  backdrop-filter: blur(12px) saturate(140%);
-  -webkit-mask-image: linear-gradient(to top, var(--color-text) 40%, transparent);
-  mask-image: linear-gradient(to top, var(--color-text) 40%, transparent);
-
-  @supports not (backdrop-filter: blur(1px)) {
-    background: linear-gradient(to top, var(--color-bg) 45%, transparent);
-  }
-
-  @media (prefers-reduced-transparency: reduce) {
-    background: linear-gradient(to top, var(--color-bg) 45%, transparent);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -309,14 +231,6 @@ body {
     transition-duration: var(--dur-fast);
   }
 
-  /* ui-sdk moves the sheet itself, so the glass panel sits inside it, inset from the screen edges. */
-  .dialog-sheet[data-presentation="sheet"] {
-    inline-size: 100%;
-    max-inline-size: 100%;
-    padding-inline: 8px;
-    padding-block-end: max(8px, env(safe-area-inset-bottom));
-  }
-
   .dialog-backdrop {
     position: fixed;
     inset: 0;
@@ -333,11 +247,6 @@ body {
     transition-duration: var(--dur-fast);
   }
 
-  /* As a sheet, ui-sdk sets the dim on every frame of a swipe; a transition would make it trail the finger. */
-  .dialog-backdrop[style*="opacity"] {
-    transition: none;
-  }
-
   .toast-region {
     position: fixed;
     z-index: 50;
@@ -345,12 +254,6 @@ body {
     inset-inline-end: 16px;
     inline-size: min(360px, calc(100vi - 32px));
     block-size: var(--toast-front-height);
-  }
-
-  @media (width < 48rem) {
-    .toast-region {
-      inset-block-end: calc(96px + env(safe-area-inset-bottom));
-    }
   }
 
   .toast-region[data-expanded] {

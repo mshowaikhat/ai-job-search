@@ -1,8 +1,8 @@
-// The Inbox's triage rules: keys, swipes in both reading directions, and what scoring says from the status.
+// The Inbox's triage rules: keys, what comes next, and what scoring says from the status.
 import { expect, test } from "bun:test";
 import { scoringView } from "../src/components/Scoring.tsx";
 import type { ScoringRun } from "../src/lib/api.ts";
-import { keyAction, nextAfter, rubberBand, swipeOutcome } from "../src/lib/triage.ts";
+import { keyAction, nextAfter } from "../src/lib/triage.ts";
 
 const key = (code: string, over: Partial<Parameters<typeof keyAction>[0]> = {}) =>
   keyAction({ code, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, target: null, ...over });
@@ -14,28 +14,6 @@ test("triage keys are physical keys, so an Arabic layout triages the same, and n
   expect(key("KeyS", { ctrlKey: true })).toBeNull();
   expect(key("KeyS", { metaKey: true })).toBeNull();
   expect(key("KeyQ")).toBeNull();
-});
-
-test("save is a swipe toward the inline end: right in English, left in Arabic; skip is the other way", () => {
-  expect(swipeOutcome(200, 0, 400, "ltr")).toBe("save");
-  expect(swipeOutcome(-200, 0, 400, "ltr")).toBe("skip");
-  expect(swipeOutcome(-200, 0, 400, "rtl")).toBe("save");
-  expect(swipeOutcome(200, 0, 400, "rtl")).toBe("skip");
-});
-
-test("a swipe lands past 40% of the row, or with a flick in the direction it travelled", () => {
-  expect(swipeOutcome(150, 0, 400, "ltr")).toBeNull();
-  expect(swipeOutcome(170, 0, 400, "ltr")).toBe("save");
-  expect(swipeOutcome(40, 0.9, 400, "ltr")).toBe("save");
-  // A flick back against the travel is a change of mind, not a skip.
-  expect(swipeOutcome(40, -0.9, 400, "ltr")).toBeNull();
-  expect(swipeOutcome(10, 2, 400, "ltr")).toBeNull();
-});
-
-test("past the row's edge a drag moves a fifth as far", () => {
-  expect(rubberBand(100, 400)).toBe(100);
-  expect(rubberBand(500, 400)).toBe(420);
-  expect(rubberBand(-500, 400)).toBe(-420);
 });
 
 test("after a job leaves, the next one is selected, or the one before when it was last", () => {

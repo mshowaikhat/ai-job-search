@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 const RAMP = " .:-=+*#%@";
 // One character per cell, so the field is a grid whatever the font.
 const CELL = { width: 7, height: 13, font: 11 };
-// The peaks reach `*`, as on the board, and no heavier, even on a phone, where the corner is close to the title.
+// The peaks reach `*`, as on the board, and no heavier.
 const PEAK = RAMP.indexOf("*");
 
 // How far the ink reaches from its corner, as a share of the field's width and of its height.

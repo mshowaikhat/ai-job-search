@@ -6,8 +6,6 @@ type Pending = (message: { result?: unknown; error?: { message: string } }) => v
 export type MediaFeature = { name: string; value: string };
 export type MediaEmulator = {
   set: (theme: "light" | "dark", extra?: MediaFeature[]) => Promise<void>;
-  // A touch screen, so ui-sdk's presentation="auto" picks the sheet, as on a phone.
-  touch: () => Promise<void>;
   close: () => void;
 };
 
@@ -52,9 +50,6 @@ export async function mediaEmulator(cdpUrl: string, pageUrlPrefix: string): Prom
         },
         sessionId,
       );
-    },
-    touch: async () => {
-      await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, sessionId);
     },
     close: () => ws.close(),
   };

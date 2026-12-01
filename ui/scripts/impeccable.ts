@@ -21,7 +21,8 @@ const LANGS = ["en", "ar"] as const;
 const THEMES = ["light", "dark"] as const;
 const VIEWPORTS = [
   { width: 1440, height: 900 },
-  { width: 390, height: 844 },
+  // A half-screen snapped window: the narrowest the desktop app is designed for.
+  { width: 720, height: 900 },
 ] as const;
 const TIMEOUT_MS = 120_000;
 // Two frames first: a transition that an opening dialog is about to start is not in getAnimations() until then.
@@ -51,7 +52,6 @@ async function detect(cwd: string, cdpUrl: string, host: string): Promise<Findin
 
 async function runSession(servers: ReturnType<typeof serveScenarios>, cwd: string, lang: (typeof LANGS)[number], viewport: (typeof VIEWPORTS)[number]) {
   const base = servers.base("normal", lang);
-  const phone = viewport.width < 768;
   const session = `impeccable-${lang}-${viewport.width}`;
   const ab = browserSession(session);
   const scans: Scan[] = [];
@@ -77,7 +77,7 @@ async function runSession(servers: ReturnType<typeof serveScenarios>, cwd: strin
             await ab("wait", '[data-slot="suggestions"] li');
             await evalJson(ab, SETTLED_JS);
             scans.push(await scan(`companies+suggested ${viewport.width}x${viewport.height} ${lang} ${theme}`, () => detect(cwd, cdpUrl, new URL(at).host)));
-            await ab("click", `${phone ? "header" : "nav"} [data-action="add-company"]`);
+            await ab("click", 'nav [data-action="add-company"]');
             await ab("wait", '[data-surface="sheet"]');
             await evalJson(ab, SETTLED_JS);
             scans.push(await scan(`companies+add ${viewport.width}x${viewport.height} ${lang} ${theme}`, () => detect(cwd, cdpUrl, new URL(at).host)));

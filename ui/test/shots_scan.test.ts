@@ -17,7 +17,7 @@ test.skipIf(!hasBrowser)(
   "every page rule fires on the fixture",
   async () => {
     await ab("open", FIXTURE);
-    await ab("set", "viewport", "390", "844");
+    await ab("set", "viewport", "720", "900");
     await ab("eval", "console.error('fixture console error')");
     const rules = new Set((await checkPage(ab, "fixture")).map((p) => p.rule));
     for (const rule of [
