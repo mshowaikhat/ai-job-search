@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromaticAccents, measure, table, TOKENS_CSS } from "../scripts/contrast.ts";
 import { ICONS } from "../src/components/icons.tsx";
-import { formatDate, formatNumber, formatRelative } from "../src/lib/format.ts";
+import { formatDate, formatDayAgo, formatNumber, formatRelative } from "../src/lib/format.ts";
 import { ar } from "../src/messages/ar.ts";
 import { en } from "../src/messages/en.ts";
 import { SCREENS } from "../src/screens.ts";
@@ -31,6 +31,17 @@ describe("format", () => {
     const out = formatRelative(new Date(date.getTime() - 3 * 86_400_000), date, "ar");
     expect(out).not.toMatch(ARABIC_INDIC);
     expect(out).toContain("3");
+  });
+  test("one date rule: relative up to 7 days, the date after, in both languages and both formatters", () => {
+    const daysAgo = (n: number) => new Date(date.getTime() - n * 86_400_000);
+    for (const lang of ["en", "ar"] as const) {
+      expect(formatDayAgo(daysAgo(7), date, lang)).not.toBe(formatDate(daysAgo(7), lang));
+      expect(formatDayAgo(daysAgo(8), date, lang)).toBe(formatDate(daysAgo(8), lang));
+      expect(formatRelative(daysAgo(7), date, lang)).not.toBe(formatDate(daysAgo(7), lang));
+      expect(formatRelative(daysAgo(11), date, lang)).toBe(formatDate(daysAgo(11), lang));
+    }
+    expect(formatDayAgo(daysAgo(7), date, "en")).toBe("7 days ago");
+    expect(formatRelative(daysAgo(7), date, "en")).toBe("7 days ago");
   });
   test("English formats stay readable", () => {
     expect(formatDate(date, "en")).toBe("30 Nov 2026");

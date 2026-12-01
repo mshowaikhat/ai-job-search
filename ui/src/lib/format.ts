@@ -43,17 +43,19 @@ export function formatList(items: readonly string[], lang: Lang): string {
 }
 
 const UNITS: readonly [Intl.RelativeTimeFormatUnit, number][] = [
-  ["year", 365 * 86_400_000],
-  ["month", 30 * 86_400_000],
-  ["week", 7 * 86_400_000],
   ["day", 86_400_000],
   ["hour", 3_600_000],
   ["minute", 60_000],
 ];
 
-// "2 hours ago", or with `style` "short", "2 hr ago".
+// One date rule everywhere: up to a week away a date is said relative to now ("3 days ago"); past that, as the date
+// itself, so one list never mixes "11 days ago" with "16 Nov 2026".
+export const RELATIVE_DAYS = 7;
+
+// "2 hours ago", or with `style` "short", "2 hr ago"; past a week, the date.
 export function formatRelative(date: Date, now: Date, lang: Lang, style: Intl.RelativeTimeFormatStyle = "long"): string {
   const diff = date.getTime() - now.getTime();
+  if (Math.abs(diff) >= (RELATIVE_DAYS + 1) * 86_400_000) return formatDate(date, lang);
   const [unit, ms] = UNITS.find(([, size]) => Math.abs(diff) >= size) ?? ["minute", 60_000];
   return new Intl.RelativeTimeFormat(LOCALE[lang], { numeric: "auto", style }).format(Math.round(diff / ms), unit);
 }
@@ -64,11 +66,11 @@ export function formatTime(date: Date, lang: Lang): string {
 
 const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 
-// The day a date fell on, as a person says it: "today", "yesterday", "5 days ago", then the date itself after two
-// weeks. A posting's time of day means nothing to a reader.
+// The day a date fell on, as a person says it: "today", "yesterday", "5 days ago", then the date itself after a
+// week. A posting's time of day means nothing to a reader.
 export function formatDayAgo(date: Date, now: Date, lang: Lang): string {
   const days = Math.max(0, Math.round((dayStart(now) - dayStart(date)) / 86_400_000));
-  if (days > 13) return formatDate(date, lang);
+  if (days > RELATIVE_DAYS) return formatDate(date, lang);
   return new Intl.RelativeTimeFormat(LOCALE[lang], { numeric: "auto" }).format(-days, "day");
 }
 
