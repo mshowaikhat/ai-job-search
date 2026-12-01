@@ -312,6 +312,8 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             await evalJson(ab, SETTLED_JS);
             const before = await evalJson<{ submit: boolean; presentation?: string }>(ab, SKIP_JS);
             await ab("click", "[data-slot=skip-sheet] [data-slot=checkbox]");
+            // Skip turns from waiting to filled with a colour fade; axe measures once it has landed, not halfway.
+            await evalJson(ab, SETTLED_JS);
             const after = await evalJson<{ submit: boolean }>(ab, SKIP_JS);
             if (!before.submit || after.submit || before.presentation !== "dialog") {
               problems.push({ where: skip, rule: "skip-sheet", detail: `gave ${JSON.stringify({ before, after })}; expected Skip unavailable until a reason is picked, as a dialog` });
