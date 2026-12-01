@@ -440,7 +440,8 @@ function JobDetail({ job, alone = false, onSave, onSkip }: { job: InboxJob; alon
         </p>
       )}
       {score && score.reasons.length > 0 && <Points title={t("inbox.why")} items={score.reasons} icon="check" tone="text-save-text" />}
-      {score && score.gaps.length > 0 && <Points title={t("inbox.gaps")} items={score.gaps} icon="warning" tone="text-attention-text" />}
+      {/* A caveat is not company health, so it takes the muted grey, never amber (DESIGN: one colour, one meaning). */}
+      {score && score.gaps.length > 0 && <Points title={t("inbox.gaps")} items={score.gaps} icon="warning" tone="text-text-muted" />}
       {detail.data?.description && (
         <section className="flex flex-col gap-3">
           <h3 className="text-section font-medium">{t("inbox.posting")}</h3>
