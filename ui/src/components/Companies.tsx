@@ -134,7 +134,7 @@ function Summary({ companies }: { companies: readonly Followed[] }) {
     .map((s) => t(`companies.summary.${s}.${pluralForm(count(s), lang)}`).replace("{n}", formatNumber(count(s), lang)));
   return (
     <div data-slot="companies-header" className="flex min-h-12 flex-wrap items-center gap-x-6 gap-y-2 px-1">
-      <h2 id="following-title" tabIndex={-1} className={`${HEADING} outline-none`}>
+      <h2 id="following-title" tabIndex={-1} className="text-heading font-medium outline-none">
         {t(`companies.count.${pluralForm(companies.length, lang)}`).replace("{n}", formatNumber(companies.length, lang))}
       </h2>
       <p data-row className="text-body text-text-muted tabular-nums">
