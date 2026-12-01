@@ -39,7 +39,6 @@ export const ar: Messages = {
   "inbox.noSources.title": "لا شيء للبحث فيه بعد",
   "inbox.noSources.body": "تابع بعض الشركات أولًا لنبحث في وظائفها.",
   "inbox.noSources.action": "تابِع شركات",
-  "inbox.list": "وظائف لتطّلع عليها",
   "inbox.group.fresh": "جديدة",
   "inbox.group.earlier": "سابقًا",
   "inbox.unseen": "لم تُفتح بعد",

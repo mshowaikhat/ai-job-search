@@ -37,7 +37,6 @@ export const en = {
   "inbox.noSources.title": "Nothing to check yet",
   "inbox.noSources.body": "Follow a few companies first, and we’ll look for their jobs.",
   "inbox.noSources.action": "Follow companies",
-  "inbox.list": "Jobs to look at",
   "inbox.group.fresh": "New",
   "inbox.group.earlier": "Earlier",
   "inbox.unseen": "Not opened yet",

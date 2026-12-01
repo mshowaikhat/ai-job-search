@@ -11,7 +11,7 @@ export const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)"
 // `velocity` is the release speed toward the target as a share of the distance per second.
 // DESIGN §2 names the spring by its duration and bounce; tokens.css has no spring token, so it lives here once.
 const SPRING_S = 0.45;
-export function springCurve(velocity = 0, duration = SPRING_S, bounce = 0.15): string {
+function springCurve(velocity = 0, duration = SPRING_S, bounce = 0.15): string {
   const zeta = 1 - bounce;
   const omega = 4.6 / (zeta * duration);
   const damped = omega * Math.sqrt(1 - zeta * zeta);
@@ -28,7 +28,7 @@ export function springCurve(velocity = 0, duration = SPRING_S, bounce = 0.15): s
 // A finger's speed as a share of the distance per second, kept in a range a spring can start from without overshooting
 // off the screen when the distance left is tiny.
 const MAX_VELOCITY = 20;
-export const normalized = (pxPerMs: number, distance: number) =>
+const normalized = (pxPerMs: number, distance: number) =>
   distance > 0 ? Math.max(-MAX_VELOCITY, Math.min(MAX_VELOCITY, (pxPerMs * 1000) / distance)) : 0;
 
 // Where each job row sits now, by its id, before the list changes.
