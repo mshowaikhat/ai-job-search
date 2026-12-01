@@ -54,7 +54,7 @@ export const ar: Messages = {
   "refresh.finishedFailed": "انتهى التحديث. تعذّر تحديث {n}.",
   "settings.checks": "التحديث التلقائي",
   "settings.checksNote": "يعمل التحديث فقط وهذا الجهاز يعمل وأنت مسجّل الدخول. إذا فات موعد، يعمل عند تسجيل دخولك التالي.",
-  "state.failed.why": "لم يستجب التطبيق على هذا الجهاز.",
+  "state.failed.why": "تأكّد أن التطبيق ما زال يعمل على هذا الجهاز.",
   "inbox.title": "الوارد",
   "inbox.newCount": "{n} جديدة",
   "inbox.refresh": "تحديث",

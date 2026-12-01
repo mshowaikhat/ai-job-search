@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { useLang } from "../lib/i18n.tsx";
 import { PRIMARY } from "./actions.ts";
+import { Icon } from "./icons.tsx";
 
 // A solid inset list: one surface per group, hairlines between rows, a modest corner.
 export const GROUP = "overflow-hidden rounded-group border border-border bg-surface";
@@ -9,12 +10,19 @@ const ROW = "flex min-h-18 items-center gap-3.5 border-border px-4 py-3 not-last
 
 // What an empty screen says and offers, on the page itself rather than in a card: a measured block just under the
 // title, on its leading edge, saying what this place is, then its next step as a button.
-// A state that is only waiting (a check under way) has no next step to offer, so its children are optional.
-export function Empty({ title, body, children }: { title: string; body?: string; children?: ReactNode }) {
+// A state that is only waiting (a check under way) has no next step to offer, so its children are optional. A failure
+// says so at its heading with the crossed circle in red (DESIGN: errors are icon plus words, red), so it never reads as
+// an empty screen.
+export function Empty({ title, body, failed = false, children }: { title: string; body?: string; failed?: boolean; children?: ReactNode }) {
   return (
-    <section aria-labelledby="empty-title" className="flex w-full max-w-140 flex-col items-start gap-5 px-1">
+    <section aria-labelledby="empty-title" data-state={failed ? "error" : undefined} className="flex w-full max-w-140 flex-col items-start gap-5 px-1">
       <div className="flex flex-col gap-1.5">
-        <h2 id="empty-title" className="text-section font-medium text-balance">
+        <h2 id="empty-title" className={`flex items-start gap-2.5 text-section font-medium text-balance ${failed ? "text-danger-text" : ""}`}>
+          {failed && (
+            <span className="flex h-[1lh] shrink-0 items-center">
+              <Icon name="unreachable" size={20} />
+            </span>
+          )}
           {title}
         </h2>
         {body && <p className="text-pretty text-text-muted">{body}</p>}
@@ -56,11 +64,12 @@ export function Loading({ shape = <SkeletonRows /> }: { shape?: ReactNode }) {
   );
 }
 
-// The screen could not reach the app's own server: one muted line says what failed, and the button tries again.
+// The screen could not reach the app's own server: the heading says what failed, one muted line says what to check,
+// and the button tries again.
 export function Unreachable({ title, retry }: { title: string; retry: () => unknown }) {
   const { t } = useLang();
   return (
-    <Empty title={title} body={t("state.failed.why")}>
+    <Empty title={title} body={t("state.failed.why")} failed>
       <Button onClick={async () => void (await retry())} pendingAnnouncement={t("action.pending")} className={PRIMARY}>
         {t("state.retry")}
       </Button>

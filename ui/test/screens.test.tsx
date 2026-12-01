@@ -143,7 +143,11 @@ for (const lang of ["en", "ar"] as const) {
       const inbox = render("inbox", lang, { status: null, pending: false, failed: true, retry: () => {} });
       expect(inbox).toContain(m["state.failed.inbox"]);
       expect(inbox).toContain(m["state.retry"]);
+      expect(inbox).toContain(m["state.failed.why"]);
       expect(inbox).not.toContain(m["inbox.empty.title"]);
+      // It reads as a failure, not an empty screen: the heading is red and wears the error icon.
+      expect(inbox).toMatch(/data-state="error"/);
+      expect(inbox).toMatch(/<h2 id="empty-title" class="[^"]*text-danger-text[^"]*"><span[^>]*><svg/);
     });
 
     test("Inbox offers the first check, and after one a way to follow more companies", () => {

@@ -52,7 +52,7 @@ export const en = {
   "refresh.finishedFailed": "Check finished. {n} couldn’t be checked.",
   "settings.checks": "Automatic checks",
   "settings.checksNote": "Checks run only while this PC is on and you’re signed in. A missed time runs the next time you sign in.",
-  "state.failed.why": "The app on this PC didn’t answer.",
+  "state.failed.why": "Make sure the app is still running on this PC.",
   "inbox.title": "Inbox",
   "inbox.newCount": "{n} new",
   "inbox.refresh": "Refresh",
