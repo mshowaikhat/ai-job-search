@@ -1,0 +1,161 @@
+// A check end to end in the store: what the Inbox groups hold, why a job is set aside, which copies merge without a
+// question, what a Settings change does to jobs already stored, and how posting texts are fetched.
+import { expect, test } from "bun:test";
+import {
+  duplicatePairs, getJob, inboxDetailOf, inboxGroups, inboxJobs, matchingJobs, open, saveScores, sourceRuns, startScoreRun,
+  syncVerdicts, textQueue, undoMerge, upsertJob, type JobInput, type Store,
+} from "../server/db/index.ts";
+import { enrichTexts, type Fetcher, type TextTarget } from "../server/enrich.ts";
+import { healthOf } from "../server/health.ts";
+import { parsePreferences, type Preferences } from "../server/prefs.ts";
+import { refreshSource, type Source, type SourceResult } from "../server/refresh.ts";
+import { titleGate } from "../server/relevance.ts";
+import { keepRelevant } from "../server/run.ts";
+
+function prefs(raw: object): Preferences {
+  const parsed = parsePreferences(raw);
+  if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+  return parsed.prefs;
+}
+
+// An entry-level software and cloud profile in the Eastern Province and Riyadh, on-site or hybrid.
+const OWNER = prefs({
+  roles: ["Cloud Engineer", "DevOps Engineer", "Software Engineer", "Python Developer"],
+  experience: ["intern", "entry"],
+  locations: { allowed: ["Eastern Province", "Riyadh", "Saudi Arabia"] },
+  workModes: ["onsite", "hybrid"],
+  excludeTitleTerms: ["Senior"],
+});
+
+let n = 0;
+const posting = (title: string, over: Partial<JobInput> = {}): JobInput => ({
+  source: "fixture", url: `https://www.linkedin.com/jobs/view/${4_000_000 + ++n}`, company: "Acme", title, location: "Riyadh, Saudi Arabia", ...over,
+});
+const once = (postings: JobInput[], name = "fixture"): Source => {
+  let given = false;
+  return { name, run: async (): Promise<SourceResult> => (given ? { kind: "ok", postings: [] } : ((given = true), { kind: "ok", postings })) };
+};
+const check = (store: Store, postings: JobInput[], p = OWNER, name?: string) => refreshSource(store, once(postings, name), p);
+const titles = (list: { title: string }[]) => list.map((j) => j.title).sort();
+
+test("the Inbox groups: relevant jobs in main, middling scores lower, the rest set aside with a reason, nothing deleted", async () => {
+  const store = open(":memory:");
+  await check(store, [
+    posting("Cloud Engineer"), posting("Java Developer"), posting("Sales Executive"), posting("Senior Cloud Engineer"),
+    posting("Python Developer", { location: "Jeddah, Saudi Arabia" }), posting("Software Engineer"), posting("DevOps Engineer"),
+  ]);
+  const ids = Object.fromEntries(inboxGroups(store).main.concat(inboxGroups(store).setAside).map((j) => [j.title, j.id]));
+  const run = startScoreRun(store, { runtime: "claude", model: "m", effort: null, lang: "en", jobs: 2 });
+  const scored = (title: string, aiScore: number) => ({ jobId: ids[title]!, aiScore, reasons: [], gaps: [], summary: "", lang: "en" as const, guard: "clean" });
+  saveScores(store, run, [scored("Software Engineer", 40), scored("DevOps Engineer", 12)]);
+
+  const { main, lower, setAside } = inboxGroups(store);
+  expect(titles(main)).toEqual(["Cloud Engineer", "Java Developer"]);
+  expect(main[0]).toMatchObject({ title: "Cloud Engineer", tier: "on_target", why: { code: "role" }, setAside: null });
+  expect(titles(lower)).toEqual(["Software Engineer"]);
+  const reasons = Object.fromEntries(setAside.map((j) => [j.title, j.setAside]));
+  expect(reasons).toEqual({
+    "Sales Executive": { kind: "off_target", why: { code: "other_field", term: "sales" } },
+    "Senior Cloud Engineer": { kind: "filter", filters: ["title_terms"] },
+    "Python Developer": { kind: "filter", filters: ["location"] },
+    "DevOps Engineer": { kind: "low_score", score: 12 },
+  });
+  // The one-list Inbox the older screens read is main then lower; a set-aside job still opens.
+  expect(inboxJobs(store).map((j) => j.title)).toEqual(["Cloud Engineer", "Java Developer", "Software Engineer"]);
+  expect(inboxDetailOf(store, ids["Sales Executive"]!)).toMatchObject({ group: "set_aside", description: null });
+});
+
+test("a Settings change applies to the jobs already stored", async () => {
+  const store = open(":memory:");
+  await check(store, [posting("Data Analyst"), posting("Cloud Engineer", { location: "Jeddah, Saudi Arabia" })]);
+  expect(inboxJobs(store)).toHaveLength(0);
+  const wider = prefs({ ...OWNER, roles: [...OWNER.roles, "Data Analyst"], locations: { allowed: ["Riyadh", "Jeddah"] } });
+  expect(syncVerdicts(store, wider)).toBe(true);
+  expect(titles(inboxJobs(store))).toEqual(["Cloud Engineer", "Data Analyst"]);
+  // The same preferences again recompute nothing.
+  expect(syncVerdicts(store, wider)).toBe(false);
+});
+
+test("identical copies merge silently, other cities group as one job, and only uncertain pairs of listed jobs ask", async () => {
+  const store = open(":memory:");
+  const report = await check(store, [
+    posting("Cloud Engineer", { company: "Tabby", location: "Riyadh, Riyadh, Saudi Arabia" }),
+    posting("Cloud Engineer", { company: "Tabby", location: "Riyadh, KSA" }),
+    posting("Cloud Engineer", { company: "Tabby", url: "https://tabby.pinpointhq.com/en/postings/9f1", location: "Riyadh", description: "The posting." }),
+    posting("Platform Engineer", { company: "Datamatics", location: "Riyadh, Saudi Arabia" }),
+    posting("Platform Engineer", { company: "Datamatics", location: "Dammam, Eastern, Saudi Arabia" }),
+    // Set aside, so never asked about, though their titles are alike.
+    posting("Senior Analyst, Vendor Management", { company: "Tabby" }),
+    posting("Senior Analyst Vendor Management KSA", { company: "Tabby" }),
+    // Listed and alike: the one question left.
+    posting("Cloud Engineer", { company: "Mozn" }),
+    posting("Cloud Engineer Saudization", { company: "Mozn" }),
+  ]);
+  expect(report).toMatchObject({ outcome: "ok", new: 9, silentMerges: 3, likelyPairs: 1 });
+  const listed = inboxJobs(store);
+  const tabby = listed.find((j) => j.company === "Tabby")!;
+  expect(tabby.id).toBe("pinpoint:tabby/9f1");
+  expect(tabby.copies).toHaveLength(2);
+  expect(tabby.text.state).toBe("ready");
+  expect(listed.find((j) => j.company === "Datamatics")!.places).toEqual(["Dammam, Eastern, Saudi Arabia"]);
+  expect(duplicatePairs(store).map((p) => p.jobs.map((j) => j.title).sort())).toEqual([["Cloud Engineer", "Cloud Engineer Saudization"]]);
+
+  // A silent merge comes undone, and the pair is not merged again on the next check.
+  const copy = tabby.copies[0]!.id;
+  expect(undoMerge(store, copy)).toBe(true);
+  await check(store, []);
+  expect(inboxJobs(store).some((j) => j.id === copy)).toBe(true);
+});
+
+test("a re-read fills in a posting text the first read lacked", () => {
+  const store = open(":memory:");
+  const job = posting("Cloud Engineer");
+  const { id } = upsertJob(store, job);
+  expect(getJob(store, id)!.description).toBeNull();
+  upsertJob(store, { ...job, description: "  Build the platform.  ", portalId: "4000001" });
+  expect(getJob(store, id)).toMatchObject({ description: "Build the platform.", descriptionSource: "list", portalId: "4000001" });
+  upsertJob(store, { ...job, description: "Something else" });
+  expect(getJob(store, id)!.description).toBe("Build the platform.");
+});
+
+test("posting texts are fetched for listed jobs only, failures are kept per job, and the next run resumes", async () => {
+  const store = open(":memory:");
+  await check(store, [posting("Cloud Engineer"), posting("DevOps Engineer"), posting("Software Engineer"), posting("Sales Executive")]);
+  expect(textQueue(store).map((j) => j.title).sort()).toEqual(["Cloud Engineer", "DevOps Engineer", "Software Engineer"]);
+  const asked: string[] = [];
+  const fetcher: Fetcher = async (job: TextTarget) => {
+    asked.push(job.title);
+    if (job.title === "DevOps Engineer") return { kind: "gone", error: "NOT_FOUND" };
+    if (job.title === "Software Engineer") throw new Error("socket hang up");
+    return { kind: "ok", text: "Build and run the cloud.", via: "detail" };
+  };
+  const first = await enrichTexts(store, fetcher, { concurrency: 2 });
+  expect(first).toMatchObject({ tried: 3, fetched: 1, missing: { gone: 1, failed: 1 }, left: 0 });
+  const state = Object.fromEntries(inboxJobs(store).map((j) => [j.title, j.text.state]));
+  expect(state).toEqual({ "Cloud Engineer": "ready", "DevOps Engineer": "gone", "Software Engineer": "failed" });
+  // Only the failure is tried again; a closed posting and a fetched one are done.
+  asked.length = 0;
+  await enrichTexts(store, fetcher);
+  expect(asked).toEqual(["Software Engineer"]);
+  // Past its deadline the step takes no job: the check never waits on it.
+  expect(await enrichTexts(store, fetcher, { deadline: 0 })).toMatchObject({ tried: 0, left: 1 });
+});
+
+test("a board keeps only the postings the gate keeps, and still reports what it read", async () => {
+  const board: Source = { name: "company:Tabby", run: async () => ({ kind: "ok", postings: [posting("Cloud Engineer"), posting("Sales Executive"), posting("Customer Service Representative")] }) };
+  const result = await keepRelevant(board, titleGate(OWNER)).run({ days: 14 });
+  expect(result).toMatchObject({ kind: "ok", read: 3 });
+  expect(result.kind === "ok" && result.postings.map((p) => p.title)).toEqual(["Cloud Engineer"]);
+});
+
+test("a company's open jobs are the ones the user would see, and its health is judged on the whole board", async () => {
+  const store = open(":memory:");
+  const source = "company:Acme";
+  const board: Source = {
+    name: source,
+    run: async () => ({ kind: "ok", postings: [posting("Cloud Engineer", { source }), posting("Senior Cloud Engineer", { source })], read: 40 }),
+  };
+  await refreshSource(store, board, OWNER);
+  const runs = sourceRuns(store, source);
+  expect(healthOf(null, runs, (since) => matchingJobs(store, source, since))).toMatchObject({ state: "working", openJobs: 1, onBoard: 40 });
+});

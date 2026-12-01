@@ -70,7 +70,7 @@ test("with the UI not running, the notification only says how many are new", asy
 test("only stored, unhidden jobs from sources that worked count as new", () => {
   const ok = (n: number, hidden: number): RunReport => ({
     source: "s", window: { days: 2 }, needsAttention: false, rediscovered: false,
-    outcome: "ok", fetched: n, new: n, merged: 0, hidden, likelyPairs: 0, warnings: [],
+    outcome: "ok", fetched: n, new: n, merged: 0, hidden, likelyPairs: 0, silentMerges: 0, warnings: [],
   });
   const error: RunReport = { source: "e", window: { days: 2 }, needsAttention: true, rediscovered: false, outcome: "error", error: "x" };
   expect(newPassed([ok(3, 1), error, ok(2, 2)])).toBe(2);

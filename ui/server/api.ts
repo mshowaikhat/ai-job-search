@@ -7,9 +7,10 @@ import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { followCompany, isFollowed, loadCompanies, setCareersUrl, unfollowCompany, type ListChange } from "./companies.ts";
 import {
-  answerDuplicate, duplicatePairs, findPair, getJob, IllegalTransition, inboxDetailOf, inboxJobs, inboxMark, lastCheck, listRules, markSeen, open,
-  PairRefused, setCompanySource, setInboxMark, setStatus, skip, SKIP_REASONS, unreviewedSkips, unscoredJobs, updateRule, type DuplicatePair, type DuplicateResult,
-  type InboxDetail, type InboxJob, type RuleChange, type SkipReason, type Store,
+  answerDuplicate, duplicatePairs, findPair, getJob, IllegalTransition, inboxDetailOf, inboxGroups, inboxJobs, inboxMark, lastCheck, listRules, markSeen,
+  open, PairRefused, setCompanySource, setInboxMark, setStatus, skip, SKIP_REASONS, syncVerdicts, textQueue, undoMerge, unreviewedSkips, unscoredJobs,
+  updateRule, type DuplicatePair, type DuplicateResult, type InboxDetail, type InboxEntry, type InboxGroups, type InboxJob, type RuleChange,
+  type SkipReason, type Store,
 } from "./db/index.ts";
 import type { Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
@@ -21,9 +22,10 @@ import { runPowerShell } from "./powershell.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import { DAY_OVERRIDES, refreshSource, type DaysOverride, type RunReport } from "./refresh.ts";
 import {
-  describeScoring, discoverCompany, findSuggestions, planRefresh, proposeRules, RunError, score, scoringProblem, type Planned,
+  describeScoring, discoverCompany, findSuggestions, ladderFor, planRefresh, proposeRules, RunError, score, scoringProblem, type Planned,
   type ProposeOutcome, type ScoringProblem,
 } from "./run.ts";
+import { enrichTexts, liveFetcher, type Fetcher } from "./enrich.ts";
 import { isInstalled, postingsOpened, RUNTIMES, type Runtime } from "./scoring/runtimes.ts";
 import { install, nextRun, status as taskStatus, taskSpec } from "./schedule.ts";
 import { alreadyCurrent, applyChange, BadChange, gitPull, parseChange, settingsView, type SettingsView, type UpdateRun } from "./settings.ts";
@@ -94,12 +96,18 @@ export type Status = {
   // Whether the user chose an AI to score jobs, how many Inbox jobs wait for a score, and the running scoring run or
   // the last one this server ran.
   scoring: { chosen: boolean; waiting: number; run: ScoringRun | null };
+  // The posting-text fetch after a check, running or last run; null (or left out) before the first.
+  texts?: TextRun | null;
 };
+
+// The enrich step after a refresh (enrich.ts), as a snapshot: `done` of `jobs` waiting jobs tried so far, `fetched` of
+// them with text. It starts once the check has finished, so it never holds the check up.
+export type TextRun = { startedAt: string; jobs: number; done: number; fetched: number; finished: string | null };
 
 // A job's status as the Inbox sets it: saved, skipped with at least one reason and an optional note, or back to new.
 export type StatusChange = { status: "saved" | "new" } | { status: "skipped"; reasons: [SkipReason, ...SkipReason[]]; note?: string };
 
-export type { DuplicatePair, DuplicateResult, InboxDetail, InboxJob, ScoringProblem, SkipReason, TranslateOutcome };
+export type { DuplicatePair, DuplicateResult, InboxDetail, InboxEntry, InboxGroups, InboxJob, ScoringProblem, SkipReason, TranslateOutcome };
 
 export type CompanySuggestion = Omit<Suggestion, "evidence">;
 
@@ -135,9 +143,13 @@ export interface ApiDeps {
   propose: Proposer;
   // Translates a posting for Job detail; a fake in tests, which must never call a model.
   translate: Translator;
+  // Fetches one job's posting text after a refresh; a fake in tests, which must never reach a site.
+  texts(ws: Workspace, prefs: Preferences): Fetcher;
 }
 
 const SUGGESTIONS_SHOWN = 20;
+// How long the posting-text fetch after a check may run; jobs left over wait for the next check.
+const TEXT_MINUTES = 15;
 const PING_MS = 5000;
 // Asking Task Scheduler takes about a second, and the page re-reads status on
 // every file change during a refresh, so one answer serves a minute.
@@ -154,9 +166,8 @@ function everyMinute(read: () => Promise<string | null>): (fresh?: boolean) => P
 export const liveDeps: ApiDeps = {
   plan: (ws, only) => planRefresh(ws, { only }),
   discover: discoverCompany,
-  // The user's LinkedIn keywords are the roles they look for.
   suggest: async (ws, prefs) =>
-    (await findSuggestions(ws, prefs, { roles: prefs.linkedin.keywords, excludeFollowed: true })).suggestions
+    (await findSuggestions(ws, prefs, { roles: prefs.roles, excludeFollowed: true })).suggestions
       .slice(0, SUGGESTIONS_SHOWN)
       .map(({ evidence: _, ...s }) => s),
   // No Task Scheduler (not Windows, or PowerShell failed) reads as not installed.
@@ -173,6 +184,7 @@ export const liveDeps: ApiDeps = {
   score,
   propose: liveProposer(),
   translate: liveTranslator(),
+  texts: (ws, prefs) => liveFetcher(ws.repo, ladderFor(prefs.browser)),
 };
 
 class Refused extends Error {
@@ -261,6 +273,14 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       store = open(ws.db, ws.repo);
     }
     return store;
+  };
+
+  // The store with every stored verdict brought in line with the preferences on disk, so a Settings change (or a hand
+  // edit of preferences.json) applies to the jobs already stored. A broken file leaves the verdicts as they were.
+  const judged = () => {
+    const p = loadPreferences(ws.prefs);
+    if (p.ok) syncVerdicts(db(), p.prefs);
+    return db();
   };
 
   const lessOfThis = (): Status["lessOfThis"] => {
@@ -364,10 +384,30 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       runStore.db.close();
     }
     const ok = error === null && failed < sources.length;
+    update({ ...refresh!, finished: { at: new Date().toISOString(), ok, error: error ?? (ok ? null : "every source failed") } });
+    if (!ok) return;
+    // The check is over; the posting texts the lists left out are fetched next, so scoring reads them.
+    await fetchTexts(runPrefs).catch((err) => console.error(`posting texts: ${err instanceof Error ? err.message : String(err)}`));
     // The rule `bun run refresh` follows: with fewer than 15 jobs waiting, scoring starts on its own as a run of its
     // own, in the language the refresh was asked in; with more, the user starts it.
-    update({ ...refresh!, finished: { at: new Date().toISOString(), ok, error: error ?? (ok ? null : "every source failed") } });
-    if (ok && trigger(unscoredJobs(db()).length).kind === "auto") startScoring(lang);
+    if (trigger(unscoredJobs(db()).length).kind === "auto") startScoring(lang);
+  }
+
+  let texts: TextRun | null = null;
+  async function fetchTexts(p: Preferences) {
+    // One fetch at a time: a check that ends while one runs leaves its jobs to it or the next.
+    if (texts && !texts.finished) return;
+    const jobs = textQueue(db()).length;
+    if (jobs === 0) return;
+    texts = { startedAt: new Date().toISOString(), jobs, done: 0, fetched: 0, finished: null };
+    // Each stored text changes the DB file, and the watcher tells open pages, which re-read the status and this run.
+    await enrichTexts(db(), deps.texts(ws, p), {
+      deadline: Date.now() + TEXT_MINUTES * 60_000,
+      onDone: (_job, outcome) => {
+        texts = { ...texts!, done: texts!.done + 1, fetched: texts!.fetched + (outcome.kind === "ok" ? 1 : 0) };
+      },
+    });
+    texts = { ...texts, finished: new Date().toISOString() };
   }
 
   const app = new Hono();
@@ -381,7 +421,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const p = prefs();
     const next = await deps.nextRun();
     // The list as the Inbox shows it: a job a "Same job?" question holds back is not counted until it is answered.
-    const listed = inboxJobs(db());
+    const listed = inboxJobs(judged());
     const held = heldBack(listed, duplicatePairs(db()));
     const shown = listed.filter((j) => !held.has(j.id));
     return c.json<Status>({
@@ -395,10 +435,22 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       nextRun: next,
       refresh,
       scoring: { chosen: p.scoring !== null, waiting: unscoredJobs(db()).length, run: scoring },
+      texts,
     });
   });
 
-  app.get("/inbox", (c) => c.json<InboxJob[]>(inboxJobs(db())));
+  // The main and lower groups as one list, for the screens that read one list.
+  app.get("/inbox", (c) => c.json<InboxJob[]>(inboxJobs(judged())));
+
+  // The Inbox read model: main, lower matches and set aside, each set-aside job with its reason.
+  app.get("/inbox/groups", (c) => c.json<InboxGroups>(inboxGroups(judged())));
+
+  // Undoes a silent merge (a copy merged as identical, or a city grouped into one job): the job is listed on its own
+  // again and is not merged with that job again.
+  app.delete("/jobs/:id/merge", (c) => {
+    if (!undoMerge(db(), c.req.param("id"))) throw new Refused("not_found", `${c.req.param("id")} was not merged silently`, 404);
+    return c.body(null, 204);
+  });
 
   // Body: { at: "now" | "<ISO 8601>" | null }. "Mark all seen" sends "now", and its Undo sends back the mark it replaced
   // (null when there was none). Sending the same value twice leaves the same mark.
@@ -412,7 +464,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   });
 
   const inInbox = (id: string): InboxDetail => {
-    const job = inboxDetailOf(db(), id);
+    const job = inboxDetailOf(judged(), id);
     if (!job) throw new Refused("not_found", `${id} is not in the Inbox`, 404);
     return job;
   };
@@ -444,7 +496,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   app.post("/score", async (c) => c.json<ScoringRun>(startScoring(langOf(await body(c))), 202));
 
   app.get("/companies", (c) =>
-    c.json<Followed[]>(followed().map(({ name, careersUrl }) => ({ name, careersUrl, ...companyHealth(db(), { name }) }))),
+    c.json<Followed[]>(followed().map(({ name, careersUrl }) => ({ name, careersUrl, ...companyHealth(judged(), { name }) }))),
   );
 
   // Body, optional: { company: "<a followed company's name>", lang: "en" | "ar", days: 7 | 14 | 30 } checks that
@@ -583,7 +635,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   });
 
   // Likely duplicates waiting for the user's "Same job?" answer, as refresh found them.
-  app.get("/duplicates", (c) => c.json<DuplicatePair[]>(duplicatePairs(db())));
+  app.get("/duplicates", (c) => c.json<DuplicatePair[]>(duplicatePairs(judged())));
 
   // Body: { answer: "same" | "different" }. "same" keeps the job with the most complete posting and marks the other
   // merged; "different" keeps the pair from coming back. The same answer again returns the first result; another
@@ -621,6 +673,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       if (err instanceof BadChange || err instanceof SyntaxError) throw new Refused("bad_files", err.message, 409);
       throw err;
     }
+    // A filter change applies to the jobs already stored, not only to the next check's.
+    if (change.filters) syncVerdicts(db(), saved);
     if (change.schedule) {
       await deps.reschedule(ws, saved.schedule);
       await deps.nextRun(true);

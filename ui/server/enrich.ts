@@ -1,0 +1,136 @@
+// The enrich step: fetches the posting text of every Inbox job whose source listed none, after a check has stored
+// what it found. It never holds a check up: it runs after the check finished, a few jobs at a time, and stops taking
+// new jobs at its deadline. It is resumable: every outcome is stored per job (db textQueue, saveText, textMissing), so
+// the next run takes up the jobs still waiting and never asks for a closed posting again.
+//
+// Each job is fetched the way its source can: a portal CLI's `detail` (ats-search by its `<vendor>:<board>:<job_id>`,
+// linkedin-search by its job number), else the posting's page through the blocked-page ladder. The text then passes
+// upstream's integrity gate (tools/posting_guard.py), which removes hidden content; what is stored is its cleaned text.
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { saveText, textMissing, textQueue, type Job, type Store } from "./db/index.ts";
+import { climb, type ClimbOptions } from "./fetch/ladder.ts";
+import { LINKEDIN } from "./linkedin.ts";
+
+export type TextTarget = Pick<Job, "id" | "source" | "url" | "portalId" | "title">;
+export type Missing = "gone" | "blocked" | "failed" | "empty";
+export type TextFetch = { kind: "ok"; text: string; via: "detail" | "page" } | { kind: Missing; error: string | null };
+export type Fetcher = (job: TextTarget) => Promise<TextFetch>;
+export type EnrichReport = { tried: number; fetched: number; missing: Record<Missing, number>; left: number };
+
+export const ENRICH_CONCURRENCY = 3;
+
+// Fetches the waiting jobs' texts, `concurrency` at a time, until none wait or `deadline` (ms since the epoch)
+// passes. `onDone` hears each job's outcome as it lands.
+export async function enrichTexts(
+  store: Store,
+  fetch: Fetcher,
+  { concurrency = ENRICH_CONCURRENCY, deadline = Infinity, onDone = () => {} }: { concurrency?: number; deadline?: number; onDone?: (job: TextTarget, outcome: TextFetch) => void } = {},
+): Promise<EnrichReport> {
+  const queue = textQueue(store);
+  const report: EnrichReport = { tried: 0, fetched: 0, missing: { gone: 0, blocked: 0, failed: 0, empty: 0 }, left: 0 };
+  let next = 0;
+  const worker = async () => {
+    while (next < queue.length && Date.now() < deadline) {
+      const job = queue[next++]!;
+      report.tried++;
+      let outcome: TextFetch;
+      try {
+        outcome = await fetch(job);
+      } catch (err) {
+        outcome = { kind: "failed", error: err instanceof Error ? err.message : String(err) };
+      }
+      if (outcome.kind === "ok") {
+        saveText(store, job.id, outcome.text, outcome.via);
+        report.fetched++;
+      } else {
+        textMissing(store, job.id, outcome.kind, outcome.error);
+        report.missing[outcome.kind]++;
+      }
+      onDone(job, outcome);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, queue.length)) }, worker));
+  report.left = queue.length - next;
+  return report;
+}
+
+const REPO_ROOT = join(import.meta.dir, "..", "..");
+const PYTHON = process.platform === "win32" ? "python" : "python3";
+const ATS_ID = /^[a-z]+:[^:]+:[^:]+$/;
+
+// The integrity gate's cleaned text, or null when the input holds no posting text. Throws when the gate cannot run.
+export function guard(input: string, as: "text" | "html"): string | null {
+  const dir = mkdtempSync(join(tmpdir(), "ksa-guard-"));
+  try {
+    const out = join(dir, "posting.txt");
+    const proc = spawnSync(PYTHON, ["tools/posting_guard.py", `--${as}`, "--out", out], {
+      cwd: REPO_ROOT, input, encoding: "utf8", windowsHide: true, env: { ...process.env, PYTHONIOENCODING: "utf-8" },
+    });
+    if (proc.status === 1) return null;
+    if (proc.status !== 0 || !existsSync(out)) throw new Error(`posting_guard did not run: ${(proc.stderr || String(proc.error ?? proc.status)).slice(-300)}`);
+    const text = readFileSync(out, "utf8").trim();
+    return text || null;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+type Cli = (skill: string, args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
+
+// Runs a portal CLI from `root`, where it finds profile/.
+export function cliRunner(root: string, timeoutS = 60): Cli {
+  return async (skill, args) => {
+    const cli = join(root, ".agents", "skills", skill, "cli", "src", "cli.ts");
+    const proc = Bun.spawn([process.execPath, "run", cli, ...args], { cwd: root, windowsHide: true, stdout: "pipe", stderr: "pipe" });
+    const timer = setTimeout(() => proc.kill(), timeoutS * 1000);
+    const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    clearTimeout(timer);
+    return { code, stdout, stderr };
+  };
+}
+
+// A CLI failure as an outcome: a closed posting is gone, a refusal or rate limit is blocked.
+function cliFailure(stderr: string, code: number): TextFetch {
+  const last = stderr.trim().split("\n").at(-1) ?? "";
+  if (/NOT_FOUND/.test(last)) return { kind: "gone", error: last.slice(0, 300) };
+  if (/\b(429|403)\b|too many requests|forbidden/i.test(last)) return { kind: "blocked", error: last.slice(0, 300) };
+  return { kind: "failed", error: last.slice(0, 300) || `detail exited ${code}` };
+}
+
+function fromDetail(stdout: string): TextFetch {
+  const body = JSON.parse(stdout) as { description?: unknown };
+  const raw = typeof body.description === "string" ? body.description.trim() : "";
+  if (!raw) return { kind: "empty", error: "the posting lists no description" };
+  const text = guard(raw, "text");
+  return text ? { kind: "ok", text, via: "detail" } : { kind: "empty", error: "posting_guard found no posting text" };
+}
+
+// The live fetcher: a portal CLI's detail where the job has one, else the page through the ladder.
+export function liveFetcher(root: string, ladder: ClimbOptions, run: Cli = cliRunner(root)): Fetcher {
+  return async (job) => {
+    const linkedin = job.source === LINKEDIN;
+    if (linkedin || (job.portalId && ATS_ID.test(job.portalId))) {
+      const skill = linkedin ? LINKEDIN : "ats-search";
+      const { code, stdout, stderr } = await run(skill, ["detail", linkedin ? job.url : job.portalId!, "--format", "json"]);
+      return code === 0 ? fromDetail(stdout) : cliFailure(stderr, code);
+    }
+    const page = await climb(job.url, ladder);
+    switch (page.kind) {
+      case "ok": {
+        const text = guard(page.html, "html");
+        return text ? { kind: "ok", text, via: "page" } : { kind: "empty", error: "posting_guard found no posting text" };
+      }
+      case "blocked":
+        return { kind: "blocked", error: `${page.rung}: ${page.reason}${page.status ? ` ${String(page.status)}` : ""}` };
+      case "captcha":
+        return { kind: "blocked", error: `captcha at ${page.url}` };
+      case "robots_disallowed":
+        return { kind: "blocked", error: `robots.txt disallows ${page.url}` };
+      case "error":
+        return { kind: "failed", error: page.message };
+    }
+  };
+}

@@ -346,5 +346,7 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
       onLine("Already up to date.");
       return 0;
     },
+    // Never a site: every posting text fetch fails, and the job keeps waiting for the next try.
+    texts: () => async () => ({ kind: "failed", error: "no posting texts in fixtures" }),
   };
 }

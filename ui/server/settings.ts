@@ -3,7 +3,8 @@
 // by the same parser every reader uses before anything is written.
 import { readFileSync, writeFileSync } from "node:fs";
 import {
-  BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, isDay, parsePreferences, scoringChoice, type BrowserWindow, type EmploymentType, type Preferences,
+  BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, isDay, parsePreferences, scoringChoice, WORK_MODES, type BrowserWindow,
+  type EmploymentType, type ExperienceLevel, type Preferences, type WorkMode,
   type Schedule,
 } from "./prefs.ts";
 import type { Runtime, ScoringChoice } from "./scoring/runtimes.ts";
@@ -12,9 +13,16 @@ export type Filters = {
   // Monthly pay in riyals, or null for no minimum.
   salaryMin: number | null;
   places: string[];
+  // Whether remote jobs pass: workModes includes remote. Sending it sets workModes to all three (true) or on-site and
+  // hybrid (false), for the screens written before workModes.
   remote: boolean;
+  // Empty allows every mode.
+  workModes: WorkMode[];
   employmentTypes: EmploymentType[];
   excludeTitleTerms: string[];
+  // The role list every source searches and the title gate tiers against.
+  roles: string[];
+  experience: ExperienceLevel[];
 };
 
 export type SettingsView = {
@@ -41,9 +49,12 @@ export function settingsView(prefs: Preferences, installed: Record<Runtime, bool
       // A minimum stated per year reads as its monthly share, the only period Settings shows.
       salaryMin: salary ? Math.round(salary.period === "year" ? salary.amount / 12 : salary.amount) : null,
       places: prefs.locations.allowed,
-      remote: prefs.locations.remote,
+      remote: prefs.workModes.length === 0 || prefs.workModes.includes("remote"),
+      workModes: prefs.workModes,
       employmentTypes: prefs.employmentTypes,
       excludeTitleTerms: prefs.excludeTitleTerms,
+      roles: prefs.roles,
+      experience: prefs.experience,
     },
   };
 }
@@ -53,7 +64,7 @@ const isObject = (v: unknown): v is Obj => typeof v === "object" && v !== null &
 
 export class BadChange extends Error {}
 
-const FILTER_KEYS = ["salaryMin", "places", "remote", "employmentTypes", "excludeTitleTerms"];
+const FILTER_KEYS = ["salaryMin", "places", "remote", "workModes", "employmentTypes", "excludeTitleTerms", "roles", "experience"];
 
 // A change from a request body, every field checked; unknown fields are refused.
 export function parseChange(sent: unknown): SettingsChange {
@@ -100,11 +111,15 @@ export function parseChange(sent: unknown): SettingsChange {
       if (typeof f.remote !== "boolean") throw new BadChange("filters.remote must be true or false");
       filters.remote = f.remote;
     }
-    if ("employmentTypes" in f) {
-      const types = words(f.employmentTypes, "employmentTypes");
-      if (types.some((t) => !EMPLOYMENT_TYPES.includes(t as EmploymentType))) throw new BadChange(`filters.employmentTypes may hold ${EMPLOYMENT_TYPES.join(", ")}`);
-      filters.employmentTypes = types as EmploymentType[];
-    }
+    const choice = <T extends string>(key: string, allowed: readonly T[]): T[] => {
+      const list = words(f[key], key);
+      if (list.some((t) => !allowed.includes(t as T))) throw new BadChange(`filters.${key} may hold ${allowed.join(", ")}`);
+      return list as T[];
+    };
+    if ("employmentTypes" in f) filters.employmentTypes = choice("employmentTypes", EMPLOYMENT_TYPES);
+    if ("workModes" in f) filters.workModes = choice("workModes", WORK_MODES);
+    if ("experience" in f) filters.experience = choice("experience", EXPERIENCE_LEVELS);
+    if ("roles" in f) filters.roles = words(f.roles, "roles");
     change.filters = filters;
   }
   return change;
@@ -141,9 +156,16 @@ export function applyChange(path: string, change: SettingsChange): Preferences {
     }
     const locations = isObject(raw.locations) ? raw.locations : {};
     if (f.places !== undefined) locations.allowed = f.places;
-    if (f.remote !== undefined) locations.remote = f.remote;
-    if (f.places !== undefined || f.remote !== undefined) raw.locations = locations;
+    // The older switch is written as workModes, and the file's own locations.remote goes, so the two never disagree.
+    const modes = f.workModes ?? (f.remote === undefined ? undefined : f.remote ? [...WORK_MODES] : ["onsite", "hybrid"]);
+    if (modes !== undefined) {
+      raw.workModes = modes;
+      delete locations.remote;
+    }
+    if (f.places !== undefined || modes !== undefined) raw.locations = locations;
     if (f.employmentTypes !== undefined) raw.employmentTypes = f.employmentTypes;
+    if (f.experience !== undefined) raw.experience = f.experience;
+    if (f.roles !== undefined) raw.roles = f.roles;
     if (f.excludeTitleTerms !== undefined) raw.excludeTitleTerms = f.excludeTitleTerms;
   }
   const parsed = parsePreferences(raw);

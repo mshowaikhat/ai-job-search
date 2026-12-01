@@ -4,7 +4,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { companyMatcher, isFollowed, loadCompanies, type Company, type CompanyList } from "./companies.ts";
-import { addProposals, companyJobs, listRules, open, unreviewedSkips, unscoredJobs, type Store } from "./db/index.ts";
+import { addProposals, companyJobs, getCompanySource, listRules, open, syncVerdicts, unreviewedSkips, unscoredJobs, type Store } from "./db/index.ts";
 import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
 import { discover, type DiscoverStart, type Discovery } from "./discover/discover.ts";
@@ -13,6 +13,7 @@ import { checkProposals, type Proposer, type Rule } from "./less.ts";
 import { LINKEDIN, linkedinSource } from "./linkedin.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import type { Source } from "./refresh.ts";
+import { kept, titleGate, type Relevance } from "./relevance.ts";
 import { isInstalled, postingGuard, runnerFor, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
 import { scoreJobs, trigger, type Lang, type ScoreReport } from "./scoring/score.ts";
 import { DEFAULT_TIMEOUT_S, discoverSources, runSearch } from "./sources.ts";
@@ -37,18 +38,36 @@ export function discoverCompany(start: DiscoverStart, browser: BrowserSettings):
 // Every installed source, with each followed company as its own source
 // `company:<name>`, read the way discovery found. These replace the ats-search
 // portal's own pass over the follow list.
+//
+// A board is read whole, with no date window: "new" is decided by when a job was first seen, and the count of what
+// the board lists stays a true count. Only the postings the title gate keeps are stored. LinkedIn searches a followed
+// company by name only when its own board is not read.
 export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, followed: readonly Company[], timeoutS = DEFAULT_TIMEOUT_S): Source[] {
   const ladder = ladderFor(prefs.browser);
+  const gate = titleGate(prefs);
   const deps: CompanyDeps = {
     discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: "discover", robotsOverride: robotsOverride ?? undefined }),
-    readReader: (method, window) =>
-      runSearch("ats-search", atsCli(ws.repo), ["--company", method.url, "-q", "", "--jobage", String(window.days)], ws.repo, timeoutS),
+    readReader: (method) => runSearch("ats-search", atsCli(ws.repo), ["--company", method.url, "-q", "", "--with-description"], ws.repo, timeoutS),
     readList: (url, robotsOverride) => climb(url, { ...ladder, robotsOverride: robotsOverride ?? undefined }),
   };
+  const byName = followed.filter((c) => getCompanySource(store, c.name)?.method.kind !== "reader");
   return [
-    ...discoverSources(ws.repo, { linkedin: prefs.linkedin, followed, timeoutS }).filter((s) => !(followed.length && s.name === "ats-search")),
-    ...followed.map((c) => followedSource(store, c, deps)),
+    ...discoverSources(ws.repo, { linkedin: prefs.linkedin, roles: prefs.roles, followed, byName, gate, timeoutS })
+      .filter((s) => !(followed.length && s.name === "ats-search")),
+    ...followed.map((c) => keepRelevant(followedSource(store, c, deps), gate)),
   ];
+}
+
+// A source that stores only the postings the gate keeps, and still reports how many it read.
+export function keepRelevant(source: Source, gate: (title: string) => Relevance): Source {
+  return {
+    ...source,
+    async run(window) {
+      const result = await source.run(window);
+      if (result.kind === "error") return result;
+      return { ...result, postings: result.postings.filter((p) => kept(gate(p.title))), read: result.read ?? result.postings.length };
+    },
+  };
 }
 
 // Why LinkedIn is left out of a refresh, when it is installed but off.
@@ -75,6 +94,7 @@ export function planRefresh(ws: Workspace, { only, timeoutS = DEFAULT_TIMEOUT_S 
 
   mkdirSync(dirname(ws.db), { recursive: true });
   const store = open(ws.db, ws.repo);
+  syncVerdicts(store, prefs.prefs);
   const all = refreshSources(ws, store, prefs.prefs, loaded.companies, timeoutS);
   const sources = only ? all.filter((s) => s.name === only) : all;
   if (sources.length === 0) {
@@ -221,7 +241,8 @@ export async function findSuggestions(
     const cli = join(ws.repo, ".agents", "skills", LINKEDIN, "cli", "src", "cli.ts");
     if (!existsSync(cli)) throw new RunError(`LinkedIn is on in preferences but ${LINKEDIN} is not installed: no ${cli}.`);
     // Location searches only: followed companies are not suggestions.
-    const result = await linkedinSource(cli, ws.repo, timeoutS, { ...prefs.linkedin, followedCompanies: false }, []).run({ days: MAX_AGE_DAYS });
+    const settings = { ...prefs.linkedin, followedCompanies: false };
+    const result = await linkedinSource(cli, ws.repo, timeoutS, { settings, roles: prefs.roles, followed: [] }).run({ days: MAX_AGE_DAYS });
     if (result.kind === "error") warn(`${LINKEDIN}: error: ${result.message}`);
     else {
       for (const w of result.warnings ?? []) warn(`${LINKEDIN}: ! ${w}`);
@@ -236,7 +257,8 @@ export async function findSuggestions(
   let candidates = [...boards, ...seenCandidates(seen, [...seed, ...followed], boards)];
   if (excludeFollowed) candidates = candidates.filter((c) => !isFollowed(c, followed));
   const profile = companyMatcher(seed);
-  const suggestions = suggest(candidates, { targetRoles: roles, remoteAllowed: prefs.locations.remote, now: new Date() }).map((s) => {
+  const remoteAllowed = prefs.workModes.length === 0 || prefs.workModes.includes("remote");
+  const suggestions = suggest(candidates, { targetRoles: roles, remoteAllowed, now: new Date() }).map((s) => {
     const known = profile(s.name);
     return { ...s, ...(known?.sector && { sector: known.sector }), ...(known?.city && { city: known.city }) };
   });

@@ -1,4 +1,8 @@
-// bun run refresh [--days 7|14|30] [--source <name>] [--timeout <s>] [--lang en|ar] [--no-score] [--root <dir>] [--db <path>] [--prefs <path>] [--companies <path>] [--notify]
+// bun run refresh [--days 7|14|30] [--source <name>] [--timeout <s>] [--lang en|ar] [--no-score] [--no-text] [--text-minutes <n>]
+//   [--root <dir>] [--db <path>] [--prefs <path>] [--companies <path>] [--notify]
+//
+// After the sources, the posting texts the lists left out are fetched (server/enrich.ts) for up to --text-minutes
+// (10 by default); jobs left over wait for the next check. --no-text skips it.
 //
 // Runs every installed job source in turn, stores what each found, and prints
 // one summary line per source. Each company in the follow list (--companies,
@@ -21,7 +25,8 @@ import { parseArgs } from "node:util";
 import { findUi, newPassed, notifyRun, windowsToast } from "../server/notify.ts";
 import { loadPreferences, pausedOn } from "../server/prefs.ts";
 import { DAY_OVERRIDES, refreshSource, type DaysOverride, type RunReport } from "../server/refresh.ts";
-import { planRefresh, RunError, scoreAfterRefresh, type Planned } from "../server/run.ts";
+import { enrichTexts, liveFetcher } from "../server/enrich.ts";
+import { ladderFor, planRefresh, RunError, scoreAfterRefresh, type Planned } from "../server/run.ts";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
 import { DEFAULT_TIMEOUT_S } from "../server/sources.ts";
 import { workspace } from "../server/workspace.ts";
@@ -29,7 +34,8 @@ import { workspace } from "../server/workspace.ts";
 function summary(r: RunReport): string[] {
   const flag = (r.rediscovered ? "  FOUND AGAIN" : "") + (r.needsAttention ? "  NEEDS ATTENTION" : "");
   if (r.outcome === "error") return [`${r.source}: error: ${r.error}${flag}`];
-  const pairs = r.likelyPairs ? `, ${r.likelyPairs} likely duplicate${r.likelyPairs === 1 ? "" : "s"}` : "";
+  const pairs =
+    (r.silentMerges ? `, ${r.silentMerges} copies merged` : "") + (r.likelyPairs ? `, ${r.likelyPairs} likely duplicate${r.likelyPairs === 1 ? "" : "s"}` : "");
   return [
     `${r.source}: ${r.fetched} fetched, ${r.new} new, ${r.merged} merged, ${r.hidden} hidden${pairs} (last ${r.window.days} days)${flag}`,
     ...r.warnings.map((w) => `  ! ${w}`),
@@ -58,6 +64,8 @@ async function main(): Promise<void> {
       prefs: { type: "string" },
       companies: { type: "string" },
       notify: { type: "boolean", default: false },
+      "no-text": { type: "boolean", default: false },
+      "text-minutes": { type: "string", default: "10" },
     },
   });
   const base = workspace(values.root === undefined ? undefined : resolve(values.root));
@@ -79,6 +87,7 @@ async function main(): Promise<void> {
   if (!LANGS.includes(lang)) fail(`--lang must be one of ${LANGS.join(", ")}`);
   const timeout = Number(values.timeout);
   if (!(timeout > 0)) fail("--timeout must be a number of seconds above 0");
+  if (!(Number(values["text-minutes"]) >= 0)) fail("--text-minutes must be a number of minutes, 0 or more");
 
   if (values.notify) {
     const read = loadPreferences(ws.prefs);
@@ -107,6 +116,13 @@ async function main(): Promise<void> {
     const report = await refreshSource(store, source, prefs, { days });
     reports.push(report);
     for (const line of summary(report)) log(line);
+  }
+  // Everything found is stored by now; fetching the posting texts only adds to it.
+  if (!values["no-text"]) {
+    const deadline = Date.now() + Number(values["text-minutes"]) * 60_000;
+    const r = await enrichTexts(store, liveFetcher(ws.repo, ladderFor(prefs.browser)), { deadline });
+    const missing = Object.entries(r.missing).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`);
+    log(`posting texts: ${r.fetched} of ${r.tried} fetched${missing.length ? ` (${missing.join(", ")})` : ""}${r.left ? `, ${r.left} left for the next check` : ""}`);
   }
   for (const line of await scoreAfterRefresh(store, prefs, { lang, skip: values["no-score"] })) log(line);
   store.db.close();

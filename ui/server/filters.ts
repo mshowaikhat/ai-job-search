@@ -6,20 +6,28 @@
 // never assumed; both pass with `salary_not_comparable`. A range passes when
 // its top reaches the minimum, since the job could pay it.
 //
-// Location: a remote job passes when remote is allowed; otherwise the job must
-// name an allowed place ("Riyadh or remote" still passes a Riyadh-only user).
+// Work mode: a job whose stated mode (workModeOf) the user does not allow fails. A job that states none passes,
+// labelled when the user allows only some modes.
+//
+// Location: a remote job ignores places. Any other job must name an allowed place (text.ts placeFit): a city, a
+// region holding one, or, labelled, only a region or only the country around an allowed place.
+//
+// Employment type: the source's type, else the title's ("Intern" is an internship, "Co-op" a co-op).
 //
 // A filter the user left empty passes every job with no label. An active
 // filter that cannot judge a job (no salary, location or type stated) passes
 // it with a label instead of hiding it.
+import { WORK_MODES, type EmploymentType } from "./choices.ts";
 import type { Job } from "./db/index.ts";
 import type { Period, Preferences } from "./prefs.ts";
-import { containsPhrase, isRemote, places } from "./text.ts";
+import { containsPhrase, placeFit, workModeOf } from "./text.ts";
 
 export type FilterJob = Pick<Job, "title" | "location" | "salaryMin" | "salaryMax" | "salaryCurrency"> &
   Partial<Pick<Job, "salaryPeriod" | "employmentType" | "remote">>;
 
-export type Label = "salary_not_stated" | "salary_not_comparable" | "location_not_stated" | "employment_type_not_stated";
+export type Label =
+  | "salary_not_stated" | "salary_not_comparable" | "location_not_stated" | "location_not_specific" | "employment_type_not_stated"
+  | "work_mode_not_stated";
 type Outcome = { pass: true; label?: Label } | { pass: false };
 
 const PASS: Outcome = { pass: true };
@@ -35,21 +43,38 @@ function salary(job: FilterJob, { salaryMin: min }: Preferences): Outcome {
   return monthly(top, job.salaryPeriod) >= monthly(min.amount, min.period) ? PASS : FAIL;
 }
 
-function location(job: FilterJob, { locations: { allowed, remote } }: Preferences): Outcome {
-  if (allowed.length === 0 && remote) return PASS;
-  const away = isRemote(job);
-  if (away && remote) return PASS;
-  if (!job.location) return away ? FAIL : label("location_not_stated");
-  if (allowed.length === 0) return away ? FAIL : PASS;
-  const here = places(job.location);
-  const text = job.location;
-  return allowed.some((want) => containsPhrase(text, want) || [...places(want)].some((p) => here.has(p))) ? PASS : FAIL;
+const allModes = (modes: readonly string[]) => modes.length === 0 || WORK_MODES.every((m) => modes.includes(m));
+
+function workMode(job: FilterJob, { workModes }: Preferences): Outcome {
+  if (allModes(workModes)) return PASS;
+  const mode = workModeOf(job);
+  if (!mode) return label("work_mode_not_stated");
+  return workModes.includes(mode) ? PASS : FAIL;
+}
+
+function location(job: FilterJob, { locations: { allowed } }: Preferences): Outcome {
+  if (allowed.length === 0 || workModeOf(job) === "remote") return PASS;
+  if (!job.location) return label("location_not_stated");
+  const fit = placeFit(job.location, allowed);
+  return fit === "yes" ? PASS : fit === "broad" ? label("location_not_specific") : FAIL;
+}
+
+const COOP = ["co op", "coop", "تدريب تعاوني", "تعاوني"];
+const INTERNSHIP = ["intern", "internship", "summer internship", "trainee", "متدرب", "تدريب"];
+
+// The source's employment type, else the one the title states.
+export function employmentTypeOf(job: Pick<FilterJob, "title" | "employmentType">): EmploymentType | null {
+  if (job.employmentType) return job.employmentType;
+  if (COOP.some((w) => containsPhrase(job.title, w))) return "coop";
+  if (INTERNSHIP.some((w) => containsPhrase(job.title, w))) return "internship";
+  return null;
 }
 
 function employmentType(job: FilterJob, { employmentTypes }: Preferences): Outcome {
   if (employmentTypes.length === 0) return PASS;
-  if (!job.employmentType) return label("employment_type_not_stated");
-  return employmentTypes.includes(job.employmentType) ? PASS : FAIL;
+  const type = employmentTypeOf(job);
+  if (!type) return label("employment_type_not_stated");
+  return employmentTypes.includes(type) ? PASS : FAIL;
 }
 
 function titleTerms(job: FilterJob, { excludeTitleTerms }: Preferences): Outcome {
@@ -58,6 +83,7 @@ function titleTerms(job: FilterJob, { excludeTitleTerms }: Preferences): Outcome
 
 const FILTERS = [
   { name: "salary", test: salary },
+  { name: "work_mode", test: workMode },
   { name: "location", test: location },
   { name: "employment_type", test: employmentType },
   { name: "title_terms", test: titleTerms },

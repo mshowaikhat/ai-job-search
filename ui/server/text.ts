@@ -44,27 +44,63 @@ export function isArabic(text: string): boolean {
   return arabic * 2 > letters;
 }
 
-// Canonical place -> how postings write it. Lets "Riyadh" match "الرياض".
-const PLACES: Record<string, readonly string[]> = {
+// Canonical city -> how postings write it. Lets "Riyadh" match "الرياض".
+const CITIES: Record<string, readonly string[]> = {
   riyadh: ["riyadh", "الرياض"],
   jeddah: ["jeddah", "jiddah", "jedda", "جدة"],
   dammam: ["dammam", "الدمام"],
   khobar: ["khobar", "الخبر"],
   dhahran: ["dhahran", "الظهران"],
+  jubail: ["jubail", "الجبيل"],
+  qatif: ["qatif", "القطيف"],
+  ras_tanura: ["ras tanura", "راس تنوره"],
+  ras_al_khair: ["ras al khair", "ras al-khair", "راس الخير"],
+  hofuf: ["hofuf", "al ahsa", "al hasa", "الاحساء", "الهفوف"],
   makkah: ["makkah", "mecca", "مكة"],
   madinah: ["madinah", "medina", "المدينة المنورة"],
   neom: ["neom", "نيوم"],
   kaec: ["king abdullah economic city", "kaec", "مدينة الملك عبدالله الاقتصادية"],
-  remote: ["remote", "work from home", "عن بعد", "من المنزل"],
+  taif: ["taif", "الطائف"],
+  yanbu: ["yanbu", "ينبع"],
+  tabuk: ["tabuk", "تبوك"],
+  abha: ["abha", "ابها"],
+  khamis_mushait: ["khamis mushait", "خميس مشيط"],
+  najran: ["najran", "نجران"],
+  jazan: ["jazan", "jizan", "gizan", "جازان", "جيزان"],
+  hail: ["hail", "ha'il", "حائل"],
+  buraydah: ["buraydah", "buraidah", "بريدة"],
 };
 
+// Canonical region -> how postings write it, and the cities in it. LinkedIn writes "Al Khobar, Eastern, Saudi Arabia"
+// and "Eastern Region"; a user writes "Eastern Province" or "المنطقة الشرقية".
+const REGIONS: Record<string, { names: readonly string[]; cities: readonly string[] }> = {
+  eastern_province: {
+    names: ["eastern province", "eastern region", "eastern saudi arabia", "المنطقه الشرقيه", "الشرقيه"],
+    cities: ["dammam", "khobar", "dhahran", "jubail", "qatif", "ras_tanura", "ras_al_khair", "hofuf"],
+  },
+  riyadh_region: { names: ["riyadh region", "riyadh province", "منطقه الرياض"], cities: ["riyadh"] },
+  makkah_region: { names: ["makkah region", "makkah province", "mecca region", "منطقه مكه المكرمه"], cities: ["jeddah", "makkah", "kaec", "taif"] },
+  madinah_region: { names: ["madinah region", "madinah province", "منطقه المدينه المنوره"], cities: ["madinah", "yanbu"] },
+  tabuk_region: { names: ["tabuk region", "tabuk province", "منطقه تبوك"], cities: ["neom", "tabuk"] },
+  asir_region: { names: ["asir region", "asir province", "aseer", "منطقه عسير"], cities: ["abha", "khamis_mushait"] },
+};
+
+const REMOTE = ["remote", "work from home", "عن بعد", "من المنزل"];
+
+// The cities, regions and "remote" a text names: city keys as in CITIES, region keys as in REGIONS.
 export function places(text: string): Set<string> {
   const found = new Set<string>();
-  for (const [place, names] of Object.entries(PLACES)) {
-    if (names.some((name) => containsPhrase(text, name))) found.add(place);
-  }
+  for (const [city, names] of Object.entries(CITIES)) if (names.some((name) => containsPhrase(text, name))) found.add(city);
+  for (const [region, { names }] of Object.entries(REGIONS)) if (names.some((name) => containsPhrase(text, name))) found.add(region);
+  if (REMOTE.some((name) => containsPhrase(text, name))) found.add("remote");
   return found;
 }
+
+const isRegion = (place: string) => place in REGIONS;
+const isCity = (place: string) => place in CITIES;
+
+// The cities a place stands for: a city itself, every city of a region.
+const citiesOf = (place: string): readonly string[] => (isCity(place) ? [place] : (REGIONS[place]?.cities ?? []));
 
 // A posting is remote when its source says so, or when its location text does
 // (for sources without the flag).
@@ -73,10 +109,78 @@ export function isRemote(job: { location: string | null; remote?: boolean | null
 }
 
 // The country itself, for a posting that names no city ("Saudi Arabia", "KSA").
-// Not in PLACES: two postings would then read as one place for sharing a country.
-const SAUDI_ARABIA = ["saudi", "ksa", "السعودية"];
+// Not in CITIES: two postings would then read as one place for sharing a country.
+const SAUDI_ARABIA = ["saudi", "ksa", "السعودية", "saudi arabia", "kingdom of saudi arabia"];
+const namesCountry = (text: string) => SAUDI_ARABIA.some((name) => containsPhrase(text, name));
 
-// Every place in PLACES but remote is a Saudi city.
+// Every city and region in this module is Saudi.
 export function inSaudiArabia(text: string): boolean {
-  return SAUDI_ARABIA.some((name) => containsPhrase(text, name)) || [...places(text)].some((p) => p !== "remote");
+  return namesCountry(text) || [...places(text)].some((p) => p !== "remote");
+}
+
+// How a posting's place meets the places a user allows.
+//   yes:   it names an allowed city, or an allowed region or a city in one.
+//   broad: it names only a region or only the country, and the user allows a place inside it. It cannot be judged
+//          closer, so it passes with a label rather than being hidden.
+//   no:    anything else.
+// A country in the allowed list ("Saudi Arabia") stands for the whole country only when the list names no city or
+// region; beside cities it only lets the country-only postings through, as `broad`. So "Riyadh, Saudi Arabia" never
+// makes Jeddah pass.
+export function placeFit(location: string, allowed: readonly string[]): "yes" | "broad" | "no" {
+  const here = places(location);
+  const wanted = allowed.flatMap((want) => [...places(want)].filter((p) => p !== "remote"));
+  const countryOnly = allowed.filter((want) => namesCountry(want) && ![...places(want)].some((p) => p !== "remote"));
+  const narrow = wanted.length > 0;
+  if (!narrow && countryOnly.length && inSaudiArabia(location)) return "yes";
+  const wantedCities = new Set(wanted.flatMap(citiesOf));
+  const hereCities = [...here].filter(isCity);
+  if (hereCities.some((c) => wantedCities.has(c))) return "yes";
+  if (allowed.some((want) => !namesCountry(want) && containsPhrase(location, want))) return "yes";
+  if (hereCities.length) return "no";
+  const hereRegions = [...here].filter(isRegion);
+  if (hereRegions.length) {
+    if (hereRegions.some((r) => wanted.includes(r))) return "yes";
+    return hereRegions.some((r) => citiesOf(r).some((c) => wantedCities.has(c))) ? "broad" : "no";
+  }
+  return namesCountry(location) && (narrow || countryOnly.length) ? "broad" : "no";
+}
+
+// True when every place `inner` names lies in a region `outer` names, so a search of `outer` already covers `inner`
+// ("Dammam, Saudi Arabia" inside "Eastern Province, Saudi Arabia").
+export function coveredBy(inner: string, outer: string): boolean {
+  const cities = [...places(inner)].filter((p) => p !== "remote").flatMap(citiesOf);
+  const around = new Set([...places(outer)].filter(isRegion).flatMap(citiesOf));
+  return cities.length > 0 && around.size > 0 && cities.every((c) => around.has(c)) && ![...places(inner)].some(isRegion);
+}
+
+// Two place texts that can be one posting's place: the same city, one side naming only a region that holds the
+// other's city or only the country, or both naming none.
+export function samePlace(a: string | null, b: string | null): boolean {
+  const known = (t: string | null) => (t ? [...places(t)].filter((p) => p !== "remote") : []);
+  const [pa, pb] = [known(a), known(b)];
+  const [ca, cb] = [pa.filter(isCity), pb.filter(isCity)];
+  if (ca.length && cb.length) return ca.some((c) => cb.includes(c));
+  if (ca.length || cb.length) {
+    const [cities, other] = ca.length ? [ca, pb] : [cb, pa];
+    if (other.length === 0) return true;
+    return other.some((r) => citiesOf(r).some((c) => cities.includes(c)));
+  }
+  if (pa.length && pb.length) return pa.some((r) => pb.includes(r));
+  return true;
+}
+
+export type WorkModeText = "onsite" | "hybrid" | "remote";
+
+const HYBRID = ["hybrid", "هجين"];
+const ONSITE = ["on site", "onsite", "in office", "حضوري"];
+
+// The work mode a posting states: its source's remote flag, else the words in its location or title
+// ("Junior Vue.js Developer – Remote", "Riyadh (Hybrid)"). Null when it states none. A source's `false` is not read
+// as on-site: the boards flatten "hybrid" and "not said" into it.
+export function workModeOf(job: { remote?: boolean | null; location: string | null; title: string }): WorkModeText | null {
+  const text = `${job.title} ${job.location ?? ""}`;
+  if (HYBRID.some((w) => containsPhrase(text, w))) return "hybrid";
+  if (job.remote === true || REMOTE.some((w) => containsPhrase(text, w))) return "remote";
+  if (ONSITE.some((w) => containsPhrase(text, w))) return "onsite";
+  return null;
 }
