@@ -56,10 +56,11 @@ export function Loading({ shape = <SkeletonRows /> }: { shape?: ReactNode }) {
   );
 }
 
+// The screen could not reach the app's own server: one muted line says what failed, and the button tries again.
 export function Unreachable({ title, retry }: { title: string; retry: () => unknown }) {
   const { t } = useLang();
   return (
-    <Empty title={title}>
+    <Empty title={title} body={t("state.failed.why")}>
       <Button onClick={async () => void (await retry())} pendingAnnouncement={t("action.pending")} className={PRIMARY}>
         {t("state.retry")}
       </Button>
