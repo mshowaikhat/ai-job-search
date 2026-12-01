@@ -169,8 +169,10 @@ export function claudeRunner(limits = LIMITS): Runner {
 }
 
 // `opencode run --format json`: one event per line, each with the session it
-// came from. The answer is the last text part of the first (primary) session;
-// cost and tokens add up every step, subagents' included.
+// came from. It writes only the primary session's events, so opencodeRunner
+// adds each subagent's from `opencode export` (see subagentEvents). The answer
+// is the last text part of the primary session; cost and tokens add up every
+// step of every session, and are unknown (null) when a subagent's are missing.
 export function parseOpencode(lines: readonly Line[], model: string): { text: string; usage: Usage } {
   const error = lines.find((l) => l.type === "error");
   if (error) {
@@ -183,15 +185,70 @@ export function parseOpencode(lines: readonly Line[], model: string): { text: st
   if (typeof text !== "string") throw new Error("opencode gave no answer");
   const steps = lines.filter((l) => l.type === "step_finish").map((l) => l.part ?? {});
   const tokens = steps.map((p) => p.tokens ?? {});
+  const known = steps.length > 0 && unseenSubagents(lines).length === 0;
   return {
     text,
     usage: {
       model,
-      costUsd: steps.length ? steps.reduce((t, p) => t + (p.cost ?? 0), 0) : null,
-      tokensIn: steps.length ? tokens.reduce((t, k) => t + (k.input ?? 0) + (k.cache?.read ?? 0) + (k.cache?.write ?? 0), 0) : null,
-      tokensOut: steps.length ? tokens.reduce((t, k) => t + (k.output ?? 0) + (k.reasoning ?? 0), 0) : null,
+      costUsd: known ? steps.reduce((t, p) => t + (p.cost ?? 0), 0) : null,
+      tokensIn: known ? tokens.reduce((t, k) => t + (k.input ?? 0) + (k.cache?.read ?? 0) + (k.cache?.write ?? 0), 0) : null,
+      tokensOut: known ? tokens.reduce((t, k) => t + (k.output ?? 0) + (k.reasoning ?? 0), 0) : null,
     },
   };
+}
+
+// The subagent sessions opencode's task calls started, from their finished
+// task parts (state.metadata.sessionId).
+const subagents = (lines: readonly Line[]): (string | undefined)[] =>
+  lines.filter((l) => l.type === "tool_use" && l.part?.tool === "task").map((l) => l.part.state?.metadata?.sessionId);
+
+// The subagents with no event among `lines`: their reads and usage are unknown.
+// A task part that names no session counts, as its subagent may have run.
+function unseenSubagents(lines: readonly Line[]): string[] {
+  const seen = new Set(lines.map((l) => l.sessionID));
+  return subagents(lines).filter((id) => !seen.has(id)).map((id) => id ?? "unnamed");
+}
+
+// `opencode export <id>` prints a session as { info, messages: [{ parts }] }.
+// Its parts become the events `run --format json` writes for them.
+const EVENT: Record<string, string> = { "step-start": "step_start", "step-finish": "step_finish", tool: "tool_use", text: "text", reasoning: "reasoning" };
+const exportedEvents =(session: Line): Line[] =>
+  (session.messages ?? []).flatMap((m: Line) =>
+    (m.parts ?? []).filter((p: Line) => EVENT[p.type]).map((part: Line) => ({ type: EVENT[part.type], sessionID: session.info?.id, part })),
+  );
+
+async function exportSession(id: string): Promise<Line | null> {
+  const env = cliEnv();
+  const proc = Bun.spawn([Bun.which("opencode", { PATH: env.PATH }) ?? "opencode", "export", id], {
+    cwd: REPO_ROOT, env, stdin: "ignore", stdout: "pipe", stderr: "ignore", detached: process.platform !== "win32",
+  });
+  const timer = setTimeout(() => endTree(proc.pid), 60_000);
+  const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+  clearTimeout(timer);
+  try {
+    return code === 0 ? JSON.parse(out) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Every subagent session's events, subagents of subagents included, each
+// passed to onEvent. A session opencode cannot export adds none, which leaves
+// it in unseenSubagents.
+async function subagentEvents(lines: readonly Line[], onEvent?: (l: string) => void): Promise<Line[]> {
+  const added: Line[] = [];
+  const queue = subagents(lines);
+  const tried = new Set<string>();
+  while (queue.length) {
+    const id = queue.shift();
+    if (!id || tried.has(id)) continue;
+    tried.add(id);
+    const events = exportedEvents((await exportSession(id)) ?? {});
+    events.forEach((e) => onEvent?.(JSON.stringify(e)));
+    added.push(...events);
+    queue.push(...subagents(events));
+  }
+  return added;
 }
 
 // OpenCode does not expand a slash command in a `run` message, so the prompt
@@ -231,13 +288,14 @@ export function opencodeRunner(limits = LIMITS): Runner {
     });
     const lastError = stderr.findLast((l) => /\blevel=ERROR\b/.test(l));
     if (lines.length === 0) throw new Error(`opencode exited ${code}: ${lastError?.slice(0, 300) ?? (tail(stderr.join("\n")) || "no output")}`);
-    return parseOpencode(lines, model);
+    return parseOpencode([...lines, ...(await subagentEvents(lines, onEvent))], model);
   };
 }
 
 // The paths a run's read tools opened outside `root`, from its JSON events:
 // opencode's tool_use parts and claude's tool_use blocks, subagents'
-// included. A relative path counts from the CLI's `cwd`.
+// included. A relative path counts from the CLI's `cwd`. An opencode subagent
+// whose events are missing is listed too, since its reads cannot be checked.
 const READ_TOOLS = new Set(["read", "glob", "grep", "list", "Read", "Glob", "Grep", "LS"]);
 const slashes = (p: string) => p.replaceAll("\\", "/");
 const isAbsolute = (p: string) => /^([a-z]:)?\//i.test(slashes(p));
@@ -257,7 +315,8 @@ export function readsOutside(lines: readonly Line[], cwd: string, root = cwd): s
     const k = key(isAbsolute(p) ? p : `${slashes(cwd)}/${p}`);
     return k === r || k.startsWith(`${r}/`);
   };
-  return [...new Set(paths.filter((p) => !inside(p)))];
+  const unseen = unseenSubagents(lines).map((id) => `subagent session ${id}: opencode did not give its reads, so they could not be checked`);
+  return [...new Set(paths.filter((p) => !inside(p))), ...unseen];
 }
 
 export const runnerFor =(runtime: Runtime): Runner => (runtime === "claude" ? claudeRunner() : opencodeRunner());

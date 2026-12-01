@@ -5,8 +5,9 @@
 // profile is a fixture, so no real profile is read. Prints the recorded run
 // and each job, and exits 1 unless the run succeeded, every job has a score,
 // band, reasons and summary, every title is stored unchanged, and no read
-// tool opened a file outside the copy. --events saves the runtime's raw JSON
-// events, one per line. The runtime and model have no default: a check that
+// tool, a subagent's included, opened a file outside the copy. --events saves
+// the runtime's raw JSON events, one per line, with opencode's subagent events
+// from `opencode export`. The runtime and model have no default: a check that
 // pays for a run names what it pays for.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -81,7 +82,7 @@ try {
   const leaks = readsOutside(seen, copy, root);
   if (leaks.length) {
     failed = true;
-    console.log(`the runtime read outside the check's copy:\n${leaks.map((p) => `  ${p}`).join("\n")}`);
+    console.log(`the runtime read outside the check's copy, or its reads could not all be checked:\n${leaks.map((p) => `  ${p}`).join("\n")}`);
   }
   console.log(JSON.stringify(db.scoreRuns(store), null, 2));
   ids.forEach((id, i) => {
