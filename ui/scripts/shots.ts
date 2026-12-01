@@ -293,6 +293,8 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           if (screen.id === "inbox" && scenario === "normal") {
             // Skip asks why: the reasons, a note, and a Skip button that waits for a reason.
             const skip = `flow-skip-sheet-${lang}-${theme}-${viewport.width}`;
+            // Triage keys act only while focus is in the Inbox, so focus the first row first.
+            await ab("eval", "document.querySelector('[data-swipe-surface]').focus({ preventScroll: true })");
             await ab("press", "x");
             await ab("wait", "[data-slot=skip-sheet]");
             await evalJson(ab, SETTLED_JS);

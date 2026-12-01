@@ -9,15 +9,27 @@ export const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)"
 
 // The DESIGN §2 gesture spring (duration 0.45s, bounce 0.15) as a `linear()` curve, started at the finger's speed:
 // `velocity` is the release speed toward the target as a share of the distance per second.
-export function springCurve(velocity = 0, duration = 0.45, bounce = 0.15): string {
+// DESIGN §2 names the spring by its duration and bounce; tokens.css has no spring token, so it lives here once.
+const SPRING_S = 0.45;
+export function springCurve(velocity = 0, duration = SPRING_S, bounce = 0.15): string {
   const zeta = 1 - bounce;
   const omega = 4.6 / (zeta * duration);
   const damped = omega * Math.sqrt(1 - zeta * zeta);
-  const at = (t: number) => 1 - Math.exp(-zeta * omega * t) * (Math.cos(damped * t) + ((zeta * omega - velocity) / damped) * Math.sin(damped * t));
+  // With no bounce the spring is critically damped and has no sine term.
+  const at = (t: number) =>
+    damped === 0
+      ? 1 - Math.exp(-omega * t) * (1 + (omega - velocity) * t)
+      : 1 - Math.exp(-zeta * omega * t) * (Math.cos(damped * t) + ((zeta * omega - velocity) / damped) * Math.sin(damped * t));
   const points = Array.from({ length: 31 }, (_, i) => at((i / 30) * duration).toFixed(4));
   points[30] = "1";
   return `linear(${points.join(", ")})`;
 }
+
+// A finger's speed as a share of the distance per second, kept in a range a spring can start from without overshooting
+// off the screen when the distance left is tiny.
+const MAX_VELOCITY = 20;
+export const normalized = (pxPerMs: number, distance: number) =>
+  distance > 0 ? Math.max(-MAX_VELOCITY, Math.min(MAX_VELOCITY, (pxPerMs * 1000) / distance)) : 0;
 
 // Where each job row sits now, by its id, before the list changes.
 export function snapshot(list: HTMLElement | null): Map<string, number> {
@@ -44,6 +56,8 @@ export async function leave(row: HTMLElement, toward: "save" | "skip", dir: "ltr
   const width = row.getBoundingClientRect().width;
   const sign = (toward === "save" ? 1 : -1) * (dir === "rtl" ? -1 : 1);
   const top = row.offsetTop;
+  delete row.dataset.reveal;
+  row.style.pointerEvents = "none";
   row.style.position = "absolute";
   row.style.insetInline = "0";
   row.style.top = `${top}px`;
@@ -52,13 +66,14 @@ export async function leave(row: HTMLElement, toward: "save" | "skip", dir: "ltr
     await row.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms("--dur-fast"), fill: "forwards" }).finished.catch(() => {});
     return;
   }
-  // A fling keeps its speed; a press leaves at the list's own pace.
+  // A swipe hands its speed to a spring with no bounce, so the row keeps the finger's momentum; a press or a key
+  // leaves at the list's own pace.
   const remaining = Math.max(0, width - Math.abs(from));
-  const duration = speed > 0 ? Math.min(ms("--dur-base"), Math.max(ms("--dur-press"), remaining / speed)) : ms("--dur-base");
+  const swiped = from !== 0 || speed > 0;
   await surface
     .animate([{ transform: `translateX(${from}px)`, opacity: 1 }, { transform: `translateX(${sign * width}px)`, opacity: 0 }], {
-      duration,
-      easing: token("--ease-out"),
+      duration: swiped ? SPRING_S * 1000 : ms("--dur-base"),
+      easing: swiped ? springCurve(normalized(speed, remaining), SPRING_S, 0) : token("--ease-out"),
       fill: "forwards",
     })
     .finished.catch(() => {});
@@ -68,16 +83,20 @@ export async function leave(row: HTMLElement, toward: "save" | "skip", dir: "ltr
 export function settle(surface: HTMLElement, from: number, speed = 0) {
   surface.style.transform = "";
   if (reducedMotion() || from === 0) return;
-  surface.animate([{ transform: `translateX(${from}px)` }, { transform: "none" }], { duration: 450, easing: springCurve((-speed * 1000) / from) });
+  surface.animate([{ transform: `translateX(${from}px)` }, { transform: "none" }], { duration: SPRING_S * 1000, easing: springCurve(normalized(-speed * Math.sign(from), Math.abs(from))) });
 }
 
 // A row the skip sheet let go of (closed without skipping) comes back from the inline start.
 export function comeBack(row: HTMLElement, dir: "ltr" | "rtl") {
-  row.style.position = row.style.insetInline = row.style.top = row.style.zIndex = "";
+  row.style.position = row.style.insetInline = row.style.top = row.style.zIndex = row.style.pointerEvents = "";
+  delete row.dataset.reveal;
   const surface = row.querySelector<HTMLElement>("[data-swipe-surface]") ?? row;
   for (const a of [...row.getAnimations(), ...surface.getAnimations()]) a.cancel();
   surface.style.transform = "";
-  if (reducedMotion()) return;
+  if (reducedMotion()) {
+    surface.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms("--dur-fast") });
+    return;
+  }
   const width = row.getBoundingClientRect().width;
   surface.animate([{ transform: `translateX(${(dir === "rtl" ? 1 : -1) * width}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], {
     duration: ms("--dur-base"),

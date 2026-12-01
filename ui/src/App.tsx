@@ -119,7 +119,7 @@ export function App() {
           <li aria-hidden="true" className="flex-1 max-md:hidden" />
           <li className="flex min-w-0 items-center gap-1 max-md:hidden">
             <RefreshStatus status={status} failed={query.isError} className="hidden min-w-0 justify-end px-3 xl:flex" />
-            {checks && <RefreshButton look="bar" running={running} />}
+            {checks && <RefreshButton look="bar" running={running} beside={adds && barOnTop} />}
           </li>
           {adds && barOnTop && (
             <li className="max-md:hidden">

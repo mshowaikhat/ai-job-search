@@ -49,8 +49,11 @@ export function ScoringLine({ scoring }: { scoring: Status["scoring"] }) {
   let line: ReactNode;
   let action: ReactNode = null;
   let tone = "text-text";
+  // What a screen reader hears: one sentence per state, not every "read N of M" tick.
+  let said = "";
   switch (view.kind) {
     case "running":
+      said = counted("scoring.running", view.jobs);
       line = (
         <>
           <span data-state="working" className="inline-flex">
@@ -62,19 +65,22 @@ export function ScoringLine({ scoring }: { scoring: Status["scoring"] }) {
       );
       break;
     case "not_chosen":
-      line = <span>{t("scoring.notChosen")}</span>;
+      said = t("scoring.notChosen");
+      line = <span>{said}</span>;
       action = <ChooseAi label={t("scoring.choose")} />;
       break;
     case "waiting":
-      line = <span className="text-text-muted">{counted("scoring.waiting", view.jobs)}</span>;
+      said = counted("scoring.waiting", view.jobs);
+      line = <span className="text-text-muted">{said}</span>;
       action = score(counted("scoring.start", view.jobs));
       break;
     case "problem":
       tone = "text-danger-text";
+      said = t(`scoring.problem.${view.problem}`);
       line = (
         <>
           <Icon name="warning" size={20} />
-          <span>{t(`scoring.problem.${view.problem}`)}</span>
+          <span>{said}</span>
         </>
       );
       action = view.problem === "not_installed" ? <ChooseAi label={t("scoring.fix")} /> : score(t("scoring.retry"));
@@ -82,7 +88,10 @@ export function ScoringLine({ scoring }: { scoring: Status["scoring"] }) {
   }
   return (
     <div data-slot="scoring-status" data-state={view.kind} className="flex flex-wrap items-center gap-x-5 gap-y-2 px-1">
-      <p aria-live="polite" className={`flex min-h-11 flex-wrap items-center gap-x-2.5 text-body ${tone}`}>
+      <span aria-live="polite" className="sr-only">
+        {said}
+      </span>
+      <p className={`flex min-h-11 flex-wrap items-center gap-x-2.5 text-body ${tone}`}>
         {line}
       </p>
       {action}

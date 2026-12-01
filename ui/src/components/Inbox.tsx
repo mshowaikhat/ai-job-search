@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui-sdk/react/button";
 import { Checkbox, CheckboxGroup, CheckboxIndicator } from "@ui-sdk/react/checkbox";
@@ -56,7 +56,10 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
   const returnTo = useRef<string | null>(null);
   const selected = jobs.find((j) => j.id === selectedId) ?? (wide ? jobs[0] : undefined);
   const opened = jobs.find((j) => j.id === openId);
-  const shown = wide ? selected : opened;
+  // Only a job the user picked counts: the one the wide layout shows by itself on arrival stays new.
+  const shown = wide ? (selectedId ? selected : undefined) : opened;
+  // Jobs on their way out, so a second press during the exit does not save or skip them again.
+  const leaving = useRef(new Set<string>());
 
   // A job counts as opened once it has stayed in view a moment, so passing over it with the keys does not.
   useEffect(() => {
@@ -72,15 +75,21 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
   const select = (id: string | null) => {
     setSelectedId(id);
     focusRow(id);
+    if (id) rowOf(id)?.scrollIntoView({ block: "nearest" });
   };
 
-  // Takes the job out of the list (and the Inbox count) for the server to confirm; a failure puts it back.
-  const commit = async (job: InboxJob, change: Parameters<typeof setJobStatus>[1], said: MessageKey) => {
+  // Takes the job out of the list (and the Inbox count) for the server to confirm; a failure puts it back. After a
+  // press or a swipe, a group header that goes with its last row lets the rows below close up too.
+  const commit = async (job: InboxJob, change: Parameters<typeof setJobStatus>[1], said: MessageKey, how: How) => {
     const next = nextAfter(jobs, job.id);
+    const before = how.by === "key" ? null : snapshot(listRef.current);
     queries.setQueryData<InboxJob[]>(INBOX_KEY, (list) => list?.filter((j) => j.id !== job.id));
     queries.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, newJobs: Math.max(0, s.newJobs - 1) });
+    if (before) requestAnimationFrame(() => closeGap(listRef.current, before));
     if (selected?.id === job.id) select(next);
-    if (!(await act(() => setJobStatus(job.id, change)))) return void queries.invalidateQueries();
+    const done = await act(() => setJobStatus(job.id, change));
+    leaving.current.delete(job.id);
+    if (!done) return void queries.invalidateQueries();
     toaster(t(said), {
       id: "triage",
       action: {
@@ -105,13 +114,17 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
   };
 
   const save = async (job: InboxJob, how: How) => {
+    if (leaving.current.has(job.id)) return;
+    leaving.current.add(job.id);
     setOpenId(null);
     await exit(job, "save", how);
-    await commit(job, { status: "saved" }, "inbox.saved");
+    await commit(job, { status: "saved" }, "inbox.saved", how);
   };
 
   // Skipping asks why first. A swiped row has already left and waits outside for the answer.
   const askSkip = (job: InboxJob, how: How) => {
+    if (leaving.current.has(job.id)) return;
+    leaving.current.add(job.id);
     setOpenId(null);
     if (how.by === "swipe") void exit(job, "skip", how);
     returnTo.current = job.id;
@@ -123,9 +136,10 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
     returnTo.current = nextAfter(jobs, job.id);
     setSkipping(null);
     if (how.by === "press") await exit(job, "skip", how);
-    await commit(job, { status: "skipped", reasons: reasons as [SkipReason, ...SkipReason[]], note: note || undefined }, "inbox.skipped");
+    await commit(job, { status: "skipped", reasons: reasons as [SkipReason, ...SkipReason[]], note: note || undefined }, "inbox.skipped", how);
   };
   const keepJob = () => {
+    if (skipping) leaving.current.delete(skipping.job.id);
     if (skipping?.how.by === "swipe") {
       const row = rowOf(skipping.job.id);
       const before = snapshot(listRef.current);
@@ -135,23 +149,25 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
     setSkipping(null);
   };
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const action = keyAction(e);
-      if (!action || skipping || openId) return;
-      const current = selected ?? jobs[0];
-      if (!current) return;
-      const i = jobs.indexOf(current);
-      e.preventDefault();
-      if (action === "next") select(jobs[Math.min(jobs.length - 1, selected ? i + 1 : 0)]!.id);
-      else if (action === "previous") select(jobs[Math.max(0, i - 1)]!.id);
-      else if (action === "save") void save(current, { by: "key" });
-      else if (action === "skip") askSkip(current, { by: "key" });
-      else if (!wide) setOpenId(current.id);
-    };
-    addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
-  });
+  // The keys act only while focus is in the Inbox, on the row that has it, or on the job the detail pane shows; arrows
+  // move between rows only from a row, so elsewhere they still scroll. Single keys outside the Inbox type nothing
+  // here (WCAG 2.1.4).
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const action = keyAction(e.nativeEvent);
+    if (!action || skipping || openId) return;
+    const inList = listRef.current?.contains(e.target as Node) ?? false;
+    if (e.code.startsWith("Arrow") && !inList) return;
+    const rowId = inList ? (e.target as Element).closest<HTMLElement>("li[data-job]")?.dataset.job : undefined;
+    const current = jobs.find((j) => j.id === rowId) ?? (wide ? selected : undefined);
+    if (!current) return;
+    const i = jobs.indexOf(current);
+    e.preventDefault();
+    if (action === "next") select(jobs[Math.min(jobs.length - 1, i + 1)]!.id);
+    else if (action === "previous") select(jobs[Math.max(0, i - 1)]!.id);
+    else if (action === "save") void save(current, { by: "key" });
+    else if (action === "skip") askSkip(current, { by: "key" });
+    else if (!wide) setOpenId(current.id);
+  };
 
   const { fresh, earlier } = groups(jobs);
   const focusable = selected?.id ?? jobs[0]?.id;
@@ -194,7 +210,7 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
   const surfaceOf = () => rowOf(returnTo.current ?? "")?.querySelector<HTMLElement>("[data-swipe-surface]") ?? null;
 
   return (
-    <div data-slot="inbox" className="flex flex-col gap-4">
+    <div data-slot="inbox" onKeyDown={onKeyDown} className="flex flex-col gap-4">
       <ScoringLine scoring={status.scoring} />
       {wide ? (
         <Resizable autoSaveId="inbox-split" className="flex items-start">
@@ -244,19 +260,25 @@ function useSwipe(onLand: (outcome: Triage, from: number, speed: number) => void
     const surface = e.currentTarget;
     const row = surface.parentElement!;
     const width = surface.getBoundingClientRect().width;
-    const x0 = e.clientX;
+    // A finger that lands on a row still springing back catches it where it is, and drags on from there.
+    const caught = new DOMMatrixReadOnly(getComputedStyle(surface).transform === "none" ? undefined : getComputedStyle(surface).transform).m41;
+    for (const a of surface.getAnimations()) a.cancel();
+    surface.style.transform = caught ? `translateX(${caught}px)` : "";
+    const x0 = e.clientX - caught;
     const y0 = e.clientY;
     let along: boolean | null = null;
-    let x = 0;
+    let x = caught;
     const samples: [number, number][] = [[e.timeStamp, e.clientX]];
     dragged.current = false;
-    for (const a of surface.getAnimations()) a.cancel();
     const move = (ev: PointerEvent) => {
       const dx = ev.clientX - x0;
       if (along === null) {
         if (Math.hypot(dx, ev.clientY - y0) < 8) return;
         along = Math.abs(dx) > Math.abs(ev.clientY - y0);
-        if (!along) return end();
+        if (!along) {
+          end();
+          return caught && settle(surface, caught);
+        }
         // A pointer the page made up (tests, automation) cannot be captured; a real one can.
         try {
           surface.setPointerCapture(ev.pointerId);
@@ -271,7 +293,7 @@ function useSwipe(onLand: (outcome: Triage, from: number, speed: number) => void
     };
     const up = (ev: PointerEvent) => {
       end();
-      if (!along) return;
+      if (!along) return caught && settle(surface, caught);
       const [t0, xa] = samples.find(([at]) => ev.timeStamp - at < 100) ?? samples[0]!;
       const vx = ev.timeStamp > t0 ? (ev.clientX - xa) / (ev.timeStamp - t0) : 0;
       const outcome = ev.type === "pointerup" ? swipeOutcome(x, vx, width, dir) : null;
@@ -314,10 +336,7 @@ function JobRow({ job, selected, focusable, onOpen, onSwipe }: {
   return (
     <li data-job={job.id} className="group/row relative overflow-hidden border-border not-last:border-b data-[reveal=save]:bg-save-soft data-[reveal=skip]:bg-fill">
       <div aria-hidden="true" data-row className="absolute inset-0 flex items-center justify-between px-6 text-meta font-semibold">
-        <span className="invisible flex items-center gap-2 text-save-text group-data-[reveal=save]/row:visible">
-          <Icon name="check" size={20} />
-          {t("inbox.swipe.save")}
-        </span>
+        <span className="invisible text-save-text group-data-[reveal=save]/row:visible">{t("inbox.swipe.save")}</span>
         <span className="invisible text-text group-data-[reveal=skip]/row:visible">{t("inbox.swipe.skip")}</span>
       </div>
       <button
@@ -348,7 +367,7 @@ function JobRow({ job, selected, focusable, onOpen, onSwipe }: {
           )}
           <span className="flex flex-wrap gap-x-3 text-meta text-text-muted">
             <span className={job.fresh ? "font-semibold text-text" : ""}>{posted(job, t, lang)}</span>
-            {job.salaryText && <bdi>{job.salaryText}</bdi>}
+            {job.salaryText && <bdi className="whitespace-nowrap">{job.salaryText}</bdi>}
           </span>
         </span>
         {band && <span className={`max-w-28 shrink-0 text-end text-meta font-semibold text-balance ${BAND_TONE[band]}`}>{t(`inbox.band.${band}`)}</span>}
@@ -371,8 +390,9 @@ function JobDetail({ job, inSheet = false, onSave, onSkip }: { job: InboxJob; in
       <header className="flex flex-col gap-2">
         <p className="text-body text-text-muted">{posted(job, t, lang)}</p>
         {!inSheet && (
-          <h2 id="job-title" dir="auto" className="text-heading font-semibold text-balance break-words">
-            {job.title}
+          // The block keeps the page's direction, so it lines up with the rest; the title inside keeps its own.
+          <h2 id="job-title" className="text-heading font-semibold text-balance break-words">
+            <bdi dir="auto">{job.title}</bdi>
           </h2>
         )}
         {job.company && (
@@ -414,8 +434,8 @@ function JobDetail({ job, inSheet = false, onSave, onSkip }: { job: InboxJob; in
         ))}
       </dl>
       {job.summary && (
-        <p dir="auto" className="text-body text-pretty">
-          {job.summary}
+        <p className="text-body text-pretty">
+          <bdi dir="auto">{job.summary}</bdi>
         </p>
       )}
       {score && score.reasons.length > 0 && <Points title={t("inbox.why")} items={score.reasons} icon="check" tone="text-save-text" />}
@@ -480,8 +500,8 @@ function SkipSheet({ job, onSkip, onKeep, finalFocus }: {
           className="flex flex-col gap-5"
         >
           {job && (
-            <p dir="auto" className="-mt-2 text-body text-text-muted">
-              {job.title}
+            <p className="-mt-2 text-body text-text-muted">
+              <bdi dir="auto">{job.title}</bdi>
             </p>
           )}
           <CheckboxGroup aria-label={t("skip.reasons")} value={reasons} onValueChange={(v) => setReasons(v as SkipReason[])} className="flex flex-wrap gap-2.5">

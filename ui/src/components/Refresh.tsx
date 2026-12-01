@@ -140,7 +140,7 @@ export function RefreshStatus({ status, failed = false, className = "" }: { stat
         history.pushState(null, "", `/companies${location.search}`);
         dispatchEvent(new PopStateEvent("popstate"));
       }}
-      className={`-mx-2 -my-3 inline-flex min-h-11 items-center rounded-full px-2 whitespace-nowrap underline-offset-4 hover:underline ${tone}`}
+      className={`-mx-2 -my-3 inline-flex min-h-11 items-center rounded-full px-2 whitespace-nowrap underline decoration-1 underline-offset-4 hover:decoration-2 ${tone}`}
     >
       {second}
     </a>
@@ -204,7 +204,8 @@ export function SpinningIcon({ size }: { size: number }) {
 // One refresh control per layout, always in the same place: in the bar from md up, a glass button beside the title
 // on a phone. A first check that has never run is also the Inbox's own next step, so that screen offers it filled.
 // While a check runs, from here or from anywhere else, the button keeps its label and its icon turns.
-export function RefreshButton({ look, running = false }: { look: "primary" | "bar" | "glass"; running?: boolean }) {
+// `beside` says the bar also holds Add a company: then Refresh, whose arrow reads on its own, gives up its word first.
+export function RefreshButton({ look, running = false, beside = false }: { look: "primary" | "bar" | "glass"; running?: boolean; beside?: boolean }) {
   const { t } = useLang();
   const act = useAct();
   const working = running ? "" : undefined;
@@ -224,7 +225,7 @@ export function RefreshButton({ look, running = false }: { look: "primary" | "ba
       className={`whitespace-nowrap data-pending:opacity-100 ${look === "bar" ? BAR : PRIMARY}`}
     >
       <SpinningIcon size={20} />
-      <span className={look === "bar" ? "max-xl:sr-only" : ""}>{t("inbox.refresh")}</span>
+      <span className={look !== "bar" ? "" : beside ? "max-[100rem]:sr-only" : "max-xl:sr-only"}>{t("inbox.refresh")}</span>
     </Button>
   );
 }
