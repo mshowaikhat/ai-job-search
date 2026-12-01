@@ -118,9 +118,11 @@ export function App() {
       </nav>
       <div data-surface="bar" data-progressive="top" aria-hidden="true" className="progressive-top pointer-events-none fixed inset-x-0 top-0 z-5 h-28" />
 
-      <main data-screen={screen.id} className={`mx-auto flex w-full flex-col gap-8 pt-28 pb-16 max-w-300 px-6`}>
-        <header className="flex flex-col gap-1 px-1">
-          <h1 ref={heading} tabIndex={-1} className="min-h-12 text-title font-bold outline-none">
+      <main data-screen={screen.id} className={`mx-auto flex w-full flex-col gap-6 pt-24 pb-16 max-w-300 px-6`}>
+        {/* The selected section in the bar already says where you are, so the title is for screen readers only. It
+            stays the place focus lands on arriving at a section. */}
+        <header className="flex flex-col px-1 empty:hidden">
+          <h1 ref={heading} tabIndex={-1} className="sr-only">
             {title}
           </h1>
           {screen.id !== "settings" && <RefreshStatus status={status} failed={query.isError} className="flex xl:hidden" />}
