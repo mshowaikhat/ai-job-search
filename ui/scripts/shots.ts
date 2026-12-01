@@ -559,6 +559,8 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           await ab("wait", "[data-slot=settings-browser] [role=radio]");
           await act();
           await evalJson(ab, SETTLED_JS);
+          // A GlassTabs lens slides on WebGL, outside getAnimations(): wait until it has landed on the new choice.
+          await evalJson(ab, `new Promise((r) => { const still = () => (document.querySelector("[data-glass-moving]") ? setTimeout(still, 50) : r("1")); still(); })`);
           const wrong = await check();
           if (wrong) problems.push({ where: shot, rule: "settings-state", detail: wrong });
           problems.push(...(await checkPage(ab, shot)));
