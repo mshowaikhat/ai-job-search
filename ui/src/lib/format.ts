@@ -50,12 +50,12 @@ const UNITS: readonly [Intl.RelativeTimeFormatUnit, number][] = [
 
 // One date rule everywhere: up to a week away a date is said relative to now ("3 days ago"); past that, as the date
 // itself, so one list never mixes "11 days ago" with "16 Nov 2026".
-export const RELATIVE_DAYS = 7;
+const RELATIVE_DAYS = 7;
 
 // "2 hours ago", or with `style` "short", "2 hr ago"; past a week, the date.
 export function formatRelative(date: Date, now: Date, lang: Lang, style: Intl.RelativeTimeFormatStyle = "long"): string {
   const diff = date.getTime() - now.getTime();
-  if (Math.abs(diff) >= (RELATIVE_DAYS + 1) * 86_400_000) return formatDate(date, lang);
+  if (Math.round(Math.abs(diff) / 86_400_000) > RELATIVE_DAYS) return formatDate(date, lang);
   const [unit, ms] = UNITS.find(([, size]) => Math.abs(diff) >= size) ?? ["minute", 60_000];
   return new Intl.RelativeTimeFormat(LOCALE[lang], { numeric: "auto", style }).format(Math.round(diff / ms), unit);
 }
