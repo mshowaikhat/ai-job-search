@@ -12,6 +12,8 @@ export interface SearchOpts {
   limit?: number
   format: "json" | "table" | "plain"
   companies: FollowedCompany[]
+  /** Keep each posting's description in JSON output, for readers whose list already carries it. */
+  withDescription?: boolean
 }
 
 type Status = "ok" | "no_reader" | "board_not_found" | "fetch_error"
@@ -132,7 +134,10 @@ export async function runSearch(opts: SearchOpts): Promise<number> {
     .filter((p) => titleMatches(p.title, opts.query) && locationMatches(p, opts.location) && isFresh(p, opts.jobage, today))
     .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""))
   const size = opts.limit ?? matched.length
-  const results: Result[] = stripInvisible(matched.slice((opts.page - 1) * size, opts.page * size).map(toResult))
+  const page = matched.slice((opts.page - 1) * size, opts.page * size)
+  const results: Result[] = stripInvisible(
+    page.map((p) => (opts.withDescription ? { ...toResult(p), description: p.description } : toResult(p))),
+  )
 
   const problems = companies.filter((c) => c.status !== "ok")
   if (opts.format === "table") {

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  getJob, getScore, inboxJobs, open, scoreAttempts, scoreRuns, scoringQueue, setFilterResult, skip, upsertJob, waitingForText, type JobInput, type Store,
+  getJob, getScore, inboxDetailOf, open, scoreAttempts, scoreRuns, scoringQueue, setFilterResult, skip, upsertJob, waitingForText, type JobInput, type Store,
 } from "../server/db/index.ts";
 import { FRAMEWORK_FILE, PROFILE_FILE, buildRubric, frameworkSections } from "../server/scoring/rubric.ts";
 import {
@@ -179,9 +179,8 @@ test("ids score only those jobs, whatever their tier, and try a failed one again
 
 test("the queue goes on_target, then maybe, newest first within each, and leaves off_target jobs to the user", async () => {
   const { store, ids } = setup(4);
-  store.db.exec("ALTER TABLE jobs ADD COLUMN tier TEXT");
   const tiers = ["maybe", "on_target", "off_target", "on_target"];
-  ids.forEach((id, i) => store.db.query("UPDATE jobs SET tier = ? WHERE id = ?").run(tiers[i]!, id));
+  ids.forEach((id, i) => store.db.query("INSERT OR REPLACE INTO job_relevance (job_id, tier, why_code) VALUES (?, ?, 'role')").run(id, tiers[i]!));
   // postedAt: 0 is 2026-11-28, 3 is 2026-11-30, so 3 is newer.
   expect(scoringQueue(store).map((j) => j.id)).toEqual([ids[3]!, ids[1]!, ids[0]!]);
   const { runner, titles } = allScored();
@@ -262,7 +261,10 @@ test("a title is stored unchanged, a summary asked for in Arabic must be in Arab
   expect(ids.map((id) => getJob(store, id)!.title)).toEqual(before);
   expect(getJob(store, ids[0]!)!.summary).toBe(SUMMARY.ar);
   expect(getScore(store, ids[0]!)!.verdicts).toEqual({ location: "FAIL", language: "FLAG", languageNote: "Fluent Arabic; you list native", deadline: "2026-12-20" });
-  expect(inboxJobs(store)[0]!.score).toMatchObject({ fit: "strong", verdicts: { location: "FAIL" } });
+  // A location FAIL sets the job aside whatever its score, with the gate named.
+  expect(inboxDetailOf(store, ids[0]!)).toMatchObject({
+    group: "set_aside", setAside: { kind: "veto", gates: ["location"] }, score: { fit: "strong", verdicts: { location: "FAIL" } },
+  });
 
   const en = setup(1);
   await run(en.store, fakeRunner((b) => ({ results: b.jobs.map((j) => scored(j.key, "en")) })).runner, { lang: "ar" });

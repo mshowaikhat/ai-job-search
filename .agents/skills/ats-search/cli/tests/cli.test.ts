@@ -93,6 +93,16 @@ describe("search end to end over saved board responses", () => {
     expect(limited.results.map((r) => r.job_id)).toEqual(["4997585101", "4969403101"]);
   });
 
+  test("--with-description keeps the text a board's list carries; without it search leaves it out", async () => {
+    type WithText = { results: { title: string; description?: string | null }[] }
+    const args = ["search", "-q", "accountant", "--location", "any", "--company", TAMARA, "--company", FOODICS]
+    const plain = parseJSON<WithText>((await runWithBoards(args)).result)
+    expect(plain.results.every((r) => !("description" in r))).toBe(true)
+    const full = parseJSON<WithText>((await runWithBoards([...args, "--with-description"])).result)
+    expect(full.results.map((r) => r.title)).toEqual(["Accountant-ERP", "Accountant"])
+    for (const r of full.results) expect(r.description?.length ?? 0).toBeGreaterThan(50)
+  });
+
   test("a company no reader detects is reported as no_reader, not dropped", async () => {
     const { result, requests } = await runWithBoards(["search", "--company", LEVER, "--company", FOODICS]);
     const out = parseJSON<Output>(result);

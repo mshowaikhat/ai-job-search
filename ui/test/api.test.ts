@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeDeps, fakeDiscover, fixtureJob, fixtureWorkspace, FIXTURE_COMPANY } from "../scripts/fixture_workspace.ts";
 import { writeDrafted } from "../scripts/tracker_write.ts";
-import { createApi, type Followed, type InboxJob, type LiveEvent, type RefreshRun, type ScoringQueue, type Status } from "../server/api.ts";
+import { createApi, type Followed, type InboxGroups, type InboxJob, type LiveEvent, type RefreshRun, type ScoringQueue, type Status } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import { getCompanySource, getJob, open, saveScores, scoringQueue, setFilterResult, startScoreRun, unscoredJobs, upsertJob } from "../server/db/index.ts";
 import { tallyOf } from "../server/scoring/score.ts";
@@ -17,6 +17,12 @@ const cleanups: (() => void)[] = [];
 afterEach(() => {
   for (const c of cleanups.splice(0).reverse()) c();
 });
+
+// Adds preferences to the workspace's file. The server judges every stored job by the file, so a test hides a job
+// the way a user does.
+function addPrefs(ws: Workspace, more: Record<string, unknown>): void {
+  writeFileSync(ws.prefs, JSON.stringify({ ...(JSON.parse(readFileSync(ws.prefs, "utf8")) as object), ...more }));
+}
 
 function setup(options: Parameters<typeof fixtureWorkspace>[0] = {}, sources?: (ws: Workspace) => Source[]) {
   const { ws, cleanup } = fixtureWorkspace(options);
@@ -78,9 +84,7 @@ test("status counts the Inbox's New group apart from every new job, so the bar's
 
 test("status counts followed companies, new jobs that passed the filters, the last run and the next one", async () => {
   const { ws, json } = setup({ jobs: 3, ranHoursAgo: 2 });
-  const store = open(ws.db, ws.repo);
-  setFilterResult(store, getJob(store, upsertJob(store, fixtureJob(1)).id)!.id, { failed: ["location"], labels: [] });
-  store.db.close();
+  addPrefs(ws, { excludeTitleTerms: ["Analyst 1"] });
 
   const { status, body } = await json<Status>("/status");
   expect(status).toBe(200);
@@ -210,7 +214,8 @@ test("each followed company says how it is being read, from the reads and discov
   const by = Object.fromEntries(body.map((c) => [c.name, c]));
   const hoursAgo = (iso: string | null) => (iso === null ? null : Math.round((Date.now() - Date.parse(iso)) / 3_600_000));
 
-  expect(by.Works!.health).toMatchObject({ state: "working", openJobs: 6 });
+  // The board listed 6; none of them is a stored job the user would see.
+  expect(by.Works!.health).toMatchObject({ state: "working", onBoard: 6, openJobs: 0 });
   expect(by.Works!.health.state === "working" && hoursAgo(by.Works!.health.checkedAt)).toBe(3);
   expect(by.Works!.readFrom).toEqual({ vendor: "greenhouse" });
 
@@ -386,11 +391,27 @@ test("each job's state reaches the page, ids score one job, and a stop names its
   }
 });
 
+test("the Inbox groups move when Settings change the roles, and a set-aside job says why", async () => {
+  const { json } = setup({ jobs: 3, ranHoursAgo: 2 });
+  const put = (filters: object) => json("/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filters }) });
+  const groups = async () => (await json<InboxGroups>("/inbox/groups")).body;
+  expect((await groups()).main).toHaveLength(3);
+
+  expect((await put({ roles: ["Cloud Engineer"] })).status).toBe(200);
+  const after = await groups();
+  expect(after.main).toHaveLength(0);
+  expect(after.setAside.map((j) => j.setAside)).toEqual(Array(3).fill({ kind: "off_target", why: { code: "no_match", term: null } }));
+  // The one-list Inbox follows: set-aside jobs leave it.
+  expect((await json<InboxJob[]>("/inbox")).body).toHaveLength(0);
+
+  await put({ roles: ["Data Analyst"] });
+  expect((await groups()).main.map((j) => j.tier)).toEqual(["on_target", "on_target", "on_target"]);
+});
+
 test("the Inbox lists new jobs that passed the filters, the latest check's first, each with its score once scored", async () => {
   const { ws, json } = setup({ jobs: 3, ranHoursAgo: 2 });
+  addPrefs(ws, { excludeTitleTerms: ["Analyst 3"], salaryMin: { amount: 10000, currency: "SAR", period: "month" } });
   const store = open(ws.db, ws.repo);
-  setFilterResult(store, getJob(store, upsertJob(store, fixtureJob(3)).id)!.id, { failed: ["location"], labels: [] });
-  setFilterResult(store, upsertJob(store, fixtureJob(2)).id, { failed: [], labels: ["salary_not_stated"] });
   const run = startScoreRun(store, { runtime: "claude", model: "m", effort: null, lang: "en", jobs: 1 });
   saveScores(store, run, [{ jobId: upsertJob(store, fixtureJob(1)).id, aiScore: 80, reasons: ["SQL"], gaps: [], summary: "Fits", lang: "en", guard: "clean" }]);
   store.db.close();

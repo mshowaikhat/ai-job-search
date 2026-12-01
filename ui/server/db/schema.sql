@@ -40,9 +40,43 @@ CREATE TABLE IF NOT EXISTS jobs (
   summary TEXT,
   first_seen TEXT NOT NULL,
   last_seen TEXT NOT NULL,
+  -- The columns below are added to an older file by db/index.ts (ADD_COLUMNS); keep the two lists alike.
+  -- The id the source's own `detail` command takes (`<vendor>:<board>:<job_id>` for ats-search).
+  portal_id TEXT,
+  -- Where the description came from: the source's list, its `detail` command, or the posting's page.
+  description_source TEXT CHECK (description_source IN ('list', 'detail', 'page')),
+  description_at TEXT,
+  -- What the posting states (text.ts workModeOf); NULL when it states none.
+  work_mode TEXT CHECK (work_mode IN ('onsite', 'hybrid', 'remote')),
   CHECK (salary_min IS NULL OR salary_max IS NULL OR salary_min <= salary_max)
 );
 CREATE INDEX IF NOT EXISTS jobs_url_clean ON jobs(url_clean);
+
+-- The title gate's tier for a job (relevance.ts), recomputed with filter_results whenever the preferences change.
+-- why_code and why_term say why, for the page to word.
+CREATE TABLE IF NOT EXISTS job_relevance (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  tier TEXT NOT NULL CHECK (tier IN ('on_target', 'maybe', 'off_target')),
+  why_code TEXT NOT NULL,
+  why_term TEXT
+);
+
+-- The preferences filter_results and job_relevance were computed from, as a hash: a different hash recomputes both.
+CREATE TABLE IF NOT EXISTS derived_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  prefs_hash TEXT NOT NULL
+);
+
+-- The last attempt to fetch a job's posting text, for a job whose source listed none. A job with no row and no text
+-- is waiting. 'gone': the posting closed. 'blocked': the site refused. 'failed': anything else; tried again a few
+-- times. 'empty': the page held no posting text.
+CREATE TABLE IF NOT EXISTS job_enrich (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  state TEXT NOT NULL CHECK (state IN ('gone', 'blocked', 'failed', 'empty')),
+  error TEXT,
+  tries INTEGER NOT NULL,
+  at TEXT NOT NULL
+);
 
 -- The refresh's hard-filter verdict for a job. A job with a `failed` row is
 -- hidden; `label` rows name what an active filter could not judge.
@@ -176,13 +210,16 @@ CREATE TABLE IF NOT EXISTS job_translations (
   PRIMARY KEY (job_id, lang)
 );
 
--- A job the user said is the same as another ("Same job?"). It stays in jobs
--- with its status and history; it is only left out of the Inbox, scoring and
--- duplicate detection, which show the job it was merged into.
+-- A job merged into another. It stays in jobs with its status and history; it is only left out of the Inbox,
+-- scoring and duplicate detection, which show the job it was merged into. kind: 'user' answered "Same job?";
+-- 'identical' is dedup.ts's silent merge; 'places' is the same job posted in another city, shown as one more place
+-- of the kept job. Deleting the row undoes the merge.
 CREATE TABLE IF NOT EXISTS merged_jobs (
   job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
   into_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
   merged_at TEXT NOT NULL,
+  -- Added to an older file by db/index.ts (ADD_COLUMNS).
+  kind TEXT NOT NULL DEFAULT 'user' CHECK (kind IN ('user', 'identical', 'places')),
   CHECK (job_id <> into_id)
 );
 

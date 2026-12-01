@@ -2,8 +2,14 @@
 // list them from the same source the server checks against.
 export const RUNTIMES = ["claude", "opencode"] as const;
 export type Runtime = (typeof RUNTIMES)[number];
-export const EMPLOYMENT_TYPES = ["full_time", "part_time", "contract", "freelance"] as const;
+export const EMPLOYMENT_TYPES = ["full_time", "part_time", "contract", "freelance", "internship", "coop"] as const;
 export type EmploymentType = (typeof EMPLOYMENT_TYPES)[number];
+// The career stages a user looks for. A title that names another stage is set aside.
+export const EXPERIENCE_LEVELS = ["intern", "entry", "mid", "senior"] as const;
+export type ExperienceLevel = (typeof EXPERIENCE_LEVELS)[number];
+// Where the work happens. An empty preference allows all three.
+export const WORK_MODES = ["onsite", "hybrid", "remote"] as const;
+export type WorkMode = (typeof WORK_MODES)[number];
 // How often a scheduled refresh runs. "weekdays" is the Saudi working week, Sunday to Thursday; "weekly" runs on
 // Thursday and its notification is a digest of the week.
 export const CADENCES = ["weekdays", "daily", "every_3_days", "weekly"] as const;

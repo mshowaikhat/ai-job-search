@@ -95,7 +95,7 @@ describe("location", () => {
 
   test("another city fails, and so does remote when remote is off", () => {
     expect(applyFilters(job({ location: "جدة" }), riyadhOnly).failed).toEqual(["location"]);
-    expect(applyFilters(job({ location: "Remote" }), riyadhOnly).failed).toEqual(["location"]);
+    expect(applyFilters(job({ location: "Remote" }), riyadhOnly).failed).toEqual(["work_mode"]);
   });
 
   test("remote passes when remote is allowed", () => {
@@ -105,11 +105,64 @@ describe("location", () => {
   test("a posting the source flags remote counts as remote whatever its location text says", () => {
     const amman = job({ location: "Amman, Jordan", remote: true });
     expect(applyFilters(amman, prefs({ locations: { allowed: ["Riyadh"], remote: true } })).passed).toBe(true);
-    expect(applyFilters(amman, riyadhOnly).failed).toEqual(["location"]);
+    expect(applyFilters(amman, riyadhOnly).failed).toEqual(["work_mode"]);
   });
 
   test("no location stated passes with a label", () => {
-    expect(applyFilters(job({ location: null }), riyadhOnly)).toEqual({ passed: true, failed: [], labels: ["location_not_stated"] });
+    expect(applyFilters(job({ location: null }), riyadhOnly)).toEqual({ passed: true, failed: [], labels: ["work_mode_not_stated", "location_not_stated"] });
+  });
+
+  // The owner's file, as setup wrote it: Eastern Province cities and Riyadh, plus the country three ways.
+  const owner = prefs({
+    locations: { allowed: ["Dammam", "Khobar", "Jubail", "Eastern Province", "المنطقة الشرقية", "Riyadh", "Saudi Arabia", "KSA", "السعودية"] },
+    workModes: ["onsite", "hybrid"],
+  });
+  const where = (location: string, p = owner) => {
+    const { failed, labels } = applyFilters(job({ location }), p);
+    return failed.length ? "hidden" : labels.includes("location_not_specific") ? "broad" : "shown";
+  };
+
+  test("a region shows its cities, as LinkedIn and users write it", () => {
+    // LinkedIn's "Eastern Region" was hidden on the first real check: nothing mapped it to the province.
+    expect(where("Eastern Region")).toBe("shown");
+    expect(where("Ras Al Khair, Eastern, Saudi Arabia")).toBe("shown");
+    expect(where("Al Khobar, Eastern, Saudi Arabia")).toBe("shown");
+    expect(where("Riyadh Region")).toBe("shown");
+    // A region holding an allowed city, with the region itself not allowed, passes but is labelled.
+    expect(where("Eastern Region", prefs({ locations: { allowed: ["Dammam"] } }))).toBe("broad");
+    expect(where("Makkah Region", prefs({ locations: { allowed: ["Dammam"] } }))).toBe("hidden");
+  });
+
+  test("a country beside cities lets only the country-only postings through, labelled", () => {
+    expect(where("Jeddah, Saudi Arabia")).toBe("hidden");
+    expect(where("Saudi Arabia")).toBe("broad");
+    expect(where("Belgrade, Remote/Serbia")).toBe("hidden");
+    // With only the country listed, every Saudi place passes.
+    expect(where("Jeddah, Saudi Arabia", prefs({ locations: { allowed: ["Saudi Arabia"] } }))).toBe("shown");
+  });
+});
+
+describe("work mode", () => {
+  const onsiteHybrid = prefs({ workModes: ["onsite", "hybrid"] });
+
+  test("a mode the user did not pick fails, read from the title or the place", () => {
+    expect(applyFilters(job({ title: "Junior Vue.js Developer – Remote" }), onsiteHybrid).failed).toEqual(["work_mode"]);
+    expect(applyFilters(job({ location: "Riyadh (Hybrid)" }), onsiteHybrid).passed).toBe(true);
+    expect(applyFilters(job({ location: "Riyadh (Hybrid)" }), prefs({ workModes: ["remote"] })).failed).toEqual(["work_mode"]);
+  });
+
+  test("a remote job ignores places; every mode allowed judges nothing", () => {
+    expect(applyFilters(job({ location: "Cairo, Egypt (remote)" }), prefs({ locations: { allowed: ["Riyadh"] }, workModes: ["remote"] })).passed).toBe(true);
+    expect(applyFilters(job({ location: "Riyadh" }), prefs({ workModes: ["onsite", "hybrid", "remote"] }))).toEqual({ passed: true, failed: [], labels: [] });
+  });
+});
+
+describe("employment type", () => {
+  test("internships and co-ops are read from the title when the source says nothing", () => {
+    const interns = prefs({ employmentTypes: ["internship", "coop"] });
+    expect(applyFilters(job({ title: "AI Engineer Intern" }), interns).passed).toBe(true);
+    expect(applyFilters(job({ title: "Co-op Trainee - Cloud" }), interns).passed).toBe(true);
+    expect(applyFilters(job({ title: "Cloud Engineer", employmentType: "full_time" }), interns).failed).toEqual(["employment_type"]);
   });
 });
 
@@ -133,7 +186,7 @@ test("every failing filter is reported, not just the first", () => {
     excludeTitleTerms: ["intern"],
   });
   const bad = job({ title: "Intern", location: "Jeddah", salaryMin: 4000, salaryCurrency: "SAR", salaryPeriod: "month" });
-  expect(applyFilters(bad, strict)).toEqual({ passed: false, failed: ["salary", "location", "title_terms"], labels: [] });
+  expect(applyFilters(bad, strict)).toEqual({ passed: false, failed: ["salary", "location", "title_terms"], labels: ["work_mode_not_stated"] });
 });
 
 test("a stored job keeps the fields the filters read", () => {

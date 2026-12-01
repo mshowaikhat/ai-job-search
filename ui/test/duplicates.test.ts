@@ -133,7 +133,8 @@ test("a pending pair whose job was merged elsewhere is no longer offered", async
   const job = (n: number, title: string, description: string): JobInput => ({
     source: "fixture", url: `https://site${n}.example/jobs/${n}`, company: "Tamara", title, location: "Riyadh", description,
   });
-  const [a, b, c] = [job(1, "Data Analyst", "A long and complete posting."), job(2, "Senior Data Analyst", "Short."), job(3, "Data Analyst", "")];
+  // Three titles alike but not equal: equal ones merge silently, and a stage word ("Senior") makes another job.
+  const [a, b, c] = [job(1, "Data Analyst", "A long and complete posting."), job(2, "Data Analyst Saudization", "Short."), job(3, "Analyst, Data", "")];
   expect(await refresh([a, b, c])).toMatchObject({ likelyPairs: 3 });
   const pairs = (await call<DuplicatePair[]>("GET", "/duplicates")).body;
   const ab = pairs.find((p) => p.jobs.every((j) => j.url !== c.url))!;

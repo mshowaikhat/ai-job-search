@@ -41,7 +41,7 @@ const renderStatus = (lang: Lang, status: Status | null, failed = false) =>
   );
 const status = (over: Partial<Status>): Status => ({
   followedCompanies: 2, linkedin: false, newJobs: 0, freshJobs: 0, newSince: null, lessOfThis: { unreviewedSkips: 0, nudge: false, proposed: 0 }, lastRun: null, nextRun: null,
-  refresh: null, activity: { phase: "idle" }, scoring: { chosen: true, waiting: 0, waitingText: 0, failed: 0, run: null }, ...over,
+  refresh: null, activity: { phase: "idle" }, texts: null, scoring: { chosen: true, waiting: 0, waitingText: 0, failed: 0, run: null }, ...over,
 });
 const followed: Followed[] = [{ name: "Example Co", careersUrl: "https://jobs.example.com/careers", health: { state: "unchecked" }, readFrom: null }];
 // The words of a message around its {placeholders}.
@@ -71,7 +71,7 @@ for (const lang of ["en", "ar"] as const) {
       const at = new Date(Date.now() - 20 * 60_000).toISOString();
       const card = (name: string, health: Followed["health"]): Followed => ({ name, careersUrl: `https://${name}.example/careers`, health, readFrom: null });
       const cards = [
-        card("works", { state: "working", openJobs: 6, checkedAt: at }),
+        card("works", { state: "working", openJobs: 6, onBoard: 6, checkedAt: at }),
         card("quiet", { state: "needs_look", reason: "found_none", checkedAt: at }),
         card("down", { state: "cant_reach", checkedAt: at, lastReachedAt: null }),
         card("lost", { state: "cant_reach", checkedAt: at, lastReachedAt: new Date(Date.now() - 2 * 86_400_000).toISOString() }),
@@ -101,7 +101,7 @@ for (const lang of ["en", "ar"] as const) {
       const hourAgo = new Date(Date.now() - 60 * 60_000).toISOString();
       const daysAgo = new Date(Date.now() - 3 * 86_400_000).toISOString();
       const card = (name: string, checkedAt: string): Followed => ({
-        name, careersUrl: `https://${name}.example/careers`, health: { state: "working", openJobs: 2, checkedAt }, readFrom: null,
+        name, careersUrl: `https://${name}.example/careers`, health: { state: "working", openJobs: 2, onBoard: 2, checkedAt }, readFrom: null,
       });
       const html = render("companies", lang, status({ lastRun: { at: hourAgo, ok: true, okAt: hourAgo } }), [card("same", hourAgo), card("stale", daysAgo)]);
       const of = (name: string) => html.split('data-slot="company"').find((part) => part.includes(`${name}.example`)) ?? "";
@@ -143,7 +143,7 @@ for (const lang of ["en", "ar"] as const) {
         card("a", { state: "needs_look", reason: "found_none", checkedAt: at }),
         card("b", { state: "needs_look", reason: "found_none", checkedAt: at }),
         card("c", { state: "cant_reach", checkedAt: at, lastReachedAt: null }),
-        card("d", { state: "working", openJobs: 2, checkedAt: at }),
+        card("d", { state: "working", openJobs: 2, onBoard: 2, checkedAt: at }),
         card("e", { state: "unchecked" }),
       ]);
       // Two that need a look and one that cannot be reached: three with a health problem, said once. The one not checked
@@ -457,7 +457,7 @@ for (const lang of ["en", "ar"] as const) {
     test("without a run of its own, the companies whose last read failed are the list", () => {
       const companies: Followed[] = [
         { ...followed[0]!, health: { state: "cant_reach", checkedAt: new Date().toISOString(), lastReachedAt: null } },
-        { ...followed[0]!, name: "Sample Health", health: { state: "working", openJobs: 2, checkedAt: new Date().toISOString() } },
+        { ...followed[0]!, name: "Sample Health", health: { state: "working", openJobs: 2, onBoard: 2, checkedAt: new Date().toISOString() } },
       ];
       const view = refreshView(status({ lastRun: { at: new Date().toISOString(), ok: false, okAt: null } }), false, companies);
       expect(view.kind === "idle" && view.failed.map((r) => r.name)).toEqual(["Example Co"]);

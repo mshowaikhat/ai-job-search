@@ -354,6 +354,8 @@ export const en = {
   "settings.filters.type.part_time": "Part time",
   "settings.filters.type.contract": "Contract",
   "settings.filters.type.freelance": "Freelance",
+  "settings.filters.type.internship": "Internship",
+  "settings.filters.type.coop": "Co-op",
   "settings.filters.exclude": "Leave out titles with",
   "settings.filters.excludeNone": "Nothing left out",
   "settings.browser": "Blocked pages",

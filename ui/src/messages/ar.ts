@@ -356,6 +356,8 @@ export const ar: Messages = {
   "settings.filters.type.part_time": "دوام جزئي",
   "settings.filters.type.contract": "عقد",
   "settings.filters.type.freelance": "عمل حر",
+  "settings.filters.type.internship": "تدريب",
+  "settings.filters.type.coop": "تدريب تعاوني",
   "settings.filters.exclude": "استبعد العناوين التي فيها",
   "settings.filters.excludeNone": "لا شيء مستبعد",
   "settings.browser": "الصفحات المحجوبة",

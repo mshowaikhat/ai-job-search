@@ -7,7 +7,6 @@ import { loadPreferences, parsePreferences, type BrowserSettings, type Schedule 
 const LINKEDIN_OFF = {
   enabled: false,
   followedCompanies: true,
-  keywords: [],
   locations: ["Riyadh, Saudi Arabia", "Jeddah, Saudi Arabia", "Dammam, Saudi Arabia"],
 };
 const NO_SCORING_CHOICE = null;
@@ -32,7 +31,11 @@ test("a valid file parses into typed preferences", () => {
     ok: true,
     prefs: {
       salaryMin: { amount: 180000, currency: "SAR", period: "year" },
-      locations: { allowed: ["Riyadh", "Eastern Province"], remote: false },
+      roles: [],
+      experience: [],
+      locations: { allowed: ["Riyadh", "Eastern Province"] },
+      // The file's older `remote: false` reads as on-site and hybrid.
+      workModes: ["onsite", "hybrid"],
       employmentTypes: ["full_time", "contract"],
       excludeTitleTerms: ["Intern", "متدرب", "Sales Executive"],
       linkedin: LINKEDIN_OFF,
@@ -46,7 +49,30 @@ test("a valid file parses into typed preferences", () => {
 test("a missing file gives the defaults, which filter nothing", () => {
   expect(loadPreferences(join(FIXTURES, "absent.json"))).toEqual({
     ok: true,
-    prefs: { locations: { allowed: [], remote: true }, employmentTypes: [], excludeTitleTerms: [], linkedin: LINKEDIN_OFF, schedule: SCHEDULE_DEFAULT, browser: BROWSER_DEFAULT, scoring: NO_SCORING_CHOICE },
+    prefs: {
+      roles: [], experience: [], locations: { allowed: [] }, workModes: [], employmentTypes: [], excludeTitleTerms: [], linkedin: LINKEDIN_OFF,
+      schedule: SCHEDULE_DEFAULT, browser: BROWSER_DEFAULT, scoring: NO_SCORING_CHOICE,
+    },
+  });
+});
+
+test("roles, career stages, work modes and the new job types parse; an older file's keywords and remote switch migrate", () => {
+  expect(parsePreferences({
+    roles: ["Cloud Engineer", "مهندس سحابة", "Cloud Engineer"], experience: ["intern", "entry"], workModes: ["onsite", "hybrid"],
+    employmentTypes: ["full_time", "internship", "coop"],
+  })).toMatchObject({
+    ok: true,
+    prefs: { roles: ["Cloud Engineer", "مهندس سحابة"], experience: ["intern", "entry"], workModes: ["onsite", "hybrid"], employmentTypes: ["full_time", "internship", "coop"] },
+  });
+  // Written before roles and workModes: LinkedIn's keywords are the roles, and remote true is every mode.
+  expect(parsePreferences({ linkedin: { keywords: ["Data Analyst"] }, locations: { allowed: ["Riyadh"], remote: true } }))
+    .toMatchObject({ ok: true, prefs: { roles: ["Data Analyst"], workModes: ["onsite", "hybrid", "remote"], locations: { allowed: ["Riyadh"] } } });
+  // A file with both keeps its roles and workModes.
+  expect(parsePreferences({ roles: ["SRE"], linkedin: { keywords: ["Data Analyst"] }, locations: { remote: false }, workModes: ["remote"] }))
+    .toMatchObject({ ok: true, prefs: { roles: ["SRE"], workModes: ["remote"] } });
+  expect(parsePreferences({ experience: ["guru"], workModes: ["moon"] })).toEqual({
+    ok: false,
+    errors: ['workModes has "moon"; use onsite, hybrid, remote', 'experience has "guru"; use intern, entry, mid, senior'],
   });
 });
 
@@ -61,7 +87,7 @@ test("bad values give one readable error per problem, and never throw", () => {
     "salaryMin.period must be \"month\" or \"year\"",
     "locations.allowed[1] must be a non-empty string",
     "locations.remote must be true or false",
-    "employmentTypes has \"internship\"",
+    "employmentTypes has \"gig\"",
     "excludeTitleTerms must be a list of strings",
   ];
   for (const field of fields) expect(result.errors.some((e) => e.startsWith(field))).toBe(true);
@@ -90,7 +116,7 @@ test("LinkedIn is off until opted in, and following companies there is on by def
     prefs: { linkedin: { ...LINKEDIN_OFF, enabled: true } },
   });
   expect(parsePreferences({ linkedin: { enabled: true, followedCompanies: false, keywords: ["data analyst"], locations: ["Khobar, Saudi Arabia"] } }))
-    .toMatchObject({ ok: true, prefs: { linkedin: { enabled: true, followedCompanies: false, keywords: ["data analyst"], locations: ["Khobar, Saudi Arabia"] } } });
+    .toMatchObject({ ok: true, prefs: { roles: ["data analyst"], linkedin: { enabled: true, followedCompanies: false, locations: ["Khobar, Saudi Arabia"] } } });
 });
 
 test("bad LinkedIn settings are errors", () => {
