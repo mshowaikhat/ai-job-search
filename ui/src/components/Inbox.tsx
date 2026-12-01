@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui-sdk/react/button";
 import { Checkbox, CheckboxGroup, CheckboxIndicator } from "@ui-sdk/react/checkbox";
@@ -18,12 +18,14 @@ import { OUTLINE, PRIMARY, toaster, useAct } from "./actions.ts";
 import { Icon } from "./icons.tsx";
 import { ScoringLine } from "./Scoring.tsx";
 import { FIELD, SheetFrame, WAITING } from "./sheet.tsx";
-import { GROUP, Loading, Unreachable } from "./states.tsx";
+import { Loading, Unreachable } from "./states.tsx";
 
 type Band = NonNullable<InboxJob["score"]>["band"];
 // Colour only beside its word: the band name carries the meaning.
 const BAND_TONE: Record<Band, string> = { strong: "text-save-text", worth_a_look: "text-attention-text", weak: "text-text-muted" };
-const REASONS: readonly SkipReason[] = ["salary", "location", "seniority", "company", "role_type", "other"];
+// The band word sits at the row's inline end, or under its facts when the list is narrow.
+const BAND_PLACE = "max-w-28 shrink-0 text-end text-meta text-balance @max-[26rem]/list:max-w-none @max-[26rem]/list:text-start";
+const REASONS: readonly SkipReason[] =["salary", "location", "seniority", "company", "role_type", "other"];
 // A job shown this long in the detail pane counts as opened.
 const SEEN_AFTER_MS = 1000;
 
@@ -167,8 +169,11 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
         onOpen={() => select(job.id)}
       />
     ));
+  // The rows sit on the page itself, so the job beside them is the one lighter surface. Narrowed below 26rem (a
+  // half-screen window), a row puts its band word under its facts so the title keeps the width.
   const list = (
-    <div ref={listRef} className="flex flex-col gap-3">
+    <div ref={listRef} className="@container/list flex flex-col gap-3">
+      <ScoringLine scoring={status.scoring} />
       {[
         { key: "fresh", label: t("inbox.group.fresh"), list: fresh },
         { key: "earlier", label: t("inbox.group.earlier"), list: earlier },
@@ -180,7 +185,7 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
               <span>{g.label}</span>
               <span className="tabular-nums">{formatNumber(g.list.length, lang)}</span>
             </h2>
-            <ul aria-label={g.label} className={`${GROUP} relative`}>
+            <ul aria-label={g.label} className="relative border-y border-border">
               {rows(g.list)}
             </ul>
           </section>
@@ -195,16 +200,17 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
   const surfaceOf = () => rowOf(returnTo.current ?? "")?.querySelector<HTMLElement>("[data-row-button]") ?? null;
 
   return (
-    <div data-slot="inbox" onKeyDown={onKeyDown} className="flex flex-col gap-4">
-      <ScoringLine scoring={status.scoring} />
+    <div data-slot="inbox" onKeyDown={onKeyDown}>
       <Split
         list={list}
         handle={
-          <ResizableHandle
-            aria-label={t("inbox.resize")}
-            className="group/handle sticky top-28 flex w-11 shrink-0 cursor-col-resize justify-center self-stretch outline-none"
-          >
-            <span aria-hidden="true" className="h-full w-px bg-border group-hover/handle:bg-border-strong group-focus-visible/handle:w-0.5 group-focus-visible/handle:bg-focus" />
+          // The seam is the pane's own edge; the grip shows in the middle of the window on hover and on focus.
+          <ResizableHandle aria-label={t("inbox.resize")} className="group/handle flex w-11 shrink-0 cursor-col-resize justify-center self-stretch outline-none">
+            <span
+              aria-hidden="true"
+              data-slot="pane-grip"
+              className="sticky top-[calc(50dvh-1.25rem)] h-10 w-1 self-start rounded-full bg-border-strong opacity-0 transition-opacity duration-(--dur-fast) group-hover/handle:opacity-100 group-focus-visible/handle:bg-focus group-focus-visible/handle:opacity-100 forced-colors:bg-[CanvasText]"
+            />
           </ResizableHandle>
         }
         detail={selected && <JobDetail key={selected.id} job={selected} {...actions(selected)} />}
@@ -251,9 +257,9 @@ function JobRow({ job, selected, focusable, onOpen }: { job: InboxJob; selected:
         tabIndex={focusable ? 0 : -1}
         aria-current={selected ? "true" : undefined}
         onClick={onOpen}
-        className="relative flex min-h-22 w-full items-center gap-4 bg-surface px-5 py-3.5 text-start outline-offset-[-2px] select-none hover:bg-hover aria-[current=true]:bg-fill forced-colors:aria-[current=true]:outline-2"
+        className="relative flex min-h-22 w-full items-center gap-x-4 gap-y-1 px-4 py-3.5 text-start outline-offset-[-2px] select-none hover:bg-hover aria-[current=true]:bg-fill forced-colors:aria-[current=true]:outline-2 @max-[26rem]/list:flex-col @max-[26rem]/list:items-start"
       >
-        <span className="flex min-w-0 flex-1 flex-col gap-1">
+        <span className="flex w-full min-w-0 flex-1 flex-col gap-1">
           <span className="flex items-baseline gap-2.5">
             {!job.seen && <span aria-hidden="true" className="size-2.5 shrink-0 translate-y-[-0.1em] self-center rounded-full bg-accent-solid" />}
             {!job.seen && <span className="sr-only">{t("inbox.unseen")}</span>}
@@ -279,9 +285,9 @@ function JobRow({ job, selected, focusable, onOpen }: { job: InboxJob; selected:
           </span>
         </span>
         {band ? (
-          <span className={`max-w-28 shrink-0 text-end text-meta font-semibold text-balance ${BAND_TONE[band]}`}>{t(`inbox.band.${band}`)}</span>
+          <span className={`${BAND_PLACE} font-semibold ${BAND_TONE[band]}`}>{t(`inbox.band.${band}`)}</span>
         ) : (
-          <span data-slot="not-scored" className="max-w-28 shrink-0 text-end text-meta text-balance text-text-muted">{t("inbox.notScored")}</span>
+          <span data-slot="not-scored" className={`${BAND_PLACE} text-text-muted`}>{t("inbox.notScored")}</span>
         )}
       </button>
     </li>
@@ -299,7 +305,7 @@ function JobDetail({ job, onSave, onSkip }: { job: InboxJob; onSave: () => void;
     ...(job.location || job.remote ? [[t("inbox.where"), <bdi key="where">{[job.location, job.remote ? t("inbox.remote") : null].filter(Boolean).join(", ")}</bdi>] as [string, ReactNode]] : []),
   ];
   return (
-    <article aria-labelledby="job-title" data-slot="job-detail" className="flex max-h-[calc(100dvh-8rem)] flex-col gap-6 overflow-y-auto overscroll-contain pe-2 pb-8">
+    <article aria-labelledby="job-title" data-slot="job-detail" className="flex max-h-[calc(100dvh-7rem)] flex-col gap-6 overflow-y-auto overscroll-contain ps-3 pe-8 pb-10">
       <header className="flex flex-col gap-2">
         <p className="text-body text-text-muted">{posted(job, t, lang)}</p>
         {/* The block keeps the page's direction, so it lines up with the rest; the title inside keeps its own. */}
@@ -449,14 +455,41 @@ function SkipSheet({ job, onSkip, onKeep, finalFocus }: {
 
 // The list beside the detail pane, split where the user last left it. The minimum sizes still fit a half-screen
 // window. The loading skeleton uses the same split, so nothing moves when the jobs arrive.
+// The pane's surface runs the whole inline-end side of the window, top to bottom under the floating bar, from the
+// middle of the handle to the window's edge. It is drawn fixed behind the page and follows the handle as the split
+// moves or the window resizes; the pane's content scrolls on it.
 function Split({ list, handle, detail }: { list: ReactNode; handle: ReactNode; detail: ReactNode }) {
+  const { dir } = useLang();
+  const pane = useRef<HTMLDivElement>(null);
+  const [start, setStart] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = pane.current;
+    if (!el) return;
+    // Half the handle's width: the seam is its middle.
+    const half = (el.previousElementSibling?.getBoundingClientRect().width ?? 0) / 2;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      setStart(Math.round((dir === "rtl" ? document.documentElement.clientWidth - r.right : r.left) - half));
+    };
+    measure();
+    const resized = new ResizeObserver(measure);
+    resized.observe(el);
+    addEventListener("resize", measure);
+    return () => {
+      resized.disconnect();
+      removeEventListener("resize", measure);
+    };
+  }, [dir]);
   return (
     <Resizable autoSaveId="inbox-split" className="flex items-start">
-      <ResizablePanel id="list" defaultSize={46} minSize="18rem" className="min-w-0">
+      {start !== null && (
+        <div aria-hidden="true" data-slot="detail-surface" style={{ insetInlineStart: start }} className="pointer-events-none fixed inset-y-0 end-0 -z-10 border-s border-border bg-surface" />
+      )}
+      <ResizablePanel id="list" defaultSize={46} minSize="18rem" className="min-w-0 pe-1">
         {list}
       </ResizablePanel>
       {handle}
-      <ResizablePanel id="detail" minSize="20rem" className="sticky top-28 min-w-0 self-start">
+      <ResizablePanel ref={pane} id="detail" minSize="20rem" className="sticky top-28 min-w-0 self-start">
         {detail}
       </ResizablePanel>
     </Resizable>
@@ -474,7 +507,7 @@ export function SkeletonJobs() {
       <div className="flex min-h-11 items-center px-1">
         <span className={`h-4 w-20 ${BONE}`} />
       </div>
-      <ul className={GROUP}>
+      <ul className="border-y border-border">
         {[0, 1, 2, 3].map((i) => (
           <li key={i} className="flex min-h-22 items-center gap-4 border-border px-5 py-3.5 not-last:border-b">
             <span className="flex flex-1 flex-col gap-2.5">

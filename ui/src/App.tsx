@@ -118,7 +118,9 @@ export function App() {
       </nav>
       <div data-surface="bar" data-progressive="top" aria-hidden="true" className="progressive-top pointer-events-none fixed inset-x-0 top-0 z-5 h-28" />
 
-      <main data-screen={screen.id} className={`mx-auto flex w-full flex-col gap-6 pt-24 pb-16 max-w-300 px-6`}>
+      {/* The Inbox runs to the window's inline-end edge, where the job pane's surface sits; every other section keeps
+          one centred column. */}
+      <main data-screen={screen.id} className={`mx-auto flex w-full flex-col gap-6 pt-24 pb-16 ${screen.id === "inbox" ? "ps-6" : "max-w-300 px-6"}`}>
         {/* The selected section in the bar already says where you are, so the title is for screen readers only. It
             stays the place focus lands on arriving at a section. */}
         <header className="flex flex-col px-1 empty:hidden">
