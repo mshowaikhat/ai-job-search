@@ -13,8 +13,7 @@ import { getTracker, moveApplication, TRACKER_KEY, type Application, type Tracke
 import { formatDate, formatNumber, pluralForm } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import type { MessageKey } from "../messages/en.ts";
-import { PRIMARY } from "./actions.ts";
-import { useAct } from "./actions.ts";
+import { PRIMARY, useAct } from "./actions.ts";
 import { BoardCard, BoardColumn, BoardRoot } from "./board-parts.tsx";
 import { MENU_ITEM, SheetFrame } from "./Companies.tsx";
 import { Icon } from "./icons.tsx";
