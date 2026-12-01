@@ -162,7 +162,7 @@ export const alreadyCurrent = (lines: readonly string[]) => lines.some((l) => /a
 // Fast-forward only: an update never writes a merge commit into the user's folder; a folder that has drifted fails
 // with git's own words instead.
 export async function gitPull(repo: string, onLine: (line: string) => void): Promise<number> {
-  const proc = Bun.spawn(["git", "pull", "--ff-only"], { cwd: repo, stdout: "pipe", stderr: "pipe", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+  const proc = Bun.spawn(["git", "pull", "--ff-only"], { cwd: repo, stdout: "pipe", stderr: "pipe", windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
   const pump = async (stream: ReadableStream<Uint8Array>) => {
     const decoder = new TextDecoder();
     let rest = "";

@@ -247,7 +247,7 @@ export const systemRunner: Runner = {
     try {
       const exe = executables.get(name) ?? resolveExecutable(name);
       executables.set(name, exe);
-      const proc = Bun.spawn([exe, ...args], { stdout: "pipe", stderr: "pipe", timeout: timeoutMs });
+      const proc = Bun.spawn([exe, ...args], { stdout: "pipe", stderr: "pipe", timeout: timeoutMs, windowsHide: true });
       const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
       return { code, stdout, stderr };
     } catch (e) {

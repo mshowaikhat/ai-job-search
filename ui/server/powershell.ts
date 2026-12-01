@@ -12,6 +12,7 @@ export type RunPowerShell = (script: string, env?: Record<string, string>) => Pr
 export const runPowerShell: RunPowerShell = async (script, env = {}) => {
   const encoded = Buffer.from(script, "utf16le").toString("base64");
   const proc = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], {
+    windowsHide: true,
     env: { ...process.env, ...env },
     stdout: "pipe",
     stderr: "pipe",
