@@ -170,6 +170,16 @@ CREATE TABLE IF NOT EXISTS job_translations (
   PRIMARY KEY (job_id, lang)
 );
 
+-- A job the user said is the same as another ("Same job?"). It stays in jobs
+-- with its status and history; it is only left out of the Inbox, scoring and
+-- duplicate detection, which show the job it was merged into.
+CREATE TABLE IF NOT EXISTS merged_jobs (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  into_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  merged_at TEXT NOT NULL,
+  CHECK (job_id <> into_id)
+);
+
 -- answer is NULL while the pair waits for the user's "Same job?" answer.
 CREATE TABLE IF NOT EXISTS duplicate_pairs (
   job_a TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,

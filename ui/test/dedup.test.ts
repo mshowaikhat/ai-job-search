@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { answeredPairs, answerPair, getJob, open, upsertJob } from "../server/db/index.ts";
+import { answerDuplicate, answeredPairs, getJob, open, PairRefused, upsertJob } from "../server/db/index.ts";
 import { certainKey, cleanUrl, likelyDuplicates, type CompanyAlias, type DedupJob } from "../server/dedup.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -75,11 +75,12 @@ test("an answered pair is recorded and not resurfaced", () => {
   expect(pairs).toHaveLength(1);
   const [a, b] = pairs[0]!;
 
-  answerPair(store, b, a, "different");
+  expect(answerDuplicate(store, [b, a], "different")).toEqual({ answer: "different" });
   expect(answeredPairs(store)).toEqual([[a, b]]);
   expect(likelyDuplicates(loaded, aliases, answeredPairs(store))).toEqual([]);
 
-  answerPair(store, a, b, "same");
+  expect(answerDuplicate(store, [a, b], "different")).toEqual({ answer: "different" });
+  expect(() => answerDuplicate(store, [a, b], "same")).toThrow(PairRefused);
   expect(answeredPairs(store)).toEqual([[a, b]]);
   store.db.close();
 });

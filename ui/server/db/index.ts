@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeDrafted, type TrackerFields } from "../../scripts/tracker_write.ts";
-import { certainKey, cleanUrl, type CompanyAlias, type DedupJob, type Pair } from "../dedup.ts";
+import { certainKey, cleanUrl, keeper, pairId, type CompanyAlias, type DedupJob, type Pair } from "../dedup.ts";
 import type { FilterName, Label } from "../filters.ts";
 import { makeKey } from "./job_key.ts";
 import type { EmploymentType, Period } from "../prefs.ts";
@@ -228,21 +228,88 @@ export function answeredPairs({ db }: Store): Pair[] {
     .map(({ a, b }) => [a, b] as const);
 }
 
-// Records the user's "Same job?" answer. A later answer replaces an earlier one.
-export function answerPair({ db }: Store, x: string, y: string, answer: DuplicateAnswer): void {
+export type DuplicateResult = { answer: "same"; kept: string; merged: string } | { answer: "different" };
+
+export class PairRefused extends Error {}
+
+// Records the user's "Same job?" answer and acts on it. "same" merges the pair: keeper() picks the job kept, and the
+// other is marked merged into it, never deleted, with its status and history left as they are. A saved job merged
+// into a new one leaves the kept job saved. "different" only records the answer, which keeps likelyDuplicates from
+// proposing the pair again. Giving the same answer again returns the first result; a different answer, or a pair
+// one of whose jobs was already merged elsewhere, is refused.
+export function answerDuplicate(store: Store, [x, y]: Pair, answer: DuplicateAnswer): DuplicateResult {
+  const { db } = store;
   const [a, b] = x < y ? [x, y] : [y, x];
-  db.query(
-    `INSERT INTO duplicate_pairs (job_a, job_b, answer, answered_at) VALUES (?, ?, ?, ?)
-     ON CONFLICT (job_a, job_b) DO UPDATE SET answer = excluded.answer, answered_at = excluded.answered_at`,
-  ).run(a, b, answer, now());
+  return db.transaction((): DuplicateResult => {
+    const before = db
+      .query<{ answer: DuplicateAnswer | null }, [string, string]>("SELECT answer FROM duplicate_pairs WHERE job_a = ? AND job_b = ?")
+      .get(a, b)?.answer ?? null;
+    if (before !== null && before !== answer) throw new PairRefused(`this pair was already answered "${before}"`);
+    const merge = db
+      .query<{ kept: string; merged: string }, [string, string, string, string]>(
+        "SELECT into_id AS kept, job_id AS merged FROM merged_jobs WHERE (job_id = ? AND into_id = ?) OR (job_id = ? AND into_id = ?)",
+      )
+      .get(a, b, b, a);
+    if (before === "same" && merge) return { answer: "same", ...merge };
+    if (before === "different") return { answer: "different" };
+    if (mergedIds(store, [a, b]).length) throw new PairRefused("one of these jobs was already merged into another");
+    const jobs = [getJob(store, a), getJob(store, b)];
+    if (!jobs[0] || !jobs[1]) throw new PairRefused(`no job ${jobs[0] ? b : a}`);
+    db.query(
+      `INSERT INTO duplicate_pairs (job_a, job_b, answer, answered_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (job_a, job_b) DO UPDATE SET answer = excluded.answer, answered_at = excluded.answered_at`,
+    ).run(a, b, answer, now());
+    if (answer === "different") return { answer };
+    const kept = keeper(jobs[0], jobs[1]);
+    const merged = kept === a ? b : a;
+    db.query("INSERT INTO merged_jobs (job_id, into_id, merged_at) VALUES (?, ?, ?)").run(merged, kept, now());
+    if (getStatus(store, merged) === "saved" && getStatus(store, kept) === "new") setStatus(store, kept, "saved");
+    return { answer, kept, merged };
+  })();
 }
 
-// Pairs waiting for the user's "Same job?" answer.
+function mergedIds({ db }: Store, ids: readonly string[]): string[] {
+  return ids.filter((id) => db.query("SELECT 1 FROM merged_jobs WHERE job_id = ?").get(id) !== null);
+}
+
+// Pairs waiting for the user's "Same job?" answer. A pair with a job merged since it was queued is left out: the
+// next refresh pairs the job it was merged into instead, if they still look alike.
 export function pendingPairs({ db }: Store): Pair[] {
   return db
-    .query<{ a: string; b: string }, []>("SELECT job_a AS a, job_b AS b FROM duplicate_pairs WHERE answer IS NULL ORDER BY job_a, job_b")
+    .query<{ a: string; b: string }, []>(
+      `SELECT job_a AS a, job_b AS b FROM duplicate_pairs p
+       WHERE answer IS NULL AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id IN (p.job_a, p.job_b))
+       ORDER BY job_a, job_b`,
+    )
     .all()
     .map(({ a, b }) => [a, b] as const);
+}
+
+// The stored pair whose pairId is `id`, answered or not.
+export function findPair({ db }: Store, id: string): Pair | null {
+  return db
+    .query<{ a: string; b: string }, []>("SELECT job_a AS a, job_b AS b FROM duplicate_pairs")
+    .all()
+    .map(({ a, b }) => [a, b] as const)
+    .find((pair) => pairId(pair) === id) ?? null;
+}
+
+// One job of a "Same job?" card. `status` is null once the job is tracked upstream.
+export type DuplicateJob = Pick<Job, "id" | "title" | "company" | "location" | "url" | "source" | "postedAt" | "firstSeen"> & {
+  status: PreStatus | null;
+};
+// A likely duplicate waiting for the user. `id` names it in POST /duplicates/:pair; `keep` is the job "same" keeps.
+export type DuplicatePair = { id: string; jobs: [DuplicateJob, DuplicateJob]; keep: string };
+
+export function duplicatePairs(store: Store): DuplicatePair[] {
+  const card = (job: Job): DuplicateJob => {
+    const { id, title, company, location, url, source, postedAt, firstSeen } = job;
+    return { id, title, company, location, url, source, postedAt, firstSeen, status: getStatus(store, id) };
+  };
+  return pendingPairs(store).map((pair) => {
+    const [a, b] = [getJob(store, pair[0])!, getJob(store, pair[1])!];
+    return { id: pairId(pair), jobs: [card(a), card(b)], keep: keeper(a, b) };
+  });
 }
 
 // Queues likely duplicates for the user and returns how many were not queued
@@ -254,7 +321,10 @@ export function addLikelyPairs({ db }: Store, pairs: readonly Pair[]): number {
 
 export function dedupJobs({ db }: Store): DedupJob[] {
   return db
-    .query<DedupJob, []>("SELECT j.id, j.url, c.name AS company, j.title, j.location FROM jobs j LEFT JOIN companies c ON c.id = j.company_id")
+    .query<DedupJob, []>(
+      `SELECT j.id, j.url, c.name AS company, j.title, j.location FROM jobs j LEFT JOIN companies c ON c.id = j.company_id
+       WHERE NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id)`,
+    )
     .all();
 }
 
@@ -321,12 +391,13 @@ export function finishRun({ db }: Store, id: number, run: RunOutcome): void {
     .run(now(), run.outcome, run.outcome === "error" ? run.error : null, ...counts, id);
 }
 
-// New jobs that passed the hard filters: what the Inbox shows.
+// New jobs that passed the hard filters and were not merged into another: what the Inbox shows.
 export function inboxCount({ db }: Store): number {
   return db
     .query<{ n: number }, []>(
       `SELECT count(*) AS n FROM job_status s
-       WHERE s.status = 'new' AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = s.job_id AND f.outcome = 'failed')`,
+       WHERE s.status = 'new' AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = s.job_id AND f.outcome = 'failed')
+         AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = s.job_id)`,
     )
     .get()!.n;
 }
@@ -497,13 +568,14 @@ export function getScore({ db }: Store, id: string): JobScore | null {
   return row && { ...row, reasons: JSON.parse(row.reasons) as string[], gaps: JSON.parse(row.gaps) as string[] };
 }
 
-// Jobs waiting for a score: new, not hidden by a filter, never scored. Oldest first.
+// Jobs waiting for a score: new, not hidden by a filter, not merged into another, never scored. Oldest first.
 export function unscoredJobs(store: Store): Job[] {
   return store.db
     .query<{ id: string }, []>(
       `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id
        WHERE s.status = 'new'
          AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed')
+         AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id)
          AND NOT EXISTS (SELECT 1 FROM job_scores x WHERE x.job_id = j.id)
        ORDER BY j.first_seen, j.id`,
     )

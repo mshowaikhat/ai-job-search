@@ -7,7 +7,8 @@ import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { followCompany, isFollowed, loadCompanies, setCareersUrl, unfollowCompany, type ListChange } from "./companies.ts";
 import {
-  getJob, inboxCount, lastCheck, listRules, open, setCompanySource, unreviewedSkips, updateRule, type RuleChange, type Store,
+  answerDuplicate, duplicatePairs, findPair, getJob, inboxCount, lastCheck, listRules, open, PairRefused, setCompanySource, unreviewedSkips,
+  updateRule, type DuplicatePair, type DuplicateResult, type RuleChange, type Store,
 } from "./db/index.ts";
 import type { Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
@@ -373,6 +374,25 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       translating.set(key, running);
     }
     return c.json<TranslateOutcome>(await running);
+  });
+
+  // Likely duplicates waiting for the user's "Same job?" answer, as refresh found them.
+  app.get("/duplicates", (c) => c.json<DuplicatePair[]>(duplicatePairs(db())));
+
+  // Body: { answer: "same" | "different" }. "same" keeps the job with the most complete posting and marks the other
+  // merged; "different" keeps the pair from coming back. The same answer again returns the first result; another
+  // answer to an answered pair, or a pair whose job was merged elsewhere, is refused.
+  app.post("/duplicates/:pair", async (c) => {
+    const answer = field(await body(c), "answer");
+    if (answer !== "same" && answer !== "different") throw new Refused("bad_request", 'send { "answer": "same" | "different" }', 400);
+    const pair = findPair(db(), c.req.param("pair"));
+    if (!pair) throw new Refused("not_found", `no pair ${c.req.param("pair")}`, 404);
+    try {
+      return c.json<DuplicateResult>(answerDuplicate(db(), pair, answer));
+    } catch (err) {
+      if (err instanceof PairRefused) throw new Refused("bad_request", err.message, 409);
+      throw err;
+    }
   });
 
   app.get("/events", (c) =>
