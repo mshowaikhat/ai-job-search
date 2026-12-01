@@ -7,8 +7,10 @@ import { join } from "node:path";
 import { createApi, type ApiDeps, type CompanySuggestion } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import {
-  finishRun, finishScoreRun, markSeen, open, saveScores, setCompanySource, startRun, startScoreRun, upsertJob, type JobInput, type NewScore, type Store,
+  addProposals, finishRun, finishScoreRun, markSeen, open, saveScores, setCompanySource, skip, startRun, startScoreRun, updateRule, upsertJob, type JobInput,
+  type NewScore, type SkipReason, type Store,
 } from "../server/db/index.ts";
+import { matches, type RuleMatch, type RuleState, type Strength } from "../server/less.ts";
 import type { ScoringChoice } from "../server/scoring/runtimes.ts";
 import type { Lang } from "../server/scoring/score.ts";
 import type { Method } from "../server/discover/ats.ts";
@@ -54,7 +56,17 @@ export type FixtureOptions = {
   lang?: Lang;
   // Rows of job_search_tracker.csv, dated relative to today so a 30-day-quiet row stays quiet; none when absent.
   tracker?: FixtureApplication[];
+  // Jobs the made-up user passed on, and the "Less of this" rules made from them.
+  skips?: FixtureSkip[];
+  rules?: FixtureRule[];
+  // A proposer that never answers (proposing in progress) or answers with something that is not rules.
+  proposer?: "hang" | "fail";
 };
+
+// A job the user skipped, with why. `reviewed` skips were already turned into proposals; the rest count toward the nudge.
+export type FixtureSkip = { title: string; company: string; location: string; reasons: [SkipReason, ...SkipReason[]]; reviewed?: boolean };
+// A rule in the language the user reads. Its source line is every fixture skip its match covers, as a real proposal's is.
+export type FixtureRule = { phrase: Said; match: RuleMatch; state: RuleState; enabled?: boolean; strength?: Strength };
 
 // Words scoring writes, in each language a run can ask for.
 export type Said = Record<Lang, string>;
@@ -110,6 +122,22 @@ function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang) {
   }
 }
 
+function addRules(store: Store, skips: readonly FixtureSkip[], rules: readonly FixtureRule[], lang: Lang) {
+  const skipped = skips.map((j, n) => {
+    const { id } = upsertJob(store, { source: sourceName(j.company), url: `https://jobs.example.com/passed/${n + 1}`, company: j.company, title: j.title, location: j.location });
+    skip(store, id, j.reasons);
+    return { ...j, id };
+  });
+  for (const r of rules) {
+    const sources = skipped.filter((j) => matches(r.match, j));
+    const reasons = [...new Set(sources.flatMap((j) => j.reasons))].sort();
+    const [rule] = addProposals(store, [{ phrase: r.phrase[lang], match: r.match, reasons, jobIds: sources.map((j) => j.id) }], []);
+    const state = r.state === "proposed" ? {} : { state: r.state };
+    updateRule(store, rule!.id, { ...state, enabled: r.enabled ?? true, strength: r.strength ?? "medium" });
+  }
+  addProposals(store, [], skipped.filter((j) => j.reviewed).map((j) => j.id));
+}
+
 // One tracker row. `daysAgo` is its date column; `noteDaysAgo` adds a dated note that many days back; `deadlineIn` sets
 // its deadline that many days ahead (negative for a passed one).
 export type FixtureApplication = { company: string; role: string; status: string; daysAgo: number; noteDaysAgo?: number; deadlineIn?: number };
@@ -138,7 +166,7 @@ function backdate(store: Store, id: number, hoursAgo: number) {
   store.db.query("UPDATE source_runs SET started_at = ?, finished_at = ? WHERE id = ?").run(at, at, id);
 }
 
-export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, inbox = [], scoring, lang = "en", tracker }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
+export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, inbox = [], scoring, lang = "en", tracker, skips = [], rules = [] }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
   const repo = mkdtempSync(join(tmpdir(), "ksa-fixture-"));
   const ws = workspace(repo);
   mkdirSync(join(repo, "profile"), { recursive: true });
@@ -165,6 +193,7 @@ export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_CO
     setCompanySource(store, company, { startUrl: url, method, trail: [] });
   }
   addInbox(store, inbox, lang);
+  addRules(store, skips, rules, lang);
   store.db.close();
   return { ws, cleanup: () => rmSync(repo, { recursive: true, force: true }) };
 }
@@ -192,6 +221,8 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
         hangs.add(() => resolve({ runtime: null, report: { outcome: "error", error: "stopped" } }));
       });
   }
+  if (options.proposer === "hang") deps.propose = () => new Promise((resolve) => hangs.add(() => resolve([])));
+  if (options.proposer === "fail") deps.propose = async () => Promise.reject(new Error("the answer is not JSON: fixture"));
   const api = createApi(fixture.ws, deps);
   const app = createApp({ api: api.routes });
   const hung = new Set<() => void>();

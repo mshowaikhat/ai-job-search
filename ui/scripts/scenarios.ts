@@ -3,7 +3,9 @@
 import type { Scenario } from "../src/screens.ts";
 import type { Source } from "../server/refresh.ts";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
-import { FIXTURE_COMPANY, FIXTURE_SUGGESTIONS, serveFixture, type FixtureApplication, type FixtureJob, type FixtureOptions, type FixtureSuggestion, type Said } from "./fixture_workspace.ts";
+import {
+  FIXTURE_COMPANY, FIXTURE_SUGGESTIONS, serveFixture, type FixtureApplication, type FixtureJob, type FixtureOptions, type FixtureRule, type FixtureSkip, type FixtureSuggestion, type Said,
+} from "./fixture_workspace.ts";
 
 const company = (name: string, host: string) => ({ name, careers_url: `https://${host}/careers` });
 
@@ -147,10 +149,48 @@ const LONG_TRACKER: FixtureApplication[] = Array.from({ length: 36 }, (_, i) => 
   deadlineIn: i % 12 === 0 ? 5 : i % 12 === 11 ? -2 : undefined,
 }));
 
+// Jobs passed on for three reasons the AI already turned into rules, and two it has not seen yet.
+const passed = (title: string, company: string, location: string, reasons: FixtureSkip["reasons"], reviewed = true): FixtureSkip => ({ title, company, location, reasons, reviewed });
+const SKIPS: FixtureSkip[] = [
+  passed("Senior Data Manager", "Example Co", "Riyadh", ["seniority"]),
+  passed("Head of Analytics", "Sample Health", "Riyadh", ["seniority"]),
+  passed("Senior Manager, Reporting", "Riyadh Digital Payments", "Riyadh", ["seniority", "salary"]),
+  passed("Data Analyst", "Sample Retail Group", "Jeddah", ["location"]),
+  passed("محلل ذكاء أعمال", "مثال للتقنية", "جدة", ["location"]),
+  passed("Sales Analyst", "Example Co", "Riyadh", ["role_type"]),
+  passed("Sales Operations Analyst", "Sample Health", "Riyadh", ["role_type"]),
+  passed("Marketing Analyst", "Sample Retail Group", "Dammam", ["role_type"]),
+  passed("Customer Data Specialist", "Sample Health", "Riyadh", ["other"], false),
+  passed("Data Entry Clerk", "Sample Retail Group", "Riyadh", ["seniority"], false),
+];
+// Six skips the AI has not seen: enough for the nudge.
+const UNREVIEWED = SKIPS.slice(0, 6).map((s) => ({ ...s, reviewed: false }));
+// Two to review, two in use (one switched off), one turned down.
+const RULES: FixtureRule[] = [
+  { phrase: said("Fewer jobs at Example Co", "وظائف أقل لدى Example Co"), match: { company: ["Example Co"] }, state: "rejected" },
+  { phrase: said("Fewer marketing roles", "وظائف تسويق أقل"), match: { title: ["marketing", "تسويق"] }, state: "approved", enabled: false, strength: "low" },
+  { phrase: said("Fewer senior manager roles", "مناصب إدارية عليا أقل"), match: { title: ["manager", "head of", "مدير"] }, state: "approved", strength: "medium" },
+  { phrase: said("Fewer sales roles", "وظائف مبيعات أقل"), match: { title: ["sales", "مبيعات"] }, state: "proposed" },
+  { phrase: said("Fewer roles in Jeddah", "وظائف أقل في جدة"), match: { location: ["Jeddah", "جدة"] }, state: "proposed" },
+];
+// Many rules in every state, the longest phrases a rule may have in both scripts, and one source of many jobs.
+const LONG_PHRASES = [
+  said("Fewer senior manager, head of department and director roles in large holding companies outside Riyadh", "مناصب أقل لمديري الإدارات والمديرين التنفيذيين في الشركات القابضة الكبيرة خارج مدينة الرياض"),
+  said("Fewer roles in Jeddah", "وظائف أقل في جدة"),
+  said("Fewer sales, business development and account management roles", "وظائف أقل في المبيعات وتطوير الأعمال وإدارة حسابات العملاء"),
+];
+const RULES_LARGE: FixtureRule[] = Array.from({ length: 18 }, (_, i): FixtureRule => ({
+  phrase: LONG_PHRASES[i % LONG_PHRASES.length]!,
+  match: [{ title: ["manager", "head of"] }, { location: ["Jeddah", "جدة"] }, { title: ["sales", "analyst"] }][i % 3]!,
+  state: i < 6 ? "rejected" : i < 12 ? "approved" : "proposed",
+  enabled: i % 4 !== 0,
+  strength: (["low", "medium", "high"] as const)[i % 3],
+}));
+
 export const SCENARIO_FIXTURES: Record<Scenario, FixtureOptions> = {
-  normal: { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: INBOX_NORMAL, scoring: CHOICE, tracker: NORMAL_TRACKER },
+  normal: { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: INBOX_NORMAL, scoring: CHOICE, tracker: NORMAL_TRACKER, skips: SKIPS, rules: RULES },
   empty: { followed: [] },
-  large: { ranHoursAgo: 2, followed: LONG, suggestions: LONG_SUGGESTIONS, history: LONG_HISTORY, inbox: INBOX_LARGE, scoring: CHOICE, tracker: LONG_TRACKER },
+  large: { ranHoursAgo: 2, followed: LONG, suggestions: LONG_SUGGESTIONS, history: LONG_HISTORY, inbox: INBOX_LARGE, scoring: CHOICE, tracker: LONG_TRACKER, skips: SKIPS, rules: RULES_LARGE },
   loading: { ranHoursAgo: 2, api: "hang" },
   error: { ranHoursAgo: 2, api: "fail" },
 };
@@ -207,6 +247,14 @@ export function serveScenarios() {
   const waiting = INBOX_NORMAL.map(({ score: _, ...job }) => job).slice(0, 4);
   const notChosen = serveFixture({ ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: waiting });
   const scoring = serveFixture({ ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: waiting, scoring: CHOICE, scorer: "hang" });
+  // "Less of this" before any rule: six skips waiting, the nudge due (in the Inbox beside its jobs), with an AI chosen
+  // or not, and an AI that never answers or answers with something that is not rules.
+  const lessBase = { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, skips: UNREVIEWED } satisfies FixtureOptions;
+  const lessReady = Object.fromEntries(LANGS.map((lang) => [lang, serveFixture({ ...lessBase, inbox: INBOX_NORMAL, scoring: CHOICE, lang })])) as Record<Lang, ReturnType<typeof serveFixture>>;
+  const lessNotChosen = serveFixture(lessBase);
+  const lessHang = serveFixture({ ...lessBase, scoring: CHOICE, proposer: "hang" });
+  const lessFail = serveFixture({ ...lessBase, scoring: CHOICE, proposer: "fail" });
+  const less = { ready: (lang: Lang) => lessReady[lang].base, notChosen: lessNotChosen.base, hang: lessHang.base, fail: lessFail.base };
   // A flow that writes (a Tracker move) gets a server of its own, so no other shot sees what it changed.
   const own: ReturnType<typeof serveFixture>[] = [];
   const urls = () => ({ ...Object.fromEntries(Object.entries(servers).map(([k, v]) => [k, v.base])), refreshing: refreshing.base, notChosen: notChosen.base, scoring: scoring.base });
@@ -222,6 +270,7 @@ export function serveScenarios() {
     refreshing: refreshing.base,
     notChosen: notChosen.base,
     scoring: scoring.base,
+    less,
     own(scenario: Scenario) {
       const s = serveFixture(SCENARIO_FIXTURES[scenario]);
       own.push(s);
@@ -238,7 +287,7 @@ export function serveScenarios() {
         await Bun.sleep(20);
       }
       await Bun.sleep(300);
-      for (const s of [...Object.values(servers), refreshing, notChosen, scoring, ...own]) s.stop();
+      for (const s of [...Object.values(servers), refreshing, notChosen, scoring, ...Object.values(lessReady), lessNotChosen, lessHang, lessFail, ...own]) s.stop();
     },
   };
 }
