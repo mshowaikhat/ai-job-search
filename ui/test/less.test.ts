@@ -1,0 +1,233 @@
+// "Less of this" rules: how they apply to scores, and how they are proposed. Every
+// proposer here is a fake; no test calls a model.
+import { expect, test } from "bun:test";
+import {
+  addProposals, getFilterResult, getScore, getStatus, inboxCount, listRules, open, saveScores, setStatus, skip, startScoreRun,
+  unreviewedSkips, updateRule, upsertJob, type JobInput, type SkipReason, type Store,
+} from "../server/db/index.ts";
+import {
+  applyRules, checkProposals, matches, parseProposerAnswer, STRENGTH_POINTS, type Proposal, type Proposer, type Rule,
+} from "../server/less.ts";
+import { proposeRules, type ProposeOutcome } from "../server/run.ts";
+import type { ScoringChoice } from "../server/scoring/runtimes.ts";
+
+const CHOICE: ScoringChoice = { runtime: "claude", model: "haiku", effort: null };
+
+const job = (title: string, location = "Riyadh", company = "Example Co"): JobInput => ({
+  source: "fixture", url: `https://jobs.example.com/${encodeURIComponent(title)}/${encodeURIComponent(location)}`, company, title, location,
+});
+
+// Three new jobs, each scored by the AI at `aiScore`.
+function scoredStore(aiScore = 70): { store: Store; ids: string[] } {
+  const store = open(":memory:");
+  const ids = [job("Senior Data Manager"), job("Data Analyst"), job("Senior Data Manager", "Jeddah")].map((j) => upsertJob(store, j).id);
+  const run = startScoreRun(store, { runtime: "claude", model: "fake", effort: null, lang: "en", jobs: ids.length });
+  saveScores(store, run, ids.map((jobId) => ({ jobId, aiScore, reasons: ["fits"], gaps: [], summary: "A role.", lang: "en", guard: "clean" })));
+  return { store, ids };
+}
+
+// A proposed rule for senior titles, from no skip.
+const seniorRule = (store: Store, title = ["senior"]): Rule =>
+  addProposals(store, [{ phrase: "Fewer senior roles", match: { title }, reasons: ["seniority"], jobIds: [] }], [])[0]!;
+
+const scores = (store: Store, ids: string[]) => ids.map((id) => getScore(store, id)!.score);
+
+test("a rule only lowers a score, and never below 0", () => {
+  expect(applyRules(60, [{ ruleId: 1, points: -40 }])).toBe(60);
+  expect(applyRules(60, [{ ruleId: 1, points: 10 }, { ruleId: 2, points: -5 }])).toBe(50);
+  expect(applyRules(20, [{ ruleId: 1, points: 50 }])).toBe(0);
+  expect(STRENGTH_POINTS.low).toBeLessThan(STRENGTH_POINTS.medium);
+  expect(STRENGTH_POINTS.medium).toBeLessThan(STRENGTH_POINTS.high);
+});
+
+test("a match needs every field it names, and any one term of each, in any letter case", () => {
+  const riyadhSenior = { title: "Senior Data Manager", company: "Example Co", location: "Riyadh" };
+  expect(matches({ title: ["SENIOR"] }, riyadhSenior)).toBe(true);
+  expect(matches({ title: ["head of", "senior"], location: ["jeddah"] }, riyadhSenior)).toBe(false);
+  expect(matches({ title: ["head of", "senior"], location: ["jeddah", "riyadh"] }, riyadhSenior)).toBe(true);
+  expect(matches({ company: ["globex"] }, { ...riyadhSenior, company: null })).toBe(false);
+  expect(matches({ location: ["جدة"] }, { title: "محلل بيانات", company: null, location: "جدة" })).toBe(true);
+});
+
+// PLAN item 22's check.
+test("an approved rule at full strength never hides a job: it stays in the Inbox with a lower score", () => {
+  const { store, ids } = scoredStore(70);
+  expect(inboxCount(store)).toBe(3);
+  const rule = seniorRule(store);
+  updateRule(store, rule.id, { state: "approved", strength: "high" });
+
+  expect(scores(store, ids)).toEqual([70 - STRENGTH_POINTS.high, 70, 70 - STRENGTH_POINTS.high]);
+  expect(inboxCount(store)).toBe(3);
+  for (const id of ids) {
+    expect(getStatus(store, id)).toBe("new");
+    expect(getFilterResult(store, id).failed).toEqual([]);
+  }
+
+  // Rules that take a score all the way to 0 still leave the job in the Inbox.
+  for (const title of [["manager"], ["data"], ["senior manager"]]) updateRule(store, seniorRule(store, title).id, { state: "approved", strength: "high" });
+  expect(getScore(store, ids[0]!)).toMatchObject({ aiScore: 70, score: 0, band: "weak" });
+  expect(inboxCount(store)).toBe(3);
+  expect(getStatus(store, ids[0]!)).toBe("new");
+});
+
+test("a job scored after the rule was approved is lowered too", () => {
+  const { store } = scoredStore(70);
+  updateRule(store, seniorRule(store).id, { state: "approved", strength: "low" });
+  const id = upsertJob(store, job("Senior Analyst")).id;
+  saveScores(store, startScoreRun(store, { runtime: "claude", model: "fake", effort: null, lang: "en", jobs: 1 }), [
+    { jobId: id, aiScore: 80, reasons: ["fits"], gaps: [], summary: "A role.", lang: "en", guard: "clean" },
+  ]);
+  expect(getScore(store, id)).toMatchObject({ aiScore: 80, score: 80 - STRENGTH_POINTS.low });
+  expect(inboxCount(store)).toBe(4);
+});
+
+test("a proposed, rejected or switched-off rule changes nothing", () => {
+  const { store, ids } = scoredStore(70);
+  const rule = seniorRule(store);
+  expect(scores(store, ids)).toEqual([70, 70, 70]);
+
+  updateRule(store, rule.id, { strength: "high", enabled: true });
+  expect(scores(store, ids)).toEqual([70, 70, 70]);
+
+  updateRule(store, rule.id, { state: "rejected" });
+  expect(scores(store, ids)).toEqual([70, 70, 70]);
+
+  updateRule(store, rule.id, { state: "approved" });
+  expect(scores(store, ids)).toEqual([45, 70, 45]);
+  updateRule(store, rule.id, { enabled: false });
+  expect(scores(store, ids)).toEqual([70, 70, 70]);
+  updateRule(store, rule.id, { enabled: true, state: "rejected" });
+  expect(scores(store, ids)).toEqual([70, 70, 70]);
+});
+
+test("no change to any rule ever raises a score above the AI's", () => {
+  const { store, ids } = scoredStore(40);
+  const a = seniorRule(store);
+  const b = seniorRule(store, ["data"]);
+  const steps: [Rule, Parameters<typeof updateRule>[2]][] = [
+    [a, { state: "approved" }], [b, { state: "approved", strength: "high" }], [a, { strength: "high" }],
+    [a, { match: { location: ["jeddah"] } }], [b, { enabled: false }], [a, { phrase: "Fewer roles in Jeddah", strength: "low" }],
+    [b, { enabled: true }], [a, { state: "rejected" }], [b, { state: "rejected" }],
+  ];
+  for (const [rule, change] of steps) {
+    updateRule(store, rule.id, change);
+    for (const id of ids) {
+      const s = getScore(store, id)!;
+      expect(s.score).toBeLessThanOrEqual(s.aiScore);
+      expect(s.score).toBeGreaterThanOrEqual(0);
+    }
+  }
+  expect(scores(store, ids)).toEqual([40, 40, 40]);
+  // The store itself refuses a score above the AI's.
+  expect(() => store.db.query("UPDATE job_scores SET score = ai_score + 1 WHERE job_id = ?").run(ids[0]!)).toThrow();
+});
+
+test("editing a rule's match moves its effect to the jobs the new match covers", () => {
+  const { store, ids } = scoredStore(70);
+  const rule = seniorRule(store);
+  updateRule(store, rule.id, { state: "approved", strength: "medium" });
+  expect(scores(store, ids)).toEqual([58, 70, 58]);
+  const edited = updateRule(store, rule.id, { phrase: "Fewer roles in Jeddah", match: { location: ["jeddah"] } })!;
+  expect(edited).toMatchObject({ phrase: "Fewer roles in Jeddah", match: { location: ["jeddah"] }, state: "approved", strength: "medium" });
+  expect(scores(store, ids)).toEqual([70, 70, 58]);
+  expect(updateRule(store, 999, { state: "approved" })).toBeNull();
+});
+
+// Five skipped jobs: three senior roles skipped for seniority, two in Jeddah skipped for location.
+function skippedStore(): { store: Store; ids: string[] } {
+  const store = open(":memory:");
+  const skips: [JobInput, SkipReason[]][] = [
+    [job("Senior Manager"), ["seniority"]], [job("Senior Director"), ["seniority", "salary"]], [job("Head of Data"), ["seniority"]],
+    [job("Analyst", "Jeddah"), ["location"]], [job("Engineer", "Jeddah"), ["location"]],
+  ];
+  const ids = skips.map(([j, reasons]) => {
+    const { id } = upsertJob(store, j);
+    skip(store, id, reasons as [SkipReason, ...SkipReason[]]);
+    return id;
+  });
+  return { store, ids };
+}
+
+test("with no AI chosen, proposing returns not_chosen and never calls the proposer", async () => {
+  const { store } = skippedStore();
+  let called = false;
+  const outcome = await proposeRules(store, null, async () => {
+    called = true;
+    return [];
+  });
+  expect(outcome).toEqual({ outcome: "not_chosen" });
+  expect(called).toBe(false);
+  expect(unreviewedSkips(store)).toHaveLength(5);
+});
+
+test("proposing turns unreviewed skips into proposed rules, with a true source line, and marks them reviewed", async () => {
+  const { store, ids } = skippedStore();
+  let seen: Parameters<Proposer>[0] | null = null;
+  const fake: Proposer = async (input) => {
+    seen = input;
+    return [
+      // Claims a source it does not cover, and a reason its sources do not have.
+      { phrase: "Fewer senior roles", match: { title: ["senior", "head of"] }, reasons: ["seniority", "location"] },
+      { phrase: "Fewer roles in Jeddah", match: { location: ["Jeddah"] }, reasons: [] },
+      { phrase: "Fewer roles everywhere", match: {}, reasons: ["other"] },
+      { phrase: "Fewer roles in Dammam", match: { location: ["dammam"] }, reasons: ["location"] },
+      "not a rule",
+    ];
+  };
+  const outcome = await proposeRules(store, CHOICE, fake);
+  expect(seen!.skips.map((s) => s.jobId)).toEqual(ids);
+  expect(seen!.skips[1]).toMatchObject({ title: "Senior Director", reasons: ["salary", "seniority"], note: null });
+
+  expect(outcome.outcome).toBe("ok");
+  const ok = outcome as Extract<ProposeOutcome, { outcome: "ok" }>;
+  expect(ok.reviewed).toBe(5);
+  expect(ok.dropped).toEqual([
+    "proposal 2: match must name at least one term",
+    "proposal 3: its match covers none of the skips",
+    "proposal 4: not an object",
+  ]);
+  expect(ok.proposed.map((r) => [r.phrase, r.state, r.enabled, r.strength, r.source.reasons, r.source.jobIds.length])).toEqual([
+    ["Fewer senior roles", "proposed", true, "medium", ["seniority"], 3],
+    ["Fewer roles in Jeddah", "proposed", true, "medium", ["location"], 2],
+  ]);
+  expect(unreviewedSkips(store)).toEqual([]);
+
+  // The next round sees the rules already proposed, and has no skips to review.
+  expect(await proposeRules(store, CHOICE, fake)).toEqual({ outcome: "nothing" });
+  skip(store, upsertJob(store, job("Senior Lead")).id, ["seniority"]);
+  await proposeRules(store, CHOICE, async (input) => {
+    seen = input;
+    return [];
+  });
+  expect(seen!.existing.map((e) => e.phrase).sort()).toEqual(["Fewer roles in Jeddah", "Fewer senior roles"]);
+});
+
+test("a failed proposal stores nothing and leaves the skips unreviewed", async () => {
+  const { store } = skippedStore();
+  const outcome = await proposeRules(store, CHOICE, async () => {
+    throw new Error("claude exited 1: no output");
+  });
+  expect(outcome).toEqual({ outcome: "error", error: "claude exited 1: no output" });
+  expect(await proposeRules(store, CHOICE, async () => ({ not: "a list" }))).toEqual({ outcome: "error", error: "the proposer's answer is not a list" });
+  expect(listRules(store)).toEqual([]);
+  expect(unreviewedSkips(store)).toHaveLength(5);
+});
+
+test("a job skipped again after it left `skipped` counts as unreviewed again", async () => {
+  const { store, ids } = skippedStore();
+  await proposeRules(store, CHOICE, async () => []);
+  expect(unreviewedSkips(store)).toEqual([]);
+  setStatus(store, ids[0]!, "new");
+  skip(store, ids[0]!, ["company"]);
+  expect(unreviewedSkips(store).map((s) => [s.jobId, s.reasons])).toEqual([[ids[0]!, ["company"]]]);
+});
+
+test("checkProposals keeps at most five, and the proposer's answer must be JSON", () => {
+  const skips = [{ jobId: "a", title: "Senior", company: null, location: null, reasons: ["seniority" as const], note: null }];
+  const six = Array.from({ length: 6 }, (_, i) => ({ phrase: `Rule ${i}`, match: { title: ["senior"] }, reasons: [] }));
+  const { proposals, dropped } = checkProposals(six, skips);
+  expect(proposals.map((p: Proposal) => p.phrase)).toEqual(["Rule 0", "Rule 1", "Rule 2", "Rule 3", "Rule 4"]);
+  expect(dropped).toEqual(["proposal 5: more than 5 proposals"]);
+  expect(parseProposerAnswer('Here.\n```json\n[{"phrase":"x"}]\n```')).toEqual([{ phrase: "x" }]);
+  expect(() => parseProposerAnswer("I found no pattern.")).toThrow("the answer is not JSON");
+});

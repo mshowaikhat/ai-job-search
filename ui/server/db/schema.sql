@@ -83,12 +83,38 @@ CREATE TABLE IF NOT EXISTS status_history (
 );
 CREATE INDEX IF NOT EXISTS status_history_job ON status_history(job_id);
 
-CREATE TABLE IF NOT EXISTS rules (
+-- The first draft of rules, which no code ever wrote; less_rules replaces it.
+DROP TABLE IF EXISTS rules;
+
+-- "Less of this" rules (ui/server/less.ts). The AI proposes a rule from the
+-- user's skips; the user approves, edits or rejects it. An approved, enabled
+-- rule lowers the score of every job its match covers, by its strength; it
+-- never hides one. match is a JSON object of field to terms; reasons is the
+-- JSON list of skip reasons it came from.
+CREATE TABLE IF NOT EXISTS less_rules (
   id INTEGER PRIMARY KEY,
-  status TEXT NOT NULL CHECK (status IN ('proposed', 'approved', 'rejected')),
-  text TEXT NOT NULL,
-  reason TEXT,
-  created_at TEXT NOT NULL
+  phrase TEXT NOT NULL CHECK (length(trim(phrase)) > 0),
+  match TEXT NOT NULL CHECK (json_valid(match)),
+  reasons TEXT NOT NULL CHECK (json_valid(reasons)),
+  state TEXT NOT NULL CHECK (state IN ('proposed', 'approved', 'rejected')),
+  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  strength TEXT NOT NULL CHECK (strength IN ('low', 'medium', 'high')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- The skipped jobs a rule came from: its source line.
+CREATE TABLE IF NOT EXISTS less_rule_sources (
+  rule_id INTEGER NOT NULL REFERENCES less_rules(id) ON DELETE CASCADE,
+  job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  PRIMARY KEY (rule_id, job_id)
+);
+
+-- Skips the AI has already turned into proposals. A skipped job without a row
+-- counts toward the nudge. The row goes when the job leaves `skipped`.
+CREATE TABLE IF NOT EXISTS reviewed_skips (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  reviewed_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS notes (

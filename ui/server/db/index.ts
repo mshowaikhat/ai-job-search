@@ -12,6 +12,9 @@ import type { TrailStep } from "../discover/discover.ts";
 import type { SeenPosting } from "../suggest.ts";
 import type { Runtime } from "../scoring/runtimes.ts";
 import type { Band, Lang, Usage } from "../scoring/score.ts";
+import {
+  applyRules, NEW_RULE_STRENGTH, penalties, type Proposal, type Rule, type RuleMatch, type RuleState, type SkipEvidence, type Strength,
+} from "../less.ts";
 
 const SCHEMA_VERSION = 1;
 const SCHEMA = readFileSync(join(import.meta.dir, "schema.sql"), "utf8");
@@ -208,6 +211,7 @@ function move(store: Store, id: string, to: Target, effect: () => void): void {
       if (from === "skipped") {
         db.query("DELETE FROM skip_reasons WHERE job_id = ?").run(id);
         db.query("DELETE FROM skip_notes WHERE job_id = ?").run(id);
+        db.query("DELETE FROM reviewed_skips WHERE job_id = ?").run(id);
       }
       db.query("INSERT INTO status_history (job_id, from_status, to_status, at) VALUES (?, ?, ?, ?)").run(id, from, to, at);
     }
@@ -453,26 +457,31 @@ export function scoreRuns({ db }: Store): ScoreRun[] {
 export interface NewScore {
   jobId: string;
   aiScore: number;
-  score: number;
   reasons: readonly string[];
   gaps: readonly string[];
   summary: string;
   lang: Lang;
   guard: string;
 }
-export type JobScore = Omit<NewScore, "summary"> & { band: Band; runId: number; scoredAt: string };
+// score is aiScore lowered by the "Less of this" rules that apply now.
+export type JobScore = Omit<NewScore, "summary"> & { score: number; band: Band; runId: number; scoredAt: string };
 
-// Writes a run's scores and each job's summary, all or none. Never touches a title.
-export function saveScores({ db }: Store, runId: number, scores: readonly NewScore[]): void {
+// Writes a run's scores and each job's summary, all or none, each score lowered by the rules that apply now. Never
+// touches a title.
+export function saveScores(store: Store, runId: number, scores: readonly NewScore[]): void {
+  const { db } = store;
   const at = now();
   db.transaction(() => {
+    const rules = listRules(store);
     for (const s of scores) {
+      const job = getJob(store, s.jobId);
+      if (!job) throw new Error(`no job ${s.jobId}`);
       db.query(
         `INSERT INTO job_scores (job_id, run_id, ai_score, score, reasons, gaps, guard, summary_lang, scored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (job_id) DO UPDATE SET run_id = excluded.run_id, ai_score = excluded.ai_score, score = excluded.score,
            reasons = excluded.reasons, gaps = excluded.gaps, guard = excluded.guard, summary_lang = excluded.summary_lang,
            scored_at = excluded.scored_at`,
-      ).run(s.jobId, runId, s.aiScore, s.score, JSON.stringify(s.reasons), JSON.stringify(s.gaps), s.guard, s.lang, at);
+      ).run(s.jobId, runId, s.aiScore, applyRules(s.aiScore, penalties(rules, job)), JSON.stringify(s.reasons), JSON.stringify(s.gaps), s.guard, s.lang, at);
       db.query("UPDATE jobs SET summary = ? WHERE id = ?").run(s.summary, s.jobId);
     }
   })();
@@ -501,4 +510,108 @@ export function unscoredJobs(store: Store): Job[] {
     )
     .all()
     .map(({ id }) => getJob(store, id)!);
+}
+
+// "Less of this" rules (ui/server/less.ts). Every change to a rule recomputes the stored scores in the same
+// transaction, from each job's AI score, so a score is always the AI's lowered by the rules that apply now.
+
+type RuleRow = Omit<Rule, "match" | "source" | "enabled"> & { match: string; reasons: string; enabled: number; jobIds: string };
+const RULE_SQL = `
+  SELECT r.id, r.phrase, r.match, r.reasons, r.state, r.enabled, r.strength, r.created_at AS createdAt, r.updated_at AS updatedAt,
+    (SELECT json_group_array(s.job_id) FROM (SELECT job_id FROM less_rule_sources WHERE rule_id = r.id ORDER BY job_id) s) AS jobIds
+  FROM less_rules r`;
+const ruleOf = ({ match, reasons, enabled, jobIds, ...row }: RuleRow): Rule => ({
+  ...row,
+  match: JSON.parse(match) as RuleMatch,
+  source: { jobIds: JSON.parse(jobIds) as string[], reasons: JSON.parse(reasons) as SkipReason[] },
+  enabled: enabled === 1,
+});
+
+// Proposed rules first, then approved, then rejected; newest first within each.
+export function listRules({ db }: Store): Rule[] {
+  return db
+    .query<RuleRow, []>(`${RULE_SQL} ORDER BY CASE r.state WHEN 'proposed' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, r.id DESC`)
+    .all()
+    .map(ruleOf);
+}
+
+export function getRule({ db }: Store, id: number): Rule | null {
+  const row = db.query<RuleRow, [number]>(`${RULE_SQL} WHERE r.id = ?`).get(id);
+  return row && ruleOf(row);
+}
+
+// What the user can change on a rule. A rule never goes back to `proposed`: the user has seen it.
+export type RuleChange = {
+  phrase?: string;
+  match?: RuleMatch;
+  state?: Exclude<RuleState, "proposed">;
+  enabled?: boolean;
+  strength?: Strength;
+};
+
+// Applies the change and recomputes every stored score. Null when there is no such rule.
+export function updateRule(store: Store, id: number, change: RuleChange): Rule | null {
+  const { db } = store;
+  return db.transaction(() => {
+    const rule = getRule(store, id);
+    if (!rule) return null;
+    const next = { ...rule, ...change };
+    db.query("UPDATE less_rules SET phrase = ?, match = ?, state = ?, enabled = ?, strength = ?, updated_at = ? WHERE id = ?").run(
+      next.phrase, JSON.stringify(next.match), next.state, next.enabled ? 1 : 0, next.strength, now(), id,
+    );
+    reapplyRules(store);
+    return getRule(store, id);
+  })();
+}
+
+// Stores the AI's proposals and marks the `reviewed` skips as turned into proposals, all or none.
+export function addProposals(store: Store, proposals: readonly Proposal[], reviewed: readonly string[]): Rule[] {
+  const { db } = store;
+  return db.transaction(() => {
+    const at = now();
+    const ids = proposals.map((p) => {
+      const id = Number(
+        db.query("INSERT INTO less_rules (phrase, match, reasons, state, enabled, strength, created_at, updated_at) VALUES (?, ?, ?, 'proposed', 1, ?, ?, ?)")
+          .run(p.phrase, JSON.stringify(p.match), JSON.stringify(p.reasons), NEW_RULE_STRENGTH, at, at).lastInsertRowid,
+      );
+      for (const jobId of p.jobIds) db.query("INSERT INTO less_rule_sources (rule_id, job_id) VALUES (?, ?)").run(id, jobId);
+      return id;
+    });
+    for (const jobId of reviewed) {
+      db.query("INSERT INTO reviewed_skips (job_id, reviewed_at) VALUES (?, ?) ON CONFLICT DO NOTHING").run(jobId, at);
+    }
+    return ids.map((id) => getRule(store, id)!);
+  })();
+}
+
+// Skipped jobs the AI has not turned into proposals yet, oldest skip first, with their reasons and note.
+export function unreviewedSkips(store: Store): SkipEvidence[] {
+  return store.db
+    .query<{ id: string }, []>(
+      `SELECT s.job_id AS id FROM job_status s
+       WHERE s.status = 'skipped' AND NOT EXISTS (SELECT 1 FROM reviewed_skips r WHERE r.job_id = s.job_id)
+       ORDER BY (SELECT max(h.id) FROM status_history h WHERE h.job_id = s.job_id)`,
+    )
+    .all()
+    .map(({ id }) => {
+      const { title, company, location } = getJob(store, id)!;
+      return { jobId: id, title, company, location, ...getSkip(store, id) };
+    });
+}
+
+// Recomputes every stored score from its AI score and the rules that apply now.
+function reapplyRules(store: Store): void {
+  const rules = listRules(store);
+  type Row = { id: string; aiScore: number; score: number; title: string; company: string | null; location: string | null };
+  const rows = store.db
+    .query<Row, []>(
+      `SELECT x.job_id AS id, x.ai_score AS aiScore, x.score, j.title, c.name AS company, j.location
+       FROM job_scores x JOIN jobs j ON j.id = x.job_id LEFT JOIN companies c ON c.id = j.company_id`,
+    )
+    .all();
+  const set = store.db.query("UPDATE job_scores SET score = ? WHERE job_id = ?");
+  for (const row of rows) {
+    const score = applyRules(row.aiScore, penalties(rules, row));
+    if (score !== row.score) set.run(score, row.id);
+  }
 }
