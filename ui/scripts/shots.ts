@@ -72,6 +72,10 @@ const STATUS_JS = `JSON.stringify((() => {
   return { count: shown.length, inBar: shown.every((e) => e.closest("[data-surface=bar]") !== null), button: !!b, height: r ? Math.round(r.height) : 0,
     width: r ? Math.round(r.width) : 0, likeTab: !!b && !!tab && getComputedStyle(b).backgroundColor === getComputedStyle(tab).backgroundColor && getComputedStyle(b).backgroundColor !== "rgba(0, 0, 0, 0)",
     name: b?.getAttribute("aria-label") ?? "", nextInBar: document.querySelectorAll("nav [data-fact=next]").length, nextInPage: document.querySelectorAll("main [data-fact=next]").length }; })())`;
+// The posting body starts and ends where the job's other sections do, whichever language it is in (taste, 2026-12-01).
+const POSTING_JS = `JSON.stringify((() => { const body = document.querySelector("[data-slot=posting-body]"); const facts = document.querySelector("[data-slot=job-detail] dl");
+  if (!body || !body.getClientRects().length || !facts) return null; const b = body.getBoundingClientRect(); const f = facts.getBoundingClientRect();
+  return { body: [Math.round(b.left), Math.round(b.right)], facts: [Math.round(f.left), Math.round(f.right)] }; })())`;
 // Every row of the Inbox's "New" group wears the new dot, and no row outside it does.
 const NEW_DOT_JS = `JSON.stringify((() => { const rows = (k) => [...document.querySelectorAll('[data-job="group-' + k + '"] li[data-job]')];
   return { freshRows: rows("fresh").length, freshMissing: rows("fresh").filter((r) => !r.querySelector("[data-slot=new-dot]")).map((r) => r.textContent.slice(0, 40)),
@@ -265,6 +269,12 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             const dots = await evalJson<{ freshRows: number; freshMissing: string[]; earlierDotted: number }>(ab, NEW_DOT_JS);
             if (!dots.freshRows || dots.freshMissing.length || dots.earlierDotted) {
               problems.push({ where: name, rule: "new-dot", detail: `gave ${JSON.stringify(dots)}; expected every New row with the dot and no other row` });
+            }
+          }
+          if (screen.id === "inbox") {
+            const inset = await evalJson<{ body: number[]; facts: number[] } | null>(ab, POSTING_JS);
+            if (inset && inset.body.some((x, i) => Math.abs(x - inset.facts[i]!) > 1)) {
+              problems.push({ where: name, rule: "posting-inset", detail: `the posting spans ${JSON.stringify(inset.body)} and the facts above it ${JSON.stringify(inset.facts)}; expected one column` });
             }
           }
           {

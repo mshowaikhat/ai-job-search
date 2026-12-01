@@ -390,7 +390,9 @@ function JobDetail({ job, alone = false, onSave, onSkip }: { job: InboxJob; alon
       : []),
   ];
   return (
-    <article aria-labelledby="job-title" data-slot="job-detail" className={`flex flex-col gap-6 ${alone ? "px-1 pb-10" : `max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain ${PANE_INSET}`}`}>
+    // Every section shares one column, capped at a reading measure (DESIGN: 65 to 75 characters), so a posting in the
+    // other language starts and ends where the sections above it do.
+    <article aria-labelledby="job-title" data-slot="job-detail" className={`flex flex-col gap-6 *:max-w-[75ch] ${alone ? "px-1 pb-10" : `max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain ${PANE_INSET}`}`}>
       <header className="flex flex-col gap-2">
         <p className="text-body text-text-muted">{posted(job, t, lang)}</p>
         {/* The block keeps the page's direction, so it lines up with the rest; the title inside keeps its own. */}
@@ -448,7 +450,7 @@ function JobDetail({ job, alone = false, onSave, onSkip }: { job: InboxJob; alon
       {detail.data?.description && (
         <section className="flex flex-col gap-3">
           <h3 className="text-section font-medium">{t("inbox.posting")}</h3>
-          <p dir="auto" className="max-w-[62ch] text-body leading-(--lh-read) break-words whitespace-pre-line text-text-muted">
+          <p dir="auto" data-slot="posting-body" className="text-body leading-(--lh-read) break-words whitespace-pre-line text-text-muted">
             {detail.data.description}
           </p>
         </section>
