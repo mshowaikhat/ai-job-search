@@ -15,7 +15,7 @@ import {
 } from "../lib/api.ts";
 import { formatNumber, pluralForm } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
-import { OUTLINE, PRIMARY, SEGMENTED, SEGMENTED_LENS, TEXT, toaster, useAct } from "./actions.ts";
+import { OUTLINE, PRIMARY, SEGMENTED, SEGMENTED_LENS, SWITCH, SWITCH_THUMB, TEXT, toaster, useAct } from "./actions.ts";
 import { Icon } from "./icons.tsx";
 import { SpinningIcon } from "./Refresh.tsx";
 import { ChooseAi, scoringView } from "./Scoring.tsx";
@@ -186,7 +186,7 @@ export function LessBody({ status, pending, failed, retry }: Loaded) {
   else if (view === "none") line = <Line state="none" tone="text-text-muted">{t("less.none")}</Line>;
 
   return (
-    <div data-slot="less" className="flex w-full max-w-190 flex-col gap-8">
+    <div data-slot="less" className="flex w-full flex-col gap-8">
       <div className="flex flex-col gap-2">
         <p data-slot="less-lead" className="px-1 text-pretty text-text-muted">
           {t("less.lead")}
@@ -218,7 +218,7 @@ function NoRules({ view, start, unreviewed, chosen }: { view: ProposeView; start
   if (view === "running") {
     // Rows with no words yet sit under the line, so the screen reads as filling up rather than stuck.
     return (
-      <div data-slot="less-running" className="flex w-full max-w-190 flex-col gap-8">
+      <div data-slot="less-running" className="flex w-full flex-col gap-8">
         <Empty title={t("less.running")} body={t("less.running.body")} />
         <SkeletonRules />
       </div>
@@ -398,9 +398,9 @@ function ApprovedRule({ rule }: { rule: Rule }) {
           checked={rule.enabled}
           onCheckedChange={(enabled) => void change(rule, { enabled })}
           aria-labelledby={`rule-${rule.id}`}
-          className="mt-0.5 inline-flex h-7 w-12 shrink-0 items-center rounded-full border border-border-strong bg-fill p-0.5 transition-colors duration-(--dur-fast) ease-(--ease-hover) data-checked:border-accent-solid data-checked:bg-accent-solid forced-colors:border-[CanvasText] forced-colors:data-checked:bg-[Highlight]"
+          className={`mt-0.5 ${SWITCH}`}
         >
-          <SwitchThumb className="size-5.5 rounded-full bg-text-muted transition-transform duration-(--dur-base) ease-(--ease-out) data-checked:translate-x-5 data-checked:bg-on-accent motion-reduce:transition-none rtl:data-checked:-translate-x-5 forced-colors:bg-[CanvasText]" />
+          <SwitchThumb className={SWITCH_THUMB} />
         </Switch>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">

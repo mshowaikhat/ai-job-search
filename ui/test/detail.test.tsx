@@ -18,7 +18,7 @@ const job = (id: string, over: Partial<InboxJob> = {}): InboxJob => ({
   salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: true, score: null, labels: [], ...over,
 });
 const STATUS: Status = {
-  followedCompanies: 2, linkedin: false, newJobs: 3, freshJobs: 3, lessOfThis: { unreviewedSkips: 0, nudge: false, proposed: 0 },
+  followedCompanies: 2, linkedin: false, newJobs: 3, freshJobs: 3, newSince: null, lessOfThis: { unreviewedSkips: 0, nudge: false, proposed: 0 },
   lastRun: { at: new Date().toISOString(), ok: true, okAt: new Date().toISOString() }, nextRun: null, refresh: null, scoring: { chosen: true, waiting: 0, run: null },
 };
 
@@ -86,19 +86,23 @@ for (const lang of ["en", "ar"] as const) {
       jobs: [a, b].map(({ id, title, company, location, url, postedAt, firstSeen }) => ({ id, title, company, location, url, source: "company:Example Co", postedAt, firstSeen, status: "new" })) as DuplicatePair["jobs"],
     });
 
-    test("the card sits right above the first of its two jobs in the list, names both, and offers one press for each answer", () => {
+    test("the question is one line folded into the row of the first of its two jobs, naming the other only by what differs, with one press for each answer", () => {
       const jobs = [job("Data Engineer"), job("Senior Data Analyst"), job("Senior Data Analyst (Riyadh)")];
       const html = inbox(lang, jobs, { pairs: [pair(jobs[2]!, jobs[1]!)] });
-      const cards = html.split('data-slot="same-job"').length - 1;
-      expect(cards).toBe(1);
-      const card = html.slice(html.indexOf('data-slot="same-job"'));
-      expect(card.indexOf('data-job="Senior Data Analyst"')).toBeGreaterThan(-1);
-      // Nothing between the card and the row of the first of its jobs.
-      expect(card.indexOf('data-job="Data Engineer"')).toBe(-1);
-      expect(card.slice(0, card.indexOf("data-job=")).split('data-slot="same-job-item"')).toHaveLength(3);
-      expect(card).toContain(m["same.title"]);
-      expect(card).toContain('data-action="same-job"');
-      expect(card).toContain('data-action="different-jobs"');
+      expect(html.split('data-slot="same-job"').length - 1).toBe(1);
+      // Inside the first job's row, after its own words.
+      const row = html.slice(html.indexOf('data-job="Senior Data Analyst"'));
+      const line = row.slice(row.indexOf('data-slot="same-job"'), row.indexOf("</li>"));
+      expect(row.indexOf('data-slot="same-job"')).toBeGreaterThan(row.indexOf('data-slot="row-title"'));
+      expect(row.indexOf('data-slot="same-job"')).toBeLessThan(row.indexOf("</li>"));
+      // The other job's title differs, so the line names it; it never repeats the row's own facts as a second job.
+      expect(line).toContain("Senior Data Analyst (Riyadh)");
+      expect(line).not.toContain('data-slot="same-job-item"');
+      expect(line).toContain(m["same.title"]);
+      expect(line).toContain('data-action="same-job"');
+      expect(line).toContain('data-action="different-jobs"');
+      // The other job is held out of the list while the question waits.
+      expect(html).not.toContain('data-job="Senior Data Analyst (Riyadh)"');
     });
 
     test("a pair with neither job in the Inbox heads the list", () => {

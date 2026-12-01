@@ -177,12 +177,15 @@ export const ICONS = {
 
 export type IconName = keyof typeof ICONS;
 
+// `size` is in px at the standard text size; the icon is drawn in rem, so the text size chosen in Settings scales it
+// with the words beside it.
 export function Icon({ name, size = 22, filled = false }: { name: IconName; size?: number; filled?: boolean }) {
   const icon: IconDef = ICONS[name];
+  const rem = `${size / 16}rem`;
   return (
     <svg
-      width={size}
-      height={size}
+      width={rem}
+      height={rem}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"

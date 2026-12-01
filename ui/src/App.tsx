@@ -148,7 +148,8 @@ export function App() {
         {(item) => (
           <Toast data-surface="popover" className="toast glass flex min-h-14 items-center gap-2 rounded-group py-2 ps-5 pe-2 text-body font-medium">
             <ToastTitle className="me-auto py-1 pe-2" />
-            {item.action && <ToastAction className={OUTLINE} />}
+            {/* A row-sized action, like every outlined action in a line (data-row: compact text, row line height). */}
+            {item.action && <ToastAction data-row className={OUTLINE} />}
             {item.cancel && (
               <ToastClose action={item.cancel.onCancel} aria-label={String(item.cancel.label)} className={`${ROUND} bg-transparent hover:bg-hover`}>
                 <Icon name="close" size={18} />

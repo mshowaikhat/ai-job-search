@@ -15,6 +15,7 @@ import { textLang } from "../lib/posting.ts";
 import type { MessageKey } from "../messages/en.ts";
 import { OUTLINE, PRIMARY, ROUND, toaster, useAct } from "./actions.ts";
 import { Icon, type IconName } from "./icons.tsx";
+import { HEALTH_LOOK } from "./health.ts";
 import { FIELD, SheetFrame, SUBMIT, WAITING } from "./sheet.tsx";
 import { Empty, Loading, Unreachable } from "./states.tsx";
 
@@ -37,13 +38,7 @@ type Health = Followed["health"];
 // What a card shows about how a company is being read. `checking` is a check of it under way right now.
 type Shown = Health["state"] | "checking";
 
-const STATUS: Record<Shown, { icon: IconName; tone: string }> = {
-  working: { icon: "working", tone: "text-save-text" },
-  needs_look: { icon: "warning", tone: "text-attention-text" },
-  cant_reach: { icon: "unreachable", tone: "text-danger-text" },
-  unchecked: { icon: "clock", tone: "text-text-muted" },
-  checking: { icon: "refresh", tone: "text-text-muted" },
-};
+const STATUS: Record<Shown, { icon: IconName; tone: string }> = HEALTH_LOOK;
 
 // The one thing a card offers when there is something to do: a new link when reading finds no jobs, another try when
 // the site did not answer, a first check when it was never read.
@@ -184,8 +179,9 @@ function healthFacts(health: Health, t: (key: MessageKey) => string, lang: Lang,
       return [t(`companies.fact.${health.reason}`)];
     case "cant_reach":
       return [health.lastReachedAt ? t("companies.fact.lastReached").replace("{when}", when(health.lastReachedAt)) : t("companies.fact.neverReached")];
+    // "Not checked yet" and its Check now say it all (taste review: "refresh" three times on one card).
     case "unchecked":
-      return [t("companies.fact.unchecked")];
+      return [];
   }
 }
 
@@ -217,7 +213,9 @@ function CompanyCard({ company: c, checking, lastCheck }: { company: Followed; c
         </div>
         <CompanyMenu company={c} onChangeLink={() => setLinkOpen(true)} />
       </div>
-      {/* The status and its facts sit right under the name; the action, when there is one, keeps to the bottom edge. */}
+      {/* The status, its facts and the action, when there is one, keep to the bottom edge together, so a card beside a
+          taller one in its row leaves its room above them, under the name, not as an empty card body (taste review). */}
+      <div data-slot="card-foot" className="mt-auto flex flex-col gap-4">
       <div className="flex flex-col gap-1">
         <p data-slot="health" data-working={checking ? "" : undefined} className={`flex items-center gap-2 text-body font-medium ${tone}`}>
           <span data-spin={checking ? "" : undefined} className="inline-flex">
@@ -234,7 +232,7 @@ function CompanyCard({ company: c, checking, lastCheck }: { company: Followed; c
         )}
       </div>
       {action && (
-        <div data-slot="card-action" className="mt-auto flex">
+        <div data-slot="card-action" className="flex">
           {action === "fix" ? (
             <Button data-action="fix-link" aria-describedby={`${id}-name`} disabled={checking} focusableWhenDisabled onClick={async () => setLinkOpen(true)} className={`${OUTLINE} ${UNAVAILABLE}`}>
               {t("companies.fixLink")}
@@ -254,6 +252,7 @@ function CompanyCard({ company: c, checking, lastCheck }: { company: Followed; c
           )}
         </div>
       )}
+      </div>
       <LinkDialog company={c} open={linkOpen} onOpenChange={setLinkOpen} />
     </li>
   );

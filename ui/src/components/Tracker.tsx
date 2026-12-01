@@ -334,7 +334,7 @@ function CardBody({ app: own, stage }: { app: Application; stage: Stage }) {
 // ended. All in muted regular (DESIGN §5, hierarchy over contrast): only the job title leads. The icon alone carries
 // colour, for what needs attention or a good ending, always beside its words.
 function Fact({ app, now, date }: { app: Application; now: Date; date: (iso: string) => string }) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const muted = "text-text-muted tabular-nums";
   if (app.stage === "ended") {
     if (app.status === "hired") {
@@ -359,18 +359,20 @@ function Fact({ app, now, date }: { app: Application; now: Date; date: (iso: str
       </span>
     );
   }
+  // A draft whose posting gives a closing date carries it as a chip until it closes, muted like every fact: closing is
+  // a date to plan around, not an alarm (DESIGN: amber and red mean company health and errors). Once closed it says when.
   if (app.stage === "drafted" && app.deadline) {
-    if (daysSince(app.deadline, now) > 0) {
-      return (
-        <span className="flex items-center gap-1.5 text-text-muted tabular-nums">
-          <span className="inline-flex text-attention-text">
-            <Icon name="warning" size={16} />
-          </span>
-          {t("tracker.deadlinePassed").replace("{date}", date(app.deadline))}
-        </span>
-      );
-    }
-    return <span className={muted}>{t("tracker.sendBy").replace("{date}", date(app.deadline))}</span>;
+    const left = -daysSince(app.deadline, now);
+    if (left < 0) return <span className={muted}>{t("tracker.closed").replace("{date}", date(app.deadline))}</span>;
+    const words =
+      left === 0 ? t("tracker.closes.today")
+      : left === 1 ? t("tracker.closes.tomorrow")
+      : t(`tracker.closes.${pluralForm(left, lang)}` as MessageKey).replace("{n}", formatNumber(left, lang));
+    return (
+      <span data-slot="closes" className="inline-flex min-h-7 items-center self-start rounded-full bg-fill px-2.5 text-meta text-text-muted tabular-nums">
+        {words}
+      </span>
+    );
   }
   const at = app.stage === "drafted" || app.stage === "applied" ? app.date : app.lastActivity;
   if (!at) return null;

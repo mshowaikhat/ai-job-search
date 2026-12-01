@@ -4,7 +4,8 @@ import { useLang } from "../lib/i18n.tsx";
 import { ROUND } from "./actions.ts";
 import { Icon } from "./icons.tsx";
 
-export const FIELD = "min-h-10 w-full rounded-field border border-border-strong bg-surface px-4 text-body placeholder:text-text-muted";
+// The example starts a few px after the caret, so the caret never sits on its first letter (taste review).
+export const FIELD = "min-h-10 w-full rounded-field border border-border-strong bg-surface px-4 text-body placeholder:indent-1 placeholder:text-text-muted";
 // The sheet's filled button, until there is something to send: the quiet fill with muted words, so it reads as
 // waiting for input rather than broken. A hairline inside keeps its shape where the dark sheet is the fill's own grey.
 // It stays focusable next to the field it waits on.

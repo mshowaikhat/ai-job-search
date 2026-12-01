@@ -88,6 +88,11 @@ export function getJob(id: string): Promise<InboxDetail> {
   return call<InboxDetail>(jobPath(id));
 }
 
+// "Mark all seen": "now" empties the Inbox's New group; its Undo sends back the mark it replaced.
+export function markInbox(at: "now" | string | null): Promise<{ at: string | null }> {
+  return call<{ at: string | null }>("/inbox/mark", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ at }) });
+}
+
 export function markSeen(id: string): Promise<null> {
   return post<null>(`${jobPath(id)}/seen`);
 }
@@ -231,7 +236,8 @@ function opened(source: EventSource): Promise<void> {
 
 // Starts a refresh, of every source or of one followed `company`, or joins the one running, and settles when it
 // finishes. Rejects when every source failed or the refresh could not start.
-export async function runRefresh(company?: string): Promise<RefreshRun> {
+// `days` looks that far back for this one check (Settings: look further back once).
+export async function runRefresh(company?: string, days?: 7 | 14 | 30): Promise<RefreshRun> {
   // Listening starts before the request, so a fast run's end is never missed.
   let id: number | null = null;
   const ended = new Map<number, RefreshRun>();
@@ -244,7 +250,7 @@ export async function runRefresh(company?: string): Promise<RefreshRun> {
   });
   try {
     await opened(connect());
-    const started = await post<RefreshRun>("/refresh", { company, lang: uiLang() });
+    const started = await post<RefreshRun>("/refresh", { company, lang: uiLang(), days });
     id = started.id;
     const run = started.finished ? started : (ended.get(id) ?? (await finished));
     if (!run.finished!.ok) throw new ApiError("bad_request", run.finished!.error ?? "refresh failed");

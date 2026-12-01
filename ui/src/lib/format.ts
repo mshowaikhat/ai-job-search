@@ -70,6 +70,35 @@ export function formatDayAgo(date: Date, now: Date, lang: Lang): string {
   return new Intl.RelativeTimeFormat(LOCALE[lang], { numeric: "auto" }).format(-days, "day");
 }
 
+// A moment behind as "since …" names it: the time today, "yesterday", the weekday within a week, else the date.
+export function formatSince(date: Date, now: Date, lang: Lang): string {
+  const days = Math.round((dayStart(now) - dayStart(date)) / 86_400_000);
+  if (days <= 0) return formatTime(date, lang);
+  if (days === 1) return new Intl.RelativeTimeFormat(LOCALE[lang], { numeric: "auto" }).format(-1, "day");
+  if (days < RELATIVE_DAYS) return new Intl.DateTimeFormat(LOCALE[lang], { calendar: "gregory", weekday: "long" }).format(date);
+  return formatDate(date, lang, now);
+}
+
+// Whole days from `now`'s day to a "YYYY-MM-DD" day: 0 today, 1 tomorrow, negative once it has passed.
+export function daysUntil(day: string, now: Date): number {
+  const [y, m, d] = day.split("-").map(Number) as [number, number, number];
+  return Math.round((new Date(y, m - 1, d).getTime() - dayStart(now)) / 86_400_000);
+}
+
+// A "YYYY-MM-DD" day as a date with its weekday, "Thursday 10 Dec", for a day ahead a person plans around.
+export function formatDay(day: string, lang: Lang, now: Date = new Date()): string {
+  const [y, m, d] = day.split("-").map(Number) as [number, number, number];
+  const date = new Date(y, m - 1, d);
+  return new Intl.DateTimeFormat(LOCALE[lang], {
+    calendar: "gregory",
+    numberingSystem: "latn",
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  }).format(date);
+}
+
 // Which day a time ahead falls on: today, tomorrow, or later (when the caller names the date).
 export function dayAhead(date: Date, now: Date): "today" | "tomorrow" | "later" {
   const days = Math.round((dayStart(date) - dayStart(now)) / 86_400_000);

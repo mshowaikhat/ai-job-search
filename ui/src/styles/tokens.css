@@ -45,6 +45,10 @@
   --slate-9: oklch(0.5233 0.0413 257.42);
   --slate-night-9: oklch(0.7211 0.0344 258.37);
 
+  /* The ends of the scale: a filled button hovered goes all the way, deeper rather than fainter. */
+  --black: oklch(0 0 0);
+  --white: oklch(1 0 0);
+
   /* Translucent layers, named by what they are made of and how much of it. */
   --white-a92: oklch(1 0 0 / 0.92);
   --white-a88: oklch(1 0 0 / 0.88);
@@ -125,6 +129,7 @@
   --color-text: var(--light-text);
   --color-text-muted: var(--light-muted);
   --color-accent-solid: var(--light-text);
+  --color-accent-hover: var(--black);
   --color-accent-text: var(--light-text);
   --color-accent-soft: var(--light-fill);
   --color-accent-soft-hover: var(--light-text-a10);
@@ -220,6 +225,7 @@
   --color-text: var(--dark-text);
   --color-text-muted: var(--dark-muted);
   --color-accent-solid: var(--dark-text);
+  --color-accent-hover: var(--white);
   --color-accent-text: var(--dark-text);
   --color-accent-soft: var(--dark-fill);
   --color-accent-soft-hover: var(--dark-text-a16);

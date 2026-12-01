@@ -6,17 +6,18 @@ import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 // choices.ts holds the server's lists with no file access, so the page can import their values.
-import { CADENCES, EMPLOYMENT_TYPES, RUNTIMES, type BrowserWindow, type Cadence, type EmploymentType } from "../../server/choices.ts";
+import { CADENCES, EMPLOYMENT_TYPES, localDay, pausedOn, RUNTIMES, type BrowserWindow, type Cadence, type EmploymentType } from "../../server/choices.ts";
 import type { Schedule } from "../../server/prefs.ts";
+import type { ScheduleChange } from "../../server/settings.ts";
 import {
-  getModels, getSettings, getUpdate, modelsKey, saveSettings, SETTINGS_KEY, startUpdate, STATUS_KEY, UPDATE_KEY, type ModelOption, type Runtime,
+  getModels, getSettings, getUpdate, modelsKey, runRefresh, saveSettings, SETTINGS_KEY, startUpdate, STATUS_KEY, UPDATE_KEY, type ModelOption, type Runtime,
   type SettingsChange, type SettingsView, type Status, type UpdateRun,
 } from "../lib/api.ts";
-import { dayAhead, formatDate, formatTime, type Lang } from "../lib/format.ts";
+import { dayAhead, formatDate, formatDay, formatTime, type Lang } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { applyTextSize, storedTextSize, TEXT_SIZES, type TextSize } from "../lib/textSize.ts";
 import type { MessageKey } from "../messages/en.ts";
-import { OUTLINE, PRIMARY, SEGMENTED, SEGMENTED_LENS } from "./actions.ts";
+import { OUTLINE, PRIMARY, SEGMENTED, SEGMENTED_LENS, SWITCH, SWITCH_THUMB, TEXT, useAct } from "./actions.ts";
 import { Icon } from "./icons.tsx";
 import { SpinningIcon } from "./Refresh.tsx";
 import { FIELD, WAITING } from "./sheet.tsx";
@@ -66,12 +67,15 @@ function Group({ id, title, state, children }: { id: string; title: string; stat
 
 type Save = { kind: "idle" } | { kind: "saving" } | { kind: "failed"; change: SettingsChange };
 
+// A schedule change as the settings hold it: resuming (null) leaves no pausedUntil.
+const scheduleOf = ({ pausedUntil, ...rest }: ScheduleChange): Schedule => (pausedUntil ? { ...rest, pausedUntil } : rest);
+
 // What the next value of the settings will be once `change` is saved, so a control shows the choice at once.
 function merged(view: SettingsView, change: SettingsChange): SettingsView {
   return {
     ...view,
     ...(change.scoring ? { scoring: change.scoring } : {}),
-    ...(change.schedule ? { schedule: change.schedule } : {}),
+    ...(change.schedule ? { schedule: scheduleOf(change.schedule) } : {}),
     ...(change.browser ? { browser: change.browser } : {}),
     filters: { ...view.filters, ...change.filters },
   };
@@ -125,8 +129,9 @@ function SaveState({ save }: { save: ReturnType<typeof useSave> }) {
 }
 
 // When the scheduled check runs next, naming its day ("Next: Today 12:26 pm", "Tomorrow", else the date), so a time is
-// never read as today when it is tomorrow; null while the server has not said.
-function nextCheck(status: Status | null, t: (key: MessageKey) => string, lang: Lang, now = new Date()): string | null {
+// never read as today when it is tomorrow; while paused, the day checks start again; null while the server has not said.
+function nextCheck(status: Status | null, schedule: Schedule, t: (key: MessageKey) => string, lang: Lang, now = new Date()): string | null {
+  if (pausedOn(schedule, now)) return t("status.paused").replace("{day}", formatDay(schedule.pausedUntil!, lang, now));
   if (!status) return null;
   if (!status.nextRun) return t("status.noSchedule");
   const next = new Date(status.nextRun);
@@ -142,7 +147,7 @@ export function SettingsBody({ status }: { status: Status | null }) {
   const { t } = useLang();
   const query = useQuery({ queryKey: SETTINGS_KEY, queryFn: getSettings });
   return (
-    <div data-slot="settings" className="flex w-full max-w-190 flex-col gap-8">
+    <div data-slot="settings" className="flex w-full flex-col gap-8">
       <Look />
       {query.isError ? (
         <Unreachable title={t("settings.failed")} retry={() => query.refetch()} />
@@ -328,8 +333,9 @@ function ModelList({ models, value, labelledBy, onChange }: { models: ModelOptio
               </bdi>
             )}
           </span>
+          {/* A muted word, not a chip: a chip's small type fell under the 13px floor (taste review). */}
           {m.free && (
-            <span data-slot="free" className="shrink-0 rounded-full bg-fill px-2.5 py-0.5 text-label font-medium text-text-muted">
+            <span data-slot="free" className="shrink-0 text-meta text-text-muted">
               {t("settings.scoring.free")}
             </span>
           )}
@@ -409,13 +415,8 @@ function FiltersGroup({ view }: { view: SettingsView }) {
         />
       </Row>
       <Row label={<label htmlFor={`${id}-remote`}>{t("settings.filters.remote")}</label>} slot="remote">
-        <Switch
-          id={`${id}-remote`}
-          checked={f.remote}
-          onCheckedChange={(remote: boolean) => void save.save({ filters: { remote } })}
-          className="group relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full bg-fill-hover p-0.5 inset-ring inset-ring-border transition-colors duration-(--dur-fast) data-checked:bg-accent-solid forced-colors:border"
-        >
-          <SwitchThumb className="block size-6 rounded-full bg-surface shadow-control transition-transform duration-(--dur-base) ease-out group-data-checked:translate-x-5 rtl:group-data-checked:-translate-x-5" />
+        <Switch id={`${id}-remote`} checked={f.remote} onCheckedChange={(remote: boolean) => void save.save({ filters: { remote } })} className={SWITCH}>
+          <SwitchThumb className={SWITCH_THUMB} />
         </Switch>
       </Row>
       <li data-row data-slot="types" className={ROW}>
@@ -476,21 +477,30 @@ function BrowserGroup({ view }: { view: SettingsView }) {
   );
 }
 
-// The schedule: when the next check runs, what it depends on, how often and at what time, and whether it tells the
-// user about new jobs.
+// The schedule: when the next check runs (or, paused, when checks start again, with Resume now), what it depends on, how
+// often and at what time, whether it tells the user about new jobs, a pause until a day, and one check that looks
+// further back than usual without changing the schedule.
 function Checks({ view, status }: { view: SettingsView; status: Status | null }) {
   const { t, lang } = useLang();
   const save = useSave();
-  const next = nextCheck(status, t, lang);
   const s = view.schedule;
+  const paused = pausedOn(s, new Date());
+  const next = nextCheck(status, s, t, lang);
   const id = useId();
-  const change = (part: Partial<Schedule>) => void save.save({ schedule: { ...s, ...part } });
+  const change = (part: Partial<ScheduleChange>) => void save.save({ schedule: { ...s, ...part } });
   return (
     <Group id="checks" title={t("settings.checks")} state={<SaveState save={save} />}>
       <li data-row data-slot="checks" className={ROW}>
         {next && (
-          <span data-fact="next" className="text-body tabular-nums">
-            {next}
+          <span className="flex min-h-10 flex-wrap items-center gap-x-4">
+            <span data-fact="next" data-paused={paused ? "" : undefined} className="text-body tabular-nums">
+              {next}
+            </span>
+            {paused && (
+              <button type="button" data-action="resume" onClick={() => change({ pausedUntil: null })} className={TEXT}>
+                {t("settings.checks.resume")}
+              </button>
+            )}
           </span>
         )}
         <p className="max-w-[65ch] text-meta text-pretty text-text-muted">{t("settings.checksNote")}</p>
@@ -515,16 +525,59 @@ function Checks({ view, status }: { view: SettingsView; status: Status | null })
         />
       </Row>
       <Row label={<label htmlFor={`${id}-notify`}>{t("settings.checks.notify")}</label>} slot="notify">
-        <Switch
-          id={`${id}-notify`}
-          checked={s.notify}
-          onCheckedChange={(notify: boolean) => change({ notify })}
-          className="group relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full bg-fill-hover p-0.5 inset-ring inset-ring-border transition-colors duration-(--dur-fast) data-checked:bg-accent-solid forced-colors:border"
-        >
-          <SwitchThumb className="block size-6 rounded-full bg-surface shadow-control transition-transform duration-(--dur-base) ease-out group-data-checked:translate-x-5 rtl:group-data-checked:-translate-x-5" />
+        <Switch id={`${id}-notify`} checked={s.notify} onCheckedChange={(notify: boolean) => change({ notify })} className={SWITCH}>
+          <SwitchThumb className={SWITCH_THUMB} />
         </Switch>
       </Row>
+      {/* A day from tomorrow on; picked, it saves, and the line above says until when, with Resume now. */}
+      <Row label={<label htmlFor={`${id}-pause`}>{t("settings.checks.pause")}</label>} slot="pause">
+        <input
+          id={`${id}-pause`}
+          type="date"
+          dir="ltr"
+          min={tomorrow()}
+          defaultValue={paused ? s.pausedUntil : ""}
+          key={s.pausedUntil ?? "running"}
+          onBlur={(e) => e.target.value !== (paused ? s.pausedUntil : "") && change({ pausedUntil: e.target.value || null })}
+          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+          className={`${FIELD} max-w-48 tabular-nums`}
+        />
+      </Row>
+      <LookBack />
     </Group>
+  );
+}
+
+const tomorrow = () => localDay(new Date(Date.now() + 86_400_000));
+
+const LOOK_BACK = [7, 14, 30] as const;
+
+// One check that reads further back than the schedule's usual window, which the next check returns to. It runs like
+// the bar's Refresh: the bar's button counts the companies as it goes.
+function LookBack() {
+  const { t } = useLang();
+  const act = useAct();
+  const [days, setDays] = useState<(typeof LOOK_BACK)[number]>(30);
+  const label = useId();
+  return (
+    <li data-row data-slot="look-back" className={`${ROW} gap-3`}>
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+        <span id={label} className="text-body">
+          {t("settings.checks.lookBack")}
+        </span>
+        <span className="flex flex-wrap items-center gap-3">
+          <Tabs
+            label={t("settings.checks.lookBack")}
+            value={String(days)}
+            options={LOOK_BACK.map((d) => ({ value: String(d), label: t(`settings.checks.lookBack.${d}`) }))}
+            onChange={(d) => setDays(Number(d) as (typeof LOOK_BACK)[number])}
+          />
+          <Button data-action="look-back" aria-describedby={label} onClick={() => act(() => runRefresh(undefined, days))} pendingAnnouncement={t("action.pending")} className={OUTLINE}>
+            {t("settings.checks.lookBackRun")}
+          </Button>
+        </span>
+      </div>
+    </li>
   );
 }
 

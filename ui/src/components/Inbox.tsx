@@ -6,11 +6,12 @@ import { Dialog } from "@ui-sdk/react/dialog";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Resizable, ResizableHandle, ResizablePanel } from "@ui-sdk/react/resizable";
 import { Textarea } from "@ui-sdk/react/textarea";
+import { heldBack } from "../../server/held.ts";
 import {
-  answerDuplicate, DUPLICATES_KEY, getDuplicates, getInbox, getJob, INBOX_KEY, jobKey, markSeen, setJobStatus, STATUS_KEY, translatePosting,
+  answerDuplicate, DUPLICATES_KEY, getDuplicates, getInbox, getJob, INBOX_KEY, jobKey, markInbox, markSeen, setJobStatus, STATUS_KEY, translatePosting,
   translationKey, type DuplicatePair, type InboxJob, type SkipReason, type Status,
 } from "../lib/api.ts";
-import { currencySymbol, formatDayAgo, formatNumber } from "../lib/format.ts";
+import { currencySymbol, formatDayAgo, formatNumber, formatSince, pluralForm } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useMedia, useScrollEdges } from "../lib/media.ts";
 import { joinPlaces, placeName } from "../lib/places.ts";
@@ -41,9 +42,10 @@ const NEW_DOT = "size-2.5 shrink-0 rounded-full bg-new forced-colors:bg-[CanvasT
 const PANE_INSET = "ps-3 pe-8 pb-10";
 // The band word sits at the row's inline end on one line, in a column as wide as the longest band word in either
 // language, so icons and words line up row to row. When the list is narrow or shows alone (ONE_PANE) it moves onto the
-// date line, at that line's inline end, so a row keeps three lines (taste review: a fourth line for the band alone).
+// title's first line, at its inline end, so the eye meets it with the title (taste review: on the third line it sat
+// across the row from the title it scores).
 const BAND_PLACE = "flex min-w-32 shrink-0 justify-end text-meta whitespace-nowrap @max-[26rem]/list:hidden max-[64rem]:hidden";
-const BAND_ON_DATE = "ms-auto hidden whitespace-nowrap @max-[26rem]/list:inline-flex max-[64rem]:inline-flex";
+const BAND_ON_TITLE = "ms-auto hidden h-[1lh] shrink-0 items-center text-row whitespace-nowrap @max-[26rem]/list:inline-flex max-[64rem]:inline-flex [&>*]:text-meta";
 // The reading measure of the job's longer text. In em, not ch: ch is a digit's width, so 65ch gave English about 89
 // characters a line. 31em keeps a line near 70 in either page language (posting-measure in shots.ts).
 const MEASURE = "max-w-[31em]";
@@ -78,14 +80,16 @@ function Triaging({ jobs: all, status }: { jobs: InboxJob[]; status: Status }) {
   // back, "Same job" merges it (taste review: the duplicate showed twice while being asked about).
   const duplicates = useQuery({ queryKey: DUPLICATES_KEY, queryFn: getDuplicates });
   const asked = new Map<string, DuplicatePair[]>();
-  const held = new Set<string>();
+  // The same rule the server counts the bar's number by, so the two always agree (taste review: 5 beside "New 4").
+  const held = heldBack(all, duplicates.data ?? []);
   for (const pair of duplicates.data ?? []) {
-    const inList = all.filter((j) => pair.jobs.some((p) => p.id === j.id));
-    const at = inList[0]?.id ?? "top";
-    for (const j of inList.slice(1)) held.add(j.id);
+    const at = all.find((j) => pair.jobs.some((p) => p.id === j.id))?.id ?? "top";
     asked.set(at, [...(asked.get(at) ?? []), pair]);
   }
   const jobs = held.size ? all.filter((j) => !held.has(j.id)) : all;
+  // Rows label only the exception: with nothing scored yet the status line says so once, and no row repeats it
+  // (taste review: "Not scored yet" on every row under "4 jobs not scored").
+  const labelUnscored = jobs.some((j) => j.score);
   const act = useAct();
   const listRef = useRef<HTMLDivElement>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -218,20 +222,33 @@ function Triaging({ jobs: all, status }: { jobs: InboxJob[]; status: Status }) {
   };
 
   const { fresh, earlier } = groups(jobs);
+  // Mark all seen takes its own button away with the line, and its rows move to Earlier (new elements): once the list
+  // has regrouped, focus goes to the first row rather than being lost to the page.
+  const marked = useRef(false);
+  useEffect(() => {
+    if (!marked.current || fresh.length) return;
+    marked.current = false;
+    listRef.current?.querySelector<HTMLElement>("li[data-job] [data-row-button]")?.focus();
+  }, [fresh.length]);
   const focusable = selected?.id ?? jobs[0]?.id;
-  const sameJob = (at: string) => (asked.get(at) ?? []).map((pair) => <SameJob key={pair.id} pair={pair} />);
   const rows = (list: InboxJob[]) =>
-    list.flatMap((job) => [
-      ...sameJob(job.id),
+    list.map((job) => (
       <JobRow
         key={job.id}
         job={job}
         // In one pane no job shows beside the list, so no row is marked as the one shown; focus marks where the keys are.
         selected={!onePane && job.id === selected?.id}
         focusable={job.id === focusable}
+        labelUnscored={labelUnscored}
         onOpen={() => open(job.id)}
-      />,
-    ]);
+      >
+        {/* A "Same job?" question is one line folded into the row of the job it asks about (taste review: a card
+            repeating the whole job above the same job's row). */}
+        {(asked.get(job.id) ?? []).map((pair) => (
+          <SameJobLine key={pair.id} pair={pair} job={job} />
+        ))}
+      </JobRow>
+    ));
   // The rows sit on the page itself, so the job beside them is the one lighter surface. Narrowed below 26rem (a
   // half-screen window), a row puts its band word on its date line so the title keeps the width.
   // What scoring and "Less of this" have to say share one muted line heading the list column, each fact with its own
@@ -241,12 +258,25 @@ function Triaging({ jobs: all, status }: { jobs: InboxJob[]; status: Status }) {
   const list = (
     <div className="@container/list flex flex-col gap-3">
       <div data-slot="inbox-line" className="flex flex-wrap items-center gap-x-12 px-1 text-body text-text-muted empty:hidden">
+        <NewLine
+          status={status}
+          count={fresh.length}
+          onMarked={() => {
+            marked.current = true;
+          }}
+        />
         <MissedLine status={status} />
         <ScoringLine scoring={status.scoring} besideJob={!onePane} />
         <LessNudge status={status} />
       </div>
       <div ref={listRef} className="flex flex-col gap-3">
-        {asked.has("top") && <ul className="border-y border-border">{sameJob("top")}</ul>}
+        {asked.has("top") && (
+          <ul className="border-y border-border">
+            {asked.get("top")!.map((pair) => (
+              <SameJob key={pair.id} pair={pair} />
+            ))}
+          </ul>
+        )}
         {[
         { key: "fresh", label: t("inbox.group.fresh"), list: fresh },
         { key: "earlier", label: t("inbox.group.earlier"), list: earlier },
@@ -255,10 +285,11 @@ function Triaging({ jobs: all, status }: { jobs: InboxJob[]; status: Status }) {
         .map((g) => (
           <section key={g.key} aria-labelledby={`group-${g.key}`} data-job={`group-${g.key}`} className="flex flex-col gap-2">
             <h2 id={`group-${g.key}`} className="flex min-h-11 items-center gap-2.5 px-1 text-body font-medium text-text-muted">
-              {/* The heading wears the rows' gold dot, so the dot's meaning is said in words beside it. */}
+              {/* The heading wears the rows' blue dot, so the dot's meaning is said in words beside it. The New group's
+                  count is in the status line above it ("4 new since Sunday"), so the heading does not say it again. */}
               {g.key === "fresh" && <span aria-hidden="true" className={NEW_DOT} />}
               <span>{g.label}</span>
-              <span className="tabular-nums">{formatNumber(g.list.length, lang)}</span>
+              {g.key === "earlier" && <span className="tabular-nums">{formatNumber(g.list.length, lang)}</span>}
             </h2>
             {/* Clipped across, so a row leaving toward the pane stays inside its list. */}
             <ul aria-label={g.label} className="relative overflow-x-clip border-y border-border">
@@ -337,9 +368,16 @@ function pay(job: InboxJob, t: (key: MessageKey) => string, lang: "en" | "ar"): 
 }
 
 // One job: the title, then who and where, then when and the pay, and its band word at the inline end, or the muted
-// "Not scored yet" in every list, whatever its neighbours (taste review: the same job read "Not scored yet" in one
-// list and nothing in another).
-function JobRow({ job, selected, focusable, onOpen }: { job: InboxJob; selected: boolean; focusable: boolean; onOpen: () => void }) {
+// "Not scored yet" where other rows are scored (`labelUnscored`): one rule for the whole list, so a job never reads
+// "Not scored yet" in one list and nothing in another. `children` are lines folded into the row ("Same job?").
+function JobRow({ job, selected, focusable, labelUnscored, onOpen, children }: {
+  job: InboxJob;
+  selected: boolean;
+  focusable: boolean;
+  labelUnscored: boolean;
+  onOpen: () => void;
+  children?: ReactNode;
+}) {
   const { t, lang } = useLang();
   const band = job.score?.band;
   const salary = pay(job, t, lang);
@@ -350,11 +388,14 @@ function JobRow({ job, selected, focusable, onOpen }: { job: InboxJob; selected:
       <span className={where}>
         <BandMark band={band} size={16} />
       </span>
-    ) : (
-      <span data-slot="not-scored" className={`${where} text-text-muted`}>{t("inbox.notScored")}</span>
-    );
+    ) : labelUnscored ? (
+      <span className={`${where} text-text-muted`}>
+        <span data-slot="not-scored">{t("inbox.notScored")}</span>
+      </span>
+    ) : null;
   return (
-    <li data-job={job.id} className="relative overflow-hidden border-border not-last:border-b">
+    // The row shown beside the list keeps its fill across a line folded under it.
+    <li data-job={job.id} className="relative overflow-hidden border-border not-last:border-b has-[[aria-current=true]]:bg-fill">
       <button
         type="button"
         data-row
@@ -376,6 +417,7 @@ function JobRow({ job, selected, focusable, onOpen }: { job: InboxJob; selected:
             <span dir="auto" data-slot="row-title" className="line-clamp-2 text-row font-medium break-words">
               {job.title}
             </span>
+            {mark(BAND_ON_TITLE)}
           </span>
           {(job.company || place.length > 0) && (
             <span className="flex flex-wrap gap-x-3 text-meta text-text-muted">
@@ -392,36 +434,115 @@ function JobRow({ job, selected, focusable, onOpen }: { job: InboxJob; selected:
                 {salary.text}
               </bdi>
             )}
-            {mark(BAND_ON_DATE)}
           </span>
         </span>
         {mark(BAND_PLACE)}
       </button>
+      {children}
     </li>
   );
 }
 
-// Two postings that look like one job, asked about where they sit in the list: one press answers, and the server keeps
-// the answer, so the pair never comes back. "Same job" keeps the fuller posting and the other leaves the list;
-// "Different jobs" keeps both. Focus goes on to the job that stays, so it is never lost with the card.
-function SameJob({ pair }: { pair: DuplicatePair }) {
+// "Same job?" folded into the row of the job it asks about: one line naming the other posting only by what the row
+// does not already say (its title when it differs, its date), then the two answers. One press answers, and the server
+// keeps the answer, so the pair never comes back. "Same job" keeps the fuller posting and the other leaves the list;
+// "Different jobs" keeps both. Focus goes on to the job that stays, so it is never lost with the line.
+function SameJobLine({ pair, job }: { pair: DuplicatePair; job: InboxJob }) {
   const { t, lang } = useLang();
+  const answer = useAnswer(pair);
+  const id = useId();
+  const other = pair.jobs.find((j) => j.id !== job.id) ?? pair.jobs[1];
+  const sameTitle = other.title.trim().toLowerCase() === job.title.trim().toLowerCase();
+  const when = other.postedAt ? formatDayAgo(new Date(other.postedAt), new Date(), lang) : null;
+  const key = sameTitle ? (when ? "same.like" : "same.likeUndated") : when ? "same.likeTitle" : "same.likeTitleUndated";
+  const [lead, rest] = t(key).replace("{when}", when ?? "").split("{title}");
+  return (
+    // Lined up with the title it asks about, under the row's own words; part of the row, so row-sized answers.
+    <section aria-labelledby={`${id}-title`} data-row data-slot="same-job" className={`-mt-1.5 flex flex-wrap items-center gap-x-5 gap-y-2 pe-4 pb-3.5 ${job.fresh ? "ps-9" : "ps-4"}`}>
+      <h3 id={`${id}-title`} className="sr-only">
+        {t("same.title")}
+      </h3>
+      <p data-slot="same-job-line" className="min-w-0 text-body text-pretty text-text-muted">
+        {lead}
+        {rest !== undefined && <bdi dir="auto">{other.title}</bdi>}
+        {rest}
+      </p>
+      <div className="flex flex-wrap gap-3">
+        <Button data-action="same-job" onClick={() => answer("same")} pendingAnnouncement={t("action.pending")} className={OUTLINE}>
+          {t("same.same")}
+        </Button>
+        <Button data-action="different-jobs" onClick={() => answer("different")} pendingAnnouncement={t("action.pending")} className={OUTLINE}>
+          {t("same.different")}
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+function useAnswer(pair: DuplicatePair) {
+  const { t } = useLang();
   const act = useAct();
   const queries = useQueryClient();
-  const id = useId();
-  const answer = async (said: "same" | "different") => {
+  return async (said: "same" | "different") => {
     const done = await act(() => answerDuplicate(pair.id, said));
     if (!done) return;
     const result = done.value;
     queries.setQueryData<DuplicatePair[]>(DUPLICATES_KEY, (list) => list?.filter((p) => p.id !== pair.id));
-    if (result.answer === "same") {
-      queries.setQueryData<InboxJob[]>(INBOX_KEY, (list) => list?.filter((j) => j.id !== result.merged));
-      void queries.invalidateQueries({ queryKey: STATUS_KEY });
-    }
+    if (result.answer === "same") queries.setQueryData<InboxJob[]>(INBOX_KEY, (list) => list?.filter((j) => j.id !== result.merged));
+    // The held job is back in the list, or gone into the kept one: either way the bar's count changes.
+    void queries.invalidateQueries({ queryKey: STATUS_KEY });
     toaster(t(said === "same" ? "same.merged" : "same.kept"), { id: "same-job" });
     const stays = result.answer === "same" ? result.kept : pair.jobs[0].id;
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`li[data-job="${escape(stays)}"] [data-row-button]`)?.focus());
   };
+}
+
+// The New group's count and since when, in the Inbox's status line, with "Mark all seen", which empties the group and
+// the bar's count, and offers Undo. "Since" is the last time the user marked all seen; before the first time, the New
+// group is what the last check found, and the line says so.
+function NewLine({ status, count, onMarked }: { status: Status; count: number; onMarked: () => void }) {
+  const { t, lang } = useLang();
+  const act = useAct();
+  const queries = useQueryClient();
+  if (count === 0) return null;
+  const form = pluralForm(count, lang);
+  const said = status.newSince
+    ? t(`inbox.since.${form}`).replace("{when}", formatSince(new Date(status.newSince), new Date(), lang))
+    : t(`inbox.fromCheck.${form}`);
+  const mark = async (at: "now" | string | null) => {
+    const done = await act(() => markInbox(at));
+    if (!done) return null;
+    queries.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, newSince: done.value.at, freshJobs: at === "now" ? 0 : s.freshJobs });
+    void queries.invalidateQueries({ queryKey: INBOX_KEY });
+    void queries.invalidateQueries({ queryKey: STATUS_KEY });
+    return done;
+  };
+  const before = status.newSince;
+  return (
+    <p data-slot="new-line" className="inline-flex min-h-10 flex-wrap items-center gap-x-4">
+      <span className="tabular-nums">{said.replace("{n}", formatNumber(count, lang))}</span>
+      <Button
+        data-action="mark-seen"
+        onClick={async () => {
+          if (!(await mark("now"))) return;
+          onMarked();
+          toaster(t("inbox.markedSeen"), { id: "mark-seen", action: { label: t("inbox.undo"), onAction: () => void mark(before) } });
+        }}
+        pendingAnnouncement={t("action.pending")}
+        className={TEXT}
+      >
+        {t("inbox.markSeen")}
+      </Button>
+    </p>
+  );
+}
+
+// Two postings that look like one job when neither is in the list any more (both saved or passed on since): a card at
+// the list's head names both, since there is no row to fold the question into.
+function SameJob({ pair }: { pair: DuplicatePair }) {
+  const { t, lang } = useLang();
+  const id = useId();
+  const answer = useAnswer(pair);
   const when = (iso: string | null) => (iso ? t("inbox.posted").replace("{when}", formatDayAgo(new Date(iso), new Date(), lang)) : t("inbox.postedUnknown"));
   return (
     <li data-row data-slot="same-job" className="border-border bg-surface not-last:border-b">
@@ -600,8 +721,16 @@ function Posting({ jobId, text }: { jobId: string; text: string }) {
       );
       break;
     case "translated":
-      control = action("translate.original", () => setWanted(false), "show-original");
-      line = t("translate.from");
+      // "Translated by AI" sits on the heading's line beside Show original, not on a line of its own (taste review: a
+      // 40px band holding one word).
+      control = (
+        <>
+          {action("translate.original", () => setWanted(false), "show-original")}
+          <span data-slot="translated-note" className="text-body text-text-muted">
+            {t("translate.from")}
+          </span>
+        </>
+      );
       break;
     case "not_chosen":
       line = (
@@ -621,6 +750,10 @@ function Posting({ jobId, text }: { jobId: string; text: string }) {
             {t(`translate.problem.${view.problem}`)}
           </span>
           {view.problem === "not_installed" ? <ChooseAi label={t("scoring.fix")} look={TEXT} /> : action("state.retry", () => void translation.refetch(), "translate-retry")}
+          {/* The text below stays in its own language: said, so the switch of language reads as the fallback it is. */}
+          <span data-slot="original-label" className="basis-full">
+            {t("translate.showingOriginal")}
+          </span>
         </>
       );
       break;
@@ -629,7 +762,7 @@ function Posting({ jobId, text }: { jobId: string; text: string }) {
     <section data-slot="posting" className={`${MEASURE} flex flex-col gap-3`}>
       {/* The action sits right after the heading it acts on (taste review: 400px away, at the far edge, it read as orphaned). */}
       <div className="flex flex-wrap items-center gap-x-6">
-        <h3 className="flex min-h-10 items-center text-section font-medium">{t("inbox.posting")}</h3>
+        <h3 className="flex min-h-10 items-center text-row font-medium">{t("inbox.posting")}</h3>
         {control}
       </div>
       {/* Said once when it changes; the working icon turns only while the AI is at it. */}
@@ -671,7 +804,7 @@ function PostingBody({ text, translated = false }: { text: string; translated?: 
 function Points({ title, items, icon, tone }: { title: string; items: string[]; icon: "check" | "warning"; tone: string }) {
   return (
     <section className={`${MEASURE} flex flex-col gap-3`}>
-      <h3 className="text-section font-medium">{title}</h3>
+      <h3 className="text-row font-medium">{title}</h3>
       <ul className="flex flex-col gap-2.5">
         {items.map((item) => (
           <li key={item} className="flex items-start gap-3 text-body">

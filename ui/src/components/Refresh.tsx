@@ -8,6 +8,7 @@ import { useLang } from "../lib/i18n.tsx";
 import { useScrollEdges } from "../lib/media.ts";
 import type { MessageKey } from "../messages/en.ts";
 import { BAR, PRIMARY, TEXT, useAct } from "./actions.ts";
+import { failureLook, HEALTH_LOOK } from "./health.ts";
 import { Icon } from "./icons.tsx";
 
 type SourceState = "waiting" | "working" | "done" | "failed";
@@ -142,7 +143,7 @@ const count = (template: string, values: Record<string, number>, lang: Lang) =>
   Object.entries(values).reduce((out, [k, v]) => out.replace(`{${k}}`, formatNumber(v, lang)), template);
 
 const STATE_TONE: Record<SourceState, string> = { waiting: "text-text-muted", working: "text-text", done: "text-text-muted", failed: "text-danger-text" };
-const STATE_ICON: Record<SourceState, "clock" | "check" | "warning" | null> = { waiting: "clock", working: null, done: "check", failed: "warning" };
+const STATE_ICON: Record<SourceState, "clock" | "check" | null> = { waiting: "clock", working: null, done: "check", failed: null };
 
 export function SpinningIcon({ size }: { size: number }) {
   return (
@@ -257,9 +258,13 @@ export function RefreshControl({ status, failed = false }: { status: Status | nu
             )}
           </span>
           {warning && (
-            <span data-fact="failed" className="flex shrink-0 items-center gap-1.5 border-s border-border ps-2.5 text-danger-text tabular-nums">
-              <Icon name="warning" size={18} />
-              <span>{warning}</span>
+            // With little room (a half-screen window at a larger text size) its words end in an ellipsis inside the
+            // button rather than run under the gear; the button's name keeps them whole.
+            <span data-fact="failed" className="flex min-w-0 items-center gap-1.5 border-s border-border ps-2.5 text-danger-text tabular-nums">
+              <span className="inline-flex shrink-0">
+                <Icon name="warning" size={18} />
+              </span>
+              <span className="min-w-0 truncate">{warning}</span>
             </span>
           )}
         </PopoverTrigger>
@@ -271,7 +276,9 @@ export function RefreshControl({ status, failed = false }: { status: Status | nu
           sideOffset={8}
           collisionPadding={16}
           data-refresh-list=""
-          className="popover glass z-30 flex max-h-[calc(100dvh-7rem)] w-[min(24rem,calc(100vw-2rem))] flex-col rounded-group text-text"
+          // Never narrower than its button, so a wide button (one with a failure beside its time) does not overhang
+          // the list's far edge (taste review: 16px past it in Arabic).
+          className="popover glass z-30 flex max-h-[calc(100dvh-7rem)] w-[min(24rem,calc(100vw-2rem))] min-w-(--anchor-width) flex-col rounded-group text-text"
         >
           <SourceList view={starting && view.kind !== "running" ? { kind: "loading" } : view} onAgain={() => void start()} />
         </PopoverContent>
@@ -353,19 +360,20 @@ function SourceList({ view, onAgain }: { view: RefreshView; onAgain: () => void 
                   {/* After a check the list holds only what failed, and the button already says so: each row keeps its
                       reason and drops a red word that would repeat on every line. */}
                   {view.kind === "running" && (
-                    <span data-slot="source-state" className={`flex shrink-0 items-center gap-1.5 pt-0.5 text-meta ${STATE_TONE[s.state]}`}>
-                      {s.state === "working" ? <SpinningIcon size={16} /> : icon && <Icon name={icon} size={16} />}
+                    <span data-slot="source-state" className={`flex shrink-0 items-center gap-1.5 pt-0.5 text-meta ${s.state === "failed" ? HEALTH_LOOK[failureLook(s.reason)].tone : STATE_TONE[s.state]}`}>
+                      {s.state === "working" ? <SpinningIcon size={16} /> : s.state === "failed" ? <Icon name={HEALTH_LOOK[failureLook(s.reason)].icon} size={16} /> : icon && <Icon name={icon} size={16} />}
                       {t(`refresh.source.${s.state}`)}
                     </span>
                   )}
                 </div>
                 {s.state === "failed" && (
                   <>
-                    {/* After the check the row has no state word, so its reason wears the warning the bar's button does. */}
+                    {/* After the check the row has no state word, so its reason wears the icon and colour Companies gives
+                        the company now: a gone page needs a look, anything else could not reach it. */}
                     <p data-slot="reason" className="flex items-start gap-1.5 text-meta text-text-muted">
                       {view.kind === "idle" && (
-                        <span className="flex h-[1lh] shrink-0 items-center text-danger-text">
-                          <Icon name="warning" size={16} />
+                        <span data-health={failureLook(s.reason)} className={`flex h-[1lh] shrink-0 items-center ${HEALTH_LOOK[failureLook(s.reason)].tone}`}>
+                          <Icon name={HEALTH_LOOK[failureLook(s.reason)].icon} size={16} />
                         </span>
                       )}
                       {t(s.reason ? REASON[s.reason] : "refresh.source.failed")}

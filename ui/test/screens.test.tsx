@@ -40,7 +40,7 @@ const renderStatus = (lang: Lang, status: Status | null, failed = false) =>
     </QueryClientProvider>,
   );
 const status = (over: Partial<Status>): Status => ({
-  followedCompanies: 2, linkedin: false, newJobs: 0, freshJobs: 0, lessOfThis: { unreviewedSkips: 0, nudge: false, proposed: 0 }, lastRun: null, nextRun: null,
+  followedCompanies: 2, linkedin: false, newJobs: 0, freshJobs: 0, newSince: null, lessOfThis: { unreviewedSkips: 0, nudge: false, proposed: 0 }, lastRun: null, nextRun: null,
   refresh: null, scoring: { chosen: true, waiting: 0, run: null }, ...over,
 });
 const followed: Followed[] = [{ name: "Example Co", careersUrl: "https://jobs.example.com/careers", health: { state: "unchecked" }, readFrom: null }];
@@ -89,8 +89,8 @@ for (const lang of ["en", "ar"] as const) {
       // Reached before, it says when (taste review: "not reached yet" on a company that had been reached).
       has("lost", m["companies.health.cant_reach"], m["companies.fact.lastReached"].replace("{when}", ""), 'data-action="try-again"');
       lacks("lost", m["companies.fact.neverReached"]);
-      // Not checked yet, it still has its fact line, so its action sits under words like every other card's.
-      has("fresh", m["companies.health.unchecked"], m["companies.fact.unchecked"], 'data-action="check-now"');
+      // Not checked yet, its status and Check now say it all: no fact line repeating "refresh" (taste review).
+      has("fresh", m["companies.health.unchecked"], 'data-action="check-now"');
       lacks("fresh", "data-action=\"fix-link\"", "data-action=\"try-again\"");
       // Every card has its menu, and every status has an icon beside its word.
       expect(html.split('data-action="company-menu"').length - 1).toBe(5);
@@ -208,13 +208,13 @@ for (const lang of ["en", "ar"] as const) {
       expect(rows[0]).not.toContain(m["inbox.notScored"]);
       expect(rows[1]).toContain(m["inbox.notScored"]);
       expect(rows[0]).not.toContain("87");
-      // With no job scored at all, each row still says so, the same way.
+      // With no job scored at all, the status line says so once and no row repeats it (rows label only the exception).
       const none = render("inbox", lang, status({ newJobs: 2, freshJobs: 2 }), undefined, [job({ title: "A" }), job({ title: "B" })]).split("data-row-button").slice(1);
-      expect(none.map((r) => r.includes(m["inbox.notScored"]))).toEqual([true, true]);
+      expect(none.map((r) => r.slice(0, r.indexOf("</li>")).includes(m["inbox.notScored"]))).toEqual([false, false]);
       // The blue dot marks every job in the "New" group, opened or not, and the heading says what it means.
       expect(rows[0]).toContain('data-slot="new-dot"');
       expect(rows[1]).not.toContain('data-slot="new-dot"');
-      expect(html.split(m["inbox.group.fresh"])[0]).toContain("bg-new");
+      expect(html.slice(html.indexOf('id="group-fresh"')).split(m["inbox.group.fresh"])[0]).toContain("bg-new");
       expect(html).toContain(m["inbox.group.fresh"]);
       expect(html).toContain(m["inbox.group.earlier"]);
       expect(html).not.toContain(m["inbox.none.checked"]);
@@ -249,13 +249,13 @@ for (const lang of ["en", "ar"] as const) {
       if (lang === "en") expect(m["scoring.choose"]).not.toMatch(/\bAI\b/);
     });
 
-    test("jobs waiting for a score get one muted line with Score now, and each row says it is not scored yet", () => {
+    test("jobs waiting for a score get one muted line with Score now, and no row repeats it while none is scored", () => {
       const jobs: InboxJob[] = ["a", "b"].map((id) => ({ id, title: `Job ${id}`, company: null, location: null, remote: null, postedAt: null, firstSeen: new Date().toISOString(),
         url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: true, score: null, labels: [] }));
       const html = render("inbox", lang, status({ newJobs: 2, freshJobs: 2, scoring: { chosen: true, waiting: 2, run: null } }), undefined, jobs);
       expect(html.split(m[`scoring.unscored.${pluralForm(2, lang)}`].replace("{n}", "2"))).toHaveLength(2);
       expect(html.split(m["scoring.scoreNow"])).toHaveLength(2);
-      expect(html.split("data-row-button").slice(1).map((r) => r.includes('data-slot="not-scored"'))).toEqual([true, true]);
+      expect(html.split("data-row-button").slice(1).map((r) => r.includes('data-slot="not-scored"'))).toEqual([false, false]);
     });
 
     test("scoring and suggested rules share one status line over the list, each with its own action that does not repeat it", () => {
