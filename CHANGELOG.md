@@ -14,6 +14,36 @@ fork, prefer updating to a tagged release over pulling raw `master` (see
 files a release touched; `python3 tools/check_upstream_updates.py` lists them with
 per-file diff commands.
 
+## [v1] - KSA + Arabic edition
+
+This fork's own release, on top of upstream 1.7.4. The frozen upstream entries below are unchanged.
+
+### Added
+
+- **A desktop app in English and Arabic** (`ui/`) - an Inbox of new jobs from the companies you follow,
+  with the posting date on every row, the AI's score as a band word and its reasons in the job's detail,
+  Save and Not for me, "Same job?" for likely duplicates and Translate for postings in the other language;
+  a Tracker board for applications that reads and writes the tracker CSV; Companies with each company's
+  health and suggested Saudi employers; "Less of this" rules the AI proposes from the jobs you pass on;
+  and Settings for language, text size, the schedule and which AI scores jobs. Arabic pages are right to
+  left with Latin digits and Gregorian dates.
+- **Company job sites read directly** (`.agents/skills/ats-search`) - Greenhouse, Workable,
+  SmartRecruiters, Pinpoint, SuccessFactors and Oracle readers, a plain fetch first and a headless
+  browser when a site needs one, and LinkedIn as an opt-in source.
+- **Scheduled checks with one notification** (`ui/server/schedule.ts`, `ui/server/notify.ts`) - a
+  Windows scheduled task, weekdays at 18:00 by default, raises one notification only when something new
+  passed your filters; it can be paused until a day and removed with `bun run schedule remove`.
+- **One-script install on Windows** (`install.ps1`) - installs Git, Python (through uv), Bun and
+  agent-browser with winget for the current user, clones the repo, adds a desktop shortcut and opens
+  the app, in about a minute and a half on a clean PC; a second run changes nothing.
+- **Scoring with Claude Code or OpenCode** - Setup asks which runtime, model and effort score jobs and
+  picks nothing for you; OpenCode reads the same commands through `opencode.json`.
+
+### Changed
+
+- **Personal data stays out of commits** (`ui/scripts/privacy.py`) - profile files are kept local and a
+  pre-commit scan refuses the tracker, the job database and the user's own name.
+
 ## [1.7.4]
 
 ### Added

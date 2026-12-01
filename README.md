@@ -76,13 +76,31 @@ The framework encodes career guidance best practices, including structured evalu
 
 > 🎥 **Prefer to see it in action first?** [The Next New Thing did a hands-on walkthrough](https://www.youtube.com/watch?v=HoVxjMNFYv4) of how the workflow is actually used, from setup to a finished application (recorded August 2026 - commands may have evolved since).
 
-**On Windows**, one script does the setup below for you. It installs what is missing (Git, Python, Bun, agent-browser) with winget for your user only, clones the repo into your user folder, puts a **Job Search** shortcut on the desktop and opens the app:
+### On Windows: the app (English and Arabic)
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
-```
+This edition adds a desktop app for job seekers in Saudi Arabia, in English and Arabic: an Inbox of new jobs from the companies you follow, scored by the AI you choose, a Tracker for your applications, and checks on a schedule. One script sets it up. It needs **Windows 10 or 11 with winget** (the App Installer from the Microsoft Store, already there on current Windows). It installs what is missing (Git, Python, Bun, agent-browser) for your user only, with no admin rights, clones the repo into your user folder, puts a **Job Search** shortcut on the desktop and opens the app. On a clean PC it takes about a minute and a half.
+
+Install it either way:
+
+- **Ask your AI agent.** In Claude Code or OpenCode, say: *Install the job search app from https://github.com/mshowaikhat/ai-job-search by running its install.ps1.*
+- **Run the script yourself.** Download [install.ps1](install.ps1), then in PowerShell, in the folder you saved it to:
+
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
+  ```
 
 Running it again only checks: it changes nothing that is already set up.
+
+**Scheduled checks** (set up when `/setup` asks, and changed later in the app's Settings) run only while the PC is on and you are signed in. A check missed while the PC was off runs the next time you sign in.
+
+**To remove the schedule**, open a normal PowerShell window (not a terminal inside the Claude desktop app, which cannot reach the Windows setting that lets the app send notifications) and run:
+
+```powershell
+cd $HOME\ai-job-search\ui
+bun run schedule remove
+```
+
+This removes the scheduled task and the app's notifications from Windows. The rest of the setup below is for using the commands in Claude Code directly.
 
 ### What you need
 
