@@ -43,8 +43,9 @@ html {
   font-family: var(--font-sans);
   font-size: 100%;
   -webkit-text-size-adjust: 100%;
-  /* Keeps a focused or anchored element clear of the floating top bar. */
-  scroll-padding-block: 6.5rem 0;
+  /* Keeps a focused or anchored element clear of the floating top bar and the blur band under it (8.5rem, the band's
+     height), never inside the band (release review). */
+  scroll-padding-block: 8.5rem 0;
 }
 
 /* Text size from Settings: every size is in rem, so the root size scales the whole page together. */
@@ -73,6 +74,12 @@ body {
 :focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
+}
+
+/* An Inbox row sits in a list item that clips its overflow, so its ring is drawn inside the row or the clip erases it.
+   Here and not as a utility: an unlayered rule like the one above outranks every Tailwind layer. */
+[data-row-button]:focus-visible {
+  outline-offset: -2px;
 }
 
 [dir="rtl"] [data-mirror] {
@@ -195,9 +202,19 @@ body {
 /* Progressive blur: content sliding under a floating bar blurs in through a mask, with no hard edge. The tint is thin
    and fades out early, so rows stay visible through the blur instead of behind a band of page colour. The blur is
    whole down to the bar's lower edge (80px of 136px) and fades over the next 56px, so a heading leaving the page
-   dissolves below the bar instead of being cut there (taste review: headings crisp and half-hidden at y 75 to 98). */
+   dissolves below the bar instead of being cut there (taste review: headings crisp and half-hidden at y 75 to 98).
+   Under the bar the tint stays thin so content shows through the glass; from the bar's lower edge (59%) the page
+   colour starts at three quarters and eases out, so a line leaving the page fades into the page instead of showing
+   as a half-erased smudge (release review). */
 @utility progressive-top {
-  background: linear-gradient(to bottom, var(--color-veil), transparent 70%);
+  background: linear-gradient(
+    to bottom,
+    var(--color-veil),
+    var(--color-veil) 58%,
+    var(--color-band-veil) 59%,
+    var(--color-band-veil-fade) 82%,
+    transparent
+  );
   -webkit-backdrop-filter: blur(12px) saturate(140%);
   backdrop-filter: blur(12px) saturate(140%);
   -webkit-mask-image: linear-gradient(to bottom, var(--color-text) 60%, transparent);

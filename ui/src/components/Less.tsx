@@ -391,12 +391,16 @@ function ApprovedRule({ rule }: { rule: Rule }) {
   const options = STRENGTHS.map((value) => ({ value, label: t(`less.strength.${value}`) }));
   return (
     <li data-rule={rule.id} data-state="approved" data-enabled={rule.enabled ? "" : undefined} className={ROW}>
-      {/* Edit sits in the rule's own header row beside its switch, where the eye already is (taste review: alone at
-          the far end of the strength row it read as detached from the rule it edits). */}
+      {/* Edit sits with the rule's words it edits, right after them, and the switch alone at the row's end (reviews:
+          at the far end of the strength row it was detached; beside the switch it read as the switch's label). */}
       <div className="flex items-start justify-between gap-6">
-        <Said rule={rule} muted={!rule.enabled} />
-        <div data-slot="rule-head-actions" className="flex shrink-0 items-center gap-3">
-          <EditRule rule={rule} />
+        <div data-slot="rule-text" className="flex min-w-0 items-start gap-4">
+          <Said rule={rule} muted={!rule.enabled} />
+          <span className="-mt-2 shrink-0">
+            <EditRule rule={rule} />
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center">
           <Switch
             data-action="rule-switch"
             checked={rule.enabled}

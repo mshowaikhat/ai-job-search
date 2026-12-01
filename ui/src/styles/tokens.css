@@ -72,6 +72,10 @@
   --night-a62: oklch(0.1776 0 0 / 0.62);
   --page-a50: oklch(0.9851 0 0 / 0.5);
   --black-a45: oklch(0 0 0 / 0.45);
+  --page-a75: oklch(0.9851 0 0 / 0.75);
+  --page-a30: oklch(0.9851 0 0 / 0.3);
+  --black-a75: oklch(0 0 0 / 0.75);
+  --black-a30: oklch(0 0 0 / 0.3);
 
   --ease-hover: ease;
   --press-scale: 0.97;
@@ -163,6 +167,9 @@
   --color-scrim-solid: var(--shade-a72);
   --color-sheet-rim: var(--light-line);
   --color-veil: var(--page-a50);
+  /* The band under the bar: the page colour from three quarters easing out (app.css progressive-top). */
+  --color-band-veil: var(--page-a75);
+  --color-band-veil-fade: var(--page-a30);
 
   --shadow-*: initial;
   --shadow-float: 0 1px 2px oklch(0.2046 0 0 / 0.06), 0 8px 24px oklch(0.2046 0 0 / 0.08);
@@ -256,6 +263,8 @@
   --color-scrim-solid: var(--black-a85);
   --color-sheet-rim: var(--white-a20);
   --color-veil: var(--black-a45);
+  --color-band-veil: var(--black-a75);
+  --color-band-veil-fade: var(--black-a30);
 
   --shadow-float: 0 1px 2px oklch(0 0 0 / 0.4), 0 8px 24px oklch(0 0 0 / 0.3);
   --shadow-lift: 0 2px 6px oklch(0 0 0 / 0.6), 0 18px 44px oklch(0 0 0 / 0.75);

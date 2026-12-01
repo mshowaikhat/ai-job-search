@@ -228,7 +228,8 @@ function Triaging({ jobs: all, status }: { jobs: InboxJob[]; status: Status }) {
   useEffect(() => {
     if (!marked.current || fresh.length) return;
     marked.current = false;
-    listRef.current?.querySelector<HTMLElement>("li[data-job] [data-row-button]")?.focus();
+    // focusVisible: the ring shows although a pointer pressed Mark all as read, so the moved focus is seen (taste review).
+    listRef.current?.querySelector<HTMLElement>("li[data-job] [data-row-button]")?.focus({ focusVisible: true });
   }, [fresh.length]);
   const focusable = selected?.id ?? jobs[0]?.id;
   const rows = (list: InboxJob[]) =>
@@ -253,12 +254,12 @@ function Triaging({ jobs: all, status }: { jobs: InboxJob[]; status: Status }) {
   // half-screen window), a row puts its band word on its date line so the title keeps the width.
   // What scoring and "Less of this" have to say share one muted line heading the list column, each fact with its own
   // text action (taste review: a sentence and an outlined button repeating it, stacked 130px tall above "New"), 48px
-  // between facts so each reads with its own action (taste review: 33px ran the pairs together). Three facts never
-  // share two rows raggedly: each takes its own row, start-aligned (taste review: two pairs on one row, the third
-  // alone under them). It sits outside `listRef`, so arrow keys there do not move rows, and empty it takes no room.
+  // between facts so each reads with its own action (taste review: 33px ran the pairs together). One layout always:
+  // facts inline, a fact moving to the next row only when it does not fit (owner, release review: stacked in some shots
+  // and inline in others). It sits outside `listRef`, so arrow keys there do not move rows, and empty it takes no room.
   const list = (
     <div className="@container/list flex flex-col gap-3">
-      <div data-slot="inbox-line" className="flex flex-wrap items-center gap-x-12 px-1 text-body text-text-muted empty:hidden [&:has(>:nth-child(3))]:flex-col [&:has(>:nth-child(3))]:items-start">
+      <div data-slot="inbox-line" className="flex flex-wrap items-center gap-x-12 px-1 text-body text-text-muted empty:hidden">
         <NewLine
           status={status}
           count={fresh.length}
@@ -404,7 +405,7 @@ function JobRow({ job, selected, focusable, labelUnscored, onOpen, children }: {
         tabIndex={focusable ? 0 : -1}
         aria-current={selected ? "true" : undefined}
         onClick={onOpen}
-        className="relative flex min-h-22 w-full items-center gap-x-4 gap-y-1 bg-bg px-4 py-3.5 text-start outline-offset-[-2px] select-none hover:bg-hover aria-[current=true]:bg-fill forced-colors:aria-[current=true]:outline-2"
+        className="relative flex min-h-22 w-full items-center gap-x-4 gap-y-1 bg-bg px-4 py-3.5 text-start select-none hover:bg-hover aria-[current=true]:bg-fill forced-colors:aria-[current=true]:outline-2"
       >
         <span className="flex w-full min-w-0 flex-1 flex-col gap-1">
           <span className="flex items-start gap-2.5">
@@ -468,12 +469,11 @@ function SameJobLine({ pair, job }: { pair: DuplicatePair; job: InboxJob }) {
         {rest !== undefined && <bdi dir="auto">{other.title}</bdi>}
         {rest}
       </p>
-      {/* On the selected row's fill the hairline nearly vanishes, so there the answers take the strong edge (3:1). */}
       <div className="flex flex-wrap gap-3">
-        <Button data-action="same-job" onClick={() => answer("same")} pendingAnnouncement={t("action.pending")} className={`${OUTLINE} [li:has([aria-current=true])_&]:border-border-strong`}>
+        <Button data-action="same-job" onClick={() => answer("same")} pendingAnnouncement={t("action.pending")} className={OUTLINE}>
           {t("same.same")}
         </Button>
-        <Button data-action="different-jobs" onClick={() => answer("different")} pendingAnnouncement={t("action.pending")} className={`${OUTLINE} [li:has([aria-current=true])_&]:border-border-strong`}>
+        <Button data-action="different-jobs" onClick={() => answer("different")} pendingAnnouncement={t("action.pending")} className={OUTLINE}>
           {t("same.different")}
         </Button>
       </div>

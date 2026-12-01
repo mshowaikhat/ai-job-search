@@ -565,7 +565,9 @@ function LookBack() {
         <span id={label} className="text-body">
           {t("settings.checks.lookBack")}
         </span>
-        <span className="flex flex-wrap items-center gap-3">
+        {/* The choice sets a value and Check now acts at once, so the action sits under the choice, not beside it
+            (release review: two kinds of control on one row read as one). */}
+        <span className="flex flex-col items-end gap-3">
           <Tabs
             label={t("settings.checks.lookBack")}
             value={String(days)}
