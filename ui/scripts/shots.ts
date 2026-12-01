@@ -256,10 +256,23 @@ type Servers = ReturnType<typeof serveScenarios>;
 async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (typeof VIEWPORTS)[number]) {
   const base = servers.base("normal", lang);
   const session = `shots-${tag}-${lang}-${viewport.width}`;
-  const ab = browserSession(session);
+  const cli = browserSession(session);
+  let media: MediaEmulator | undefined;
+  // The page a driver failure happened on, for its report.
+  let opened = "";
+  // Scripts, console and page errors, most of a session's commands, go over the page's own CDP connection once it is
+  // open, so the CLI is left the few thousand loopback connections a run can afford (cdp_media.ts).
+  const ab: typeof cli = async (...args) => {
+    const [command, arg] = args;
+    if (command === "open") opened = arg ?? "";
+    if (!media) return cli(...args);
+    if (command === "eval") return { result: await media.evaluate(arg ?? "") };
+    if (command === "console") return arg === "--clear" ? (media.clearConsole(), {}) : { messages: media.console() };
+    if (command === "errors") return arg === "--clear" ? (media.clearErrors(), {}) : { errors: media.errors() };
+    return cli(...args);
+  };
   const problems: Problem[] = [];
   let shots = 0;
-  let media: MediaEmulator | undefined;
   try {
     await ab("open", `${base}/?lang=${lang}`);
     await ab("set", "viewport", String(viewport.width), String(viewport.height));
@@ -853,7 +866,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       }
     }
   } catch (e) {
-    problems.push({ where: session, rule: "driver", detail: e instanceof Error ? e.message : String(e) });
+    problems.push({ where: session, rule: "driver", detail: `${e instanceof Error ? e.message : String(e)} (last opened ${opened})` });
   } finally {
     media?.close();
     await systemRunner.exec(["agent-browser", "--session", session, "close"], TIMEOUT_MS);
