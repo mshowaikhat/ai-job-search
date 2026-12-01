@@ -162,7 +162,7 @@ export function App() {
 
         <ScreenBody id={screen.id} {...loaded} go={go} />
       </main>
-      <div data-surface="bar" data-progressive="bottom" aria-hidden="true" className="progressive-bottom pointer-events-none fixed inset-x-0 bottom-0 z-5 h-20 md:hidden" />
+      <div data-surface="bar" data-progressive="bottom" aria-hidden="true" className="progressive-bottom pointer-events-none fixed inset-x-0 bottom-0 z-5 h-10 md:hidden" />
 
       <ToastRegion toaster={toaster} side="bottom" align="end" className="toast-region">
         {(item) => (

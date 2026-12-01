@@ -125,8 +125,8 @@ body {
   background:
     linear-gradient(to bottom, var(--color-glass-sheen), transparent 60%),
     var(--color-glass-tabbar);
-  -webkit-backdrop-filter: blur(8px) saturate(190%);
-  backdrop-filter: blur(8px) saturate(190%);
+  -webkit-backdrop-filter: blur(6px) saturate(190%);
+  backdrop-filter: blur(6px) saturate(190%);
   border: 1px solid var(--color-glass-rim);
   box-shadow:
     inset 0 1px 0 var(--color-glass-specular),
