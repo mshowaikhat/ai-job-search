@@ -7,7 +7,7 @@
 // Screenshots land in ui/.shots/. Exits 1 on any problem; the last line printed is the summary.
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { systemRunner } from "../server/fetch/ladder.ts";
+import { systemRunner, type Runner } from "../server/fetch/ladder.ts";
 import { readApplications } from "../server/tracker.ts";
 import { ar } from "../src/messages/ar.ts";
 import { en } from "../src/messages/en.ts";
@@ -196,17 +196,26 @@ const SOLID_JS = `JSON.stringify([...document.body.querySelectorAll("*")]
 
 type Lang = (typeof LANGS)[number];
 export type Problem = { where: string; rule: string; detail: string };
-type AgentOut = { success?: boolean; error?: string | null; data?: Record<string, unknown> };
+type AgentOut = { success?: boolean; error?: string | null; data?: Record<string, unknown> & { lifecycle?: { launched?: boolean } } };
 
-export function browserSession(session: string) {
+// Every command is its own CLI process and loopback connection to the session's daemon. When one cannot connect (on
+// Windows, os error 10048 once closed connections waiting out TIME_WAIT use up the ephemeral ports), agent-browser
+// takes the daemon for dead and launches a new one on a blank tab, leaving the old browser running and the page, its
+// media emulation and its state behind. So a command that launched a browser after the first means the session is lost.
+export function browserSession(session: string, runner: Pick<Runner, "exec"> = systemRunner) {
+  let opened = false;
   return async (...args: string[]): Promise<Record<string, unknown>> => {
-    const proc = await systemRunner.exec(["agent-browser", "--session", session, "--json", ...args], TIMEOUT_MS);
+    const proc = await runner.exec(["agent-browser", "--session", session, "--json", ...args], TIMEOUT_MS);
     let out: AgentOut;
     try {
       out = JSON.parse(proc.stdout);
     } catch {
       throw new Error(`agent-browser ${args[0]} exited ${proc.code}: ${(proc.stderr || proc.stdout).trim().slice(0, 300)}`);
     }
+    if (opened && out.data?.lifecycle?.launched) {
+      throw new Error(`agent-browser ${args[0]} launched a new browser for ${session}: the CLI lost its daemon, and the page and its media emulation with it`);
+    }
+    opened = true;
     if (!out.success) throw new Error(`agent-browser ${args.join(" ").slice(0, 80)}: ${out.error ?? "failed"}`);
     return out.data ?? {};
   };
