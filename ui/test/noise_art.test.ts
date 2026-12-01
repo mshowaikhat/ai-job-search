@@ -63,9 +63,10 @@ describe("noise art under the bar", () => {
     });
 
     test(`comes in softly under its top edge, with no hard line (${dir})`, () => {
-      // The first inked row carries less than a third of the ink of the rows a little further down.
+      // The first inked row carries less than a third of the ink of the heaviest row below it.
       const ink = (y: number) => Array.from({ length: PW }, (_, x) => inkAt(x, y, PW, PH, rtl, TOP)).reduce((a, b) => a + b, 0);
-      expect(ink(TOP)).toBeLessThan(ink(TOP + 8) / 3);
+      const heaviest = Math.max(...Array.from({ length: PH - TOP }, (_, i) => ink(TOP + i)));
+      expect(ink(TOP)).toBeLessThan(heaviest / 3);
     });
 
     test(`breaks up into a texture instead of bands of one mark (${dir})`, () => {
@@ -75,6 +76,20 @@ describe("noise art under the bar", () => {
       const marks = rows.join("").replace(/[ .]/g, "").length;
       const banded = rows.flatMap((r) => r.match(/([^ .])\1{5,}/g) ?? []).join("").length;
       expect(banded / marks).toBeLessThan(0.03);
+    });
+
+    test(`is gone by 40% of the page's height, the rows kept clear of the bar included (${dir})`, () => {
+      const rows = field(rtl);
+      for (let y = Math.ceil(0.4 * PH); y < PH; y++) expect(rows[y]!.trim()).toBe("");
+    });
+
+    test(`never rules a line of horizontal strokes (${dir})`, () => {
+      // "-" and "=" side by side read as one stroke, so a run of five of either, mixed, is a band (taste review:
+      // "===---" runs at the field's edge).
+      const rows = field(rtl);
+      const marks = rows.join("").replace(/[ .]/g, "").length;
+      const ruled = rows.flatMap((r) => r.match(/[-=]{5,}/g) ?? []).join("").length;
+      expect(ruled / marks).toBeLessThan(0.02);
     });
 
     test(`is never heavier than * (${dir})`, () => {

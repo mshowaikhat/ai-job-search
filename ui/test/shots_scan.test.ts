@@ -29,6 +29,8 @@ test.skipIf(!hasBrowser)(
       "small-target",
       "tall-control",
       "band-wrap",
+      "hard-clip",
+      "heavy-weight",
       "small-text",
       "body-text-size",
       "horizontal-scroll",

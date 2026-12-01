@@ -1,15 +1,15 @@
 import type { MouseEvent } from "react";
 import { GlassTabs } from "@/components/liquid-glass/glass-tabs";
 import type { Status } from "../lib/api.ts";
-import { formatDayAhead, formatTime, type Lang } from "../lib/format.ts";
+import { dayAhead, formatDate, formatTime, type Lang } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import type { MessageKey } from "../messages/en.ts";
 import type { ScreenId } from "../screens.ts";
 import { PRIMARY, SEGMENTED } from "./actions.ts";
 import { CompaniesBody } from "./Companies.tsx";
-import { InboxList, SkeletonJobRows, SkeletonJobs } from "./Inbox.tsx";
+import { InboxList, SkeletonJobs } from "./Inbox.tsx";
 import { LessBody } from "./Less.tsx";
-import { hasNoSources, isRunning, RefreshButton } from "./Refresh.tsx";
+import { hasNoSources, isRunning, lastCheckMissed, RefreshButton } from "./Refresh.tsx";
 import { Empty, GROUP, Loading, Unreachable } from "./states.tsx";
 import { TrackerBody } from "./Tracker.tsx";
 
@@ -46,16 +46,19 @@ function InboxBody({ status, pending, failed, retry, go }: Props) {
       </Empty>
     );
   }
-  // While a check runs, nothing new may still be on its way, so the Inbox says it is looking. Before the first check,
-  // checking is the next step. After one, an empty Inbox means the net is too small.
-  // Rows with no words yet sit under the line, so the Inbox reads as filling up rather than empty.
+  // While a check runs, nothing new may still be on its way, so the Inbox says it is looking: one line over rows with
+  // no words yet, in the list and job frame the jobs will fill (the bar's button already counts the companies). Before
+  // the first check, checking is the next step. After a check that could not read some companies, checking again is;
+  // after one that read them all, an empty Inbox means the net is too small.
+  const missed = lastCheckMissed(status);
   const empty = isRunning(status) ? (
-    <div data-slot="inbox-checking" className="flex flex-col gap-8">
-      <Empty title={t("inbox.checking.title")} body={t("inbox.checking.body")} />
-      <div className="w-full max-w-190">
-        <SkeletonJobRows />
-      </div>
+    <div data-slot="inbox-checking">
+      <SkeletonJobs line={<p className="flex min-h-10 items-center px-1 text-body text-text-muted">{t("inbox.checking.body")}</p>} />
     </div>
+  ) : missed ? (
+    <Empty title={t(`inbox.missed.${missed}`)} body={t("inbox.missed.body")} failed>
+      <RefreshButton label={t("refresh.again")} />
+    </Empty>
   ) : (
     <Empty title={t("inbox.empty.title")} body={t("inbox.empty.body")}>
       {status !== null && !status.lastRun ? (
@@ -74,13 +77,15 @@ function InboxBody({ status, pending, failed, retry, go }: Props) {
 const ENDONYMS: Record<Lang, string> = { en: "English", ar: "العربية" };
 const LANGUAGES = (["en", "ar"] as const).map((value) => ({ value, label: <span lang={value}>{ENDONYMS[value]}</span> }));
 
-// When the scheduled check runs next, as words; null while the server has not said.
-function nextCheck(status: Status | null, t: (key: MessageKey) => string, lang: Lang): string | null {
+// When the scheduled check runs next, naming its day ("Next: Today 12:26 pm", "Tomorrow", else the date), so a time is
+// never read as today when it is tomorrow; null while the server has not said.
+function nextCheck(status: Status | null, t: (key: MessageKey) => string, lang: Lang, now = new Date()): string | null {
   if (!status) return null;
   if (!status.nextRun) return t("status.noSchedule");
   const next = new Date(status.nextRun);
-  const day = formatDayAhead(next, new Date(), lang);
-  return (day ? t("status.nextLater").replace("{day}", day) : t("status.nextToday")).replace("{time}", formatTime(next, lang));
+  const when = dayAhead(next, now);
+  const day = when === "later" ? formatDate(next, lang, now) : t(`status.${when}`);
+  return t("status.next").replace("{day}", day).replace("{time}", formatTime(next, lang));
 }
 
 // Settings as an inset list: each row a 56px line with its label at the start and its control at the end. The schedule

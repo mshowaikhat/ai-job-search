@@ -131,7 +131,7 @@ for (const lang of ["en", "ar"] as const) {
       expect(card("Unknown Co")).not.toContain('data-slot="sector"');
     });
 
-    test("the companies header says what needs acting on, in the number of each count", () => {
+    test("the companies header says in one short sentence how many need acting on", () => {
       const at = new Date().toISOString();
       const card = (name: string, health: Followed["health"]): Followed => ({ name, careersUrl: `https://${name}.example/careers`, health, readFrom: null });
       const html = render("companies", lang, null, [
@@ -140,8 +140,8 @@ for (const lang of ["en", "ar"] as const) {
         card("c", { state: "cant_reach", checkedAt: at, lastReachedAt: null }),
         card("d", { state: "working", openJobs: 2, checkedAt: at }),
       ]);
-      expect(html).toContain(m[`companies.summary.needs_look.${pluralForm(2, lang)}`].replace("{n}", "2"));
-      expect(html).toContain(m[`companies.summary.cant_reach.${pluralForm(1, lang)}`].replace("{n}", "1"));
+      // Two that need a look and one that cannot be reached: three cards with something to do, said once.
+      expect(html).toContain(m[`companies.summary.acting.${pluralForm(3, lang)}`].replace("{n}", "3"));
       // The header holds Add a company; the bar does not.
       expect(html.split('data-slot="companies-header"')[1]).toContain('data-action="add-company"');
     });
@@ -224,8 +224,10 @@ for (const lang of ["en", "ar"] as const) {
       expect(html).toContain(m["scoring.choose"]);
       expect(html).toContain('data-action="choose-ai"');
       expect(html).not.toContain('data-action="score"');
-      // One button, said once, in words an everyday user knows.
-      expect(html.split(m["scoring.choose"])).toHaveLength(2);
+      // In words an everyday user knows: once over the list, and once beside the shown job's "Not scored yet", so the
+      // job's own state carries its next step.
+      expect(html.split(m["scoring.choose"])).toHaveLength(3);
+      expect(html.split('data-slot="not-scored-next"')[1]).toContain('data-action="choose-ai"');
       if (lang === "en") expect(m["scoring.choose"]).not.toMatch(/\bAI\b/);
     });
 
@@ -241,10 +243,23 @@ for (const lang of ["en", "ar"] as const) {
     test("while a check runs, an empty Inbox says it is checking, not that there is nothing", () => {
       const running = status({ lastRun: { at: new Date().toISOString(), ok: true, okAt: new Date().toISOString() }, refresh: { id: 1, startedAt: new Date().toISOString(), finished: null, sources: [] } as never });
       const html = render("inbox", lang, running);
-      expect(html).toContain(m["inbox.checking.title"]);
-      // Placeholder rows under the line: the Inbox is filling up, not empty.
+      expect(html).toContain(m["inbox.checking.body"]);
+      // Placeholder rows under the line, in the list and job frame: the Inbox is filling up, not empty, and no heading
+      // repeats the bar's "Checking 1 of 2".
       expect(html).toContain(`data-slot="skeleton-rows"`);
+      expect(html).toContain("data-split");
+      expect(html.split('data-slot="inbox-checking"')[1]).not.toContain("<h2");
       expect(html).not.toContain(m["inbox.empty.title"]);
+    });
+
+    test("after a check that could not read every company, an empty Inbox says so and offers to check again", () => {
+      const at = new Date().toISOString();
+      const all = status({ lastRun: { at, ok: false, okAt: null }, refresh: { id: 1, startedAt: at, finished: { at, ok: false, error: null }, sources: [{ source: "company:A", state: "done", report: { outcome: "error", error: "timed out" } }] } as never });
+      const html = render("inbox", lang, all);
+      expect(html).toContain(m["inbox.missed.all"]);
+      expect(html).toContain(m["refresh.again"]);
+      expect(html).not.toContain(m["inbox.empty.more"]);
+      expect(render("inbox", lang, status({ lastRun: { at, ok: false, okAt: at } }))).toContain(m["inbox.missed.some"]);
     });
 
     test("Inbox points to Companies when nothing is followed and LinkedIn is off", () => {
@@ -297,8 +312,12 @@ for (const lang of ["en", "ar"] as const) {
       const waiting = renderStatus(lang, null);
       expect(waiting).toContain('aria-hidden="true"');
       expect(waiting).not.toContain("<button");
-      // Out of reach with nothing remembered, it still offers to check, so Refresh is never buried.
-      expect(renderStatus(lang, null, true)).toContain(m["refresh.checkNow"]);
+      // Out of reach, the bar keeps the button's place with nothing to press: the screen's Try again is the one retry,
+      // and with nothing remembered it offers no "Check now" it cannot do.
+      const unreached = renderStatus(lang, null, true);
+      expect(unreached).not.toContain("<button");
+      expect(unreached).not.toContain(m["refresh.checkNow"]);
+      expect(unreached).toContain('data-slot="refresh-status"');
       expect(renderStatus(lang, status({}))).toContain(m["refresh.checkNow"]);
       const ran = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: true, okAt: hourAgo } }));
       for (const part of words(m["status.checked"])) expect(ran).toContain(part);
@@ -308,7 +327,7 @@ for (const lang of ["en", "ar"] as const) {
 
     test("never names the next check: it lives in Settings", () => {
       const html = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: true, okAt: hourAgo }, nextRun: new Date(Date.now() + 60_000).toISOString() }));
-      expect(html).not.toContain(words(m["status.nextToday"])[0]!);
+      expect(html).not.toContain(m["status.today"]);
       expect(html).not.toContain(m["status.noSchedule"]);
     });
 

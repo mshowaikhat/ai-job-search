@@ -113,6 +113,15 @@ export function hasNoSources(status: Status | null): boolean {
 
 export const isRunning = (status: Status | null) => !!status?.refresh && !status.refresh.finished;
 
+// Whether the last finished check could not read some companies, or any: "all" when this server's own run says every
+// read failed, "some" for any other failed check. Null when the last check read everything, or there was none.
+export function lastCheckMissed(status: Status | null): "all" | "some" | null {
+  if (!status?.lastRun || status.lastRun.ok || isRunning(status)) return null;
+  const run = status.refresh;
+  const all = !!run?.finished && run.sources.length > 0 && run.sources.every((s) => s.state === "done" && s.report.outcome === "error");
+  return all ? "all" : "some";
+}
+
 const count = (template: string, values: Record<string, number>, lang: Lang) =>
   Object.entries(values).reduce((out, [k, v]) => out.replace(`{${k}}`, formatNumber(v, lang)), template);
 
@@ -173,6 +182,23 @@ export function RefreshControl({ status, failed = false }: { status: Status | nu
   const warning = problem ? (failures ? count(t(`refresh.failed.${pluralForm(failures, lang)}`), { n: failures }, lang) : t("refresh.someFailed")) : null;
   // The name says what pressing does, and holds the visible words so speech control finds it by what it shows.
   const name = running || problem ? `${t("refresh.showList")}. ${label}${warning ? `. ${warning}` : ""}` : `${t("refresh.action")}. ${label}`;
+
+  // The app itself did not answer: the screen offers the one Try again, so the bar keeps the button's outline and its
+  // last known time as plain words, with nothing to press (a check would fail the same way).
+  if (failed && !status) {
+    return (
+      <span data-row data-slot="refresh-status" className="flex min-h-12 min-w-0 items-center gap-2.5 rounded-full px-3 whitespace-nowrap text-text-muted inset-ring inset-ring-border xl:ps-3.5 xl:pe-4.5">
+        <Icon name="refresh" size={20} />
+        {/* Only a check it remembers; "Check now" would offer what cannot be done. */}
+        {last && (
+          <span data-fact="last" className="min-w-0 truncate tabular-nums">
+            <span className="max-[56rem]:hidden">{label}</span>
+            <span className="min-[56rem]:hidden">{short}</span>
+          </span>
+        )}
+      </span>
+    );
+  }
 
   // Until the server says the check has begun, the list says it is starting rather than showing the last one.
   const start = async () => {
@@ -304,17 +330,21 @@ function SourceList({ view, onAgain }: { view: RefreshView; onAgain: () => void 
           {rows.map((s) => {
             const icon = STATE_ICON[s.state];
             return (
-              <li key={s.key} data-row className="flex flex-col gap-1 rounded-control px-3 py-2.5">
+              <li key={s.key} data-row data-state={s.state} className="flex flex-col gap-1 rounded-control px-3 py-2.5">
                 <div className="flex min-h-7 items-start justify-between gap-4">
                   <bdi className="line-clamp-2 min-w-0 text-body break-words">{s.name}</bdi>
-                  <span data-state={s.state} className={`flex shrink-0 items-center gap-1.5 pt-0.5 text-meta ${STATE_TONE[s.state]}`}>
-                    {s.state === "working" ? <SpinningIcon size={16} /> : icon && <Icon name={icon} size={16} />}
-                    {t(`refresh.source.${s.state}`)}
-                  </span>
+                  {/* After a check the list holds only what failed, and the button already says so: each row keeps its
+                      reason and drops a red word that would repeat on every line. */}
+                  {view.kind === "running" && (
+                    <span data-slot="source-state" className={`flex shrink-0 items-center gap-1.5 pt-0.5 text-meta ${STATE_TONE[s.state]}`}>
+                      {s.state === "working" ? <SpinningIcon size={16} /> : icon && <Icon name={icon} size={16} />}
+                      {t(`refresh.source.${s.state}`)}
+                    </span>
+                  )}
                 </div>
                 {s.state === "failed" && (
                   <>
-                    {s.reason && <p className="text-meta text-text-muted">{t(REASON[s.reason])}</p>}
+                    <p className="text-meta text-text-muted">{t(s.reason ? REASON[s.reason] : "refresh.source.failed")}</p>
                     {view.kind === "idle" && (
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         {/* A gone page is fixed by a new link, so that comes first, as a button like Try again. */}
@@ -361,8 +391,9 @@ function SourceList({ view, onAgain }: { view: RefreshView; onAgain: () => void 
   );
 }
 
-// The Inbox's own first step when nothing was ever checked: the same action, filled.
-export function RefreshButton({ running = false }: { running?: boolean }) {
+// The Inbox's own first step when nothing was ever checked, or checking again after a check that missed companies:
+// the same action, filled.
+export function RefreshButton({ running = false, label }: { running?: boolean; label?: string }) {
   const { t } = useLang();
   const act = useAct();
   return (
@@ -374,7 +405,7 @@ export function RefreshButton({ running = false }: { running?: boolean }) {
       className={`whitespace-nowrap data-pending:opacity-100 ${PRIMARY}`}
     >
       <SpinningIcon size={20} />
-      <span>{t("inbox.refresh")}</span>
+      <span>{label ?? t("inbox.refresh")}</span>
     </Button>
   );
 }

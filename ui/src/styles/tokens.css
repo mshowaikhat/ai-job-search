@@ -145,6 +145,8 @@
 
   --shadow-*: initial;
   --shadow-float: 0 1px 2px oklch(0.2046 0 0 / 0.06), 0 8px 24px oklch(0.2046 0 0 / 0.08);
+  /* A card held by the pointer: higher than anything at rest, so it reads as picked up off the board. */
+  --shadow-lift: 0 2px 6px oklch(0.2046 0 0 / 0.1), 0 18px 40px oklch(0.2046 0 0 / 0.2);
   --shadow-control: 0 1px 3px oklch(0.2046 0 0 / 0.12);
   --shadow-lens: 0 1px 2px oklch(0.2046 0 0 / 0.1), 0 0 0 1px oklch(0.2046 0 0 / 0.06);
 
@@ -231,6 +233,7 @@
   --color-veil: var(--black-a45);
 
   --shadow-float: 0 1px 2px oklch(0 0 0 / 0.4), 0 8px 24px oklch(0 0 0 / 0.3);
+  --shadow-lift: 0 2px 6px oklch(0 0 0 / 0.6), 0 18px 44px oklch(0 0 0 / 0.75);
   --shadow-control: 0 1px 3px oklch(0 0 0 / 0.5);
   --shadow-lens: 0 0 0 0 transparent;
 }

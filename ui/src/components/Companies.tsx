@@ -9,7 +9,7 @@ import {
   addCompany, COMPANIES_KEY, getCompanies, runRefresh, setCompanyLink, suggestCompanies, SUGGESTIONS_KEY, unfollowCompany,
   type CompanySuggestion, type Followed, type Status,
 } from "../lib/api.ts";
-import { formatList, formatNumber, formatRelative, pluralForm, type Lang } from "../lib/format.ts";
+import { formatNumber, formatRelative, pluralForm, type Lang } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import type { MessageKey } from "../messages/en.ts";
 import { OUTLINE, PRIMARY, ROUND, toaster, useAct } from "./actions.ts";
@@ -21,9 +21,10 @@ import { Empty, Loading, Unreachable } from "./states.tsx";
 // min-w-0: a grid item is otherwise as wide as its longest unbroken line, and a long link would widen the column.
 const CARD = "min-w-0 rounded-group border border-border bg-surface";
 const HEADING = "text-section font-medium";
-// Followed companies: three cards across at 1440, two in a half-screen window. A card is as tall as what it holds, so
-// a row never leaves dead space in its shorter cards; only an action makes a card taller.
-const GRID = "grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3";
+// Followed companies: three cards across at 1440, two in a half-screen window. Cards in a row share its height (the
+// grid stretches them), so the grid reads as rows, not masonry; inside, the status sits under the name and the action,
+// when there is one, keeps to the bottom edge.
+const GRID = "grid gap-4 md:grid-cols-2 xl:grid-cols-3";
 // Suggested companies (owner pick F2): a row of smaller, quieter cards, four across at 1440 and two at 720.
 const SUGGEST_GRID = "grid gap-3 grid-cols-2 xl:grid-cols-4";
 
@@ -128,21 +129,18 @@ export function CompaniesBody({ status }: { status: Status | null }) {
   );
 }
 
-// "6 companies", beside it in one sentence what needs acting on ("2 need a look and 1 can't be reached"), and at the
-// line's inline end the way to add another.
+// "6 companies", beside it the one fact to act on ("3 need attention": the cards with a button), and at the line's
+// inline end the way to add another. The cards say what each needs, so the line does not list it again.
 function Summary({ companies }: { companies: readonly Followed[] }) {
   const { t, lang } = useLang();
-  const count = (state: Health["state"]) => companies.filter((c) => c.health.state === state).length;
-  const acting = (["needs_look", "cant_reach", "unchecked"] as const)
-    .filter((s) => count(s) > 0)
-    .map((s) => t(`companies.summary.${s}.${pluralForm(count(s), lang)}`).replace("{n}", formatNumber(count(s), lang)));
+  const acting = companies.filter((c) => ACTION[c.health.state]).length;
   return (
     <div data-slot="companies-header" className="flex min-h-12 flex-wrap items-center gap-x-6 gap-y-2 px-1">
       <h2 id="following-title" tabIndex={-1} className="text-heading font-medium outline-none">
         {t(`companies.count.${pluralForm(companies.length, lang)}`).replace("{n}", formatNumber(companies.length, lang))}
       </h2>
       <p data-row className="text-body text-text-muted tabular-nums">
-        {acting.length ? formatList(acting, lang) : t("companies.summary.allWorking")}
+        {acting ? t(`companies.summary.acting.${pluralForm(acting, lang)}`).replace("{n}", formatNumber(acting, lang)) : t("companies.summary.allWorking")}
       </p>
       <span className="ms-auto">
         <AddCompany look="outline" />
@@ -213,45 +211,43 @@ function CompanyCard({ company: c, checking, lastCheck }: { company: Followed; c
         </div>
         <CompanyMenu company={c} onChangeLink={() => setLinkOpen(true)} />
       </div>
-      {/* The status and its facts sit right under the name; the action, when there is one, comes last. */}
-      <div className="flex flex-col gap-4">
-        <div className="flex flex-col gap-1">
-          <p data-slot="health" data-working={checking ? "" : undefined} className={`flex items-center gap-2 text-body font-medium ${tone}`}>
-            <span data-spin={checking ? "" : undefined} className="inline-flex">
-              <Icon name={icon} size={18} />
-            </span>
-            {t(`companies.health.${shown}`)}
+      {/* The status and its facts sit right under the name; the action, when there is one, keeps to the bottom edge. */}
+      <div className="flex flex-col gap-1">
+        <p data-slot="health" data-working={checking ? "" : undefined} className={`flex items-center gap-2 text-body font-medium ${tone}`}>
+          <span data-spin={checking ? "" : undefined} className="inline-flex">
+            <Icon name={icon} size={18} />
+          </span>
+          {t(`companies.health.${shown}`)}
+        </p>
+        {facts.length > 0 && (
+          <p className="flex flex-wrap gap-x-5 text-meta text-text-muted tabular-nums">
+            {facts.map((f) => (
+              <span key={f}>{f}</span>
+            ))}
           </p>
-          {facts.length > 0 && (
-            <p className="flex flex-wrap gap-x-5 text-meta text-text-muted tabular-nums">
-              {facts.map((f) => (
-                <span key={f}>{f}</span>
-              ))}
-            </p>
-          )}
-        </div>
-        {action && (
-          <div className="flex">
-            {action === "fix" ? (
-              <Button data-action="fix-link" aria-describedby={`${id}-name`} disabled={checking} focusableWhenDisabled onClick={async () => setLinkOpen(true)} className={`${OUTLINE} ${UNAVAILABLE}`}>
-                {t("companies.fixLink")}
-              </Button>
-            ) : (
-              <Button
-                data-action={action === "retry" ? "try-again" : "check-now"}
-                aria-describedby={`${id}-name`}
-                disabled={checking}
-                focusableWhenDisabled
-                onClick={() => act(() => runRefresh(c.name))}
-                pendingAnnouncement={t("action.pending")}
-                className={`${OUTLINE} ${UNAVAILABLE}`}
-              >
-                {t(action === "retry" ? "state.retry" : "refresh.checkNow")}
-              </Button>
-            )}
-          </div>
         )}
       </div>
+      {action && (
+        <div data-slot="card-action" className="mt-auto flex">
+          {action === "fix" ? (
+            <Button data-action="fix-link" aria-describedby={`${id}-name`} disabled={checking} focusableWhenDisabled onClick={async () => setLinkOpen(true)} className={`${OUTLINE} ${UNAVAILABLE}`}>
+              {t("companies.fixLink")}
+            </Button>
+          ) : (
+            <Button
+              data-action={action === "retry" ? "try-again" : "check-now"}
+              aria-describedby={`${id}-name`}
+              disabled={checking}
+              focusableWhenDisabled
+              onClick={() => act(() => runRefresh(c.name))}
+              pendingAnnouncement={t("action.pending")}
+              className={`${OUTLINE} ${UNAVAILABLE}`}
+            >
+              {t(action === "retry" ? "state.retry" : "refresh.checkNow")}
+            </Button>
+          )}
+        </div>
+      )}
       <LinkDialog company={c} open={linkOpen} onOpenChange={setLinkOpen} />
     </li>
   );
@@ -503,19 +499,22 @@ function Suggested({ auto }: { auto: boolean }) {
 function SuggestionCard({ suggestion: s, followed, onFollow }: { suggestion: CompanySuggestion; followed: boolean; onFollow: () => Promise<void> }) {
   const { t } = useLang();
   const id = useId();
-  // One line for the name, cut with an ellipsis (the full name on hover); under it what the company does and where,
-  // each its own element, only where the seed knows them. Cards with neither keep the name alone, centred on the tile.
+  // Up to two lines for the name, then an ellipsis (the full name on hover); under it what the company does and where,
+  // each its own element, only where the seed knows them, on one line that ends in an ellipsis when it runs long.
+  // Cards with neither keep the name alone, centred on the tile.
   const facts = [s.sector && t(`companies.sector.${s.sector}`), s.city && t(`companies.city.${s.city}`)].filter((f): f is string => !!f);
   return (
     <li data-row data-slot="suggestion" className={`${CARD} flex items-center gap-3 p-3`}>
       <Monogram name={s.name} small />
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* In the name's own direction, so the ellipsis cuts its end, yet aligned to the page's start like the line under it. */}
-        <span id={`${id}-name`} dir="auto" title={s.name} className="truncate text-body leading-(--lh-name) font-medium [text-align:match-parent]">
-          {s.name}
+        {/* The lines keep the page's direction, so a name in either script starts beside the tile on every line it
+            takes (start-edge in shots.ts: a dir=auto block left an Arabic name at the far end of an English card); the
+            name inside keeps its own direction. */}
+        <span id={`${id}-name`} title={s.name} className="line-clamp-2 text-body leading-(--lh-name) font-medium break-words">
+          <bdi dir="auto">{s.name}</bdi>
         </span>
         {facts.length > 0 && (
-          <span data-slot="sector" className="flex gap-x-2.5 overflow-hidden text-meta whitespace-nowrap text-text-muted">
+          <span data-slot="sector" className="truncate text-meta text-text-muted [&>span+span]:ms-2.5">
             {facts.map((f) => (
               <span key={f}>{f}</span>
             ))}
