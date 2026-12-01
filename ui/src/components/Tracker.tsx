@@ -1,0 +1,355 @@
+// The Tracker board: every application in job_search_tracker.csv, in one column per stage, pipeline order from the
+// inline-start edge. A card moves by dragging it, by keyboard (board.ts), or from the menu a click opens; each move
+// writes the CSV row through the server. Applications quiet for 30 days say so in a line of text.
+import { useId, useMemo, useState, type MouseEvent } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { TransferLists, TransferMessage } from "@ui-sdk/core";
+import { Button } from "@ui-sdk/react/button";
+import { Dialog } from "@ui-sdk/react/dialog";
+import { Menu, MenuContent, MenuItem } from "@ui-sdk/react/menu";
+import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
+import { ENDINGS, NUDGE_DAYS, STAGES, type Ending, type Stage } from "../../server/tracker.ts";
+import { getTracker, moveApplication, TRACKER_KEY, type Application, type TrackerStatus } from "../lib/api.ts";
+import { formatDate, formatNumber, pluralForm } from "../lib/format.ts";
+import { useLang } from "../lib/i18n.tsx";
+import type { MessageKey } from "../messages/en.ts";
+import { PRIMARY } from "./actions.ts";
+import { useAct } from "./actions.ts";
+import { BoardCard, BoardColumn, BoardRoot } from "./board-parts.tsx";
+import { MENU_ITEM, SheetFrame } from "./Companies.tsx";
+import { Icon } from "./icons.tsx";
+import { Empty, Loading, Unreachable } from "./states.tsx";
+
+type Go = (event: MouseEvent<HTMLAnchorElement>, to: string) => void;
+
+// Five columns side by side from lg up; below that each stage is a section of its own, one under the other.
+const BOARD = "grid items-start gap-x-4 gap-y-8 lg:grid-cols-5";
+const CARD =
+  "board-card flex min-h-24 flex-col gap-1 rounded-group border border-border bg-surface p-4 text-start outline-offset-2";
+
+const DAY_MS = 86_400_000;
+const day = (iso: string) => {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y!, m! - 1, d!);
+};
+const daysSince = (iso: string, now: Date) => Math.floor((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - day(iso).getTime()) / DAY_MS);
+
+// Days without a reply, once an application has waited NUDGE_DAYS for one; null otherwise. Only what was sent can be
+// waiting on a reply (/outcome Step 2b), so a draft or an offer never is.
+export function quietDays(app: Application, now: Date): number | null {
+  if ((app.stage !== "applied" && app.stage !== "interview") || !app.lastActivity) return null;
+  const days = daysSince(app.lastActivity, now);
+  return days >= NUDGE_DAYS ? days : null;
+}
+
+const isEnding = (status: string): status is Ending => (ENDINGS as readonly string[]).includes(status);
+
+// Newest news first in every column.
+function listsOf(apps: readonly Application[]): TransferLists {
+  const lists: TransferLists = Object.fromEntries(STAGES.map((s) => [s, [] as string[]]));
+  const sorted = [...apps].sort((a, b) => (b.lastActivity ?? "").localeCompare(a.lastActivity ?? "") || a.key.localeCompare(b.key));
+  for (const a of sorted) lists[a.stage]!.push(a.key);
+  return lists;
+}
+
+function useSay() {
+  const { t } = useLang();
+  return ({ type, label, list }: TransferMessage) => t(`tracker.say.${type}`).replace("{label}", label).replace("{list}", list);
+}
+
+export function TrackerBody({ go }: { go: Go }) {
+  const { t } = useLang();
+  const tracker = useQuery({ queryKey: TRACKER_KEY, queryFn: getTracker });
+  if (tracker.isError) return <Unreachable title={t("state.failed.tracker")} retry={() => tracker.refetch()} />;
+  if (tracker.isPending) return <Loading shape={<SkeletonBoard />} />;
+  if (tracker.data.length === 0) {
+    return (
+      <div className="flex flex-col gap-10">
+        <Empty title={t("tracker.empty.title")} body={t("tracker.empty.body")}>
+          <a href="/" onClick={(e) => go(e, "/")} className={PRIMARY}>
+            {t("tracker.empty.action")}
+          </a>
+        </Empty>
+        {/* On a wide screen the columns stand ready, so the page shows what it will become instead of a blank. */}
+        <div aria-hidden="true" data-slot="board-outline" className={`${BOARD} max-lg:hidden`}>
+          {STAGES.map((s) => (
+            <div key={s} className="flex flex-col gap-2.5">
+              <ColumnHeading stage={s} count={0} />
+              <p className="flex min-h-24 items-center justify-center rounded-group border border-dashed border-border-strong px-4 text-center text-meta text-text-muted">
+                {t(`tracker.none.${s}`)}
+              </p>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  return <Board apps={tracker.data} />;
+}
+
+function ColumnHeading({ stage, count, id }: { stage: Stage; count: number; id?: string }) {
+  const { t, lang } = useLang();
+  return (
+    <h2 id={id} className="flex min-h-9 items-center gap-2 px-1 text-row font-semibold">
+      {t(`tracker.stage.${stage}`)}
+      <span className="font-medium text-text-muted tabular-nums">{formatNumber(count, lang)}</span>
+    </h2>
+  );
+}
+
+type Asking = { app: Application; lists: TransferLists };
+
+function Board({ apps }: { apps: readonly Application[] }) {
+  const { t } = useLang();
+  const act = useAct();
+  const say = useSay();
+  const queries = useQueryClient();
+  const id = useId();
+  const byKey = useMemo(() => new Map(apps.map((a) => [a.key, a])), [apps]);
+  const lists = useMemo(() => listsOf(apps), [apps]);
+  // Where cards show while a move is being written, or while "How did it end?" is open.
+  const [shown, setShown] = useState<TransferLists | null>(null);
+  const [asking, setAsking] = useState<Asking | null>(null);
+  const [menu, setMenu] = useState<{ key: string; el: HTMLElement } | null>(null);
+
+  const move = async (app: Application, to: TrackerStatus, showing: TransferLists) => {
+    setShown(showing);
+    const done = await act(() => moveApplication(app, to));
+    if (done) queries.setQueryData<Application[]>(TRACKER_KEY, (old) => old?.map((a) => (a.key === app.key ? done.value : a)));
+    // A refused move (changed or gone elsewhere) reloads the board as the file has it now.
+    else await queries.invalidateQueries({ queryKey: TRACKER_KEY });
+    setShown(null);
+    refocus(app.key);
+  };
+  // A menu or dialog that closed over a card that has since moved leaves focus nowhere; it goes back to the card.
+  const refocus = (key: string) =>
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) document.querySelector<HTMLElement>(`[data-slot="board-card"][data-key="${key}"]`)?.focus();
+    });
+  const moveTo = (app: Application, stage: Stage, showing: TransferLists) => {
+    if (stage === "ended") setAsking({ app, lists: showing });
+    else void move(app, stage, showing);
+  };
+  const placed = (key: string, stage: Stage): TransferLists => {
+    const next: TransferLists = Object.fromEntries(Object.entries(shown ?? lists).map(([s, keys]) => [s, keys.filter((k) => k !== key)]));
+    next[stage] = [key, ...next[stage]!];
+    return next;
+  };
+
+  const menuApp = menu ? byKey.get(menu.key) : undefined;
+  return (
+    <>
+      <p id={`${id}-hint`} className="sr-only">
+        {t("tracker.hint")}
+      </p>
+      <BoardRoot
+        lists={shown ?? lists}
+        order={() => [...STAGES]}
+        onListsChange={(next, d) => {
+          const app = d.key ? byKey.get(d.key) : undefined;
+          // Within a column the order is by date, so a card dropped where it started settles back into place.
+          if (!app || !d.to || d.to === d.from) return;
+          moveTo(app, d.to as Stage, next);
+        }}
+        cardLabel={(key) => {
+          const a = byKey.get(key);
+          return a && `${a.role}, ${a.company}`;
+        }}
+        columnLabel={(s) => t(`tracker.stage.${s as Stage}`)}
+        message={say}
+        onPress={(key, el) => setMenu({ key, el })}
+        data-slot="board"
+        className={BOARD}
+      >
+        {(live) =>
+          STAGES.map((s) => (
+            <section key={s} aria-labelledby={`${id}-${s}`} className="flex min-w-0 flex-col gap-2.5">
+              <ColumnHeading stage={s} count={live[s]!.length} id={`${id}-${s}`} />
+              <div className="relative">
+                <BoardColumn value={s} aria-labelledby={`${id}-${s}`} data-slot="board-column" className="board-column flex min-h-24 flex-col gap-2.5 rounded-group">
+                  {live[s]!.map((key) => {
+                    const app = byKey.get(key);
+                    return (
+                      <BoardCard key={key} value={key} aria-describedby={`${id}-hint`} data-slot="board-card" data-key={key} className={CARD}>
+                        {app && <CardBody app={app} />}
+                      </BoardCard>
+                    );
+                  })}
+                </BoardColumn>
+                {live[s]!.length === 0 && (
+                  <p className="pointer-events-none absolute inset-0 flex items-center justify-center px-4 text-center text-meta text-text-muted">
+                    {t(`tracker.none.${s}`)}
+                  </p>
+                )}
+              </div>
+            </section>
+          ))
+        }
+      </BoardRoot>
+      <Menu open={menu !== null} onOpenChange={(open) => !open && setMenu(null)}>
+        <MenuContent
+          data-surface="menu"
+          anchor={menu?.el}
+          finalFocus={menu?.el}
+          side="bottom"
+          align="start"
+          sideOffset={6}
+          collisionPadding={16}
+          aria-label={menuApp ? t("tracker.menu").replace("{role}", menuApp.role) : undefined}
+          className="popover glass z-30 min-w-56 rounded-group p-1.5 text-text"
+        >
+          {menuApp &&
+            STAGES.filter((s) => s !== menuApp.stage || s === "ended").map((s) => (
+              <MenuItem key={s} value={s} data-stage={s} onSelect={() => moveTo(menuApp, s, placed(menuApp.key, s))} className={MENU_ITEM}>
+                {s === "ended" && menuApp.stage === "ended" ? t("tracker.end.change") : t(`tracker.stage.${s}`)}
+              </MenuItem>
+            ))}
+        </MenuContent>
+      </Menu>
+      <EndDialog
+        asking={asking}
+        onDone={(ending) => {
+          const a = asking!;
+          setAsking(null);
+          void move(a.app, ending, a.lists);
+        }}
+        onCancel={() => {
+          const key = asking?.app.key;
+          setAsking(null);
+          setShown(null);
+          if (key) refocus(key);
+        }}
+      />
+    </>
+  );
+}
+
+function CardBody({ app }: { app: Application }) {
+  const { t, lang } = useLang();
+  const now = new Date();
+  const quiet = quietDays(app, now);
+  const date = (iso: string) => formatDate(day(iso), lang);
+  return (
+    <>
+      {/* Each name keeps its own direction inside <bdi>, while the card's lines all align to the page's start edge. */}
+      <span className="text-row leading-(--lh-name) font-semibold text-balance break-words">
+        <bdi>{app.role}</bdi>
+      </span>
+      <span className="text-meta text-text-muted break-words">
+        <bdi>{app.company}</bdi>
+      </span>
+      <span className="mt-1.5 flex flex-col gap-1 text-meta">
+        <Fact app={app} now={now} date={date} />
+        {quiet !== null && (
+          <span data-slot="nudge" className="flex items-center gap-1.5 font-semibold text-attention-text tabular-nums">
+            <Icon name="clock" size={16} />
+            {t(`tracker.quiet.${pluralForm(quiet, lang)}` as MessageKey).replace("{n}", formatNumber(quiet, lang))}
+          </span>
+        )}
+      </span>
+    </>
+  );
+}
+
+// The one fact a card carries for its stage: when it was drafted (or its deadline), sent, or last heard of, or how it
+// ended. Colour marks only what needs attention or a good ending, always beside a word.
+function Fact({ app, now, date }: { app: Application; now: Date; date: (iso: string) => string }) {
+  const { t } = useLang();
+  const muted = "text-text-muted tabular-nums";
+  if (app.stage === "ended") {
+    if (app.status === "hired") {
+      return (
+        <span className="flex items-center gap-1.5 font-semibold text-save-text">
+          <Icon name="check" size={16} />
+          {t("tracker.ending.hired")}
+        </span>
+      );
+    }
+    return <span className="font-semibold text-text-muted">{isEnding(app.status) ? t(`tracker.ending.${app.status}`) : app.status.replace(/_/g, " ")}</span>;
+  }
+  if (app.stage === "drafted" && app.deadline) {
+    if (daysSince(app.deadline, now) > 0) {
+      return (
+        <span className="flex items-center gap-1.5 font-semibold text-attention-text tabular-nums">
+          <Icon name="warning" size={16} />
+          {t("tracker.deadlinePassed").replace("{date}", date(app.deadline))}
+        </span>
+      );
+    }
+    return <span className={muted}>{t("tracker.sendBy").replace("{date}", date(app.deadline))}</span>;
+  }
+  const at = app.stage === "drafted" || app.stage === "applied" ? app.date : app.lastActivity;
+  if (!at) return null;
+  const key = app.stage === "drafted" ? "tracker.drafted" : app.stage === "applied" ? "tracker.applied" : "tracker.updated";
+  return <span className={muted}>{t(key).replace("{date}", date(at))}</span>;
+}
+
+// "How did it end?": the ending is a choice the person makes, so nothing is picked for them, except the one already
+// recorded when they change it. Cancelling puts the card back where it was.
+function EndDialog({ asking, onDone, onCancel }: { asking: Asking | null; onDone: (ending: Ending) => void; onCancel: () => void }) {
+  const { t } = useLang();
+  const head = useId();
+  const recorded = asking && isEnding(asking.app.status) ? asking.app.status : null;
+  const [picked, setPicked] = useState<Ending | null>(null);
+  const value = picked ?? recorded;
+  return (
+    <Dialog
+      open={asking !== null}
+      onOpenChange={(open) => {
+        if (open) return;
+        setPicked(null);
+        onCancel();
+      }}
+      presentation="auto"
+    >
+      <SheetFrame title={t("tracker.end.title")}>
+        {asking && (
+          <p dir="auto" className="-mt-2 text-text-muted">
+            <bdi>{asking.app.role}</bdi>, <bdi>{asking.app.company}</bdi>
+          </p>
+        )}
+        <RadioGroup<Ending> value={value} onValueChange={(v) => v && setPicked(v)} aria-label={t("tracker.end.title")} className="flex flex-col">
+          {ENDINGS.map((e) => (
+            <label key={e} id={`${head}-${e}`} className="flex min-h-12 cursor-pointer items-center gap-3 rounded-control px-1 text-body">
+              <Radio value={e} aria-labelledby={`${head}-${e}`} className="relative inline-flex size-5.5 shrink-0 items-center justify-center rounded-full border-2 border-border-strong data-checked:border-accent-solid">
+                <RadioIndicator className="size-2.5 rounded-full bg-accent-solid" />
+              </Radio>
+              {t(`tracker.ending.${e}`)}
+            </label>
+          ))}
+        </RadioGroup>
+        <Button
+          disabled={!value || value === recorded}
+          focusableWhenDisabled
+          onClick={async () => {
+            if (!value) return;
+            setPicked(null);
+            onDone(value);
+          }}
+          className={`${PRIMARY} data-disabled:bg-fill data-disabled:text-text-muted data-disabled:inset-ring data-disabled:inset-ring-border data-disabled:hover:opacity-100`}
+        >
+          {t("tracker.end.save")}
+        </Button>
+      </SheetFrame>
+    </Dialog>
+  );
+}
+
+// Columns at their real width with a card or two, while the server answers.
+function SkeletonBoard() {
+  return (
+    <div aria-hidden="true" data-slot="skeleton" className={`${BOARD} late-appear`}>
+      {STAGES.map((s, i) => (
+        <div key={s} className="flex flex-col gap-2.5">
+          <span className="my-2.5 h-4 w-28 rounded-full bg-fill" />
+          {Array.from({ length: i < 2 ? 2 : 1 }, (_, n) => (
+            <span key={n} className="flex min-h-24 flex-col gap-2.5 rounded-group border border-border bg-surface p-4">
+              <span className="h-3.5 w-3/4 rounded-full bg-fill" />
+              <span className="h-3 w-1/2 rounded-full bg-fill" />
+            </span>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}

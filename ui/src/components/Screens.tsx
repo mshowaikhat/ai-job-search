@@ -8,6 +8,7 @@ import { PRIMARY } from "./actions.ts";
 import { CompaniesBody } from "./Companies.tsx";
 import { hasNoSources, RefreshButton } from "./Refresh.tsx";
 import { Empty, GROUP, Loading, Unreachable } from "./states.tsx";
+import { TrackerBody } from "./Tracker.tsx";
 
 export type Go = (event: MouseEvent<HTMLAnchorElement>, to: string) => void;
 // What the shell knows from the server: the status once it answers, or that it is still asking, or that it failed.
@@ -19,7 +20,7 @@ export function ScreenBody({ id, ...props }: Props & { id: ScreenId }) {
     case "inbox":
       return <InboxBody {...props} />;
     case "tracker":
-      return <TrackerEmpty {...props} />;
+      return <TrackerBody go={props.go} />;
     case "companies":
       return <CompaniesBody status={props.status} />;
     case "less":
@@ -52,17 +53,6 @@ function InboxBody({ status, pending, failed, retry, go }: Props) {
           {t("inbox.empty.more")}
         </a>
       )}
-    </Empty>
-  );
-}
-
-function TrackerEmpty({ go }: Props) {
-  const { t } = useLang();
-  return (
-    <Empty title={t("tracker.empty.title")} body={t("tracker.empty.body")}>
-      <a href="/" onClick={(e) => go(e, "/")} className={PRIMARY}>
-        {t("tracker.empty.action")}
-      </a>
     </Empty>
   );
 }

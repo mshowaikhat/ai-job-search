@@ -23,6 +23,7 @@ const WORDED: Partial<Record<ApiError["code"], MessageKey>> = {
   not_found: "api.notFound",
   bad_files: "api.badFiles",
   offline: "api.offline",
+  changed: "api.changed",
 };
 
 // Wraps one api.ts call for a ui-sdk Button: the returned Promise keeps the button pending, and a failure becomes a toast.

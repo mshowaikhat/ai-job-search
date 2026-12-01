@@ -5,8 +5,10 @@ import type { QueryClient } from "@tanstack/react-query";
 import type {
   ApiErrorBody, ApiErrorCode, CompanySuggestion, Followed, FollowedCompany, LiveEvent, RefreshRun, Status,
 } from "../../server/api.ts";
+import type { Application, TrackerStatus } from "../../server/tracker.ts";
 
 export type { CompanySuggestion, Followed, FollowedCompany, RefreshRun, Status };
+export type { Application, TrackerStatus };
 
 export class ApiError extends Error {
   constructor(readonly code: ApiErrorCode | "offline", message: string) {
@@ -62,6 +64,19 @@ export function setCompanyLink(name: string, careersUrl: string): Promise<Follow
 
 export function unfollowCompany(name: string): Promise<null> {
   return call<null>(companyPath(name), { method: "DELETE" });
+}
+
+export const TRACKER_KEY = ["tracker"] as const;
+
+export function getTracker(): Promise<Application[]> {
+  return call<Application[]>("/tracker");
+}
+
+// Writes the row's new status to the tracker CSV. The row as the board shows it goes along, so a row changed
+// elsewhere meanwhile is refused instead of overwritten.
+export function moveApplication(app: Application, to: TrackerStatus): Promise<Application> {
+  const body = { company: app.company, role: app.role, from: app.status, to };
+  return call<Application>(`/tracker/${encodeURIComponent(app.key)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
 
 const listeners = new Set<(event: LiveEvent) => void>();

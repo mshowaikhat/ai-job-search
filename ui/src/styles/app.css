@@ -360,6 +360,66 @@ body {
     transition-property: none;
   }
 
+  /* Tracker board. A card under a mouse grabs; a finger scrolls the page past it and moves it from its menu. */
+  .board-card {
+    cursor: grab;
+    user-select: none;
+    -webkit-user-select: none;
+    transition:
+      border-color var(--dur-fast) var(--ease-hover),
+      box-shadow var(--dur-fast) var(--ease-hover);
+  }
+
+  @media (pointer: fine) {
+    .board-card {
+      touch-action: none;
+    }
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .board-card:hover {
+      border-color: var(--color-border-strong);
+    }
+  }
+
+  /* Where the card would land: its own place, emptied to a dashed outline while its copy follows the pointer. */
+  .board-card[data-dragging] {
+    border-style: dashed;
+    border-color: var(--color-border-strong);
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .board-card[data-dragging] > * {
+    opacity: 0;
+  }
+
+  /* Picked up from the keyboard: a ring that stays while the arrows carry it from column to column. */
+  .board-card[data-moving]:not([data-dragging]) {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 3px;
+    box-shadow: var(--shadow-float);
+  }
+
+  /* The copy under the pointer, lifted a little off the page. */
+  .board-card[data-drag-preview] {
+    cursor: grabbing;
+    scale: 1.02;
+    box-shadow: var(--shadow-float);
+  }
+
+  .board-column {
+    transition: background-color var(--dur-fast) var(--ease-hover);
+  }
+
+  .board-column:empty {
+    border: 1px dashed var(--color-border-strong);
+  }
+
+  .board-column[data-over] {
+    background: var(--color-fill);
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .dialog-sheet > [data-surface="sheet"],
     .dialog-backdrop,
@@ -388,6 +448,10 @@ body {
     .toast[data-starting-style][data-front] {
       --y: 0px;
       opacity: 0;
+    }
+
+    .board-card[data-drag-preview] {
+      scale: 1;
     }
   }
 }
