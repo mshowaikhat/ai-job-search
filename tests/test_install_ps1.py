@@ -72,6 +72,7 @@ def machine(tmp_path):
             "USERPROFILE": str(home), "LOCALAPPDATA": str(home / "AppData" / "Local"),
             "APPDATA": str(home / "AppData" / "Roaming"),
             "PORT": str(free_port()),
+            "JOB_SEARCH_SERVER_WINDOW": "Hidden",
             "STUB_STATE": str(tmp_path / "state"), "STUB_BIN": str(bin_dir),
             "STUB_BUN_BIN": str(tmp_path / "bunbin"), "STUB_REPO_SOURCE": str(source),
         }
@@ -126,6 +127,7 @@ def test_fresh_machine_installs_everything_and_opens_the_app(machine):
     assert ["bun", "install", "--frozen-lockfile", "--ignore-scripts"] in calls
     assert (machine.desktop / "Job Search.lnk").exists()
     assert f"App: running at http://localhost:{machine.env['PORT']}" in out
+    assert (machine.root / "state" / "server-window.txt").read_text(encoding="utf-8") == "hidden"
     for line in ("Git: installing... done", "agent-browser: installing... done", "App: building, about a minute... done"):
         assert line in out.splitlines()
     assert "Nothing changed" not in out

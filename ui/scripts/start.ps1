@@ -76,7 +76,9 @@ try {
       throw "Another program is using port $port. Close it, or set the PORT environment variable to a free number, then try again."
     }
     $command = "title Job Search server - close this window to stop && `"$bun`" server\serve.ts"
-    Start-Process cmd.exe -ArgumentList '/c', $command -WorkingDirectory $ui -WindowStyle Minimized
+    # A person gets a minimized window to close; tests set JOB_SEARCH_SERVER_WINDOW=Hidden so none appears.
+    $style = if ($env:JOB_SEARCH_SERVER_WINDOW -eq 'Hidden') { 'Hidden' } else { 'Minimized' }
+    Start-Process cmd.exe -ArgumentList '/c', $command -WorkingDirectory $ui -WindowStyle $style
     $deadline = (Get-Date).AddSeconds(30)
     while (-not (Test-Running)) {
       if ((Get-Date) -gt $deadline) {

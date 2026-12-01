@@ -100,6 +100,11 @@ def main(name: str, args: list[str]) -> int:
             Path("dist/index.html").write_text("<!doctype html>", encoding="utf-8")
             return 0
         if args == ["server\\serve.ts"]:
+            # The server's console is the window start.ps1 opened; record whether a person could see it.
+            import ctypes
+            window = ctypes.windll.kernel32.GetConsoleWindow()
+            state = "none" if not window else "visible" if ctypes.windll.user32.IsWindowVisible(window) else "hidden"
+            (STATE / "server-window.txt").write_text(state, encoding="utf-8")
             serve_health_once(int(os.environ["PORT"]))
             return 0
     if name == "agent-browser" and args == ["install"]:
