@@ -21,8 +21,9 @@ import { Empty, Loading, Unreachable } from "./states.tsx";
 // min-w-0: a grid item is otherwise as wide as its longest unbroken line, and a long link would widen the column.
 const CARD = "min-w-0 rounded-group border border-border bg-surface";
 const HEADING = "text-section font-medium";
-// Followed companies: three cards across at 1440, two in a half-screen window. Cards in a row take the row's height.
-const GRID = "grid gap-4 md:grid-cols-2 xl:grid-cols-3";
+// Followed companies: three cards across at 1440, two in a half-screen window. A card is as tall as what it holds, so
+// a row never leaves dead space in its shorter cards; only an action makes a card taller.
+const GRID = "grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3";
 // Suggested companies (owner pick F2): a row of smaller, quieter cards, four across at 1440 and two at 720.
 const SUGGEST_GRID = "grid gap-3 grid-cols-2 xl:grid-cols-4";
 
@@ -76,7 +77,7 @@ function checking(status: Status | null): ReadonlySet<string> {
 // companies worth following. With none followed, suggestions load at once under the empty state, because following
 // one is the next step. Otherwise they wait for a press, because finding them reads every suggested company's jobs page.
 export function CompaniesBody({ status }: { status: Status | null }) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const companies = useQuery({ queryKey: COMPANIES_KEY, queryFn: getCompanies });
   const none = companies.data?.length === 0;
 
@@ -109,13 +110,16 @@ export function CompaniesBody({ status }: { status: Status | null }) {
     );
   }
   const now = checking(status);
+  // The bar already says when the last check worked; a card repeats its own time only when it differs.
+  const okAt = status?.lastRun?.okAt;
+  const lastCheck = okAt ? formatRelative(new Date(okAt), new Date(), lang) : null;
   return (
     <div className="flex flex-col gap-14">
       <section aria-labelledby="following-title" className="flex flex-col gap-4">
         <Summary companies={companies.data} />
         <ul className={GRID}>
           {companies.data.map((c) => (
-            <CompanyCard key={c.name} company={c} checking={now.has(c.name)} />
+            <CompanyCard key={c.name} company={c} checking={now.has(c.name)} lastCheck={lastCheck} />
           ))}
         </ul>
       </section>
@@ -162,14 +166,15 @@ function Monogram({ name, small = false }: { name: string; small?: boolean }) {
   );
 }
 
-// The facts under a card's status, each its own element: what was found and when, or what went wrong.
-function healthFacts(health: Health, t: (key: MessageKey) => string, lang: Lang): string[] {
+// The facts under a card's status, each its own element: what was found, and when only if that differs from the
+// last check the bar names (`lastCheck`, as the bar words it), or what went wrong.
+function healthFacts(health: Health, t: (key: MessageKey) => string, lang: Lang, lastCheck: string | null): string[] {
   const when = (iso: string) => formatRelative(new Date(iso), new Date(), lang);
   switch (health.state) {
     case "working":
       return [
         t(`companies.openJobs.${pluralForm(health.openJobs, lang)}`).replace("{n}", formatNumber(health.openJobs, lang)),
-        t("status.checked").replace("{when}", when(health.checkedAt)),
+        ...(when(health.checkedAt) === lastCheck ? [] : [t("status.checked").replace("{when}", when(health.checkedAt))]),
       ];
     case "needs_look":
       return [t(`companies.fact.${health.reason}`)];
@@ -180,7 +185,7 @@ function healthFacts(health: Health, t: (key: MessageKey) => string, lang: Lang)
   }
 }
 
-function CompanyCard({ company: c, checking }: { company: Followed; checking: boolean }) {
+function CompanyCard({ company: c, checking, lastCheck }: { company: Followed; checking: boolean; lastCheck: string | null }) {
   const { t, lang } = useLang();
   const act = useAct();
   const id = useId();
@@ -191,10 +196,10 @@ function CompanyCard({ company: c, checking }: { company: Followed; checking: bo
   // While it is being read the facts of the last read stay, so nothing moves, and the action stays in place,
   // unavailable, so the focus that pressed it is not dropped.
   const action = ACTION[health.state];
-  const facts = healthFacts(health, t, lang);
+  const facts = healthFacts(health, t, lang, lastCheck);
 
   return (
-    <li data-row data-slot="company" data-health={shown} className={`${CARD} flex flex-col gap-5 p-5`}>
+    <li data-row data-slot="company" data-health={shown} className={`${CARD} flex flex-col gap-4 p-5`}>
       <div className="flex items-start gap-3.5">
         <Monogram name={c.name} />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5 pt-0.5">
@@ -208,9 +213,8 @@ function CompanyCard({ company: c, checking }: { company: Followed; checking: bo
         </div>
         <CompanyMenu company={c} onChangeLink={() => setLinkOpen(true)} />
       </div>
-      {/* The status, its facts and the action sit at the card's foot, so across a row they line up whatever the name's
-          length. */}
-      <div className="mt-auto flex flex-col gap-5">
+      {/* The status and its facts sit right under the name; the action, when there is one, comes last. */}
+      <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-1">
           <p data-slot="health" data-working={checking ? "" : undefined} className={`flex items-center gap-2 text-body font-medium ${tone}`}>
             <span data-spin={checking ? "" : undefined} className="inline-flex">

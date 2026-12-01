@@ -91,6 +91,19 @@ for (const lang of ["en", "ar"] as const) {
       expect(html.split('data-slot="health"').slice(1).every((part) => part.slice(0, part.indexOf("</p>")).includes("<svg"))).toBe(true);
     });
 
+    test("a card names its check time only when it differs from the last check the bar names", () => {
+      const hourAgo = new Date(Date.now() - 60 * 60_000).toISOString();
+      const daysAgo = new Date(Date.now() - 3 * 86_400_000).toISOString();
+      const card = (name: string, checkedAt: string): Followed => ({
+        name, careersUrl: `https://${name}.example/careers`, health: { state: "working", openJobs: 2, checkedAt }, readFrom: null,
+      });
+      const html = render("companies", lang, status({ lastRun: { at: hourAgo, ok: true, okAt: hourAgo } }), [card("same", hourAgo), card("stale", daysAgo)]);
+      const of = (name: string) => html.split('data-slot="company"').find((part) => part.includes(`${name}.example`)) ?? "";
+      const checked = (iso: string) => m["status.checked"].replace("{when}", formatRelative(new Date(iso), new Date(), lang));
+      expect(of("same")).not.toContain(checked(hourAgo));
+      expect(of("stale")).toContain(checked(daysAgo));
+    });
+
     test("Companies with none followed says so, offers adding one and lists suggestions under it", () => {
       const html = render("companies", lang, null, []);
       expect(html).toContain(m["companies.empty.title"]);
