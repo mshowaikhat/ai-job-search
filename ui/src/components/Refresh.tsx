@@ -201,7 +201,9 @@ export function RefreshControl({ status, failed = false }: { status: Status | nu
           className={`${BAR} refresh-button min-w-0 gap-2.5 whitespace-nowrap inset-ring inset-ring-border aria-expanded:bg-transparent`}
         >
           {running ? <SpinningIcon size={20} /> : <Icon name="refresh" size={20} />}
-          <span data-fact={running ? "progress" : "last"} className="min-w-0 truncate tabular-nums">
+          {/* In a half-screen window a failure needs the room: the time gives way (the name still says it), the failure
+              keeps its words beside its icon. */}
+          <span data-fact={running ? "progress" : "last"} className={`min-w-0 truncate tabular-nums ${warning ? "max-[56rem]:hidden" : ""}`}>
             {running ? (
               label
             ) : (
