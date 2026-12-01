@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { inkAt } from "../src/components/NoiseArt.tsx";
+import { charAt, inkAt } from "../src/components/NoiseArt.tsx";
 
 const [W, H] = [200, 70];
 // The mean ink of a block of cells, so one wave crest does not decide the result.
@@ -47,4 +47,55 @@ describe("noise art", () => {
   test("stays inside the ramp", () => {
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) expect(inkAt(x, y, W, H, false)).toBeLessThan(1);
   });
+});
+
+// A 1440x900 page: 206 by 70 cells, the top bar ending 82px down and 66px tall, so ink starts 148px (12 rows) down.
+const [PW, PH, TOP] = [206, 70, 12];
+const field = (rtl: boolean) => Array.from({ length: PH }, (_, y) => Array.from({ length: PW }, (_, x) => charAt(x, y, PW, PH, rtl, TOP)).join(""));
+
+describe("noise art under the bar", () => {
+  for (const rtl of [false, true]) {
+    const dir = rtl ? "Arabic" : "English";
+    test(`keeps clear of the bar by the bar's height (${dir})`, () => {
+      const rows = field(rtl);
+      for (let y = 0; y < TOP; y++) expect(rows[y]!.trim()).toBe("");
+      expect(rows.slice(TOP).some((r) => r.trim() !== "")).toBe(true);
+    });
+
+    test(`comes in softly under its top edge, with no hard line (${dir})`, () => {
+      // The first inked row carries less than a third of the ink of the rows a little further down.
+      const ink = (y: number) => Array.from({ length: PW }, (_, x) => inkAt(x, y, PW, PH, rtl, TOP)).reduce((a, b) => a + b, 0);
+      expect(ink(TOP)).toBeLessThan(ink(TOP + 8) / 3);
+    });
+
+    test(`breaks up into a texture instead of bands of one mark (${dir})`, () => {
+      // Runs of six or more of one mark heavier than a dot ("======", "++++++") read as scan bands. Rounding the ink
+      // straight to the ramp puts over 95% of the marks in such runs (measured); the per-cell noise leaves a stray one.
+      const rows = field(rtl);
+      const marks = rows.join("").replace(/[ .]/g, "").length;
+      const banded = rows.flatMap((r) => r.match(/([^ .])\1{5,}/g) ?? []).join("").length;
+      expect(banded / marks).toBeLessThan(0.03);
+    });
+
+    test(`is never heavier than * (${dir})`, () => {
+      for (const row of field(rtl)) expect(row).not.toMatch(/[#%@]/);
+    });
+
+    test(`fades toward its edge instead of stopping on a step (${dir})`, () => {
+      // Along the top inked rows, ink falls off steadily from the corner: each tenth of the reach holds no more than
+      // the tenth before it, give or take the wave.
+      const tenths = Array.from({ length: 8 }, (_, i) => {
+        let sum = 0;
+        for (let y = TOP; y < TOP + 20; y++) {
+          for (let k = 0; k < 8; k++) {
+            const step = i * 8 + k;
+            sum += inkAt(rtl ? step : PW - 1 - step, y, PW, PH, rtl, TOP);
+          }
+        }
+        return sum;
+      });
+      for (let i = 1; i < tenths.length; i++) expect(tenths[i]!).toBeLessThanOrEqual(tenths[i - 1]! * 1.15 + 0.01);
+      expect(tenths.at(-1)!).toBeLessThan(tenths[0]! / 4);
+    });
+  }
 });

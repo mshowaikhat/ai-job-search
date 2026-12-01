@@ -4,28 +4,51 @@ import { useEffect, useRef } from "react";
 const RAMP = " .:-=+*#%@";
 // One character per cell, so the field is a grid whatever the font.
 const CELL = { width: 7, height: 13, font: 11 };
+// The peaks reach `*`, as on the board, and no heavier, even on a phone, where the corner is close to the title.
+const PEAK = RAMP.indexOf("*");
 
 // How far the ink reaches from its corner, as a share of the field's width and of its height.
 const REACH = 0.4;
+// Rows over which the ink comes in under its top edge, so the field has no hard line of its own.
+const RAMP_IN = 8;
 
-// How much ink a cell gets, 0 to 1: a slow wave field, strongest at the top inline-end corner and gone by REACH of the
-// way across and down, so it reads as a fade from the corner and never as a shape of its own. `x` and `y` are in
-// cells, `w` and `h` the field's size in cells.
-export function inkAt(x: number, y: number, w: number, h: number, rtl: boolean): number {
+// How much ink a cell gets, 0 to 1: a slow wave field, strongest just under the top inline-end corner and gone by
+// REACH of the way across and down, so it reads as a fade from the corner and never as a shape of its own. `x` and `y`
+// are in cells, `w` and `h` the field's size in cells, `top` the first row that may take ink (rows above it stay
+// clear of the floating bar).
+export function inkAt(x: number, y: number, w: number, h: number, rtl: boolean, top = 0): number {
+  if (y < top) return 0;
   const wave =
     0.5 +
     0.25 * Math.sin(x * 0.09 + Math.sin(y * 0.07) * 2.2) +
     0.15 * Math.sin(y * 0.13 - x * 0.04) +
     0.1 * Math.sin((x + y) * 0.05 + Math.cos(x * 0.03) * 1.5);
-  const fromCorner = Math.hypot((rtl ? x : w - x) / w, y / h) / REACH;
-  const near = Math.max(0, 1 - fromCorner);
-  // The corner sets the weight and the wave only shapes it. Capped so the peaks reach `*`, as on the board, and no
-  // heavier, even on a phone, where the corner is close to the title.
-  return Math.min(0.69, 0.7 * (0.4 + 0.6 * wave) * near);
+  const fromCorner = Math.hypot((rtl ? x : w - x) / w, (y - top) / h) / REACH;
+  // Eased, so the tail thins out gradually instead of ending on a step.
+  const near = Math.max(0, 1 - fromCorner) ** 1.6;
+  const comeIn = Math.min(1, (y - top + 1) / RAMP_IN);
+  return Math.min(0.7, 0.75 * (0.4 + 0.6 * wave) * near * comeIn);
 }
 
-// The Companies page's backdrop: a field of characters in the muted grey, drawn once for the page's size and theme
-// (never per frame), behind the content. Still, so reduced motion needs nothing of it.
+// A fixed hash of a cell, 0 to 1, so the field is the same on every draw.
+function noise(x: number, y: number): number {
+  let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 2 ** 32;
+}
+
+// The character a cell shows: the ink quantised to the ramp with a little per-cell noise, so neighbouring cells of
+// nearly the same ink do not all round to one character and line up as bands.
+export function charAt(x: number, y: number, w: number, h: number, rtl: boolean, top = 0): string {
+  const ink = inkAt(x, y, w, h, rtl, top);
+  if (ink <= 0) return " ";
+  const level = Math.floor(ink * RAMP.length + (noise(x, y) - 0.5) * 2.2);
+  return RAMP[Math.max(0, Math.min(PEAK, level))]!;
+}
+
+// The page's backdrop on Companies: a field of characters in the muted grey, drawn once for the page's size and theme
+// (never per frame), behind the content. Still, so reduced motion needs nothing of it. The ink keeps clear of a bar
+// floating at the top by the bar's own height.
 export function NoiseArt() {
   const canvas = useRef<HTMLCanvasElement>(null);
 
@@ -35,7 +58,7 @@ export function NoiseArt() {
     const draw = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        const { width, height } = el.getBoundingClientRect();
+        const { width, height, top: at } = el.getBoundingClientRect();
         const ratio = devicePixelRatio;
         el.width = Math.round(width * ratio);
         el.height = Math.round(height * ratio);
@@ -44,15 +67,20 @@ export function NoiseArt() {
         const style = getComputedStyle(el);
         ctx.scale(ratio, ratio);
         ctx.fillStyle = style.color;
-        ctx.font = `${CELL.font}px ${style.fontFamily}`;
+        // Latin marks in both languages: the Arabic face draws `-` and `=` wide and heavy, which banded the field.
+        ctx.font = `${CELL.font}px ${style.getPropertyValue("--font-sans")}`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         const rtl = document.documentElement.dir === "rtl";
+        const bar = document.querySelector('nav[data-surface="bar"][data-edge="top"]')?.getBoundingClientRect();
+        const clear = bar ? bar.bottom + bar.height - at : 0;
         const cols = Math.ceil(width / CELL.width);
         const rows = Math.ceil(height / CELL.height);
+        const top = Math.max(0, Math.ceil(clear / CELL.height));
+        el.dataset.clear = String(top * CELL.height);
         for (let y = 0; y < rows; y++) {
           for (let x = 0; x < cols; x++) {
-            const char = RAMP[Math.min(RAMP.length - 1, Math.floor(inkAt(x, y, cols, rows, rtl) * RAMP.length))]!;
+            const char = charAt(x, y, cols, rows, rtl, top);
             if (char !== " ") ctx.fillText(char, (x + 0.5) * CELL.width, (y + 0.5) * CELL.height);
           }
         }
