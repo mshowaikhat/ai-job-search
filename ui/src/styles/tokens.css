@@ -160,7 +160,7 @@
   --text-section--line-height: var(--lh-head);
   --text-row: calc(1.125rem * var(--ar-scale));
   --text-row--line-height: var(--lh-row);
-  --text-body: calc(1.0625rem * var(--ar-scale));
+  --text-body: calc(1rem * var(--ar-scale));
   --text-body--line-height: var(--lh-body);
   --text-meta: calc(0.9375rem * var(--ar-scale));
   --text-meta--line-height: var(--lh-row);
