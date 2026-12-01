@@ -219,6 +219,9 @@ export const FIXTURE_SUGGESTIONS = [
   { name: "Example Logistics", careersUrl: null, open: 3, matches: 1 },
 ];
 
+// The made-up schedule's next run: fixed once per process, on the minute.
+const FIXTURE_NEXT_RUN = new Date(Math.floor((Date.now() + 5 * 3_600_000) / 60_000) * 60_000).toISOString();
+
 export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], suggestions = FIXTURE_SUGGESTIONS): ApiDeps {
   return {
     plan(ws, only) {
@@ -228,8 +231,8 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     },
     discover: fakeDiscover,
     suggest: async () => suggestions.map((s) => ({ ...s, checkedAt: new Date().toISOString() })),
-    // An installed task that runs in five hours.
-    nextRun: async () => new Date(Date.now() + 5 * 3_600_000).toISOString(),
+    // An installed task that runs in five hours, on one clock for every server, so each language names the same minute.
+    nextRun: async () => FIXTURE_NEXT_RUN,
     // Never a paid runtime: every waiting job is reported unscored.
     score: async () => ({ runtime: null, report: { outcome: "error", error: "no scoring in fixtures" } }),
   };

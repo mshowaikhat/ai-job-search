@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { refreshView, RefreshStatus } from "../src/components/Refresh.tsx";
+import { reasonOf, refreshView, RefreshControl } from "../src/components/Refresh.tsx";
 import { ScreenBody, type Loaded } from "../src/components/Screens.tsx";
 import { COMPANIES_KEY, INBOX_KEY, SUGGESTIONS_KEY, TRACKER_KEY, type Application, type Followed, type InboxJob, type Status } from "../src/lib/api.ts";
 import { pluralForm, type Lang } from "../src/lib/format.ts";
@@ -32,9 +32,11 @@ const render = (id: ScreenId, lang: Lang, loaded: Status | null | Loaded = null,
 };
 const renderStatus = (lang: Lang, status: Status | null, failed = false) =>
   renderToStaticMarkup(
-    <LangProvider initial={lang}>
-      <RefreshStatus status={status} failed={failed} />
-    </LangProvider>,
+    <QueryClientProvider client={new QueryClient()}>
+      <LangProvider initial={lang}>
+        <RefreshControl status={status} failed={failed} />
+      </LangProvider>
+    </QueryClientProvider>,
   );
 const status = (over: Partial<Status>): Status => ({ followedCompanies: 2, linkedin: false, newJobs: 0, lastRun: null, nextRun: null, refresh: null, scoring: { chosen: true, waiting: 0, run: null }, ...over });
 const followed: Followed[] = [{ name: "Example Co", careersUrl: "https://jobs.example.com/careers", health: { state: "unchecked" }, readFrom: null }];
@@ -134,10 +136,10 @@ for (const lang of ["en", "ar"] as const) {
       const checked = render("inbox", lang, status({ lastRun: { at: new Date().toISOString(), ok: true } }));
       expect(checked).toContain(m["inbox.empty.more"]);
       expect(checked).toContain('href="/companies"');
-      expect(checked).not.toContain('data-action="refresh"');
+      expect(checked).not.toContain('data-action="refresh-first"');
     });
 
-    test("Inbox rows show the posting date, the band word and never the score, and mark jobs not opened yet", () => {
+    test("Inbox rows show the posting date, the band word and never the score, and mark the jobs of the New group", () => {
       const day = 86_400_000;
       const job = (over: Partial<InboxJob>): InboxJob => ({
         id: over.title ?? "x", title: "x", company: "Example Co", location: "Riyadh", remote: null, postedAt: null, firstSeen: new Date().toISOString(),
@@ -153,12 +155,11 @@ for (const lang of ["en", "ar"] as const) {
       expect(rows[0]).toContain(words(m["inbox.posted"])[0]!);
       expect(rows[1]).toContain(words(m["inbox.found"])[0]!);
       expect(rows[0]).toContain(m["inbox.band.strong"]);
+      expect(rows[0]).toContain('data-band="strong"');
       expect(rows[0]).not.toContain(m["inbox.notScored"]);
       expect(rows[1]).toContain(m["inbox.notScored"]);
       expect(rows[0]).not.toContain("87");
-      expect(rows[0]).toContain(m["inbox.unseen"]);
-      expect(rows[1]).not.toContain(m["inbox.unseen"]);
-      // The gold dot marks only the job not opened yet, and the "New" heading says what it means.
+      // The blue dot marks every job in the "New" group, opened or not, and the heading says what it means.
       expect(rows[0]).toContain('data-slot="new-dot"');
       expect(rows[1]).not.toContain('data-slot="new-dot"');
       expect(html.split(m["inbox.group.fresh"])[0]).toContain("bg-new");
@@ -249,51 +250,50 @@ for (const lang of ["en", "ar"] as const) {
     });
   });
 
-  describe(`refresh status (${lang})`, () => {
+  describe(`refresh button (${lang})`, () => {
     const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
+    const run = (sources: NonNullable<Status["refresh"]>["sources"], finished = false) =>
+      status({ lastRun: { at: hourAgo, ok: true }, refresh: { id: 1, startedAt: hourAgo, sources, finished: finished ? { at: hourAgo, ok: true, error: null } : null } });
+    const ok = { outcome: "ok" } as never;
+    const error = (message: string) => ({ outcome: "error", error: message }) as never;
 
-    test("holds its place until the server answers, says when it cannot know, then when it last checked", () => {
+    test("holds a text-height line until the server answers, then is one button that says when it last checked", () => {
       const waiting = renderStatus(lang, null);
-      expect(waiting).toContain('data-slot="refresh-status"');
       expect(waiting).toContain('aria-hidden="true"');
-      // Out of reach with nothing remembered: no line at all, rather than "unknown".
-      expect(renderStatus(lang, null, true)).toBe("");
-      expect(renderStatus(lang, status({}))).toContain(m["status.never"]);
+      expect(waiting).not.toContain("<button");
+      // Out of reach with nothing remembered, it still offers to check, so Refresh is never buried.
+      expect(renderStatus(lang, null, true)).toContain(m["refresh.checkNow"]);
+      expect(renderStatus(lang, status({}))).toContain(m["refresh.checkNow"]);
       const ran = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: true } }));
       for (const part of words(m["status.checked"])) expect(ran).toContain(part);
-      expect(ran).not.toContain(m["status.never"]);
-      expect(ran).not.toContain(m["status.problem"]);
+      expect((ran.match(/<button/g) ?? []).length).toBe(1);
+      expect(ran).toContain(m["refresh.action"]);
     });
 
-    test("names the next check as its own fact after the last, or says plainly that none is scheduled", () => {
-      const next = words(m["status.nextToday"])[0]!;
-      const none = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: true } }));
-      expect(none).not.toContain(next);
-      expect(none).toContain(m["status.noSchedule"]);
-      const scheduled = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: true }, nextRun: new Date(Date.now() + 60_000).toISOString() }));
-      expect(scheduled).toContain(next);
-      expect(scheduled.indexOf('data-fact="next"')).toBeGreaterThan(scheduled.indexOf('data-fact="last"'));
+    test("never names the next check: it lives in Settings", () => {
+      const html = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: true }, nextRun: new Date(Date.now() + 60_000).toISOString() }));
+      expect(html).not.toContain(words(m["status.nextToday"])[0]!);
+      expect(html).not.toContain(m["status.noSchedule"]);
     });
 
-    test("a check that could not read every page says so after the next check", () => {
-      const html = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: false }, nextRun: new Date(Date.now() + 60_000).toISOString() }));
-      expect(html).toContain(m["status.problem"]);
-      expect(html.indexOf(m["status.problem"])).toBeGreaterThan(html.indexOf(words(m["status.nextToday"])[0]!));
+    test("a check that could not read every page says so with a word and an icon on the button", () => {
+      const html = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: false } }));
+      expect(html).toContain('data-problem=""');
+      expect(html).toContain(m["refresh.someFailed"]);
+      const counted = renderStatus(lang, run([{ source: "company:Example Co", state: "done", report: ok }, { source: "company:Sample Health", state: "done", report: error("timed out after 120s") }], true));
+      expect(counted).toContain(m["refresh.failed"].replace("{n}", "1"));
     });
 
-    test("a running check keeps the last one in view, counts its sources and opens their list", () => {
-      const run = (sources: NonNullable<Status["refresh"]>["sources"]) => status({ lastRun: { at: hourAgo, ok: true }, refresh: { id: 1, startedAt: hourAgo, sources, finished: null } });
-      // The status reads only whether a finished source failed, so the report needs nothing else here.
-      const ok = { outcome: "ok" } as never;
+    test("a running check counts its sources on the button, which opens their list", () => {
       const two = renderStatus(lang, run([{ source: "company:Example Co", state: "done", report: ok }, { source: "company:Sample Health", state: "running" }]));
-      expect(two).toContain(m["status.progress"].replace("{done}", "1").replace("{total}", "2"));
-      for (const part of words(m["status.checked"])) expect(two).toContain(part);
+      expect(two).toContain(m["refresh.running"].replace("{done}", "1").replace("{total}", "2"));
+      expect(two).toContain('data-working=""');
       expect(two).toContain('aria-haspopup="dialog"');
     });
   });
 
   describe(`refresh sources (${lang})`, () => {
-    test("names each source as a person knows it, with its state", () => {
+    test("names each source as a person knows it, with its state and why it failed", () => {
       const view = refreshView(
         status({
           refresh: {
@@ -302,7 +302,7 @@ for (const lang of ["en", "ar"] as const) {
             finished: null,
             sources: [
               { source: "company:Example Co", state: "done", report: { outcome: "ok" } as never },
-              { source: "company:Sample Health", state: "done", report: { outcome: "error" } as never },
+              { source: "company:Sample Health", state: "done", report: { outcome: "error", error: "timed out after 120s" } as never },
               { source: "linkedin-search", state: "running" },
               { source: "jobindex-search", state: "waiting" },
             ],
@@ -310,16 +310,30 @@ for (const lang of ["en", "ar"] as const) {
         }),
         false,
       );
-      expect(view.kind === "ready" && view.run).toEqual({
-        running: true,
-        sources: [
-          { name: "Example Co", state: "done" },
-          { name: "Sample Health", state: "failed" },
-          { name: "LinkedIn", state: "working" },
-          { name: "Jobindex", state: "waiting" },
-        ],
-      });
+      expect(view.kind === "running" && view.rows.map(({ name, state, reason }) => ({ name, state, reason }))).toEqual([
+        { name: "Example Co", state: "done", reason: null },
+        { name: "Sample Health", state: "failed", reason: "timeout" },
+        { name: "LinkedIn", state: "working", reason: null },
+        { name: "Jobindex", state: "waiting", reason: null },
+      ]);
+      expect(view.kind === "running" && view.done).toBe(2);
       for (const s of ["waiting", "working", "done", "failed"] as const) expect(m[`refresh.source.${s}`]).toBeTruthy();
+    });
+
+    test("words a failure by what a person can do about it", () => {
+      expect(reasonOf("timed out after 120s")).toBe("timeout");
+      expect(reasonOf("fetch failed: getaddrinfo ENOTFOUND jobs.example.com")).toBe("offline");
+      expect(reasonOf("HTTP 404 from https://jobs.example.com")).toBe("gone");
+      expect(reasonOf("unexpected token in JSON")).toBe("other");
+    });
+
+    test("without a run of its own, the companies whose last read failed are the list", () => {
+      const companies: Followed[] = [
+        { ...followed[0]!, health: { state: "cant_reach", checkedAt: new Date().toISOString(), lastReachedAt: null } },
+        { ...followed[0]!, name: "Sample Health", health: { state: "working", openJobs: 2, checkedAt: new Date().toISOString() } },
+      ];
+      const view = refreshView(status({ lastRun: { at: new Date().toISOString(), ok: false } }), false, companies);
+      expect(view.kind === "idle" && view.failed.map((r) => r.name)).toEqual(["Example Co"]);
     });
   });
 }

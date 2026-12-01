@@ -16,15 +16,19 @@ import { groups, keyAction, nextAfter, type Triage } from "../lib/triage.ts";
 import type { MessageKey } from "../messages/en.ts";
 import { OUTLINE, PRIMARY, toaster, useAct } from "./actions.ts";
 import { Icon } from "./icons.tsx";
-import { RefreshStatus } from "./Refresh.tsx";
 import { ScoringLine } from "./Scoring.tsx";
 import { FIELD, SheetFrame, WAITING } from "./sheet.tsx";
 import { Loading, Unreachable } from "./states.tsx";
 
 type Band = NonNullable<InboxJob["score"]>["band"];
-// Colour only beside its word: the band name carries the meaning.
-const BAND_TONE: Record<Band, string> = { strong: "text-save-text", worth_a_look: "text-attention-text", weak: "text-text-muted" };
-// A job not opened yet: a gold dot before its title. In forced colours it keeps a shape as text colour.
+// A band is an icon whose shape says it (owner pick C3) beside its word in the muted grey: colour is never alone.
+const BAND_ICON: Record<Band, { icon: "bandStrong" | "bandWorth" | "bandWeak"; tone: string }> = {
+  strong: { icon: "bandStrong", tone: "text-band-strong" },
+  worth_a_look: { icon: "bandWorth", tone: "text-band-worth" },
+  weak: { icon: "bandWeak", tone: "text-band-weak" },
+};
+// A job the latest check found: a blue dot before its title, the same mark the "New" heading wears, so every row in
+// that group has it and no other row does. In forced colours it keeps a shape as text colour.
 const NEW_DOT = "size-2.5 shrink-0 rounded-full bg-new forced-colors:bg-[CanvasText]";
 // The job pane's inset from the seam and the window's edge, shared by the loaded pane and its skeleton.
 const PANE_INSET = "ps-3 pe-8 pb-10";
@@ -182,7 +186,6 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
   // so neither runs across the pane's surface; they sit outside `listRef`, so arrow keys there do not move rows.
   const list = (
     <div className="@container/list flex flex-col gap-3">
-      <RefreshStatus status={status} className="flex px-1 xl:hidden" />
       <ScoringLine scoring={status.scoring} />
       <div ref={listRef} className="flex flex-col gap-3">
         {[
@@ -282,12 +285,12 @@ function JobRow({ job, selected, focusable, marksUnscored, onOpen }: { job: Inbo
         <span className="flex w-full min-w-0 flex-1 flex-col gap-1">
           <span className="flex items-start gap-2.5">
             {/* Centred on the title's first line, however many lines it takes. */}
-            {!job.seen && (
+            {job.fresh && (
               <span aria-hidden="true" className="flex h-[1lh] shrink-0 items-center text-row">
                 <span data-slot="new-dot" className={NEW_DOT} />
               </span>
             )}
-            {!job.seen && <span className="sr-only">{t("inbox.unseen")}</span>}
+            {job.fresh && <span className="sr-only">{t("inbox.group.fresh")}</span>}
             <span dir="auto" className="line-clamp-2 text-row font-medium break-words">
               {job.title}
             </span>
@@ -310,12 +313,27 @@ function JobRow({ job, selected, focusable, marksUnscored, onOpen }: { job: Inbo
           </span>
         </span>
         {band ? (
-          <span className={`${BAND_PLACE} font-medium ${BAND_TONE[band]}`}>{t(`inbox.band.${band}`)}</span>
+          <span className={BAND_PLACE}>
+            <BandMark band={band} size={16} />
+          </span>
         ) : (
           marksUnscored && <span data-slot="not-scored" className={`${BAND_PLACE} text-text-muted`}>{t("inbox.notScored")}</span>
         )}
       </button>
     </li>
+  );
+}
+
+function BandMark({ band, size }: { band: Band; size: number }) {
+  const { t } = useLang();
+  const { icon, tone } = BAND_ICON[band];
+  return (
+    <span data-band={band} className="inline-flex items-center gap-1.5 text-text-muted">
+      <span className={`inline-flex shrink-0 ${tone} forced-colors:text-[CanvasText]`}>
+        <Icon name={icon} size={size} />
+      </span>
+      {t(`inbox.band.${band}`)}
+    </span>
   );
 }
 
@@ -345,11 +363,13 @@ function JobDetail({ job, onSave, onSkip }: { job: InboxJob; onSave: () => void;
       </header>
       {score ? (
         <p data-row className="flex items-baseline gap-3">
-          <span aria-hidden="true" className="text-heading leading-(--lh-row) font-medium tabular-nums">
+          <span aria-hidden="true" className="text-heading leading-(--lh-row) font-semibold tabular-nums">
             {formatNumber(score.score, lang)}
           </span>
           <span className="sr-only">{t("inbox.score").replace("{n}", formatNumber(score.score, lang))}</span>
-          <span className={`text-body font-medium ${BAND_TONE[score.band]}`}>{t(`inbox.band.${score.band}`)}</span>
+          <span className="text-body">
+            <BandMark band={score.band} size={18} />
+          </span>
         </p>
       ) : (
         <p className="text-body text-text-muted">{t("inbox.notScored")}</p>
@@ -532,7 +552,6 @@ export function SkeletonJobs({ status = null }: { status?: Status | null }) {
   // The group's heading first, as the loaded list has, then its rows.
   const list = (
     <div className="flex flex-col gap-3">
-      <RefreshStatus status={status} className="flex px-1 xl:hidden" />
       <div aria-hidden="true" className="late-appear flex flex-col gap-2">
         <div className="flex min-h-11 items-center px-1">
           <span className={`h-4 w-20 ${BONE}`} />

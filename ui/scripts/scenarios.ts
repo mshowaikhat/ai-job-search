@@ -1,6 +1,7 @@
 // The made-up users behind each `?scenario=` that shots.ts and impeccable.ts shoot. Every scenario is a real server
 // state, never a switch inside the UI: the page under test is the page a user gets.
 import type { Scenario } from "../src/screens.ts";
+import type { Source } from "../server/refresh.ts";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
 import { FIXTURE_COMPANY, FIXTURE_SUGGESTIONS, serveFixture, type FixtureApplication, type FixtureJob, type FixtureOptions, type Said } from "./fixture_workspace.ts";
 
@@ -154,6 +155,42 @@ export const SCENARIO_FIXTURES: Record<Scenario, FixtureOptions> = {
   error: { ranHoursAgo: 2, api: "fail" },
 };
 
+// The Refresh list under stress (DESIGN: the list is stress-tested): one company, sixty with long names in both
+// scripts, every read failing for a different reason, no network at all, and a second check started from the list
+// while it is open. Each is a real server whose reads answer the way the name says.
+export type RefreshBreak = "one" | "sixty" | "failed" | "offline";
+const LONG_PARTS = [
+  "International Industrial Investment and Development Holding Company",
+  "الشركة السعودية المتحدة للخدمات اللوجستية والتخزين المتكامل",
+  "Sample Bank",
+  "مثال للتقنية",
+  "Northern Region Renewable Energy and Water Desalination Company",
+  "مصرف المثال الإسلامي للاستثمار والتمويل",
+];
+const SIXTY = Array.from({ length: 60 }, (_, i) => company(`${LONG_PARTS[i % LONG_PARTS.length]} ${i + 1}`, `jobs${i + 1}.example.com`));
+const FAILURES = ["timed out after 120s", "HTTP 404 from the careers page", "unexpected token in JSON", "timed out after 120s", "HTTP 410 gone", "parse error"];
+type Read = Awaited<ReturnType<Source["run"]>>;
+
+function refreshBreak(kind: RefreshBreak, hung: Set<() => void>) {
+  const hang = () => new Promise<Read>((resolve) => hung.add(() => resolve({ kind: "ok", postings: [] })));
+  const okRead = async (): Promise<Read> => ({ kind: "ok", postings: [] });
+  const fail = (message: string) => async (): Promise<Read> => ({ kind: "error", message });
+  if (kind === "one") return serveFixture({ ranHoursAgo: 2, followed: [FIXTURE_COMPANY] }, () => [{ name: "company:Example Co", run: hang }]);
+  if (kind === "sixty") {
+    return serveFixture({ ranHoursAgo: 2, followed: SIXTY }, () =>
+      SIXTY.map((c, i) => ({ name: `company:${c.name}`, run: i < 20 ? (i % 7 === 3 ? fail(FAILURES[i % FAILURES.length]!) : okRead) : hang })),
+    );
+  }
+  // Every read fails; a check started again from the list reads the first company forever, so it is caught running.
+  let rounds = 0;
+  const message = (i: number) => (kind === "offline" ? "fetch failed: getaddrinfo ENOTFOUND jobs.example.com" : FAILURES[i % FAILURES.length]!);
+  // Checked well two hours ago, so the button is at rest and pressing it starts the check.
+  return serveFixture({ ranHoursAgo: 2, followed: NORMAL }, () => {
+    rounds++;
+    return NORMAL.map((c, i) => ({ name: `company:${c.name}`, run: rounds > 1 && i === 0 ? hang : fail(message(i)) }));
+  });
+}
+
 // One server per scenario and language (the user scored in the language they read in), plus one whose refresh is
 // still running: one company read, one that never answers.
 export function serveScenarios() {
@@ -171,8 +208,16 @@ export function serveScenarios() {
   const scoring = serveFixture({ ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: waiting, scoring: CHOICE, scorer: "hang" });
   // A flow that writes (a Tracker move) gets a server of its own, so no other shot sees what it changed.
   const own: ReturnType<typeof serveFixture>[] = [];
+  const urls = () => ({ ...Object.fromEntries(Object.entries(servers).map(([k, v]) => [k, v.base])), refreshing: refreshing.base, notChosen: notChosen.base, scoring: scoring.base });
   return {
+    urls,
     base: (scenario: Scenario, lang: Lang) => servers[`${scenario}-${lang}`].base,
+    // A fresh server per call, so a session's own clicks start its own check.
+    refreshBreak(kind: RefreshBreak) {
+      const s = refreshBreak(kind, hung);
+      own.push(s);
+      return s;
+    },
     refreshing: refreshing.base,
     notChosen: notChosen.base,
     scoring: scoring.base,

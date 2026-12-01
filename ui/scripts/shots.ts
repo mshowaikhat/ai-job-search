@@ -13,7 +13,7 @@ import { ar } from "../src/messages/ar.ts";
 import { en } from "../src/messages/en.ts";
 import { SCREENS } from "../src/screens.ts";
 import { mediaEmulator, type MediaEmulator } from "./cdp_media.ts";
-import { serveScenarios } from "./scenarios.ts";
+import { serveScenarios, type RefreshBreak } from "./scenarios.ts";
 import { scanPage, type ScanProblem } from "./shots_scan.ts";
 
 const UI_DIR = join(import.meta.dir, "..");
@@ -34,6 +34,9 @@ const EXTRA_SHOTS = [
   "companies-normal-suggested", "flow-company-menu", "flow-sheet-companies", "companies-large-scrolled", "flow-refresh-inbox", "flow-refresh-popover",
   "inbox-large-scrolled", "flow-skip-sheet", "flow-scoring-running", "flow-scoring-not-chosen",
   "tracker-large-scrolled", "flow-tracker-drag", "flow-tracker-keyboard", "flow-tracker-end", "flow-tracker-menu",
+  // The Refresh list under stress (DESIGN: break it): one company, sixty with long names in both scripts, every read
+  // failing, a second check started from the open list, and no network.
+  "flow-refresh-one", "flow-refresh-sixty", "flow-refresh-failed", "flow-refresh-restart", "flow-refresh-offline",
 ];
 const SKIP_JS = `JSON.stringify({ submit: !!document.querySelector("[data-action=skip-submit]")?.matches("[data-disabled], :disabled"), presentation: document.querySelector("[data-slot=dialog-content]")?.dataset.presentation })`;
 const SCORING_JS = `JSON.stringify({ state: document.querySelector("[data-slot=scoring-status]")?.dataset.state ?? null, text: document.querySelector("[data-slot=scoring-status]")?.textContent ?? "" })`;
@@ -59,30 +62,32 @@ const LAYOUT_JS = `JSON.stringify(Object.fromEntries([["tabs", "nav"], ["top", "
 const LANGUAGE_JS = `JSON.stringify([...document.querySelectorAll("a[href], button, select, input, [role=radio], [role=radiogroup], [role=combobox], [role=tab], [role=menuitem]")]
   .filter((e) => e.getClientRects().length && /English|العربية|Language|اللغة/i.test((e.getAttribute("aria-label") ?? "") + " " + (e.textContent ?? "")))
   .map((e) => e.tagName.toLowerCase() + ' "' + ((e.getAttribute("aria-label") ?? e.textContent) || "").trim().slice(0, 30) + '"'))`;
-// Where the last and next check are shown: as words in the bar from 1200px, below that as a line at the top of the page
-// (on the Inbox, at the top of the list column, so it never runs onto the job pane).
-const STATUS_JS = `JSON.stringify([...document.querySelectorAll("[data-slot=refresh-status]")].filter((e) => e.getClientRects().length).map((e) => {
-  const cs = getComputedStyle(e);
-  const facts = [...e.querySelectorAll("[data-fact]")].map((f) => f.dataset.fact);
-  return { inBar: e.closest("[data-surface=bar]") !== null, atTop: e.closest("main") !== null, lines: Math.round(e.getBoundingClientRect().height / parseFloat(cs.lineHeight)),
-    boxed: cs.backgroundColor !== "rgba(0, 0, 0, 0)" || parseFloat(cs.borderTopWidth) > 0 || cs.boxShadow !== "none",
-    next: facts.indexOf("next") > facts.indexOf("last") && facts.includes("last") ? (e.querySelector("[data-fact=next]").textContent ?? "").trim() : null }; }))`;
-const STATUS_BAR_PX = 1200;
-// Refreshing is never buried: every section shows its status once, in every state, in the bar from 1200px and under
-// the title below that (Settings has it only in the bar). With nothing to check, the status says so. With the server
-// out of reach and no check remembered there is nothing true to say, so the error state shows no status.
-function wantStatus(screen: string, scenario: string, width: number): { inBar: boolean; atTop: boolean } | null {
-  if (scenario === "error") return null;
-  if (width >= STATUS_BAR_PX) return { inBar: true, atTop: false };
-  return screen === "settings" ? null : { inBar: false, atTop: true };
-}
-// Scenarios whose server has run a check and has a schedule installed: the status names the next check after the last.
-const HAS_NEXT = new Set(["normal", "large"]);
-// While a check runs: the Refresh button keeps its label and full opacity, the status keeps the last check beside the
-// count, and the status opens a list of every source with its state.
-const RUNNING_JS = `JSON.stringify((() => { const b = [...document.querySelectorAll('[data-action="refresh"]')].find((e) => e.getClientRects().length);
-  const s = [...document.querySelectorAll('[data-slot=refresh-status]')].find((e) => e.getClientRects().length);
-  return { opacity: b ? getComputedStyle(b).opacity : "none", working: b ? b.matches("[data-pending], [data-working]") : false, facts: s ? [...s.querySelectorAll("button > [data-fact]")].map((f) => f.dataset.fact).join(",") : "" }; })())`;
+// Refresh is one button in the bar on every screen, in every state, at every width (DESIGN, owner 2026-12-01). It
+// keeps at least a 36px target (DESIGN: desktop controls 36 to 40px), never wears the selected tab's fill, and never names the next check: that lives in Settings.
+const STATUS_JS = `JSON.stringify((() => {
+  const shown = [...document.querySelectorAll("[data-slot=refresh-status]")].filter((e) => e.getClientRects().length);
+  const b = document.querySelector('nav [data-action="refresh"]');
+  const tab = document.querySelector("nav a[aria-current=page]");
+  const r = b?.getBoundingClientRect();
+  return { count: shown.length, inBar: shown.every((e) => e.closest("[data-surface=bar]") !== null), button: !!b, height: r ? Math.round(r.height) : 0,
+    width: r ? Math.round(r.width) : 0, likeTab: !!b && !!tab && getComputedStyle(b).backgroundColor === getComputedStyle(tab).backgroundColor && getComputedStyle(b).backgroundColor !== "rgba(0, 0, 0, 0)",
+    name: b?.getAttribute("aria-label") ?? "", nextInBar: document.querySelectorAll("nav [data-fact=next]").length, nextInPage: document.querySelectorAll("main [data-fact=next]").length }; })())`;
+// Every row of the Inbox's "New" group wears the new dot, and no row outside it does.
+const NEW_DOT_JS = `JSON.stringify((() => { const rows = (k) => [...document.querySelectorAll('[data-job="group-' + k + '"] li[data-job]')];
+  return { freshRows: rows("fresh").length, freshMissing: rows("fresh").filter((r) => !r.querySelector("[data-slot=new-dot]")).map((r) => r.textContent.slice(0, 40)),
+    earlierDotted: rows("earlier").filter((r) => r.querySelector("[data-slot=new-dot]")).length }; })())`;
+// While a check runs: the button reads the count at full opacity with its icon turning, and its list is open.
+const RUNNING_JS = `JSON.stringify((() => { const b = document.querySelector('nav [data-action="refresh"]');
+  return { opacity: b ? getComputedStyle(b).opacity : "none", working: b ? b.matches("[data-working]") : false, progress: !!b?.querySelector("[data-fact=progress]"),
+    open: !!document.querySelector("[data-refresh-list]") }; })())`;
+// The open list: inside the window, its rows inside its width, scrolling inside itself when long, and what each row says.
+const LIST_JS = `JSON.stringify((() => { const p = document.querySelector("[data-refresh-list]"); if (!p) return null; const r = p.getBoundingClientRect();
+  const ul = p.querySelector("[data-slot=refresh-sources]"); const rows = [...p.querySelectorAll("[data-slot=refresh-sources] > li")];
+  return { inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, rows: rows.length,
+    overflowing: rows.filter((li) => li.scrollWidth > li.clientWidth + 1).length, scrolls: ul ? ul.scrollHeight > ul.clientHeight : false,
+    states: rows.map((li) => li.querySelector("[data-state]")?.dataset.state), reasons: rows.filter((li) => li.querySelector("p")).length,
+    retries: p.querySelectorAll("[data-action=source-retry]").length, fixes: p.querySelectorAll("[data-action=fix-link]").length,
+    offline: !!p.querySelector("[data-slot=refresh-offline]"), again: !!p.querySelector("[data-action=refresh-again]") }; })())`;
 // The Companies backdrop: how many fields, whether assistive technology skips it, whether anything was drawn in the
 // top inline-end corner, where it is heaviest, and whether it kept clear of a top bar by the bar's height.
 const NOISE_JS = `JSON.stringify((() => { const all = document.querySelectorAll("[data-slot=noise-art]"); const c = all[0];
@@ -94,7 +99,6 @@ const NOISE_JS = `JSON.stringify((() => { const all = document.querySelectorAll(
   const need = bar ? Math.round((bar.bottom + bar.height - c.getBoundingClientRect().top) * ratio) : 0;
   return { count: all.length, hidden: c.getAttribute("aria-hidden") === "true", inked: any(need, Math.min(Math.round(300 * ratio), c.height - need)), clear: !any(0, Math.min(need, c.height)) }; })())`;
 const MENU_ITEMS_JS =`JSON.stringify(document.querySelectorAll('[data-surface="menu"] [role="menuitem"]').length)`;
-const SOURCES_JS = `JSON.stringify([...document.querySelectorAll("[data-slot=refresh-sources] [data-state]")].map((e) => e.dataset.state))`;
 const SOLID_JS = `JSON.stringify([...document.body.querySelectorAll("*")]
   .filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden")
   .flatMap((e) => {
@@ -217,17 +221,21 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             problems.push({ where: name, rule: "language-control", detail: screen.id === "settings" ? "Settings shows no language control" : `language is changed only in Settings, but this screen has ${language.join(", ")}` });
           }
           {
-            const shown = await evalJson<{ inBar: boolean; atTop: boolean; lines: number; boxed: boolean; next: string | null }[]>(ab, STATUS_JS);
-            const want = wantStatus(screen.id, scenario, viewport.width);
-            // One line in the bar and at the top of a column. The Inbox's list column in a half-screen window is too
-            // narrow for the last check, the next and a failure side by side, so there each fact may take its own line.
-            const maxLines = screen.id === "inbox" && viewport.width < STATUS_BAR_PX ? 3 : 1;
-            const ok = want
-              ? shown.length === 1 && shown[0]!.inBar === want.inBar && shown[0]!.atTop === want.atTop && shown[0]!.lines <= maxLines && !shown[0]!.boxed
-              : shown.length === 0;
-            if (!ok) problems.push({ where: name, rule: "refresh-status", detail: `the last and next check gave ${JSON.stringify(shown)}; expected ${want ? `unboxed, at most ${maxLines} line(s), with ${JSON.stringify(want)}` : "none"}` });
-            if (want && HAS_NEXT.has(scenario) && !shown[0]?.next) {
-              problems.push({ where: name, rule: "next-check", detail: `the status gave ${JSON.stringify(shown)}; expected the next check as its own fact after the last` });
+            const shown = await evalJson<{ count: number; inBar: boolean; button: boolean; height: number; likeTab: boolean; name: string; nextInBar: number; nextInPage: number }>(ab, STATUS_JS);
+            // Only with nothing to check (no button to press) or while the server is first asked is there no button.
+            const wantButton = scenario !== "empty" && scenario !== "loading";
+            if (shown.count !== 1 || !shown.inBar || shown.button !== wantButton || (wantButton && (shown.height < 36 || shown.likeTab || !shown.name))) {
+              problems.push({ where: name, rule: "refresh-button", detail: `gave ${JSON.stringify(shown)}; expected one status in the bar${wantButton ? ", a named button at least 36px tall that does not look like the selected tab" : ""}` });
+            }
+            const wantNext = screen.id === "settings" && scenario === "normal" ? 1 : 0;
+            if (shown.nextInBar !== 0 || shown.nextInPage !== wantNext) {
+              problems.push({ where: name, rule: "next-check", detail: `next check shown ${shown.nextInBar} time(s) in the bar and ${shown.nextInPage} in the page; expected only once, in Settings` });
+            }
+          }
+          if (screen.id === "inbox" && (scenario === "normal" || scenario === "large")) {
+            const dots = await evalJson<{ freshRows: number; freshMissing: string[]; earlierDotted: number }>(ab, NEW_DOT_JS);
+            if (!dots.freshRows || dots.freshMissing.length || dots.earlierDotted) {
+              problems.push({ where: name, rule: "new-dot", detail: `gave ${JSON.stringify(dots)}; expected every New row with the dot and no other row` });
             }
           }
           {
@@ -337,17 +345,17 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
         }
       }
 
-      // A check in progress: one company read, the other still being read.
+      // A check in progress, started from the bar: one company read, the other still being read, its list open.
       const refreshing = `flow-refresh-inbox-${lang}-${theme}-${viewport.width}`;
       await ab("open", `${servers.refreshing}/?lang=${lang}`);
       await ab("wait", "main h2");
       await ab("click", 'nav [data-action="refresh"]');
-      await evalJson(ab, SLEEP_JS(800));
+      await ab("wait", '[data-slot="refresh-sources"] [data-state="working"]');
       await evalJson(ab, SETTLED_JS);
       problems.push(...(await checkPage(ab, refreshing)));
-      const running = await evalJson<{ opacity: string; working: boolean; facts: string }>(ab, RUNNING_JS);
-      if (running.opacity !== "1" || !running.working || running.facts !== "last,next,progress") {
-        problems.push({ where: refreshing, rule: "refresh-running", detail: `gave ${JSON.stringify(running)}; expected a working button at full opacity and the last and next check beside the count` });
+      const running = await evalJson<{ opacity: string; working: boolean; progress: boolean; open: boolean }>(ab, RUNNING_JS);
+      if (running.opacity !== "1" || !running.working || !running.progress || !running.open) {
+        problems.push({ where: refreshing, rule: "refresh-running", detail: `gave ${JSON.stringify(running)}; expected a working button at full opacity reading the count, with its list open` });
       }
       await ab("screenshot", join(SHOTS_DIR, `${refreshing}.png`));
       shots++;
@@ -377,20 +385,49 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       await ab("screenshot", join(SHOTS_DIR, `${scoringShot}.png`));
       shots++;
 
-      // On Companies the card being read says so, and the status opens the list of sources over the cards: the one
+      // On Companies the card being read says so, and Refresh opens the list of sources over the cards: the one
       // read is done, the other still being read.
       const sources = `flow-refresh-popover-${lang}-${theme}-${viewport.width}`;
       await ab("open", `${servers.refreshing}/companies?lang=${lang}`);
       await ab("wait", '[data-health="checking"]');
-      // The status sits in the bar from 1200px and at the top of the page below that.
-      await ab("click", `${viewport.width >= STATUS_BAR_PX ? "nav" : "main"} [data-action="refresh-sources"]`);
+      await ab("click", 'nav [data-action="refresh"]');
       await ab("wait", '[data-slot="refresh-sources"] li');
       await evalJson(ab, SETTLED_JS);
-      const states = await evalJson<string[]>(ab, SOURCES_JS);
-      if (JSON.stringify(states) !== JSON.stringify(["done", "working"])) problems.push({ where: sources, rule: "refresh-sources", detail: `listed ${JSON.stringify(states)}; expected ["done","working"]` });
+      const listed = await evalJson<{ states: string[] } | null>(ab, LIST_JS);
+      if (JSON.stringify(listed?.states) !== JSON.stringify(["working", "done"])) problems.push({ where: sources, rule: "refresh-sources", detail: `listed ${JSON.stringify(listed)}; expected ["working","done"], what is being read first` });
       problems.push(...(await checkPage(ab, sources)));
       await ab("screenshot", join(SHOTS_DIR, `${sources}.png`));
       shots++;
+
+      // The list under stress. Each made-up user is its own server, so this session's clicks start its own check.
+      type Listed = { inside: boolean; rows: number; overflowing: number; scrolls: boolean; states: string[]; reasons: number; retries: number; fixes: number; offline: boolean; again: boolean };
+      const stress = async (kind: RefreshBreak, waitFor: string, want: (l: Listed) => boolean, expect: string, then?: () => Promise<void>) => {
+        const shot = `flow-refresh-${kind === "failed" && then ? "restart" : kind}-${lang}-${theme}-${viewport.width}`;
+        if (then) await then();
+        await ab("wait", waitFor);
+        await evalJson(ab, SETTLED_JS);
+        const l = await evalJson<Listed | null>(ab, LIST_JS);
+        if (!l || !l.inside || l.overflowing || !want(l)) problems.push({ where: shot, rule: "refresh-break", detail: `gave ${JSON.stringify(l)}; expected ${expect}, inside the window with no row overflowing` });
+        problems.push(...(await checkPage(ab, shot)));
+        await ab("screenshot", join(SHOTS_DIR, `${shot}.png`));
+        shots++;
+      };
+      const begin = async (kind: RefreshBreak) => {
+        await ab("open", `${servers.refreshBreak(kind).base}/?lang=${lang}`);
+        await ab("wait", 'nav [data-action="refresh"]');
+        await ab("click", 'nav [data-action="refresh"]');
+      };
+      await begin("one");
+      await stress("one", '[data-slot="refresh-sources"] [data-state="working"]', (l) => l.rows === 1 && l.states[0] === "working", "one company being checked");
+      await begin("sixty");
+      await stress("sixty", '[data-slot="refresh-sources"] [data-state="working"]', (l) => l.rows === 60 && l.scrolls && l.states.includes("failed"), "sixty rows scrolling inside the list");
+      await begin("failed");
+      await stress("failed", '[data-action="source-retry"]', (l) => l.rows === 6 && l.states.every((s) => s === "failed") && l.reasons === 6 && l.retries === 6 && l.fixes === 2 && l.again, "six failed rows, each with its reason and Try again, Fix link for the two gone pages, and Check all again");
+      // Started again while the list is open: the same list turns to the new run without closing.
+      await stress("failed", '[data-slot="refresh-sources"] [data-state="working"]', (l) => l.states.includes("working") && !l.again, "the open list showing the new run", () => ab("click", '[data-action="refresh-again"]').then(() => undefined));
+      await begin("offline");
+      await stress("offline", '[data-slot="refresh-offline"]', (l) => l.offline && l.states.every((s) => s === "failed"), "every read failed, with one line about the connection");
+      await ab("press", "Escape");
 
       // Tracker moves, each written to its own made-up user's CSV: a card dragged from Ready to send to Applied (shot
       // mid-drag), one carried by keyboard from Applied to Interviewing (shot while picked up), and the menu a click

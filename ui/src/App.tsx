@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { Toast, ToastAction, ToastClose, ToastRegion, ToastTitle } from "@ui-sdk/react/toast";
 import { OUTLINE, ROUND } from "./components/actions.ts";
 import { toaster } from "./components/actions.ts";
 import { Icon } from "./components/icons.tsx";
-import { hasNoSources, isRunning, rememberStatus, RefreshButton, RefreshStatus } from "./components/Refresh.tsx";
+import { rememberStatus, RefreshControl } from "./components/Refresh.tsx";
 import { AddCompany } from "./components/Companies.tsx";
 import { NoiseArt } from "./components/NoiseArt.tsx";
 import { ScreenBody } from "./components/Screens.tsx";
@@ -22,6 +23,8 @@ const TAB =
 // Refresh, so the last and next check keep one line in the bar.
 const LABELLED = { always: "px-4.5", lg: "px-3 lg:px-4.5", wide: "px-3 min-[100rem]:px-4.5" };
 const LABEL = { always: "", lg: "max-lg:sr-only", wide: "max-[100rem]:sr-only" };
+// The tooltip shows only where the word is hidden.
+const TIP = { always: "hidden", lg: "lg:hidden", wide: "min-[100rem]:hidden" };
 
 const SETTINGS = SCREENS.at(-1)!;
 const TABS = SCREENS.filter((s) => s !== SETTINGS);
@@ -66,10 +69,6 @@ export function App() {
   };
 
   const newJobs = status?.newJobs ?? 0;
-  // Refreshing is the whole app's, so its status and button sit in the bar on every section, while loading and after
-  // a failure too. Only with nothing to check does the bar leave them out.
-  const checks = !hasNoSources(status);
-  const running = isRunning(status);
   // Companies offers Add in the bar once something is followed; with nothing followed its empty state offers it.
   const adds = screen.id === "companies" && (status?.followedCompanies ?? 0) > 0;
 
@@ -77,7 +76,7 @@ export function App() {
     const current = s.id === screen.id;
     const count = s.id === "inbox" && newJobs > 0;
     const shows = current && label === "lg" ? "always" : label;
-    return (
+    const anchor = (
       <a href={s.path} data-row aria-current={current ? "page" : undefined} onClick={(e) => go(e, s.path)} className={`${TAB} ${LABELLED[shows]}`}>
         <Icon name={s.icon} filled={current} size={24} />
         <span className={LABEL[shows]}>{t(`nav.${s.id}`)}</span>
@@ -90,6 +89,16 @@ export function App() {
           </>
         )}
       </a>
+    );
+    if (shows === "always") return anchor;
+    // Where a link gives up its word for its icon, the word comes back as a tooltip on hover and focus.
+    return (
+      <Tooltip>
+        <TooltipTrigger render={anchor} />
+        <TooltipContent side="bottom" sideOffset={10} className={`tooltip glass z-30 rounded-full px-3 py-1.5 text-meta text-text ${TIP[shows]}`} data-surface="popover">
+          {t(`nav.${s.id}`)}
+        </TooltipContent>
+      </Tooltip>
     );
   };
 
@@ -104,9 +113,8 @@ export function App() {
             </li>
           ))}
           <li aria-hidden="true" className="flex-1" />
-          <li className="flex min-w-0 items-center gap-1">
-            <RefreshStatus status={status} failed={query.isError} className="hidden min-w-0 justify-end px-3 xl:flex" />
-            {checks && <RefreshButton look="bar" running={running} />}
+          <li className="flex min-w-0 items-center">
+            <RefreshControl status={status} failed={query.isError} />
           </li>
           {adds && (
             <li>
@@ -130,7 +138,6 @@ export function App() {
           <h1 ref={heading} tabIndex={-1} className="sr-only">
             {title}
           </h1>
-          {screen.id !== "settings" && <RefreshStatus status={status} failed={query.isError} className="flex xl:hidden [main:has([data-split])_&]:hidden" />}
         </header>
 
         <ScreenBody id={screen.id} {...loaded} go={go} />
