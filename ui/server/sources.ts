@@ -93,6 +93,7 @@ export const DEFAULT_TIMEOUT_S = 120;
 export async function runSearch(name: string, cli: string, args: string[], root: string, timeoutS: number): Promise<SourceResult> {
   const proc = Bun.spawn([process.execPath, "run", cli, "search", ...args, "--format", "json"], {
     cwd: root,
+    windowsHide: true,
     stdout: "pipe",
     stderr: "pipe",
   });

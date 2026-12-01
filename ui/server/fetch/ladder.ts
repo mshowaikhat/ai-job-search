@@ -4,6 +4,7 @@
 // user switched on a robots override for the company, and a captcha ends the
 // climb with the URL handed back to the user.
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { judgePage, type BlockReason, type Page } from "./detect.ts";
 
@@ -30,6 +31,8 @@ export type Proc = { code: number; stdout: string; stderr: string };
 export interface Runner {
   exec(cmd: string[], timeoutMs: number): Promise<Proc>;
   http(url: string, init: { headers: Record<string, string>; timeoutMs: number }): Promise<Page>;
+  // The agent-browser daemon the session's pid file names now, or null when there is none.
+  daemonPid(session: string): number | null;
 }
 
 export type RobotsVerdict = { kind: "allowed" } | { kind: "disallowed"; reason: string } | { kind: "error"; message: string };
@@ -53,6 +56,9 @@ const PLAIN_TIMEOUT_MS = 20_000;
 const BROWSER_TIMEOUT_MS = 60_000;
 // Careers pages are mostly SPAs; this is how long a rendered page gets to fill in.
 const SETTLE_MS = 4_000;
+// A daemon ends itself and its browser after this long without a command, so a run killed mid-page leaves nothing
+// running past it. Longer than BROWSER_TIMEOUT_MS, though a command in flight never counts as idle.
+const IDLE_TIMEOUT = "2m";
 const ROBOTS_SCRIPT = join(import.meta.dir, "..", "..", "..", "tools", "robots_check.py");
 const PYTHON = process.platform === "win32" ? "python" : "python3";
 const TERMINAL: ReadonlySet<Outcome["kind"]> = new Set(["ok", "captcha", "robots_disallowed"]);
@@ -87,10 +93,22 @@ function parseAgentJson(proc: Proc): AgentData {
   return out.data ?? {};
 }
 
+// Ends a daemon and the browser under it, and only while the pid still names an agent-browser process, so a pid the
+// system has given to another program is left alone.
+const endDaemon = (pid: number) => ["taskkill", "/F", "/T", "/FI", "IMAGENAME eq agent-browser*", "/PID", String(pid)];
+
 async function browse(url: string, { runner, sessionPrefix }: RungContext, launchFlags: string[]): Promise<Page> {
   const session = sessionName(url, sessionPrefix);
-  const ab = async (...args: string[]) =>
-    parseAgentJson(await runner.exec(["agent-browser", "--session", session, "--json", ...args], BROWSER_TIMEOUT_MS));
+  // Every daemon this page started. When a command cannot reach the session's daemon, agent-browser launches a new
+  // daemon and browser and forgets the old pair. `close` reaches only the newest, and when it cannot connect it
+  // reports closed and forgets that one too.
+  const daemons = new Set<number>();
+  const ab = async (...args: string[]) => {
+    const proc = await runner.exec(["agent-browser", "--session", session, "--json", "--idle-timeout", IDLE_TIMEOUT, ...args], BROWSER_TIMEOUT_MS);
+    const pid = runner.daemonPid(session);
+    if (pid !== null) daemons.add(pid);
+    return parseAgentJson(proc);
+  };
   // agent-browser quietly relaunches a browser that died, and a relaunch on a persistent
   // profile restores the last saved tabs, which can be the previous site's page.
   const abSameBrowser = async (...args: string[]) => {
@@ -108,6 +126,7 @@ async function browse(url: string, { runner, sessionPrefix }: RungContext, launc
     return { status: page.status, finalUrl: page.url, html: page.html };
   } finally {
     await runner.exec(["agent-browser", "--session", session, "close"], BROWSER_TIMEOUT_MS);
+    for (const pid of daemons) await runner.exec(endDaemon(pid), BROWSER_TIMEOUT_MS);
   }
 }
 
@@ -219,13 +238,16 @@ function resolveExecutable(name: string): string {
 }
 
 const executables = new Map<string, string>();
+// Where agent-browser keeps each session's <session>.pid on Windows. Elsewhere daemonPid reports none, and the idle
+// timeout alone ends a daemon `close` missed.
+const SESSION_DIR = process.env.AGENT_BROWSER_SOCKET_DIR ?? join(homedir(), ".agent-browser");
 
 export const systemRunner: Runner = {
   async exec([name = "", ...args], timeoutMs) {
     try {
       const exe = executables.get(name) ?? resolveExecutable(name);
       executables.set(name, exe);
-      const proc = Bun.spawn([exe, ...args], { stdout: "pipe", stderr: "pipe", timeout: timeoutMs });
+      const proc = Bun.spawn([exe, ...args], { stdout: "pipe", stderr: "pipe", timeout: timeoutMs, windowsHide: true });
       const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
       return { code, stdout, stderr };
     } catch (e) {
@@ -235,5 +257,14 @@ export const systemRunner: Runner = {
   async http(url, { headers, timeoutMs }) {
     const res = await fetch(url, { headers, redirect: "follow", signal: AbortSignal.timeout(timeoutMs) });
     return { status: res.status, finalUrl: res.url, html: await res.text() };
+  },
+  daemonPid(session) {
+    if (process.platform !== "win32") return null;
+    try {
+      const pid = Number(readFileSync(join(SESSION_DIR, `${session}.pid`), "utf8").trim());
+      return Number.isInteger(pid) && pid > 0 ? pid : null;
+    } catch {
+      return null;
+    }
   },
 };

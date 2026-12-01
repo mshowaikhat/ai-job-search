@@ -48,7 +48,7 @@ const duration = (ms: number) => (ms >= 60_000 ? `${ms / 60_000} min` : `${ms / 
 // .cmd shim, and ending the shim alone leaves the real CLI running and the
 // output pipe open.
 function endTree(pid: number) {
-  if (process.platform === "win32") spawnSync("taskkill", ["/T", "/F", "/PID", String(pid)]);
+  if (process.platform === "win32") spawnSync("taskkill", ["/T", "/F", "/PID", String(pid)], { windowsHide: true });
   else {
     try {
       process.kill(-pid, "SIGKILL");
@@ -86,7 +86,7 @@ async function run(cmd: string[], opts: {
   const exe = Bun.which(cmd[0]!, { PATH: env.PATH }) ?? cmd[0]!;
   const proc = Bun.spawn([exe, ...cmd.slice(1)], {
     cwd: REPO_ROOT, stdin: opts.stdin === undefined ? "ignore" : new Blob([opts.stdin]), stdout: "pipe", stderr: "pipe",
-    env, detached: process.platform !== "win32", // its own process group, so endTree reaches its children
+    env, windowsHide: true, detached: process.platform !== "win32", // its own process group, so endTree reaches its children
   });
   const { timeoutMs, retryWaitMs } = opts.limits;
   const started = Date.now();
@@ -220,7 +220,7 @@ const exportedEvents =(session: Line): Line[] =>
 async function exportSession(id: string): Promise<Line | null> {
   const env = cliEnv();
   const proc = Bun.spawn([Bun.which("opencode", { PATH: env.PATH }) ?? "opencode", "export", id], {
-    cwd: REPO_ROOT, env, stdin: "ignore", stdout: "pipe", stderr: "ignore", detached: process.platform !== "win32",
+    cwd: REPO_ROOT, env, stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true, detached: process.platform !== "win32",
   });
   const timer = setTimeout(() => endTree(proc.pid), 60_000);
   const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
@@ -339,7 +339,7 @@ export const runnerFor =(runtime: Runtime): Runner => (runtime === "claude" ? cl
 // posting text; exit 2 means the gate did not run, which fails the run.
 export const postingGuard: Gate = (text, out) => {
   const proc = spawnSync(PYTHON, ["tools/posting_guard.py", "--text", "--json", "--out", out], {
-    cwd: REPO_ROOT, input: text, encoding: "utf8", env: { ...process.env, PYTHONIOENCODING: "utf-8" },
+    cwd: REPO_ROOT, input: text, encoding: "utf8", windowsHide: true, env: { ...process.env, PYTHONIOENCODING: "utf-8" },
   });
   if (proc.status === 0) return { verdict: proc.stdout.split("\n")[0]!.trim() };
   if (proc.status === 1) return null;

@@ -40,6 +40,7 @@ export function fakeWeb(site: Record<string, FakePage>) {
       if (!page) return { status: 404, finalUrl: url, html: "<html>Not found</html>" };
       return { status: page.status ?? 200, finalUrl: url, html: page.plain ?? SHELL };
     },
+    daemonPid: () => null,
   };
   return { runner, fetched, opened, sessions };
 }

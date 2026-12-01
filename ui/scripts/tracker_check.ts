@@ -18,7 +18,7 @@ const UI_DIR = join(import.meta.dir, "..");
 const { values } = parseArgs({ options: { session: { type: "string", default: "tracker" }, "skip-build": { type: "boolean", default: false } } });
 
 if (!values["skip-build"]) {
-  const build = Bun.spawnSync([process.execPath, "run", "build"], { cwd: UI_DIR, stdout: "inherit", stderr: "inherit" });
+  const build = Bun.spawnSync([process.execPath, "run", "build"], { cwd: UI_DIR, stdout: "inherit", stderr: "inherit", windowsHide: true });
   if (build.exitCode !== 0) process.exit(1);
 }
 

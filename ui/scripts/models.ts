@@ -47,7 +47,7 @@ export function parseClaudeHelp(text: string): ModelOption[] {
 
 // Bun.spawnSync, not node's: node refuses to start the .cmd shim npm installs opencode as on Windows.
 function cli(cmd: string[]): string {
-  const out = Bun.spawnSync([Bun.which(cmd[0]!) ?? cmd[0]!, ...cmd.slice(1)], { timeout: 120_000 });
+  const out = Bun.spawnSync([Bun.which(cmd[0]!) ?? cmd[0]!, ...cmd.slice(1)], { timeout: 120_000, windowsHide: true });
   if (out.exitCode !== 0) throw new Error(`${cmd.join(" ")} failed: ${(out.stderr.toString() || `exit ${out.exitCode}`).trim().slice(0, 300)}`);
   return out.stdout.toString();
 }
@@ -61,7 +61,7 @@ export function listModels(runtime: Runtime): ModelOption[] {
 export async function listModelsLive(runtime: Runtime): Promise<ModelOption[] | null> {
   if (!isInstalled(runtime)) return null;
   const cmd = runtime === "claude" ? ["claude", "--help"] : ["opencode", "models", "--verbose"];
-  const proc = Bun.spawn([Bun.which(cmd[0]!) ?? cmd[0]!, ...cmd.slice(1)], { stdout: "pipe", stderr: "pipe", timeout: 120_000 });
+  const proc = Bun.spawn([Bun.which(cmd[0]!) ?? cmd[0]!, ...cmd.slice(1)], { stdout: "pipe", stderr: "pipe", timeout: 120_000, windowsHide: true });
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   if (code !== 0) throw new Error(`${cmd.join(" ")} failed: ${(err || `exit ${code}`).trim().slice(0, 300)}`);
   return runtime === "claude" ? parseClaudeHelp(out) : parseOpencodeModels(out);

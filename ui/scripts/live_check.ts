@@ -32,7 +32,7 @@ const runs = Number(values.runs);
 if (!(Number.isInteger(runs) && runs > 0)) throw new Error("--runs must be a whole number above 0");
 
 if (!values["skip-build"]) {
-  const build = Bun.spawnSync([process.execPath, "run", "build"], { cwd: UI_DIR, stdout: "inherit", stderr: "inherit" });
+  const build = Bun.spawnSync([process.execPath, "run", "build"], { cwd: UI_DIR, stdout: "inherit", stderr: "inherit", windowsHide: true });
   if (build.exitCode !== 0) process.exit(1);
 }
 
@@ -62,7 +62,7 @@ try {
 
   for (const [i, id] of ids.entries()) {
     const left = runs - i - 1;
-    const cli = Bun.spawnSync([process.execPath, join(UI_DIR, "scripts", "tracker_write.ts"), "--job", id, "--status", "drafted", "--repo", server.ws.repo, "--db", server.ws.db]);
+    const cli = Bun.spawnSync([process.execPath, join(UI_DIR, "scripts", "tracker_write.ts"), "--job", id, "--status", "drafted", "--repo", server.ws.repo, "--db", server.ws.db], { windowsHide: true });
     if (cli.exitCode !== 0) throw new Error(`tracker_write failed: ${cli.stderr.toString()}`);
     const wrote = statSync(join(server.ws.repo, "job_search_tracker.csv")).mtimeMs;
     // The count comes from the DB, which the CLI commits after the CSV.

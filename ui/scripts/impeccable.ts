@@ -34,7 +34,7 @@ type Scan = { header: string; findings: Finding[]; error?: string };
 const npx = process.platform === "win32" ? "npx.cmd" : "npx";
 
 async function impeccable(cwd: string, args: string[]) {
-  const proc = Bun.spawn([npx, "-y", IMPECCABLE, ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn([npx, "-y", IMPECCABLE, ...args], { cwd, stdout: "pipe", stderr: "pipe", windowsHide: true });
   const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
   return { code: await proc.exited, stdout, stderr };
 }
@@ -108,7 +108,7 @@ async function scan(header: string, run: () => Promise<Finding[]>): Promise<Scan
 if (import.meta.main) {
   const uiDir = join(import.meta.dir, "..");
   if (!process.argv.includes("--skip-build")) {
-    const build = Bun.spawnSync([process.execPath, "run", "build"], { cwd: uiDir, stdout: "inherit", stderr: "inherit" });
+    const build = Bun.spawnSync([process.execPath, "run", "build"], { cwd: uiDir, stdout: "inherit", stderr: "inherit", windowsHide: true });
     if (build.exitCode !== 0) process.exit(1);
   }
   const cwd = mkdtempSync(join(tmpdir(), "impeccable-"));

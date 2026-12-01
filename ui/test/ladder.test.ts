@@ -13,31 +13,60 @@ const CF_CHALLENGE = `<html><head><title>Just a moment...</title></head><body><s
 const SHELL = `<html><body><div id="root"></div><script src="/app.js"></script></body></html>`;
 
 // landed: the URL `open` reports it navigated to (default: the URL it was given).
-// relaunched: agent-browser restarted the browser on the command after `open`.
+// relaunched: the command after `open` could not reach the daemon, so agent-browser launched a new daemon and
+// browser and left the old pair running (what it does on a failed loopback connect).
+// close: "unreachable" reports closed and forgets the daemon without ending it, as agent-browser does when it
+// cannot connect; "timeout" never answers.
 type Script = {
   plain: Page | Error;
   browser?: Partial<Record<"headless" | "visible", Page>>;
   robots?: number;
   landed?: string;
   relaunched?: boolean;
+  close?: "ok" | "unreachable" | "timeout";
 };
+
+// A daemon of some other agent-browser session on the same machine.
+const OTHER_DAEMON = 9001;
 
 function fakeRunner(s: Script) {
   const calls: string[][] = [];
   const headers: Record<string, string>[] = [];
   const ok = (data: object): Proc => ({ code: 0, stdout: JSON.stringify({ success: true, data, error: null }), stderr: "" });
   let mode: "headless" | "visible" = "headless";
+  // The agent-browser daemons running, each with its browser, and the one the session's pid file names.
+  const running = new Set([OTHER_DAEMON]);
+  let pidFile: number | null = null;
+  let nextPid = 4101;
+  const launch = () => {
+    pidFile = nextPid++;
+    running.add(pidFile);
+  };
   const runner: Runner = {
     async exec(cmd) {
       calls.push(cmd);
       if (cmd[0] === "python" || cmd[0] === "python3") {
         return { code: s.robots ?? 0, stdout: s.robots ? "DISALLOWED for * - do not retry" : "ALLOWED", stderr: "" };
       }
+      if (cmd[0] !== "agent-browser") {
+        for (const pid of running) if (new RegExp(`\\b${pid}\\b`).test(cmd.join(" "))) running.delete(pid);
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      if (cmd.includes("close")) {
+        if (s.close === "timeout") return { code: -1, stdout: "", stderr: "timed out" };
+        if (s.close !== "unreachable" && pidFile !== null) running.delete(pidFile);
+        pidFile = null;
+        return ok({ closed: true });
+      }
+      if (pidFile === null) launch();
       if (cmd.includes("open")) {
         mode = cmd.includes("--headed") ? "visible" : "headless";
         return ok({ url: s.landed ?? cmd.at(-1) });
       }
-      if (cmd.includes("wait") && s.relaunched) return ok({ lifecycle: { launched: true, relaunchedBrowser: true } });
+      if (cmd.includes("wait") && s.relaunched) {
+        launch();
+        return ok({ lifecycle: { launched: true, relaunchedBrowser: true } });
+      }
       if (cmd.includes("eval")) {
         const page = s.browser?.[mode];
         if (!page) return { code: 1, stdout: JSON.stringify({ success: false, error: "net::ERR_TIMED_OUT" }), stderr: "" };
@@ -50,9 +79,10 @@ function fakeRunner(s: Script) {
       if (s.plain instanceof Error) throw s.plain;
       return s.plain;
     },
+    daemonPid: () => pidFile,
   };
   const browserOpens = () => calls.filter((c) => c[0] === "agent-browser" && c.includes("open"));
-  return { runner, calls, headers, browserOpens };
+  return { runner, calls, headers, browserOpens, running };
 }
 
 const page = (html: string, status: number | null = 200): Page => ({ status, finalUrl: URL_, html });
@@ -142,6 +172,30 @@ describe("climb", () => {
   test("a browser that restarted after open is an error, even on the right site", async () => {
     const f = fakeRunner({ plain: page(SHELL), browser: { visible: page(LISTING) }, relaunched: true });
     expect(await climb(URL_, { maxRung: "visible", runner: f.runner, profileDir: "C:/p" })).toMatchObject({ kind: "error", rung: "visible" });
+  });
+
+  // Each case leaves only the other session's daemon running. The visible rung matters most: a browser left on the
+  // persistent profile holds its lock, and every later visible page fails until that browser ends.
+  test.each([
+    ["a read that ends normally", {}],
+    ["a daemon replaced mid-page", { relaunched: true }],
+    ["a close that cannot reach its daemon", { close: "unreachable" }],
+    ["a close that times out", { close: "timeout" }],
+    ["a daemon replaced mid-page and a close that cannot reach the new one", { relaunched: true, close: "unreachable" }],
+  ] as const)("%s leaves no browser of the ladder running", async (_name, script) => {
+    for (const maxRung of ["headless", "visible"] as const) {
+      const f = fakeRunner({ plain: page(SHELL), browser: { headless: page(SHELL), visible: page(LISTING) }, ...script });
+      await climb(URL_, { maxRung, runner: f.runner, profileDir: "C:/p" });
+      expect([...f.running]).toEqual([OTHER_DAEMON]);
+    }
+  });
+
+  test("every browser command tells its daemon to end itself when left idle", async () => {
+    const f = fakeRunner({ plain: page(SHELL), browser: { headless: page(SHELL), visible: page(LISTING) } });
+    await climb(URL_, { maxRung: "visible", runner: f.runner, profileDir: "C:/p" });
+    const commands = f.calls.filter((c) => c[0] === "agent-browser" && !c.includes("close"));
+    expect(commands).toHaveLength(6);
+    for (const c of commands) expect(c).toContain("--idle-timeout");
   });
 
   test.each([
