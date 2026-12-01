@@ -10,7 +10,7 @@ const PEAK = RAMP.indexOf("*");
 // How far the ink reaches from its corner, as a share of the field's width and of its height.
 const REACH = 0.4;
 // Rows over which the ink comes in under its top edge, so the field has no hard line of its own.
-const RAMP_IN = 8;
+const RAMP_IN = 5;
 
 // How much ink a cell gets, 0 to 1: a slow wave field, strongest just under the top inline-end corner and gone by
 // REACH of the way across and down, so it reads as a fade from the corner and never as a shape of its own. `x` and `y`
@@ -23,7 +23,12 @@ export function inkAt(x: number, y: number, w: number, h: number, rtl: boolean, 
     0.25 * Math.sin(x * 0.09 + Math.sin(y * 0.07) * 2.2) +
     0.15 * Math.sin(y * 0.13 - x * 0.04) +
     0.1 * Math.sin((x + y) * 0.05 + Math.cos(x * 0.03) * 1.5);
-  const fromCorner = Math.hypot((rtl ? x : w - x) / w, (y - top) / h) / REACH;
+  // Across, gone by REACH of the width; down, gone by REACH of the whole field's height counted from its top, so the
+  // rows the bar keeps clear come out of the reach rather than pushing the ink further down the page. One row less,
+  // so the last glyph's own height stays above the line too.
+  const down = REACH * h - top - 1;
+  if (down <= 0) return 0;
+  const fromCorner = Math.hypot((rtl ? x : w - x) / (w * REACH), (y - top) / down);
   // Eased, so the tail thins out gradually instead of ending on a step.
   const near = Math.max(0, 1 - fromCorner) ** 1.6;
   const comeIn = Math.min(1, (y - top + 1) / RAMP_IN);
@@ -38,10 +43,11 @@ function noise(x: number, y: number): number {
 }
 
 // The character a cell shows: the ink quantised to the ramp with a little per-cell noise, so neighbouring cells of
-// nearly the same ink do not all round to one character and line up as bands.
+// nearly the same ink do not all round to one character and line up as bands. Some cells stay empty, more where the
+// ink is thin, so a row of `-` and `=` never joins into a ruled line (taste review: "===---" runs read as bands).
 export function charAt(x: number, y: number, w: number, h: number, rtl: boolean, top = 0): string {
   const ink = inkAt(x, y, w, h, rtl, top);
-  if (ink <= 0) return " ";
+  if (ink <= 0 || noise(x + 7919, 3 * y + 104729) > 0.5 + 0.4 * ink) return " ";
   const level = Math.floor(ink * RAMP.length + (noise(x, y) - 0.5) * 2.2);
   return RAMP[Math.max(0, Math.min(PEAK, level))]!;
 }
@@ -80,7 +86,7 @@ export function NoiseArt() {
         el.dataset.clear = String(top * CELL.height);
         for (let y = 0; y < rows; y++) {
           for (let x = 0; x < cols; x++) {
-            const char = charAt(x, y, cols, rows, rtl, top);
+            const char = charAt(x, y, cols, height / CELL.height, rtl, top);
             if (char !== " ") ctx.fillText(char, (x + 0.5) * CELL.width, (y + 0.5) * CELL.height);
           }
         }
