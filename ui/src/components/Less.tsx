@@ -336,7 +336,7 @@ function Said({ rule, muted = false }: { rule: Rule; muted?: boolean }) {
   const count = useCount();
   return (
     <div data-row className="flex min-w-0 flex-1 flex-col gap-0.5">
-      <p id={`rule-${rule.id}`} className={`text-body font-medium break-words ${muted ? "text-text-muted" : "text-text"}`}>
+      <p id={`rule-${rule.id}`} className={`text-body font-medium text-pretty break-words ${muted ? "text-text-muted" : "text-text"}`}>
         <bdi>{rule.phrase}</bdi>
       </p>
       <p className="text-meta text-text-muted">{count("less.source", rule.source.jobIds.length)}</p>
