@@ -9,7 +9,8 @@ const ROW = "flex min-h-18 items-center gap-3.5 border-border px-4 py-3 not-last
 
 // What an empty screen says and offers, on the page itself rather than in a card: a measured block just under the
 // title, on its leading edge, saying what this place is, then its next step as a button.
-export function Empty({ title, body, children }: { title: string; body?: string; children: ReactNode }) {
+// A state that is only waiting (a check under way) has no next step to offer, so its children are optional.
+export function Empty({ title, body, children }: { title: string; body?: string; children?: ReactNode }) {
   return (
     <section aria-labelledby="empty-title" className="flex w-full max-w-140 flex-col items-start gap-5 px-1">
       <div className="flex flex-col gap-1.5">
@@ -18,7 +19,7 @@ export function Empty({ title, body, children }: { title: string; body?: string;
         </h2>
         {body && <p className="text-pretty text-text-muted">{body}</p>}
       </div>
-      <div className="flex flex-wrap items-center gap-3">{children}</div>
+      {children && <div className="flex flex-wrap items-center gap-3">{children}</div>}
     </section>
   );
 }

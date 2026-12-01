@@ -340,7 +340,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       await evalJson(ab, SETTLED_JS);
       const unchosen = await evalJson<{ state: string | null }>(ab, SCORING_JS);
       const offers = await evalJson<boolean>(ab, `JSON.stringify(!!document.querySelector("[data-slot=scoring-status] [data-action=choose-ai]"))`);
-      if (unchosen.state !== "not_chosen" || !offers) problems.push({ where: notChosen, rule: "scoring-not-chosen", detail: `gave ${JSON.stringify(unchosen)}; expected not_chosen with a Choose an AI button` });
+      if (unchosen.state !== "not_chosen" || !offers) problems.push({ where: notChosen, rule: "scoring-not-chosen", detail: `gave ${JSON.stringify(unchosen)}; expected not_chosen with a Set up scoring button` });
       problems.push(...(await checkPage(ab, notChosen)));
       await ab("screenshot", join(SHOTS_DIR, `${notChosen}.png`));
       shots++;

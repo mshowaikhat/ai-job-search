@@ -38,7 +38,7 @@ export function ScoringLine({ scoring }: { scoring: Status["scoring"] }) {
   const view = scoringView(scoring);
   if (view.kind === "none") return null;
   const n = (count: number) => formatNumber(count, lang);
-  const counted = (key: "scoring.running" | "scoring.waiting" | "scoring.start", count: number) =>
+  const counted = (key: "scoring.running" | "scoring.start", count: number) =>
     t(`${key}.${pluralForm(count, lang)}`).replace("{n}", n(count));
   const score = (label: string) => (
     <Button data-row data-action="score" onClick={() => act(startScoring)} pendingAnnouncement={t("action.pending")} className={OUTLINE}>
@@ -46,7 +46,7 @@ export function ScoringLine({ scoring }: { scoring: Status["scoring"] }) {
     </Button>
   );
 
-  let line: ReactNode;
+  let line: ReactNode = null;
   let action: ReactNode = null;
   let tone = "text-text";
   // What a screen reader hears: one sentence per state, not every "read N of M" tick.
@@ -64,14 +64,11 @@ export function ScoringLine({ scoring }: { scoring: Status["scoring"] }) {
         </>
       );
       break;
+    // Waiting, or with nothing set up to score, the one button says it all; a line beside it would say it twice.
     case "not_chosen":
-      said = t("scoring.notChosen");
-      line = <span>{said}</span>;
       action = <ChooseAi label={t("scoring.choose")} />;
       break;
     case "waiting":
-      said = counted("scoring.waiting", view.jobs);
-      line = <span className="text-text-muted">{said}</span>;
       action = score(counted("scoring.start", view.jobs));
       break;
     case "problem":
@@ -91,9 +88,7 @@ export function ScoringLine({ scoring }: { scoring: Status["scoring"] }) {
       <span aria-live="polite" className="sr-only">
         {said}
       </span>
-      <p className={`flex min-h-11 flex-wrap items-center gap-x-2.5 text-body ${tone}`}>
-        {line}
-      </p>
+      {line && <p className={`flex min-h-11 flex-wrap items-center gap-x-2.5 text-body ${tone}`}>{line}</p>}
       {action}
     </div>
   );

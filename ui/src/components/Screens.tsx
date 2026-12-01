@@ -7,7 +7,7 @@ import type { ScreenId } from "../screens.ts";
 import { PRIMARY } from "./actions.ts";
 import { CompaniesBody } from "./Companies.tsx";
 import { InboxList, SkeletonJobs } from "./Inbox.tsx";
-import { hasNoSources, RefreshButton } from "./Refresh.tsx";
+import { hasNoSources, isRunning, RefreshButton } from "./Refresh.tsx";
 import { Empty, GROUP, Loading, Unreachable } from "./states.tsx";
 
 export type Go = (event: MouseEvent<HTMLAnchorElement>, to: string) => void;
@@ -43,8 +43,11 @@ function InboxBody({ status, pending, failed, retry, go }: Props) {
       </Empty>
     );
   }
-  // Before the first check, checking is the next step. After one, an empty Inbox means the net is too small.
-  const empty = (
+  // While a check runs, nothing new may still be on its way, so the Inbox says it is looking. Before the first check,
+  // checking is the next step. After one, an empty Inbox means the net is too small.
+  const empty = isRunning(status) ? (
+    <Empty title={t("inbox.checking.title")} body={t("inbox.checking.body")} />
+  ) : (
     <Empty title={t("inbox.empty.title")} body={t("inbox.empty.body")}>
       {status !== null && !status.lastRun ? (
         <RefreshButton look="primary" />

@@ -161,6 +161,7 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
 
   const { fresh, earlier } = groups(jobs);
   const focusable = selected?.id ?? jobs[0]?.id;
+  const someScored = jobs.some((j) => j.score);
   const rows = (list: InboxJob[]) =>
     list.map((job) => (
       <JobRow
@@ -168,6 +169,7 @@ function Triaging({ jobs, status }: { jobs: InboxJob[]; status: Status }) {
         job={job}
         selected={job.id === selected?.id}
         focusable={job.id === focusable}
+        marksUnscored={someScored}
         onOpen={() => select(job.id)}
       />
     ));
@@ -246,8 +248,9 @@ function pay(job: InboxJob, t: (key: MessageKey) => string, lang: "en" | "ar"): 
 }
 
 // One job: the title, then who and where, then when and the pay, and its band word at the inline end. A job not
-// opened yet carries a dot and a heavier title.
-function JobRow({ job, selected, focusable, onOpen }: { job: InboxJob; selected: boolean; focusable: boolean; onOpen: () => void }) {
+// opened yet carries the gold dot. "Not scored yet" shows only where it tells this row from scored ones
+// (`marksUnscored`); when no row is scored, saying it on every row is noise.
+function JobRow({ job, selected, focusable, marksUnscored, onOpen }: { job: InboxJob; selected: boolean; focusable: boolean; marksUnscored: boolean; onOpen: () => void }) {
   const { t, lang } = useLang();
   const band = job.score?.band;
   const salary = pay(job, t, lang);
@@ -296,7 +299,7 @@ function JobRow({ job, selected, focusable, onOpen }: { job: InboxJob; selected:
         {band ? (
           <span className={`${BAND_PLACE} font-medium ${BAND_TONE[band]}`}>{t(`inbox.band.${band}`)}</span>
         ) : (
-          <span data-slot="not-scored" className={`${BAND_PLACE} text-text-muted`}>{t("inbox.notScored")}</span>
+          marksUnscored && <span data-slot="not-scored" className={`${BAND_PLACE} text-text-muted`}>{t("inbox.notScored")}</span>
         )}
       </button>
     </li>

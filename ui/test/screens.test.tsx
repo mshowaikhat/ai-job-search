@@ -184,9 +184,28 @@ for (const lang of ["en", "ar"] as const) {
       const jobs: InboxJob[] = [{ id: "a", title: "Data Analyst", company: null, location: null, remote: null, postedAt: null, firstSeen: new Date().toISOString(),
         url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: false, score: null, labels: [] }];
       const html = render("inbox", lang, status({ newJobs: 1, scoring: { chosen: false, waiting: 1, run: null } }), undefined, jobs);
-      expect(html).toContain(m["scoring.notChosen"]);
+      expect(html).toContain(m["scoring.choose"]);
       expect(html).toContain('data-action="choose-ai"');
       expect(html).not.toContain('data-action="score"');
+      // One button, said once, in words an everyday user knows.
+      expect(html.split(m["scoring.choose"])).toHaveLength(2);
+      if (lang === "en") expect(m["scoring.choose"]).not.toMatch(/\bAI\b/);
+    });
+
+    test("jobs waiting for a score get one Score button, and no row says it is not scored while none are", () => {
+      const jobs: InboxJob[] = ["a", "b"].map((id) => ({ id, title: `Job ${id}`, company: null, location: null, remote: null, postedAt: null, firstSeen: new Date().toISOString(),
+        url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: true, score: null, labels: [] }));
+      const html = render("inbox", lang, status({ newJobs: 2, scoring: { chosen: true, waiting: 2, run: null } }), undefined, jobs);
+      const button = m[`scoring.start.${pluralForm(2, lang)}`].replace("{n}", "2");
+      expect(html.split(button)).toHaveLength(2);
+      expect(html).not.toContain('data-slot="not-scored"');
+    });
+
+    test("while a check runs, an empty Inbox says it is checking, not that there is nothing", () => {
+      const running = status({ lastRun: { at: new Date().toISOString(), ok: true }, refresh: { id: 1, startedAt: new Date().toISOString(), finished: null, sources: [] } as never });
+      const html = render("inbox", lang, running);
+      expect(html).toContain(m["inbox.checking.title"]);
+      expect(html).not.toContain(m["inbox.empty.title"]);
     });
 
     test("Inbox points to Companies when nothing is followed and LinkedIn is off", () => {
