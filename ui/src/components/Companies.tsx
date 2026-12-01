@@ -90,7 +90,7 @@ export function CompaniesBody({ status }: { status: Status | null }) {
             <span aria-hidden="true" className="late-appear flex min-h-12 items-center gap-6 px-1">
               <span className="h-5 w-32 rounded-full bg-fill" />
               <span className="h-3 w-64 rounded-full bg-fill" />
-              <span className="ms-auto h-11 w-36 rounded-control bg-fill" />
+              <span className="ms-auto h-10 w-36 rounded-control bg-fill" />
             </span>
             <SkeletonCards count={3} />
           </div>
@@ -308,7 +308,7 @@ function CompanyMenu({ company: c, onChangeLink }: { company: Followed; onChange
 
 // The item under the pointer or the keyboard is inverted, as a system menu marks it, so it reads on any material.
 export const MENU_ITEM =
-  "flex min-h-11 cursor-default items-center rounded-control px-3 text-body outline-none data-highlighted:bg-accent-solid data-highlighted:text-on-accent forced-colors:data-highlighted:outline-2";
+  "flex min-h-10 cursor-default items-center rounded-control px-3 text-body outline-none data-highlighted:bg-accent-solid data-highlighted:text-on-accent forced-colors:data-highlighted:outline-2";
 
 // A company's careers link, to fix or change. Saving reads the company from the new link at once.
 function LinkDialog({ company: c, open, onOpenChange }: { company: Followed; open: boolean; onOpenChange: (open: boolean) => void }) {

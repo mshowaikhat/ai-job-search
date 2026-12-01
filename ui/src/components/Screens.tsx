@@ -87,7 +87,7 @@ const LANGUAGES = (["en", "ar"] as const).map((value) => ({ value, label: <span 
 // GlassTabs sizes its items for dense UIs, sets them semibold (DESIGN keeps semibold for two things), greys its labels below 4.5:1 on the fill and adds its own focus ring;
 // these give 44px targets that grow with the text, body-size text, role-token colours and the app's focus outline.
 const TABS =
-  "!bg-fill max-w-full [&_[role=radio]]:!h-auto [&_[role=radio]]:min-h-11 [&_[role=radio]]:min-w-0 [&_[role=radio]]:!px-4.5 [&_[role=radio]]:!text-body [&_[role=radio]]:!font-medium [&_[role=radio]]:!whitespace-normal [&_[role=radio]]:focus-visible:!ring-0 [&_[aria-checked=false]]:!text-text-muted [&_[aria-checked=true]]:!text-text";
+  "!bg-fill max-w-full [&_[role=radio]]:!h-auto [&_[role=radio]]:min-h-10 [&_[role=radio]]:min-w-0 [&_[role=radio]]:!px-4.5 [&_[role=radio]]:!text-body [&_[role=radio]]:!font-medium [&_[role=radio]]:!whitespace-normal [&_[role=radio]]:focus-visible:!ring-0 [&_[aria-checked=false]]:!text-text-muted [&_[aria-checked=true]]:!text-text";
 
 // When the scheduled check runs next, as words; null while the server has not said.
 function nextCheck(status: Status | null, t: (key: MessageKey) => string, lang: Lang): string | null {

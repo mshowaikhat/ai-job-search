@@ -88,7 +88,7 @@ export function ScoringLine({ scoring }: { scoring: Status["scoring"] }) {
       <span aria-live="polite" className="sr-only">
         {said}
       </span>
-      {line && <p className={`flex min-h-11 flex-wrap items-center gap-x-2.5 text-body ${tone}`}>{line}</p>}
+      {line && <p className={`flex min-h-10 flex-wrap items-center gap-x-2.5 text-body ${tone}`}>{line}</p>}
       {action}
     </div>
   );

@@ -27,6 +27,7 @@ test.skipIf(!hasBrowser)(
       "arabic-line-height",
       "row-fixed-height",
       "small-target",
+      "tall-control",
       "small-text",
       "body-text-size",
       "horizontal-scroll",

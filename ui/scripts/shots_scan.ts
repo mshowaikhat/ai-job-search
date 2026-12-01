@@ -7,6 +7,7 @@ export type ScanRule =
   | "arabic-line-height"
   | "row-fixed-height"
   | "small-target"
+  | "tall-control"
   | "small-text"
   | "body-text-size"
   | "horizontal-scroll"
@@ -72,7 +73,18 @@ export function scanPage(): ScanProblem[] {
   for (const el of Array.from(document.querySelectorAll(INTERACTIVE))) {
     if (!visible(el) || (el.closest("[aria-hidden='true']") && el.getAttribute("tabindex") === "-1")) continue;
     const box = el.getBoundingClientRect();
-    if (box.width < 44 || box.height < 44) add("small-target", `${describe(el)} is ${Math.round(box.width)}x${Math.round(box.height)}px`);
+    // WCAG 2.2 AA target size; 44px was a touch rule and this app runs on desktops only (DESIGN, 2026-12-01).
+    if (box.width < 24 || box.height < 24) add("small-target", `${describe(el)} is ${Math.round(box.width)}x${Math.round(box.height)}px`);
+  }
+
+  // DESIGN: desktop controls are 36 to 40px tall. The floating bar keeps its capsules, and rows and board cards are
+  // content that happens to be pressable, not controls.
+  const CONTROL = "button, [role=button], input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select";
+  const NOT_CONTROL = "[data-surface=bar], [data-row-button], [data-slot=board-card], [role=separator], [aria-hidden='true']";
+  for (const el of Array.from(document.querySelectorAll(CONTROL))) {
+    if (!visible(el) || el.closest(NOT_CONTROL)) continue;
+    const h = el.getBoundingClientRect().height;
+    if (h > 40.5) add("tall-control", `${describe(el)} is ${Math.round(h)}px tall; desktop controls are 36 to 40px`);
   }
 
   for (const el of Array.from(document.querySelectorAll<HTMLElement>("[data-row]"))) {

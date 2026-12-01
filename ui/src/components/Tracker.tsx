@@ -388,8 +388,8 @@ function EndDialog({ asking, onDone, onCancel }: { asking: Asking | null; onDone
         )}
         <RadioGroup<Ending> value={value} onValueChange={(v) => v && setPicked(v)} aria-label={t("tracker.end.title")} className="flex flex-col">
           {ENDINGS.map((e) => (
-            <label key={e} id={`${head}-${e}`} className="flex min-h-12 cursor-pointer items-center gap-3 rounded-control px-1 text-body">
-              <Radio value={e} aria-labelledby={`${head}-${e}`} className="group -ms-2.5 inline-flex size-11 shrink-0 items-center justify-center rounded-full">
+            <label key={e} id={`${head}-${e}`} className="flex min-h-10 cursor-pointer items-center gap-3 rounded-control px-1 text-body">
+              <Radio value={e} aria-labelledby={`${head}-${e}`} className="group -ms-2.5 inline-flex size-10 shrink-0 items-center justify-center rounded-full">
                 <span className="inline-flex size-5.5 items-center justify-center rounded-full border-2 border-border-strong group-data-checked:border-accent-solid">
                   <RadioIndicator className="size-2.5 rounded-full bg-accent-solid" />
                 </span>

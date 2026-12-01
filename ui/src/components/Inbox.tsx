@@ -416,10 +416,10 @@ function JobDetail({ job, alone = false, onSave, onSkip }: { job: InboxJob; alon
         <button type="button" data-row data-action="save" onClick={onSave} className={PRIMARY}>
           {t("inbox.save")}
         </button>
-        <button type="button" data-row data-action="skip" onClick={onSkip} className={`${OUTLINE} min-h-12 px-5`}>
+        <button type="button" data-row data-action="skip" onClick={onSkip} className={`${OUTLINE} px-5`}>
           {t("inbox.skip")}
         </button>
-        <a href={job.url} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-control px-2 text-body font-medium text-text underline-offset-4 hover:underline">
+        <a href={job.url} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-control px-2 text-body font-medium text-text underline-offset-4 hover:underline">
           {t("inbox.openPosting")}
           <Icon name="external" size={18} />
           <span className="sr-only">({t("inbox.newTab")})</span>
@@ -509,7 +509,7 @@ function SkipSheet({ job, onSkip, onKeep, finalFocus }: {
               <label key={r} className="inline-flex">
                 <Checkbox
                   value={r}
-                  className="group/chip inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full bg-fill ps-3 pe-4 text-body font-medium pressable hover:bg-fill-hover data-checked:bg-accent-solid data-checked:text-on-accent forced-colors:border forced-colors:data-checked:outline-2"
+                  className="group/chip inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-full bg-fill ps-3 pe-4 text-body font-medium pressable hover:bg-fill-hover data-checked:bg-accent-solid data-checked:text-on-accent forced-colors:border forced-colors:data-checked:outline-2"
                 >
                   {/* A plus that turns to a check, so a chip keeps its width when it is picked. */}
                   <span className="inline-flex group-data-checked/chip:hidden">
@@ -634,8 +634,8 @@ export function SkeletonJobs({ status = null }: { status?: Status | null }) {
             </span>
             <span className={`h-6 w-28 ${BONE}`} />
             <span className="flex gap-3">
-              <span className="h-12 w-24 rounded-control bg-fill" />
-              <span className="h-12 w-28 rounded-control bg-fill" />
+              <span className="h-10 w-24 rounded-control bg-fill" />
+              <span className="h-10 w-28 rounded-control bg-fill" />
             </span>
             <span className="flex flex-col gap-2.5 border-y border-border py-4">
               <span className={`h-3.5 w-20 ${BONE}`} />

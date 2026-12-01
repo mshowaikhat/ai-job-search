@@ -352,7 +352,7 @@ function SourceList({ view, onAgain }: { view: RefreshView; onAgain: () => void 
       )}
       {(view.kind === "idle" || view.kind === "unknown") && (
         <div className="shrink-0 border-t border-border p-3">
-          <Button data-action="refresh-again" onClick={async () => onAgain()} className={`${PRIMARY} min-h-11 w-full`}>
+          <Button data-action="refresh-again" onClick={async () => onAgain()} className={`${PRIMARY} w-full`}>
             {t("refresh.again")}
           </Button>
         </div>
