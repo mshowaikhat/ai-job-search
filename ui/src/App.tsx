@@ -20,8 +20,9 @@ import { SCREENS, screenForPath, type Screen, type ScreenId } from "./screens.ts
 const TAB =
   "relative flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-full px-1 text-meta font-semibold text-text pressable border border-transparent hover:bg-hover aria-[current=page]:bg-accent-soft aria-[current=page]:text-accent-text md:min-h-12 md:min-w-12 md:flex-row md:gap-2.5 md:text-body md:font-medium md:aria-[current=page]:font-semibold forced-colors:aria-[current=page]:outline-2 forced-colors:aria-[current=page]:outline-[Highlight]";
 // From md up a link shows its label where the bar has room for it, and is a round icon button where it has not.
-const LABELLED = { always: "md:px-4.5", lg: "md:px-3 lg:px-4.5", "2xl": "md:px-3 2xl:px-4.5" };
-const LABEL = { always: "", lg: "md:max-lg:sr-only", "2xl": "md:max-2xl:sr-only" };
+// Settings gives up its word below 100rem with Refresh, so the last and next check keep one line in the bar.
+const LABELLED = { always: "md:px-4.5", lg: "md:px-3 lg:px-4.5", wide: "md:px-3 min-[100rem]:px-4.5" };
+const LABEL = { always: "", lg: "md:max-lg:sr-only", wide: "md:max-[100rem]:sr-only" };
 
 const TABS = SCREENS.filter((s) => s.phone === "tab");
 const SETTINGS = SCREENS.find((s) => s.phone === "top")!;
@@ -86,7 +87,8 @@ export function App() {
       <a href={s.path} data-row aria-current={current ? "page" : undefined} onClick={(e) => go(e, s.path)} className={`${TAB} ${LABELLED[shows]}`}>
         <span className="relative flex">
           <Icon name={s.icon} filled={current} size={24} />
-          {count && <span aria-hidden="true" className="absolute -end-1 -top-0.5 size-2.5 rounded-full bg-accent-text md:hidden" />}
+          {/* Past the glyph's top inline-end corner on both axes, so it never touches the outline. */}
+          {count && <span aria-hidden="true" data-slot="tab-badge" className="absolute -end-2.5 -top-1.5 size-2.5 rounded-full bg-accent-text md:hidden" />}
         </span>
         <span className={`max-[22.5em]:sr-only ${LABEL[shows]}`}>{t(`nav.${s.id}`)}</span>
         {count && (
@@ -108,7 +110,7 @@ export function App() {
         aria-label={t("nav.label")}
         data-surface="bar"
         data-edge={barOnTop ? "top" : "bottom"}
-        className="glass fixed inset-x-4 bottom-5 z-10 mb-[env(safe-area-inset-bottom)] rounded-full p-1 md:inset-x-6 md:top-4 md:bottom-auto md:mx-auto md:mb-0 md:max-w-348 md:px-2 md:py-0"
+        className="glass max-md:glass-tabbar fixed inset-x-4 bottom-5 z-10 mb-[env(safe-area-inset-bottom)] rounded-full p-1 md:inset-x-6 md:top-4 md:bottom-auto md:mx-auto md:mb-0 md:max-w-348 md:px-2 md:py-0"
       >
         <ul className="flex gap-0.5 md:min-h-16 md:items-center md:gap-1">
           {TABS.map((s) => (
@@ -119,14 +121,14 @@ export function App() {
           <li aria-hidden="true" className="flex-1 max-md:hidden" />
           <li className="flex min-w-0 items-center gap-1 max-md:hidden">
             <RefreshStatus status={status} failed={query.isError} className="hidden min-w-0 justify-end px-3 xl:flex" />
-            {checks && <RefreshButton look="bar" running={running} beside={adds && barOnTop} />}
+            {checks && <RefreshButton look="bar" running={running} />}
           </li>
           {adds && barOnTop && (
             <li className="max-md:hidden">
               <AddCompany look="bar" />
             </li>
           )}
-          <li className="max-md:hidden">{link(SETTINGS, "2xl")}</li>
+          <li className="max-md:hidden">{link(SETTINGS, "wide")}</li>
         </ul>
       </nav>
       <div data-surface="bar" data-progressive="top" aria-hidden="true" className="progressive-top pointer-events-none fixed inset-x-0 top-0 z-5 h-[calc(3rem+env(safe-area-inset-top))] md:h-28" />
@@ -160,7 +162,7 @@ export function App() {
 
         <ScreenBody id={screen.id} {...loaded} go={go} />
       </main>
-      <div data-surface="bar" data-progressive="bottom" aria-hidden="true" className="progressive-bottom pointer-events-none fixed inset-x-0 bottom-0 z-5 h-34 md:hidden" />
+      <div data-surface="bar" data-progressive="bottom" aria-hidden="true" className="progressive-bottom pointer-events-none fixed inset-x-0 bottom-0 z-5 h-20 md:hidden" />
 
       <ToastRegion toaster={toaster} side="bottom" align="end" className="toast-region">
         {(item) => (

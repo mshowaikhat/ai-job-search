@@ -118,6 +118,41 @@ body {
   }
 }
 
+/* The phone tab bar, as Liquid Glass draws one (liquidglass.onemorethink.dev, its CSS fallback): a thin tint, so rows
+   scrolling beneath show through blurred and saturated; a sheen and an inner light edge for the specular rim; and a
+   small ambient shadow instead of the bars' lift. Solid, as every glass surface, without transparency. */
+@utility glass-tabbar {
+  background:
+    linear-gradient(to bottom, var(--color-glass-sheen), transparent 60%),
+    var(--color-glass-tabbar);
+  -webkit-backdrop-filter: blur(8px) saturate(190%);
+  backdrop-filter: blur(8px) saturate(190%);
+  border: 1px solid var(--color-glass-rim);
+  box-shadow:
+    inset 0 1px 0 var(--color-glass-specular),
+    inset 0 -1px 0 var(--color-glass-rim),
+    var(--shadow-control);
+
+  @supports not (backdrop-filter: blur(1px)) {
+    background: var(--color-surface-raised);
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    background: var(--color-surface-raised);
+    border-color: var(--color-border);
+    box-shadow: var(--shadow-control);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  @media (forced-colors: active) {
+    background: Canvas;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border-color: CanvasText;
+  }
+}
+
 /* The CSS glass a round Liquid Glass control shows before its first WebGL frame and without WebGL2: the bars' tint and
    blur, their inner light edge, and one small ambient shadow close under it instead of the bars' lift. */
 @utility glass-control {
