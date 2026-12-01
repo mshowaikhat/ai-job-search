@@ -1,7 +1,7 @@
 // The Tracker board: every application in job_search_tracker.csv, in one column per stage, pipeline order from the
 // inline-start edge. A card moves by dragging it, by keyboard (board.ts), or from the menu a click opens; each move
 // writes the CSV row through the server. Applications quiet for 30 days say so in a line of text.
-import { useId, useMemo, useState, type MouseEvent } from "react";
+import { useId, useMemo, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TransferLists, TransferMessage } from "@ui-sdk/core";
 import { Button } from "@ui-sdk/react/button";
@@ -75,7 +75,7 @@ export function TrackerBody({ go }: { go: Go }) {
           {STAGES.map((s) => (
             <div key={s} className="flex flex-col gap-2.5">
               <ColumnHeading stage={s} count={0} />
-              <p className="flex min-h-24 items-center justify-center rounded-group border border-dashed border-border-strong px-4 text-center text-meta text-text-muted">
+              <p data-row className="flex min-h-24 items-center justify-center rounded-group border border-dashed border-border-strong px-4 text-center text-meta text-text-muted">
                 {t(`tracker.none.${s}`)}
               </p>
             </div>
@@ -98,6 +98,33 @@ function ColumnHeading({ stage, count, id }: { stage: Stage; count: number; id?:
 }
 
 type Asking = { app: Application; lists: TransferLists };
+
+// The release half of a drag (DESIGN §2, layout spring): when the pointer lets go, the card glides from where its copy
+// was to its place, instead of jumping there. Tracking stays 1:1 (createTransfer moves the copy); keyboard moves and
+// reduced motion land at once. A new press on a settling card stops the glide, so it can be caught.
+function settleOnRelease(event: ReactPointerEvent<HTMLDivElement>) {
+  const card = (event.target as Element).closest<HTMLElement>('[data-slot="board-card"]');
+  if (!card || event.pointerType === "touch" || event.button !== 0) return;
+  for (const a of card.getAnimations()) a.cancel();
+  const grabbed = card.getBoundingClientRect();
+  const offset = { x: event.clientX - grabbed.left, y: event.clientY - grabbed.top };
+  const key = card.dataset.key;
+  // Capture phase: this runs before the drag ends, while the card still says it was being dragged.
+  const up = (u: PointerEvent) => {
+    if (!card.hasAttribute("data-dragging") || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const from = { x: u.clientX - offset.x, y: u.clientY - offset.y };
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const placed = document.querySelector<HTMLElement>(`[data-slot="board-card"][data-key="${key}"]`);
+        if (!placed) return;
+        const to = placed.getBoundingClientRect();
+        const ease = getComputedStyle(document.documentElement).getPropertyValue("--ease-out").trim();
+        placed.animate([{ translate: `${from.x - to.left}px ${from.y - to.top}px`, scale: "1.02" }, { translate: "0 0", scale: "1" }], { duration: 350, easing: ease || "ease-out" });
+      }),
+    );
+  };
+  addEventListener("pointerup", up, { once: true, capture: true });
+}
 
 function Board({ apps }: { apps: readonly Application[] }) {
   const { t } = useLang();
@@ -158,6 +185,7 @@ function Board({ apps }: { apps: readonly Application[] }) {
         columnLabel={(s) => t(`tracker.stage.${s as Stage}`)}
         message={say}
         onPress={(key, el) => setMenu({ key, el })}
+        onPointerDownCapture={settleOnRelease}
         data-slot="board"
         className={BOARD}
       >
@@ -166,18 +194,18 @@ function Board({ apps }: { apps: readonly Application[] }) {
             <section key={s} aria-labelledby={`${id}-${s}`} className="flex min-w-0 flex-col gap-2.5">
               <ColumnHeading stage={s} count={live[s]!.length} id={`${id}-${s}`} />
               <div className="relative">
-                <BoardColumn value={s} aria-labelledby={`${id}-${s}`} data-slot="board-column" className="board-column flex min-h-24 flex-col gap-2.5 rounded-group">
+                <BoardColumn value={s} aria-labelledby={`${id}-${s}`} data-slot="board-column" data-stage={s} className="board-column flex min-h-24 flex-col gap-2.5 rounded-group">
                   {live[s]!.map((key) => {
                     const app = byKey.get(key);
                     return (
-                      <BoardCard key={key} value={key} aria-describedby={`${id}-hint`} data-slot="board-card" data-key={key} className={CARD}>
+                      <BoardCard key={key} value={key} data-row aria-describedby={`${id}-hint`} data-slot="board-card" data-key={key} className={CARD}>
                         {app && <CardBody app={app} />}
                       </BoardCard>
                     );
                   })}
                 </BoardColumn>
                 {live[s]!.length === 0 && (
-                  <p className="pointer-events-none absolute inset-0 flex items-center justify-center px-4 text-center text-meta text-text-muted">
+                  <p data-row className="pointer-events-none absolute inset-0 flex items-center justify-center px-4 text-center text-meta text-text-muted">
                     {t(`tracker.none.${s}`)}
                   </p>
                 )}
@@ -311,8 +339,10 @@ function EndDialog({ asking, onDone, onCancel }: { asking: Asking | null; onDone
         <RadioGroup<Ending> value={value} onValueChange={(v) => v && setPicked(v)} aria-label={t("tracker.end.title")} className="flex flex-col">
           {ENDINGS.map((e) => (
             <label key={e} id={`${head}-${e}`} className="flex min-h-12 cursor-pointer items-center gap-3 rounded-control px-1 text-body">
-              <Radio value={e} aria-labelledby={`${head}-${e}`} className="relative inline-flex size-5.5 shrink-0 items-center justify-center rounded-full border-2 border-border-strong data-checked:border-accent-solid">
-                <RadioIndicator className="size-2.5 rounded-full bg-accent-solid" />
+              <Radio value={e} aria-labelledby={`${head}-${e}`} className="group -ms-2.5 inline-flex size-11 shrink-0 items-center justify-center rounded-full">
+                <span className="inline-flex size-5.5 items-center justify-center rounded-full border-2 border-border-strong group-data-checked:border-accent-solid">
+                  <RadioIndicator className="size-2.5 rounded-full bg-accent-solid" />
+                </span>
               </Radio>
               {t(`tracker.ending.${e}`)}
             </label>

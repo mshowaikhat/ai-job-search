@@ -8,6 +8,9 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { systemRunner } from "../server/fetch/ladder.ts";
+import { readApplications } from "../server/tracker.ts";
+import { ar } from "../src/messages/ar.ts";
+import { en } from "../src/messages/en.ts";
 import { SCREENS } from "../src/screens.ts";
 import { mediaEmulator, type MediaEmulator } from "./cdp_media.ts";
 import { serveScenarios } from "./scenarios.ts";
@@ -26,7 +29,11 @@ const TIMEOUT_MS = 60_000;
 // listed, with a card's menu open, with the sheet open, and scrolled under the bars with long names; the Inbox is shot
 // while a check runs, and Companies with that check's source popover open over its cards.
 const SHEET_SCREEN = "companies";
-const EXTRA_SHOTS = ["companies-normal-suggested", "flow-company-menu", "flow-sheet-companies", "companies-large-scrolled", "flow-refresh-inbox", "flow-refresh-popover"];
+const EXTRA_SHOTS = ["companies-normal-suggested", "flow-company-menu", "flow-sheet-companies", "companies-large-scrolled", "flow-refresh-inbox", "flow-refresh-popover", "tracker-large-scrolled", "flow-tracker-drag", "flow-tracker-keyboard", "flow-tracker-end"];
+// The Tracker board: the first card of a column, and the middle of a column's drop area, in viewport px.
+const CARD_IN = (stage: string) => `[data-slot="board-column"][data-stage="${stage}"] [data-slot="board-card"]`;
+const BOX_JS = (selector: string, scroll = true) => `JSON.stringify((() => { const e = document.querySelector('${selector}'); if (${scroll}) e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect();
+  return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), key: e.dataset.key ?? null, top: Math.round(r.top) }; })())`;
 const SLEEP_JS = (ms: number) => `new Promise((r) => setTimeout(r, ${ms})).then(() => '1')`;
 // Two frames first: a transition that an opening dialog is about to start is not in getAnimations() until then.
 // A working refresh icon turns for as long as the check runs, so endless animations are not waited on.
@@ -278,6 +285,15 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             await ab("screenshot", join(SHOTS_DIR, `${scrolled}.png`));
             shots++;
           }
+          if (screen.id === "tracker" && scenario === "large") {
+            // Long names in every column, scrolled so cards pass under the floating bars and their blur.
+            const scrolled = `tracker-large-scrolled-${lang}-${theme}-${viewport.width}`;
+            await ab("eval", "window.scrollTo(0, Math.round(document.documentElement.scrollHeight / 3))");
+            await evalJson(ab, SETTLED_JS);
+            problems.push(...(await checkPage(ab, scrolled)));
+            await ab("screenshot", join(SHOTS_DIR, `${scrolled}.png`));
+            shots++;
+          }
         }
       }
 
@@ -309,6 +325,68 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       problems.push(...(await checkPage(ab, sources)));
       await ab("screenshot", join(SHOTS_DIR, `${sources}.png`));
       shots++;
+
+      // Tracker moves, each written to its own made-up user's CSV: a card dragged from Ready to send to Applied (shot
+      // mid-drag), one carried by keyboard from Applied to Interviewing (shot while picked up), and the menu a click
+      // opens taking one to Ended, which asks how it ended.
+      const own = servers.own("normal");
+      const stageOf = (key: string | null) => readApplications(own.ws.repo).find((a) => a.key === key)?.stage ?? "missing";
+      await ab("open", `${own.base}/tracker?lang=${lang}`);
+      await ab("wait", '[data-slot="board-card"]');
+      await evalJson(ab, SETTLED_JS);
+
+      const drag = `flow-tracker-drag-${lang}-${theme}-${viewport.width}`;
+      const from = await evalJson<{ x: number; y: number; key: string }>(ab, BOX_JS(CARD_IN("drafted")));
+      await ab("mouse", "move", String(from.x), String(from.y));
+      await ab("mouse", "down");
+      const to = await evalJson<{ x: number; top: number }>(ab, BOX_JS('[data-slot="board-column"][data-stage="applied"]', false));
+      for (const step of [0.2, 0.5, 0.8, 1]) {
+        await ab("mouse", "move", String(Math.round(from.x + (to.x - from.x) * step)), String(Math.round(from.y + (to.top + 30 - from.y) * step)));
+      }
+      await evalJson(ab, SETTLED_JS);
+      const over = await evalJson<string | null>(ab, `JSON.stringify(document.querySelector('[data-slot="board-column"][data-over]')?.dataset.stage ?? null)`);
+      await ab("screenshot", join(SHOTS_DIR, `${drag}.png`));
+      shots++;
+      await ab("mouse", "up");
+      await ab("wait", `${CARD_IN("applied")}[data-key="${from.key}"]`);
+      await evalJson(ab, SLEEP_JS(300));
+      if (over !== "applied" || stageOf(from.key) !== "applied") {
+        problems.push({ where: drag, rule: "tracker-drag", detail: `mid-drag the column over was ${over}, and the CSV row is ${stageOf(from.key)}; expected applied for both` });
+      }
+      problems.push(...(await checkPage(ab, drag)));
+
+      const keys = `flow-tracker-keyboard-${lang}-${theme}-${viewport.width}`;
+      const card = await evalJson<{ key: string }>(ab, BOX_JS(CARD_IN("applied")));
+      await ab("focus", `[data-slot="board-card"][data-key="${card.key}"]`);
+      await ab("press", " ");
+      // Toward the next column visually: right in English, left in Arabic.
+      await ab("press", lang === "ar" ? "ArrowLeft" : "ArrowRight");
+      await evalJson(ab, SETTLED_JS);
+      await ab("screenshot", join(SHOTS_DIR, `${keys}.png`));
+      shots++;
+      const said = await evalJson<string>(ab, `JSON.stringify([...document.querySelectorAll("[aria-live]")].map((e) => e.textContent).join(" "))`);
+      await ab("press", " ");
+      await evalJson(ab, SLEEP_JS(400));
+      const focused = await evalJson<string | null>(ab, "JSON.stringify(document.activeElement?.dataset.key ?? null)");
+      const interview = (lang === "ar" ? ar : en)["tracker.stage.interview"];
+      if (stageOf(card.key) !== "interview" || focused !== card.key || !said.includes(interview)) {
+        problems.push({ where: keys, rule: "tracker-keyboard", detail: `the CSV row is ${stageOf(card.key)}, focus on ${focused}, announced "${said}"; expected interview, the card focused and "${interview}" announced` });
+      }
+      problems.push(...(await checkPage(ab, keys)));
+
+      const end = `flow-tracker-end-${lang}-${theme}-${viewport.width}`;
+      const ending = await evalJson<{ key: string }>(ab, BOX_JS(CARD_IN("interview")));
+      await ab("click", `[data-slot="board-card"][data-key="${ending.key}"]`);
+      await ab("wait", '[data-surface="menu"] [role="menuitem"][data-stage="ended"]');
+      await ab("click", '[data-surface="menu"] [role="menuitem"][data-stage="ended"]');
+      await ab("wait", '[data-surface="sheet"] [role="radio"]');
+      await evalJson(ab, SETTLED_JS);
+      const radios = await evalJson<number>(ab, `JSON.stringify(document.querySelectorAll('[data-surface="sheet"] [role="radio"][aria-checked="false"]').length)`);
+      if (radios !== 5) problems.push({ where: end, rule: "tracker-end", detail: `${radios} unpicked endings; expected all five, none chosen for the person` });
+      problems.push(...(await checkPage(ab, end)));
+      await ab("screenshot", join(SHOTS_DIR, `${end}.png`));
+      shots++;
+      await ab("press", "Escape");
     }
 
     // Reduced transparency: every glass surface and Liquid Glass control must turn solid.
