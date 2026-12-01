@@ -5,9 +5,10 @@
 @import "@fontsource/ibm-plex-sans/500.css";
 @import "@fontsource/ibm-plex-sans/600.css";
 
-/* IBM Plex Sans Arabic, the same faces in both themes. Its Arabic letters come unhinted (scripts/unhint_fonts.py):
+/* IBM Plex Sans Arabic carries only Arabic letters, the same faces in both themes, unhinted (scripts/unhint_fonts.py):
    the shipped hinting snaps their baseline strokes to whole pixels, so at 16 to 17px Medium drew nearly as heavy as
-   SemiBold. Its Latin letters and digits keep the package's own files. */
+   SemiBold. Latin letters and digits always come from IBM Plex Sans, which is first in the one stack, so a Latin name
+   in an Arabic page is drawn in the same face and weight as in an English one. */
 @font-face {
   font-family: "IBM Plex Sans Arabic";
   font-style: normal;
@@ -33,33 +34,6 @@
   font-weight: 600;
   src: url("../fonts/ibm-plex-sans-arabic-arabic-600-unhinted.woff2") format("woff2");
   unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC;
-}
-
-@font-face {
-  font-family: "IBM Plex Sans Arabic";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 400;
-  src: url("../../node_modules/@fontsource/ibm-plex-sans-arabic/files/ibm-plex-sans-arabic-latin-400-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-
-@font-face {
-  font-family: "IBM Plex Sans Arabic";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 500;
-  src: url("../../node_modules/@fontsource/ibm-plex-sans-arabic/files/ibm-plex-sans-arabic-latin-500-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-
-@font-face {
-  font-family: "IBM Plex Sans Arabic";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 600;
-  src: url("../../node_modules/@fontsource/ibm-plex-sans-arabic/files/ibm-plex-sans-arabic-latin-600-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 html {
@@ -92,7 +66,6 @@ body {
 
 /* Unlayered, so it beats any tracked or uppercased utility: tracking breaks the joins between Arabic letters. */
 :lang(ar) {
-  font-family: var(--font-arabic);
   letter-spacing: 0;
   text-transform: none;
 }
@@ -197,6 +170,25 @@ body {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     border-color: CanvasText;
+  }
+}
+
+/* Around the floating bar's rounded ends and above it, the page colour covers what scrolls up, so nothing peeks out
+   past its corners (taste review: the New heading's dot showed beyond the bar's end); under the bar itself the content
+   still shows through the glass. A ring of page colour outside the bar's own shape, cut off at its lower edge, where
+   the progressive blur takes over. */
+[data-surface="bar"][data-edge="top"]::before {
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  border-radius: inherit;
+  box-shadow: 0 0 0 100vmax var(--color-bg);
+  clip-path: inset(-100vmax -100vmax 0 -100vmax);
+  content: "";
+  pointer-events: none;
+
+  @media (forced-colors: active) {
+    display: none;
   }
 }
 
@@ -435,21 +427,19 @@ body {
     box-shadow: var(--shadow-float);
   }
 
-  /* The copy under the pointer, lifted off the board: a little larger, a deeper shadow, the hairline edge and the raised
-     fill (on dark a shadow alone barely shows), rising from the card's resting look as it is picked up. ui-sdk copies
-     the card's own fill and edge onto the copy as inline styles, so only !important lifts them. */
+  /* The copy under the pointer, lifted off the board: a deeper shadow, the hairline edge and the raised fill (on dark a
+     shadow alone barely shows), rising from the card's resting look as it is picked up. It keeps the card's own size,
+     so its words stay as they were and it stays inside the gutter between columns (taste review: a 3% larger copy
+     grew its title and overhung the next column). ui-sdk copies the card's own fill and edge onto the copy as inline
+     styles, so only !important lifts them. */
   .board-card[data-drag-preview] {
     cursor: grabbing;
-    scale: 1.03;
     border-color: var(--color-border) !important;
     background-color: var(--color-surface-raised) !important;
     box-shadow: var(--shadow-lift);
-    transition:
-      scale var(--dur-fast) var(--ease-out),
-      box-shadow var(--dur-fast) var(--ease-out);
+    transition: box-shadow var(--dur-fast) var(--ease-out);
 
     @starting-style {
-      scale: 1;
       box-shadow: none;
     }
   }
@@ -499,9 +489,6 @@ body {
       opacity: 0;
     }
 
-    .board-card[data-drag-preview] {
-      scale: 1;
-    }
   }
 }
 

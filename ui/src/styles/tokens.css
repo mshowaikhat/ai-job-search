@@ -170,7 +170,6 @@
 
   --font-*: initial;
   --font-sans: "IBM Plex Sans", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, sans-serif;
-  --font-arabic: "IBM Plex Sans Arabic", "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
 
   /* Six sizes, one job each: 28, 22, 18, 17, 15 and 13 px, with Arabic one notch larger. */
   --text-*: initial;
