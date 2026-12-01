@@ -511,14 +511,11 @@ function SuggestionCard({ suggestion: s, followed, onFollow }: { suggestion: Com
     <li data-row data-slot="suggestion" className={`${CARD} flex items-center gap-3 p-3`}>
       <Monogram name={s.name} small />
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* The name keeps its own direction, so the ellipsis ending a longer name's second line lands at the end it
-            reads to (a Latin name in an Arabic page is cut at its right). Its lines align to the page's start edge, not
-            its own (match-parent), so a wrapped name in the other script still sits beside the tile (start-edge in
-            shots.ts). */}
-        <span className="flex min-w-0">
-          <bdi id={`${id}-name`} dir="auto" title={s.name} className="line-clamp-2 min-w-0 text-body leading-(--lh-name) font-medium break-words [text-align:match-parent]">
-            {s.name}
-          </bdi>
+        {/* The clamped box keeps the page's direction, so a name's lines, wrapped or not and in either script, start at
+            the page's start edge beside the tile (start-edge in shots.ts); the name inside keeps its own direction, so
+            its words read in their order. */}
+        <span id={`${id}-name`} title={s.name} className="line-clamp-2 min-w-0 text-body leading-(--lh-name) font-medium break-words">
+          <bdi dir="auto">{s.name}</bdi>
         </span>
         {facts.length > 0 && (
           <span data-slot="sector" className="flex gap-x-2.5 text-meta whitespace-nowrap text-text-muted">

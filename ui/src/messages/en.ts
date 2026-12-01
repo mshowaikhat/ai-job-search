@@ -62,7 +62,7 @@ export const en = {
   "inbox.empty.more": "Follow more companies",
   "inbox.missed.all": "New jobs from your companies may be missing until a check gets through.",
   "inbox.missed.some": "Jobs from some companies may be missing until a check gets through.",
-  "inbox.checking.body": "New jobs show up here as they arrive.",
+  "inbox.checking.body": "New jobs appear here.",
   "inbox.noSources.title": "Nothing to check yet",
   "inbox.noSources.body": "Follow a few companies first, and we’ll look for their jobs.",
   "inbox.noSources.action": "Follow companies",

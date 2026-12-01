@@ -64,7 +64,7 @@ export const ar: Messages = {
   "inbox.empty.more": "تابِع شركات أكثر",
   "inbox.missed.all": "قد تفوتك وظائف جديدة من شركاتك حتى ينجح التحديث.",
   "inbox.missed.some": "قد تفوتك وظائف من بعض الشركات حتى ينجح التحديث.",
-  "inbox.checking.body": "تظهر الوظائف الجديدة هنا فور وصولها.",
+  "inbox.checking.body": "تظهر الوظائف الجديدة هنا.",
   "inbox.noSources.title": "لا شيء للبحث فيه بعد",
   "inbox.noSources.body": "تابع بعض الشركات أولًا لنبحث في وظائفها.",
   "inbox.noSources.action": "تابِع شركات",
