@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createApi, type ApiDeps, type CompanySuggestion } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import {
-  addLikelyPairs, addProposals, finishRun, finishScoreRun, markSeen, open, saveScores, setCompanySource, skip, startRun, startScoreRun, updateRule, upsertJob, type JobInput,
+  addLikelyPairs, addProposals, finishRun, finishScoreRun, markSeen, open, saveScores, setCompanySource, setInboxMark, skip, startRun, startScoreRun, updateRule, upsertJob, type JobInput,
   type NewScore, type SkipReason, type Store,
 } from "../server/db/index.ts";
 import { matches, type RuleMatch, type RuleState, type Strength } from "../server/less.ts";
@@ -70,6 +70,10 @@ export type FixtureOptions = {
   duplicates?: [number, number][];
   // What Translate gets: a made-up translation per language (never a model), or an AI that never answers or fails.
   translator?: Partial<Record<Lang, string>> | "hang" | "fail";
+  // When the made-up user last pressed "Mark all seen", in hours ago; never when absent.
+  markedHoursAgo?: number;
+  // Scheduled checks paused until this many days from today; not paused when absent.
+  pausedForDays?: number;
 };
 
 // A job the user skipped, with why. `reviewed` skips were already turned into proposals; the rest count toward the nudge.
@@ -178,13 +182,14 @@ function backdate(store: Store, id: number, hoursAgo: number) {
   store.db.query("UPDATE source_runs SET started_at = ?, finished_at = ? WHERE id = ?").run(at, at, id);
 }
 
-export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, inbox = [], scoring, lang = "en", tracker, skips = [], rules = [], duplicates = [] }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
+export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, inbox = [], scoring, lang = "en", tracker, skips = [], rules = [], duplicates = [], markedHoursAgo, pausedForDays }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
   const repo = mkdtempSync(join(tmpdir(), "ksa-fixture-"));
   const ws = workspace(repo);
   mkdirSync(join(repo, "profile"), { recursive: true });
   if (tracker) writeFileSync(join(repo, "job_search_tracker.csv"), trackerCsv(tracker));
   writeFileSync(ws.companies, JSON.stringify(followed, null, 2) + "\n");
-  writeFileSync(ws.prefs, JSON.stringify({ schedule: { cadence: "weekdays", time: "18:00", notify: true }, ...(scoring ? { scoring } : {}) }, null, 2) + "\n");
+  const pausedUntil = pausedForDays === undefined ? {} : { pausedUntil: isoDaysFrom(pausedForDays) };
+  writeFileSync(ws.prefs, JSON.stringify({ schedule: { cadence: "weekdays", time: "18:00", notify: true, ...pausedUntil }, ...(scoring ? { scoring } : {}) }, null, 2) + "\n");
   const store = open(ws.db, repo);
   for (let n = 1; n <= jobs; n++) upsertJob(store, fixtureJob(n));
   if (history) {
@@ -207,6 +212,7 @@ export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_CO
   const ids = addInbox(store, inbox, lang);
   addLikelyPairs(store, duplicates.map(([a, b]) => [ids[a]!, ids[b]!] as const));
   addRules(store, skips, rules, lang);
+  if (markedHoursAgo !== undefined) setInboxMark(store, new Date(Date.now() - markedHoursAgo * 3_600_000).toISOString());
   store.db.close();
   return { ws, cleanup: () => rmSync(repo, { recursive: true, force: true }) };
 }

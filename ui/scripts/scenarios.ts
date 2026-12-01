@@ -229,7 +229,9 @@ const RULES_LARGE: FixtureRule[] = Array.from({ length: 18 }, (_, i): FixtureRul
 }));
 
 export const SCENARIO_FIXTURES: Record<Scenario, FixtureOptions> = {
-  normal: { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: INBOX_NORMAL, scoring: CHOICE, tracker: NORMAL_TRACKER, skips: SKIPS, rules: RULES },
+  // Marked all seen yesterday, so the New group is the four found since ("4 new since yesterday"); the large user never
+  // marked, so theirs is the last check's.
+  normal: { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: INBOX_NORMAL, scoring: CHOICE, tracker: NORMAL_TRACKER, skips: SKIPS, rules: RULES, markedHoursAgo: 30 },
   empty: { followed: [] },
   large: { ranHoursAgo: 2, followed: LONG, suggestions: LONG_SUGGESTIONS, history: LONG_HISTORY, inbox: INBOX_LARGE, scoring: CHOICE, tracker: LONG_TRACKER, skips: SKIPS, rules: RULES_LARGE },
   loading: { ranHoursAgo: 2, api: "hang" },
@@ -347,10 +349,19 @@ export function serveScenarios() {
       own.push(s);
       return s.base;
     },
-    own(scenario: Scenario) {
-      const s = serveFixture(SCENARIO_FIXTURES[scenario]);
+    own(scenario: Scenario, lang: Lang = "en") {
+      const s = serveFixture({ ...SCENARIO_FIXTURES[scenario], lang });
       own.push(s);
       return s;
+    },
+    // Settings with scheduled checks paused for nine days, and a check that, once started, reads its one company
+    // forever, so a look further back is caught running. A fresh server per call, since Resume and a check change it.
+    paused(lang: Lang) {
+      const s = serveFixture({ ...settingsBase, lang, pausedForDays: 9 }, () => [
+        { name: "company:Example Co", run: () => new Promise((resolve) => hung.add(() => resolve({ kind: "ok", postings: [] }))) },
+      ]);
+      own.push(s);
+      return s.base;
     },
     // The hung read ends first, and its run closes its database before the folders are removed.
     // A check reads its sources one after another, so ending one hung read lets the next one hang: end them until none

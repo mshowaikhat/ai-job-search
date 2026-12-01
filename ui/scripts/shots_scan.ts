@@ -14,6 +14,7 @@ export type ScanRule =
   | "small-text"
   | "body-text-size"
   | "horizontal-scroll"
+  | "bar-spill"
   | "mid-dot"
   | "glass-off-surface"
   | "glass-on-content"
@@ -70,6 +71,8 @@ export function scanPage(): ScanProblem[] {
   }
 
   const root = document.documentElement;
+  // The text size chosen in Settings, as the root size over the standard 16px.
+  const scale = parseFloat(getComputedStyle(root).fontSize) / 16;
   if (root.scrollWidth > root.clientWidth) add("horizontal-scroll", `page is ${root.scrollWidth}px wide in a ${root.clientWidth}px viewport`);
 
   const INTERACTIVE = "a[href], button, input, select, textarea, summary, [role=button], [role=link], [tabindex]:not([tabindex='-1'])";
@@ -80,14 +83,21 @@ export function scanPage(): ScanProblem[] {
     if (box.width < 24 || box.height < 24) add("small-target", `${describe(el)} is ${Math.round(box.width)}x${Math.round(box.height)}px`);
   }
 
-  // DESIGN: desktop controls are 36 to 40px tall. The floating bar keeps its capsules, and rows and board cards are
+  // Nothing in the floating bar runs past its own control into the next one: at a larger text size in a half-screen
+  // window the Refresh button's words ran under the gear. A control whose words do not fit ends them in an ellipsis.
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>("[data-surface=bar] a[href], [data-surface=bar] button"))) {
+    if (!visible(el)) continue;
+    if (el.scrollWidth > el.clientWidth + 1) add("bar-spill", `${describe(el)} holds ${el.scrollWidth}px of content in ${el.clientWidth}px`);
+  }
+
+  // DESIGN: desktop controls are 36 to 40px tall at the standard text size, and grow with the size chosen in Settings. The floating bar keeps its capsules, and rows and board cards are
   // content that happens to be pressable, not controls.
   const CONTROL = "button, [role=button], input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select";
   const NOT_CONTROL = "[data-surface=bar], [data-row-button], [data-slot=board-card], [role=separator], [aria-hidden='true']";
   for (const el of Array.from(document.querySelectorAll(CONTROL))) {
     if (!visible(el) || el.closest(NOT_CONTROL)) continue;
     const h = el.getBoundingClientRect().height;
-    if (h > 40.5) add("tall-control", `${describe(el)} is ${Math.round(h)}px tall; desktop controls are 36 to 40px`);
+    if (h > 40.5 * scale) add("tall-control", `${describe(el)} is ${Math.round(h)}px tall; desktop controls are 36 to 40px at the standard text size`);
   }
 
   // A band label (icon and word) stays on one line: a wrapped "Strong match" strands its icon (taste, 2026-12-01).

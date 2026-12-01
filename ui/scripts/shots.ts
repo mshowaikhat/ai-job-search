@@ -11,6 +11,7 @@ import { systemRunner, type Runner } from "../server/fetch/ladder.ts";
 import { readApplications } from "../server/tracker.ts";
 import { ar } from "../src/messages/ar.ts";
 import { en } from "../src/messages/en.ts";
+import { pluralForm } from "../src/lib/format.ts";
 import { SCREENS } from "../src/screens.ts";
 import { mediaEmulator, type MediaEmulator } from "./cdp_media.ts";
 import { serveScenarios, type RefreshBreak } from "./scenarios.ts";
@@ -40,6 +41,10 @@ const EXTRA_SHOTS = [
   // Settings: a save under way, a save that failed, an update running and one that failed, and the models a runtime
   // lists with its free ones marked, and scoring with nothing chosen.
   "flow-settings-not-chosen", "flow-settings-saving", "flow-settings-save-failed", "flow-settings-update-running", "flow-settings-update-failed", "flow-settings-models",
+  // Scheduled checks paused until a day, and resumed with a check looking further back started from Settings.
+  "flow-settings-paused", "flow-settings-look-back",
+  // Mark all seen in the Inbox, and every screen at the largest text size.
+  "flow-inbox-marked", "flow-text-larger-inbox", "flow-text-larger-tracker", "flow-text-larger-companies", "flow-text-larger-less", "flow-text-larger-settings",
   // "Less of this": the turned-down rules opened, a rule being edited, the Inbox nudge, and the states before any rule
   // (skips waiting with an AI chosen or not, proposing under way, proposing failed).
   "less-normal-rejected", "flow-less-edit", "flow-less-nudge", "flow-less-ready", "flow-less-not-chosen", "flow-less-proposing", "flow-less-failed",
@@ -54,6 +59,11 @@ const SCORING_JS = `JSON.stringify({ state: document.querySelector("[data-slot=s
 const CARD_IN = (stage: string) => `[data-slot="board-column"][data-stage="${stage}"] [data-slot="board-card"]`;
 const BOX_JS = (selector: string, scroll = true) => `JSON.stringify((() => { const e = document.querySelector('${selector}'); if (${scroll}) e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect();
   return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), key: e.dataset.key ?? null, top: Math.round(r.top) }; })())`;
+// A filled button just pressed, still under the pointer, beside the reason it gave: drawn at full strength in the
+// accent or its deeper hover, never faded, so it never reads as disabled next to the reason (taste review).
+const LIT_JS = (selector: string) => `JSON.stringify((() => { const b = document.querySelector('${selector}'); if (!b) return false; const cs = getComputedStyle(b);
+  const probe = (v) => { const i = document.createElement("i"); i.style.color = "var(" + v + ")"; document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; };
+  return cs.opacity === "1" && [probe("--color-accent-solid"), probe("--color-accent-hover")].includes(cs.backgroundColor); })())`;
 const SLEEP_JS = (ms: number) => `new Promise((r) => setTimeout(r, ${ms})).then(() => '1')`;
 // Two frames first: a transition that an opening dialog is about to start is not in getAnimations() until then.
 // A working refresh icon turns for as long as the check runs, so endless animations are not waited on.
@@ -89,28 +99,32 @@ const STATUS_JS = `JSON.stringify((() => {
 const POSTING_JS = `JSON.stringify((() => { const body = document.querySelector("[data-slot=posting-body]"); const facts = document.querySelector("[data-slot=job-detail] dl");
   if (!body || !body.getClientRects().length || !facts) return null; const b = body.getBoundingClientRect(); const f = facts.getBoundingClientRect();
   const rtl = document.documentElement.dir === "rtl"; return { body: Math.round(rtl ? b.right : b.left), facts: Math.round(rtl ? f.right : f.left), wider: f.width > b.width + 1 }; })())`;
-// At the one-pane width every row's band word sits on its date line, at that line's inline end, so a row keeps three
-// lines (taste review: a fourth line for the band alone) and the band is never off on its own across the window.
+// At the one-pane width every row's band word sits on its title's first line, at that line's inline end, so the eye
+// meets the band with the title it scores (taste review: on the third line it sat across the row from its title).
 const BAND_JS = `JSON.stringify((() => { const rtl = document.documentElement.dir === "rtl"; const off = [];
-  for (const row of document.querySelectorAll("li[data-job] [data-row-button]")) { const band = [...row.querySelectorAll("[data-band]")].find((e) => e.getClientRects().length); const date = row.querySelector("[data-slot=posted]");
-    if (!band || !date) continue; const b = band.getBoundingClientRect(); const d = date.getBoundingClientRect(); const r = row.getBoundingClientRect(); const pad = parseFloat(getComputedStyle(row).paddingInlineEnd);
+  for (const row of document.querySelectorAll("li[data-job] [data-row-button]")) { const band = [...row.querySelectorAll("[data-band]")].find((e) => e.getClientRects().length); const title = row.querySelector("[data-slot=row-title]");
+    if (!band || !title) continue; const b = band.getBoundingClientRect(); const first = title.getClientRects()[0]; const r = row.getBoundingClientRect(); const pad = parseFloat(getComputedStyle(row).paddingInlineEnd);
+    const g = document.createRange(); g.selectNodeContents(title); const line = g.getClientRects()[0] ?? first;
     const end = Math.round(rtl ? b.left - (r.left + pad) : r.right - pad - b.right); const mid = (b.top + b.bottom) / 2;
-    if (mid < d.top || mid > d.bottom || Math.abs(end) > 2) off.push(row.querySelector("[data-slot=row-title]").textContent.slice(0, 30) + " (" + Math.round(mid - (d.top + d.bottom) / 2) + "px off the date line, " + end + "px from the end)"); }
+    if (mid < line.top || mid > line.bottom || Math.abs(end) > 2) off.push(title.textContent.slice(0, 30) + " (" + Math.round(mid - (line.top + line.bottom) / 2) + "px off the title's first line, " + end + "px from the end)"); }
   return off; })())`;
 // The Inbox's status line: what scoring and "Less of this" say share one line over the list, with text actions only (no
 // outlined button), none of whose words the facts beside them already say (taste review: "2 rules to review" beside
 // Review, and a lone Score 2 jobs button, stacked 130px tall). Null when there is nothing to say.
 const INBOX_LINE_JS = `JSON.stringify((() => { const lines = [...document.querySelectorAll("[data-slot=inbox-line]")].filter((e) => e.getClientRects().length);
   if (!lines.length) return null; const line = lines[0]; const actions = [...line.querySelectorAll("a[href], button")].filter((e) => e.getClientRects().length);
-  const fact = [...line.querySelectorAll("[data-slot=scoring-status], [data-slot=less-line]")].map((p) => [...p.childNodes].filter((n) => !actions.some((a) => a === n || a.contains(n))).map((n) => n.textContent).join(" ")).join(" ").toLowerCase();
-  // The gap between two facts on one row, in px: about three times the gap inside a fact, so each fact and its action
-  // read as one pair (taste review: 33px between pairs and 16px inside ran them together).
-  const parts = [...line.querySelectorAll("[data-slot=scoring-status], [data-slot=less-line]")].map((p) => p.getBoundingClientRect()).filter((r) => r.width);
-  const rtl = document.documentElement.dir === "rtl"; const between = parts.length === 2 && Math.abs(parts[0].top - parts[1].top) < 4 ? Math.round(rtl ? parts[0].left - parts[1].right : parts[1].left - parts[0].right) : null;
-  return { lines: lines.length, parts: line.querySelectorAll("[data-slot=scoring-status], [data-slot=less-line]").length, height: Math.round(line.getBoundingClientRect().height), between,
+  const PARTS = "[data-slot=new-line], [data-slot=scoring-status], [data-slot=less-line]";
+  const fact = [...line.querySelectorAll(PARTS)].map((p) => [...p.childNodes].filter((n) => !actions.some((a) => a === n || a.contains(n))).map((n) => n.textContent).join(" ")).join(" ").toLowerCase();
+  // The smallest gap between two facts on one row, in px: about three times the gap inside a fact, so each fact and its
+  // action read as one pair (taste review: 33px between pairs and 16px inside ran them together). A fact never breaks
+  // across rows: with three facts the line may take a second row, each fact whole on its own (tall: the tallest fact).
+  const parts = [...line.querySelectorAll(PARTS)].map((p) => p.getBoundingClientRect()).filter((r) => r.width);
+  const rtl = document.documentElement.dir === "rtl"; const gaps = parts.slice(1).map((p, i) => [parts[i], p]).filter(([a, b]) => Math.abs(a.top - b.top) < 4).map(([a, b]) => Math.round(rtl ? a.left - b.right : b.left - a.right));
+  const between = gaps.length ? Math.min(...gaps) : null;
+  return { lines: lines.length, parts: line.querySelectorAll(PARTS).length, height: Math.round(line.getBoundingClientRect().height), tall: Math.round(Math.max(0, ...parts.map((p) => p.height))), between,
     outlined: actions.filter((a) => parseFloat(getComputedStyle(a).borderTopWidth) > 0 && getComputedStyle(a).borderTopStyle !== "none").map((a) => a.textContent.trim()),
     repeated: actions.map((a) => a.textContent.trim().toLowerCase()).filter((w) => w && fact.includes(w)) }; })())`;
-type InboxLine = { lines: number; parts: number; height: number; between: number | null; outlined: string[]; repeated: string[] } | null;
+type InboxLine = { lines: number; parts: number; height: number; tall: number; between: number | null; outlined: string[]; repeated: string[] } | null;
 // The posting body: no line keeps a plain-text list marker, and its line height follows the language it is written
 // in, whatever the page's (DESIGN §7: Latin 1.5 to 1.6, Arabic 1.7 and up; taste review: an English posting in an
 // Arabic page stepped 31px a line).
@@ -169,21 +183,46 @@ const TRANSLATE_JS = `JSON.stringify((() => { const s = document.querySelector("
     boxed: acts.filter((e) => { const c = getComputedStyle(e); return (parseFloat(c.borderTopWidth) > 0 && c.borderTopStyle !== "none") || c.backgroundColor !== "rgba(0, 0, 0, 0)"; }).length,
     // A pane scrolled away from its top fades its top edge, so a cut line never shows as a stray mark.
     cut: (() => { const pane = document.querySelector("[data-slot=job-detail]"); const fade = pane?.querySelector("[data-slot=pane-fade]"); return !!pane && pane.scrollTop > 1 && (!fade || getComputedStyle(fade).opacity !== "1"); })(),
+    // "Translated by AI" on the line of Show original, not a line of its own (taste review: a 40px band for one word);
+    // and a failed translation says the text below is the original (taste review: the switch of language read as a bug).
+    note: (() => { const n = sec.querySelector("[data-slot=translated-note]"); const c = sec.querySelector("[data-action=show-original]"); if (!n || !c) return false;
+      const a = n.getBoundingClientRect(); const b = c.getBoundingClientRect(); return Math.abs((a.top + a.bottom) / 2 - (b.top + b.bottom) / 2) <= 4; })(),
+    labelled: !!sec.querySelector("[data-slot=original-label]")?.getClientRects().length,
     // How far Translate or Show original sits from the end of its heading's words, in px (taste review: 400px away).
     far: (() => { const c = sec.querySelector("[data-action=translate], [data-action=show-original]"); const h = sec.querySelector("h3"); if (!c || !h) return 0;
       const r = document.createRange(); r.selectNodeContents(h); const w = r.getBoundingClientRect(); const b = c.getBoundingClientRect(); const rtl = document.documentElement.dir === "rtl";
       return Math.round(rtl ? w.left - b.right : b.left - w.right); })() }; })())`;
-type TranslateLook = { state: string | null; lang: string | null; dir: string | null; translated: boolean; control: string | null; settings: boolean; retry: boolean; red: boolean; spinning: boolean; boxed: number; far: number; cut: boolean };
-// "Same job?" cards: how many, how many jobs the first names, its answers, the title of the row right after it and of
-// its first job, answers shorter than 36px, whether it is solid, the job rows, and what the toast says.
-const SAME_JS = `JSON.stringify((() => { const cards = [...document.querySelectorAll("[data-slot=same-job]")]; const c = cards[0]; const next = c?.nextElementSibling; const buttons = c ? [...c.querySelectorAll("button")] : [];
-  return { cards: cards.length, jobs: c ? c.querySelectorAll("[data-slot=same-job-item]").length : 0, answers: buttons.map((b) => b.dataset.action), short: buttons.filter((b) => Math.round(b.getBoundingClientRect().height) !== 40).map((b) => b.textContent),
-    // Each job the card names, by title and line of facts: how many rows of the list show it too (taste review: the
-    // second job also showed as a row while the question was open). Only the row right under the card may.
-    twice: c ? [...c.querySelectorAll("[data-slot=same-job-item]")].map((i) => [...document.querySelectorAll("li[data-job]")].filter((r) => r.querySelector("[data-slot=row-title]")?.textContent === i.children[0].textContent && [...r.querySelectorAll("[data-slot=posted]")].some((p) => i.textContent.includes(p.textContent))).length) : [],
-    beside: next?.matches("li[data-job]") ? next.querySelector("[data-slot=row-title]")?.textContent ?? null : null, first: c?.querySelector("[data-slot=same-job-item] span")?.textContent ?? null,
-    solid: !!c && getComputedStyle(c).backdropFilter === "none", rows: document.querySelectorAll("li[data-job]").length, toast: [...document.querySelectorAll(".toast")].map((t) => t.textContent).join(" ") }; })())`;
-type SameLook = { cards: number; jobs: number; answers: string[]; short: string[]; twice: number[]; beside: string | null; first: string | null; solid: boolean; rows: number; toast: string };
+type TranslateLook = { state: string | null; lang: string | null; dir: string | null; translated: boolean; control: string | null; settings: boolean; retry: boolean; red: boolean; spinning: boolean; boxed: number; far: number; cut: boolean; note: boolean; labelled: boolean };
+// "Same job?" questions: how many, its answers and any not 40px tall, the row it is folded into, whether its words and
+// answers share one line, whether its words repeat that row's title, how many rows show the job's title (taste review:
+// a card repeating the whole job above the same job's row), the job rows, the bar's count beside the New group's rows
+// (taste review: 5 beside "New 4"), and what the toast says.
+const SAME_JS = `JSON.stringify((() => { const cards = [...document.querySelectorAll("[data-slot=same-job]")]; const c = cards[0]; const buttons = c ? [...c.querySelectorAll("button")] : [];
+  const row = c?.closest("li[data-job]"); const title = row?.querySelector("[data-slot=row-title]")?.textContent ?? null; const line = c?.querySelector("[data-slot=same-job-line]");
+  const mids = c ? [line, ...buttons].filter(Boolean).map((e) => { const r = e.getBoundingClientRect(); return (r.top + r.bottom) / 2; }) : [];
+  return { cards: cards.length, answers: buttons.map((b) => b.dataset.action), short: buttons.filter((b) => Math.round(b.getBoundingClientRect().height) !== 40).map((b) => b.textContent), title,
+    oneLine: mids.length === 3 && Math.max(...mids) - Math.min(...mids) <= 4, repeats: !!title && !!line && line.textContent.includes(title),
+    shown: title ? [...document.querySelectorAll("li[data-job] [data-slot=row-title]")].filter((t) => t.textContent === title).length : 0,
+    solid: !!c && getComputedStyle(c).backdropFilter === "none", rows: document.querySelectorAll("li[data-job]").length,
+    badge: Number(document.querySelector("nav [data-slot=inbox-count]")?.textContent ?? 0), fresh: document.querySelectorAll('[data-job="group-fresh"] li[data-job]').length,
+    toast: [...document.querySelectorAll(".toast")].map((t) => t.textContent).join(" ") }; })())`;
+type SameLook = { cards: number; answers: string[]; short: string[]; title: string | null; oneLine: boolean; repeats: boolean; shown: number; solid: boolean; rows: number; badge: number; fresh: number; toast: string };
+// The Inbox's New group: the status line's words, its Mark all seen, the group's rows and heading, and the bar's count.
+const NEW_LINE_JS = `JSON.stringify((() => { const line = document.querySelector("[data-slot=new-line]"); const head = document.querySelector("#group-fresh");
+  return { line: line?.textContent ?? null, mark: !!line?.querySelector("[data-action=mark-seen]"), rows: document.querySelectorAll('[data-job="group-fresh"] li[data-job]').length,
+    heading: head?.textContent ?? null, badge: Number(document.querySelector("nav [data-slot=inbox-count]")?.textContent ?? 0), focus: !!document.activeElement?.closest("[data-row-button]"),
+    toast: [...document.querySelectorAll(".toast")].map((t) => t.textContent).join(" ") }; })())`;
+type NewLook = { line: string | null; mark: boolean; rows: number; heading: string | null; badge: number; focus: boolean; toast: string };
+// Settings' automatic checks: the line where the next check shows, whether it says paused with Resume now, and the
+// look further back row.
+const CHECKS_JS = `JSON.stringify((() => { const next = document.querySelector("[data-fact=next]");
+  return { next: next?.textContent ?? null, paused: !!next?.hasAttribute("data-paused"), resume: !!document.querySelector("[data-slot=checks] [data-action=resume]"),
+    pause: document.querySelector("[data-slot=pause] input[type=date]")?.value ?? null, lookBack: !!document.querySelector("[data-slot=look-back] [data-action=look-back]"),
+    working: !!document.querySelector('nav [data-action="refresh"][data-working]') }; })())`;
+type ChecksLook = { next: string | null; paused: boolean; resume: boolean; pause: string | null; lookBack: boolean; working: boolean };
+// The text size chosen in Settings at its largest: the root size, and an icon in the bar and the band icon beside a
+// row's words, which grow with the words (24px and 16px at the standard size).
+const TEXT_SIZE_JS = `JSON.stringify({ root: getComputedStyle(document.documentElement).fontSize, icon: Math.round(document.querySelector("nav a svg")?.getBoundingClientRect().width ?? 0) })`;
 // Outside the bar's rounded ends the page colour covers rows scrolling up, down to the bar's lower edge (taste review:
 // the New heading's dot showed past the bar's corner).
 const MOAT_JS = `JSON.stringify((() => { const nav = document.querySelector('nav[data-surface="bar"]'); const s = getComputedStyle(nav, "::before"); const bg = getComputedStyle(document.documentElement).backgroundColor;
@@ -236,10 +275,12 @@ const CARDS_JS = `JSON.stringify((() => { const rows = new Map();
   const ragged = []; const loose = [];
   for (const [top, cards] of rows) { const hs = cards.map((c) => Math.round(c.getBoundingClientRect().height)); if (Math.max(...hs) - Math.min(...hs) > 1) ragged.push(top + ": " + hs.join("/"));
     for (const c of cards) { const a = c.querySelector("[data-slot=card-action]"); if (a && Math.round(c.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom) > 24) loose.push(c.textContent.trim().slice(0, 30)); } }
-  // Every card says one fact under its status, so an action never sits under a hole (taste review: "Not checked yet"
-  // with nothing under it left 78px of air above its button).
-  const bare = [...document.querySelectorAll("[data-slot=company]")].filter((c) => !c.querySelector("[data-slot=health] + p")).map((c) => c.querySelector("h3")?.textContent ?? "");
-  return { ragged, loose, bare }; })())`;
+  // A card's status, facts and action keep to its bottom edge together, so a card shorter than its row's tallest has no
+  // empty body under its words (taste review: 117px of empty card beside a card with a button); and a card that was
+  // never checked says so once, with Check now, not a fact line saying "refresh" again.
+  const bare = [...document.querySelectorAll("[data-slot=company]")].filter((c) => { const f = c.querySelector("[data-slot=card-foot]"); return !f || Math.round(c.getBoundingClientRect().bottom - f.getBoundingClientRect().bottom) > 24; }).map((c) => c.querySelector("h3")?.textContent ?? "");
+  const said = [...document.querySelectorAll('[data-slot=company][data-health="unchecked"]')].filter((c) => c.querySelector("[data-slot=health] + p")).map((c) => c.querySelector("h3")?.textContent ?? "");
+  return { ragged, loose, bare, said }; })())`;
 // No date on a Tracker card spells out the current year.
 const YEAR_JS = `JSON.stringify([...document.querySelectorAll("[data-slot=board-card]")].filter((c) => c.textContent.includes(String(new Date().getFullYear()))).map((c) => c.textContent.trim().slice(0, 40)))`;
 // Every row of the Inbox's "New" group wears the new dot, and no row outside it does.
@@ -271,6 +312,11 @@ const LIST_JS = `JSON.stringify((() => { const p = document.querySelector("[data
     // Each row's Try again and Fix link are words, not outlined buttons (taste review: six rows of outlines).
     outlined: [...p.querySelectorAll("[data-action=source-retry], [data-action=fix-link]")].filter((e) => parseFloat(getComputedStyle(e).borderTopWidth) > 0 && getComputedStyle(e).borderTopStyle !== "none").length,
     offline: !!p.querySelector("[data-slot=refresh-offline]"), again: !!p.querySelector("[data-action=refresh-again]"),
+    // How far the list's inline-end edge sits from its button's, in px, and how far the button overhangs the list's far
+    // edge: the list hangs from the button's end and is never narrower than it (taste review: a failed check's wider
+    // button ended 16px past the list in Arabic).
+    edge: (() => { const t = document.querySelector('nav [data-action="refresh"]')?.getBoundingClientRect(); if (!t) return null; return Math.round(document.documentElement.dir === "rtl" ? r.left - t.left : t.right - r.right); })(),
+    overhang: (() => { const t = document.querySelector('nav [data-action="refresh"]')?.getBoundingClientRect(); return t ? Math.max(0, Math.round(t.width - r.width)) : null; })(),
     // After a check, every failed row's reason wears the bar's warning icon; and Check all again shows once on the
     // whole page: the page's own where it offers one, otherwise the open list's (nothing said twice, never nowhere).
     iconed: rows.filter((li) => li.dataset.state === "failed" && li.querySelector("[data-slot=reason] svg")).length,
@@ -394,7 +440,12 @@ export async function evalJson<T>(ab: ReturnType<typeof browserSession>, js: str
   return (typeof result === "string" ? JSON.parse(result) : result) as T;
 }
 
-const UNMARKED_JS = `JSON.stringify([...document.querySelectorAll("li[data-job] [data-row-button]")].filter((r) => r.getClientRects().length && ![...r.querySelectorAll("[data-band], [data-slot=not-scored]")].some((e) => e.getClientRects().length)).map((r) => r.querySelector("[data-slot=row-title]")?.textContent ?? ""))`;
+// Rows label only the exception: where some row is scored, every row shows its band or "Not scored yet"; where none is,
+// no row says "Not scored yet", since the status line says it once (taste review: the label on every row under it).
+const UNMARKED_JS = `JSON.stringify((() => { const rows = [...document.querySelectorAll("li[data-job] [data-row-button]")].filter((r) => r.getClientRects().length); const shown = (r, s) => [...r.querySelectorAll(s)].some((e) => e.getClientRects().length);
+  const title = (r) => r.querySelector("[data-slot=row-title]")?.textContent ?? "";
+  return rows.some((r) => shown(r, "[data-band]")) ? rows.filter((r) => !shown(r, "[data-band], [data-slot=not-scored]")).map((r) => '"' + title(r) + '" shows neither its band nor "Not scored yet"')
+    : rows.filter((r) => shown(r, "[data-slot=not-scored]")).map((r) => '"' + title(r) + '" says "Not scored yet" when no row is scored and the status line says so'); })())`;
 export const SCAN_JS = `JSON.stringify((${scanPage.toString()})())`;
 
 export async function checkPage(ab: ReturnType<typeof browserSession>, where: string): Promise<Problem[]> {
@@ -405,7 +456,7 @@ export async function checkPage(ab: ReturnType<typeof browserSession>, where: st
   }
   // Every Inbox row shows its band or the muted "Not scored yet", in every list (taste review: one list said it, another
   // said nothing for the same job).
-  for (const row of await evalJson<string[]>(ab, UNMARKED_JS)) problems.push({ where, rule: "score-state", detail: `"${row}" shows neither its band nor "Not scored yet"` });
+  for (const detail of await evalJson<string[]>(ab, UNMARKED_JS)) problems.push({ where, rule: "score-state", detail });
   const axe = await ab("a11y");
   for (const v of (axe.violations ?? []) as { id: string; help: string; nodes?: { target?: string[] }[] }[]) {
     const targets = (v.nodes ?? []).map((n) => (n.target ?? []).join(" ")).slice(0, 3).join(", ");
@@ -553,7 +604,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           }
           if (screen.id === "inbox" && (scenario === "normal" || scenario === "large") && viewport.width === 720) {
             const off = await evalJson<string[]>(ab, BAND_JS);
-            if (off.length) problems.push({ where: name, rule: "band-on-date-line", detail: `${off.length} row(s) put the band word elsewhere, e.g. ${off.slice(0, 3).join("; ")}; expected it on the date line at the row's inline end` });
+            if (off.length) problems.push({ where: name, rule: "band-on-title-line", detail: `${off.length} row(s) put the band word elsewhere, e.g. ${off.slice(0, 3).join("; ")}; expected it on the title's first line at the row's inline end` });
           }
           if (screen.id === "inbox" && (scenario === "normal" || scenario === "large")) {
             const dots = await evalJson<{ freshRows: number; freshMissing: string[]; earlierDotted: number }>(ab, NEW_DOT_JS);
@@ -613,8 +664,8 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             const badge = await evalJson<{ count: number; fresh: number }>(ab, BADGE_JS);
             if (!badge.fresh || badge.count !== badge.fresh) problems.push({ where: name, rule: "inbox-badge", detail: `the bar's Inbox count says ${badge.count} and the New group lists ${badge.fresh}; expected the count to say the New group` });
             const line = await evalJson<InboxLine>(ab, INBOX_LINE_JS);
-            if (!line || line.lines !== 1 || line.parts < 2 || line.height > 44 || line.between === null || line.between < 46 || line.outlined.length || line.repeated.length) {
-              problems.push({ where: name, rule: "inbox-line", detail: `gave ${JSON.stringify(line)}; expected scoring and the suggested rules on one line at most 44px tall, at least 48px apart, with text actions that repeat none of its words` });
+            if (!line || line.lines !== 1 || line.parts < 2 || line.tall > 44 || line.height > (line.parts > 2 ? 100 : 44) || line.between === null || line.between < 46 || line.outlined.length || line.repeated.length) {
+              problems.push({ where: name, rule: "inbox-line", detail: `gave ${JSON.stringify(line)}; expected what is new, scoring and the suggested rules in one line (two rows at most for three facts), each fact whole and at most 44px tall, at least 48px apart, with text actions that repeat none of its words` });
             }
           }
           if (screen.id === "inbox") problems.push(...postingLook(name, await evalJson<PostingLook>(ab, POSTING_LOOK_JS)));
@@ -636,8 +687,8 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           }
           if (screen.id === SHEET_SCREEN && scenario === "empty") problems.push(...suggestLook(name, await evalJson<Suggest>(ab, SUGGEST_JS), viewport.width));
           if (screen.id === SHEET_SCREEN) {
-            const cards = await evalJson<{ ragged: string[]; loose: string[]; bare: string[] }>(ab, CARDS_JS);
-            if (cards.ragged.length || cards.loose.length || cards.bare.length) problems.push({ where: name, rule: "card-grid", detail: `rows of unequal cards ${JSON.stringify(cards.ragged)}, actions off the bottom edge ${JSON.stringify(cards.loose)}, cards with no fact line ${JSON.stringify(cards.bare)}; expected one height per row, a fact under every status, and actions pinned to the bottom` });
+            const cards = await evalJson<{ ragged: string[]; loose: string[]; bare: string[]; said: string[] }>(ab, CARDS_JS);
+            if (cards.ragged.length || cards.loose.length || cards.bare.length || cards.said.length) problems.push({ where: name, rule: "card-grid", detail: `rows of unequal cards ${JSON.stringify(cards.ragged)}, actions off the bottom edge ${JSON.stringify(cards.loose)}, words not kept to the bottom edge ${JSON.stringify(cards.bare)}, not-checked cards with a fact line ${JSON.stringify(cards.said)}; expected one height per row, status, facts and action kept to the bottom together, and no fact under "Not checked yet"` });
             const weight = await evalJson<string | null>(ab, COUNT_WEIGHT_JS);
             if (weight !== null && weight !== "400") problems.push({ where: name, rule: "count-weight", detail: `the companies count is weight ${weight}; expected 400, with size carrying the hierarchy` });
             if ((scenario === "normal" || scenario === "large") && weight === null) problems.push({ where: name, rule: "count-weight", detail: "no companies count rendered, so its weight went unchecked" });
@@ -719,7 +770,8 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             await evalJson(ab, SETTLED_JS);
             const why = await evalJson<{ invalid: boolean; tied: boolean; open: boolean }>(ab, `JSON.stringify((() => { const i = document.querySelector("[data-surface=sheet] input"); const w = document.querySelector("[data-slot=field-why]");
               return { invalid: i?.getAttribute("aria-invalid") === "true", tied: !!w && i?.getAttribute("aria-describedby") === w.id, open: !!document.querySelector("[data-surface=sheet]") }; })())`);
-            if (!why.invalid || !why.tied || !why.open) problems.push({ where: sheet, rule: "sheet-form", detail: `Add pressed with nothing typed gave ${JSON.stringify(why)}; expected the dialog open, the field marked invalid and its reason tied to it` });
+            const lit = await evalJson<boolean>(ab, LIT_JS("[data-surface=sheet] [data-action=add-submit]"));
+            if (!why.invalid || !why.tied || !why.open || !lit) problems.push({ where: sheet, rule: "sheet-form", detail: `Add pressed with nothing typed gave ${JSON.stringify({ ...why, lit })}; expected the dialog open, the field marked invalid and its reason tied to it, and Add drawn at full strength under the pointer` });
             // The scrim dims the floating bar too, so nothing behind the sheet looks live while it is open.
             const scrim = await evalJson<string>(ab, SCRIM_JS);
             if (scrim !== "scrim") problems.push({ where: sheet, rule: "sheet-scrim", detail: `the bar's middle shows ${scrim}; expected the scrim over it` });
@@ -915,7 +967,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
         await openJob(servers.translate("done", lang));
         await ab("click", "[data-action=translate]");
         await ab("wait", "[data-slot=posting-body][data-translated]");
-        await shoot("done", (l) => l.state === "translated" && l.translated && l.lang === lang && l.control === "show-original", `the posting in ${lang}, said to be translated by AI, with Show original`);
+        await shoot("done", (l) => l.state === "translated" && l.translated && l.lang === lang && l.control === "show-original" && l.note, `the posting in ${lang}, said to be translated by AI on the line of Show original`);
         await ab("click", "[data-action=show-original]");
         await ab("wait", "[data-action=translate]");
         await shoot("original", (l) => l.state === "original" && !l.translated && l.lang === source && l.control === "translate", `the posting back in ${source} with Translate offered again`);
@@ -926,7 +978,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
         await openJob(servers.translate("failed", lang));
         await ab("click", "[data-action=translate]");
         await ab("wait", "[data-slot=translate-status][data-state=failed]");
-        await shoot("failed", (l) => l.red && l.retry && !l.translated && l.lang === source, "the original under the warning icon, red words and Try again");
+        await shoot("failed", (l) => l.red && l.retry && !l.translated && l.lang === source && l.labelled, "the original under the warning icon, red words, Try again and a line saying it is the original");
         await openJob(servers.translate("notChosen", lang));
         await ab("click", "[data-action=translate]");
         await ab("wait", "[data-slot=translate-status][data-state=not_chosen]");
@@ -941,15 +993,16 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
         await ab("wait", "[data-slot=same-job]");
         await evalJson(ab, SETTLED_JS);
         const before = await evalJson<SameLook>(ab, SAME_JS);
-        if (before.cards !== 1 || before.jobs !== 2 || JSON.stringify(before.answers) !== '["same-job","different-jobs"]' || before.beside !== before.first || before.short.length || !before.solid || JSON.stringify(before.twice) !== "[1,0]") {
-          problems.push({ where: shot, rule: "same-job", detail: `gave ${JSON.stringify(before)}; expected one solid card naming both jobs, right above the first of them, the second not also listed as a row, with Same job and Different jobs 40px tall` });
+        if (before.cards !== 1 || JSON.stringify(before.answers) !== '["same-job","different-jobs"]' || before.short.length || !before.solid || !before.title || !before.oneLine || before.repeats || before.shown !== 1 || before.badge !== before.fresh) {
+          problems.push({ where: shot, rule: "same-job", detail: `gave ${JSON.stringify(before)}; expected one solid line folded into the first job's row, its words and Same job and Different jobs (40px) on one line, not repeating the row's title, the other job not listed as a row, and the bar's count equal to the New group's rows` });
         }
         problems.push(...(await checkPage(ab, shot)));
         await ab("screenshot", join(SHOTS_DIR, `${shot}.png`));
         shots++;
         const answered = `flow-same-job-answered-${lang}-${theme}-${viewport.width}`;
         await ab("click", "[data-slot=same-job] [data-action=same-job]");
-        await evalJson(ab, `new Promise((r) => { const gone = () => (document.querySelector("[data-slot=same-job]") ? setTimeout(gone, 50) : r("1")); gone(); })`);
+        // The question gone and the toast drawn (it can land a frame after the list).
+        await evalJson(ab, `new Promise((r) => { const gone = () => (document.querySelector("[data-slot=same-job]") || !document.querySelector(".toast") ? setTimeout(gone, 50) : r("1")); gone(); })`);
         await evalJson(ab, SETTLED_JS);
         const after = await evalJson<SameLook>(ab, SAME_JS);
         const said = (lang === "ar" ? ar : en)["same.merged"];
@@ -959,6 +1012,56 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
         problems.push(...(await checkPage(ab, answered)));
         await ab("screenshot", join(SHOTS_DIR, `${answered}.png`));
         shots++;
+      }
+
+      // Mark all seen: the status line says how many are new and since when (yesterday's mark), and the New group's
+      // heading does not say the count again. Pressed, the group and the bar's count empty, focus goes to the first row,
+      // and a toast offers Undo.
+      {
+        const shot = `flow-inbox-marked-${lang}-${theme}-${viewport.width}`;
+        const m = lang === "ar" ? ar : en;
+        const marking = servers.own("normal", lang);
+        await ab("open", `${marking.base}/?lang=${lang}`);
+        await ab("wait", "[data-slot=new-line] [data-action=mark-seen]");
+        await evalJson(ab, SETTLED_JS);
+        const before = await evalJson<NewLook>(ab, NEW_LINE_JS);
+        // The words for this count's plural form (Arabic: "4 وظائف", "11 وظيفة").
+        const since = m[`inbox.since.${pluralForm(before.rows, lang)}`].split("{when}")[0]!.replace("{n}", "").trim();
+        if (!before.mark || !before.rows || before.badge !== before.rows || !before.line?.includes(String(before.rows)) || !before.line.includes(since) || /\d/.test(before.heading ?? "")) {
+          problems.push({ where: shot, rule: "new-line", detail: `before Mark all seen gave ${JSON.stringify(before)}; expected "${before.rows} … ${since} …" with Mark all seen in the status line, the bar's count equal to the New rows, and no count in the New heading` });
+        }
+        await ab("click", "[data-slot=new-line] [data-action=mark-seen]");
+        await evalJson(ab, `new Promise((r) => { const gone = () => (document.querySelector("[data-slot=new-line]") ? setTimeout(gone, 50) : r("1")); gone(); })`);
+        await evalJson(ab, SETTLED_JS);
+        const after = await evalJson<NewLook>(ab, NEW_LINE_JS);
+        if (after.line !== null || after.rows || after.badge || !after.focus || !after.toast.includes(m["inbox.markedSeen"]) || !after.toast.includes(m["inbox.undo"])) {
+          problems.push({ where: shot, rule: "new-line", detail: `after Mark all seen gave ${JSON.stringify(after)}; expected no line, no New group, no count in the bar, focus on a row and a toast saying "${m["inbox.markedSeen"]}" with Undo` });
+        }
+        problems.push(...(await checkPage(ab, shot)));
+        await ab("screenshot", join(SHOTS_DIR, `${shot}.png`));
+        shots++;
+      }
+
+      // Text size at its largest: every screen scales words, icons and controls together, with nothing spilling out of
+      // the bar, no sideways scroll and no word cut off (scan rules bar-spill, horizontal-scroll, hard-clip, and
+      // tall-control measured at this size).
+      {
+        const normal = servers.base("normal", lang);
+        await ab("open", `${normal}/settings?lang=${lang}`);
+        await evalJson(ab, `(localStorage.setItem("textSize", "larger"), "1")`);
+        for (const screen of SCREENS) {
+          const shot = `flow-text-larger-${screen.id}-${lang}-${theme}-${viewport.width}`;
+          await ab("open", `${normal}${screen.path}?lang=${lang}&scenario=normal`);
+          await ab("wait", `main[data-screen="${screen.id}"]`);
+          await ab("wait", "main h2, main ul, main [role=status], main [data-slot=no-jobs-line]");
+          await evalJson(ab, SETTLED_JS);
+          const size = await evalJson<{ root: string; icon: number }>(ab, TEXT_SIZE_JS);
+          if (size.root !== "20px" || size.icon !== 30) problems.push({ where: shot, rule: "text-size", detail: `gave ${JSON.stringify(size)}; expected a 20px root and the bar's 24px icons drawn at 30px` });
+          problems.push(...(await checkPage(ab, shot)));
+          await ab("screenshot", join(SHOTS_DIR, `${shot}.png`));
+          shots++;
+        }
+        await evalJson(ab, `(localStorage.removeItem("textSize"), "1")`);
       }
 
       // Settings states, each from its own made-up user: a save that never answers, a save that fails, an update
@@ -1010,6 +1113,27 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           const out = await evalJson<{ lines: number; retry: boolean }>(ab, `JSON.stringify({ lines: document.querySelectorAll("[data-slot=update-output] li").length, retry: !!document.querySelector("[data-slot=update] [data-action=update]") })`);
           return out.lines && out.retry ? null : `gave ${JSON.stringify(out)}; expected the printed words kept and Try again`;
         });
+        // Paused until a day: the line where the next check shows says until when, with Resume now, and the date is in
+        // the pause field.
+        const checksInView = async () => void (await evalJson(ab, `(document.querySelector("[data-slot=settings-checks]").scrollIntoView({ block: "center" }), "1")`));
+        await settingsShot("paused", servers.paused(lang), checksInView, async () => {
+          const out = await evalJson<ChecksLook>(ab, CHECKS_JS);
+          const word = m["status.paused"].split("{day}")[0]!.trim();
+          return out.paused && out.resume && out.next?.includes(word) && out.pause && out.lookBack ? null : `gave ${JSON.stringify(out)}; expected "${word} …" with Resume now where the next check shows, the day in the pause field, and the look further back row`;
+        });
+        // Resumed, then a check looking back 7 days started from Settings: the line is the next check again and the bar's
+        // button counts the companies.
+        await settingsShot("look-back", servers.paused(lang), async () => {
+          await checksInView();
+          await ab("click", "[data-slot=checks] [data-action=resume]");
+          await ab("wait", "[data-fact=next]:not([data-paused])");
+          await ab("click", '[data-slot=look-back] [role=radio][aria-checked="false"]');
+          await ab("click", "[data-slot=look-back] [data-action=look-back]");
+          await ab("wait", 'nav [data-action="refresh"][data-working]');
+        }, async () => {
+          const out = await evalJson<ChecksLook>(ab, CHECKS_JS);
+          return !out.paused && !out.resume && !out.pause && out.working ? null : `gave ${JSON.stringify(out)}; expected the pause gone with no Resume now, and the bar's button checking`;
+        });
         // With no AI chosen, nothing is picked for the user: no runtime, no model, and a plain line saying jobs wait.
         await settingsShot("not-chosen", servers.notChosen, async () => {}, async () => {
           const out = await evalJson<{ line: boolean; picked: number; models: boolean }>(ab, `JSON.stringify({ line: !!document.querySelector("[data-slot=not-chosen]"), picked: document.querySelectorAll('[data-slot=runtime] [role=radio][aria-checked="true"]').length, models: !!document.querySelector("[data-slot=models]") })`);
@@ -1026,8 +1150,10 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           if (out.models !== 3 || out.free !== 2 || !out.note || out.picked !== 0 || out.save || out.ids.length || out.why) return `gave ${JSON.stringify(out)}; expected OpenCode's 3 models by name with no raw id, 2 marked free with the note, none picked, and Save pressable with no reason shown yet`;
           await ab("click", "[data-action=scoring-save]");
           await ab("wait", "[data-slot=save-why]");
+          await evalJson(ab, SETTLED_JS);
           const pressed = await evalJson<{ why: boolean; alert: boolean }>(ab, `JSON.stringify({ why: !!document.querySelector("[data-action=scoring-save]")?.getAttribute("aria-describedby"), alert: document.querySelector("[data-slot=save-why]")?.getAttribute("role") === "alert" })`);
-          return pressed.why && pressed.alert ? null : `pressed with no model, gave ${JSON.stringify(pressed)}; expected the reason said once, beside Save and tied to it`;
+          const lit = await evalJson<boolean>(ab, LIT_JS("[data-action=scoring-save]"));
+          return pressed.why && pressed.alert && lit ? null : `pressed with no model, gave ${JSON.stringify({ ...pressed, lit })}; expected the reason said once, beside Save and tied to it, and Save drawn at full strength under the pointer`;
         });
       }
 
@@ -1070,7 +1196,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       shots++;
 
       // The list under stress. Each made-up user is its own server, so this session's clicks start its own check.
-      type Listed = { inside: boolean; rows: number; cutRows: number; cue: boolean; moreBelow: boolean; overflowing: number; scrolls: boolean; states: string[]; reasons: number; retries: number; words: number; fixes: number; offline: boolean; again: boolean; iconed: number; checkAll: number; outlined: number; rhythm: { inside: number; between: number | null } | null };
+      type Listed = { inside: boolean; rows: number; cutRows: number; cue: boolean; moreBelow: boolean; overflowing: number; scrolls: boolean; states: string[]; reasons: number; retries: number; words: number; fixes: number; offline: boolean; again: boolean; iconed: number; checkAll: number; outlined: number; edge: number | null; overhang: number | null; rhythm: { inside: number; between: number | null } | null };
       const stress = async (kind: RefreshBreak, waitFor: string, want: (l: Listed) => boolean, expect: string, then?: () => Promise<void>) => {
         const shot = `flow-refresh-${kind === "failed" && then ? "restart" : kind}-${lang}-${theme}-${viewport.width}`;
         if (then) await then();
@@ -1079,7 +1205,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
         const l = await evalJson<Listed | null>(ab, LIST_JS);
         // A row cut by the list's edge always comes with the drawn lower edge saying more waits below.
         const rhythm = !l?.rhythm || (l.rhythm.inside <= 8 && (l.rhythm.between === null || l.rhythm.between >= 24));
-        if (!l || !l.inside || l.overflowing || (l.moreBelow !== l.cue) || !rhythm || !want(l)) problems.push({ where: shot, rule: "refresh-break", detail: `gave ${JSON.stringify(l)}; expected ${expect}, inside the window with no row overflowing, its lower edge drawn exactly while more rows wait below, and each failed entry's words at most 8px apart with 24px or more to the next entry` });
+        if (!l || !l.inside || l.edge === null || Math.abs(l.edge) > 2 || l.overhang !== 0 || l.overflowing || (l.moreBelow !== l.cue) || !rhythm || !want(l)) problems.push({ where: shot, rule: "refresh-break", detail: `gave ${JSON.stringify(l)}; expected ${expect}, inside the window with its inline-end edge on its button's and no narrower than it, no row overflowing, its lower edge drawn exactly while more rows wait below, and each failed entry's words at most 8px apart with 24px or more to the next entry` });
         problems.push(...(await checkPage(ab, shot)));
         await ab("screenshot", join(SHOTS_DIR, `${shot}.png`));
         shots++;
@@ -1148,8 +1274,8 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           same: title(p) === title(c) && w(p) === w(c) && ["none", "1"].includes(getComputedStyle(p).scale) }; })())`);
       {
         const m = lang === "ar" ? ar : en;
-        const says = (key: "tracker.sendBy" | "tracker.applied") => lifted?.facts.includes(m[key].split("{date}")[0]!.trim()) ?? false;
-        if (!lifted || !lifted.same || lifted.fill !== lifted.raised || (theme === "dark" && lifted.fill === lifted.resting) || says("tracker.sendBy") || !says("tracker.applied")) {
+        const says = (words: string) => lifted?.facts.includes(words.split(/\{date\}|\{n\}/)[0]!.trim()) ?? false;
+        if (!lifted || !lifted.same || lifted.fill !== lifted.raised || (theme === "dark" && lifted.fill === lifted.resting) || says(m["tracker.closes.other"]) || !says(m["tracker.applied"])) {
           problems.push({ where: drag, rule: "tracker-lifted", detail: `the lifted card gave ${JSON.stringify(lifted)}; expected the raised fill, the Applied column's fact, and the resting card's size and title size` });
         }
       }

@@ -27,7 +27,10 @@ export const PAIRS: readonly Pair[] = [
   ...text("accent-text", ...solids, ["accent-soft"], ["hover", "bg"], ["hover", "surface"], ...lens),
   ...text("text", ...lens, ["lens", "fill"]),
   ...["text", "text-muted"].flatMap((fg) => text(fg, ["glass-sheet", "scrim", "bg"], ["fill", "glass-sheet", "scrim", "bg"])),
-  ...text("on-accent", ["accent-solid"]),
+  ...text("on-accent", ["accent-solid"], ["accent-hover"]),
+  // A switch's knob against its track: off, the muted knob on the fill track; on, the page-colour knob on the accent.
+  ...edge("text-muted", ["fill"]),
+  ...edge("on-accent", ["accent-solid"]),
   ...STATUS.flatMap((s) => text(`${s}-text`, [`${s}-soft`], ...solids)),
   // A failed check in the bar, and each source's state in the glass popover that lists them.
   ...["danger-text", "save-text", "accent-text"].flatMap((fg) => text(fg, ...glass)),
@@ -134,7 +137,7 @@ export function measure(css: string): { rows: Row[]; outOfGamut: string[] } {
 
 // The accent is black and white: every accent role, in both themes, must point at a grey (OKLCH chroma under 0.01),
 // so a blue (or any hue) cannot come back as the accent.
-export const ACCENT_ROLES = ["accent-solid", "accent-text", "accent-soft", "accent-soft-hover", "on-accent", "focus"];
+export const ACCENT_ROLES = ["accent-solid", "accent-hover", "accent-text", "accent-soft", "accent-soft-hover", "on-accent", "focus"];
 const MAX_ACCENT_CHROMA = 0.01;
 
 export function chromaticAccents(css: string): string[] {
