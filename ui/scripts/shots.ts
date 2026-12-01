@@ -15,6 +15,7 @@ import { SCREENS } from "../src/screens.ts";
 import { mediaEmulator, type MediaEmulator } from "./cdp_media.ts";
 import { serveScenarios, type RefreshBreak } from "./scenarios.ts";
 import { scanPage, type ScanProblem } from "./shots_scan.ts";
+import { CONTENT } from "../src/components/NoiseArt.tsx";
 
 const UI_DIR = join(import.meta.dir, "..");
 export const SHOTS_DIR = join(UI_DIR, ".shots");
@@ -45,7 +46,7 @@ const EXTRA_SHOTS = [
   "tracker-large-scrolled", "flow-tracker-drag", "flow-tracker-keyboard", "flow-tracker-end", "flow-tracker-end-picked", "flow-tracker-menu",
   // The Refresh list under stress (DESIGN: break it): one company, sixty with long names in both scripts, every read
   // failing, a second check started from the open list, and no network.
-  "flow-refresh-one", "flow-refresh-sixty", "flow-refresh-failed", "flow-refresh-restart", "flow-refresh-offline",
+  "flow-refresh-one", "flow-refresh-sixty", "flow-refresh-failed", "flow-refresh-failed-jobs", "flow-refresh-restart", "flow-refresh-offline",
 ];
 const SKIP_JS = `JSON.stringify({ submit: !!document.querySelector("[data-action=skip-submit]")?.matches("[data-disabled], :disabled"), presentation: document.querySelector("[data-slot=dialog-content]")?.dataset.presentation })`;
 const SCORING_JS = `JSON.stringify({ state: document.querySelector("[data-slot=scoring-status]")?.dataset.state ?? null, text: document.querySelector("[data-slot=scoring-status]")?.textContent ?? "" })`;
@@ -133,8 +134,17 @@ type Suggest = { cards: number; across: number; cut: string[]; wrapped: string[]
 // The bar's Inbox count and the rows of the Inbox's "New" group: the count says the group (taste review: 480 beside 40).
 const BADGE_JS = `JSON.stringify({ count: Number(document.querySelector("nav [data-slot=inbox-count]")?.textContent ?? 0), fresh: document.querySelectorAll('[data-job="group-fresh"] li[data-job]').length })`;
 // The job pane's header: the title first, then the company, then the date (taste review: the date above the title).
+// The job's header: the title, then the company and the date as two facts on one line, then the score close under them
+// (taste review: company and date on two loose lines pushed the decision down); the posting's own sub-heads in the text
+// colour at medium (taste review: muted like the body, they vanished).
 const HEAD_JS = `JSON.stringify((() => { const h = document.querySelector("[data-slot=job-head]"); if (!h || !h.getClientRects().length) return null;
-  return [...h.children].filter((e) => e.getClientRects().length).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map((e) => e.tagName === "H2" ? "title" : e.dataset.slot === "posted" ? "posted" : "company"); })())`;
+  const order = [...h.children].filter((e) => e.getClientRects().length).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map((e) => e.tagName === "H2" ? "title" : e.dataset.slot);
+  const facts = [...h.querySelectorAll("[data-slot=job-meta] > *")].map((e) => e.getBoundingClientRect());
+  const score = document.querySelector("[data-slot=score-number]")?.getBoundingClientRect() ?? document.querySelector("[data-slot=not-scored-next]")?.getBoundingClientRect();
+  const text = getComputedStyle(h.querySelector("h2")).color;
+  return { order, facts: facts.length, oneLine: facts.every((r) => Math.abs(r.top - facts[0].top) < 2), gap: score ? Math.round(score.top - h.getBoundingClientRect().bottom) : null,
+    heads: [...document.querySelectorAll("[data-slot=posting-head]")].filter((e) => getComputedStyle(e).color !== text || getComputedStyle(e).fontWeight !== "500").map((e) => e.textContent) }; })())`;
+type Head = { order: string[]; facts: number; oneLine: boolean; gap: number | null; heads: string[] } | null;
 // The Inbox's content against the bar, in px from each one's start edge: every state of the screen starts where its
 // list does, under the bar's start edge (taste review: the error block sat 124px inside the list's edge).
 const INBOX_EDGE_JS = `JSON.stringify((() => { const rtl = document.documentElement.dir === "rtl"; const bar = document.querySelector('nav[data-surface="bar"]').getBoundingClientRect();
@@ -156,15 +166,42 @@ const TRANSLATE_JS = `JSON.stringify((() => { const s = document.querySelector("
   return { state: s?.dataset.state ?? null, lang: body?.getAttribute("lang") ?? null, dir: body?.getAttribute("dir") ?? null, translated: !!body?.hasAttribute("data-translated"),
     control: sec.querySelector("[data-action=translate], [data-action=show-original]")?.dataset.action ?? null, settings: !!sec.querySelector('a[href="/settings"]'),
     retry: !!sec.querySelector("[data-action=translate-retry]"), red: !!sec.querySelector(".text-danger-text svg"), spinning: !!sec.querySelector("[data-state=working] [data-spin]"),
-    boxed: acts.filter((e) => { const c = getComputedStyle(e); return (parseFloat(c.borderTopWidth) > 0 && c.borderTopStyle !== "none") || c.backgroundColor !== "rgba(0, 0, 0, 0)"; }).length }; })())`;
-type TranslateLook = { state: string | null; lang: string | null; dir: string | null; translated: boolean; control: string | null; settings: boolean; retry: boolean; red: boolean; spinning: boolean; boxed: number };
+    boxed: acts.filter((e) => { const c = getComputedStyle(e); return (parseFloat(c.borderTopWidth) > 0 && c.borderTopStyle !== "none") || c.backgroundColor !== "rgba(0, 0, 0, 0)"; }).length,
+    // A pane scrolled away from its top fades its top edge, so a cut line never shows as a stray mark.
+    cut: (() => { const pane = document.querySelector("[data-slot=job-detail]"); const fade = pane?.querySelector("[data-slot=pane-fade]"); return !!pane && pane.scrollTop > 1 && (!fade || getComputedStyle(fade).opacity !== "1"); })(),
+    // How far Translate or Show original sits from the end of its heading's words, in px (taste review: 400px away).
+    far: (() => { const c = sec.querySelector("[data-action=translate], [data-action=show-original]"); const h = sec.querySelector("h3"); if (!c || !h) return 0;
+      const r = document.createRange(); r.selectNodeContents(h); const w = r.getBoundingClientRect(); const b = c.getBoundingClientRect(); const rtl = document.documentElement.dir === "rtl";
+      return Math.round(rtl ? w.left - b.right : b.left - w.right); })() }; })())`;
+type TranslateLook = { state: string | null; lang: string | null; dir: string | null; translated: boolean; control: string | null; settings: boolean; retry: boolean; red: boolean; spinning: boolean; boxed: number; far: number; cut: boolean };
 // "Same job?" cards: how many, how many jobs the first names, its answers, the title of the row right after it and of
 // its first job, answers shorter than 36px, whether it is solid, the job rows, and what the toast says.
 const SAME_JS = `JSON.stringify((() => { const cards = [...document.querySelectorAll("[data-slot=same-job]")]; const c = cards[0]; const next = c?.nextElementSibling; const buttons = c ? [...c.querySelectorAll("button")] : [];
-  return { cards: cards.length, jobs: c ? c.querySelectorAll("[data-slot=same-job-item]").length : 0, answers: buttons.map((b) => b.dataset.action), short: buttons.filter((b) => b.getBoundingClientRect().height < 36).map((b) => b.textContent),
+  return { cards: cards.length, jobs: c ? c.querySelectorAll("[data-slot=same-job-item]").length : 0, answers: buttons.map((b) => b.dataset.action), short: buttons.filter((b) => Math.round(b.getBoundingClientRect().height) !== 40).map((b) => b.textContent),
+    // Each job the card names, by title and line of facts: how many rows of the list show it too (taste review: the
+    // second job also showed as a row while the question was open). Only the row right under the card may.
+    twice: c ? [...c.querySelectorAll("[data-slot=same-job-item]")].map((i) => [...document.querySelectorAll("li[data-job]")].filter((r) => r.querySelector("[data-slot=row-title]")?.textContent === i.children[0].textContent && [...r.querySelectorAll("[data-slot=posted]")].some((p) => i.textContent.includes(p.textContent))).length) : [],
     beside: next?.matches("li[data-job]") ? next.querySelector("[data-slot=row-title]")?.textContent ?? null : null, first: c?.querySelector("[data-slot=same-job-item] span")?.textContent ?? null,
     solid: !!c && getComputedStyle(c).backdropFilter === "none", rows: document.querySelectorAll("li[data-job]").length, toast: [...document.querySelectorAll(".toast")].map((t) => t.textContent).join(" ") }; })())`;
-type SameLook = { cards: number; jobs: number; answers: string[]; short: string[]; beside: string | null; first: string | null; solid: boolean; rows: number; toast: string };
+type SameLook = { cards: number; jobs: number; answers: string[]; short: string[]; twice: number[]; beside: string | null; first: string | null; solid: boolean; rows: number; toast: string };
+// Outside the bar's rounded ends the page colour covers rows scrolling up, down to the bar's lower edge (taste review:
+// the New heading's dot showed past the bar's corner).
+const MOAT_JS = `JSON.stringify((() => { const nav = document.querySelector('nav[data-surface="bar"]'); const s = getComputedStyle(nav, "::before"); const bg = getComputedStyle(document.documentElement).backgroundColor;
+  const spread = Math.max(0, ...[...s.boxShadow.matchAll(/(-?[\\d.]+)px/g)].map((m) => parseFloat(m[1])));
+  return { ring: s.content !== "none" && s.boxShadow.includes(bg) && spread >= innerWidth, cut: /^inset\\(-[\\d.]+px -[\\d.]+px 0px( -[\\d.]+px)?\\)$/.test(s.clipPath) }; })())`;
+// Every empty state's next step, and each suggested company's Follow, is a button: an edge or a fill, 36 to 40px tall
+// (DESIGN §5; taste review: "Follow more companies" and "Follow" as bare words read as links). Gives what fails.
+const NEXT_JS = `JSON.stringify([...document.querySelectorAll("main section:has(> [data-slot=no-jobs-line]), main section[aria-labelledby=empty-title], main [data-slot=suggestion]")]
+  .flatMap((s) => [...s.querySelectorAll("a[href], button")]).filter((e) => e.getClientRects().length).filter((e) => { const c = getComputedStyle(e); const h = e.getBoundingClientRect().height;
+    const edged = (parseFloat(c.borderTopWidth) > 0 && c.borderTopStyle !== "none" && c.borderTopColor !== "rgba(0, 0, 0, 0)") || c.backgroundColor !== "rgba(0, 0, 0, 0)";
+    return !edged || h < 35.5 || h > 40.5; }).map((e) => e.textContent.trim().slice(0, 30) + " (" + Math.round(e.getBoundingClientRect().height) + "px)"))`;
+// The headings of one screen's empty state and of what it suggests share one size and weight (taste review: "No
+// companies yet" and "Suggested for you" read as two styles).
+const HEADS_JS = `JSON.stringify([...new Set([...document.querySelectorAll("main h2")].filter((h) => h.getClientRects().length && !h.closest("[data-slot=companies-header]")).map((h) => getComputedStyle(h).fontSize + " " + getComputedStyle(h).fontWeight))])`;
+// A screen that could not load says so in a title at body size and medium, red, behind its icon (taste review: a 22px
+// red title outweighed every section heading). Null when the screen shows no failure.
+const ERROR_TITLE_JS = `JSON.stringify((() => { const h = document.querySelector("main [data-state=error] h2"); if (!h) return null; const c = getComputedStyle(h);
+  return { body: c.fontSize === getComputedStyle(document.body).fontSize, weight: c.fontWeight, red: c.color !== getComputedStyle(document.body).color, icon: !!h.querySelector("svg") }; })())`;
 // Where the bar's Settings gear sits, so a state that draws no Refresh keeps it in the same place.
 const GEAR_JS = `JSON.stringify((() => { const r = document.querySelector('nav a[href="/settings"]')?.getBoundingClientRect(); return r ? [Math.round(r.left), Math.round(r.top)] : null; })())`;
 // The Tracker board's inline edges against the bar's, in px: equal margins under it (taste review: 64px against 40).
@@ -199,7 +236,10 @@ const CARDS_JS = `JSON.stringify((() => { const rows = new Map();
   const ragged = []; const loose = [];
   for (const [top, cards] of rows) { const hs = cards.map((c) => Math.round(c.getBoundingClientRect().height)); if (Math.max(...hs) - Math.min(...hs) > 1) ragged.push(top + ": " + hs.join("/"));
     for (const c of cards) { const a = c.querySelector("[data-slot=card-action]"); if (a && Math.round(c.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom) > 24) loose.push(c.textContent.trim().slice(0, 30)); } }
-  return { ragged, loose }; })())`;
+  // Every card says one fact under its status, so an action never sits under a hole (taste review: "Not checked yet"
+  // with nothing under it left 78px of air above its button).
+  const bare = [...document.querySelectorAll("[data-slot=company]")].filter((c) => !c.querySelector("[data-slot=health] + p")).map((c) => c.querySelector("h3")?.textContent ?? "");
+  return { ragged, loose, bare }; })())`;
 // No date on a Tracker card spells out the current year.
 const YEAR_JS = `JSON.stringify([...document.querySelectorAll("[data-slot=board-card]")].filter((c) => c.textContent.includes(String(new Date().getFullYear()))).map((c) => c.textContent.trim().slice(0, 40)))`;
 // Every row of the Inbox's "New" group wears the new dot, and no row outside it does.
@@ -234,24 +274,45 @@ const LIST_JS = `JSON.stringify((() => { const p = document.querySelector("[data
     // After a check, every failed row's reason wears the bar's warning icon; and Check all again shows once on the
     // whole page: the page's own where it offers one, otherwise the open list's (nothing said twice, never nowhere).
     iconed: rows.filter((li) => li.dataset.state === "failed" && li.querySelector("[data-slot=reason] svg")).length,
-    checkAll: [...document.querySelectorAll("[data-action=refresh-again], [data-action=refresh-first]")].filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden").length }; })())`;
+    checkAll: [...document.querySelectorAll("[data-action=refresh-again], [data-action=refresh-first]")].filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden").length,
+    // The rhythm of a failed entry, from the words drawn (not the 40px targets): name to reason and reason to actions
+    // at most 8px, and from one entry's last words to the next one's name at least 24px (taste review: 31, 36 and 54).
+    rhythm: (() => { const words = (e) => { if (!e) return null; const g = document.createRange(); g.selectNodeContents(e); const rs = [...g.getClientRects()].filter((q) => q.height); return rs.length ? { top: Math.min(...rs.map((q) => q.top)), bottom: Math.max(...rs.map((q) => q.bottom)) } : null; };
+      const failed = rows.filter((li) => li.querySelector("[data-slot=source-actions]")); let inside = 0, between = Infinity;
+      failed.forEach((li, i) => { const n = words(li.querySelector("bdi")), r = words(li.querySelector("[data-slot=reason]")), a = words(li.querySelector("[data-slot=source-actions]"));
+        if (n && r && a) inside = Math.max(inside, r.top - n.bottom, a.top - r.bottom);
+        const next = failed[i + 1] && words(failed[i + 1].querySelector("bdi")); if (a && next) between = Math.min(between, next.top - a.bottom); });
+      return failed.length ? { inside: Math.round(inside), between: between === Infinity ? null : Math.round(between) } : null; })() }; })())`;
 // The Companies backdrop: how many fields, whether assistive technology skips it, whether anything was drawn in the
 // top inline-end corner, where it is heaviest, and whether it kept clear of a top bar by the bar's height.
+// The noise field, measured on what it drew, cell by cell (7 by 13 px, its grid): clear of the bar by the bar's height;
+// no ink on any card, heading or button; none past 40% of the width from the inline-end edge or below 40% of the
+// window's height; and thinning out from its corner, the top inline-end one just under the bar's clearance: the share
+// of open cells inked within the inner half of its reach is more than in the outer half (taste review: a strip of
+// ink well below the corner, with hard top and bottom edges, read as a band).
 const NOISE_JS = `JSON.stringify((() => { const all = document.querySelectorAll("[data-slot=noise-art]"); const c = all[0];
-  if (!c) return { count: 0, hidden: false, inked: false, clear: true };
-  const ratio = c.width / c.getBoundingClientRect().width; const ctx = c.getContext("2d");
-  const w = Math.min(Math.round(300 * ratio), c.width); const x = document.documentElement.dir === "rtl" ? 0 : c.width - w;
-  const any = (y, h) => { if (h <= 0) return false; const px = ctx.getImageData(x, y, w, h).data; for (let i = 3; i < px.length; i += 4) if (px[i]) return true; return false; };
+  if (!c) return { count: 0 };
+  const box = c.getBoundingClientRect(); const ratio = c.width / box.width; const px = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+  const rtl = document.documentElement.dir === "rtl"; const W = box.width;
   const bar = document.querySelector('nav[data-surface="bar"][data-edge="top"]')?.getBoundingClientRect();
-  const need = bar ? Math.round((bar.bottom + bar.height - c.getBoundingClientRect().top) * ratio) : 0;
-  // Gone by 40% of the window's height (DESIGN §5), across the whole width.
-  const low = Math.round((0.4 * innerHeight - c.getBoundingClientRect().top) * ratio); let below = false;
-  if (low < c.height) { const px = ctx.getImageData(0, Math.max(0, low), c.width, c.height - Math.max(0, low)).data; for (let i = 3; i < px.length; i += 4) if (px[i]) { below = true; break; } }
-  // Nothing drawn at or below the first card's top edge, across the whole width: the cards never cut the field.
-  const cards = [...document.querySelectorAll("main [data-slot=suggestion], main [data-slot=company]")].map((e) => e.getBoundingClientRect().top);
-  const floor = cards.length ? Math.round((Math.min(...cards) - c.getBoundingClientRect().top) * ratio) : c.height; let onCards = false;
-  if (floor < c.height) { const px = ctx.getImageData(0, Math.max(0, floor), c.width, c.height - Math.max(0, floor)).data; for (let i = 3; i < px.length; i += 4) if (px[i]) { onCards = true; break; } }
-  return { count: all.length, hidden: c.getAttribute("aria-hidden") === "true", inked: any(need, Math.min(Math.round(300 * ratio), c.height - need)), clear: !any(0, Math.min(need, c.height)), below, onCards }; })())`;
+  const need = bar ? bar.bottom + bar.height - box.top : 0; const low = 0.4 * innerHeight - box.top;
+  const content = [...document.querySelectorAll(${JSON.stringify(CONTENT)})].map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.height);
+  const inked = (x0, y0) => { for (let y = Math.round(y0 * ratio); y < Math.min(c.height, Math.round((y0 + 13) * ratio)); y++) for (let x = Math.round(x0 * ratio); x < Math.min(c.width, Math.round((x0 + 7) * ratio)); x++) if (px[(y * c.width + x) * 4 + 3]) return true; return false; };
+  let above = 0, onContent = 0, outside = 0; const ring = [[0, 0], [0, 0]];
+  for (let y = 0; y < box.height; y += 13) for (let x = 0; x < W; x += 7) {
+    const ink = inked(x, y); const cx = box.left + x + 3.5, cy = box.top + y + 6.5;
+    const covered = content.some((r) => cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom);
+    if (ink && y + 13 <= need) above++;
+    if (ink && covered) onContent++;
+    if (y < need) continue;
+    const d = Math.hypot((rtl ? x : W - x) / (0.4 * W), (y - need) / Math.max(1, low - need));
+    if (d >= 1) { if (ink) outside++; continue; }
+    if (covered) continue;
+    const k = d < 0.5 ? 0 : 1; ring[k][1]++; if (ink) ring[k][0]++;
+  }
+  const share = ring.map(([a, n]) => (n ? Math.round((a / n) * 100) / 100 : 0));
+  return { count: all.length, hidden: c.getAttribute("aria-hidden") === "true", inked: ring[0][0] + ring[1][0], above, onContent, outside, share }; })())`;
+type Noise = { count: number; hidden?: boolean; inked?: number; above?: number; onContent?: number; outside?: number; share?: number[] };
 // Every element that draws words, with the weight and family it is drawn in, and the faces the page loaded. A theme
 // changes colours only, so the light and dark shots of one page must give the same list (taste review, 2026-12-01:
 // buttons read bold in light and regular in dark). Nothing heavier than medium but the job title and the score number
@@ -273,9 +334,12 @@ const LESS_JS = `JSON.stringify((() => { const main = document.querySelector("ma
   const approved = [...main.querySelectorAll("li[data-state=approved]")];
   return { lists: [...main.querySelectorAll("[data-rules]")].filter(shown).map((e) => e.dataset.rules), points: /\\bpoints?\\b|نقاط|نقطة/i.test(main.innerText),
     lead: main.querySelectorAll("[data-slot=less-lead]").length, approved: approved.length,
-    controls: approved.filter((li) => li.querySelector("[role=switch]") && li.querySelectorAll("[role=radiogroup] [role=radio]").length === 3).length,
+    // A rule that is on has its switch and three strengths; one that is off has its switch only, since a strength
+    // there would change nothing (taste review: an off rule's strength still looked live).
+    controls: approved.filter((li) => li.querySelector("[role=switch]") && li.querySelectorAll("[role=radiogroup] [role=radio]").length === (li.hasAttribute("data-enabled") ? 3 : 0)).length,
+    off: approved.filter((li) => !li.hasAttribute("data-enabled")).length,
     actions: [...main.querySelectorAll("button, a[href]")].filter(shown).length, line: main.querySelector("[data-slot=less-line]")?.dataset.state ?? null }; })())`;
-type LessLook = { lists: string[]; points: boolean; lead: number; approved: number; controls: number; actions: number; line: string | null };
+type LessLook = { lists: string[]; points: boolean; lead: number; approved: number; controls: number; off: number; actions: number; line: string | null };
 const SOLID_JS = `JSON.stringify([...document.body.querySelectorAll("*")]
   .filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden")
   .flatMap((e) => {
@@ -330,6 +394,7 @@ export async function evalJson<T>(ab: ReturnType<typeof browserSession>, js: str
   return (typeof result === "string" ? JSON.parse(result) : result) as T;
 }
 
+const UNMARKED_JS = `JSON.stringify([...document.querySelectorAll("li[data-job] [data-row-button]")].filter((r) => r.getClientRects().length && ![...r.querySelectorAll("[data-band], [data-slot=not-scored]")].some((e) => e.getClientRects().length)).map((r) => r.querySelector("[data-slot=row-title]")?.textContent ?? ""))`;
 export const SCAN_JS = `JSON.stringify((${scanPage.toString()})())`;
 
 export async function checkPage(ab: ReturnType<typeof browserSession>, where: string): Promise<Problem[]> {
@@ -338,6 +403,9 @@ export async function checkPage(ab: ReturnType<typeof browserSession>, where: st
   for (const name of await evalJson<string[]>(ab, START_JS)) {
     problems.push({ where, rule: "start-edge", detail: `suggested "${name}" does not start at the page's start edge beside its tile` });
   }
+  // Every Inbox row shows its band or the muted "Not scored yet", in every list (taste review: one list said it, another
+  // said nothing for the same job).
+  for (const row of await evalJson<string[]>(ab, UNMARKED_JS)) problems.push({ where, rule: "score-state", detail: `"${row}" shows neither its band nor "Not scored yet"` });
   const axe = await ab("a11y");
   for (const v of (axe.violations ?? []) as { id: string; help: string; nodes?: { target?: string[] }[] }[]) {
     const targets = (v.nodes ?? []).map((n) => (n.target ?? []).join(" ")).slice(0, 3).join(", ");
@@ -436,6 +504,22 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           if (state.theme !== theme) problems.push({ where: name, rule: "theme", detail: `data-theme is ${state.theme}, expected ${theme}` });
           if (state.dir !== (lang === "ar" ? "rtl" : "ltr")) problems.push({ where: name, rule: "dir", detail: `dir is ${state.dir}` });
           problems.push(...(await checkPage(ab, name)));
+          for (const next of await evalJson<string[]>(ab, NEXT_JS)) problems.push({ where: name, rule: "next-step", detail: `"${next}" is an empty state's next step or a Follow, but not a 36 to 40px button with an edge or a fill` });
+          if (scenario === "error") {
+            const title = await evalJson<{ body: boolean; weight: string; red: boolean; icon: boolean } | null>(ab, ERROR_TITLE_JS);
+            if (title && (!title.body || title.weight !== "500" || !title.red || !title.icon)) problems.push({ where: name, rule: "error-title", detail: `gave ${JSON.stringify(title)}; expected the failure's title at body size and medium, red, with its icon` });
+          }
+          if (screen.id === "companies") {
+            const heads = await evalJson<string[]>(ab, HEADS_JS);
+            if (heads.length > 1) problems.push({ where: name, rule: "heading-styles", detail: `the screen's headings come in ${heads.join(", ")}; expected one size and weight` });
+          }
+          // Latin letters are drawn in IBM Plex Sans in both languages (DESIGN §7), whatever face the Arabic around
+          // them takes: taste review, a Latin title in an Arabic page fell back to the Arabic face's Latin glyphs.
+          for (const node of await media.latinFonts()) {
+            const arabic = /[\u0600-\u06FF]/.test(node.text);
+            if (node.fonts.every((f) => f.startsWith("IBM Plex Sans") && (arabic || !f.startsWith("IBM Plex Sans Arabic"))) && node.fonts.some((f) => /^IBM Plex Sans(?! Arabic)/.test(f))) continue;
+            problems.push({ where: name, rule: "latin-font", detail: `"${node.text.slice(0, 60)}" is drawn in ${node.fonts.join(", ")}; Latin letters take IBM Plex Sans` });
+          }
           {
             const weights = await evalJson<Weights>(ab, WEIGHTS_JS);
             const twin = `${screen.id}-${scenario}`;
@@ -510,6 +594,8 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           if (screen.id === "tracker") {
             const dashed = await evalJson<number>(ab, DASHED_JS);
             if (dashed) problems.push({ where: name, rule: "board-at-rest", detail: `${dashed} dashed box(es) on the board with no card carried; expected an empty column to be its muted words alone` });
+            const centred = await evalJson<number>(ab, `JSON.stringify([...document.querySelectorAll("[data-slot=column-none]")].filter((e) => !["start", document.documentElement.dir === "rtl" ? "right" : "left"].includes(getComputedStyle(e).textAlign) || getComputedStyle(e).justifyContent === "center").length)`);
+            if (centred) problems.push({ where: name, rule: "board-at-rest", detail: `${centred} empty column(s) centre their words; expected them at the start edge like every column's first words` });
           }
           if (screen.id === "inbox") {
             const edge = await evalJson<number | null>(ab, INBOX_EDGE_JS);
@@ -520,8 +606,10 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             }
           }
           if (screen.id === "inbox" && (scenario === "normal" || scenario === "large")) {
-            const head = await evalJson<string[] | null>(ab, HEAD_JS);
-            if (head && (head[0] !== "title" || head.at(-1) !== "posted")) problems.push({ where: name, rule: "detail-head", detail: `the job's header reads ${head.join(", ")}; expected the title first and the date last, under the company` });
+            const head = await evalJson<Head>(ab, HEAD_JS);
+            if (head && (head.order.join() !== "title,job-meta" || head.facts !== 2 || !head.oneLine || head.gap === null || head.gap > 16 || head.heads.length)) {
+              problems.push({ where: name, rule: "detail-head", detail: `the job's header gave ${JSON.stringify(head)}; expected the title, then the company and the date on one line, the score at most 16px under them, and the posting's sub-heads in the text colour at medium` });
+            }
             const badge = await evalJson<{ count: number; fresh: number }>(ab, BADGE_JS);
             if (!badge.fresh || badge.count !== badge.fresh) problems.push({ where: name, rule: "inbox-badge", detail: `the bar's Inbox count says ${badge.count} and the New group lists ${badge.fresh}; expected the count to say the New group` });
             const line = await evalJson<InboxLine>(ab, INBOX_LINE_JS);
@@ -548,8 +636,8 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           }
           if (screen.id === SHEET_SCREEN && scenario === "empty") problems.push(...suggestLook(name, await evalJson<Suggest>(ab, SUGGEST_JS), viewport.width));
           if (screen.id === SHEET_SCREEN) {
-            const cards = await evalJson<{ ragged: string[]; loose: string[] }>(ab, CARDS_JS);
-            if (cards.ragged.length || cards.loose.length) problems.push({ where: name, rule: "card-grid", detail: `rows of unequal cards ${JSON.stringify(cards.ragged)}, actions off the bottom edge ${JSON.stringify(cards.loose)}; expected one height per row with actions pinned to the bottom` });
+            const cards = await evalJson<{ ragged: string[]; loose: string[]; bare: string[] }>(ab, CARDS_JS);
+            if (cards.ragged.length || cards.loose.length || cards.bare.length) problems.push({ where: name, rule: "card-grid", detail: `rows of unequal cards ${JSON.stringify(cards.ragged)}, actions off the bottom edge ${JSON.stringify(cards.loose)}, cards with no fact line ${JSON.stringify(cards.bare)}; expected one height per row, a fact under every status, and actions pinned to the bottom` });
             const weight = await evalJson<string | null>(ab, COUNT_WEIGHT_JS);
             if (weight !== null && weight !== "400") problems.push({ where: name, rule: "count-weight", detail: `the companies count is weight ${weight}; expected 400, with size carrying the hierarchy` });
             if ((scenario === "normal" || scenario === "large") && weight === null) problems.push({ where: name, rule: "count-weight", detail: "no companies count rendered, so its weight went unchecked" });
@@ -564,12 +652,15 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             if (![m["status.today"], m["status.tomorrow"]].some((d) => next.includes(d))) problems.push({ where: name, rule: "next-check-day", detail: `the next check reads "${next}"; expected its day named (the fixture's run is under a day away)` });
           }
           {
-            // Only Companies has the noise art, drawn (not blank) and hidden from assistive technology.
-            const art = await evalJson<{ count: number; hidden: boolean; inked: boolean; clear: boolean; below?: boolean; onCards?: boolean }>(ab, NOISE_JS);
-            // Only an empty Companies has open space for the field; with companies followed the grid fills the page.
-            const want = screen.id === "companies" && scenario === "empty";
-            if (want ? art.count !== 1 || !art.hidden || !art.inked || !art.clear || art.below || art.onCards : art.count !== 0) {
-              problems.push({ where: name, rule: "noise-art", detail: `gave ${JSON.stringify(art)}; expected ${want ? "one drawn, aria-hidden field, clear of the bar by its height, gone by 40% of the window height and ending above the first card" : "none"}` });
+            // Companies has the noise art in every state (DESIGN §5), hidden from assistive technology; at 1440 its open
+            // margin beside the cards always has room for ink, at 720 the content may take it all.
+            const art = await evalJson<Noise>(ab, NOISE_JS);
+            const want = screen.id === "companies";
+            const drawn = viewport.width < 1440 || (art.inked ?? 0) > 20;
+            // A few stray cells where the content leaves no room (720) have no corner to thin out from.
+            const falls = (art.inked ?? 0) <= 20 || (art.share![0]! > art.share![1]! && art.share![0]! > 0);
+            if (want ? art.count !== 1 || !art.hidden || !drawn || art.above || art.onContent || art.outside || !falls : art.count !== 0) {
+              problems.push({ where: name, rule: "noise-art", detail: `gave ${JSON.stringify(art)}; expected ${want ? "one drawn, aria-hidden field, clear of the bar by its height and of every card, heading and button, gone by 40% of the width and of the window's height, and thinning out from its top inline-end corner" : "none"}` });
             }
           }
           await ab("screenshot", join(SHOTS_DIR, `${name}.png`));
@@ -606,20 +697,29 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             // A dialog sits in the middle of the window.
             if ([shown.offset[0], shown.offset[1]].some((d) => Math.abs(d!) > 2)) problems.push({ where: sheet, rule: "sheet-placement", detail: `off by ${JSON.stringify(shown.offset)} px` });
             // Nothing typed yet: the field shows an example in the page's direction (an Arabic example holding a Latin
-            // link scrambles in a left-to-right field), and Add is unavailable.
+            // link scrambles in a left-to-right field), and Add is pressable (taste review: grey on grey read as broken).
             // Add keeps its natural width at the sheet's inline end, so the waiting button is not the dialog's largest
             // shape; the sheet has the hairline edge (taste review: no edge over the cards in dark).
-            const form = await evalJson<{ placeholder: string; dir: string; disabled: boolean; natural: boolean; atEnd: boolean; edge: boolean }>(
+            const form = await evalJson<{ placeholder: string; dir: string; disabled: boolean; title: string; natural: boolean; atEnd: boolean; edge: boolean }>(
               ab,
               `JSON.stringify((() => { const f = document.querySelector("[data-surface=sheet] form"); const b = f?.querySelector("button[type=submit]"); const fr = f?.getBoundingClientRect(); const br = b?.getBoundingClientRect();
                 const s = document.querySelector("[data-surface=sheet]"); const probe = document.createElement("i"); probe.style.color = "var(--color-sheet-rim)"; document.body.append(probe); const want = getComputedStyle(probe).color; probe.remove();
+                const title = document.querySelector("[data-surface=sheet] h2"); const ts = title && getComputedStyle(title);
                 return { placeholder: f?.querySelector("input")?.placeholder ?? "", dir: f?.querySelector("input")?.dir ?? "", disabled: !!b?.matches("[data-disabled], :disabled"),
+                  title: ts ? ts.fontWeight + " " + ts.fontSize : "",
                   natural: !!br && !!fr && br.width < fr.width * 0.6, atEnd: !!br && !!fr && Math.abs(document.documentElement.dir === "rtl" ? br.left - fr.left : fr.right - br.right) <= 1,
                   edge: !!s && getComputedStyle(s).borderTopColor === want }; })())`,
             );
-            if (!form.placeholder || form.dir !== (lang === "ar" ? "rtl" : "ltr") || !form.disabled || !form.natural || !form.atEnd || !form.edge) {
-              problems.push({ where: sheet, rule: "sheet-form", detail: `empty field gave ${JSON.stringify(form)}; expected an example in the page's direction, an unavailable Add at its natural width at the sheet's inline end, and the hairline edge` });
+            if (!form.placeholder || form.dir !== (lang === "ar" ? "rtl" : "ltr") || form.disabled || !form.title.startsWith("500 ") || parseFloat(form.title.split(" ")[1]!) > 20 || !form.natural || !form.atEnd || !form.edge) {
+              problems.push({ where: sheet, rule: "sheet-form", detail: `empty field gave ${JSON.stringify(form)}; expected an example in the page's direction, a pressable Add at its natural width at the sheet's inline end, the title at medium and row size, and the hairline edge` });
             }
+            // Pressed with nothing typed, the field says what it needs, in red beside its icon, tied to the field.
+            await ab("click", "[data-surface=sheet] [data-action=add-submit]");
+            await ab("wait", "[data-slot=field-why]");
+            await evalJson(ab, SETTLED_JS);
+            const why = await evalJson<{ invalid: boolean; tied: boolean; open: boolean }>(ab, `JSON.stringify((() => { const i = document.querySelector("[data-surface=sheet] input"); const w = document.querySelector("[data-slot=field-why]");
+              return { invalid: i?.getAttribute("aria-invalid") === "true", tied: !!w && i?.getAttribute("aria-describedby") === w.id, open: !!document.querySelector("[data-surface=sheet]") }; })())`);
+            if (!why.invalid || !why.tied || !why.open) problems.push({ where: sheet, rule: "sheet-form", detail: `Add pressed with nothing typed gave ${JSON.stringify(why)}; expected the dialog open, the field marked invalid and its reason tied to it` });
             // The scrim dims the floating bar too, so nothing behind the sheet looks live while it is open.
             const scrim = await evalJson<string>(ab, SCRIM_JS);
             if (scrim !== "scrim") problems.push({ where: sheet, rule: "sheet-scrim", detail: `the bar's middle shows ${scrim}; expected the scrim over it` });
@@ -636,6 +736,8 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             await ab("eval", "window.scrollTo(0, Math.round(document.documentElement.scrollHeight / 3))");
             await evalJson(ab, SETTLED_JS);
             problems.push(...(await checkPage(ab, scrolled)));
+            const moat = await evalJson<{ ring: boolean; cut: boolean }>(ab, MOAT_JS);
+            if (!moat.ring || !moat.cut) problems.push({ where: scrolled, rule: "bar-corners", detail: `gave ${JSON.stringify(moat)}; expected a ring of page colour outside the bar's rounded shape, wider than the window and cut at the bar's lower edge, so no row peeks past its corners` });
             await ab("screenshot", join(SHOTS_DIR, `${scrolled}.png`));
             shots++;
           }
@@ -677,10 +779,11 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
             const listed = scenario !== "empty";
             // Turned-down rules start folded away; to review comes first, then the rules in use.
             const want = listed
-              ? JSON.stringify(look.lists) === '["proposed","approved"]' && look.lead === 1 && look.approved > 0 && look.controls === look.approved
+              // With rules already waiting to review, no line above them offers to suggest more (nothing said twice).
+              ? JSON.stringify(look.lists) === '["proposed","approved"]' && look.lead === 1 && look.approved > 0 && look.controls === look.approved && look.line !== "nudge"
               : look.actions > 0 && look.lists.length === 0;
             if (!want || look.points) {
-              problems.push({ where: name, rule: "less", detail: `gave ${JSON.stringify(look)}; expected ${listed ? "to review then in use, one lead line, a switch and three strengths on every rule in use" : "a next step as a button"}, and no points` });
+              problems.push({ where: name, rule: "less", detail: `gave ${JSON.stringify(look)}; expected ${listed ? "to review then your rules, one lead line, no Suggest rules line above rules to review, a switch on every rule and three strengths on each one that is on" : "a next step as a button"}, and no points` });
             }
             if (scenario === "normal") {
               const opened = `less-normal-rejected-${lang}-${theme}-${viewport.width}`;
@@ -730,6 +833,7 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       problems.push(...(await checkPage(ab, refreshing)));
       const running = await evalJson<{ opacity: string; working: boolean; progress: boolean; open: boolean; placeholders: boolean; line: boolean; action: boolean; covered: boolean; split: boolean; heading: boolean; count: string; states: string[] }>(ab, RUNNING_JS);
       const clear = !running.covered;
+      for (const next of await evalJson<string[]>(ab, NEXT_JS)) problems.push({ where: refreshing, rule: "next-step", detail: `"${next}" is the checking Inbox's next step, but not a 36 to 40px button with an edge or a fill` });
       // "Checking N of M" counts the company being checked: finished ones plus the one under way.
       const at = Math.min(running.states.length, running.states.filter((s) => s === "done" || s === "failed").length + 1);
       const reading = (lang === "ar" ? ar : en)["refresh.running"].replace("{at}", String(at)).replace("{total}", String(running.states.length));
@@ -799,8 +903,8 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
           await evalJson(ab, `(document.querySelector("[data-slot=posting]").scrollIntoView({ block: "center" }), "1")`);
           await evalJson(ab, SETTLED_JS);
           const look = await evalJson<TranslateLook>(ab, TRANSLATE_JS);
-          if (look.boxed || look.dir !== "auto" || !want(look)) {
-            problems.push({ where: shot, rule: "translate", detail: `gave ${JSON.stringify(look)}; expected ${expect}, with text actions only and the posting at dir=auto` });
+          if (look.boxed || look.dir !== "auto" || look.far > 32 || look.cut || !want(look)) {
+            problems.push({ where: shot, rule: "translate", detail: `gave ${JSON.stringify(look)}; expected ${expect}, with text actions only, the action at most 32px after its heading, the scrolled pane's top edge faded, and the posting at dir=auto` });
           }
           // Its line height and list markers follow the language it is shown in, translated or not.
           problems.push(...postingLook(shot, await evalJson<PostingLook>(ab, POSTING_LOOK_JS)));
@@ -837,8 +941,8 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
         await ab("wait", "[data-slot=same-job]");
         await evalJson(ab, SETTLED_JS);
         const before = await evalJson<SameLook>(ab, SAME_JS);
-        if (before.cards !== 1 || before.jobs !== 2 || JSON.stringify(before.answers) !== '["same-job","different-jobs"]' || before.beside !== before.first || before.short.length || !before.solid) {
-          problems.push({ where: shot, rule: "same-job", detail: `gave ${JSON.stringify(before)}; expected one solid card naming both jobs, right above the first of them, with Same job and Different jobs at least 36px tall` });
+        if (before.cards !== 1 || before.jobs !== 2 || JSON.stringify(before.answers) !== '["same-job","different-jobs"]' || before.beside !== before.first || before.short.length || !before.solid || JSON.stringify(before.twice) !== "[1,0]") {
+          problems.push({ where: shot, rule: "same-job", detail: `gave ${JSON.stringify(before)}; expected one solid card naming both jobs, right above the first of them, the second not also listed as a row, with Same job and Different jobs 40px tall` });
         }
         problems.push(...(await checkPage(ab, shot)));
         await ab("screenshot", join(SHOTS_DIR, `${shot}.png`));
@@ -849,8 +953,8 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
         await evalJson(ab, SETTLED_JS);
         const after = await evalJson<SameLook>(ab, SAME_JS);
         const said = (lang === "ar" ? ar : en)["same.merged"];
-        if (after.cards !== 0 || after.rows !== before.rows - 1 || !after.toast.includes(said)) {
-          problems.push({ where: answered, rule: "same-job", detail: `after Same job gave ${JSON.stringify(after)}; expected no card, one row fewer than ${before.rows}, and a toast saying "${said}"` });
+        if (after.cards !== 0 || after.rows !== before.rows || !after.toast.includes(said)) {
+          problems.push({ where: answered, rule: "same-job", detail: `after Same job gave ${JSON.stringify(after)}; expected no card, the ${before.rows} rows it was asked beside, and a toast saying "${said}"` });
         }
         problems.push(...(await checkPage(ab, answered)));
         await ab("screenshot", join(SHOTS_DIR, `${answered}.png`));
@@ -917,8 +1021,13 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
         }, async () => {
           const out = await evalJson<{ models: number; free: number; note: boolean; picked: number; save: boolean; ids: string[]; why: boolean }>(ab, `JSON.stringify({ models: document.querySelectorAll("[data-slot=models] [data-model]").length, free: document.querySelectorAll("[data-slot=models] [data-slot=free]").length, note: !!document.querySelector("[data-slot=free-note]"), picked: document.querySelectorAll('[data-slot=models] [role=radio][aria-checked="true"]').length, save: !!document.querySelector("[data-action=scoring-save]")?.matches("[data-disabled], :disabled"),
             ids: [...document.querySelectorAll("[data-slot=models] [data-model]")].map((l) => l.innerText).filter((t) => /[/@]/.test(t)), why: !!document.querySelector("[data-action=scoring-save]")?.getAttribute("aria-describedby") && !!document.querySelector("[data-slot=save-why]")?.getClientRects().length })`);
-          // Models by the names people read, never a raw id (DESIGN: no IDs), and Save saying why it waits.
-          return out.models === 3 && out.free === 2 && out.note && out.picked === 0 && out.save && !out.ids.length && out.why ? null : `gave ${JSON.stringify(out)}; expected OpenCode's 3 models by name with no raw id, 2 marked free with the note, none picked, and Save waiting with a line saying why`;
+          // Models by the names people read, never a raw id (DESIGN: no IDs); Save stays pressable and says nothing
+          // until pressed (taste review: a reason beside a disabled Save said it twice).
+          if (out.models !== 3 || out.free !== 2 || !out.note || out.picked !== 0 || out.save || out.ids.length || out.why) return `gave ${JSON.stringify(out)}; expected OpenCode's 3 models by name with no raw id, 2 marked free with the note, none picked, and Save pressable with no reason shown yet`;
+          await ab("click", "[data-action=scoring-save]");
+          await ab("wait", "[data-slot=save-why]");
+          const pressed = await evalJson<{ why: boolean; alert: boolean }>(ab, `JSON.stringify({ why: !!document.querySelector("[data-action=scoring-save]")?.getAttribute("aria-describedby"), alert: document.querySelector("[data-slot=save-why]")?.getAttribute("role") === "alert" })`);
+          return pressed.why && pressed.alert ? null : `pressed with no model, gave ${JSON.stringify(pressed)}; expected the reason said once, beside Save and tied to it`;
         });
       }
 
@@ -955,13 +1064,13 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       await ab("wait", '[data-slot="refresh-sources"] li');
       await evalJson(ab, SETTLED_JS);
       const listed = await evalJson<{ states: string[] } | null>(ab, LIST_JS);
-      if (JSON.stringify(listed?.states) !== JSON.stringify(["working", "done"])) problems.push({ where: sources, rule: "refresh-sources", detail: `listed ${JSON.stringify(listed)}; expected ["working","done"], what is being read first` });
+      if (JSON.stringify(listed?.states) !== JSON.stringify(["done", "working"])) problems.push({ where: sources, rule: "refresh-sources", detail: `listed ${JSON.stringify(listed)}; expected ["done","working"], the companies in their own order, the first read and the second being read` });
       problems.push(...(await checkPage(ab, sources)));
       await ab("screenshot", join(SHOTS_DIR, `${sources}.png`));
       shots++;
 
       // The list under stress. Each made-up user is its own server, so this session's clicks start its own check.
-      type Listed = { inside: boolean; rows: number; cutRows: number; cue: boolean; moreBelow: boolean; overflowing: number; scrolls: boolean; states: string[]; reasons: number; retries: number; words: number; fixes: number; offline: boolean; again: boolean; iconed: number; checkAll: number; outlined: number };
+      type Listed = { inside: boolean; rows: number; cutRows: number; cue: boolean; moreBelow: boolean; overflowing: number; scrolls: boolean; states: string[]; reasons: number; retries: number; words: number; fixes: number; offline: boolean; again: boolean; iconed: number; checkAll: number; outlined: number; rhythm: { inside: number; between: number | null } | null };
       const stress = async (kind: RefreshBreak, waitFor: string, want: (l: Listed) => boolean, expect: string, then?: () => Promise<void>) => {
         const shot = `flow-refresh-${kind === "failed" && then ? "restart" : kind}-${lang}-${theme}-${viewport.width}`;
         if (then) await then();
@@ -969,7 +1078,8 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
         await evalJson(ab, SETTLED_JS);
         const l = await evalJson<Listed | null>(ab, LIST_JS);
         // A row cut by the list's edge always comes with the drawn lower edge saying more waits below.
-        if (!l || !l.inside || l.overflowing || (l.moreBelow !== l.cue) || !want(l)) problems.push({ where: shot, rule: "refresh-break", detail: `gave ${JSON.stringify(l)}; expected ${expect}, inside the window with no row overflowing, and its lower edge drawn exactly while more rows wait below` });
+        const rhythm = !l?.rhythm || (l.rhythm.inside <= 8 && (l.rhythm.between === null || l.rhythm.between >= 24));
+        if (!l || !l.inside || l.overflowing || (l.moreBelow !== l.cue) || !rhythm || !want(l)) problems.push({ where: shot, rule: "refresh-break", detail: `gave ${JSON.stringify(l)}; expected ${expect}, inside the window with no row overflowing, its lower edge drawn exactly while more rows wait below, and each failed entry's words at most 8px apart with 24px or more to the next entry` });
         problems.push(...(await checkPage(ab, shot)));
         await ab("screenshot", join(SHOTS_DIR, `${shot}.png`));
         shots++;
@@ -990,6 +1100,15 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
         // Under the list, the empty Inbox owns up to the failed check and offers to check again, not to follow more.
         const inbox = await evalJson<{ failed: boolean; again: boolean; follow: boolean; red: number }>(ab, `JSON.stringify({ failed: !!document.querySelector("main [data-state=error]"), again: !!document.querySelector("main [data-action=refresh-first]")?.getClientRects().length, follow: !!document.querySelector('main a[href="/companies"]'), red: [...document.querySelectorAll("main h2, main .text-danger-text")].filter((e) => e.getClientRects().length).length })`);
         if (!inbox.failed || !inbox.again || inbox.follow || inbox.red) problems.push({ where: `flow-refresh-failed-${lang}-${theme}-${viewport.width}`, rule: "inbox-missed", detail: `the empty Inbox gave ${JSON.stringify(inbox)}; expected one muted line with Check all again shown while the list is open, no second red heading (the bar says the failure), and no Follow more companies` });
+      }
+      // With jobs already in the Inbox the list stays, and the failure is the status line over it with the page's one
+      // Check all again inline; the bar's list has none (owner: one retry-all, owned by the page).
+      await begin("failed-jobs");
+      await stress("failed-jobs", 'main [data-slot=missed-line] [data-action="refresh-first"]', (l) => l.rows === 6 && l.states.every((s) => s === "failed") && !l.again && l.checkAll === 1, "six failed rows and Check all again once, the page's own, with none in the list");
+      {
+        const kept = await evalJson<{ rows: number; line: string; boxed: boolean }>(ab, `JSON.stringify({ rows: document.querySelectorAll("main li[data-job]").length, line: document.querySelector("main [data-slot=inbox-line] > [data-slot=missed-line]") ? "status" : "none",
+          boxed: (() => { const b = document.querySelector("main [data-slot=missed-line] [data-action=refresh-first]"); const c = b && getComputedStyle(b); return !!c && ((parseFloat(c.borderTopWidth) > 0 && c.borderTopStyle !== "none") || c.backgroundColor !== "rgba(0, 0, 0, 0)"); })() })`);
+        if (!kept.rows || kept.line !== "status" || kept.boxed) problems.push({ where: `flow-refresh-failed-jobs-${lang}-${theme}-${viewport.width}`, rule: "inbox-missed", detail: `the Inbox with jobs gave ${JSON.stringify(kept)}; expected its jobs still listed under the status line saying the check failed, with Check all again as a text action` });
       }
       // Started again while the list is open: the same list turns to the new run without closing.
       await stress("failed", '[data-slot="refresh-sources"] [data-state="working"]', (l) => l.states.includes("working") && !l.again, "the open list showing the new run", () => ab("click", '[data-refresh-list] [data-action="source-retry"]').then(() => undefined));
@@ -1021,14 +1140,17 @@ async function runSession(servers: Servers, tag: string, lang: Lang, viewport: (
       const over = await evalJson<string | null>(ab, `JSON.stringify(document.querySelector('[data-slot="board-column"][data-over]')?.dataset.stage ?? null)`);
       // The lifted copy is lighter than a resting card where the theme has a lighter fill (dark), and its facts speak
       // for the column under it, not the one it left (taste review: "Send by" over Applied).
-      const lifted = await evalJson<{ facts: string; fill: string; resting: string; raised: string } | null>(ab, `JSON.stringify((() => { const p = document.querySelector("[data-drag-preview]"); const c = document.querySelector('[data-slot="board-card"]:not([data-dragging])');
+      const lifted = await evalJson<{ facts: string; fill: string; resting: string; raised: string; same: boolean } | null>(ab, `JSON.stringify((() => { const p = document.querySelector("[data-drag-preview]"); const c = document.querySelector('[data-slot="board-card"]:not([data-dragging])');
         if (!p || !c) return null; const probe = document.createElement("i"); probe.style.color = "var(--color-surface-raised)"; document.body.append(probe); const raised = getComputedStyle(probe).color; probe.remove();
-        return { facts: p.querySelector("[data-slot=card-facts]")?.textContent ?? "", fill: getComputedStyle(p).backgroundColor, resting: getComputedStyle(c).backgroundColor, raised }; })())`);
+        // The copy keeps a resting card's size and title size, so its words do not change and it stays in its gutter.
+        const title = (e) => getComputedStyle(e.querySelector(".line-clamp-2")).fontSize; const w = (e) => Math.round(e.getBoundingClientRect().width);
+        return { facts: p.querySelector("[data-slot=card-facts]")?.textContent ?? "", fill: getComputedStyle(p).backgroundColor, resting: getComputedStyle(c).backgroundColor, raised,
+          same: title(p) === title(c) && w(p) === w(c) && ["none", "1"].includes(getComputedStyle(p).scale) }; })())`);
       {
         const m = lang === "ar" ? ar : en;
         const says = (key: "tracker.sendBy" | "tracker.applied") => lifted?.facts.includes(m[key].split("{date}")[0]!.trim()) ?? false;
-        if (!lifted || lifted.fill !== lifted.raised || (theme === "dark" && lifted.fill === lifted.resting) || says("tracker.sendBy") || !says("tracker.applied")) {
-          problems.push({ where: drag, rule: "tracker-lifted", detail: `the lifted card gave ${JSON.stringify(lifted)}; expected the raised fill and the Applied column's fact` });
+        if (!lifted || !lifted.same || lifted.fill !== lifted.raised || (theme === "dark" && lifted.fill === lifted.resting) || says("tracker.sendBy") || !says("tracker.applied")) {
+          problems.push({ where: drag, rule: "tracker-lifted", detail: `the lifted card gave ${JSON.stringify(lifted)}; expected the raised fill, the Applied column's fact, and the resting card's size and title size` });
         }
       }
       await ab("screenshot", join(SHOTS_DIR, `${drag}.png`));

@@ -20,8 +20,11 @@ export type MediaEmulator = {
   errors: () => PageError[];
   clearConsole: () => void;
   clearErrors: () => void;
+  latinFonts: () => Promise<{ text: string; fonts: string[] }[]>;
   close: () => void;
 };
+
+type DomNode = { nodeId: number; nodeType: number; localName?: string; nodeValue?: string; children?: DomNode[] };
 
 const EVAL_TIMEOUT_MS = 60_000;
 
@@ -104,6 +107,27 @@ export async function mediaEmulator(cdpUrl: string, pageUrlPrefix: string): Prom
       } finally {
         clearTimeout(timer);
       }
+    },
+    // Every rendered element under <main> and the bar whose own text has a Latin letter, with the fonts Chrome drew
+    // that text in (CSS.getPlatformFontsForNode): what a screenshot shows, not what the stack asks for.
+    latinFonts: async () => {
+      await send("DOM.enable", {}, sessionId);
+      await send("CSS.enable", {}, sessionId);
+      const { root } = await send<{ root: DomNode }>("DOM.getDocument", { depth: -1 }, sessionId);
+      const found: { text: string; fonts: string[] }[] = [];
+      const visit = async (n: DomNode, inside: boolean) => {
+        const here = inside || (n.nodeType === 1 && (n.localName === "main" || n.localName === "nav"));
+        if (n.nodeType === 1 && /^(script|style|head|template|svg)$/.test(n.localName ?? "")) return;
+        const own = (n.children ?? []).filter((c) => c.nodeType === 3).map((c) => c.nodeValue ?? "").join("");
+        if (here && n.nodeType === 1 && /[A-Za-z]/.test(own)) {
+          const { fonts } = await send<{ fonts: { familyName: string }[] }>("CSS.getPlatformFontsForNode", { nodeId: n.nodeId }, sessionId);
+          if (fonts.length) found.push({ text: own.trim().replace(/\s+/g, " "), fonts: fonts.map((f) => f.familyName) });
+        }
+        for (const c of n.children ?? []) await visit(c, here);
+      };
+      await visit(root, false);
+      await send("CSS.disable", {}, sessionId);
+      return found;
     },
     console: () => logged,
     errors: () => thrown,
