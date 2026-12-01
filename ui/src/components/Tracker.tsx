@@ -89,9 +89,9 @@ export function TrackerBody({ go }: { go: Go }) {
 function ColumnHeading({ stage, count, id }: { stage: Stage; count?: number; id?: string }) {
   const { t, lang } = useLang();
   return (
-    <h2 id={id} className="flex min-h-9 items-center gap-2 px-1 text-row font-semibold">
+    <h2 id={id} className="flex min-h-9 items-center gap-2 px-1 text-row font-medium">
       {t(`tracker.stage.${stage}`)}
-      {count !== undefined && <span className="font-medium text-text-muted tabular-nums">{formatNumber(count, lang)}</span>}
+      {count !== undefined && <span className="font-normal text-text-muted tabular-nums">{formatNumber(count, lang)}</span>}
     </h2>
   );
 }
@@ -272,7 +272,7 @@ function CardBody({ app }: { app: Application }) {
   return (
     <>
       {/* Each name keeps its own direction inside <bdi>, while the card's lines all align to the page's start edge. */}
-      <span className="text-row leading-(--lh-name) font-semibold text-balance break-words">
+      <span className="text-row leading-(--lh-name) font-medium text-balance break-words">
         <bdi>{app.role}</bdi>
       </span>
       <span className="text-meta text-text-muted break-words">
@@ -281,8 +281,10 @@ function CardBody({ app }: { app: Application }) {
       <span className="mt-1.5 flex flex-col gap-1 text-meta">
         <Fact app={app} now={now} date={date} />
         {quiet !== null && (
-          <span data-slot="nudge" className="flex items-center gap-1.5 font-semibold text-attention-text tabular-nums">
-            <Icon name="clock" size={16} />
+          <span data-slot="nudge" className="flex items-center gap-1.5 text-text-muted tabular-nums">
+            <span className="inline-flex text-attention-text">
+              <Icon name="clock" size={16} />
+            </span>
             {t(`tracker.quiet.${pluralForm(quiet, lang)}` as MessageKey).replace("{n}", formatNumber(quiet, lang))}
           </span>
         )}
@@ -292,25 +294,28 @@ function CardBody({ app }: { app: Application }) {
 }
 
 // The one fact a card carries for its stage: when it was drafted (or its deadline), sent, or last heard of, or how it
-// ended. Colour marks only what needs attention or a good ending, always beside a word.
+// ended. All in muted regular (DESIGN §5, hierarchy over contrast): only the job title leads. The icon alone carries
+// colour, for what needs attention or a good ending, always beside its words.
 function Fact({ app, now, date }: { app: Application; now: Date; date: (iso: string) => string }) {
   const { t } = useLang();
   const muted = "text-text-muted tabular-nums";
   if (app.stage === "ended") {
     if (app.status === "hired") {
       return (
-        <span className="flex items-center gap-1.5 font-semibold text-save-text">
-          <Icon name="check" size={16} />
+        <span className="flex items-center gap-1.5 text-text-muted">
+          <span className="inline-flex text-save-text">
+            <Icon name="check" size={16} />
+          </span>
           {t("tracker.ending.hired")}
         </span>
       );
     }
-    if (isEnding(app.status)) return <span className="font-semibold text-text-muted">{t(`tracker.ending.${app.status}`)}</span>;
+    if (isEnding(app.status)) return <span className="text-text-muted">{t(`tracker.ending.${app.status}`)}</span>;
     // A status written by hand or by another tool is shown as written, or said to be missing.
-    if (!app.status) return <span className="font-semibold text-text-muted">{t("tracker.ending.none")}</span>;
+    if (!app.status) return <span className="text-text-muted">{t("tracker.ending.none")}</span>;
     const [lead, rest] = t("tracker.ending.other").split("{status}");
     return (
-      <span className="font-semibold text-text-muted">
+      <span className="text-text-muted">
         {lead}
         <bdi>{app.status.replace(/_/g, " ")}</bdi>
         {rest}
@@ -320,8 +325,10 @@ function Fact({ app, now, date }: { app: Application; now: Date; date: (iso: str
   if (app.stage === "drafted" && app.deadline) {
     if (daysSince(app.deadline, now) > 0) {
       return (
-        <span className="flex items-center gap-1.5 font-semibold text-attention-text tabular-nums">
-          <Icon name="warning" size={16} />
+        <span className="flex items-center gap-1.5 text-text-muted tabular-nums">
+          <span className="inline-flex text-attention-text">
+            <Icon name="warning" size={16} />
+          </span>
           {t("tracker.deadlinePassed").replace("{date}", date(app.deadline))}
         </span>
       );

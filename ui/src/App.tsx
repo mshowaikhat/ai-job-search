@@ -129,7 +129,7 @@ export function App() {
 
       <main data-screen={screen.id} className={`mx-auto flex w-full flex-col gap-8 px-5 pt-7 pb-36 md:px-6 md:pt-28 md:pb-16 max-w-300`}>
         <header className="flex flex-col gap-1 px-1">
-          <div className="flex min-h-12 items-center justify-between gap-3">
+          <div className={`flex min-h-12 items-center justify-between gap-3 ${screen.id === "tracker" ? "md:min-h-0" : ""}`}>
             {/* On a phone, Settings opens over the tabs, so its header leads with the way back instead of a Settings button. */}
             {onSettings && (
               <span className="flex md:hidden">
@@ -138,7 +138,9 @@ export function App() {
                 </GlassIconLink>
               </span>
             )}
-            <h1 ref={heading} tabIndex={-1} className="min-w-0 flex-1 text-title font-bold outline-none">
+            {/* DESIGN §5: no visible screen title on Tracker, where the selected tab names the screen; the h1 stays for screen
+                readers and for focus on arrival. */}
+            <h1 ref={heading} tabIndex={-1} className={`min-w-0 flex-1 text-title font-bold outline-none ${screen.id === "tracker" ? "sr-only" : ""}`}>
               {title}
             </h1>
             <div className="flex gap-2.5 md:hidden">
