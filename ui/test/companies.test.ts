@@ -70,3 +70,14 @@ test("a company name matches by name or alias, whole, on either side of LinkedIn
   for (const text of ["STC", "saudi telecom company", "stc | الاتصالات السعودية", "Acme | stc"]) expect(match(text)).toBe(stc);
   for (const text of ["stc pay", "stc Bahrain", "", null]) expect(match(text)).toBeUndefined();
 });
+
+test("a seed company may say its sector and city from the fixed lists, and the shipped seed parses", () => {
+  const parsed = parseCompanies([{ ...ACME, name: "B", sector: "mining" }], "seed");
+  expect(parsed.ok ? [] : parsed.errors).toEqual([expect.stringContaining("B: sector must be one of")]);
+  expect(parseCompanies([{ ...ACME, sector: "telecom", city: "riyadh" }], "seed")).toEqual({
+    ok: true,
+    companies: [{ name: "Acme", aliases: [], careersUrl: ACME.careers_url, robotsOverride: null, sector: "telecom", city: "riyadh" }],
+  });
+  const seed = loadCompanies(join(import.meta.dir, "..", "scripts", "suggest_seed.json"), "seed");
+  expect(seed.ok && seed.companies.find((c) => c.name === "stc")).toMatchObject({ sector: "telecom", city: "riyadh" });
+});

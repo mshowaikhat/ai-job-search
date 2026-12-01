@@ -3,7 +3,7 @@
 import type { Scenario } from "../src/screens.ts";
 import type { Source } from "../server/refresh.ts";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
-import { FIXTURE_COMPANY, FIXTURE_SUGGESTIONS, serveFixture, type FixtureApplication, type FixtureJob, type FixtureOptions, type Said } from "./fixture_workspace.ts";
+import { FIXTURE_COMPANY, FIXTURE_SUGGESTIONS, serveFixture, type FixtureApplication, type FixtureJob, type FixtureOptions, type FixtureSuggestion, type Said } from "./fixture_workspace.ts";
 
 const company = (name: string, host: string) => ({ name, careers_url: `https://${host}/careers` });
 
@@ -46,8 +46,8 @@ const LONG = [
 const LONG_HISTORY = Object.fromEntries(
   LONG.map((c, i): [string, (number | "error")[]] => [c.name, i === 0 ? [9, 0] : i === 1 ? [3, "error"] : i === 8 ? ["error"] : [i + 2, i * 3 + 1]]),
 );
-const LONG_SUGGESTIONS = [
-  { name: "Kingdom Advanced Manufacturing and Industrial Automation Company", careersUrl: "https://careers.example-mfg.com", open: 128, matches: 37 },
+const LONG_SUGGESTIONS: FixtureSuggestion[] = [
+  { name: "Kingdom Advanced Manufacturing and Industrial Automation Company", careersUrl: "https://careers.example-mfg.com", open: 128, matches: 37, sector: "automotive", city: "riyadh" },
   { name: "الهيئة العامة للمثال الرقمي والابتكار التقني", careersUrl: "https://jobs.example-gov.sa", open: 42, matches: 11 },
   ...FIXTURE_SUGGESTIONS,
 ];

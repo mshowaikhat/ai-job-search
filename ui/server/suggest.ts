@@ -5,7 +5,7 @@
 // A title matches a role when it holds the role's whole phrase, so "Senior Data
 // Analyst" matches "data analyst" and "Data Engineer" does not. Token overlap
 // would also count "Account Manager" for "product manager".
-import { companyMatcher, type Company } from "./companies.ts";
+import { companyMatcher, type City, type Company, type Sector } from "./companies.ts";
 import { containsPhrase, inSaudiArabia, isRemote, nameKey } from "./text.ts";
 
 export interface Posting {
@@ -37,6 +37,9 @@ export interface Candidate {
 export interface Suggestion {
   name: string;
   careersUrl: string | null;
+  // What the company does and where, when the seed says so; absent when unsure.
+  sector?: Sector;
+  city?: City;
   open: number;
   matches: number;
   checkedAt: string;

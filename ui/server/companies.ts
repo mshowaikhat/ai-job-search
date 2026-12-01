@@ -1,7 +1,9 @@
 // Company lists: profile/followed_companies.json (the companies the user follows,
 // the file ats-search also reads) and the suggestion seed, both
 // `[{ name?, aliases?, careers_url, robots_override? }]`. A company with no name
-// is named after its careers host, as ats-search does.
+// is named after its careers host, as ats-search does. A seed company may also say
+// its `sector` and `city`, from a fixed list, only where they are certain; the
+// Companies screen shows them on its suggestion card.
 //
 // robots_override is off unless present, and only a followed company may carry it:
 // `{ "on_since": "<ISO date-time>", "also_covers"?: ["<URL prefix>", ...] }`.
@@ -14,12 +16,22 @@ import { dirname } from "node:path";
 import type { RobotsOverride } from "./fetch/ladder.ts";
 import { nameKey } from "./text.ts";
 
+export const SECTORS = ["fintech", "banking", "telecom", "software", "ecommerce", "ai", "automotive", "food_delivery"] as const;
+export const CITIES = ["riyadh", "jeddah", "dubai"] as const;
+export type Sector = (typeof SECTORS)[number];
+export type City = (typeof CITIES)[number];
+
 export interface Company {
   name: string;
   aliases: string[];
   careersUrl: string;
   robotsOverride: RobotsOverride | null;
+  sector?: Sector;
+  city?: City;
 }
+
+const oneOf = <T extends string>(list: readonly T[], value: unknown): T | undefined =>
+  typeof value === "string" && (list as readonly string[]).includes(value) ? (value as T) : undefined;
 
 export type CompanyList = "followed" | "seed";
 export type ParsedCompanies = { ok: true; companies: Company[] } | { ok: false; errors: string[] };
@@ -69,7 +81,12 @@ export function parseCompanies(raw: unknown, list: CompanyList): ParsedCompanies
     }
     const aliases = Array.isArray(c.aliases) ? c.aliases.filter((a): a is string => typeof a === "string" && !!a.trim()) : [];
     const override = robotsOverride(c.robots_override, url, `[${i}] ${name}: robots_override`, errors);
-    companies.push({ name, aliases, careersUrl: url, robotsOverride: override });
+    for (const [field, list] of [["sector", SECTORS], ["city", CITIES]] as const) {
+      if (c[field] !== undefined && !oneOf(list, c[field])) errors.push(`[${i}] ${name}: ${field} must be one of ${list.join(", ")}`);
+    }
+    const sector = oneOf(SECTORS, c.sector);
+    const city = oneOf(CITIES, c.city);
+    companies.push({ name, aliases, careersUrl: url, robotsOverride: override, ...(sector && { sector }), ...(city && { city }) });
   });
   return errors.length ? { ok: false, errors } : { ok: true, companies };
 }

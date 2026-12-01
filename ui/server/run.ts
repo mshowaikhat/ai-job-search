@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { isFollowed, loadCompanies, type Company, type CompanyList } from "./companies.ts";
+import { companyMatcher, isFollowed, loadCompanies, type Company, type CompanyList } from "./companies.ts";
 import { companyJobs, open, unscoredJobs, type Store } from "./db/index.ts";
 import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
@@ -211,7 +211,11 @@ export async function findSuggestions(
 
   let candidates = [...boards, ...seenCandidates(seen, [...seed, ...followed], boards)];
   if (excludeFollowed) candidates = candidates.filter((c) => !isFollowed(c, followed));
-  const suggestions = suggest(candidates, { targetRoles: roles, remoteAllowed: prefs.locations.remote, now: new Date() });
+  const profile = companyMatcher(seed);
+  const suggestions = suggest(candidates, { targetRoles: roles, remoteAllowed: prefs.locations.remote, now: new Date() }).map((s) => {
+    const known = profile(s.name);
+    return { ...s, ...(known?.sector && { sector: known.sector }), ...(known?.city && { city: known.city }) };
+  });
   const notSuggested = boards.filter((c) => !suggestions.some((s) => s.name === c.name)).map((c) => c.name);
   return { suggestions, notSuggested, candidates: candidates.length };
 }

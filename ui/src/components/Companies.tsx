@@ -21,8 +21,10 @@ import { Empty, Loading, Unreachable } from "./states.tsx";
 // min-w-0: a grid item is otherwise as wide as its longest unbroken line, and a long link would widen the column.
 const CARD = "min-w-0 rounded-group border border-border bg-surface";
 const HEADING = "text-section font-medium";
-// One column grid for followed and suggested cards, so the two sections line up and a row of suggestions fills it.
-const GRID = "grid gap-4 md:grid-cols-2 xl:grid-cols-3";
+// Followed companies: three cards across at 1440, two in a half-screen window.
+const GRID = "grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3";
+// Suggested companies (owner pick F2): a row of smaller, quieter cards, four across at 1440 and two at 720.
+const SUGGEST_GRID = "grid gap-3 grid-cols-2 xl:grid-cols-4";
 
 type Health = Followed["health"];
 // What a card shows about how a company is being read. `checking` is a check of it under way right now.
@@ -468,7 +470,7 @@ function Suggested({ auto }: { auto: boolean }) {
       {suggestions.isFetching && !list && <SkeletonCards count={3} small />}
       {list?.length === 0 && <p className="px-1 text-text-muted">{t("companies.suggest.none")}</p>}
       {/* The list is on the page before it has cards, so a screen reader hears them arrive. */}
-      <ul aria-live="polite" data-slot="suggestions" className={list?.length ? GRID : ""}>
+      <ul aria-live="polite" data-slot="suggestions" className={list?.length ? SUGGEST_GRID : ""}>
         {list?.map((s) => (
           <SuggestionCard key={s.name} suggestion={s} followed={followed.includes(s.name)} onFollow={() => onFollow(s)} />
         ))}
@@ -480,24 +482,22 @@ function Suggested({ auto }: { auto: boolean }) {
 function SuggestionCard({ suggestion: s, followed, onFollow }: { suggestion: CompanySuggestion; followed: boolean; onFollow: () => Promise<void> }) {
   const { t, lang } = useLang();
   const id = useId();
-  const facts: [MessageKey, number][] = [
-    [`companies.openJobs.${pluralForm(s.open, lang)}`, s.open],
-    [`companies.suggestion.matches.${pluralForm(s.matches, lang)}`, s.matches],
-  ];
+  // What the company does and where, when the seed knows it; otherwise how many of its jobs match, so the line is
+  // never empty. Each fact is its own element.
+  const facts = [s.sector && t(`companies.sector.${s.sector}`), s.city && t(`companies.city.${s.city}`)].filter((f): f is string => !!f);
+  const meta = facts.length ? facts : [t(`companies.suggestion.matches.${pluralForm(s.matches, lang)}`).replace("{n}", formatNumber(s.matches, lang))];
   return (
-    <li data-row className={`${CARD} flex flex-col gap-4 p-4`}>
-      <div className="flex items-start gap-3">
-        <Monogram name={s.name} small />
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span id={`${id}-name`} className="text-body leading-(--lh-name) font-medium break-words">
-            <bdi>{s.name}</bdi>
-          </span>
-          {facts.map(([key, n]) => (
-            <span key={key} className="text-meta text-text-muted tabular-nums">
-              {t(key).replace("{n}", formatNumber(n, lang))}
-            </span>
+    <li data-row data-slot="suggestion" className={`${CARD} flex items-center gap-3 p-3`}>
+      <Monogram name={s.name} small />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <span id={`${id}-name`} className="line-clamp-2 text-body leading-(--lh-name) font-medium break-words">
+          <bdi>{s.name}</bdi>
+        </span>
+        <span data-slot="sector" className="flex flex-wrap gap-x-2.5 text-meta text-text-muted tabular-nums">
+          {meta.map((f) => (
+            <span key={f}>{f}</span>
           ))}
-        </div>
+        </span>
       </div>
       {/* Once followed the button stays, unavailable, so the keyboard focus that pressed it has somewhere to rest. */}
       <Button
@@ -507,7 +507,7 @@ function SuggestionCard({ suggestion: s, followed, onFollow }: { suggestion: Com
         disabled={followed}
         focusableWhenDisabled
         pendingAnnouncement={t("action.pending")}
-        className={`${OUTLINE} mt-auto self-start data-disabled:border-transparent data-disabled:text-save-text`}
+        className={`${OUTLINE} min-h-10 shrink-0 px-3.5 data-disabled:border-transparent data-disabled:text-save-text`}
       >
         {followed && <Icon name="check" size={18} />}
         {t(followed ? "companies.follow.done" : "companies.follow")}

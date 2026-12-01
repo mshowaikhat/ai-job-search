@@ -4,7 +4,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createApi, type ApiDeps } from "../server/api.ts";
+import { createApi, type ApiDeps, type CompanySuggestion } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import {
   finishRun, finishScoreRun, markSeen, open, saveScores, setCompanySource, startRun, startScoreRun, upsertJob, type JobInput, type NewScore, type Store,
@@ -36,7 +36,7 @@ export type FixtureOptions = {
   ranHoursAgo?: number;
   followed?: unknown[];
   // What Suggest companies returns; three made-up companies when absent.
-  suggestions?: { name: string; careersUrl: string | null; open: number; matches: number }[];
+  suggestions?: FixtureSuggestion[];
   // A server that never answers /api (the UI's loading state) or answers it with a failure (its error state).
   api?: "hang" | "fail";
   // Each named company's reads, oldest first, a day apart, the last one `ranHoursAgo` (default 1) hours ago: a number
@@ -213,9 +213,10 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
   };
 }
 
-export const FIXTURE_SUGGESTIONS = [
-  { name: "Sample Bank", careersUrl: "https://careers.example.org", open: 4, matches: 2 },
-  { name: "مثال القابضة", careersUrl: "https://jobs.example.net", open: 12, matches: 5 },
+export type FixtureSuggestion = Omit<CompanySuggestion, "checkedAt">;
+export const FIXTURE_SUGGESTIONS: FixtureSuggestion[] = [
+  { name: "Sample Bank", careersUrl: "https://careers.example.org", open: 4, matches: 2, sector: "banking", city: "riyadh" },
+  { name: "مثال القابضة", careersUrl: "https://jobs.example.net", open: 12, matches: 5, sector: "telecom", city: "jeddah" },
   { name: "Example Logistics", careersUrl: null, open: 3, matches: 1 },
 ];
 
