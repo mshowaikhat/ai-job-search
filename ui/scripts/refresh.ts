@@ -11,8 +11,8 @@
 // `company:<name>`, read the way careers discovery found, through its robots
 // override when it has one; they replace the ats-search portal's own pass over
 // that file. Then, with scoring.auto on (the default), the AI scores up to
-// scoring.perCheck jobs from the head of the queue (summaries in --lang); the
-// rest stay queued for `bun run score`. Exits 1 only when every source errored.
+// scoring.perCheck jobs from the head of the queue (summaries and the notification in --lang,
+// by default the language chosen in setup or Settings); the rest stay queued for `bun run score`. Exits 1 only when every source errored.
 //
 // --root is the folder whose profile/ and .agents/skills/ are used (the repo
 // by default). --notify is the scheduled run: it raises one Windows
@@ -30,6 +30,7 @@ import { enrichTexts, liveFetcher } from "../server/enrich.ts";
 import { scrapeEntries, shareFound } from "../server/seen.ts";
 import { ladderFor, planRefresh, RunError, scoreAfterRefresh, type Planned } from "../server/run.ts";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
+import { markerPath, readMarker } from "../server/setup_marker.ts";
 import { DEFAULT_TIMEOUT_S } from "../server/sources.ts";
 import { workspace } from "../server/workspace.ts";
 
@@ -59,7 +60,7 @@ async function main(): Promise<void> {
       days: { type: "string" },
       source: { type: "string" },
       timeout: { type: "string", default: String(DEFAULT_TIMEOUT_S) },
-      lang: { type: "string", default: "en" },
+      lang: { type: "string" },
       "no-score": { type: "boolean", default: false },
       root: { type: "string" },
       db: { type: "string" },
@@ -85,7 +86,7 @@ async function main(): Promise<void> {
   }
   const days = values.days === undefined ? undefined : (Number(values.days) as DaysOverride);
   if (days !== undefined && !DAY_OVERRIDES.includes(days)) fail(`--days must be one of ${DAY_OVERRIDES.join(", ")}`);
-  const lang = values.lang as Lang;
+  const lang = (values.lang ?? readMarker(markerPath(ws))?.language ?? "en") as Lang;
   if (!LANGS.includes(lang)) fail(`--lang must be one of ${LANGS.join(", ")}`);
   const timeout = Number(values.timeout);
   if (!(timeout > 0)) fail("--timeout must be a number of seconds above 0");
@@ -132,7 +133,7 @@ async function main(): Promise<void> {
   }
   for (const line of await scoreAfterRefresh(store, prefs, { lang, skip: values["no-score"] })) log(line);
   store.db.close();
-  if (values.notify) log(await notifyRun(newPassed(reports), prefs.schedule, startedAt, { findUi, send: windowsToast() }));
+  if (values.notify) log(await notifyRun(newPassed(reports), prefs.schedule, startedAt, { findUi, send: windowsToast() }, lang));
   if (reports.every((r) => r.outcome === "error")) process.exit(1);
 }
 

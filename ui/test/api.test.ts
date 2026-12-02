@@ -281,6 +281,35 @@ test("a search's suggestions are kept: a restarted app answers with them at once
   expect((await read())?.foundAt).toBe(found.foundAt);
 });
 
+test("a company the person unfollowed, or whose job they removed as not this company, is not suggested again", async () => {
+  const { ws, app, json, post } = setup({ followed: [FIXTURE_COMPANY, { name: "Example Logistics", careers_url: "https://jobs.example-logistics.com/careers" }] });
+  await runTask(app, { kind: "suggest" });
+  const names = async () => (await json<SuggestionsFound>("/suggestions")).body.suggestions.map((s) => s.name);
+  expect(await names()).toEqual(["Sample Bank", "مثال القابضة", "Sample Pay"]);
+
+  // Unfollowed: gone from the suggestions. The unfollow undone and done again: still gone.
+  const gone = (await json<Unfollowed>("/companies/Example%20Logistics", { method: "DELETE" })).body;
+  expect(await names()).not.toContain("Example Logistics");
+  await post("/companies/restore", { entry: gone.entry, at: gone.at });
+  await json("/companies/Example%20Logistics", { method: "DELETE" });
+  expect(await names()).not.toContain("Example Logistics");
+
+  // A follow taken back at once is not an unfollow: the company is suggested as before.
+  await runTask(app, { kind: "follow", query: "https://careers.example.org", name: "Sample Bank" });
+  await json("/companies/Sample%20Bank?undo=1", { method: "DELETE" });
+  expect(await names()).toContain("Sample Bank");
+
+  // A job of Sample Pay's removed as "not this company": Sample Pay leaves the suggestions; brought back, it returns.
+  const store = open(ws.db, ws.repo);
+  const job = upsertJob(store, { ...fixtureJob(7), source: "linkedin", url: "https://www.linkedin.com/jobs/view/7", company: "Sample Pay" });
+  store.db.close();
+  const path = `/jobs/${encodeURIComponent(job.id)}/status`;
+  await post(path, { status: "skipped", reasons: ["company"] });
+  expect(await names()).toEqual(["Sample Bank", "مثال القابضة"]);
+  await post(path, { status: "new" });
+  expect(await names()).toContain("Sample Pay");
+});
+
 test("a search that fails ends its task with the reason and keeps the suggestions found before", async () => {
   const { ws, app } = setup({ followed: [] });
   const found = resultOf((await runTask(app, { kind: "suggest" })).task, "suggest").result;

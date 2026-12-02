@@ -16,7 +16,7 @@ import type { MenuAction } from "../ui/Menu.tsx";
 import { State } from "../ui/State.tsx";
 import { toast } from "../ui/Toast.tsx";
 import { List, ListSkeleton, type ProgramFilter } from "./List.tsx";
-import { allJobs, isRemoved, nextAfter, PROGRAM_ONLY, programsOnly, removedTo, removeReasons, search, sections, without, withSeen } from "./model.ts";
+import { allJobs, holdOf, holdOrder, isRemoved, nextAfter, PROGRAM_ONLY, programsOnly, removedTo, removeReasons, search, sections, without, withSeen, type HeldOrder } from "./model.ts";
 import { leaveRow, rowOf } from "./motion.ts";
 import { stopWords } from "../shell/findStatus.ts";
 import { Pane, PaneSkeleton } from "./Pane.tsx";
@@ -34,7 +34,21 @@ export function Inbox({ status }: { status: Status | null }) {
   const companies = useQuery({ queryKey: COMPANIES_KEY, queryFn: getCompanies });
   const followed = useMemo(() => (companies.data ?? []).map((c) => c.name), [companies.data]);
 
-  const all = inbox.data ?? EMPTY;
+  // The order is decided when the list loads and again when a scoring run ends, never while the person reads: a score
+  // arriving mid-read leaves every row where it was (holdOrder). At a run's end the list is fetched once more, so the
+  // last scores are in it, and then re-sorted.
+  const [held, setHeld] = useState<HeldOrder | null>(null);
+  useEffect(() => {
+    if (!held && inbox.data) setHeld(holdOf(inbox.data));
+  }, [held, inbox.data]);
+  const ended = run?.finished ? run.id : null;
+  const lastEnded = useRef(ended);
+  useEffect(() => {
+    if (ended === null || ended === lastEnded.current) return;
+    lastEnded.current = ended;
+    void client.refetchQueries({ queryKey: INBOX_KEY }).then(() => setHeld(null));
+  }, [client, ended]);
+  const all = useMemo(() => (inbox.data ? holdOrder(inbox.data, held) : EMPTY), [held, inbox.data]);
   // The search is the address's ?q=, so a link from another screen opens the list already searched ("3 jobs in your
   // Inbox" on a company does), a reload keeps it, and the address never names a search the field no longer holds.
   const query = useParam("q") ?? "";
@@ -119,10 +133,10 @@ export function Inbox({ status }: { status: Status | null }) {
       await leaveRow(rowOf(j.id), to);
       patchInbox((g) => (to === "saved" ? without(g, j.id) : removedTo(g, j.id)));
       if (to === "saved") client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, savedJobs: (s.savedJobs ?? 0) + 1 });
+      // The next job opens but stays unread: the removal moved onto it, the person did not choose it.
       if (j.id === selected) {
         setFrom(1);
         setSelected(next);
-        if (next) read(next);
       }
       const undo = async () => {
         try {
@@ -191,7 +205,7 @@ export function Inbox({ status }: { status: Status | null }) {
         else void client.invalidateQueries();
       }
     },
-    [client, failed, followed, patchInbox, read, selected, settings, t, visible],
+    [client, failed, followed, patchInbox, selected, settings, t, visible],
   );
 
   // "Bring back": a job the user removed is listed as new again, where it was.

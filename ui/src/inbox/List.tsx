@@ -278,7 +278,7 @@ export function List({ groups, all, selected, query, onQuery, programs, open, on
     <>
       <header className="list-head">
         <div className="list-count">
-          <h2>{unread ? count("inbox.head.new", unread) : t("inbox.head.allRead")}</h2>
+          <h2>{unread ? count("inbox.head.unread", unread) : t("inbox.head.allRead")}</h2>
           <p role="status">{programs.only ? count(`inbox.only.${programs.only}`, found) : searching ? count("inbox.head.found", found) : count("inbox.head.matches", all.main.length)}</p>
         </div>
         <div className="list-find">

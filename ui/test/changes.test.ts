@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { fakeDeps, fixtureWorkspace, type FixtureJob } from "../scripts/fixture_workspace.ts";
 import { createApi, type InboxGroups, type JobOptions, type PreferencesView, type SettingsSaved, type SettingsView } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
-import { countGroups, effectOf, type Option } from "../server/changes.ts";
+import { countGroups, effectOf, titleTerms, type Option } from "../server/changes.ts";
 import { addProposals, grouper, inboxEntries, listRules, open } from "../server/db/index.ts";
 import type { Rule } from "../server/less.ts";
 import { loadPreferences } from "../server/prefs.ts";
@@ -337,4 +337,11 @@ test("a suggested rule that is dismissed can be put back as a suggestion", async
   expect((await call<PreferencesView>("/preferences")).body.rules).toEqual([]);
   expect((await call<Rule>(`/rules/${rule!.id}`, "PATCH", { state: "proposed" })).body.state).toBe("proposed");
   expect((await call<PreferencesView>("/preferences")).body.rules).toHaveLength(1);
+});
+
+test("\"Fewer like this\" never offers a kind of role the title gate counts as the user's own", () => {
+  expect(titleTerms("Java Developer", { roles: ["AI Engineer", "Backend Engineer"], excludeTitleTerms: [] })).toEqual(["Java"]);
+  expect(titleTerms("مطور برمجيات", { roles: ["مهندس برمجيات"], excludeTitleTerms: [] })).toEqual([]);
+  // Outside software work the kinds stay apart: a civil engineer may set "Developer" aside.
+  expect(titleTerms("Property Developer", { roles: ["Civil Engineer"], excludeTitleTerms: [] })).toEqual(["Property", "Developer"]);
 });

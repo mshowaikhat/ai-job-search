@@ -9,7 +9,7 @@ import { createApi, type Status } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import {
   addProposals, addRule, getFilterResult, getScore, getStatus, inboxCount, inboxGroups, listRules, open, saveScores, scoringQueue, setStatus, skip, startScoreRun,
-  unreviewedSkips, updateRule, upsertJob, type JobInput, type SkipReason, type Store,
+  scoreRuns, unreviewedSkips, updateRule, upsertJob, type JobInput, type SkipReason, type Store,
 } from "../server/db/index.ts";
 import { checkProposals, matchedBy, matches, NUDGE_AFTER, type Proposal, type Proposer, type Rule } from "../server/less.ts";
 import { proposeRules, type ProposeOutcome } from "../server/run.ts";
@@ -248,6 +248,35 @@ test("proposing turns unreviewed skips into proposed rules, with a true source l
   expect(seen!.existing.map((e) => e.phrase).sort()).toEqual(["Fewer roles in Jeddah", "Fewer senior roles"]);
 });
 
+test("a proposal on titles that covers one of the user's roles is dropped, and the AI is told their roles", async () => {
+  const store = open(":memory:");
+  for (const [title, company, reasons] of [["AI Trainer", "Outlier", ["company"]], ["AI Data Annotator", "Hays", ["role_type"]], ["AI Sales Lead", "Acme", ["other"]]] as const) {
+    skip(store, upsertJob(store, job(title, "Riyadh", company)).id, [...reasons] as [SkipReason, ...SkipReason[]]);
+  }
+  const roles = ["AI Engineer", "Backend Engineer", "مهندس ذكاء اصطناعي"];
+  let seen: Parameters<Proposer>[0] | null = null;
+  const outcome = await proposeRules(store, CHOICE, async (input) => {
+    seen = input;
+    return [
+      { phrase: "Fewer AI roles", match: { title: ["AI", "الذكاء الاصطناعي"] }, reasons: ["role_type"] },
+      { phrase: "Fewer engineering roles", match: { title: ["engineer"] }, reasons: ["role_type"] },
+      // The title gate counts a developer as an engineer in software work.
+      { phrase: "Fewer developer roles", match: { title: ["Developer"] }, reasons: ["role_type"] },
+      { phrase: "Fewer trainer and annotator roles", match: { title: ["trainer", "annotator"] }, reasons: ["role_type"] },
+      // Narrowed by a company, it no longer covers the roles in general.
+      { phrase: "Fewer AI roles at Outlier", match: { title: ["AI"], company: ["Outlier"] }, reasons: ["company"] },
+    ];
+  }, roles);
+  expect(seen!.roles).toEqual(roles);
+  const ok = outcome as Extract<ProposeOutcome, { outcome: "ok" }>;
+  expect(ok.dropped).toEqual([
+    'proposal 0: its match covers "AI Engineer", a role you look for',
+    'proposal 1: its match covers "AI Engineer", a role you look for',
+    'proposal 2: its match covers "Developer", a role you look for',
+  ]);
+  expect(ok.proposed.map((r) => r.phrase)).toEqual(["Fewer trainer and annotator roles", "Fewer AI roles at Outlier"]);
+});
+
 test("a failed proposal stores nothing and leaves the skips unreviewed", async () => {
   const { store } = skippedStore();
   const outcome = await proposeRules(store, CHOICE, async () => {
@@ -257,6 +286,17 @@ test("a failed proposal stores nothing and leaves the skips unreviewed", async (
   expect(await proposeRules(store, CHOICE, async () => ({ not: "a list" }))).toEqual({ outcome: "error", error: "the proposer's answer is not a list" });
   expect(listRules(store)).toEqual([]);
   expect(unreviewedSkips(store)).toHaveLength(5);
+  expect(scoreRuns(store).map((r) => [r.purpose, r.outcome, r.outcome === "error" && r.error])).toEqual([
+    ["propose", "error", "failed: claude exited 1: no output"],
+    ["propose", "error", "failed: the proposer's answer is not a list"],
+  ]);
+});
+
+test("Suggest rules records its tokens and cost with scoring's, under its own purpose", async () => {
+  const { store } = skippedStore();
+  const usage = { model: "claude-haiku-4-5", costUsd: 0.0031, tokensIn: 1200, tokensOut: 300 };
+  await proposeRules(store, CHOICE, async (_input, _choice, spent) => (spent?.(usage), []));
+  expect(scoreRuns(store)).toMatchObject([{ purpose: "propose", outcome: "ok", jobs: 5, scored: null, model: usage.model, costUsd: 0.0031, tokensIn: 1200, tokensOut: 300 }]);
 });
 
 test("a job skipped again after it left `skipped` counts as unreviewed again", async () => {

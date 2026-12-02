@@ -90,6 +90,7 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["less_rules", "seen_at", "TEXT"],
   ["job_scores", "reasons_ar", "TEXT CHECK (json_valid(reasons_ar))"],
   ["job_scores", "gaps_ar", "TEXT CHECK (json_valid(gaps_ar))"],
+  ["score_runs", "purpose", "TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose'))"],
 ];
 
 function addColumns(db: Database): void {
@@ -439,6 +440,26 @@ export function companyJobs({ db }: Store): SeenPosting[] {
     .map((row) => ({ ...row, remote: row.remote === null ? null : row.remote === 1 }));
 }
 
+// A company the person stopped following, or (`undone`) one whose unfollow they took back.
+export function setUnfollowed({ db }: Store, name: string, undone = false): void {
+  if (undone) db.query("DELETE FROM unfollowed_companies WHERE name = ?").run(name);
+  else db.query("INSERT INTO unfollowed_companies (name, at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET at = excluded.at").run(name, new Date().toISOString());
+}
+
+// The companies never to suggest: those the person stopped following, and those whose job they removed as "not this
+// company" (while it stays removed).
+export function leftOutCompanies({ db }: Store): string[] {
+  return db
+    .query<{ name: string }, []>(
+      `SELECT name FROM unfollowed_companies
+       UNION SELECT c.name FROM skip_reasons r JOIN job_status s ON s.job_id = r.job_id AND s.status = 'skipped'
+         JOIN jobs j ON j.id = r.job_id JOIN companies c ON c.id = j.company_id WHERE r.reason = 'company'
+       ORDER BY name`,
+    )
+    .all()
+    .map((r) => r.name);
+}
+
 export function companyAliases({ db }: Store): CompanyAlias[] {
   return db
     .query<CompanyAlias, []>("SELECT c.name AS company, a.alias FROM company_aliases a JOIN companies c ON c.id = a.company_id")
@@ -477,15 +498,26 @@ export function getRelevance({ db }: Store, id: string): { tier: Tier; why: Why 
   return row && { tier: row.tier, why: { code: row.code, term: row.term } };
 }
 
-// Bump when filters.ts, relevance.ts, text.ts's places or the folding of places change what they decide, so stored
-// verdicts are recomputed.
+// Bump when the folding of places changes what it decides, so stored verdicts are recomputed. The code that decides
+// the rest is read below: an update that changes it recomputes them without anyone remembering to bump this.
 const DERIVED_VERSION = 4;
+const DERIVED_CODE = (() => {
+  const hash = createHash("sha256");
+  for (const file of ["filters.ts", "relevance.ts", "text.ts", "closing.ts", "choices.ts"]) {
+    try {
+      hash.update(readFileSync(join(import.meta.dir, "..", file)));
+    } catch {
+      hash.update(`${file} unread`);
+    }
+  }
+  return hash.digest("hex");
+})();
 
 // The preferences the stored verdicts depend on, as a hash.
 export function prefsHash(prefs: Preferences): string {
   const { roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin, graduatePrograms, tamheer } = prefs;
   const basis = {
-    v: DERIVED_VERSION, roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin: salaryMin ?? null, graduatePrograms: graduatePrograms ?? null,
+    v: DERIVED_VERSION, code: DERIVED_CODE, roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin: salaryMin ?? null, graduatePrograms: graduatePrograms ?? null,
     tamheer: tamheer ?? null,
   };
   return createHash("sha256").update(JSON.stringify(basis)).digest("hex");
@@ -753,15 +785,16 @@ function mergedInto({ db }: Store): Merged[] {
 }
 
 const TIER_RANK: Record<Tier, number> = { on_target: 0, maybe: 1, off_target: 2 };
-const dated = (e: InboxEntry) => e.postedAt ?? e.firstSeen;
+type Ordered = Pick<InboxEntry, "id" | "tier" | "fresh" | "score" | "postedAt" | "firstSeen">;
+const dated = (e: Ordered) => e.postedAt ?? e.firstSeen;
 
-// Within a group: the latest check's jobs first, then on target before maybe, then the best scored, then the most
-// recently posted.
-function inboxOrder(a: InboxEntry, b: InboxEntry): number {
+// Within a group: scored jobs first, a better fit above a worse one whatever their tier or age; then the jobs not yet
+// scored, on target before maybe, the latest check's first, then the most recently posted.
+export function inboxOrder(a: Ordered, b: Ordered): number {
   return (
-    Number(b.fresh) - Number(a.fresh) ||
-    TIER_RANK[a.tier] - TIER_RANK[b.tier] ||
     (b.score?.score ?? -1) - (a.score?.score ?? -1) ||
+    TIER_RANK[a.tier] - TIER_RANK[b.tier] ||
+    Number(b.fresh) - Number(a.fresh) ||
     (dated(a) < dated(b) ? 1 : dated(a) > dated(b) ? -1 : 0) ||
     (a.id < b.id ? -1 : 1)
   );
@@ -1076,8 +1109,12 @@ export function setCompanySource(store: Store, company: string, { startUrl, meth
 }
 
 // AI scoring (ui/server/scoring/score.ts). A run row is written before the AI
-// starts and finished after, so every run is on record.
+// starts and finished after, so every run is on record. A translation and "Suggest rules" are recorded the same way,
+// under their own purpose, so every AI call's spend is in one table.
+export type AiPurpose = "score" | "translate" | "propose";
 export interface ScoreRunStart {
+  // "score" when left out.
+  purpose?: AiPurpose;
   runtime: Runtime;
   model: string;
   effort: string | null;
@@ -1085,20 +1122,22 @@ export interface ScoreRunStart {
   jobs: number;
 }
 export type ScoreRunEnd = { durationMs: number; usage: Usage | null } & (
-  | { outcome: "ok"; scored: number }
+  // `scored` only for a scoring run.
+  | { outcome: "ok"; scored?: number }
   | { outcome: "error"; error: string }
 );
 type ScoreRunCost = { durationMs: number; costUsd: number | null; tokensIn: number | null; tokensOut: number | null };
-export type ScoreRun = { id: number; startedAt: string; finishedAt: string | null } & ScoreRunStart & (
+type ScoreRunBase = { id: number; startedAt: string; finishedAt: string | null; purpose: AiPurpose } & Omit<ScoreRunStart, "purpose">;
+export type ScoreRun = ScoreRunBase & (
   | { outcome: null }
-  | ({ outcome: "ok"; scored: number } & ScoreRunCost)
+  | ({ outcome: "ok"; scored: number | null } & ScoreRunCost)
   | ({ outcome: "error"; error: string } & ScoreRunCost)
 );
 
 export function startScoreRun({ db }: Store, run: ScoreRunStart): number {
   return Number(
-    db.query("INSERT INTO score_runs (runtime, model, effort, lang, jobs, started_at) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(run.runtime, run.model, run.effort, run.lang, run.jobs, now()).lastInsertRowid,
+    db.query("INSERT INTO score_runs (purpose, runtime, model, effort, lang, jobs, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(run.purpose ?? "score", run.runtime, run.model, run.effort, run.lang, run.jobs, now()).lastInsertRowid,
   );
 }
 
@@ -1109,25 +1148,24 @@ export function finishScoreRun({ db }: Store, id: number, end: ScoreRunEnd): voi
     `UPDATE score_runs SET finished_at = ?, outcome = ?, error = ?, scored = ?, duration_ms = ?, cost_usd = ?, tokens_in = ?,
        tokens_out = ?, model = coalesce(?, model) WHERE id = ?`,
   ).run(
-    now(), end.outcome, end.outcome === "error" ? end.error : null, end.outcome === "ok" ? end.scored : null, end.durationMs,
+    now(), end.outcome, end.outcome === "error" ? end.error : null, end.outcome === "ok" ? (end.scored ?? null) : null, end.durationMs,
     u?.costUsd ?? null, u?.tokensIn ?? null, u?.tokensOut ?? null, u?.model ?? null, id,
   );
 }
 
 // Oldest first.
 export function scoreRuns({ db }: Store): ScoreRun[] {
-  type Row = ScoreRunStart & { id: number; startedAt: string; finishedAt: string | null; outcome: "ok" | "error" | null;
-    error: string | null; scored: number | null; durationMs: number | null } & Omit<ScoreRunCost, "durationMs">;
+  type Row = ScoreRunBase & { outcome: "ok" | "error" | null; error: string | null; scored: number | null; durationMs: number | null } & Omit<ScoreRunCost, "durationMs">;
   return db
     .query<Row, []>(
-      `SELECT id, runtime, model, effort, lang, jobs, started_at AS startedAt, finished_at AS finishedAt, outcome, error, scored,
+      `SELECT id, purpose, runtime, model, effort, lang, jobs, started_at AS startedAt, finished_at AS finishedAt, outcome, error, scored,
          duration_ms AS durationMs, cost_usd AS costUsd, tokens_in AS tokensIn, tokens_out AS tokensOut
        FROM score_runs ORDER BY id`,
     )
     .all()
     .map(({ outcome, error, scored, durationMs, costUsd, tokensIn, tokensOut, ...base }): ScoreRun => {
       const cost = { durationMs: durationMs!, costUsd, tokensIn, tokensOut };
-      if (outcome === "ok") return { ...base, ...cost, outcome, scored: scored! };
+      if (outcome === "ok") return { ...base, ...cost, outcome, scored };
       if (outcome === "error") return { ...base, ...cost, outcome, error: error ?? "" };
       return { ...base, outcome };
     });

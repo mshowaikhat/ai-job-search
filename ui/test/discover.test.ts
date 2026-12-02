@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { candidates, discover, nameDoubt, nextStep, siteOf, type DiscoverOptions } from "../server/discover/discover.ts";
+import { boardOfLinks, candidates, discover, nameDoubt, nextStep, siteOf, type DiscoverOptions } from "../server/discover/discover.ts";
 import { nameVerdict } from "../server/discover/name.ts";
 import { CAPTCHA, fakeWeb, html, SHELL, type FakePage } from "./fake_web.ts";
 
@@ -41,6 +41,34 @@ describe("discover", () => {
     const payload = `<a href="#" role="button">Apply Today</a><script>self.__next_f.push([1,"{\\"ButtonLink\\":\\"${ORACLE_CX.replace(/\//g, "\\/")}\\"}"])</script>`;
     const { result } = run({ "https://www.roshn.sa/en/careers": { plain: html(payload) } }, "https://www.roshn.sa/en/careers");
     expect((await result).method).toMatchObject({ kind: "reader", vendor: "oracle", url: ORACLE_CX });
+  });
+
+  test("a careers page that lists its jobs as links to one Ashby board is read through that board", async () => {
+    const post = (id: string, text: string) => `<a href="https://jobs.ashbyhq.com/LeanTech/${id}">${text}</a>`;
+    const { counted, result } = run(
+      {
+        "https://www.lean.sa/careers": {
+          plain: html(post("8fbf1c2e-1111-4a2b-9c3d-123456789abc", "IT Support Engineer Riyadh, Saudi Arabia · Full-time")
+            + post("8fbf1c2e-2222-4a2b-9c3d-123456789abc", "Backend Engineer Riyadh, Saudi Arabia · Full-time")
+            + `<a href="/about">About</a>`),
+        },
+      },
+      "https://www.lean.sa/careers",
+    );
+    const d = await result;
+    expect(d.method).toEqual({ kind: "reader", vendor: "ashby", board: "LeanTech", url: "https://jobs.ashbyhq.com/LeanTech" });
+    expect(counted).toEqual(["LeanTech"]);
+  });
+
+  test("a careers page whose board link reads empty stays the list it is", async () => {
+    const post = (id: string) => `<a href="https://jobs.ashbyhq.com/LeanTech/${id}">Engineer</a>`;
+    const { result } = run(
+      { "https://www.lean.sa/careers": { plain: html(post("8fbf1c2e-1111-4a2b-9c3d-123456789abc") + post("8fbf1c2e-2222-4a2b-9c3d-123456789abc")) } },
+      "https://www.lean.sa/careers",
+      {},
+      0,
+    );
+    expect((await result).method).toMatchObject({ kind: "list", url: "https://www.lean.sa/careers" });
   });
 
   test("landing, then Search jobs, then a list: the list URL is the source", async () => {
@@ -251,5 +279,17 @@ describe("candidates", () => {
   test("siteOf keeps the registrable name", () => {
     expect([siteOf("careers.saudia.com"), siteOf("www.stcbank.com.sa"), siteOf("career.elm.sa"), siteOf("myzain.sa.zain.com")])
       .toEqual(["saudia.com", "stcbank.com.sa", "elm.sa", "zain.com"]);
+  });
+});
+
+describe("boardOfLinks", () => {
+  test("the board most links go to, at the board's own address", () => {
+    const a = "https://jobs.ashbyhq.com/LeanTech/8fbf1c2e-1111-4a2b-9c3d-123456789abc";
+    expect(boardOfLinks([a, a.replace("1111", "2222"), "https://lean.sa/about"])).toEqual({ kind: "reader", vendor: "ashby", board: "LeanTech", url: "https://jobs.ashbyhq.com/LeanTech" });
+  });
+
+  test("no board when the links are split or mostly the company's own", () => {
+    expect(boardOfLinks(["https://jobs.ashbyhq.com/LeanTech/1", "https://jobs.lever.co/acme/2", "https://x.sa/job/3"])).toBeNull();
+    expect(boardOfLinks(["https://x.sa/job/1", "https://x.sa/job/2"])).toBeNull();
   });
 });

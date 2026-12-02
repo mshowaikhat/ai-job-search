@@ -1,10 +1,12 @@
 // setup_apply.ts against a scratch repo: what a user's answers leave on disk, and that running again changes nothing.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { loadCompanies } from "../server/companies.ts";
+import { open } from "../server/db/index.ts";
+import { followedViews } from "../server/health.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import { readMarker, setupState } from "../server/setup_marker.ts";
 import { workspace } from "../server/workspace.ts";
@@ -148,7 +150,43 @@ test("profile drafts land in the private copies with the template's line endings
 
   const again = await apply(repo, { profile: { files: { "CLAUDE.md": "profile/drafts/CLAUDE.md" } } }, { system: false });
   expect(again.done).toContain("Unchanged profile files: CLAUDE.md.");
+
+  // A clean finish removes the drafts; the same answers again find the profile written, not a draft missing.
+  const all = { ...persona(), profile: { files: { "CLAUDE.md": "profile/drafts/CLAUDE.md" } } };
+  const finished = await apply(repo, all, { system: false, finish: true });
+  expect(finished.problems).toEqual([]);
+  expect(existsSync(join(repo, "profile", "drafts"))).toBe(false);
+  expect(readFileSync(join(repo, "profile", "CLAUDE.md"), "utf8")).toContain("Sara Example");
+  const rerun = await apply(repo, all, { system: false, finish: true });
+  expect(rerun.problems).toEqual([]);
+  expect(rerun.done).toContain("Unchanged profile files: CLAUDE.md.");
 }, 30000);
+
+test("a setup that ends with problems keeps its drafts", async () => {
+  mkdirSync(join(repo, "profile", "drafts"), { recursive: true });
+  const r = await apply(repo, { ...persona(), profile: { files: { "nope.md": "profile/drafts/nope.md" } } }, { system: false, finish: true });
+  expect(r.problems.length).toBeGreaterThan(0);
+  expect(existsSync(join(repo, "profile", "drafts"))).toBe(true);
+});
+
+test("a careers page setup was not sure of is followed with that doubt, as the Companies screen shows its own", async () => {
+  const url = "https://careers.acme-samples.com/jobs";
+  const found = {
+    method: { kind: "list", url, vendor: null },
+    trail: [{ url, depth: 0, result: "name_unsure", names: ["Acme Samples"] }, { url: "https://www.example.com/search", depth: 0, result: "search" }],
+  };
+  const answers = { companies: { named: ["Acme Sample"], follow: [{ name: "Acme Sample", careersUrl: url, how: "found by searching, not sure", found }], notFollowed: [] } };
+  const parsed = parseAnswers(answers);
+  if (!parsed.ok) throw new Error(parsed.errors.join("\n"));
+  const r = await apply(repo, parsed.answers, { system: false });
+  expect(r.problems).toEqual([]);
+  expect(r.done).toContain(`Not sure ${url} is Acme Sample's careers page: the Companies screen says so until it is checked there.`);
+  const store = open(workspace(repo).db, repo);
+  const views = followedViews(store, [{ name: "Acme Sample", aliases: [], careersUrl: url, robotsOverride: null }], { inbox: [], linkedinByName: false });
+  store.db.close();
+  expect(views[0]!.doubt).toEqual(["Acme Samples"]);
+  expect(parseAnswers({ companies: { ...answers.companies, follow: [{ name: "Acme Sample", careersUrl: url, found: { method: "list" } }] } }).ok).toBe(false);
+});
 
 test("code in the shipped CV templates is not reported as a placeholder left unfilled", () => {
   const repoRoot = join(import.meta.dir, "..", "..");

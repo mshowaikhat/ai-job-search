@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DatePicker, DatePickerContent, DatePickerPreset, DatePickerTrigger } from "@ui-sdk/react/date-picker";
 import { CADENCES, pausedOn, RUNTIMES, type BrowserWindow, type Cadence, type Runtime } from "../../server/choices.ts";
-import { ApiError, getModels, getUpdate, modelsKey, startUpdate, UPDATE_KEY, type SettingsView, type Status, type UpdateRun } from "../lib/api.ts";
+import { ApiError, getModels, getUpdate, modelsKey, saveLanguage, startUpdate, UPDATE_KEY, type SettingsView, type Status, type UpdateRun } from "../lib/api.ts";
 import { dayAhead, formatDay, formatLongDate, formatTime } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useNow } from "../lib/now.ts";
@@ -412,7 +412,7 @@ function LookRows() {
           value={lang}
           onChange={(next) => {
             setLang(next);
-            void langRun(done);
+            void langRun(saveLanguage(next));
           }}
           options={[
             { value: "en", label: "English", lang: "en" },

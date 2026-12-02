@@ -66,3 +66,24 @@ test("a title's career stage, senior words first", () => {
   expect(stageOf("Software Engineer II")?.stage).toBe("mid");
   expect(stageOf("Internal Auditor")).toBeNull();
 });
+
+// A new graduate whose roles all say "Engineer" (from the final end-to-end run): software titles that say "Developer"
+// or name a nearby field are worth a look, never lost among the set-aside.
+describe("an engineer-only software profile", () => {
+  const engineer = titleGate({
+    roles: ["Backend Engineer", "Software Engineer", "AI Engineer", "Machine Learning Engineer", "Cloud Engineer", "مهندس برمجيات"],
+    experience: ["intern", "entry"], excludeTitleTerms: ["sales"],
+  });
+  test.each(["Backend Developer", "Software Developer", "مطور برمجيات"])("%s is on target", (title) => {
+    expect(engineer(title).tier).toBe("on_target");
+  });
+  test.each(["Java Developer", ".NET Developer", "Flutter and Java Spring Developer", "Site Reliability Engineer", "Frontend Engineer"])(
+    "%s is a maybe",
+    (title) => {
+      expect(engineer(title).tier).toBe("maybe");
+    },
+  );
+  test.each(["Factory Safety Engineer", "Welding Engineer Intern", "Graphic Designer", "Senior Java Developer"])("%s stays off target", (title) => {
+    expect(engineer(title).tier).toBe("off_target");
+  });
+});

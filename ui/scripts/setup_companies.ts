@@ -12,14 +12,16 @@
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { loadCompanies, SECTORS, type Company } from "../server/companies.ts";
-import { nameDoubt, nextStep } from "../server/discover/discover.ts";
+import { nameDoubt, nextStep, type Discovery } from "../server/discover/discover.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import { discoverCompany } from "../server/run.ts";
 import { nameKey } from "../server/text.ts";
 import { workspace } from "../server/workspace.ts";
 
-// `named` is the name the user typed, kept when the lists know the company by another name.
-export type Found = ({ name: string; careersUrl: string; how: string } | { name: string; reason: string }) & { named?: string };
+// `named` is the name the user typed, kept when the lists know the company by another name. `found` is what discovery
+// found for a company it searched for: setup_apply.ts stores it as the app's own follow does, so a doubt about whose
+// site it is shows on the Companies screen as it does for a company followed there.
+export type Found = ({ name: string; careersUrl: string; how: string; found?: Discovery } | { name: string; reason: string }) & { named?: string };
 
 // A company the lists already know, by name or alias, ignoring case, spacing and punctuation.
 export function known(name: string, lists: { label: string; companies: Company[] }[]): Found | null {
@@ -67,7 +69,8 @@ async function main(): Promise<void> {
       const d = await discoverCompany({ name }, browser);
       if (d.method.kind === "none") return { name, reason: nextStep(name, d) };
       const doubt = nameDoubt(d.trail);
-      return { name, careersUrl: d.method.url, how: doubt ? `found by searching, not sure it is ${name}: the site calls itself ${doubt.join(", ")}` : "found by searching" };
+      const how = doubt ? `found by searching, not sure it is ${name}: the site calls itself ${doubt.join(", ")}` : "found by searching";
+      return { name, careersUrl: d.method.url, how, found: d };
     } catch (err) {
       return { name, reason: `the search failed (${(err as Error).message})` };
     }
@@ -79,7 +82,7 @@ async function main(): Promise<void> {
   if (values.json) {
     console.log(JSON.stringify({
       named: positionals,
-      follow: results.flatMap((r) => ("careersUrl" in r ? [{ name: r.name, careersUrl: r.careersUrl, how: r.how, ...(r.named && { named: r.named }) }] : [])),
+      follow: results.flatMap((r) => ("careersUrl" in r ? [{ name: r.name, careersUrl: r.careersUrl, how: r.how, ...(r.named && { named: r.named }), ...(r.found && { found: r.found }) }] : [])),
       notFollowed: results.flatMap((r) => ("reason" in r ? [{ name: r.name, reason: r.reason }] : [])),
     }, null, 2));
     return;

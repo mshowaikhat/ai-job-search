@@ -1,6 +1,6 @@
 // Whether /setup has finished, read from profile/setup.json, which only `setup_apply.ts --finish` writes. Other files
 // in profile/ are no signal: the profile overlay copies a template there the first time anything reads it.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Workspace } from "./workspace.ts";
 
@@ -41,3 +41,15 @@ export function readMarker(path: string): SetupMarker | null {
 }
 
 export const setupState = (ws: Pick<Workspace, "prefs">): SetupState => (readMarker(markerPath(ws))?.completedAt ? "done" : "needed");
+
+// The app's language, one choice for the page, the launcher (start.ps1) and the scheduled check: Settings saves it
+// here, where /setup put it. Before setup has written the marker there is nothing to save it in, and it says so.
+export function saveLanguage(path: string, language: "en" | "ar"): boolean {
+  if (!readMarker(path)) return false;
+  // Every key the marker holds is kept, read as written: only the language changes.
+  const raw = JSON.parse(readFileSync(path, "utf8").replace(/^﻿/, "")) as Record<string, unknown>;
+  if (raw.language === language) return true;
+  writeFileSync(path, `${JSON.stringify({ ...raw, language }, null, 2)}
+`);
+  return true;
+}

@@ -9,7 +9,7 @@ import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompan
 import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
   addRule, getJob, IllegalTransition, inboxDetailOf, inboxGroups, inboxJobs, lastCheck, listRules, markSeen,
-  markRulesSeen, markUnseen, open, redoMerge, renameCompanyData, savedCount, scoreAttempts, scoringQueue, setCompanySource, setStatus, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
+  markRulesSeen, markUnseen, open, redoMerge, renameCompanyData, savedCount, scoreAttempts, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
   textQueue, undoMerge,
   unreviewedSkips, updateRule, waitingForText, type InboxDetail, type InboxEntry, type InboxGroups,
   type InboxJob, type RuleChange, type SkipReason, type Store,
@@ -25,7 +25,7 @@ import { runPowerShell } from "./powershell.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import { DAY_OVERRIDES, refreshSource, type DaysOverride, type RunReport } from "./refresh.ts";
 import {
-  describeScoring, discoverCompany, findSuggestions, ladderFor, planRefresh, proposeRules, RunError, score, scoringProblem, type Planned,
+  describeScoring, discoverCompany, findSuggestions, ladderFor, leftOutNames, planRefresh, proposeRules, RunError, score, scoringProblem, type Planned,
   type ProposeOutcome,
 } from "./run.ts";
 import { enrichTexts, liveFetcher, type Fetcher } from "./enrich.ts";
@@ -34,10 +34,11 @@ import { install, remove, status as taskStatus, taskSpec } from "./schedule.ts";
 import { scrapeEntries, shareFound } from "./seen.ts";
 import { rankedEntries } from "./scoring/shared.ts";
 import { taskRunner, type AnyTask } from "./tasks.ts";
-import { setupState, type SetupState } from "./setup_marker.ts";
+import { markerPath, saveLanguage, setupState, type SetupState } from "./setup_marker.ts";
 import { applyChange, BadChange, parseChange, settingsView, updateApp, type SettingsView, type UpdateRun } from "./settings.ts";
 import { listModelsLive, type ModelOption } from "../scripts/models.ts";
 import { autoScoring, LANGS, takeRanked, type FailReason, type JobState, type Lang, type ScoringProblem } from "./scoring/score.ts";
+import { worthSuggesting } from "./suggest.ts";
 import { loadSuggestions, saveSuggestions, type CompanySuggestion, type SuggestionsFound } from "./suggestions.ts";
 import { BadTracker, TRACKER_STATUSES, type Application, type TrackerStatus } from "./tracker.ts";
 import { trackedDetail, trackedList, trackerActions, TrackRefused, type RowRef, type TrackChange, type Tracked, type TrackedDetail, type TrackerNote } from "./tracked.ts";
@@ -665,14 +666,15 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     setSchedule({ saving: true });
     applying = (async () => {
       let error: string | null = null;
+      // A change made while the task is read back is applied too, or Task Scheduler keeps the one before it.
       do {
         applyAgain = false;
         const p = loadPreferences(ws.prefs);
-        if (!p.ok) continue;
-        error = await deps.reschedule(ws, p.prefs.schedule).then(() => null, (err) => (err instanceof Error ? err.message : String(err)));
+        if (p.ok) error = await deps.reschedule(ws, p.prefs.schedule).then(() => null, (err) => (err instanceof Error ? err.message : String(err)));
+        if (applyAgain) continue;
+        setSchedule({ error });
+        await readSchedule();
       } while (applyAgain);
-      setSchedule({ error });
-      await readSchedule();
     })().finally(() => {
       applying = null;
       setSchedule({ saving: false });
@@ -709,10 +711,13 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return followedViews(store, list, { inbox: inboxJobs(store), linkedinByName: p.ok && p.prefs.linkedin.enabled && p.prefs.linkedin.followedCompanies });
   };
 
-  // A company already followed is never suggested, whatever found the suggestions and whenever it was followed.
+  // A company already followed is never suggested, whatever found the suggestions and whenever it was followed; nor is
+  // one the person left out since, a placeholder employer or a recruitment agency (worthSuggesting).
   const notFollowed = (found: SuggestionsFound): SuggestionsFound => {
     const following = followed();
-    return { ...found, suggestions: found.suggestions.filter((s) => !isFollowed(s, following)) };
+    const seed = loadCompanies(ws.seed, "seed");
+    const leftOut = leftOutNames(db(), seed.ok ? seed.companies : []);
+    return { ...found, suggestions: worthSuggesting(found.suggestions.filter((s) => !isFollowed(s, following)), leftOut) };
   };
 
   // The search is kept on disk as it was found, so the page shows it again after a reload or a restart.
@@ -761,7 +766,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       return tasks.start("follow", `follow:${query.toLowerCase()}`, followWork(query, name ?? ""), name || query);
     },
     relink: ({ name, careersUrl }: Start<"relink">) => tasks.start("relink", `relink:${name}`, relinkWork(name, careersUrl), name),
-    propose: () => tasks.start("propose", "propose", () => proposeRules(db(), prefs().scoring, deps.propose)),
+    propose: () => tasks.start("propose", "propose", () => proposeRules(db(), prefs().scoring, deps.propose, prefs().roles)),
     translate: ({ id, lang }: Start<"translate">) => {
       const job = getJob(db(), id);
       if (!job) throw new Refused("not_found", `no job ${id}`, 404);
@@ -957,11 +962,13 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   });
 
   // The company leaves the follow list; what was found from it, and how it is read, stay in the jobs DB. The answer
-  // is what POST /companies/restore takes to undo it.
+  // is what POST /companies/restore takes to undo it. An unfollow is remembered, so the company is not suggested again;
+  // `?undo=1` takes back a follow just made instead, and leaves the company as suggestible as it was before.
   app.delete("/companies/:name", (c) => {
     const name = c.req.param("name");
     const result = unfollowCompany(ws.companies, name);
     changed(result, name);
+    if (c.req.query("undo") !== "1") setUnfollowed(db(), name);
     const { entry, at } = result as Extract<ListChange, { ok: true }>;
     return c.json<Unfollowed>({ name, entry, at });
   });
@@ -995,6 +1002,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     followed();
     const result = refollowCompany(ws.companies, entry, at);
     if (!result.ok) throw new Refused("bad_request", result.errors.join("\n"), 400);
+    setUnfollowed(db(), result.company.name, true);
     return c.json<Followed>(views().find((v) => v.name === result.company.name)!);
   });
 
@@ -1124,6 +1132,14 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     if (change.schedule && !(before?.ok && sameTask(before.prefs.schedule, saved.schedule))) applySchedule();
     const effect = before?.ok && change.filters ? effectOfSave(db(), before.prefs, saved, listRules(db())) : null;
     return c.json<SettingsSaved>({ ...settingsView(saved, deps.installed()), effect });
+  });
+
+  // Body: { lang }. The language chosen in Settings, saved where /setup keeps it so the launcher and the scheduled
+  // check use it too. `saved` is false before setup has finished: the page keeps the choice on its own until then.
+  app.put("/language", async (c) => {
+    const lang = ((await body(c)) as { lang?: unknown } | null)?.lang;
+    if (lang !== "en" && lang !== "ar") throw new Refused("bad_request", "lang must be en or ar", 400);
+    return c.json({ saved: saveLanguage(markerPath(ws), lang) });
   });
 
   // The models a scoring runtime offers, listed live from its CLI.

@@ -34,7 +34,7 @@ test("a scheduled run whose fixture source has one new job raises exactly one no
   const first = await scheduledRun(store, [posting(1)]);
   expect(first.sent).toHaveLength(1);
   expect(first.sent[0]).toContain("1 new job passed your filters");
-  expect(first.sent[0]).toContain(`launch="http://localhost:5180/?since=${encodeURIComponent(SINCE)}"`);
+  expect(first.sent[0]).toContain(`launch="http://localhost:5180/?since=${encodeURIComponent(SINCE)}&#38;lang=en"`);
   expect(first.line).toBe("notification: sent (1 new, opens http://localhost:5180)");
 
   // The same posting again merges: nothing new.
@@ -75,6 +75,16 @@ test("only stored, unhidden jobs from sources that worked count as new", () => {
   const error: RunReport = { source: "e", window: { days: 2 }, needsAttention: true, rediscovered: false, outcome: "error", error: "x" };
   expect(newPassed([ok(3, 1), error, ok(2, 2)])).toBe(2);
   expect(decide(0, WEEKDAYS)).toEqual({ kind: "none", why: "nothing new" });
+});
+
+test("the toast speaks the user's language, with Arabic's own counted forms", () => {
+  const ar = (count: number, digest = false) => toastXml({ kind: "notify", count, digest }, "http://localhost:5180/", "ar");
+  expect(ar(1)).toContain("<text>وظيفة جديدة تطابق شروطك</text><text>اختر لعرضها.</text>");
+  expect(ar(2)).toContain("وظيفتان جديدتان تطابقان شروطك");
+  expect(ar(3)).toContain("3 وظائف جديدة تطابق شروطك");
+  expect(ar(11)).toContain("11 وظيفة جديدة تطابق شروطك");
+  expect(ar(4, true)).toContain("هذا الأسبوع: 4 وظائف جديدة تطابق شروطك");
+  expect(toastXml({ kind: "notify", count: 2, digest: false }, null)).toContain("2 new jobs passed your filters");
 });
 
 test("text that reaches the toast XML is escaped", () => {

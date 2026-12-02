@@ -16,10 +16,12 @@
 // --no-system skips the scheduled task, the shortcut and --open, and says what it would have done (dry runs).
 // Exits 1 when anything could not be done, after saying what.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { followCompany, loadCompanies } from "../server/companies.ts";
+import { getCompanySource, open as openStore, setCompanySource } from "../server/db/index.ts";
+import { nameDoubt, type Discovery } from "../server/discover/discover.ts";
 import { parsePreferences, PERIODS, type Period } from "../server/prefs.ts";
 import { BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, WORK_MODES } from "../server/choices.ts";
 import { markerPath, readMarker, type SetupMarker } from "../server/setup_marker.ts";
@@ -35,9 +37,10 @@ const isObject = (v: unknown): v is Obj => typeof v === "object" && v !== null &
 export type Schedule = { cadence: string; time: string; notify: boolean };
 // `named` is every company the user named; each follow or notFollowed entry may say which of those names it answers
 // (`named`) when its own name differs, as "Saudi Telecom" is followed as stc.
+// `found` is what setup_companies.ts's discovery found for a company it searched for, kept as it printed it.
 export type Companies = {
   named: string[];
-  follow: { name: string; careersUrl: string; named?: string }[];
+  follow: { name: string; careersUrl: string; named?: string; found?: Discovery }[];
   notFollowed: { name: string; reason: string; named?: string }[];
 };
 export type Answers = Partial<{
@@ -66,6 +69,13 @@ export type Answers = Partial<{
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === "string" && s.trim() !== "");
 const listOf = (allowed: readonly string[]) => (v: unknown): v is string[] => strings(v) && v.every((s) => allowed.includes(s));
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+// A discovery as setup_companies.ts prints it: a way to read the careers page and the trail that found it.
+const isDiscovery = (v: unknown): v is Discovery => {
+  if (!isObject(v) || !isObject(v.method) || !Array.isArray(v.trail)) return false;
+  const m = v.method;
+  const method = m.kind === "none" || (m.kind === "list" && typeof m.url === "string") || (m.kind === "reader" && [m.url, m.vendor, m.board].every((s) => typeof s === "string"));
+  return method && v.trail.every((s) => isObject(s) && typeof s.url === "string" && typeof s.depth === "number" && typeof s.result === "string");
+};
 
 // Each answer's shape, with what to write when it is wrong. The values themselves are checked again by the app's
 // parser when they become preferences.
@@ -87,7 +97,7 @@ const CHECKS: Record<QuestionId, [(v: unknown) => boolean, string]> = {
   linkedin: [(v) => isObject(v) && typeof v.enabled === "boolean" && (v.followedCompanies === undefined || typeof v.followedCompanies === "boolean")
     && (v.locations === undefined || strings(v.locations)), '{ "enabled": true, "followedCompanies": true, "locations": ["Riyadh, Saudi Arabia"] }'],
   companies: [(v) => isObject(v) && Array.isArray(v.named) && v.named.every((s) => typeof s === "string")
-    && Array.isArray(v.follow) && v.follow.every((c) => isObject(c) && typeof c.name === "string" && typeof c.careersUrl === "string")
+    && Array.isArray(v.follow) && v.follow.every((c) => isObject(c) && typeof c.name === "string" && typeof c.careersUrl === "string" && (c.found === undefined || isDiscovery(c.found)))
     && Array.isArray(v.notFollowed) && v.notFollowed.every((c) => isObject(c) && typeof c.name === "string" && typeof c.reason === "string"),
     '{ "named": [...], "follow": [{ "name", "careersUrl" }], "notFollowed": [{ "name", "reason" }] }'],
   scoring: [(v) => v === null || (isObject(v) && typeof v.runtime === "string" && typeof v.model === "string"),
@@ -261,10 +271,26 @@ export async function apply(
     const { follow, notFollowed } = answers.companies;
     const added: string[] = [];
     const already: string[] = [];
-    for (const c of follow) {
-      const r = followCompany(ws.companies, { name: c.name, careersUrl: c.careersUrl });
-      if (!r.ok) problems.push(`could not follow ${c.name}: ${r.errors.join("; ")}`);
-      else (r.added ? added : already).push(c.name);
+    // What discovery found is stored as the app's own follow stores it, so the first check reads the company the way
+    // it was found and a doubt about whose site it is shows on the Companies screen. A link the user gave instead of
+    // the one found has nothing found to store.
+    const store = follow.some((c) => c.found) ? openStore(ws.db, repo) : null;
+    try {
+      for (const c of follow) {
+        const r = followCompany(ws.companies, { name: c.name, careersUrl: c.careersUrl });
+        if (!r.ok) problems.push(`could not follow ${c.name}: ${r.errors.join("; ")}`);
+        else {
+          (r.added ? added : already).push(c.name);
+          const method = c.found?.method;
+          const found = c.found && method && method.kind !== "none" && method.url === c.careersUrl ? c.found : null;
+          if (store && found && (r.added || !getCompanySource(store, r.company.name))) {
+            setCompanySource(store, r.company.name, { startUrl: c.careersUrl, method: found.method, trail: found.trail });
+          }
+          if (found && nameDoubt(found.trail)) done.push(`Not sure ${c.careersUrl} is ${c.name}'s careers page: the Companies screen says so until it is checked there.`);
+        }
+      }
+    } finally {
+      store?.db.close();
     }
     if (added.length) done.push(`Now following: ${added.join(", ")}.`);
     if (already.length) done.push(`Already following: ${already.join(", ")}.`);
@@ -280,6 +306,8 @@ export async function apply(
       const listed = OVERLAY.paths.find((p) => p.toLowerCase() === path.replace(/\\/g, "/").toLowerCase());
       const from = resolve(repo, draft);
       if (!listed) problems.push(`${path} is not a profile file (profile files: ${OVERLAY.paths.join(", ")})`);
+      // A finished setup removed its drafts once they were written: the private copy is the file now.
+      else if (!existsSync(from) && before.completedAt && existsSync(join(repo, OVERLAY.root, listed))) same.push(listed);
       else if (!existsSync(from)) problems.push(`the draft for ${listed} is missing: ${rel(from)}`);
       else {
         try {
@@ -345,6 +373,12 @@ export async function apply(
     ...((before.completedAt || (finish && !missing.length && !problems.length)) && { completedAt: before.completedAt ?? new Date().toISOString() }),
   };
   writeIfChanged(path, json(marker));
+  // The drafts were only the way into the private profile copies; once setup finishes cleanly they are leftovers.
+  const drafts = join(repo, OVERLAY.root, "drafts");
+  if (marker.completedAt && finish && !problems.length && existsSync(drafts)) {
+    rmSync(drafts, { recursive: true, force: true });
+    done.push(`Removed the drafts in ${rel(drafts)}/: your profile files are written.`);
+  }
   if (marker.completedAt && finish) done.push("Setup is complete.");
   else if (!finish) done.push(missing.length ? `Still to ask: ${missing.join(", ")}.` : "Every question is answered; run again with --finish.");
 

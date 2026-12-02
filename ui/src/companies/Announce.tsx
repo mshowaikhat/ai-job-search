@@ -27,7 +27,7 @@ export function CompanyNews({ onCompanies }: { onCompanies: boolean }) {
       if (task.kind === "follow" && task.finished.ok) {
         const { name, added, doubt } = task.finished.result;
         const undo = () => {
-          unfollowCompany(name)
+          unfollowCompany(name, { undo: true })
             .catch(() => toast({ title: t("error.action"), icon: "warning-circle" }))
             .finally(() => void client.invalidateQueries({ queryKey: COMPANIES_KEY }));
         };
