@@ -1,7 +1,7 @@
 // The second panel of Preferences: what gets set aside. On arrival from an Inbox job it opens with the changes that
 // job suggests, each with the number of jobs it would move; under that are the person's rules, the ones the AI
 // suggests from the jobs they removed, and the title words they leave out.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { asideReason } from "../inbox/model.ts";
 import {
@@ -9,6 +9,7 @@ import {
   type JobOptions, type Option, type PreferencesView, type RuleView, type Status,
 } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
+import { placeName } from "../lib/places.ts";
 import { hrefFor, navigate, onLinkClick } from "../lib/nav.ts";
 import { begin, useTasks } from "../lib/tasks.ts";
 import { Button, IconButton } from "../ui/Button.tsx";
@@ -66,6 +67,13 @@ function ForJob({ id, changes }: { id: string; changes: Changes }) {
   useEffect(() => {
     if (first.data && !offered) setOffered(first.data);
   }, [first.data, offered]);
+  // The card is what the person asked for, so focus arrives on it: the next Tab is its first change, not whichever
+  // control the page happens to start with.
+  const card = useRef<HTMLElement>(null);
+  const arrived = offered !== null;
+  useEffect(() => {
+    if (arrived) card.current?.focus({ preventScroll: true });
+  }, [arrived]);
 
   // The same rows, counted again: a row the server no longer offers would now move no job.
   const recount = useCallback(async () => {
@@ -85,7 +93,7 @@ function ForJob({ id, changes }: { id: string; changes: Changes }) {
           <h2 dir="auto">{job.title}</h2>
           <p className="for-facts">
             {job.company && <bdi>{job.company}</bdi>}
-            {job.location && <bdi>{job.location}</bdi>}
+            {job.location && <bdi>{placeName(job.location, words.lang)}</bdi>}
           </p>
         </>
       )}
@@ -144,7 +152,7 @@ function ForJob({ id, changes }: { id: string; changes: Changes }) {
   };
 
   return (
-    <section className="sheet-section for" data-for={offered.offer}>
+    <section className="sheet-section for" data-for={offered.offer} ref={card} tabIndex={-1}>
       {head(t(back ? "prefs.why.kicker" : "prefs.fewer.kicker"), offered.job)}
       {back && reason && <p className="for-note">{t(reason.key, reason.vars)}</p>}
       {offered.options.length === 0 ? (

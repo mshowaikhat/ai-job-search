@@ -115,6 +115,12 @@
     border-radius: var(--radius-small);
   }
 
+  /* A panel, or the card a person arrived for, takes focus only to hand it on: the next Tab starts inside it. */
+  .panel:focus,
+  .for:focus {
+    outline: none;
+  }
+
   ::selection {
     background: var(--fg);
     color: var(--bg);
