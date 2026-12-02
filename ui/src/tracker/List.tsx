@@ -5,7 +5,7 @@ import { formatDayAgo } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useNow } from "../lib/now.ts";
 import { placeName } from "../lib/places.ts";
-import { langOf } from "../inbox/List.tsx";
+import { langOf, ProgramMark } from "../inbox/List.tsx";
 import { revealGroup } from "../inbox/motion.ts";
 import { IconButton } from "../ui/Button.tsx";
 import { FitMark } from "../ui/FitMark.tsx";
@@ -66,6 +66,7 @@ function Row({ item, index, selected, isNew, handlers }: { item: Tracked; index:
           <bdi className="co" lang={langOf(companyOf(item), lang)}>
             {companyOf(item)}
           </bdi>
+          {item.job?.program && <ProgramMark kind={item.job.program} row />}
           {place && <span className="place">{place}</span>}
         </span>
         <Note item={item} />

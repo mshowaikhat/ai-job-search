@@ -18,7 +18,7 @@ import { Skeleton, State } from "../ui/State.tsx";
 import { toast, ToastSlot } from "../ui/Toast.tsx";
 import { Aside } from "./Aside.tsx";
 import { before } from "./model.ts";
-import { ChoiceRow, PayRow, WordsRow, type Changes } from "./rows.tsx";
+import { ChoiceRow, PayRow, ProgramsRow, WordsRow, type Changes } from "./rows.tsx";
 
 export function Preferences({ status }: { status: Status | null }) {
   const words = useLang();
@@ -105,6 +105,8 @@ export function Preferences({ status }: { status: Status | null }) {
               <>
                 <WordsRow field="roles" label="prefs.roles.label" hint="prefs.roles.hint" add="prefs.roles.add" changes={changes} />
                 <ChoiceRow field="experience" all={EXPERIENCE_LEVELS} label="prefs.level.label" hint="prefs.level.hint" name={(v) => `prefs.level.${v}`} changes={changes} />
+                <ProgramsRow kind="graduate" changes={changes} />
+                <ProgramsRow kind="tamheer" changes={changes} />
                 <ChoiceRow field="workModes" all={WORK_MODES} label="prefs.mode.label" hint="prefs.unsaid" name={(v) => `work.${v}`} changes={changes} />
                 <ChoiceRow field="employmentTypes" all={EMPLOYMENT_TYPES} label="prefs.type.label" hint="prefs.unsaid" name={(v) => `type.${v}`} changes={changes} />
                 <WordsRow field="places" label="prefs.places.label" hint="prefs.places.hint" add="prefs.places.add" empty="prefs.places.any" changes={changes} />
@@ -112,7 +114,7 @@ export function Preferences({ status }: { status: Status | null }) {
               </>
             ) : (
               <div className="sheet-skeleton" aria-hidden="true">
-                {Array.from({ length: 6 }, (_, i) => (
+                {Array.from({ length: 8 }, (_, i) => (
                   <div className="sheet-row" key={i}>
                     <Skeleton width={90} height={14} />
                     <Skeleton width={i % 2 ? 300 : 380} height={32} />

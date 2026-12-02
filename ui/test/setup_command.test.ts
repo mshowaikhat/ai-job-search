@@ -56,7 +56,7 @@ test("the example answers answer every question and become preferences the app a
   expect(Object.keys(parsed.answers).sort()).toEqual([...QUESTION_IDS].sort());
   const prefs = preferencesFrom({}, parsed.answers);
   expect(prefs.errors).toEqual([]);
-  expect(parsePreferences(prefs.raw)).toMatchObject({ ok: true, prefs: { roles: ["Data Analyst", "Business Intelligence Analyst", "محلل بيانات"] } });
+  expect(parsePreferences(prefs.raw)).toMatchObject({ ok: true, prefs: { roles: ["Data Analyst", "Business Intelligence Analyst", "محلل بيانات"], graduatePrograms: true } });
 });
 
 test("setup's level question is a yes or no, in English and in Arabic, and only yes saves beginner", () => {

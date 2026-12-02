@@ -7,6 +7,8 @@ export const QUESTIONS = [
   { id: "profile", fields: [] },
   { id: "roles", fields: ["roles"] },
   { id: "experience", fields: ["experience"] },
+  { id: "graduatePrograms", fields: ["graduatePrograms"] },
+  { id: "tamheer", fields: ["tamheer"] },
   { id: "places", fields: ["locations.allowed"] },
   { id: "workModes", fields: ["workModes"] },
   { id: "employmentTypes", fields: ["employmentTypes"] },

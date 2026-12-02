@@ -6,6 +6,8 @@ import { formatNumber } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import type { MessageKey } from "../messages/index.ts";
 import { Choices, Words } from "../ui/Choices.tsx";
+import { Segmented } from "../ui/Controls.tsx";
+import type { ProgramKind } from "../../server/relevance.ts";
 import { Row, useSave } from "../ui/Sheet.tsx";
 import { toast } from "../ui/Toast.tsx";
 import { movedWords, shown, toggled } from "./model.ts";
@@ -104,6 +106,30 @@ export function ChoiceRow<K extends ChoiceField>({ field, all, label, hint, name
       data-row={field}
     >
       <Choices label={t(label)} options={all.map((value) => ({ value, label: t(name(value)) }))} value={shown(stored, all)} onToggle={(value) => void toggle(value)} />
+    </Row>
+  );
+}
+
+// One kind of programme, yes or no: a company's graduate programmes, or Tamheer. Unanswered, neither is chosen and the
+// hint says what yes does.
+export function ProgramsRow({ kind, changes }: { kind: ProgramKind; changes: Changes }) {
+  const { t } = useLang();
+  const [state, run] = useSave();
+  const saved = useSaved(changes);
+  const field = kind === "graduate" ? "graduatePrograms" : "tamheer";
+  const stored = changes.filters[field];
+  const choose = async (value: "yes" | "no") => {
+    const next = value === "yes";
+    if (next !== stored) saved(await run(changes.save({ [field]: next })), { [field]: stored });
+  };
+  return (
+    <Row label={t(`prefs.programs.${kind}.label`)} hint={t(`prefs.programs.${kind}.hint`)} save={state} data-row={field}>
+      <Segmented
+        label={t(`prefs.programs.${kind}.label`)}
+        value={stored === null ? null : stored ? "yes" : "no"}
+        options={[{ value: "yes", label: t("prefs.programs.yes") }, { value: "no", label: t("prefs.programs.no") }]}
+        onChange={(value) => void choose(value)}
+      />
     </Row>
   );
 }

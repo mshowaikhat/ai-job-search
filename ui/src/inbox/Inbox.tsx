@@ -14,8 +14,8 @@ import { Frame, OpenSpace, Panel } from "../ui/Frame.tsx";
 import type { MenuAction } from "../ui/Menu.tsx";
 import { State } from "../ui/State.tsx";
 import { toast } from "../ui/Toast.tsx";
-import { List, ListSkeleton } from "./List.tsx";
-import { allJobs, isRemoved, nextAfter, removedTo, removeReasons, search, sections, without, withSeen } from "./model.ts";
+import { List, ListSkeleton, type ProgramFilter } from "./List.tsx";
+import { allJobs, isRemoved, nextAfter, PROGRAM_ONLY, programsOnly, removedTo, removeReasons, search, sections, without, withSeen } from "./model.ts";
 import { leaveRow, rowOf } from "./motion.ts";
 import { Pane, PaneSkeleton } from "./Pane.tsx";
 
@@ -37,8 +37,22 @@ export function Inbox({ status }: { status: Status | null }) {
   const query = useParam("q") ?? "";
   const setQuery = useCallback((text: string) => setParam("q", text), []);
   const [open, setOpen] = useState({ lower: false, setAside: false });
-  const groups = useMemo(() => search(all, query), [all, query]);
-  const searching = query.trim() !== "";
+  // Programmes only: the address's ?only=graduate|tamheer|programs, like the search, so a reload keeps it. A kind is
+  // offered while the list holds it or the person asked for it, never after they set it aside.
+  const onlyParam = useParam("only");
+  const only = PROGRAM_ONLY.find((o) => o === onlyParam) ?? null;
+  const filters = useSettings().settings?.filters;
+  const programs = useMemo((): ProgramFilter => {
+    const jobs = allJobs(all);
+    const counts = { graduate: 0, tamheer: 0, programs: 0 };
+    for (const j of jobs) if (j.program) (counts[j.program]++, counts.programs++);
+    const asked = { graduate: filters?.graduatePrograms ?? null, tamheer: filters?.tamheer ?? null };
+    const kinds = (["graduate", "tamheer"] as const).filter((k) => only === k || only === "programs" || (asked[k] !== false && (asked[k] === true || counts[k] > 0)));
+    return { kinds, only, counts, onChange: (next) => setParam("only", next ?? "") };
+  }, [all, filters?.graduatePrograms, filters?.tamheer, only]);
+  const groups = useMemo(() => search(only ? programsOnly(all, only) : all, query), [all, only, query]);
+  // A search or the programmes filter narrows the list, and opens every group that holds a result.
+  const searching = query.trim() !== "" || only !== null;
 
   // The rows a person can reach, in the order they are drawn.
   const visible = useMemo(() => {
@@ -306,7 +320,13 @@ export function Inbox({ status }: { status: Status | null }) {
 
   const found = groups.main.length + groups.lower.length + groups.setAside.length;
   const empty =
-    searching && found === 0 ? (
+    only && found === 0 ? (
+      <div className="list-empty">
+        <State title={t("empty.programs.title")} body={t("empty.programs.body")}>
+          <Button onClick={() => programs.onChange(null)}>{t("inbox.programs.clear")}</Button>
+        </State>
+      </div>
+    ) : searching && found === 0 ? (
       <div className="list-empty">
         <State title={t("empty.search.title", { query: query.trim() })} body={t("empty.search.body")}>
           <Button onClick={() => setQuery("")}>{t("inbox.search.clear")}</Button>
@@ -331,6 +351,7 @@ export function Inbox({ status }: { status: Status | null }) {
           selected={selected}
           query={query}
           onQuery={setQuery}
+          programs={programs}
           open={open}
           onToggle={(key) => setOpen((o) => ({ ...o, [key]: !o[key] }))}
           queue={queue}

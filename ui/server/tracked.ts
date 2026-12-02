@@ -21,7 +21,7 @@ const localDay = (iso: string) => {
 
 function savedItem({ job, savedAt }: { job: InboxEntry; savedAt: string }): Tracked {
   const day = localDay(savedAt);
-  const deadline = job.score?.verdicts?.deadline;
+  const deadline = job.closesOn;
   return {
     key: `job:${job.id}`, company: job.company ?? "", role: job.title, status: "saved", stage: "saved", date: day,
     deadline: isDay(deadline) ? deadline : null, lastActivity: day, source: job.url, followUps: 0, interviewOn: null, history: [], job,
@@ -124,7 +124,8 @@ export function trackerActions(open: () => Store) {
       const saved = SAVED_KEY.exec(item.key)?.[1];
       if (saved) {
         const had = openRow(store.repo, item.company, item.role);
-        setStatus(store, saved, "drafted");
+        // The closing date goes with it, so the application keeps its "Apply by".
+        setStatus(store, saved, "drafted", item.deadline ? { deadline: item.deadline } : undefined);
         const row = openRow(store.repo, item.company, item.role);
         if (!row) throw new TrackRefused("gone", `no tracker row was written for ${item.key}`);
         let at = itemAt(row.key)!;

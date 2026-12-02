@@ -74,6 +74,11 @@ export interface Preferences {
   roles: string[];
   // The career stages the user looks for. Empty allows every stage.
   experience: ExperienceLevel[];
+  // Each kind of programme (relevance.ts PROGRAM_KINDS): a company's graduate programme, and HRDF's Tamheer. True keeps
+  // that kind and adds it to the searches, false sets it aside. Absent until the user answers, when it meets the same
+  // rules as every title.
+  graduatePrograms?: boolean;
+  tamheer?: boolean;
   // An empty `allowed` list allows every place. Places apply to on-site and hybrid jobs; a remote job ignores them.
   locations: { allowed: string[] };
   // Empty allows every mode. An older file's locations.remote reads as all three (true) or on-site and hybrid (false).
@@ -158,7 +163,7 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
   const prefs = defaults();
   rejectUnknown(
     raw,
-    ["beginner", "salaryMin", "roles", "experience", "locations", "workModes", "employmentTypes", "excludeTitleTerms", "linkedin", "schedule", "browser", "scoring"],
+    ["beginner", "salaryMin", "roles", "experience", "graduatePrograms", "tamheer", "locations", "workModes", "employmentTypes", "excludeTitleTerms", "linkedin", "schedule", "browser", "scoring"],
     "",
     errors,
   );
@@ -188,6 +193,11 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
   if (raw.employmentTypes !== undefined) prefs.employmentTypes = choices(raw.employmentTypes, "employmentTypes", EMPLOYMENT_TYPES, errors);
   if (raw.experience !== undefined) prefs.experience = choices(raw.experience, "experience", EXPERIENCE_LEVELS, errors);
   if (raw.roles !== undefined) prefs.roles = unique(strings(raw.roles, "roles", errors));
+  for (const key of ["graduatePrograms", "tamheer"] as const) {
+    if (raw[key] === undefined) continue;
+    if (typeof raw[key] === "boolean") prefs[key] = raw[key];
+    else errors.push(`${key} must be true or false, got ${JSON.stringify(raw[key])}`);
+  }
   if (raw.excludeTitleTerms !== undefined) {
     prefs.excludeTitleTerms = strings(raw.excludeTitleTerms, "excludeTitleTerms", errors);
   }

@@ -4,7 +4,7 @@ import { getTracked, trackedKey, type Ending, type InboxEntry, type ScoringQueue
 import { formatDate, formatLongDate } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useNow } from "../lib/now.ts";
-import { langOf } from "../inbox/List.tsx";
+import { langOf, ProgramMark } from "../inbox/List.tsx";
 import { Facts, Fit, Posting, Score } from "../inbox/Pane.tsx";
 import { Button, TextLink, Tip } from "../ui/Button.tsx";
 import { Icon } from "../ui/Icon.tsx";
@@ -175,6 +175,7 @@ export function Pane({ item, from, queue, run, status, handlers }: PaneProps) {
             <bdi className="company" lang={langOf(companyOf(item), lang)}>
               {companyOf(item)}
             </bdi>
+            {item.job?.program && <ProgramMark kind={item.job.program} />}
             <span className="found">{since}</span>
             <ActionMenu label={t("common.more")} actions={handlers.menuFor(item)} />
           </div>
@@ -186,7 +187,7 @@ export function Pane({ item, from, queue, run, status, handlers }: PaneProps) {
             <Next item={item} handlers={handlers} />
           </section>
           {item.job ? (
-            <Facts job={item.job} extra={applyBy} />
+            <Facts job={item.job} applyBy={item.deadline} />
           ) : (
             applyBy.length > 0 && (
               <dl className="facts">

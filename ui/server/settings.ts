@@ -25,6 +25,9 @@ export type Filters = {
   // The role list every source searches and the title gate tiers against.
   roles: string[];
   experience: ExperienceLevel[];
+  // Each kind of programme: true keeps it, false sets it aside, null until the user answers.
+  graduatePrograms: boolean | null;
+  tamheer: boolean | null;
 };
 
 export type SettingsView = {
@@ -60,6 +63,8 @@ export function settingsView(prefs: Preferences, installed: Record<Runtime, bool
       excludeTitleTerms: prefs.excludeTitleTerms,
       roles: prefs.roles,
       experience: prefs.experience,
+      graduatePrograms: prefs.graduatePrograms ?? null,
+      tamheer: prefs.tamheer ?? null,
     },
   };
 }
@@ -69,7 +74,7 @@ const isObject = (v: unknown): v is Obj => typeof v === "object" && v !== null &
 
 export class BadChange extends Error {}
 
-const FILTER_KEYS = ["salaryMin", "places", "remote", "workModes", "employmentTypes", "excludeTitleTerms", "roles", "experience"];
+const FILTER_KEYS = ["salaryMin", "places", "remote", "workModes", "employmentTypes", "excludeTitleTerms", "roles", "experience", "graduatePrograms", "tamheer"];
 
 // A change from a request body, every field checked; unknown fields are refused.
 export function parseChange(sent: unknown): SettingsChange {
@@ -134,6 +139,12 @@ export function parseChange(sent: unknown): SettingsChange {
     if ("workModes" in f) filters.workModes = choice("workModes", WORK_MODES);
     if ("experience" in f) filters.experience = choice("experience", EXPERIENCE_LEVELS);
     if ("roles" in f) filters.roles = words(f.roles, "roles");
+    for (const key of ["graduatePrograms", "tamheer"] as const) {
+      if (!(key in f)) continue;
+      const v = f[key];
+      if (v !== null && typeof v !== "boolean") throw new BadChange(`filters.${key} must be true, false or null`);
+      filters[key] = v;
+    }
     change.filters = filters;
   }
   return change;
@@ -184,6 +195,10 @@ export function applyChange(path: string, change: SettingsChange): Preferences {
     if (f.experience !== undefined) raw.experience = f.experience;
     if (f.roles !== undefined) raw.roles = f.roles;
     if (f.excludeTitleTerms !== undefined) raw.excludeTitleTerms = f.excludeTitleTerms;
+    for (const key of ["graduatePrograms", "tamheer"] as const) {
+      if (f[key] === null) delete raw[key];
+      else if (f[key] !== undefined) raw[key] = f[key];
+    }
   }
   const parsed = parsePreferences(raw);
   if (!parsed.ok) throw new BadChange(parsed.errors.join("\n"));

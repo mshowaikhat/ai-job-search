@@ -37,6 +37,8 @@ A finished answers file, for a made-up person (setup_apply.ts and its tests read
   "profile": { "files": { "CLAUDE.md": "profile/drafts/CLAUDE.md", ".claude/skills/job-application-assistant/01-candidate-profile.md": "profile/drafts/01-candidate-profile.md" } },
   "roles": ["Data Analyst", "Business Intelligence Analyst", "محلل بيانات"],
   "experience": ["intern", "entry"],
+  "graduatePrograms": true,
+  "tamheer": false,
   "places": ["Riyadh", "Eastern Province"],
   "workModes": ["onsite", "hybrid"],
   "employmentTypes": ["full_time", "internship", "coop"],
@@ -64,9 +66,9 @@ A finished answers file, for a made-up person (setup_apply.ts and its tests read
 
 ## The questions, in order
 
-1. Language (`language`), 2. Your level (`beginner`), 3. Your profile (`profile`), 4. Roles (`roles`), 5. Experience (`experience`), 6. Places (`places`), 7. Work mode (`workModes`), 8. Job types (`employmentTypes`), 9. Pay (`pay`), 10. Titles to leave out (`leaveOut`), 11. LinkedIn (`linkedin`), 12. Companies (`companies`), 13. Scoring (`scoring`), 14. Scoring after automatic checks (`scheduledScoring`), 15. Schedule (`schedule`), 16. Browser window (`browser`), 17. Browse extension (`browseExtension`), 18. Desktop shortcut (`shortcut`). Then Step 3 and Step 4 finish.
+1. Language (`language`), 2. Your level (`beginner`), 3. Your profile (`profile`), 4. Roles (`roles`), 5. Experience (`experience`), 6. Graduate programs (`graduatePrograms`), 7. Tamheer (`tamheer`), 8. Places (`places`), 9. Work mode (`workModes`), 10. Job types (`employmentTypes`), 11. Pay (`pay`), 12. Titles to leave out (`leaveOut`), 13. LinkedIn (`linkedin`), 14. Companies (`companies`), 15. Scoring (`scoring`), 16. Scoring after automatic checks (`scheduledScoring`), 17. Schedule (`schedule`), 18. Browser window (`browser`), 19. Browse extension (`browseExtension`), 20. Desktop shortcut (`shortcut`). Then Step 3 and Step 4 finish.
 
-If `$ARGUMENTS` contains `--section <id>` (any id above, such as `--section companies`), ask only that question, save it, run `setup_apply.ts`, confirm in one line and stop. If `profile/setup.json` says setup is complete and no section was given, ask whether they want to change one part (list the 18 by name) or start over.
+If `$ARGUMENTS` contains `--section <id>` (any id above, such as `--section companies`), ask only that question, save it, run `setup_apply.ts`, confirm in one line and stop. If `profile/setup.json` says setup is complete and no section was given, ask whether they want to change one part (list the 20 by name) or start over.
 
 ---
 
@@ -123,7 +125,7 @@ Choice 1 is Path B, choice 2 Path A, choice 3 Path C. Every path also needs, if 
 
 **CV language:** "Should your CVs be in English (most employers in Saudi Arabia accept it) or Arabic?" Record it as a `CV language: <language>` line in CLAUDE.md's Identity section. Cover letters always follow each posting's language.
 
-While the user talks about their background, listen for what questions 4 to 10 need (titles they want, their stage, cities, work mode, job types, pay, roles they rule out) and save each as soon as it is clear, so those questions become one-line confirmations.
+While the user talks about their background, listen for what questions 4 to 12 need (titles they want, their stage, whether they want graduate programs or Tamheer, cities, work mode, job types, pay, roles they rule out) and save each as soon as it is clear, so those questions become one-line confirmations.
 
 The profile answer is saved after Step 3 writes the profile files: `"profile": { "files": { ... } }`, one entry per file written. Save `"profile": { "files": {} }` when the user declined and nothing changed.
 
@@ -277,16 +279,16 @@ Papers, presentations, hackathons, competitions, awards. Skip if none.
 Say why first: "These help the AI judge whether a team or role suits how you work. You can skip them all." Then, if they have a formal assessment (PI, DISC, Myers-Briggs, StrengthsFinder), ask them to share the results; otherwise ask, one per message, what environments they thrive in, what drains their energy, how they like to work in teams, and how they make decisions. Stop at once if they ask to skip.
 
 ### Section 7: Career Goals
-What excites them in work, deal-breakers and must-haves, environments to avoid. (Roles, stage, places and pay are questions 4 to 9.)
+What excites them in work, deal-breakers and must-haves, environments to avoid. (Roles, stage, programs, places and pay are questions 4 to 11.)
 
 ### Section 8: References (optional)
 For each: name, title, company, email, phone, relationship.
 
 ---
 
-## The job inbox: questions 4 to 18
+## The job inbox: questions 4 to 20
 
-These set what the app reads. Each saves one answer id. Questions 4, 5 and 10 are derived from what the user already said and read back for a yes; the others are asked. Before question 12, Step 3 may run so the profile is written early; the order of the conversation does not change.
+These set what the app reads. Each saves one answer id. Questions 4, 5 and 12 are derived from what the user already said and read back for a yes; the others are asked. Before question 14, Step 3 may run so the profile is written early; the order of the conversation does not change.
 
 ### 4. Roles (`roles`)
 
@@ -318,7 +320,39 @@ Derive their stage from the CV: `intern` (a student or about to graduate), `entr
 
 Save `"experience"`, for example `["intern", "entry"]`.
 
-### 6. Places (`places`)
+### 6. Graduate programs (`graduatePrograms`)
+
+A company's graduate development program (برنامج الخريجين), often "منتهي بالتوظيف", is a main way into work for new graduates in Saudi Arabia. Its title rarely names a job ("Graduate Development Program"), so ask:
+
+> **Do you want to see companies' graduate development programs?**
+> What this means for you: yes keeps every graduate program, even one that names no field or a broad one such as engineering, marks it in your Inbox, and also searches LinkedIn for them. No sets them aside, with the reason; you can still see them.
+> 1. **Yes** *(recommended for a student or new graduate)*
+> 2. No
+
+> **هل تريد أن ترى برامج الخريجين التي تقدمها الشركات (برامج تطوير الخريجين)؟**
+> ماذا يعني هذا لك: «نعم» تبقي كل برنامج خريجين، حتى الذي لا يذكر تخصصًا أو يذكر مجالًا واسعًا كالهندسة، وتعلّمه في الوارد، وتبحث عنها في لينكدإن أيضًا. «لا» تضعها جانبًا مع السبب، ويمكنك رؤيتها.
+> 1. **نعم** *(موصى به للطالب أو حديث التخرج)*
+> 2. لا
+
+Recommend yes when question 5 included `intern` or `entry`; for anyone further on, say there is no recommendation. Save `"graduatePrograms": true` or `false`.
+
+### 7. Tamheer (`tamheer`)
+
+Tamheer (تمهير) is a separate thing that people tell apart from graduate programs: on-the-job training funded by HRDF (هدف), for a fixed period with a monthly stipend, not employment. Ask it as its own question:
+
+> **Do you want to see Tamheer placements?**
+> What this means for you: Tamheer is paid on-the-job training for a few months, not a job. Yes keeps every Tamheer placement, marks it as Tamheer in your Inbox and also searches LinkedIn for it. No sets Tamheer aside, with the reason; you can still see it.
+> 1. Yes
+> 2. No
+
+> **هل تريد أن ترى فرص تمهير؟**
+> ماذا يعني هذا لك: تمهير تدريب على رأس العمل بمكافأة شهرية لعدة أشهر، وليس وظيفة. «نعم» تبقي كل فرص تمهير وتعلّمها بـ«تمهير» في الوارد وتبحث عنها في لينكدإن أيضًا. «لا» تضعها جانبًا مع السبب، ويمكنك رؤيتها.
+> 1. نعم
+> 2. لا
+
+There is no recommendation: it depends on whether they want training now or a job. Save `"tamheer": true` or `false`.
+
+### 8. Places (`places`)
 
 > **Which cities or regions can you work in?**
 > What this means for you: on-site and hybrid jobs elsewhere are hidden. Remote jobs are not affected.
@@ -331,7 +365,7 @@ Save `"experience"`, for example `["intern", "entry"]`.
 
 Save city or region names in English (`"Riyadh"`, `"Jeddah"`, `"Eastern Province"`); the app matches the Arabic spellings itself. Never add the country name: "Saudi Arabia" would let every city through. "Anywhere in Saudi Arabia" saves `[]`.
 
-### 7. Work mode (`workModes`)
+### 9. Work mode (`workModes`)
 
 > **How do you want to work? Pick one or more.**
 > What this means for you: jobs that say another way of working are hidden; jobs that do not say are kept with a note.
@@ -350,7 +384,7 @@ Save city or region names in English (`"Riyadh"`, `"Jeddah"`, `"Eastern Province
 
 Save `"workModes"` from `onsite`, `hybrid`, `remote`; "any" saves all three.
 
-### 8. Job types (`employmentTypes`)
+### 10. Job types (`employmentTypes`)
 
 > **Which kinds of jobs? Pick one or more.**
 > What this means for you: jobs of other kinds are hidden; jobs that do not say are kept with a note.
@@ -371,7 +405,7 @@ Save `"workModes"` from `onsite`, `hybrid`, `remote`; "any" saves all three.
 
 Save `"employmentTypes"` from `full_time`, `internship`, `coop`, `part_time`, `contract`, `freelance`; "any" saves `[]`.
 
-### 9. Pay (`pay`)
+### 11. Pay (`pay`)
 
 > **Is there a monthly salary below which you would not apply?**
 > What this means for you: jobs that state a lower salary are hidden. Most postings in Saudi Arabia state no salary; those are kept.
@@ -383,7 +417,7 @@ Save `"employmentTypes"` from `full_time`, `internship`, `coop`, `part_time`, `c
 
 Save `"pay": null`, or `{ "amount": 8000, "currency": "SAR", "period": "month" }`. With two amounts (for example by city), save the lower one and tell the user.
 
-### 10. Titles to leave out (`leaveOut`)
+### 12. Titles to leave out (`leaveOut`)
 
 Derive these only from what the user said they do not want (for example "nothing in sales"). Never invent a list, and never use it for seniority: question 5 covers that.
 
@@ -394,7 +428,7 @@ Derive these only from what the user said they do not want (for example "nothing
 
 When they named nothing to avoid, ask instead "Are there kinds of jobs you never want to see, such as sales?" with **No** *(recommended)*. Save `"leaveOut"`, `[]` for none.
 
-### 11. LinkedIn (`linkedin`)
+### 13. LinkedIn (`linkedin`)
 
 This edition ships a LinkedIn reader (`.agents/skills/linkedin-search`) and a careers-page reader (`.agents/skills/ats-search`). This one answer switches LinkedIn for the app and for `/scrape`; never edit a skill file to switch it.
 
@@ -420,9 +454,9 @@ On "No", save `"linkedin": { "enabled": false }`. On "Yes", ask in its own messa
 > - **نعم** *(موصى به)*
 > - لا
 
-Then save `{ "enabled": true, "followedCompanies": <answer>, "locations": [...] }` with question 6's cities written as LinkedIn place names (`"Riyadh, Saudi Arabia"`; a region becomes its main cities, such as `"Dammam, Saudi Arabia"` and `"Al Khobar, Saudi Arabia"`). With `places` empty, leave `locations` out.
+Then save `{ "enabled": true, "followedCompanies": <answer>, "locations": [...] }` with question 8's cities written as LinkedIn place names (`"Riyadh, Saudi Arabia"`; a region becomes its main cities, such as `"Dammam, Saudi Arabia"` and `"Al Khobar, Saudi Arabia"`). With `places` empty, leave `locations` out.
 
-### 12. Companies (`companies`)
+### 14. Companies (`companies`)
 
 > **Which companies would you like to follow? Name as many as you like, or groups such as "banks".**
 > What this means for you: the app reads their careers pages on every check and puts their new jobs in your Inbox. You can add more later on the Companies screen.
@@ -439,7 +473,7 @@ Include companies the user already named earlier in the conversation; do not ask
 
 Save the `companies` answer. setup_apply.ts refuses an answer that leaves a named company out of both lists, and its output names every company not followed and why: pass that on.
 
-### 13. Scoring (`scoring`)
+### 15. Scoring (`scoring`)
 
 Run `cd ui && bun run models claude` and `cd ui && bun run models opencode`. Each lists the models that CLI offers now, with `(free)` on free models and the effort levels each takes. A CLI that is not installed exits 1 with "is not installed"; offer only installed ones. If neither is installed, save `"scoring": null`, tell the user nothing is scored until they install Claude Code or OpenCode and run `/setup --section scoring`, and go on.
 
@@ -480,7 +514,7 @@ Then offer only the effort levels the list shows for that model; a model with no
 
 Save `"scoring": { "runtime": "claude" | "opencode", "model": "<id as listed or typed>", "effort": "<level>" | null }`, or `null`.
 
-### 14. Scoring after automatic checks (`scheduledScoring`)
+### 16. Scoring after automatic checks (`scheduledScoring`)
 
 When `scoring` is `null`, do not ask: save `{ "auto": true }` and say in one line that new jobs will be scored once they choose an AI.
 
@@ -498,7 +532,7 @@ When `scoring` is `null`, do not ask: save `{ "auto": true }` and say in one lin
 
 Save `{ "auto": true, "perCheck": 24 }`, `{ "auto": true, "perCheck": <n> }` or `{ "auto": false }`.
 
-### 15. Schedule (`schedule`)
+### 17. Schedule (`schedule`)
 
 > **Check for new jobs automatically?**
 > What this means for you: your computer checks at the time you pick while it is on, and shows a Windows notification only when a new job fits. Nothing runs while it is off.
@@ -532,7 +566,7 @@ For "another time", ask which days in the same plain words. On any schedule, ask
 
 Save `{ "cadence": "weekdays" | "daily" | "every_3_days" | "weekly", "time": "<HH:MM>", "notify": true | false }`, or `"off"`. setup_apply.ts installs or removes the Windows scheduled task and prints the next run; show that line.
 
-### 16. Browser window (`browser`)
+### 18. Browser window (`browser`)
 
 > **When a careers page blocks the check in the background, may we open a browser window you can see?**
 > What this means for you: some careers pages show their jobs only in a browser window. If you allow it, a window may open on your screen during a check, scheduled checks included, and close when the page is read. It uses its own browser profile, never your normal one, so it sees none of your accounts.
@@ -546,7 +580,7 @@ Save `{ "cadence": "weekdays" | "daily" | "every_3_days" | "weekly", "time": "<H
 
 Save `"browser": "headless"` for "No" or `"browser": "visible"` for "Yes".
 
-### 17. Browse extension (`browseExtension`)
+### 19. Browse extension (`browseExtension`)
 
 > **Do you want the AI to use your own browser when you chat with it?**
 > What this means for you: with the browse extension, the AI can open pages in your browser, which helps on sites that block tools. It sees everything that browser profile is signed in to, so use a separate browser profile just for job search.
@@ -568,7 +602,7 @@ Save `"browseExtension": false` or `true`. On "Yes", give these steps for the us
 
 Tell them: in this project the AI never solves a captcha or a bot check. It stops and hands the page to them.
 
-### 18. Desktop shortcut (`shortcut`)
+### 20. Desktop shortcut (`shortcut`)
 
 > **Put a Job Search shortcut on your desktop?**
 > What this means for you: double-click it to open the app. It starts the app if it is not running.
@@ -614,7 +648,7 @@ Replace skill match areas with the user's actual skills:
 - Moderate match areas: [their secondary skills]
 - Weak match areas: [skills they lack]
 
-Update career goals and motivation filters with their actual preferences. Seniority, places, pay and job types are app filters (questions 5 to 9): do not add gates for them here.
+Update career goals and motivation filters with their actual preferences. Seniority, places, pay and job types are app filters (questions 5 to 11): do not add gates for them here.
 
 Whichever path ran, replace the value on the `- **Permit limits:**` line under `### Permit timing gate`: with the candidate's hours and start-date limits, each naming its country and separated by "; ", or with `[YOUR_PERMIT_TIMING_LIMITS]` when they have none, so limits from an earlier run do not linger. Never add a second block: a later `/setup` run replaces the same line, and `/reset profile` restores its placeholder. If the file has no `### Permit timing gate` subsection or no `- **Permit limits:**` line, add whichever is missing at the end of the Eligibility Gate section, then write the value as above.
 
