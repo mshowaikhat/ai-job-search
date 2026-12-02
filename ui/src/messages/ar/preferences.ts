@@ -103,7 +103,7 @@ export const preferences: Record<keyof typeof en, string> = {
   "prefs.words.add": "أضف كلمة",
 
   "prefs.learned.title": "ما تعلّمه التطبيق منك",
-  "prefs.learned.empty": "لا شيء بعد. حين تحذف عدة وظائف يجمعها شيء واحد، يظهر هنا لتقبله أو تتجاهله.",
+  "prefs.learned.empty": "لا شيء بعد. حين تزيل عدة وظائف يجمعها شيء واحد، يظهر هنا لتقبله أو تتجاهله.",
   "prefs.learned.new": "جديد",
   "prefs.learned.accept": "استبعدها",
   "prefs.learned.from.app": "من دون وظائف أزلتها|من وظيفة واحدة أزلتها|من وظيفتين أزلتهما|من {n} وظائف أزلتها|من {n} وظيفة أزلتها|من {n} وظيفة أزلتها",
