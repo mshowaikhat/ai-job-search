@@ -1,7 +1,8 @@
 // bun run refresh [--days 7|14|30] [--source <name>] [--timeout <s>] [--lang en|ar] [--no-score] [--no-text] [--text-minutes <n>]
 //   [--root <dir>] [--db <path>] [--prefs <path>] [--companies <path>] [--notify]
 //
-// After the sources, the posting texts the lists left out are fetched (server/enrich.ts) for up to --text-minutes
+// After the sources, the jobs found are added to job_scraper/seen_jobs.json (tools/scrape_state.py store), so /scrape
+// and /rank know them, and the posting texts the lists left out are fetched (server/enrich.ts) for up to --text-minutes
 // (10 by default); jobs left over wait for the next check. --no-text skips it.
 //
 // Runs every installed job source in turn, stores what each found, and prints
@@ -9,9 +10,9 @@
 // profile/followed_companies.json by default) is its own source,
 // `company:<name>`, read the way careers discovery found, through its robots
 // override when it has one; they replace the ats-search portal's own pass over
-// that file. Then the AI scores the jobs waiting for a score when fewer than
-// 15 wait (summaries in --lang); with more, it prints "Score N jobs pending"
-// and leaves the run to the user. Exits 1 only when every source errored.
+// that file. Then, with scoring.auto on (the default), the AI scores up to
+// scoring.perCheck jobs from the head of the queue (summaries in --lang); the
+// rest stay queued for `bun run score`. Exits 1 only when every source errored.
 //
 // --root is the folder whose profile/ and .agents/skills/ are used (the repo
 // by default). --notify is the scheduled run: it raises one Windows
@@ -26,6 +27,7 @@ import { findUi, newPassed, notifyRun, windowsToast } from "../server/notify.ts"
 import { loadPreferences, pausedOn } from "../server/prefs.ts";
 import { DAY_OVERRIDES, refreshSource, type DaysOverride, type RunReport } from "../server/refresh.ts";
 import { enrichTexts, liveFetcher } from "../server/enrich.ts";
+import { scrapeEntries, shareFound } from "../server/seen.ts";
 import { ladderFor, planRefresh, RunError, scoreAfterRefresh, type Planned } from "../server/run.ts";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
 import { DEFAULT_TIMEOUT_S } from "../server/sources.ts";
@@ -117,6 +119,10 @@ async function main(): Promise<void> {
     reports.push(report);
     for (const line of summary(report)) log(line);
   }
+  // What the check found is known to /scrape and /rank too, through upstream's own writer.
+  const shared = await shareFound(ws.repo, scrapeEntries(store));
+  if ("added" in shared) log(`seen_jobs.json: ${shared.added} added`);
+  else if (!shared.error.startsWith("no ")) log(`seen_jobs.json: not written: ${shared.error}`);
   // Everything found is stored by now; fetching the posting texts only adds to it.
   if (!values["no-text"]) {
     const deadline = Date.now() + Number(values["text-minutes"]) * 60_000;

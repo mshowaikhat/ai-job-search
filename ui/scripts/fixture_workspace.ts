@@ -327,7 +327,7 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     discover: fakeDiscover,
     suggest: async () => suggestions.map((s) => ({ ...s, checkedAt: new Date().toISOString() })),
     // An installed task that runs in five hours, on one clock for every server, so each language names the same minute.
-    nextRun: async () => FIXTURE_NEXT_RUN,
+    taskState: async () => ({ installed: true, nextRun: FIXTURE_NEXT_RUN }),
     // Never a paid runtime: every waiting job is reported unscored.
     score: async () => ({ runtime: null, report: { outcome: "stopped", problem: "failed", error: "no scoring in fixtures", ...tallyOf() } }),
     // Never a model: no skip pattern is found.

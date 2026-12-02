@@ -19,7 +19,7 @@ const job = (id: string, over: Partial<InboxJob> = {}): InboxJob => ({
 });
 const STATUS: Status = {
   followedCompanies: 2, linkedin: false, newJobs: 3, freshJobs: 3, newSince: null, lessOfThis: { unreviewedSkips: 0, nudge: false, proposed: 0 },
-  lastRun: { at: new Date().toISOString(), ok: true, okAt: new Date().toISOString() }, nextRun: null, refresh: null, activity: { phase: "idle" }, texts: null, scoring: { chosen: true, waiting: 0, waitingText: 0, failed: 0, run: null },
+  lastRun: { at: new Date().toISOString(), ok: true, okAt: new Date().toISOString() }, nextRun: null, refresh: null, activity: { phase: "idle" }, texts: null, schedule: { installed: null, nextRun: null, checkedAt: null, saving: false, error: null }, scoring: { chosen: true, waiting: 0, waitingText: 0, failed: 0, run: null },
 };
 
 // The Inbox with `jobs`, the first one's posting `posting`, its translation into the page's language if any, and the

@@ -41,7 +41,7 @@ const renderStatus = (lang: Lang, status: Status | null, failed = false) =>
   );
 const status = (over: Partial<Status>): Status => ({
   followedCompanies: 2, linkedin: false, newJobs: 0, freshJobs: 0, newSince: null, lessOfThis: { unreviewedSkips: 0, nudge: false, proposed: 0 }, lastRun: null, nextRun: null,
-  refresh: null, activity: { phase: "idle" }, texts: null, scoring: { chosen: true, waiting: 0, waitingText: 0, failed: 0, run: null }, ...over,
+  refresh: null, activity: { phase: "idle" }, texts: null, schedule: { installed: null, nextRun: null, checkedAt: null, saving: false, error: null }, scoring: { chosen: true, waiting: 0, waitingText: 0, failed: 0, run: null }, ...over,
 });
 const followed: Followed[] = [{ name: "Example Co", careersUrl: "https://jobs.example.com/careers", health: { state: "unchecked" }, readFrom: null }];
 // The words of a message around its {placeholders}.
@@ -289,7 +289,7 @@ for (const lang of ["en", "ar"] as const) {
 
     test("after a check that could not read every company, an empty Inbox says what it means in a muted line and offers to check again", () => {
       const at = new Date().toISOString();
-      const all = status({ lastRun: { at, ok: false, okAt: null }, refresh: { id: 1, startedAt: at, finished: { at, ok: false, error: null }, sources: [{ source: "company:A", state: "done", report: { outcome: "error", error: "timed out" } }] } as never });
+      const all = status({ lastRun: { at, ok: false, okAt: null }, refresh: { id: 1, startedAt: at, finished: { at, ok: false, error: null }, sources: [{ source: "company:A", state: "done", searches: { done: 1, of: 1 }, report: { outcome: "error", error: "timed out" } }] } as never });
       const html = render("inbox", lang, all);
       expect(html).toContain(m["inbox.missed.all"]);
       expect(html.split(m["refresh.again"])).toHaveLength(2);
@@ -302,7 +302,7 @@ for (const lang of ["en", "ar"] as const) {
 
     test("a failed check never hides jobs already in the Inbox: it is the status line over them, with Check all again", () => {
       const at = new Date().toISOString();
-      const all = status({ newJobs: 1, freshJobs: 1, lastRun: { at, ok: false, okAt: null }, refresh: { id: 1, startedAt: at, finished: { at, ok: false, error: null }, sources: [{ source: "company:A", state: "done", report: { outcome: "error", error: "timed out" } }] } as never });
+      const all = status({ newJobs: 1, freshJobs: 1, lastRun: { at, ok: false, okAt: null }, refresh: { id: 1, startedAt: at, finished: { at, ok: false, error: null }, sources: [{ source: "company:A", state: "done", searches: { done: 1, of: 1 }, report: { outcome: "error", error: "timed out" } }] } as never });
       const kept: InboxJob = { id: "k", title: "Data Analyst", company: "Example Co", location: null, remote: null, postedAt: null, firstSeen: at,
         url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: false, score: null, labels: [] };
       const html = render("inbox", lang, all, undefined, [kept]);
@@ -390,15 +390,15 @@ for (const lang of ["en", "ar"] as const) {
       const html = renderStatus(lang, status({ lastRun: { at: hourAgo, ok: false, okAt: null } }));
       expect(html).toContain('data-problem=""');
       expect(html).toContain(m["refresh.someFailed"]);
-      const counted = renderStatus(lang, run([{ source: "company:Example Co", state: "done", report: ok }, { source: "company:Sample Health", state: "done", report: error("timed out after 120s") }], true));
+      const counted = renderStatus(lang, run([{ source: "company:Example Co", state: "done", searches: { done: 1, of: 1 }, report: ok }, { source: "company:Sample Health", state: "done", searches: { done: 1, of: 1 }, report: error("timed out after 120s") }], true));
       expect(counted).toContain(m["refresh.failed.one"].replace("{n}", "1"));
     });
 
     test("after a check whose every read failed, the button says when a read last worked, and names what failed", () => {
       const now = new Date().toISOString();
       const html = renderStatus(lang, status({ lastRun: { at: now, ok: false, okAt: hourAgo }, refresh: { id: 1, startedAt: now, finished: { at: now, ok: true, error: null }, sources: [
-        { source: "company:Example Co", state: "done", report: error("timed out after 120s") },
-        { source: "company:Sample Health", state: "done", report: error("HTTP 410 gone") },
+        { source: "company:Example Co", state: "done", searches: { done: 1, of: 1 }, report: error("timed out after 120s") },
+        { source: "company:Sample Health", state: "done", searches: { done: 1, of: 1 }, report: error("HTTP 410 gone") },
       ] } }));
       expect(html).toContain(m["status.checked"].replace("{when}", formatRelative(new Date(hourAgo), new Date(), lang)));
       expect(html).not.toContain(formatRelative(new Date(), new Date(), lang));
@@ -409,11 +409,11 @@ for (const lang of ["en", "ar"] as const) {
 
     test("a running check counts the company being checked on the button, which opens their list", () => {
       // One done and the second under way: the second of two (taste review: it read "1 of 2").
-      const two = renderStatus(lang, run([{ source: "company:Example Co", state: "done", report: ok }, { source: "company:Sample Health", state: "running" }]));
+      const two = renderStatus(lang, run([{ source: "company:Example Co", state: "done", searches: { done: 1, of: 1 }, report: ok }, { source: "company:Sample Health", state: "running", searches: { done: 1, of: 1 } }]));
       expect(two).toContain(m["refresh.running"].replace("{at}", "2").replace("{total}", "2"));
       // The first being read is the first of two, and the count never runs past the total.
-      expect(renderStatus(lang, run([{ source: "company:Example Co", state: "running" }, { source: "company:Sample Health", state: "waiting" }]))).toContain(m["refresh.running"].replace("{at}", "1").replace("{total}", "2"));
-      expect(renderStatus(lang, run([{ source: "company:Example Co", state: "done", report: ok }, { source: "company:Sample Health", state: "done", report: ok }]))).toContain(m["refresh.running"].replace("{at}", "2").replace("{total}", "2"));
+      expect(renderStatus(lang, run([{ source: "company:Example Co", state: "running", searches: { done: 1, of: 1 } }, { source: "company:Sample Health", state: "waiting", searches: { done: 1, of: 1 } }]))).toContain(m["refresh.running"].replace("{at}", "1").replace("{total}", "2"));
+      expect(renderStatus(lang, run([{ source: "company:Example Co", state: "done", searches: { done: 1, of: 1 }, report: ok }, { source: "company:Sample Health", state: "done", searches: { done: 1, of: 1 }, report: ok }]))).toContain(m["refresh.running"].replace("{at}", "2").replace("{total}", "2"));
       expect(two).toContain('data-working=""');
       expect(two).toContain('aria-haspopup="dialog"');
     });
@@ -428,10 +428,10 @@ for (const lang of ["en", "ar"] as const) {
             startedAt: new Date().toISOString(),
             finished: null,
             sources: [
-              { source: "company:Example Co", state: "done", report: { outcome: "ok" } as never },
-              { source: "company:Sample Health", state: "done", report: { outcome: "error", error: "timed out after 120s" } as never },
-              { source: "linkedin-search", state: "running" },
-              { source: "jobindex-search", state: "waiting" },
+              { source: "company:Example Co", state: "done", searches: { done: 1, of: 1 }, report: { outcome: "ok" } as never },
+              { source: "company:Sample Health", state: "done", searches: { done: 1, of: 1 }, report: { outcome: "error", error: "timed out after 120s" } as never },
+              { source: "linkedin-search", state: "running", searches: { done: 1, of: 1 } },
+              { source: "jobindex-search", state: "waiting", searches: { done: 1, of: 1 } },
             ],
           },
         }),

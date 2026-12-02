@@ -132,16 +132,18 @@ export type LinkedInPlan = {
 // One source for every search, run one after another to keep the volume low.
 // It errors only when every search failed; a failed search is a warning.
 export function linkedinSource(cli: string, root: string, timeoutS: number, { settings, roles, followed, byName = followed, gate }: LinkedInPlan): Source {
+  const searches = linkedinSearches(settings, roles, byName);
   return {
     name: LINKEDIN,
-    async run({ days }) {
-      const searches = linkedinSearches(settings, roles, byName);
+    searches: searches.length,
+    async run({ days }, onSearch = () => {}) {
       const postings: JobInput[] = [];
       const warnings: string[] = [];
       const seen = new Set<string>();
       let failed = 0;
       for (const search of searches) {
         const count = await runLinkedInSearch(cli, root, timeoutS, days, search, followed, { seen, gate });
+        onSearch();
         postings.push(...count.kept);
         if (count.error === null) continue;
         warnings.push(`${label(search)}: ${count.error}`);

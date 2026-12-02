@@ -1090,6 +1090,16 @@ export function takesPart({ db }: Store, id: string): boolean {
   return db.query(`SELECT 1 FROM jobs j JOIN job_status s ON s.job_id = j.id WHERE j.id = ? AND ${TAKES_PART}`).get(id) !== null;
 }
 
+// Every job with a stored score that is still new: the ones /rank in the terminal may have scored again.
+export function scoredJobs(store: Store): Job[] {
+  return store.db
+    .query<{ id: string }, []>(
+      `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id JOIN job_scores x ON x.job_id = j.id WHERE s.status = 'new' ORDER BY j.id`,
+    )
+    .all()
+    .map(({ id }) => getJob(store, id)!);
+}
+
 // Every job that takes part in scoring and has no score, whatever its tier, text or tries: the jobs /rank's record
 // may already hold a score for.
 export function unscoredJobs(store: Store): Job[] {

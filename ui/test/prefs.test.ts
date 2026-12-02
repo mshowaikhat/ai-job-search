@@ -147,7 +147,7 @@ test("bad schedule settings are errors", () => {
   expect(parsePreferences({ schedule: { cadence: "hourly", time: "6pm", notify: "yes", day: "sun" } })).toEqual({
     ok: false,
     errors: [
-      "schedule.day is not a preference (allowed: cadence, time, notify, pausedUntil)",
+      "schedule.day is not a preference (allowed: cadence, time, notify, pausedUntil, enabled)",
       'schedule.cadence must be one of weekdays, daily, every_3_days, weekly, got "hourly"',
       'schedule.time must be a 24-hour time such as "18:00", got "6pm"',
       'schedule.notify must be true or false, got "yes"',

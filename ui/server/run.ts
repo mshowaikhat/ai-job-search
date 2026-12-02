@@ -64,8 +64,8 @@ export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, 
 export function keepRelevant(source: Source, gate: (title: string) => Relevance): Source {
   return {
     ...source,
-    async run(window) {
-      const result = await source.run(window);
+    async run(window, onSearch) {
+      const result = await source.run(window, onSearch);
       if (result.kind === "error") return result;
       return { ...result, postings: result.postings.filter((p) => kept(gate(p.title))), read: result.read ?? result.postings.length };
     },

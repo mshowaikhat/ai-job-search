@@ -73,17 +73,41 @@ test("a change that is not a setting, or would not parse, is refused and nothing
   expect(readFileSync(ws.prefs, "utf8")).toBe(before);
 });
 
-test("a new schedule moves the installed task and asks for the next run afresh", async () => {
+test("a schedule change saves at once, Task Scheduler follows in the background, and the last choice wins", async () => {
   const moved: unknown[] = [];
-  const asked: (boolean | undefined)[] = [];
-  const { call, raw } = setup({}, { reschedule: async (_ws, s) => void moved.push(s), nextRun: async (fresh) => (asked.push(fresh), null) });
-  const schedule = { cadence: "daily", time: "07:30", notify: false };
-  expect((await call("/settings", "PUT", { schedule })).status).toBe(200);
-  expect(moved).toEqual([schedule]);
-  expect(asked).toContain(true);
-  expect(raw().schedule).toEqual(schedule);
+  let release = () => {};
+  const { call, raw } = setup({}, {
+    // Task Scheduler is slow: the first change is still being applied when the next two arrive.
+    reschedule: (_ws, s) => new Promise<void>((resolve) => {
+      moved.push(s);
+      release = resolve;
+    }),
+  });
+  const daily = { cadence: "daily", time: "07:30", notify: false, enabled: true };
+  const weekly = { cadence: "weekly", time: "09:00", notify: true, enabled: true };
+  const off = { ...weekly, enabled: false };
+  for (const schedule of [daily, weekly, off]) expect((await call("/settings", "PUT", { schedule })).status).toBe(200);
+  // Every save is in the file before Task Scheduler has answered once; off is a saved choice like any other.
+  expect(raw().schedule).toEqual(off);
+  expect(moved).toEqual([daily]);
+  expect((await call<{ schedule: { saving: boolean } }>("/status")).body.schedule.saving).toBe(true);
+  release();
+  await Bun.sleep(10);
+  // The two changes made while the first applied are applied once, as the file has them now.
+  expect(moved).toEqual([daily, off]);
+  release();
+  await Bun.sleep(10);
+  expect((await call<{ schedule: { saving: boolean } }>("/status")).body.schedule.saving).toBe(false);
   await call("/settings", "PUT", { browser: "visible" });
-  expect(moved).toHaveLength(1);
+  expect(moved).toHaveLength(2);
+});
+
+test("status never waits on Task Scheduler", async () => {
+  const { call } = setup({}, { taskState: () => new Promise(() => {}) });
+  const started = Date.now();
+  const status = await call<{ nextRun: string | null; schedule: { installed: boolean | null } }>("/status");
+  expect(Date.now() - started).toBeLessThan(1000);
+  expect(status.body).toMatchObject({ nextRun: null, schedule: { installed: null } });
 });
 
 test("models are listed live from the runtime's CLI, free ones marked, and a missing runtime says so", async () => {

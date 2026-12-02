@@ -244,9 +244,11 @@ export const batchRunnerFor = (runtime: Runtime): BatchRunner => (runtime === "c
 // allow. The posting-scorer agent's own tool list still bounds the subagents.
 const CLAUDE_TOOLS = ["Read", "Glob", "Agent", "WebFetch", "WebSearch"];
 
-export const claudeArgs = (workDir: string, model: string, effort: string | null, maxBudgetUsd = 2): string[] => [
+// No --max-budget-usd: a fixed dollar cap is the app's own limit, which the user cannot see or change, and it stopped
+// whole runs. The wall-clock limit bounds a run instead.
+export const claudeArgs = (workDir: string, model: string, effort: string | null): string[] => [
   "claude", "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config",
-  "--max-budget-usd", String(maxBudgetUsd), "--add-dir", workDir, "--model", model, ...(effort ? ["--effort", effort] : []),
+  "--add-dir", workDir, "--model", model, ...(effort ? ["--effort", effort] : []),
   "--allowedTools", ...CLAUDE_TOOLS,
 ];
 

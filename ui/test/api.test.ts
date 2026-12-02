@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeDeps, fakeDiscover, fixtureJob, fixtureWorkspace, FIXTURE_COMPANY } from "../scripts/fixture_workspace.ts";
 import { writeDrafted } from "../scripts/tracker_write.ts";
-import { createApi, type Followed, type InboxGroups, type InboxJob, type LiveEvent, type RefreshRun, type ScoringQueue, type Status } from "../server/api.ts";
+import { createApi, type Followed, type InboxGroups, type InboxJob, type LiveEvent, type RefreshRun, type ScoringQueue, type Status, type Task } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import { getCompanySource, getJob, open, saveScores, scoringQueue, setFilterResult, startScoreRun, unscoredJobs, upsertJob } from "../server/db/index.ts";
 import { tallyOf } from "../server/scoring/score.ts";
@@ -85,6 +85,8 @@ test("status counts the Inbox's New group apart from every new job, so the bar's
 test("status counts followed companies, new jobs that passed the filters, the last run and the next one", async () => {
   const { ws, json } = setup({ jobs: 3, ranHoursAgo: 2 });
   addPrefs(ws, { excludeTitleTerms: ["Analyst 1"] });
+  // The scheduled task is read in the background when the server starts, never on a request.
+  await Bun.sleep(5);
 
   const { status, body } = await json<Status>("/status");
   expect(status).toBe(200);
@@ -99,7 +101,7 @@ test("status counts followed companies, new jobs that passed the filters, the la
 
 test("the next run comes from the scheduled task, and is null when none is installed", async () => {
   const { ws, app } = setup();
-  const api = createApi(ws, { ...fakeDeps(), nextRun: async () => null });
+  const api = createApi(ws, { ...fakeDeps(), taskState: async () => ({ installed: false, nextRun: null }) });
   cleanups.push(() => api.close());
   const res = await createApp({ api: api.routes }).request("/api/status");
   expect(((await res.json()) as Status).nextRun).toBeNull();
@@ -333,7 +335,7 @@ test("a check scores its new jobs after its sources, once, at most perCheck of t
   expect(order.indexOf("refresh:end")).toBeLessThan(order.indexOf("scoring:on"));
   expect(seen.findLast((e) => e.type === "scoring")).toMatchObject({ run: { jobs: 2, remaining: 2, finished: { outcome: "nothing" } } });
   const status = (await (await scored.request("/api/status")).json()) as Status;
-  expect(status.activity).toEqual({ phase: "done", scored: 0, remaining: 2, problem: null });
+  expect(status.activity).toMatchObject({ phase: "done", ok: true, scored: 0, remaining: 2, waitingText: 0, problem: null });
 });
 
 test("with scoring.auto off a check scores nothing, and Score scores the whole queue and says what remains", async () => {
@@ -458,7 +460,8 @@ test("a check with no AI chosen for scoring starts no scoring and still ends ok"
   expect(end?.type === "refresh" && end.run.finished).toMatchObject({ ok: true, error: null });
   const status = (await (await app.request("/api/status")).json()) as Status;
   expect(status.scoring).toMatchObject({ chosen: false, waiting: 1, run: null });
-  expect(status.activity).toEqual({ phase: "idle" });
+  // The check is a whole progression: found one job, read no posting, scored nothing, one left queued.
+  expect(status.activity).toMatchObject({ phase: "done", ok: true, found: 1, read: 0, scored: 0, remaining: 1 });
   const store = open(ws.db, ws.repo);
   expect(scoringQueue(store)).toHaveLength(1);
   store.db.close();
@@ -512,4 +515,66 @@ test("a tracker change written from outside reaches an open page as a change eve
   expect([...changed(seen)]).toEqual(expect.arrayContaining(["tracker", "seen"]));
   expect(performance.now() - t0).toBeLessThan(1000);
   expect(readFileSync(join(ws.repo, "job_search_tracker.csv"), "utf8")).toContain("drafted");
+});
+
+test("Suggest companies answers at once as a task, finishes by event, and a second press joins it", async () => {
+  const { ws } = setup();
+  let release = () => {};
+  let calls = 0;
+  const api = createApi(ws, {
+    ...fakeDeps(),
+    suggest: async () => {
+      calls++;
+      await new Promise<void>((r) => (release = r));
+      return [{ name: "Qiddiya", careersUrl: "https://qiddiya.com/careers", matches: 2, checkedAt: new Date().toISOString() }] as never;
+    },
+  });
+  cleanups.push(() => api.close());
+  const app = createApp({ api: api.routes });
+  const start = () => app.request("/api/tasks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "suggest" }) });
+  const first = await start();
+  expect(first.status).toBe(202);
+  const task = (await first.json()) as Task;
+  expect(task).toMatchObject({ kind: "suggest", finished: null });
+  const seen = await events(app, (e) => e.type === "task" && e.task.finished !== null, async () => {
+    expect(((await (await start()).json()) as Task).id).toBe(task.id);
+    release();
+  });
+  expect(calls).toBe(1);
+  const end = seen.findLast((e) => e.type === "task");
+  expect(end?.type === "task" && end.task.finished).toMatchObject({ ok: true, result: [{ name: "Qiddiya" }] });
+  expect(((await (await app.request(`/api/tasks/${task.id}`)).json()) as Task).finished).toMatchObject({ ok: true });
+  expect((await app.request("/api/tasks", { method: "POST", body: JSON.stringify({ kind: "dance" }) })).status).toBe(400);
+});
+
+test("a check with scoring.auto off goes checking, reading postings, done, and its progress counts searches", async () => {
+  const { ws } = setup({ scoring: { ...CHOICE, auto: false } });
+  const sweep: Source = {
+    name: "linkedin-search",
+    searches: 3,
+    run: async (_w, onSearch) => {
+      for (let i = 0; i < 3; i++) onSearch?.();
+      return { kind: "ok", postings: [fixtureJob(21)] };
+    },
+  };
+  const board: Source = { name: "company:Example Co", run: async () => ({ kind: "ok", postings: [withText(22)] }) };
+  const api = createApi(ws, {
+    ...fakeDeps(() => [sweep, board]),
+    texts: () => async () => ({ kind: "ok", text: TEXT, via: "detail" }),
+  });
+  cleanups.push(() => api.close());
+  const app = createApp({ api: api.routes });
+  const seen = await events(
+    app,
+    (e) => e.type === "activity" && e.activity.phase === "done",
+    () => app.request("/api/refresh", { method: "POST" }),
+  );
+  const phases = seen.flatMap((e) => (e.type === "activity" ? [e.activity] : []));
+  expect([...new Set(phases.map((a) => a.phase))]).toEqual(["checking", "reading", "done"]);
+  const checking = phases.filter((a) => a.phase === "checking");
+  expect(checking[0]).toMatchObject({ portals: ["linkedin-search"], companies: { done: 0, of: 1 }, searches: { done: 0, of: 4 } });
+  expect(checking.map((a) => a.phase === "checking" && a.searches.done)).toEqual(expect.arrayContaining([1, 2, 3, 4]));
+  expect(phases.at(-1)).toMatchObject({ phase: "done", ok: true, found: 2, read: 1, scored: 0, remaining: 2, waitingText: 0 });
+  const status = (await (await app.request("/api/status")).json()) as Status;
+  expect(status.scoring.run).toBeNull();
 });

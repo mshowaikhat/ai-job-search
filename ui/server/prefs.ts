@@ -45,6 +45,9 @@ export interface Schedule {
   // A local day, "YYYY-MM-DD": scheduled checks stop until that day and run again from it. Absent when not paused.
   // A check the user starts runs whatever this says.
   pausedUntil?: string;
+  // Whether the scheduled task should exist: true installs it, false removes it. Absent in a file written before the
+  // app could install it, where whatever Task Scheduler has stands.
+  enabled?: boolean;
 }
 
 // isDay, localDay and pausedOn live in choices.ts, which the page can import.
@@ -235,7 +238,11 @@ function schedule(v: unknown, into: Schedule, errors: string[]): void {
     errors.push("schedule must be an object with cadence, time and notify");
     return;
   }
-  rejectUnknown(v, ["cadence", "time", "notify", "pausedUntil"], "schedule.", errors);
+  rejectUnknown(v, ["cadence", "time", "notify", "pausedUntil", "enabled"], "schedule.", errors);
+  if (v.enabled !== undefined) {
+    if (typeof v.enabled === "boolean") into.enabled = v.enabled;
+    else errors.push(`schedule.enabled must be true or false, got ${JSON.stringify(v.enabled)}`);
+  }
   if (v.pausedUntil !== undefined) {
     if (isDay(v.pausedUntil)) into.pausedUntil = v.pausedUntil;
     else errors.push(`schedule.pausedUntil must be a day such as "2026-12-24", got ${JSON.stringify(v.pausedUntil)}`);

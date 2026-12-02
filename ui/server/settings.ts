@@ -81,13 +81,18 @@ export function parseChange(sent: unknown): SettingsChange {
   if ("schedule" in sent) {
     const s = sent.schedule;
     const paused = isObject(s) ? s.pausedUntil : undefined;
+    const enabled = isObject(s) ? s.enabled : undefined;
     if (
       !isObject(s) || !CADENCES.includes(s.cadence as never) || typeof s.time !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(s.time) || typeof s.notify !== "boolean" ||
-      !(paused === undefined || paused === null || isDay(paused))
+      !(paused === undefined || paused === null || isDay(paused)) || !(enabled === undefined || typeof enabled === "boolean")
     ) {
-      throw new BadChange(`schedule must be { cadence: ${CADENCES.join(" | ")}, time: "HH:MM", notify: true | false, pausedUntil?: "YYYY-MM-DD" | null }`);
+      throw new BadChange(
+        `schedule must be { cadence: ${CADENCES.join(" | ")}, time: "HH:MM", notify: true | false, pausedUntil?: "YYYY-MM-DD" | null, enabled?: true | false }`,
+      );
     }
-    change.schedule = { cadence: s.cadence, time: s.time, notify: s.notify, ...(isDay(paused) ? { pausedUntil: paused } : {}) } as Schedule;
+    change.schedule = {
+      cadence: s.cadence, time: s.time, notify: s.notify, ...(isDay(paused) ? { pausedUntil: paused } : {}), ...(typeof enabled === "boolean" ? { enabled } : {}),
+    } as Schedule;
   }
   if ("browser" in sent) {
     if (!BROWSER_WINDOWS.includes(sent.browser as BrowserWindow)) throw new BadChange(`browser must be ${BROWSER_WINDOWS.join(" or ")}`);

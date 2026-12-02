@@ -7,8 +7,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  clearAttempts, finishScoreRun, getJob, MIN_POSTING_CHARS, recordAttempt, saveScores, scoreAttempts, scoringQueue, startScoreRun, takesPart,
-  unscoredJobs, waitingForText, type Job, type Store,
+  clearAttempts, finishScoreRun, getJob, getScore, MIN_POSTING_CHARS, recordAttempt, saveScores, scoreAttempts, scoredJobs, scoringQueue, startScoreRun,
+  takesPart, unscoredJobs, waitingForText, type Job, type Store,
 } from "../db/index.ts";
 
 import type { ScoringChoice } from "./runtimes.ts";
@@ -257,11 +257,28 @@ export type ScoreReport =
 const hasText = (job: Job) => (job.description?.trim().length ?? 0) >= MIN_POSTING_CHARS;
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-// Saves, as scored, each job waiting for a score that /rank already ranked. Returns their ids.
-export function takeRanked(store: Store, ranked: Map<string, Ranked>, choice: ScoringChoice): string[] {
-  const jobs = unscoredJobs(store).filter((j) => ranked.has(j.upstreamKey));
+// Whether /rank's entry says something other than the job's stored score, on the day of that score or later: /rank in
+// the terminal scored it again. The app writes its own scores to the same entry, so an entry that only repeats them,
+// or one older than them, changes nothing.
+function rankedSince(store: Store, id: string, r: Ranked): boolean {
+  const s = getScore(store, id);
+  if (!s || (r.date !== null && r.date < s.scoredAt.slice(0, 10))) return false;
+  const v = s.verdicts;
+  return (
+    s.aiScore !== r.score || JSON.stringify(s.reasons) !== JSON.stringify(r.strengths) || JSON.stringify(s.gaps) !== JSON.stringify(r.gaps) ||
+    !v || v.location !== r.verdicts.location || v.language !== r.verdicts.language
+  );
+}
+
+// Saves, as scored, each job waiting for a score that /rank already ranked, and each scored job /rank has scored again
+// since. Returns their ids.
+export function takeRanked(store: Store, ranked: Map<string, Ranked>, choice: Pick<ScoringChoice, "runtime"> | null): string[] {
+  const jobs = [
+    ...unscoredJobs(store).filter((j) => ranked.has(j.upstreamKey)),
+    ...scoredJobs(store).filter((j) => ranked.has(j.upstreamKey) && rankedSince(store, j.id, ranked.get(j.upstreamKey)!)),
+  ];
   if (jobs.length === 0) return [];
-  const runId = startScoreRun(store, { runtime: choice.runtime, model: RANK_MODEL, effort: null, lang: "en", jobs: jobs.length });
+  const runId = startScoreRun(store, { runtime: choice?.runtime ?? "claude", model: RANK_MODEL, effort: null, lang: "en", jobs: jobs.length });
   saveScores(store, runId, jobs.map((j) => {
     const r = ranked.get(j.upstreamKey)!;
     return { jobId: j.id, aiScore: r.score, reasons: r.strengths, gaps: r.gaps, summary: null, lang: "en", guard: r.guard ?? "clean", verdicts: r.verdicts };

@@ -25,8 +25,9 @@ export type RankResult = {
   guard: string;
 };
 
-// A seen_jobs.json entry /rank has ranked, as the app stores it.
-export type Ranked = { score: number; strengths: string[]; gaps: string[]; guard: string | null; verdicts: Verdicts };
+// A seen_jobs.json entry /rank has ranked, as the app stores it. `date` is its rank_date, "YYYY-MM-DD" (null when the
+// entry has none).
+export type Ranked = { score: number; strengths: string[]; gaps: string[]; guard: string | null; verdicts: Verdicts; date: string | null };
 
 const seenPath = (repo: string) => join(repo, "job_scraper", "seen_jobs.json");
 
@@ -53,6 +54,7 @@ export function rankedEntries(repo: string): Map<string, Ranked> {
     out.set(key, {
       score: Math.max(0, Math.min(100, e.rank_score as number)), strengths: strings(e.strengths), gaps: strings(e.gaps),
       guard: typeof e.guard === "string" ? e.guard : null,
+      date: typeof e.rank_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(e.rank_date) ? e.rank_date : null,
       verdicts: {
         // An entry ranked before the rename keeps its verdict under `location`; rank_state.py reads it the same way.
         location: gate(e.location_verdict ?? e.location), language,
