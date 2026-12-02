@@ -106,6 +106,28 @@ test("a schedule change saves at once, Task Scheduler follows in the background,
   expect(moved).toHaveLength(2);
 });
 
+test("a schedule change made while the task is read back after the last one is still applied", async () => {
+  const moved: unknown[] = [];
+  const reads: (() => void)[] = [];
+  const { call } = setup({}, {
+    reschedule: async (_ws, s) => void moved.push(s),
+    // Reading the task back is slow; the user changes the time again meanwhile.
+    taskState: () => new Promise((resolve) => reads.push(() => resolve({ installed: true, nextRun: null, otherCopies: [] }))),
+  });
+  const first = { cadence: "daily", time: "20:30", notify: true, enabled: true };
+  const second = { ...first, time: "18:00" };
+  await call("/settings", "PUT", { schedule: first });
+  await Bun.sleep(10);
+  expect(moved).toEqual([first]);
+  await call("/settings", "PUT", { schedule: second });
+  for (const read of reads.splice(0)) read();
+  await Bun.sleep(10);
+  expect(moved).toEqual([first, second]);
+  for (const read of reads.splice(0)) read();
+  await Bun.sleep(10);
+  expect((await call<{ schedule: { saving: boolean } }>("/status")).body.schedule.saving).toBe(false);
+});
+
 test("status never waits on Task Scheduler", async () => {
   const { call } = setup({}, { taskState: () => new Promise(() => {}) });
   const started = Date.now();

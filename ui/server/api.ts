@@ -665,14 +665,15 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     setSchedule({ saving: true });
     applying = (async () => {
       let error: string | null = null;
+      // A change made while the task is read back is applied too, or Task Scheduler keeps the one before it.
       do {
         applyAgain = false;
         const p = loadPreferences(ws.prefs);
-        if (!p.ok) continue;
-        error = await deps.reschedule(ws, p.prefs.schedule).then(() => null, (err) => (err instanceof Error ? err.message : String(err)));
+        if (p.ok) error = await deps.reschedule(ws, p.prefs.schedule).then(() => null, (err) => (err instanceof Error ? err.message : String(err)));
+        if (applyAgain) continue;
+        setSchedule({ error });
+        await readSchedule();
       } while (applyAgain);
-      setSchedule({ error });
-      await readSchedule();
     })().finally(() => {
       applying = null;
       setSchedule({ saving: false });
