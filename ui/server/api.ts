@@ -1001,7 +1001,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   app.get("/preferences/job/:id", (c) => {
     const offer = c.req.query("offer");
     if (offer !== undefined && !(OFFERS as readonly string[]).includes(offer)) throw new Refused("bad_request", `offer must be ${OFFERS.join(" or ")}`, 400);
-    return c.json<JobOptions>(jobOptions(db(), prefs(), listRules(db()), inInbox(c.req.param("id")), offer as Offer | undefined));
+    return c.json<JobOptions>(jobOptions(db(), prefs(), listRules(db()), followed(), inInbox(c.req.param("id")), offer as Offer | undefined));
   });
 
   // Body: any of { phrase, match, state: "proposed" | "approved" | "rejected", enabled }.

@@ -2,10 +2,10 @@
 // No AI: hard filters and dedup are code, and a broken source is flagged
 // rather than failing silently.
 import {
-  addLikelyPairs, answeredPairs, companyAliases, dedupJobs, differentPairs, evaluateJobs, finishRun, getFilterResult, inboxJobs, mergeCandidates,
-  recordMerges, sourceRuns, startRun, syncVerdicts, upsertJob, type JobInput, type RunCounts, type SourceRun, type Store,
+  addLikelyPairs, answeredPairs, companyAliases, dedupJobs, differentPairs, evaluateJobs, finishRun, getFilterResult, inboxJobs, mergeCopies,
+  sourceRuns, startRun, syncVerdicts, upsertJob, type JobInput, type RunCounts, type SourceRun, type Store,
 } from "./db/index.ts";
-import { likelyDuplicates, silentMerges } from "./dedup.ts";
+import { likelyDuplicates } from "./dedup.ts";
 import type { Preferences } from "./prefs.ts";
 
 // How far back a source is asked to look.
@@ -82,7 +82,7 @@ function storePostings(store: Store, postings: readonly JobInput[], fetched: num
   evaluateJobs(store, prefs, added);
   counts.new = added.length;
   counts.hidden = added.filter((id) => getFilterResult(store, id).failed.length > 0).length;
-  const silent = recordMerges(store, silentMerges(mergeCandidates(store), companyAliases(store), differentPairs(store)));
+  const silent = mergeCopies(store);
   // Likely pairs form only within one company, so pairing every stored job and keeping the pairs that touch this run
   // covers the company's older jobs. Only jobs the Inbox lists are paired: a set-aside job never asks.
   const listed = new Set(inboxJobs(store).map((j) => j.id));

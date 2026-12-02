@@ -32,17 +32,18 @@ const JOBS: FixtureJob[] = [
   job("Data Analyst Intern", "Sample Retail Group", "Riyadh"),
   job("Senior Data Analyst", "Example Co", "Riyadh"),
   job("Sales Data Analyst", "Example Co", "Riyadh"),
-  job("Data Analyst", "Example Co", "Riyadh", { remote: true }),
-  job("Data Analyst", "Example Co", "Dammam"),
-  job("Data Analyst", "Example Co", "Riyadh", { employmentType: "contract" }),
+  job("Data Analyst", "Sample Logistics", "Riyadh", { remote: true }),
+  job("Data Analyst", "Sample Cement", "Dammam"),
+  job("Data Analyst", "Sample Foods", "Riyadh", { employmentType: "contract" }),
   job("Graphic Designer", "Example Co", "Riyadh"),
   job("Reporting Data Analyst", "Sample Retail Group", "Riyadh", scored(38)),
   job("Data Analyst II", "Sample Retail Group", "Riyadh", scored(12)),
   job("Data Analyst", "Sample Bank", "Riyadh", { employmentType: "full_time" }),
+  ...["Sample Telecom", "Sample Airlines", "Sample Insurance"].map((company) => job("Data Analyst", company, "Jeddah")),
 ];
 
-function setup(inbox = JOBS, prefs: Record<string, unknown> = PREFS) {
-  const { ws, cleanup } = fixtureWorkspace({ ranHoursAgo: 1, inbox, prefs });
+function setup(inbox = JOBS, prefs: Record<string, unknown> = PREFS, followed: unknown[] = []) {
+  const { ws, cleanup } = fixtureWorkspace({ ranHoursAgo: 1, inbox, prefs, followed });
   const api = createApi(ws, fakeDeps());
   cleanups.push(cleanup, () => api.close());
   const app = createApp({ api: api.routes });
@@ -73,7 +74,7 @@ function setup(inbox = JOBS, prefs: Record<string, unknown> = PREFS) {
 test("the counts a hypothetical grouping gives are the Inbox's own for the preferences and rules in effect", async () => {
   const { ws, counts } = setup();
   const now = await counts();
-  expect(now).toEqual({ main: 6, lower: 1, setAside: 7 });
+  expect(now).toEqual({ main: 9, lower: 1, setAside: 7 });
   const store = open(ws.db, ws.repo);
   cleanups.push(() => store.db.close());
   const prefs = loadPreferences(ws.prefs);
@@ -91,13 +92,13 @@ test("the counts stay the Inbox's own when it lists a job the user removed and h
   const old = job("Graphic Designer", "Sample Bank", "Riyadh", { foundDaysAgo: 75, postedDaysAgo: 80 });
   const { call, counts, idOf, options, make } = setup([...JOBS, old]);
   const view = async () => (await call<PreferencesView>("/preferences")).body.counts;
-  expect(await counts()).toEqual({ main: 6, lower: 1, setAside: 7 });
+  expect(await counts()).toEqual({ main: 9, lower: 1, setAside: 7 });
   expect(await view()).toEqual(await counts());
 
   // "Not for me": the job heads Set aside as removed, and is counted there as the Inbox counts it.
   const removed = await idOf("Data Analyst", "Sample Bank");
   expect((await call(`/jobs/${encodeURIComponent(removed)}/status`, "POST", { status: "skipped", reasons: ["other"] })).status).toBeLessThan(300);
-  expect(await counts()).toEqual({ main: 5, lower: 1, setAside: 8 });
+  expect(await counts()).toEqual({ main: 8, lower: 1, setAside: 8 });
   expect(await view()).toEqual(await counts());
 
   // "Fewer like this" on it offers what sets jobs like it aside, each counted against the jobs still listed.
@@ -146,6 +147,43 @@ test("a job in the list is offered changes drawn from it, and each does to the l
     }
     expect(await first.counts()).toEqual(before);
   }
+});
+
+test("an offer that would set aside most of the list, or a company the user follows, is not made", async () => {
+  // Without the Jeddah companies most of the list is in Riyadh: that is where the user lives, not what this job is like.
+  const mostly = setup(JOBS.filter((j) => !/Telecom|Airlines|Insurance/.test(j.company!)));
+  const kinds = async (s: ReturnType<typeof setup>) => (await s.options(await s.idOf("Marketing Data Analyst"))).options.map((o) => o.what.kind);
+  expect(await kinds(mostly)).toEqual(["title", "company"]);
+  // Following a company asks to see its jobs, so setting them all aside is not offered; the rest still are.
+  const following = setup(JOBS, PREFS, [{ name: "Example Co", careers_url: "https://jobs.example.com/careers" }]);
+  expect(await kinds(following)).toEqual(["title", "place"]);
+});
+
+// One posting in three cities is one row where the filters show it and one row where they hide it. A change of places
+// moves a city from one row to the other, and what the page says it will do counts the rows the Inbox then lists.
+test("a change that moves one city of a job posted in several is counted as the Inbox lists it afterwards", async () => {
+  const freight = ["Riyadh", "Abha", "Tabuk"].map((city) => job("Data Analyst", "Sample Freight", city));
+  const { call, counts, groups, options } = setup([...JOBS, ...freight]);
+  const rows = async (group: "main" | "setAside") => (await groups())[group].filter((j) => j.company === "Sample Freight").map((j) => [j.location, ...j.places].sort());
+  const before = await counts();
+  expect(before).toEqual({ main: 10, lower: 1, setAside: 8 });
+  expect([await rows("main"), await rows("setAside")]).toEqual([[["Riyadh"]], [["Abha", "Tabuk"]]]);
+
+  // One city added: its copy joins the Riyadh row, so no row is added to the list and Set aside keeps the other.
+  // Nothing new would be listed, so the set-aside row is not offered it as a way back.
+  const aside = (await groups()).setAside.find((j) => j.company === "Sample Freight")!;
+  expect((await options(aside.id)).options).toEqual([]);
+  const places = [...PREFS.locations.allowed, aside.location!];
+  expect((await call<SettingsSaved>("/settings", "PUT", { filters: { places } })).body.effect).toEqual({ aside: 0, back: 0, after: before });
+  expect(await counts()).toEqual(before);
+  expect((await rows("main"))[0]).toHaveLength(2);
+  expect((await rows("setAside"))[0]).toHaveLength(1);
+
+  // Riyadh and the added city taken off: the listed row leaves the list and joins the one already set aside.
+  const narrower = (await call<SettingsSaved>("/settings", "PUT", { filters: { places: ["Jeddah"] } })).body.effect!;
+  expect(await counts()).toEqual(narrower.after);
+  expect(before.main + before.lower - narrower.aside).toBe(narrower.after.main + narrower.after.lower);
+  expect([await rows("main"), await rows("setAside")]).toEqual([[], [["Abha", "Riyadh", "Tabuk"]]]);
 });
 
 test("a place is offered as a rule only when it is not one of the user's own, and never when it is their only one", async () => {
@@ -293,7 +331,7 @@ test("a suggested rule that is dismissed can be put back as a suggestion", async
   const store = open(ws.db, ws.repo);
   const [rule] = addProposals(store, [{ phrase: "Fewer roles in Jeddah", match: { location: ["Jeddah"] }, reasons: ["location"], jobIds: [] }], []);
   store.db.close();
-  expect((await call<PreferencesView>("/preferences")).body.rules.map((r) => [r.state, r.jobs])).toEqual([["proposed", 2]]);
+  expect((await call<PreferencesView>("/preferences")).body.rules.map((r) => [r.state, r.jobs])).toEqual([["proposed", 5]]);
   expect((await call<Rule>(`/rules/${rule!.id}`, "PATCH", { state: "rejected" })).body.state).toBe("rejected");
   expect((await call<PreferencesView>("/preferences")).body.rules).toEqual([]);
   expect((await call<Rule>(`/rules/${rule!.id}`, "PATCH", { state: "proposed" })).body.state).toBe("proposed");

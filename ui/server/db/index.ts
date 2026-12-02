@@ -555,12 +555,21 @@ export function evaluateJobs(store: Store, prefs: Preferences, ids?: readonly st
   })();
 }
 
-// Which jobs the filters hide decides which places fold into one job (dedup.ts silentMerges), so new verdicts redo
-// that folding: every `places` merge into a job that is still new is taken apart and made again.
-function refoldPlaces(store: Store): void {
-  store.db.transaction(() => {
-    store.db.query("DELETE FROM merged_jobs WHERE kind = 'places' AND into_id IN (SELECT job_id FROM job_status WHERE status = 'new')").run();
+// A merge of `merged_jobs m` that folds one job's places into a job still new. Which jobs the filters hide decides
+// these (dedup.ts silentMerges), so they are made again whenever the jobs or the verdicts change.
+const PLACES_FOLD = "m.kind = 'places' AND m.into_id IN (SELECT job_id FROM job_status WHERE status = 'new')";
+
+// Merges the copies no one needs to be asked about, for the jobs and verdicts as they are now: every places fold is
+// taken apart and made again with them. Returns how many more jobs are merged than before. The grouper folds the same
+// jobs the same way under other preferences, which is what keeps its counts the Inbox's own.
+export function mergeCopies(store: Store): number {
+  const { db } = store;
+  const merged = () => db.query<{ n: number }, []>("SELECT count(*) AS n FROM merged_jobs").get()!.n;
+  return db.transaction(() => {
+    const before = merged();
+    db.query(`DELETE FROM merged_jobs AS m WHERE ${PLACES_FOLD}`).run();
     recordMerges(store, silentMerges(mergeCandidates(store), companyAliases(store), differentPairs(store)));
+    return merged() - before;
   })();
 }
 
@@ -573,7 +582,7 @@ export function syncVerdicts(store: Store, prefs: Preferences): boolean {
   const missing = db.query("SELECT 1 FROM jobs j WHERE NOT EXISTS (SELECT 1 FROM job_relevance r WHERE r.job_id = j.id) LIMIT 1").get() !== null;
   if (stored === hash && !missing) return false;
   evaluateJobs(store, prefs);
-  refoldPlaces(store);
+  mergeCopies(store);
   db.query("INSERT INTO derived_state (id, prefs_hash) VALUES (1, ?) ON CONFLICT DO UPDATE SET prefs_hash = excluded.prefs_hash").run(hash);
   return true;
 }
@@ -703,13 +712,14 @@ export function inboxGroup({ failed, score, tier, why, verdicts = null, rule = n
 }
 
 // Jobs as the lists read them, less any merged into another. `where` picks which: the new ones (the Inbox), the ones
-// the user removed or saved, or one job by id. The lists leave each posting's text out.
-const entrySql = (description: "j.description" | "NULL", where: string) => `
+// the user removed or saved, or one job by id. The lists leave each posting's text out. `unfolded` keeps the jobs
+// whose places are folded into another: every job mergeCopies would fold again.
+const entrySql = (description: "j.description" | "NULL", where: string, unfolded = false) => `
   SELECT j.id, j.title, c.name AS company, j.location, j.remote, j.posted_at AS postedAt, j.first_seen AS firstSeen, j.url,
     j.salary_text AS salaryText, j.salary_min AS salaryMin, j.salary_max AS salaryMax, j.salary_currency AS salaryCurrency,
     j.salary_period AS salaryPeriod, j.employment_type AS employmentType, j.summary, ${description} AS description,
     j.work_mode AS workMode, length(trim(coalesce(j.description, ''))) >= ${MIN_POSTING_CHARS} AS hasText, j.description_source AS textSource, j.description_at AS textAt,
-    e.state AS fetchState,
+    length(coalesce(j.description, '')) AS textLength, e.state AS fetchState,
     CASE WHEN EXISTS (SELECT 1 FROM inbox_mark) THEN j.first_seen > (SELECT seen_through FROM inbox_mark)
       ELSE j.first_seen >= coalesce((SELECT max(r.started_at) FROM source_runs r WHERE r.source = j.source AND r.finished_at IS NOT NULL), '') END AS fresh,
     EXISTS (SELECT 1 FROM job_seen v WHERE v.job_id = j.id) AS seen,
@@ -727,10 +737,10 @@ const entrySql = (description: "j.description" | "NULL", where: string) => `
   LEFT JOIN job_relevance rel ON rel.job_id = j.id
   LEFT JOIN job_enrich e ON e.job_id = j.id
   WHERE ${where}
-    AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id)`;
+    AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id${unfolded ? ` AND NOT (${PLACES_FOLD})` : ""})`;
 
 type InboxRow = Omit<InboxJob, "remote" | "fresh" | "seen" | "score" | "labels" | "salary"> & {
-  description: string | null; workMode: WorkMode | null; hasText: number; textSource: DescriptionSource | null; textAt: string | null;
+  description: string | null; workMode: WorkMode | null; hasText: number; textLength: number; textSource: DescriptionSource | null; textAt: string | null;
   fetchState: Exclude<TextState, "ready" | "waiting" | "not_fetched"> | null;
   remote: number | null; fresh: number; seen: number; score: number | null; aiScore: number | null; band: Band | null; reasons: string | null; gaps: string | null;
   tier: Tier; whyCode: WhyCode; whyTerm: string | null; labels: string; failed: string;
@@ -744,7 +754,7 @@ type Merged = { into: string; id: string; source: string; url: string; location:
 
 function inboxEntry(row: InboxRow, merged: readonly Merged[], rules: readonly Rule[]): InboxDetail {
   const {
-    remote, fresh, seen, score, aiScore, band, reasons, gaps, labels, failed, tier, whyCode, whyTerm, hasText, textSource, textAt, fetchState,
+    remote, fresh, seen, score, aiScore, band, reasons, gaps, labels, failed, tier, whyCode, whyTerm, hasText, textLength: _length, textSource, textAt, fetchState,
     locationVerdict, languageGate, languageNote, deadline, status, statusAt: _at, ...rest
   } = row;
   const { salaryMin, salaryMax, salaryCurrency, salaryPeriod, ...job } = rest;
@@ -868,17 +878,18 @@ export type AsideView = { removed: number; tidied: ReadonlySet<string> };
 export type Grouper = ((prefs: Preferences, rules: readonly Rule[]) => Map<string, InboxGroup>) & { view: AsideView };
 
 // Where every Inbox job would be listed under other preferences and rules, by the same rule as inboxEntries and
-// without writing anything: what a change would do, counted before it is made. The jobs are read once; the returned
+// without writing anything: what a change would do, counted before it is made. Which places fold into one job
+// follows the preferences too (mergeCopies), so a job folded into another under them is in no group. The jobs are read once; the returned
 // function groups them under any preferences and rules, and its `view` is what turns a grouping into the numbers the
 // Inbox shows. It judges the filters once per preferences object and the title gate once per set of roles, levels and
 // left-out words, so trying many rules against the same preferences costs only the rule matching, and trying another
 // place or way of working does not read every title again.
 export function grouper(store: Store, today = new Date()): Grouper {
-  const read = (where: string) => store.db.query<InboxRow, []>(entrySql("NULL", where)).all();
+  const read = (where: string, unfolded = false) => store.db.query<InboxRow, []>(entrySql("NULL", where, unfolded)).all();
   const cutoff = new Date(today.getTime() - TIDY_DAYS * 86_400_000).toISOString();
   // The tidy's rule, read off a row: the posting has closed, or `since` is longer ago than the tidy keeps.
   const tidied = (row: Pick<InboxRow, "hasText" | "fetchState">, since: string) => (!row.hasText && row.fetchState === "gone") || since < cutoff;
-  const jobs = read("s.status = 'new'").map((row) => ({
+  const jobs = read("s.status = 'new'", true).map((row) => ({
     ...row,
     remote: row.remote === null ? null : row.remote === 1,
     verdicts: (row.locationVerdict && row.languageGate
@@ -889,18 +900,28 @@ export function grouper(store: Store, today = new Date()): Grouper {
     removed: read("s.status = 'skipped'").filter((row) => !tidied(row, row.statusAt!)).length,
     tidied: new Set(jobs.filter((job) => tidied(job, job.firstSeen)).map((job) => job.id)),
   };
-  const filtered = new WeakMap<Preferences, FilterName[][]>();
+  const filtered = new WeakMap<Preferences, { failed: FilterName[][]; folded: Set<string> }>();
+  const [aliases, different] = [companyAliases(store), differentPairs(store)];
   const gated = new Map<string, { tier: Tier; why: Why }[]>();
   const under = (prefs: Preferences, rules: readonly Rule[]) => {
-    let failed = filtered.get(prefs);
-    if (!failed) filtered.set(prefs, (failed = jobs.map((job) => applyFilters(job, prefs).failed)));
+    let judged = filtered.get(prefs);
+    if (!judged) {
+      const failed = jobs.map((job) => applyFilters(job, prefs).failed);
+      const folded = new Set(silentMerges(jobs.map((job, i) => ({ ...job, hidden: failed[i]!.length > 0 })), aliases, different).map((m) => m.job));
+      filtered.set(prefs, (judged = { failed, folded }));
+    }
+    const { failed, folded } = judged;
     const reads = JSON.stringify([prefs.roles, prefs.experience, prefs.excludeTitleTerms]);
     let gates = gated.get(reads);
     if (!gates) {
       const gate = titleGate(prefs);
       gated.set(reads, (gates = jobs.map((job) => gate(job.title))));
     }
-    return new Map(jobs.map((job, i) => [job.id, inboxGroup({ failed: failed[i]!, ...gates[i]!, score: job.aiScore, verdicts: job.verdicts, rule: setAsideBy(rules, job) }).group]));
+    return new Map(
+      jobs.flatMap((job, i) =>
+        folded.has(job.id) ? [] : [[job.id, inboxGroup({ failed: failed[i]!, ...gates[i]!, score: job.aiScore, verdicts: job.verdicts, rule: setAsideBy(rules, job) }).group] as const],
+      ),
+    );
   };
   return Object.assign(under, { view });
 }
