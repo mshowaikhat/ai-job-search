@@ -192,6 +192,8 @@ const IT_SUPPORT_FIT = fit(21, said("An office IT role, far from software engine
 ], [said("Helpdesk and hardware, no coding", "دعم مكتبي وأجهزة دون برمجة"), said("Well below your experience", "أقل بكثير من خبرتك")]);
 
 const postedAgo = (days: number) => ({ postedDaysAgo: days });
+// A day this many days ahead, as a posting writes it ("8 December 2026"), so the closing day on a row stays near whenever the picture is taken.
+const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
 // The latest check found five of these; the rest were found earlier. The last three are set aside before any AI reads
 // them (a senior title, a word the person leaves out, a city they did not choose); the Cloud Engineer waits for its text.
 const INBOX: FixtureJob[] = [
@@ -249,6 +251,27 @@ const INBOX: FixtureJob[] = [
       about: "Jadwal Logistics is looking for an IT support specialist for its head office.",
       doing: ["Set up laptops and accounts for new staff.", "Fix printer, network and email problems.", "Keep the equipment list up to date."],
       want: ["A diploma in IT.", "Two years of helpdesk work.", "Good manners with colleagues."],
+    }) },
+  { title: "Graduate Program", company: MADAR, location: "Riyadh", employmentType: "full_time", ...postedAgo(6), foundDaysAgo: 2, seen: true,
+    score: fit(74, said("A two-year graduate program that rotates through teams, for people early in their careers.", "برنامج للخريجين مدته سنتان يتنقل بين الفرق لمن هم في بداية مسيرتهم."), [
+      said("Open to graduates with up to one year of experience, which is your stage", "مفتوح للخريجين بخبرة تصل إلى سنة وهذه مرحلتك"),
+      said("Rotations include software engineering, in Riyadh", "تشمل التنقلات هندسة البرمجيات في الرياض"),
+    ], [said("The track is chosen after the first rotation, so the work may not be software", "يُحدد المسار بعد التنقل الأول وقد لا يكون العمل برمجيًا")]),
+    description: english({
+      about: `Madar Digital Solutions runs a two-year graduate development program for new engineers. You rotate through three product teams and choose where to stay. Apply by ${inDays(6)}.`,
+      doing: ["Spend eight months in each of three product teams.", "Ship real changes with a mentor from your first week.", "Present what you learned at the end of each rotation."],
+      want: ["A degree in computer science, engineering or a related field, finished in the last two years.", "Up to one year of work experience.", "Good Arabic and English."],
+      offer: ["A salary from the first day.", "Medical insurance and a learning budget."],
+    }) },
+  { title: "Tamheer Software Trainee", company: TILAL, location: "Riyadh", employmentType: "full_time", ...postedAgo(5), foundDaysAgo: 2, seen: true,
+    score: fit(63, said("A paid training placement in software, which is not a job but builds the experience you need.", "تدريب مدفوع في البرمجة وهو ليس وظيفة لكنه يبني الخبرة التي تحتاجها."), [
+      said("Software engineering with Python, which you use", "هندسة البرمجيات بلغة Python التي تستخدمها"),
+      said("In Riyadh, with a monthly stipend", "في الرياض مع مكافأة شهرية"),
+    ], [said("Six months only, and it does not lead to a job by itself", "ستة أشهر فقط ولا يؤدي إلى وظيفة بحد ذاته")]),
+    description: english({
+      about: `Tilal Health takes Tamheer trainees through the HRDF program for six months, with a monthly stipend. This placement is in our platform team. Applications close on ${inDays(11)}.`,
+      doing: ["Work on the booking platform with an engineer beside you.", "Fix small bugs and write tests.", "Present one small feature at the end."],
+      want: ["A recent graduate in computer science or a related field.", "Python or JavaScript from your studies.", "Registered with Tamheer."],
     }) },
   { title: "Cloud Engineer", company: MIZAN, location: "Riyadh", salary: sar(13_000, 17_000), employmentType: "full_time", ...postedAgo(0), foundDaysAgo: 0,
     score: fit(57, said("A cloud role that leans on tools you have only touched.", "دور في الحوسبة السحابية يعتمد على أدوات لمستها فقط."), [
@@ -384,6 +407,8 @@ const WANTS = {
   locations: { allowed: ["Riyadh"] },
   salaryMin: { amount: 9_000, currency: "SAR", period: "month" },
   excludeTitleTerms: ["sales", "مبيعات"],
+  graduatePrograms: true,
+  tamheer: true,
 };
 
 // ---------------------------------------------------------------- the scenario

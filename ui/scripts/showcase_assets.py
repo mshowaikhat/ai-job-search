@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 RAW = ROOT / "ui" / ".shots" / "showcase"
 OUT = ROOT / "assets" / "showcase"
 PNG = OUT / "png"
-STILLS = ["inbox", "inbox-ar", "tracker", "companies", "preferences", "settings"]
+STILLS = ["inbox", "inbox-ar", "programs", "tracker", "companies", "preferences", "settings"]
 PAPER = (236, 233, 227)
 
 

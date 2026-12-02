@@ -8,9 +8,9 @@ const servers = (["en", "ar"] as const).map((lang) => serveFixture({ ...SHOWCASE
 afterAll(() => servers.forEach((s) => s.stop()));
 const get = async <T>(base: string, path: string) => (await fetch(`${base}${path}`)).json() as Promise<T>;
 
-test("fifteen to twenty-five jobs, in both scripts, every reason written in both languages", () => {
+test("fifteen to thirty jobs, in both scripts, every reason written in both languages", () => {
   expect(SHOWCASE_JOBS.length).toBeGreaterThanOrEqual(15);
-  expect(SHOWCASE_JOBS.length).toBeLessThanOrEqual(25);
+  expect(SHOWCASE_JOBS.length).toBeLessThanOrEqual(30);
   expect(SHOWCASE_JOBS.some((j) => /[؀-ۿ]/.test(j.title))).toBe(true);
   for (const j of SHOWCASE_JOBS) if (j.score) expect(j.score.reasons.every((r) => r.en && r.ar)).toBe(true);
 });
@@ -39,4 +39,15 @@ test("six followed companies, one of them needing attention", async () => {
 test("the walkthrough's check finds three jobs that are not in the Inbox before it", () => {
   const { options } = showcaseWalkthrough();
   expect(SHOWCASE.inbox!.length - options.inbox!.length).toBe(3);
+});
+
+test("a graduate program and a Tamheer placement, each with a closing day within two weeks", async () => {
+  const groups = await get<{ main: { program: string | null; closesOn: string | null }[]; lower: { program: string | null; closesOn: string | null }[] }>(servers[0]!.base, "/api/inbox/groups");
+  const programs = [...groups.main, ...groups.lower].filter((j) => j.program);
+  expect(programs.map((j) => j.program).sort()).toEqual(["graduate", "tamheer"]);
+  for (const j of programs) {
+    const days = (Date.parse(j.closesOn!) - Date.now()) / 86_400_000;
+    expect(days).toBeGreaterThan(0);
+    expect(days).toBeLessThan(14);
+  }
 });

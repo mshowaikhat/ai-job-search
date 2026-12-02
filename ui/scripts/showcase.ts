@@ -70,9 +70,19 @@ const fewerLikeThis = (title: string): Item[] => [
   waitFor("document.querySelector('.for .item')"),
 ];
 
+// The programs filter set to both kinds, then the graduate program opened: only programs in the list, each with its mark and closing day.
+const showPrograms = (title: string): Item[] => [
+  click('[data-action="programs"]'),
+  waitFor("document.querySelector('.menu-item[data-action=only-programs]')"),
+  click('.menu-item[data-action="only-programs"]'),
+  waitFor("document.querySelector('.programs-toggle.btn-primary')"),
+  openRow(title),
+];
+
 const STILLS: Still[] = [
   { name: "inbox", path: "/", lang: "en", theme: "neutral", mode: "light", ready: ROWS, steps: [openRow("AI Engineer, Applied LLMs")] },
   { name: "inbox-ar", path: "/", lang: "ar", theme: "neutral", mode: "light", ready: ROWS, steps: [openRow("مهندس برمجيات")] },
+  { name: "programs", path: "/", lang: "en", theme: "neutral", mode: "light", ready: ROWS, steps: showPrograms("Graduate Program") },
   { name: "tracker", path: "/tracker", lang: "en", theme: "neutral", mode: "dark", ready: "document.querySelector('.tracker li.row')", steps: [openRow("Python Developer")] },
   { name: "companies", path: "/companies", lang: "en", theme: "linen", mode: "light", ready: "document.querySelector('.co-row[data-company]')&&document.querySelector('.sug-row')" },
   { name: "preferences", path: "/", lang: "en", theme: "neutral", mode: "light", ready: ROWS, steps: fewerLikeThis("Mobile Developer") },
