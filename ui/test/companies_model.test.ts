@@ -7,8 +7,8 @@ import {
 } from "../src/companies/model.ts";
 
 const AT = "2026-12-02T08:00:00.000Z";
-const company = (name: string, health: Followed["health"] = { state: "working", openJobs: 3, onBoard: 9, checkedAt: AT }): Followed => ({
-  name, careersUrl: `https://jobs.example.com/${name}`, health, inbox: 0, viaLinkedin: false, doubt: null,
+const company = (name: string, health: Followed["health"] = { state: "working", openJobs: 3, onBoard: 9, setAside: 6, checkedAt: AT }): Followed => ({
+  name, careersUrl: `https://jobs.example.com/${name}`, health, inbox: 0, source: { why: "listed", linkedin: false }, read: null, doubt: null,
 });
 const suggestion = (name: string, over: Partial<CompanySuggestion> = {}): CompanySuggestion => ({ name, careersUrl: null, open: 4, matches: 2, checkedAt: AT, ...over });
 const followed = { name: "Example Co", careersUrl: "https://jobs.example.com", added: true, found: "reader", doubt: null } as const;
@@ -24,14 +24,14 @@ describe("a company's row", () => {
   test("says when it was last read, that it was never read, or what is wrong with its careers page", () => {
     expect(rowState(company("A"), none)).toEqual({ kind: "ok", checkedAt: AT });
     expect(rowState(company("A", { state: "unchecked" }), none)).toEqual({ kind: "new" });
-    expect(rowState(company("A", { state: "blocked", why: "captcha", checkedAt: AT, lastReachedAt: null }), none)).toEqual({ kind: "problem", problem: "captcha", lastReachedAt: null });
-    expect(rowState(company("A", { state: "needs_look", reason: "no_jobs_page", checkedAt: null }), none)).toMatchObject({ problem: "no_page" });
-    expect(rowState(company("A", { state: "needs_look", reason: "found_none", checkedAt: AT }), none)).toMatchObject({ problem: "found_none" });
-    expect(rowState(company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: AT }), none)).toEqual({ kind: "problem", problem: "no_answer", lastReachedAt: AT });
+    expect(rowState(company("A", { state: "blocked", why: "captcha", checkedAt: AT, lastReachedAt: null, error: null }), none)).toEqual({ kind: "problem", problem: "captcha", lastReachedAt: null });
+    expect(rowState(company("A", { state: "needs_look", reason: "no_jobs_page", checkedAt: null, error: null }), none)).toMatchObject({ problem: "no_page" });
+    expect(rowState(company("A", { state: "needs_look", reason: "found_none", checkedAt: AT, error: null }), none)).toMatchObject({ problem: "found_none" });
+    expect(rowState(company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: AT, error: "timed out" }), none)).toEqual({ kind: "problem", problem: "no_answer", lastReachedAt: AT });
   });
 
   test("reads as being looked at while a look has not finished with it, and only then", () => {
-    const broken = company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: null });
+    const broken = company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: null, error: "timed out" });
     const searches = { done: 0, of: 1 };
     const report = { source: "company:A", ok: true, found: 2, added: 0, error: null } as unknown as Extract<RefreshRun["sources"][number], { state: "done" }>["report"];
     expect(rowState(broken, { refresh: look([{ source: "company:A", searches, state: "waiting" }]), tasks: [] }).kind).toBe("looking");
@@ -65,9 +65,9 @@ describe("the list", () => {
     const list = [
       company("fine 1"),
       company("new", { state: "unchecked" }),
-      company("down", { state: "cant_reach", checkedAt: AT, lastReachedAt: null }),
+      company("down", { state: "cant_reach", checkedAt: AT, lastReachedAt: null, error: "timed out" }),
       company("fine 2"),
-      company("blocked", { state: "blocked", why: "robots", checkedAt: AT, lastReachedAt: null }),
+      company("blocked", { state: "blocked", why: "robots", checkedAt: AT, lastReachedAt: null, error: null }),
     ];
     expect(inOrder(list).map((c) => c.name)).toEqual(["down", "blocked", "new", "fine 1", "fine 2"]);
   });

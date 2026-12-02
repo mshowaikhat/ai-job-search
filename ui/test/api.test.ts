@@ -16,6 +16,7 @@ import type { Outcome } from "../server/fetch/ladder.ts";
 import { getCompanySource, getJob, open, saveScores, scoringQueue, setFilterResult, startScoreRun, unscoredJobs, upsertJob } from "../server/db/index.ts";
 import { tallyOf } from "../server/scoring/score.ts";
 import type { Source } from "../server/refresh.ts";
+import type { SourceChoice } from "../server/source_choice.ts";
 import { score } from "../server/run.ts";
 import type { Workspace } from "../server/workspace.ts";
 import { listRead } from "./fake_web.ts";
@@ -409,10 +410,11 @@ test("a careers page that turns the app away is blocked, with why, and a page th
   expect(by.Down).toMatchObject({ state: "cant_reach" });
 });
 
-test("each followed company counts its jobs in the Inbox, whichever source found them, and says when LinkedIn covers it", async () => {
+test("each followed company counts its jobs in the Inbox, whichever source found them, and says which source is read and why", async () => {
   const job = (title: string, company: string, more: Partial<FixtureJob> = {}): FixtureJob => ({ title, company, postedDaysAgo: 1, foundDaysAgo: 0, ...more });
   const { ws, json } = setup({
     ranHoursAgo: 2,
+    history: { Works: [3], Paged: [0], Quiet: ["error"] },
     followed: [{ ...careers("Works", "a.example"), aliases: ["Works Arabia"] }, careers("Paged", "b.example"), careers("Quiet", "c.example")],
     found: {
       Works: { kind: "reader", vendor: "greenhouse", board: "works", url: "https://job-boards.greenhouse.io/works" },
@@ -427,12 +429,15 @@ test("each followed company counts its jobs in the Inbox, whichever source found
   addPrefs(ws, { excludeTitleTerms: ["Planner"] });
   expect((await by()).Paged!.inbox).toBe(0);
 
-  // LinkedIn is searched by name for every followed company without an ATS reader, when the user lets it.
-  expect(Object.values(await by()).map((c) => c.viaLinkedin)).toEqual([false, false, false]);
+  // The careers page is the first source. LinkedIn is added for a company whose page lists nothing or did not answer,
+  // and only when the user lets it: never beside a page that lists jobs.
+  const via = async () => Object.fromEntries(Object.values(await by()).map((c) => [c.name, c.source]));
+  const off: Record<string, SourceChoice> = { Works: { why: "listed", linkedin: false }, Paged: { why: "empty", linkedin: false }, Quiet: { why: "failed", linkedin: false } };
+  expect(await via()).toEqual(off);
   addPrefs(ws, { linkedin: { enabled: true } });
-  expect(Object.fromEntries(Object.values(await by()).map((c) => [c.name, c.viaLinkedin]))).toEqual({ Works: false, Paged: true, Quiet: true });
+  expect(await via()).toEqual({ ...off, Paged: { why: "empty", linkedin: true }, Quiet: { why: "failed", linkedin: true } });
   addPrefs(ws, { linkedin: { enabled: true, followedCompanies: false } });
-  expect(Object.values(await by()).map((c) => c.viaLinkedin)).toEqual([false, false, false]);
+  expect(await via()).toEqual(off);
 });
 
 test("fixing a company's link keeps its name, reads it from the new link, and leaves every other entry as written", async () => {

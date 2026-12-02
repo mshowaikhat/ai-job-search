@@ -205,7 +205,7 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
   const cover =
     state.kind === "problem" && PROBLEMS[state.problem].unread
       ? [
-          t(company.viaLinkedin ? "companies.cover.linkedin" : "companies.cover.none"),
+          t(company.source.linkedin ? "companies.cover.linkedin" : "companies.cover.none"),
           ...(state.lastReachedAt ? [t("companies.cover.lastRead", { when: formatRelative(new Date(state.lastReachedAt), now, lang) })] : []),
         ].join(" ")
       : null;

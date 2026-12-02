@@ -32,6 +32,7 @@ import { enrichTexts, liveFetcher, type Fetcher } from "./enrich.ts";
 import { isInstalled, RUNTIMES, type Runtime } from "./scoring/runtimes.ts";
 import { install, remove, status as taskStatus, taskSpec } from "./schedule.ts";
 import { scrapeEntries, shareFound } from "./seen.ts";
+import { linkedinFor } from "./source_choice.ts";
 import { rankedEntries } from "./scoring/shared.ts";
 import { taskRunner, type AnyTask } from "./tasks.ts";
 import { markerPath, saveLanguage, setupState, type SetupState } from "./setup_marker.ts";
@@ -708,7 +709,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const list = followed();
     const store = judged();
     const p = loadPreferences(ws.prefs);
-    return followedViews(store, list, { inbox: inboxJobs(store), linkedinByName: p.ok && p.prefs.linkedin.enabled && p.prefs.linkedin.followedCompanies });
+    return followedViews(store, list, { inbox: inboxJobs(store), linkedinOn: p.ok && linkedinFor(p.prefs.linkedin) });
   };
 
   // A company already followed is never suggested, whatever found the suggestions and whenever it was followed; nor is

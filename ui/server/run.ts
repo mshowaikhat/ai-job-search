@@ -17,7 +17,7 @@ import { checkProposals, type Proposer, type Rule } from "./less.ts";
 import { LINKEDIN, linkedinSource } from "./linkedin.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import type { Source } from "./refresh.ts";
-import { kept, searchRoles, titleGate, type Relevance } from "./relevance.ts";
+import { searchRoles, titleGate } from "./relevance.ts";
 import { buildRubric } from "./scoring/rubric.ts";
 import { batchRunnerFor, isInstalled, postingGuard, scoringProblem, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
 import { autoScoring, scoreJobs, Stop, tallyOf, type Lang, type ScoreOptions, type ScoreReport, type Usage } from "./scoring/score.ts";
@@ -46,8 +46,9 @@ export function discoverCompany(start: DiscoverStart, browser: BrowserSettings):
 // portal's own pass over the follow list.
 //
 // A board is read whole, with no date window: "new" is decided by when a job was first seen, and the count of what
-// the board lists stays a true count. Only the postings the title gate keeps are stored. LinkedIn searches a followed
-// company by name only when its own board is not read.
+// the board lists stays a true count. Every posting is stored; the title gate sets the ones it does not keep aside,
+// with its reason, where the person can look at them. LinkedIn searches a followed company by name only when its own
+// board is not read.
 export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, followed: readonly Company[], timeoutS = DEFAULT_TIMEOUT_S): Source[] {
   const ladder = ladderFor(prefs.browser);
   const gate = titleGate(prefs);
@@ -60,22 +61,10 @@ export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, 
   // The followed companies' boards first: each takes seconds, while LinkedIn's sweep takes a minute or two, so a
   // check's progress moves from the start.
   return [
-    ...followed.map((c) => keepRelevant(followedSource(store, c, deps), gate)),
+    ...followed.map((c) => followedSource(store, c, deps)),
     ...discoverSources(ws.repo, { linkedin: prefs.linkedin, roles: searchRoles(prefs), followed, byName, gate, timeoutS })
       .filter((s) => !(followed.length && s.name === "ats-search")),
   ];
-}
-
-// A source that stores only the postings the gate keeps, and still reports how many it read.
-export function keepRelevant(source: Source, gate: (title: string) => Relevance): Source {
-  return {
-    ...source,
-    async run(window, onSearch) {
-      const result = await source.run(window, onSearch);
-      if (result.kind === "error") return result;
-      return { ...result, postings: result.postings.filter((p) => kept(gate(p.title))), read: result.read ?? result.postings.length };
-    },
-  };
 }
 
 // Why LinkedIn is left out of a refresh, when it is installed but off.
