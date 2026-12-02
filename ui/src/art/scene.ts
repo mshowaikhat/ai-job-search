@@ -217,29 +217,38 @@ function coast(g: Geo): Built {
 
 type Butte = { c: number; w: number; top: number; skirt: number };
 
-// Companies: sandstone country. Mesas, buttes and a spire with strata, raking light, long shadows on the valley floor.
+// Companies: sandstone country at first light. Tablelands far off, mesas and one tall butte nearer, each a block of
+// soft beds that thins into mist at its foot; their long shadows and a pale dry wash on the valley floor.
 function sandstone(g: Geo): Built {
   const floor = 0.3, sunV = 0.72, n = 3, { cols } = g;
-  const at = clamp(g.span * 0.42, 0.075, 0.2), focalW = clamp(g.span * 0.1, 0.018, 0.04);
+  const at = clamp(g.span * 0.42, 0.075, 0.2), focalW = clamp(g.span * 0.2, 0.045, 0.075);
   const layers: Butte[][] = [[], [], []];
-  for (let j = 0; j * 0.42 - 0.2 < g.aspect + 0.3; j++) layers[0]!.push({ c: -0.2 + j * 0.42 + 0.2 * hash(j, 1.3), w: 0.07 + 0.1 * hash(j, 2.9), top: 0.41 + 0.06 * hash(j, 4.1), skirt: 0.4 });
+  for (let j = 0; j * 0.4 - 0.3 < g.aspect + 0.3; j++) layers[0]!.push({ c: -0.3 + j * 0.4 + 0.2 * hash(j, 1.3), w: 0.11 + 0.12 * hash(j, 2.9), top: 0.385 + 0.07 * hash(j, 4.1), skirt: 0.5 });
+  // Every mesa is wider than it is tall: a thin one reads as a tower, not as rock.
   for (let j = 0; j * 0.46 - 0.1 < g.aspect + 0.2; j++) {
-    const c = -0.1 + j * 0.46 + 0.26 * hash(j, 7.7), w = 0.012 + 0.05 * hash(j, 8.3);
-    if (Math.abs(c - g.fx + at * 0.5) > at * 0.5 + focalW + w + 0.16) layers[1]!.push({ c, w, top: 0.45 + 0.1 * hash(j, 9.1), skirt: 0.32 });
+    const c = -0.1 + j * 0.46 + 0.26 * hash(j, 7.7), w = 0.04 + 0.06 * hash(j, 8.3);
+    if (Math.abs(c - g.fx + at) > focalW + w + 0.2) layers[1]!.push({ c, w, top: floor + clamp(w * (1.5 + 1.3 * hash(j, 9.1)), 0.1, 0.23), skirt: 0.36 });
   }
-  layers[1]!.push({ c: g.fx - at, w: focalW, top: 0.615, skirt: 0.3 }, { c: g.fx - at - focalW - 0.05, w: 0.0045, top: 0.53, skirt: 0.42 }, { c: g.fx + at * 1.9 + 0.1, w: focalW * 0.8, top: 0.52, skirt: 0.32 });
+  layers[1]!.push({ c: g.fx - at - focalW * 0.4, w: focalW, top: 0.58, skirt: 0.34 }, { c: g.fx + at * 1.9 + 0.12, w: focalW * 1.1, top: 0.47, skirt: 0.36 });
   layers[2]!.push({ c: -0.06, w: 0.3, top: 0.395, skirt: 0.4 }, { c: g.aspect + 0.1, w: 0.13, top: 0.36, skirt: 0.45 });
-  // Height of one butte at px, or 0 beyond its talus. The cliff comes down in three ledges onto a concave apron.
+  // Height of one butte at px, or 0 beyond its apron. A worn, slightly tilted cap; a steep cliff that on one side
+  // stops at a shoulder half way down; then a concave apron of fallen rock.
   const butteH = (b: Butte, px: number) => {
     const dx = Math.abs(px - b.c), rise = b.top - floor, talusTop = floor + rise * b.skirt;
-    if (dx < b.w) return b.top - 0.005 * noise(px * 30, b.c * 9);
-    const cliff = 0.003 + rise * 0.035, e = dx - b.w;
-    if (e < cliff) {
-      const q = (e / cliff) * 3;
-      return b.top - ((b.top - talusTop) * (Math.floor(q) + sstep(0.6, 1, fract(q)))) / 3;
+    const cap = b.top - 0.007 * noise(px * 18, b.c * 9) + (0.012 * (hash(b.c * 3, 1.7) - 0.5) * (px - b.c)) / b.w;
+    if (dx < b.w) return cap;
+    const cliff = 0.004 + rise * 0.06, shoulder = hash(b.c * 31, 5.5) > 0.5 === px > b.c ? b.w * 0.4 : 0;
+    let e = dx - b.w, from = cap;
+    if (shoulder) {
+      const ledge = talusTop + (b.top - talusTop) * 0.5 - 0.005 * noise(px * 24, b.c * 4);
+      if (e < cliff) return mix(cap, ledge, sstep(0, 1, e / cliff));
+      if (e < cliff + shoulder) return ledge;
+      e -= cliff + shoulder;
+      from = ledge;
     }
-    const u = (e - cliff) / (rise * b.skirt * 1.55);
-    return u < 1 ? floor + (talusTop - floor) * (1 - u) ** 1.15 : 0;
+    if (e < cliff) return mix(from, talusTop, sstep(0, 1, e / cliff));
+    const u = (e - cliff) / (rise * b.skirt * 1.7);
+    return u < 1 ? floor + (talusTop - floor) * (1 - u) ** 1.3 : 0;
   };
   const h = new Float32Array(cols * n), talus = new Float32Array(cols * n), lit = new Float32Array(cols * n), ground = new Float32Array(cols), cast = new Float32Array(cols);
   for (let x = 0; x < cols; x++) {
@@ -264,7 +273,7 @@ function sandstone(g: Geo): Built {
       cast[x] = reach;
     }
   }
-  const BASE = [0.17, 0.3, 0.42], INK = [FAR, MID, NEAR];
+  const BASE = [0.29, 0.44, 0.58], INK = [FAR, MID, NEAR];
   const sample: Sampler = (x, _y, px, v) => {
     let d = sky(g, px, v, sunV, 0.1, 0.42, 0.92), id = ink;
     if (id === SKY && v > 0.6) d += 0.19 * sstep(0.53, 0.68, fbm(px * 1.2 + 8.1, v * 22, 4)) * sstep(0.64, 0.72, v) * sstep(0.92, 0.8, v) * sstep(g.sr * 1.4, g.sr * 3, Math.hypot(px - g.fx, v - sunV));
@@ -272,30 +281,27 @@ function sandstone(g: Geo): Built {
     for (let i = 0; i < n; i++) {
       const top = h[o + i]!;
       if (v >= top || v < fl - 0.012) continue;
-      const shade = mix(1.45, 0.6, sstep(-0.3, 0, lit[o + i]!)), foot = talus[o + i]!;
+      const shade = mix(1.3, 0.78, sstep(-0.5, 0.4, lit[o + i]!)), foot = talus[o + i]!;
       if (v > foot) {
-        // Cliff: thick beds, a few thin partings, a hard cap, and fluting down the face.
-        const sv = v + 0.004 * noise(px * 5 + i * 3, 1.1);
-        const bed = hash(Math.floor(sv * 210), i * 7.3) > 0.87 ? 2.1 : noise(sv * 30, i + 0.5) > 0.58 ? 1.4 : 0.85;
-        d = top - v < 0.005 ? BASE[i]! * 2.3 : BASE[i]! * shade * bed * (0.85 + 0.3 * noise(px * 130, i * 3.1));
+        // Cliff: beds a little darker and a little lighter, bent slightly, and faint fluting down the face.
+        const beds = 0.78 + 0.44 * noise((v + 0.004 * noise(px * 5 + i * 3, 1.1)) * 34, i + 0.5);
+        d = BASE[i]! * shade * beds * (0.9 + 0.2 * noise(px * 110, i * 3.1));
       } else {
-        d = BASE[i]! * shade * 0.8 * mix(1, 0.4, sstep(0, 0.09, foot - v));
+        // Apron: thins towards the valley floor, into the morning mist.
+        d = BASE[i]! * shade * 0.74 * mix(1, 0.2, sstep(0, 0.1, foot - v));
       }
-      // An inked outline wherever the next column is sky.
-      if ((x > 0 && h[o - n + i]! <= v) || (x < cols - 1 && h[o + n + i]! <= v) || top - v < 0.003) d = Math.max(d, 0.5 + i * 0.12);
+      d += 0.26 * sstep(0.0045, 0, top - v);
       id = INK[i]!;
     }
     if (v < fl) {
-      const t = (fl - v) / fl, w = Math.log(t + 0.05), away = px > g.fx ? 1 : -1;
-      d = 0.08 + 0.13 * (0.5 + 0.5 * Math.sin(w * 26 + 2.2 * noise(px * 1.6, w))) ** 3 * sstep(0.35, 0.6, noise((px * 3) / (t + 0.2), w * 3)) + 0.3 * sstep(0.005, 0, fl - v);
-      // Scrub: a tuft here and there, larger towards the viewer.
-      const sx = (px * 70) / (1 + t * 5), sy = w * 34;
-      if (hash(Math.floor(sx), Math.floor(sy)) > 0.94 && fract(sx) < 0.3 && fract(sy) < 0.3) d = 0.75;
-      if (fl - v < 0.16 * cast[x]!) d += 0.26 * (1 - (fl - v) / (0.16 * cast[x]!));
-      // A dry wash winds down the valley: bare paper with one inked bank.
-      const cx = g.fx + 0.03 + t * 0.3 * Math.sin(t * 4.2 + 0.6), half = 0.003 + 0.04 * t, off = px - cx;
-      if (Math.abs(off) < half) d *= 0.15;
-      else if (off * away > 0 && Math.abs(off) < half + 0.003 + 0.008 * t) d += 0.32;
+      const t = (fl - v) / fl, w = Math.log(t + 0.05);
+      // Gravel flats that darken towards the viewer, with soft patches of scrub: streaks far off, broad near by.
+      const scrub = sstep(0.5, 0.72, noise((px * 5) / (t * 1.6 + 0.22) + 3, w * 5.5));
+      d = mix(0.09, 0.2, sstep(0.05, 1, t)) + 0.2 * scrub * mix(0.5, 1, t) + 0.12 * sstep(0.006, 0, fl - v);
+      if (fl - v < 0.16 * cast[x]!) d += 0.24 * (1 - (fl - v) / (0.16 * cast[x]!));
+      // A dry wash winds down the valley: a narrow ribbon of paler ground.
+      const cx = g.fx + 0.03 + t * 0.3 * Math.sin(t * 4.2 + 0.6), half = 0.003 + 0.022 * t;
+      d *= mix(0.25, 1, sstep(half * 0.5, half * 1.6, Math.abs(px - cx)));
       id = GROUND;
     }
     ink = id;
