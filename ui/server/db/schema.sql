@@ -304,4 +304,11 @@ CREATE TABLE IF NOT EXISTS score_verdicts (
   deadline TEXT
 );
 
+-- Companies the person stopped following, by the name they were followed under: never suggested again. The row goes
+-- when the unfollow is undone. Undoing a follow is not an unfollow and writes no row.
+CREATE TABLE IF NOT EXISTS unfollowed_companies (
+  name TEXT PRIMARY KEY,
+  at TEXT NOT NULL
+);
+
 PRAGMA user_version = 1;

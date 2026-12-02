@@ -9,7 +9,7 @@ import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompan
 import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
   addRule, getJob, IllegalTransition, inboxDetailOf, inboxGroups, inboxJobs, lastCheck, listRules, markSeen,
-  markRulesSeen, markUnseen, open, redoMerge, renameCompanyData, savedCount, scoreAttempts, scoringQueue, setCompanySource, setStatus, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
+  markRulesSeen, markUnseen, open, redoMerge, renameCompanyData, savedCount, scoreAttempts, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
   textQueue, undoMerge,
   unreviewedSkips, updateRule, waitingForText, type InboxDetail, type InboxEntry, type InboxGroups,
   type InboxJob, type RuleChange, type SkipReason, type Store,
@@ -25,7 +25,7 @@ import { runPowerShell } from "./powershell.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import { DAY_OVERRIDES, refreshSource, type DaysOverride, type RunReport } from "./refresh.ts";
 import {
-  describeScoring, discoverCompany, findSuggestions, ladderFor, planRefresh, proposeRules, RunError, score, scoringProblem, type Planned,
+  describeScoring, discoverCompany, findSuggestions, ladderFor, leftOutNames, planRefresh, proposeRules, RunError, score, scoringProblem, type Planned,
   type ProposeOutcome,
 } from "./run.ts";
 import { enrichTexts, liveFetcher, type Fetcher } from "./enrich.ts";
@@ -38,6 +38,7 @@ import { markerPath, saveLanguage, setupState, type SetupState } from "./setup_m
 import { applyChange, BadChange, parseChange, settingsView, updateApp, type SettingsView, type UpdateRun } from "./settings.ts";
 import { listModelsLive, type ModelOption } from "../scripts/models.ts";
 import { autoScoring, LANGS, takeRanked, type FailReason, type JobState, type Lang, type ScoringProblem } from "./scoring/score.ts";
+import { worthSuggesting } from "./suggest.ts";
 import { loadSuggestions, saveSuggestions, type CompanySuggestion, type SuggestionsFound } from "./suggestions.ts";
 import { BadTracker, TRACKER_STATUSES, type Application, type TrackerStatus } from "./tracker.ts";
 import { trackedDetail, trackedList, trackerActions, TrackRefused, type RowRef, type TrackChange, type Tracked, type TrackedDetail, type TrackerNote } from "./tracked.ts";
@@ -710,10 +711,13 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return followedViews(store, list, { inbox: inboxJobs(store), linkedinByName: p.ok && p.prefs.linkedin.enabled && p.prefs.linkedin.followedCompanies });
   };
 
-  // A company already followed is never suggested, whatever found the suggestions and whenever it was followed.
+  // A company already followed is never suggested, whatever found the suggestions and whenever it was followed; nor is
+  // one the person left out since, a placeholder employer or a recruitment agency (worthSuggesting).
   const notFollowed = (found: SuggestionsFound): SuggestionsFound => {
     const following = followed();
-    return { ...found, suggestions: found.suggestions.filter((s) => !isFollowed(s, following)) };
+    const seed = loadCompanies(ws.seed, "seed");
+    const leftOut = leftOutNames(db(), seed.ok ? seed.companies : []);
+    return { ...found, suggestions: worthSuggesting(found.suggestions.filter((s) => !isFollowed(s, following)), leftOut) };
   };
 
   // The search is kept on disk as it was found, so the page shows it again after a reload or a restart.
@@ -958,11 +962,13 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   });
 
   // The company leaves the follow list; what was found from it, and how it is read, stay in the jobs DB. The answer
-  // is what POST /companies/restore takes to undo it.
+  // is what POST /companies/restore takes to undo it. An unfollow is remembered, so the company is not suggested again;
+  // `?undo=1` takes back a follow just made instead, and leaves the company as suggestible as it was before.
   app.delete("/companies/:name", (c) => {
     const name = c.req.param("name");
     const result = unfollowCompany(ws.companies, name);
     changed(result, name);
+    if (c.req.query("undo") !== "1") setUnfollowed(db(), name);
     const { entry, at } = result as Extract<ListChange, { ok: true }>;
     return c.json<Unfollowed>({ name, entry, at });
   });
@@ -996,6 +1002,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     followed();
     const result = refollowCompany(ws.companies, entry, at);
     if (!result.ok) throw new Refused("bad_request", result.errors.join("\n"), 400);
+    setUnfollowed(db(), result.company.name, true);
     return c.json<Followed>(views().find((v) => v.name === result.company.name)!);
   });
 

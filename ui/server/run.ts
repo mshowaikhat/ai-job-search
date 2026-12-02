@@ -4,7 +4,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { companyMatcher, isFollowed, loadCompanies, type Company, type CompanyList } from "./companies.ts";
-import { addProposals, companyJobs, getCompanySource, listRules, open, scoringQueue, syncVerdicts, unreviewedSkips, type Store } from "./db/index.ts";
+import { addProposals, companyJobs, getCompanySource, leftOutCompanies, listRules, open, scoringQueue, syncVerdicts, unreviewedSkips, type Store } from "./db/index.ts";
 import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
 import { discover, type DiscoverStart, type Discovery } from "./discover/discover.ts";
@@ -20,7 +20,7 @@ import { batchRunnerFor, isInstalled, postingGuard, scoringProblem, type Runtime
 import { autoScoring, scoreJobs, tallyOf, type Lang, type ScoreOptions, type ScoreReport } from "./scoring/score.ts";
 import { rankedEntries, shareWithRank, type RankResult } from "./scoring/shared.ts";
 import { DEFAULT_TIMEOUT_S, discoverSources, runSearch } from "./sources.ts";
-import { MAX_AGE_DAYS, seenCandidates, suggest, type Candidate, type SeenPosting, type Suggestion } from "./suggest.ts";
+import { MAX_AGE_DAYS, seenCandidates, suggest, worthSuggesting, type Candidate, type SeenPosting, type Suggestion } from "./suggest.ts";
 import type { Workspace } from "./workspace.ts";
 
 // The visible rung's dedicated persistent profile: one per user, outside the
@@ -192,6 +192,16 @@ export async function scoreAfterRefresh(
   return describeScoring(runtime, report);
 }
 
+// The companies the person left out (db leftOutCompanies), each with every name `known` gives it, so a company left
+// out under one of its names is not suggested under another.
+export function leftOutNames(store: Store, known: readonly Company[]): string[] {
+  const match = companyMatcher(known);
+  return leftOutCompanies(store).flatMap((name) => {
+    const company = match(name);
+    return company ? [name, company.name, ...company.aliases] : [name];
+  });
+}
+
 function companies(path: string, list: CompanyList): Company[] {
   const loaded = loadCompanies(path, list);
   if (!loaded.ok) throw new RunError(loaded.errors.join("\n"));
@@ -241,9 +251,11 @@ export async function findSuggestions(
   else warn(`ats-search is not installed (no ${ats}): seed companies are judged only by what LinkedIn and the jobs DB saw.`);
 
   const seen: SeenPosting[] = [];
+  let leftOut: string[] = [];
   if (existsSync(ws.db)) {
     const store = open(ws.db, ws.repo);
     seen.push(...companyJobs(store));
+    leftOut = leftOutNames(store, seed);
     store.db.close();
   }
   if (prefs.linkedin.enabled) {
@@ -267,7 +279,8 @@ export async function findSuggestions(
   if (excludeFollowed) candidates = candidates.filter((c) => !isFollowed(c, followed));
   const profile = companyMatcher(seed);
   const remoteAllowed = prefs.workModes.length === 0 || prefs.workModes.includes("remote");
-  const suggestions = suggest(candidates, { targetRoles: roles, remoteAllowed, now: new Date() }).map((s) => {
+  const found = suggest(candidates, { targetRoles: roles, remoteAllowed, now: new Date() });
+  const suggestions = worthSuggesting(found, leftOut).map((s) => {
     const known = profile(s.name);
     return { ...s, ...(known?.sector && { sector: known.sector }), ...(known?.city && { city: known.city }) };
   });

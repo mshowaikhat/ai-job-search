@@ -439,6 +439,26 @@ export function companyJobs({ db }: Store): SeenPosting[] {
     .map((row) => ({ ...row, remote: row.remote === null ? null : row.remote === 1 }));
 }
 
+// A company the person stopped following, or (`undone`) one whose unfollow they took back.
+export function setUnfollowed({ db }: Store, name: string, undone = false): void {
+  if (undone) db.query("DELETE FROM unfollowed_companies WHERE name = ?").run(name);
+  else db.query("INSERT INTO unfollowed_companies (name, at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET at = excluded.at").run(name, new Date().toISOString());
+}
+
+// The companies never to suggest: those the person stopped following, and those whose job they removed as "not this
+// company" (while it stays removed).
+export function leftOutCompanies({ db }: Store): string[] {
+  return db
+    .query<{ name: string }, []>(
+      `SELECT name FROM unfollowed_companies
+       UNION SELECT c.name FROM skip_reasons r JOIN job_status s ON s.job_id = r.job_id AND s.status = 'skipped'
+         JOIN jobs j ON j.id = r.job_id JOIN companies c ON c.id = j.company_id WHERE r.reason = 'company'
+       ORDER BY name`,
+    )
+    .all()
+    .map((r) => r.name);
+}
+
 export function companyAliases({ db }: Store): CompanyAlias[] {
   return db
     .query<CompanyAlias, []>("SELECT c.name AS company, a.alias FROM company_aliases a JOIN companies c ON c.id = a.company_id")

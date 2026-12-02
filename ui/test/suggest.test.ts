@@ -5,7 +5,7 @@ import type { Company } from "../server/companies.ts";
 import { companyJobs, open, upsertJob } from "../server/db/index.ts";
 import { certainKey } from "../server/dedup.ts";
 import { parseSearchOutput } from "../server/sources.ts";
-import { seenCandidates, suggest, type Candidate, type Posting, type SeenPosting } from "../server/suggest.ts";
+import { employerKind, seenCandidates, suggest, worthSuggesting, type Candidate, type Posting, type SeenPosting } from "../server/suggest.ts";
 
 const NOW = new Date("2026-11-30T09:00:00Z");
 const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000).toISOString().slice(0, 10);
@@ -181,4 +181,33 @@ test("companies already in the jobs DB, from any source, are candidates", () => 
   expect(seen.map((p) => [p.company, p.key])).toEqual([["Mystery Co", "linkedin:4400000001"], ["Tabby", "pinpoint:tabby/abc"]]);
   const suggestions = suggest(seenCandidates(seen, [TABBY], []), { ...OPTS, now: new Date() });
   expect(suggestions.map((s) => [s.name, s.careersUrl, s.matches])).toEqual([["Mystery Co", null, 1], ["Tabby", TABBY.careersUrl, 1]]);
+});
+
+test("placeholder employers are never suggested, in English or Arabic, misspelt or not", () => {
+  for (const name of ["Confidential", "Company Confidential", "Confidencial", "Stealth Startup", "Stealth Mode AI", "Steath Startup", "Undisclosed", "شركة سرية", "جهة غير معلنة", "شركة ناشئة سرية"]) {
+    expect([name, employerKind(name)]).toEqual([name, "placeholder"]);
+  }
+});
+
+test("staffing and recruitment firms are told by a phrase only they use, or by a well-known firm's name", () => {
+  const agencies = [
+    "Gulf Recruitment Services", "Elite Staffing", "Saudi Manpower Solutions", "LeadingEdge HR Solutions", "Maharah Human Resources", "Top Headhunters",
+    "Hays", "Huxley", "Michael Page", "Robert Walters", "Müller's Solutions", "Cooper Fitch", "مكتب الخليج للاستقدام", "شركة النخبة للتوظيف",
+    "شركة حلول الموارد البشرية", "الشركة السعودية للموارد البشرية",
+  ];
+  for (const name of agencies) expect([name, employerKind(name)]).toEqual([name, "agency"]);
+});
+
+test("a word agencies share with real employers keeps the company, ranked last; other names are employers", () => {
+  for (const name of ["Talent Garden", "Recruit Holdings", "Human Resources Development Fund", "وزارة الموارد البشرية والتنمية الاجتماعية", "منصة مواهب"]) {
+    expect([name, employerKind(name)]).toEqual([name, "maybe_agency"]);
+  }
+  for (const name of ["Talentera", "TalentLMS", "Confidence Labs", "stc", "Boston Consulting Group (BCG)", "Hayseed Labs", "Pagefield"]) {
+    expect([name, employerKind(name)]).toEqual([name, "employer"]);
+  }
+});
+
+test("suggestions leave out what the person left out, placeholders and agencies, and put a doubtful agency last", () => {
+  const list = ["Talent Garden", "Stealth Startup", "Sample Pay", "Hays", "مثال القابضة", "Example Logistics"].map((name) => ({ name }));
+  expect(worthSuggesting(list, ["example logistics"]).map((s) => s.name)).toEqual(["Sample Pay", "مثال القابضة", "Talent Garden"]);
 });

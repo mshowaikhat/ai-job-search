@@ -68,9 +68,10 @@ export function getSuggestions(): Promise<SuggestionsFound | null> {
   return call<SuggestionsFound | null>("/suggestions");
 }
 
-// Stops following a company. The answer is what `refollowCompany` takes to put it back as it was: the Undo.
-export function unfollowCompany(name: string): Promise<Unfollowed> {
-  return call<Unfollowed>(`/companies/${encodeURIComponent(name)}`, { method: "DELETE" });
+// Stops following a company, which is then never suggested again. The answer is what `refollowCompany` takes to put
+// it back as it was: the Undo. `undo` takes back a follow just made instead, and leaves the company suggestible.
+export function unfollowCompany(name: string, { undo = false }: { undo?: boolean } = {}): Promise<Unfollowed> {
+  return call<Unfollowed>(`/companies/${encodeURIComponent(name)}${undo ? "?undo=1" : ""}`, { method: "DELETE" });
 }
 
 // Gives a followed company another name. Refused as `taken` when another followed company has it, and as `busy`
