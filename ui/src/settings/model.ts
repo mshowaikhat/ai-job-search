@@ -1,5 +1,5 @@
 // The Settings screen's rules, free of React so tests can hold them.
-import { PER_CHECK, type Cadence } from "../../server/choices.ts";
+import { localDay, PER_CHECK, type Cadence } from "../../server/choices.ts";
 import type { SettingsView } from "../lib/api.ts";
 
 type Schedule = SettingsView["schedule"];
@@ -16,6 +16,25 @@ export function scheduleChoice(schedule: Schedule, installed: boolean | null): S
 export function withSchedule(schedule: Schedule, choice: ScheduleChoice): Schedule {
   return choice === "off" ? { ...schedule, enabled: false } : { ...schedule, cadence: choice, enabled: true };
 }
+
+// How long "Pause" offers at one press; any other length is a day picked in the calendar.
+export const PAUSES = ["week", "twoWeeks", "month"] as const;
+export type Pause = (typeof PAUSES)[number];
+
+// The day scheduled checks run again after a pause of `pause` that starts on `now`'s day. A month from the 31st ends
+// on the last day of the next month, not in the one after.
+export function pauseEnd(pause: Pause, now: Date): string {
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (pause !== "month") day.setDate(day.getDate() + (pause === "week" ? 7 : 14));
+  else {
+    day.setMonth(day.getMonth() + 1);
+    if (day.getDate() !== now.getDate()) day.setDate(0);
+  }
+  return localDay(day);
+}
+
+// The first day a pause can end on: tomorrow, since a pause until today pauses nothing.
+export const firstPauseEnd = (now: Date) => localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
 
 // The most jobs one look scores.
 export const perCheckOf = (scoring: SettingsView["scoring"]): number => scoring?.perCheck ?? PER_CHECK;
