@@ -176,13 +176,13 @@ describe("discover", () => {
     expect(d.trail[0]).toMatchObject({ result: "search", url: "Acme careers" });
   });
 
-  test("a search result that is one posting on Ashby or Lever stands for the company's whole list", async () => {
+  test("a search result that is one posting on Ashby or Lever names the company's board, read by its reader", async () => {
     const found = async (result: string) =>
       (await discover({ name: "Acme" }, { runner: fakeWeb({}).runner, maxRung: "plain", search: async () => [result] })).method;
     expect(await found("https://jobs.ashbyhq.com/Acme/c91018c7-8c82-4c05-83e3-821ae9ade49c"))
-      .toEqual({ kind: "list", url: "https://jobs.ashbyhq.com/Acme", vendor: "ashby" });
+      .toMatchObject({ kind: "reader", vendor: "ashby", board: "Acme" });
     expect(await found("https://jobs.lever.co/acme/0f3c2a1e-5b6d-4c7e-8f90-1a2b3c4d5e6f/apply"))
-      .toEqual({ kind: "list", url: "https://jobs.lever.co/acme", vendor: "lever" });
+      .toMatchObject({ kind: "reader", vendor: "lever", board: "acme" });
   });
 });
 

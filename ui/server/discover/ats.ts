@@ -23,8 +23,7 @@ const detectReader = (mod as { detect: Detect }).detect;
 
 // ATS hosts with no reader yet. A link here is the company's job list, read
 // through the ladder until /add-ats writes a reader for it.
-// `boardParts`: how many parts of the path name the company's list; anything after them is one posting.
-const NO_READER: readonly { vendor: string; host: RegExp; boardParts?: number }[] = [
+const NO_READER: readonly { vendor: string; host: RegExp }[] = [
   { vendor: "brassring", host: /(?:^|\.)brassring\.com$/ },
   // SuccessFactors' own hosts; robots.txt disallows them, so the reader skips them.
   { vendor: "successfactors", host: /^career[\w-]*\.(?:successfactors\.(?:com|eu)|sapsf\.(?:com|eu|cn)|hr\.cloud\.sap)$/ },
@@ -32,8 +31,6 @@ const NO_READER: readonly { vendor: string; host: RegExp; boardParts?: number }[
   { vendor: "taleo", host: /\.taleo\.net$/ },
   { vendor: "eightfold", host: /\.eightfold\.ai$/ },
   { vendor: "talentera", host: /(?:^|\.)talentera\.com$/ },
-  { vendor: "lever", host: /^jobs\.lever\.co$/, boardParts: 1 },
-  { vendor: "ashby", host: /^jobs\.ashbyhq\.com$/, boardParts: 1 },
   { vendor: "icims", host: /\.icims\.com$/ },
 ];
 
@@ -46,6 +43,8 @@ const ATS_HOSTS = [
   /(?:^|\.)smartrecruiters\.com$/,
   /(?:^|\.)pinpointhq\.com$/,
   /\.oraclecloud\.com$/,
+  /(?:^|\.)lever\.co$/,
+  /(?:^|\.)ashbyhq\.com$/,
 ];
 
 export const isAtsHost = (host: string): boolean => ATS_HOSTS.some((re) => re.test(host.toLowerCase()));
@@ -65,10 +64,7 @@ export function matchUrl(url: string): SourceMethod | null {
   const u = parse(url);
   if (!u || (u.pathname === "/" && !u.search)) return null;
   const ats = NO_READER.find((n) => n.host.test(u.hostname.toLowerCase()));
-  if (!ats) return null;
-  // A link to one posting (a search result often is one) stands for the company's whole list.
-  const list = ats.boardParts ? `${u.origin}/${u.pathname.split("/").filter(Boolean).slice(0, ats.boardParts).join("/")}` : url;
-  return { kind: "list", url: list, vendor: ats.vendor };
+  return ats ? { kind: "list", url, vendor: ats.vendor } : null;
 }
 
 // Parts of a careers host that name no company.
