@@ -65,6 +65,9 @@ describe("how it ended", () => {
     const limit = en(done({ ok: false, error: "usage limit", problem: "limit", remaining: 95 }));
     expect(limit).toEqual({ text: "Scoring stopped: the AI reached its usage limit", detail: "95 still to score", tone: "error", busy: false });
     expect(en(done({ ok: false, error: "x", problem: "timeout" })).text).toContain("took too long");
+    // A plain failure has no words of the app's own for its cause, so the AI program's are kept beside the line.
+    expect(en(done({ ok: false, error: "claude: 404: no such model", problem: "failed" }))).toMatchObject({ text: "Scoring stopped: the AI failed", cause: "claude: 404: no such model" });
+    expect(limit.cause).toBeUndefined();
     expect(en(done({ ok: false, error: "every source failed" })).text).toBe("Could not look: no source answered");
     expect(en(done({ ok: false, error: "preferences.json is broken" })).text).toBe("Could not start looking");
   });

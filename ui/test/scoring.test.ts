@@ -110,12 +110,14 @@ test("a stopped run keeps what it saved, and the next run resumes without sendin
   expect(ids.every((id) => getScore(store, id) !== null)).toBe(true);
 });
 
-test("each stop has its own stored reason; a timeout or an unreadable answer counts a try, a limit or a missing CLI does not", async () => {
+test("each stop has its own stored reason; a timeout, an unreadable answer or a refused request counts a try, and a limit, a missing CLI or an AI program that failed by itself does not", async () => {
   const cases: [Stop | "prose", string, boolean][] = [
     [new Stop("limit", "usage limit reached"), "limit", false],
     [new Stop("not_installed", "claude is not installed"), "not_installed", false],
     [new Stop("timeout", "claude did not finish within 5 min and was stopped"), "timeout", true],
-    [new Stop("failed", "claude exited 1: not logged in"), "failed", true],
+    // A login that lapsed says nothing about the jobs: pressing Score twice must not fail them for good.
+    [new Stop("failed", "claude exited 1: not logged in"), "failed", false],
+    [new Stop("failed", "claude: 400: prompt is too long", true), "failed", true],
     ["prose", "parse", true],
   ];
   for (const [stop, problem, counts] of cases) {
@@ -145,6 +147,12 @@ test("each failure a CLI reports maps to its kind, and the app's own budget is n
   expect(() => parseClaudeBatch([{ type: "result", subtype: "success", is_error: true, api_error_status: 429, result: "usage limit reached" }]))
     .toThrow(expect.objectContaining({ problem: "limit" }));
   expect(() => parseClaudeBatch([{ type: "result", subtype: "error_max_budget_usd", is_error: true }])).toThrow(expect.objectContaining({ problem: "failed" }));
+  // A model that is not there is the AI program's trouble; a request too long to read is the batch's.
+  expect(() => parseClaudeBatch([{ type: "result", subtype: "success", is_error: true, api_error_status: 404, result: "no such model" }])).toThrow(expect.objectContaining({ aboutJobs: false }));
+  expect(() => parseClaudeBatch([{ type: "result", subtype: "success", is_error: true, api_error_status: 400, result: "prompt is too long" }])).toThrow(expect.objectContaining({ aboutJobs: true }));
+  // An API error comes as a "success" result marked is_error: the message is the error, without that word.
+  expect(() => parseClaudeBatch([{ type: "result", subtype: "success", is_error: true, api_error_status: 404, result: "There's an issue with the selected model" }]))
+    .toThrow(expect.objectContaining({ problem: "failed", message: "claude: 404: There's an issue with the selected model" }));
   expect(parseClaudeBatch([{ type: "result", subtype: "success", is_error: false, result: "", structured_output: { results: [] }, total_cost_usd: 0.002 }]))
     .toMatchObject({ answer: { results: [] }, usage: { costUsd: 0.002 } });
 });

@@ -176,13 +176,19 @@ export const claudeBatchArgs = ({ system, schema, model, effort }: Omit<BatchCal
   "--model", model, ...(effort ? ["--effort", effort] : []),
 ];
 
+// The API's answers that refuse a request for what it holds (malformed, or too long), as against the ones that say the
+// login, the model or the service is the trouble.
+const REFUSED_REQUEST = new Set([400, 413]);
+
 // claude's one `result` line: the structured output when --json-schema gave one, else the answer's text.
 export function parseClaudeBatch(lines: readonly Line[]): { answer: unknown; usage: Usage } {
   const result = lines.findLast((l) => l.type === "result");
   if (!result) throw new Stop("failed", "claude gave no result");
   if (result.is_error || result.subtype !== "success") {
-    const why = [result.subtype, result.api_error_status, result.result].filter((v) => v != null && v !== "").join(": ");
-    throw new Stop(scoringProblem(why), `claude: ${why.slice(0, 300)}`);
+    // An API error arrives as a "success" result marked is_error; the word says nothing about it.
+    const why = [result.subtype === "success" ? null : result.subtype, result.api_error_status, result.result].filter((v) => v != null && v !== "").join(": ");
+    const problem = scoringProblem(why);
+    throw new Stop(problem, `claude: ${why.slice(0, 300)}`, problem === "failed" ? REFUSED_REQUEST.has(result.api_error_status) : undefined);
   }
   return { answer: result.structured_output ?? result.result ?? null, usage: claudeUsage(result, lines) };
 }

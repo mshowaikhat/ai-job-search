@@ -6,8 +6,9 @@ import type { Vars } from "../lib/i18n.tsx";
 import type { MessageKey } from "../messages/index.ts";
 
 export type Words = { lang: Lang; t: (key: MessageKey, vars?: Vars) => string; count: (key: MessageKey, n: number, vars?: Vars) => string };
-// `text` is the line, `detail` a count that follows it, `busy` whether work is going on.
-export type FindView = { text: string; detail?: string; tone: "plain" | "error"; busy: boolean };
+// `text` is the line, `detail` a count that follows it, `busy` whether work is going on. `cause` is what the AI's own
+// program said when it failed for a reason the app has no words for, as it was written.
+export type FindView = { text: string; detail?: string; cause?: string; tone: "plain" | "error"; busy: boolean };
 
 // How long the bar keeps saying how the last look ended before it goes back to "Last looked ...".
 export const ENDED_SHOWN_MS = 2 * 60_000;
@@ -57,7 +58,10 @@ export function findView(status: Status, now: Date, words: Words, reachable = tr
     case "done": {
       if (now.getTime() - new Date(a.at).getTime() > ENDED_SHOWN_MS) return lastLooked(status, now, words);
       if (!a.ok) {
-        if (a.problem) return { text: t(STOPS[a.problem] ?? "find.stop.failed"), detail: a.remaining > 0 ? count("find.left", a.remaining) : undefined, tone: "error", busy: false };
+        if (a.problem) {
+          const cause = a.problem === "failed" && a.error ? a.error : undefined;
+          return { text: t(STOPS[a.problem] ?? "find.stop.failed"), detail: a.remaining > 0 ? count("find.left", a.remaining) : undefined, cause, tone: "error", busy: false };
+        }
         return { text: t(a.error === "every source failed" ? "find.stop.sources" : "find.stop.start"), tone: "error", busy: false };
       }
       if (a.found > 0) return { text: count("find.done.found", a.found), detail: a.scored > 0 ? count("find.done.scored", a.scored) : undefined, tone: "plain", busy: false };

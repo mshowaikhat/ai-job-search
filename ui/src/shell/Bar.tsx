@@ -78,7 +78,8 @@ function FindJobs({ status }: { status: Status | null }) {
   const line = view ? (view.detail ? `${view.text}${words.lang === "ar" ? "، " : ", "}${view.detail}` : view.text) : "";
   return (
     <>
-      <p className="status" role="status" data-tone={view?.tone} title={line}>
+      <p className="status" role="status" data-tone={view?.tone} title={view?.cause ? `${line}
+${view.cause}` : line}>
         {/* Keyed by the words without their numbers, so a new step settles in and a moving count does not flicker. */}
         <span className="status-text" key={view?.text.replace(/\d+/g, "#") ?? "none"}>
           {starting && !view?.busy ? words.t("find.starting") : line}

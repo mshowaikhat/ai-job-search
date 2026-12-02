@@ -94,8 +94,12 @@ export interface BatchCall {
 // `answer` is the structured output when the runtime gives one, else the answer's text. A call that fails throws Stop.
 export type BatchRunner = (call: BatchCall) => Promise<{ answer: unknown; usage: Usage }>;
 
+// `aboutJobs` is whether the stop may be down to the jobs that were sent, so each of them counts as tried: a call that
+// ran out of time, an answer that could not be read, a request refused for what it held. A limit, a missing CLI, or a
+// failure of the AI program itself (a login that lapsed, a model that is not there, a server error) says nothing
+// about the jobs.
 export class Stop extends Error {
-  constructor(readonly problem: ScoringProblem, message: string) {
+  constructor(readonly problem: ScoringProblem, message: string, readonly aboutJobs = problem === "timeout" || problem === "parse") {
     super(message);
   }
 }
@@ -390,10 +394,8 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
     } catch (err) {
       const stop = err instanceof Stop ? err : new Stop("failed", message(err));
       finishScoreRun(store, runId, { outcome: "error", error: `${stop.problem}: ${stop.message}`, durationMs: elapsed(started), usage });
-      // A limit or a missing CLI says nothing about these jobs; the rest may, so each counts as a try.
-      const counts = stop.problem === "timeout" || stop.problem === "parse" || stop.problem === "failed";
       for (const { job } of sent) {
-        if (counts) fail(job.id, stop.problem as FailReason, stop.message.slice(0, 200));
+        if (stop.aboutJobs) fail(job.id, stop.problem as FailReason, stop.message.slice(0, 200));
         else emit(job.id, "queued");
       }
       return end({ outcome: "stopped", problem: stop.problem, error: stop.message, ...tally });
