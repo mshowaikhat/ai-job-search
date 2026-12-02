@@ -1,11 +1,9 @@
 import { Art } from "../art/Art.tsx";
 import type { ApiError } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
-import { navigate } from "../lib/nav.ts";
 import { setMode, useLook } from "../lib/theme.ts";
-import type { Screen } from "../screens.ts";
 import { Button, IconButton } from "../ui/Button.tsx";
-import { Frame, OpenSpace, Panel } from "../ui/Frame.tsx";
+import { Panel } from "../ui/Frame.tsx";
 import { State } from "../ui/State.tsx";
 
 // Before /setup has run there is nothing to show: one panel says how to run it, and nothing else is on screen. The
@@ -48,20 +46,5 @@ export function LoadFailed({ error, retry }: { error: ApiError | null; retry: ()
         </State>
       </Panel>
     </main>
-  );
-}
-
-// A screen another change is rebuilding: it sits in the shared frame, with its scenery, and says so plainly.
-export function Rebuilding({ screen }: { screen: Screen }) {
-  const { t } = useLang();
-  return (
-    <Frame scene={screen.scene} cols="minmax(0, 720px) minmax(0, 1fr)">
-      <Panel className="rebuild">
-        <State title={t("rebuild.title")} body={t("rebuild.body")}>
-          <Button onClick={() => navigate("/")}>{t("rebuild.inbox")}</Button>
-        </State>
-      </Panel>
-      <OpenSpace />
-    </Frame>
   );
 }

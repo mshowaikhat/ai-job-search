@@ -10,7 +10,7 @@ import { Preferences } from "./prefs/Preferences.tsx";
 import { screenForPath } from "./screens.ts";
 import { Settings } from "./settings/Settings.tsx";
 import { Bar } from "./shell/Bar.tsx";
-import { LoadFailed, Rebuilding, SetupNeeded } from "./shell/Solo.tsx";
+import { LoadFailed, SetupNeeded } from "./shell/Solo.tsx";
 import { Tracker } from "./tracker/Tracker.tsx";
 import { Toasts } from "./ui/Toast.tsx";
 
@@ -55,10 +55,8 @@ export function App() {
           <Companies status={status} />
         ) : screen.id === "preferences" ? (
           <Preferences status={status} />
-        ) : screen.id === "settings" ? (
-          <Settings status={status} />
         ) : (
-          <Rebuilding screen={screen} />
+          <Settings status={status} />
         )}
       </div>
       <CompanyNews onCompanies={screen.id === "companies"} />

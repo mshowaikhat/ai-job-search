@@ -53,9 +53,6 @@ export const shell: Record<keyof typeof en, string> = {
   "setup.step2": "اكتب ‎/setup‎ وأجب عن أسئلته.",
   "setup.wait": "تفتح هذه الصفحة التطبيق تلقائيًا عند انتهاء الإعداد.",
 
-  "rebuild.title": "هذه الشاشة قيد إعادة البناء",
-  "rebuild.body": "ستعود قريبًا بالتصميم الجديد. الوارد جاهز للاستخدام.",
-  "rebuild.inbox": "افتح الوارد",
   "look.title": "المظهر",
   "look.theme": "السمة",
   "look.theme.neutral": "محايدة",

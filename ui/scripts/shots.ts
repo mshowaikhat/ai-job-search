@@ -76,7 +76,6 @@ const post = async (base: string, path: string, body: unknown) => {
 
 const ROWS = "document.querySelector('li.row')";
 const SOLO = "document.querySelector('.inbox-solo')";
-const REBUILDING = "document.querySelector('.rebuild')";
 const TRACKED = "document.querySelector('.tracker li.row')";
 const TOAST = "document.querySelector('.toast')";
 // A Tracker state: the normal user's Tracker, after these steps.
@@ -306,7 +305,6 @@ const STATES: Record<string, Def> = {
   "tracker-loading": { kind: "loading", path: "/tracker", ready: "document.querySelector('.list-skeleton')" },
   "tracker-error": { kind: "trackerFailed", path: "/tracker", ready: SOLO },
   "tracker-large": { kind: "large", path: "/tracker", ready: TRACKED },
-  companies: { kind: "normal", path: "/companies", ready: REBUILDING },
   ...COMPANIES,
   ...PREFERENCES_STATES,
   ...SETTINGS_STATES,

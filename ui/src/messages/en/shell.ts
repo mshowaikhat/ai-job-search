@@ -52,9 +52,6 @@ export const shell = {
   "setup.step2": "Type /setup and answer its questions.",
   "setup.wait": "This page opens the app by itself when setup is finished.",
 
-  "rebuild.title": "This screen is being rebuilt",
-  "rebuild.body": "It will be back in the new design shortly. The Inbox is ready to use.",
-  "rebuild.inbox": "Open Inbox",
   "look.title": "Look",
   "look.theme": "Theme",
   "look.theme.neutral": "Neutral",

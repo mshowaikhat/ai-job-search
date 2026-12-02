@@ -261,12 +261,6 @@
     font-size: var(--text-ui);
   }
 
-  .rebuild {
-    align-items: flex-start;
-    gap: 28px;
-    padding: var(--panel-pad);
-  }
-
   @media (prefers-reduced-motion: reduce) {
     .nav-item[data-flash]::after {
       animation: none;
