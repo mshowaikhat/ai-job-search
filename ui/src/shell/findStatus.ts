@@ -1,13 +1,14 @@
 // What the bar says about looking for jobs, from the server's one progression (Status.activity): the sources by name
 // with a moving count, reading postings, scoring k of n, then how it ended. Pure, so tests hold every line.
-import type { Status } from "../lib/api.ts";
+import { causeOf, lastLine } from "../../server/scoring/cause.ts";
+import type { ScoringProblem, Status } from "../lib/api.ts";
 import { formatList, formatRelative, type Lang } from "../lib/format.ts";
 import type { Vars } from "../lib/i18n.tsx";
 import type { MessageKey } from "../messages/index.ts";
 
 export type Words = { lang: Lang; t: (key: MessageKey, vars?: Vars) => string; count: (key: MessageKey, n: number, vars?: Vars) => string };
-// `text` is the line, `detail` a count that follows it, `busy` whether work is going on. `cause` is what the AI's own
-// program said when it failed for a reason the app has no words for, as it was written. `stop` is set while scoring
+// `text` is the line, `detail` a count that follows it, `busy` whether work is going on. `cause` is the AI program's
+// last line when it failed by itself, for whoever wants the detail (the tooltip); the line already says why in plain words. `stop` is set while scoring
 // runs: it can be stopped, or is stopping after the batch in flight. `more` is a quiet fact for whoever asks (the
 // tooltip): where the new jobs that did not reach the person's list went.
 export type FindView = {
@@ -21,9 +22,16 @@ const PORTALS: Record<string, string> = { "linkedin-search": "LinkedIn" };
 // A job board's name as people know it; an unknown one keeps its own name without the "-search" ending.
 export const portalName = (source: string) => PORTALS[source] ?? source.replace(/-search$/, "").replace(/^./, (c) => c.toUpperCase());
 
-const STOPS: Record<string, MessageKey> = {
-  limit: "find.stop.limit", timeout: "find.stop.timeout", not_installed: "find.stop.notInstalled", parse: "find.stop.parse", failed: "find.stop.failed",
+const STOPS: Record<Exclude<ScoringProblem, "failed">, MessageKey> = {
+  limit: "find.stop.limit", timeout: "find.stop.timeout", not_installed: "find.stop.notInstalled", parse: "find.stop.parse",
 };
+
+// Why a scoring run stopped, in plain words, and for a failure of the AI program itself its last line as the detail.
+export function stopWords(problem: ScoringProblem, error: string | null, { t }: Pick<Words, "t">): { text: string; detail?: string } {
+  if (problem !== "failed") return { text: t(STOPS[problem]) };
+  const said = error ? lastLine(error) : "";
+  return { text: t("find.stop.cause", { cause: t(`cause.${causeOf(error ?? "")}`) }), ...(said && { detail: said }) };
+}
 
 function lastLooked(status: Status, now: Date, { lang, t }: Words): FindView {
   const last = status.lastRun;
@@ -66,8 +74,10 @@ export function findView(status: Status, now: Date, words: Words, reachable = tr
       if (now.getTime() - new Date(a.at).getTime() > ENDED_SHOWN_MS) return lastLooked(status, now, words);
       if (!a.ok) {
         if (a.problem) {
-          const cause = a.problem === "failed" && a.error ? a.error : undefined;
-          return { text: t(STOPS[a.problem] ?? "find.stop.failed"), detail: a.remaining > 0 ? count("find.left", a.remaining) : undefined, cause, tone: "error", busy: false };
+          const why = stopWords(a.problem, a.error, words);
+          return {
+            text: why.text, ...(a.remaining > 0 && { detail: count("find.left", a.remaining) }), ...(why.detail && { cause: why.detail }), tone: "error", busy: false,
+          };
         }
         return { text: t(a.error === "every source failed" ? "find.stop.sources" : "find.stop.start"), tone: "error", busy: false };
       }

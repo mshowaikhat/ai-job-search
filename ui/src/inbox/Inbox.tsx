@@ -17,12 +17,14 @@ import { toast } from "../ui/Toast.tsx";
 import { List, ListSkeleton } from "./List.tsx";
 import { allJobs, isRemoved, nextAfter, removedTo, removeReasons, search, sections, without, withSeen } from "./model.ts";
 import { leaveRow, rowOf } from "./motion.ts";
+import { stopWords } from "../shell/findStatus.ts";
 import { Pane, PaneSkeleton } from "./Pane.tsx";
 
 const EMPTY: InboxGroups = { main: [], lower: [], setAside: [] };
 
 export function Inbox({ status }: { status: Status | null }) {
-  const { t, count } = useLang();
+  const words = useLang();
+  const { t, count } = words;
   const client = useQueryClient();
   const inbox = useQuery({ queryKey: INBOX_KEY, queryFn: getInbox });
   const { queue, run, score: startScore, stop: stopScore } = useScoring(status);
@@ -294,12 +296,20 @@ export function Inbox({ status }: { status: Status | null }) {
   const waitingText = status?.scoring.waitingText ?? queue?.waitingText.length ?? 0;
   const scoring = !!run && !run.finished;
   const stopping = scoring && run.stopping;
+  // The last run stopped on a problem: it says why in place of the count, until the next run.
+  const stoppedOn = run?.finished?.outcome === "error" ? stopWords(run.finished.problem, run.finished.error, words) : null;
   const note =
     status && !status.scoring.chosen && waiting + waitingText > 0 ? (
       <p className="list-note">{t("inbox.chooseAi")}</p>
     ) : waiting > 0 ? (
-      <p className="list-note">
-        <span>{count("inbox.notScored", waiting)}</span>
+      <p className="list-note" data-tone={stoppedOn && !scoring ? "error" : undefined}>
+        {stoppedOn && !scoring ? (
+          <span className="list-note-text" title={stoppedOn.detail && t("cause.said", { said: stoppedOn.detail })}>
+            {stoppedOn.text}
+          </span>
+        ) : (
+          <span className="list-note-text">{count("inbox.notScored", waiting)}</span>
+        )}
         <span className="list-note-actions">
           {/* A run can be stopped; it ends after the batch in flight is saved. While it stops, "Score N more" keeps it going. */}
           {scoring && (

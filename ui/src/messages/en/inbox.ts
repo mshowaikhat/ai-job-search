@@ -108,6 +108,7 @@ export const inbox = {
   "score.failed.timeout": "Could not score: the AI took too long.",
   "score.failed.parse": "Could not score: the AI's answer could not be read.",
   "score.failed.failed": "Could not score: the AI failed.",
+  "score.failed.cause": "Could not score: {cause}.",
   "score.notChosen": "No AI is chosen for scoring yet.",
   "score.choose": "Choose one in Settings",
 

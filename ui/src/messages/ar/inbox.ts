@@ -108,6 +108,7 @@ export const inbox: Record<keyof typeof en, string> = {
   "score.failed.no_posting": "تعذّر التقييم: لا يوجد نصّ إعلان لقراءته.",
   "score.failed.timeout": "تعذّر التقييم: تأخر الذكاء الاصطناعي كثيرًا.",
   "score.failed.parse": "تعذّر التقييم: تعذّرت قراءة ردّ الذكاء الاصطناعي.",
+  "score.failed.cause": "تعذّر التقييم: {cause}.",
   "score.failed.failed": "تعذّر التقييم: أخفق الذكاء الاصطناعي.",
   "score.notChosen": "لم تختر ذكاءً اصطناعيًا للتقييم بعد.",
   "score.choose": "اختر واحدًا من الإعدادات",

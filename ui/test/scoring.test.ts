@@ -180,7 +180,7 @@ test("each failure a CLI reports maps to its kind, and the app's own budget is n
 
 test("every stop reason has its own message in both languages, and none blames the AI's limit for anything else", async () => {
   const { MESSAGES } = await import("../src/messages/index.ts");
-  const keys = { limit: "find.stop.limit", timeout: "find.stop.timeout", not_installed: "find.stop.notInstalled", parse: "find.stop.parse", failed: "find.stop.failed" } as const;
+  const keys = { limit: "find.stop.limit", timeout: "find.stop.timeout", not_installed: "find.stop.notInstalled", parse: "find.stop.parse", failed: "find.stop.cause" } as const;
   for (const m of [MESSAGES.en, MESSAGES.ar]) {
     const said = Object.values(keys).map((k) => m[k]);
     expect(said.every(Boolean)).toBe(true);

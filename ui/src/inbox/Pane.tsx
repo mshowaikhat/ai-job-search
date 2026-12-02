@@ -17,6 +17,8 @@ import { ActionMenu, type MenuAction } from "../ui/Menu.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
 import { ToastSlot } from "../ui/Toast.tsx";
+import { causeOf, lastLine } from "../../server/scoring/cause.ts";
+import { stopWords } from "../shell/findStatus.ts";
 import { langOf } from "./List.tsx";
 import { asideReason, foundOn, isRemoved, scoreState } from "./model.ts";
 
@@ -106,7 +108,8 @@ export function Fit({ job, reveal = false, children }: { job: InboxEntry; reveal
 export function Score({ job, queue, run, status, onScore, kept = false }: {
   job: InboxEntry; queue: ScoringQueue | undefined; run: ScoringRun | null | undefined; status: Status | null; onScore: (job: InboxEntry) => void; kept?: boolean;
 }) {
-  const { t } = useLang();
+  const words = useLang();
+  const { t } = words;
   const state = scoreState(job, queue, run, kept);
   const aside = kept ? null : asideReason(job);
   // A score that arrives while the job is open rises into place; one already there does not.
@@ -153,12 +156,20 @@ export function Score({ job, queue, run, status, onScore, kept = false }: {
     );
   }
   const busy = state.kind === "scoring" || state.kind === "queued";
+  // A failure of the AI program itself says its cause in plain words, with the program's last line under it: for this
+  // job, or for the run that stopped while this job waited in it.
+  const failedSaid = state.kind === "failed" && state.reason === "failed" ? (queue?.failed.find((f) => f.id === job.id)?.detail ?? null) : null;
+  const ended = run?.finished?.outcome === "error" && job.id in run.states ? run.finished : null;
+  const stopped = state.kind === "none" && ended ? stopWords(ended.problem, ended.error, words) : null;
   const says =
     state.kind === "scoring" ? t("score.reading")
     : state.kind === "queued" ? t("score.queued")
     : state.kind === "waiting_text" ? t("score.waitingText")
+    : state.kind === "failed" && state.reason === "failed" ? t("score.failed.cause", { cause: t(`cause.${causeOf(failedSaid ?? "")}`) })
     : state.kind === "failed" ? t(`score.failed.${state.reason}`)
+    : stopped ? stopped.text
     : t("score.notYet");
+  const said = failedSaid ? lastLine(failedSaid) : stopped?.detail;
   return (
     <section className="score" data-plain="" data-score-state={state.kind}>
       {state.kind !== "waiting_text" && (
@@ -169,6 +180,11 @@ export function Score({ job, queue, run, status, onScore, kept = false }: {
       <p className="score-status" role="status">
         {says}
       </p>
+      {said && (
+        <p className="score-said" dir="auto">
+          {t("cause.said", { said })}
+        </p>
+      )}
     </section>
   );
 }
