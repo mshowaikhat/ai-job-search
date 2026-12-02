@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { writeDrafted, type TrackerFields } from "../../scripts/tracker_write.ts";
 import type { WorkMode } from "../choices.ts";
 import {
-  certainKey, cleanUrl, keeper, pairId, silentMerges, uncertain, type CompanyAlias, type DedupJob, type MergeJob, type MergeKind, type Pair,
+  certainKey, cleanUrl, silentMerges, type CompanyAlias, type DedupJob, type MergeJob, type MergeKind, type Pair,
 } from "../dedup.ts";
 import { applyFilters, type FilterName, type Label } from "../filters.ts";
 import { makeKey } from "./job_key.ts";
@@ -297,8 +297,6 @@ function move(store: Store, id: string, to: Target, effect: () => void): void {
   })();
 }
 
-export type DuplicateAnswer = "same" | "different";
-
 export function answeredPairs({ db }: Store): Pair[] {
   return db
     .query<{ a: string; b: string }, []>("SELECT job_a AS a, job_b AS b FROM duplicate_pairs WHERE answer IS NOT NULL")
@@ -306,50 +304,8 @@ export function answeredPairs({ db }: Store): Pair[] {
     .map(({ a, b }) => [a, b] as const);
 }
 
-export type DuplicateResult = { answer: "same"; kept: string; merged: string } | { answer: "different" };
-
-export class PairRefused extends Error {}
-
-// Records the user's "Same job?" answer and acts on it. "same" merges the pair: keeper() picks the job kept, and the
-// other is marked merged into it, never deleted, with its status and history left as they are. A saved job merged
-// into a new one leaves the kept job saved. "different" only records the answer, which keeps likelyDuplicates from
-// proposing the pair again. Giving the same answer again returns the first result; a different answer, or a pair
-// one of whose jobs was already merged elsewhere, is refused.
-export function answerDuplicate(store: Store, [x, y]: Pair, answer: DuplicateAnswer): DuplicateResult {
-  const { db } = store;
-  const [a, b] = x < y ? [x, y] : [y, x];
-  return db.transaction((): DuplicateResult => {
-    const before = db
-      .query<{ answer: DuplicateAnswer | null }, [string, string]>("SELECT answer FROM duplicate_pairs WHERE job_a = ? AND job_b = ?")
-      .get(a, b)?.answer ?? null;
-    if (before !== null && before !== answer) throw new PairRefused(`this pair was already answered "${before}"`);
-    const merge = db
-      .query<{ kept: string; merged: string }, [string, string, string, string]>(
-        "SELECT into_id AS kept, job_id AS merged FROM merged_jobs WHERE (job_id = ? AND into_id = ?) OR (job_id = ? AND into_id = ?)",
-      )
-      .get(a, b, b, a);
-    if (before === "same" && merge) return { answer: "same", ...merge };
-    if (before === "different") return { answer: "different" };
-    if (isMerged(store, a) || isMerged(store, b)) throw new PairRefused("one of these jobs was already merged into another");
-    const jobs = [getJob(store, a), getJob(store, b)];
-    if (!jobs[0] || !jobs[1]) throw new PairRefused(`no job ${jobs[0] ? b : a}`);
-    db.query(
-      `INSERT INTO duplicate_pairs (job_a, job_b, answer, answered_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT (job_a, job_b) DO UPDATE SET answer = excluded.answer, answered_at = excluded.answered_at`,
-    ).run(a, b, answer, now());
-    if (answer === "different") return { answer };
-    const kept = keeper(jobs[0], jobs[1]);
-    const merged = kept === a ? b : a;
-    db.query("INSERT INTO merged_jobs (job_id, into_id, merged_at) VALUES (?, ?, ?)").run(merged, kept, now());
-    if (getStatus(store, merged) === "saved" && getStatus(store, kept) === "new") setStatus(store, kept, "saved");
-    return { answer, kept, merged };
-  })();
-}
-
-const isMerged = ({ db }: Store, id: string): boolean => db.query("SELECT 1 FROM merged_jobs WHERE job_id = ?").get(id) !== null;
-
-// Pairs waiting for the user's "Same job?" answer. A pair with a job merged since it was queued is left out: the
-// next refresh pairs the job it was merged into instead, if they still look alike.
+// Likely duplicates a check found that are neither merged nor told apart. A pair with a job merged since it was
+// queued is left out: the next refresh pairs the job it was merged into instead, if they still look alike.
 export function pendingPairs({ db }: Store): Pair[] {
   return db
     .query<{ a: string; b: string }, []>(
@@ -359,37 +315,6 @@ export function pendingPairs({ db }: Store): Pair[] {
     )
     .all()
     .map(({ a, b }) => [a, b] as const);
-}
-
-// The stored pair whose pairId is `id`, answered or not.
-export function findPair({ db }: Store, id: string): Pair | null {
-  return db
-    .query<{ a: string; b: string }, []>("SELECT job_a AS a, job_b AS b FROM duplicate_pairs")
-    .all()
-    .map(({ a, b }) => [a, b] as const)
-    .find((pair) => pairId(pair) === id) ?? null;
-}
-
-// One job of a "Same job?" card. `status` is null once the job is tracked upstream.
-export type DuplicateJob = Pick<Job, "id" | "title" | "company" | "location" | "url" | "source" | "postedAt" | "firstSeen"> & {
-  status: PreStatus | null;
-};
-// A likely duplicate waiting for the user. `id` names it in POST /duplicates/:pair; `keep` is the job "same" keeps.
-export type DuplicatePair = { id: string; jobs: [DuplicateJob, DuplicateJob]; keep: string };
-
-// The pairs the user is asked about now: both jobs on the Inbox's main or lower list (never one set aside), and the
-// titles still uncertain by today's rule, so a pair queued under an older rule is not asked.
-export function duplicatePairs(store: Store): DuplicatePair[] {
-  const card = (job: Job): DuplicateJob => {
-    const { id, title, company, location, url, source, postedAt, firstSeen } = job;
-    return { id, title, company, location, url, source, postedAt, firstSeen, status: getStatus(store, id) };
-  };
-  const listed = new Set(inboxEntries(store).filter((e) => e.group !== "set_aside").map((e) => e.id));
-  return pendingPairs(store)
-    .filter(([a, b]) => listed.has(a) && listed.has(b))
-    .map((pair) => [getJob(store, pair[0])!, getJob(store, pair[1])!] as const)
-    .filter(([a, b]) => uncertain(a, b))
-    .map(([a, b]) => ({ id: pairId([a.id, b.id]), jobs: [card(a), card(b)], keep: keeper(a, b) }));
 }
 
 // Every `new` job not merged into another, as silentMerges reads them.
@@ -607,25 +532,7 @@ export function finishRun({ db }: Store, id: number, run: RunOutcome): void {
     .run(now(), run.outcome, run.outcome === "error" ? run.error : null, ...counts, id);
 }
 
-// When the user last marked the whole Inbox seen, or null before the first time.
-export function inboxMark({ db }: Store): string | null {
-  return db.query<{ at: string }, []>("SELECT seen_through AS at FROM inbox_mark").get()?.at ?? null;
-}
-
-// Sets the mark ("now" for the present moment), or clears it with null (Undo of the first press). Setting the same
-// value twice leaves the same row. Returns the mark now in effect.
-export function setInboxMark({ db }: Store, at: string | null | "now"): string | null {
-  if (at === null) {
-    db.query("DELETE FROM inbox_mark").run();
-    return null;
-  }
-  const value = at === "now" ? now() : at;
-  db.query("INSERT INTO inbox_mark (id, seen_through) VALUES (1, ?) ON CONFLICT DO UPDATE SET seen_through = excluded.seen_through").run(value);
-  return value;
-}
-
-// A job as the Inbox lists it. `fresh` is a job its source's latest finished read found (or one still reading), or,
-// once the user has marked the Inbox seen, one found after that mark;
+// A job as the Inbox lists it. `fresh` is a job its source's latest finished read found (or one still reading);
 // `seen` is one the user has opened. `score` is null until the AI scored it.
 export interface InboxJob {
   id: string;
@@ -720,8 +627,7 @@ const entrySql = (description: "j.description" | "NULL", where: string, unfolded
     j.salary_period AS salaryPeriod, j.employment_type AS employmentType, j.summary, ${description} AS description,
     j.work_mode AS workMode, length(trim(coalesce(j.description, ''))) >= ${MIN_POSTING_CHARS} AS hasText, j.description_source AS textSource, j.description_at AS textAt,
     length(coalesce(j.description, '')) AS textLength, e.state AS fetchState,
-    CASE WHEN EXISTS (SELECT 1 FROM inbox_mark) THEN j.first_seen > (SELECT seen_through FROM inbox_mark)
-      ELSE j.first_seen >= coalesce((SELECT max(r.started_at) FROM source_runs r WHERE r.source = j.source AND r.finished_at IS NOT NULL), '') END AS fresh,
+    j.first_seen >= coalesce((SELECT max(r.started_at) FROM source_runs r WHERE r.source = j.source AND r.finished_at IS NOT NULL), '') AS fresh,
     EXISTS (SELECT 1 FROM job_seen v WHERE v.job_id = j.id) AS seen,
     x.score, x.ai_score AS aiScore, x.band, x.reasons, x.gaps,
     sv.location AS locationVerdict, sv.language AS languageGate, sv.language_note AS languageNote, sv.deadline,

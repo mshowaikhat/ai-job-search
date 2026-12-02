@@ -1,15 +1,13 @@
-// The quality-of-life batch on the server, over made-up users in temp folders: the Inbox's "Mark all seen" mark, the
-// bar's count beside a "Same job?" question, a check that looks further back once, and pausing scheduled checks. Every
+// The quality-of-life batch on the server, over made-up users in temp folders: a check that looks further back once,
+// and pausing scheduled checks. Every
 // source, schedule and scorer here is a fake; the scheduled run is the real script with no source installed.
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeDeps, fixtureJob, fixtureWorkspace } from "../scripts/fixture_workspace.ts";
-import { createApi, type InboxJob, type LiveEvent, type SettingsView, type Status } from "../server/api.ts";
+import { fakeDeps, fixtureWorkspace } from "../scripts/fixture_workspace.ts";
+import { createApi, type LiveEvent, type SettingsView, type Status } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
-import { open, setStatus, upsertJob } from "../server/db/index.ts";
-import { heldBack } from "../server/held.ts";
 import { localDay, parsePreferences, pausedOn, type Schedule } from "../server/prefs.ts";
 import type { Source } from "../server/refresh.ts";
 import type { Workspace } from "../server/workspace.ts";
@@ -60,44 +58,6 @@ async function untilRefreshEnds(app: ReturnType<typeof createApp>, act: () => un
     controller.abort();
   }
 }
-
-const found = (title: string) => ({ title, company: "Example Co", postedDaysAgo: 0, foundDaysAgo: 0 });
-
-test("a job a Same job? question holds out of the list is not in the bar's count, so the count says the New group", async () => {
-  const { call } = setup({ ranHoursAgo: 2, inbox: [found("Senior Data Analyst"), found("Data Engineer"), found("Senior Data Analyst Riyadh")], duplicates: [[0, 2]] });
-  const status = (await call<Status>("/status")).body;
-  // Three new jobs, one waiting on the answer: the list shows two, and both counts say two.
-  expect(status.freshJobs).toBe(2);
-  expect(status.newJobs).toBe(2);
-  // The page holds back the same job by the same rule.
-  const inbox = (await call<InboxJob[]>("/inbox")).body;
-  const pairs = (await call<{ jobs: { id: string }[] }[]>("/duplicates")).body;
-  expect(inbox.length - heldBack(inbox, pairs).size).toBe(2);
-});
-
-test("Mark all seen empties the New group and its count; jobs found after it are new again; Undo puts back the mark it replaced", async () => {
-  const { ws, call } = setup({ ranHoursAgo: 2, inbox: [found("Found now"), found("Also now")] });
-  const mark = (at: unknown) => call<{ at: string | null }>("/inbox/mark", "PUT", { at });
-  expect((await call<Status>("/status")).body).toMatchObject({ freshJobs: 2, newSince: null });
-
-  const marked = (await mark("now")).body.at!;
-  expect((await call<Status>("/status")).body).toMatchObject({ freshJobs: 0, newJobs: 2, newSince: marked });
-  expect((await call<InboxJob[]>("/inbox")).body.some((j) => j.fresh)).toBe(false);
-  // Sending the same mark again keeps one mark.
-  expect((await mark(marked)).body.at).toBe(marked);
-
-  await Bun.sleep(5);
-  const store = open(ws.db, ws.repo);
-  const { id } = upsertJob(store, fixtureJob(9));
-  setStatus(store, id, "new");
-  store.db.close();
-  expect((await call<Status>("/status")).body.freshJobs).toBe(1);
-
-  // Undo of the first press puts back no mark: the New group is the latest check's again.
-  expect((await mark(null)).body.at).toBeNull();
-  expect((await call<Status>("/status")).body).toMatchObject({ freshJobs: 3, newSince: null });
-  expect((await mark("yesterday")).status).toBe(400);
-});
 
 test("a check asked to look further back reads that window once, and the next check goes back to its usual one", async () => {
   const windows: number[] = [];

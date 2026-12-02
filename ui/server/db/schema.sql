@@ -208,8 +208,8 @@ CREATE TABLE IF NOT EXISTS job_translations (
 );
 
 -- A job merged into another. It stays in jobs with its status and history; it is only left out of the Inbox,
--- scoring and duplicate detection, which show the job it was merged into. kind: 'user' answered "Same job?";
--- 'identical' is dedup.ts's silent merge; 'places' is the same job posted in another city, shown as one more place
+-- scoring and duplicate detection, which show the job it was merged into. kind: 'user' is a merge an older version made
+-- when the user answered a question it asked; 'identical' is dedup.ts's silent merge; 'places' is the same job posted in another city, shown as one more place
 -- of the kept job. Deleting the row undoes the merge.
 CREATE TABLE IF NOT EXISTS merged_jobs (
   job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
@@ -220,14 +220,8 @@ CREATE TABLE IF NOT EXISTS merged_jobs (
   CHECK (job_id <> into_id)
 );
 
--- When the user last pressed "Mark all seen" in the Inbox: from then on its New group is the jobs found after it.
--- One row at most; none until the first press.
-CREATE TABLE IF NOT EXISTS inbox_mark (
-  id INTEGER PRIMARY KEY CHECK (id = 1),
-  seen_through TEXT NOT NULL
-);
-
--- answer is NULL while the pair waits for the user's "Same job?" answer.
+-- A likely duplicate a check found. answer is 'different' once the user split a silent merge apart, which keeps the
+-- two from being merged again; 'same' is from an older version that asked.
 CREATE TABLE IF NOT EXISTS duplicate_pairs (
   job_a TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
   job_b TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,

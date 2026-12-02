@@ -22,7 +22,7 @@ This fork's own release, on top of upstream 1.7.4. The frozen upstream entries b
 
 - **A desktop app in English and Arabic** (`ui/`) - an Inbox of new jobs from the companies you follow,
   with the posting date on every row, the AI's score as a band word and its reasons in the job's detail,
-  Save and Not for me, "Same job?" for likely duplicates and Translate for postings in the other language;
+  Save and Not for me, and Translate for postings in the other language;
   a Tracker board for applications that reads and writes the tracker CSV; Companies with each company's
   health and suggested Saudi employers; "Less of this" rules the AI proposes from the jobs you pass on;
   and Settings for language, text size, the schedule and which AI scores jobs. Arabic pages are right to

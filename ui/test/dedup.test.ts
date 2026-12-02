@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { answerDuplicate, answeredPairs, getJob, open, PairRefused, upsertJob } from "../server/db/index.ts";
+import { getJob, open, upsertJob } from "../server/db/index.ts";
 import { certainKey, cleanUrl, likelyDuplicates, silentMerges, uncertain, type CompanyAlias, type DedupJob, type MergeJob } from "../server/dedup.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -136,7 +136,7 @@ test("an Arabic and an English posting in different cities are not paired", () =
   expect(likelyDuplicates([jobs[0]!, ar], aliases)).toEqual([]);
 });
 
-test("an answered pair is recorded and not resurfaced", () => {
+test("an answered pair is not proposed again", () => {
   const store = open(":memory:");
   const en = { source: "lever", url: jobs[0]!.url, company: "Tamara", title: "Data Analyst", location: "Riyadh, Saudi Arabia" };
   const ar = { source: "bayt", url: jobs[1]!.url, company: "تمارا", title: "محلل بيانات", location: "الرياض" };
@@ -145,13 +145,7 @@ test("an answered pair is recorded and not resurfaced", () => {
   expect(pairs).toHaveLength(1);
   const [a, b] = pairs[0]!;
 
-  expect(answerDuplicate(store, [b, a], "different")).toEqual({ answer: "different" });
-  expect(answeredPairs(store)).toEqual([[a, b]]);
-  expect(likelyDuplicates(loaded, aliases, answeredPairs(store))).toEqual([]);
-
-  expect(answerDuplicate(store, [a, b], "different")).toEqual({ answer: "different" });
-  expect(() => answerDuplicate(store, [a, b], "same")).toThrow(PairRefused);
-  expect(answeredPairs(store)).toEqual([[a, b]]);
+  expect(likelyDuplicates(loaded, aliases, [[a, b]])).toEqual([]);
   store.db.close();
 });
 

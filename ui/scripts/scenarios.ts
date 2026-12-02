@@ -262,7 +262,7 @@ const RULES_LARGE: FixtureRule[] = Array.from({ length: 18 }, (_, i): FixtureRul
 export const SCENARIO_FIXTURES: Record<Scenario, FixtureOptions> = {
   // Marked all seen yesterday, so the New group is the four found since ("4 new since yesterday"); the large user never
   // marked, so theirs is the last check's.
-  normal: { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: [...INBOX_NORMAL, ...SAVED], scoring: CHOICE, tracker: NORMAL_TRACKER, skips: SKIPS, rules: RULES, markedHoursAgo: 30 },
+  normal: { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: [...INBOX_NORMAL, ...SAVED], scoring: CHOICE, tracker: NORMAL_TRACKER, skips: SKIPS, rules: RULES},
   empty: { followed: [] },
   large: { ranHoursAgo: 2, followed: LONG, suggestions: LONG_SUGGESTIONS, history: LONG_HISTORY, inbox: INBOX_LARGE, scoring: CHOICE, tracker: LONG_TRACKER, skips: SKIPS, rules: RULES_LARGE },
   loading: { ranHoursAgo: 2, api: "hang" },
@@ -372,14 +372,6 @@ export function serveScenarios() {
     },
     less,
     translate: (kind: keyof typeof translateKinds, lang: Lang) => translating[`${kind}-${lang}`].base,
-    // The Inbox with the first job found twice, the pair waiting for "Same job?". A fresh server per call, since an
-    // answer changes the list.
-    sameJob(lang: Lang) {
-      const twice: FixtureJob = { title: "Senior Data Analyst", company: "Example Co", location: "Riyadh", postedDaysAgo: 1, foundDaysAgo: 0 };
-      const s = serveFixture({ ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: [...INBOX_NORMAL, twice], scoring: CHOICE, lang, duplicates: [[0, INBOX_NORMAL.length]] });
-      own.push(s);
-      return s.base;
-    },
     own(scenario: Scenario, lang: Lang = "en") {
       const s = serveFixture({ ...SCENARIO_FIXTURES[scenario], lang });
       own.push(s);

@@ -8,10 +8,10 @@ import { streamSSE } from "hono/streaming";
 import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompany, setCareersUrl, unfollowCompany, type ListChange } from "./companies.ts";
 import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
-  addRule, answerDuplicate, duplicatePairs, findPair, getJob, IllegalTransition, inboxDetailOf, inboxGroups, inboxJobs, inboxMark, lastCheck, listRules, markSeen,
-  markUnseen, open, PairRefused, redoMerge, renameCompanyData, savedCount, scoreAttempts, scoringQueue, setCompanySource, setInboxMark, setStatus, skip, SKIP_REASONS, syncVerdicts,
+  addRule, getJob, IllegalTransition, inboxDetailOf, inboxGroups, inboxJobs, lastCheck, listRules, markSeen,
+  markUnseen, open, redoMerge, renameCompanyData, savedCount, scoreAttempts, scoringQueue, setCompanySource, setStatus, skip, SKIP_REASONS, syncVerdicts,
   textQueue, undoMerge,
-  unreviewedSkips, updateRule, waitingForText, type DuplicatePair, type DuplicateResult, type InboxDetail, type InboxEntry, type InboxGroups,
+  unreviewedSkips, updateRule, waitingForText, type InboxDetail, type InboxEntry, type InboxGroups,
   type InboxJob, type RuleChange, type SkipReason, type Store,
 } from "./db/index.ts";
 import { nameFromLink, type Method } from "./discover/ats.ts";
@@ -19,7 +19,6 @@ import { sourceName } from "./discover/company.ts";
 import { nextStep, type DiscoverStart, type Discovery } from "./discover/discover.ts";
 import { activityOf, foundBy, type Activity, type Ending, type Stage } from "./activity.ts";
 import { followedViews, type FollowedView } from "./health.ts";
-import { heldBack } from "./held.ts";
 import { liveProposer, NUDGE_AFTER, parseMatch, parsePhrase, RULE_STATES, type Proposer, type Rule, type RuleMatch, type RuleState } from "./less.ts";
 import { runPowerShell } from "./powershell.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
@@ -141,13 +140,10 @@ export type ModelList = { installed: boolean; models: ModelOption[] };
 export type Status = {
   followedCompanies: number;
   linkedin: boolean;
-  // New jobs that passed the hard filters, less any a "Same job?" question holds out of the list.
+  // The jobs the Inbox lists in its main and lower groups: new jobs that passed the hard filters.
   newJobs: number;
-  // Of those, the ones the latest check found (or, once the user marked the Inbox seen, found since): the Inbox's "New"
-  // group, which the bar's Inbox count says.
+  // Of those, the ones the latest check found.
   freshJobs: number;
-  // When the user last marked the Inbox seen (ISO 8601), or null before the first time.
-  newSince: string | null;
   // "Less of this": skips the AI has not turned into proposals yet, whether the nudge to do it is due, and how many
   // proposed rules wait for the user's answer.
   lessOfThis: { unreviewedSkips: number; nudge: boolean; proposed: number };
@@ -181,7 +177,7 @@ export type TextRun = { startedAt: string; jobs: number; done: number; fetched: 
 export type StatusChange = { status: "saved" | "new" } | { status: "skipped"; reasons: [SkipReason, ...SkipReason[]]; note?: string };
 
 export type {
-  Activity, DuplicatePair, DuplicateResult, FailReason, InboxDetail, InboxEntry, InboxGroups, InboxJob, JobState, ScoringProblem, SkipReason,
+  Activity, FailReason, InboxDetail, InboxEntry, InboxGroups, InboxJob, JobState, ScoringProblem, SkipReason,
   TranslateOutcome,
 };
 
@@ -751,16 +747,12 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // Never waits on Task Scheduler: the schedule is the last answer read in the background.
   app.get("/status", (c) => {
     const p = prefs();
-    // The list as the Inbox shows it: a job a "Same job?" question holds back is not counted until it is answered.
     const listed = inboxJobs(judged());
-    const held = heldBack(listed, duplicatePairs(db()));
-    const shown = listed.filter((j) => !held.has(j.id));
     return c.json<Status>({
       followedCompanies: followed().length,
       linkedin: p.linkedin.enabled,
-      newJobs: shown.length,
-      freshJobs: shown.filter((j) => j.fresh).length,
-      newSince: inboxMark(db()),
+      newJobs: listed.length,
+      freshJobs: listed.filter((j) => j.fresh).length,
       lessOfThis: lessOfThis(),
       lastRun: lastCheck(db(), refresh && !refresh.finished ? refresh.startedAt : undefined),
       nextRun: schedule.nextRun,
@@ -798,17 +790,6 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     if (kind !== "identical" && kind !== "places") throw new Refused("bad_request", 'send { "into": "<job id>", "kind": "identical" | "places" }', 400);
     if (!redoMerge(db(), c.req.param("id"), field(sent, "into"), kind)) throw new Refused("not_found", `${c.req.param("id")} cannot be merged into that job`, 404);
     return c.body(null, 204);
-  });
-
-  // Body: { at: "now" | "<ISO 8601>" | null }. "Mark all seen" sends "now", and its Undo sends back the mark it replaced
-  // (null when there was none). Sending the same value twice leaves the same mark.
-  app.put("/inbox/mark", async (c) => {
-    const sent = await body(c);
-    const at = typeof sent === "object" && sent !== null && "at" in sent ? (sent as { at: unknown }).at : undefined;
-    if (!(at === null || at === "now" || (typeof at === "string" && !Number.isNaN(Date.parse(at))))) {
-      throw new Refused("bad_request", 'send { at: "now" | an ISO 8601 time | null }', 400);
-    }
-    return c.json<{ at: string | null }>({ at: setInboxMark(db(), at) });
   });
 
   const inInbox = (id: string): InboxDetail => {
@@ -1029,25 +1010,6 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const rule = updateRule(db(), Number(c.req.param("id")), change);
     if (!rule) throw new Refused("not_found", `no rule ${c.req.param("id")}`, 404);
     return c.json<Rule>(rule);
-  });
-
-  // Likely duplicates waiting for the user's "Same job?" answer, as refresh found them.
-  app.get("/duplicates", (c) => c.json<DuplicatePair[]>(duplicatePairs(judged())));
-
-  // Body: { answer: "same" | "different" }. "same" keeps the job with the most complete posting and marks the other
-  // merged; "different" keeps the pair from coming back. The same answer again returns the first result; another
-  // answer to an answered pair, or a pair whose job was merged elsewhere, is refused.
-  app.post("/duplicates/:pair", async (c) => {
-    const answer = field(await body(c), "answer");
-    if (answer !== "same" && answer !== "different") throw new Refused("bad_request", 'send { "answer": "same" | "different" }', 400);
-    const pair = findPair(db(), c.req.param("pair"));
-    if (!pair) throw new Refused("not_found", `no pair ${c.req.param("pair")}`, 404);
-    try {
-      return c.json<DuplicateResult>(answerDuplicate(db(), pair, answer));
-    } catch (err) {
-      if (err instanceof PairRefused) throw new Refused("bad_request", err.message, 409);
-      throw err;
-    }
   });
 
   // Settings: the scoring choice, the schedule, the browser window, LinkedIn and the filters, as preferences.json has them.

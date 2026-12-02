@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createApi, type ApiDeps, type CompanySuggestion } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import {
-  addLikelyPairs, addProposals, finishRun, finishScoreRun, markSeen, open, putStatus, saveScores, scoringQueue, setCompanySource, setInboxMark, skip, startRun, startScoreRun,
+  addProposals, finishRun, finishScoreRun, markSeen, open, putStatus, saveScores, scoringQueue, setCompanySource, skip, startRun, startScoreRun,
   updateRule, upsertJob, type JobInput, type NewScore, type SkipReason, type Store,
 } from "../server/db/index.ts";
 import { matches, type RuleMatch, type RuleState } from "../server/less.ts";
@@ -85,12 +85,8 @@ export type FixtureOptions = {
   rules?: FixtureRule[];
   // A proposer that never answers (proposing in progress) or answers with something that is not rules.
   proposer?: "hang" | "fail";
-  // Likely duplicates waiting for the "Same job?" answer, as pairs of indexes into `inbox`.
-  duplicates?: [number, number][];
   // What Translate gets: a made-up translation per language (never a model), or an AI that never answers or fails.
   translator?: Partial<Record<Lang, string>> | "hang" | "fail";
-  // When the made-up user last pressed "Mark all seen", in hours ago; never when absent.
-  markedHoursAgo?: number;
   // Scheduled checks paused until this many days from today; not paused when absent.
   pausedForDays?: number;
   // More of profile/preferences.json, as /setup writes it (roles, experience, workModes, linkedin and so on), merged
@@ -222,7 +218,7 @@ function backdate(store: Store, id: number, hoursAgo: number) {
 
 export function fixtureWorkspace({
   jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, trails = {}, linkedin, suggestions = FIXTURE_SUGGESTIONS, suggestedHoursAgo, inbox = [], scoring,
-  lang = "en", tracker, skips = [], rules = [], duplicates = [], markedHoursAgo, pausedForDays, setup, prefs: more = {},
+  lang = "en", tracker, skips = [], rules = [], pausedForDays, setup, prefs: more = {},
 }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
   const repo = mkdtempSync(join(tmpdir(), "ksa-fixture-"));
   const ws = workspace(repo);
@@ -264,10 +260,8 @@ export function fixtureWorkspace({
     const url = (followed as { name?: string; careers_url: string }[]).find((c) => c.name === company)!.careers_url;
     setCompanySource(store, company, { startUrl: url, method, trail: trails[company] ?? [] });
   }
-  const ids = addInbox(store, inbox, lang);
-  addLikelyPairs(store, duplicates.map(([a, b]) => [ids[a]!, ids[b]!] as const));
+  addInbox(store, inbox, lang);
   addRules(store, skips, rules, lang);
-  if (markedHoursAgo !== undefined) setInboxMark(store, new Date(Date.now() - markedHoursAgo * 3_600_000).toISOString());
   store.db.close();
   return { ws, cleanup: () => rmSync(repo, { recursive: true, force: true }) };
 }

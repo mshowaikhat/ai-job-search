@@ -2,7 +2,7 @@
 // question, what a Settings change does to jobs already stored, and how posting texts are fetched.
 import { expect, test } from "bun:test";
 import {
-  duplicatePairs, getJob, inboxDetailOf, inboxGroups, inboxJobs, matchingJobs, open, saveScores, sourceRuns, startScoreRun,
+  getJob, inboxDetailOf, inboxGroups, inboxJobs, matchingJobs, open, pendingPairs, saveScores, sourceRuns, startScoreRun,
   redoMerge, syncVerdicts, textQueue, undoMerge, upsertJob, type JobInput, type Store,
 } from "../server/db/index.ts";
 import { enrichTexts, type Fetcher, type TextTarget } from "../server/enrich.ts";
@@ -117,7 +117,7 @@ test("identical copies merge silently, other cities group as one job, and only u
   expect(tabby.copies).toHaveLength(2);
   expect(tabby.text.state).toBe("ready");
   expect(listed.find((j) => j.company === "Datamatics")!.places).toEqual(["Dammam, Eastern, Saudi Arabia"]);
-  expect(duplicatePairs(store).map((p) => p.jobs.map((j) => j.title).sort())).toEqual([["Cloud Engineer", "Cloud Engineer Saudization"]]);
+  expect(pendingPairs(store).map((p) => p.map((id) => getJob(store, id)!.title).sort())).toEqual([["Cloud Engineer", "Cloud Engineer Saudization"]]);
 
   // A silent merge comes undone, and the pair is not merged again on the next check.
   const copy = tabby.copies[0]!.id;
