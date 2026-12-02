@@ -6,7 +6,8 @@
 //   bun scripts/shots.ts --list                           the state names
 //
 // Flags (each a comma list): --state, --viewport (by width), --theme, --mode, --lang. Also --jobs N (browsers at once,
-// default 3) and --no-build (use the page already built into .shots/dist).
+// default 3) and --no-build (use the page already built into .shots/dist). SHOTS_SESSION names the browsers, so two
+// runs at once (two worktrees) do not share one.
 //
 // Every state is a real server state (scripts/scenarios.ts serves one made-up user per kind, no network, no AI), never a
 // switch inside the UI. The page is built into ui/.shots/dist, so a rebuild of ui/dist cannot change a run. The browser
@@ -19,7 +20,7 @@ import { serveShot, type ShotKind } from "./scenarios.ts";
 const UI = resolve(import.meta.dir, "..");
 const OUT = join(UI, ".shots");
 const DIST = join(OUT, "dist");
-const SESSION = "ksa-shots";
+const SESSION = process.env.SHOTS_SESSION ?? "ksa-shots";
 // A step that never comes (a wait for a state the page never reaches) ends in this long, not the CLI's default 25 s.
 const STEP_TIMEOUT_MS = 10_000;
 
@@ -85,6 +86,104 @@ const group = (key: "lower" | "setAside"): Item[] => [
   run(`document.querySelector('button.group-head[data-group="${key}"] + .group-body li.row .row-btn').click()`),
 ];
 
+// ---------------------------------------------------------------- Preferences and Settings
+
+// Preferences once its counts, its choices and its rules (or the words that say there are none) are on the page.
+const PREFS = "document.querySelector('.prefs .choice')&&document.querySelector('.prefs .counts dd span:not(.skeleton)')&&document.querySelector('.prefs .item, .prefs .rules-empty')";
+// Settings once "How often" shows what is chosen, which waits for this computer's schedule to be read.
+const SETTINGS = "document.querySelector('.settings [data-row=schedule] [aria-checked=true]')";
+const SHEET_FAILED = "document.querySelector('.sheet-solo .state')";
+const SHEET_LOADING = "document.querySelector('.sheet-skeleton')";
+const mark = (row: string, state: string) => waitFor(`document.querySelector('[data-row=${row}] .save-mark[data-state=${state}]')`);
+// The ways a person reaches Preferences from a job: "Fewer like this" in a row's menu, and "Change what gets set
+// aside" in a set-aside job.
+const fewerLikeThis = (title: string): Item[] => [
+  run(`(()=>{const r=${rowWith(title)};r.id='shot-row';r.scrollIntoView({block:'center'})})()`),
+  ["hover", "#shot-row"],
+  click("#shot-row [data-menu-trigger]"),
+  waitFor("document.querySelector('.menu-item[data-action=fewer]')"),
+  click('.menu-item[data-action="fewer"]'),
+  waitFor("document.querySelector('.for .item')"),
+];
+const whySetAside = (title: string, ready: string): Item[] => [
+  click('button.group-head[data-group="setAside"]'),
+  pause(350),
+  waitFor(scrolled("setAside")),
+  openRow(title),
+  waitFor("document.querySelector('.score-status .link')"),
+  click(".score-status .link"),
+  waitFor(`document.querySelector('${ready}')`),
+];
+// A job in the made-up person's list, one set aside by a preference, and one only the AI's reading set aside.
+const LISTED_JOB = "Data Engineer";
+const REMOTE_JOB = "Business Intelligence Developer";
+const POOR_JOB = "Data Entry Clerk";
+
+const PREFERENCES_STATES: Record<string, Def> = {
+  preferences: { kind: "prefs", path: "/preferences", ready: PREFS },
+  "preferences-fewer": { kind: "prefs", ready: ROWS, steps: () => fewerLikeThis(LISTED_JOB) },
+  "preferences-fewer-done": {
+    kind: "prefs", fresh: true, ready: ROWS,
+    steps: () => [...fewerLikeThis(LISTED_JOB), click('.for .item:nth-child(2) [data-action="apply"]'), waitFor("document.querySelector('.for [data-action=undo]')&&document.querySelector('.toast')")],
+  },
+  "preferences-why": { kind: "prefs", fresh: true, ready: ROWS, steps: () => whySetAside(REMOTE_JOB, ".for .item") },
+  "preferences-why-done": {
+    kind: "prefs", fresh: true, ready: ROWS,
+    steps: () => [...whySetAside(REMOTE_JOB, ".for .item"), click('.for [data-action="apply"]'), waitFor("document.querySelector('.for [data-action=undo]')&&document.querySelector('.toast')")],
+  },
+  "preferences-why-fixed": { kind: "prefs", fresh: true, ready: ROWS, steps: () => whySetAside(POOR_JOB, ".for .for-note[data-quiet]") },
+  "preferences-gone": { kind: "prefs", path: "/preferences?job=gone", ready: "document.querySelector('[data-for=gone]')" },
+  "preferences-changed": {
+    kind: "prefs", fresh: true, path: "/preferences", ready: PREFS,
+    steps: () => [click('[data-row="workModes"] .choice[data-value="remote"]'), mark("workModes", "saved"), waitFor("document.querySelector('.toast')")],
+  },
+  "preferences-keep-one": {
+    kind: "prefs", fresh: true, path: "/preferences", ready: PREFS,
+    steps: () => [click('[data-row="workModes"] .choice[data-value="hybrid"]'), mark("workModes", "saved"), click('[data-row="workModes"] .choice[data-value="onsite"]'), waitFor("document.querySelector('[data-row=workModes] [role=alert]')")],
+  },
+  "preferences-rule-off": { kind: "prefs", fresh: true, path: "/preferences", ready: PREFS, steps: () => [click(".item[data-rule] .switch"), waitFor("document.querySelector('.toast')")] },
+  "preferences-suggesting": {
+    kind: "prefsSuggesting", fresh: true, path: "/preferences", ready: PREFS,
+    steps: () => [click('[data-action="suggest"]'), waitFor("document.querySelector('.suggest [data-busy]')")],
+  },
+  "preferences-suggest-failed": {
+    kind: "prefsSuggestFailed", fresh: true, path: "/preferences", ready: PREFS,
+    steps: () => [click('[data-action="suggest"]'), waitFor("document.querySelector('.suggest .for-note')")],
+  },
+  "preferences-suggest-nothing": {
+    kind: "prefs", fresh: true, path: "/preferences", ready: PREFS,
+    steps: () => [click('[data-action="suggest"]'), waitFor("document.querySelector('.suggest .for-note')")],
+  },
+  "preferences-bare": { kind: "prefsBare", path: "/preferences", ready: PREFS },
+  "preferences-large": { kind: "large", path: "/preferences", ready: PREFS },
+  "preferences-loading": { kind: "loading", path: "/preferences", ready: SHEET_LOADING },
+  "preferences-error": { kind: "settingsFailed", path: "/preferences", ready: SHEET_FAILED },
+};
+
+const SETTINGS_STATES: Record<string, Def> = {
+  settings: { kind: "prefs", path: "/settings", ready: SETTINGS },
+  "settings-saved": { kind: "prefs", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="schedule"] [data-value="daily"]'), mark("schedule", "saved")] },
+  "settings-saving": { kind: "settingsSaving", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="browser"] [data-value="visible"]'), mark("browser", "saving")] },
+  "settings-save-failed": { kind: "settingsSaveFailed", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="browser"] [data-value="visible"]'), mark("browser", "failed")] },
+  "settings-off": { kind: "settingsOff", path: "/settings", ready: "document.querySelector('.settings [data-row=schedule] [data-value=off][aria-checked=true]')" },
+  "settings-paused": { kind: "settingsPaused", path: "/settings", ready: "document.querySelector('.settings [data-action=resume]')" },
+  "settings-schedule-failed": {
+    kind: "settingsTaskFailing", fresh: true, path: "/settings", ready: SETTINGS,
+    steps: () => [click('[data-row="schedule"] [data-value="daily"]'), waitFor("document.querySelector('[data-row=schedule] .sheet-note[data-tone=error] [data-note=failed]:not([aria-hidden])')")],
+  },
+  "settings-models": { kind: "prefs", path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="ai"] .select'), waitFor("document.querySelector('.select-item')")] },
+  "settings-switching": { kind: "prefs", path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="ai"] [data-value="opencode"]'), waitFor("document.querySelector('[data-row=ai] .select-value[data-placeholder]')")] },
+  "settings-opencode": { kind: "settingsOpencode", path: "/settings", ready: SETTINGS },
+  "settings-no-ai": { kind: "settingsNoAi", path: "/settings", ready: SETTINGS },
+  "settings-updating": { kind: "settingsUpdating", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-action="update"]'), waitFor("document.querySelector('[data-action=update][data-busy]')")] },
+  "settings-update-failed": {
+    kind: "settingsUpdateFailed", fresh: true, path: "/settings", ready: SETTINGS,
+    steps: () => [click('[data-action="update"]'), waitFor("document.querySelector('[data-row=update] .sheet-note[data-tone=error]')")],
+  },
+  "settings-loading": { kind: "loading", path: "/settings", ready: SHEET_LOADING },
+  "settings-error": { kind: "settingsFailed", path: "/settings", ready: SHEET_FAILED },
+};
+
 // In the order they are listed and shot.
 const STATES: Record<string, Def> = {
   inbox: { kind: "normal", ready: ROWS },
@@ -123,8 +222,8 @@ const STATES: Record<string, Def> = {
   "setup-needed": { kind: "setupNeeded", ready: "document.querySelector('.solo-panel')" },
   tracker: { kind: "normal", path: "/tracker", ready: REBUILDING },
   companies: { kind: "normal", path: "/companies", ready: REBUILDING },
-  preferences: { kind: "normal", path: "/preferences", ready: REBUILDING },
-  settings: { kind: "normal", path: "/settings", ready: REBUILDING },
+  ...PREFERENCES_STATES,
+  ...SETTINGS_STATES,
   "inbox-large": { kind: "large", ready: ROWS },
   "reduced-motion": { kind: "normal", motion: true, ready: ROWS },
 };
@@ -243,7 +342,8 @@ async function shootState(name: string, session: string, opts: ReturnType<typeof
             for (let attempt = 1; attempt <= 2 && !(outcome.ok && saved); attempt++) {
               rmSync(png, { force: true });
               const server = def.fresh ? await start(lang) : servers.get(lang)!;
-              const url = `${server.base}${def.path ?? "/"}?lang=${lang}&theme=${theme}&mode=${mode}`;
+              const path = def.path ?? "/";
+              const url = `${server.base}${path}${path.includes("?") ? "&" : "?"}lang=${lang}&theme=${theme}&mode=${mode}`;
               const items: Item[] = [
                 ["set", "viewport", String(width), String(VIEWPORTS[width as keyof typeof VIEWPORTS])],
                 ...(def.motion ? [["set", "media", "reduced-motion"]] : []),

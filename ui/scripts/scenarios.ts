@@ -402,6 +402,8 @@ export function serveScenarios() {
 // fresh one), serving the page built into `dist`. Each kind is a real server state, never a switch inside the UI.
 export const SHOT_KINDS = [
   "normal", "lastFailed", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
+  "prefs", "prefsBare", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed",
+  "settingsNoAi", "settingsOff", "settingsPaused", "settingsTaskFailing", "settingsOpencode",
 ] as const;
 export type ShotKind = (typeof SHOT_KINDS)[number];
 
@@ -426,6 +428,42 @@ const SCORING_INBOX = INBOX_NORMAL.map((j) =>
   ["Business Intelligence Developer", "Data Engineer", "أخصائي تقارير مالية"].includes(j.title) ? { ...j, score: undefined } : j,
 );
 
+// What the made-up person told setup they want, for the Preferences and Settings screens: enough that every group of
+// the Inbox has jobs in it for a reason a preference can change (a remote job, a place outside the list, a junior
+// title, a left-out word) beside the ones only the AI's reading decides. The "normal" user of the Inbox shots has none.
+const WANTS = {
+  roles: ["Data Analyst", "Business Intelligence Developer", "محلل بيانات"],
+  experience: ["mid", "senior"],
+  workModes: ["onsite", "hybrid"],
+  employmentTypes: ["full_time", "contract"],
+  locations: { allowed: ["Riyadh", "Jeddah"] },
+  salaryMin: { amount: 12_000, currency: "SAR", period: "month" },
+  excludeTitleTerms: ["sales", "مبيعات"],
+};
+const SCHEDULE = { cadence: "weekdays", time: "18:00", notify: true };
+
+// The Preferences and Settings states: the person above, then the same person with one thing different.
+function prefsShots(normal: FixtureOptions): Partial<Record<ShotKind, FixtureOptions>> {
+  const wants: FixtureOptions = { ...normal, prefs: WANTS };
+  return {
+    prefs: wants,
+    // Before any preference, rule or removed job: every choice on, nothing to list.
+    prefsBare: { ...normal, skips: [], rules: [] },
+    prefsSuggesting: { ...wants, skips: UNREVIEWED, rules: [], proposer: "hang" },
+    prefsSuggestFailed: { ...wants, skips: UNREVIEWED, rules: [], proposer: "fail" },
+    settingsFailed: { ...wants, failRoutes: ["/api/settings"] },
+    settingsSaving: { ...wants, ...SETTINGS_STATES.saving },
+    settingsSaveFailed: { ...wants, ...SETTINGS_STATES.saveFailed },
+    settingsUpdating: { ...wants, ...SETTINGS_STATES.updating },
+    settingsUpdateFailed: { ...wants, ...SETTINGS_STATES.updateFailed },
+    settingsNoAi: { ...wants, scoring: undefined },
+    settingsOff: { ...wants, task: "absent", prefs: { ...WANTS, schedule: { ...SCHEDULE, enabled: false } } },
+    settingsPaused: { ...wants, pausedForDays: 9 },
+    settingsTaskFailing: { ...wants, task: "failing" },
+    settingsOpencode: { ...wants, scoring: { runtime: "opencode", model: "opencode/beam-free", effort: null }, prefs: { ...WANTS, linkedin: { enabled: true }, browser: { maxRung: "visible" } } },
+  };
+}
+
 export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
   const hung = new Set<() => void>();
   // The normal user's checks all worked, so the bar says "Last looked 2 hours ago"; "lastFailed" is the one whose last check
@@ -433,7 +471,8 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
   const failing = SCENARIO_FIXTURES.normal;
   const normal: FixtureOptions = { ...failing, history: { ...NORMAL_HISTORY.history, "Riyadh Digital Payments": [7, 3] } };
   const options: FixtureOptions =
-    kind === "normal" || kind === "looking" ? normal
+    prefsShots(normal)[kind]
+    ?? (kind === "normal" || kind === "looking" ? normal
     : kind === "lastFailed" ? failing
     : kind === "firstRun" ? { followed: NORMAL, scoring: CHOICE }
     : kind === "done" ? { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, scoring: CHOICE }
@@ -444,7 +483,7 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     : kind === "inboxFailed" ? { ...normal, failRoutes: ["/api/inbox"] }
     : kind === "scoring" ? { ...normal, inbox: SCORING_INBOX, scorer: "hang" }
     : kind === "translate" ? { ...normal, translator: TRANSLATED }
-    : { ...normal, setup: "needed" };
+    : { ...normal, setup: "needed" });
   const server = serveFixture({ ...options, lang, dist }, kind === "looking" ? () => lookingSources(hung) : undefined);
   return {
     base: server.base,
