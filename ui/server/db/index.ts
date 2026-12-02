@@ -32,7 +32,7 @@ export type PreStatus = "new" | "saved" | "skipped";
 export type TrackedStatus =
   | "drafted" | "applied" | "interview" | "offer"
   | "hired" | "rejected" | "no_response" | "offer_declined" | "withdrawn";
-export const SKIP_REASONS = ["salary", "location", "seniority", "company", "role_type", "other"] as const;
+export const SKIP_REASONS = ["salary", "location", "seniority", "company", "role_type", "job_type", "other"] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
 type Target = PreStatus | Extract<TrackedStatus, "drafted">;
 
@@ -65,6 +65,7 @@ export function open(path: string, repo = REPO_ROOT): Store {
     throw new Error(`${path} has schema version ${user_version}; this code knows ${SCHEMA_VERSION}`);
   }
   db.exec(SCHEMA);
+  widenSkipReasons(db);
   addColumns(db);
   dropRuleStrength(db);
   return { db, repo };
@@ -78,13 +79,35 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["jobs", "description_at", "TEXT"],
   ["jobs", "work_mode", "TEXT CHECK (work_mode IN ('onsite', 'hybrid', 'remote'))"],
   ["merged_jobs", "kind", "TEXT NOT NULL DEFAULT 'user' CHECK (kind IN ('user', 'identical', 'places'))"],
+  ["less_rules", "origin", "TEXT NOT NULL DEFAULT 'you' CHECK (origin IN ('you', 'ai', 'app'))"],
+  ["less_rules", "seen_at", "TEXT"],
 ];
 
 function addColumns(db: Database): void {
   for (const [table, column, declaration] of ADD_COLUMNS) {
     const has = db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().some((c) => c.name === column);
-    if (!has) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${declaration}`);
+    if (has) continue;
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${declaration}`);
+    // Before origins, a rule the AI proposed was the one with reasons: one the user made had none. Every rule then
+    // stored has been seen, so none lights the Preferences dot.
+    if (table === "less_rules" && column === "origin") db.exec("UPDATE less_rules SET origin = 'ai' WHERE reasons <> '[]'");
+    if (table === "less_rules" && column === "seen_at") db.exec("UPDATE less_rules SET seen_at = updated_at");
   }
+}
+
+// A file from before the 'job_type' skip reason: its skip_reasons table refuses it, and a CHECK cannot be changed in
+// place, so the table is copied into one that allows it.
+function widenSkipReasons(db: Database): void {
+  const sql = db.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'skip_reasons'").get()?.sql ?? "";
+  if (sql.includes("'job_type'")) return;
+  db.transaction(() => {
+    db.exec(`CREATE TABLE skip_reasons_wide (
+      job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+      reason TEXT NOT NULL CHECK (reason IN ('salary', 'location', 'seniority', 'company', 'role_type', 'job_type', 'other')),
+      PRIMARY KEY (job_id, reason)
+    )`);
+    db.exec("INSERT INTO skip_reasons_wide SELECT job_id, reason FROM skip_reasons; DROP TABLE skip_reasons; ALTER TABLE skip_reasons_wide RENAME TO skip_reasons");
+  })();
 }
 
 // A file from when a rule lowered scores by its strength: the column goes, and every score is the AI's own again.
@@ -1346,7 +1369,7 @@ export function unscoredJobs(store: Store): Job[] {
 
 type RuleRow = Omit<Rule, "match" | "source" | "enabled"> & { match: string; reasons: string; enabled: number; jobIds: string };
 const RULE_SQL = `
-  SELECT r.id, r.phrase, r.match, r.reasons, r.state, r.enabled, r.created_at AS createdAt, r.updated_at AS updatedAt,
+  SELECT r.id, r.phrase, r.match, r.reasons, r.state, r.enabled, r.created_at AS createdAt, r.updated_at AS updatedAt, r.origin, r.seen_at AS seenAt,
     (SELECT json_group_array(s.job_id) FROM (SELECT job_id FROM less_rule_sources WHERE rule_id = r.id ORDER BY job_id) s) AS jobIds
   FROM less_rules r`;
 const ruleOf = ({ match, reasons, enabled, jobIds, ...row }: RuleRow): Rule => ({
@@ -1402,8 +1425,8 @@ export function addRule(store: Store, match: RuleMatch, phrase: string, jobId: s
     if (same) return updateRule(store, same.id, { state: "approved", enabled: true })!;
     const at = now();
     const id = Number(
-      db.query("INSERT INTO less_rules (phrase, match, reasons, state, enabled, created_at, updated_at) VALUES (?, ?, '[]', 'approved', 1, ?, ?)")
-        .run(phrase, JSON.stringify(match), at, at).lastInsertRowid,
+      db.query("INSERT INTO less_rules (phrase, match, reasons, state, enabled, created_at, updated_at, seen_at) VALUES (?, ?, '[]', 'approved', 1, ?, ?, ?)")
+        .run(phrase, JSON.stringify(match), at, at, at).lastInsertRowid,
     );
     if (jobId !== null && getJob(store, jobId)) db.query("INSERT INTO less_rule_sources (rule_id, job_id) VALUES (?, ?)").run(id, jobId);
     return getRule(store, id)!;
@@ -1417,7 +1440,7 @@ export function addProposals(store: Store, proposals: readonly Proposal[], revie
     const at = now();
     const ids = proposals.map((p) => {
       const id = Number(
-        db.query("INSERT INTO less_rules (phrase, match, reasons, state, enabled, created_at, updated_at) VALUES (?, ?, ?, 'proposed', 1, ?, ?)")
+        db.query("INSERT INTO less_rules (phrase, match, reasons, state, enabled, created_at, updated_at, origin) VALUES (?, ?, ?, 'proposed', 1, ?, ?, 'ai')")
           .run(p.phrase, JSON.stringify(p.match), JSON.stringify(p.reasons), at, at).lastInsertRowid,
       );
       for (const jobId of p.jobIds) db.query("INSERT INTO less_rule_sources (rule_id, job_id) VALUES (?, ?)").run(id, jobId);
@@ -1443,6 +1466,80 @@ export function unreviewedSkips(store: Store): SkipEvidence[] {
       const { title, company, location } = getJob(store, id)!;
       return { jobId: id, title, company, location, ...getSkip(store, id) };
     });
+}
+
+// What the app learns from (learn.ts) and shows scoring (scoring/taste.ts): the jobs the user acted on, the latest
+// first. `at` is when they last did. A removed job carries its reasons; 'other' alone is a removal with no reason.
+export type ActedJob = {
+  id: string; title: string; company: string | null; location: string | null; remote: boolean | null; employmentType: EmploymentType | null;
+  workMode: WorkMode | null; at: string;
+};
+export type Removal = ActedJob & { reasons: SkipReason[] };
+
+const ACTED_SQL = `
+  SELECT j.id, j.title, c.name AS company, j.location, j.remote, j.employment_type AS employmentType, j.work_mode AS workMode,
+    (SELECT max(h.at) FROM status_history h WHERE h.job_id = j.id) AS at, (SELECT max(h.id) FROM status_history h WHERE h.job_id = j.id) AS step
+  FROM jobs j LEFT JOIN companies c ON c.id = j.company_id LEFT JOIN job_status s ON s.job_id = j.id`;
+type ActedRow = Omit<ActedJob, "remote"> & { remote: number | null; step: number | null };
+const actedOf = ({ remote, step: _, ...row }: ActedRow): ActedJob => ({ ...row, remote: remote === null ? null : remote === 1 });
+
+export function removals(store: Store): Removal[] {
+  return store.db
+    .query<ActedRow, []>(`${ACTED_SQL} WHERE s.status = 'skipped' ORDER BY step DESC, j.id`)
+    .all()
+    .map((row) => ({ ...actedOf(row), reasons: getSkip(store, row.id).reasons }));
+}
+
+// The jobs the user kept: saved for review, or sent on to an application (no status here, a `drafted` step in its
+// history).
+export function keptJobs({ db }: Store): ActedJob[] {
+  return db
+    .query<ActedRow, []>(
+      `${ACTED_SQL} WHERE s.status = 'saved'
+         OR (s.job_id IS NULL AND EXISTS (SELECT 1 FROM status_history h WHERE h.job_id = j.id AND h.to_status = 'drafted'))
+       ORDER BY step DESC, j.id`,
+    )
+    .all()
+    .map(actedOf);
+}
+
+// A proposal from the app's own pattern finder, with the removed jobs it came from. Not yet seen.
+export function addLearned(store: Store, p: Proposal): Rule {
+  const { db } = store;
+  return db.transaction(() => {
+    const at = now();
+    const id = Number(
+      db.query("INSERT INTO less_rules (phrase, match, reasons, state, enabled, created_at, updated_at, origin) VALUES (?, ?, ?, 'proposed', 1, ?, ?, 'app')")
+        .run(p.phrase, JSON.stringify(p.match), JSON.stringify(p.reasons), at, at).lastInsertRowid,
+    );
+    setSources(store, id, p.jobIds);
+    return getRule(store, id)!;
+  })();
+}
+
+// The jobs a rule came from, replaced. `again` puts a dismissed rule back as a proposal the user has not seen.
+export function setRuleSources(store: Store, id: number, jobIds: readonly string[], { again = false } = {}): void {
+  const { db } = store;
+  db.transaction(() => {
+    setSources(store, id, jobIds);
+    if (again) db.query("UPDATE less_rules SET state = 'proposed', enabled = 1, seen_at = NULL, updated_at = ? WHERE id = ?").run(now(), id);
+  })();
+}
+
+function setSources({ db }: Store, id: number, jobIds: readonly string[]): void {
+  db.query("DELETE FROM less_rule_sources WHERE rule_id = ?").run(id);
+  for (const jobId of jobIds) db.query("INSERT INTO less_rule_sources (rule_id, job_id) VALUES (?, ?) ON CONFLICT DO NOTHING").run(id, jobId);
+}
+
+// A proposal nobody answered whose pattern has gone (the jobs were brought back): it is taken away, not kept as
+// dismissed, so it may come again.
+export function dropProposal({ db }: Store, id: number): void {
+  db.query("DELETE FROM less_rules WHERE id = ? AND state = 'proposed'").run(id);
+}
+
+// The user has seen every proposal there is now.
+export function markRulesSeen({ db }: Store): number {
+  return db.query("UPDATE less_rules SET seen_at = ? WHERE state = 'proposed' AND seen_at IS NULL").run(now()).changes;
 }
 
 // On-demand translations (ui/server/translate.ts), one per job and UI language. A stored translation is served only

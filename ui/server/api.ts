@@ -9,7 +9,7 @@ import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompan
 import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
   addRule, answerDuplicate, duplicatePairs, findPair, getJob, IllegalTransition, inboxDetailOf, inboxGroups, inboxJobs, inboxMark, lastCheck, listRules, markSeen,
-  markUnseen, open, PairRefused, redoMerge, renameCompanyData, savedCount, scoreAttempts, scoringQueue, setCompanySource, setInboxMark, setStatus, skip, SKIP_REASONS, syncVerdicts,
+  markRulesSeen, markUnseen, open, PairRefused, redoMerge, renameCompanyData, savedCount, scoreAttempts, scoringQueue, setCompanySource, setInboxMark, setStatus, skip, SKIP_REASONS, syncVerdicts,
   textQueue, undoMerge,
   unreviewedSkips, updateRule, waitingForText, type DuplicatePair, type DuplicateResult, type InboxDetail, type InboxEntry, type InboxGroups,
   type InboxJob, type RuleChange, type SkipReason, type Store,
@@ -20,7 +20,8 @@ import { nextStep, type DiscoverStart, type Discovery } from "./discover/discove
 import { activityOf, foundBy, type Activity, type Ending, type Stage } from "./activity.ts";
 import { followedViews, type FollowedView } from "./health.ts";
 import { heldBack } from "./held.ts";
-import { liveProposer, NUDGE_AFTER, parseMatch, parsePhrase, RULE_STATES, type Proposer, type Rule, type RuleMatch, type RuleState } from "./less.ts";
+import { learn } from "./learn.ts";
+import { liveProposer, NUDGE_AFTER, parseMatch, parsePhrase, phraseOf, RULE_STATES, type Proposer, type Rule, type RuleState } from "./less.ts";
 import { runPowerShell } from "./powershell.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import { DAY_OVERRIDES, refreshSource, type DaysOverride, type RunReport } from "./refresh.ts";
@@ -148,9 +149,9 @@ export type Status = {
   freshJobs: number;
   // When the user last marked the Inbox seen (ISO 8601), or null before the first time.
   newSince: string | null;
-  // "Less of this": skips the AI has not turned into proposals yet, whether the nudge to do it is due, and how many
-  // proposed rules wait for the user's answer.
-  lessOfThis: { unreviewedSkips: number; nudge: boolean; proposed: number };
+  // "Less of this": skips the AI has not turned into proposals yet, whether the nudge to do it is due, how many
+  // proposed rules wait for the user's answer, and how many of those the user has not seen (the dot on Preferences).
+  lessOfThis: { unreviewedSkips: number; nudge: boolean; proposed: number; unseen: number };
   // The last check, and when a read last worked (null if none ever did).
   lastRun: { at: string; ok: boolean; okAt: string | null } | null;
   // When the installed scheduled task runs next (ISO 8601); null when it is not installed or not read yet.
@@ -349,11 +350,6 @@ function ruleChange(sent: unknown): RuleChange {
   return change;
 }
 
-// A rule's stored phrase when the user makes it from a job: plain English for the logs and for the proposer's list
-// of rules the user already has. The page words a rule from its match, in its own language.
-const phraseOf = (match: RuleMatch) =>
-  `Fewer jobs with ${Object.entries(match).map(([field, terms]) => `${field} ${(terms ?? []).join(" or ")}`).join(" and ")}`.slice(0, 120);
-
 // A task request from a body, every field checked.
 function taskStart(sent: unknown): TaskStart {
   const kind = field(sent, "kind");
@@ -409,7 +405,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
 
   const lessOfThis = (): Status["lessOfThis"] => {
     const unreviewed = unreviewedSkips(db()).length;
-    return { unreviewedSkips: unreviewed, nudge: unreviewed >= NUDGE_AFTER, proposed: listRules(db()).filter((r) => r.state === "proposed").length };
+    const proposed = listRules(db()).filter((r) => r.state === "proposed");
+    return { unreviewedSkips: unreviewed, nudge: unreviewed >= NUDGE_AFTER, proposed: proposed.length, unseen: proposed.filter((r) => r.seenAt === null).length };
   };
 
   const prefs = () => {
@@ -742,6 +739,27 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       return tasks.start("translate", `translate:${id}:${lang}`, () => translatePosting(db(), job, lang, prefs().scoring, deps.translate));
     },
   };
+  // The app's own proposals (learn.ts), brought up to date whenever what they are learned from has changed: a job's
+  // status (from any screen, or the CLI), the preferences, the rules or the followed companies. Read before Status and
+  // Preferences answer, so the dot and the list are never behind.
+  let learnedFrom = "";
+  const relearn = () => {
+    const p = loadPreferences(ws.prefs);
+    const c = loadCompanies(ws.companies, "followed");
+    if (!p.ok || !c.ok) return;
+    const { db: sql } = db();
+    const stamp = () => JSON.stringify([
+      sql.query<{ a: number | null; b: string | null; c: string | null }, []>(
+        `SELECT (SELECT max(id) FROM status_history) AS a, (SELECT group_concat(job_id || reason) FROM (SELECT * FROM skip_reasons ORDER BY job_id, reason)) AS b,
+           (SELECT group_concat(id || state || enabled || match) FROM less_rules) AS c`,
+      ).get(),
+      p.prefs, c.companies.map((x) => x.name),
+    ]);
+    if (stamp() === learnedFrom) return;
+    learn(db(), p.prefs, c.companies);
+    learnedFrom = stamp();
+  };
+
   const startTask = (t: TaskStart) => starters[t.kind](t as never).task as Task;
 
   const app = new Hono();
@@ -754,8 +772,10 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // Never waits on Task Scheduler: the schedule is the last answer read in the background.
   app.get("/status", (c) => {
     const p = prefs();
+    const store = judged();
+    relearn();
     // The list as the Inbox shows it: a job a "Same job?" question holds back is not counted until it is answered.
-    const listed = inboxJobs(judged());
+    const listed = inboxJobs(store);
     const held = heldBack(listed, duplicatePairs(db()));
     const shown = listed.filter((j) => !held.has(j.id));
     return c.json<Status>({
@@ -1015,7 +1035,17 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   });
 
   // The Preferences screen's read model: the three groups as they are now, and each rule with the jobs it covers.
-  app.get("/preferences", (c) => c.json<PreferencesView>(preferencesView(db(), prefs(), listRules(db()))));
+  app.get("/preferences", (c) => {
+    judged();
+    relearn();
+    return c.json<PreferencesView>(preferencesView(db(), prefs(), listRules(db())));
+  });
+
+  // The person has seen every proposal there is now: the dot on Preferences goes.
+  app.post("/rules/seen", (c) => {
+    markRulesSeen(db());
+    return c.body(null, 204);
+  });
 
   // The changes Preferences offers for one Inbox job, each with what it would do to the jobs listed now. `?offer=aside`
   // or `?offer=back` asks for that kind whatever group the job is in now; without it, the kind that fits the job.

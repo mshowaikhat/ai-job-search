@@ -5,22 +5,29 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { EMPLOYMENT_TYPES, type EmploymentType } from "./choices.ts";
 import type { SkipReason } from "./db/index.ts";
+import { employmentTypeOf } from "./filters.ts";
 import { runnerFor, type ScoringChoice } from "./scoring/runtimes.ts";
 import type { Runner } from "./scoring/score.ts";
 import { containsPhrase, places } from "./text.ts";
 
 export const RULE_STATES = ["proposed", "approved", "rejected"] as const;
 export type RuleState = (typeof RULE_STATES)[number];
+// Who made a rule: the user from a job ("Fewer like this"), the AI from the jobs they removed, or the app's own
+// pattern finder (learn.ts) from the same jobs. Only the words that say where it came from differ.
+export const RULE_ORIGINS = ["you", "ai", "app"] as const;
+export type RuleOrigin = (typeof RULE_ORIGINS)[number];
 
 // The nudge ("turn them into rules?") is due from this many skips the AI has not reviewed yet.
 export const NUDGE_AFTER = 5;
 
-export const MATCH_FIELDS = ["title", "company", "location"] as const;
+export const MATCH_FIELDS = ["title", "company", "location", "type"] as const;
 export type MatchField = (typeof MATCH_FIELDS)[number];
 // A job matches when every field the rule names holds one of that field's terms, as whole words in any letter case
 // ("intern" never matches "International"). Fields are combined with AND, so one rule can join reasons ("senior roles
-// in Jeddah"); terms within a field with OR. A place also matches in its other spelling ("Jeddah" covers "جدة").
+// in Jeddah"); terms within a field with OR. A place also matches in its other spelling ("Jeddah" covers "جدة"). A
+// type term is one of EMPLOYMENT_TYPES and matches the job's type as filters.ts reads it.
 export type RuleMatch = Partial<Record<MatchField, string[]>>;
 
 export interface Rule {
@@ -31,18 +38,25 @@ export interface Rule {
   source: { jobIds: string[]; reasons: SkipReason[] };
   state: RuleState;
   enabled: boolean;
+  origin: RuleOrigin;
+  // When the user first saw it as a proposal; null for a proposal they have not seen yet.
+  seenAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
 // What a rule is matched against.
-export type Matchable = { title: string; company: string | null; location: string | null };
+export type Matchable = { title: string; company: string | null; location: string | null; employmentType?: EmploymentType | null };
 
 const samePlace = (value: string, term: string) => {
   const named = places(term);
   return named.size > 0 && [...places(value)].some((p) => named.has(p));
 };
-const holds = (field: MatchField, value: string, term: string) => containsPhrase(value, term) || (field === "location" && samePlace(value, term));
+function holds(field: MatchField, job: Matchable, term: string): boolean {
+  if (field === "type") return employmentTypeOf({ title: job.title, employmentType: job.employmentType ?? null }) === term;
+  const value = job[field] ?? "";
+  return containsPhrase(value, term) || (field === "location" && samePlace(value, term));
+}
 
 // The first field of the match and the term of it the job holds, or null when the job does not match.
 export function matchedBy(match: RuleMatch, job: Matchable): { field: MatchField; term: string } | null {
@@ -50,7 +64,7 @@ export function matchedBy(match: RuleMatch, job: Matchable): { field: MatchField
   for (const field of MATCH_FIELDS) {
     const terms = match[field];
     if (!terms) continue;
-    const term = terms.find((t) => holds(field, job[field] ?? "", t));
+    const term = terms.find((t) => holds(field, job, t));
     if (term === undefined) return null;
     first ??= { field, term };
   }
@@ -74,6 +88,11 @@ export function setAsideBy(rules: readonly Rule[], job: Matchable): RuleHit | nu
 }
 
 const MAX_PHRASE = 120;
+
+// A rule's stored phrase when the user or the app makes it: plain English for the logs and for the proposer's list of
+// rules the user already has. The page words a rule from its match, in its own language.
+export const phraseOf = (match: RuleMatch) =>
+  `Fewer jobs with ${Object.entries(match).map(([field, terms]) => `${field} ${(terms ?? []).join(" or ")}`).join(" and ")}`.slice(0, MAX_PHRASE);
 const MAX_TERM = 80;
 const MAX_TERMS = 10;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -95,6 +114,7 @@ export function parseMatch(v: unknown): RuleMatch | Error {
       return new Error(`match.${field} must be a list of 1 to ${MAX_TERMS} terms of at most ${MAX_TERM} characters`);
     }
     const terms = [...new Set(raw.map((t: string) => t.trim()))];
+    if (field === "type" && !terms.every((t) => (EMPLOYMENT_TYPES as readonly string[]).includes(t))) return new Error(`match.type terms must be among ${EMPLOYMENT_TYPES.join(", ")}`);
     if (terms.length) match[field as MatchField] = terms;
   }
   if (Object.keys(match).length === 0) return new Error("match must name at least one term");

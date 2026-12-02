@@ -14,6 +14,7 @@ import {
 import { PER_CHECK } from "../choices.ts";
 import type { ScoringChoice } from "./runtimes.ts";
 import type { RankResult, Ranked } from "./shared.ts";
+import { tasteSection } from "./taste.ts";
 
 export const LANGS = ["en", "ar"] as const;
 export type Lang = (typeof LANGS)[number];
@@ -296,6 +297,8 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
   const emit = opts.onJob ?? (() => {});
   const tally = tallyOf();
   let budget = opts.limit ?? Infinity;
+  // The rubric, then what this person kept and removed (taste.ts): the same for every batch of the run.
+  const system = opts.rubric + tasteSection(store);
   if (opts.shared) {
     const taken = takeRanked(store, opts.shared.ranked(), opts.choice);
     tally.fromRank = taken.length;
@@ -362,7 +365,7 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
     const started = performance.now();
     let usage: Usage | null = null;
     try {
-      const reply = await opts.runner({ system: opts.rubric, input, schema: ANSWER_SCHEMA, model, effort });
+      const reply = await opts.runner({ system, input, schema: ANSWER_SCHEMA, model, effort });
       usage = reply.usage;
       const items = parseBatch(reply.answer, sent.map((s) => s.key), opts.lang);
       const shared: RankResult[] = [];

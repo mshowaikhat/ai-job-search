@@ -9,6 +9,7 @@ import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
 import { discover, type DiscoverStart, type Discovery } from "./discover/discover.ts";
 import { climb, systemRunner, type ClimbOptions, type Runner } from "./fetch/ladder.ts";
+import { sameRuleKey } from "./learn.ts";
 import { checkProposals, type Proposer, type Rule } from "./less.ts";
 import { LINKEDIN, linkedinSource } from "./linkedin.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
@@ -159,10 +160,16 @@ export async function proposeRules(store: Store, choice: ScoringChoice | null, p
   if (choice === null) return { outcome: "not_chosen" };
   const skips = unreviewedSkips(store);
   if (skips.length === 0) return { outcome: "nothing" };
-  const existing = listRules(store).map(({ phrase, state }) => ({ phrase, state }));
+  const rules = listRules(store);
+  const existing = rules.map(({ phrase, state }) => ({ phrase, state }));
   try {
-    const { proposals, dropped } = checkProposals(await propose({ skips, existing }, choice), skips);
-    return { outcome: "ok", proposed: addProposals(store, proposals, skips.map((s) => s.jobId)), reviewed: skips.length, dropped };
+    const checked = checkProposals(await propose({ skips, existing }, choice), skips);
+    // One list: a proposal for a pattern the user already has a rule or a proposal for (the app's own included), or
+    // dismissed, is not added again.
+    const had = new Set(rules.map((r) => sameRuleKey(r.match)));
+    const proposals = checked.proposals.filter((p) => !had.has(sameRuleKey(p.match)));
+    const repeats = checked.proposals.filter((p) => had.has(sameRuleKey(p.match))).map((p) => `"${p.phrase}": the same as a rule you have`);
+    return { outcome: "ok", proposed: addProposals(store, proposals, skips.map((s) => s.jobId)), reviewed: skips.length, dropped: [...checked.dropped, ...repeats] };
   } catch (err) {
     return { outcome: "error", error: err instanceof Error ? err.message : String(err) };
   }

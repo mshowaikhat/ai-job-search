@@ -100,9 +100,11 @@ CREATE TABLE IF NOT EXISTS job_seen (
   seen_at TEXT NOT NULL
 );
 
+-- Why the user removed a job. 'other' is a removal with no reason given; a reason picked afterwards replaces it.
+-- A file from before 'job_type' has its table rebuilt by db/index.ts (widenSkipReasons).
 CREATE TABLE IF NOT EXISTS skip_reasons (
   job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
-  reason TEXT NOT NULL CHECK (reason IN ('salary', 'location', 'seniority', 'company', 'role_type', 'other')),
+  reason TEXT NOT NULL CHECK (reason IN ('salary', 'location', 'seniority', 'company', 'role_type', 'job_type', 'other')),
   PRIMARY KEY (job_id, reason)
 );
 
@@ -125,9 +127,10 @@ CREATE INDEX IF NOT EXISTS status_history_job ON status_history(job_id);
 -- The first draft of rules, which no code ever wrote; less_rules replaces it.
 DROP TABLE IF EXISTS rules;
 
--- The rules that set jobs aside (ui/server/less.ts). The user makes one from a job, or approves one the AI proposed
--- from the jobs they removed. A rule in use (approved and enabled) sets aside every job its match covers; it deletes
--- none. match is a JSON object of field to terms; reasons is the JSON list of skip reasons it came from.
+-- The rules that set jobs aside (ui/server/less.ts). The user makes one from a job, or approves one the AI or the
+-- app's pattern finder (learn.ts) proposed from the jobs they removed. A rule in use (approved and enabled) sets aside
+-- every job its match covers; it deletes none. match is a JSON object of field to terms; reasons is the JSON list of
+-- skip reasons it came from. origin says who made it; seen_at is when the user first saw it as a proposal.
 CREATE TABLE IF NOT EXISTS less_rules (
   id INTEGER PRIMARY KEY,
   phrase TEXT NOT NULL CHECK (length(trim(phrase)) > 0),
@@ -136,7 +139,10 @@ CREATE TABLE IF NOT EXISTS less_rules (
   state TEXT NOT NULL CHECK (state IN ('proposed', 'approved', 'rejected')),
   enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  -- The columns below are added to an older file by db/index.ts (ADD_COLUMNS); keep the two lists alike.
+  origin TEXT NOT NULL DEFAULT 'you' CHECK (origin IN ('you', 'ai', 'app')),
+  seen_at TEXT
 );
 
 -- The skipped jobs a rule came from: its source line.
