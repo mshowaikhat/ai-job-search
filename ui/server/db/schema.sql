@@ -263,7 +263,9 @@ CREATE TABLE IF NOT EXISTS score_runs (
 );
 
 -- A job's latest AI score. score holds the same number as ai_score (band is generated from it). The summary is
--- jobs.summary, written in summary_lang. reasons and gaps are JSON lists of plain text.
+-- jobs.summary, written in summary_lang. reasons and gaps are JSON lists of plain text. reasons_ar and gaps_ar hold them
+-- in Arabic when the scorer gave both languages, and reasons and gaps are then English; when they are null, reasons and
+-- gaps are in summary_lang (a score from before both were asked for) or English (/rank's).
 CREATE TABLE IF NOT EXISTS job_scores (
   job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
   run_id INTEGER NOT NULL REFERENCES score_runs(id),
@@ -272,6 +274,8 @@ CREATE TABLE IF NOT EXISTS job_scores (
   band TEXT GENERATED ALWAYS AS (CASE WHEN score >= 75 THEN 'strong' WHEN score >= 55 THEN 'worth_a_look' ELSE 'weak' END) VIRTUAL,
   reasons TEXT NOT NULL CHECK (json_valid(reasons)),
   gaps TEXT NOT NULL CHECK (json_valid(gaps)),
+  reasons_ar TEXT CHECK (json_valid(reasons_ar)),
+  gaps_ar TEXT CHECK (json_valid(gaps_ar)),
   guard TEXT NOT NULL,
   summary_lang TEXT NOT NULL CHECK (summary_lang IN ('en', 'ar')),
   scored_at TEXT NOT NULL

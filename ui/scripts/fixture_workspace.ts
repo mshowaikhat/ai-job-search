@@ -109,6 +109,10 @@ export type FixtureRule = { phrase: Said; match: RuleMatch; state: RuleState; en
 // Words scoring writes, in each language a run can ask for.
 export type Said = Record<Lang, string>;
 export type FixtureScore = { score: number; reasons: Said[]; gaps: Said[]; summary: Said };
+// A score's reasons as the scorer stores them: English, with the Arabic beside them.
+const bothLangs = (reasons: readonly Said[], gaps: readonly Said[]) => ({
+  reasons: reasons.map((r) => r.en), gaps: gaps.map((g) => g.en), ar: { reasons: reasons.map((r) => r.ar), gaps: gaps.map((g) => g.ar) },
+});
 export type ScriptedScores = { delayMs: number; scores: Record<string, FixtureScore> };
 
 // One Inbox job. `foundDaysAgo` 0 is a job the latest check found; `postedDaysAgo` null is a posting with no date.
@@ -164,7 +168,7 @@ function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang): string
     }
     if (j.score) {
       const { score, reasons, gaps, summary } = j.score;
-      scored.push({ jobId: id, aiScore: score, reasons: reasons.map((r) => r[lang]), gaps: gaps.map((g) => g[lang]), summary: summary[lang], lang, guard: "clean" });
+      scored.push({ jobId: id, aiScore: score, ...bothLangs(reasons, gaps), summary: summary[lang], lang, guard: "clean" });
     }
     return id;
   });
@@ -296,7 +300,7 @@ function scriptedScorer({ delayMs, scores }: ScriptedScores): ApiDeps["score"] {
       onJob?.(job.id, "scoring");
       await Bun.sleep(delayMs);
       const { score, reasons, gaps, summary } = scores[job.title]!;
-      saveScores(store, run, [{ jobId: job.id, aiScore: score, reasons: reasons.map((r) => r[lang]), gaps: gaps.map((g) => g[lang]), summary: summary[lang], lang, guard: "clean" }]);
+      saveScores(store, run, [{ jobId: job.id, aiScore: score, ...bothLangs(reasons, gaps), summary: summary[lang], lang, guard: "clean" }]);
       onJob?.(job.id, "scored");
     }
     finishScoreRun(store, run, { outcome: "ok", scored: queue.length, durationMs: 1, usage: null });

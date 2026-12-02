@@ -34,7 +34,8 @@ const fakeGate: Gate = (text, out) => {
 const SUMMARY = { en: "A data role that fits the profile well.", ar: "دور في تحليل البيانات يناسب الملف الشخصي." };
 const scored = (key: string, lang: Lang, extra: object = {}) => ({
   key, status: "scored", scores: { technical: 80, experience: 70, behavioral: 60, career: 90 },
-  location_verdict: "PASS", language_gate: "PASS", language_note: null, deadline: null, strengths: ["SQL and dashboards"], gaps: ["No retail domain"],
+  location_verdict: "PASS", language_gate: "PASS", language_note: null, deadline: null, strengths: [{ en: "SQL and dashboards", ar: "SQL ولوحات المعلومات" }],
+  gaps: [{ en: "No retail domain", ar: "لا خبرة في التجزئة" }],
   summary: SUMMARY[lang], ...extra,
 });
 
@@ -317,6 +318,28 @@ test("a title is stored unchanged, a summary asked for in Arabic must be in Arab
   const en = setup(1);
   await run(en.store, fakeRunner((b) => ({ results: b.jobs.map((j) => scored(j.key, "en")) })).runner, { lang: "ar" });
   expect(scoreAttempts(en.store)).toMatchObject([{ reason: "invalid", detail: "summary is not in Arabic" }]);
+});
+
+test("each reason is stored in English and Arabic, whatever language the job was scored in, and an old score shows as it was", async () => {
+  const { store, ids } = setup(3);
+  const { runner } = fakeRunner((b) => ({
+    // The third job's "Arabic" is English: its reasons keep the English alone rather than show the wrong language.
+    results: b.jobs.map((j) => scored(j.key, b.lang, j.title === POSTINGS[2]!.title ? { gaps: [{ en: "No retail domain", ar: "No retail domain" }] } : {})),
+  }));
+  await run(store, runner, { lang: "ar" });
+  expect(inboxDetailOf(store, ids[0]!)!.score).toMatchObject({
+    reasons: ["SQL and dashboards"], gaps: ["No retail domain"], ar: { reasons: ["SQL ولوحات المعلومات"], gaps: ["لا خبرة في التجزئة"] },
+  });
+  expect(inboxDetailOf(store, ids[2]!)!.score).toMatchObject({ reasons: ["SQL and dashboards"], ar: null });
+  // A score from before both languages (or /rank's) has no Arabic: the page shows its reasons as they were written.
+  const old = setup(1);
+  const run1 = old.store.db.query("INSERT INTO score_runs (runtime, model, effort, lang, jobs, started_at) VALUES ('claude', 'm', NULL, 'ar', 1, 'now') RETURNING id").get() as { id: number };
+  old.store.db.query("INSERT INTO job_scores (job_id, run_id, ai_score, score, reasons, gaps, guard, summary_lang, scored_at) VALUES (?, ?, 70, 70, ?, '[]', 'clean', 'ar', 'now')")
+    .run(old.ids[0]!, run1.id, JSON.stringify(["لوحات المعلومات"]));
+  expect(inboxDetailOf(old.store, old.ids[0]!)!.score).toMatchObject({ reasons: ["لوحات المعلومات"], gaps: [], ar: null });
+  // The schema asks for both, and nothing else, in every phrase.
+  const phrase = ANSWER_SCHEMA.properties.results.items.properties.strengths.items;
+  expect(phrase).toEqual({ type: "object", additionalProperties: false, required: ["en", "ar"], properties: { en: { type: "string" }, ar: { type: "string" } } });
 });
 
 test("the runner gets the rubric as its system prompt, the chosen model and effort, and the answer schema", async () => {

@@ -56,7 +56,7 @@ describe("the list", () => {
 });
 
 describe("a job's score state", () => {
-  const scored = job({ score: { score: 62, band: "worth_a_look", fit: "good", reasons: [], gaps: [], verdicts: null } });
+  const scored = job({ score: { score: 62, band: "worth_a_look", fit: "good", reasons: [], gaps: [], ar: null, verdicts: null } });
 
   test("a scored job says its fit, whatever else is going on", () => {
     expect(scoreState(scored, queue(), run({ a: "scoring" }))).toEqual({ kind: "scored", fit: "good", score: 62 });

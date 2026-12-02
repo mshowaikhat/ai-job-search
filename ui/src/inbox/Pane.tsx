@@ -66,9 +66,11 @@ export function Facts({ job, extra = [] }: { job: InboxEntry; extra?: [string, s
 
 // A scored job's fit: the number, its band, why it fits and what is missing. `reveal` lets it rise into place.
 export function Fit({ job, reveal = false, children }: { job: InboxEntry; reveal?: boolean; children?: ReactNode }) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   if (!job.score) return null;
   const { fit } = job.score;
+  // The reasons in the page's language: the Arabic ones on the Arabic page, when the score has them.
+  const said = lang === "ar" && job.score.ar ? job.score.ar : job.score;
   const li = (text: string, icon: "check" | "minus") => (
     <li key={text}>
       <Icon name={icon} size={15} />
@@ -84,15 +86,15 @@ export function Fit({ job, reveal = false, children }: { job: InboxEntry; reveal
           {t(`fit.${fit}`)}
         </span>
       </div>
-      {job.score.reasons.length + job.score.gaps.length > 0 ? (
+      {said.reasons.length + said.gaps.length > 0 ? (
         <div className="reasons">
           <div>
             <h3>{t("score.fits")}</h3>
-            <ul>{job.score.reasons.map((r) => li(r, "check"))}</ul>
+            <ul>{said.reasons.map((r) => li(r, "check"))}</ul>
           </div>
           <div className="gaps">
             <h3>{t("score.gaps")}</h3>
-            <ul>{job.score.gaps.map((g) => li(g, "minus"))}</ul>
+            <ul>{said.gaps.map((g) => li(g, "minus"))}</ul>
           </div>
         </div>
       ) : (
