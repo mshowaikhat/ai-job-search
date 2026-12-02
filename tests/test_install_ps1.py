@@ -23,7 +23,7 @@ WINDOWS = os.environ.get("SystemRoot", r"C:\Windows")
 POWERSHELL = Path(WINDOWS, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 # user-path.txt stands in for the user's PATH in the registry: a new window starts with it.
 DRIVER = """
-. '{script}' -Path '{repo}' -ShortcutFolder '{desktop}' -NoBrowser
+. '{script}' -Path '{repo}'
 $saved = Join-Path $env:STUB_STATE 'user-path.txt'
 function Update-SessionPath {{ if (Test-Path $saved) {{ $env:Path = "$env:Path;" + ((Get-Content $saved) -join ';') }} }}
 function Add-UserPath([string]$dir, [switch]$First) {{
@@ -60,7 +60,6 @@ def machine(tmp_path):
     class Machine:
         root = tmp_path
         repo = home / "ai-job-search"
-        desktop = tmp_path / "desktop"
         env = {
             "SystemRoot": WINDOWS, "windir": WINDOWS, "OS": "Windows_NT", "TEMP": str(tmp_path), "TMP": str(tmp_path),
             "PATHEXT": ".COM;.EXE;.BAT;.CMD",
@@ -90,8 +89,7 @@ def machine(tmp_path):
 
         def run(self, **extra_env):
             (tmp_path / "state" / "calls.log").write_text("", encoding="utf-8")
-            self.desktop.mkdir(exist_ok=True)
-            driver = DRIVER.format(script=ROOT / "install.ps1", repo=self.repo, desktop=self.desktop)
+            driver = DRIVER.format(script=ROOT / "install.ps1", repo=self.repo)
             done = subprocess.run(
                 [str(POWERSHELL), "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", driver],
                 env={**self.env, **extra_env}, cwd=tmp_path, capture_output=True, text=True, timeout=120)
@@ -110,7 +108,7 @@ def installs(calls):
     return [c for c in calls if c[0] == "winget" or c[1:2] in (["clone"], ["add"], ["install"], ["run"])]
 
 
-def test_fresh_machine_installs_everything_and_opens_the_app(machine):
+def test_fresh_machine_installs_everything_and_points_at_setup(machine):
     machine.has("winget")
     code, out, calls = machine.run()
     assert code == 0, out
@@ -125,9 +123,11 @@ def test_fresh_machine_installs_everything_and_opens_the_app(machine):
     assert ["agent-browser", "install"] in calls
     assert ["git", "clone", "https://github.com/mshowaikhat/ai-job-search.git", str(machine.repo)] in calls
     assert ["bun", "install", "--frozen-lockfile", "--ignore-scripts"] in calls
-    assert (machine.desktop / "Job Search.lnk").exists()
-    assert f"App: running at http://localhost:{machine.env['PORT']}" in out
-    assert (machine.root / "state" / "server-window.txt").read_text(encoding="utf-8") == "hidden"
+    # Built, not started: the app has nothing to show before /setup, which offers the shortcut and opens it.
+    assert not list(machine.root.rglob("*.lnk"))
+    assert not (machine.root / "state" / "server-window.txt").exists()
+    assert "App: running" not in out
+    assert "  2. Type /setup and press Enter." in out.splitlines()
     for line in ("Git: installing... done", "agent-browser: installing... done", "App: building, about a minute... done"):
         assert line in out.splitlines()
     assert "Nothing changed" not in out
@@ -141,8 +141,7 @@ def test_second_run_changes_nothing_and_says_so(machine):
     assert installs(calls) == []
     for line in ("Git: already installed", "Python: already installed", "Bun: already installed",
                  "agent-browser: already installed", "Browser for agent-browser: already downloaded",
-                 "Repo: already at", "Privacy hook: already installed", "Desktop shortcut: already there",
-                 "App: up to date"):
+                 "Repo: already at", "Privacy hook: already installed", "App: up to date"):
         assert line in out
     assert "Nothing changed: everything was already set up." in out
 
@@ -319,3 +318,16 @@ def test_a_working_python_shim_on_path_is_left_first(machine):
     assert winget_ids(calls) == []
     assert "Python: already installed" in out.splitlines()
     assert machine.put_first_on_path() == []
+
+
+def test_the_launcher_starts_the_server_with_no_console_and_opens_it_in_the_saved_language(machine):
+    machine.has("winget")
+    assert machine.run()[0] == 0
+    (machine.repo / "profile").mkdir()
+    (machine.repo / "profile" / "setup.json").write_text('{"version": 1, "answered": [], "language": "ar"}', encoding="utf-8")
+    launcher = machine.repo / "ui" / "scripts" / "start.ps1"
+    done = subprocess.run([str(POWERSHELL), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(launcher), "-NoBrowser"],
+                          env=machine.env, cwd=machine.root, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"App: running at http://localhost:{machine.env['PORT']}/?lang=ar" in done.stdout
+    assert (machine.root / "state" / "server-window.txt").read_text(encoding="utf-8") in ("hidden", "none")

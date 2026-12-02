@@ -78,9 +78,9 @@ The framework encodes career guidance best practices, including structured evalu
 
 ### On Windows: the app (English and Arabic)
 
-This edition adds a desktop app for job seekers in Saudi Arabia, in English and Arabic: an Inbox of new jobs from the companies you follow, scored by the AI you choose, a Tracker for your applications, and checks on a schedule. One script sets it up. It needs **Windows 10 or 11 with winget** (the App Installer from the Microsoft Store, already there on current Windows). It installs what is missing (Git, Python, Bun, agent-browser) for your user only, with no admin rights, clones the repo into your user folder, puts a **Job Search** shortcut on the desktop and opens the app. On a clean PC it takes about a minute and a half.
+This edition adds an app called **Job Search** for job seekers in Saudi Arabia, in English and Arabic: an Inbox of new jobs from the companies you follow, scored by the AI you choose, a Tracker for your applications, and checks on a schedule. Getting it takes two steps.
 
-Install it either way:
+**1. Install.** One script installs what is missing (Git, Python, Bun, agent-browser) for your user only, with no admin rights, clones the repo into your user folder and builds the app. It needs **Windows 10 or 11 with winget** (the App Installer from the Microsoft Store, already there on current Windows). On a clean PC it takes about a minute and a half. Install it either way:
 
 - **Ask your AI agent.** In Claude Code or OpenCode, say: *Install the job search app from https://github.com/mshowaikhat/ai-job-search by running its install.ps1.*
 - **Run the script yourself.** Download [install.ps1](install.ps1), then in PowerShell, in the folder you saved it to:
@@ -90,6 +90,10 @@ Install it either way:
   ```
 
 Running it again only checks: it changes nothing that is already set up.
+
+**2. Run `/setup`.** Open Claude Code or OpenCode in the `ai-job-search` folder and type `/setup`. In about 15 minutes, one question at a time, it builds your profile from your CV and asks what the app needs: the roles and stage you want, cities, work mode, job types, the companies to follow (it finds their careers pages itself), LinkedIn, which AI scores jobs, the schedule and whether you want a desktop shortcut. It ends by opening the app on your Inbox. Until setup is done the app has nothing to show, so install does not open it.
+
+**While the app runs**, a small "Job Search is running" window with the app's icon sits on the taskbar; it has Open and Stop, and closing it stops the app. Open the app again from the **Job Search** shortcut on your desktop (if you asked for one) or by asking your agent to open Job Search. `/setup --section <name>` changes one answer later, for example `/setup --section companies`.
 
 **Scheduled checks** (set up when `/setup` asks, and changed later in the app's Settings) run only while the PC is on and you are signed in. A check missed while the PC was off runs the next time you sign in.
 
@@ -287,7 +291,7 @@ If you prefer editing files directly instead of using `/setup`:
 As your priorities evolve, you can reconfigure just the job search without re-running the full profile setup:
 
 ```
-/setup --section search
+/setup --section roles
 ```
 
 This re-runs the search configuration interview: which roles to target, which skills to search for, which locations, and which portals. It also suggests role types you may not have considered based on your profile.

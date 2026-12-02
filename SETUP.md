@@ -214,6 +214,8 @@ If your job board has no portal yet, generate one with `/add-portal` — it scaf
 
 ## 4. Run the setup interview
 
+**On Windows with the Job Search app** (installed by `install.ps1`, see the README): `/setup` asks one question at a time, in English or Arabic, about your profile and everything the app reads (roles, stage, places, work mode, job types, pay, companies to follow, LinkedIn, the AI that scores jobs, the schedule, the browser and a desktop shortcut). It saves your answers in `profile/setup-answers.json` and writes the app's files with `ui/scripts/setup_apply.ts`, then opens the app on your Inbox. Stop at any point and run `/setup` again to carry on. `/setup --section <name>` changes one answer later; the names are listed under "The questions, in order" in `.claude/commands/setup.md`.
+
 Start Claude Code in the repository:
 
 ```bash
@@ -252,12 +254,12 @@ All three paths produce the same result: fully populated profile files.
 You can update specific sections later:
 
 ```
-/setup --section skills
-/setup --section experience
-/setup --section search
+/setup --section roles
+/setup --section companies
+/setup --section schedule
 ```
 
-The `--section search` option is especially useful as your priorities evolve. It re-runs the search configuration interview and suggests role types you may not have considered based on your full profile.
+`--section roles` is especially useful as your priorities evolve: it reads your titles back and suggests related ones your skills fit.
 
 ## 5. Optional: Set up salary benchmarking
 

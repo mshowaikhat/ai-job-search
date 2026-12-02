@@ -1,11 +1,12 @@
 <#
 .SYNOPSIS
-Sets up the job search app on Windows and opens it.
+Installs Job Search on Windows, ready for /setup.
 
 .DESCRIPTION
 Installs whatever is missing among Git, Python, Bun and agent-browser (with winget, for this user
-only, no admin rights), clones the repo, installs its privacy git hook, puts a "Job Search"
-shortcut on the desktop and opens the app. Running it again changes nothing that is already set up.
+only, no admin rights), clones the repo, installs its privacy git hook and builds the app. It ends by
+saying how to run /setup, which asks what jobs you want, offers a desktop shortcut and opens the app.
+Running it again changes nothing that is already set up.
 
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
@@ -13,10 +14,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
 param(
   [string]$RepoUrl = 'https://github.com/mshowaikhat/ai-job-search.git',
   # Where the repo lives. Default: this script's folder when it is already a clone, else ~\ai-job-search.
-  [string]$Path,
-  [string]$ShortcutFolder = [Environment]::GetFolderPath('Desktop'),
-  # Print the app's address instead of opening the browser.
-  [switch]$NoBrowser
+  [string]$Path
 )
 
 $ErrorActionPreference = 'Stop'
@@ -310,30 +308,20 @@ function Invoke-Install {
     }
 
     $launcher = Join-Path $Path 'ui\scripts\start.ps1'
-    $powershell = Join-Path $PSHOME 'powershell.exe'
-    $arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$launcher`" -PauseOnError"
-    $link = Join-Path $ShortcutFolder 'Job Search.lnk'
-    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
-    if ((Test-Path $link) -and $shortcut.TargetPath -eq $powershell -and $shortcut.Arguments -eq $arguments) {
-      Say 'Desktop shortcut' "already there ($link)"
-    } else {
-      $shortcut.TargetPath = $powershell
-      $shortcut.Arguments = $arguments
-      $shortcut.WorkingDirectory = $Path
-      $shortcut.Description = 'Start the job search app and open it in your browser'
-      $shortcut.Save()
-      Say 'Desktop shortcut' "created ($link)"
-      $changed++
-    }
-
-    $launch = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $launcher)
-    if ($NoBrowser) { $launch += '-NoBrowser' }
-    & $powershell @launch
-    if ($LASTEXITCODE -ne 0) { Stop-Install 'The app did not start. The line above says why.' }
+    # Built now so the first start after /setup is quick. The app itself opens when /setup ends: before that it
+    # has no profile to show.
+    $built = @(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $launcher -BuildOnly)
+    $built | ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -ne 0) { Stop-Install 'The app could not be built. The line above says why.' }
+    if ($built -match 'building') { $changed++ }
 
     $took = (Get-Date) - $started
     $summary = if ($changed -eq 0) { ' Nothing changed: everything was already set up.' } else { '' }
-    Write-Host ("Done in {0}m {1:d2}s.{2} Next time, open 'Job Search' on your desktop." -f [int][math]::Floor($took.TotalMinutes), $took.Seconds, $summary)
+    Write-Host ("Done in {0}m {1:d2}s.{2}" -f [int][math]::Floor($took.TotalMinutes), $took.Seconds, $summary)
+    Write-Host ''
+    Write-Host 'Next: set up Job Search with your AI. It asks what jobs you want, then opens the app.'
+    Write-Host "  1. Open Claude Code or OpenCode in this folder: $Path"
+    Write-Host '  2. Type /setup and press Enter.'
   } catch {
     if ($script:lineOpen) { Write-Host 'failed' }
     $message = "$($_.Exception.Message)"
