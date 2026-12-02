@@ -290,9 +290,9 @@ export function Pane({ job, from, queue, run, status, handlers }: PaneProps) {
             <span className="found">{t(`pane.foundOn.${foundOn(job)}`)}</span>
             <ActionMenu label={t("common.more")} actions={handlers.menuFor(job)} />
           </div>
-          <h1 className="title" data-long={job.title.length > 44 ? "" : undefined} dir="auto" lang={langOf(job.title, lang)}>
+          <h2 className="title" data-long={job.title.length > 44 ? "" : undefined} dir="auto" lang={langOf(job.title, lang)}>
             {job.title}
-          </h1>
+          </h2>
           <Facts job={job} />
           <Score job={job} queue={queue} run={run} status={status} onScore={handlers.onScore} />
           {full ? (
