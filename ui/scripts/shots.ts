@@ -37,9 +37,11 @@ console.log = () => {};
 
 // What a page must show before a shot is taken: its fonts loaded, its scenery painted, and no animation that ends still
 // running (a spinner or shimmer that repeats for ever does not count).
+const STILL = "document.getAnimations().every(a=>a.playState!=='running'||a.effect.getComputedTiming().iterations===Infinity)";
 const SETTLED =
   "document.fonts.status==='loaded'&&(!document.querySelector('canvas.art')||document.querySelector('canvas.art').classList.contains('art-on'))" +
-  "&&document.getAnimations().every(a=>a.playState!=='running'||a.effect.getComputedTiming().iterations===Infinity)";
+  `&&${STILL}`;
+const SETTLED_NO_ART = `document.fonts.status==='loaded'&&${STILL}`;
 
 // `!!`: the CLI cannot return a DOM element from a wait, only a value.
 const waitFor = (js: string): Item => ["wait", "--fn", `!!(${js})`];
@@ -62,6 +64,10 @@ type Def = {
   fresh?: boolean;
   // Shot in a browser of its own that asks for reduced motion.
   motion?: boolean;
+  // Every request to the server hangs, and the browser's six connections to it are all taken by them. So the art's
+  // worker script never loads (the shot waits for everything else), and the last shot's page is left for a blank one
+  // first, or the next page could not get a connection to load on.
+  hangs?: boolean;
   // Runs once on each server before the page opens.
   before?: (base: string, lang: Lang) => Promise<void>;
   // True in the page once it holds what the state is about.
@@ -107,7 +113,8 @@ const SETTINGS = "document.querySelector('.settings [data-row=schedule] [aria-ch
 // Preferences once the app's own proposal is listed.
 const LEARNED = `${PREFS}&&document.querySelector('.item[data-proposal]')`;
 // The schedule row once its Pause can be pressed.
-const PAUSABLE = "document.querySelector('.settings [data-row=schedule] [data-action=pause]')";
+// Pause sits in the "on" note, which is laid out but hidden until the schedule has been read.
+const PAUSABLE = "document.querySelector('.settings [data-row=schedule] [data-note=on]:not([aria-hidden]) [data-action=pause]')";
 const SHEET_FAILED = "document.querySelector('.sheet-solo .state')";
 const SHEET_LOADING = "document.querySelector('.sheet-skeleton')";
 // A row low on the sheet, brought into a short window before the shot.
@@ -331,7 +338,7 @@ const STATES: Record<string, Def> = {
   "inbox-empty": { kind: "firstRun", ready: "document.querySelector('[data-empty=first]')" },
   "inbox-done": { kind: "done", ready: "document.querySelector('[data-empty=done]')" },
   "inbox-no-sources": { kind: "noSources", ready: "document.querySelector('[data-empty=no-sources]')" },
-  "inbox-loading": { kind: "loading", ready: "document.querySelector('.list-skeleton')" },
+  "inbox-loading": { kind: "loading", hangs: true, ready: "document.querySelector('.list-skeleton')" },
   "inbox-error": { kind: "inboxFailed", ready: SOLO },
   "load-failed": { kind: "loadFailed", ready: "document.querySelector('main.solo')" },
   "inbox-looking": {
@@ -538,11 +545,12 @@ async function shootState(name: string, session: string, opts: ReturnType<typeof
                 ["set", "viewport", String(width), String(VIEWPORTS[width as keyof typeof VIEWPORTS])],
                 ...(def.motion ? [["set", "media", "reduced-motion"]] : []),
                 ["errors", "--clear"],
+                ...(def.hangs ? [["open", "about:blank"]] : []),
                 ["open", url],
                 waitFor(def.ready),
                 ...(def.steps?.(lang) ?? []),
                 pause(120),
-                waitFor(SETTLED),
+                waitFor(def.hangs ? SETTLED_NO_ART : SETTLED),
                 ["screenshot", png.replaceAll("\\", "/")],
                 ["errors"],
               ];
