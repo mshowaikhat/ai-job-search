@@ -46,11 +46,59 @@
     white-space: nowrap;
   }
 
+  /* The search, and beside it the programmes-only filter when there are programmes. */
+  .list-find {
+    display: flex;
+    gap: 8px;
+    margin-inline-start: -2px;
+  }
+
   .search {
     position: relative;
     display: flex;
+    flex: 1;
     align-items: center;
-    margin-inline-start: -2px;
+    min-inline-size: 0;
+  }
+
+  .programs-toggle {
+    padding-inline: 12px;
+    font-size: var(--text-small);
+  }
+
+  .programs-toggle .ic {
+    color: inherit;
+  }
+
+  .programs-n {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .programs-toggle .swap > * {
+    display: inline-flex;
+    place-self: center;
+  }
+
+  .menu-n {
+    margin-inline-start: auto;
+    padding-inline-start: 16px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* A graduate programme's quiet mark: a cap and a word, in the row's or the eyebrow's own tone. */
+  .program-mark {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+
+  .eyebrow .program-mark {
+    color: var(--muted);
+    font-size: var(--text-meta);
   }
 
   .search > .ic {
@@ -62,6 +110,7 @@
 
   .search .input {
     padding-inline: 34px;
+    text-overflow: ellipsis;
     border-color: var(--line);
     background: var(--fill);
   }
@@ -221,19 +270,28 @@
     transition: opacity var(--dur-fast) var(--ease-hover);
   }
 
+  /* A closing date three days off or nearer reads in full ink; one that has passed stays quiet. */
+  .row-date[data-closing="soon"] {
+    color: var(--fg);
+  }
+
   .row-meta {
     display: flex;
     gap: 12px;
     min-inline-size: 0;
+    overflow: hidden;
   }
 
+  /* A long company gives way to the place and the programme mark, but keeps enough to be read. */
   .row-meta .co {
+    min-inline-size: 6em;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
   .row-meta .place {
-    flex: none;
+    flex: 0 1 auto;
+    min-inline-size: 0;
     max-inline-size: 60%;
     overflow: hidden;
     text-overflow: ellipsis;

@@ -2,13 +2,13 @@
 // its score, why a job was set aside, and which job opens next.
 import { describe, expect, test } from "bun:test";
 import type { InboxEntry, InboxGroups, ScoringQueue, ScoringRun } from "../src/lib/api.ts";
-import { asideLabel, asideReason, foundOn, matches, nextAfter, scoreState, search, sections, without, withSeen } from "../src/inbox/model.ts";
+import { asideLabel, asideReason, closing, foundOn, matches, nextAfter, programsOnly, scoreState, search, sections, without, withSeen } from "../src/inbox/model.ts";
 
 const job = (over: Partial<InboxEntry> = {}): InboxEntry => ({
   id: "a", title: "Data Engineer", company: "Example Co", location: "Riyadh", remote: null, postedAt: "2026-11-30", firstSeen: "2026-12-02T08:00:00.000Z",
   url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: false, score: null, labels: [],
   group: "main", tier: "on_target", why: { code: "role", term: "Data Engineer" }, setAside: null, workMode: null,
-  text: { state: "ready", source: "list", at: null }, places: [], copies: [], merged: [], ...over,
+  text: { state: "ready", source: "list", at: null }, places: [], copies: [], merged: [], program: null, closesOn: null, ...over,
 });
 const groups = (main: InboxEntry[], lower: InboxEntry[] = [], setAside: InboxEntry[] = []): InboxGroups => ({ main, lower, setAside });
 const queue = (over: Partial<ScoringQueue> = {}): ScoringQueue => ({ queued: [], waitingText: [], failed: [], auto: { on: false, perCheck: 24 }, run: null, ...over });
@@ -106,4 +106,21 @@ test("where a job was found comes from its link and its merged copies", () => {
   expect(foundOn(job({ url: "https://sa.linkedin.com/jobs/view/1" }))).toBe("linkedin");
   expect(foundOn(job())).toBe("company");
   expect(foundOn(job({ copies: [{ id: "x", source: "linkedin-search", url: "https://www.linkedin.com/jobs/view/2" }] }))).toBe("both");
+});
+
+test("the programmes filter shows one kind, or both, in every group", () => {
+  const all = groups([job({ id: "g", program: "graduate" }), job({ id: "x" })], [job({ id: "t", program: "tamheer" })], [job({ id: "g2", program: "graduate" })]);
+  const ids = (g: InboxGroups) => [...g.main, ...g.lower, ...g.setAside].map((j) => j.id);
+  expect(ids(programsOnly(all, "graduate"))).toEqual(["g", "g2"]);
+  expect(ids(programsOnly(all, "tamheer"))).toEqual(["t"]);
+  expect(ids(programsOnly(all, "programs"))).toEqual(["g", "t", "g2"]);
+});
+
+test("a row names a closing date two weeks off or nearer, says when it has passed, and leaves out one further off", () => {
+  const now = new Date(2026, 11, 2, 15);
+  expect(closing(job({ closesOn: "2026-12-08" }), now)).toEqual({ kind: "open", days: 6 });
+  expect(closing(job({ closesOn: "2026-12-02" }), now)).toEqual({ kind: "open", days: 0 });
+  expect(closing(job({ closesOn: "2026-12-01" }), now)).toEqual({ kind: "closed" });
+  expect(closing(job({ closesOn: "2026-12-30" }), now)).toBeNull();
+  expect(closing(job(), now)).toBeNull();
 });

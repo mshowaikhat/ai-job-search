@@ -1,18 +1,21 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import type { InboxEntry, InboxGroups, ScoringQueue, ScoringRun } from "../lib/api.ts";
+import type { ProgramKind } from "../../server/relevance.ts";
 import { useRovingRows } from "../lib/focus.ts";
-import { formatDayAgo, postedDay, type Lang } from "../lib/format.ts";
+import { formatDate, formatDayAgo, postedDay, type Lang } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useNow } from "../lib/now.ts";
 import { placeName } from "../lib/places.ts";
 import { textLang } from "../lib/posting.ts";
-import { IconButton } from "../ui/Button.tsx";
+import { IconButton, Tip } from "../ui/Button.tsx";
 import { FitMark } from "../ui/FitMark.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { ActionMenu, type MenuAction } from "../ui/Menu.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton } from "../ui/State.tsx";
-import { asideLabel, isRemoved, scoreState, sections } from "./model.ts";
+import { dayOf } from "../tracker/model.ts";
+import { asideLabel, closing, isRemoved, PROGRAM_ONLY, scoreState, sections, type ProgramOnly } from "./model.ts";
 import { revealGroup } from "./motion.ts";
 
 // Latin text inside the Arabic page keeps Latin spacing and face, so it is tagged with its own language.
@@ -24,6 +27,36 @@ function Place({ job }: { job: InboxEntry }) {
   if (!job.location) return null;
   const first = placeName(job.location, lang).split(/[,،]/)[0]!.trim();
   return <span className="place">{job.places.length ? count("row.morePlaces", job.places.length, { place: first }) : first}</span>;
+}
+
+// A programme's quiet mark, naming its kind beside a cap: in full in a pane ("Graduate program", "Tamheer"), and in a
+// word on a row, where the cap says the rest.
+export function ProgramMark({ kind, row = false }: { kind: ProgramKind; row?: boolean }) {
+  const { t } = useLang();
+  return (
+    <span className="program-mark" data-kind={kind}>
+      <Icon name="graduation-cap" size={15} />
+      {t(row ? `row.program.${kind}.short` : `row.program.${kind}`)}
+    </span>
+  );
+}
+
+// The end of a row's first line: when the posting closes while that is two weeks off or nearer, or that it has
+// closed; else when it was posted.
+function RowDate({ job }: { job: InboxEntry }) {
+  const { t, lang } = useLang();
+  const now = useNow();
+  const ends = closing(job, now);
+  if (ends) {
+    const says = ends.kind === "closed" ? t("row.closed") : ends.days === 0 ? t("row.closesToday") : t("row.closes", { day: formatDate(dayOf(job.closesOn!), lang, now) });
+    return (
+      <span className="row-date" data-closing={ends.kind === "closed" ? "closed" : ends.days <= 3 ? "soon" : ""}>
+        {says}
+      </span>
+    );
+  }
+  const posted = postedDay(job.postedAt);
+  return <span className="row-date">{posted ? formatDayAgo(posted, now, lang).replace(/^./, (c) => c.toUpperCase()) : ""}</span>;
 }
 
 // The end of a row's second line: the fit as a word and a mark, where its scoring stands, or why it was set aside.
@@ -69,8 +102,6 @@ function Row({ job, index, selected, isNew, queue, run, handlers }: {
   job: InboxEntry; index: number; selected: boolean; isNew: boolean; queue: ScoringQueue | undefined; run: ScoringRun | null | undefined; handlers: RowHandlers;
 }) {
   const { t, lang } = useLang();
-  const now = useNow();
-  const posted = postedDay(job.postedAt);
   return (
     <li
       className="row"
@@ -87,13 +118,14 @@ function Row({ job, index, selected, isNew, queue, run, handlers }: {
         <span className="row-title" dir="auto" lang={langOf(job.title, lang)}>
           {job.title}
         </span>
-        <span className="row-date">{posted ? formatDayAgo(posted, now, lang).replace(/^./, (c) => c.toUpperCase()) : ""}</span>
+        <RowDate job={job} />
         <span className="row-meta">
           {job.company && (
             <bdi className="co" lang={langOf(job.company, lang)}>
               {job.company}
             </bdi>
           )}
+          {job.program && <ProgramMark kind={job.program} row />}
           <Place job={job} />
         </span>
         <Match job={job} queue={queue} run={run} />
@@ -110,6 +142,70 @@ function Row({ job, index, selected, isNew, queue, run, handlers }: {
   );
 }
 
+// The programmes filter: the kinds it offers (those the list holds or the person asked for), the one shown now, and how
+// many of each there are.
+export type ProgramFilter = { kinds: readonly ProgramKind[]; only: ProgramOnly | null; counts: Record<ProgramOnly, number>; onChange: (only: ProgramOnly | null) => void };
+
+// Beside the search: with one kind on offer, a button that shows only that kind; with both, a button that opens the
+// choice of either or both. While on it is ink and names what it shows, and pressing it again (or "Show all jobs")
+// clears it.
+function ProgramsButton({ programs }: { programs: ProgramFilter }) {
+  const { t } = useLang();
+  const { kinds, only, counts, onChange } = programs;
+  if (kinds.length === 0) return null;
+  const face = (label: string, n: number) => (
+    <>
+      <Icon name="graduation-cap" size={16} />
+      {label}
+      <span className="swap">
+        <span className="programs-n" aria-hidden={only !== null}>
+          {n}
+        </span>
+        <span className="programs-x" aria-hidden={only === null}>
+          <Icon name="x" size={14} />
+        </span>
+      </span>
+    </>
+  );
+  const cls = `btn programs-toggle${only ? " btn-primary" : ""}`;
+  if (kinds.length === 1) {
+    const kind = kinds[0]!;
+    return (
+      <Tip label={t(only ? "inbox.programs.clear" : "inbox.programs.show")}>
+        <button type="button" className={cls} aria-pressed={only !== null} onClick={() => onChange(only ? null : kind)} data-action="programs">
+          {face(t(`inbox.only.${kind}.label`), counts[kind])}
+        </button>
+      </Tip>
+    );
+  }
+  const shown = only ?? "programs";
+  return (
+    <Menu>
+      <MenuTrigger className={cls} data-action="programs" data-menu-trigger="" aria-label={only ? t(`inbox.only.${only}.label`) : t("inbox.programs.show")}>
+        {face(t(`inbox.only.${shown}.label`), counts.programs)}
+      </MenuTrigger>
+      <MenuContent side="bottom" align="end" sideOffset={6} collisionPadding={12} className="menu">
+        {PROGRAM_ONLY.map((o) => (
+          <MenuItem key={o} value={o} onSelect={() => onChange(o)} className="menu-item" data-action={`only-${o}`} data-checked={o === only ? "" : undefined}>
+            <Icon name={o === only ? "check" : "graduation-cap"} size={17} />
+            {t(o === "programs" ? "inbox.only.both" : `inbox.only.${o}.label`)}
+            <span className="menu-n">{counts[o]}</span>
+          </MenuItem>
+        ))}
+        {only && (
+          <>
+            <MenuSeparator className="menu-sep" />
+            <MenuItem value="all" onSelect={() => onChange(null)} className="menu-item" data-action="only-clear">
+              <Icon name="x" size={17} />
+              {t("inbox.programs.clear")}
+            </MenuItem>
+          </>
+        )}
+      </MenuContent>
+    </Menu>
+  );
+}
+
 type ListProps = {
   groups: InboxGroups;
   // Every job, before the search narrowed the list: what the head counts.
@@ -117,6 +213,7 @@ type ListProps = {
   selected: string | null;
   query: string;
   onQuery: (query: string) => void;
+  programs: ProgramFilter;
   open: Record<"lower" | "setAside", boolean>;
   onToggle: (group: "lower" | "setAside") => void;
   queue: ScoringQueue | undefined;
@@ -127,13 +224,13 @@ type ListProps = {
   scroller: RefObject<HTMLDivElement | null>;
 };
 
-export function List({ groups, all, selected, query, onQuery, open, onToggle, queue, run, handlers, note, empty, scroller }: ListProps) {
+export function List({ groups, all, selected, query, onQuery, programs, open, onToggle, queue, run, handlers, note, empty, scroller }: ListProps) {
   const { t, count } = useLang();
   const now = useNow();
   useRovingRows(scroller, selected);
   const { today, earlier } = sections(groups.main, now);
   const unread = all.main.filter((j) => !j.seen).length;
-  const searching = query.trim() !== "";
+  const searching = query.trim() !== "" || programs.only !== null;
   const found = groups.main.length + groups.lower.length + groups.setAside.length;
 
   // Rows stagger in once, on the first paint. After that only a row new to the list (a new job, an Undo) animates.
@@ -186,8 +283,9 @@ export function List({ groups, all, selected, query, onQuery, open, onToggle, qu
       <header className="list-head">
         <div className="list-count">
           <h2>{unread ? count("inbox.head.new", unread) : t("inbox.head.allRead")}</h2>
-          <p>{searching ? count("inbox.head.found", found) : count("inbox.head.matches", all.main.length)}</p>
+          <p>{programs.only ? count(`inbox.only.${programs.only}`, found) : searching ? count("inbox.head.found", found) : count("inbox.head.matches", all.main.length)}</p>
         </div>
+        <div className="list-find">
         <div className="search">
           <Icon name="magnifying-glass" size={16} />
           <input
@@ -200,6 +298,8 @@ export function List({ groups, all, selected, query, onQuery, open, onToggle, qu
             onKeyDown={(e) => e.key === "Escape" && query && (e.preventDefault(), onQuery(""))}
           />
           {query && <IconButton icon="x" size={15} label={t("inbox.search.clear")} tip={false} onClick={() => onQuery("")} />}
+        </div>
+        <ProgramsButton programs={programs} />
         </div>
         {note}
       </header>

@@ -17,7 +17,8 @@ import { ActionMenu, type MenuAction } from "../ui/Menu.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
 import { ToastSlot } from "../ui/Toast.tsx";
-import { langOf } from "./List.tsx";
+import { dayOf, daysUntil } from "../tracker/model.ts";
+import { langOf, ProgramMark } from "./List.tsx";
 import { asideReason, foundOn, isRemoved, scoreState } from "./model.ts";
 
 function salaryText(job: InboxEntry, lang: Lang, t: ReturnType<typeof useLang>["t"]): string {
@@ -32,8 +33,9 @@ function salaryText(job: InboxEntry, lang: Lang, t: ReturnType<typeof useLang>["
   return s.period ? t(`pane.salary.${s.period}`, { amount: amount.trim() }) : amount.trim();
 }
 
-// A job's facts in a row. `extra` adds facts a screen knows about it, after the job's own.
-export function Facts({ job, extra = [] }: { job: InboxEntry; extra?: [string, string][] }) {
+// A job's facts in a row, its last day to apply among them. `applyBy` is that day as the screen knows it (the Tracker's
+// own), else the one the posting states.
+export function Facts({ job, applyBy = job.closesOn }: { job: InboxEntry; applyBy?: string | null }) {
   const { t, lang } = useLang();
   const now = useNow();
   const where = [job.location, ...job.places].filter((p): p is string => !!p).map((p) => placeName(p, lang));
@@ -47,7 +49,11 @@ export function Facts({ job, extra = [] }: { job: InboxEntry; extra?: [string, s
   );
   if (job.employmentType) facts.push([t("pane.type"), t(`type.${job.employmentType}`)]);
   if (job.workMode) facts.push([t("pane.mode"), t(`work.${job.workMode}`)]);
-  facts.push([t("pane.salary"), salaryText(job, lang, t)], ...extra);
+  facts.push([t("pane.salary"), salaryText(job, lang, t)]);
+  if (applyBy) {
+    const day = formatLongDate(dayOf(applyBy), lang, now);
+    facts.push([t("pane.applyBy"), daysUntil(applyBy, now) < 0 ? t("pane.applyBy.closed", { day }) : day]);
+  }
   return (
     <dl className="facts">
       {facts.map(([k, v]) => (
@@ -321,6 +327,7 @@ export function Pane({ job, from, queue, run, status, handlers }: PaneProps) {
             <bdi className="company" lang={job.company ? langOf(job.company, lang) : undefined}>
               {job.company}
             </bdi>
+            {job.program && <ProgramMark kind={job.program} />}
             <span className="found">{t(`pane.foundOn.${foundOn(job)}`)}</span>
             <ActionMenu label={t("common.more")} actions={handlers.menuFor(job)} />
           </div>

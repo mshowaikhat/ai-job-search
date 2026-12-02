@@ -300,6 +300,15 @@ const STATES: Record<string, Def> = {
     ready: ROWS,
     steps: (lang) => [openRow(lang === "ar" ? ENGLISH_JOB : ARABIC_JOB), waitFor("document.querySelector('[data-action=translate]')"), click('[data-action="translate"]'), waitFor("document.querySelector('.posting-note')")],
   },
+  // A new graduate who asked for graduate programs and Tamheer: the marks, the closing dates, the filter and its choice,
+  // the list filtered, a program open, and the same person's Tracker and Preferences.
+  "inbox-programs": { kind: "programs", ready: ROWS },
+  "inbox-programs-menu": { kind: "programs", ready: ROWS, steps: () => [click('[data-action="programs"]'), waitFor("document.querySelector('.menu-item')"), pause(250)] },
+  "inbox-programs-only": { kind: "programs", path: "/?only=graduate", ready: ROWS, steps: () => [openRow("Graduate Development Program 2027")] },
+  "inbox-programs-tamheer": { kind: "programs", path: "/?only=tamheer", ready: ROWS, steps: () => [openRow("Tamheer")] },
+  "inbox-programs-none": { kind: "normal", path: "/?only=tamheer", ready: "document.querySelector('.list-empty')" },
+  "tracker-programs": { kind: "programs", path: "/tracker", ready: TRACKED, steps: () => [openRow("Leadership Development Program")] },
+  "preferences-programs": { kind: "programs", path: "/preferences", ready: PREFS, steps: () => show("tamheer") },
   "setup-needed": { kind: "setupNeeded", ready: "document.querySelector('.solo-panel')" },
   // The Tracker: a saved job open, then a job at each later stage, the tools a stage has, and what a change says.
   tracker: tracked(),

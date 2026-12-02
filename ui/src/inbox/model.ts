@@ -3,6 +3,7 @@
 import type { FailReason, InboxEntry, InboxGroups, ScoringQueue, ScoringRun } from "../lib/api.ts";
 import type { Vars } from "../lib/i18n.tsx";
 import type { MessageKey } from "../messages/index.ts";
+import { daysUntil } from "../tracker/model.ts";
 
 export type Fit = NonNullable<InboxEntry["score"]>["fit"];
 export type GroupKey = keyof InboxGroups;
@@ -32,6 +33,28 @@ export function matches(job: Pick<InboxEntry, "title" | "company">, query: strin
   if (!words.length) return true;
   const hay = fold(`${job.title} ${job.company ?? ""}`);
   return words.every((w) => hay.includes(w));
+}
+
+// What the programmes filter shows: one kind of programme, or both.
+export type ProgramOnly = NonNullable<InboxEntry["program"]> | "programs";
+export const PROGRAM_ONLY: readonly ProgramOnly[] = ["graduate", "tamheer", "programs"];
+const isOnly = (job: InboxEntry, only: ProgramOnly) => (only === "programs" ? job.program !== null : job.program === only);
+
+// Only the programmes `only` names, in every group: the list while the filter is on.
+export const programsOnly = (groups: InboxGroups, only: ProgramOnly): InboxGroups => ({
+  main: groups.main.filter((j) => isOnly(j, only)), lower: groups.lower.filter((j) => isOnly(j, only)), setAside: groups.setAside.filter((j) => isOnly(j, only)),
+});
+
+// A closing date this close is worth a row's room.
+export const CLOSES_SOON_DAYS = 14;
+
+// What a row says of a job's closing date: the days left while it is CLOSES_SOON_DAYS away or nearer, or that it has
+// passed. Null when the posting states none or it is further off.
+export function closing(job: Pick<InboxEntry, "closesOn">, now: Date): { kind: "open"; days: number } | { kind: "closed" } | null {
+  if (!job.closesOn) return null;
+  const days = daysUntil(job.closesOn, now);
+  if (days < 0) return { kind: "closed" };
+  return days <= CLOSES_SOON_DAYS ? { kind: "open", days } : null;
 }
 
 export function search(groups: InboxGroups, query: string): InboxGroups {
@@ -80,6 +103,8 @@ export function asideReason(job: Pick<InboxEntry, "setAside">): { key: MessageKe
       if (aside.why.code === "left_out" && aside.why.term) return { key: "aside.leftOut", vars: { term: aside.why.term } };
       if (aside.why.code === "stage" && aside.why.term) return { key: "aside.stage", vars: { term: aside.why.term } };
       if (aside.why.code === "other_field") return { key: "aside.otherField" };
+      if (aside.why.code === "program_off") return { key: "aside.program" };
+      if (aside.why.code === "tamheer_off") return { key: "aside.tamheer" };
       return { key: "aside.noMatch" };
   }
 }
@@ -107,6 +132,8 @@ export function asideLabel(job: InboxEntry): { key: MessageKey; vars?: Vars } | 
     case "off_target":
       if (aside.why.code === "left_out" && aside.why.term) return { key: "aside.row.leftOut", vars: { term: aside.why.term } };
       if (aside.why.code === "stage" && aside.why.term) return { key: "aside.row.stage", vars: { term: aside.why.term } };
+      if (aside.why.code === "program_off") return { key: "aside.row.program" };
+      if (aside.why.code === "tamheer_off") return { key: "aside.row.tamheer" };
       return { key: aside.why.code === "other_field" ? "aside.row.otherField" : "aside.row.noMatch" };
   }
 }

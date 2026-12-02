@@ -160,6 +160,44 @@ const INBOX_NORMAL: FixtureJob[] = INBOX_NORMAL_BASE.map((j) =>
   j.description || j.title === "Product Analyst" ? j : { ...j, description: hasArabic(j.title) ? POSTING_AR : POSTING },
 );
 
+// A new graduate who asked for graduate programs: programs found today beside the usual list, three stating when they
+// close (in two days, in nine, and one that has closed), an ordinary job that closes in five days, and a saved program
+// whose closing date the Tracker shows as Apply by.
+const closesIn = (days: number) => new Date(Date.now() + days * 86_400_000);
+const enDay = (days: number) => closesIn(days).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+const isoDay = (days: number) => closesIn(days).toISOString().slice(0, 10).replace(/-/g, "/");
+const PROGRAM_POSTING = (closing: string) => `About the program
+A two-year graduate development program for new graduates in computer science, information systems and statistics. You rotate through data, cloud and cyber security teams, with a mentor and a training plan.
+
+Who can apply
+- Saudi nationals who graduated in the last two years.
+- A bachelor's degree with a GPA of 3.5 out of 5 or above.
+
+What you will learn
+- Build dashboards and reports for the business teams you rotate through.
+- Write SQL and Python to answer questions from data, with a mentor who reviews your work.
+- Present what you found to managers, in Arabic and English.
+
+${closing}`;
+const PROGRAMS_EXTRA: FixtureJob[] = [
+  { title: "Graduate Development Program 2027", company: "Example Energy Co", location: "Dhahran", postedDaysAgo: 1, foundDaysAgo: 0, employmentType: "full_time",
+    score: fits(78, [said("Rotations in data and cloud, the work you studied", "تنقّل بين فرق البيانات والسحابة، وهو ما درسته")], [said("Asks for a GPA you have not listed", "يطلب معدلًا لم تذكره")]),
+    description: PROGRAM_POSTING(`Closing date: ${enDay(2)}`) },
+  { title: "برنامج تطوير الخريجين", company: "مثال للتقنية", location: "الرياض", postedDaysAgo: 2, foundDaysAgo: 0,
+    description: `${POSTING_AR}
+
+آخر موعد للتقديم: ${isoDay(9)}م` },
+  { title: "Tamheer Program - Data and Analytics", company: "Sample Health", location: "Riyadh", postedDaysAgo: 3, foundDaysAgo: 0, description: PROGRAM_POSTING("Apply through the Tamheer portal.") },
+  { title: "Co-op Training Program (Summer 2027)", company: "Riyadh Digital Payments", location: "Riyadh", postedDaysAgo: 20, foundDaysAgo: 0,
+    description: PROGRAM_POSTING(`Applications close on ${enDay(-3)}`) },
+  { title: "Junior Data Analyst", company: "Sample Retail Group", location: "Riyadh", postedDaysAgo: 4, foundDaysAgo: 0,
+    description: `${POSTING}
+
+Apply by ${enDay(5)}` },
+];
+const PROGRAMS_SAVED: FixtureJob = { title: "Leadership Development Program", company: "Sample Bank", location: "Riyadh", postedDaysAgo: 6, foundDaysAgo: 5, seen: true, savedDaysAgo: 1,
+  description: PROGRAM_POSTING(`Deadline: ${enDay(12)}`) };
+
 // About 480 jobs, a few with very long titles in each script, so the list scrolls far under the bars.
 const LONG_TITLES = [
   "Senior Manager, Enterprise Data Governance, Analytics Platforms and Regulatory Reporting Transformation",
@@ -410,7 +448,7 @@ export const SHOT_KINDS = [
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
   "companies", "companiesNew", "companiesProblems", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
   "companiesNotFound", "companiesFailed", "companiesLarge",
-  "trackerEmpty", "trackerFailed",
+  "trackerEmpty", "trackerFailed", "programs",
 ] as const;
 export type ShotKind = (typeof SHOT_KINDS)[number];
 
@@ -546,6 +584,7 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     // Jobs in the Inbox and nothing tracked yet; and a tracker file the app cannot read.
     : kind === "trackerEmpty" ? { ...normal, inbox: INBOX_NORMAL, tracker: undefined }
     : kind === "trackerFailed" ? { ...normal, failRoutes: ["/api/tracker"] }
+    : kind === "programs" ? { ...normal, inbox: [...PROGRAMS_EXTRA, ...(normal.inbox ?? []), PROGRAMS_SAVED], prefs: { graduatePrograms: true, tamheer: true } }
     : { ...normal, setup: "needed" });
   const sources = kind === "looking" ? () => lookingSources(hung) : kind === "companiesLooking" ? () => companiesLooking(hung) : undefined;
   const server = serveFixture({ ...options, lang, dist }, sources);
