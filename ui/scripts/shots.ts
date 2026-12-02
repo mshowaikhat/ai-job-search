@@ -153,7 +153,7 @@ const PREFERENCES_STATES: Record<string, Def> = {
   "preferences-fewer": { kind: "prefs", ready: ROWS, steps: () => fewerLikeThis(LISTED_JOB) },
   "preferences-fewer-done": {
     kind: "prefs", fresh: true, ready: ROWS,
-    steps: () => [...fewerLikeThis(LISTED_JOB), click('.for .item:nth-child(2) [data-action="apply"]'), waitFor("document.querySelector('.for [data-action=undo]')&&document.querySelector('.toast')")],
+    steps: () => [...fewerLikeThis(LISTED_JOB), click('.for .item:first-child [data-action="apply"]'), waitFor("document.querySelector('.for [data-action=undo]')&&document.querySelector('.toast')")],
   },
   "preferences-fewer-removed": {
     kind: "prefs", ready: ROWS,
