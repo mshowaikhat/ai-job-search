@@ -121,6 +121,7 @@ test("scoring after checks waits for an AI to be chosen, then is written with it
 
 const git = (...args: string[]) => spawnSync("git", args, { cwd: repo, encoding: "utf8", windowsHide: true });
 
+// Starts git five times and privacy.py through Python.
 test("profile drafts land in the private copies with the template's line endings; the tracked file stays the template", async () => {
   git("init", "-q");
   git("config", "user.email", "t@example.com");
@@ -147,7 +148,7 @@ test("profile drafts land in the private copies with the template's line endings
 
   const again = await apply(repo, { profile: { files: { "CLAUDE.md": "profile/drafts/CLAUDE.md" } } }, { system: false });
   expect(again.done).toContain("Unchanged profile files: CLAUDE.md.");
-});
+}, 30000);
 
 test("code in the shipped CV templates is not reported as a placeholder left unfilled", () => {
   const repoRoot = join(import.meta.dir, "..", "..");

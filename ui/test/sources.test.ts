@@ -85,6 +85,7 @@ test("every .agents/skills/*/cli/src/cli.ts is a source named after its skill", 
   }
 });
 
+// Starts a real CLI that hangs, and allows it the 10 s the assertion below allows.
 test("a source that hangs is killed at the timeout and its run recorded as an error", async () => {
   const root = mkdtempSync(join(tmpdir(), "ksa-sources-"));
   try {
@@ -100,4 +101,4 @@ test("a source that hangs is killed at the timeout and its run recorded as an er
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
+}, 20000);

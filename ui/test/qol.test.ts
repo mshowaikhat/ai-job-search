@@ -118,6 +118,7 @@ test("Find new jobs pressed during a pause still checks", async () => {
   expect(read).toEqual(["read"]);
 });
 
+// Starts the refresh script twice as its own Bun process.
 test("the scheduled run reads nothing while paused and says so in its log; a run the user starts is not paused", () => {
   const root = mkdtempSync(join(tmpdir(), "paused-"));
   try {
@@ -135,4 +136,4 @@ test("the scheduled run reads nothing while paused and says so in its log; a run
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
+}, 30000);

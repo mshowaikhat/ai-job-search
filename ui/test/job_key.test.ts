@@ -19,6 +19,7 @@ const CASES: [string | null, string, string][] = [
   ["Développeur SA", "Développeur Python", ""],
 ];
 
+// Starts Python, whose start-up alone can take seconds on a loaded Windows machine.
 test("makeKey matches tools/job_key.py", () => {
   const code = [
     "import json, sys",
@@ -30,4 +31,4 @@ test("makeKey matches tools/job_key.py", () => {
   const run = Bun.spawnSync(["python", "-I", "-c", code], { windowsHide: true, stdin: Buffer.from(JSON.stringify(CASES)) });
   expect(run.stderr.toString()).toBe("");
   expect(CASES.map(([c, t, u]) => makeKey(c, t, u))).toEqual(JSON.parse(run.stdout.toString()));
-});
+}, 30000);
