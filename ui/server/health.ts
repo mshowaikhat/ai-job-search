@@ -35,7 +35,9 @@ const shown = (error: string) => (error.length > ERROR_CHARS ? `${error.slice(0,
 export function healthOf(source: CompanySource | null, runs: readonly SourceRun[], matching?: (since: string) => number): CompanyHealth {
   const finished = runs.filter((r): r is Finished => r.outcome !== null);
   const last = finished.at(-1);
-  const lastReachedAt = finished.findLast((r) => r.outcome === "ok")?.startedAt ?? null;
+  // A read that took LinkedIn in the careers page's place is a read of the page that failed, when the page said so.
+  const pageError = (r: Finished): string | null => (r.outcome === "error" ? r.error : (r.how?.linkedin?.careers ?? null));
+  const lastReachedAt = finished.findLast((r) => !pageError(r))?.startedAt ?? null;
   if (source?.method.kind === "none") {
     const why = blockOfTrail(source.trail);
     const checkedAt = last ? last.startedAt : null;
@@ -43,9 +45,10 @@ export function healthOf(source: CompanySource | null, runs: readonly SourceRun[
     return why ? { state: "blocked", why, checkedAt, lastReachedAt, error } : { state: "needs_look", reason: "no_jobs_page", checkedAt, error };
   }
   if (!last) return { state: "unchecked" };
-  if (last.outcome === "error") {
-    const why = blockOf(last.error);
-    const error = shown(last.error);
+  const failure = pageError(last);
+  if (last.outcome === "error" || failure !== null) {
+    const why = blockOf(failure ?? "");
+    const error = shown(failure ?? "");
     return why
       ? { state: "blocked", why, checkedAt: last.startedAt, lastReachedAt, error }
       : { state: "cant_reach", checkedAt: last.startedAt, lastReachedAt, error };
@@ -53,7 +56,10 @@ export function healthOf(source: CompanySource | null, runs: readonly SourceRun[
   // A page the app was pointed at that lists nothing is not a company with nothing for you: it is a page the app cannot
   // use (a vendor's front page, a list that fills in some way the app cannot follow). Nothing on the board is a problem
   // on the first read as much as on the tenth.
-  if (last.fetched === 0) return { state: "needs_look", reason: "found_none", checkedAt: last.startedAt, error: null };
+  if (last.fetched === 0) {
+    const said = last.how?.linkedin?.error;
+    return { state: "needs_look", reason: "found_none", checkedAt: last.startedAt, error: said ? shown(said) : null };
+  }
   const openJobs = Math.min(last.fetched, matching ? matching(last.startedAt) : last.fetched);
   return { state: "working", openJobs, onBoard: last.fetched, setAside: last.fetched - openJobs, checkedAt: last.startedAt };
 }

@@ -27,8 +27,11 @@ export type LinkedInUse = { enabled: boolean; followedCompanies: boolean };
 // followed companies.
 export const linkedinFor = (settings: LinkedInUse): boolean => settings.enabled && settings.followedCompanies;
 
+// The states of a careers page that bring LinkedIn in.
+export type FallbackWhy = Extract<CareersState, "empty" | "no_list" | "failed">;
+
 // Whether a careers page in this state needs LinkedIn beside it.
-export const needsFallback = (state: CareersState): boolean => state === "empty" || state === "no_list" || state === "failed";
+export const needsFallback = (state: CareersState): state is FallbackWhy => state === "empty" || state === "no_list" || state === "failed";
 
 export function chooseSource(careers: CareersState, linkedinOn: boolean): SourceChoice {
   return { why: careers, linkedin: linkedinOn && needsFallback(careers) };

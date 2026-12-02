@@ -31,6 +31,13 @@ export type ReadHow = {
   // Why the list may be longer than what was read: the page says it lists more, or the page budget ran out (`partial`);
   // or it listed a round number of jobs with no stated total (`round`).
   capped?: "partial" | "round" | null;
+  // What the job pages added to the list (fill.ts): pages opened, postings that gained their text, postings that
+  // gained a place, and worth-a-look postings left for later.
+  filled?: { tried: number; text: number; place: number; skipped: number };
+  // Set when the careers page gave nothing and LinkedIn was read in its place (source_choice.ts): why, what the page
+  // said when it failed (null when it loaded and listed nothing), how many postings LinkedIn gave, and what LinkedIn
+  // said when it failed.
+  linkedin?: { why: "empty" | "no_list" | "failed"; careers: string | null; found: number; error: string | null };
 };
 
 export type ReadOptions = {

@@ -1,0 +1,64 @@
+// The step after a careers page's list: for the postings worth a look, open the job's own page and take its text, its
+// place and its date, because the list gives only a title and a link. Without it a stored company job is judged by the
+// place filter and the score on nothing, and the two can disagree.
+//
+// "Worth a look" is the first filter, the title gate: a job whose title the gate sets aside is not fetched, so a page
+// of 300 jobs costs the few pages that matter. A job already stored with its text is not fetched again. A read stops
+// taking new pages at its budget, and the job is stored as the list gave it; the text step after the check takes it up.
+import type { JobInput } from "../db/index.ts";
+import type { PostingFacts } from "./posting_page.ts";
+
+export type PostingFill = PostingFacts & { text: string | null };
+
+export const FILL_MAX = 60;
+export const FILL_CONCURRENCY = 4;
+export const FILL_BUDGET_MS = 120_000;
+
+export type FillOptions = {
+  worth(title: string): boolean;
+  // Whether the job is already stored with its text.
+  known(posting: JobInput): boolean;
+  // The job's own page. Null when it cannot be read, which leaves the job as the list gave it.
+  read(url: string): Promise<PostingFill | null>;
+  now?: () => number;
+};
+
+// `tried`: pages opened. `text`: postings that gained their text. `place`: postings that gained a place the list did
+// not give. `skipped`: worth a look but left for the text step, for the cap or the budget.
+export type FillReport = { tried: number; text: number; place: number; skipped: number };
+
+export async function fillPostings(
+  postings: readonly JobInput[],
+  { worth, known, read, now = Date.now }: FillOptions,
+): Promise<{ postings: JobInput[]; report: FillReport }> {
+  const out = [...postings];
+  const wanted = out.flatMap((p, i) => (!p.description && worth(p.title) && !known(p) ? [i] : []));
+  const report: FillReport = { tried: 0, text: 0, place: 0, skipped: Math.max(0, wanted.length - FILL_MAX) };
+  const queue = wanted.slice(0, FILL_MAX);
+  const deadline = now() + FILL_BUDGET_MS;
+
+  async function worker(): Promise<void> {
+    for (let i = queue.shift(); i !== undefined; i = queue.shift()) {
+      if (now() > deadline) {
+        report.skipped += 1 + queue.length;
+        queue.length = 0;
+        return;
+      }
+      report.tried++;
+      const posting = out[i]!;
+      const got = await read(posting.url).catch(() => null);
+      if (!got) continue;
+      const place = !posting.location && got.location;
+      if (got.text) report.text++;
+      if (place) report.place++;
+      out[i] = {
+        ...posting,
+        ...(got.text && { description: got.text, descriptionSource: "page" as const }),
+        ...(place && { location: got.location }),
+        ...(!posting.postedAt && got.postedAt && { postedAt: got.postedAt }),
+      };
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(FILL_CONCURRENCY, queue.length) }, worker));
+  return { postings: out, report };
+}

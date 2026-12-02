@@ -2,11 +2,14 @@
 // first time and remembers that in the DB; every refresh reads it that way,
 // and a refresh that needs attention runs discovery again from the start URL.
 import type { Company } from "../companies.ts";
-import { getCompanySource, setCompanySource, setReadRung, type CompanySource, type JobInput, type Store } from "../db/index.ts";
+import { certainKey } from "../dedup.ts";
+import { getCompanySource, getJob, setCompanySource, setReadRung, type CompanySource, type JobInput, type Store } from "../db/index.ts";
+import { fillPostings, type PostingFill } from "../fetch/fill.ts";
 import type { ListRead } from "../fetch/list.ts";
 import type { Outcome, RobotsOverride, Rung } from "../fetch/ladder.ts";
 import type { ReadHow } from "../fetch/read.ts";
 import type { Source, SourceResult, Window } from "../refresh.ts";
+import { chooseSource, needsFallback, type CareersState } from "../source_choice.ts";
 import type { SourceMethod } from "./ats.ts";
 import { nameDoubt, nextStep, sameMethod, type DiscoverStart, type Discovery, type TrailStep } from "./discover.ts";
 
@@ -17,6 +20,14 @@ export type CompanyDeps = {
   readReader(method: Extract<SourceMethod, { kind: "reader" }>, window: Window): Promise<SourceResult>;
   // Reads a job list page by page through the ladder, starting at the rung that worked last time (null: the cheapest).
   readList(url: string, robotsOverride: RobotsOverride | null, start: Rung | null): Promise<ListRead>;
+  // The first filter on a list's postings: whether a title is worth opening the job's own page for (the title gate).
+  // Left out, no job page is opened.
+  worth?(title: string): boolean;
+  // Reads one job's own page: its text, place and date. Null when it cannot be read.
+  readPosting?(url: string, robotsOverride: RobotsOverride | null): Promise<PostingFill | null>;
+  // The company's jobs on LinkedIn in the person's places, read when the careers page gives nothing. Left out when
+  // LinkedIn is off or not installed, and then the careers page is the only source.
+  readLinkedIn?(company: string, window: Window): Promise<SourceResult>;
 };
 
 export const sourceName = (company: string) => `company:${company}`;
@@ -75,7 +86,8 @@ export function followedSource(store: Store, company: Pick<Company, "name" | "ca
     return !previous || !sameMethod(previous, d.method);
   }
 
-  async function read({ method, trail, rung }: CompanySource, window: Window): Promise<SourceResult> {
+  // The careers page's own jobs, as a source result.
+  async function readCareers({ method, trail, rung }: CompanySource, window: Window): Promise<SourceResult> {
     switch (method.kind) {
       case "reader": {
         const how = readerHow(method.vendor);
@@ -89,11 +101,47 @@ export function followedSource(store: Store, company: Pick<Company, "name" | "ca
         const listed = await deps.readList(method.url, company.robotsOverride, rung);
         // The rung that held the list is where the next read starts.
         if (listed.found && listed.found !== rung) setReadRung(store, company.name, listed.found);
-        return listPostings(name, company.name, listed);
+        const result = listPostings(name, company.name, listed);
+        return result.kind === "ok" ? fill(result) : result;
       }
       case "none":
         return { kind: "error", message: nextStep(company.name, { method, trail }) };
     }
+  }
+
+  // A list gives a title and a link. For the postings worth a look, the job's own page gives the text, the place and
+  // the date, so the filters and the score judge the job on what it says. A job already stored with its text is left.
+  async function fill(result: Extract<SourceResult, { kind: "ok" }>): Promise<SourceResult> {
+    const { worth, readPosting } = deps;
+    if (!worth || !readPosting || result.postings.length === 0) return result;
+    const stored = (p: JobInput) => !!getJob(store, p.vendorKey ?? certainKey(p))?.description;
+    const { postings, report } = await fillPostings(result.postings, {
+      worth, known: stored, read: (url) => readPosting(url, company.robotsOverride),
+    });
+    return { ...result, postings, ...(result.how && { how: { ...result.how, filled: report } }) };
+  }
+
+  // What the read says of the careers page, for the rule that picks the source.
+  function careersState(method: CompanySource["method"], result: SourceResult): CareersState {
+    if (method.kind === "none") return "no_list";
+    if (result.kind === "error") return "failed";
+    return (result.read ?? result.postings.length) === 0 ? "empty" : "listed";
+  }
+
+  // The careers page is the first source. When it cannot be listed or lists nothing, and LinkedIn may be read, the
+  // company's LinkedIn jobs are read in its place and the run says so. `read: 0` keeps the count of what the page
+  // listed true, so the company still shows as a page that gave nothing.
+  async function read(source: CompanySource, window: Window): Promise<SourceResult> {
+    const result = await readCareers(source, window);
+    const state = careersState(source.method, result);
+    if (!deps.readLinkedIn || !chooseSource(state, true).linkedin || !needsFallback(state)) return result;
+    const careers = result.kind === "error" ? result.message : null;
+    const how: ReadHow = result.how ?? { start: "plain", remembered: false, steps: [] };
+    const instead = await deps.readLinkedIn(company.name, window).catch((err): SourceResult => ({ kind: "error", message: err instanceof Error ? err.message : String(err) }));
+    const said = (found: number, error: string | null): ReadHow => ({ ...how, linkedin: { why: state, careers, found, error } });
+    if (instead.kind === "error") return { ...result, how: said(0, instead.message) };
+    if (instead.postings.length === 0) return { ...result, how: said(0, null) };
+    return { kind: "ok", postings: instead.postings, read: 0, warnings: instead.warnings, how: said(instead.postings.length, null) };
   }
 
   return {
