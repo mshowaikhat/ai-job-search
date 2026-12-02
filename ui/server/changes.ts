@@ -95,7 +95,8 @@ export function effectOfSave(store: Store, prefs: Preferences, next: Preferences
 
 // What a change is, for the page to word in its own language.
 export type What =
-  // Set aside by a new rule: titles with a word, a company, a place.
+  // Set aside by a new rule: titles with a word, a company, a place. A place the user listed as one of theirs is
+  // set aside by taking it off that list instead, so the list and the rules never say opposite things.
   | { kind: "title"; term: string }
   | { kind: "company"; name: string }
   | { kind: "place"; place: string }
@@ -155,6 +156,12 @@ function placeOf(location: string | null): string | null {
   return named.has("remote") || (named.size === 0 && inSaudiArabia(first)) ? null : first;
 }
 
+// Whether two place texts name the same place: the same known city or region in either script, or the same words.
+function samePlaceName(a: string, b: string): boolean {
+  const named = places(b);
+  return nameKey(a) === nameKey(b) || [...places(a)].some((p) => p !== "remote" && named.has(p));
+}
+
 // Each fixed choice as the list that holds it; an empty list means every value.
 const chosen = <T extends string>(list: readonly T[], all: readonly T[]): T[] => (list.length ? [...list] : [...all]);
 const without = <T extends string>(list: readonly T[], all: readonly T[], value: T): T[] => chosen(list, all).filter((v) => v !== value);
@@ -171,7 +178,13 @@ function asideChanges(job: InboxEntry, prefs: Preferences): { what: What; apply:
   for (const term of titleWords(job.title, prefs)) rule("title", term, { kind: "title", term });
   if (job.company) rule("company", job.company, { kind: "company", name: job.company });
   const place = placeOf(job.location);
-  if (place && workModeOf(job) !== "remote") rule("location", place, { kind: "place", place });
+  if (place && workModeOf(job) !== "remote") {
+    const allowed = prefs.locations.allowed;
+    const mine = allowed.filter((want) => samePlaceName(want, place));
+    if (mine.length === 0) rule("location", place, { kind: "place", place });
+    // Their only place cannot be taken off: an empty list means anywhere.
+    else if (mine.length < allowed.length) out.push({ what: { kind: "place", place }, apply: { filters: { places: allowed.filter((want) => !mine.includes(want)) } } });
+  }
   const stage = stageOf(job.title)?.stage;
   if (stage && chosen(prefs.experience, EXPERIENCE_LEVELS).length > 1) {
     out.push({ what: { kind: "stage", stage, on: false }, apply: { filters: { experience: without(prefs.experience, EXPERIENCE_LEVELS, stage) } } });

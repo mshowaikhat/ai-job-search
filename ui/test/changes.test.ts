@@ -97,17 +97,34 @@ test("a job in the list is offered changes drawn from it, and each does to the l
     [{ kind: "company", name: "Example Co" }, 2],
     [{ kind: "place", place: "Riyadh" }, 5],
   ]);
+  // A word and a company become rules. Riyadh is one of the user's own places, so it is taken off that list instead.
+  expect(offered.options.map((o) => o.apply)).toEqual([{ rule: { title: ["Marketing"] } }, { rule: { company: ["Example Co"] } }, { filters: { places: ["Jeddah"] } }]);
   const before = await first.counts();
   for (const option of offered.options) {
     const after = await first.make(option, marketing);
     expect(after).toEqual(option.effect.after);
     expect(after.setAside - before.setAside).toBe(option.effect.aside);
     expect(option.effect.back).toBe(0);
-    // Undo, as the page does it: the rule just made is deleted, and the list is as it was.
-    const made = (await first.call<Rule[]>("/rules")).body.find((r) => r.state === "approved")!;
-    await first.call(`/rules/${made.id}`, "PATCH", { state: "rejected" });
+    // Undo, as the page does it: the rule just made is deleted, or the list is put back; the jobs are where they were.
+    if ("rule" in option.apply) {
+      const made = (await first.call<Rule[]>("/rules")).body.find((r) => r.state === "approved")!;
+      await first.call(`/rules/${made.id}`, "PATCH", { state: "rejected" });
+    } else {
+      await first.call("/settings", "PUT", { filters: { places: PREFS.locations.allowed } });
+    }
     expect(await first.counts()).toEqual(before);
   }
+});
+
+test("a place is offered as a rule only when it is not one of the user's own, and never when it is their only one", async () => {
+  // Anywhere: no list to take the place off, so it becomes a rule.
+  const anywhere = setup(JOBS, { ...PREFS, locations: { allowed: [] } });
+  const open = (await anywhere.options(await anywhere.idOf("Marketing Data Analyst"))).options.find((o) => o.what.kind === "place")!;
+  expect(open.apply).toEqual({ rule: { location: ["Riyadh"] } });
+  expect(await anywhere.make(open)).toEqual(open.effect.after);
+  // The only place they look in: taking it off would mean anywhere, so it is not offered.
+  const only = setup(JOBS, { ...PREFS, locations: { allowed: ["الرياض"] } });
+  expect((await only.options(await only.idOf("Marketing Data Analyst"))).options.some((o) => o.what.kind === "place")).toBe(false);
 });
 
 test("a job that states its level, type or way of working is offered that choice, and never the last one left", async () => {
