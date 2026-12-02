@@ -47,7 +47,8 @@ test("the answers become preferences and follows the app accepts, and a second r
     experience: ["intern", "entry"], workModes: ["onsite", "hybrid"], employmentTypes: ["full_time", "internship", "coop"],
     locations: { allowed: ["Riyadh", "Eastern Province"] }, salaryMin: { amount: 8000, currency: "SAR", period: "month" },
     excludeTitleTerms: ["sales", "marketing"], linkedin: { enabled: true, followedCompanies: true }, browser: { maxRung: "headless", browseExtension: false },
-    schedule: { cadence: "weekdays", time: "18:00", notify: true }, scoring: { runtime: "claude", model: "sonnet", effort: "medium" },
+    schedule: { enabled: true, cadence: "weekdays", time: "18:00", notify: true },
+    scoring: { runtime: "claude", model: "sonnet", effort: "medium", auto: true, perCheck: 24 },
   });
   const companies = loadCompanies(ws.companies, "followed");
   expect(companies.ok && companies.companies.map((c) => c.name)).toEqual(["stc", "Tabby"]);
@@ -101,20 +102,21 @@ test("an answer the app would reject writes nothing, and a key no answer names i
   const ok = await apply(repo, { schedule: "off", roles: ["Accountant"] }, { system: false });
   expect(ok.problems).toEqual([]);
   expect(JSON.parse(readFileSync(prefsPath, "utf8"))).toEqual({
-    schedule: { cadence: "daily", time: "07:00", notify: false, pausedUntil: "2099-01-01" }, roles: ["Accountant"],
+    schedule: { cadence: "daily", time: "07:00", notify: false, pausedUntil: "2099-01-01", enabled: false }, roles: ["Accountant"],
   });
   expect(ok.done).toContain("Would remove the automatic checks (skipped: --no-system).");
 });
 
-test("scoring after checks is written when the parser takes it, else kept in the marker", async () => {
-  const r = await apply(repo, { scoring: { runtime: "opencode", model: "x/y", effort: null }, scheduledScoring: { auto: false } }, { system: false });
-  expect(r.problems).toEqual([]);
-  const raw = JSON.parse(readFileSync(join(repo, "profile", "preferences.json"), "utf8")) as { scoring: Record<string, unknown> };
-  const pending = readMarker(join(repo, "profile", "setup.json"))!.pending;
-  if ("auto" in raw.scoring) {
-    expect(raw.scoring.auto).toBe(false);
-    expect(pending).toBeUndefined();
-  } else expect(pending).toEqual({ scheduledScoring: { auto: false } });
+test("scoring after checks waits for an AI to be chosen, then is written with it", async () => {
+  const early = await apply(repo, { scoring: null, scheduledScoring: { auto: false } }, { system: false });
+  expect(early.done).toContain("Your answer on scoring after each check applies once you choose an AI for scoring.");
+  expect(readMarker(join(repo, "profile", "setup.json"))!.pending).toEqual({ scheduledScoring: { auto: false } });
+
+  const later = await apply(repo, { scoring: { runtime: "opencode", model: "x/y", effort: null } }, { system: false });
+  expect(later.problems).toEqual([]);
+  const prefs = loadPreferences(workspace(repo).prefs);
+  expect(prefs.ok && prefs.prefs.scoring).toEqual({ runtime: "opencode", model: "x/y", effort: null, auto: false });
+  expect(readMarker(join(repo, "profile", "setup.json"))!.pending).toBeUndefined();
 });
 
 const git = (...args: string[]) => spawnSync("git", args, { cwd: repo, encoding: "utf8", windowsHide: true });

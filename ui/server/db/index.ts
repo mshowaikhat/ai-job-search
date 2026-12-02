@@ -17,7 +17,7 @@ import type { Method } from "../discover/ats.ts";
 import type { TrailStep } from "../discover/discover.ts";
 import type { SeenPosting } from "../suggest.ts";
 import type { Runtime } from "../scoring/runtimes.ts";
-import type { Band, Lang, Usage } from "../scoring/score.ts";
+import { fitOf, type Band, type FailReason, type Fit, type Lang, type Usage, type Verdict, type Verdicts } from "../scoring/score.ts";
 import {
   applyRules, NEW_RULE_STRENGTH, penalties, type Proposal, type Rule, type RuleMatch, type RuleState, type SkipEvidence, type Strength,
 } from "../less.ts";
@@ -575,19 +575,24 @@ export interface InboxJob {
   summary: string | null;
   fresh: boolean;
   seen: boolean;
-  score: { score: number; band: Band; reasons: string[]; gaps: string[] } | null;
+  // `band` is the Inbox's three bands; `fit` is upstream /rank's five. `verdicts` is null for a job scored before they
+  // were stored.
+  score: { score: number; band: Band; fit: Fit; reasons: string[]; gaps: string[]; verdicts: Verdicts | null } | null;
   labels: Label[];
 }
 
-// Where an Inbox job is listed. main: on target or maybe, and anything scored 55 or more. lower: scored 30 to 54.
-// set_aside: off target, scored under 30, or hidden by a hard filter. Nothing is deleted: set-aside jobs stay
+// Where an Inbox job is listed. main: on target or maybe while unscored, and a Strong, Good or Moderate score (45 and
+// up). lower: a Weak score (30 to 44). set_aside: off target, a Poor score (under 30), a location or language FAIL, or
+// hidden by a hard filter. Nothing is deleted: set-aside jobs stay
 // reachable, each with its reason.
 export const INBOX_GROUPS = ["main", "lower", "set_aside"] as const;
 export type InboxGroup = (typeof INBOX_GROUPS)[number];
 export type SetAside =
   | { kind: "filter"; filters: FilterName[] }
   | { kind: "low_score"; score: number }
-  | { kind: "off_target"; why: Why };
+  | { kind: "off_target"; why: Why }
+  // The AI's gate failed: the posting needs a move or a language the profile does not have. `note` quotes it.
+  | { kind: "veto"; gates: ("location" | "language")[]; note: string | null };
 
 // The state of a job's posting text. ready: stored (`source` says from where). waiting: the next enrich step fetches
 // it. not_fetched: set aside, so never fetched. gone, blocked, failed, empty: the last fetch's outcome.
@@ -609,20 +614,25 @@ export interface InboxEntry extends InboxJob {
 export type InboxGroups = { [G in InboxGroup as G extends "set_aside" ? "setAside" : G]: InboxEntry[] };
 export type InboxDetail = InboxEntry & { description: string | null };
 
-export const MAIN_SCORE = 55;
-export const LOWER_SCORE = 30;
+// Each fit band's group, as upstream /rank reads its bands: Strong, Good and Moderate are worth a look, Weak is
+// "probably skip", Poor is "skip".
+export const FIT_GROUP: Record<Fit, InboxGroup> = { strong: "main", good: "main", moderate: "main", weak: "lower", poor: "set_aside" };
 
-// The group of one job, by the rule above. A hard filter wins over everything, a score over the title's tier. The
-// score is the AI's own: "Less of this" rules lower a job's place in its group, never move it out.
-export function inboxGroup({ failed, score, tier, why }: { failed: readonly FilterName[]; score: number | null; tier: Tier; why: Why }): {
-  group: InboxGroup;
-  setAside: SetAside | null;
-} {
+// The group of one job, by the rule above. A hard filter wins over everything, then a FAIL from the AI's location or
+// language gate, then the score's band, then the title's tier. The score is the AI's own: "Less of this" rules lower
+// a job's place in its group, never move it out.
+export function inboxGroup({ failed, score, tier, why, verdicts = null }: {
+  failed: readonly FilterName[]; score: number | null; tier: Tier; why: Why; verdicts?: Verdicts | null;
+}): { group: InboxGroup; setAside: SetAside | null } {
   if (failed.length) return { group: "set_aside", setAside: { kind: "filter", filters: [...failed] } };
-  if (score !== null && score >= MAIN_SCORE) return { group: "main", setAside: null };
-  if (score !== null && score < LOWER_SCORE) return { group: "set_aside", setAside: { kind: "low_score", score } };
+  const vetoed = verdicts ? (["location", "language"] as const).filter((g) => verdicts[g] === "FAIL") : [];
+  if (vetoed.length) return { group: "set_aside", setAside: { kind: "veto", gates: vetoed, note: verdicts!.languageNote } };
+  if (score !== null) {
+    const group = FIT_GROUP[fitOf(score)];
+    return { group, setAside: group === "set_aside" ? { kind: "low_score", score } : null };
+  }
   if (tier === "off_target") return { group: "set_aside", setAside: { kind: "off_target", why } };
-  return { group: score === null ? "main" : "lower", setAside: null };
+  return { group: "main", setAside: null };
 }
 
 // Every new job not merged into another, the set-aside ones included. The list leaves each posting's text out.
@@ -630,12 +640,13 @@ const inboxSql = (description: "j.description" | "NULL") => `
   SELECT j.id, j.title, c.name AS company, j.location, j.remote, j.posted_at AS postedAt, j.first_seen AS firstSeen, j.url,
     j.salary_text AS salaryText, j.salary_min AS salaryMin, j.salary_max AS salaryMax, j.salary_currency AS salaryCurrency,
     j.salary_period AS salaryPeriod, j.employment_type AS employmentType, j.summary, ${description} AS description,
-    j.work_mode AS workMode, j.description IS NOT NULL AS hasText, j.description_source AS textSource, j.description_at AS textAt,
+    j.work_mode AS workMode, length(trim(coalesce(j.description, ''))) >= ${MIN_POSTING_CHARS} AS hasText, j.description_source AS textSource, j.description_at AS textAt,
     e.state AS fetchState,
     CASE WHEN EXISTS (SELECT 1 FROM inbox_mark) THEN j.first_seen > (SELECT seen_through FROM inbox_mark)
       ELSE j.first_seen >= coalesce((SELECT max(r.started_at) FROM source_runs r WHERE r.source = j.source AND r.finished_at IS NOT NULL), '') END AS fresh,
     EXISTS (SELECT 1 FROM job_seen v WHERE v.job_id = j.id) AS seen,
     x.score, x.ai_score AS aiScore, x.band, x.reasons, x.gaps,
+    sv.location AS locationVerdict, sv.language AS languageGate, sv.language_note AS languageNote, sv.deadline,
     coalesce(rel.tier, 'maybe') AS tier, coalesce(rel.why_code, 'no_roles') AS whyCode, rel.why_term AS whyTerm,
     (SELECT json_group_array(f.name) FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'label') AS labels,
     (SELECT json_group_array(f.name) FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed') AS failed
@@ -643,6 +654,7 @@ const inboxSql = (description: "j.description" | "NULL") => `
   JOIN job_status s ON s.job_id = j.id
   LEFT JOIN companies c ON c.id = j.company_id
   LEFT JOIN job_scores x ON x.job_id = j.id
+  LEFT JOIN score_verdicts sv ON sv.job_id = j.id
   LEFT JOIN job_relevance rel ON rel.job_id = j.id
   LEFT JOIN job_enrich e ON e.job_id = j.id
   WHERE s.status = 'new'
@@ -654,15 +666,20 @@ type InboxRow = Omit<InboxJob, "remote" | "fresh" | "seen" | "score" | "labels" 
   remote: number | null; fresh: number; seen: number; score: number | null; aiScore: number | null; band: Band | null; reasons: string | null; gaps: string | null;
   tier: Tier; whyCode: WhyCode; whyTerm: string | null; labels: string; failed: string;
   salaryMin: number | null; salaryMax: number | null; salaryCurrency: string | null; salaryPeriod: Period | null;
+  locationVerdict: Verdict | null; languageGate: Verdict | null; languageNote: string | null; deadline: string | null;
 };
 
 type Merged = { into: string; id: string; source: string; url: string; location: string | null; kind: MergeKind };
 
 function inboxEntry(row: InboxRow, merged: readonly Merged[]): InboxDetail {
-  const { remote, fresh, seen, score, aiScore, band, reasons, gaps, labels, failed, tier, whyCode, whyTerm, hasText, textSource, textAt, fetchState, ...rest } = row;
+  const {
+    remote, fresh, seen, score, aiScore, band, reasons, gaps, labels, failed, tier, whyCode, whyTerm, hasText, textSource, textAt, fetchState,
+    locationVerdict, languageGate, languageNote, deadline, ...rest
+  } = row;
   const { salaryMin, salaryMax, salaryCurrency, salaryPeriod, ...job } = rest;
   const why: Why = { code: whyCode, term: whyTerm };
-  const { group, setAside } = inboxGroup({ failed: JSON.parse(failed) as FilterName[], score: aiScore, tier, why });
+  const verdicts: Verdicts | null = locationVerdict && languageGate ? { location: locationVerdict, language: languageGate, languageNote, deadline } : null;
+  const { group, setAside } = inboxGroup({ failed: JSON.parse(failed) as FilterName[], score: aiScore, tier, why, verdicts });
   const state: TextState = hasText ? "ready" : (fetchState ?? (group === "set_aside" ? "not_fetched" : "waiting"));
   const mine = merged.filter((m) => m.into === row.id);
   return {
@@ -671,7 +688,9 @@ function inboxEntry(row: InboxRow, merged: readonly Merged[]): InboxDetail {
     remote: remote === null ? null : remote === 1,
     fresh: fresh === 1,
     seen: seen === 1,
-    score: score === null ? null : { score, band: band!, reasons: JSON.parse(reasons!) as string[], gaps: JSON.parse(gaps!) as string[] },
+    score: score === null ? null : {
+      score, band: band!, fit: fitOf(score), reasons: JSON.parse(reasons!) as string[], gaps: JSON.parse(gaps!) as string[], verdicts,
+    },
     labels: JSON.parse(labels) as Label[],
     group,
     tier,
@@ -753,7 +772,8 @@ export function inboxCount(store: Store): number {
 
 // Jobs whose posting text the enrich step fetches next: listed in the Inbox's main or lower group, with no text, and
 // not given up on (a closed posting, or a failure tried `maxTries` times). On target first, then the newest.
-export function textQueue(store: Store, { maxTries = 3 } = {}): Pick<Job, "id" | "source" | "url" | "portalId" | "title">[] {
+export const TEXT_TRIES = 3;
+export function textQueue(store: Store, { maxTries = TEXT_TRIES } = {}): Pick<Job, "id" | "source" | "url" | "portalId" | "title">[] {
   const tries = new Map(
     store.db.query<{ id: string; state: string; tries: number }, []>("SELECT job_id AS id, state, tries FROM job_enrich").all().map((r) => [r.id, r]),
   );
@@ -770,10 +790,14 @@ export function textQueue(store: Store, { maxTries = 3 } = {}): Pick<Job, "id" |
     });
 }
 
-// Stores a fetched posting text. A job that already has text keeps it.
+// Stores a fetched posting text. A job that already has enough text to score keeps it; a list's short excerpt gives
+// way to the full posting.
 export function saveText({ db }: Store, id: string, text: string, source: Exclude<DescriptionSource, "list">): void {
   db.transaction(() => {
-    db.query("UPDATE jobs SET description = ?, description_source = ?, description_at = ? WHERE id = ? AND description IS NULL").run(text, source, now(), id);
+    db.query(
+      `UPDATE jobs SET description = ?, description_source = ?, description_at = ?
+       WHERE id = ? AND length(trim(coalesce(description, ''))) < ${MIN_POSTING_CHARS}`,
+    ).run(text, source, now(), id);
     db.query("DELETE FROM job_enrich WHERE job_id = ?").run(id);
   })();
 }
@@ -931,15 +955,17 @@ export interface NewScore {
   aiScore: number;
   reasons: readonly string[];
   gaps: readonly string[];
-  summary: string;
+  // Null keeps the job's summary as it is: /rank writes none.
+  summary: string | null;
   lang: Lang;
   guard: string;
+  verdicts?: Verdicts;
 }
 // score is aiScore lowered by the "Less of this" rules that apply now.
-export type JobScore = Omit<NewScore, "summary"> & { score: number; band: Band; runId: number; scoredAt: string };
+export type JobScore = Omit<NewScore, "summary" | "verdicts"> & { score: number; band: Band; runId: number; scoredAt: string; verdicts: Verdicts | null };
 
-// Writes a run's scores and each job's summary, all or none, each score lowered by the rules that apply now. Never
-// touches a title.
+// Writes scores, each job's summary and verdicts, all or none, each score lowered by the rules that apply now, and
+// ends each job's failed tries. Never touches a title.
 export function saveScores(store: Store, runId: number, scores: readonly NewScore[]): void {
   const { db } = store;
   const at = now();
@@ -954,35 +980,131 @@ export function saveScores(store: Store, runId: number, scores: readonly NewScor
            reasons = excluded.reasons, gaps = excluded.gaps, guard = excluded.guard, summary_lang = excluded.summary_lang,
            scored_at = excluded.scored_at`,
       ).run(s.jobId, runId, s.aiScore, applyRules(s.aiScore, penalties(rules, job)), JSON.stringify(s.reasons), JSON.stringify(s.gaps), s.guard, s.lang, at);
-      db.query("UPDATE jobs SET summary = ? WHERE id = ?").run(s.summary, s.jobId);
+      db.query("UPDATE jobs SET summary = coalesce(?, summary) WHERE id = ?").run(s.summary, s.jobId);
+      db.query("DELETE FROM score_attempts WHERE job_id = ?").run(s.jobId);
+      const v = s.verdicts;
+      if (!v) continue;
+      db.query(
+        `INSERT INTO score_verdicts (job_id, location, language, language_note, deadline) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (job_id) DO UPDATE SET location = excluded.location, language = excluded.language,
+           language_note = excluded.language_note, deadline = excluded.deadline`,
+      ).run(s.jobId, v.location, v.language, v.languageNote, v.deadline);
     }
   })();
 }
 
 export function getScore({ db }: Store, id: string): JobScore | null {
-  type Row = Omit<JobScore, "reasons" | "gaps"> & { reasons: string; gaps: string };
+  type Row = Omit<JobScore, "reasons" | "gaps" | "verdicts"> & { reasons: string; gaps: string } & {
+    location: Verdict | null; language: Verdict | null; languageNote: string | null; deadline: string | null;
+  };
   const row = db
     .query<Row, [string]>(
-      `SELECT job_id AS jobId, run_id AS runId, ai_score AS aiScore, score, band, reasons, gaps, guard, summary_lang AS lang,
-         scored_at AS scoredAt FROM job_scores WHERE job_id = ?`,
+      `SELECT x.job_id AS jobId, x.run_id AS runId, x.ai_score AS aiScore, x.score, x.band, x.reasons, x.gaps, x.guard,
+         x.summary_lang AS lang, x.scored_at AS scoredAt, v.location, v.language, v.language_note AS languageNote, v.deadline
+       FROM job_scores x LEFT JOIN score_verdicts v ON v.job_id = x.job_id WHERE x.job_id = ?`,
     )
     .get(id);
-  return row && { ...row, reasons: JSON.parse(row.reasons) as string[], gaps: JSON.parse(row.gaps) as string[] };
+  if (!row) return null;
+  const { location, language, languageNote, deadline, ...score } = row;
+  return {
+    ...score, reasons: JSON.parse(row.reasons) as string[], gaps: JSON.parse(row.gaps) as string[],
+    verdicts: location && language ? { location, language, languageNote, deadline } : null,
+  };
 }
 
-// Jobs waiting for a score: new, not hidden by a filter, not set aside by the title gate, not merged into another,
-// never scored. On target first, then oldest first.
-export function unscoredJobs(store: Store): Job[] {
+// Scoring's queue. A job takes part while it is new, passed the filters, is not merged into another and has no score.
+// Of those, a job whose relevance tier is off_target is left to the user, and one whose stored posting text is shorter
+// than MIN_POSTING_CHARS waits for text: scoring never works from a title. The rest are queued, on_target before
+// maybe, then newest first, less any whose tries have failed for good.
+export const MIN_POSTING_CHARS = 400;
+const TAKES_PART = `s.status = 'new'
+  AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed')
+  AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id)
+  AND NOT EXISTS (SELECT 1 FROM job_scores x WHERE x.job_id = j.id)`;
+const HAS_TEXT = `length(trim(coalesce(j.description, ''))) >= ${MIN_POSTING_CHARS}`;
+const NOT_FAILED = "NOT EXISTS (SELECT 1 FROM score_attempts a WHERE a.job_id = j.id AND a.failed = 1)";
+
+// Off-target titles are left to the user; a job with no relevance row yet counts as maybe.
+const NOT_OFF_TARGET = "coalesce((SELECT r.tier FROM job_relevance r WHERE r.job_id = j.id), 'maybe') <> 'off_target'";
+const TIER_ORDER = "CASE coalesce((SELECT r.tier FROM job_relevance r WHERE r.job_id = j.id), 'maybe') WHEN 'on_target' THEN 0 ELSE 1 END";
+// The enrich step still means to fetch it: no outcome stored, or a failure it tries again (textQueue's rule).
+const TEXT_COMING = `NOT EXISTS (SELECT 1 FROM job_enrich e WHERE e.job_id = j.id AND (e.state <> 'failed' OR e.tries >= ${TEXT_TRIES}))`;
+
+export function scoringQueue(store: Store): Job[] {
   return store.db
     .query<{ id: string }, []>(
-      `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id LEFT JOIN job_relevance r ON r.job_id = j.id
-       WHERE s.status = 'new'
-         AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed')
-         AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id)
-         AND NOT EXISTS (SELECT 1 FROM job_scores x WHERE x.job_id = j.id)
-         AND coalesce(r.tier, 'maybe') <> 'off_target'
-       ORDER BY coalesce(r.tier, 'maybe') = 'maybe', j.first_seen, j.id`,
+      `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id
+       WHERE ${TAKES_PART} AND ${HAS_TEXT} AND ${NOT_FAILED} AND ${NOT_OFF_TARGET}
+       ORDER BY ${TIER_ORDER}, coalesce(j.posted_at, j.first_seen) DESC, j.id`,
     )
+    .all()
+    .map(({ id }) => getJob(store, id)!);
+}
+
+// Queued jobs whose posting text the enrich step has yet to fetch. A job whose fetch gave up is not waiting: it is
+// "couldn't read", and "Score now" on it says so.
+export function waitingForText(store: Store): string[] {
+  return store.db
+    .query<{ id: string }, []>(
+      `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id
+       WHERE ${TAKES_PART} AND NOT (${HAS_TEXT}) AND ${NOT_FAILED} AND ${NOT_OFF_TARGET} AND ${TEXT_COMING} ORDER BY j.id`,
+    )
+    .all()
+    .map(({ id }) => id);
+}
+
+export type ScoreAttempt = { jobId: string; attempts: number; reason: FailReason; detail: string | null; failed: boolean };
+
+export function scoreAttempts({ db }: Store): ScoreAttempt[] {
+  return db
+    .query<Omit<ScoreAttempt, "failed"> & { failed: number }, []>(
+      "SELECT job_id AS jobId, attempts, reason, detail, failed FROM score_attempts ORDER BY job_id",
+    )
+    .all()
+    .map((a) => ({ ...a, failed: a.failed === 1 }));
+}
+
+// Counts one try at a job that gave no score. At `limit` tries, or with `final`, the job has failed for good. Returns
+// whether it has.
+export function recordAttempt({ db }: Store, jobId: string, reason: FailReason, detail: string | null, { limit, final = false }: { limit: number; final?: boolean }): boolean {
+  const { attempts } = db
+    .query<{ attempts: number }, [string, string, string | null, string, string]>(
+      `INSERT INTO score_attempts (job_id, attempts, reason, detail, failed, updated_at) VALUES (?, 1, ?, ?, 0, ?)
+       ON CONFLICT (job_id) DO UPDATE SET attempts = attempts + 1, reason = excluded.reason, detail = excluded.detail,
+         updated_at = ? RETURNING attempts`,
+    )
+    .get(jobId, reason, detail?.slice(0, 200) ?? null, now(), now())!;
+  const failed = final || attempts >= limit;
+  if (failed) db.query("UPDATE score_attempts SET failed = 1 WHERE job_id = ?").run(jobId);
+  return failed;
+}
+
+// The user asked for these jobs again: their failed tries no longer count.
+export function clearAttempts({ db }: Store, ids: readonly string[]): void {
+  const del = db.query("DELETE FROM score_attempts WHERE job_id = ?");
+  for (const id of ids) del.run(id);
+}
+
+// Whether a job takes part in scoring at all (see scoringQueue), whatever its tier, text or tries.
+export function takesPart({ db }: Store, id: string): boolean {
+  return db.query(`SELECT 1 FROM jobs j JOIN job_status s ON s.job_id = j.id WHERE j.id = ? AND ${TAKES_PART}`).get(id) !== null;
+}
+
+// Every job with a stored score that is still new: the ones /rank in the terminal may have scored again.
+export function scoredJobs(store: Store): Job[] {
+  return store.db
+    .query<{ id: string }, []>(
+      `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id JOIN job_scores x ON x.job_id = j.id WHERE s.status = 'new' ORDER BY j.id`,
+    )
+    .all()
+    .map(({ id }) => getJob(store, id)!);
+}
+
+// Every job that takes part in scoring and has no score, whatever its tier, text or tries: the jobs /rank's record
+// may already hold a score for.
+export function unscoredJobs(store: Store): Job[] {
+  return store.db
+    .query<{ id: string }, []>(`SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id WHERE ${TAKES_PART} ORDER BY j.first_seen, j.id`)
     .all()
     .map(({ id }) => getJob(store, id)!);
 }

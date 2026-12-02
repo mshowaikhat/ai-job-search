@@ -8,12 +8,12 @@ import { join } from "node:path";
 import { createApi, type ApiDeps, type CompanySuggestion } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import {
-  addLikelyPairs, addProposals, finishRun, finishScoreRun, markSeen, open, saveScores, setCompanySource, setInboxMark, skip, startRun, startScoreRun, updateRule, upsertJob, type JobInput,
-  type NewScore, type SkipReason, type Store,
+  addLikelyPairs, addProposals, finishRun, finishScoreRun, markSeen, open, saveScores, scoringQueue, setCompanySource, setInboxMark, skip, startRun, startScoreRun,
+  updateRule, upsertJob, type JobInput, type NewScore, type SkipReason, type Store,
 } from "../server/db/index.ts";
 import { matches, type RuleMatch, type RuleState, type Strength } from "../server/less.ts";
 import type { ScoringChoice } from "../server/scoring/runtimes.ts";
-import type { Lang } from "../server/scoring/score.ts";
+import { tallyOf, type Lang } from "../server/scoring/score.ts";
 import type { Method } from "../server/discover/ats.ts";
 import { sourceName } from "../server/discover/company.ts";
 import type { Discovery } from "../server/discover/discover.ts";
@@ -234,10 +234,10 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
   const deps = fakeDeps(sources, options.suggestions);
   const hangs = new Set<() => void>();
   if (options.scorer === "hang") {
-    deps.score = (_store, _choice, { onEvent }) =>
+    deps.score = (store, _choice, { onJob }) =>
       new Promise((resolve) => {
-        for (const n of [1, 2]) onEvent?.(JSON.stringify({ type: "tool_use", part: { tool: "read", state: { input: { filePath: `/tmp/ksa-score-fixture/${n}.txt` } } } }));
-        hangs.add(() => resolve({ runtime: null, report: { outcome: "error", error: "stopped" } }));
+        for (const job of scoringQueue(store).slice(0, 2)) onJob?.(job.id, "scored");
+        hangs.add(() => resolve({ runtime: null, report: { outcome: "stopped", problem: "failed", error: "stopped", ...tallyOf() } }));
       });
   }
   if (options.proposer === "hang") deps.propose = () => new Promise((resolve) => hangs.add(() => resolve([])));
@@ -327,9 +327,9 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     discover: fakeDiscover,
     suggest: async () => suggestions.map((s) => ({ ...s, checkedAt: new Date().toISOString() })),
     // An installed task that runs in five hours, on one clock for every server, so each language names the same minute.
-    nextRun: async () => FIXTURE_NEXT_RUN,
+    taskState: async () => ({ installed: true, nextRun: FIXTURE_NEXT_RUN }),
     // Never a paid runtime: every waiting job is reported unscored.
-    score: async () => ({ runtime: null, report: { outcome: "error", error: "no scoring in fixtures" } }),
+    score: async () => ({ runtime: null, report: { outcome: "stopped", problem: "failed", error: "no scoring in fixtures", ...tallyOf() } }),
     // Never a model: no skip pattern is found.
     propose: async () => [],
     // Never a model: no translation is made.

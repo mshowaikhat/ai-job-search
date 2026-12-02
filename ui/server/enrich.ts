@@ -10,7 +10,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { saveText, textMissing, textQueue, type Job, type Store } from "./db/index.ts";
+import { MIN_POSTING_CHARS, saveText, textMissing, textQueue, type Job, type Store } from "./db/index.ts";
 import { climb, type ClimbOptions } from "./fetch/ladder.ts";
 import { LINKEDIN } from "./linkedin.ts";
 
@@ -42,6 +42,8 @@ export async function enrichTexts(
       } catch (err) {
         outcome = { kind: "failed", error: err instanceof Error ? err.message : String(err) };
       }
+      // A page that held less than a posting is not one to score from.
+      if (outcome.kind === "ok" && outcome.text.trim().length < MIN_POSTING_CHARS) outcome = { kind: "empty", error: "too short to be a posting" };
       if (outcome.kind === "ok") {
         saveText(store, job.id, outcome.text, outcome.via);
         report.fetched++;

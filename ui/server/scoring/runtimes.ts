@@ -2,8 +2,9 @@
 // runner starts its CLI, streams its JSON events to `onEvent`, and returns the
 // final answer with what the CLI reported about model, cost and tokens.
 import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
-import type { Gate, Runner, Usage } from "./score.ts";
+import { Stop, type BatchCall, type BatchRunner, type Gate, type Runner, type ScoringProblem, type Usage } from "./score.ts";
 
 import { RUNTIMES, type Runtime } from "../choices.ts";
 export { RUNTIMES, type Runtime };
@@ -19,6 +20,9 @@ export interface ScoringChoice {
   runtime: Runtime;
   model: string;
   effort: string | null;
+  // Scoring after each check, on unless false, and how many jobs it scores at most (score.ts autoScoring).
+  auto?: boolean;
+  perCheck?: number;
 }
 
 export const isInstalled = (r: Runtime) => Bun.which(r) !== null;
@@ -78,14 +82,15 @@ type ProviderLog = { session: string; refused: string | null };
 // session whose request the provider refused (per `providerLog` over stderr)
 // starts no new request within limits.retryWaitMs.
 async function run(cmd: string[], opts: {
-  limits: Limits; stdin?: string; env?: Record<string, string>; onEvent?: (l: string) => void; providerLog?: (l: string) => ProviderLog | null;
+  limits: Limits; stdin?: string; env?: Record<string, string>; cwd?: string; onEvent?: (l: string) => void; providerLog?: (l: string) => ProviderLog | null;
 }): Promise<{ lines: Line[]; code: number; stderr: string[] }> {
-  const env = cliEnv(opts.env);
+  const cwd = opts.cwd ?? REPO_ROOT;
+  const env: Record<string, string | undefined> = { ...cliEnv(opts.env), PWD: cwd };
   // Bun.which reads the PATH Bun started with unless told otherwise; the CLI
   // is looked up on the PATH it runs with.
   const exe = Bun.which(cmd[0]!, { PATH: env.PATH }) ?? cmd[0]!;
   const proc = Bun.spawn([exe, ...cmd.slice(1)], {
-    cwd: REPO_ROOT, stdin: opts.stdin === undefined ? "ignore" : new Blob([opts.stdin]), stdout: "pipe", stderr: "pipe",
+    cwd, stdin: opts.stdin === undefined ? "ignore" : new Blob([opts.stdin]), stdout: "pipe", stderr: "pipe",
     env, windowsHide: true, detached: process.platform !== "win32", // its own process group, so endTree reaches its children
   });
   const { timeoutMs, retryWaitMs } = opts.limits;
@@ -129,32 +134,121 @@ async function run(cmd: string[], opts: {
 
 const tail = (s: string) => s.split("\n").slice(-3).join(" ").slice(0, 300);
 
+// What claude's `result` event says about model, cost and tokens.
+function claudeUsage(result: Line, lines: readonly Line[]): Usage {
+  const models = Object.entries((result.modelUsage ?? {}) as Record<string, Record<string, number>>);
+  const sum = (f: (m: Record<string, number>) => number) => (models.length ? models.reduce((t, [, m]) => t + f(m), 0) : null);
+  return {
+    model: models.length ? models.map(([name]) => name).join(", ") : lines.find((l) => l.type === "system")?.model ?? null,
+    costUsd: typeof result.total_cost_usd === "number" ? result.total_cost_usd : null,
+    tokensIn: sum((m) => (m.inputTokens ?? 0) + (m.cacheReadInputTokens ?? 0) + (m.cacheCreationInputTokens ?? 0)),
+    tokensOut: sum((m) => m.outputTokens ?? 0),
+  };
+}
+
 // `claude -p --output-format stream-json`: the last line is the `result`
 // event, with the answer, total cost and per-model token counts.
 export function parseClaude(lines: readonly Line[]): { text: string; usage: Usage } {
   const result = lines.findLast((l) => l.type === "result");
   if (!result) throw new Error("claude gave no result event");
   if (result.is_error || result.subtype !== "success") throw new Error(`claude: ${result.subtype}: ${String(result.result ?? "").slice(0, 300)}`);
-  const models = Object.entries((result.modelUsage ?? {}) as Record<string, Record<string, number>>);
-  const sum = (f: (m: Record<string, number>) => number) => (models.length ? models.reduce((t, [, m]) => t + f(m), 0) : null);
-  return {
-    text: String(result.result ?? ""),
-    usage: {
-      model: models.length ? models.map(([name]) => name).join(", ") : lines.find((l) => l.type === "system")?.model ?? null,
-      costUsd: typeof result.total_cost_usd === "number" ? result.total_cost_usd : null,
-      tokensIn: sum((m) => (m.inputTokens ?? 0) + (m.cacheReadInputTokens ?? 0) + (m.cacheCreationInputTokens ?? 0)),
-      tokensOut: sum((m) => m.outputTokens ?? 0),
-    },
+  return { text: String(result.result ?? ""), usage: claudeUsage(result, lines) };
+}
+
+// What a failed CLI call's message means for the user: their plan's or the provider's usage limit, a call that ran out
+// of time, a CLI that is not there, or anything else. An app-set budget is never a limit of the user's plan.
+export function scoringProblem(error: string): Exclude<ScoringProblem, "parse"> {
+  if (/did not finish within/.test(error)) return "timeout";
+  if (/is not installed|ENOENT/.test(error)) return "not_installed";
+  if (/to retry the model provider|\b429\b|rate.?limit|quota|usage limit|limit reached|hit your [\w ]*limit|out of (?:extra )?usage|free usage|insufficient|credit balance/i.test(error)) return "limit";
+  return "failed";
+}
+
+// How long one batch may take. A batch of postings with no tools is one model turn.
+const BATCH_LIMITS: Limits = { timeoutMs: 5 * 60_000, retryWaitMs: 2 * 60_000 };
+
+// One scoring call to claude: no tools, no skills, hooks, CLAUDE.md, MCP or plugins of the user's (--safe-mode keeps
+// the plan login, which --bare does not), the rubric as the whole system prompt, the answer checked against `schema`.
+// No --max-budget-usd: the batch size bounds what a call costs.
+export const claudeBatchArgs = ({ system, schema, model, effort }: Omit<BatchCall, "input">): string[] => [
+  "claude", "-p", "--safe-mode", "--strict-mcp-config", "--tools", "", "--disable-slash-commands", "--no-session-persistence",
+  "--output-format", "json", "--json-schema", JSON.stringify(schema), "--system-prompt", system,
+  "--model", model, ...(effort ? ["--effort", effort] : []),
+];
+
+// claude's one `result` line: the structured output when --json-schema gave one, else the answer's text.
+export function parseClaudeBatch(lines: readonly Line[]): { answer: unknown; usage: Usage } {
+  const result = lines.findLast((l) => l.type === "result");
+  if (!result) throw new Stop("failed", "claude gave no result");
+  if (result.is_error || result.subtype !== "success") {
+    const why = [result.subtype, result.api_error_status, result.result].filter((v) => v != null && v !== "").join(": ");
+    throw new Stop(scoringProblem(why), `claude: ${why.slice(0, 300)}`);
+  }
+  return { answer: result.structured_output ?? result.result ?? null, usage: claudeUsage(result, lines) };
+}
+
+// A failed CLI as a Stop with its kind.
+const stopped = (err: unknown) => (err instanceof Stop ? err : new Stop(scoringProblem(String((err as Error)?.message ?? err)), String((err as Error)?.message ?? err)));
+
+export function claudeBatchRunner(limits = BATCH_LIMITS): BatchRunner {
+  return async (call) => {
+    try {
+      // An empty working folder, so nothing of the repo's reaches the call.
+      const { lines, code, stderr } = await run(claudeBatchArgs(call), { limits, stdin: call.input, cwd: tmpdir() });
+      if (!lines.some((l) => l.type === "result")) throw new Error(`claude exited ${code}: ${tail(stderr.join("\n")) || "no output"}`);
+      return parseClaudeBatch(lines);
+    } catch (err) {
+      throw stopped(err);
+    }
   };
 }
+
+// The agent opencode scores with, defined for its run only: the rubric and the answer's schema as its prompt, and
+// every tool off (opencode resolves `"*": false` to each built-in tool off, and the last permission rule denies all).
+export const OPENCODE_AGENT = "ksa-score";
+export function opencodeBatchConfig(system: string, schema: object): string {
+  return JSON.stringify({
+    agent: {
+      [OPENCODE_AGENT]: {
+        mode: "primary", description: "Score stored jobs for the inbox", prompt: `${system}\n\nThe answer's JSON Schema:\n${JSON.stringify(schema)}\n`,
+        tools: { "*": false }, permission: { "*": "deny" },
+      },
+    },
+  });
+}
+// The batch goes in on stdin; the message only points at it.
+export const opencodeBatchArgs = (model: string, effort: string | null): string[] => [
+  "opencode", "run", "--pure", "--agent", OPENCODE_AGENT, "--format", "json", "--print-logs", "-m", model, ...(effort ? ["--variant", effort] : []),
+  "Score the jobs in the JSON that follows.",
+];
+
+export function opencodeBatchRunner(limits = BATCH_LIMITS): BatchRunner {
+  return async ({ system, input, schema, model, effort }) => {
+    try {
+      const { lines, code, stderr } = await run(opencodeBatchArgs(model, effort), {
+        limits, stdin: input, cwd: tmpdir(), env: { OPENCODE_CONFIG_CONTENT: opencodeBatchConfig(system, schema) }, providerLog: opencodeLog,
+      });
+      const lastError = stderr.findLast((l) => /\blevel=ERROR\b/.test(l));
+      if (lines.length === 0) throw new Error(`opencode exited ${code}: ${lastError?.slice(0, 300) ?? (tail(stderr.join("\n")) || "no output")}`);
+      const { text, usage } = parseOpencode(lines, model);
+      return { answer: text, usage };
+    } catch (err) {
+      throw stopped(err);
+    }
+  };
+}
+
+export const batchRunnerFor = (runtime: Runtime): BatchRunner => (runtime === "claude" ? claudeBatchRunner() : opencodeBatchRunner());
 
 // The tools the scoring run needs that the workspace settings do not already
 // allow. The posting-scorer agent's own tool list still bounds the subagents.
 const CLAUDE_TOOLS = ["Read", "Glob", "Agent", "WebFetch", "WebSearch"];
 
-export const claudeArgs = (workDir: string, model: string, effort: string | null, maxBudgetUsd = 2): string[] => [
+// No --max-budget-usd: a fixed dollar cap is the app's own limit, which the user cannot see or change, and it stopped
+// whole runs. The wall-clock limit bounds a run instead.
+export const claudeArgs = (workDir: string, model: string, effort: string | null): string[] => [
   "claude", "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config",
-  "--max-budget-usd", String(maxBudgetUsd), "--add-dir", workDir, "--model", model, ...(effort ? ["--effort", effort] : []),
+  "--add-dir", workDir, "--model", model, ...(effort ? ["--effort", effort] : []),
   "--allowedTools", ...CLAUDE_TOOLS,
 ];
 
@@ -308,18 +402,6 @@ function readPaths(l: Line): string[] {
       ? l.message.content.filter((c: Line) => c.type === "tool_use" && READ_TOOLS.has(c.name)).map((c: Line) => c.input ?? {})
       : [];
   return inputs.flatMap((i) => [i.filePath, i.file_path, i.path, i.pattern].filter((p): p is string => typeof p === "string" && p !== ""));
-}
-
-// The batch's posting files (score.ts writes them as <n>.txt) that one raw event line shows the AI opening.
-export function postingsOpened(raw: string): string[] {
-  let line: Line;
-  try {
-    line = JSON.parse(raw);
-  } catch {
-    return [];
-  }
-  if (typeof line !== "object" || line === null) return [];
-  return readPaths(line).filter((p) => /(^|[\\/])\d+\.txt$/.test(p));
 }
 
 export function readsOutside(lines: readonly Line[], cwd: string, root = cwd): string[] {

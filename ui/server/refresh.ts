@@ -20,7 +20,10 @@ export type SourceResult = { kind: "ok"; postings: JobInput[]; warnings?: string
 
 export interface Source {
   name: string;
-  run(window: Window): Promise<SourceResult>;
+  // How many searches one run makes (LinkedIn: one per role and place, and per company by name); 1 when left out.
+  searches?: number;
+  // `onSearch` hears each search the run finishes, so a check's progress moves while one source runs long.
+  run(window: Window, onSearch?: () => void): Promise<SourceResult>;
   // Looks for the source again after a run that needs attention. True when it
   // found a different way to read it, and the run is then tried once more.
   rediscover?(): Promise<boolean>;
@@ -88,9 +91,9 @@ function storePostings(store: Store, postings: readonly JobInput[], fetched: num
   return { ...counts, likelyPairs: addLikelyPairs(store, pairs), silentMerges: silent };
 }
 
-async function fetchAndStore(store: Store, source: Source, window: Window, prefs: Preferences): Promise<Outcome> {
+async function fetchAndStore(store: Store, source: Source, window: Window, prefs: Preferences, onSearch?: () => void): Promise<Outcome> {
   try {
-    const result = await source.run(window);
+    const result = await source.run(window, onSearch);
     if (result.kind === "error") return { outcome: "error", error: result.message };
     // One transaction: a posting that fails to store leaves no half-run behind.
     const stored = store.db.transaction(() => storePostings(store, result.postings, result.read ?? result.postings.length, prefs))();
@@ -101,13 +104,14 @@ async function fetchAndStore(store: Store, source: Source, window: Window, prefs
 }
 
 export async function refreshSource(
-  store: Store, source: Source, prefs: Preferences, { days, now = new Date() }: { days?: DaysOverride; now?: Date } = {},
+  store: Store, source: Source, prefs: Preferences,
+  { days, now = new Date(), onSearch }: { days?: DaysOverride; now?: Date; onSearch?: () => void } = {},
 ): Promise<RunReport> {
   const earlier = sourceRuns(store, source.name);
   const lastSuccess = earlier.findLast(isOk);
   const window = windowFor(lastSuccess ? new Date(lastSuccess.startedAt) : null, now, days);
   const runId = startRun(store, source.name);
-  let outcome = await fetchAndStore(store, source, window, prefs);
+  let outcome = await fetchAndStore(store, source, window, prefs, onSearch);
   let rediscovered = false;
   // A broken source gets one more look before it is flagged: neither attempt
   // stored anything, since an error or an empty run stores no postings.

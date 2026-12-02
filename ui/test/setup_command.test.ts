@@ -30,7 +30,7 @@ test("the probe finds the parser's nested fields", () => {
 });
 
 test("every preference the app reads has a setup question, or a reason setup never writes it", () => {
-  const asked = new Set<string>(QUESTIONS.flatMap((q) => [...q.fields, ...("laterFields" in q ? q.laterFields : [])]));
+  const asked = new Set<string>(QUESTIONS.flatMap((q) => q.fields));
   const unasked = parserFields().filter((f) => !asked.has(f) && !(f in NOT_ASKED));
   expect(unasked).toEqual([]);
 });

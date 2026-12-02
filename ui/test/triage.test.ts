@@ -24,11 +24,11 @@ test("after a job leaves, the next one is selected, or the one before when it wa
 });
 
 test("the Inbox's scoring line follows the status: running, no AI chosen, a failure, or jobs waiting", () => {
-  const run = (finished: ScoringRun["finished"], read = 0): ScoringRun => ({ id: 1, startedAt: "", jobs: 8, read, finished });
-  expect(scoringView({ chosen: true, waiting: 8, run: run(null, 3) })).toEqual({ kind: "running", jobs: 8, read: 3 });
-  expect(scoringView({ chosen: false, waiting: 3, run: null })).toEqual({ kind: "not_chosen" });
-  expect(scoringView({ chosen: false, waiting: 0, run: null })).toEqual({ kind: "none" });
-  expect(scoringView({ chosen: true, waiting: 20, run: null })).toEqual({ kind: "waiting", jobs: 20 });
-  expect(scoringView({ chosen: true, waiting: 4, run: run({ at: "", outcome: "error", problem: "timeout", error: "x" }) })).toEqual({ kind: "problem", problem: "timeout", jobs: 4 });
-  expect(scoringView({ chosen: true, waiting: 0, run: run({ at: "", outcome: "ok", scored: 8 }) })).toEqual({ kind: "none" });
+  const run = (finished: ScoringRun["finished"], read = 0): ScoringRun => ({ id: 1, startedAt: "", jobs: 8, read, scored: read, failed: 0, states: {}, remaining: 0, finished });
+  expect(scoringView({ chosen: true, waiting: 8, waitingText: 0, failed: 0, run: run(null, 3) })).toEqual({ kind: "running", jobs: 8, read: 3 });
+  expect(scoringView({ chosen: false, waiting: 3, waitingText: 0, failed: 0, run: null })).toEqual({ kind: "not_chosen" });
+  expect(scoringView({ chosen: false, waiting: 0, waitingText: 0, failed: 0, run: null })).toEqual({ kind: "none" });
+  expect(scoringView({ chosen: true, waiting: 20, waitingText: 0, failed: 0, run: null })).toEqual({ kind: "waiting", jobs: 20 });
+  expect(scoringView({ chosen: true, waiting: 4, waitingText: 0, failed: 0, run: run({ at: "", outcome: "error", problem: "timeout", error: "x" }) })).toEqual({ kind: "problem", problem: "timeout", jobs: 4 });
+  expect(scoringView({ chosen: true, waiting: 0, waitingText: 0, failed: 0, run: run({ at: "", outcome: "ok", scored: 8 }) })).toEqual({ kind: "none" });
 });

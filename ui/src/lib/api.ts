@@ -276,6 +276,11 @@ export function connectLive(client: QueryClient): () => void {
       return;
     }
     if (e.type === "update") return void client.setQueryData<UpdateRun | null>(UPDATE_KEY, e.run);
+    if (e.type === "activity") return void client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, activity: e.activity });
+    if (e.type === "texts") return void client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, texts: e.run });
+    if (e.type === "schedule") return void client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, schedule: e.schedule, nextRun: e.schedule.nextRun });
+    // Background tasks are read by the screens that start them.
+    if (e.type === "task") return;
     client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, refresh: e.run });
     const done = e.run.sources.filter((s) => s.state === "done").length;
     if (done !== read || e.run.finished) void client.invalidateQueries({ queryKey: COMPANIES_KEY });

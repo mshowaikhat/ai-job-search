@@ -15,13 +15,12 @@ export const QUESTIONS = [
   { id: "linkedin", fields: ["linkedin.enabled", "linkedin.followedCompanies", "linkedin.locations"] },
   { id: "companies", fields: [] },
   { id: "scoring", fields: ["scoring.runtime", "scoring.model", "scoring.effort"] },
-  // Written only when the app's parser takes them; until then setup keeps the answer in profile/setup.json.
-  { id: "scheduledScoring", fields: [], laterFields: ["scoring.auto", "scoring.perCheck"] },
-  { id: "schedule", fields: ["schedule.cadence", "schedule.time", "schedule.notify"] },
+  { id: "scheduledScoring", fields: ["scoring.auto", "scoring.perCheck"] },
+  { id: "schedule", fields: ["schedule.enabled", "schedule.cadence", "schedule.time", "schedule.notify"] },
   { id: "browser", fields: ["browser.maxRung"] },
   { id: "browseExtension", fields: ["browser.browseExtension"] },
   { id: "shortcut", fields: [] },
-] as const satisfies readonly { id: string; fields: readonly string[]; laterFields?: readonly string[] }[];
+] as const satisfies readonly { id: string; fields: readonly string[] }[];
 
 export type QuestionId = (typeof QUESTIONS)[number]["id"];
 export const QUESTION_IDS: readonly QuestionId[] = QUESTIONS.map((q) => q.id);

@@ -147,7 +147,7 @@ test("bad schedule settings are errors", () => {
   expect(parsePreferences({ schedule: { cadence: "hourly", time: "6pm", notify: "yes", day: "sun" } })).toEqual({
     ok: false,
     errors: [
-      "schedule.day is not a preference (allowed: cadence, time, notify, pausedUntil)",
+      "schedule.day is not a preference (allowed: cadence, time, notify, pausedUntil, enabled)",
       'schedule.cadence must be one of weekdays, daily, every_3_days, weekly, got "hourly"',
       'schedule.time must be a 24-hour time such as "18:00", got "6pm"',
       'schedule.notify must be true or false, got "yes"',
@@ -194,7 +194,7 @@ test("the AI for scoring is the user's choice of runtime, model and effort, and 
   expect(parsePreferences({ scoring: { runtime: "gpt", model: "", effort: 3, extra: 1 } })).toEqual({
     ok: false,
     errors: [
-      "scoring.extra is not a preference (allowed: runtime, model, effort)",
+      "scoring.extra is not a preference (allowed: runtime, model, effort, auto, perCheck)",
       'scoring.runtime must be claude or opencode, got "gpt"',
       'scoring.model must be a model name, got ""',
       'scoring.effort must be an effort level such as "high", or null, got 3',

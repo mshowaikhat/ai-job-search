@@ -150,18 +150,21 @@ export function preferencesFrom(current: Obj, a: Answers): { raw: Obj; pending: 
     const kept = isObject(raw.scoring) ? raw.scoring : {};
     raw.scoring = a.scoring && { ...kept, runtime: a.scoring.runtime, model: a.scoring.model, effort: a.scoring.effort ?? null };
   }
-  if (a.schedule && a.schedule !== "off") Object.assign(sub("schedule"), { cadence: a.schedule.cadence, time: a.schedule.time, notify: a.schedule.notify });
+  // enabled says whether the scheduled task should exist; the app's Settings reads it the same way.
+  if (a.schedule === "off") sub("schedule").enabled = false;
+  else if (a.schedule) Object.assign(sub("schedule"), { enabled: true, cadence: a.schedule.cadence, time: a.schedule.time, notify: a.schedule.notify });
   if (a.browser) sub("browser").maxRung = a.browser;
   if (a.browseExtension !== undefined) sub("browser").browseExtension = a.browseExtension;
 
-  // Scoring after scheduled checks goes into the scoring choice when the app's parser takes it, else it waits in the
-  // marker until it does; with no AI chosen there is nothing to attach it to yet.
+  // Scoring after each check belongs to the scoring choice; with no AI chosen yet it waits in the marker and is written
+  // by the run that saves one.
   if (a.scheduledScoring) {
     const { auto, perCheck } = a.scheduledScoring;
     if (isObject(raw.scoring)) {
-      const withAuto = { ...raw, scoring: { ...(raw.scoring as Obj), auto, ...(perCheck !== undefined && { perCheck }) } };
-      if (parsePreferences(withAuto).ok) Object.assign(raw, withAuto);
-      else pending.scheduledScoring = a.scheduledScoring;
+      const s = raw.scoring as Obj;
+      s.auto = auto;
+      if (perCheck !== undefined) s.perCheck = perCheck;
+      else delete s.perCheck;
     } else pending.scheduledScoring = a.scheduledScoring;
   }
 
@@ -235,13 +238,14 @@ export async function apply(
       return { done, problems: [`${rel(ws.prefs)} is not valid JSON (${(err as Error).message}); nothing was written`] };
     }
   }
-  const prefs = preferencesFrom(current, answers);
+  // An answer on scoring after checks given before any AI was chosen waits in the marker until one is.
+  const path = markerPath(ws);
+  const before: SetupMarker = readMarker(path) ?? { version: 1, answered: [] };
+  const waiting = before.pending?.scheduledScoring as Answers["scheduledScoring"];
+  const prefs = preferencesFrom(current, answers.scoring && !answers.scheduledScoring && waiting ? { ...answers, scheduledScoring: waiting } : answers);
   if (prefs.errors.length) return { done, problems: prefs.errors.map((e) => `preferences: ${e}; nothing was written`) };
   done.push(writeIfChanged(ws.prefs, json(prefs.raw)) ? `Saved your choices in ${rel(ws.prefs)}.` : `${rel(ws.prefs)} already holds these choices.`);
-  if (prefs.pending.scheduledScoring) {
-    done.push("Kept your answer on scoring after automatic checks in profile/setup.json: " +
-      (isObject(prefs.raw.scoring) ? "this version of the app does not read it yet." : "no AI is chosen for scoring yet."));
-  }
+  if (prefs.pending.scheduledScoring) done.push("Your answer on scoring after each check applies once you choose an AI for scoring.");
 
   if (answers.companies) {
     const { follow, notFollowed } = answers.companies;
@@ -316,8 +320,6 @@ export async function apply(
   }
 
   // The marker: answered ids in first-saved order, the language, answers the app cannot hold yet, and completion.
-  const path = markerPath(ws);
-  const before: SetupMarker = readMarker(path) ?? { version: 1, answered: [] };
   const answered = [...before.answered, ...QUESTION_IDS.filter((id) => id in answers && !before.answered.includes(id))];
   const pending = { ...before.pending, ...prefs.pending };
   if (isObject(prefs.raw.scoring) && "auto" in (prefs.raw.scoring as Obj)) delete pending.scheduledScoring;

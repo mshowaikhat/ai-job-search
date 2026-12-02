@@ -76,12 +76,15 @@ test("a Settings change applies to the jobs already stored", async () => {
   expect(syncVerdicts(store, wider)).toBe(false);
 });
 
+// Enough text to score from (db MIN_POSTING_CHARS).
+const LONG_TEXT = `The posting. ${"Build and run the platform. ".repeat(20)}`;
+
 test("identical copies merge silently, other cities group as one job, and only uncertain pairs of listed jobs ask", async () => {
   const store = open(":memory:");
   const report = await check(store, [
     posting("Cloud Engineer", { company: "Tabby", location: "Riyadh, Riyadh, Saudi Arabia" }),
     posting("Cloud Engineer", { company: "Tabby", location: "Riyadh, KSA" }),
-    posting("Cloud Engineer", { company: "Tabby", url: "https://tabby.pinpointhq.com/en/postings/9f1", location: "Riyadh", description: "The posting." }),
+    posting("Cloud Engineer", { company: "Tabby", url: "https://tabby.pinpointhq.com/en/postings/9f1", location: "Riyadh", description: LONG_TEXT }),
     posting("Platform Engineer", { company: "Datamatics", location: "Riyadh, Saudi Arabia" }),
     posting("Platform Engineer", { company: "Datamatics", location: "Dammam, Eastern, Saudi Arabia" }),
     // Set aside, so never asked about, though their titles are alike.
@@ -127,7 +130,7 @@ test("posting texts are fetched for listed jobs only, failures are kept per job,
     asked.push(job.title);
     if (job.title === "DevOps Engineer") return { kind: "gone", error: "NOT_FOUND" };
     if (job.title === "Software Engineer") throw new Error("socket hang up");
-    return { kind: "ok", text: "Build and run the cloud.", via: "detail" };
+    return { kind: "ok", text: `Build and run the cloud. ${"You will own the platform. ".repeat(20)}`, via: "detail" };
   };
   const first = await enrichTexts(store, fetcher, { concurrency: 2 });
   expect(first).toMatchObject({ tried: 3, fetched: 1, missing: { gone: 1, failed: 1 }, left: 0 });

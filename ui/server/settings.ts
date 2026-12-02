@@ -81,13 +81,18 @@ export function parseChange(sent: unknown): SettingsChange {
   if ("schedule" in sent) {
     const s = sent.schedule;
     const paused = isObject(s) ? s.pausedUntil : undefined;
+    const enabled = isObject(s) ? s.enabled : undefined;
     if (
       !isObject(s) || !CADENCES.includes(s.cadence as never) || typeof s.time !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(s.time) || typeof s.notify !== "boolean" ||
-      !(paused === undefined || paused === null || isDay(paused))
+      !(paused === undefined || paused === null || isDay(paused)) || !(enabled === undefined || typeof enabled === "boolean")
     ) {
-      throw new BadChange(`schedule must be { cadence: ${CADENCES.join(" | ")}, time: "HH:MM", notify: true | false, pausedUntil?: "YYYY-MM-DD" | null }`);
+      throw new BadChange(
+        `schedule must be { cadence: ${CADENCES.join(" | ")}, time: "HH:MM", notify: true | false, pausedUntil?: "YYYY-MM-DD" | null, enabled?: true | false }`,
+      );
     }
-    change.schedule = { cadence: s.cadence, time: s.time, notify: s.notify, ...(isDay(paused) ? { pausedUntil: paused } : {}) } as Schedule;
+    change.schedule = {
+      cadence: s.cadence, time: s.time, notify: s.notify, ...(isDay(paused) ? { pausedUntil: paused } : {}), ...(typeof enabled === "boolean" ? { enabled } : {}),
+    } as Schedule;
   }
   if ("browser" in sent) {
     if (!BROWSER_WINDOWS.includes(sent.browser as BrowserWindow)) throw new BadChange(`browser must be ${BROWSER_WINDOWS.join(" or ")}`);
@@ -142,7 +147,8 @@ function readRaw(path: string): Obj {
 // twice leaves the same file. Throws BadChange when the file would no longer parse.
 export function applyChange(path: string, change: SettingsChange): Preferences {
   const raw = readRaw(path);
-  if (change.scoring) raw.scoring = change.scoring;
+  // A new runtime and model keep the user's auto and perCheck answers.
+  if (change.scoring) raw.scoring = { ...(isObject(raw.scoring) ? raw.scoring : {}), ...change.scoring };
   if (change.schedule) raw.schedule = change.schedule;
   if (change.browser) raw.browser = { ...(isObject(raw.browser) ? raw.browser : {}), maxRung: change.browser };
   const f = change.filters;

@@ -8,13 +8,14 @@ import { streamSSE } from "hono/streaming";
 import { followCompany, isFollowed, loadCompanies, setCareersUrl, unfollowCompany, type ListChange } from "./companies.ts";
 import {
   answerDuplicate, duplicatePairs, findPair, getJob, IllegalTransition, inboxDetailOf, inboxGroups, inboxJobs, inboxMark, lastCheck, listRules, markSeen,
-  open, PairRefused, setCompanySource, setInboxMark, setStatus, skip, SKIP_REASONS, syncVerdicts, textQueue, undoMerge, unreviewedSkips, unscoredJobs,
-  updateRule, type DuplicatePair, type DuplicateResult, type InboxDetail, type InboxEntry, type InboxGroups, type InboxJob, type RuleChange,
-  type SkipReason, type Store,
+  open, PairRefused, scoreAttempts, scoringQueue, setCompanySource, setInboxMark, setStatus, skip, SKIP_REASONS, syncVerdicts, textQueue, undoMerge,
+  unreviewedSkips, updateRule, waitingForText, type DuplicatePair, type DuplicateResult, type InboxDetail, type InboxEntry, type InboxGroups,
+  type InboxJob, type RuleChange, type SkipReason, type Store,
 } from "./db/index.ts";
 import type { Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
 import { nextStep, type DiscoverStart, type Discovery } from "./discover/discover.ts";
+import { activityOf, foundBy, type Activity, type Ending, type Stage } from "./activity.ts";
 import { companyHealth, type CompanyHealth, type ReadFrom } from "./health.ts";
 import { heldBack } from "./held.ts";
 import { liveProposer, NUDGE_AFTER, parseMatch, parsePhrase, STRENGTHS, type Proposer, type Rule, type Strength } from "./less.ts";
@@ -23,15 +24,18 @@ import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs
 import { DAY_OVERRIDES, refreshSource, type DaysOverride, type RunReport } from "./refresh.ts";
 import {
   describeScoring, discoverCompany, findSuggestions, ladderFor, planRefresh, proposeRules, RunError, score, scoringProblem, type Planned,
-  type ProposeOutcome, type ScoringProblem,
+  type ProposeOutcome,
 } from "./run.ts";
 import { enrichTexts, liveFetcher, type Fetcher } from "./enrich.ts";
-import { isInstalled, postingsOpened, RUNTIMES, type Runtime } from "./scoring/runtimes.ts";
-import { install, nextRun, status as taskStatus, taskSpec } from "./schedule.ts";
+import { isInstalled, RUNTIMES, type Runtime } from "./scoring/runtimes.ts";
+import { install, remove, status as taskStatus, taskSpec } from "./schedule.ts";
+import { scrapeEntries, shareFound } from "./seen.ts";
+import { rankedEntries } from "./scoring/shared.ts";
+import { taskRunner, type AnyTask } from "./tasks.ts";
 import { setupState, type SetupState } from "./setup_marker.ts";
 import { alreadyCurrent, applyChange, BadChange, gitPull, parseChange, settingsView, type SettingsView, type UpdateRun } from "./settings.ts";
 import { listModelsLive, type ModelOption } from "../scripts/models.ts";
-import { LANGS, trigger, type Lang } from "./scoring/score.ts";
+import { autoScoring, LANGS, takeRanked, type FailReason, type JobState, type Lang, type ScoringProblem } from "./scoring/score.ts";
 import type { Suggestion } from "./suggest.ts";
 import { BadTracker, readApplications, TRACKER_STATUSES, type Application, type TrackerStatus } from "./tracker.ts";
 import { liveTranslator, translatePosting, type TranslateOutcome, type Translator } from "./translate.ts";
@@ -39,7 +43,12 @@ import { moveTracked, MoveRefused } from "../scripts/tracker_write.ts";
 import { watchWorkspace, type Changed } from "./watch.ts";
 import type { Workspace } from "./workspace.ts";
 
-export type SourceProgress = { source: string; state: "waiting" | "running" } | { source: string; state: "done"; report: RunReport };
+// `searches` counts the searches the source makes and has finished: one for a board, one per role and place (and
+// followed company) for LinkedIn.
+export type SourceProgress = { source: string; searches: { done: number; of: number } } & (
+  | { state: "waiting" | "running" }
+  | { state: "done"; report: RunReport }
+);
 
 // One refresh, as a snapshot: every event carries the whole run, so a page
 // that connects mid-run needs nothing earlier. `ok` is false only when every
@@ -51,12 +60,19 @@ export type RefreshRun = {
   finished: { at: string; ok: boolean; error: string | null } | null;
 };
 
-// One AI scoring run, as a snapshot like RefreshRun. `read` counts the postings the AI has opened so far.
+// One AI scoring run, as a snapshot like RefreshRun. `jobs` is how many it set out to score (it grows when the user
+// asks for one more job mid-run), `read` how many of them are done either way, `scored` and `failed` the split, and
+// `states` where each job it touched is now. `remaining` is the queue left after it: "Score N more". A run stopped by
+// a limit, a timeout, a missing CLI or an unreadable answer ends as `error` with that `problem`; what it saved stays.
 export type ScoringRun = {
   id: number;
   startedAt: string;
   jobs: number;
   read: number;
+  scored: number;
+  failed: number;
+  states: Record<string, JobState>;
+  remaining: number;
   finished:
     | { at: string; outcome: "ok"; scored: number }
     | { at: string; outcome: "error"; problem: ScoringProblem; error: string }
@@ -64,11 +80,54 @@ export type ScoringRun = {
     | null;
 };
 
+// Where scoring stands for every Inbox job without a score: queued in order, waiting for posting text, or failed for
+// good with its reason. `auto` is the user's choice for scoring after each check.
+export type ScoringQueue = {
+  queued: string[];
+  waitingText: string[];
+  failed: { id: string; reason: FailReason; detail: string | null }[];
+  auto: { on: boolean; perCheck: number };
+  run: ScoringRun | null;
+};
+
 export type LiveEvent =
   | { type: "changed"; what: Changed[] }
   | { type: "refresh"; run: RefreshRun }
   | { type: "scoring"; run: ScoringRun }
+  | { type: "texts"; run: TextRun }
+  | { type: "activity"; activity: Activity }
+  | { type: "task"; task: Task }
+  | { type: "schedule"; schedule: ScheduleState }
   | { type: "update"; run: UpdateRun };
+
+// Background work the page starts and follows (tasks.ts): each kind's result. A second start of the same work while
+// it runs (the same kind, and the same job, company or query) joins it.
+export type TaskResults = {
+  // Companies worth following, best first.
+  suggest: CompanySuggestion[];
+  // Discovery found how to read the company, and it joined the follow list.
+  follow: FollowedCompany;
+  // A followed company read from a new careers link.
+  relink: Followed;
+  // "Less of this" rules proposed from the skips.
+  propose: ProposeOutcome;
+  // A posting in the UI language.
+  translate: TranslateOutcome;
+};
+export type TaskKind = keyof TaskResults;
+export type Task = AnyTask<TaskResults>;
+// What POST /tasks takes.
+export type TaskStart =
+  | { kind: "suggest" }
+  | { kind: "follow"; query: string; name?: string }
+  | { kind: "relink"; name: string; careersUrl: string }
+  | { kind: "propose" }
+  | { kind: "translate"; id: string; lang: Lang };
+
+// The scheduled task as Task Scheduler last said, read off the request path: at start, every few minutes, and after a
+// schedule change. `installed` is null until the first answer. `saving` is true while a change is being applied to Task
+// Scheduler, and `error` says why the last one failed.
+export type ScheduleState = { installed: boolean | null; nextRun: string | null; checkedAt: string | null; saving: boolean; error: string | null };
 
 export type { ModelOption, SettingsView, UpdateRun };
 // The models a runtime offers for scoring, listed live from its CLI; `installed` is false when this computer lacks it.
@@ -89,17 +148,20 @@ export type Status = {
   lessOfThis: { unreviewedSkips: number; nudge: boolean; proposed: number };
   // The last check, and when a read last worked (null if none ever did).
   lastRun: { at: string; ok: boolean; okAt: string | null } | null;
-  // When the installed scheduled task runs next (ISO 8601); null when it is
-  // not installed.
+  // When the installed scheduled task runs next (ISO 8601); null when it is not installed or not read yet.
   nextRun: string | null;
+  schedule: ScheduleState;
   // The running refresh, or the last one this server ran.
   refresh: RefreshRun | null;
-  // Whether the user chose an AI to score jobs, how many Inbox jobs wait for a score, and the running scoring run or
-  // the last one this server ran.
-  scoring: { chosen: boolean; waiting: number; run: ScoringRun | null };
-  // The posting-text fetch after a check, running or last run; null (or left out) before the first.
-  texts?: TextRun | null;
-  // "needed" until /setup has finished (profile/setup.json, setup_marker.ts); the page then shows how to run it.
+  // Whether the user chose an AI to score jobs, how many Inbox jobs are queued for a score, how many wait for posting
+  // text or failed for good, and the running scoring run or the last one this server ran.
+  scoring: { chosen: boolean; waiting: number; waitingText: number; failed: number; run: ScoringRun | null };
+  // The posting-text fetch after a check, running or last run; null before the first.
+  texts: TextRun | null;
+  // The check as one progression: checking, reading postings, scoring, done (activity.ts).
+  activity: Activity;
+  // "needed" until /setup has finished (profile/setup.json, setup_marker.ts); the page then shows how to run it. The
+  // server always sends it; optional so screen fixtures written before it need no change.
   setup?: SetupState;
 };
 
@@ -110,7 +172,10 @@ export type TextRun = { startedAt: string; jobs: number; done: number; fetched: 
 // A job's status as the Inbox sets it: saved, skipped with at least one reason and an optional note, or back to new.
 export type StatusChange = { status: "saved" | "new" } | { status: "skipped"; reasons: [SkipReason, ...SkipReason[]]; note?: string };
 
-export type { DuplicatePair, DuplicateResult, InboxDetail, InboxEntry, InboxGroups, InboxJob, ScoringProblem, SkipReason, TranslateOutcome };
+export type {
+  Activity, DuplicatePair, DuplicateResult, FailReason, InboxDetail, InboxEntry, InboxGroups, InboxJob, JobState, ScoringProblem, SkipReason,
+  TranslateOutcome,
+};
 
 export type CompanySuggestion = Omit<Suggestion, "evidence">;
 
@@ -128,10 +193,10 @@ export interface ApiDeps {
   plan(ws: Workspace, only?: string): Planned;
   discover(start: DiscoverStart, browser: BrowserSettings): Promise<Discovery>;
   suggest(ws: Workspace, prefs: Preferences): Promise<CompanySuggestion[]>;
-  // The scheduled task's next run as Windows has it, or null. `fresh` skips any cached answer.
-  nextRun(fresh?: boolean): Promise<string | null>;
-  // Moves the installed scheduled task to a new schedule; does nothing when no task is installed. A fake in tests,
-  // which must never touch Task Scheduler.
+  // Whether the scheduled task exists and when it runs next, as Windows has it. Slow (PowerShell): never on a request.
+  taskState(): Promise<{ installed: boolean; nextRun: string | null }>;
+  // Brings Task Scheduler in line with the schedule: `enabled` true installs or moves the task, false removes it, and
+  // absent moves it only when it is installed. A fake in tests, which must never touch Task Scheduler.
   reschedule(ws: Workspace, schedule: Preferences["schedule"]): Promise<void>;
   // The models a scoring runtime offers, or null when it is not installed. A fake in tests, which must never start a CLI.
   models(runtime: Runtime): Promise<ModelOption[] | null>;
@@ -154,17 +219,8 @@ const SUGGESTIONS_SHOWN = 20;
 // How long the posting-text fetch after a check may run; jobs left over wait for the next check.
 const TEXT_MINUTES = 15;
 const PING_MS = 5000;
-// Asking Task Scheduler takes about a second, and the page re-reads status on
-// every file change during a refresh, so one answer serves a minute.
-const NEXT_RUN_TTL_MS = 60_000;
-
-function everyMinute(read: () => Promise<string | null>): (fresh?: boolean) => Promise<string | null> {
-  let cached: { at: number; value: Promise<string | null> } | null = null;
-  return (fresh = false) => {
-    if (fresh || !cached || Date.now() - cached.at > NEXT_RUN_TTL_MS) cached = { at: Date.now(), value: read() };
-    return cached.value;
-  };
-}
+// Asking Task Scheduler takes about a second, so it is read in the background this often, and after every change.
+const SCHEDULE_READ_MS = 5 * 60_000;
 
 export const liveDeps: ApiDeps = {
   plan: (ws, only) => planRefresh(ws, { only }),
@@ -173,10 +229,19 @@ export const liveDeps: ApiDeps = {
     (await findSuggestions(ws, prefs, { roles: prefs.roles, excludeFollowed: true })).suggestions
       .slice(0, SUGGESTIONS_SHOWN)
       .map(({ evidence: _, ...s }) => s),
-  // No Task Scheduler (not Windows, or PowerShell failed) reads as not installed.
-  nextRun: everyMinute(() => nextRun(runPowerShell).catch(() => null)),
+  // No Task Scheduler (not Windows) reads as not installed.
+  async taskState() {
+    if (process.platform !== "win32") return { installed: false, nextRun: null };
+    const s = await taskStatus(runPowerShell);
+    return s.installed ? { installed: true, nextRun: s.nextRun } : { installed: false, nextRun: null };
+  },
   async reschedule(ws, schedule) {
-    if (process.platform !== "win32" || !(await taskStatus(runPowerShell)).installed) return;
+    if (process.platform !== "win32") return;
+    if (schedule.enabled === false) {
+      await remove(runPowerShell);
+      return;
+    }
+    if (schedule.enabled === undefined && !(await taskStatus(runPowerShell)).installed) return;
     const uiDir = join(import.meta.dir, "..");
     const root = resolve(ws.repo) === resolve(uiDir, "..") ? undefined : ws.repo;
     await install(runPowerShell, taskSpec(schedule, { bun: process.execPath, uiDir, root }));
@@ -195,6 +260,8 @@ class Refused extends Error {
     super(message);
   }
 }
+
+const failure = (err: unknown) => (err instanceof Refused ? { error: err.message, code: err.code } : { error: err instanceof Error ? err.message : String(err), code: null });
 
 const isHttpUrl = (text: string) => URL.canParse(text) && /^https?:$/.test(new URL(text).protocol);
 
@@ -260,13 +327,40 @@ function ruleChange(sent: unknown): RuleChange {
   return change;
 }
 
+// A task request from a body, every field checked.
+function taskStart(sent: unknown): TaskStart {
+  const kind = field(sent, "kind");
+  switch (kind) {
+    case "suggest":
+    case "propose":
+      return { kind };
+    case "follow": {
+      const query = field(sent, "query");
+      if (!query) throw new Refused("bad_request", 'send { "query": "<company name or careers link>" }', 400);
+      const name = field(sent, "name");
+      return { kind, query, ...(name ? { name } : {}) };
+    }
+    case "relink": {
+      const careersUrl = field(sent, "careersUrl");
+      const name = field(sent, "name");
+      if (!name || !isHttpUrl(careersUrl)) throw new Refused("bad_request", 'send { "name": "<a followed company>", "careersUrl": "<http(s) link>" }', 400);
+      return { kind, name, careersUrl };
+    }
+    case "translate": {
+      const lang = field(sent, "lang");
+      if (!(LANGS as readonly string[]).includes(lang)) throw new Refused("bad_request", `send { "lang": ${LANGS.map((l) => `"${l}"`).join(" | ")} }`, 400);
+      return { kind, id: field(sent, "id"), lang: lang as Lang };
+    }
+    default:
+      throw new Refused("bad_request", 'send { "kind": "suggest" | "follow" | "relink" | "propose" | "translate", ... }', 400);
+  }
+}
+
 export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   const listeners = new Set<(event: LiveEvent) => void>();
   const publish = (event: LiveEvent) => {
     for (const send of listeners) send(event);
   };
-  const stopWatching = watchWorkspace(ws, (what) => publish({ type: "changed", what }));
-
   // One connection for the server's life. Opening runs the schema, which
   // writes the file; doing it per request would wake the watcher each time.
   let store: Store | null = null;
@@ -302,11 +396,33 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.companies;
   };
 
+  // A check runs as one progression (activity.ts): checking the sources, reading the postings the lists left out,
+  // scoring when scoring.auto is on, then done. `stage` is where it is; `ending` how the last one ended; `cycle` what
+  // the one going has done so far.
+  let stage: Stage = "idle";
+  let ending: Ending | null = null;
+  let cycle = { found: 0, read: 0 };
+  let texts: TextRun | null = null;
+  const activity = (): Activity =>
+    activityOf(stage, {
+      refresh, texts, scoring, ending, queue: () => ({ remaining: scoringQueue(db()).length, waitingText: waitingForText(db()).length }),
+    });
+  const publishActivity = () => publish({ type: "activity", activity: activity() });
+  const setStage = (next: Stage) => {
+    stage = next;
+    publishActivity();
+  };
+  const finishCycle = (end: Omit<Ending, "at" | "found" | "read">) => {
+    ending = { at: new Date().toISOString(), found: cycle.found, read: cycle.read, ...end };
+    setStage("done");
+  };
+
   let runs = 0;
   let refresh: RefreshRun | null = null;
   const update = (next: RefreshRun) => {
     refresh = next;
     publish({ type: "refresh", run: next });
+    if (stage === "checking") publishActivity();
   };
 
   let scorings = 0;
@@ -314,53 +430,98 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   const updateScoring = (next: ScoringRun) => {
     scoring = next;
     publish({ type: "scoring", run: next });
+    if (stage === "scoring") publishActivity();
   };
 
-  // Starts scoring every Inbox job that waits for a score, with the AI the user chose, or returns the run going.
-  // Summaries are written in `lang`. With no AI chosen the run ends at once as not_chosen.
-  function startScoring(lang: Lang): ScoringRun {
-    if (scoring && !scoring.finished) return scoring;
-    const run: ScoringRun = { id: ++scorings, startedAt: new Date().toISOString(), jobs: unscoredJobs(db()).length, read: 0, finished: null };
-    updateScoring(run);
-    const opened = new Set<string>();
-    const onEvent = (line: string) => {
-      const before = opened.size;
-      for (const p of postingsOpened(line)) opened.add(p);
-      if (opened.size !== before) updateScoring({ ...scoring!, read: Math.min(opened.size, run.jobs) });
+  const setTexts = (next: TextRun) => {
+    texts = next;
+    publish({ type: "texts", run: next });
+    if (stage === "reading") publishActivity();
+  };
+
+  // Jobs the user asked for by id while a run goes: the run takes them first in its next batch.
+  let asked: string[] = [];
+
+  // Starts scoring with the AI the user chose, or returns the run going: `ids` alone, or the queue, at most `limit`
+  // jobs of it. Summaries are written in `lang`. With no AI chosen the run ends at once as not_chosen. Scoring the user
+  // starts outside a check is a progression of its own; during a check, the check's scoring step joins it.
+  function startScoring(lang: Lang, { ids, limit }: { ids?: string[]; limit?: number } = {}): ScoringRun {
+    if (scoring && !scoring.finished) {
+      if (!ids) return scoring;
+      const fresh = ids.filter((id) => !(id in scoring!.states) || scoring!.states[id] !== "scoring");
+      asked.push(...fresh);
+      updateScoring({ ...scoring, jobs: scoring.jobs + fresh.length, states: { ...scoring.states, ...Object.fromEntries(fresh.map((id) => [id, "queued" as const])) } });
+      return scoring;
+    }
+    asked = [];
+    const queued = scoringQueue(db()).length;
+    const jobs = ids ? ids.length : Math.min(queued, limit ?? queued);
+    const states = Object.fromEntries((ids ?? []).map((id) => [id, "queued" as const]));
+    updateScoring({ id: ++scorings, startedAt: new Date().toISOString(), jobs, read: 0, scored: 0, failed: 0, states, remaining: queued, finished: null });
+    if (stage !== "checking" && stage !== "reading") {
+      if (stage !== "scoring") cycle = { found: 0, read: 0 };
+      setStage("scoring");
+    }
+    const started = scoring!;
+    const onJob = (id: string, state: JobState) => {
+      const run = scoring!;
+      const done = state === "scored" || state === "failed" || state === "waiting_text";
+      updateScoring({
+        ...run,
+        jobs: Math.max(run.jobs, run.read + (done ? 1 : 0)),
+        read: run.read + (done ? 1 : 0),
+        scored: run.scored + (state === "scored" ? 1 : 0),
+        failed: run.failed + (state === "failed" ? 1 : 0),
+        states: { ...run.states, [id]: state },
+      });
     };
+    const take = () => asked.splice(0);
     void (async () => {
       const at = () => new Date().toISOString();
       let finished: NonNullable<ScoringRun["finished"]>;
+      let remaining = scoring!.remaining;
       try {
-        const { runtime, report } = await deps.score(db(), prefs().scoring, { lang, onEvent });
+        const { runtime, report } = await deps.score(db(), prefs().scoring, { lang, ids, limit, asked: take, onJob });
         for (const line of describeScoring(runtime, report)) console.log(line);
+        if (report.outcome !== "not_chosen") remaining = report.remaining;
         finished =
-          report.outcome === "ok" ? { at: at(), outcome: "ok", scored: report.scored }
-          : report.outcome === "error" ? { at: at(), outcome: "error", problem: scoringProblem(report.error), error: report.error }
+          report.outcome === "done" ? { at: at(), outcome: "ok", scored: report.scored }
+          : report.outcome === "stopped" ? { at: at(), outcome: "error", problem: report.problem, error: report.error }
           : { at: at(), outcome: report.outcome };
       } catch (err) {
         const error = err instanceof Error ? err.message : String(err);
         finished = { at: at(), outcome: "error", problem: scoringProblem(error), error };
       }
-      updateScoring({ ...scoring!, finished });
+      updateScoring({ ...scoring!, remaining, finished });
+      if (stage === "scoring") {
+        const failed = finished.outcome === "error" ? finished : null;
+        finishCycle({ ok: failed === null, error: failed?.error ?? null, scored: scoring!.scored, problem: failed?.problem ?? null });
+      }
     })();
-    return run;
+    return started;
   }
 
-  // Starts a refresh, or returns the one already running. `days` widens this one check's look-back; the next check
+  // Starts a check, or returns the one already running. `days` widens this one check's look-back; the next check
   // goes back to its usual window, from the last read that worked.
   function startRefresh(only?: string, lang: Lang = "en", days?: DaysOverride): RefreshRun {
     if (refresh && !refresh.finished) return refresh;
     const base = { id: ++runs, startedAt: new Date().toISOString() };
+    cycle = { found: 0, read: 0 };
     let plan: Planned;
     try {
       plan = deps.plan(ws, only);
     } catch (err) {
       const error = err instanceof RunError ? err.message : String(err);
       update({ ...base, sources: [], finished: { at: new Date().toISOString(), ok: false, error } });
+      finishCycle({ ok: false, error, scored: 0, problem: null });
       return refresh!;
     }
-    update({ ...base, sources: plan.sources.map((s) => ({ source: s.name, state: "waiting" })), finished: null });
+    update({
+      ...base,
+      sources: plan.sources.map((s) => ({ source: s.name, state: "waiting", searches: { done: 0, of: s.searches ?? 1 } })),
+      finished: null,
+    });
+    setStage("checking");
     const started = refresh!;
     void runAll(plan, lang, days);
     return started;
@@ -376,10 +537,13 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     let error: string | null = null;
     try {
       for (const [i, source] of sources.entries()) {
-        set(i, { source: source.name, state: "running" });
-        const report = await refreshSource(runStore, source, runPrefs, { days });
+        const of = source.searches ?? 1;
+        let done = 0;
+        set(i, { source: source.name, state: "running", searches: { done, of } });
+        const onSearch = () => set(i, { source: source.name, state: "running", searches: { done: (done = Math.min(of, done + 1)), of } });
+        const report = await refreshSource(runStore, source, runPrefs, { days, onSearch });
         if (report.outcome === "error") failed++;
-        set(i, { source: source.name, state: "done", report });
+        set(i, { source: source.name, state: "done", report, searches: { done: of, of } });
       }
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
@@ -387,30 +551,163 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       runStore.db.close();
     }
     const ok = error === null && failed < sources.length;
+    cycle.found = foundBy(refresh!);
+    // The next step is set before the check reads as finished, so no page sees a gap between the two.
+    if (ok) stage = "reading";
     update({ ...refresh!, finished: { at: new Date().toISOString(), ok, error: error ?? (ok ? null : "every source failed") } });
-    if (!ok) return;
-    // The check is over; the posting texts the lists left out are fetched next, so scoring reads them.
+    if (!ok) return finishCycle({ ok: false, error: error ?? "every source failed", scored: 0, problem: null });
+    // The posting texts the lists left out are fetched next, so scoring reads them.
     await fetchTexts(runPrefs).catch((err) => console.error(`posting texts: ${err instanceof Error ? err.message : String(err)}`));
-    // The rule `bun run refresh` follows: with fewer than 15 jobs waiting, scoring starts on its own as a run of its
-    // own, in the language the refresh was asked in; with more, the user starts it.
-    if (trigger(unscoredJobs(db()).length).kind === "auto") startScoring(lang);
+    // What the check found is known to /scrape and /rank in the terminal too, through upstream's own writer.
+    const shared = await shareFound(ws.repo, scrapeEntries(db()));
+    if ("error" in shared && !shared.error.startsWith("no ")) console.error(`seen_jobs.json: ${shared.error}`);
+    // The rule `bun run refresh` follows: with scoring.auto on, scoring starts on its own once per check, after the
+    // posting texts are in, in the language the check was asked in, for at most scoring.perCheck jobs. A scoring run
+    // the user started during the check is this check's scoring step.
+    const auto = autoScoring(prefs().scoring);
+    if (scoring && !scoring.finished) return setStage("scoring");
+    if (auto.on && scoringQueue(db()).length > 0) {
+      setStage("scoring");
+      startScoring(lang, { limit: auto.perCheck });
+      return;
+    }
+    finishCycle({ ok: true, error: null, scored: 0, problem: null });
   }
 
-  let texts: TextRun | null = null;
+  // Sets the step's run before anything else, so the first "reading" a page sees already counts the jobs.
   async function fetchTexts(p: Preferences) {
-    // One fetch at a time: a check that ends while one runs leaves its jobs to it or the next.
-    if (texts && !texts.finished) return;
     const jobs = textQueue(db()).length;
+    setTexts({ startedAt: new Date().toISOString(), jobs, done: 0, fetched: 0, finished: jobs === 0 ? new Date().toISOString() : null });
     if (jobs === 0) return;
-    texts = { startedAt: new Date().toISOString(), jobs, done: 0, fetched: 0, finished: null };
     // Each stored text changes the DB file, and the watcher tells open pages, which re-read the status and this run.
     await enrichTexts(db(), deps.texts(ws, p), {
       deadline: Date.now() + TEXT_MINUTES * 60_000,
       onDone: (_job, outcome) => {
-        texts = { ...texts!, done: texts!.done + 1, fetched: texts!.fetched + (outcome.kind === "ok" ? 1 : 0) };
+        cycle.read += outcome.kind === "ok" ? 1 : 0;
+        setTexts({ ...texts!, done: texts!.done + 1, fetched: texts!.fetched + (outcome.kind === "ok" ? 1 : 0) });
       },
     });
-    texts = { ...texts, finished: new Date().toISOString() };
+    setTexts({ ...texts!, finished: new Date().toISOString() });
+  }
+
+  // The scheduled task, read off the request path. A change applies the preferences on disk when it runs, and a change
+  // made while one applies runs once more after it, so the last choice always wins.
+  let schedule: ScheduleState = { installed: null, nextRun: null, checkedAt: null, saving: false, error: null };
+  const setSchedule = (next: Partial<ScheduleState>) => {
+    schedule = { ...schedule, ...next };
+    publish({ type: "schedule", schedule });
+  };
+  const readSchedule = () =>
+    deps.taskState().then(
+      (t) => setSchedule({ ...t, checkedAt: new Date().toISOString() }),
+      (err) => setSchedule({ checkedAt: new Date().toISOString(), error: err instanceof Error ? err.message : String(err) }),
+    );
+  let applying: Promise<void> | null = null;
+  let applyAgain = false;
+  function applySchedule() {
+    if (applying) {
+      applyAgain = true;
+      return;
+    }
+    setSchedule({ saving: true });
+    applying = (async () => {
+      let error: string | null = null;
+      do {
+        applyAgain = false;
+        const p = loadPreferences(ws.prefs);
+        if (!p.ok) continue;
+        error = await deps.reschedule(ws, p.prefs.schedule).then(() => null, (err) => (err instanceof Error ? err.message : String(err)));
+      } while (applyAgain);
+      setSchedule({ error });
+      await readSchedule();
+    })().finally(() => {
+      applying = null;
+      setSchedule({ saving: false });
+    });
+  }
+  void readSchedule();
+  const scheduleTimer = setInterval(() => void readSchedule(), SCHEDULE_READ_MS);
+  scheduleTimer.unref?.();
+
+  // A job /rank in the terminal scored, or scored again, takes that score. seen_jobs.json is read when it changes.
+  const pickUpRanked = () => {
+    try {
+      const p = loadPreferences(ws.prefs);
+      const taken = takeRanked(db(), rankedEntries(ws.repo), p.ok ? p.prefs.scoring : null);
+      if (taken.length) console.log(`${taken.length} score(s) taken from /rank's seen_jobs.json`);
+    } catch (err) {
+      console.error(`seen_jobs.json: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+  const stopWatching = watchWorkspace(ws, (what) => {
+    if (what.includes("seen")) pickUpRanked();
+    publish({ type: "changed", what });
+  });
+  const firstPickUp = setTimeout(pickUpRanked, 0);
+
+  // Long work runs as a task (tasks.ts) and the request answers at once.
+  const tasks = taskRunner<TaskResults>((task) => publish({ type: "task", task }), failure);
+
+  const suggestWork = async () => {
+    const following = followed();
+    const found = await deps.suggest(ws, prefs());
+    return found.filter((s) => !isFollowed(s, following));
+  };
+
+  // Discovery finds how to read the company, it joins the follow list, and the first check reads it the way discovery
+  // found. A name discovery cannot place is refused, since there is no careers link to follow; a link is followed
+  // either way.
+  const followWork = (query: string, name: string) => async (): Promise<FollowedCompany> => {
+    const start: DiscoverStart = isHttpUrl(query) ? { url: query } : { name: query };
+    const found = await deps.discover(start, prefs().browser);
+    const careersUrl = "url" in start ? start.url : found.method.kind === "none" ? null : found.method.url;
+    if (!careersUrl) throw new Refused("not_found", nextStep(query, found), 422);
+    const result = followCompany(ws.companies, { name: "name" in start ? start.name : name || undefined, careersUrl });
+    if (!result.ok) throw new Refused("bad_files", result.errors.join("\n"), 409);
+    if (result.added) setCompanySource(db(), result.company.name, { startUrl: careersUrl, method: found.method, trail: found.trail });
+    return { name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: found.method.kind };
+  };
+
+  // The company is read from the new link from the next check on, the way discovery finds it there.
+  const relinkWork = (name: string, careersUrl: string) => async (): Promise<Followed> => {
+    const found = await deps.discover({ url: careersUrl }, prefs().browser);
+    const company = changed(setCareersUrl(ws.companies, name, careersUrl), name);
+    setCompanySource(db(), company.name, { startUrl: careersUrl, method: found.method, trail: found.trail });
+    return { name: company.name, careersUrl, ...companyHealth(db(), company) };
+  };
+
+  const changed = (result: ListChange, name: string) => {
+    if (result.ok) return result.company;
+    if ("missing" in result) throw new Refused("not_found", `${name} is not followed`, 404);
+    throw new Refused("bad_files", result.errors.join("\n"), 409);
+  };
+
+  // Each kind of task, from its checked request: what it works on is the key that joins a second press.
+  type Start<K extends TaskKind> = Extract<TaskStart, { kind: K }>;
+  const starters = {
+    suggest: () => tasks.start("suggest", "suggest", suggestWork),
+    follow: ({ query, name }: Start<"follow">) => {
+      followed();
+      return tasks.start("follow", `follow:${query.toLowerCase()}`, followWork(query, name ?? ""));
+    },
+    relink: ({ name, careersUrl }: Start<"relink">) => tasks.start("relink", `relink:${name}`, relinkWork(name, careersUrl)),
+    propose: () => tasks.start("propose", "propose", () => proposeRules(db(), prefs().scoring, deps.propose)),
+    translate: ({ id, lang }: Start<"translate">) => {
+      const job = getJob(db(), id);
+      if (!job) throw new Refused("not_found", `no job ${id}`, 404);
+      return tasks.start("translate", `translate:${id}:${lang}`, () => translatePosting(db(), job, lang, prefs().scoring, deps.translate));
+    },
+  };
+  const startTask = (t: TaskStart) => starters[t.kind](t as never).task as Task;
+  // A body checked as one kind of task.
+  const asKind = <K extends TaskKind>(kind: K, sent: unknown, extra: Record<string, string> = {}): Start<K> =>
+    taskStart({ ...(typeof sent === "object" && sent !== null ? sent : {}), ...extra, kind }) as Start<K>;
+
+  // For the routes that still answer with the result: join the task and wait for it.
+  async function awaited<R>(started: { done: Promise<{ task: { finished: { ok: true; result: R } | { ok: false } | null }; thrown: unknown }> }): Promise<R> {
+    const { task, thrown } = await started.done;
+    if (task.finished?.ok) return task.finished.result;
+    throw thrown;
   }
 
   const app = new Hono();
@@ -420,9 +717,9 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     throw err;
   });
 
-  app.get("/status", async (c) => {
+  // Never waits on Task Scheduler: the schedule is the last answer read in the background.
+  app.get("/status", (c) => {
     const p = prefs();
-    const next = await deps.nextRun();
     // The list as the Inbox shows it: a job a "Same job?" question holds back is not counted until it is answered.
     const listed = inboxJobs(judged());
     const held = heldBack(listed, duplicatePairs(db()));
@@ -435,10 +732,15 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       newSince: inboxMark(db()),
       lessOfThis: lessOfThis(),
       lastRun: lastCheck(db(), refresh && !refresh.finished ? refresh.startedAt : undefined),
-      nextRun: next,
+      nextRun: schedule.nextRun,
+      schedule,
       refresh,
-      scoring: { chosen: p.scoring !== null, waiting: unscoredJobs(db()).length, run: scoring },
+      scoring: {
+        chosen: p.scoring !== null, waiting: scoringQueue(db()).length, waitingText: waitingForText(db()).length,
+        failed: scoreAttempts(db()).filter((a) => a.failed).length, run: scoring,
+      },
       texts,
+      activity: activity(),
       setup: setupState(ws),
     });
   });
@@ -496,8 +798,30 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.body(null, 204);
   });
 
-  // Body, optional: { lang: "en" | "ar" }, the language summaries are written in. Joins a run already going.
-  app.post("/score", async (c) => c.json<ScoringRun>(startScoring(langOf(await body(c))), 202));
+  // Body, optional: { lang: "en" | "ar", ids: ["<job id>", …] }. With ids, scores those jobs, whatever their tier, and
+  // tries again any that failed; during a run they go first in its next batch. Without ids, scores the whole queue, or
+  // joins the run going. `lang` is the language summaries are written in.
+  app.post("/score", async (c) => {
+    const sent = await body(c);
+    const raw = typeof sent === "object" && sent !== null ? (sent as Record<string, unknown>).ids : undefined;
+    if (raw !== undefined && !(Array.isArray(raw) && raw.length > 0 && raw.every((id) => typeof id === "string"))) {
+      throw new Refused("bad_request", 'send "ids" as a list of job ids', 400);
+    }
+    const ids = raw as string[] | undefined;
+    for (const id of ids ?? []) if (!getJob(db(), id)) throw new Refused("not_found", `no job ${id}`, 404);
+    return c.json<ScoringRun>(startScoring(langOf(sent), { ids }), 202);
+  });
+
+  app.get("/score", (c) => {
+    const p = prefs();
+    return c.json<ScoringQueue>({
+      queued: scoringQueue(db()).map((j) => j.id),
+      waitingText: waitingForText(db()),
+      failed: scoreAttempts(db()).filter((a) => a.failed).map(({ jobId, reason, detail }) => ({ id: jobId, reason, detail })),
+      auto: autoScoring(p.scoring),
+      run: scoring,
+    });
+  });
 
   app.get("/companies", (c) =>
     c.json<Followed[]>(followed().map(({ name, careersUrl }) => ({ name, careersUrl, ...companyHealth(judged(), { name }) }))),
@@ -515,48 +839,30 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.json<RefreshRun>(startRefresh(company ? sourceName(company) : undefined, langOf(sent), days as DaysOverride | undefined), 202);
   });
 
+  // Background work: POST starts a task (or joins the one running on the same thing) and answers at once with it; its
+  // progress and result come as "task" events, and GET reads it.
+  app.post("/tasks", async (c) => c.json<Task>(startTask(taskStart(await body(c))), 202));
+  app.get("/tasks", (c) => c.json<Task[]>(tasks.list()));
+  app.get("/tasks/:id", (c) => {
+    const task = tasks.get(Number(c.req.param("id")));
+    if (!task) throw new Refused("not_found", `no task ${c.req.param("id")}`, 404);
+    return c.json<Task>(task);
+  });
+
+  // The routes below wait for their task, for the screens that still read them this way. They join the same task as
+  // POST /tasks, so a press on either never starts the work twice.
+
   // A company already followed is never suggested, whatever finds the suggestions.
-  app.get("/suggestions", async (c) => {
-    const following = followed();
-    const found = await deps.suggest(ws, prefs());
-    return c.json<CompanySuggestion[]>(found.filter((s) => !isFollowed(s, following)));
-  });
+  app.get("/suggestions", async (c) => c.json<CompanySuggestion[]>(await awaited(starters.suggest())));
 
-  // Body: { query: "<company name or careers link>", name?: "<what to call a link>" }. Discovery finds how to
-  // read the company, it joins the follow list, and the first refresh reads it
-  // the way discovery found. A name discovery cannot place is refused, since
-  // there is no careers link to follow; a link is followed either way.
+  // Body: { query: "<company name or careers link>", name?: "<what to call a link>" }. The "follow" task.
   app.post("/companies", async (c) => {
-    const sent = await body(c);
-    const query = field(sent, "query");
-    if (!query) throw new Refused("bad_request", 'send { "query": "<company name or careers link>" }', 400);
-    followed();
-    const start: DiscoverStart = isHttpUrl(query) ? { url: query } : { name: query };
-    const found = await deps.discover(start, prefs().browser);
-    const careersUrl = "url" in start ? start.url : found.method.kind === "none" ? null : found.method.url;
-    if (!careersUrl) throw new Refused("not_found", nextStep(query, found), 422);
-    const result = followCompany(ws.companies, { name: "name" in start ? start.name : field(sent, "name") || undefined, careersUrl });
-    if (!result.ok) throw new Refused("bad_files", result.errors.join("\n"), 409);
-    if (result.added) setCompanySource(db(), result.company.name, { startUrl: careersUrl, method: found.method, trail: found.trail });
-    return c.json<FollowedCompany>({ name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: found.method.kind });
+    return c.json<FollowedCompany>(await awaited(starters.follow(asKind("follow", await body(c)))));
   });
 
-  const changed = (result: ListChange, name: string) => {
-    if (result.ok) return result.company;
-    if ("missing" in result) throw new Refused("not_found", `${name} is not followed`, 404);
-    throw new Refused("bad_files", result.errors.join("\n"), 409);
-  };
-
-  // Body: { careersUrl: "<http(s) link>" }. The company is read from the new link from the next check on, the way
-  // discovery finds it there.
+  // Body: { careersUrl: "<http(s) link>" }. The "relink" task.
   app.put("/companies/:name", async (c) => {
-    const name = c.req.param("name");
-    const careersUrl = field(await body(c), "careersUrl");
-    if (!isHttpUrl(careersUrl)) throw new Refused("bad_request", 'send { "careersUrl": "<http(s) link>" }', 400);
-    const found = await deps.discover({ url: careersUrl }, prefs().browser);
-    const company = changed(setCareersUrl(ws.companies, name, careersUrl), name);
-    setCompanySource(db(), company.name, { startUrl: careersUrl, method: found.method, trail: found.trail });
-    return c.json<Followed>({ name: company.name, careersUrl, ...companyHealth(db(), company) });
+    return c.json<Followed>(await awaited(starters.relink(asKind("relink", await body(c), { name: c.req.param("name") }))));
   });
 
   // The company leaves the follow list; what was found from it stays in the jobs DB.
@@ -598,16 +904,9 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // "Less of this" rules: proposed first, then approved, then rejected.
   app.get("/rules", (c) => c.json<Rule[]>(listRules(db())));
 
-  // The AI the user chose for scoring proposes rules from the skips it has not reviewed yet. Answers once the AI is
-  // done; `outcome` says whether anything was proposed, and `not_chosen` when no AI is chosen yet. A request while a
-  // run is going joins it, so the same skips are never proposed from twice.
-  let proposing: Promise<ProposeOutcome> | null = null;
-  app.post("/rules/propose", async (c) => {
-    proposing ??= proposeRules(db(), prefs().scoring, deps.propose).finally(() => {
-      proposing = null;
-    });
-    return c.json<ProposeOutcome>(await proposing);
-  });
+  // The "propose" task: the AI the user chose for scoring proposes rules from the skips it has not reviewed yet;
+  // `outcome` says whether anything was proposed, and `not_chosen` when no AI is chosen yet.
+  app.post("/rules/propose", async (c) => c.json<ProposeOutcome>(await awaited(starters.propose())));
 
   // Body: any of { phrase, match, state: "approved" | "rejected", enabled, strength: "low" | "medium" | "high" }.
   // Approve, edit, reject, switch on or off, and set the strength, in one change or several. Every stored score is
@@ -619,23 +918,10 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.json<Rule>(rule);
   });
 
-  // Body: { lang: "en" | "ar" }, the UI language. The job's posting in that language: as it is when it is already
-  // in it, else translated by the AI the user chose for scoring and cached until the posting text changes. Answers
-  // once the AI is done; a second request for the same job and language joins the first.
-  const translating = new Map<string, Promise<TranslateOutcome>>();
+  // Body: { lang: "en" | "ar" }, the UI language. The "translate" task: the job's posting in that language, as it is
+  // when it is already in it, else translated by the AI the user chose for scoring and cached until the text changes.
   app.post("/jobs/:id/translate", async (c) => {
-    const id = c.req.param("id");
-    const lang = field(await body(c), "lang");
-    if (!(LANGS as readonly string[]).includes(lang)) throw new Refused("bad_request", `send { "lang": ${LANGS.map((l) => `"${l}"`).join(" | ")} }`, 400);
-    const job = getJob(db(), id);
-    if (!job) throw new Refused("not_found", `no job ${id}`, 404);
-    const key = `${id}\n${lang}`;
-    let running = translating.get(key);
-    if (!running) {
-      running = translatePosting(db(), job, lang as Lang, prefs().scoring, deps.translate).finally(() => translating.delete(key));
-      translating.set(key, running);
-    }
-    return c.json<TranslateOutcome>(await running);
+    return c.json<TranslateOutcome>(await awaited(starters.translate(asKind("translate", await body(c), { id: c.req.param("id") }))));
   });
 
   // Likely duplicates waiting for the user's "Same job?" answer, as refresh found them.
@@ -679,10 +965,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     }
     // A filter change applies to the jobs already stored, not only to the next check's.
     if (change.filters) syncVerdicts(db(), saved);
-    if (change.schedule) {
-      await deps.reschedule(ws, saved.schedule);
-      await deps.nextRun(true);
-    }
+    // The file is the save; Task Scheduler follows in the background, and Status.schedule says when it has.
+    if (change.schedule) applySchedule();
     return c.json<SettingsView>(settingsView(saved, deps.installed()));
   });
 
@@ -742,6 +1026,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     routes: app,
     close() {
       stopWatching();
+      clearInterval(scheduleTimer);
+      clearTimeout(firstPickUp);
       store?.db.close();
       store = null;
     },

@@ -1,31 +1,37 @@
-// AI scoring of stored jobs. The AI (claude -p or opencode run) runs /rank's
-// posting-scorer subagent over a batch; this module gates the posting text
-// first, parses the AI's answer strictly, and writes every score of a run in
-// one transaction or none. Every run is recorded in score_runs.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// AI scoring of stored jobs, a batch at a time. Each call sends the rubric (rubric.ts) as the system prompt and up to
+// BATCH_SIZE gated postings inline, with no tools; the AI answers one JSON object. Every job's result is checked and
+// saved on its own as its batch returns, so one bad item never costs another its score. A job with no usable result
+// is tried again in a later batch, and after MAX_TRIES it has failed for good, with its reason. The queue is the DB, so
+// a run that stops for any reason resumes where it stopped. Every AI call is recorded in score_runs.
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  finishScoreRun, getJob, saveScores, startScoreRun, unscoredJobs, type Job, type Store,
+  clearAttempts, finishScoreRun, getJob, getScore, MIN_POSTING_CHARS, recordAttempt, saveScores, scoreAttempts, scoredJobs, scoringQueue, startScoreRun,
+  takesPart, unscoredJobs, waitingForText, type Job, type Store,
 } from "../db/index.ts";
 
 import type { ScoringChoice } from "./runtimes.ts";
+import type { RankResult, Ranked } from "./shared.ts";
 
 export const LANGS = ["en", "ar"] as const;
 export type Lang = (typeof LANGS)[number];
 
-// DESIGN §1 score bands.
+// The Inbox's three bands (DESIGN §1).
 export type Band = "strong" | "worth_a_look" | "weak";
 export const bandOf = (score: number): Band => (score >= 75 ? "strong" : score >= 55 ? "worth_a_look" : "weak");
 
-// Scoring runs on its own after a refresh while fewer than this many jobs
-// wait; at this many or more the user starts it ("Score N jobs").
-export const AUTO_LIMIT = 15;
-export type Trigger = { kind: "none" } | { kind: "auto"; pending: number } | { kind: "button"; pending: number };
-export function trigger(pending: number): Trigger {
-  if (pending === 0) return { kind: "none" };
-  return pending < AUTO_LIMIT ? { kind: "auto", pending } : { kind: "button", pending };
-}
+// Upstream /rank's five bands, from 04-job-evaluation.md's Thresholds.
+export const FITS = ["strong", "good", "moderate", "weak", "poor"] as const;
+export type Fit = (typeof FITS)[number];
+export const fitOf = (score: number): Fit => (score >= 75 ? "strong" : score >= 60 ? "good" : score >= 45 ? "moderate" : score >= 30 ? "weak" : "poor");
+
+// After each check, scoring starts on its own unless the user turned `scoring.auto` off, and scores at most
+// `scoring.perCheck` jobs from the head of the queue; the rest stay queued for "Score N more".
+export const PER_CHECK = 24;
+export const autoScoring = (choice: ScoringChoice | null): { on: boolean; perCheck: number } => ({
+  on: choice !== null && choice.auto !== false, perCheck: choice?.perCheck ?? PER_CHECK,
+});
 
 // 04-job-evaluation.md's weights, in percent, as tools/rank_state.py holds them.
 export const WEIGHTS = { technical: 30, experience: 25, behavioral: 15, career: 30 } as const;
@@ -34,87 +40,25 @@ export type Dimensions = Record<keyof typeof WEIGHTS, number>;
 export const overall = (s: Dimensions): number =>
   Math.floor(((Object.keys(WEIGHTS) as (keyof Dimensions)[]).reduce((t, k) => t + s[k] * WEIGHTS[k], 0) + 50) / 100);
 
-// One job in the AI's answer: /rank Step 2's object plus `summary`.
-export type ScorerResult =
-  | { key: string; status: "scored"; scores: Dimensions; strengths: string[]; gaps: string[]; summary: string; guard: string }
-  | { key: string; status: "expired" | "unreachable"; fetchError: string | null };
+// /rank's gate verdicts. A FAIL sets a job aside whatever its score; a FLAG is for the user to judge.
+export const VERDICTS = ["PASS", "FAIL", "FLAG"] as const;
+export type Verdict = (typeof VERDICTS)[number];
+export type Verdicts = { location: Verdict; language: Verdict; languageNote: string | null; deadline: string | null };
 
-const SCORED_KEYS = new Set([
-  "key", "status", "scores", "strengths", "gaps", "summary", "guard",
-  "location_verdict", "language_gate", "language_note", "deadline", "language", "fetch_error",
-]);
-const ARABIC = /[؀-ۿ]/;
-const MAX_SUMMARY = 1000;
+export const BATCH_SIZE = 8;
+// A job is tried this many times before it has failed for good.
+export const MAX_TRIES = 2;
+// Posting text past this many characters is cut before it is sent.
+export const MAX_TEXT = 6000;
 
-type Obj = Record<string, unknown>;
-const isObject = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
-const isText = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
-
-function texts(v: unknown, at: string, min: number): string[] {
-  if (!Array.isArray(v) || v.length < min || v.length > 3 || !v.every(isText)) {
-    throw new Error(`${at} must be a list of ${min} to 3 non-empty strings`);
-  }
-  return v.map((s) => s.trim());
-}
-
-function dimensions(v: unknown, at: string): Dimensions {
-  if (!isObject(v)) throw new Error(`${at} must be an object`);
-  const keys = Object.keys(WEIGHTS);
-  if (Object.keys(v).length !== keys.length) throw new Error(`${at} must have exactly ${keys.join(", ")}`);
-  for (const k of keys) {
-    const n = v[k];
-    if (!Number.isInteger(n) || (n as number) < 0 || (n as number) > 100) throw new Error(`${at}.${k} must be an integer from 0 to 100`);
-  }
-  return v as Dimensions;
-}
-
-function result(v: unknown, i: number, lang: Lang): ScorerResult {
-  const at = `item ${i}`;
-  if (!isObject(v)) throw new Error(`${at} is not an object`);
-  for (const k of Object.keys(v)) if (!SCORED_KEYS.has(k)) throw new Error(`${at} has unknown field "${k}"`);
-  if (!isText(v.key)) throw new Error(`${at}.key must be a non-empty string`);
-  if (v.status === "expired" || v.status === "unreachable") {
-    return { key: v.key, status: v.status, fetchError: isText(v.fetch_error) ? v.fetch_error.trim().slice(0, 200) : null };
-  }
-  if (v.status !== "scored") throw new Error(`${at}.status must be scored, expired or unreachable`);
-  if (!isText(v.summary) || v.summary.length > MAX_SUMMARY) throw new Error(`${at}.summary must be a non-empty string under ${MAX_SUMMARY} characters`);
-  if (lang === "ar" && !ARABIC.test(v.summary)) throw new Error(`${at}.summary is not in Arabic`);
-  if (!isText(v.guard)) throw new Error(`${at}.guard must be a non-empty string`);
-  return {
-    key: v.key, status: "scored", scores: dimensions(v.scores, `${at}.scores`),
-    strengths: texts(v.strengths, `${at}.strengths`, 1), gaps: texts(v.gaps, `${at}.gaps`, 0),
-    summary: v.summary.trim(), guard: v.guard.trim().slice(0, 200),
-  };
-}
-
-// The AI's final message must be one JSON array, bare or in one ```json
-// block, with exactly one object per job it was given. Anything else is an
-// error for the whole run.
-export function parseAnswer(text: string, keys: readonly string[], lang: Lang): ScorerResult[] {
-  const fences = [...text.matchAll(/```(?:json)?\s*\n([\s\S]*?)\n```/g)];
-  if (fences.length > 1) throw new Error("the answer has more than one code block");
-  const body = (fences[0]?.[1] ?? text).trim();
-  // The AI's own words go into the recorded error, so a refusal says why.
-  const notArray = () => new Error(`the answer is not a JSON array: ${text.trim().replace(/\s+/g, " ").slice(0, 300)}`);
-  let raw: unknown;
-  try {
-    raw = JSON.parse(body);
-  } catch {
-    throw notArray();
-  }
-  if (!Array.isArray(raw)) throw notArray();
-  const results = raw.map((v, i) => result(v, i, lang));
-  const want = new Set(keys);
-  const seen = new Set<string>();
-  for (const r of results) {
-    if (!want.has(r.key)) throw new Error(`the answer has a job it was not given: ${r.key}`);
-    if (seen.has(r.key)) throw new Error(`the answer has job ${r.key} twice`);
-    seen.add(r.key);
-  }
-  const missing = keys.filter((k) => !seen.has(k));
-  if (missing.length) throw new Error(`the answer is missing ${missing.length} job(s): ${missing.join(", ")}`);
-  return results;
-}
+// Where one job is in scoring. `failed` is for good, until the user asks for the job again.
+export type JobState = "waiting_text" | "queued" | "scoring" | "scored" | "failed";
+// Why a try at one job gave no score: the answer left it out, its result broke the contract, its text is not a
+// posting, or its whole batch ended without an answer.
+export type FailReason = "missing" | "invalid" | "no_posting" | "timeout" | "parse" | "failed";
+// Why a run stopped before the queue was empty: the user's plan or provider limit, a call that ran out of time, no
+// CLI, an answer that was not the JSON asked for, or any other failure of the CLI.
+export type ScoringProblem = "limit" | "timeout" | "not_installed" | "parse" | "failed";
 
 // What the runtime reports about one AI call. Unknown values are null.
 export interface Usage {
@@ -123,11 +67,13 @@ export interface Usage {
   tokensIn: number | null;
   tokensOut: number | null;
 }
+
+// An agentic CLI run from a prompt template, as "Less of this" and translation use it.
 export interface RunRequest {
   // The prompt template; $ARGUMENTS stands for `args`.
   template: string;
   args: string;
-  // A directory the AI must be able to read: the batch and the gated postings.
+  // A directory the AI must be able to read.
   workDir: string;
   model: string;
   effort: string | null;
@@ -136,73 +82,324 @@ export interface RunRequest {
 // Rejects when the CLI fails; the error message is recorded.
 export type Runner = (req: RunRequest) => Promise<{ text: string; usage: Usage }>;
 
-// The posting integrity gate: tools/posting_guard.py over stored text. Gated
-// text is written to `out`. Returns the verdict line, or null when the text
-// held no posting.
-export type Gate = (text: string, out: string) => { verdict: string } | null;
-
-export interface ScoreOptions {
-  choice: ScoringChoice;
-  runner: Runner;
-  gate: Gate;
-  lang: Lang;
-  // Job ids to score; all unscored jobs when absent.
-  ids?: readonly string[];
-  onEvent?: (line: string) => void;
+// One scoring call: the rubric as the system prompt, the batch as the message, and the answer's JSON Schema.
+export interface BatchCall {
+  system: string;
+  input: string;
+  schema: object;
+  model: string;
+  effort: string | null;
 }
+// `answer` is the structured output when the runtime gives one, else the answer's text. A call that fails throws Stop.
+export type BatchRunner = (call: BatchCall) => Promise<{ answer: unknown; usage: Usage }>;
 
-export type ScoreReport =
-  | { outcome: "ok"; runId: number; jobs: number; scored: number; unscored: { id: string; status: string; reason: string | null }[] }
-  | { outcome: "error"; runId: number; jobs: number; error: string }
-  | { outcome: "nothing" };
-
-const PROMPT = readFileSync(join(import.meta.dir, "prompt.md"), "utf8");
-const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
-
-export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<ScoreReport> {
-  const jobs = opts.ids ? opts.ids.map((id) => getJob(store, id) ?? fail(`no job ${id}`)) : unscoredJobs(store);
-  if (jobs.length === 0) return { outcome: "nothing" };
-  const { runtime, model, effort } = opts.choice;
-  const runId = startScoreRun(store, { runtime, model, effort, lang: opts.lang, jobs: jobs.length });
-  const started = performance.now();
-  const workDir = mkdtempSync(join(tmpdir(), "ksa-score-"));
-  let usage: Usage | null = null;
-  try {
-    const batch = jobs.map((job, i) => {
-      const file = join(workDir, `${i + 1}.txt`);
-      const gated = job.description?.trim() ? opts.gate(job.description, file) : null;
-      return {
-        key: job.id, title: job.title, company: job.company, url: job.url,
-        text_file: gated ? file : null, guard: gated?.verdict ?? null,
-      };
-    });
-    const index = join(workDir, "batch.json");
-    writeFileSync(index, JSON.stringify({ lang: opts.lang, jobs: batch }, null, 2));
-    const answer = await opts.runner({ template: PROMPT, args: index, workDir, model, effort, onEvent: opts.onEvent });
-    usage = answer.usage;
-    const results = parseAnswer(answer.text, jobs.map((j) => j.id), opts.lang);
-    const gateVerdict = new Map(batch.map((b) => [b.key, b.guard]));
-    // saveScores lowers each by the "Less of this" rules that apply.
-    const scored = results.flatMap((r) => {
-      if (r.status !== "scored") return [];
-      return [{
-        jobId: r.key, aiScore: overall(r.scores), reasons: r.strengths, gaps: r.gaps,
-        summary: r.summary, lang: opts.lang, guard: gateVerdict.get(r.key) ?? r.guard,
-      }];
-    });
-    saveScores(store, runId, scored);
-    finishScoreRun(store, runId, { outcome: "ok", scored: scored.length, durationMs: elapsed(started), usage });
-    const unscored = results.flatMap((r) => (r.status === "scored" ? [] : [{ id: r.key, status: r.status, reason: r.fetchError }]));
-    return { outcome: "ok", runId, jobs: jobs.length, scored: scored.length, unscored };
-  } catch (err) {
-    finishScoreRun(store, runId, { outcome: "error", error: message(err), durationMs: elapsed(started), usage });
-    return { outcome: "error", runId, jobs: jobs.length, error: message(err) };
-  } finally {
-    rmSync(workDir, { recursive: true, force: true });
+export class Stop extends Error {
+  constructor(readonly problem: ScoringProblem, message: string) {
+    super(message);
   }
 }
 
-const elapsed = (started: number) => Math.round(performance.now() - started);
-function fail(msg: string): never {
-  throw new Error(msg);
+// The posting integrity gate: tools/posting_guard.py over stored text. Gated text is written to `out`. Returns the
+// verdict line, or null when the text held no posting.
+export type Gate = (text: string, out: string) => { verdict: string } | null;
+
+const STATUSES = ["scored", "not_a_posting"] as const;
+const SCORE = { type: "integer", minimum: 0, maximum: 100 };
+const PHRASES = { type: "array", items: { type: "string" }, maxItems: 3 };
+const VERDICT = { type: "string", enum: VERDICTS };
+// The answer's shape, given to the runtime. The code checks each result again on its own.
+export const ANSWER_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["results"],
+  properties: {
+    results: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["key", "status", "scores", "location_verdict", "language_gate", "language_note", "deadline", "strengths", "gaps", "summary"],
+        properties: {
+          key: { type: "string" },
+          status: { type: "string", enum: STATUSES },
+          scores: {
+            type: "object",
+            additionalProperties: false,
+            required: Object.keys(WEIGHTS),
+            properties: Object.fromEntries(Object.keys(WEIGHTS).map((k) => [k, SCORE])),
+          },
+          location_verdict: VERDICT,
+          language_gate: VERDICT,
+          language_note: { type: ["string", "null"] },
+          deadline: { type: ["string", "null"] },
+          strengths: PHRASES,
+          gaps: PHRASES,
+          summary: { type: "string" },
+        },
+      },
+    },
+  },
+} as const;
+
+// One job's result: a score, or the AI's word that the text is no posting. An item that breaks the contract is
+// `invalid`, with what was wrong.
+export type Item =
+  | { status: "scored"; scores: Dimensions; verdicts: Verdicts; strengths: string[]; gaps: string[]; summary: string }
+  | { status: "not_a_posting"; summary: string }
+  | { status: "invalid"; error: string };
+
+type Obj = Record<string, unknown>;
+const isObject = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+const isText = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+const ARABIC = /[؀-ۿ]/;
+const MAX_SUMMARY = 1000;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+class Invalid extends Error {}
+
+function texts(v: unknown, at: string, min: number): string[] {
+  if (!Array.isArray(v) || v.length < min || v.length > 3 || !v.every(isText)) throw new Invalid(`${at} must be a list of ${min} to 3 non-empty strings`);
+  return v.map((s) => s.trim());
 }
+
+function dimensions(v: unknown): Dimensions {
+  if (!isObject(v)) throw new Invalid("scores must be an object");
+  for (const k of Object.keys(WEIGHTS)) {
+    const n = v[k];
+    if (!Number.isInteger(n) || (n as number) < 0 || (n as number) > 100) throw new Invalid(`scores.${k} must be an integer from 0 to 100`);
+  }
+  return Object.fromEntries(Object.keys(WEIGHTS).map((k) => [k, v[k]])) as Dimensions;
+}
+
+function verdict(v: unknown, at: string): Verdict {
+  if (!(VERDICTS as readonly unknown[]).includes(v)) throw new Invalid(`${at} must be PASS, FAIL or FLAG`);
+  return v as Verdict;
+}
+
+function item(v: Obj, lang: Lang): Item {
+  if (!isText(v.summary) || v.summary.length > MAX_SUMMARY) throw new Invalid(`summary must be a non-empty string under ${MAX_SUMMARY} characters`);
+  if (lang === "ar" && !ARABIC.test(v.summary)) throw new Invalid("summary is not in Arabic");
+  const summary = v.summary.trim();
+  if (v.status === "not_a_posting") return { status: "not_a_posting", summary };
+  if (v.status !== "scored") throw new Invalid("status must be scored or not_a_posting");
+  const language = verdict(v.language_gate, "language_gate");
+  return {
+    status: "scored", scores: dimensions(v.scores), strengths: texts(v.strengths, "strengths", 1), gaps: texts(v.gaps, "gaps", 0), summary,
+    verdicts: {
+      location: verdict(v.location_verdict, "location_verdict"), language,
+      languageNote: language !== "PASS" && isText(v.language_note) ? v.language_note.trim().slice(0, 300) : null,
+      deadline: typeof v.deadline === "string" && DATE.test(v.deadline) ? v.deadline : null,
+    },
+  };
+}
+
+// The answer as structured output, or as text holding one JSON object, bare or in one ```json block.
+function answerObject(answer: unknown): Obj {
+  if (isObject(answer)) return answer;
+  const text = String(answer ?? "");
+  const body = (text.match(/```(?:json)?\s*\n([\s\S]*?)\n```/)?.[1] ?? text).trim();
+  try {
+    const value: unknown = JSON.parse(body);
+    if (isObject(value)) return value;
+  } catch {}
+  throw new Stop("parse", `the answer is not the JSON object asked for: ${text.trim().replace(/\s+/g, " ").slice(0, 300)}`);
+}
+
+// Each given key's item, or nothing when the answer left it out. A key the batch did not have is ignored, and so is a
+// key's second result. Throws Stop("parse") only when there is no `results` list at all.
+export function parseBatch(answer: unknown, keys: readonly string[], lang: Lang): Map<string, Item> {
+  const results = answerObject(answer).results;
+  if (!Array.isArray(results)) throw new Stop("parse", "the answer has no results list");
+  const items = new Map<string, Item>();
+  for (const v of results) {
+    if (!isObject(v) || typeof v.key !== "string" || !keys.includes(v.key) || items.has(v.key)) continue;
+    try {
+      items.set(v.key, item(v, lang));
+    } catch (err) {
+      if (!(err instanceof Invalid)) throw err;
+      items.set(v.key, { status: "invalid", error: err.message });
+    }
+  }
+  return items;
+}
+
+export interface ScoreOptions {
+  choice: ScoringChoice;
+  runner: BatchRunner;
+  gate: Gate;
+  lang: Lang;
+  // The system prompt (rubric.ts).
+  rubric: string;
+  // Only these jobs, in this order, whatever their tier; tries that failed for good count again. The whole queue when
+  // absent.
+  ids?: readonly string[];
+  // Jobs the user asked for while this run goes; they go first in the next batch, as `ids` do.
+  asked?: () => readonly string[];
+  onJob?: (id: string, state: JobState) => void;
+  batchSize?: number;
+  // At most this many jobs are sent to the AI in this run; the rest stay queued.
+  limit?: number;
+  // upstream /rank's record (shared.ts): its ranked jobs are taken as scored first, and each batch's scores are
+  // written back to it.
+  shared?: { ranked: () => Map<string, Ranked>; write: (results: RankResult[]) => string | null };
+}
+
+export type Failure = { id: string; reason: FailReason; detail: string | null };
+// `remaining` is the queue left when the run ended; `fromRank` the jobs taken from /rank's record; `notShared` why the
+// last write to it failed.
+export type Tally = { batches: number; scored: number; fromRank: number; failed: Failure[]; waitingText: string[]; remaining: number; notShared: string | null };
+export const tallyOf = (counts: Partial<Tally> = {}): Tally => ({ batches: 0, scored: 0, fromRank: 0, failed: [], waitingText: [], remaining: 0, notShared: null, ...counts });
+export type ScoreReport =
+  | ({ outcome: "nothing" } & Tally)
+  | ({ outcome: "done" } & Tally)
+  | ({ outcome: "stopped"; problem: ScoringProblem; error: string } & Tally);
+
+const hasText = (job: Job) => (job.description?.trim().length ?? 0) >= MIN_POSTING_CHARS;
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+// Whether /rank's entry says something other than the job's stored score, on the day of that score or later: /rank in
+// the terminal scored it again. The app writes its own scores to the same entry, so an entry that only repeats them,
+// or one older than them, changes nothing.
+function rankedSince(store: Store, id: string, r: Ranked): boolean {
+  const s = getScore(store, id);
+  if (!s || (r.date !== null && r.date < s.scoredAt.slice(0, 10))) return false;
+  const v = s.verdicts;
+  return (
+    s.aiScore !== r.score || JSON.stringify(s.reasons) !== JSON.stringify(r.strengths) || JSON.stringify(s.gaps) !== JSON.stringify(r.gaps) ||
+    !v || v.location !== r.verdicts.location || v.language !== r.verdicts.language
+  );
+}
+
+// Saves, as scored, each job waiting for a score that /rank already ranked, and each scored job /rank has scored again
+// since. Returns their ids.
+export function takeRanked(store: Store, ranked: Map<string, Ranked>, choice: Pick<ScoringChoice, "runtime"> | null): string[] {
+  const jobs = [
+    ...unscoredJobs(store).filter((j) => ranked.has(j.upstreamKey)),
+    ...scoredJobs(store).filter((j) => ranked.has(j.upstreamKey) && rankedSince(store, j.id, ranked.get(j.upstreamKey)!)),
+  ];
+  if (jobs.length === 0) return [];
+  const runId = startScoreRun(store, { runtime: choice?.runtime ?? "claude", model: RANK_MODEL, effort: null, lang: "en", jobs: jobs.length });
+  saveScores(store, runId, jobs.map((j) => {
+    const r = ranked.get(j.upstreamKey)!;
+    return { jobId: j.id, aiScore: r.score, reasons: r.strengths, gaps: r.gaps, summary: null, lang: "en", guard: r.guard ?? "clean", verdicts: r.verdicts };
+  }));
+  finishScoreRun(store, runId, { outcome: "ok", scored: jobs.length, durationMs: 0, usage: null });
+  return jobs.map((j) => j.id);
+}
+// The model a score_runs row names for scores taken from /rank's record.
+export const RANK_MODEL = "/rank (seen_jobs.json)";
+
+export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<ScoreReport> {
+  const { runtime, model, effort } = opts.choice;
+  const size = opts.batchSize ?? BATCH_SIZE;
+  const emit = opts.onJob ?? (() => {});
+  const tally = tallyOf();
+  let budget = opts.limit ?? Infinity;
+  if (opts.shared) {
+    const taken = takeRanked(store, opts.shared.ranked(), opts.choice);
+    tally.fromRank = taken.length;
+    for (const id of taken) emit(id, "scored");
+  }
+  // Jobs asked for by id, first in every batch until each is done.
+  const asked: string[] = [];
+  const ask = (ids: readonly string[]) => {
+    const fresh = ids.filter((id) => !asked.includes(id));
+    clearAttempts(store, fresh);
+    asked.push(...fresh);
+  };
+  if (opts.ids) ask(opts.ids);
+
+  const nextBatch = (): Job[] => {
+    ask(opts.asked?.() ?? []);
+    const failed = new Set(scoreAttempts(store).filter((a) => a.failed).map((a) => a.jobId));
+    const askedJobs = asked.filter((id) => takesPart(store, id) && !failed.has(id)).map((id) => getJob(store, id)!);
+    for (const job of askedJobs.filter((j) => !hasText(j))) {
+      asked.splice(asked.indexOf(job.id), 1);
+      tally.waitingText.push(job.id);
+      emit(job.id, "waiting_text");
+    }
+    // Jobs asked for by id are outside the run's limit.
+    const mine = askedJobs.filter(hasText);
+    const queue = opts.ids ? [] : scoringQueue(store).filter((j) => !asked.includes(j.id)).slice(0, Math.max(0, budget));
+    return [...mine, ...queue].slice(0, size);
+  };
+  const end = <R extends ScoreReport>(report: R): R => ({ ...report, remaining: scoringQueue(store).length });
+
+  const fail = (id: string, reason: FailReason, detail: string | null, final = false) => {
+    if (recordAttempt(store, id, reason, detail, { limit: MAX_TRIES, final })) {
+      tally.failed.push({ id, reason, detail });
+      emit(id, "failed");
+    } else emit(id, "queued");
+  };
+
+  for (let batch = nextBatch(); batch.length; batch = nextBatch()) {
+    tally.batches++;
+    budget -= batch.filter((j) => !asked.includes(j.id)).length;
+    for (const job of batch) emit(job.id, "scoring");
+    const workDir = mkdtempSync(join(tmpdir(), "ksa-score-"));
+    const sent: { job: Job; key: string; guard: string; text: string }[] = [];
+    try {
+      batch.forEach((job, i) => {
+        const out = join(workDir, `${i + 1}.txt`);
+        const gated = opts.gate(job.description!, out);
+        if (gated) sent.push({ job, key: String(i + 1), guard: gated.verdict, text: readFileSync(out, "utf8").replace(/\r\n/g, "\n").slice(0, MAX_TEXT) });
+        else fail(job.id, "no_posting", "posting_guard found no posting text", true);
+      });
+    } catch (err) {
+      for (const { id } of batch) emit(id, "queued");
+      return end({ outcome: "stopped", problem: "failed", error: message(err), ...tally });
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+    if (sent.length === 0) continue;
+
+    const input = JSON.stringify({
+      lang: opts.lang,
+      jobs: sent.map(({ job, key, text }) => ({ key, title: job.title, company: job.company, location: job.location, text })),
+    });
+    const runId = startScoreRun(store, { runtime, model, effort, lang: opts.lang, jobs: sent.length });
+    const started = performance.now();
+    let usage: Usage | null = null;
+    try {
+      const reply = await opts.runner({ system: opts.rubric, input, schema: ANSWER_SCHEMA, model, effort });
+      usage = reply.usage;
+      const items = parseBatch(reply.answer, sent.map((s) => s.key), opts.lang);
+      const shared: RankResult[] = [];
+      for (const { job, key, guard } of sent) {
+        const it = items.get(key);
+        if (!it) fail(job.id, "missing", "the answer left this job out");
+        else if (it.status === "invalid") fail(job.id, "invalid", it.error);
+        else if (it.status === "not_a_posting") fail(job.id, "no_posting", it.summary.slice(0, 200), true);
+        else {
+          saveScores(store, runId, [{
+            jobId: job.id, aiScore: overall(it.scores), reasons: it.strengths, gaps: it.gaps, summary: it.summary, lang: opts.lang, guard,
+            verdicts: it.verdicts,
+          }]);
+          emit(job.id, "scored");
+          const v = it.verdicts;
+          shared.push({
+            key: job.upstreamKey, status: "scored", scores: it.scores, location_verdict: v.location, language_gate: v.language,
+            language_note: v.languageNote, deadline: v.deadline, strengths: it.strengths, gaps: it.gaps, guard,
+          });
+        }
+      }
+      tally.scored += shared.length;
+      finishScoreRun(store, runId, { outcome: "ok", scored: shared.length, durationMs: elapsed(started), usage });
+      if (opts.shared && shared.length) tally.notShared = opts.shared.write(shared) ?? tally.notShared;
+    } catch (err) {
+      const stop = err instanceof Stop ? err : new Stop("failed", message(err));
+      finishScoreRun(store, runId, { outcome: "error", error: `${stop.problem}: ${stop.message}`, durationMs: elapsed(started), usage });
+      // A limit or a missing CLI says nothing about these jobs; the rest may, so each counts as a try.
+      const counts = stop.problem === "timeout" || stop.problem === "parse" || stop.problem === "failed";
+      for (const { job } of sent) {
+        if (counts) fail(job.id, stop.problem as FailReason, stop.message.slice(0, 200));
+        else emit(job.id, "queued");
+      }
+      return end({ outcome: "stopped", problem: stop.problem, error: stop.message, ...tally });
+    }
+  }
+  if (tally.batches === 0) return end({ outcome: "nothing", ...tally, waitingText: opts.ids ? tally.waitingText : waitingForText(store) });
+  return end({ outcome: "done", ...tally });
+}
+
+const elapsed = (started: number) => Math.round(performance.now() - started);
