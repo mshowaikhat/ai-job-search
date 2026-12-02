@@ -232,7 +232,7 @@ describe("discover", () => {
 
   test("a search result that is one posting on Ashby or Lever names the company's board, read by its reader", async () => {
     const found = async (result: string) =>
-      (await discover({ name: "Acme" }, { runner: fakeWeb({}).runner, maxRung: "plain", search: async () => [result] })).method;
+      (await discover({ name: "Acme" }, { runner: fakeWeb({}).runner, maxRung: "plain", search: async () => [result], count: async () => ({ kind: "ok", count: 4 }) })).method;
     expect(await found("https://jobs.ashbyhq.com/Acme/c91018c7-8c82-4c05-83e3-821ae9ade49c"))
       .toMatchObject({ kind: "reader", vendor: "ashby", board: "Acme" });
     expect(await found("https://jobs.lever.co/acme/0f3c2a1e-5b6d-4c7e-8f90-1a2b3c4d5e6f/apply"))
