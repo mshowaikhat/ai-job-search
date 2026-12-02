@@ -58,6 +58,8 @@ export const inbox: Record<keyof typeof en, string> = {
   "aside.row.noMatch": "وظيفة مختلفة",
   "aside.row.veto.location": "تتطلب انتقالًا",
   "aside.row.veto.language": "تتطلب لغة أخرى",
+  "aside.removed": "أزلتها أنت",
+  "aside.removed.note": "أزلت هذه الوظيفة. تبقى هنا 60 يومًا، أو حتى يُغلق إعلانها.",
   "aside.note": "مستبعدة: {reason}.",
   "aside.change": "غيّر ما يُستبعد",
 
@@ -126,6 +128,7 @@ export const inbox: Record<keyof typeof en, string> = {
   "posting.none.empty": "الإعلان بلا نصّ.",
   "posting.readThere": "اقرأه في الموقع",
 
+  "action.bringBack": "أعِدها",
   "action.save": "حفظ",
   "action.notForMe": "لا تناسبني",
   "action.open": "فتح الإعلان",
@@ -136,7 +139,8 @@ export const inbox: Record<keyof typeof en, string> = {
   "action.menu": "إجراءات أخرى للوظيفة {title}",
 
   "toast.saved": "حُفظت في المتابعة",
-  "toast.removed": "أُزيلت من الوارد",
+  "toast.broughtBack": "عادت إلى الوارد",
+  "toast.removed": "نُقلت إلى المستبعدة",
   "toast.split": "تُعرض الآن منفصلة",
   "toast.openTracker": "فتح المتابعة",
 

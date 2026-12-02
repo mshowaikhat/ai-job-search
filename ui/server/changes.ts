@@ -2,7 +2,7 @@
 // changes the Preferences screen offers for one job ("Fewer like this", "Change what gets set aside"). Every count
 // comes from the same grouping the Inbox uses (db grouper), run on the preferences and rules as they would be.
 import { EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, WORK_MODES, type EmploymentType, type ExperienceLevel, type WorkMode } from "./choices.ts";
-import { grouper, type InboxEntry, type InboxGroup, type SetAside, type Store } from "./db/index.ts";
+import { grouper, type AsideView, type InboxEntry, type InboxGroup, type SetAside, type Store } from "./db/index.ts";
 import { employmentTypeOf } from "./filters.ts";
 import { inUse, type MatchField, type Rule, type RuleMatch } from "./less.ts";
 import type { Preferences } from "./prefs.ts";
@@ -17,13 +17,18 @@ export type Effect = { aside: number; back: number; after: GroupCounts };
 
 export type Groups = ReadonlyMap<string, InboxGroup>;
 
-export function countGroups(groups: Groups): GroupCounts {
-  const counts: GroupCounts = { main: 0, lower: 0, setAside: 0 };
-  for (const g of groups.values()) counts[g === "set_aside" ? "setAside" : g]++;
+// The three numbers the Inbox shows for a grouping. Set aside there also lists the jobs the user removed, and leaves
+// out the ones its tidy has taken out of view; `view` says which.
+export function countGroups(groups: Groups, view: AsideView): GroupCounts {
+  const counts: GroupCounts = { main: 0, lower: 0, setAside: view.removed };
+  for (const [id, g] of groups) {
+    if (g !== "set_aside") counts[g]++;
+    else if (!view.tidied.has(id)) counts.setAside++;
+  }
   return counts;
 }
 
-export function effectOf(before: Groups, after: Groups): Effect {
+export function effectOf(before: Groups, after: Groups, view: AsideView): Effect {
   let aside = 0;
   let back = 0;
   for (const [id, was] of before) {
@@ -31,7 +36,7 @@ export function effectOf(before: Groups, after: Groups): Effect {
     if (was !== "set_aside" && now === "set_aside") aside++;
     else if (was === "set_aside" && now !== "set_aside") back++;
   }
-  return { aside, back, after: countGroups(after) };
+  return { aside, back, after: countGroups(after, view) };
 }
 
 // A change as the page sends it to the routes that make it: preference fields to save, a rule to add, or a rule to
@@ -76,12 +81,12 @@ export function preferencesView(store: Store, prefs: Preferences, rules: readonl
   const under = grouper(store);
   const now = under(prefs, rules);
   return {
-    counts: countGroups(now),
+    counts: countGroups(now, under.view),
     rules: rules
       .filter((r) => r.state !== "rejected")
       .map((r) => {
         const flipped = withChange(prefs, rules, { ruleEnabled: { id: r.id, enabled: !inUse(r) } });
-        const effect = effectOf(now, under(flipped.prefs, flipped.rules));
+        const effect = effectOf(now, under(flipped.prefs, flipped.rules), under.view);
         return { ...r, jobs: inUse(r) ? effect.back : effect.aside };
       }),
   };
@@ -90,7 +95,7 @@ export function preferencesView(store: Store, prefs: Preferences, rules: readonl
 // What saving `next` over `prefs` does to the jobs listed now.
 export function effectOfSave(store: Store, prefs: Preferences, next: Preferences, rules: readonly Rule[]): Effect {
   const under = grouper(store);
-  return effectOf(under(prefs, rules), under(next, rules));
+  return effectOf(under(prefs, rules), under(next, rules), under.view);
 }
 
 // What a change is, for the page to word in its own language.
@@ -230,14 +235,18 @@ function backChanges(job: InboxEntry, aside: SetAside, prefs: Preferences, rules
   return out;
 }
 
-export function jobOptions(store: Store, prefs: Preferences, rules: readonly Rule[], job: InboxEntry, offer: Offer = job.setAside ? "back" : "aside"): JobOptions {
+// A job the user removed was set aside by the user, not by a preference: it is offered the changes that set jobs
+// like it aside.
+const offerFor = (job: InboxEntry): Offer => (job.setAside && job.setAside.kind !== "removed" ? "back" : "aside");
+
+export function jobOptions(store: Store, prefs: Preferences, rules: readonly Rule[], job: InboxEntry, offer: Offer = offerFor(job)): JobOptions {
   const under = grouper(store);
   const now = under(prefs, rules);
   const changes = offer === "aside" ? asideChanges(job, prefs) : job.setAside ? backChanges(job, job.setAside, prefs, rules) : [];
   const options = changes
     .map(({ what, apply }): Option => {
       const next = withChange(prefs, rules, apply);
-      return { what, apply, effect: effectOf(now, under(next.prefs, next.rules)) };
+      return { what, apply, effect: effectOf(now, under(next.prefs, next.rules), under.view) };
     })
     // A change that would move nothing is not worth a row.
     .filter((o) => (offer === "back" ? o.effect.back > 0 : o.effect.aside > 0));

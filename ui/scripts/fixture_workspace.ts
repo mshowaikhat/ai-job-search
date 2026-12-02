@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createApi, type ApiDeps, type CompanySuggestion } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import {
-  addLikelyPairs, addProposals, finishRun, finishScoreRun, markSeen, open, saveScores, scoringQueue, setCompanySource, setInboxMark, skip, startRun, startScoreRun,
+  addLikelyPairs, addProposals, finishRun, finishScoreRun, markSeen, open, putStatus, saveScores, scoringQueue, setCompanySource, setInboxMark, skip, startRun, startScoreRun,
   updateRule, upsertJob, type JobInput, type NewScore, type SkipReason, type Store,
 } from "../server/db/index.ts";
 import { matches, type RuleMatch, type RuleState, type Strength } from "../server/less.ts";
@@ -15,7 +15,8 @@ import type { ScoringChoice } from "../server/scoring/runtimes.ts";
 import { tallyOf, type Lang } from "../server/scoring/score.ts";
 import type { Method } from "../server/discover/ats.ts";
 import { sourceName } from "../server/discover/company.ts";
-import type { Discovery } from "../server/discover/discover.ts";
+import type { Discovery, TrailStep } from "../server/discover/discover.ts";
+import { saveSuggestions } from "../server/suggestions.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import type { Source } from "../server/refresh.ts";
 import type { EmploymentType } from "../server/choices.ts";
@@ -53,8 +54,18 @@ export type FixtureOptions = {
   // Each named company's reads, oldest first, a day apart, the last one `ranHoursAgo` (default 1) hours ago: a number
   // is a read that listed that many jobs, "error" one that failed. Given, it replaces the one Example Co run.
   history?: Record<string, (number | "error")[]>;
-  // How discovery found each named company, as the Companies screen names its source.
+  // How discovery found each named company, and the pages it opened on the way (none when absent): a company with no
+  // job list and a page that turned the app away reads as blocked.
   found?: Record<string, Method>;
+  trails?: Record<string, TrailStep[]>;
+  // LinkedIn switched on in the preferences; off when absent.
+  linkedin?: boolean;
+  // A search for companies to follow that finished this many hours ago and found `suggestions`; never run when absent.
+  suggestedHoursAgo?: number;
+  // A search for companies that never answers (a search under way) or fails.
+  suggester?: "hang" | "fail";
+  // Discovery that never answers (a follow under way), or finds no careers page for any name.
+  discoverer?: "hang" | "lost";
   // Inbox jobs, each with what the made-up user has seen of it and its score.
   inbox?: FixtureJob[];
   // The AI the user chose for scoring; none chosen when absent.
@@ -110,6 +121,8 @@ export type FixtureJob = {
   postedDaysAgo: number | null;
   foundDaysAgo: number;
   seen?: boolean;
+  // Saved to the Tracker this many days ago, so it has left the Inbox; still in the Inbox when absent.
+  savedDaysAgo?: number;
   employmentType?: EmploymentType;
   score?: { score: number; reasons: Said[]; gaps: Said[]; summary: Said };
   description?: string;
@@ -142,6 +155,10 @@ function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang): string
     // Found in the latest check: after its source's last run started. Earlier: days before it.
     store.db.query("UPDATE jobs SET first_seen = ?, last_seen = ? WHERE id = ?").run(ago(j.foundDaysAgo, j.foundDaysAgo ? 0 : 1), ago(0, 1), id);
     if (j.seen) markSeen(store, id);
+    if (j.savedDaysAgo !== undefined) {
+      putStatus(store, id, "saved");
+      store.db.query("UPDATE job_status SET updated_at = ? WHERE job_id = ?").run(ago(j.savedDaysAgo), id);
+    }
     if (j.score) {
       const { score, reasons, gaps, summary } = j.score;
       scored.push({ jobId: id, aiScore: score, reasons: reasons.map((r) => r[lang]), gaps: gaps.map((g) => g[lang]), summary: summary[lang], lang, guard: "clean" });
@@ -173,8 +190,8 @@ function addRules(store: Store, skips: readonly FixtureSkip[], rules: readonly F
 }
 
 // One tracker row. `daysAgo` is its date column; `noteDaysAgo` adds a dated note that many days back; `deadlineIn` sets
-// its deadline that many days ahead (negative for a passed one).
-export type FixtureApplication = { company: string; role: string; status: string; daysAgo: number; noteDaysAgo?: number; deadlineIn?: number };
+// its deadline that many days ahead (negative for a passed one); `interviewIn` notes an interview that many days ahead.
+export type FixtureApplication = { company: string; role: string; status: string; daysAgo: number; noteDaysAgo?: number; deadlineIn?: number; interviewIn?: number };
 
 const isoDaysFrom = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 
@@ -185,7 +202,10 @@ export function trackerCsv(rows: FixtureApplication[]): string {
       company: r.company,
       role: r.role,
       status: r.status,
-      notes: r.noteDaysAgo === undefined ? "" : `${isoDaysFrom(-r.noteDaysAgo)} recruiter replied`,
+      notes: [
+        r.noteDaysAgo === undefined ? null : `${isoDaysFrom(-r.noteDaysAgo)} recruiter replied`,
+        r.interviewIn === undefined ? null : `${isoDaysFrom(-1)} interview on ${isoDaysFrom(r.interviewIn)}`,
+      ].filter(Boolean).join("; "),
       deadline: r.deadlineIn === undefined ? "" : isoDaysFrom(r.deadlineIn),
     };
     return TRACKER_HEADER.map((h) => csvSafe(values[h] ?? "")).join(",");
@@ -200,7 +220,10 @@ function backdate(store: Store, id: number, hoursAgo: number) {
   store.db.query("UPDATE source_runs SET started_at = ?, finished_at = ? WHERE id = ?").run(at, at, id);
 }
 
-export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, inbox = [], scoring, lang = "en", tracker, skips = [], rules = [], duplicates = [], markedHoursAgo, pausedForDays, setup, prefs = {} }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
+export function fixtureWorkspace({
+  jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, trails = {}, linkedin, suggestions = FIXTURE_SUGGESTIONS, suggestedHoursAgo, inbox = [], scoring,
+  lang = "en", tracker, skips = [], rules = [], duplicates = [], markedHoursAgo, pausedForDays, setup, prefs: more = {},
+}: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
   const repo = mkdtempSync(join(tmpdir(), "ksa-fixture-"));
   const ws = workspace(repo);
   mkdirSync(join(repo, "profile"), { recursive: true });
@@ -211,7 +234,17 @@ export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_CO
   }
   writeFileSync(ws.companies, JSON.stringify(followed, null, 2) + "\n");
   const pausedUntil = pausedForDays === undefined ? {} : { pausedUntil: isoDaysFrom(pausedForDays) };
-  writeFileSync(ws.prefs, JSON.stringify({ schedule: { cadence: "weekdays", time: "18:00", notify: true, ...pausedUntil }, ...(scoring ? { scoring } : {}), ...prefs }, null, 2) + "\n");
+  const prefs = {
+    schedule: { cadence: "weekdays", time: "18:00", notify: true, ...pausedUntil },
+    ...(scoring ? { scoring } : {}),
+    ...(linkedin ? { linkedin: { enabled: true } } : {}),
+    ...more,
+  };
+  writeFileSync(ws.prefs, JSON.stringify(prefs, null, 2) + "\n");
+  if (suggestedHoursAgo !== undefined) {
+    const at = new Date(Date.now() - suggestedHoursAgo * HOUR_MS).toISOString();
+    saveSuggestions(ws.suggestions, { foundAt: at, suggestions: suggestions.map((s) => ({ ...s, checkedAt: at })) });
+  }
   const store = open(ws.db, repo);
   for (let n = 1; n <= jobs; n++) upsertJob(store, fixtureJob(n));
   if (history) {
@@ -229,7 +262,7 @@ export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_CO
   }
   for (const [company, method] of Object.entries(found)) {
     const url = (followed as { name?: string; careers_url: string }[]).find((c) => c.name === company)!.careers_url;
-    setCompanySource(store, company, { startUrl: url, method, trail: [] });
+    setCompanySource(store, company, { startUrl: url, method, trail: trails[company] ?? [] });
   }
   const ids = addInbox(store, inbox, lang);
   addLikelyPairs(store, duplicates.map(([a, b]) => [ids[a]!, ids[b]!] as const));
@@ -263,6 +296,11 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
       });
   }
   if (options.proposer === "hang") deps.propose = () => new Promise((resolve) => hangs.add(() => resolve([])));
+  // Ended by a failure, so a search stopped with its server writes nothing into the folder being removed.
+  if (options.suggester === "hang") deps.suggest = () => new Promise((_, reject) => hangs.add(() => reject(new Error("stopped"))));
+  else if (options.suggester === "fail") deps.suggest = async () => Promise.reject(new Error("getaddrinfo ENOTFOUND www.example.com"));
+  if (options.discoverer === "hang") deps.discover = () => new Promise((resolve) => hangs.add(() => resolve({ method: { kind: "none" }, trail: [] })));
+  else if (options.discoverer === "lost") deps.discover = async (start, browser) => ("url" in start ? fakeDiscover(start, browser) : { method: { kind: "none" }, trail: [] });
   const translator = options.translator;
   if (translator === "hang") deps.translate = () => new Promise((_, reject) => hangs.add(() => reject(new Error("stopped"))));
   else if (translator === "fail") deps.translate = async () => Promise.reject(new Error("the AI stopped before it answered: fixture"));

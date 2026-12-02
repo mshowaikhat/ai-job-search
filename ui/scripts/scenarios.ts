@@ -177,8 +177,19 @@ const INBOX_LARGE: FixtureJob[] = Array.from({ length: 480 }, (_, i) => ({
   score: i % 5 === 4 ? undefined : fits(40 + ((i * 7) % 55), [said("Asks for the SQL you use daily", "يطلب SQL الذي تستخدمه يوميًا")], []),
 }));
 
-// Applications in every stage but Offer, in both scripts: a draft with a deadline, two waiting past the 30-day nudge
-// (one sent 41 days ago, one interview last heard of 33 days ago), and two that ended.
+// Jobs saved from the Inbox and not yet applied to, the Tracker's "To review": one a strong match with its posting,
+// one in Arabic, one saved before it was scored or its posting read.
+const SAVED: FixtureJob[] = [
+  { title: "Data Analyst, Finance", company: "Sample Bank", location: "Riyadh", salary: sar(17_000, 21_000), employmentType: "full_time", postedDaysAgo: 3, foundDaysAgo: 2, seen: true, savedDaysAgo: 0,
+    score: fits(82, [said("Finance reporting, which you do now", "تقارير مالية كالتي تعدّها الآن"), said("Asks for the SQL and Power BI you use", "يطلب SQL وPower BI اللذين تستخدمهما")],
+      [said("Wants banking experience you have not listed", "يطلب خبرة مصرفية لم تذكرها")]), description: POSTING },
+  { title: "محلل ذكاء الأعمال", company: "مثال القابضة", location: "الرياض", postedDaysAgo: 5, foundDaysAgo: 4, seen: true, savedDaysAgo: 2,
+    score: fits(74, [said("Builds the dashboards you build now", "يبني لوحات المعلومات التي تبنيها الآن")], [said("Asks for telecom experience", "يطلب خبرة في الاتصالات")]), description: POSTING_AR },
+  { title: "Reporting Analyst", company: "Example Logistics", location: "Dammam", postedDaysAgo: 6, foundDaysAgo: 5, seen: true, savedDaysAgo: 4 },
+];
+
+// Applications in every stage, in both scripts: a draft with a deadline, two waiting past the 30-day nudge (one sent
+// 41 days ago, one interview last heard of 33 days ago), an interview with its day set, an offer, and two that ended.
 export const NORMAL_TRACKER: FixtureApplication[] = [
   { company: "Example Co", role: "Senior Data Analyst", status: "drafted", daysAgo: 1, deadlineIn: 6 },
   { company: "مثال للتقنية", role: "محلل بيانات", status: "drafted", daysAgo: 3 },
@@ -187,6 +198,8 @@ export const NORMAL_TRACKER: FixtureApplication[] = [
   { company: "Riyadh Digital Payments", role: "Accountant", status: "applied", daysAgo: 41 },
   { company: "Sample Retail Group", role: "Project Coordinator", status: "interview", daysAgo: 25, noteDaysAgo: 4 },
   { company: "Example Co", role: "Business Analyst", status: "interview", daysAgo: 60, noteDaysAgo: 33 },
+  { company: "Example Logistics", role: "Operations Data Lead", status: "interview", daysAgo: 18, interviewIn: 3 },
+  { company: "Sample Pay", role: "Senior BI Analyst", status: "offer", daysAgo: 45, noteDaysAgo: 2 },
   { company: "Sample Bank", role: "Customer Success Lead", status: "rejected", daysAgo: 50, noteDaysAgo: 30 },
   { company: "مثال القابضة", role: "مهندس بيانات", status: "no_response", daysAgo: 90 },
 ];
@@ -250,7 +263,7 @@ const RULES_LARGE: FixtureRule[] = Array.from({ length: 18 }, (_, i): FixtureRul
 export const SCENARIO_FIXTURES: Record<Scenario, FixtureOptions> = {
   // Marked all seen yesterday, so the New group is the four found since ("4 new since yesterday"); the large user never
   // marked, so theirs is the last check's.
-  normal: { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: INBOX_NORMAL, scoring: CHOICE, tracker: NORMAL_TRACKER, skips: SKIPS, rules: RULES, markedHoursAgo: 30 },
+  normal: { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: [...INBOX_NORMAL, ...SAVED], scoring: CHOICE, tracker: NORMAL_TRACKER, skips: SKIPS, rules: RULES, markedHoursAgo: 30 },
   empty: { followed: [] },
   large: { ranHoursAgo: 2, followed: LONG, suggestions: LONG_SUGGESTIONS, history: LONG_HISTORY, inbox: INBOX_LARGE, scoring: CHOICE, tracker: LONG_TRACKER, skips: SKIPS, rules: RULES_LARGE },
   loading: { ranHoursAgo: 2, api: "hang" },
@@ -404,8 +417,59 @@ export const SHOT_KINDS = [
   "normal", "lastFailed", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
   "prefs", "prefsBare", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed",
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
+  "companies", "companiesNew", "companiesProblems", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
+  "companiesNotFound", "companiesFailed", "companiesLarge",
+  "trackerEmpty", "trackerFailed",
 ] as const;
 export type ShotKind = (typeof SHOT_KINDS)[number];
+
+// The Companies screen. Its usual user follows the normal six with LinkedIn on: four read well, one has no list of jobs
+// at its careers link, one was followed since the last look; a search three hours ago suggested four more.
+const WATCHING: FixtureOptions = {
+  ...SCENARIO_FIXTURES.normal,
+  linkedin: true,
+  history: { ...NORMAL_HISTORY.history, "Sample Health": [5, 4], "Riyadh Digital Payments": [7, 3] },
+  suggestedHoursAgo: 3,
+};
+// Every way a careers page can fail: one that listed no jobs this time, one with no list of jobs, one read through its
+// ATS that has not answered for two looks (LinkedIn does not search that one by name), and one whose robots.txt keeps
+// the app out.
+const AIRLINE = company("Example Airlines", "careers.example-air.sa");
+const PROBLEMS: FixtureOptions = {
+  ...SCENARIO_FIXTURES.normal,
+  linkedin: true,
+  followed: [...NORMAL, AIRLINE],
+  found: {
+    ...NORMAL_HISTORY.found,
+    "Example Airlines": { kind: "none" },
+    "Riyadh Digital Payments": { kind: "reader", vendor: "workable", board: "riyadh-digital-payments", url: "https://apply.workable.com/riyadh-digital-payments" },
+  },
+  trails: { "Example Airlines": [{ url: AIRLINE.careers_url, depth: 0, result: "robots_disallowed" }] },
+  suggestedHoursAgo: 3,
+};
+const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
+  companies: WATCHING,
+  // Never searched for suggestions: the panel offers the search.
+  companiesNew: { ...WATCHING, suggestedHoursAgo: undefined },
+  companiesProblems: PROBLEMS,
+  companiesLooking: WATCHING,
+  companiesSearching: { ...WATCHING, suggestedHoursAgo: undefined, suggester: "hang" },
+  companiesSearchFailed: { ...WATCHING, suggester: "fail" },
+  companiesNoneFound: { ...WATCHING, suggestions: [] },
+  companiesFollowing: { ...WATCHING, discoverer: "hang" },
+  companiesNotFound: { ...WATCHING, discoverer: "lost" },
+  companiesFailed: { ...WATCHING, failRoutes: ["/api/companies"] },
+  companiesLarge: { ...SCENARIO_FIXTURES.large, linkedin: true, suggestedHoursAgo: 26 },
+};
+
+// A look under way from the Companies screen: the first two companies have answered, the third never does, and the
+// rest wait their turn (and answer at once when the third is let go, so the look can end).
+function companiesLooking(hung: Set<() => void>): Source[] {
+  return NORMAL.map((c, i): Source => ({
+    name: `company:${c.name}`,
+    run: i === 2 ? () => new Promise((resolve) => hung.add(() => resolve({ kind: "ok", postings: [] }))) : async () => ({ kind: "ok", postings: [] }),
+  }));
+}
 
 // A check under way: the companies answer at once, then a LinkedIn sweep of twelve searches stops after four of them.
 function lookingSources(hung: Set<() => void>): Source[] {
@@ -474,6 +538,7 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
   const normal: FixtureOptions = { ...failing, history: { ...NORMAL_HISTORY.history, "Riyadh Digital Payments": [7, 3] } };
   const options: FixtureOptions =
     prefsShots(normal)[kind]
+    ?? COMPANY_SHOTS[kind]
     ?? (kind === "normal" || kind === "looking" ? normal
     : kind === "lastFailed" ? failing
     : kind === "firstRun" ? { followed: NORMAL, scoring: CHOICE }
@@ -485,8 +550,12 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     : kind === "inboxFailed" ? { ...normal, failRoutes: ["/api/inbox"] }
     : kind === "scoring" ? { ...normal, inbox: SCORING_INBOX, scorer: "hang" }
     : kind === "translate" ? { ...normal, translator: TRANSLATED }
+    // Jobs in the Inbox and nothing tracked yet; and a tracker file the app cannot read.
+    : kind === "trackerEmpty" ? { ...normal, inbox: INBOX_NORMAL, tracker: undefined }
+    : kind === "trackerFailed" ? { ...normal, failRoutes: ["/api/tracker"] }
     : { ...normal, setup: "needed" });
-  const server = serveFixture({ ...options, lang, dist }, kind === "looking" ? () => lookingSources(hung) : undefined);
+  const sources = kind === "looking" ? () => lookingSources(hung) : kind === "companiesLooking" ? () => companiesLooking(hung) : undefined;
+  const server = serveFixture({ ...options, lang, dist }, sources);
   return {
     base: server.base,
     // A source that never answers ends first, so its run closes its database before the folders are removed.

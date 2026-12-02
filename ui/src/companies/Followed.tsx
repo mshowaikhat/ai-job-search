@@ -1,0 +1,336 @@
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { langOf } from "../inbox/List.tsx";
+import { ApiError, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../lib/api.ts";
+import { formatRelative } from "../lib/format.ts";
+import { useLang } from "../lib/i18n.tsx";
+import { hrefFor, onLinkClick } from "../lib/nav.ts";
+import { useNow } from "../lib/now.ts";
+import { Button, TextLink } from "../ui/Button.tsx";
+import { Icon } from "../ui/Icon.tsx";
+import { ActionMenu, type MenuAction } from "../ui/Menu.tsx";
+import { Scroll } from "../ui/Scroll.tsx";
+import { Skeleton, State } from "../ui/State.tsx";
+import { asQuery, failureOf, inOrder, isLink, pendingFollows, PROBLEMS, relinkKey, rowState, summary, tagOf, type Fix, type FollowTask, type RowState } from "./model.ts";
+
+export const rowOf = (name: string) => document.querySelector<HTMLElement>(`[data-company="${CSS.escape(name)}"]`);
+
+export type FollowedHandlers = {
+  onFollow: (query: string) => Promise<unknown>;
+  onUnfollow: (company: Followed) => void;
+  onLook: (company: Followed) => void;
+  onRelink: (company: Followed) => void;
+  onRetry: (task: Task) => void;
+  onDismiss: (task: Task) => void;
+};
+
+// A line of a row that says something is being done, with the turning mark.
+function Working({ children }: { children: string }) {
+  return (
+    <p className="co-fact" role="status">
+      <Icon name="circle-notch" size={14} className="spin" />
+      {children}
+    </p>
+  );
+}
+
+// A line that says what went wrong, in words, with the mark that goes with it.
+function Trouble({ children }: { children: string }) {
+  return (
+    <p className="co-trouble">
+      <Icon name="warning-circle" size={16} />
+      <span>{children}</span>
+    </p>
+  );
+}
+
+// The field that follows a company by its name or by the link to its careers page. The follow itself runs in the
+// background and shows as a row at the top of the list; only a start the app refused is said here.
+function Add({ onFollow, field }: { onFollow: (query: string) => Promise<unknown>; field: RefObject<HTMLInputElement | null> }) {
+  const { t } = useLang();
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<"files" | "offline" | "stopped" | null>(null);
+  const submit = async () => {
+    const { query } = asQuery(text);
+    if (!query || busy) return;
+    setBusy(true);
+    setFailure(null);
+    try {
+      await onFollow(query);
+      setText("");
+    } catch (err) {
+      setFailure(err instanceof ApiError && err.code === "bad_files" ? "files" : err instanceof ApiError && err.code === "offline" ? "offline" : "stopped");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      className="co-add"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <div className="co-add-row">
+        <input
+          ref={field}
+          className="input"
+          value={text}
+          dir="auto"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={t("companies.add.placeholder")}
+          aria-label={t("companies.add.label")}
+          aria-invalid={failure ? true : undefined}
+          aria-describedby={failure ? "co-add-error" : undefined}
+          onChange={(e) => {
+            setText(e.target.value);
+            setFailure(null);
+          }}
+        />
+        <Button variant="primary" icon="plus" busy={busy} busyLabel={t("companies.add.busy")} disabled={!text.trim()} onClick={() => void submit()} data-action="follow">
+          {t("companies.add.action")}
+        </Button>
+      </div>
+      {failure && (
+        <p id="co-add-error" className="field-error" role="alert">
+          {t(`companies.add.failed.${failure}`)}
+        </p>
+      )}
+    </form>
+  );
+}
+
+// A follow that is not a company yet: finding or reading its careers page, or stopped, with why and what to do.
+function Pending({ task, handlers, onUseLink }: { task: FollowTask; handlers: FollowedHandlers; onUseLink: () => void }) {
+  const { t, lang } = useLang();
+  const subject = task.subject ?? "";
+  const link = isLink(task) && /^https?:\/\//i.test(subject);
+  const failure = task.finished && !task.finished.ok ? failureOf(task.finished.code) : null;
+  return (
+    <li className="co-row" data-pending={failure ? "failed" : "working"} data-new="">
+      <div className="co-main">
+        <bdi className="co-name" dir={link ? "ltr" : "auto"} lang={langOf(subject, lang)}>
+          {link ? subject.replace(/^https?:\/\/(?:www\.)?/i, "").replace(/\/$/, "") : subject}
+        </bdi>
+        {!failure && <Working>{t(isLink(task) ? "companies.pending.link" : "companies.pending.name")}</Working>}
+      </div>
+      {failure && (
+        <div className="co-more">
+          <Trouble>{t(`companies.failed.${failure}`)}</Trouble>
+          <div className="co-fixes">
+            {failure === "stopped" && (
+              <Button size="sm" onClick={() => handlers.onRetry(task)} data-action="retry">
+                {t("companies.failed.retry")}
+              </Button>
+            )}
+            {failure === "not_found" && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  handlers.onDismiss(task);
+                  onUseLink();
+                }}
+                data-action="use-link"
+              >
+                {t("companies.failed.useLink")}
+              </Button>
+            )}
+            <button type="button" className="text-btn co-quiet" onClick={() => handlers.onDismiss(task)} data-action="dismiss">
+              {t("companies.failed.dismiss")}
+            </button>
+          </div>
+        </div>
+      )}
+    </li>
+  );
+}
+
+// What a row says under the company's name.
+function Fact({ state }: { state: RowState }) {
+  const { t, lang } = useLang();
+  const now = useNow();
+  switch (state.kind) {
+    case "looking":
+      return <Working>{t(state.what === "relink" ? "companies.row.relinking" : "companies.row.looking")}</Working>;
+    case "ok":
+      return <p className="co-fact">{t("companies.row.looked", { when: formatRelative(new Date(state.checkedAt), now, lang) })}</p>;
+    case "new":
+      return <p className="co-fact">{t("companies.row.new")}</p>;
+    case "problem":
+      return <Trouble>{t(`companies.problem.${state.problem}`)}</Trouble>;
+  }
+}
+
+function Row({ company, state, relinkFailed, isNew, index, handlers }: {
+  company: Followed; state: RowState; relinkFailed: Task | null; isNew: boolean; index: number; handlers: FollowedHandlers;
+}) {
+  const { t, lang, count } = useLang();
+  const now = useNow();
+  const inbox = `/?q=${encodeURIComponent(company.name)}`;
+  const busy = state.kind === "looking";
+  const menu: MenuAction[] = [
+    ...(busy ? [] : [{ id: "look", label: t("companies.menu.look"), icon: "arrows-clockwise" as const, onSelect: () => handlers.onLook(company) }]),
+    { id: "open", label: t("companies.menu.open"), icon: "arrow-square-out", onSelect: () => window.open(company.careersUrl, "_blank", "noopener,noreferrer") },
+    ...(busy ? [] : [{ id: "relink", label: t("companies.menu.relink"), icon: "link-simple" as const, onSelect: () => handlers.onRelink(company) }]),
+    "separator",
+    { id: "unfollow", label: t("companies.menu.unfollow"), icon: "minus", onSelect: () => handlers.onUnfollow(company) },
+  ];
+  const fix: Record<Fix, ReactNode> = {
+    retry: (
+      <Button key="retry" size="sm" icon="arrows-clockwise" onClick={() => handlers.onLook(company)} data-action="retry">
+        {t("companies.fix.retry")}
+      </Button>
+    ),
+    relink: (
+      <Button key="relink" size="sm" icon="link-simple" onClick={() => handlers.onRelink(company)} data-action="relink">
+        {t("companies.fix.relink")}
+      </Button>
+    ),
+    open: (
+      <TextLink key="open" href={company.careersUrl} target="_blank" rel="noopener noreferrer" icon="arrow-square-out" data-action="open">
+        {t("companies.fix.open")}
+      </TextLink>
+    ),
+  };
+  // What the problem means for the person: whether the company's jobs still arrive, and when it last worked.
+  const cover =
+    state.kind === "problem" && PROBLEMS[state.problem].unread
+      ? [
+          t(company.viaLinkedin ? "companies.cover.linkedin" : "companies.cover.none"),
+          ...(state.lastReachedAt ? [t("companies.cover.lastRead", { when: formatRelative(new Date(state.lastReachedAt), now, lang) })] : []),
+        ].join(" ")
+      : null;
+  return (
+    <li className="co-row" data-company={company.name} data-state={state.kind} data-new={isNew ? "" : undefined} style={{ "--i": index } as CSSProperties}>
+      <div className="co-main">
+        <bdi className="co-name" lang={langOf(company.name, lang)}>
+          {company.name}
+        </bdi>
+        <Fact state={state} />
+      </div>
+      <div className="co-end">
+        {company.inbox > 0 ? (
+          <a className="co-jobs" href={hrefFor(inbox)} onClick={onLinkClick(inbox)} data-action="jobs">
+            {count("companies.row.inbox", company.inbox)}
+            <Icon name="arrow-right" size={15} />
+          </a>
+        ) : state.kind === "ok" ? (
+          <span className="co-nothing">{t("companies.row.nothing")}</span>
+        ) : state.kind === "new" ? (
+          <Button size="sm" onClick={() => handlers.onLook(company)} data-action="look">
+            {t("companies.row.lookNow")}
+          </Button>
+        ) : null}
+        <ActionMenu label={t("companies.menu.label", { name: company.name })} actions={menu} />
+      </div>
+      {state.kind === "problem" && (
+        <div className="co-more">
+          {cover && <p className="co-cover">{cover}</p>}
+          <div className="co-fixes">{PROBLEMS[state.problem].fixes.map((f) => fix[f])}</div>
+        </div>
+      )}
+      {relinkFailed && state.kind !== "looking" && (
+        <div className="co-more">
+          <Trouble>{t("companies.relink.failed")}</Trouble>
+          <div className="co-fixes">
+            {fix.relink}
+            <button type="button" className="text-btn co-quiet" onClick={() => handlers.onDismiss(relinkFailed)} data-action="dismiss">
+              {t("companies.failed.dismiss")}
+            </button>
+          </div>
+        </div>
+      )}
+    </li>
+  );
+}
+
+type Props = {
+  companies: Followed[];
+  refresh: RefreshRun | null | undefined;
+  tasks: readonly Task[];
+  suggestions: readonly CompanySuggestion[];
+  dismissed: ReadonlySet<string>;
+  handlers: FollowedHandlers;
+};
+
+export function FollowedList({ companies, refresh, tasks, suggestions, dismissed, handlers }: Props) {
+  const { t, count } = useLang();
+  const field = useRef<HTMLInputElement>(null);
+  const pending = pendingFollows(tasks, { suggestions, dismissed });
+  const rows = inOrder(companies).map((company) => ({ company, state: rowState(company, { refresh, tasks }) }));
+  const line = summary(rows.map((r) => r.state));
+
+  // Rows stagger in once, on the first paint. After that only a company new to the list (a follow, an Undo) animates.
+  const [first, setFirst] = useState(true);
+  useEffect(() => {
+    const timer = setTimeout(() => setFirst(false), 900);
+    return () => clearTimeout(timer);
+  }, []);
+  const known = useRef<Set<string> | null>(null);
+  const isNew = (name: string) => known.current !== null && !known.current.has(name);
+  useEffect(() => {
+    known.current = new Set(companies.map((c) => c.name));
+  });
+
+  const relinkFailed = (name: string) => {
+    const task = tasks.find((x) => x.key === relinkKey(name));
+    return task?.finished && !task.finished.ok && !dismissed.has(tagOf(task)) ? task : null;
+  };
+
+  return (
+    <>
+      <header className="co-head">
+        <div className="co-count">
+          <h2>{companies.length ? count("companies.count", companies.length) : t("companies.title")}</h2>
+          {line && <p>{line.n === undefined ? t(line.key) : count(line.key, line.n)}</p>}
+        </div>
+        <Add onFollow={handlers.onFollow} field={field} />
+      </header>
+      <Scroll data-first={first ? "" : undefined}>
+        {companies.length === 0 && pending.length === 0 ? (
+          <div className="co-empty">
+            <State title={t("companies.empty.title")} body={t("companies.empty.body")} />
+          </div>
+        ) : (
+          <ul className="co-rows" aria-label={t("companies.list.label")}>
+            {pending.map((task) => (
+              <Pending key={`task-${task.id}`} task={task} handlers={handlers} onUseLink={() => field.current?.focus()} />
+            ))}
+            {rows.map(({ company, state }, i) => (
+              <Row
+                key={company.name}
+                company={company}
+                state={state}
+                relinkFailed={relinkFailed(company.name)}
+                isNew={isNew(company.name)}
+                index={i}
+                handlers={handlers}
+              />
+            ))}
+          </ul>
+        )}
+      </Scroll>
+    </>
+  );
+}
+
+export function FollowedSkeleton() {
+  return (
+    <>
+      <header className="co-head">
+        <Skeleton width={170} height={30} />
+        <Skeleton width="100%" height={36} />
+      </header>
+      <div className="co-skeleton" aria-hidden="true">
+        {[34, 26, 40, 30, 36].map((w) => (
+          <div key={w}>
+            <Skeleton width={`${w}%`} height={14} />
+            <Skeleton width={`${w - 12}%`} height={11} />
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}

@@ -6,12 +6,11 @@
 //   bun scripts/shots.ts --list                           the state names
 //
 // Flags (each a comma list): --state, --viewport (by width), --theme, --mode, --lang. Also --jobs N (browsers at once,
-// default 3) and --no-build (use the page already built into .shots/dist). SHOTS_SESSION names the browsers, so two
-// runs at once (two worktrees) do not share one.
+// default 3) and --no-build (use the page already built into .shots/dist).
 //
 // Every state is a real server state (scripts/scenarios.ts serves one made-up user per kind, no network, no AI), never a
 // switch inside the UI. The page is built into ui/.shots/dist, so a rebuild of ui/dist cannot change a run. The browser
-// is the agent-browser CLI, headless; each browser has its own session, named ksa-shots, ksa-shots-2 and so on.
+// is the agent-browser CLI, headless; each browser has its own session, named ksa-shots-<checkout>, then -2 and so on.
 import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
@@ -20,7 +19,9 @@ import { serveShot, type ShotKind } from "./scenarios.ts";
 const UI = resolve(import.meta.dir, "..");
 const OUT = join(UI, ".shots");
 const DIST = join(OUT, "dist");
-const SESSION = process.env.SHOTS_SESSION ?? "ksa-shots";
+// Sessions are named after this checkout, so runs in two worktrees at once never drive each other's browsers (seen:
+// one run's shots held another run's screen).
+const SESSION = `ksa-shots-${Bun.hash(UI).toString(36).slice(0, 6)}`;
 // A step that never comes (a wait for a state the page never reaches) ends in this long, not the CLI's default 25 s.
 const STEP_TIMEOUT_MS = 10_000;
 
@@ -76,10 +77,14 @@ const post = async (base: string, path: string, body: unknown) => {
 const ROWS = "document.querySelector('li.row')";
 const SOLO = "document.querySelector('.inbox-solo')";
 const REBUILDING = "document.querySelector('.rebuild')";
+const TRACKED = "document.querySelector('.tracker li.row')";
+const TOAST = "document.querySelector('.toast')";
+// A Tracker state: the normal user's Tracker, after these steps.
+const tracked = (steps: (lang: Lang) => Item[] = () => [], fresh = false): Def => ({ kind: "normal", path: "/tracker", fresh, ready: TRACKED, steps });
 // A group opens, the list scrolls it to the top (a timer, then a smooth scroll), and one of its jobs opens.
 const scrolled = (key: string) =>
   `(()=>{const y=document.querySelector('button.group-head[data-group="${key}"]').getBoundingClientRect().top;const still=window.__y===y;window.__y=y;return still})()`;
-const group = (key: "lower" | "setAside"): Item[] => [
+const group = (key: "lower" | "setAside" | "ended"): Item[] => [
   click(`button.group-head[data-group="${key}"]`),
   pause(350),
   waitFor(scrolled(key)),
@@ -109,7 +114,9 @@ const whySetAside = (title: string, ready: string): Item[] => [
   click('button.group-head[data-group="setAside"]'),
   pause(350),
   waitFor(scrolled("setAside")),
-  openRow(title),
+  // The jobs the user removed head the group; one of them may have this title too, so the last such row is the one
+  // the app set aside.
+  run(`[...document.querySelectorAll('li.row')].filter(r=>r.textContent.includes(${JSON.stringify(title)})).at(-1).querySelector('.row-btn').click()`),
   waitFor("document.querySelector('.score-status .link')"),
   click(".score-status .link"),
   waitFor(`document.querySelector('${ready}')`),
@@ -189,6 +196,52 @@ const SETTINGS_STATES: Record<string, Def> = {
   "settings-error": { kind: "settingsFailed", path: "/settings", ready: SHEET_FAILED },
 };
 
+// The Companies screen (src/companies). A followed company is a row; a follow or a search started before the page
+// opens is a background task the page finds already going, as a person who came back to the screen would.
+const CO = "document.querySelector('.co-row[data-company]')";
+const has = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`;
+const task = (body: unknown) => (base: string) => post(base, "/api/tasks", body);
+// The rows rise into place on the first paint; a click aimed at one that is still moving can miss it.
+const coMenu = (action?: string): Item[] => [
+  waitFor(SETTLED),
+  click('.co-row[data-company="Example Co"] [data-menu-trigger]'),
+  waitFor(has(".menu-item")),
+  ...(action ? [click(`.menu-item[data-action="${action}"]`)] : []),
+];
+const NEW_COMPANY = "Gulf Example Foods";
+const co = (def: Omit<Def, "path">): Def => ({ ...def, path: "/companies" });
+const COMPANIES: Record<string, Def> = {
+  companies: co({ kind: "companies", ready: `${CO}&&${has(".sug-row")}` }),
+  "companies-new": co({ kind: "companiesNew", ready: `${CO}&&${has(".sug-intro")}` }),
+  "companies-problems": co({ kind: "companiesProblems", ready: has(".co-row[data-state=problem]") }),
+  "companies-looking": co({ kind: "companiesLooking", before: (base, lang) => post(base, "/api/refresh", { lang }), ready: has(".co-row[data-state=looking]") }),
+  "companies-menu": co({ kind: "companies", ready: CO, steps: () => coMenu() }),
+  "companies-relink": co({ kind: "companies", ready: CO, steps: () => [...coMenu("relink"), waitFor(has(".dialog"))] }),
+  "companies-unfollowed": co({ kind: "companies", fresh: true, ready: CO, steps: () => [...coMenu("unfollow"), waitFor(has(".toast"))] }),
+  "companies-followed": co({
+    kind: "companies",
+    fresh: true,
+    ready: CO,
+    steps: () => [["fill", ".co-add input", NEW_COMPANY], click('[data-action="follow"]'), waitFor(`${has(`.co-row[data-company="${NEW_COMPANY}"]`)}&&${has(".toast")}`)],
+  }),
+  "companies-following": co({ kind: "companiesFollowing", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=working]") }),
+  "companies-follow-failed": co({ kind: "companiesNotFound", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=failed]") }),
+  "companies-searching": co({ kind: "companiesSearching", before: task({ kind: "suggest" }), ready: has(".sug-working") }),
+  "companies-search-failed": co({ kind: "companiesSearchFailed", before: task({ kind: "suggest" }), ready: has(".sug-problem") }),
+  "companies-none-found": co({ kind: "companiesNoneFound", ready: has(".sug-none") }),
+  "companies-suggest-following": co({ kind: "companiesFollowing", fresh: true, ready: has(".sug-row"), steps: () => [click(".sug-row [data-action=follow-suggestion]"), waitFor(has(".sug-row .spin"))] }),
+  "companies-suggest-failed": co({
+    kind: "companiesNotFound",
+    fresh: true,
+    ready: has(".sug-row"),
+    steps: () => [click('.sug-row[data-suggestion="Example Logistics"] [data-action=follow-suggestion]'), waitFor(has(".sug-failed"))],
+  }),
+  "companies-empty": co({ kind: "noSources", ready: has(".co-empty") }),
+  "companies-loading": co({ kind: "loading", ready: has(".co-skeleton") }),
+  "companies-error": co({ kind: "companiesFailed", ready: has(".co-solo") }),
+  "companies-large": co({ kind: "companiesLarge", ready: CO }),
+};
+
 // In the order they are listed and shot.
 const STATES: Record<string, Def> = {
   inbox: { kind: "normal", ready: ROWS },
@@ -225,8 +278,25 @@ const STATES: Record<string, Def> = {
     steps: (lang) => [openRow(lang === "ar" ? ENGLISH_JOB : ARABIC_JOB), waitFor("document.querySelector('[data-action=translate]')"), click('[data-action="translate"]'), waitFor("document.querySelector('.posting-note')")],
   },
   "setup-needed": { kind: "setupNeeded", ready: "document.querySelector('.solo-panel')" },
-  tracker: { kind: "normal", path: "/tracker", ready: REBUILDING },
+  // The Tracker: a saved job open, then a job at each later stage, the tools a stage has, and what a change says.
+  tracker: tracked(),
+  "tracker-applying": tracked(() => [openRow("Senior Data Analyst")]),
+  "tracker-nudge": tracked(() => [openRow("Accountant")]),
+  "tracker-interview-day": tracked(() => [openRow("Operations Data Lead"), click('[data-action="pick-day"]'), waitFor("document.querySelector('.calendar')")]),
+  "tracker-offer": tracked(() => [openRow("Senior BI Analyst")]),
+  "tracker-closed": tracked(() => group("ended")),
+  "tracker-close-menu": tracked(() => [openRow("Product Designer"), click('footer.actions [data-action="close"]'), waitFor("document.querySelector('.menu-item')")]),
+  "tracker-menu": tracked(() => [["hover", "li.row:nth-child(2)"], click("li.row:nth-child(2) [data-menu-trigger]"), waitFor("document.querySelector('.menu-item')")]),
+  "tracker-moved": tracked(() => [click('footer.actions [data-action="main"]'), waitFor(TOAST)], true),
+  "tracker-removed": tracked(() => [click('footer.actions [data-action="remove"]'), waitFor(TOAST)], true),
+  "tracker-empty": { kind: "trackerEmpty", path: "/tracker", ready: "document.querySelector('[data-empty=picks] .picks li')" },
+  "tracker-empty-none": { kind: "done", path: "/tracker", ready: "document.querySelector('[data-empty=no-jobs]')" },
+  "tracker-no-sources": { kind: "noSources", path: "/tracker", ready: "document.querySelector('[data-empty=no-sources]')" },
+  "tracker-loading": { kind: "loading", path: "/tracker", ready: "document.querySelector('.list-skeleton')" },
+  "tracker-error": { kind: "trackerFailed", path: "/tracker", ready: SOLO },
+  "tracker-large": { kind: "large", path: "/tracker", ready: TRACKED },
   companies: { kind: "normal", path: "/companies", ready: REBUILDING },
+  ...COMPANIES,
   ...PREFERENCES_STATES,
   ...SETTINGS_STATES,
   "inbox-large": { kind: "large", ready: ROWS },

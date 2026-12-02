@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
-import { followCompany, isFollowed, loadCompanies, setCareersUrl, unfollowCompany, type ListChange } from "./companies.ts";
+import { followCompany, isFollowed, loadCompanies, refollowCompany, setCareersUrl, unfollowCompany, type ListChange } from "./companies.ts";
 import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
   addRule, answerDuplicate, duplicatePairs, findPair, getJob, IllegalTransition, inboxDetailOf, inboxGroups, inboxJobs, inboxMark, lastCheck, listRules, markSeen,
@@ -14,11 +14,11 @@ import {
   unreviewedSkips, updateRule, waitingForText, type DuplicatePair, type DuplicateResult, type InboxDetail, type InboxEntry, type InboxGroups,
   type InboxJob, type RuleChange, type SkipReason, type Store,
 } from "./db/index.ts";
-import type { Method } from "./discover/ats.ts";
+import { nameFromLink, type Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
 import { nextStep, type DiscoverStart, type Discovery } from "./discover/discover.ts";
 import { activityOf, foundBy, type Activity, type Ending, type Stage } from "./activity.ts";
-import { companyHealth, type CompanyHealth, type ReadFrom } from "./health.ts";
+import { followedViews, type FollowedView } from "./health.ts";
 import { heldBack } from "./held.ts";
 import { liveProposer, NUDGE_AFTER, parseMatch, parsePhrase, RULE_STATES, STRENGTHS, type Proposer, type Rule, type RuleMatch, type RuleState, type Strength } from "./less.ts";
 import { runPowerShell } from "./powershell.ts";
@@ -38,10 +38,10 @@ import { setupState, type SetupState } from "./setup_marker.ts";
 import { alreadyCurrent, applyChange, BadChange, gitPull, parseChange, settingsView, type SettingsView, type UpdateRun } from "./settings.ts";
 import { listModelsLive, type ModelOption } from "../scripts/models.ts";
 import { autoScoring, LANGS, takeRanked, type FailReason, type JobState, type Lang, type ScoringProblem } from "./scoring/score.ts";
-import type { Suggestion } from "./suggest.ts";
-import { BadTracker, readApplications, TRACKER_STATUSES, type Application, type TrackerStatus } from "./tracker.ts";
+import { loadSuggestions, saveSuggestions, type CompanySuggestion, type SuggestionsFound } from "./suggestions.ts";
+import { BadTracker, TRACKER_STATUSES, type Application, type TrackerStatus } from "./tracker.ts";
+import { trackedDetail, trackedList, trackerActions, TrackRefused, type RowRef, type TrackChange, type Tracked, type TrackedDetail, type TrackerNote } from "./tracked.ts";
 import { liveTranslator, translatePosting, type TranslateOutcome, type Translator } from "./translate.ts";
-import { moveTracked, MoveRefused } from "../scripts/tracker_write.ts";
 import { watchWorkspace, type Changed } from "./watch.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -105,8 +105,8 @@ export type LiveEvent =
 // Background work the page starts and follows (tasks.ts): each kind's result. A second start of the same work while
 // it runs (the same kind, and the same job, company or query) joins it.
 export type TaskResults = {
-  // Companies worth following, best first.
-  suggest: CompanySuggestion[];
+  // Companies worth following, best first, less the ones followed since. Kept on disk: GET /suggestions reads it back.
+  suggest: SuggestionsFound;
   // Discovery found how to read the company, and it joined the follow list.
   follow: FollowedCompany;
   // A followed company read from a new careers link.
@@ -185,15 +185,19 @@ export type {
   TranslateOutcome,
 };
 
-export type CompanySuggestion = Omit<Suggestion, "evidence">;
+export type { CompanySuggestion, SuggestionsFound };
 
-// A company on the follow list, as the Companies screen lists it: how well it is being read, and from where.
-export type Followed = { name: string; careersUrl: string; health: CompanyHealth; readFrom: ReadFrom };
+// A company on the follow list, as the Companies screen lists it: how well it is being read, and what it has for the
+// user.
+export type Followed = FollowedView;
 export type FollowedCompany = { name: string; careersUrl: string; added: boolean; found: Method["kind"] };
+// A company taken off the follow list: its entry as the file had it and its place, which POST /companies/restore
+// takes to put it back.
+export type Unfollowed = { name: string; entry: Record<string, unknown>; at: number };
 
 // `code` names an error the UI words itself; `error` is the detail for logs.
 export type ApiErrorCode = "bad_files" | "not_found" | "bad_request" | "changed";
-export type { Application };
+export type { Application, TrackChange, Tracked, TrackedDetail, TrackerNote };
 export type ApiErrorBody = { error: string; code: ApiErrorCode };
 
 export interface ApiDeps {
@@ -298,6 +302,17 @@ function statusChange(sent: unknown): StatusChange {
   }
   const note = field(sent, "note").slice(0, MAX_NOTE);
   return { status, reasons: reasons as [SkipReason, ...SkipReason[]], ...(note ? { note } : {}) };
+}
+
+// What the Tracker adds to a row's notes, from a request body. A note shares one CSV cell with every other, so it is short.
+const MAX_TRACKER_NOTE = 300;
+function trackerNote(sent: unknown): TrackerNote {
+  const note = typeof sent === "object" && sent !== null ? (sent as Record<string, unknown>).note : undefined;
+  const kind = field(note, "kind");
+  if (kind === "followed_up") return { kind };
+  if (kind === "interview" && /^\d{4}-\d{2}-\d{2}$/.test(field(note, "on")) && !Number.isNaN(Date.parse(field(note, "on")))) return { kind, on: field(note, "on") };
+  if (kind === "note" && field(note, "text")) return { kind, text: field(note, "text").slice(0, MAX_TRACKER_NOTE) };
+  throw new Refused("bad_request", 'send "note": { kind: "note", text } | { kind: "followed_up" } | { kind: "interview", on: "YYYY-MM-DD" }', 400);
 }
 
 const RULE_CHANGE_KEYS = ["phrase", "match", "state", "enabled", "strength"];
@@ -661,10 +676,27 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // Long work runs as a task (tasks.ts) and the request answers at once.
   const tasks = taskRunner<TaskResults>((task) => publish({ type: "task", task }), failure);
 
-  const suggestWork = async () => {
+  // The followed companies as the Companies screen lists them.
+  const views = (): Followed[] => {
+    const list = followed();
+    const store = judged();
+    const p = loadPreferences(ws.prefs);
+    return followedViews(store, list, { inbox: inboxJobs(store), linkedinByName: p.ok && p.prefs.linkedin.enabled && p.prefs.linkedin.followedCompanies });
+  };
+
+  // A company already followed is never suggested, whatever found the suggestions and whenever it was followed.
+  const notFollowed = (found: SuggestionsFound): SuggestionsFound => {
     const following = followed();
-    const found = await deps.suggest(ws, prefs());
-    return found.filter((s) => !isFollowed(s, following));
+    return { ...found, suggestions: found.suggestions.filter((s) => !isFollowed(s, following)) };
+  };
+
+  // The search is kept on disk as it was found, so the page shows it again after a reload or a restart.
+  const suggestWork = async (): Promise<SuggestionsFound> => {
+    followed();
+    const suggestions = await deps.suggest(ws, prefs());
+    const found = { foundAt: new Date().toISOString(), suggestions };
+    saveSuggestions(ws.suggestions, found);
+    return notFollowed(found);
   };
 
   // Discovery finds how to read the company, it joins the follow list, and the first check reads it the way discovery
@@ -675,7 +707,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const found = await deps.discover(start, prefs().browser);
     const careersUrl = "url" in start ? start.url : found.method.kind === "none" ? null : found.method.url;
     if (!careersUrl) throw new Refused("not_found", nextStep(query, found), 422);
-    const result = followCompany(ws.companies, { name: "name" in start ? start.name : name || undefined, careersUrl });
+    const result = followCompany(ws.companies, { name: "name" in start ? start.name : name || nameFromLink(careersUrl, found.method), careersUrl });
     if (!result.ok) throw new Refused("bad_files", result.errors.join("\n"), 409);
     if (result.added) setCompanySource(db(), result.company.name, { startUrl: careersUrl, method: found.method, trail: found.trail });
     return { name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: found.method.kind };
@@ -686,7 +718,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const found = await deps.discover({ url: careersUrl }, prefs().browser);
     const company = changed(setCareersUrl(ws.companies, name, careersUrl), name);
     setCompanySource(db(), company.name, { startUrl: careersUrl, method: found.method, trail: found.trail });
-    return { name: company.name, careersUrl, ...companyHealth(db(), company) };
+    return views().find((v) => v.name === company.name)!;
   };
 
   const changed = (result: ListChange, name: string) => {
@@ -701,9 +733,9 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     suggest: () => tasks.start("suggest", "suggest", suggestWork),
     follow: ({ query, name }: Start<"follow">) => {
       followed();
-      return tasks.start("follow", `follow:${query.toLowerCase()}`, followWork(query, name ?? ""));
+      return tasks.start("follow", `follow:${query.toLowerCase()}`, followWork(query, name ?? ""), name || query);
     },
-    relink: ({ name, careersUrl }: Start<"relink">) => tasks.start("relink", `relink:${name}`, relinkWork(name, careersUrl)),
+    relink: ({ name, careersUrl }: Start<"relink">) => tasks.start("relink", `relink:${name}`, relinkWork(name, careersUrl), name),
     propose: () => tasks.start("propose", "propose", () => proposeRules(db(), prefs().scoring, deps.propose)),
     translate: ({ id, lang }: Start<"translate">) => {
       const job = getJob(db(), id);
@@ -712,16 +744,6 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     },
   };
   const startTask = (t: TaskStart) => starters[t.kind](t as never).task as Task;
-  // A body checked as one kind of task.
-  const asKind = <K extends TaskKind>(kind: K, sent: unknown, extra: Record<string, string> = {}): Start<K> =>
-    taskStart({ ...(typeof sent === "object" && sent !== null ? sent : {}), ...extra, kind }) as Start<K>;
-
-  // For the routes that still answer with the result: join the task and wait for it.
-  async function awaited<R>(started: { done: Promise<{ task: { finished: { ok: true; result: R } | { ok: false } | null }; thrown: unknown }> }): Promise<R> {
-    const { task, thrown } = await started.done;
-    if (task.finished?.ok) return task.finished.result;
-    throw thrown;
-  }
 
   const app = new Hono();
 
@@ -853,9 +875,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     });
   });
 
-  app.get("/companies", (c) =>
-    c.json<Followed[]>(followed().map(({ name, careersUrl }) => ({ name, careersUrl, ...companyHealth(judged(), { name }) }))),
-  );
+  app.get("/companies", (c) => c.json<Followed[]>(views()));
 
   // Body, optional: { company: "<a followed company's name>", lang: "en" | "ar", days: 7 | 14 | 30 } checks that
   // company alone; `lang` is the language of the summaries scoring writes afterwards; `days` looks that far back this
@@ -879,56 +899,89 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.json<Task>(task);
   });
 
-  // The routes below wait for their task, for the Companies screen, which still reads them this way. They join the
-  // same task as POST /tasks, so a press on either never starts the work twice.
-
-  // A company already followed is never suggested, whatever finds the suggestions.
-  app.get("/suggestions", async (c) => c.json<CompanySuggestion[]>(await awaited(starters.suggest())));
-
-  // Body: { query: "<company name or careers link>", name?: "<what to call a link>" }. The "follow" task.
-  app.post("/companies", async (c) => {
-    return c.json<FollowedCompany>(await awaited(starters.follow(asKind("follow", await body(c)))));
+  // What the last "suggest" task found, read from disk and answered at once; null before the first search. Following
+  // a company (the "follow" task) and fixing its link (the "relink" task) are tasks only, with no route that waits.
+  app.get("/suggestions", (c) => {
+    const found = loadSuggestions(ws.suggestions);
+    return c.json<SuggestionsFound | null>(found && notFollowed(found));
   });
 
-  // Body: { careersUrl: "<http(s) link>" }. The "relink" task.
-  app.put("/companies/:name", async (c) => {
-    return c.json<Followed>(await awaited(starters.relink(asKind("relink", await body(c), { name: c.req.param("name") }))));
-  });
-
-  // The company leaves the follow list; what was found from it stays in the jobs DB.
+  // The company leaves the follow list; what was found from it, and how it is read, stay in the jobs DB. The answer
+  // is what POST /companies/restore takes to undo it.
   app.delete("/companies/:name", (c) => {
     const name = c.req.param("name");
-    changed(unfollowCompany(ws.companies, name), name);
-    return c.body(null, 204);
+    const result = unfollowCompany(ws.companies, name);
+    changed(result, name);
+    const { entry, at } = result as Extract<ListChange, { ok: true }>;
+    return c.json<Unfollowed>({ name, entry, at });
   });
 
-  // The Tracker board: every row of the tracker CSV, read fresh each time. None when there is no file yet.
-  const applications = () => {
+  // Body: { entry, at }, as DELETE /companies/:name answered. The company is followed again where it was, as it was
+  // written; one followed again meanwhile is left as it is.
+  app.post("/companies/restore", async (c) => {
+    const sent = await body(c);
+    const { entry, at } = typeof sent === "object" && sent !== null ? (sent as Record<string, unknown>) : {};
+    if (typeof entry !== "object" || entry === null || typeof at !== "number") {
+      throw new Refused("bad_request", 'send { "entry": <the company as it was written>, "at": <its place in the list> }', 400);
+    }
+    followed();
+    const result = refollowCompany(ws.companies, entry, at);
+    if (!result.ok) throw new Refused("bad_request", result.errors.join("\n"), 400);
+    return c.json<Followed>(views().find((v) => v.name === result.company.name)!);
+  });
+
+  // The Tracker: jobs saved from the Inbox and every row of the tracker CSV, read fresh each time (tracked.ts). Each
+  // change answers with the item as it is now and a token that takes exactly that change back.
+  const track = trackerActions(db);
+  const tracking = <T>(work: () => T): T => {
     try {
-      return readApplications(ws.repo);
+      return work();
     } catch (err) {
       if (err instanceof BadTracker) throw new Refused("bad_files", err.message, 409);
+      if (err instanceof TrackRefused) throw new Refused(err.why === "gone" ? "not_found" : err.why === "changed" ? "changed" : "bad_request", err.message, err.why === "gone" ? 404 : err.why === "changed" ? 409 : 400);
+      if (err instanceof IllegalTransition) throw new Refused("changed", err.message, 409);
       throw err;
     }
   };
-  app.get("/tracker", (c) => c.json<Application[]>(applications()));
+  // What every change sends along: the item as the page showed it, so one changed elsewhere since is refused.
+  const shown = (c: Context, sent: unknown): RowRef => {
+    const ref = { key: c.req.param("key")!, company: field(sent, "company"), role: field(sent, "role"), from: field(sent, "from") };
+    if (!ref.role || !ref.from) throw new Refused("bad_request", 'send { "company", "role", "from" } as the Tracker showed the item', 400);
+    return ref;
+  };
+  app.get("/tracker", (c) => c.json<Tracked[]>(tracking(() => trackedList(db()))));
 
-  // Body: { company, role, from, to }, as the board showed the row. The row's status becomes `to` in the CSV; a row
-  // that has changed or gone since is refused, and the board reloads it.
+  app.get("/tracker/:key", (c) => {
+    const item = tracking(() => trackedDetail(db(), c.req.param("key")));
+    if (!item) throw new Refused("not_found", `${c.req.param("key")} is not tracked`, 404);
+    return c.json<TrackedDetail>(item);
+  });
+
+  // Body: { company, role, from, to }. `to` is a stage's status: "saved" (only from "drafted"), or one the CSV holds.
   app.put("/tracker/:key", async (c) => {
     const sent = await body(c);
-    const move = { key: c.req.param("key"), company: field(sent, "company"), role: field(sent, "role"), from: field(sent, "from"), to: field(sent, "to") as TrackerStatus };
-    if (!move.company || !move.from || !TRACKER_STATUSES.includes(move.to)) {
-      throw new Refused("bad_request", `send { "company", "role", "from", "to": one of ${TRACKER_STATUSES.join(", ")} }`, 400);
-    }
-    applications();
-    try {
-      moveTracked(ws.repo, move);
-    } catch (err) {
-      if (err instanceof MoveRefused) throw new Refused(err.why === "gone" ? "not_found" : "changed", err.message, err.why === "gone" ? 404 : 409);
-      throw err;
-    }
-    return c.json<Application>(applications().find((a) => a.key === move.key)!);
+    const to = field(sent, "to") as "saved" | TrackerStatus;
+    if (to !== "saved" && !TRACKER_STATUSES.includes(to)) throw new Refused("bad_request", `"to" is saved or one of ${TRACKER_STATUSES.join(", ")}`, 400);
+    return c.json<TrackChange>(tracking(() => track.move(shown(c, sent), to)));
+  });
+
+  // Body: { company, role, from }. "Remove from Tracker": a saved job, or an application not sent yet.
+  app.delete("/tracker/:key", async (c) => {
+    const sent = await body(c);
+    return c.json<TrackChange>(tracking(() => track.remove(shown(c, sent))));
+  });
+
+  // Body: { company, role, from, note }, `note` one of { kind: "note", text }, { kind: "followed_up" },
+  // { kind: "interview", on: "YYYY-MM-DD" }. Appended to the row's notes in the CSV.
+  app.post("/tracker/:key/notes", async (c) => {
+    const sent = await body(c);
+    return c.json<TrackChange>(tracking(() => track.note(shown(c, sent), trackerNote(sent))));
+  });
+
+  // Body: { undo: "<token>" }. Takes one Tracker change back; answers with the item as it is again, if it is tracked.
+  app.post("/tracker/undo", async (c) => {
+    const token = field(await body(c), "undo");
+    return c.json<{ item: Tracked | null }>({ item: tracking(() => track.undo(token)) });
   });
 
   // The rules that set jobs aside: proposed first, then approved, then rejected (deleted).

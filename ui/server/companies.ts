@@ -147,14 +147,19 @@ export function followCompany(path: string, entry: { name?: string; careersUrl: 
   const raw = [...(read.raw as unknown[]), { ...(name ? { name } : {}), careers_url: entry.careersUrl }];
   const after = parseCompanies(raw, "followed");
   if (!after.ok) return { ok: false, errors: located(path, after.errors) };
+  writeList(path, raw);
+  return { ok: true, company: after.companies.at(-1)!, added: true };
+}
+
+// `entry` is the company as it was written in the file before the change, and `at` its place in the list.
+export type ListChange = { ok: true; company: Company; entry: Record<string, unknown>; at: number } | { ok: false; errors: string[] } | { ok: false; missing: true };
+
+function writeList(path: string, raw: unknown[]): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(raw, null, 2) + "\n");
   renameSync(tmp, path);
-  return { ok: true, company: after.companies.at(-1)!, added: true };
 }
-
-export type ListChange = { ok: true; company: Company } | { ok: false; errors: string[] } | { ok: false; missing: true };
 
 // Rewrites the one entry named `name` (by its name as listed, so a nameless entry by its careers host), keeping every
 // other entry as it is written. `change` returns the entry's new raw form, or null to drop it.
@@ -171,22 +176,38 @@ function rewriteEntry(path: string, name: string, change: (raw: Record<string, u
   else raw.splice(at, 1);
   const after = parseCompanies(raw, "followed");
   if (!after.ok) return { ok: false, errors: located(path, after.errors) };
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(raw, null, 2) + "\n");
-  renameSync(tmp, path);
-  return { ok: true, company: before.companies[at]! };
+  writeList(path, raw);
+  return { ok: true, company: before.companies[at]!, entry: (read.raw as Record<string, unknown>[])[at]!, at };
 }
 
-// Stops following a company. Returns the company as it was followed.
+// Stops following a company. Returns the company as it was followed, with its entry for refollowCompany.
 export function unfollowCompany(path: string, name: string): ListChange {
   return rewriteEntry(path, name, () => null);
+}
+
+// Puts back an entry unfollowCompany took out, where it was, with everything it carried (aliases, a robots override).
+// A company followed again meanwhile, by careers link or by name, is returned as it is: twice gives the same list.
+export function refollowCompany(path: string, entry: unknown, at: number): Followed {
+  const one = parseCompanies([entry], "followed");
+  if (!one.ok) return { ok: false, errors: one.errors };
+  const read = readList(path, "followed");
+  if (!read.ok) return read;
+  const before = parseCompanies(read.raw, "followed");
+  if (!before.ok) return { ok: false, errors: located(path, before.errors) };
+  const company = one.companies[0]!;
+  const known = before.companies.find((c) => isFollowed(company, [c]));
+  if (known) return { ok: true, company: known, added: false };
+  const raw = [...(read.raw as unknown[])];
+  raw.splice(Math.min(Math.max(0, Math.trunc(at) || 0), raw.length), 0, entry);
+  writeList(path, raw);
+  return { ok: true, company, added: true };
 }
 
 // Points a followed company at a new careers link, keeping its name (a nameless entry keeps the name it was shown
 // under, so it does not turn into another company) and everything else it carries.
 export function setCareersUrl(path: string, name: string, careersUrl: string): ListChange {
   const changed = rewriteEntry(path, name, (raw) => ({ ...raw, name, careers_url: careersUrl }));
-  return changed.ok ? { ok: true, company: { ...changed.company, careersUrl } } : changed;
+  return changed.ok ? { ...changed, company: { ...changed.company, careersUrl } } : changed;
 }
 
 // Finds the company a posting's company text names, through each company's

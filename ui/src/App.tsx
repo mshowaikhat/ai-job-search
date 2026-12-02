@@ -1,5 +1,7 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { CompanyNews } from "./companies/Announce.tsx";
+import { Companies } from "./companies/Companies.tsx";
 import { Inbox } from "./inbox/Inbox.tsx";
 import { ApiError, getPreferences, getSettings, getStatus, PREFERENCES_KEY, SETTINGS_KEY, STATUS_KEY } from "./lib/api.ts";
 import { useLang } from "./lib/i18n.tsx";
@@ -9,6 +11,7 @@ import { screenForPath } from "./screens.ts";
 import { Settings } from "./settings/Settings.tsx";
 import { Bar } from "./shell/Bar.tsx";
 import { LoadFailed, Rebuilding, SetupNeeded } from "./shell/Solo.tsx";
+import { Tracker } from "./tracker/Tracker.tsx";
 import { Toasts } from "./ui/Toast.tsx";
 
 export function App() {
@@ -43,6 +46,10 @@ export function App() {
         <h1 className="sr-only">{title}</h1>
         {screen.id === "inbox" ? (
           <Inbox status={status} />
+        ) : screen.id === "tracker" ? (
+          <Tracker status={status} />
+        ) : screen.id === "companies" ? (
+          <Companies status={status} />
         ) : screen.id === "preferences" ? (
           <Preferences status={status} />
         ) : screen.id === "settings" ? (
@@ -51,6 +58,7 @@ export function App() {
           <Rebuilding screen={screen} />
         )}
       </div>
+      <CompanyNews onCompanies={screen.id === "companies"} />
       <Toasts />
     </div>
   );

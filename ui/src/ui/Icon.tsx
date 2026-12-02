@@ -4,7 +4,7 @@ export type { IconName };
 
 // Icons that point along the reading direction flip in Arabic. Everything else (checks, clocks, search, the gear)
 // stays as drawn.
-const MIRRORED: ReadonlySet<IconName> = new Set(["arrow-left", "arrow-right", "arrow-square-out", "arrow-u-up-left", "arrows-split", "caret-right"]);
+const MIRRORED: ReadonlySet<IconName> = new Set(["arrow-left", "arrow-right", "arrow-square-out", "arrow-u-up-left", "arrows-split", "caret-left", "caret-right"]);
 
 // One Phosphor icon (light weight; a "-fill" name is the solid one), sized in px and coloured by the text around it.
 export function Icon({ name, size = 16, className }: { name: IconName; size?: number; className?: string }) {

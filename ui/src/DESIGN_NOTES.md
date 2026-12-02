@@ -66,6 +66,10 @@ so never give `body` or a full-page wrapper a background.
 | Icon alone | `<IconButton icon label>` (label is the accessible name and the tooltip) |
 | Link as a button | `<TextLink href icon>`; inline link: `className="link"` |
 | "..." menu | `<ActionMenu label actions>` (ui-sdk Menu) |
+| Button that asks one more thing | `<MenuButton actions>`: words and a caret, opens a short list of choices ("Close", then how it ended) |
+| A day | `<DayPicker value label onChange>` (`src/tracker/DayPicker.tsx`, ui-sdk calendar, styled by `.calendar` in `tracker.css`). Never a native date input |
+| List beside its open item | `useListKeys(order, selected, onPick)` for the arrow keys; `glide(box, change)` (`src/tracker/motion.ts`) so rows a change moved travel to their new place; `leaveRow` for one that leaves |
+| Motion from script | Durations through `ms("--dur-...")` in `src/inbox/motion.ts`, never `parseFloat` on a token: the built page writes `150ms` as `.15s` |
 | Tooltip | `<Tip label>` |
 | Toast | `toast({ title, what, icon, actions })`: one at a time, 9 s, pauses on hover; put `<ToastSlot />` in a panel to show it there. Every action that removes or moves something offers Undo here |
 | Dialog | `<Modal open onOpenChange title closeLabel>` |
@@ -97,6 +101,11 @@ instant action, patch the query cache first, then call the server, and on failur
 `moveOut` in `inbox/Inbox.tsx`). Settings and preferences go through `useSettings()` (`src/lib/settings.ts`), which
 lays a change over the stored settings until its save answers, so a refetch in between cannot put a control back. `useNow()` ticks relative times. `navigate()` and `onLinkClick()` in
 `src/lib/nav.ts` move between screens without a reload and keep `?lang`, `?theme`, `?mode`.
+
+Work that takes longer than a moment is a background task (`POST /api/tasks`). `begin(client, start)` and
+`useTasks()` in `src/companies/tasks.ts` start one and read them all; show it in place from the task, not from
+local state, so it is still there when the person comes back to the screen. A failed task says what happened and
+what to do next, and stays until it is dismissed (`dismiss`, `useDismissed`). See `src/companies/model.ts`.
 
 ## Checks
 

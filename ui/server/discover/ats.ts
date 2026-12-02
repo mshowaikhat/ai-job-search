@@ -67,6 +67,25 @@ export function matchUrl(url: string): SourceMethod | null {
   return ats ? { kind: "list", url, vendor: ats.vendor } : null;
 }
 
+// Parts of a careers host that name no company.
+const GENERIC = /^(?:www|careers?\d*|jobs?|job-boards|boards|apply|join|work|hire|recruit(?:ing|ment)?)$/i;
+const SLUG = /^[a-z][a-z_-]*$/i;
+const asWords = (slug: string) =>
+  slug.replace(/([a-z])([A-Z])/g, "$1 $2").split(/[-_\s]+/).filter(Boolean).map((w) => w[0]!.toUpperCase() + w.slice(1)).join(" ");
+
+// A name for a company the user gave only a careers link for, so its row never reads as a jobs site's host: the
+// board's name where a reader knows it ("DeliveryHero" reads Delivery Hero), on another shared jobs site the
+// company's part of the address, and on the company's own site that site's name ("careers.sample.sa" reads Sample).
+// The host itself when none of those is a word.
+export function nameFromLink(url: string, method: Method): string {
+  const u = new URL(url), labels = u.hostname.split(".");
+  if (method.kind === "reader" && SLUG.test(method.board)) return asWords(method.board);
+  const own = isAtsHost(u.hostname)
+    ? labels.length > 2 && !GENERIC.test(labels[0]!) ? labels[0]! : u.pathname.split("/").find(Boolean) ?? ""
+    : labels.find((l) => !GENERIC.test(l)) ?? "";
+  return SLUG.test(own) ? asWords(own) : u.hostname;
+}
+
 // A SuccessFactors career site names its tenant in every page's `j2w.init`
 // settings, though its URLs carry none. The reader takes it as `?company=`.
 export function matchPage(html: string, pageUrl: string): SourceMethod | null {

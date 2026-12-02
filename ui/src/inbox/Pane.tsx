@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   getJob, getTasks, jobKey, startTask, TASKS_KEY, translateKey, translateTask, type InboxDetail, type InboxEntry, type ScoringQueue, type ScoringRun, type Status,
@@ -17,7 +17,7 @@ import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
 import { ToastSlot } from "../ui/Toast.tsx";
 import { langOf } from "./List.tsx";
-import { asideReason, foundOn, scoreState } from "./model.ts";
+import { asideReason, foundOn, isRemoved, scoreState } from "./model.ts";
 
 function salaryText(job: InboxEntry, lang: Lang, t: ReturnType<typeof useLang>["t"]): string {
   const s = job.salary;
@@ -31,7 +31,8 @@ function salaryText(job: InboxEntry, lang: Lang, t: ReturnType<typeof useLang>["
   return s.period ? t(`pane.salary.${s.period}`, { amount: amount.trim() }) : amount.trim();
 }
 
-function Facts({ job }: { job: InboxEntry }) {
+// A job's facts in a row. `extra` adds facts a screen knows about it, after the job's own.
+export function Facts({ job, extra = [] }: { job: InboxEntry; extra?: [string, string][] }) {
   const { t, lang } = useLang();
   const now = useNow();
   const where = [job.location, ...job.places].filter((p): p is string => !!p).map((p) => placeName(p, lang));
@@ -45,7 +46,7 @@ function Facts({ job }: { job: InboxEntry }) {
   );
   if (job.employmentType) facts.push([t("pane.type"), t(`type.${job.employmentType}`)]);
   if (job.workMode) facts.push([t("pane.mode"), t(`work.${job.workMode}`)]);
-  facts.push([t("pane.salary"), salaryText(job, lang, t)]);
+  facts.push([t("pane.salary"), salaryText(job, lang, t)], ...extra);
   return (
     <dl className="facts">
       {facts.map(([k, v]) => (
@@ -57,6 +58,45 @@ function Facts({ job }: { job: InboxEntry }) {
         </div>
       ))}
     </dl>
+  );
+}
+
+// A scored job's fit: the number, its band, why it fits and what is missing. `reveal` lets it rise into place.
+export function Fit({ job, reveal = false, children }: { job: InboxEntry; reveal?: boolean; children?: ReactNode }) {
+  const { t } = useLang();
+  if (!job.score) return null;
+  const { fit } = job.score;
+  const li = (text: string, icon: "check" | "minus") => (
+    <li key={text}>
+      <Icon name={icon} size={15} />
+      <span dir="auto">{text}</span>
+    </li>
+  );
+  return (
+    <section className="score" data-reveal={reveal ? "" : undefined} aria-label={t(`fit.${fit}`)}>
+      <div className="score-top">
+        <span className="score-num">{job.score.score}</span>
+        <span className="score-band">
+          <FitMark fit={fit} size={18} />
+          {t(`fit.${fit}`)}
+        </span>
+      </div>
+      {job.score.reasons.length + job.score.gaps.length > 0 ? (
+        <div className="reasons">
+          <div>
+            <h3>{t("score.fits")}</h3>
+            <ul>{job.score.reasons.map((r) => li(r, "check"))}</ul>
+          </div>
+          <div className="gaps">
+            <h3>{t("score.gaps")}</h3>
+            <ul>{job.score.gaps.map((g) => li(g, "minus"))}</ul>
+          </div>
+        </div>
+      ) : (
+        <p className="score-status">{t("score.noReasons")}</p>
+      )}
+      {children}
+    </section>
   );
 }
 
@@ -74,47 +114,27 @@ function Score({ job, queue, run, status, onScore }: {
     before.current = { id: job.id, scored: state.kind === "scored" };
   });
 
-  const asideNote = aside && (
+  // A job the user removed says so, and how long it stays; one the app set aside says why, with the way to change that.
+  const asideNote = isRemoved(job) ? (
     <p className="score-status" data-tone="strong">
-      {t("aside.note", { reason: t(aside.key, aside.vars) })}{" "}
-      <a className="link" href={hrefFor(`/preferences?job=${encodeURIComponent(job.id)}`)} onClick={onLinkClick(`/preferences?job=${encodeURIComponent(job.id)}`)}>
-        {t("aside.change")}
-      </a>
+      {t("aside.removed.note")}
     </p>
+  ) : (
+    aside && (
+      <p className="score-status" data-tone="strong">
+        {t("aside.note", { reason: t(aside.key, aside.vars) })}{" "}
+        <a className="link" href={hrefFor(`/preferences?job=${encodeURIComponent(job.id)}`)} onClick={onLinkClick(`/preferences?job=${encodeURIComponent(job.id)}`)}>
+          {t("aside.change")}
+        </a>
+      </p>
+    )
   );
 
   if (state.kind === "scored" && job.score) {
-    const li = (text: string, icon: "check" | "minus") => (
-      <li key={text}>
-        <Icon name={icon} size={15} />
-        <span dir="auto">{text}</span>
-      </li>
-    );
     return (
-      <section className="score" data-reveal={reveal ? "" : undefined} aria-label={t(`fit.${state.fit}`)}>
-        <div className="score-top">
-          <span className="score-num">{job.score.score}</span>
-          <span className="score-band">
-            <FitMark fit={state.fit} size={18} />
-            {t(`fit.${state.fit}`)}
-          </span>
-        </div>
-        {job.score.reasons.length + job.score.gaps.length > 0 ? (
-          <div className="reasons">
-            <div>
-              <h3>{t("score.fits")}</h3>
-              <ul>{job.score.reasons.map((r) => li(r, "check"))}</ul>
-            </div>
-            <div className="gaps">
-              <h3>{t("score.gaps")}</h3>
-              <ul>{job.score.gaps.map((g) => li(g, "minus"))}</ul>
-            </div>
-          </div>
-        ) : (
-          <p className="score-status">{t("score.noReasons")}</p>
-        )}
+      <Fit job={job} reveal={reveal}>
         {asideNote}
-      </section>
+      </Fit>
     );
   }
   if (aside) return <section className="score" data-plain="">{asideNote}</section>;
@@ -173,7 +193,7 @@ function Prose({ text, swap }: { text: string; swap?: boolean }) {
 }
 
 // The posting, in its own language and direction, with a way to read it in the page's language.
-function Posting({ job }: { job: InboxDetail }) {
+export function Posting({ job }: { job: InboxDetail }) {
   const { t, lang } = useLang();
   const text = job.description?.trim() ?? "";
   const other = text !== "" && textLang(text) !== lang;
@@ -244,6 +264,7 @@ function Posting({ job }: { job: InboxDetail }) {
 export type PaneHandlers = {
   onSave: (job: InboxEntry) => void;
   onRemove: (job: InboxEntry) => void;
+  onBringBack: (job: InboxEntry) => void;
   onScore: (job: InboxEntry) => void;
   menuFor: (job: InboxEntry) => MenuAction[];
 };
@@ -317,12 +338,25 @@ export function Pane({ job, from, queue, run, status, handlers }: PaneProps) {
       </Scroll>
       <ToastSlot />
       <footer className="actions">
-        <Button variant="primary" icon="bookmark-simple" onClick={() => handlers.onSave(job)} data-action="save">
-          {t("action.save")}
-        </Button>
-        <Button onClick={() => handlers.onRemove(job)} data-action="not-for-me">
-          {t("action.notForMe")}
-        </Button>
+        {isRemoved(job) ? (
+          <>
+            <Button variant="primary" icon="arrow-u-up-left" onClick={() => handlers.onBringBack(job)} data-action="bring-back">
+              {t("action.bringBack")}
+            </Button>
+            <Button icon="bookmark-simple" onClick={() => handlers.onSave(job)} data-action="save">
+              {t("action.save")}
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button variant="primary" icon="bookmark-simple" onClick={() => handlers.onSave(job)} data-action="save">
+              {t("action.save")}
+            </Button>
+            <Button onClick={() => handlers.onRemove(job)} data-action="not-for-me">
+              {t("action.notForMe")}
+            </Button>
+          </>
+        )}
         <span className="spacer" />
         <TextLink href={job.url} icon="arrow-square-out" target="_blank" rel="noreferrer">
           {t("action.open")}

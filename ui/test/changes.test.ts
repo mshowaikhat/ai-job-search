@@ -78,11 +78,43 @@ test("the counts a hypothetical grouping gives are the Inbox's own for the prefe
   cleanups.push(() => store.db.close());
   const prefs = loadPreferences(ws.prefs);
   if (!prefs.ok) throw new Error("fixture preferences");
-  const under = grouper(store)(prefs.prefs, listRules(store));
-  expect(countGroups(under)).toEqual(now);
+  const group = grouper(store);
+  const under = group(prefs.prefs, listRules(store));
+  expect(countGroups(under, group.view)).toEqual(now);
   const byId = (pairs: [string, string][]) => pairs.sort(([a], [b]) => (a < b ? -1 : 1));
   expect(byId([...under])).toEqual(byId(inboxEntries(store).map((e) => [e.id, e.group])));
-  expect(effectOf(under, under)).toEqual({ aside: 0, back: 0, after: now });
+  expect(effectOf(under, under, group.view)).toEqual({ aside: 0, back: 0, after: now });
+});
+
+test("the counts stay the Inbox's own when it lists a job the user removed and has tidied an old one out of view", async () => {
+  // Found 75 days ago and off target: set aside, and by now out of the Inbox's view.
+  const old = job("Graphic Designer", "Sample Bank", "Riyadh", { foundDaysAgo: 75, postedDaysAgo: 80 });
+  const { call, counts, idOf, options, make } = setup([...JOBS, old]);
+  const view = async () => (await call<PreferencesView>("/preferences")).body.counts;
+  expect(await counts()).toEqual({ main: 6, lower: 1, setAside: 7 });
+  expect(await view()).toEqual(await counts());
+
+  // "Not for me": the job heads Set aside as removed, and is counted there as the Inbox counts it.
+  const removed = await idOf("Data Analyst", "Sample Bank");
+  expect((await call(`/jobs/${encodeURIComponent(removed)}/status`, "POST", { status: "skipped", reasons: ["other"] })).status).toBeLessThan(300);
+  expect(await counts()).toEqual({ main: 5, lower: 1, setAside: 8 });
+  expect(await view()).toEqual(await counts());
+
+  // "Fewer like this" on it offers what sets jobs like it aside, each counted against the jobs still listed.
+  const offered = await options(removed);
+  expect(offered).toMatchObject({ offer: "aside", fixed: false, job: { setAside: { kind: "removed" } } });
+  const company = offered.options.find((o) => o.what.kind === "company");
+  expect(company).toBeUndefined();
+  const place = offered.options.find((o) => o.what.kind === "place")!;
+  expect(place.effect.aside).toBe(4);
+  expect(await make(place)).toEqual(place.effect.after);
+
+  // Bringing the old job's kind back lists both designers again: the tidied one was in no count, and now is in one.
+  await call("/settings", "PUT", { filters: { places: PREFS.locations.allowed } });
+  const before = await counts();
+  const designer = (await options(await idOf("Graphic Designer", "Example Co"))).options[0]!;
+  expect(designer.effect).toEqual({ aside: 0, back: 2, after: { ...before, main: before.main + 2, setAside: before.setAside - 1 } });
+  expect(await make(designer)).toEqual(designer.effect.after);
 });
 
 test("a job in the list is offered changes drawn from it, and each does to the list exactly what it said it would", async () => {
