@@ -115,6 +115,10 @@ test("a chat after setup knows the app, how to open it and where the real profil
   const launcher = /-File (ui\/scripts\/[\w.]+)/.exec(rule)![1]!;
   expect(existsSync(join(repo, launcher))).toBe(true);
   expect(rule).toContain(MESSAGES.en["find.action"]);
+  // An Arabic chat names the screens as the Arabic page does, not in English.
+  for (const lang of ["en", "ar"] as const) {
+    for (const key of ["nav.inbox", "nav.tracker", "nav.companies", "nav.preferences", "nav.settings", "find.action"] as const) expect(rule).toContain(MESSAGES[lang][key]);
+  }
   const overlay = JSON.parse(readFileSync(join(UI, "scripts", "profile_overlay.json"), "utf8")) as { root: string };
   expect(rule).toContain(`${overlay.root}/CLAUDE.md`);
   const opencode = JSON.parse(readFileSync(join(repo, "opencode.json"), "utf8")) as { instructions: string[] };

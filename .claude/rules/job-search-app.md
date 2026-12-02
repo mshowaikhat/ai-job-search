@@ -1,6 +1,7 @@
 # The Job Search app
 
-This copy is Job Search, the Saudi + Arabic edition. Besides the chat commands it has a local app that finds, filters and scores jobs. Its screens are Inbox, Tracker, Companies, Preferences and Settings, and its button that looks for jobs is "Find new jobs".
+This copy is Job Search, the Saudi + Arabic edition. Besides the chat commands it has a local app that finds, filters and scores jobs. Its screens are Inbox, Tracker, Companies, Preferences and Settings, and its button that looks for jobs is "Find new jobs". On the Arabic page they are الوارد، المتابعة، الشركات، التفضيلات and الإعدادات, and the button is «ابحث عن وظائف جديدة». Name them as the user's page does.
+Failure example: answering in Arabic "افتح Preferences" for a user whose page is in Arabic. Right: «افتح التفضيلات».
 
 1. When the user asks to open or start Job Search, or "the app", run this from the repo root and pass on the address it prints:
    `powershell -NoProfile -ExecutionPolicy Bypass -File ui/scripts/start.ps1`
