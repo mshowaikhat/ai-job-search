@@ -12,6 +12,8 @@ import {
 } from "../db/index.ts";
 
 import { PER_CHECK } from "../choices.ts";
+import { requiresEnrolment } from "../relevance.ts";
+import { neutral } from "./neutral.ts";
 import type { ScoringChoice } from "./runtimes.ts";
 import type { RankResult, Ranked } from "./shared.ts";
 import { tasteSection } from "./taste.ts";
@@ -41,6 +43,39 @@ export type Dimensions = Record<keyof typeof WEIGHTS, number>;
 // Integer dimensions, rounded half up like rank_state.py's overall_score.
 export const overall = (s: Dimensions): number =>
   Math.floor(((Object.keys(WEIGHTS) as (keyof Dimensions)[]).reduce((t, k) => t + s[k] * WEIGHTS[k], 0) + 50) / 100);
+
+// The highest overall score a job may have while the band Good (60 and up, fitOf) is out of reach.
+export const BELOW_GOOD = 59;
+// The dimensions scaled down together, no more than needed, until their overall score is at most `ceiling`. Scores
+// already there are returned as they are.
+export function capped(scores: Dimensions, ceiling: number): Dimensions {
+  const top = overall(scores);
+  if (top <= ceiling) return scores;
+  for (let f = ceiling / top; f > 0; f -= 0.01) {
+    const next = Object.fromEntries(Object.entries(scores).map(([k, v]) => [k, Math.floor(v * f)])) as Dimensions;
+    if (overall(next) <= ceiling) return next;
+  }
+  return Object.fromEntries(Object.keys(scores).map((k) => [k, 0])) as Dimensions;
+}
+
+// What "What is missing" says of a posting that asks for a current student, in both page languages.
+export const ENROLMENT_GAP = {
+  unknown: { en: "Asks for a current student; your status is not known", ar: "يشترط الدراسة الحالية، وحالتك الدراسية غير معروفة" },
+  no: { en: "Asks for a current student; you are not one", ar: "يشترط الدراسة الحالية، وهذا لا ينطبق عليك" },
+} as const;
+
+type Scored = Extract<Item, { status: "scored" }>;
+// A scored posting that asks for a current student, for a user who is not one or has not said: its overall score is held
+// below Good and the requirement leads its gaps (3 at most, so the last gap makes room).
+export function studentHold(it: Scored, student: boolean | null): Scored {
+  const gap = ENROLMENT_GAP[student === false ? "no" : "unknown"];
+  return {
+    ...it,
+    scores: capped(it.scores, BELOW_GOOD),
+    gaps: [gap.en, ...it.gaps.filter((g) => g !== gap.en)].slice(0, 3),
+    ar: it.ar && { ...it.ar, gaps: [gap.ar, ...it.ar.gaps.filter((g) => g !== gap.ar)].slice(0, 3) },
+  };
+}
 
 // /rank's gate verdicts. A FAIL sets a job aside whatever its score; a FLAG is for the user to judge.
 export const VERDICTS = ["PASS", "FAIL", "FLAG"] as const;
@@ -153,14 +188,23 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 class Invalid extends Error {}
 
+// A reason as it is shown: no third-person word for the candidate (neutral.ts). One that cannot be put right is invalid.
+function clean(text: string, lang: Lang, at: string): string {
+  try {
+    return neutral(text, lang);
+  } catch (err) {
+    throw new Invalid(`${at} ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 // A list of { en, ar } phrases, as the English list and the Arabic one (null when any Arabic phrase is not Arabic).
 function phrases(v: unknown, at: string, min: number): { en: string[]; ar: string[] | null } {
   if (!Array.isArray(v) || v.length < min || v.length > 3 || !v.every((p) => isObject(p) && isText(p.en) && isText(p.ar))) {
     throw new Invalid(`${at} must be a list of ${min} to 3 objects of non-empty en and ar strings`);
   }
   const both = v as { en: string; ar: string }[];
-  const ar = both.map((p) => p.ar.trim());
-  return { en: both.map((p) => p.en.trim()), ar: ar.every((s) => ARABIC.test(s)) ? ar : null };
+  const ar = both.map((p) => clean(p.ar.trim(), "ar", at));
+  return { en: both.map((p) => clean(p.en.trim(), "en", at)), ar: ar.every((s) => ARABIC.test(s)) ? ar : null };
 }
 
 function dimensions(v: unknown): Dimensions {
@@ -180,7 +224,7 @@ function verdict(v: unknown, at: string): Verdict {
 function item(v: Obj, lang: Lang): Item {
   if (!isText(v.summary) || v.summary.length > MAX_SUMMARY) throw new Invalid(`summary must be a non-empty string under ${MAX_SUMMARY} characters`);
   if (lang === "ar" && !ARABIC.test(v.summary)) throw new Invalid("summary is not in Arabic");
-  const summary = v.summary.trim();
+  const summary = clean(v.summary.trim(), lang, "summary");
   if (v.status === "not_a_posting") return { status: "not_a_posting", summary };
   if (v.status !== "scored") throw new Invalid("status must be scored or not_a_posting");
   const language = verdict(v.language_gate, "language_gate");
@@ -191,7 +235,7 @@ function item(v: Obj, lang: Lang): Item {
     ar: strengths.ar && gaps.ar ? { strengths: strengths.ar, gaps: gaps.ar } : null,
     verdicts: {
       location: verdict(v.location_verdict, "location_verdict"), language,
-      languageNote: language !== "PASS" && isText(v.language_note) ? v.language_note.trim().slice(0, 300) : null,
+      languageNote: language !== "PASS" && isText(v.language_note) ? clean(v.language_note.trim().slice(0, 300), ARABIC.test(v.language_note) ? "ar" : "en", "language_note") : null,
       deadline: typeof v.deadline === "string" && DATE.test(v.deadline) ? v.deadline : null,
     },
   };
@@ -245,6 +289,8 @@ export interface ScoreOptions {
   limit?: number;
   // True once the user asked the run to stop: it sends no further batch, and the one in flight is saved as usual.
   stopped?: () => boolean;
+  // Whether the user is a current student (the preference `student`): absent or null is not known.
+  student?: boolean | null;
   // upstream /rank's record (shared.ts): its ranked jobs are taken as scored first, and each batch's scores are
   // written back to it.
   shared?: { ranked: () => Map<string, Ranked>; write: (results: RankResult[]) => string | null };
@@ -367,6 +413,7 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
 
     const input = JSON.stringify({
       lang: opts.lang,
+      candidate: { student: opts.student === true ? "yes" : opts.student === false ? "no" : "unknown" },
       jobs: sent.map(({ job, key, text }) => ({ key, title: job.title, company: job.company, location: job.location, text })),
     });
     const runId = startScoreRun(store, { runtime, model, effort, lang: opts.lang, jobs: sent.length });
@@ -383,16 +430,19 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
         else if (it.status === "invalid") fail(job.id, "invalid", it.error);
         else if (it.status === "not_a_posting") fail(job.id, "no_posting", it.summary.slice(0, 200), true);
         else {
+          // A posting that asks for a current student is held below Good unless the user is one, and says so in "What is
+          // missing" (students.ts). /rank's record gets the same scores, so it never scores the job higher again.
+          const held = requiresEnrolment(job.description) !== null && opts.student !== true ? studentHold(it, opts.student ?? null) : it;
           saveScores(store, runId, [{
-            jobId: job.id, aiScore: overall(it.scores), reasons: it.strengths, gaps: it.gaps, ar: it.ar && { reasons: it.ar.strengths, gaps: it.ar.gaps },
-            summary: it.summary, lang: opts.lang, guard,
-            verdicts: it.verdicts,
+            jobId: job.id, aiScore: overall(held.scores), reasons: held.strengths, gaps: held.gaps, ar: held.ar && { reasons: held.ar.strengths, gaps: held.ar.gaps },
+            summary: held.summary, lang: opts.lang, guard,
+            verdicts: held.verdicts,
           }]);
           emit(job.id, "scored");
-          const v = it.verdicts;
+          const v = held.verdicts;
           shared.push({
-            key: job.upstreamKey, status: "scored", scores: it.scores, location_verdict: v.location, language_gate: v.language,
-            language_note: v.languageNote, deadline: v.deadline, strengths: it.strengths, gaps: it.gaps, guard,
+            key: job.upstreamKey, status: "scored", scores: held.scores, location_verdict: v.location, language_gate: v.language,
+            language_note: v.languageNote, deadline: v.deadline, strengths: held.strengths, gaps: held.gaps, guard,
           });
         }
       }
