@@ -78,6 +78,14 @@ const ROWS = "document.querySelector('li.row')";
 const SOLO = "document.querySelector('.inbox-solo')";
 const TRACKED = "document.querySelector('.tracker li.row')";
 const TOAST = "document.querySelector('.toast')";
+// The toast's question once answered: its "Noted" layer is the one showing.
+const NOTED = "document.querySelector('.toast-noted:not([data-off])')";
+const removeThenOther = (): Item[] => [
+  click('footer.actions [data-action="not-for-me"]'),
+  waitFor("document.querySelector('.toast-choice[data-quiet]')"),
+  click(".toast-choice[data-quiet]"),
+  waitFor("document.activeElement?.classList.contains('toast-field')"),
+];
 // A Tracker state: the normal user's Tracker, after these steps.
 const tracked = (steps: (lang: Lang) => Item[] = () => [], fresh = false): Def => ({ kind: "normal", path: "/tracker", fresh, ready: TRACKED, steps });
 // A group opens, the list scrolls it to the top (a timer, then a smooth scroll), and one of its jobs opens.
@@ -183,6 +191,11 @@ const PREFERENCES_STATES: Record<string, Def> = {
   "preferences-learned-jobs": {
     kind: "prefsLearned", fresh: true, path: "/preferences", ready: LEARNED,
     steps: () => [click('.item[data-proposal] [data-action="see-evidence"]'), waitFor("document.querySelector('.item-jobs')")],
+  },
+  // One of the jobs was removed with a reason typed in the person's own words: it shows under the job.
+  "preferences-learned-note": {
+    kind: "prefsLearned", fresh: true, path: "/preferences", ready: LEARNED,
+    steps: () => [click('.item[data-proposal] [data-action="see-evidence"]'), waitFor("document.querySelector('.item-note')")],
   },
   "preferences-learned-accepted": {
     kind: "prefsLearned", fresh: true, path: "/preferences", ready: LEARNED,
@@ -299,7 +312,16 @@ const STATES: Record<string, Def> = {
   "inbox-removed-why": { kind: "normal", fresh: true, ready: ROWS, steps: () => [click('footer.actions [data-action="not-for-me"]'), waitFor("document.querySelector('.toast-ask')")] },
   "inbox-removed-noted": {
     kind: "normal", fresh: true, ready: ROWS,
-    steps: () => [click('footer.actions [data-action="not-for-me"]'), waitFor("document.querySelector('.toast-choice')"), click(".toast-choice"), waitFor("document.querySelector('.toast-noted')")],
+    steps: () => [click('footer.actions [data-action="not-for-me"]'), waitFor("document.querySelector('.toast-choice')"), click(".toast-choice"), waitFor(NOTED)],
+  },
+  // "Other": the reasons give way to one short field in the same place, and the toast keeps its size.
+  "inbox-removed-other": {
+    kind: "normal", fresh: true, ready: ROWS,
+    steps: (lang) => [...removeThenOther(), ["fill", ".toast-field", lang === "ar" ? "الدوام ليلي" : "Night shifts"]],
+  },
+  "inbox-removed-typed": {
+    kind: "normal", fresh: true, ready: ROWS,
+    steps: (lang) => [...removeThenOther(), ["fill", ".toast-field", lang === "ar" ? "الدوام ليلي" : "Night shifts"], ["press", "Enter"], waitFor(NOTED)],
   },
   // The app has learned something from what was removed: a dot on Preferences, and nothing else in the Inbox.
   "inbox-learned": { kind: "prefsLearned", ready: `${ROWS}&&document.querySelector('.nav-dot[data-on]')` },
@@ -323,6 +345,37 @@ const STATES: Record<string, Def> = {
     before: (base, lang) => post(base, "/api/score", { lang }),
     ready: `${ROWS}&&document.querySelector('li.row .spin')`,
     steps: () => [run("document.querySelector('li.row .spin').closest('li.row').querySelector('.row-btn').click()")],
+  },
+  // Scoring asked to stop: the batch in flight is still being read, so the run is stopping.
+  "inbox-scoring-stopping": {
+    kind: "scoring",
+    fresh: true,
+    before: (base, lang) => post(base, "/api/score", { lang }),
+    ready: `${ROWS}&&document.querySelector('[data-action=stop-scoring]')`,
+    steps: () => [click("p.status ~ [data-action=stop-scoring]"), waitFor("document.querySelector('[data-action=stop-scoring][data-busy]')")],
+  },
+  // Stopped: the two read are kept, the bar says how many remain, and "Score" works again.
+  "inbox-scoring-stopped": {
+    kind: "scoringStops",
+    fresh: true,
+    before: (base, lang) => post(base, "/api/score", { lang }),
+    ready: `${ROWS}&&document.querySelector('[data-action=stop-scoring]')`,
+    steps: () => [click("p.status ~ [data-action=stop-scoring]"), waitFor("!document.querySelector('[data-action=stop-scoring]')&&document.querySelector('p.status[data-tone]')")],
+  },
+  // The AI program is not signed in: the bar, the list and the job say so, with what the program said.
+  "inbox-score-signed-out": {
+    kind: "scoringSignedOut",
+    fresh: true,
+    before: (base, lang) => post(base, "/api/score", { lang }),
+    ready: `${ROWS}&&document.querySelector('.list-note[data-tone=error]')`,
+    steps: () => [openRow("Business Intelligence Developer"), waitFor("document.querySelector('.score-said')")],
+  },
+  // A check that found three jobs: the bar says how many reached the list, and where the others went.
+  "inbox-found": {
+    kind: "found",
+    fresh: true,
+    before: (base, lang) => post(base, "/api/refresh", { lang }),
+    ready: `${ROWS}&&document.querySelector("[data-action=find]:not([data-busy])")&&document.querySelector("p.status .status-text")`,
   },
   "inbox-translated": {
     kind: "translate",

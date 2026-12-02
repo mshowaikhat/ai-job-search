@@ -160,6 +160,7 @@ export function Inbox({ status }: { status: Status | null }) {
               label: t("toast.other"),
               field: t("toast.otherField"),
               max: MAX_SKIP_NOTE,
+              quote: (text: string) => t("toast.quoted", { text }),
               onSave: (note: string) => close({ status: "skipped", reasons: ["other"], note }),
             },
           },

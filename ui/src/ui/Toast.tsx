@@ -11,7 +11,7 @@ export type ToastAction = { label: string; onAction: () => void };
 // changes; the toast stays until it times out as usual.
 export type ToastAsk = {
   label: string; name: string; done: string; choices: ToastAction[];
-  other?: { label: string; field: string; max: number; onSave: (text: string) => void };
+  other?: { label: string; field: string; max: number; quote: (text: string) => string; onSave: (text: string) => void };
 };
 // `onClose` runs when the toast goes without one of its actions pressed: timed out, dismissed or replaced.
 export type ToastSpec = { title: string; what?: string; icon?: IconName; actions?: ToastAction[]; ask?: ToastAsk; onClose?: () => void };
@@ -187,7 +187,7 @@ function Ask({ ask, state, onState }: { ask: ToastAsk; state: Asked; onState: (s
       const text = e.currentTarget.value.trim();
       if (!text) return back(true);
       settled.current = true;
-      onState({ kind: "noted", label: `\u201c${text}\u201d` });
+      onState({ kind: "noted", label: ask.other!.quote(text) });
       ask.other!.onSave(text);
     }
   };
@@ -235,8 +235,15 @@ function Ask({ ask, state, onState }: { ask: ToastAsk; state: Asked; onState: (s
       )}
       <span className="toast-ask-layer toast-noted" data-off={off("noted")} data-fill="">
         <Icon name="check" size={14} />
-        <span className="toast-noted-text" dir="auto">
-          {state.kind === "noted" ? `${ask.done}: ${state.label}` : ask.done}
+        <span className="toast-noted-text">
+          {ask.done}
+          {state.kind === "noted" && (
+            <>
+              {": "}
+              {/* The answer in its own direction: typed words may be in either language. */}
+              <bdi dir="auto">{state.label}</bdi>
+            </>
+          )}
         </span>
       </span>
     </span>

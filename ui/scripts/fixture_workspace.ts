@@ -72,9 +72,10 @@ export type FixtureOptions = {
   scoring?: ScoringChoice;
   // A scorer that is reading the first two queued jobs, with the rest queued, and never finishes: a scoring run in progress
   // (asked to stop, it keeps stopping). "stops" is the same run that ends once asked to stop, the two it read saved.
+  // "signedOut" is a run whose AI program ends at once, saying it is not signed in.
   // Given a table of scores by job title, a scorer that reads each queued job in the table in turn (`delayMs` each) and
   // scores it as the table says: the walkthrough's check that finds jobs and then scores them.
-  scorer?: "hang" | "stops" | ScriptedScores;
+  scorer?: "hang" | "stops" | "signedOut" | ScriptedScores;
   // Settings saves that never answer, or fail (the Settings screen's saving and save-failed states).
   save?: "hang" | "fail";
   // An update that prints its first lines and never ends, or one that cannot reach the remote.
@@ -101,8 +102,9 @@ export type FixtureOptions = {
   missing?: "claude" | "opencode";
 };
 
-// A job the user skipped, with why. `reviewed` skips were already turned into proposals; the rest count toward the nudge.
-export type FixtureSkip = { title: string; company: string; location: string; reasons: [SkipReason, ...SkipReason[]]; reviewed?: boolean };
+// A job the user skipped, with why (and `note`, the reason typed in their own words). `reviewed` skips were already
+// turned into proposals; the rest count toward the nudge.
+export type FixtureSkip = { title: string; company: string; location: string; reasons: [SkipReason, ...SkipReason[]]; note?: string; reviewed?: boolean };
 // A rule in the language the user reads. Its source line is every fixture skip its match covers, as a real proposal's is.
 export type FixtureRule = { phrase: Said; match: RuleMatch; state: RuleState; enabled?: boolean };
 
@@ -183,7 +185,7 @@ function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang): string
 function addRules(store: Store, skips: readonly FixtureSkip[], rules: readonly FixtureRule[], lang: Lang) {
   const skipped = skips.map((j, n) => {
     const { id } = upsertJob(store, { source: sourceName(j.company), url: `https://jobs.example.com/passed/${n + 1}`, company: j.company, title: j.title, location: j.location });
-    skip(store, id, j.reasons);
+    skip(store, id, j.reasons, j.note);
     return { ...j, id };
   });
   for (const r of rules) {
@@ -332,6 +334,15 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
         }, 50);
         hangs.add(() => clearInterval(timer));
       });
+  } else if (options.scorer === "signedOut") {
+    deps.score = async (store, _choice, { onJob }) => {
+      const queue = scoringQueue(store);
+      for (const job of queue) onJob?.(job.id, "queued");
+      return {
+        runtime: "claude",
+        report: { outcome: "stopped", problem: "failed", error: "claude exited with code 1\nInvalid API key \u00b7 Please run /login", ...tallyOf({ remaining: queue.length }) },
+      };
+    };
   } else if (options.scorer) deps.score = scriptedScorer(options.scorer);
   if (options.proposer === "hang") deps.propose = () => new Promise((resolve) => hangs.add(() => resolve([])));
   // Ended by a failure, so a search stopped with its server writes nothing into the folder being removed.

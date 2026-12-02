@@ -97,8 +97,11 @@
     color: var(--danger);
   }
 
+  /* Takes the room left beside the buttons and asks for none, so a long cause never widens the list. */
   .list-note-text {
+    flex: 1;
     min-inline-size: 0;
+    contain: inline-size;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
