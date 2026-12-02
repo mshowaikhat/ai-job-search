@@ -266,6 +266,25 @@ const listeners = new Set<(event: LiveEvent) => void>();
 const resumed = new Set<() => void>();
 let stream: EventSource | null = null;
 
+// Whether the app answers. The stream reconnects by itself within a few seconds of a restart; one that stays down
+// longer means the app was closed, and what the page last heard about work under way is no longer true.
+const UNREACHABLE_AFTER_MS = 5000;
+let reachable = true;
+let lost: ReturnType<typeof setTimeout> | null = null;
+const reachListeners = new Set<() => void>();
+function setReachable(next: boolean) {
+  if (lost) clearTimeout(lost);
+  lost = null;
+  if (reachable === next) return;
+  reachable = next;
+  for (const l of reachListeners) l();
+}
+export const isReachable = () => reachable;
+export function onReachable(listener: () => void): () => void {
+  reachListeners.add(listener);
+  return () => void reachListeners.delete(listener);
+}
+
 function connect(): EventSource {
   if (stream) return stream;
   const source = new EventSource("/api/events");
@@ -276,8 +295,10 @@ function connect(): EventSource {
   };
   source.onerror = () => {
     dropped = true;
+    lost ??= setTimeout(() => setReachable(false), UNREACHABLE_AFTER_MS);
   };
   source.onopen = () => {
+    setReachable(true);
     if (dropped) for (const r of resumed) r();
     dropped = false;
   };
@@ -291,6 +312,8 @@ if (typeof window !== "undefined") {
   window.addEventListener("pagehide", () => {
     stream?.close();
     stream = null;
+    if (lost) clearTimeout(lost);
+    lost = null;
   });
   window.addEventListener("pageshow", (e) => {
     if (!e.persisted || listeners.size === 0) return;

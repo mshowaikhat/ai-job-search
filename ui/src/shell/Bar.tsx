@@ -4,6 +4,7 @@ import { getInbox, INBOX_KEY, startRefresh, type Status } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { hrefFor, onLinkClick } from "../lib/nav.ts";
 import { useNow } from "../lib/now.ts";
+import { useReachable } from "../lib/reachable.ts";
 import { setMode, useLook } from "../lib/theme.ts";
 import { SCREENS, type Screen, type ScreenId } from "../screens.ts";
 import { Button, IconButton } from "../ui/Button.tsx";
@@ -61,7 +62,8 @@ function FindJobs({ status }: { status: Status | null }) {
   const words = useLang();
   const now = useNow();
   const [starting, setStarting] = useState(false);
-  const view = status ? findView(status, now, words) : null;
+  const reachable = useReachable();
+  const view = status ? findView(status, now, words, reachable) : null;
   const busy = starting || (view?.busy ?? false);
   const find = async () => {
     setStarting(true);

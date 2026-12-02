@@ -80,3 +80,9 @@ test("Arabic counts take their own forms and Western digits", () => {
   expect(ar(done({ found: 5 })).text).toBe("انتهى البحث. 5 وظائف جديدة");
   expect(ar({ phase: "reading", done: 12, of: 40, fetched: 10 }).text).toBe("جارٍ قراءة الإعلانات، 12 من 40");
 });
+
+test("an app that stopped answering says so, and nothing it was doing reads as going on", () => {
+  const scoring: Activity = { phase: "scoring", done: 24, of: 53, scored: 24 };
+  expect(findView(status(scoring), NOW, words("en"), false)).toEqual({ text: "The app is closed. Start it again", tone: "error", busy: false });
+  expect(findView(status(scoring), NOW, words("en"), true).busy).toBe(true);
+});

@@ -29,8 +29,11 @@ function lastLooked(status: Status, now: Date, { lang, t }: Words): FindView {
   return { text: t("find.last", { when: formatRelative(at, now, lang) }), tone: "plain", busy: false };
 }
 
-export function findView(status: Status, now: Date, words: Words): FindView {
+// `reachable` is false once the app has stopped answering: whatever it was doing when the page last heard from it,
+// nothing is going on now.
+export function findView(status: Status, now: Date, words: Words, reachable = true): FindView {
   const { lang, t, count } = words;
+  if (!reachable) return { text: t("find.unreachable"), tone: "error", busy: false };
   const a = status.activity;
   switch (a.phase) {
     case "idle":

@@ -45,6 +45,7 @@ export const shell = {
   "find.stop.failed": "Scoring stopped: the AI failed",
   "find.left": "{n} still to score|{n} still to score",
   "find.failedToStart": "Could not start. Try again",
+  "find.unreachable": "The app is closed. Start it again",
 
   "setup.title": "Set up first",
   "setup.body": "The app needs to know what you are looking for before it can find jobs.",
