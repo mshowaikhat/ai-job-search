@@ -19,10 +19,16 @@ const stored = <T extends string>(key: string, allowed: readonly T[]): T | null 
     return null;
   }
 };
+// A choice is kept for the next visit. When the address asked for a look, it is brought in step, so a reload keeps
+// what was just chosen.
 const store = (key: string, value: string) => {
   try {
     localStorage.setItem(key, value);
   } catch {}
+  const url = new URL(location.href);
+  if (!url.searchParams.has(key)) return;
+  url.searchParams.set(key, value);
+  history.replaceState(history.state, "", url);
 };
 
 const systemMode = (): Mode => (typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
