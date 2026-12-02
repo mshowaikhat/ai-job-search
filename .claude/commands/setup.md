@@ -415,7 +415,12 @@ Save `"employmentTypes"` from `full_time`, `internship`, `coop`, `part_time`, `c
 > **هل هناك راتب شهري لا تتقدم لوظيفة أقل منه؟**
 > ماذا يعني هذا لك: تُخفى الوظائف التي تذكر راتبًا أقل. معظم الإعلانات لا تذكر الراتب، وهذه تبقى.
 
-Save `"pay": null`, or `{ "amount": 8000, "currency": "SAR", "period": "month" }`. With two amounts (for example by city), save the lower one and tell the user.
+Save `"pay": null`, or `{ "amount": 8000, "currency": "SAR", "period": "month" }`. The app holds one amount, so what you save and what you read back must be what the user said:
+
+- **A range** ("8,000 to 12,000"): the least they would apply for is its bottom. Save 8000 and confirm it in the same message as one line: "Saved: at least 8,000 riyals a month, the bottom of your 8,000 to 12,000."
+- **Two amounts for different places or kinds of job** ("9,000 in the Eastern Province, 12,000 in Riyadh"): never pick one silently. Ask once, as its own message: "The app keeps one minimum for every job. Which should it use? 1. **9,000** *(recommended: hides no job you would take in the Eastern Province)* 2. 12,000". Save the one they choose.
+
+In Step 4's read-back, give the amount exactly as saved, and for two amounts add one line saying what the other amount means now. With the lower one saved: "Jobs in Riyadh that pay between 9,000 and 12,000 still show; skip those yourself." With the higher one saved: "Jobs in the Eastern Province that pay between 9,000 and 12,000 are hidden."
 
 ### 12. Titles to leave out (`leaveOut`)
 
@@ -468,7 +473,7 @@ Include companies the user already named earlier in the conversation; do not ask
 
 1. **Groups become names.** For a group ("banks in general", "the big telecoms"), run `cd ui && bun scripts/setup_companies.ts --sector <sector>` for the companies the app already knows in that sector (sectors: fintech, banking, telecom, software, ecommerce, ai, automotive, food_delivery), add the main Saudi companies of that kind you know, and show the list for the user to confirm or change, as its own message. Only confirmed names go on.
 2. **Find each careers page.** Run `cd ui && bun scripts/setup_companies.ts --json "<name>" "<name>" ...` with every name, and tell the user it can take a minute or two. It finds known companies at once and searches for the others with the app's careers discovery (a web search, then the links a person would follow, in the background browser when a page needs one). It prints the `companies` answer: `named`, `follow` (found, with links) and `notFollowed` (with the reason).
-3. **Show the result** in one message: a numbered list of each found company with its link, and each one not found by name. A link whose `how` is "found by searching" can belong to another company with a similar name, so mark those in the list, say which ones look doubtful and why (another country's site, a different name in the address), and ask once for all of them: "Are these the right careers pages? Reply yes, or the numbers that are wrong." Never ask about the links one message at a time. Treat a wrong one like not found. For the ones not found, ask once, in one message for all of them: "Do you have a link to their careers page? Send it, or say skip." A link they send moves that company into `follow` with that link; a skip keeps it in `notFollowed`, with the reason "no careers page was found and you chose to skip it".
+3. **Show the result** in one message: a numbered list of each found company with its link, and each one not found by name. A link whose `how` starts "found by searching" can belong to another company with a similar name, so mark those in the list. The script has already compared each one with the name: a `how` that says "not sure" names what the site calls itself, so mark that one doubtful with that reason, and add any other doubt you see (another country's site, a different name in the address). A site that did not look like the company at all is already in `notFollowed`, with what it called itself as the reason. Ask once for all of them: "Are these the right careers pages? Reply yes, or the numbers that are wrong." Never ask about the links one message at a time. Treat a wrong one like not found. For the ones not found, ask once, in one message for all of them: "Do you have a link to their careers page? Send it, or say skip." A link they send moves that company into `follow` with that link; a skip keeps it in `notFollowed`, with the reason "no careers page was found and you chose to skip it".
 4. **Suggestions are only suggestions.** Then ask whether they want suggestions of other companies hiring for their roles (it takes a few minutes). On yes, run `cd ui && bun scripts/suggest.ts --roles "<roles, comma-separated>" --exclude-followed --top 10` and show each company with its evidence line. Add only the ones the user picks to `follow`. Never follow a company the user did not name or pick.
 
 Save the `companies` answer. setup_apply.ts refuses an answer that leaves a named company out of both lists, and its output names every company not followed and why: pass that on.
@@ -624,6 +629,13 @@ Write the profile as drafts under `profile/drafts/`, one full file per profile f
 
 **For Path A**, the seven skill files already have their drafts from Step A7; check each before writing and skip a file whose content is no longer placeholder text.
 
+**Say what is coming, then report each file.** Writing the drafts takes a few minutes with nothing else on screen, and a silent wait looks like a hang. So:
+
+1. **Before the first draft**, send one short message, in the user's language, with nothing else in it: what you are about to write, how many files, and roughly how long. Count only the files you will write. For example:
+   > Now I'll write your profile from your answers: 9 files, about 3 to 5 minutes. I'll tell you as each one is done.
+2. **Write the drafts one at a time**, in this step's order, one file per write. After each one, send one line naming it in plain words, with the count: "Done: your candidate profile (2 of 9)." Name each file by what it is for the user (your main settings, your candidate profile, how you work, how jobs are judged, your CV templates, your cover letter template, interview stories, your example CV, the search words for /scrape), never by its path. Do not batch several files into one silent stretch, and do not add anything else to these lines.
+3. **When the last draft is written**, say that you are saving them into place, then run setup_apply.ts (item 10).
+
 ### 1. Update `CLAUDE.md`
 Replace all `[PLACEHOLDER]` tokens with the user's actual information. Keep the structure, workflow, and verification checklist intact. Under Target Sectors, list the followed companies; under Deal-breakers, what the user ruled out.
 
@@ -702,7 +714,7 @@ Then tell the user, in their language. Lead with the app and what to do next, ke
 
 In Arabic the screens are الوارد، المتابعة، الشركات، التفضيلات، الإعدادات, the button is «ابحث عن وظائف جديدة» and the update button is «حدّث التطبيق».
 
-Leave out the files that were not written. Add a line only for what needs the user's attention: a placeholder setup_apply.ts named that should have been filled, a second pay amount the filter does not hold, or, if `07-interview-prep.md` has STAR stubs, "There are [N] interview stories to finish in `07-interview-prep.md` before you rely on them." Notes about how setup itself works are not for the user.
+Leave out the files that were not written. Add a line only for what needs the user's attention: a placeholder setup_apply.ts named that should have been filled, the pay line question 9 asks for when the user gave two amounts, or, if `07-interview-prep.md` has STAR stubs, "There are [N] interview stories to finish in `07-interview-prep.md` before you rely on them." Notes about how setup itself works are not for the user.
 
 ---
 

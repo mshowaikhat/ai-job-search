@@ -113,7 +113,7 @@ export function Companies({ status }: { status: Status | null }) {
         tasks={tasks}
         suggestions={suggestions}
         dismissed={dismissed}
-        handlers={{ onFollow: follow, onUnfollow: (c) => void unfollow(c), onLook: (c) => void look(c), onRelink: setRelinking, onRename: setRenaming, onRetry: retry, onDismiss: dismiss }}
+        handlers={{ onFollow: follow, onUnfollow: (c) => void unfollow(c), onLook: (c) => void look(c), onRelink: setRelinking, onConfirm: (c) => begin(client, { kind: "relink", name: c.name, careersUrl: c.careersUrl }), onRename: setRenaming, onRetry: retry, onDismiss: dismiss }}
       />
       <ToastSlot />
     </Panel>

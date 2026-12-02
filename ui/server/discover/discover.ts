@@ -6,20 +6,32 @@
 // the search with the page handed back to the user.
 import { jobLinks, visibleText } from "../fetch/detect.ts";
 import { attempt, checkRobots, robotsOnce, RUNG_ORDER, USER_AGENT, type Outcome, type RobotsOverride, type Rung, type Runner } from "../fetch/ladder.ts";
-import { countReader, isAtsHost, listPage, matchPage, matchUrl, type Method, type ReaderCount, type SourceMethod } from "./ats.ts";
+import { countReader, isAtsHost, listPage, matchPage, matchUrl, nameFromLink, type Method, type ReaderCount, type SourceMethod } from "./ats.ts";
+import { nameVerdict, pageNames, sawLine } from "./name.ts";
 
 // One page or link discovery looked at. `matched`: a link recognised as an ATS
 // without being opened. `jobLinks` counts links to single postings on the page.
+// `names`: what the page, or the board a reader reads, calls itself. For a
+// company known only by name, a site found for it that may belong to another
+// company is `name_unsure` and one that does not is `name_unlike`, with `names`
+// holding what it saw.
 export type TrailStep = {
   url: string;
   depth: number;
-  result: Outcome["kind"] | "matched" | "search";
+  result: Outcome["kind"] | "matched" | "search" | "name_unsure" | "name_unlike";
   rung?: Rung;
   jobLinks?: number;
   note?: string;
+  names?: string[];
 };
 
 export type Discovery = { method: Method; trail: TrailStep[] };
+
+// What a site found by name called itself, when discovery was not sure it is the company's: the doubt then leads the
+// trail. A later step of that kind is a result discovery passed over.
+export function nameDoubt(trail: readonly TrailStep[]): string[] | null {
+  return trail[0]?.result === "name_unsure" ? (trail[0].names ?? []) : null;
+}
 
 export type DiscoverStart = { url: string } | { name: string };
 
@@ -141,18 +153,45 @@ async function render(url: string, opts: DiscoverOptions, worthFollowing: (page:
 type Queued = { url: string; depth: number; score: number };
 
 export async function discover(start: DiscoverStart, opts: DiscoverOptions): Promise<Discovery> {
+  if ("url" in start) return crawl(start.url, opts);
+  const query = `${start.name} careers`;
+  const seeds = (await (opts.search ?? ((q) => webSearch(q, opts.runner)))(query)).slice(0, MAX_SEEDS);
+  const trail: TrailStep[] = [{ url: query, depth: 0, result: "search", note: seeds.length ? `${seeds.length} results` : "no results; give the careers URL" }];
+  // Each result is followed on its own, and the site it leads to is checked against the name: the first that carries
+  // the name wins, else the first that may, else none, with what each one called itself.
+  let unsure: { method: SourceMethod; step: TrailStep } | undefined;
+  for (const seed of seeds) {
+    const d = await crawl(seed, opts);
+    trail.push(...d.trail);
+    if (d.method.kind === "none") {
+      if (d.trail.at(-1)?.result === "captcha") return { method: d.method, trail };
+      continue;
+    }
+    const seen = seenOn(seed, d.method, d.trail);
+    const verdict = nameVerdict(start.name, seen);
+    if (verdict === "yes") return { method: d.method, trail };
+    const step: TrailStep = { url: d.method.url, depth: 0, result: verdict === "unsure" ? "name_unsure" : "name_unlike", names: sawLine(seen) };
+    trail.push(step);
+    if (verdict === "unsure") unsure ??= { method: d.method, step };
+  }
+  // The doubt leads the trail, so whoever keeps it can tell the find was not sure.
+  return unsure ? { method: unsure.method, trail: [unsure.step, ...trail.filter((s) => s !== unsure!.step)] } : { method: { kind: "none" }, trail };
+}
+
+// What a site found from `seed` says it is: the names its pages and board gave, and the names its addresses carry.
+function seenOn(seed: string, method: SourceMethod, trail: readonly TrailStep[]) {
+  const hosts = [...new Set([seed, method.url].map((u) => new URL(u).hostname.replace(/^www\./, "")))];
+  const labels = [nameFromLink(seed, { kind: "none" }), nameFromLink(method.url, method)];
+  return { names: [...new Set(trail.flatMap((s) => s.names ?? []))], labels, hosts };
+}
+
+// Follows the links a person would from one page until a job list or a reader turns up.
+async function crawl(seed: string, opts: DiscoverOptions): Promise<Discovery> {
   const maxDepth = opts.maxDepth ?? MAX_DEPTH;
   const maxPages = opts.maxPages ?? MAX_PAGES;
   const count = opts.count ?? countReader;
   const trail: TrailStep[] = [];
-
-  let seeds: string[];
-  if ("url" in start) seeds = [start.url];
-  else {
-    const query = `${start.name} careers`;
-    seeds = (await (opts.search ?? ((q) => webSearch(q, opts.runner)))(query)).slice(0, MAX_SEEDS);
-    trail.push({ url: query, depth: 0, result: "search", note: seeds.length ? `${seeds.length} results` : "no results; give the careers URL" });
-  }
+  const seeds = [seed];
   const sites = new Set(seeds.flatMap((s) => (URL.canParse(s) ? [siteOf(new URL(s).hostname)] : [])));
 
   const seen = new Set<string>();
@@ -173,6 +212,7 @@ export async function discover(start: DiscoverStart, opts: DiscoverOptions): Pro
     const n = await count(method);
     step.note = [step.note, n.kind === "ok" ? `${method.vendor} reader lists ${n.count}` : `${method.vendor} reader: ${n.message}`]
       .filter(Boolean).join("; ");
+    if (n.kind === "ok" && n.company) step.names = [...(step.names ?? []), n.company];
     if (n.kind === "ok" && n.count > 0) return true;
     emptyReader ??= method;
     const page = listPage(method);
@@ -206,7 +246,11 @@ export async function discover(start: DiscoverStart, opts: DiscoverOptions): Pro
     const finalUrl = out.finalUrl || url;
     if (depth === 0) sites.add(siteOf(new URL(finalUrl).hostname));
     const links = jobLinks(out.html, finalUrl).size;
-    const step: TrailStep = { url, depth, result: "ok", rung: out.rung, jobLinks: links, ...(finalUrl !== url ? { note: `landed on ${finalUrl}` } : {}) };
+    const names = pageNames(out.html);
+    const step: TrailStep = {
+      url, depth, result: "ok", rung: out.rung, jobLinks: links,
+      ...(finalUrl !== url ? { note: `landed on ${finalUrl}` } : {}), ...(names.length ? { names } : {}),
+    };
     trail.push(step);
 
     const here = matchUrl(finalUrl) ?? matchPage(out.html, finalUrl);
@@ -258,6 +302,11 @@ export function sameMethod(a: Method, b: Method): boolean {
 export function nextStep(company: string, d: Discovery): string {
   const last = d.trail.at(-1);
   if (last?.result === "captcha") return last.note ?? `solve the captcha at ${last.url}`;
+  const unlike = d.trail.filter((s) => s.result === "name_unlike");
+  if (unlike.length) {
+    const sites = unlike.map((s) => `${new URL(s.url).hostname} (it calls itself ${(s.names ?? []).join(", ")})`).join("; ");
+    return `no careers page for ${company} found: the search led to ${sites}, which does not look like ${company}; give the careers link if you have it`;
+  }
   const tried = d.trail.filter((s) => s.result !== "search").length;
   return `no job list found for ${company} after ${tried} page${tried === 1 ? "" : "s"}; run /add-ats for ${company}`;
 }

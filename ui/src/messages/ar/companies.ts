@@ -46,6 +46,8 @@ export const companies: Record<keyof typeof en, string> = {
   "companies.fix.retry": "حاول مرة أخرى",
   "companies.fix.relink": "استخدم رابطًا آخر",
   "companies.fix.open": "افتح صفحة الوظائف لديها",
+  "companies.doubt.line": "وُجدت هذه الصفحة بالبحث عن الاسم، وقد لا تكون صفحة {name}. تسمّي نفسها {saw}.",
+  "companies.doubt.right": "هذه هي الصفحة الصحيحة",
 
   "companies.menu.label": "إجراءات {name}",
   "companies.menu.look": "ابحث الآن",
@@ -74,6 +76,7 @@ export const companies: Record<keyof typeof en, string> = {
   "companies.empty.title": "تابع أول شركة",
   "companies.empty.body": "اكتب اسم شركة في الأعلى، أو الصق رابط صفحة الوظائف لديها. ستظهر وظائفها الجديدة بعدها في الوارد.",
   "companies.toast.following": "تمت المتابعة",
+  "companies.toast.followingDoubt": "تمت المتابعة، لكن تحقّق من صفحة الوظائف",
   "companies.toast.already": "تتابعها من قبل",
   "companies.toast.unfollowed": "أُوقفت المتابعة",
   "companies.toast.renamed": "تغيّر الاسم",

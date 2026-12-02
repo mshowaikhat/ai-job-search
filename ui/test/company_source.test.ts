@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { getCompanySource, open, sourceRuns, type JobInput } from "../server/db/index.ts";
+import { getCompanySource, open, setCompanySource, sourceRuns, type JobInput } from "../server/db/index.ts";
 import type { Method } from "../server/discover/ats.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
 import type { Discovery } from "../server/discover/discover.ts";
@@ -68,6 +68,16 @@ test("a broken source is found again from the start URL, and the run reads the n
   expect(starts).toEqual([ACME.careersUrl, ACME.careersUrl]);
   expect(getCompanySource(store, "Acme")!.method).toEqual(LIST);
   expect(sourceRuns(store, "company:Acme").map((r) => r.outcome === "ok" && r.fetched)).toEqual([1, 2]);
+});
+
+test("a doubt about whose site the link is survives a rediscovery from the same link", async () => {
+  const store = open(":memory:");
+  const doubt = { url: READER.url, depth: 0, result: "name_unsure" as const, names: ["Other Co"] };
+  setCompanySource(store, "Acme", { startUrl: ACME.careersUrl, method: READER, trail: [doubt] });
+  const { d } = deps([LIST], [{ kind: "error", message: "fetch_error" }], { [LIST.url]: { kind: "ok", rung: "plain", html: LIST_PAGE, finalUrl: LIST.url } });
+  const source = followedSource(store, ACME, d);
+  await refreshSource(store, source, NO_FILTERS);
+  expect(getCompanySource(store, "Acme")).toMatchObject({ method: LIST, trail: [doubt, { result: "ok" }] });
 });
 
 test("rediscovery that finds nothing keeps the old method and leaves the company flagged", async () => {

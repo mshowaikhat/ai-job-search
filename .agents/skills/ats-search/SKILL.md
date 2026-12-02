@@ -4,7 +4,7 @@ version: 1.0.0
 description: >
   Use this skill to read the careers pages of the companies the user follows, in
   Saudi Arabia (KSA) and the GCC, straight from their applicant tracking system
-  (Greenhouse, Workable, SmartRecruiters, Pinpoint, SAP SuccessFactors, Oracle Recruiting Cloud). Invoke for open roles at a
+  (Greenhouse, Workable, SmartRecruiters, Pinpoint, Lever, Ashby, SAP SuccessFactors, Oracle Recruiting Cloud). Invoke for open roles at a
   followed company, new postings on a company's own job board, or the full text
   of one of those postings. Trigger phrases: jobs at <company>, is <company> hiring, open roles
   at the companies I follow, company careers page, followed companies, Saudi
@@ -19,7 +19,7 @@ allowed-tools: Bash(bun run .agents/skills/ats-search/cli/src/cli.ts *)
 Reads the public job boards of the companies you follow, through each company's
 applicant tracking system (ATS). One reader per ATS vendor lives in
 `cli/src/readers/`; this version ships **Greenhouse**, **Workable**,
-**SmartRecruiters**, **Pinpoint**, **SAP SuccessFactors** and **Oracle Recruiting Cloud**
+**SmartRecruiters**, **Pinpoint**, **Lever**, **Ashby**, **SAP SuccessFactors** and **Oracle Recruiting Cloud**
 career sites. No
 authentication, no API key and **zero runtime dependencies**: it runs with `bun`.
 
@@ -149,7 +149,8 @@ failed to load.
 ## Notes
 
 - Data comes from Greenhouse's public Job Board API, Workable's public careers widget,
-  SmartRecruiters' public Posting API, Pinpoint's careers-site `postings.json` feed, the
+  SmartRecruiters' public Posting API, Pinpoint's careers-site `postings.json` feed,
+  Lever's public Postings API, Ashby's public job posting API, the
   REST resources behind Oracle Recruiting Cloud sites and the HTML search and posting
   pages of SuccessFactors career sites (only paths their
   `robots.txt` allows); none needs credentials. See `url-reference.md`, and the
@@ -189,6 +190,12 @@ failed to load.
   Remote postings pass the default location filter even when the office is outside
   Saudi Arabia (e.g. `Amman, Jordan (remote)`); check the posting for where remote
   applies.
+- Lever and Ashby state each posting's work mode; the reader writes it after the place
+  (`Riyadh, Saudi Arabia (on-site)`, `Dubai (hybrid)`, `Amman, Jordan (remote)`) and sets
+  `remote` for remote ones. Neither API names the company, so `company` is `null` unless the
+  followed entry has a `name`. Lever's `commitment` is free text the account writes
+  ("Full-time", "Permanent", "Short Term"); only the clear ones become an `employment_type`.
+  An EU Lever account (`jobs.eu.lever.co`) reads from the EU API, with `eu/<site>` as its board.
 - Adding a vendor: run `/add-ats`. It copies `cli/src/readers/_template.ts` to
   `cli/src/readers/<vendor>.ts` (a `Reader`: `vendor`, `detect`, `list`, optional `detail`,
   and `boardPattern` when its board ids are not plain slugs) and lists it in

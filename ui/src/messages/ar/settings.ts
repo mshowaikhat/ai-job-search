@@ -18,6 +18,7 @@ export const settings: Record<keyof typeof en, string> = {
   "settings.schedule.at": "الساعة",
   "settings.schedule.notify": "أشعرني عند وجود وظائف جديدة تناسبني",
   "settings.schedule.reading": "جارٍ قراءة جدول هذا الجهاز.",
+  "settings.schedule.otherCopy": "لنسخة أخرى من التطبيق على هذا الجهاز جدولها الخاص، ولا تغيّره هذه النسخة:",
   "settings.schedule.offNote": "يبحث التطبيق عن الوظائف فقط عندما تضغط «ابحث عن وظائف جديدة».",
   "settings.schedule.applying": "جارٍ ضبط جدول هذا الجهاز.",
   "settings.schedule.failed": "لم يقبل هذا الجهاز الجدول، فلن يعمل شيء تلقائيًا بعد.",

@@ -3,6 +3,7 @@
 import type { EmploymentType } from "../../server/choices.ts";
 import type { Effect, Filters, Option, RuleMatch, RuleView, What } from "../lib/api.ts";
 import { formatChoices, formatList, type Lang } from "../lib/format.ts";
+import { placeName } from "../lib/places.ts";
 import type { Vars } from "../lib/i18n.tsx";
 import type { MessageKey } from "../messages/index.ts";
 
@@ -28,7 +29,7 @@ export function ruleWords(match: RuleMatch, { t, lang }: Words): string {
   const parts: string[] = [];
   if (match.title?.length) parts.push(t("prefs.rule.title", { terms: formatChoices(match.title.map((term) => quoted(term, lang)), lang) }));
   if (match.company?.length) parts.push(t("prefs.rule.company", { terms: formatChoices(match.company, lang) }));
-  if (match.location?.length) parts.push(t("prefs.rule.location", { terms: formatChoices(match.location, lang) }));
+  if (match.location?.length) parts.push(t("prefs.rule.location", { terms: formatChoices(match.location.map((place) => placeName(place, lang)), lang) }));
   if (match.type?.length) parts.push(t("prefs.rule.type", { terms: formatChoices(match.type.map((type) => t(`type.${type as EmploymentType}`)), lang) }));
   // Each part starts a sentence on its own; joined, only the first one does.
   return formatList(parts.map((part, i) => (i ? part.replace(/^[A-Z]/, (c) => c.toLowerCase()) : part)), lang);
@@ -48,7 +49,7 @@ export function whatWords(what: What, words: Words): string {
     case "company":
       return t("prefs.what.company", { name: what.name });
     case "place":
-      return t("prefs.what.place", { place: what.place });
+      return t("prefs.what.place", { place: placeName(what.place, lang) });
     case "stage":
     case "type":
     case "mode":
@@ -57,7 +58,7 @@ export function whatWords(what: What, words: Words): string {
     case "keepWord":
       return t("prefs.what.keepWord", { term: quoted(what.term, lang) });
     case "addPlace":
-      return t("prefs.what.addPlace", { place: what.place });
+      return t("prefs.what.addPlace", { place: placeName(what.place, lang) });
     case "addRole":
       return t("prefs.what.addRole", { role: quoted(what.role, lang) });
     case "ruleOff":

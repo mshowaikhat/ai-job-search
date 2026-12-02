@@ -1,16 +1,18 @@
 // bun run schedule <install|remove|status> [--root <dir>]
 //
-// install: registers (or updates) the Windows scheduled task that runs
+// install: registers (or updates) this copy's Windows scheduled task that runs
 //   `bun run refresh --notify` on the schedule in <root>/profile/preferences.json.
-// remove: unregisters it; nothing to remove is not an error.
+// remove: unregisters this copy's task; nothing to remove is not an error.
 // status: whether it is installed, and its next and last run.
+// Each acts only on the task this folder registered; another copy's task is
+// named and left alone.
 // --root points the scheduled run at another folder's profile/ and
 // .agents/skills/, for a test install against scratch data.
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { loadPreferences } from "../server/prefs.ts";
 import { runPowerShell } from "../server/powershell.ts";
-import { describe, install, remove, status, taskSpec, TASK_NAME } from "../server/schedule.ts";
+import { describe, install, othersLine, remove, status, taskSpec } from "../server/schedule.ts";
 
 const UI_DIR = join(import.meta.dir, "..");
 const REPO_ROOT = join(UI_DIR, "..");
@@ -35,15 +37,18 @@ async function main(): Promise<void> {
       const spec = taskSpec(prefs.prefs.schedule, { bun: process.execPath, uiDir: UI_DIR, root });
       await install(runPowerShell, spec);
       const { cadence, time, notify } = prefs.prefs.schedule;
-      console.log(`installed "${TASK_NAME}": ${cadence.replace(/_/g, " ")} at ${time}, ${notify ? "notifies about new jobs" : "silent"}`);
-      for (const line of describe(await status(runPowerShell))) console.log(line);
+      console.log(`installed "${spec.name}": ${cadence.replace(/_/g, " ")} at ${time}, ${notify ? "notifies about new jobs" : "silent"}`);
+      for (const line of describe(await status(runPowerShell, UI_DIR))) console.log(line);
       return;
     }
-    case "remove":
-      console.log((await remove(runPowerShell)) === "removed" ? `removed "${TASK_NAME}"` : `"${TASK_NAME}" was not installed`);
+    case "remove": {
+      const { removed, others } = await remove(runPowerShell, UI_DIR);
+      console.log(removed ? "removed this copy's scheduled task" : "this copy had no scheduled task");
+      for (const line of othersLine(others)) console.log(line);
       return;
+    }
     case "status":
-      for (const line of describe(await status(runPowerShell))) console.log(line);
+      for (const line of describe(await status(runPowerShell, UI_DIR))) console.log(line);
       return;
     default:
       fail(USAGE);

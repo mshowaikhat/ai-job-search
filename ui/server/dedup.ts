@@ -32,6 +32,7 @@ const VENDORS: readonly { vendor: string; host: RegExp; id: (url: URL) => string
   { vendor: "greenhouse", host: /(^|\.)greenhouse\.io$/, id: (u) => /\/jobs\/(\d+)/.exec(u.pathname)?.[1] ?? u.searchParams.get("gh_jid") },
   { vendor: "workable", host: /(^|\.)workable\.com$/, id: (u) => /\/j\/([0-9a-f]{6,})/i.exec(u.pathname)?.[1]?.toUpperCase() },
   { vendor: "lever", host: /(^|\.)lever\.co$/, id: (u) => /^\/[^/]+\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/i.exec(u.pathname)?.[1]?.toLowerCase() },
+  { vendor: "ashby", host: /^jobs\.ashbyhq\.com$/, id: (u) => /^\/[^/]+\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/i.exec(u.pathname)?.[1]?.toLowerCase() },
   { vendor: "smartrecruiters", host: /(^|\.)smartrecruiters\.com$/, id: (u) => /^\/[^/]+\/(\d+)/.exec(u.pathname)?.[1] },
   {
     vendor: "pinpoint",

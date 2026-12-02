@@ -16,7 +16,7 @@ import {
 } from "./db/index.ts";
 import { nameFromLink, type Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
-import { nextStep, type DiscoverStart, type Discovery } from "./discover/discover.ts";
+import { nameDoubt, nextStep, type DiscoverStart, type Discovery } from "./discover/discover.ts";
 import { activityOf, foundBy, type Activity, type Ending, type Stage } from "./activity.ts";
 import { followedViews, type FollowedView } from "./health.ts";
 import { learn } from "./learn.ts";
@@ -128,8 +128,11 @@ export type TaskStart =
 
 // The scheduled task as Task Scheduler last said, read off the request path: at start, every few minutes, and after a
 // schedule change. `installed` is null until the first answer. `saving` is true while a change is being applied to Task
-// Scheduler, and `error` says why the last one failed.
-export type ScheduleState = { installed: boolean | null; nextRun: string | null; checkedAt: string | null; saving: boolean; error: string | null };
+// Scheduler, and `error` says why the last one failed. `installed` is this copy's task only; `otherCopies` names the
+// folders of other copies of the app whose own tasks this copy leaves alone.
+export type ScheduleState = {
+  installed: boolean | null; nextRun: string | null; checkedAt: string | null; saving: boolean; error: string | null; otherCopies: string[];
+};
 
 export type { Effect, JobOptions, ModelOption, PreferencesView, SettingsView, UpdateRun };
 // What a save answers: the settings now in effect and, when it changed what jobs the user wants, what that did to the
@@ -187,7 +190,8 @@ export type { CompanySuggestion, SuggestionsFound };
 // A company on the follow list, as the Companies screen lists it: how well it is being read, and what it has for the
 // user.
 export type Followed = FollowedView;
-export type FollowedCompany = { name: string; careersUrl: string; added: boolean; found: Method["kind"] };
+// `doubt`: what the site found for a name called itself, when discovery was not sure it is that company's.
+export type FollowedCompany = { name: string; careersUrl: string; added: boolean; found: Method["kind"]; doubt: string[] | null };
 // A company taken off the follow list: its entry as the file had it and its place, which POST /companies/restore
 // takes to put it back.
 export type Unfollowed = { name: string; entry: Record<string, unknown>; at: number };
@@ -203,7 +207,7 @@ export interface ApiDeps {
   discover(start: DiscoverStart, browser: BrowserSettings): Promise<Discovery>;
   suggest(ws: Workspace, prefs: Preferences): Promise<CompanySuggestion[]>;
   // Whether the scheduled task exists and when it runs next, as Windows has it. Slow (PowerShell): never on a request.
-  taskState(): Promise<{ installed: boolean; nextRun: string | null }>;
+  taskState(): Promise<{ installed: boolean; nextRun: string | null; otherCopies: string[] }>;
   // Brings Task Scheduler in line with the schedule: `enabled` true installs or moves the task, false removes it, and
   // absent moves it only when it is installed. A fake in tests, which must never touch Task Scheduler.
   reschedule(ws: Workspace, schedule: Preferences["schedule"]): Promise<void>;
@@ -234,6 +238,9 @@ const SCHEDULE_READ_MS = 5 * 60_000;
 const sameTask = ({ pausedUntil: _a, ...a }: Preferences["schedule"], { pausedUntil: _b, ...b }: Preferences["schedule"]) =>
   JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 
+// This copy's ui/ folder: the scheduled task it registers starts here.
+const UI_DIR = join(import.meta.dir, "..");
+
 export const liveDeps: ApiDeps = {
   plan: (ws, only) => planRefresh(ws, { only }),
   discover: discoverCompany,
@@ -242,19 +249,21 @@ export const liveDeps: ApiDeps = {
       .slice(0, SUGGESTIONS_SHOWN)
       .map(({ evidence: _, ...s }) => s),
   // No Task Scheduler (not Windows) reads as not installed.
+  // Only this copy's task counts as installed; another copy's is named in `otherCopies` and never touched.
   async taskState() {
-    if (process.platform !== "win32") return { installed: false, nextRun: null };
-    const s = await taskStatus(runPowerShell);
-    return s.installed ? { installed: true, nextRun: s.nextRun } : { installed: false, nextRun: null };
+    if (process.platform !== "win32") return { installed: false, nextRun: null, otherCopies: [] };
+    const s = await taskStatus(runPowerShell, UI_DIR);
+    const otherCopies = s.others.map((o) => o.folder ?? o.name);
+    return s.installed ? { installed: true, nextRun: s.nextRun, otherCopies } : { installed: false, nextRun: null, otherCopies };
   },
   async reschedule(ws, schedule) {
     if (process.platform !== "win32") return;
     if (schedule.enabled === false) {
-      await remove(runPowerShell);
+      await remove(runPowerShell, UI_DIR);
       return;
     }
-    if (schedule.enabled === undefined && !(await taskStatus(runPowerShell)).installed) return;
-    const uiDir = join(import.meta.dir, "..");
+    if (schedule.enabled === undefined && !(await taskStatus(runPowerShell, UI_DIR)).installed) return;
+    const uiDir = UI_DIR;
     const root = resolve(ws.repo) === resolve(uiDir, "..") ? undefined : ws.repo;
     await install(runPowerShell, taskSpec(schedule, { bun: process.execPath, uiDir, root }));
   },
@@ -612,7 +621,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
 
   // The scheduled task, read off the request path. A change applies the preferences on disk when it runs, and a change
   // made while one applies runs once more after it, so the last choice always wins.
-  let schedule: ScheduleState = { installed: null, nextRun: null, checkedAt: null, saving: false, error: null };
+  let schedule: ScheduleState = { installed: null, nextRun: null, checkedAt: null, saving: false, error: null, otherCopies: [] };
   const setSchedule = (next: Partial<ScheduleState>) => {
     schedule = { ...schedule, ...next };
     publish({ type: "schedule", schedule });
@@ -702,7 +711,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const result = followCompany(ws.companies, { name: "name" in start ? start.name : name || nameFromLink(careersUrl, found.method), careersUrl });
     if (!result.ok) throw new Refused("bad_files", result.errors.join("\n"), 409);
     if (result.added) setCompanySource(db(), result.company.name, { startUrl: careersUrl, method: found.method, trail: found.trail });
-    return { name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: found.method.kind };
+    return { name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: found.method.kind, doubt: nameDoubt(found.trail) };
   };
 
   // The company is read from the new link from the next check on, the way discovery finds it there.

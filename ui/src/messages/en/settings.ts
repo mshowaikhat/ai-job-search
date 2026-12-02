@@ -22,6 +22,7 @@ export const settings = {
   "settings.schedule.failed": "This computer did not accept the schedule, so nothing runs by itself yet.",
   "settings.schedule.paused": "Paused. Looks again by itself on {day}.",
   "settings.schedule.resume": "Resume",
+  "settings.schedule.otherCopy": "Another copy of Job Search on this computer has its own schedule, which this one leaves alone:",
   "settings.pause.action": "Pause",
   "settings.pause.title": "Pause scheduled checks for",
   "settings.pause.week": "1 week",

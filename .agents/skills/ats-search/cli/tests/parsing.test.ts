@@ -4,6 +4,8 @@ import { parseGreenhouseJob, parseGreenhouseJobs } from "../src/readers/greenhou
 import { parseWorkableJobs } from "../src/readers/workable";
 import { parseSmartRecruitersPage, parseSmartRecruitersPosting } from "../src/readers/smartrecruiters";
 import { parsePinpointPostings } from "../src/readers/pinpoint";
+import { parseLeverPosting, parseLeverPostings } from "../src/readers/lever";
+import { parseAshbyJobs } from "../src/readers/ashby";
 import { parseSuccessFactorsJob, parseSuccessFactorsPage } from "../src/readers/successfactors";
 import { parseOraclePage, parseOraclePosting } from "../src/readers/oracle";
 import { template } from "../src/readers/_template";
@@ -145,6 +147,47 @@ describe("Pinpoint reader on the captured Tabby feed", () => {
   test("placeholder location parts are dropped and a remote posting says so", () => {
     const body = { data: [{ id: "1", title: "T", url: "https://x.pinpointhq.com/en/postings/u", workplace_type: "remote", location: { city: "-", name: "Ukraine" } }] };
     expect(parsePinpointPostings(body, "x")[0].location).toBe("Ukraine (remote)");
+  });
+});
+
+describe("Lever reader on a hand-made sample site", () => {
+  test("parses every posting with a clean title, place, mode, type, date and text", async () => {
+    const jobs = parseLeverPostings(await fixture("lever-acme.json"), "acme");
+    expect(jobs.map((j) => [j.id, j.title, j.location, j.remote, j.employment_type, j.date])).toEqual([
+      ["lever:acme:0f3c2a1e-5b6d-4c7e-8f90-1a2b3c4d5e6f", "Business Developer, Commercial", "Riyadh, Saudi Arabia (on-site)", false, "full_time", "2026-11-30"],
+      ["lever:acme:7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d", "Data Analyst", "Amman, Jordan (remote)", true, "contract", "2026-11-26"],
+      ["lever:acme:3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f", "Product Designer", "Dubai; Jeddah (hybrid)", false, "full_time", "2026-11-22"],
+    ]);
+    expect(jobs[0]).toMatchObject({ company: null, vendor: "lever", url: "https://jobs.lever.co/acme/0f3c2a1e-5b6d-4c7e-8f90-1a2b3c4d5e6f" });
+    expect(jobs[0].description).toBe(
+      "Acme Sample builds payment tools for shops.\n\nWhat you will do\nGrow accounts across the region\nWork with the product team & finance\n\nWhat you bring\nThree years in B2B sales\n\nWe offer health cover.",
+    );
+  });
+
+  test("a posting without an id, title or link is skipped, and a non-array body is an error", () => {
+    const ok = { id: "a-1", text: "T", hostedUrl: "https://jobs.lever.co/x/a-1" };
+    expect(parseLeverPostings([{ text: "no id" }, { id: "b-2", hostedUrl: "u" }, null, ok], "x").map((j) => j.job_id)).toEqual(["a-1"]);
+    expect(parseLeverPosting(ok, "x")).toMatchObject({ location: null, date: null, employment_type: null, remote: false });
+    expect(() => parseLeverPostings({ ok: false }, "x")).toThrow("no postings array");
+  });
+});
+
+describe("Ashby reader on a hand-made sample board", () => {
+  test("parses listed jobs with a clean title, places, mode, type, date and text", async () => {
+    const jobs = parseAshbyJobs(await fixture("ashby-acme.json"), "acme");
+    expect(jobs.map((j) => [j.id, j.title, j.location, j.remote, j.employment_type, j.date])).toEqual([
+      ["ashby:acme:c91018c7-8c82-4c05-83e3-821ae9ade49c", "Business Developer Commercial", "Riyadh, Saudi Arabia; Jeddah, Saudi Arabia (on-site)", false, "full_time", "2026-11-28"],
+      ["ashby:acme:d3bc1ced-3ce4-4086-a050-555055dbb1ff", "Backend Engineer", "Middle East, Jordan (remote)", true, "full_time", "2026-11-20"],
+      ["ashby:acme:e5f6a7b8-1c2d-4e3f-9a0b-1c2d3e4f5a6b", "Marketing Intern", "Dubai, United Arab Emirates (hybrid)", false, null, "2026-11-18"],
+    ]);
+    expect(jobs[0]).toMatchObject({ company: null, vendor: "ashby", url: "https://jobs.ashbyhq.com/acme/c91018c7-8c82-4c05-83e3-821ae9ade49c" });
+    expect(jobs[0].description).toBe("Acme Sample builds payment tools for shops.\nGrow accounts & partners\nReport to the commercial lead");
+  });
+
+  test("a job without an id, title or link is skipped, and a body without jobs is an error", () => {
+    const ok = { id: "a-1", title: "T", jobUrl: "https://jobs.ashbyhq.com/x/a-1", isRemote: true };
+    expect(parseAshbyJobs({ jobs: [{ title: "no id" }, null, ok] }, "x").map((j) => [j.job_id, j.location, j.remote])).toEqual([["a-1", "Remote", true]]);
+    expect(() => parseAshbyJobs({}, "x")).toThrow("no jobs array");
   });
 });
 
@@ -304,6 +347,13 @@ describe("reader registry", () => {
     ["https://eeho.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_45001/", "oracle", "eeho.fa.us2.oraclecloud.com/CX_45001"],
     ["https://Careers.Mobily.com.sa/hcmUI/CandidateExperience/ar/sites/CX_4002/job/2105", "oracle", "careers.mobily.com.sa/CX_4002"],
     ["https://careers.mobily.com.sa/hcmUI/CandidateExperience/en/sites/CX_4002?company=x", "oracle", "careers.mobily.com.sa/CX_4002"],
+    ["https://jobs.lever.co/acme", "lever", "acme"],
+    ["https://jobs.lever.co/acme/0f3c2a1e-5b6d-4c7e-8f90-1a2b3c4d5e6f/apply", "lever", "acme"],
+    ["https://jobs.eu.lever.co/acme", "lever", "eu/acme"],
+    ["https://api.lever.co/v0/postings/acme?mode=json", "lever", "acme"],
+    ["https://jobs.ashbyhq.com/acme", "ashby", "acme"],
+    ["https://jobs.ashbyhq.com/Acme/c91018c7-8c82-4c05-83e3-821ae9ade49c", "ashby", "Acme"],
+    ["https://api.ashbyhq.com/posting-api/job-board/acme", "ashby", "acme"],
   ];
   for (const [url, vendor, board] of cases) {
     test(`${url} -> ${vendor}/${board}`, () => {
@@ -313,7 +363,9 @@ describe("reader registry", () => {
     });
   }
 
-  for (const url of ["https://jobs.lever.co/acme", "https://apply.workable.com/j/FB74E1BE9C", "https://greenhouse.io.evil.example/acme", "https://jobs.smartrecruiters.com/", "https://api.smartrecruiters.com/v1/other/x", "https://www.pinpointhq.com/", "https://tabby.pinpointhq.com.evil.example/", "not a url",
+  for (const url of ["https://jobs.lever.co/", "https://jobs.lever.co.evil.example/acme", "https://api.lever.co/v1/other/acme",
+    "https://jobs.ashbyhq.com/", "https://ashbyhq.com/acme", "https://api.ashbyhq.com/other/acme", "https://acme.wd3.myworkdayjobs.com/careers",
+    "https://apply.workable.com/j/FB74E1BE9C", "https://greenhouse.io.evil.example/acme", "https://jobs.smartrecruiters.com/", "https://api.smartrecruiters.com/v1/other/x", "https://www.pinpointhq.com/", "https://tabby.pinpointhq.com.evil.example/", "not a url",
     // SuccessFactors: no company id, a bad one, a port, a single-label host, and the robots-disallowed classic site.
     "https://careers.stc.com.sa/", "https://careers.stc.com.sa/?company=a/b", "https://careers.stc.com.sa:8443/?company=stc",
     "https://localhost/?company=stc", "https://career23.sapsf.com/career?company=saudibriti",
