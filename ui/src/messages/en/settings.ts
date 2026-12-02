@@ -73,4 +73,5 @@ export const settings = {
   "settings.update.done": "Updated. Close the app and open it again to use the new version.",
   "settings.update.current": "You already have the latest version.",
   "settings.update.failed": "The update did not work. Nothing was changed.",
+  "settings.update.attention": "Updated, but some of your profile files need a look. Open your AI agent in the app's folder and ask it to finish the update.",
 } as const;

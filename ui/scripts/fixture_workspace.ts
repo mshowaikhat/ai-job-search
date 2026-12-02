@@ -74,7 +74,7 @@ export type FixtureOptions = {
   scorer?: "hang";
   // Settings saves that never answer, or fail (the Settings screen's saving and save-failed states).
   save?: "hang" | "fail";
-  // An update (`git pull`) that prints its first lines and never ends, or one that cannot reach the remote.
+  // An update that prints its first lines and never ends, or one that cannot reach the remote.
   update?: "hang" | "fail";
   // The language the user scored in: scoring writes the summary, reasons and gaps in it, as a real run does.
   lang?: Lang;
@@ -313,15 +313,15 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
   const app = createApp({ api: api.routes, distDir: options.dist });
   const hung = new Set<() => void>();
   if (options.update === "hang") {
-    deps.update = (_repo, onLine) =>
+    deps.update = (onLine) =>
       new Promise((resolve) => {
         for (const line of UPDATE_START) onLine(line);
-        hangs.add(() => resolve(1));
+        hangs.add(() => resolve({ ok: false, changed: false }));
       });
   } else if (options.update === "fail") {
-    deps.update = async (_repo, onLine) => {
+    deps.update = async (onLine) => {
       for (const line of UPDATE_FAIL) onLine(line);
-      return 1;
+      return { ok: false, changed: false };
     };
   }
   const fetch = (req: Request) => {
@@ -373,7 +373,7 @@ export const FIXTURE_MODELS = {
   claude: parseClaudeHelp(readFileSync(join(MODEL_FIXTURES, "claude-help.txt"), "utf8")),
   opencode: parseOpencodeModels(readFileSync(join(MODEL_FIXTURES, "opencode-models-verbose.txt"), "utf8")),
 };
-// What `git pull` prints on its way, and when the remote cannot be reached; the host is a made-up one.
+// What an update prints on its way, and when the remote cannot be reached; the host is a made-up one.
 const UPDATE_START = ["From https://git.example.com/ai-job-search", "   3943bdf..82e0b43  master     -> origin/master", "Updating 3943bdf..82e0b43"];
 const UPDATE_FAIL = ["fatal: unable to access 'https://git.example.com/ai-job-search/': Could not resolve host: git.example.com"];
 
@@ -402,9 +402,9 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     models: async (runtime) => (runtime === "claude" ? FIXTURE_MODELS.claude : FIXTURE_MODELS.opencode),
     installed: () => ({ claude: true, opencode: true }),
     // Never a git remote: the folder is already current.
-    update: async (_repo, onLine) => {
+    update: async (onLine) => {
       onLine("Already up to date.");
-      return 0;
+      return { ok: true, changed: false };
     },
     // Never a site: every posting text fetch fails, and the job keeps waiting for the next try.
     texts: () => async () => ({ kind: "failed", error: "no posting texts in fixtures" }),

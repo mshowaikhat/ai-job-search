@@ -1,12 +1,16 @@
 // The Settings routes over a made-up user: what they read, what they write into preferences.json, and the update run
-// streamed to open pages. Every model list, schedule and `git pull` here is a fake.
+// streamed to open pages. Every model list and schedule here is a fake, and so is the update, but for the tests that
+// run it for real between git folders made on the spot.
 import { afterEach, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { fakeDeps, fixtureWorkspace, FIXTURE_MODELS } from "../scripts/fixture_workspace.ts";
 import { createApi, type ApiDeps, type LiveEvent, type ModelList, type SettingsView, type UpdateRun } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import { loadPreferences } from "../server/prefs.ts";
-import { alreadyCurrent } from "../server/settings.ts";
+import { updateApp } from "../server/settings.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -148,28 +152,95 @@ async function updateEvents(app: ReturnType<typeof createApp>, act: () => unknow
   return runs;
 }
 
-test("Update runs git pull and streams each line to open pages, then says whether anything changed", async () => {
-  const pulled: string[] = [];
-  const { ws, app, call } = setup({}, {
-    update: async (repo, onLine) => {
-      pulled.push(repo);
+test("Update streams each line to open pages, then says whether anything changed", async () => {
+  const { app, call } = setup({}, {
+    update: async (onLine) => {
       onLine("Updating 1111111..2222222");
       onLine("Fast-forward");
-      return 0;
+      return { ok: true, changed: true };
     },
   });
   const runs = await updateEvents(app, () => call<UpdateRun>("/update", "POST"));
-  expect(pulled).toEqual([ws.repo]);
   expect(runs.map((r) => r.lines.length)).toEqual([0, 1, 2, 2]);
   expect(runs.at(-1)!.finished).toMatchObject({ ok: true, changed: true });
   expect((await call<UpdateRun>("/update")).body.lines).toEqual(["Updating 1111111..2222222", "Fast-forward"]);
 });
 
-test("an update that fails keeps git's words and is not ok; an up-to-date folder has nothing changed", async () => {
-  const { app, call } = setup({}, { update: async (_r, onLine) => (onLine("fatal: unable to access the remote"), 128) });
+test("an update that fails keeps the words it failed with and is not ok", async () => {
+  const { app, call } = setup({}, { update: async (onLine) => (onLine("fatal: unable to access the remote"), { ok: false, changed: false }) });
   const runs = await updateEvents(app, () => call("/update", "POST"));
   expect(runs.at(-1)!.finished).toMatchObject({ ok: false, changed: false });
   expect(runs.at(-1)!.lines).toEqual(["fatal: unable to access the remote"]);
-  expect(alreadyCurrent(["Already up to date."])).toBe(true);
-  expect(alreadyCurrent(["Fast-forward"])).toBe(false);
 });
+
+// A folder as install.ps1 and /setup leave it: a clone that follows its remote, its profile files filled in and
+// marked for git to leave alone. `publish` puts a new version on the remote.
+function installedApp() {
+  const dir = mkdtempSync(join(tmpdir(), "ksa-update-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (cwd: string, ...args: string[]) => {
+    const r = spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true });
+    if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+    return r.stdout;
+  };
+  const scripts = join(import.meta.dir, "..", "scripts");
+  const paths = (JSON.parse(readFileSync(join(scripts, "profile_paths.json"), "utf8")) as { paths: string[] }).paths;
+  const [source, remote, app] = ["source", "remote.git", "app"].map((name) => join(dir, name)) as [string, string, string];
+  const put = (root: string, path: string, text: string) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  };
+  for (const p of paths) put(source, p, "# Template\n\nYour name: [YOUR_NAME]\n\nHow to use it.\n");
+  mkdirSync(join(source, "ui", "scripts"), { recursive: true });
+  for (const f of ["privacy.py", "profile_paths.json"]) copyFileSync(join(scripts, f), join(source, "ui", "scripts", f));
+  git(dir, "init", "-q", "--bare", "-b", "main", "remote.git");
+  git(dir, "init", "-q", "-b", "main", "source");
+  for (const [key, value] of [["user.email", "t@example.com"], ["user.name", "t"], ["core.autocrlf", "false"]] as const) git(source, "config", key, value);
+  const publish = (message: string) => {
+    git(source, "add", ".");
+    git(source, "commit", "-qm", message);
+    git(source, "push", "-q", remote, "main");
+  };
+  publish("template");
+  git(dir, "clone", "-q", "-c", "core.autocrlf=false", remote, "app");
+  const protect = spawnSync(process.platform === "win32" ? "python" : "python3", ["ui/scripts/privacy.py", "protect"], { cwd: app, encoding: "utf8", windowsHide: true });
+  if (protect.status !== 0) throw new Error(`privacy.py protect: ${protect.stderr}`);
+  put(app, "CLAUDE.md", "# Template\n\nYour name: A Made-up Person\n\nHow to use it.\n");
+  return { source, app, put, publish, git };
+}
+
+test("Update takes a new version that changes a profile file /setup filled in, and keeps what the person wrote", async () => {
+  const { source, app, put, publish, git } = installedApp();
+  put(source, "CLAUDE.md", "# Template\n\nYour name: [YOUR_NAME]\n\nHow to use it, said better.\n");
+  put(source, "ui/new_screen.txt", "new\n");
+  publish("a new version");
+
+  const lines: string[] = [];
+  expect(await updateApp((l) => lines.push(l), app)).toEqual({ ok: true, changed: true });
+  expect(existsSync(join(app, "ui", "new_screen.txt"))).toBe(true);
+  expect(readFileSync(join(app, "CLAUDE.md"), "utf8")).toBe("# Template\n\nYour name: A Made-up Person\n\nHow to use it, said better.\n");
+  // Still marked for git to leave alone, so the person's text can never be committed.
+  expect(git(app, "ls-files", "-v", "--", "CLAUDE.md")).toStartWith("S ");
+
+  expect(await updateApp((l) => lines.push(l), app)).toEqual({ ok: true, changed: false });
+  expect(lines.at(-1)).toContain("Already up to date");
+}, 60_000);
+
+test("an update whose template change lands on the person's own lines is taken, and says which files to look at", async () => {
+  const { source, app, put, publish } = installedApp();
+  put(source, "CLAUDE.md", "# Template\n\nYour full name: [YOUR_NAME]\n\nHow to use it.\n");
+  publish("the name line changed");
+
+  const lines: string[] = [];
+  expect(await updateApp((l) => lines.push(l), app)).toEqual({ ok: false, changed: true });
+  expect(lines.at(-1)).toContain("CLAUDE.md");
+  expect(readFileSync(join(app, "CLAUDE.md"), "utf8")).toContain("A Made-up Person");
+}, 60_000);
+
+test("a folder that follows no branch says so and changes nothing", async () => {
+  const { app, git } = installedApp();
+  git(app, "branch", "--unset-upstream");
+  const lines: string[] = [];
+  expect(await updateApp((l) => lines.push(l), app)).toEqual({ ok: false, changed: false });
+  expect(lines).toEqual(["This folder does not follow a branch to update from."]);
+}, 60_000);

@@ -34,7 +34,7 @@ import { scrapeEntries, shareFound } from "./seen.ts";
 import { rankedEntries } from "./scoring/shared.ts";
 import { taskRunner, type AnyTask } from "./tasks.ts";
 import { setupState, type SetupState } from "./setup_marker.ts";
-import { alreadyCurrent, applyChange, BadChange, gitPull, parseChange, settingsView, type SettingsView, type UpdateRun } from "./settings.ts";
+import { applyChange, BadChange, parseChange, settingsView, updateApp, type SettingsView, type UpdateRun } from "./settings.ts";
 import { listModelsLive, type ModelOption } from "../scripts/models.ts";
 import { autoScoring, LANGS, takeRanked, type FailReason, type JobState, type Lang, type ScoringProblem } from "./scoring/score.ts";
 import { loadSuggestions, saveSuggestions, type CompanySuggestion, type SuggestionsFound } from "./suggestions.ts";
@@ -210,9 +210,9 @@ export interface ApiDeps {
   models(runtime: Runtime): Promise<ModelOption[] | null>;
   // Which scoring runtimes this computer has.
   installed(): Record<Runtime, boolean>;
-  // Runs `git pull` in the app's folder, passing each output line, and resolves with the exit code. A fake in tests,
-  // which must never reach a git remote.
-  update(repo: string, onLine: (line: string) => void): Promise<number>;
+  // Brings the app's own folder up to date, passing each output line, and resolves with whether it worked and whether
+  // the folder moved to a newer version. A fake in tests, which must never reach a git remote.
+  update(onLine: (line: string) => void): Promise<{ ok: boolean; changed: boolean }>;
   // The AI scoring run after a refresh; a fake in tests, which must never pay for one.
   score: typeof score;
   // Proposes "Less of this" rules from skips; a fake in tests, which must never call a model.
@@ -256,7 +256,7 @@ export const liveDeps: ApiDeps = {
   },
   models: listModelsLive,
   installed: () => Object.fromEntries(RUNTIMES.map((r) => [r, isInstalled(r)])) as Record<Runtime, boolean>,
-  update: gitPull,
+  update: (onLine) => updateApp(onLine),
   score,
   propose: liveProposer(),
   translate: liveTranslator(),
@@ -1050,7 +1050,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.json<ModelList>({ installed: models !== null, models: models ?? [] });
   });
 
-  // Update: `git pull` in the app's folder, its output streamed as "update" events. Starting while one runs joins it.
+  // Update: the app's folder brought up to date (settings.ts updateApp), its output streamed as "update" events.
+  // Starting while one runs joins it.
   let updates = 0;
   let updating: UpdateRun | null = null;
   const setUpdate = (next: UpdateRun) => {
@@ -1063,17 +1064,16 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     setUpdate({ id: ++updates, startedAt: new Date().toISOString(), lines: [], finished: null });
     const lines: string[] = [];
     void (async () => {
-      let code: number;
+      let end = { ok: false, changed: false };
       try {
-        code = await deps.update(ws.repo, (line) => {
+        end = await deps.update((line) => {
           lines.push(line);
           setUpdate({ ...updating!, lines: [...lines] });
         });
       } catch (err) {
         lines.push(err instanceof Error ? err.message : String(err));
-        code = 1;
       }
-      setUpdate({ ...updating!, lines: [...lines], finished: { at: new Date().toISOString(), ok: code === 0, changed: code === 0 && !alreadyCurrent(lines) } });
+      setUpdate({ ...updating!, lines: [...lines], finished: { at: new Date().toISOString(), ...end } });
     })();
     return c.json<UpdateRun>(updating!, 202);
   });

@@ -1,7 +1,9 @@
 // What the Settings and Preferences screens read and change in profile/preferences.json. A change is merged into the
 // file as it is on disk, so fields they do not show (LinkedIn's places, beginner) stay as /setup wrote them, and the
 // result is checked by the same parser every reader uses before anything is written.
+import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, isDay, parsePreferences, scoringChoice, WORK_MODES, type BrowserWindow,
   type EmploymentType, type ExperienceLevel, type Preferences, type WorkMode,
@@ -189,23 +191,38 @@ export function applyChange(path: string, change: SettingsChange): Preferences {
   return parsed.prefs;
 }
 
-// One `git pull` of the app's own folder, as a snapshot: every event carries the whole output so far.
+// One update of the app's own folder, as a snapshot: every event carries the whole output so far.
 export type UpdateRun = {
   id: number;
   startedAt: string;
   lines: string[];
-  // `changed` is false when git found nothing new.
+  // `changed` is whether the folder moved to a newer version. An update that moved it and still is not `ok` left
+  // profile files for the user to look at.
   finished: { at: string; ok: boolean; changed: boolean } | null;
 };
 
-// Output git prints when the folder already has everything.
-export const alreadyCurrent = (lines: readonly string[]) => lines.some((l) => /already up[ -]to[ -]date/i.test(l));
+// The folder the app's code is in, whichever folder holds the user's files.
+const APP_ROOT = join(import.meta.dir, "..", "..");
+const PYTHON = process.platform === "win32" ? "python" : "python3";
 
-// Runs `git pull --ff-only` in `repo`, passing each line of output as it comes, and resolves with the exit code.
-// Fast-forward only: an update never writes a merge commit into the user's folder; a folder that has drifted fails
-// with git's own words instead.
-export async function gitPull(repo: string, onLine: (line: string) => void): Promise<number> {
-  const proc = Bun.spawn(["git", "pull", "--ff-only"], { cwd: repo, stdout: "pipe", stderr: "pipe", windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+// Brings `root` up to date with the branch it follows, through `privacy.py update`: /setup writes the user's profile
+// into tracked template files that git is told to leave alone, and a plain `git pull` refuses as soon as a new version
+// changes one of them. The script backs those files up, takes the new version, and merges the template's changes
+// into the user's text. Each line of its output is passed as it comes.
+export async function updateApp(onLine: (line: string) => void, root = APP_ROOT): Promise<{ ok: boolean; changed: boolean }> {
+  const git = (...args: string[]) => spawnSync("git", args, { cwd: root, encoding: "utf8", windowsHide: true });
+  const head = () => git("rev-parse", "HEAD").stdout.trim();
+  const before = head();
+  const follows = git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}");
+  if (follows.status !== 0) {
+    onLine("This folder does not follow a branch to update from.");
+    return { ok: false, changed: false };
+  }
+  const [remote, ...branch] = follows.stdout.trim().split("/");
+  const proc = Bun.spawn([PYTHON, join(root, "ui", "scripts", "privacy.py"), "update", "--remote", remote!, "--branch", branch.join("/")], {
+    cwd: root, stdout: "pipe", stderr: "pipe", windowsHide: true,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", PYTHONIOENCODING: "utf-8", PYTHONUNBUFFERED: "1" },
+  });
   const pump = async (stream: ReadableStream<Uint8Array>) => {
     const decoder = new TextDecoder();
     let rest = "";
@@ -217,5 +234,5 @@ export async function gitPull(repo: string, onLine: (line: string) => void): Pro
     if (rest.trim()) onLine(rest);
   };
   await Promise.all([pump(proc.stdout), pump(proc.stderr)]);
-  return proc.exited;
+  return { ok: (await proc.exited) === 0, changed: head() !== before };
 }

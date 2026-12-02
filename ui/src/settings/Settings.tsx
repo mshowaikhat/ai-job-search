@@ -398,8 +398,8 @@ function LookRows() {
   );
 }
 
-// Brings the app up to date. The result is one plain sentence; when it failed, the last thing the update said is
-// shown under it as it was written.
+// Brings the app up to date. The result is one plain sentence; when it failed, or took the new version and left
+// profile files to look at, the last thing the update said is shown under it as it was written.
 function UpdateRow() {
   const { t } = useLang();
   const client = useQueryClient();
@@ -424,7 +424,7 @@ function UpdateRow() {
         {t("settings.update.action")}
       </Button>
       <Note
-        shown={broke ? "failed" : end ? (end.changed ? "done" : "current") : busy ? "busy" : "hint"}
+        shown={broke ? (!failed && end?.changed ? "attention" : "failed") : end ? (end.changed ? "done" : "current") : busy ? "busy" : "hint"}
         tone={broke ? "error" : undefined}
         options={{
           hint: t("settings.update.hint"),
@@ -432,6 +432,7 @@ function UpdateRow() {
           done: t("settings.update.done"),
           current: t("settings.update.current"),
           failed: t("settings.update.failed"),
+          attention: t("settings.update.attention"),
         }}
       />
       {broke && run?.lines.length ? (
