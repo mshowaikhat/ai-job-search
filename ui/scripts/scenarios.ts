@@ -5,6 +5,7 @@ import { LANGS, type Lang } from "../server/scoring/score.ts";
 import {
   FIXTURE_COMPANY, FIXTURE_SUGGESTIONS, serveFixture, type FixtureApplication, type FixtureJob, type FixtureOptions, type FixtureRule, type FixtureSkip, type FixtureSuggestion, type Said,
 } from "./fixture_workspace.ts";
+import { SHOWCASE } from "./showcase_data.ts";
 
 export const SCENARIOS = ["normal", "empty", "loading", "error", "large"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
@@ -407,10 +408,12 @@ export function serveScenarios() {
 export const SHOT_KINDS = [
   "normal", "lastFailed", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
   "prefs", "prefsBare", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed",
-  "settingsNoAi", "settingsOff", "settingsPaused", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
+  "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
   "companies", "companiesNew", "companiesProblems", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
   "companiesNotFound", "companiesFailed", "companiesLarge",
   "trackerEmpty", "trackerFailed",
+  // The believable job search behind the README pictures (scripts/showcase_data.ts).
+  "showcase",
 ] as const;
 export type ShotKind = (typeof SHOT_KINDS)[number];
 
@@ -514,6 +517,8 @@ function prefsShots(normal: FixtureOptions): Partial<Record<ShotKind, FixtureOpt
     settingsNoAi: { ...wants, scoring: undefined },
     settingsOff: { ...wants, task: "absent", prefs: { ...WANTS, schedule: { ...SCHEDULE, enabled: false } } },
     settingsPaused: { ...wants, pausedForDays: 9 },
+    // A pause whose day has come: the file still holds it, and the scheduled checks run again.
+    settingsPauseEnded: { ...wants, pausedForDays: -1 },
     settingsTaskFailing: { ...wants, task: "failing" },
     // The AI the person chose has since been removed from this computer.
     settingsNotInstalled: { ...wants, missing: "claude" },
@@ -530,7 +535,8 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
   const options: FixtureOptions =
     prefsShots(normal)[kind]
     ?? COMPANY_SHOTS[kind]
-    ?? (kind === "normal" || kind === "looking" ? normal
+    ?? (kind === "showcase" ? SHOWCASE
+    : kind === "normal" || kind === "looking" ? normal
     : kind === "lastFailed" ? failing
     : kind === "firstRun" ? { followed: NORMAL, scoring: CHOICE }
     : kind === "done" ? { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, scoring: CHOICE }

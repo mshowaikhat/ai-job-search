@@ -140,7 +140,7 @@ test("each failure a CLI reports maps to its kind, and the app's own budget is n
   expect(scoringProblem("opencode waited over 2 min to retry the model provider, which answered: Rate limit exceeded")).toBe("limit");
   expect(scoringProblem("opencode: APIError (HTTP 429): too many requests")).toBe("limit");
   expect(scoringProblem("Claude AI usage limit reached|1764460800")).toBe("limit");
-  expect(scoringProblem("You've hit your session limit · resets 3pm")).toBe("limit");
+  expect(scoringProblem("You've hit your session limit \u00b7 resets 3pm")).toBe("limit");
   expect(scoringProblem("claude: error_max_budget_usd: ")).toBe("failed");
   expect(scoringProblem("claude exited 1: Invalid API key")).toBe("failed");
   // claude's result event for a refused request, and for a budget it was given.

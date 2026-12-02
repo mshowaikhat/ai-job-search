@@ -1,6 +1,7 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CADENCES, RUNTIMES, type BrowserWindow, type Cadence, type Runtime } from "../../server/choices.ts";
+import { DatePicker, DatePickerContent, DatePickerPreset, DatePickerTrigger } from "@ui-sdk/react/date-picker";
+import { CADENCES, pausedOn, RUNTIMES, type BrowserWindow, type Cadence, type Runtime } from "../../server/choices.ts";
 import { ApiError, getModels, getUpdate, modelsKey, startUpdate, UPDATE_KEY, type SettingsView, type Status, type UpdateRun } from "../lib/api.ts";
 import { dayAhead, formatDay, formatLongDate, formatTime } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
@@ -15,7 +16,8 @@ import { Scroll } from "../ui/Scroll.tsx";
 import { Select } from "../ui/Select.tsx";
 import { Note, OnOff, Row, Section, useSave } from "../ui/Sheet.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
-import { perCheckOf, scheduleChoice, timeChoices, withSchedule, type ScheduleChoice } from "./model.ts";
+import { Month, useCalendarLocale } from "../tracker/DayPicker.tsx";
+import { firstPauseEnd, pauseEnd, PAUSES, perCheckOf, scheduleChoice, timeChoices, withSchedule, type ScheduleChoice } from "./model.ts";
 
 type Change = ReturnType<typeof useSettings>["change"];
 
@@ -118,7 +120,19 @@ function ScheduleRow({ settings, status, change }: { settings: SettingsView; sta
 
   const next = task?.nextRun ? new Date(task.nextRun) : null;
   const nextDay = next ? dayAhead(next, now) : null;
-  const paused = schedule.pausedUntil && !off ? schedule.pausedUntil : null;
+  // A pause ends by itself on its day: from then on the row reads as not paused, whatever the file still says.
+  const paused = !off && pausedOn(schedule, now) ? schedule.pausedUntil! : null;
+  // Pausing or resuming hides the control that did it, so focus goes to the one that undoes it.
+  const moved = useRef(false);
+  useEffect(() => {
+    if (!moved.current) return;
+    moved.current = false;
+    document.querySelector<HTMLElement>(`[data-row=schedule] [data-action=${paused ? "resume" : "pause"}]`)?.focus();
+  }, [paused]);
+  const pause = (pausedUntil: string | undefined) => {
+    moved.current = true;
+    send({ ...schedule, pausedUntil }, pausedUntil === undefined);
+  };
   // The row says one thing about a change: while Windows is being told, and when it refused, the note below says so,
   // and "Saved" beside either would be a second answer.
   const mark = task?.saving || (task?.error && !off) ? "idle" : save;
@@ -172,25 +186,52 @@ function ScheduleRow({ settings, status, change }: { settings: SettingsView; sta
           paused: paused && (
             <>
               {t("settings.schedule.paused", { day: formatDay(paused, lang, now) })}{" "}
-              <button type="button" className="link" data-action="resume" onClick={() => send({ ...schedule, pausedUntil: undefined }, true)}>
+              <button type="button" className="link" data-action="resume" onClick={() => pause(undefined)}>
                 {t("settings.schedule.resume")}
               </button>
             </>
           ),
-          on: choice !== null && !off && (
+          // Laid out even while off or reading, hidden, so turning the schedule on or off moves nothing below it.
+          on: (
             <>
-              {t(`settings.schedule.means.${choice}`)}
+              {t(`settings.schedule.means.${choice === null || off ? schedule.cadence : choice}`)}
               {next && nextDay && (
                 <>
                   {" "}
                   {t(`settings.schedule.next.${nextDay}`, { day: formatLongDate(next, lang, now), time: formatTime(next, lang) })}
                 </>
-              )}
+              )}{" "}
+              <PauseUntil now={now} onPick={pause} />
             </>
           ),
         }}
       />
     </Row>
+  );
+}
+
+// "Pause": the lengths most people mean at one press, or the day checks start again, picked in the app's calendar.
+// It pauses the scheduled checks only; Find new jobs works throughout.
+function PauseUntil({ now, onPick }: { now: Date; onPick: (day: string) => void }) {
+  const { t } = useLang();
+  return (
+    <DatePicker value={null} min={firstPauseEnd(now)} onValueChange={(day) => typeof day === "string" && onPick(day)} {...useCalendarLocale()}>
+      <DatePickerTrigger className="link" data-action="pause">
+        {t("settings.pause.action")}
+      </DatePickerTrigger>
+      <DatePickerContent className="calendar pause" aria-label={t("settings.pause.title")} side="bottom" align="start" sideOffset={6} collisionPadding={12} finalFocus="none">
+        <p className="pause-lead">{t("settings.pause.title")}</p>
+        <div className="pause-presets">
+          {PAUSES.map((p) => (
+            <DatePickerPreset key={p} value={pauseEnd(p, now)} className="btn btn-sm" data-pause={p}>
+              {t(`settings.pause.${p}`)}
+            </DatePickerPreset>
+          ))}
+        </div>
+        <p className="pause-lead">{t("settings.pause.orDay")}</p>
+        <Month />
+      </DatePickerContent>
+    </DatePicker>
   );
 }
 

@@ -92,6 +92,32 @@ test("Settings pauses until a day and resumes, and refuses a day that is not one
   expect((await call("/settings", "PUT", { schedule: { ...base, pausedUntil: "soon" } })).status).toBe(400);
 });
 
+test("pausing and resuming leave this computer's scheduled task alone; a new time still moves it", async () => {
+  const { ws, cleanup } = fixtureWorkspace();
+  const moved: unknown[] = [];
+  const api = createApi(ws, { ...fakeDeps(), reschedule: async (_ws, s) => void moved.push(s) });
+  cleanups.push(cleanup, () => api.close());
+  const app = createApp({ api: api.routes });
+  const put = (schedule: unknown) => app.request("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ schedule }) });
+  const base = JSON.parse(readFileSync(ws.prefs, "utf8")).schedule;
+  expect((await put({ ...base, pausedUntil: localDay(new Date(Date.now() + 7 * 86_400_000)) })).status).toBe(200);
+  expect((await put({ ...base, pausedUntil: null })).status).toBe(200);
+  await Bun.sleep(10);
+  expect(moved).toEqual([]);
+  expect((await put({ ...base, time: "07:00" })).status).toBe(200);
+  await Bun.sleep(10);
+  expect(moved).toHaveLength(1);
+});
+
+test("Find new jobs pressed during a pause still checks", async () => {
+  const read: string[] = [];
+  const source: Source = { name: "company:Example Co", run: async () => (read.push("read"), { kind: "ok", postings: [] }) };
+  const { app, call } = setup({ ranHoursAgo: 2, pausedForDays: 9 }, () => [source]);
+  expect((await call<SettingsView>("/settings")).body.schedule.pausedUntil).toBeDefined();
+  await untilRefreshEnds(app, () => call("/refresh", "POST", {}));
+  expect(read).toEqual(["read"]);
+});
+
 test("the scheduled run reads nothing while paused and says so in its log; a run the user starts is not paused", () => {
   const root = mkdtempSync(join(tmpdir(), "paused-"));
   try {
