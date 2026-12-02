@@ -23,6 +23,13 @@ const GENERIC = new Set([
   "شركه", "مجموعه", "السعوديه", "سعوديه", "العربيه", "عربيه", "القابضه", "قابضه", "المحدوده", "محدوده",
 ]);
 
+// Words a careers site says whoever it is.
+const NO_EVIDENCE = new Set([
+  "portal", "opportunities", "opportunity", "vacancies", "vacancy", "apply", "hr", "recruitment", "employment", "job", "search", "results",
+  "home", "welcome", "site", "page", "open", "roles", "positions", "work", "join", "us", "our", "team", "talent", "cx", "hcm", "ui", "en", "ar",
+  "الوظائف", "وظائف", "التوظيف", "الفرص", "الوظيفيه",
+]);
+
 const compact = (text: string) => normalize(text).replace(/[^\p{L}\p{N}]/gu, "");
 const hasLatin = (text: string) => /[a-z]/i.test(text);
 
@@ -73,6 +80,11 @@ export function nameVerdict(name: string, seen: { names: readonly string[]; labe
   // An address is the name itself, or the name with a word that names no company ("acmesamplecareers").
   if (labels.some((l) => l.includes(whole) && (l === whole || GENERIC.has(l.replace(whole, ""))))) return "yes";
 
+  // A site that shows nothing of whose it is (a shared vendor host such as an Oracle tenant, pages titled "Careers")
+  // is neither the company's nor another's: it is doubted, the same for every company. A page that names another
+  // company is a no, below.
+  const evidence = [...seen.names, ...seen.labels.filter((l) => !l.includes("."))].flatMap(tokens).filter((t) => !GENERIC.has(t) && !NO_EVIDENCE.has(t));
+  if (evidence.length === 0) return "unsure";
   // A name in Arabic script against a site that writes only Latin, or the other way round, cannot be compared.
   if (hasLatin(name) !== texts.some(hasLatin) && texts.length > 0) return "unsure";
   const initials = all.map((t) => t[0]).join("");

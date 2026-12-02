@@ -6,7 +6,7 @@
 // the search with the page handed back to the user.
 import { jobLinks, visibleText } from "../fetch/detect.ts";
 import { attempt, checkRobots, robotsOnce, RUNG_ORDER, USER_AGENT, type Outcome, type RobotsOverride, type Rung, type Runner } from "../fetch/ladder.ts";
-import { countReader, isAtsHost, listPage, matchPage, matchUrl, nameFromLink, type Method, type ReaderCount, type SourceMethod } from "./ats.ts";
+import { countReader, isAtsHost, isVendorMarketing, listPage, matchPage, matchUrl, nameFromLink, type Method, type ReaderCount, type SourceMethod } from "./ats.ts";
 import { nameVerdict, pageNames, sawLine } from "./name.ts";
 
 // One page or link discovery looked at. `matched`: a link recognised as an ATS
@@ -25,7 +25,16 @@ export type TrailStep = {
   names?: string[];
 };
 
-export type Discovery = { method: Method; trail: TrailStep[] };
+// `captcha`: the address of a page of this company that asked for a person to pass a check, when that is why no job
+// list was found. It is not "no careers page": the page exists, and a person can open it and pass the check. Discovery
+// never passes one itself.
+export type Discovery = { method: Method; trail: TrailStep[]; captcha?: string };
+
+// A discovery read back from the database has no `captcha`, but its trail still ends at the page.
+export function captchaOf(d: Pick<Discovery, "method" | "trail" | "captcha">): string | null {
+  const last = d.trail.at(-1);
+  return d.captcha ?? (d.method.kind === "none" && last?.result === "captcha" ? last.url : null);
+}
 
 // What a site found by name called itself, when discovery was not sure it is the company's: the doubt then leads the
 // trail. A later step of that kind is a result discovery passed over.
@@ -102,7 +111,7 @@ export function candidates(html: string, pageUrl: string, sites: ReadonlySet<str
   const best = new Map<string, number>();
   const add = (href: string | undefined, text: string) => {
     const u = href ? absolute(href, pageUrl) : null;
-    if (!u || !(sites.has(siteOf(u.hostname)) || isAtsHost(u.hostname))) return;
+    if (!u || !(sites.has(siteOf(u.hostname)) || isAtsHost(u.hostname)) || isVendorMarketing(u.href)) return;
     const s = score(text, u);
     if (s > 0 && s > (best.get(u.href) ?? 0)) best.set(u.href, s);
   };
@@ -124,7 +133,9 @@ export function candidates(html: string, pageUrl: string, sites: ReadonlySet<str
     const url = raw.replace(/\\\//g, "/");
     if (matchUrl(url)?.kind === "reader") add(url, "");
   }
-  return [...best].map(([url, s]) => ({ url, score: s })).sort((a, b) => b.score - a.score);
+  // On a tie the company's own site comes before a vendor's host.
+  const own = (url: string) => Number(sites.has(siteOf(new URL(url).hostname)));
+  return [...best].map(([url, s]) => ({ url, score: s })).sort((a, b) => b.score - a.score || own(b.url) - own(a.url));
 }
 
 type Ok = Extract<Outcome, { kind: "ok" }>;
@@ -155,33 +166,41 @@ type Queued = { url: string; depth: number; score: number };
 export async function discover(start: DiscoverStart, opts: DiscoverOptions): Promise<Discovery> {
   if ("url" in start) return crawl(start.url, opts);
   const query = `${start.name} careers`;
-  const seeds = (await (opts.search ?? ((q) => webSearch(q, opts.runner)))(query)).slice(0, MAX_SEEDS);
+  const seeds = (await (opts.search ?? ((q) => webSearch(q, opts.runner)))(query)).filter((u) => !isVendorMarketing(u)).slice(0, MAX_SEEDS);
   const trail: TrailStep[] = [{ url: query, depth: 0, result: "search", note: seeds.length ? `${seeds.length} results` : "no results; give the careers URL" }];
   // Each result is followed on its own, and the site it leads to is checked against the name: the first that carries
-  // the name wins, else the first that may, else none, with what each one called itself.
-  let unsure: { method: SourceMethod; step: TrailStep } | undefined;
+  // the name wins, else the first that may, else none, with what each one called itself. A site that ends at a captcha
+  // is checked the same way: only a captcha on a page of this company is this company's.
+  let unsure: { d: Discovery; step: TrailStep } | undefined;
   for (const seed of seeds) {
     const d = await crawl(seed, opts);
-    trail.push(...d.trail);
-    if (d.method.kind === "none") {
-      if (d.trail.at(-1)?.result === "captcha") return { method: d.method, trail };
+    const found = d.method.kind !== "none" ? d.method.url : d.captcha;
+    if (!found) {
+      trail.push(...d.trail);
       continue;
     }
-    const seen = seenOn(seed, d.method, d.trail);
+    const seen = seenOn(seed, found, d.method, d.trail);
     const verdict = nameVerdict(start.name, seen);
-    if (verdict === "yes") return { method: d.method, trail };
-    const step: TrailStep = { url: d.method.url, depth: 0, result: verdict === "unsure" ? "name_unsure" : "name_unlike", names: sawLine(seen) };
+    if (verdict === "yes") return { ...d, trail: [...trail, ...d.trail] };
+    // Another company's captcha is not this company's blocked page: the step that met it is kept as a name mismatch.
+    const mine = verdict === "unsure" ? d.trail : d.trail.filter((s) => s.result !== "captcha");
+    trail.push(...mine);
+    const step: TrailStep = {
+      url: found, depth: 0, result: verdict === "unsure" ? "name_unsure" : "name_unlike", names: sawLine(seen),
+      ...(d.captcha && verdict !== "unsure" ? { note: "behind a captcha" } : {}),
+    };
     trail.push(step);
-    if (verdict === "unsure") unsure ??= { method: d.method, step };
+    if (verdict === "unsure") unsure ??= { d, step };
   }
   // The doubt leads the trail, so whoever keeps it can tell the find was not sure.
-  return unsure ? { method: unsure.method, trail: [unsure.step, ...trail.filter((s) => s !== unsure!.step)] } : { method: { kind: "none" }, trail };
+  if (!unsure) return { method: { kind: "none" }, trail };
+  return { ...unsure.d, trail: [unsure.step, ...trail.filter((s) => s !== unsure!.step)] };
 }
 
 // What a site found from `seed` says it is: the names its pages and board gave, and the names its addresses carry.
-function seenOn(seed: string, method: SourceMethod, trail: readonly TrailStep[]) {
-  const hosts = [...new Set([seed, method.url].map((u) => new URL(u).hostname.replace(/^www\./, "")))];
-  const labels = [nameFromLink(seed, { kind: "none" }), nameFromLink(method.url, method)];
+function seenOn(seed: string, found: string, method: Method, trail: readonly TrailStep[]) {
+  const hosts = [...new Set([seed, found].map((u) => new URL(u).hostname.replace(/^www\./, "")))];
+  const labels = [nameFromLink(seed, { kind: "none" }), nameFromLink(found, method)];
   return { names: [...new Set(trail.flatMap((s) => s.names ?? []))], labels, hosts };
 }
 
@@ -240,7 +259,7 @@ async function crawl(seed: string, opts: DiscoverOptions): Promise<Discovery> {
       jobLinks(p.html, p.finalUrl).size > 0 || (!LIST_URL.test(new URL(p.finalUrl).pathname) && candidates(p.html, p.finalUrl, sites).length > 0));
     if (out.kind !== "ok") {
       trail.push({ url, depth, result: out.kind, ...("rung" in out ? { rung: out.rung } : {}), note: note(out) });
-      if (out.kind === "captcha") return { method: { kind: "none" }, trail };
+      if (out.kind === "captcha") return { method: { kind: "none" }, trail, captcha: out.url };
       continue;
     }
     const finalUrl = out.finalUrl || url;
@@ -336,8 +355,8 @@ export function sameMethod(a: Method, b: Method): boolean {
 
 // The next step for a company discovery could not place.
 export function nextStep(company: string, d: Discovery): string {
-  const last = d.trail.at(-1);
-  if (last?.result === "captcha") return last.note ?? `solve the captcha at ${last.url}`;
+  const captcha = captchaOf(d);
+  if (captcha) return `captcha at ${captcha}; open it and solve it yourself`;
   const unlike = d.trail.filter((s) => s.result === "name_unlike");
   if (unlike.length) {
     const sites = unlike.map((s) => `${new URL(s.url).hostname} (it calls itself ${(s.names ?? []).join(", ")})`).join("; ");
@@ -365,7 +384,7 @@ export async function webSearch(query: string, runner: Runner): Promise<string[]
   for (const [, href] of html.matchAll(/class="result__a"[^>]*href="([^"]+)"/g)) {
     const target = absolute(href!, "https://duckduckgo.com/");
     const real = target?.searchParams.get("uddg") ?? target?.href;
-    if (real && URL.canParse(real) && !NOT_EMPLOYERS.test(new URL(real).hostname) && !out.includes(real)) out.push(real);
+    if (real && URL.canParse(real) && !isVendorMarketing(real) && !NOT_EMPLOYERS.test(new URL(real).hostname) && !out.includes(real)) out.push(real);
   }
   return out;
 }
