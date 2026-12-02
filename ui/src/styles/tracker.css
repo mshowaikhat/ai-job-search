@@ -274,6 +274,12 @@
     color: var(--faint);
   }
 
+  /* A day that cannot be picked, such as one already past. */
+  .calendar-grid td[data-disabled] {
+    background: none;
+    color: var(--faint);
+  }
+
   /* Today is ringed; the chosen day is solid ink. */
   .calendar-grid td[data-today] {
     box-shadow: inset 0 0 0 1px var(--line-strong);

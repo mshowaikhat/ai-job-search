@@ -6,9 +6,9 @@ Run `bun run shots -- --state inbox --viewport 1707` to see it, and `bun run lin
 ## The look in one paragraph
 
 Desktop only. Plain paper with solid panels on it, a still dithered landscape behind them, and almost no colour:
-text in three tones, one accent for "unread", ink for the selected thing and the one main action of a view.
-Hierarchy comes from size and tight tracking, never from bold: weights are 400 and 500 only. Words are plain and
-short. No separator dots between facts, no visible keyboard hints, no monospace.
+text in three tones, one accent for "unread", ink for the selected thing and the one main action of a view, and a small green or slate fit mark beside a scored
+job. Hierarchy comes from size and tight tracking, never from bold: weights are 400 and 500 only. Words are plain
+and short. No separator dots between facts, no visible keyboard hints, no monospace.
 
 ## Theme
 
@@ -27,7 +27,7 @@ Every colour, duration and curve is a token. A literal anywhere else fails style
 | Text | `--fg`, `--fg-2` (reading text), `--muted` (secondary), `--faint` (icons and marks only, 3:1) |
 | Lines and fills | `--line`, `--line-strong`, `--fill` (hover), `--fill-2` (highlight) |
 | Ink | `--primary` with `--on-primary` (selected row, primary button, toast, tooltip), `--fill-on-primary` |
-| Meaning | `--accent` (unread dot), `--accent-text` (accent as words), `--danger` (errors, always with words) |
+| Meaning | `--accent` (unread dot), `--accent-text` (accent as words), `--danger` (errors, always with words), `--fit-strong`, `--fit-good`, `--fit-moderate` (fit marks only; each has an `-on-primary` twin for the selected row) |
 | Type | `--text-label` 12.5, `-meta` 13, `-small` 13.5, `-ui` 14, `-reason` 14.5, `-body` 15, `-prose` 16, `-lead` 17, `-heading` 22, `-head` 30, `-title` 46, `-score` 60; `--track-*` |
 | Space | `--bar-h` 56, `--frame-pad` 20, `--frame-gap` 16, `--panel-pad` 40 (32 on a laptop), `--row-inset` 20 |
 | Shape | `--radius-small` 4, `--radius-control` 6, `--radius-panel` 8; controls are 36 tall, small ones 32 |
@@ -67,7 +67,7 @@ so never give `body` or a full-page wrapper a background.
 | Link as a button | `<TextLink href icon>`; inline link: `className="link"` |
 | "..." menu | `<ActionMenu label actions>` (ui-sdk Menu) |
 | Button that asks one more thing | `<MenuButton actions>`: words and a caret, opens a short list of choices ("Close", then how it ended) |
-| A day | `<DayPicker value label onChange>` (`src/tracker/DayPicker.tsx`, ui-sdk calendar, styled by `.calendar` in `tracker.css`). Never a native date input |
+| A day | `<DayPicker value label onChange>` (`src/tracker/DayPicker.tsx`, ui-sdk calendar, styled by `.calendar` in `tracker.css`); for a popover with more in it, `<Month />` and `useCalendarLocale()` from the same file (Settings' Pause). Never a native date input |
 | List beside its open item | `useListKeys(order, selected, onPick)` for the arrow keys; `glide(box, change)` (`src/tracker/motion.ts`) so rows a change moved travel to their new place; `leaveRow` for one that leaves |
 | Motion from script | Durations through `ms("--dur-...")` in `src/inbox/motion.ts`, never `parseFloat` on a token: the built page writes `150ms` as `.15s` |
 | Tooltip | `<Tip label>` |
@@ -77,7 +77,7 @@ so never give `body` or a full-page wrapper a background.
 | Settings | `<Section title>` of `<Row label hint save>` (`src/ui/Sheet.tsx`, `styles/sheet.css`): name, control, and a place of its own for the Saved mark. `const [save, run] = useSave()` and `run(promise)` drive the mark. A sentence that changes with the choice is a `<Note shown options>`, which keeps the room of its longest sentence, and the word beside a switch is `<OnOff on>`, as wide as the wider word. Nothing on a row may move when it saves |
 | Empty, error, loading | `<State title body tone>` with the next step as its buttons; `<Skeleton>`. An empty state must offer an action that changes it, never a pointer to another empty screen |
 | Icons | `<Icon name>` (Phosphor light). Add a name to `scripts/icons.ts`, then `bun run icons`. Directional icons flip in Arabic through the `MIRRORED` set in `Icon.tsx` |
-| Fit | `<FitMark fit>` with its word (`fit.*` messages): five bands, shape not colour |
+| Fit | `<FitMark fit>` with its word (`fit.*` messages): five bands, each its own shape, and a quiet colour on the mark for the top three (green, softer green, slate). Never colour a row, a word or the score number with them |
 
 `ui-sdk` supplies behaviour (menu, tooltip, dialog, switch, segmented, select); its parts are styled by the classes above
 through `data-highlighted`, `data-checked`, `data-starting-style` and `data-ending-style`.

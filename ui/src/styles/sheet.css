@@ -199,6 +199,24 @@
     color: var(--fg);
   }
 
+  /* Pause: the lengths at one press over the month (PauseUntil in Settings.tsx). */
+  .pause-lead {
+    margin-block: 0 8px;
+    margin-inline: 0;
+    color: var(--muted);
+    font-size: var(--text-label);
+  }
+
+  .pause-presets {
+    display: flex;
+    gap: 6px;
+    margin-block-end: 14px;
+  }
+
+  .pause-presets > .btn {
+    flex: 1;
+  }
+
   .sheet-detail {
     max-inline-size: 100%;
     margin-block: -6px 0;

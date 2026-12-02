@@ -96,6 +96,8 @@ const group = (key: "lower" | "setAside" | "ended"): Item[] => [
 const PREFS = "document.querySelector('.prefs .choice')&&document.querySelector('.prefs .counts dd span:not(.skeleton)')&&document.querySelector('.prefs .item, .prefs .rules-empty')";
 // Settings once "How often" shows what is chosen, which waits for this computer's schedule to be read.
 const SETTINGS = "document.querySelector('.settings [data-row=schedule] [aria-checked=true]')";
+// The schedule row once its Pause can be pressed.
+const PAUSABLE = "document.querySelector('.settings [data-row=schedule] [data-action=pause]')";
 const SHEET_FAILED = "document.querySelector('.sheet-solo .state')";
 const SHEET_LOADING = "document.querySelector('.sheet-skeleton')";
 // A row low on the sheet, brought into a short window before the shot.
@@ -187,6 +189,14 @@ const SETTINGS_STATES: Record<string, Def> = {
   "settings-save-failed": { kind: "settingsSaveFailed", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="browser"] [data-value="visible"]'), mark("browser", "failed")] },
   "settings-off": { kind: "settingsOff", path: "/settings", ready: "document.querySelector('.settings [data-row=schedule] [data-value=off][aria-checked=true]')" },
   "settings-paused": { kind: "settingsPaused", path: "/settings", ready: "document.querySelector('.settings [data-action=resume]')" },
+  "settings-pause-menu": { kind: "prefs", path: "/settings", ready: PAUSABLE, steps: () => [click('[data-row="schedule"] [data-action="pause"]'), waitFor("document.querySelector('.calendar.pause')"), pause(350)] },
+  "settings-pause-saved": {
+    kind: "prefs", fresh: true, path: "/settings", ready: PAUSABLE,
+    steps: () => [click('[data-row="schedule"] [data-action="pause"]'), waitFor("document.querySelector('.calendar.pause')"), click('[data-pause="twoWeeks"]'), mark("schedule", "saved"),
+      // The Pause pressed is hidden now, so focus is on Resume, the control that undoes it.
+      waitFor("document.activeElement?.dataset.action==='resume'"), pause(350)],
+  },
+  "settings-pause-ended": { kind: "settingsPauseEnded", path: "/settings", ready: `${SETTINGS}&&document.querySelector('[data-row=schedule] [data-note=on]:not([aria-hidden])')` },
   "settings-schedule-failed": {
     kind: "settingsTaskFailing", fresh: true, path: "/settings", ready: SETTINGS,
     steps: () => [click('[data-row="schedule"] [data-value="daily"]'), waitFor("document.querySelector('[data-row=schedule] .sheet-note[data-tone=error] [data-note=failed]:not([aria-hidden])')&&document.querySelector('[data-row=schedule] .save-mark[data-state=idle]')")],

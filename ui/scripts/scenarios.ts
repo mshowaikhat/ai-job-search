@@ -407,7 +407,7 @@ export function serveScenarios() {
 export const SHOT_KINDS = [
   "normal", "lastFailed", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
   "prefs", "prefsBare", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed",
-  "settingsNoAi", "settingsOff", "settingsPaused", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
+  "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
   "companies", "companiesNew", "companiesProblems", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
   "companiesNotFound", "companiesFailed", "companiesLarge",
   "trackerEmpty", "trackerFailed",
@@ -514,6 +514,8 @@ function prefsShots(normal: FixtureOptions): Partial<Record<ShotKind, FixtureOpt
     settingsNoAi: { ...wants, scoring: undefined },
     settingsOff: { ...wants, task: "absent", prefs: { ...WANTS, schedule: { ...SCHEDULE, enabled: false } } },
     settingsPaused: { ...wants, pausedForDays: 9 },
+    // A pause whose day has come: the file still holds it, and the scheduled checks run again.
+    settingsPauseEnded: { ...wants, pausedForDays: -1 },
     settingsTaskFailing: { ...wants, task: "failing" },
     // The AI the person chose has since been removed from this computer.
     settingsNotInstalled: { ...wants, missing: "claude" },
