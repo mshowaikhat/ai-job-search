@@ -5,14 +5,14 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { getTranslation, saveTranslation, type Job, type Store } from "./db/index.ts";
+import { finishScoreRun, getTranslation, saveTranslation, startScoreRun, type Job, type Store } from "./db/index.ts";
 import { batchRunnerFor, isInstalled, scoringProblem, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
-import { answerObject, Stop, type BatchRunner, type Lang, type ScoringProblem } from "./scoring/score.ts";
+import { answerObject, Stop, type BatchRunner, type Lang, type ScoringProblem, type Usage } from "./scoring/score.ts";
 import { isArabic } from "./text.ts";
 
-// Translates `text` into `to` and returns the translation. Injected everywhere, so tests use a fake and never call
-// a model.
-export type Translator = (input: { text: string; to: Lang }, choice: ScoringChoice) => Promise<string>;
+// Translates `text` into `to` and returns the translation, telling `spent` what the call used once it answers.
+// Injected everywhere, so tests use a fake and never call a model.
+export type Translator = (input: { text: string; to: Lang }, choice: ScoringChoice, spent?: (usage: Usage) => void) => Promise<string>;
 
 export type TranslateOutcome =
   // `from` says where the text came from: the posting itself (already in `lang`), the cache, or the model just now.
@@ -39,14 +39,21 @@ export async function translatePosting(store: Store, job: Job, lang: Lang, choic
   const cached = getTranslation(store, job.id, lang, sourceHash);
   if (cached !== null) return { outcome: "ok", lang, text: cached, from: "cache" };
   if (choice === null) return { outcome: "not_chosen" };
+  // Recorded as scoring records its calls, so the spend is in one place.
+  const runId = startScoreRun(store, { purpose: "translate", runtime: choice.runtime, model: choice.model, effort: choice.effort, lang, jobs: 1 });
+  const started = performance.now();
+  let usage: Usage | null = null;
   try {
-    const text = (await translate({ text: posting, to: lang }, choice)).trim();
+    const text = (await translate({ text: posting, to: lang }, choice, (u) => (usage = u))).trim();
     if (!text) throw new Error("the translation came back empty");
     saveTranslation(store, job.id, lang, sourceHash, text);
+    finishScoreRun(store, runId, { outcome: "ok", durationMs: Math.round(performance.now() - started), usage });
     return { outcome: "ok", lang, text, from: "model" };
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
-    return { outcome: "error", problem: err instanceof Stop ? err.problem : scoringProblem(error), error };
+    const problem = err instanceof Stop ? err.problem : scoringProblem(error);
+    finishScoreRun(store, runId, { outcome: "error", error: `${problem}: ${error}`, durationMs: Math.round(performance.now() - started), usage });
+    return { outcome: "error", problem, error };
   }
 }
 
@@ -64,10 +71,11 @@ export function liveTranslator(
   runner: (choice: ScoringChoice) => BatchRunner = (c) => batchRunnerFor(c.runtime),
   installed: (r: Runtime) => boolean = isInstalled,
 ): Translator {
-  return async ({ text, to }, choice) => {
+  return async ({ text, to }, choice, spent) => {
     if (!installed(choice.runtime)) throw new Error(`${choice.runtime} is not installed`);
     const system = PROMPT.replaceAll("$LANGUAGE", LANGUAGE[to]);
-    const { answer } = await runner(choice)({ system, input: JSON.stringify({ text }), schema: TRANSLATION_SCHEMA, model: choice.model, effort: choice.effort });
+    const { answer, usage } = await runner(choice)({ system, input: JSON.stringify({ text }), schema: TRANSLATION_SCHEMA, model: choice.model, effort: choice.effort });
+    spent?.(usage);
     const translation = answerObject(answer).translation;
     if (typeof translation !== "string") throw new Stop("parse", "the answer has no translation");
     return translation;

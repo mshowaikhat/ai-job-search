@@ -8,7 +8,7 @@ import { EMPLOYMENT_TYPES, type EmploymentType } from "./choices.ts";
 import { SKIP_REASONS, type SkipReason } from "./db/index.ts";
 import { employmentTypeOf } from "./filters.ts";
 import { batchRunnerFor, type ScoringChoice } from "./scoring/runtimes.ts";
-import { answerObject, Stop, type BatchRunner } from "./scoring/score.ts";
+import { answerObject, Stop, type BatchRunner, type Usage } from "./scoring/score.ts";
 import { roleKinds } from "./relevance.ts";
 import { containsPhrase, places, tokens } from "./text.ts";
 
@@ -149,8 +149,8 @@ export interface ProposeInput {
   existing: { phrase: string; state: RuleState }[];
 }
 // Proposes rules from skips. Injected everywhere, so tests use a fake and never call a model. Its answer is checked
-// by checkProposals before anything is stored.
-export type Proposer = (input: ProposeInput, choice: ScoringChoice) => Promise<unknown>;
+// by checkProposals before anything is stored. `spent` is told what the call used once it answers.
+export type Proposer = (input: ProposeInput, choice: ScoringChoice, spent?: (usage: Usage) => void) => Promise<unknown>;
 
 export interface Proposal {
   phrase: string;
@@ -231,8 +231,9 @@ export const proposalsSchema = () => ({
 // The proposer that runs the AI the user chose for scoring, through the same tool-free call scoring makes
 // (runtimes.ts): the instructions as the system prompt and the skips inline, with no tool, file or web search.
 export function liveProposer(runner: (choice: ScoringChoice) => BatchRunner = (c) => batchRunnerFor(c.runtime)): Proposer {
-  return async (input, choice) => {
-    const { answer } = await runner(choice)({ system: PROMPT, input: JSON.stringify(input), schema: proposalsSchema(), model: choice.model, effort: choice.effort });
+  return async (input, choice, spent) => {
+    const { answer, usage } = await runner(choice)({ system: PROMPT, input: JSON.stringify(input), schema: proposalsSchema(), model: choice.model, effort: choice.effort });
+    spent?.(usage);
     const rules = answerObject(answer).rules;
     if (!Array.isArray(rules)) throw new Stop("parse", "the answer has no rules list");
     return rules;

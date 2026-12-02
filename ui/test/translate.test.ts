@@ -5,7 +5,7 @@ import { writeFileSync } from "node:fs";
 import { fakeDeps, fixtureJob, fixtureWorkspace } from "../scripts/fixture_workspace.ts";
 import { createApi } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
-import { open, upsertJob } from "../server/db/index.ts";
+import { open, scoreRuns, upsertJob } from "../server/db/index.ts";
 import type { ScoringChoice } from "../server/scoring/runtimes.ts";
 import type { BatchCall, Lang } from "../server/scoring/score.ts";
 import { liveTranslator, postingLang, type TranslateOutcome, type Translator } from "../server/translate.ts";
@@ -51,6 +51,19 @@ test("a posting is translated into the UI language once, then served from the ca
   const again = await translateJob("ar");
   expect(again.body).toEqual({ outcome: "ok", lang: "ar", text: `[ar] ${ENGLISH}`, from: "cache" });
   expect(calls).toEqual([{ text: ENGLISH, to: "ar" }]);
+});
+
+test("a translation's tokens and cost are recorded with scoring's, under its own purpose; a cached one costs nothing", async () => {
+  const usage = { model: "opencode/free-model-2", costUsd: 0.0042, tokensIn: 900, tokensOut: 700 };
+  const translate: Translator = async ({ text, to }, _choice, spent) => (spent?.(usage), `[${to}] ${text}`);
+  const { store, translateJob } = setup(translate);
+  await translateJob("ar");
+  await translateJob("ar");
+  expect(scoreRuns(store)).toMatchObject([{ purpose: "translate", outcome: "ok", lang: "ar", jobs: 1, scored: null, model: usage.model, costUsd: 0.0042, tokensIn: 900, tokensOut: 700 }]);
+
+  const failing = setup(async () => Promise.reject(new Error("429: usage limit reached")));
+  await failing.translateJob("ar");
+  expect(scoreRuns(failing.store)).toMatchObject([{ purpose: "translate", outcome: "error", error: "limit: 429: usage limit reached" }]);
 });
 
 test("a posting already in the UI language comes back unchanged, with no model call and no AI chosen", async () => {

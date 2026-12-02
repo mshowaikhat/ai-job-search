@@ -9,7 +9,7 @@ import { createApi, type Status } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import {
   addProposals, addRule, getFilterResult, getScore, getStatus, inboxCount, inboxGroups, listRules, open, saveScores, scoringQueue, setStatus, skip, startScoreRun,
-  unreviewedSkips, updateRule, upsertJob, type JobInput, type SkipReason, type Store,
+  scoreRuns, unreviewedSkips, updateRule, upsertJob, type JobInput, type SkipReason, type Store,
 } from "../server/db/index.ts";
 import { checkProposals, matchedBy, matches, NUDGE_AFTER, type Proposal, type Proposer, type Rule } from "../server/less.ts";
 import { proposeRules, type ProposeOutcome } from "../server/run.ts";
@@ -286,6 +286,17 @@ test("a failed proposal stores nothing and leaves the skips unreviewed", async (
   expect(await proposeRules(store, CHOICE, async () => ({ not: "a list" }))).toEqual({ outcome: "error", error: "the proposer's answer is not a list" });
   expect(listRules(store)).toEqual([]);
   expect(unreviewedSkips(store)).toHaveLength(5);
+  expect(scoreRuns(store).map((r) => [r.purpose, r.outcome, r.outcome === "error" && r.error])).toEqual([
+    ["propose", "error", "failed: claude exited 1: no output"],
+    ["propose", "error", "failed: the proposer's answer is not a list"],
+  ]);
+});
+
+test("Suggest rules records its tokens and cost with scoring's, under its own purpose", async () => {
+  const { store } = skippedStore();
+  const usage = { model: "claude-haiku-4-5", costUsd: 0.0031, tokensIn: 1200, tokensOut: 300 };
+  await proposeRules(store, CHOICE, async (_input, _choice, spent) => (spent?.(usage), []));
+  expect(scoreRuns(store)).toMatchObject([{ purpose: "propose", outcome: "ok", jobs: 5, scored: null, model: usage.model, costUsd: 0.0031, tokensIn: 1200, tokensOut: 300 }]);
 });
 
 test("a job skipped again after it left `skipped` counts as unreviewed again", async () => {

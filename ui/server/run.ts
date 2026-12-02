@@ -4,7 +4,9 @@ import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { companyMatcher, isFollowed, loadCompanies, type Company, type CompanyList } from "./companies.ts";
-import { addProposals, companyJobs, getCompanySource, leftOutCompanies, listRules, open, scoringQueue, syncVerdicts, unreviewedSkips, type Store } from "./db/index.ts";
+import {
+  addProposals, companyJobs, finishScoreRun, getCompanySource, leftOutCompanies, listRules, open, scoringQueue, startScoreRun, syncVerdicts, unreviewedSkips, type Store,
+} from "./db/index.ts";
 import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
 import { discover, type DiscoverStart, type Discovery } from "./discover/discover.ts";
@@ -17,7 +19,7 @@ import type { Source } from "./refresh.ts";
 import { kept, searchRoles, titleGate, type Relevance } from "./relevance.ts";
 import { buildRubric } from "./scoring/rubric.ts";
 import { batchRunnerFor, isInstalled, postingGuard, scoringProblem, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
-import { autoScoring, scoreJobs, tallyOf, type Lang, type ScoreOptions, type ScoreReport } from "./scoring/score.ts";
+import { autoScoring, scoreJobs, Stop, tallyOf, type Lang, type ScoreOptions, type ScoreReport, type Usage } from "./scoring/score.ts";
 import { rankedEntries, shareWithRank, type RankResult } from "./scoring/shared.ts";
 import { DEFAULT_TIMEOUT_S, discoverSources, runSearch } from "./sources.ts";
 import { MAX_AGE_DAYS, seenCandidates, suggest, worthSuggesting, type Candidate, type SeenPosting, type Suggestion } from "./suggest.ts";
@@ -162,8 +164,15 @@ export async function proposeRules(store: Store, choice: ScoringChoice | null, p
   if (skips.length === 0) return { outcome: "nothing" };
   const rules = listRules(store);
   const existing = rules.map(({ phrase, state }) => ({ phrase, state }));
+  // Recorded as scoring records its calls, so the spend is in one place.
+  const runId = startScoreRun(store, { purpose: "propose", runtime: choice.runtime, model: choice.model, effort: choice.effort, lang: "en", jobs: skips.length });
+  const started = performance.now();
+  let usage: Usage | null = null;
+  let answered = false;
   try {
-    const checked = checkProposals(await propose({ skips, roles: [...roles], existing }, choice), skips, roles);
+    const checked = checkProposals(await propose({ skips, roles: [...roles], existing }, choice, (u) => (usage = u)), skips, roles);
+    finishScoreRun(store, runId, { outcome: "ok", durationMs: Math.round(performance.now() - started), usage });
+    answered = true;
     // One list: a proposal for a pattern the user already has a rule or a proposal for (the app's own included), or
     // dismissed, is not added again.
     const had = new Set(rules.map((r) => sameRuleKey(r.match)));
@@ -171,7 +180,10 @@ export async function proposeRules(store: Store, choice: ScoringChoice | null, p
     const repeats = checked.proposals.filter((p) => had.has(sameRuleKey(p.match))).map((p) => `"${p.phrase}": the same as a rule you have`);
     return { outcome: "ok", proposed: addProposals(store, proposals, skips.map((s) => s.jobId)), reviewed: skips.length, dropped: [...checked.dropped, ...repeats] };
   } catch (err) {
-    return { outcome: "error", error: err instanceof Error ? err.message : String(err) };
+    const error = err instanceof Error ? err.message : String(err);
+    const problem = err instanceof Stop ? err.problem : scoringProblem(error);
+    if (!answered) finishScoreRun(store, runId, { outcome: "error", error: `${problem}: ${error}`, durationMs: Math.round(performance.now() - started), usage });
+    return { outcome: "error", error };
   }
 }
 

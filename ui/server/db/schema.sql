@@ -240,8 +240,10 @@ CREATE TABLE IF NOT EXISTS duplicate_pairs (
   CHECK ((answer IS NULL) = (answered_at IS NULL))
 );
 
--- One AI scoring run, recorded before the AI starts so no run is silent.
--- outcome is NULL while the run is going, or when the process died mid-run.
+-- One AI call, recorded before the AI starts so no call is silent: a scoring batch, a posting's translation, or
+-- "Suggest rules" (purpose). Every call's tokens and cost are here, so the spend is in one place.
+-- outcome is NULL while the run is going, or when the process died mid-run. jobs is the jobs sent (the removals read,
+-- for "Suggest rules"); scored is the jobs scored, and NULL for the other purposes. lang is the language asked for.
 CREATE TABLE IF NOT EXISTS score_runs (
   id INTEGER PRIMARY KEY,
   runtime TEXT NOT NULL CHECK (runtime IN ('claude', 'opencode')),
@@ -260,6 +262,8 @@ CREATE TABLE IF NOT EXISTS score_runs (
   cost_usd REAL,
   tokens_in INTEGER,
   tokens_out INTEGER,
+  -- The columns below are added to an older file by db/index.ts (ADD_COLUMNS); keep the two lists alike.
+  purpose TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose')),
   CHECK ((outcome IS NULL) = (finished_at IS NULL)),
   CHECK ((outcome IS 'error') = (error IS NOT NULL))
 );

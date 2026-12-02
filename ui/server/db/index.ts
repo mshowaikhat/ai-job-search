@@ -90,6 +90,7 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["less_rules", "seen_at", "TEXT"],
   ["job_scores", "reasons_ar", "TEXT CHECK (json_valid(reasons_ar))"],
   ["job_scores", "gaps_ar", "TEXT CHECK (json_valid(gaps_ar))"],
+  ["score_runs", "purpose", "TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose'))"],
 ];
 
 function addColumns(db: Database): void {
@@ -1108,8 +1109,12 @@ export function setCompanySource(store: Store, company: string, { startUrl, meth
 }
 
 // AI scoring (ui/server/scoring/score.ts). A run row is written before the AI
-// starts and finished after, so every run is on record.
+// starts and finished after, so every run is on record. A translation and "Suggest rules" are recorded the same way,
+// under their own purpose, so every AI call's spend is in one table.
+export type AiPurpose = "score" | "translate" | "propose";
 export interface ScoreRunStart {
+  // "score" when left out.
+  purpose?: AiPurpose;
   runtime: Runtime;
   model: string;
   effort: string | null;
@@ -1117,20 +1122,22 @@ export interface ScoreRunStart {
   jobs: number;
 }
 export type ScoreRunEnd = { durationMs: number; usage: Usage | null } & (
-  | { outcome: "ok"; scored: number }
+  // `scored` only for a scoring run.
+  | { outcome: "ok"; scored?: number }
   | { outcome: "error"; error: string }
 );
 type ScoreRunCost = { durationMs: number; costUsd: number | null; tokensIn: number | null; tokensOut: number | null };
-export type ScoreRun = { id: number; startedAt: string; finishedAt: string | null } & ScoreRunStart & (
+type ScoreRunBase = { id: number; startedAt: string; finishedAt: string | null; purpose: AiPurpose } & Omit<ScoreRunStart, "purpose">;
+export type ScoreRun = ScoreRunBase & (
   | { outcome: null }
-  | ({ outcome: "ok"; scored: number } & ScoreRunCost)
+  | ({ outcome: "ok"; scored: number | null } & ScoreRunCost)
   | ({ outcome: "error"; error: string } & ScoreRunCost)
 );
 
 export function startScoreRun({ db }: Store, run: ScoreRunStart): number {
   return Number(
-    db.query("INSERT INTO score_runs (runtime, model, effort, lang, jobs, started_at) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(run.runtime, run.model, run.effort, run.lang, run.jobs, now()).lastInsertRowid,
+    db.query("INSERT INTO score_runs (purpose, runtime, model, effort, lang, jobs, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(run.purpose ?? "score", run.runtime, run.model, run.effort, run.lang, run.jobs, now()).lastInsertRowid,
   );
 }
 
@@ -1141,25 +1148,24 @@ export function finishScoreRun({ db }: Store, id: number, end: ScoreRunEnd): voi
     `UPDATE score_runs SET finished_at = ?, outcome = ?, error = ?, scored = ?, duration_ms = ?, cost_usd = ?, tokens_in = ?,
        tokens_out = ?, model = coalesce(?, model) WHERE id = ?`,
   ).run(
-    now(), end.outcome, end.outcome === "error" ? end.error : null, end.outcome === "ok" ? end.scored : null, end.durationMs,
+    now(), end.outcome, end.outcome === "error" ? end.error : null, end.outcome === "ok" ? (end.scored ?? null) : null, end.durationMs,
     u?.costUsd ?? null, u?.tokensIn ?? null, u?.tokensOut ?? null, u?.model ?? null, id,
   );
 }
 
 // Oldest first.
 export function scoreRuns({ db }: Store): ScoreRun[] {
-  type Row = ScoreRunStart & { id: number; startedAt: string; finishedAt: string | null; outcome: "ok" | "error" | null;
-    error: string | null; scored: number | null; durationMs: number | null } & Omit<ScoreRunCost, "durationMs">;
+  type Row = ScoreRunBase & { outcome: "ok" | "error" | null; error: string | null; scored: number | null; durationMs: number | null } & Omit<ScoreRunCost, "durationMs">;
   return db
     .query<Row, []>(
-      `SELECT id, runtime, model, effort, lang, jobs, started_at AS startedAt, finished_at AS finishedAt, outcome, error, scored,
+      `SELECT id, purpose, runtime, model, effort, lang, jobs, started_at AS startedAt, finished_at AS finishedAt, outcome, error, scored,
          duration_ms AS durationMs, cost_usd AS costUsd, tokens_in AS tokensIn, tokens_out AS tokensOut
        FROM score_runs ORDER BY id`,
     )
     .all()
     .map(({ outcome, error, scored, durationMs, costUsd, tokensIn, tokensOut, ...base }): ScoreRun => {
       const cost = { durationMs: durationMs!, costUsd, tokensIn, tokensOut };
-      if (outcome === "ok") return { ...base, ...cost, outcome, scored: scored! };
+      if (outcome === "ok") return { ...base, ...cost, outcome, scored };
       if (outcome === "error") return { ...base, ...cost, outcome, error: error ?? "" };
       return { ...base, outcome };
     });
