@@ -11,7 +11,7 @@ import { Icon } from "../ui/Icon.tsx";
 import { ActionMenu, type MenuAction } from "../ui/Menu.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
-import { asQuery, failureOf, inOrder, isLink, pendingFollows, PROBLEMS, relinkKey, rowState, summary, type Fix, type FollowTask, type RowState } from "./model.ts";
+import { asQuery, errorOf, failureOf, inOrder, isLink, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, summary, type Fix, type FollowTask, type RowState } from "./model.ts";
 
 export const rowOf = (name: string) => document.querySelector<HTMLElement>(`[data-company="${CSS.escape(name)}"]`);
 
@@ -203,12 +203,14 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
   };
   // What the problem means for the person: whether the company's jobs still arrive, and when it last worked.
   const cover =
-    state.kind === "problem" && PROBLEMS[state.problem].unread
+    state.kind === "problem" && (PROBLEMS[state.problem].unread || company.source.linkedin)
       ? [
           t(company.source.linkedin ? "companies.cover.linkedin" : "companies.cover.none"),
           ...(state.lastReachedAt ? [t("companies.cover.lastRead", { when: formatRelative(new Date(state.lastReachedAt), now, lang) })] : []),
         ].join(" ")
       : null;
+  const notes = readNotes(company);
+  const said = errorOf(company);
   return (
     <li className="co-row" data-company={company.name} data-state={state.kind} data-new={isNew ? "" : undefined} style={{ "--i": index } as CSSProperties}>
       <div className="co-main">
@@ -232,8 +234,18 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
         ) : null}
         <ActionMenu label={t("companies.menu.label", { name: company.name })} actions={menu} />
       </div>
+      {notes.length > 0 && state.kind !== "looking" && (
+        <div className="co-more" data-read="">
+          <p className="co-cover">{notes.map((n) => (n.n === undefined ? t(n.key, n.vars) : count(n.key, n.n, n.vars))).join(" ")}</p>
+        </div>
+      )}
       {state.kind === "problem" && (
         <div className="co-more">
+          {said && (
+            <p className="co-cover" data-said="">
+              {t("companies.read.said")} <bdi dir="auto" lang="en">{said}</bdi>
+            </p>
+          )}
           {cover && <p className="co-cover">{cover}</p>}
           <div className="co-fixes">{PROBLEMS[state.problem].fixes.map((f) => fix[f])}</div>
         </div>

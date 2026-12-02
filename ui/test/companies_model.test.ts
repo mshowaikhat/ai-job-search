@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../src/lib/api.ts";
 import {
-  asQuery, followKey, inOrder, pendingFollows, PROBLEMS, relinkKey, rowState, searchState, suggestionGroups, suggestionQuery, suggestionState, summary,
+  asQuery, errorOf, followKey, inOrder, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, searchState, suggestionGroups, suggestionQuery, suggestionState, summary,
 } from "../src/companies/model.ts";
 
 const AT = "2026-12-02T08:00:00.000Z";
@@ -57,6 +57,46 @@ describe("a company's row", () => {
 
   test("only a page that was read and listed nothing still counts as read", () => {
     expect(Object.entries(PROBLEMS).filter(([, p]) => !p.unread).map(([name]) => name)).toEqual(["found_none"]);
+  });
+});
+
+describe("what a row says of its last read", () => {
+  const read = (over: Partial<NonNullable<Followed["read"]>> = {}): Followed => ({
+    ...company("A", { state: "working", openJobs: 0, onBoard: 12, setAside: 12, checkedAt: AT }),
+    read: { via: "plain", why: "first", pages: 1, claimed: null, capped: null, ...over },
+  });
+
+  test("a read says how many jobs it listed, how many are for the person and how many were set aside", () => {
+    expect(readNotes(read())).toEqual([
+      { key: "companies.read.counts", n: 12, vars: { kept: 0, aside: 12 } },
+      { key: "companies.source.careers" },
+    ]);
+  });
+
+  test("a company not read yet says where it will be read from", () => {
+    expect(readNotes(company("A", { state: "unchecked" }))).toEqual([{ key: "companies.source.careersNew" }]);
+  });
+
+  test("a company with a problem says it in its own words, not here", () => {
+    expect(readNotes(company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: null, error: "HTTP 500" }))).toEqual([]);
+    expect(errorOf(company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: null, error: "HTTP 500" }))).toBe("HTTP 500");
+    expect(errorOf(company("A"))).toBeNull();
+  });
+
+  test("a read that needed a browser says why, and a plain one says nothing more", () => {
+    const keys = (over: Partial<NonNullable<Followed["read"]>>) => readNotes(read(over)).map((n) => n.key);
+    expect(keys({ via: "browser", why: "needs_js" })).toContain("companies.how.browser.needs_js");
+    expect(keys({ via: "browser", why: "refused" })).toContain("companies.how.browser.refused");
+    expect(keys({ via: "browser", why: "remembered" })).toContain("companies.how.browser.again");
+    expect(keys({ via: "window", why: "refused" })).toContain("companies.how.window");
+    expect(keys({ via: "reader", why: "first" })).toContain("companies.how.reader");
+    expect(keys({ via: "plain", why: "remembered" })).toEqual(["companies.read.counts", "companies.source.careers"]);
+  });
+
+  test("a list that may be longer than what was read says so", () => {
+    expect(readNotes(read({ capped: "partial", claimed: 25 })).at(-1)).toEqual({ key: "companies.cap.claimed", n: 25, vars: { read: 12 } });
+    expect(readNotes(read({ capped: "partial" })).at(-1)).toEqual({ key: "companies.cap.more" });
+    expect(readNotes(read({ capped: "round" })).at(-1)).toEqual({ key: "companies.cap.round", n: 12 });
   });
 });
 

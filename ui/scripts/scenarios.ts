@@ -473,7 +473,17 @@ export type ShotKind = (typeof SHOT_KINDS)[number];
 const WATCHING: FixtureOptions = {
   ...SCENARIO_FIXTURES.normal,
   linkedin: true,
-  history: { ...NORMAL_HISTORY.history, "Sample Health": [5, 4], "Riyadh Digital Payments": [7, 3] },
+  history: {
+    ...NORMAL_HISTORY.history,
+    "Example Co": [4, { fetched: 6, how: { reader: "greenhouse", start: "plain", remembered: false, steps: [] } }],
+    // A list that fills in with JavaScript, and says it holds more than the ten that were read.
+    "مثال للتقنية": [10, {
+      fetched: 10,
+      how: { start: "plain", remembered: false, steps: [{ rung: "plain", code: "empty" }, { rung: "headless", code: "found" }], pages: 1, claimed: 25, capped: "partial" },
+    }],
+    "Sample Health": [5, 4],
+    "Riyadh Digital Payments": [7, 3],
+  },
   suggestedHoursAgo: 3,
 };
 // Every way a careers page can fail: one that listed no jobs this time, one with no list of jobs, one read through its
