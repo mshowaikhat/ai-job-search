@@ -117,9 +117,11 @@ export type SuggestionState = { kind: "idle" } | { kind: "following" } | { kind:
 export function suggestionState(s: CompanySuggestion, tasks: readonly Task[], dismissed: ReadonlySet<string>): SuggestionState {
   const task = tasks.find((t): t is FollowTask => t.kind === "follow" && t.key === followKey(suggestionQuery(s)));
   if (!task) return { kind: "idle" };
-  // A follow that worked takes the company off the suggestions; until the new list arrives it reads as following.
-  if (task.finished === null || task.finished.ok) return { kind: "following" };
-  return dismissed.has(tagOf(task)) ? { kind: "idle" } : { kind: "failed", failure: failureOf(task.finished.code), task };
+  if (task.finished === null) return { kind: "following" };
+  // A follow that worked took the company off the suggestions. One listed again was unfollowed since (an Undo), so
+  // it can be followed again.
+  if (task.finished.ok || dismissed.has(tagOf(task))) return { kind: "idle" };
+  return { kind: "failed", failure: failureOf(task.finished.code), task };
 }
 
 // Suggestions in two parts: companies with open jobs in the roles the person looks for, and the rest.

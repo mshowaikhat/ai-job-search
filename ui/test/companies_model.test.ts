@@ -112,6 +112,12 @@ describe("following", () => {
     expect(suggestionState(suggestion("Untouched"), tasks, new Set())).toEqual({ kind: "idle" });
   });
 
+  test("a suggestion followed and then unfollowed can be followed again", () => {
+    const again = suggestion("Sample Bank");
+    const done = follow(suggestionQuery(again), { at: AT, ok: true, result: followed });
+    expect(suggestionState(again, [done], new Set())).toEqual({ kind: "idle" });
+  });
+
   test("a second press on the same company joins the first, whatever the case", () => {
     expect(followKey("Example CO")).toBe(followKey("example co"));
   });
