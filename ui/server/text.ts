@@ -142,6 +142,12 @@ export function places(text: string): ReadonlySet<string> {
   return found;
 }
 
+// How a city key from `places` is written for a person: "ras_tanura" as "Ras Tanura". Null for a region or "remote".
+export function cityLabel(place: string): string | null {
+  const names = CITIES[place]?.names;
+  return names ? names[0]!.replace(/\b\p{L}/gu, (c) => c.toUpperCase()) : null;
+}
+
 const isRegion = (place: string) => place in REGIONS;
 const isCity = (place: string) => place in CITIES;
 
