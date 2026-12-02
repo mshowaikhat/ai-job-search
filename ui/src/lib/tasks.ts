@@ -1,14 +1,19 @@
-// Background tasks as the Companies screen uses them: the list every screen shares, a start that shows at once, and
-// the failures a person has dismissed.
+// Background tasks, the one way every screen starts and reads them: the list they share, a start that shows at once,
+// and the failures a person has dismissed.
 import { useSyncExternalStore } from "react";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
-import { getTasks, startTask, TASKS_KEY, type Task, type TaskStart } from "../lib/api.ts";
-import { tagOf } from "./model.ts";
+import { getTasks, startTask, tagOf, TASKS_KEY, type Task, type TaskStart } from "./api.ts";
 
 const NONE: Task[] = [];
 
-export function useTasks(): Task[] {
-  return useQuery({ queryKey: TASKS_KEY, queryFn: getTasks }).data ?? NONE;
+// The list, or undefined until it has been read once. `enabled` false leaves it unread until the screen has something
+// to follow.
+export function useTaskList(enabled = true): Task[] | undefined {
+  return useQuery({ queryKey: TASKS_KEY, queryFn: getTasks, enabled }).data;
+}
+
+export function useTasks(enabled = true): Task[] {
+  return useTaskList(enabled) ?? NONE;
 }
 
 // Starts a task and puts it in the list at once, so its row shows before the first event. An event that already

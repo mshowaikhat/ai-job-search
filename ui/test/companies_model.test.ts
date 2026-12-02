@@ -1,9 +1,9 @@
 // The Companies screen's rules as a person meets them: what a company's row says, which way out a problem offers,
 // which companies come first, where a follow under way is shown, and what the suggestions panel shows.
 import { describe, expect, test } from "bun:test";
-import type { CompanySuggestion, Followed, RefreshRun, Task } from "../src/lib/api.ts";
+import { tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../src/lib/api.ts";
 import {
-  asQuery, followKey, inOrder, pendingFollows, PROBLEMS, relinkKey, rowState, searchState, suggestionGroups, suggestionQuery, suggestionState, summary, tagOf,
+  asQuery, followKey, inOrder, pendingFollows, PROBLEMS, relinkKey, rowState, searchState, suggestionGroups, suggestionQuery, suggestionState, summary,
 } from "../src/companies/model.ts";
 
 const AT = "2026-12-02T08:00:00.000Z";

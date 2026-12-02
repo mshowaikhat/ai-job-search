@@ -103,7 +103,7 @@ lays a change over the stored settings until its save answers, so a refetch in b
 `src/lib/nav.ts` move between screens without a reload and keep `?lang`, `?theme`, `?mode`.
 
 Work that takes longer than a moment is a background task (`POST /api/tasks`). `begin(client, start)` and
-`useTasks()` in `src/companies/tasks.ts` start one and read them all; show it in place from the task, not from
+`useTasks()` in `src/lib/tasks.ts` start one and read them all; show it in place from the task, not from
 local state, so it is still there when the person comes back to the screen. A failed task says what happened and
 what to do next, and stays until it is dismissed (`dismiss`, `useDismissed`). See `src/companies/model.ts`.
 
@@ -113,8 +113,3 @@ what to do next, and stays until it is dismissed (`dismiss`, `useDismissed`). Se
 window sizes, both themes, light and dark, English and Arabic, into `ui/.shots/`; see the flags at the top of
 `scripts/shots.ts`). Add your screen's states to `STATES` in `scripts/shots.ts` and its made-up data to
 `scripts/scenarios.ts`.
-
-## To replace a placeholder screen
-
-In `src/App.tsx`, render your screen for its id in place of `<Rebuilding>`; give it `status` if it needs the bar's
-data. Keep `<Frame scene>` so the margins and the scenery match the Inbox.

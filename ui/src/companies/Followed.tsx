@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { langOf } from "../inbox/List.tsx";
-import { ApiError, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../lib/api.ts";
+import { ApiError, tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../lib/api.ts";
 import { formatRelative } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { hrefFor, onLinkClick } from "../lib/nav.ts";
@@ -10,7 +10,7 @@ import { Icon } from "../ui/Icon.tsx";
 import { ActionMenu, type MenuAction } from "../ui/Menu.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
-import { asQuery, failureOf, inOrder, isLink, pendingFollows, PROBLEMS, relinkKey, rowState, summary, tagOf, type Fix, type FollowTask, type RowState } from "./model.ts";
+import { asQuery, failureOf, inOrder, isLink, pendingFollows, PROBLEMS, relinkKey, rowState, summary, type Fix, type FollowTask, type RowState } from "./model.ts";
 
 export const rowOf = (name: string) => document.querySelector<HTMLElement>(`[data-company="${CSS.escape(name)}"]`);
 

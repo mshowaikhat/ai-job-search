@@ -14,7 +14,7 @@ import { FollowedList, FollowedSkeleton, rowOf } from "./Followed.tsx";
 import { suggestionQuery } from "./model.ts";
 import { Relink } from "./Relink.tsx";
 import { Suggestions } from "./Suggestions.tsx";
-import { begin, dismiss, useDismissed, useTasks } from "./tasks.ts";
+import { begin, dismiss, useDismissed, useTasks } from "../lib/tasks.ts";
 
 const NO_SUGGESTIONS: CompanySuggestion[] = [];
 

@@ -1,6 +1,6 @@
 // The Companies screen's rules, free of React and the DOM so tests can hold them: what a followed company's row
 // says, which way out a problem offers, where a follow under way is shown, and how suggestions are grouped.
-import type { CompanySuggestion, Followed, RefreshRun, Task } from "../lib/api.ts";
+import { tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../lib/api.ts";
 import type { MessageKey } from "../messages/index.ts";
 
 type Health = Followed["health"];
@@ -91,9 +91,6 @@ export const followKey = (query: string) => `follow:${query.toLowerCase()}`;
 export const isLink = (task: FollowTask) => /^follow:https?:\/\//.test(task.key);
 // What a suggestion is followed by: its careers link when the search found one, else its name.
 export const suggestionQuery = (s: CompanySuggestion) => s.careersUrl ?? s.name;
-
-// A task this run of the server, told apart from the same id after a restart.
-export const tagOf = (task: Task) => `${task.id}:${task.startedAt}`;
 
 // Why a task ended badly, as the page words it. `files`: the companies file is broken. `not_found`: no careers page
 // was found for the name. Anything else is `stopped`.

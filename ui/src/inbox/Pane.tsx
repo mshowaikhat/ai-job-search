@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  getJob, getTasks, jobKey, startTask, TASKS_KEY, translateKey, translateTask, type InboxDetail, type InboxEntry, type ScoringQueue, type ScoringRun, type Status,
+  getJob, jobKey, translateKey, translateTask, type InboxDetail, type InboxEntry, type ScoringQueue, type ScoringRun, type Status,
 } from "../lib/api.ts";
 import { currencySymbol, formatDayAgo, formatLongDate, formatNumber, postedDay, type Lang } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
@@ -9,6 +9,7 @@ import { hrefFor, onLinkClick } from "../lib/nav.ts";
 import { useNow } from "../lib/now.ts";
 import { joinPlaces, placeName } from "../lib/places.ts";
 import { postingBlocks, textLang } from "../lib/posting.ts";
+import { begin, useTasks } from "../lib/tasks.ts";
 import { Button, TextLink } from "../ui/Button.tsx";
 import { FitMark } from "../ui/FitMark.tsx";
 import { Icon } from "../ui/Icon.tsx";
@@ -199,8 +200,9 @@ export function Posting({ job }: { job: InboxDetail }) {
   const other = text !== "" && textLang(text) !== lang;
   const [wanted, setWanted] = useState(false);
   const [failed, setFailed] = useState(false);
-  const tasks = useQuery({ queryKey: TASKS_KEY, queryFn: getTasks, enabled: wanted });
-  const task = wanted ? tasks.data?.find((x) => x.key === translateKey(job.id, lang) && x.kind === "translate") : undefined;
+  const client = useQueryClient();
+  const tasks = useTasks(wanted);
+  const task = wanted ? tasks.find((x) => x.key === translateKey(job.id, lang) && x.kind === "translate") : undefined;
   const result = task?.kind === "translate" && task.finished?.ok ? task.finished.result : null;
   const running = wanted && !failed && (!task || !task.finished);
   const broke = failed || (task?.finished ? !task.finished.ok : false) || result?.outcome === "error";
@@ -210,7 +212,7 @@ export function Posting({ job }: { job: InboxDetail }) {
     setWanted(true);
     setFailed(false);
     try {
-      await startTask(translateTask(job.id, lang));
+      await begin(client, translateTask(job.id, lang));
     } catch {
       setFailed(true);
     }

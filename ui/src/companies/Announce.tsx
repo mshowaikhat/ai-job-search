@@ -1,10 +1,10 @@
 import { useEffect, useRef } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { COMPANIES_KEY, getTasks, TASKS_KEY, unfollowCompany, type Task } from "../lib/api.ts";
+import { useQueryClient } from "@tanstack/react-query";
+import { COMPANIES_KEY, tagOf, unfollowCompany, type Task } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { navigate } from "../lib/nav.ts";
+import { useTaskList } from "../lib/tasks.ts";
 import { toast } from "../ui/Toast.tsx";
-import { tagOf } from "./model.ts";
 
 // Says when a follow or a search for companies ends, on whatever screen the person is by then: both run in the
 // background, the search for about two minutes. On the Companies screen the list itself shows a failure or new
@@ -12,7 +12,7 @@ import { tagOf } from "./model.ts";
 export function CompanyNews({ onCompanies }: { onCompanies: boolean }) {
   const { t, count } = useLang();
   const client = useQueryClient();
-  const tasks = useQuery({ queryKey: TASKS_KEY, queryFn: getTasks }).data;
+  const tasks = useTaskList();
   const told = useRef<Set<string> | null>(null);
 
   useEffect(() => {

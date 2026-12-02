@@ -5,11 +5,12 @@ import { useCallback, useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { asideReason } from "../inbox/model.ts";
 import {
-  ApiError, changeRule, getJobOptions, getTasks, jobOptionsKey, PREFERENCES_KEY, PROPOSE_KEY, PROPOSE_TASK, startTask, TASKS_KEY, type Effect,
+  ApiError, changeRule, getJobOptions, jobOptionsKey, PREFERENCES_KEY, PROPOSE_KEY, PROPOSE_TASK, type Effect,
   type JobOptions, type Option, type PreferencesView, type RuleView, type Status,
 } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { hrefFor, navigate, onLinkClick } from "../lib/nav.ts";
+import { begin, useTasks } from "../lib/tasks.ts";
 import { Button, IconButton } from "../ui/Button.tsx";
 import { Switch } from "../ui/Controls.tsx";
 import { Icon } from "../ui/Icon.tsx";
@@ -287,8 +288,9 @@ function Suggest({ skips, canSuggest, refresh }: { skips: number; canSuggest: bo
   const [failed, setFailed] = useState(false);
   // What it was asked about stays on the button while it works and after, so the button does not change under the pointer.
   const [about, setAbout] = useState(skips);
-  const tasks = useQuery({ queryKey: TASKS_KEY, queryFn: getTasks, enabled: asked });
-  const task = asked ? tasks.data?.find((x) => x.key === PROPOSE_KEY && x.kind === "propose") : undefined;
+  const client = useQueryClient();
+  const tasks = useTasks(asked);
+  const task = asked ? tasks.find((x) => x.key === PROPOSE_KEY && x.kind === "propose") : undefined;
   const end = task?.kind === "propose" ? task.finished : null;
   const outcome = end?.ok ? end.result : null;
   const running = asked && !failed && !end;
@@ -304,7 +306,7 @@ function Suggest({ skips, canSuggest, refresh }: { skips: number; canSuggest: bo
     setAsked(true);
     setFailed(false);
     try {
-      await startTask(PROPOSE_TASK);
+      await begin(client, PROPOSE_TASK);
     } catch {
       setFailed(true);
     }
