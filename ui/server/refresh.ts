@@ -6,6 +6,7 @@ import {
   sourceRuns, startRun, syncVerdicts, upsertJob, type JobInput, type RunCounts, type SourceRun, type Store,
 } from "./db/index.ts";
 import { likelyDuplicates } from "./dedup.ts";
+import type { ReadHow } from "./fetch/read.ts";
 import type { Preferences } from "./prefs.ts";
 
 // How far back a source is asked to look.
@@ -14,14 +15,17 @@ export interface Window {
 }
 
 // `warnings` name parts of the source that failed while the rest worked,
-// such as one company's board. `read` counts every posting the source read when it kept only some of them (a board
-// keeps the ones the title gate does not set aside); left out, it is the postings' count.
-export type SourceResult = { kind: "ok"; postings: JobInput[]; warnings?: string[]; read?: number } | { kind: "error"; message: string };
+// such as one company's board. `read` counts every posting the source read when it stored only some of them; left
+// out, it is the postings' count. `how` says how the source was read and why, for the run's record.
+export type SourceResult =
+  | { kind: "ok"; postings: JobInput[]; warnings?: string[]; read?: number; how?: ReadHow }
+  | { kind: "error"; message: string; how?: ReadHow };
 
 export interface Source {
   name: string;
   // How many searches one run makes (LinkedIn: one per role and place, and per company by name); 1 when left out.
-  searches?: number;
+  // A getter may answer later than the plan does: it is read again as the run starts, after the sources before it ran.
+  readonly searches?: number;
   // `onSearch` hears each search the run finishes, so a check's progress moves while one source runs long.
   run(window: Window, onSearch?: () => void): Promise<SourceResult>;
   // Looks for the source again after a run that needs attention. True when it
@@ -62,7 +66,9 @@ export function needsAttention(runs: readonly SourceRun[]): boolean {
 }
 
 // `likelyPairs` counts the pairs this run queued for the user; `silentMerges` the jobs it merged without asking.
-type Outcome = ({ outcome: "ok"; likelyPairs: number; silentMerges: number; warnings: string[] } & RunCounts) | { outcome: "error"; error: string };
+type Outcome =
+  | ({ outcome: "ok"; likelyPairs: number; silentMerges: number; warnings: string[]; how?: ReadHow } & RunCounts)
+  | { outcome: "error"; error: string; how?: ReadHow };
 export type RunReport = { source: string; window: Window; needsAttention: boolean; rediscovered: boolean } & Outcome;
 
 // Stores a source's postings, judges the new ones, merges the copies no one needs to be asked about, and queues the
@@ -94,10 +100,10 @@ function storePostings(store: Store, postings: readonly JobInput[], fetched: num
 async function fetchAndStore(store: Store, source: Source, window: Window, prefs: Preferences, onSearch?: () => void): Promise<Outcome> {
   try {
     const result = await source.run(window, onSearch);
-    if (result.kind === "error") return { outcome: "error", error: result.message };
+    if (result.kind === "error") return { outcome: "error", error: result.message, ...(result.how ? { how: result.how } : {}) };
     // One transaction: a posting that fails to store leaves no half-run behind.
     const stored = store.db.transaction(() => storePostings(store, result.postings, result.read ?? result.postings.length, prefs))();
-    return { outcome: "ok", warnings: result.warnings ?? [], ...stored };
+    return { outcome: "ok", warnings: result.warnings ?? [], ...stored, ...(result.how ? { how: result.how } : {}) };
   } catch (err) {
     return { outcome: "error", error: err instanceof Error ? err.message : String(err) };
   }

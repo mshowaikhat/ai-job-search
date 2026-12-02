@@ -179,7 +179,9 @@ CREATE TABLE IF NOT EXISTS source_runs (
   fetched INTEGER,
   new INTEGER,
   merged INTEGER,
-  hidden INTEGER
+  hidden INTEGER,
+  -- How the source was read and why: the rung that read a careers page and what led to it (fetch/read.ts ReadHow).
+  how TEXT CHECK (how IS NULL OR json_valid(how))
 );
 CREATE INDEX IF NOT EXISTS source_runs_source ON source_runs(source, id);
 
@@ -198,6 +200,8 @@ CREATE TABLE IF NOT EXISTS company_sources (
   url TEXT,
   found_at TEXT NOT NULL,
   trail TEXT NOT NULL CHECK (json_valid(trail)),
+  -- The rung of the blocked-page ladder that last held this company's job list; its next read starts there.
+  read_rung TEXT CHECK (read_rung IN ('plain', 'headless', 'visible')),
   CHECK ((kind = 'reader') = (board IS NOT NULL AND vendor IS NOT NULL)),
   CHECK ((kind = 'none') = (url IS NULL))
 );

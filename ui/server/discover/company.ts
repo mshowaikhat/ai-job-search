@@ -2,9 +2,10 @@
 // first time and remembers that in the DB; every refresh reads it that way,
 // and a refresh that needs attention runs discovery again from the start URL.
 import type { Company } from "../companies.ts";
-import { getCompanySource, setCompanySource, type CompanySource, type JobInput, type Store } from "../db/index.ts";
-import { jobAnchors } from "../fetch/detect.ts";
-import type { Outcome, RobotsOverride } from "../fetch/ladder.ts";
+import { getCompanySource, setCompanySource, setReadRung, type CompanySource, type JobInput, type Store } from "../db/index.ts";
+import type { ListRead } from "../fetch/list.ts";
+import type { Outcome, RobotsOverride, Rung } from "../fetch/ladder.ts";
+import type { ReadHow } from "../fetch/read.ts";
 import type { Source, SourceResult, Window } from "../refresh.ts";
 import type { SourceMethod } from "./ats.ts";
 import { nameDoubt, nextStep, sameMethod, type DiscoverStart, type Discovery, type TrailStep } from "./discover.ts";
@@ -14,8 +15,8 @@ export type CompanyDeps = {
   discover(start: DiscoverStart, robotsOverride: RobotsOverride | null): Promise<Discovery>;
   // Runs the ats-search CLI on the reader's careers URL.
   readReader(method: Extract<SourceMethod, { kind: "reader" }>, window: Window): Promise<SourceResult>;
-  // Renders a job list page through the ladder.
-  readList(url: string, robotsOverride: RobotsOverride | null): Promise<Outcome>;
+  // Reads a job list page by page through the ladder, starting at the rung that worked last time (null: the cheapest).
+  readList(url: string, robotsOverride: RobotsOverride | null, start: Rung | null): Promise<ListRead>;
 };
 
 export const sourceName = (company: string) => `company:${company}`;
@@ -39,23 +40,23 @@ export function blockOfTrail(trail: readonly TrailStep[]): Block | null {
   return step ? BLOCK[step.result as Blocking] : null;
 }
 
-function listPostings(source: string, company: string, out: Outcome): SourceResult {
+function listPostings(source: string, company: string, { outcome: out, anchors, how }: ListRead): SourceResult {
   switch (out.kind) {
     case "ok":
-      return {
-        kind: "ok",
-        postings: jobAnchors(out.html, out.finalUrl).map((a): JobInput => ({ source, url: a.url, title: a.title, company })),
-      };
+      return { kind: "ok", postings: anchors.map((a): JobInput => ({ source, url: a.url, title: a.title, company })), how };
     case "captcha":
-      return { kind: "error", message: `${BLOCK_ERROR.captcha}${out.url}; open it and solve it yourself` };
+      return { kind: "error", message: `${BLOCK_ERROR.captcha}${out.url}; open it and solve it yourself`, how };
     case "robots_disallowed":
-      return { kind: "error", message: `${BLOCK_ERROR.robots}${out.url}` };
+      return { kind: "error", message: `${BLOCK_ERROR.robots}${out.url}`, how };
     case "blocked":
-      return { kind: "error", message: `${BLOCK_ERROR.refused}${out.rung} rung (${out.reason}${out.status ? ` ${out.status}` : ""})` };
+      return { kind: "error", message: `${BLOCK_ERROR.refused}${out.rung} rung (${out.reason}${out.status ? ` ${out.status}` : ""})`, how };
     case "error":
-      return { kind: "error", message: out.message };
+      return { kind: "error", message: out.message, how };
   }
 }
+
+// What an ats-search reader's read says about how it was read: no page, no rung.
+const readerHow = (vendor: string): ReadHow => ({ reader: vendor, start: "plain", remembered: false, steps: [] });
 
 export function followedSource(store: Store, company: Pick<Company, "name" | "careersUrl" | "robotsOverride">, deps: CompanyDeps): Source {
   const name = sourceName(company.name);
@@ -74,17 +75,22 @@ export function followedSource(store: Store, company: Pick<Company, "name" | "ca
     return !previous || !sameMethod(previous, d.method);
   }
 
-  async function read({ method, trail }: CompanySource, window: Window): Promise<SourceResult> {
+  async function read({ method, trail, rung }: CompanySource, window: Window): Promise<SourceResult> {
     switch (method.kind) {
       case "reader": {
+        const how = readerHow(method.vendor);
         const result = await deps.readReader(method, window);
-        if (result.kind === "error") return result;
+        if (result.kind === "error") return { ...result, how };
         // One board: a board the CLI could not read is this source's error, not a warning.
-        if (result.postings.length === 0 && result.warnings?.length) return { kind: "error", message: result.warnings.join("; ") };
-        return { ...result, postings: result.postings.map((p) => ({ ...p, source: name, company: company.name })) };
+        if (result.postings.length === 0 && result.warnings?.length) return { kind: "error", message: result.warnings.join("; "), how };
+        return { ...result, how, postings: result.postings.map((p) => ({ ...p, source: name, company: company.name })) };
       }
-      case "list":
-        return listPostings(name, company.name, await deps.readList(method.url, company.robotsOverride));
+      case "list": {
+        const listed = await deps.readList(method.url, company.robotsOverride, rung);
+        // The rung that held the list is where the next read starts.
+        if (listed.found && listed.found !== rung) setReadRung(store, company.name, listed.found);
+        return listPostings(name, company.name, listed);
+      }
       case "none":
         return { kind: "error", message: nextStep(company.name, { method, trail }) };
     }

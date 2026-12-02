@@ -10,7 +10,8 @@ import {
 import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
 import { discover, type DiscoverStart, type Discovery } from "./discover/discover.ts";
-import { climb, systemRunner, type ClimbOptions, type Runner } from "./fetch/ladder.ts";
+import { systemRunner, type ClimbOptions, type Runner } from "./fetch/ladder.ts";
+import { readList } from "./fetch/list.ts";
 import { sameRuleKey } from "./learn.ts";
 import { checkProposals, type Proposer, type Rule } from "./less.ts";
 import { LINKEDIN, linkedinSource } from "./linkedin.ts";
@@ -53,7 +54,7 @@ export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, 
   const deps: CompanyDeps = {
     discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: "discover", robotsOverride: robotsOverride ?? undefined }),
     readReader: (method) => runSearch("ats-search", atsCli(ws.repo), ["--company", method.url, "-q", "", "--with-description"], ws.repo, timeoutS),
-    readList: (url, robotsOverride) => climb(url, { ...ladder, robotsOverride: robotsOverride ?? undefined }),
+    readList: (url, robotsOverride, start) => readList(url, { ...ladder, robotsOverride: robotsOverride ?? undefined, start }),
   };
   const byName = followed.filter((c) => getCompanySource(store, c.name)?.method.kind !== "reader");
   // The followed companies' boards first: each takes seconds, while LinkedIn's sweep takes a minute or two, so a

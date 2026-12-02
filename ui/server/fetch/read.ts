@@ -1,0 +1,124 @@
+// Which rung of the ladder reads a page, decided in one place. The cheap rung goes first (a plain fetch), and a page
+// that loads but lacks what the reader came for (a job list, a posting) fills in with JavaScript, so the next rung
+// opens it in the headless browser. Every rung's outcome is recorded as a reason, so the source run
+// can say what was tried and why it climbed. The rung that worked is handed back, for the caller to remember: the
+// next read of the same company starts there.
+import { attempt, robotsOnce, RUNG_ORDER, type Outcome, type RobotsOverride, type Rung, type Runner } from "./ladder.ts";
+
+// What happened on one rung.
+//   found       the page held what the reader came for.
+//   empty       the page loaded here without it. On a plain fetch that means the page fills in with JavaScript.
+//   blocked     the site refused this rung (a status, a firewall page, an empty shell).
+//   failed      this rung could not load the page.
+//   captcha     a human check: the climb ends and the page goes to the person.
+//   robots      robots.txt asks tools to stay out of a browser rung: the climb ends.
+//   not_allowed the climb would go on to the visible window, and the person has not allowed one.
+export const STEP_CODES = ["found", "empty", "blocked", "failed", "captcha", "robots", "not_allowed"] as const;
+export type StepCode = (typeof STEP_CODES)[number];
+export type RungStep = { rung: Rung; code: StepCode; detail?: string };
+
+// How a page was read: the rung the climb began on (and whether that was the rung that worked last time) and each
+// rung's outcome after it. `pages` and `claimed` come from reading a list page by page (list.ts).
+export type ReadHow = {
+  // Set when an ats-search reader read the board and no page was opened: the vendor it reads.
+  reader?: string;
+  start: Rung;
+  remembered: boolean;
+  steps: RungStep[];
+  pages?: number;
+  // The total the page itself states ("We found 25 jobs"), when it states one.
+  claimed?: number | null;
+  // Why the list may be longer than what was read: the page says it lists more, or the page budget ran out (`partial`);
+  // or it listed a round number of jobs with no stated total (`round`).
+  capped?: "partial" | "round" | null;
+};
+
+export type ReadOptions = {
+  runner: Runner;
+  // The highest rung the person allows.
+  maxRung: Rung;
+  profileDir?: string;
+  sessionPrefix?: string;
+  robotsOverride?: RobotsOverride;
+  // The rung that worked last time for this page's company; the climb begins there.
+  start?: Rung | null;
+  // Whether a loaded page holds what the reader came for.
+  worth: (page: { html: string; finalUrl: string }) => boolean;
+};
+
+export type PageRead = {
+  outcome: Outcome;
+  // The rung that held what was wanted; null when none did.
+  found: Rung | null;
+  how: ReadHow;
+};
+
+type Ok = Extract<Outcome, { kind: "ok" }>;
+
+// The rungs the person allows, the remembered one first and then the rest from the cheapest up. The remembered rung is
+// tried first because the page needed it before; when it fails the cheaper rungs get their turn.
+export function rungOrder(maxRung: Rung, start: Rung | null | undefined): Rung[] {
+  const allowed = RUNG_ORDER.slice(0, RUNG_ORDER.indexOf(maxRung) + 1);
+  return start && allowed.includes(start) ? [start, ...allowed.filter((r) => r !== start)] : [...allowed];
+}
+
+export async function readPage(url: string, opts: ReadOptions): Promise<PageRead> {
+  const ctx = {
+    runner: opts.runner,
+    profileDir: opts.profileDir,
+    sessionPrefix: opts.sessionPrefix,
+    robots: robotsOnce(url, opts.runner),
+    robotsOverride: opts.robotsOverride,
+  };
+  const order = rungOrder(opts.maxRung, opts.start);
+  const how: ReadHow = { start: order[0]!, remembered: !!opts.start && order[0] === opts.start, steps: [] };
+  // The page that loaded but held nothing wanted: kept, so a list that is empty reads as empty, not as an error.
+  let loaded: Ok | undefined;
+  let last: Outcome | undefined;
+  for (const rung of order) {
+    const out = await attempt(rung, url, ctx);
+    last = out;
+    if (out.kind === "ok") {
+      if (opts.worth(out)) {
+        how.steps.push({ rung, code: "found" });
+        return { outcome: out, found: rung, how };
+      }
+      how.steps.push({ rung, code: "empty" });
+      loaded ??= out;
+      continue;
+    }
+    if (out.kind === "captcha") {
+      how.steps.push({ rung, code: "captcha", detail: out.url });
+      return { outcome: out, found: null, how };
+    }
+    if (out.kind === "robots_disallowed") {
+      how.steps.push({ rung, code: "robots", detail: out.reason });
+      return { outcome: out, found: null, how };
+    }
+    how.steps.push({ rung, code: out.kind === "blocked" ? "blocked" : "failed", detail: out.kind === "blocked" ? `${out.reason}${out.status ? ` ${out.status}` : ""}` : out.message });
+  }
+  if (opts.maxRung !== "visible") how.steps.push({ rung: "visible", code: "not_allowed" });
+  return { outcome: loaded ?? last!, found: null, how };
+}
+
+// Why the page was read the way it was, in the few words the Companies screen has: through which kind of rung, and what
+// led there. Null when no rung held what was wanted.
+//   first      the first rung tried did it (the plain fetch, or the one that worked last time)
+//   remembered the rung that worked last time did it again
+//   needs_js   an earlier plain fetch loaded the page without the content, so it was opened in a browser
+//   refused    an earlier rung was refused or failed
+export type Via = "reader" | "plain" | "browser" | "window";
+export type ViaWhy = "first" | "remembered" | "needs_js" | "refused";
+export function howOf(how: ReadHow): { via: Via; why: ViaWhy } | null {
+  if (how.reader) return { via: "reader", why: "first" };
+  const at = how.steps.findIndex((s) => s.code === "found");
+  if (at < 0) return null;
+  const rung = how.steps[at]!.rung;
+  const via: Via = rung === "plain" ? "plain" : rung === "headless" ? "browser" : "window";
+  const before = how.steps.slice(0, at);
+  const why: ViaWhy =
+    before.length === 0 ? (how.remembered ? "remembered" : "first")
+    : before.some((s) => s.rung === "plain" && s.code === "empty") ? "needs_js"
+    : "refused";
+  return { via, why };
+}

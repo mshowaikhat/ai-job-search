@@ -15,6 +15,8 @@ import { closingDate } from "../closing.ts";
 import { programOf, titleGate, type ProgramKind, type Tier, type Why, type WhyCode } from "../relevance.ts";
 import { workModeOf } from "../text.ts";
 import type { Method } from "../discover/ats.ts";
+import type { Rung } from "../fetch/ladder.ts";
+import type { ReadHow } from "../fetch/read.ts";
 import type { TrailStep } from "../discover/discover.ts";
 import type { SeenPosting } from "../suggest.ts";
 import type { Runtime } from "../scoring/runtimes.ts";
@@ -90,6 +92,8 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["less_rules", "seen_at", "TEXT"],
   ["job_scores", "reasons_ar", "TEXT CHECK (json_valid(reasons_ar))"],
   ["job_scores", "gaps_ar", "TEXT CHECK (json_valid(gaps_ar))"],
+  ["source_runs", "how", "TEXT CHECK (how IS NULL OR json_valid(how))"],
+  ["company_sources", "read_rung", "TEXT CHECK (read_rung IN ('plain', 'headless', 'visible'))"],
   ["score_runs", "purpose", "TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose'))"],
 ];
 
@@ -143,6 +147,8 @@ export interface JobInput {
   employmentType?: EmploymentType | null;
   // The posting text, when the source's list carries it.
   description?: string | null;
+  // Where that text came from: "list" when absent, "page" for the job's own page.
+  descriptionSource?: Exclude<DescriptionSource, "detail">;
   // The certain key built from the vendor's own job id, for a source that has one.
   vendorKey?: string | null;
   // The id the source's `detail` command takes, for a source that has one.
@@ -206,7 +212,7 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
         job.company ? companyId(store, job.company) : null, job.title, job.location ?? null,
         job.remote == null ? null : job.remote ? 1 : 0, job.postedAt ?? null,
         job.salaryText ?? null, job.salaryMin ?? null, job.salaryMax ?? null, job.salaryCurrency ?? null,
-        job.salaryPeriod ?? null, job.employmentType ?? null, text, text ? "list" : null, text ? at : null,
+        job.salaryPeriod ?? null, job.employmentType ?? null, text, text ? (job.descriptionSource ?? "list") : null, text ? at : null,
         job.portalId ?? null, workModeOf({ remote: job.remote, location: job.location ?? null, title: job.title }), at, at,
       );
     if (inserted.changes === 0) {
@@ -587,7 +593,8 @@ export interface RunCounts {
   merged: number;
   hidden: number;
 }
-export type RunOutcome = ({ outcome: "ok" } & RunCounts) | { outcome: "error"; error: string };
+// `how` says how the source was read and why (fetch/read.ts); a source with nothing to say about it leaves it out.
+export type RunOutcome = ({ outcome: "ok" } & RunCounts & { how?: ReadHow }) | { outcome: "error"; error: string; how?: ReadHow };
 // `outcome: null` is a run that never finished: the process died mid-run.
 export type SourceRun = { id: number; source: string; startedAt: string } & (RunOutcome | { outcome: null });
 
@@ -597,8 +604,8 @@ export function startRun({ db }: Store, source: string): number {
 
 export function finishRun({ db }: Store, id: number, run: RunOutcome): void {
   const counts = run.outcome === "ok" ? [run.fetched, run.new, run.merged, run.hidden] : [null, null, null, null];
-  db.query("UPDATE source_runs SET finished_at = ?, outcome = ?, error = ?, fetched = ?, new = ?, merged = ?, hidden = ? WHERE id = ?")
-    .run(now(), run.outcome, run.outcome === "error" ? run.error : null, ...counts, id);
+  db.query("UPDATE source_runs SET finished_at = ?, outcome = ?, error = ?, fetched = ?, new = ?, merged = ?, hidden = ?, how = ? WHERE id = ?")
+    .run(now(), run.outcome, run.outcome === "error" ? run.error : null, ...counts, run.how ? JSON.stringify(run.how) : null, id);
 }
 
 // A job as the Inbox lists it. `fresh` is a job its source's latest finished read found (or one still reading);
@@ -1041,17 +1048,17 @@ export function lastCheck({ db }: Store, before = "9999"): { at: string; ok: boo
 
 // Oldest first.
 export function sourceRuns({ db }: Store, source: string): SourceRun[] {
-  type Row = { id: number; source: string; startedAt: string; outcome: "ok" | "error" | null; error: string | null } & {
+  type Row = { id: number; source: string; startedAt: string; outcome: "ok" | "error" | null; error: string | null; how: string | null } & {
     [K in keyof RunCounts]: number | null;
   };
   return db
     .query<Row, [string]>(
-      `SELECT id, source, started_at AS startedAt, outcome, error, fetched, new, merged, hidden
+      `SELECT id, source, started_at AS startedAt, outcome, error, fetched, new, merged, hidden, how
        FROM source_runs WHERE source = ? ORDER BY id`,
     )
     .all(source)
-    .map(({ id, source, startedAt, outcome, error, fetched, new: added, merged, hidden }): SourceRun => {
-      const base = { id, source, startedAt };
+    .map(({ id, source, startedAt, outcome, error, fetched, new: added, merged, hidden, how }): SourceRun => {
+      const base = { id, source, startedAt, ...(how ? { how: JSON.parse(how) as ReadHow } : {}) };
       if (outcome === "ok") return { ...base, outcome, fetched: fetched!, new: added!, merged: merged!, hidden: hidden! };
       if (outcome === "error") return { ...base, outcome, error: error ?? "" };
       return { ...base, outcome };
@@ -1076,13 +1083,14 @@ export function renameCompanyData({ db }: Store, company: { from: string; to: st
   })();
 }
 
-export type CompanySource = { startUrl: string; method: Method; foundAt: string; trail: TrailStep[] };
+// `rung` is the rung of the ladder that last held the company's job list: the next read starts there.
+export type CompanySource = { startUrl: string; method: Method; foundAt: string; trail: TrailStep[]; rung: Rung | null };
 
 export function getCompanySource({ db }: Store, company: string): CompanySource | null {
-  type Row = { startUrl: string; kind: Method["kind"]; vendor: string | null; board: string | null; url: string | null; foundAt: string; trail: string };
+  type Row = { startUrl: string; kind: Method["kind"]; vendor: string | null; board: string | null; url: string | null; foundAt: string; trail: string; rung: Rung | null };
   const row = db
     .query<Row, [string]>(
-      `SELECT s.start_url AS startUrl, s.kind, s.vendor, s.board, s.url, s.found_at AS foundAt, s.trail
+      `SELECT s.start_url AS startUrl, s.kind, s.vendor, s.board, s.url, s.found_at AS foundAt, s.trail, s.read_rung AS rung
        FROM company_sources s JOIN companies c ON c.id = s.company_id WHERE c.name = ?`,
     )
     .get(company);
@@ -1092,10 +1100,15 @@ export function getCompanySource({ db }: Store, company: string): CompanySource 
     row.kind === "reader" ? { kind: "reader", vendor: row.vendor!, board: row.board!, url: row.url! }
     : row.kind === "list" ? { kind: "list", url: row.url!, vendor: row.vendor }
     : { kind: "none" };
-  return { startUrl: row.startUrl, method, foundAt: row.foundAt, trail: JSON.parse(row.trail) as TrailStep[] };
+  return { startUrl: row.startUrl, method, foundAt: row.foundAt, trail: JSON.parse(row.trail) as TrailStep[], rung: row.rung };
 }
 
-export function setCompanySource(store: Store, company: string, { startUrl, method, trail }: Omit<CompanySource, "foundAt">): void {
+// Remembers the rung that held a company's job list. Does nothing for a company discovery has not stored yet.
+export function setReadRung({ db }: Store, company: string, rung: Rung): void {
+  db.query("UPDATE company_sources SET read_rung = ? WHERE company_id = (SELECT id FROM companies WHERE name = ?)").run(rung, company);
+}
+
+export function setCompanySource(store: Store, company: string, { startUrl, method, trail }: Omit<CompanySource, "foundAt" | "rung">): void {
   const vendor = method.kind === "none" ? null : method.vendor;
   const board = method.kind === "reader" ? method.board : null;
   const url = method.kind === "none" ? null : method.url;

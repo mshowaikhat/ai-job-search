@@ -18,6 +18,7 @@ import { tallyOf } from "../server/scoring/score.ts";
 import type { Source } from "../server/refresh.ts";
 import { score } from "../server/run.ts";
 import type { Workspace } from "../server/workspace.ts";
+import { listRead } from "./fake_web.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -387,7 +388,7 @@ test("a careers page that turns the app away is blocked, with why, and a page th
         ? { method: { kind: "none" }, trail: [{ url: start.url, depth: 0, result: "robots_disallowed" }] }
         : fakeDiscover(start, { maxRung: "headless", browseExtension: false }),
     readReader: async () => ({ kind: "ok", postings: [] }),
-    readList: async (url) => answers[url]!,
+    readList: async (url) => listRead(answers[url]!),
   };
   // The real reader of a followed company, as a check runs it.
   const { app, json } = setup(
