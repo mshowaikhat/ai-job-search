@@ -44,46 +44,82 @@ export function isArabic(text: string): boolean {
   return arabic * 2 > letters;
 }
 
-// Canonical city -> how postings write it. Lets "Riyadh" match "الرياض".
-const CITIES: Record<string, readonly string[]> = {
-  riyadh: ["riyadh", "الرياض"],
-  jeddah: ["jeddah", "jiddah", "jedda", "جدة"],
-  dammam: ["dammam", "الدمام"],
-  khobar: ["khobar", "الخبر"],
-  dhahran: ["dhahran", "الظهران"],
-  jubail: ["jubail", "الجبيل"],
-  qatif: ["qatif", "القطيف"],
-  ras_tanura: ["ras tanura", "راس تنوره"],
-  ras_al_khair: ["ras al khair", "ras al-khair", "راس الخير"],
-  hofuf: ["hofuf", "al ahsa", "al hasa", "الاحساء", "الهفوف"],
-  makkah: ["makkah", "mecca", "مكة"],
-  madinah: ["madinah", "medina", "المدينة المنورة"],
-  neom: ["neom", "نيوم"],
-  kaec: ["king abdullah economic city", "kaec", "مدينة الملك عبدالله الاقتصادية"],
-  taif: ["taif", "الطائف"],
-  yanbu: ["yanbu", "ينبع"],
-  tabuk: ["tabuk", "تبوك"],
-  abha: ["abha", "ابها"],
-  khamis_mushait: ["khamis mushait", "خميس مشيط"],
-  najran: ["najran", "نجران"],
-  jazan: ["jazan", "jizan", "gizan", "جازان", "جيزان"],
-  hail: ["hail", "ha'il", "حائل"],
-  buraydah: ["buraydah", "buraidah", "بريدة"],
+// Canonical city -> how postings write it, and its name on an Arabic page. Lets "Riyadh" match "الرياض", and shows it
+// as "الرياض".
+const CITIES: Record<string, { names: readonly string[]; ar: string }> = {
+  riyadh: { names: ["riyadh", "الرياض"], ar: "الرياض" },
+  jeddah: { names: ["jeddah", "jiddah", "jedda", "جدة"], ar: "جدة" },
+  dammam: { names: ["dammam", "الدمام"], ar: "الدمام" },
+  khobar: { names: ["khobar", "الخبر"], ar: "الخبر" },
+  dhahran: { names: ["dhahran", "الظهران"], ar: "الظهران" },
+  jubail: { names: ["jubail", "الجبيل"], ar: "الجبيل" },
+  qatif: { names: ["qatif", "القطيف"], ar: "القطيف" },
+  ras_tanura: { names: ["ras tanura", "راس تنوره"], ar: "رأس تنورة" },
+  ras_al_khair: { names: ["ras al khair", "ras al-khair", "راس الخير"], ar: "رأس الخير" },
+  hofuf: { names: ["hofuf", "al ahsa", "al hasa", "الاحساء", "الهفوف"], ar: "الأحساء" },
+  makkah: { names: ["makkah", "mecca", "مكة"], ar: "مكة المكرمة" },
+  madinah: { names: ["madinah", "medina", "المدينة المنورة"], ar: "المدينة المنورة" },
+  neom: { names: ["neom", "نيوم"], ar: "نيوم" },
+  kaec: { names: ["king abdullah economic city", "kaec", "مدينة الملك عبدالله الاقتصادية"], ar: "مدينة الملك عبدالله الاقتصادية" },
+  taif: { names: ["taif", "الطائف"], ar: "الطائف" },
+  yanbu: { names: ["yanbu", "ينبع"], ar: "ينبع" },
+  tabuk: { names: ["tabuk", "تبوك"], ar: "تبوك" },
+  abha: { names: ["abha", "ابها"], ar: "أبها" },
+  khamis_mushait: { names: ["khamis mushait", "خميس مشيط"], ar: "خميس مشيط" },
+  najran: { names: ["najran", "نجران"], ar: "نجران" },
+  jazan: { names: ["jazan", "jizan", "gizan", "جازان", "جيزان"], ar: "جازان" },
+  hail: { names: ["hail", "ha'il", "حائل"], ar: "حائل" },
+  buraydah: { names: ["buraydah", "buraidah", "بريدة"], ar: "بريدة" },
+  kharj: { names: ["kharj", "الخرج"], ar: "الخرج" },
 };
 
-// Canonical region -> how postings write it, and the cities in it. LinkedIn writes "Al Khobar, Eastern, Saudi Arabia"
-// and "Eastern Region"; a user writes "Eastern Province" or "المنطقة الشرقية".
-const REGIONS: Record<string, { names: readonly string[]; cities: readonly string[] }> = {
+// Canonical region -> how postings write it, its name on an Arabic page, and the cities in it. LinkedIn writes
+// "Al Khobar, Eastern, Saudi Arabia" and "Eastern Region"; a user writes "Eastern Province" or "المنطقة الشرقية".
+const REGIONS: Record<string, { names: readonly string[]; ar: string; cities: readonly string[] }> = {
   eastern_province: {
     names: ["eastern province", "eastern region", "eastern saudi arabia", "المنطقه الشرقيه", "الشرقيه"],
+    ar: "المنطقة الشرقية",
     cities: ["dammam", "khobar", "dhahran", "jubail", "qatif", "ras_tanura", "ras_al_khair", "hofuf"],
   },
-  riyadh_region: { names: ["riyadh region", "riyadh province", "منطقه الرياض"], cities: ["riyadh"] },
-  makkah_region: { names: ["makkah region", "makkah province", "mecca region", "منطقه مكه المكرمه"], cities: ["jeddah", "makkah", "kaec", "taif"] },
-  madinah_region: { names: ["madinah region", "madinah province", "منطقه المدينه المنوره"], cities: ["madinah", "yanbu"] },
-  tabuk_region: { names: ["tabuk region", "tabuk province", "منطقه تبوك"], cities: ["neom", "tabuk"] },
-  asir_region: { names: ["asir region", "asir province", "aseer", "منطقه عسير"], cities: ["abha", "khamis_mushait"] },
+  riyadh_region: { names: ["riyadh region", "riyadh province", "منطقه الرياض"], ar: "منطقة الرياض", cities: ["riyadh", "kharj"] },
+  makkah_region: { names: ["makkah region", "makkah province", "mecca region", "منطقه مكه المكرمه"], ar: "منطقة مكة المكرمة", cities: ["jeddah", "makkah", "kaec", "taif"] },
+  madinah_region: { names: ["madinah region", "madinah province", "منطقه المدينه المنوره"], ar: "منطقة المدينة المنورة", cities: ["madinah", "yanbu"] },
+  tabuk_region: { names: ["tabuk region", "tabuk province", "منطقه تبوك"], ar: "منطقة تبوك", cities: ["neom", "tabuk"] },
+  asir_region: { names: ["asir region", "asir province", "aseer", "منطقه عسير"], ar: "منطقة عسير", cities: ["abha", "khamis_mushait"] },
+  qassim_region: { names: ["qassim", "qassim region", "qassim province", "القصيم", "منطقه القصيم"], ar: "القصيم", cities: ["buraydah"] },
 };
+
+// Gulf places outside Saudi Arabia, and the countries: only ever shown in Arabic, never matched as a place a user
+// allows (every city and region above is Saudi, and inSaudiArabia relies on that).
+const SHOWN_ONLY: readonly { names: readonly string[]; ar: string }[] = [
+  { names: ["saudi arabia", "kingdom of saudi arabia", "ksa", "saudi"], ar: "السعودية" },
+  { names: ["united arab emirates", "uae"], ar: "الإمارات" },
+  { names: ["dubai"], ar: "دبي" },
+  { names: ["abu dhabi"], ar: "أبوظبي" },
+  { names: ["sharjah"], ar: "الشارقة" },
+  { names: ["qatar"], ar: "قطر" },
+  { names: ["doha"], ar: "الدوحة" },
+  { names: ["kuwait"], ar: "الكويت" },
+  { names: ["kuwait city"], ar: "مدينة الكويت" },
+  { names: ["bahrain"], ar: "البحرين" },
+  { names: ["manama"], ar: "المنامة" },
+  { names: ["oman"], ar: "عُمان" },
+  { names: ["muscat"], ar: "مسقط" },
+];
+
+// A place name's words -> its Arabic name, built once from the tables above. A leading "Al" is optional
+// ("Al Khobar", "Al-Jubail").
+let arabicNames: Map<string, string> | null = null;
+const placeKey = (text: string) => nameKey(text).replace(/^al /, "");
+
+// The Arabic name of a known Saudi or Gulf city, region or country, when `text` is that place and nothing more; null
+// for anything else ("Olaya Street", "Berlin", "Riyadh Office").
+export function arabicPlace(text: string): string | null {
+  arabicNames ??= new Map(
+    [...Object.values(CITIES), ...Object.values(REGIONS), ...SHOWN_ONLY].flatMap(({ names, ar }) => [...names, ar].map((n) => [placeKey(n), ar] as const)),
+  );
+  return arabicNames.get(placeKey(text)) ?? null;
+}
 
 const REMOTE = ["remote", "work from home", "عن بعد", "من المنزل"];
 
@@ -98,7 +134,7 @@ export function places(text: string): ReadonlySet<string> {
   const kept = named.get(text);
   if (kept) return kept;
   const found = new Set<string>();
-  for (const [city, names] of Object.entries(CITIES)) if (names.some((name) => containsPhrase(text, name))) found.add(city);
+  for (const [city, { names }] of Object.entries(CITIES)) if (names.some((name) => containsPhrase(text, name))) found.add(city);
   for (const [region, { names }] of Object.entries(REGIONS)) if (names.some((name) => containsPhrase(text, name))) found.add(region);
   if (REMOTE.some((name) => containsPhrase(text, name))) found.add("remote");
   if (named.size >= NAMED_MAX) named.clear();

@@ -4,6 +4,7 @@ import { useEffect, useId, useState } from "react";
 import type { Apply, Effect, Filters, GroupCounts } from "../lib/api.ts";
 import { formatNumber } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
+import { placeName } from "../lib/places.ts";
 import type { MessageKey } from "../messages/index.ts";
 import { Choices, Words } from "../ui/Choices.tsx";
 import { Row, useSave } from "../ui/Sheet.tsx";
@@ -46,11 +47,12 @@ type ListField = "roles" | "places" | "excludeTitleTerms";
 export function WordsRow({ field, label, hint, add, empty, changes }: {
   field: ListField; label: MessageKey; hint?: MessageKey; add: MessageKey; empty?: MessageKey; changes: Changes;
 }) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const [state, run] = useSave();
   const saved = useSaved(changes);
   const list = changes.filters[field];
-  const send = async (next: string[], removed?: string) => saved(await run(changes.save({ [field]: next })), { [field]: list }, removed);
+  const send = async (next: string[], removed?: string) =>
+    saved(await run(changes.save({ [field]: next })), { [field]: list }, removed !== undefined && field === "places" ? placeName(removed, lang) : removed);
   return (
     <Row label={t(label)} hint={hint && t(hint)} save={state} data-row={field}>
       <Words
@@ -59,6 +61,7 @@ export function WordsRow({ field, label, hint, add, empty, changes }: {
         placeholder={list.length === 0 && empty ? `${t(empty)}. ${t(add)}` : t(add)}
         addLabel={t("prefs.add")}
         removeLabel={(word) => t("prefs.remove", { word })}
+        show={field === "places" ? (place) => placeName(place, lang) : undefined}
         onAdd={(word) => void send([...list, word])}
         onRemove={(word) => void send(list.filter((w) => w !== word), word)}
       />

@@ -29,8 +29,9 @@ export function Choices<T extends string>({ label, options, value, onToggle, dis
 }
 
 // Words a person keeps: each with a button that removes it, then a field that adds one on Enter or the Add button.
-// `removeLabel` names a word's remove button ("Remove {word}").
-export function Words({ label, value, onAdd, onRemove, placeholder, addLabel, removeLabel }: {
+// `removeLabel` names a word's remove button ("Remove {word}"). `show` says a kept word in the page's language (a place
+// in Arabic on an Arabic page); the word itself is what is stored.
+export function Words({ label, value, onAdd, onRemove, placeholder, addLabel, removeLabel, show = (word) => word }: {
   label: string;
   value: readonly string[];
   onAdd: (word: string) => void;
@@ -38,6 +39,7 @@ export function Words({ label, value, onAdd, onRemove, placeholder, addLabel, re
   placeholder: string;
   addLabel: string;
   removeLabel: (word: string) => string;
+  show?: (word: string) => string;
 }) {
   const id = useId();
   const [draft, setDraft] = useState("");
@@ -58,8 +60,8 @@ export function Words({ label, value, onAdd, onRemove, placeholder, addLabel, re
         <ul className="word-list" aria-label={label}>
           {value.map((word) => (
             <li key={word} className="word">
-              <bdi dir="auto">{word}</bdi>
-              <button type="button" className="word-remove" aria-label={removeLabel(word)} onClick={() => onRemove(word)}>
+              <bdi dir="auto">{show(word)}</bdi>
+              <button type="button" className="word-remove" aria-label={removeLabel(show(word))} onClick={() => onRemove(word)}>
                 <Icon name="x" size={13} />
               </button>
             </li>
