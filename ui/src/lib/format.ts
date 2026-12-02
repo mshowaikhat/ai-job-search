@@ -4,6 +4,9 @@ export type Lang = "en" | "ar";
 
 const LOCALE: Record<Lang, string> = { en: "en-GB", ar: "ar-SA-u-nu-latn-ca-gregory" };
 
+// The locale to hand a component that formats dates itself (the calendar): Western digits, Gregorian, as above.
+export const localeOf = (lang: Lang) => LOCALE[lang];
+
 export function formatNumber(value: number, lang: Lang): string {
   return new Intl.NumberFormat(LOCALE[lang], { numberingSystem: "latn" }).format(value);
 }

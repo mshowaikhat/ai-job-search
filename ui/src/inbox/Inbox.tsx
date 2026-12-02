@@ -5,6 +5,7 @@ import {
   STATUS_KEY, type InboxEntry, type InboxGroups, type Status,
 } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
+import { useListKeys } from "../lib/listKeys.ts";
 import { navigate } from "../lib/nav.ts";
 import { Button } from "../ui/Button.tsx";
 import { Frame, OpenSpace, Panel } from "../ui/Frame.tsx";
@@ -83,21 +84,8 @@ export function Inbox({ status }: { status: Status | null }) {
     }
   }, [inbox.data, job, selected, visible]);
 
-  // Arrow keys walk the list. Not advertised, and never while typing or inside a menu or dialog.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-      const el = e.target instanceof Element ? e.target : null;
-      if (el?.closest("input, textarea, select, [contenteditable], [role=dialog], [role=menu], [role=radiogroup]")) return;
-      const order = visible.map((j) => j.id);
-      const next = order[(selected ? order.indexOf(selected) : -1) + (e.key === "ArrowDown" ? 1 : -1)];
-      if (!next) return;
-      e.preventDefault();
-      select(next, { reveal: true });
-    };
-    addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
-  }, [select, selected, visible]);
+  const order = useMemo(() => visible.map((j) => j.id), [visible]);
+  useListKeys(order, selected, useCallback((id: string) => select(id, { reveal: true }), [select]));
 
   // Save and "Not for me": the row leaves, the next job opens, and a toast says where it went, with the way back.
   // A removed job is not gone: it heads Set aside, where "Bring back" lists it again.

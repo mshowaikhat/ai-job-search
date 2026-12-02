@@ -1,0 +1,24 @@
+import { flushSync } from "react-dom";
+import { ms, reducedMotion, token } from "../inbox/motion.ts";
+
+// A change to the list, with everything it moved gliding to its new place instead of jumping there: each marked
+// element ([data-glide]) is measured, the change is drawn, and each one that moved starts from where it was.
+// `renamed` names a row whose key the change replaced (a saved job that became an application), so it glides too.
+// With reduced motion the change is simply drawn.
+export function glide(box: HTMLElement | null, change: () => void, renamed?: { from: string; to: string }) {
+  if (!box || reducedMotion() || typeof box.animate !== "function") return change();
+  const marked = () => [...box.querySelectorAll<HTMLElement>("[data-glide]")];
+  const before = new Map(marked().map((el) => [el.dataset.glide!, el.getBoundingClientRect().top]));
+  if (renamed && before.has(renamed.from)) before.set(renamed.to, before.get(renamed.from)!);
+  flushSync(change);
+  const options = { duration: ms("--dur-slide"), easing: token("--ease-in-out") || "ease-in-out" };
+  for (const el of marked()) {
+    const was = before.get(el.dataset.glide!);
+    if (was === undefined) continue;
+    const by = was - el.getBoundingClientRect().top;
+    if (Math.abs(by) < 1) continue;
+    // A row that glides in does not also fade in as a new one.
+    for (const a of el.getAnimations()) a.cancel();
+    el.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], options);
+  }
+}
