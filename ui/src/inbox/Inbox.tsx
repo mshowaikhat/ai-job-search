@@ -6,7 +6,7 @@ import {
 } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useListKeys } from "../lib/listKeys.ts";
-import { navigate } from "../lib/nav.ts";
+import { navigate, setParam, useParam } from "../lib/nav.ts";
 import { useScoring } from "../lib/scoring.ts";
 import { Button } from "../ui/Button.tsx";
 import { Frame, OpenSpace, Panel } from "../ui/Frame.tsx";
@@ -27,8 +27,10 @@ export function Inbox({ status }: { status: Status | null }) {
   const { queue, run, score: startScore } = useScoring(status);
 
   const all = inbox.data ?? EMPTY;
-  // A link from another screen may open the list already searched (?q=), as "3 jobs in your Inbox" on a company does.
-  const [query, setQuery] = useState(() => new URLSearchParams(location.search).get("q") ?? "");
+  // The search is the address's ?q=, so a link from another screen opens the list already searched ("3 jobs in your
+  // Inbox" on a company does), a reload keeps it, and the address never names a search the field no longer holds.
+  const query = useParam("q") ?? "";
+  const setQuery = useCallback((text: string) => setParam("q", text), []);
   const [open, setOpen] = useState({ lower: false, setAside: false });
   const groups = useMemo(() => search(all, query), [all, query]);
   const searching = query.trim() !== "";

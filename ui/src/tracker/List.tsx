@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import type { Tracked } from "../lib/api.ts";
+import { useRovingRows } from "../lib/focus.ts";
 import { formatDayAgo } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useNow } from "../lib/now.ts";
@@ -88,6 +89,7 @@ type ListProps = {
 };
 
 export function List({ list, selected, endedOpen, onToggleEnded, handlers, scroller }: ListProps) {
+  useRovingRows(scroller, selected);
   const { t, count } = useLang();
   const { open, ended } = sections(list);
   const toReview = list.filter((item) => item.stage === "saved").length;

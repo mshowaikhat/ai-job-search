@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import type { InboxEntry, InboxGroups, ScoringQueue, ScoringRun } from "../lib/api.ts";
+import { useRovingRows } from "../lib/focus.ts";
 import { formatDayAgo, postedDay, type Lang } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useNow } from "../lib/now.ts";
@@ -129,6 +130,7 @@ type ListProps = {
 export function List({ groups, all, selected, query, onQuery, open, onToggle, queue, run, handlers, note, empty, scroller }: ListProps) {
   const { t, count } = useLang();
   const now = useNow();
+  useRovingRows(scroller, selected);
   const { today, earlier } = sections(groups.main, now);
   const unread = all.main.filter((j) => !j.seen).length;
   const searching = query.trim() !== "";

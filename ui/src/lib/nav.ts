@@ -49,6 +49,16 @@ export function useParam(name: string): string | null {
   );
 }
 
+// Sets one value of the address's query where the page is, or takes it out when empty, with no new step in the
+// history: what a field the address mirrors calls as it is typed in.
+export function setParam(name: string, value: string) {
+  const url = new URL(location.href);
+  if (value) url.searchParams.set(name, value);
+  else url.searchParams.delete(name);
+  history.replaceState(history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  changed();
+}
+
 // For an <a href>: a plain left click moves inside the app; anything else (a new tab, a middle click) is the browser's.
 export function onLinkClick(to: string) {
   return (event: MouseEvent<HTMLAnchorElement>) => {
