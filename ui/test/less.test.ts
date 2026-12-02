@@ -11,7 +11,7 @@ import {
   addProposals, addRule, getFilterResult, getScore, getStatus, inboxCount, inboxGroups, listRules, open, saveScores, scoringQueue, setStatus, skip, startScoreRun,
   unreviewedSkips, updateRule, upsertJob, type JobInput, type SkipReason, type Store,
 } from "../server/db/index.ts";
-import { checkProposals, matchedBy, matches, NUDGE_AFTER, parseProposerAnswer, type Proposal, type Proposer, type Rule } from "../server/less.ts";
+import { checkProposals, matchedBy, matches, NUDGE_AFTER, type Proposal, type Proposer, type Rule } from "../server/less.ts";
 import { proposeRules, type ProposeOutcome } from "../server/run.ts";
 import { runTask } from "./task_helper.ts";
 import type { ScoringChoice } from "../server/scoring/runtimes.ts";
@@ -268,14 +268,12 @@ test("a job skipped again after it left `skipped` counts as unreviewed again", a
   expect(unreviewedSkips(store).map((s) => [s.jobId, s.reasons])).toEqual([[ids[0]!, ["company"]]]);
 });
 
-test("checkProposals keeps at most five, and the proposer's answer must be JSON", () => {
+test("checkProposals keeps at most five", () => {
   const skips = [{ jobId: "a", title: "Senior", company: null, location: null, reasons: ["seniority" as const], note: null }];
   const six = Array.from({ length: 6 }, (_, i) => ({ phrase: `Rule ${i}`, match: { title: ["senior"] }, reasons: [] }));
   const { proposals, dropped } = checkProposals(six, skips);
   expect(proposals.map((p: Proposal) => p.phrase)).toEqual(["Rule 0", "Rule 1", "Rule 2", "Rule 3", "Rule 4"]);
   expect(dropped).toEqual(["proposal 5: more than 5 proposals"]);
-  expect(parseProposerAnswer('Here.\n```json\n[{"phrase":"x"}]\n```')).toEqual([{ phrase: "x" }]);
-  expect(() => parseProposerAnswer("I found no pattern.")).toThrow("the answer is not JSON");
 });
 
 const cleanups: (() => void)[] = [];

@@ -8,8 +8,7 @@ import {
 } from "../server/db/index.ts";
 import { FRAMEWORK_FILE, PROFILE_FILE, buildRubric, frameworkSections } from "../server/scoring/rubric.ts";
 import {
-  claudeArgs, claudeBatchArgs, cliEnv, opencodeArgs, opencodeBatchArgs, opencodeBatchConfig, opencodeConfig, OPENCODE_AGENT, OPENCODE_COMMAND,
-  parseClaudeBatch, parseOpencode, postingGuard, readsOutside, scoringProblem,
+  claudeBatchArgs, cliEnv, opencodeBatchArgs, opencodeBatchConfig, OPENCODE_AGENT, parseClaudeBatch, parseOpencode, postingGuard, scoringProblem,
 } from "../server/scoring/runtimes.ts";
 import {
   ANSWER_SCHEMA, autoScoring, bandOf, fitOf, MAX_TRIES, overall, PER_CHECK, scoreJobs, Stop, WEIGHTS, type BatchRunner, type Gate, type JobState, type Lang,
@@ -327,7 +326,7 @@ test("opencode scores through a run-only agent with every tool off and the batch
   expect(config.agent[OPENCODE_AGENT].prompt.startsWith("RUBRIC")).toBe(true);
   expect(opencodeBatchArgs("opencode/m", "high")).toEqual([
     "opencode", "run", "--pure", "--agent", OPENCODE_AGENT, "--format", "json", "--print-logs", "-m", "opencode/m", "--variant", "high",
-    "Score the jobs in the JSON that follows.",
+    "Answer the JSON that follows.",
   ]);
 });
 
@@ -413,7 +412,6 @@ test("the posting integrity gate runs on stored text", () => {
   rmSync(dir, { recursive: true, force: true });
 }, 20_000); // two Python starts; slow on a busy Windows machine
 
-// The agentic runners "Less of this" and translation still use.
 test("opencode's json events: a real rate-limit error is a failure, and an answer is the primary session's last text", () => {
   expect(() => parseOpencode(lines("opencode-429.jsonl"), "m")).toThrow("opencode: APIError (HTTP 429): Rate limit exceeded: free-models-per-day");
   const s = "ses_primary";
@@ -427,25 +425,6 @@ test("opencode's json events: a real rate-limit error is a failure, and an answe
   expect(parseOpencode(events, "openrouter/x:free")).toEqual({
     text: "```json\n[]\n```", usage: { model: "openrouter/x:free", costUsd: 0, tokensIn: 160, tokensOut: 26 },
   });
-});
-
-test("an agentic opencode run gets its prompt as a command for this run only, and the chosen model and effort", () => {
-  const config = JSON.parse(opencodeConfig("Score $ARGUMENTS", "C:\\Temp\\ksa-score-1"));
-  expect(config.command[OPENCODE_COMMAND].template).toBe("Score $ARGUMENTS");
-  expect(Object.keys(config.permission.external_directory)).toContain("C:/Temp/ksa-score-1/*");
-  expect(opencodeArgs("opencode/m", "high", "batch.json")).toEqual([
-    "opencode", "run", "--command", OPENCODE_COMMAND, "--format", "json", "--print-logs", "-m", "opencode/m", "--variant", "high", "batch.json",
-  ]);
-  const argv = claudeArgs("C:\\Temp\\batch", "sonnet", "high");
-  expect(argv.slice(argv.indexOf("--model"), argv.indexOf("--model") + 4)).toEqual(["--model", "sonnet", "--effort", "high"]);
-});
-
-test("a read outside the copy is caught in a run's events, for both runtimes", () => {
-  expect(readsOutside(lines("opencode-reads.jsonl"), "C:\\COPY")).toEqual([
-    "C:\\CHECKOUT\\.claude\\commands\\rank.md",
-    "C:\\CHECKOUT\\.claude\\skills\\job-application-assistant\\04-job-evaluation.md",
-    "C:\\CHECKOUT\\.claude\\skills\\job-application-assistant\\01-candidate-profile.md",
-  ]);
 });
 
 test("a runtime's working directory is the one it runs in, whatever PWD the shell left", () => {

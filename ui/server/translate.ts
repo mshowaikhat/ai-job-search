@@ -3,12 +3,11 @@
 // from Job detail. A translation is cached per job and language, and a posting
 // already in the UI language is returned as it is, with no model call.
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getTranslation, saveTranslation, type Job, type Store } from "./db/index.ts";
-import { isInstalled, runnerFor, scoringProblem, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
-import type { Lang, Runner, ScoringProblem } from "./scoring/score.ts";
+import { batchRunnerFor, isInstalled, scoringProblem, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
+import { answerObject, Stop, type BatchRunner, type Lang, type ScoringProblem } from "./scoring/score.ts";
 import { isArabic } from "./text.ts";
 
 // Translates `text` into `to` and returns the translation. Injected everywhere, so tests use a fake and never call
@@ -47,29 +46,30 @@ export async function translatePosting(store: Store, job: Job, lang: Lang, choic
     return { outcome: "ok", lang, text, from: "model" };
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
-    return { outcome: "error", problem: scoringProblem(error), error };
+    return { outcome: "error", problem: err instanceof Stop ? err.problem : scoringProblem(error), error };
   }
 }
 
 const PROMPT = readFileSync(join(import.meta.dir, "translate_prompt.md"), "utf8");
 const LANGUAGE: Record<Lang, string> = { en: "English", ar: "Arabic" };
+// The answer: the translation alone.
+export const TRANSLATION_SCHEMA = {
+  type: "object", additionalProperties: false, required: ["translation"], properties: { translation: { type: "string" } },
+} as const;
 
-// The translator that runs the AI the user chose for scoring, through the runners scoring uses, so it has their time
-// limit and ends the CLI's whole process tree when it runs over. The posting goes in a file, never on a command line.
+// The translator that runs the AI the user chose for scoring, through the same tool-free call scoring makes
+// (runtimes.ts): the instructions as the system prompt and the posting inline as `{ "text": ... }`, with no tool, file
+// or web search, and the same time limit.
 export function liveTranslator(
-  runner: (choice: ScoringChoice) => Runner = (c) => runnerFor(c.runtime),
+  runner: (choice: ScoringChoice) => BatchRunner = (c) => batchRunnerFor(c.runtime),
   installed: (r: Runtime) => boolean = isInstalled,
 ): Translator {
   return async ({ text, to }, choice) => {
     if (!installed(choice.runtime)) throw new Error(`${choice.runtime} is not installed`);
-    const workDir = mkdtempSync(join(tmpdir(), "ksa-translate-"));
-    try {
-      const file = join(workDir, "posting.txt");
-      writeFileSync(file, text);
-      const template = PROMPT.replaceAll("$LANGUAGE", LANGUAGE[to]);
-      return (await runner(choice)({ template, args: file, workDir, model: choice.model, effort: choice.effort })).text;
-    } finally {
-      rmSync(workDir, { recursive: true, force: true });
-    }
+    const system = PROMPT.replaceAll("$LANGUAGE", LANGUAGE[to]);
+    const { answer } = await runner(choice)({ system, input: JSON.stringify({ text }), schema: TRANSLATION_SCHEMA, model: choice.model, effort: choice.effort });
+    const translation = answerObject(answer).translation;
+    if (typeof translation !== "string") throw new Stop("parse", "the answer has no translation");
+    return translation;
   };
 }

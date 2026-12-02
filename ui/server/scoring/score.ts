@@ -70,21 +70,8 @@ export interface Usage {
   tokensOut: number | null;
 }
 
-// An agentic CLI run from a prompt template, as "Less of this" and translation use it.
-export interface RunRequest {
-  // The prompt template; $ARGUMENTS stands for `args`.
-  template: string;
-  args: string;
-  // A directory the AI must be able to read.
-  workDir: string;
-  model: string;
-  effort: string | null;
-  onEvent?: (line: string) => void;
-}
-// Rejects when the CLI fails; the error message is recorded.
-export type Runner = (req: RunRequest) => Promise<{ text: string; usage: Usage }>;
-
-// One scoring call: the rubric as the system prompt, the batch as the message, and the answer's JSON Schema.
+// One tool-free AI call (runtimes.ts): the system prompt, the message (a JSON object), and the answer's JSON Schema.
+// Scoring sends the rubric and a batch; translation and suggested rules send their own.
 export interface BatchCall {
   system: string;
   input: string;
@@ -200,7 +187,7 @@ function item(v: Obj, lang: Lang): Item {
 }
 
 // The answer as structured output, or as text holding one JSON object, bare or in one ```json block.
-function answerObject(answer: unknown): Obj {
+export function answerObject(answer: unknown): Obj {
   if (isObject(answer)) return answer;
   const text = String(answer ?? "");
   const body = (text.match(/```(?:json)?\s*\n([\s\S]*?)\n```/)?.[1] ?? text).trim();
