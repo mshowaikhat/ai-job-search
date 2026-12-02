@@ -51,8 +51,8 @@ export function toastXml({ count, digest }: Extract<Decision, { kind: "notify" }
   return `<toast${launch}><visual><binding template="ToastGeneric"><text>${escapeXml(title)}</text>${hint}</binding></visual></toast>`;
 }
 
-// The UI lists jobs first seen at or after `since`, the run's start.
-export const openUrl = (ui: string, since: string) => `${ui}/?since=${encodeURIComponent(since)}`;
+// The UI lists jobs first seen at or after `since`, the run's start, in the language the toast spoke.
+export const openUrl = (ui: string, since: string, lang: Lang = "en") => `${ui}/?since=${encodeURIComponent(since)}&lang=${lang}`;
 
 export type SendResult = { delivered: true } | { delivered: false; reason: string };
 
@@ -67,7 +67,7 @@ export async function notifyRun(passed: number, schedule: Schedule, since: strin
   const decision = decide(passed, schedule);
   if (decision.kind === "none") return `notification: none (${decision.why})`;
   const ui = await deps.findUi();
-  const sent = await deps.send(toastXml(decision, ui && openUrl(ui, since), lang));
+  const sent = await deps.send(toastXml(decision, ui && openUrl(ui, since, lang), lang));
   const what = `${decision.count} new${decision.digest ? ", weekly digest" : ""}, ${ui ? `opens ${ui}` : "UI not running"}`;
   return sent.delivered ? `notification: sent (${what})` : `notification: not delivered (${what}): ${sent.reason}`;
 }

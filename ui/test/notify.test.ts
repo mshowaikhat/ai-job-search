@@ -34,7 +34,7 @@ test("a scheduled run whose fixture source has one new job raises exactly one no
   const first = await scheduledRun(store, [posting(1)]);
   expect(first.sent).toHaveLength(1);
   expect(first.sent[0]).toContain("1 new job passed your filters");
-  expect(first.sent[0]).toContain(`launch="http://localhost:5180/?since=${encodeURIComponent(SINCE)}"`);
+  expect(first.sent[0]).toContain(`launch="http://localhost:5180/?since=${encodeURIComponent(SINCE)}&#38;lang=en"`);
   expect(first.line).toBe("notification: sent (1 new, opens http://localhost:5180)");
 
   // The same posting again merges: nothing new.
