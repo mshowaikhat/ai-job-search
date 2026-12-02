@@ -381,7 +381,12 @@ Save `"employmentTypes"` from `full_time`, `internship`, `coop`, `part_time`, `c
 > **هل هناك راتب شهري لا تتقدم لوظيفة أقل منه؟**
 > ماذا يعني هذا لك: تُخفى الوظائف التي تذكر راتبًا أقل. معظم الإعلانات لا تذكر الراتب، وهذه تبقى.
 
-Save `"pay": null`, or `{ "amount": 8000, "currency": "SAR", "period": "month" }`. With two amounts (for example by city), save the lower one and tell the user.
+Save `"pay": null`, or `{ "amount": 8000, "currency": "SAR", "period": "month" }`. The app holds one amount, so what you save and what you read back must be what the user said:
+
+- **A range** ("8,000 to 12,000"): the least they would apply for is its bottom. Save 8000 and confirm it in the same message as one line: "Saved: at least 8,000 riyals a month, the bottom of your 8,000 to 12,000."
+- **Two amounts for different places or kinds of job** ("9,000 in the Eastern Province, 12,000 in Riyadh"): never pick one silently. Ask once, as its own message: "The app keeps one minimum for every job. Which should it use? 1. **9,000** *(recommended: hides no job you would take in the Eastern Province)* 2. 12,000". Save the one they choose.
+
+In Step 4's read-back, give the amount exactly as saved, and for two amounts add one line saying what the other amount means now. With the lower one saved: "Jobs in Riyadh that pay between 9,000 and 12,000 still show; skip those yourself." With the higher one saved: "Jobs in the Eastern Province that pay between 9,000 and 12,000 are hidden."
 
 ### 10. Titles to leave out (`leaveOut`)
 
@@ -675,7 +680,7 @@ Then tell the user, in their language. Lead with the app and what to do next, ke
 
 In Arabic the screens are الوارد، المتابعة، الشركات، التفضيلات، الإعدادات, the button is «ابحث عن وظائف جديدة» and the update button is «حدّث التطبيق».
 
-Leave out the files that were not written. Add a line only for what needs the user's attention: a placeholder setup_apply.ts named that should have been filled, a second pay amount the filter does not hold, or, if `07-interview-prep.md` has STAR stubs, "There are [N] interview stories to finish in `07-interview-prep.md` before you rely on them." Notes about how setup itself works are not for the user.
+Leave out the files that were not written. Add a line only for what needs the user's attention: a placeholder setup_apply.ts named that should have been filled, the pay line question 9 asks for when the user gave two amounts, or, if `07-interview-prep.md` has STAR stubs, "There are [N] interview stories to finish in `07-interview-prep.md` before you rely on them." Notes about how setup itself works are not for the user.
 
 ---
 
