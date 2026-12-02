@@ -125,6 +125,8 @@ const whySetAside = (title: string, ready: string): Item[] => [
 const LISTED_JOB = "Data Engineer";
 const REMOTE_JOB = "Business Intelligence Developer";
 const POOR_JOB = "Data Entry Clerk";
+// A job the made-up person removed ("Not for me"): it heads Set aside.
+const REMOVED_JOB = "Head of Analytics";
 
 const PREFERENCES_STATES: Record<string, Def> = {
   preferences: { kind: "prefs", path: "/preferences", ready: PREFS },
@@ -132,6 +134,10 @@ const PREFERENCES_STATES: Record<string, Def> = {
   "preferences-fewer-done": {
     kind: "prefs", fresh: true, ready: ROWS,
     steps: () => [...fewerLikeThis(LISTED_JOB), click('.for .item:nth-child(2) [data-action="apply"]'), waitFor("document.querySelector('.for [data-action=undo]')&&document.querySelector('.toast')")],
+  },
+  "preferences-fewer-removed": {
+    kind: "prefs", ready: ROWS,
+    steps: () => [click('button.group-head[data-group="setAside"]'), pause(350), waitFor(scrolled("setAside")), ...fewerLikeThis(REMOVED_JOB)],
   },
   "preferences-why": { kind: "prefs", fresh: true, ready: ROWS, steps: () => whySetAside(REMOTE_JOB, ".for .item") },
   "preferences-why-done": {
