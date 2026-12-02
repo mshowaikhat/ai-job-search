@@ -406,7 +406,6 @@ export const SHOWCASE: FixtureOptions = {
   skips: SKIPS,
   rules: RULES,
   // Marked all seen yesterday, so the New group is the five found by the latest look.
-  markedHoursAgo: 30,
   prefs: WANTS,
 };
 
