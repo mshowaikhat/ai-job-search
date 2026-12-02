@@ -87,12 +87,22 @@ const REGIONS: Record<string, { names: readonly string[]; cities: readonly strin
 
 const REMOTE = ["remote", "work from home", "عن بعد", "من المنزل"];
 
+// What a place text names depends on the text alone, and the same texts come back all the time (every job in one
+// city, the same allowed places for every job judged), so the answers are kept. Judging 300 jobs against 15 allowed
+// places read each text 9,000 times and took a third of a second; kept, it takes a few milliseconds.
+const named = new Map<string, ReadonlySet<string>>();
+const NAMED_MAX = 5000;
+
 // The cities, regions and "remote" a text names: city keys as in CITIES, region keys as in REGIONS.
-export function places(text: string): Set<string> {
+export function places(text: string): ReadonlySet<string> {
+  const kept = named.get(text);
+  if (kept) return kept;
   const found = new Set<string>();
   for (const [city, names] of Object.entries(CITIES)) if (names.some((name) => containsPhrase(text, name))) found.add(city);
   for (const [region, { names }] of Object.entries(REGIONS)) if (names.some((name) => containsPhrase(text, name))) found.add(region);
   if (REMOTE.some((name) => containsPhrase(text, name))) found.add("remote");
+  if (named.size >= NAMED_MAX) named.clear();
+  named.set(text, found);
   return found;
 }
 

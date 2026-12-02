@@ -785,8 +785,9 @@ export function inboxDetailOf(store: Store, id: string): InboxDetail | null {
 
 // Where every Inbox job would be listed under other preferences and rules, by the same rule as inboxEntries and
 // without writing anything: what a change would do, counted before it is made. The jobs are read once; the returned
-// function groups them under any preferences and rules, and judges the filters and the title gate once per
-// preferences object, so trying many rules against the same preferences costs only the rule matching.
+// function groups them under any preferences and rules. It judges the filters once per preferences object and the
+// title gate once per set of roles, levels and left-out words, so trying many rules against the same preferences
+// costs only the rule matching, and trying another place or way of working does not read every title again.
 export function grouper(store: Store): (prefs: Preferences, rules: readonly Rule[]) => Map<string, InboxGroup> {
   const jobs = store.db.query<InboxRow, []>(inboxSql("NULL")).all().map((row) => ({
     ...row,
@@ -795,15 +796,18 @@ export function grouper(store: Store): (prefs: Preferences, rules: readonly Rule
       ? { location: row.locationVerdict, language: row.languageGate, languageNote: row.languageNote, deadline: row.deadline }
       : null) as Verdicts | null,
   }));
-  const judged = new WeakMap<Preferences, { failed: FilterName[]; tier: Tier; why: Why }[]>();
+  const filtered = new WeakMap<Preferences, FilterName[][]>();
+  const gated = new Map<string, { tier: Tier; why: Why }[]>();
   return (prefs, rules) => {
-    let verdicts = judged.get(prefs);
-    if (!verdicts) {
+    let failed = filtered.get(prefs);
+    if (!failed) filtered.set(prefs, (failed = jobs.map((job) => applyFilters(job, prefs).failed)));
+    const reads = JSON.stringify([prefs.roles, prefs.experience, prefs.excludeTitleTerms]);
+    let gates = gated.get(reads);
+    if (!gates) {
       const gate = titleGate(prefs);
-      verdicts = jobs.map((job) => ({ failed: applyFilters(job, prefs).failed, ...gate(job.title) }));
-      judged.set(prefs, verdicts);
+      gated.set(reads, (gates = jobs.map((job) => gate(job.title))));
     }
-    return new Map(jobs.map((job, i) => [job.id, inboxGroup({ ...verdicts[i]!, score: job.aiScore, verdicts: job.verdicts, rule: setAsideBy(rules, job) }).group]));
+    return new Map(jobs.map((job, i) => [job.id, inboxGroup({ failed: failed[i]!, ...gates[i]!, score: job.aiScore, verdicts: job.verdicts, rule: setAsideBy(rules, job) }).group]));
   };
 }
 
