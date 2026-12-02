@@ -6,6 +6,8 @@ framework_version: 1.0.2
 
 This workspace is structured to manage job search activities, scraper tools, CVs, cover letters, and interview preparation.
 
+This copy is AI Job Search, Saudi edition, built on [AI Job Search](https://github.com/ai-job-search-dev/ai-job-search) by Mads Lorentzen. Besides the chat commands it has a local app in `ui/` for Windows, in English and Arabic. [.claude/rules/job-search-app.md](.claude/rules/job-search-app.md) says how to open it and where the real profile is. [README.md](README.md) credits the original and lists what this edition adds.
+
 ## Thin-Pointer Design (Single Source of Truth)
 
 To prevent duplication and configuration drift across different AI agent frameworks (Claude Code, Google Antigravity, Codex, Cursor, Gemini CLI, etc.), this workspace uses a unified thin-pointer design. All agent runtimes should load the canonical specifications and candidate profiles from the files and directories below:
