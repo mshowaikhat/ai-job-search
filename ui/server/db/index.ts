@@ -1,0 +1,1539 @@
+// The KSA edition's local store. All SQL lives in this module and schema.sql.
+import { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { writeDrafted, type TrackerFields } from "../../scripts/tracker_write.ts";
+import type { WorkMode } from "../choices.ts";
+import {
+  certainKey, cleanUrl, silentMerges, type CompanyAlias, type DedupJob, type MergeJob, type MergeKind, type Pair,
+} from "../dedup.ts";
+import { applyFilters, type FilterName, type Label } from "../filters.ts";
+import { makeKey } from "./job_key.ts";
+import type { EmploymentType, Period, Preferences } from "../prefs.ts";
+import { closingDate } from "../closing.ts";
+import { programOf, titleGate, type ProgramKind, type Tier, type Why, type WhyCode } from "../relevance.ts";
+import { workModeOf } from "../text.ts";
+import type { Method } from "../discover/ats.ts";
+import type { TrailStep } from "../discover/discover.ts";
+import type { SeenPosting } from "../suggest.ts";
+import type { Runtime } from "../scoring/runtimes.ts";
+import { fitOf, type Band, type FailReason, type Fit, type Lang, type Usage, type Verdict, type Verdicts } from "../scoring/score.ts";
+import {
+  setAsideBy, type MatchField, type Proposal, type Rule, type RuleHit, type RuleMatch, type RuleState,
+  type SkipEvidence,
+} from "../less.ts";
+
+const SCHEMA_VERSION = 1;
+const SCHEMA = readFileSync(join(import.meta.dir, "schema.sql"), "utf8");
+const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
+
+export type PreStatus = "new" | "saved" | "skipped";
+// /outcome's Tracker status vocabulary. These live in job_search_tracker.csv.
+export type TrackedStatus =
+  | "drafted" | "applied" | "interview" | "offer"
+  | "hired" | "rejected" | "no_response" | "offer_declined" | "withdrawn";
+export const SKIP_REASONS = ["salary", "location", "seniority", "company", "role_type", "job_type", "other"] as const;
+export type SkipReason = (typeof SKIP_REASONS)[number];
+export { MAX_SKIP_NOTE } from "../choices.ts";
+type Target = PreStatus | Extract<TrackedStatus, "drafted">;
+
+// A skipped job goes back through `saved` or `new` before it can be drafted,
+// so its skip reasons never sit beside a tracker row that contradicts them.
+const TRANSITIONS: Record<PreStatus, readonly Target[]> = {
+  new: ["saved", "skipped", "drafted"],
+  saved: ["new", "skipped", "drafted"],
+  skipped: ["new", "saved"],
+};
+
+export class IllegalTransition extends Error {
+  constructor(readonly from: PreStatus | null, readonly to: Target) {
+    super(`job cannot move from ${from ?? "tracked upstream"} to ${to}`);
+  }
+}
+
+export interface Store {
+  readonly db: Database;
+  readonly repo: string;
+}
+
+export function open(path: string, repo = REPO_ROOT): Store {
+  const db = new Database(path, { create: true, strict: true });
+  db.exec("PRAGMA foreign_keys = ON");
+  // The UI server and the CLI scripts share this file; a writer waits for the other rather than failing.
+  db.exec("PRAGMA busy_timeout = 5000");
+  const { user_version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get()!;
+  if (user_version > SCHEMA_VERSION) {
+    throw new Error(`${path} has schema version ${user_version}; this code knows ${SCHEMA_VERSION}`);
+  }
+  // One transaction: a new file is written once rather than once per statement, and an older one is brought up to
+  // date whole or not at all. It locks the file only if a statement writes, so opening a current file waits on no one.
+  db.transaction(() => {
+    db.exec(SCHEMA);
+    widenSkipReasons(db);
+    addColumns(db);
+    dropRuleStrength(db);
+  })();
+  return { db, repo };
+}
+
+// Columns schema.sql declares that a file made before them lacks. Adding them is safe for older code, which never
+// names them, so the schema version stays.
+const ADD_COLUMNS: readonly [table: string, column: string, declaration: string][] = [
+  ["jobs", "portal_id", "TEXT"],
+  ["jobs", "description_source", "TEXT CHECK (description_source IN ('list', 'detail', 'page'))"],
+  ["jobs", "description_at", "TEXT"],
+  ["jobs", "work_mode", "TEXT CHECK (work_mode IN ('onsite', 'hybrid', 'remote'))"],
+  ["jobs", "closes_on", "TEXT"],
+  ["merged_jobs", "kind", "TEXT NOT NULL DEFAULT 'user' CHECK (kind IN ('user', 'identical', 'places'))"],
+  ["less_rules", "origin", "TEXT NOT NULL DEFAULT 'you' CHECK (origin IN ('you', 'ai', 'app'))"],
+  ["less_rules", "seen_at", "TEXT"],
+  ["job_scores", "reasons_ar", "TEXT CHECK (json_valid(reasons_ar))"],
+  ["job_scores", "gaps_ar", "TEXT CHECK (json_valid(gaps_ar))"],
+  ["score_runs", "purpose", "TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose'))"],
+];
+
+function addColumns(db: Database): void {
+  for (const [table, column, declaration] of ADD_COLUMNS) {
+    const has = db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().some((c) => c.name === column);
+    if (has) continue;
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${declaration}`);
+    // Before origins, a rule the AI proposed was the one with reasons: one the user made had none. Every rule then
+    // stored has been seen, so none lights the Preferences dot.
+    if (table === "less_rules" && column === "origin") db.exec("UPDATE less_rules SET origin = 'ai' WHERE reasons <> '[]'");
+    if (table === "less_rules" && column === "seen_at") db.exec("UPDATE less_rules SET seen_at = updated_at");
+  }
+}
+
+// A file from before the 'job_type' skip reason: its skip_reasons table refuses it, and a CHECK cannot be changed in
+// place, so the table is copied into one that allows it.
+function widenSkipReasons(db: Database): void {
+  const sql = db.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'skip_reasons'").get()?.sql ?? "";
+  if (sql.includes("'job_type'")) return;
+  db.transaction(() => {
+    db.exec(`CREATE TABLE skip_reasons_wide (
+      job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+      reason TEXT NOT NULL CHECK (reason IN ('salary', 'location', 'seniority', 'company', 'role_type', 'job_type', 'other')),
+      PRIMARY KEY (job_id, reason)
+    )`);
+    db.exec("INSERT INTO skip_reasons_wide SELECT job_id, reason FROM skip_reasons; DROP TABLE skip_reasons; ALTER TABLE skip_reasons_wide RENAME TO skip_reasons");
+  })();
+}
+
+// A file from when a rule lowered scores by its strength: the column goes, and every score is the AI's own again.
+function dropRuleStrength(db: Database): void {
+  if (!db.query<{ name: string }, []>("PRAGMA table_info(less_rules)").all().some((c) => c.name === "strength")) return;
+  db.exec("ALTER TABLE less_rules DROP COLUMN strength; UPDATE job_scores SET score = ai_score WHERE score <> ai_score");
+}
+
+export interface JobInput {
+  source: string;
+  url: string;
+  company: string | null;
+  title: string;
+  location?: string | null;
+  // The source's own remote flag; null when the source did not say.
+  remote?: boolean | null;
+  postedAt?: string | null;
+  salaryText?: string | null;
+  salaryMin?: number | null;
+  salaryMax?: number | null;
+  salaryCurrency?: string | null;
+  salaryPeriod?: Period | null;
+  employmentType?: EmploymentType | null;
+  // The posting text, when the source's list carries it.
+  description?: string | null;
+  // The certain key built from the vendor's own job id, for a source that has one.
+  vendorKey?: string | null;
+  // The id the source's `detail` command takes, for a source that has one.
+  portalId?: string | null;
+}
+
+export type DescriptionSource = "list" | "detail" | "page";
+
+export interface Job {
+  id: string;
+  upstreamKey: string;
+  source: string;
+  url: string;
+  urlClean: string;
+  company: string | null;
+  title: string;
+  location: string | null;
+  remote: boolean | null;
+  postedAt: string | null;
+  salaryText: string | null;
+  salaryMin: number | null;
+  salaryMax: number | null;
+  salaryCurrency: string | null;
+  salaryPeriod: Period | null;
+  employmentType: EmploymentType | null;
+  description: string | null;
+  descriptionSource: DescriptionSource | null;
+  descriptionAt: string | null;
+  portalId: string | null;
+  workMode: WorkMode | null;
+  summary: string | null;
+  firstSeen: string;
+  lastSeen: string;
+}
+
+const now = () => new Date().toISOString();
+
+function companyId({ db }: Store, name: string): number {
+  db.query("INSERT INTO companies (name) VALUES (?) ON CONFLICT (name) DO NOTHING").run(name);
+  return db.query<{ id: number }, [string]>("SELECT id FROM companies WHERE name = ?").get(name)!.id;
+}
+
+// Inserts a job as `new`, under its certain key. A job already stored under
+// that key is the same posting: it is marked as seen again, an empty description
+// or detail id is filled in from this reading, and `created` is false.
+export function upsertJob(store: Store, job: JobInput): { id: string; created: boolean } {
+  const { db } = store;
+  const id = job.vendorKey ?? certainKey(job);
+  const at = now();
+  const text = job.description?.trim() ? job.description.trim() : null;
+  return db.transaction(() => {
+    const inserted = db
+      .query(
+        `INSERT INTO jobs (id, upstream_key, source, url, url_clean, company_id, title, location, remote, posted_at, salary_text,
+           salary_min, salary_max, salary_currency, salary_period, employment_type, description, description_source, description_at,
+           portal_id, work_mode, first_seen, last_seen)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+      )
+      .run(
+        id, makeKey(job.company, job.title, job.url), job.source, job.url, cleanUrl(job.url),
+        job.company ? companyId(store, job.company) : null, job.title, job.location ?? null,
+        job.remote == null ? null : job.remote ? 1 : 0, job.postedAt ?? null,
+        job.salaryText ?? null, job.salaryMin ?? null, job.salaryMax ?? null, job.salaryCurrency ?? null,
+        job.salaryPeriod ?? null, job.employmentType ?? null, text, text ? "list" : null, text ? at : null,
+        job.portalId ?? null, workModeOf({ remote: job.remote, location: job.location ?? null, title: job.title }), at, at,
+      );
+    if (inserted.changes === 0) {
+      db.query(
+        `UPDATE jobs SET last_seen = ?1, portal_id = coalesce(portal_id, ?2),
+           description_source = CASE WHEN description IS NULL AND ?3 IS NOT NULL THEN 'list' ELSE description_source END,
+           description_at = CASE WHEN description IS NULL AND ?3 IS NOT NULL THEN ?1 ELSE description_at END,
+           description = coalesce(description, ?3)
+         WHERE id = ?4`,
+      ).run(at, job.portalId ?? null, text, id);
+      return { id, created: false };
+    }
+    db.query("INSERT INTO job_status (job_id, status, updated_at) VALUES (?, 'new', ?)").run(id, at);
+    db.query("INSERT INTO status_history (job_id, from_status, to_status, at) VALUES (?, NULL, 'new', ?)").run(id, at);
+    return { id, created: true };
+  })();
+}
+
+export function getJob({ db }: Store, id: string): Job | null {
+  const row = db
+    .query<Omit<Job, "remote"> & { remote: number | null }, [string]>(
+      `SELECT j.id, j.upstream_key AS upstreamKey, j.source, j.url, j.url_clean AS urlClean, c.name AS company, j.title, j.location, j.remote,
+         j.posted_at AS postedAt, j.salary_text AS salaryText, j.salary_min AS salaryMin, j.salary_max AS salaryMax,
+         j.salary_currency AS salaryCurrency, j.salary_period AS salaryPeriod,
+         j.employment_type AS employmentType, j.description, j.description_source AS descriptionSource,
+         j.description_at AS descriptionAt, j.portal_id AS portalId, j.work_mode AS workMode, j.summary,
+         j.first_seen AS firstSeen, j.last_seen AS lastSeen
+       FROM jobs j LEFT JOIN companies c ON c.id = j.company_id WHERE j.id = ?`,
+    )
+    .get(id);
+  return row && { ...row, remote: row.remote === null ? null : row.remote === 1 };
+}
+
+// The pre-application status, or null once the job is tracked upstream.
+export function getStatus({ db }: Store, id: string): PreStatus | null {
+  return db.query<{ status: PreStatus }, [string]>("SELECT status FROM job_status WHERE job_id = ?").get(id)?.status ?? null;
+}
+
+export function getHistory({ db }: Store, id: string): { from: PreStatus | null; to: Target; at: string }[] {
+  return db
+    .query<{ from: PreStatus | null; to: Target; at: string }, [string]>(
+      `SELECT from_status AS "from", to_status AS "to", at FROM status_history WHERE job_id = ? ORDER BY id`,
+    )
+    .all(id);
+}
+
+export function getSkip({ db }: Store, id: string): { reasons: SkipReason[]; note: string | null } {
+  const reasons = db
+    .query<{ reason: SkipReason }, [string]>("SELECT reason FROM skip_reasons WHERE job_id = ? ORDER BY reason")
+    .all(id)
+    .map((r) => r.reason);
+  const note = db.query<{ note: string }, [string]>("SELECT note FROM skip_notes WHERE job_id = ?").get(id)?.note ?? null;
+  return { reasons, note };
+}
+
+// Moves a job to `to`. Reaching `to` again is a no-op, and `drafted` on a job
+// already tracked upstream rewrites the tracker entry, which is itself idempotent.
+// `fields` fills the tracker columns this DB does not hold.
+export function setStatus(store: Store, id: string, to: Exclude<Target, "skipped">, fields?: TrackerFields): void {
+  move(store, id, to, () => {
+    if (to === "drafted") writeDrafted({ repo: store.repo, job: getJob(store, id)!, fields });
+  });
+}
+
+export function skip(store: Store, id: string, reasons: [SkipReason, ...SkipReason[]], note?: string): void {
+  move(store, id, "skipped", () => {
+    const { db } = store;
+    db.query("DELETE FROM skip_reasons WHERE job_id = ?").run(id);
+    for (const reason of new Set(reasons)) db.query("INSERT INTO skip_reasons (job_id, reason) VALUES (?, ?)").run(id, reason);
+    if (note) db.query("INSERT INTO skip_notes (job_id, note) VALUES (?, ?) ON CONFLICT DO UPDATE SET note = excluded.note").run(id, note);
+    else db.query("DELETE FROM skip_notes WHERE job_id = ?").run(id);
+  });
+}
+
+// Sets a job's status for the Tracker, which moves jobs in ways the Inbox does not. A tracked job has no status here
+// (`null`): its application lives in the tracker CSV. When its tracker row is taken away the job gets a status again,
+// `saved` (the Undo of starting an application) or `skipped` (the user removed it), and the Undo of that puts it back
+// as tracked. It writes no tracker row; the caller has written or removed it. Setting the status a job has does nothing.
+export function putStatus(store: Store, id: string, to: PreStatus | null): void {
+  const { db } = store;
+  db.transaction(() => {
+    if (!getJob(store, id)) throw new Error(`no job ${id}`);
+    const from = getStatus(store, id);
+    if (from === to) return;
+    if (from !== null && to !== null) return to === "skipped" ? skip(store, id, ["other"]) : setStatus(store, id, to);
+    const at = now();
+    if (to === null) {
+      db.query("DELETE FROM job_status WHERE job_id = ?").run(id);
+      db.query("DELETE FROM skip_reasons WHERE job_id = ?").run(id);
+      db.query("DELETE FROM skip_notes WHERE job_id = ?").run(id);
+      db.query("DELETE FROM reviewed_skips WHERE job_id = ?").run(id);
+      db.query("INSERT INTO status_history (job_id, from_status, to_status, at) VALUES (?, ?, 'drafted', ?)").run(id, from, at);
+      return;
+    }
+    db.query("INSERT INTO job_status (job_id, status, updated_at) VALUES (?, ?, ?)").run(id, to, at);
+    if (to === "skipped") db.query("INSERT INTO skip_reasons (job_id, reason) VALUES (?, 'other')").run(id);
+    db.query("INSERT INTO status_history (job_id, from_status, to_status, at) VALUES (?, NULL, ?, ?)").run(id, to, at);
+  })();
+}
+
+function move(store: Store, id: string, to: Target, effect: () => void): void {
+  const { db } = store;
+  db.transaction(() => {
+    if (!getJob(store, id)) throw new Error(`no job ${id}`);
+    const from = getStatus(store, id);
+    if (from === null && to !== "drafted") throw new IllegalTransition(null, to);
+    if (from !== null && from !== to) {
+      if (!TRANSITIONS[from].includes(to)) throw new IllegalTransition(from, to);
+      const at = now();
+      if (to === "drafted") db.query("DELETE FROM job_status WHERE job_id = ?").run(id);
+      else db.query("UPDATE job_status SET status = ?, updated_at = ? WHERE job_id = ?").run(to, at, id);
+      if (from === "skipped") {
+        db.query("DELETE FROM skip_reasons WHERE job_id = ?").run(id);
+        db.query("DELETE FROM skip_notes WHERE job_id = ?").run(id);
+        db.query("DELETE FROM reviewed_skips WHERE job_id = ?").run(id);
+      }
+      db.query("INSERT INTO status_history (job_id, from_status, to_status, at) VALUES (?, ?, ?, ?)").run(id, from, to, at);
+    }
+    // Inside the transaction: a failed file write rolls the status back.
+    effect();
+  })();
+}
+
+export function answeredPairs({ db }: Store): Pair[] {
+  return db
+    .query<{ a: string; b: string }, []>("SELECT job_a AS a, job_b AS b FROM duplicate_pairs WHERE answer IS NOT NULL")
+    .all()
+    .map(({ a, b }) => [a, b] as const);
+}
+
+// Likely duplicates a check found that are neither merged nor told apart. A pair with a job merged since it was
+// queued is left out: the next refresh pairs the job it was merged into instead, if they still look alike.
+export function pendingPairs({ db }: Store): Pair[] {
+  return db
+    .query<{ a: string; b: string }, []>(
+      `SELECT job_a AS a, job_b AS b FROM duplicate_pairs p
+       WHERE answer IS NULL AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id IN (p.job_a, p.job_b))
+       ORDER BY job_a, job_b`,
+    )
+    .all()
+    .map(({ a, b }) => [a, b] as const);
+}
+
+// Every `new` job not merged into another, as silentMerges reads them.
+export function mergeCandidates({ db }: Store): MergeJob[] {
+  return db
+    .query<Omit<MergeJob, "hidden"> & { hidden: number }, []>(
+      `SELECT j.id, j.url, c.name AS company, j.title, j.location, j.first_seen AS firstSeen, length(coalesce(j.description, '')) AS textLength,
+         EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed') AS hidden
+       FROM jobs j JOIN job_status s ON s.job_id = j.id AND s.status = 'new' LEFT JOIN companies c ON c.id = j.company_id
+       WHERE NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id)`,
+    )
+    .all()
+    .map((row) => ({ ...row, hidden: row.hidden === 1 }));
+}
+
+// Pairs the user answered "different": silentMerges never merges them.
+export function differentPairs({ db }: Store): Pair[] {
+  return db
+    .query<{ a: string; b: string }, []>("SELECT job_a AS a, job_b AS b FROM duplicate_pairs WHERE answer = 'different'")
+    .all()
+    .map(({ a, b }) => [a, b] as const);
+}
+
+// Records silent merges. A job already merged is left as it is. Returns how many were recorded.
+export function recordMerges({ db }: Store, merges: readonly { job: string; into: string; kind: MergeKind }[]): number {
+  const add = db.query("INSERT INTO merged_jobs (job_id, into_id, merged_at, kind) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING");
+  const at = now();
+  return db.transaction(() => merges.reduce((n, m) => n + add.run(m.job, m.into, at, m.kind).changes, 0))();
+}
+
+// Undoes a silent merge: the job is listed again, and the pair is recorded as "different" so it is not merged again.
+// False when the job was not silently merged.
+export function undoMerge(store: Store, id: string): boolean {
+  const { db } = store;
+  return db.transaction(() => {
+    const row = db
+      .query<{ target: string }, [string]>("SELECT into_id AS target FROM merged_jobs WHERE job_id = ? AND kind IN ('identical', 'places')")
+      .get(id);
+    if (!row) return false;
+    db.query("DELETE FROM merged_jobs WHERE job_id = ?").run(id);
+    const [a, b] = id < row.target ? [id, row.target] : [row.target, id];
+    db.query(
+      `INSERT INTO duplicate_pairs (job_a, job_b, answer, answered_at) VALUES (?, ?, 'different', ?)
+       ON CONFLICT (job_a, job_b) DO UPDATE SET answer = 'different', answered_at = excluded.answered_at`,
+    ).run(a, b, now());
+    return true;
+  })();
+}
+
+// Joins a job split off by undoMerge back into `into` (the Undo of "These are different jobs"): the merge is recorded
+// again and the "different" answer that kept the two apart is dropped. False when either job is missing, the job is
+// already merged, or the two are the same job.
+export function redoMerge(store: Store, id: string, into: string, kind: Exclude<MergeKind, "user">): boolean {
+  const { db } = store;
+  return db.transaction(() => {
+    const known = (job: string) => db.query("SELECT 1 FROM jobs WHERE id = ?").get(job) !== null;
+    if (id === into || !known(id) || !known(into) || db.query("SELECT 1 FROM merged_jobs WHERE job_id IN (?, ?)").get(id, into)) return false;
+    const [a, b] = id < into ? [id, into] : [into, id];
+    db.query("DELETE FROM duplicate_pairs WHERE job_a = ? AND job_b = ? AND answer = 'different'").run(a, b);
+    db.query("INSERT INTO merged_jobs (job_id, into_id, merged_at, kind) VALUES (?, ?, ?, ?)").run(id, into, now(), kind);
+    return true;
+  })();
+}
+
+// Queues likely duplicates for the user and returns how many were not queued
+// before. A pair already queued or answered stays as it is.
+export function addLikelyPairs({ db }: Store, pairs: readonly Pair[]): number {
+  const add = db.query("INSERT INTO duplicate_pairs (job_a, job_b) VALUES (?, ?) ON CONFLICT DO NOTHING");
+  return pairs.reduce((added, [a, b]) => added + add.run(a, b).changes, 0);
+}
+
+export function dedupJobs({ db }: Store): DedupJob[] {
+  return db
+    .query<DedupJob, []>(
+      `SELECT j.id, j.url, c.name AS company, j.title, j.location FROM jobs j LEFT JOIN companies c ON c.id = j.company_id
+       WHERE NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id)`,
+    )
+    .all();
+}
+
+// Every stored job with a company, from any source, for company suggestions.
+export function companyJobs({ db }: Store): SeenPosting[] {
+  return db
+    .query<Omit<SeenPosting, "remote"> & { remote: number | null }, []>(
+      `SELECT j.id AS key, c.name AS company, j.title, j.location, j.remote, j.posted_at AS postedAt,
+         j.first_seen AS firstSeen, j.last_seen AS seenAt
+       FROM jobs j JOIN companies c ON c.id = j.company_id ORDER BY j.id`,
+    )
+    .all()
+    .map((row) => ({ ...row, remote: row.remote === null ? null : row.remote === 1 }));
+}
+
+// A company the person stopped following, or (`undone`) one whose unfollow they took back.
+export function setUnfollowed({ db }: Store, name: string, undone = false): void {
+  if (undone) db.query("DELETE FROM unfollowed_companies WHERE name = ?").run(name);
+  else db.query("INSERT INTO unfollowed_companies (name, at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET at = excluded.at").run(name, new Date().toISOString());
+}
+
+// The companies never to suggest: those the person stopped following, and those whose job they removed as "not this
+// company" (while it stays removed).
+export function leftOutCompanies({ db }: Store): string[] {
+  return db
+    .query<{ name: string }, []>(
+      `SELECT name FROM unfollowed_companies
+       UNION SELECT c.name FROM skip_reasons r JOIN job_status s ON s.job_id = r.job_id AND s.status = 'skipped'
+         JOIN jobs j ON j.id = r.job_id JOIN companies c ON c.id = j.company_id WHERE r.reason = 'company'
+       ORDER BY name`,
+    )
+    .all()
+    .map((r) => r.name);
+}
+
+export function companyAliases({ db }: Store): CompanyAlias[] {
+  return db
+    .query<CompanyAlias, []>("SELECT c.name AS company, a.alias FROM company_aliases a JOIN companies c ON c.id = a.company_id")
+    .all();
+}
+
+export interface FilterResult {
+  failed: readonly FilterName[];
+  labels: readonly Label[];
+}
+
+// Replaces the job's hard-filter verdict. A job with any failed filter is hidden.
+export function setFilterResult({ db }: Store, id: string, { failed, labels }: FilterResult): void {
+  db.transaction(() => {
+    db.query("DELETE FROM filter_results WHERE job_id = ?").run(id);
+    const add = db.query("INSERT INTO filter_results (job_id, name, outcome) VALUES (?, ?, ?)");
+    for (const name of failed) add.run(id, name, "failed");
+    for (const name of labels) add.run(id, name, "label");
+  })();
+}
+
+export function getFilterResult({ db }: Store, id: string): FilterResult {
+  const rows = db
+    .query<{ name: string; outcome: "failed" | "label" }, [string]>("SELECT name, outcome FROM filter_results WHERE job_id = ? ORDER BY name")
+    .all(id);
+  return {
+    failed: rows.filter((r) => r.outcome === "failed").map((r) => r.name as FilterName),
+    labels: rows.filter((r) => r.outcome === "label").map((r) => r.name as Label),
+  };
+}
+
+export function getRelevance({ db }: Store, id: string): { tier: Tier; why: Why } | null {
+  const row = db
+    .query<{ tier: Tier; code: WhyCode; term: string | null }, [string]>("SELECT tier, why_code AS code, why_term AS term FROM job_relevance WHERE job_id = ?")
+    .get(id);
+  return row && { tier: row.tier, why: { code: row.code, term: row.term } };
+}
+
+// Bump when the folding of places changes what it decides, so stored verdicts are recomputed. The code that decides
+// the rest is read below: an update that changes it recomputes them without anyone remembering to bump this.
+const DERIVED_VERSION = 4;
+const DERIVED_CODE = (() => {
+  const hash = createHash("sha256");
+  for (const file of ["filters.ts", "relevance.ts", "text.ts", "closing.ts", "choices.ts"]) {
+    try {
+      hash.update(readFileSync(join(import.meta.dir, "..", file)));
+    } catch {
+      hash.update(`${file} unread`);
+    }
+  }
+  return hash.digest("hex");
+})();
+
+// The preferences the stored verdicts depend on, as a hash.
+export function prefsHash(prefs: Preferences): string {
+  const { roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin, graduatePrograms, tamheer } = prefs;
+  const basis = {
+    v: DERIVED_VERSION, code: DERIVED_CODE, roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin: salaryMin ?? null, graduatePrograms: graduatePrograms ?? null,
+    tamheer: tamheer ?? null,
+  };
+  return createHash("sha256").update(JSON.stringify(basis)).digest("hex");
+}
+
+// Recomputes the hard-filter verdict, the title gate's tier, the stated work mode and the stated closing date of `ids`
+// (every job when left out) under `prefs`.
+export function evaluateJobs(store: Store, prefs: Preferences, ids?: readonly string[]): void {
+  const { db } = store;
+  const gate = titleGate(prefs);
+  const setTier = db.query(
+    `INSERT INTO job_relevance (job_id, tier, why_code, why_term) VALUES (?, ?, ?, ?)
+     ON CONFLICT (job_id) DO UPDATE SET tier = excluded.tier, why_code = excluded.why_code, why_term = excluded.why_term`,
+  );
+  const setMode = db.query("UPDATE jobs SET work_mode = ? WHERE id = ?");
+  const setCloses = db.query("UPDATE jobs SET closes_on = ? WHERE id = ?");
+  const all = ids ?? db.query<{ id: string }, []>("SELECT id FROM jobs").all().map((r) => r.id);
+  db.transaction(() => {
+    for (const id of all) {
+      const job = getJob(store, id);
+      if (!job) continue;
+      setFilterResult(store, id, applyFilters(job, prefs));
+      const { tier, why } = gate(job.title);
+      setTier.run(id, tier, why.code, why.term);
+      const mode = workModeOf(job);
+      if (mode !== job.workMode) setMode.run(mode, id);
+      setCloses.run(closingDate(job.description, job.postedAt ?? job.firstSeen), id);
+    }
+  })();
+}
+
+// A merge of `merged_jobs m` that folds one job's places into a job still new. Which jobs the filters hide decides
+// these (dedup.ts silentMerges), so they are made again whenever the jobs or the verdicts change.
+const PLACES_FOLD = "m.kind = 'places' AND m.into_id IN (SELECT job_id FROM job_status WHERE status = 'new')";
+
+// Merges the copies no one needs to be asked about, for the jobs and verdicts as they are now: every places fold is
+// taken apart and made again with them. Returns how many more jobs are merged than before. The grouper folds the same
+// jobs the same way under other preferences, which is what keeps its counts the Inbox's own.
+export function mergeCopies(store: Store): number {
+  const { db } = store;
+  const merged = () => db.query<{ n: number }, []>("SELECT count(*) AS n FROM merged_jobs").get()!.n;
+  return db.transaction(() => {
+    const before = merged();
+    db.query(`DELETE FROM merged_jobs AS m WHERE ${PLACES_FOLD}`).run();
+    recordMerges(store, silentMerges(mergeCandidates(store), companyAliases(store), differentPairs(store)));
+    return merged() - before;
+  })();
+}
+
+// Brings every stored verdict in line with `prefs`: a Settings change applies to the jobs already stored, not only
+// to the next check's. Does nothing while the verdicts already match. True when it recomputed.
+export function syncVerdicts(store: Store, prefs: Preferences): boolean {
+  const { db } = store;
+  const hash = prefsHash(prefs);
+  const stored = db.query<{ hash: string }, []>("SELECT prefs_hash AS hash FROM derived_state").get()?.hash ?? null;
+  const missing = db.query("SELECT 1 FROM jobs j WHERE NOT EXISTS (SELECT 1 FROM job_relevance r WHERE r.job_id = j.id) LIMIT 1").get() !== null;
+  if (stored === hash && !missing) return false;
+  evaluateJobs(store, prefs);
+  mergeCopies(store);
+  db.query("INSERT INTO derived_state (id, prefs_hash) VALUES (1, ?) ON CONFLICT DO UPDATE SET prefs_hash = excluded.prefs_hash").run(hash);
+  return true;
+}
+
+export interface RunCounts {
+  fetched: number;
+  new: number;
+  merged: number;
+  hidden: number;
+}
+export type RunOutcome = ({ outcome: "ok" } & RunCounts) | { outcome: "error"; error: string };
+// `outcome: null` is a run that never finished: the process died mid-run.
+export type SourceRun = { id: number; source: string; startedAt: string } & (RunOutcome | { outcome: null });
+
+export function startRun({ db }: Store, source: string): number {
+  return Number(db.query("INSERT INTO source_runs (source, started_at) VALUES (?, ?)").run(source, now()).lastInsertRowid);
+}
+
+export function finishRun({ db }: Store, id: number, run: RunOutcome): void {
+  const counts = run.outcome === "ok" ? [run.fetched, run.new, run.merged, run.hidden] : [null, null, null, null];
+  db.query("UPDATE source_runs SET finished_at = ?, outcome = ?, error = ?, fetched = ?, new = ?, merged = ?, hidden = ? WHERE id = ?")
+    .run(now(), run.outcome, run.outcome === "error" ? run.error : null, ...counts, id);
+}
+
+// A job as the Inbox lists it. `fresh` is a job its source's latest finished read found (or one still reading);
+// `seen` is one the user has opened. `score` is null until the AI scored it.
+export interface InboxJob {
+  id: string;
+  title: string;
+  company: string | null;
+  location: string | null;
+  remote: boolean | null;
+  postedAt: string | null;
+  firstSeen: string;
+  url: string;
+  // The pay as the posting wrote it, and as numbers when a source could read them, so the page can say it in its own
+  // language. `salary` is null when no amount was read.
+  salaryText: string | null;
+  salary: { min: number | null; max: number | null; currency: string | null; period: Period | null } | null;
+  employmentType: EmploymentType | null;
+  summary: string | null;
+  fresh: boolean;
+  seen: boolean;
+  // `band` is the Inbox's three bands; `fit` is upstream /rank's five. `verdicts` is null for a job scored before they
+  // were stored. `reasons` and `gaps` are as the job was scored; `ar` holds them in Arabic when the scorer gave both
+  // languages (they are then English), and is null for a score from before that, which the page shows as it is.
+  score: {
+    score: number; band: Band; fit: Fit; reasons: string[]; gaps: string[]; ar: { reasons: string[]; gaps: string[] } | null; verdicts: Verdicts | null;
+  } | null;
+  labels: Label[];
+}
+
+// Where an Inbox job is listed. main: on target or maybe while unscored, and a Strong, Good or Moderate score (45 and
+// up). lower: a Weak score (30 to 44). set_aside: off target, a Poor score (under 30), a location or language FAIL,
+// hidden by a hard filter, covered by a rule the user has in use, or removed by the user. Nothing is deleted:
+// set-aside jobs stay reachable, each with its reason, until the tidy in inboxGroups takes them out of view.
+export const INBOX_GROUPS = ["main", "lower", "set_aside"] as const;
+export type InboxGroup = (typeof INBOX_GROUPS)[number];
+export type SetAside =
+  | { kind: "filter"; filters: FilterName[] }
+  // A rule the user has in use covers the job: which rule, and the field and term of it that matched.
+  | { kind: "rule"; ruleId: number; field: MatchField; term: string }
+  | { kind: "low_score"; score: number }
+  | { kind: "off_target"; why: Why }
+  // The AI's gate failed: the posting needs a move or a language the profile does not have. `note` quotes it.
+  | { kind: "veto"; gates: ("location" | "language")[]; note: string | null }
+  // The user removed it ("Not for me", or Remove in the Tracker). "Bring back" lists it as new again.
+  | { kind: "removed" };
+
+// The state of a job's posting text. ready: stored (`source` says from where). waiting: the next enrich step fetches
+// it. not_fetched: set aside, so never fetched. gone, blocked, failed, empty: the last fetch's outcome.
+export type TextState = "ready" | "waiting" | "not_fetched" | "gone" | "blocked" | "failed" | "empty";
+export type PostingText = { state: TextState; source: DescriptionSource | null; at: string | null };
+
+export interface InboxEntry extends InboxJob {
+  // The kind of programme the title names (relevance.ts programOf), or null for any other job.
+  program: ProgramKind | null;
+  // The last day to apply, YYYY-MM-DD: the date the posting text states (closing.ts), else the one the AI read from
+  // it; null when neither says.
+  closesOn: string | null;
+  group: InboxGroup;
+  tier: Tier;
+  why: Why;
+  setAside: SetAside | null;
+  workMode: WorkMode | null;
+  text: PostingText;
+  // Other places the same job is posted in, merged into it as `places`.
+  places: string[];
+  // The same posting found elsewhere, merged into it as `identical`: each copy's id, source and link.
+  copies: { id: string; source: string; url: string }[];
+  // Every job merged into it without asking, by how: what "These are different jobs" splits off, and its Undo joins back.
+  merged: { id: string; kind: SilentMerge }[];
+}
+export type SilentMerge = Exclude<MergeKind, "user">;
+export type InboxGroups = { [G in InboxGroup as G extends "set_aside" ? "setAside" : G]: InboxEntry[] };
+export type InboxDetail = InboxEntry & { description: string | null };
+
+// Each fit band's group, as upstream /rank reads its bands: Strong, Good and Moderate are worth a look, Weak is
+// "probably skip", Poor is "skip".
+export const FIT_GROUP: Record<Fit, InboxGroup> = { strong: "main", good: "main", moderate: "main", weak: "lower", poor: "set_aside" };
+
+// The group of one job, by the rule above. A hard filter wins over everything, then a rule of the user's, then a FAIL
+// from the AI's location or language gate, then the score's band, then the title's tier. The score is the AI's own.
+export function inboxGroup({ failed, score, tier, why, verdicts = null, rule = null }: {
+  failed: readonly FilterName[]; score: number | null; tier: Tier; why: Why; verdicts?: Verdicts | null; rule?: RuleHit | null;
+}): { group: InboxGroup; setAside: SetAside | null } {
+  if (failed.length) return { group: "set_aside", setAside: { kind: "filter", filters: [...failed] } };
+  if (rule) return { group: "set_aside", setAside: { kind: "rule", ...rule } };
+  const vetoed = verdicts ? (["location", "language"] as const).filter((g) => verdicts[g] === "FAIL") : [];
+  if (vetoed.length) return { group: "set_aside", setAside: { kind: "veto", gates: vetoed, note: verdicts!.languageNote } };
+  if (score !== null) {
+    const group = FIT_GROUP[fitOf(score)];
+    return { group, setAside: group === "set_aside" ? { kind: "low_score", score } : null };
+  }
+  if (tier === "off_target") return { group: "set_aside", setAside: { kind: "off_target", why } };
+  return { group: "main", setAside: null };
+}
+
+// Jobs as the lists read them, less any merged into another. `where` picks which: the new ones (the Inbox), the ones
+// the user removed or saved, or one job by id. The lists leave each posting's text out. `unfolded` keeps the jobs
+// whose places are folded into another: every job mergeCopies would fold again.
+const entrySql = (description: "j.description" | "NULL", where: string, unfolded = false) => `
+  SELECT j.id, j.title, c.name AS company, j.location, j.remote, j.posted_at AS postedAt, j.first_seen AS firstSeen, j.url,
+    j.salary_text AS salaryText, j.salary_min AS salaryMin, j.salary_max AS salaryMax, j.salary_currency AS salaryCurrency,
+    j.salary_period AS salaryPeriod, j.employment_type AS employmentType, j.summary, ${description} AS description,
+    j.work_mode AS workMode, length(trim(coalesce(j.description, ''))) >= ${MIN_POSTING_CHARS} AS hasText, j.description_source AS textSource, j.description_at AS textAt,
+    length(coalesce(j.description, '')) AS textLength, e.state AS fetchState,
+    j.first_seen >= coalesce((SELECT max(r.started_at) FROM source_runs r WHERE r.source = j.source AND r.finished_at IS NOT NULL), '') AS fresh,
+    EXISTS (SELECT 1 FROM job_seen v WHERE v.job_id = j.id) AS seen,
+    x.score, x.ai_score AS aiScore, x.band, x.reasons, x.gaps, x.reasons_ar AS reasonsAr, x.gaps_ar AS gapsAr,
+    sv.location AS locationVerdict, sv.language AS languageGate, sv.language_note AS languageNote, sv.deadline, j.closes_on AS closesOn,
+    coalesce(rel.tier, 'maybe') AS tier, coalesce(rel.why_code, 'no_roles') AS whyCode, rel.why_term AS whyTerm,
+    (SELECT json_group_array(f.name) FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'label') AS labels,
+    (SELECT json_group_array(f.name) FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed') AS failed,
+    s.status, s.updated_at AS statusAt
+  FROM jobs j
+  LEFT JOIN job_status s ON s.job_id = j.id
+  LEFT JOIN companies c ON c.id = j.company_id
+  LEFT JOIN job_scores x ON x.job_id = j.id
+  LEFT JOIN score_verdicts sv ON sv.job_id = j.id
+  LEFT JOIN job_relevance rel ON rel.job_id = j.id
+  LEFT JOIN job_enrich e ON e.job_id = j.id
+  WHERE ${where}
+    AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id${unfolded ? ` AND NOT (${PLACES_FOLD})` : ""})`;
+
+type InboxRow = Omit<InboxJob, "remote" | "fresh" | "seen" | "score" | "labels" | "salary"> & {
+  description: string | null; workMode: WorkMode | null; hasText: number; textLength: number; textSource: DescriptionSource | null; textAt: string | null;
+  fetchState: Exclude<TextState, "ready" | "waiting" | "not_fetched"> | null;
+  remote: number | null; fresh: number; seen: number; score: number | null; aiScore: number | null; band: Band | null; reasons: string | null; gaps: string | null;
+  reasonsAr: string | null; gapsAr: string | null; tier: Tier; whyCode: WhyCode; whyTerm: string | null; labels: string; failed: string;
+  salaryMin: number | null; salaryMax: number | null; salaryCurrency: string | null; salaryPeriod: Period | null;
+  locationVerdict: Verdict | null; languageGate: Verdict | null; languageNote: string | null; deadline: string | null; closesOn: string | null;
+  // Null once the job is tracked upstream.
+  status: PreStatus | null; statusAt: string | null;
+};
+
+type Merged = { into: string; id: string; source: string; url: string; location: string | null; kind: MergeKind };
+
+function inboxEntry(row: InboxRow, merged: readonly Merged[], rules: readonly Rule[]): InboxDetail {
+  const {
+    remote, fresh, seen, score, aiScore, band, reasons, gaps, reasonsAr, gapsAr, labels, failed, tier, whyCode, whyTerm, hasText, textLength: _length, textSource, textAt, fetchState,
+    locationVerdict, languageGate, languageNote, deadline, closesOn, status, statusAt: _at, ...rest
+  } = row;
+  const { salaryMin, salaryMax, salaryCurrency, salaryPeriod, ...job } = rest;
+  const why: Why = { code: whyCode, term: whyTerm };
+  const verdicts: Verdicts | null = locationVerdict && languageGate ? { location: locationVerdict, language: languageGate, languageNote, deadline } : null;
+  // A job the user removed is set aside for that reason, whatever else is true of it.
+  const { group, setAside }: ReturnType<typeof inboxGroup> =
+    status === "skipped"
+      ? { group: "set_aside", setAside: { kind: "removed" } }
+      : inboxGroup({ failed: JSON.parse(failed) as FilterName[], score: aiScore, tier, why, verdicts, rule: setAsideBy(rules, row) });
+  // A job kept in the Tracker has its posting fetched whatever its group (textQueue).
+  const kept = status === "saved" || status === null;
+  const state: TextState = hasText ? "ready" : (fetchState ?? (group === "set_aside" && !kept ? "not_fetched" : "waiting"));
+  const mine = merged.filter((m) => m.into === row.id);
+  return {
+    ...job,
+    salary: salaryMin === null && salaryMax === null ? null : { min: salaryMin, max: salaryMax, currency: salaryCurrency, period: salaryPeriod },
+    remote: remote === null ? null : remote === 1,
+    fresh: fresh === 1,
+    seen: seen === 1,
+    score: score === null ? null : {
+      score, band: band!, fit: fitOf(score), reasons: JSON.parse(reasons!) as string[], gaps: JSON.parse(gaps!) as string[],
+      ar: reasonsAr && gapsAr ? { reasons: JSON.parse(reasonsAr) as string[], gaps: JSON.parse(gapsAr) as string[] } : null, verdicts,
+    },
+    labels: JSON.parse(labels) as Label[],
+    program: programOf(row.title)?.kind ?? null,
+    closesOn: closesOn ?? (deadline && /^\d{4}-\d{2}-\d{2}$/.test(deadline) ? deadline : null),
+    group,
+    tier,
+    why,
+    setAside,
+    text: { state, source: hasText ? textSource : null, at: hasText ? textAt : null },
+    places: [...new Set(mine.filter((m) => m.kind === "places" && m.location).map((m) => m.location!))],
+    copies: mine.filter((m) => m.kind === "identical").map(({ id, source, url }) => ({ id, source, url })),
+    merged: mine.filter((m) => m.kind !== "user").map(({ id, kind }) => ({ id, kind: kind as SilentMerge })),
+  };
+}
+
+function mergedInto({ db }: Store): Merged[] {
+  return db
+    .query<Merged, []>(
+      `SELECT m.into_id AS "into", j.id, j.source, j.url, j.location, m.kind FROM merged_jobs m JOIN jobs j ON j.id = m.job_id ORDER BY j.id`,
+    )
+    .all();
+}
+
+const TIER_RANK: Record<Tier, number> = { on_target: 0, maybe: 1, off_target: 2 };
+type Ordered = Pick<InboxEntry, "id" | "tier" | "fresh" | "score" | "postedAt" | "firstSeen">;
+const dated = (e: Ordered) => e.postedAt ?? e.firstSeen;
+
+// Within a group: scored jobs first, a better fit above a worse one whatever their tier or age; then the jobs not yet
+// scored, on target before maybe, the latest check's first, then the most recently posted.
+export function inboxOrder(a: Ordered, b: Ordered): number {
+  return (
+    (b.score?.score ?? -1) - (a.score?.score ?? -1) ||
+    TIER_RANK[a.tier] - TIER_RANK[b.tier] ||
+    Number(b.fresh) - Number(a.fresh) ||
+    (dated(a) < dated(b) ? 1 : dated(a) > dated(b) ? -1 : 0) ||
+    (a.id < b.id ? -1 : 1)
+  );
+}
+
+// Every new job not merged into another, grouped and in list order, without its posting text.
+export function inboxEntries(store: Store): InboxEntry[] {
+  const entries = listed(store, "s.status = 'new'").map((l) => l.entry);
+  return INBOX_GROUPS.flatMap((g) => entries.filter((e) => e.group === g).sort(inboxOrder));
+}
+
+// The jobs `where` picks, without their posting text, each with when its status was last set.
+function listed(store: Store, where: string): { entry: InboxEntry; at: string | null }[] {
+  const merged = mergedInto(store);
+  const rules = listRules(store);
+  return store.db
+    .query<InboxRow, []>(entrySql("NULL", where))
+    .all()
+    .map((row) => {
+      const { description: _, ...entry } = inboxEntry(row, merged, rules);
+      return { entry, at: row.statusAt };
+    });
+}
+
+const newestFirst = (a: { at: string; id: string }, b: { at: string; id: string }) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? -1 : 1);
+
+// The jobs kept in the Tracker: saved for review, or sent on to the tracker CSV (no status here).
+const KEPT = "(s.status = 'saved' OR s.job_id IS NULL)";
+
+// How long a job stays in view under Set aside.
+export const TIDY_DAYS = 60;
+
+// The Inbox read model: the three groups the page renders. Set aside holds the jobs the user removed, the latest
+// first, then the ones the app set aside. It is tidied as it is read: a job whose posting has closed, or that was
+// removed (for one the app set aside, found) more than TIDY_DAYS ago, leaves the view. Its row stays in the DB, so a
+// later check knows the posting and never lists it as new again.
+export function inboxGroups(store: Store, today = new Date()): InboxGroups {
+  const entries = inboxEntries(store);
+  const cutoff = new Date(today.getTime() - TIDY_DAYS * 86_400_000).toISOString();
+  const inView = (e: InboxEntry, since: string) => e.text.state !== "gone" && since >= cutoff;
+  const removed = listed(store, "s.status = 'skipped'")
+    .map((l) => ({ entry: l.entry, at: l.at!, id: l.entry.id }))
+    .filter((l) => inView(l.entry, l.at))
+    .sort(newestFirst);
+  return {
+    main: entries.filter((e) => e.group === "main"),
+    lower: entries.filter((e) => e.group === "lower"),
+    setAside: [...removed.map((l) => l.entry), ...entries.filter((e) => e.group === "set_aside" && inView(e, e.firstSeen))],
+  };
+}
+
+// The Inbox as one list, as the screens before the groups read it: the main group, then the lower matches. Set-aside
+// jobs are left out, as hidden jobs always were.
+export function inboxJobs(store: Store): InboxEntry[] {
+  return inboxEntries(store).filter((e) => e.group !== "set_aside");
+}
+
+// One job the Inbox lists (new, or removed by the user) with its posting text, or null when there is none or it was
+// merged into another.
+export function inboxDetailOf(store: Store, id: string): InboxDetail | null {
+  const row = store.db.query<InboxRow, [string]>(`${entrySql("j.description", "s.status IN ('new', 'skipped')")} AND j.id = ?`).get(id);
+  return row && inboxEntry(row, mergedInto(store), listRules(store));
+}
+
+// What the Inbox's Set aside shows that the grouping alone does not say: how many jobs the user removed are in view,
+// and which new jobs the tidy in inboxGroups takes out of view once they are set aside.
+export type AsideView = { removed: number; tidied: ReadonlySet<string> };
+export type Grouper = ((prefs: Preferences, rules: readonly Rule[]) => Map<string, InboxGroup>) & { view: AsideView };
+
+// Where every Inbox job would be listed under other preferences and rules, by the same rule as inboxEntries and
+// without writing anything: what a change would do, counted before it is made. Which places fold into one job
+// follows the preferences too (mergeCopies), so a job folded into another under them is in no group. The jobs are read once; the returned
+// function groups them under any preferences and rules, and its `view` is what turns a grouping into the numbers the
+// Inbox shows. It judges the filters once per preferences object and the title gate once per set of roles, levels and
+// left-out words, so trying many rules against the same preferences costs only the rule matching, and trying another
+// place or way of working does not read every title again.
+export function grouper(store: Store, today = new Date()): Grouper {
+  const read = (where: string, unfolded = false) => store.db.query<InboxRow, []>(entrySql("NULL", where, unfolded)).all();
+  const cutoff = new Date(today.getTime() - TIDY_DAYS * 86_400_000).toISOString();
+  // The tidy's rule, read off a row: the posting has closed, or `since` is longer ago than the tidy keeps.
+  const tidied = (row: Pick<InboxRow, "hasText" | "fetchState">, since: string) => (!row.hasText && row.fetchState === "gone") || since < cutoff;
+  const jobs = read("s.status = 'new'", true).map((row) => ({
+    ...row,
+    remote: row.remote === null ? null : row.remote === 1,
+    verdicts: (row.locationVerdict && row.languageGate
+      ? { location: row.locationVerdict, language: row.languageGate, languageNote: row.languageNote, deadline: row.deadline }
+      : null) as Verdicts | null,
+  }));
+  const view: AsideView = {
+    removed: read("s.status = 'skipped'").filter((row) => !tidied(row, row.statusAt!)).length,
+    tidied: new Set(jobs.filter((job) => tidied(job, job.firstSeen)).map((job) => job.id)),
+  };
+  const filtered = new WeakMap<Preferences, { failed: FilterName[][]; folded: Set<string> }>();
+  const [aliases, different] = [companyAliases(store), differentPairs(store)];
+  const gated = new Map<string, { tier: Tier; why: Why }[]>();
+  const under = (prefs: Preferences, rules: readonly Rule[]) => {
+    let judged = filtered.get(prefs);
+    if (!judged) {
+      const failed = jobs.map((job) => applyFilters(job, prefs).failed);
+      const folded = new Set(silentMerges(jobs.map((job, i) => ({ ...job, hidden: failed[i]!.length > 0 })), aliases, different).map((m) => m.job));
+      filtered.set(prefs, (judged = { failed, folded }));
+    }
+    const { failed, folded } = judged;
+    const reads = JSON.stringify([prefs.roles, prefs.experience, prefs.excludeTitleTerms, prefs.graduatePrograms, prefs.tamheer]);
+    let gates = gated.get(reads);
+    if (!gates) {
+      const gate = titleGate(prefs);
+      gated.set(reads, (gates = jobs.map((job) => gate(job.title))));
+    }
+    return new Map(
+      jobs.flatMap((job, i) =>
+        folded.has(job.id) ? [] : [[job.id, inboxGroup({ failed: failed[i]!, ...gates[i]!, score: job.aiScore, verdicts: job.verdicts, rule: setAsideBy(rules, job) }).group] as const],
+      ),
+    );
+  };
+  return Object.assign(under, { view });
+}
+
+// Any job by id, whatever its status, with its posting text: what the Tracker opens.
+export function jobDetailOf(store: Store, id: string): InboxDetail | null {
+  const row = store.db.query<InboxRow, [string]>(entrySql("j.description", "j.id = ?")).get(id);
+  return row && inboxEntry(row, mergedInto(store), listRules(store));
+}
+
+// The jobs saved from the Inbox with no application started yet, the latest saved first: the Tracker's "To review".
+export function savedJobs(store: Store): { job: InboxEntry; savedAt: string }[] {
+  return listed(store, "s.status = 'saved'")
+    .map((l) => ({ job: l.entry, at: l.at!, id: l.entry.id }))
+    .sort(newestFirst)
+    .map((l) => ({ job: l.job, savedAt: l.at }));
+}
+
+// What a tracker row is matched to a stored job by: the posting's link, or the company and title.
+export type JobRef = { id: string; urlClean: string; company: string | null; title: string; status: PreStatus | null };
+export function jobRefs({ db }: Store): JobRef[] {
+  return db
+    .query<JobRef, []>(
+      `SELECT j.id, j.url_clean AS urlClean, c.name AS company, j.title, s.status FROM jobs j
+       LEFT JOIN companies c ON c.id = j.company_id LEFT JOIN job_status s ON s.job_id = j.id
+       WHERE NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id) ORDER BY j.id`,
+    )
+    .all();
+}
+
+// Marks a job opened. Opening it again keeps the first time.
+export function markSeen({ db }: Store, id: string): void {
+  db.query("INSERT INTO job_seen (job_id, seen_at) VALUES (?, ?) ON CONFLICT DO NOTHING").run(id, now());
+}
+
+// Marks a job unopened again ("Mark as unread").
+export function markUnseen({ db }: Store, id: string): void {
+  db.query("DELETE FROM job_seen WHERE job_id = ?").run(id);
+}
+
+// Jobs the user saved from the Inbox and has not drafted an application for yet: the bar's Tracker count.
+export function savedCount({ db }: Store): number {
+  return db
+    .query<{ n: number }, []>("SELECT count(*) AS n FROM job_status s WHERE s.status = 'saved' AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = s.job_id)")
+    .get()!.n;
+}
+
+// What the Inbox lists: the main group and the lower matches.
+export function inboxCount(store: Store): number {
+  return inboxJobs(store).length;
+}
+
+// Jobs whose posting text the enrich step fetches next: kept in the Tracker, or listed in the Inbox's main or lower
+// group, with no text, and not given up on (a closed posting, or a failure tried `maxTries` times). The kept ones
+// first (the user chose them), then on target, then the newest.
+export const TEXT_TRIES = 3;
+export function textQueue(store: Store, { maxTries = TEXT_TRIES } = {}): Pick<Job, "id" | "source" | "url" | "portalId" | "title">[] {
+  const tries = new Map(
+    store.db.query<{ id: string; state: string; tries: number }, []>("SELECT job_id AS id, state, tries FROM job_enrich").all().map((r) => [r.id, r]),
+  );
+  const kept = new Set(listed(store, KEPT).map((l) => l.entry));
+  const rank = (e: InboxEntry) => (kept.has(e) ? -1 : TIER_RANK[e.tier]);
+  return [...kept, ...inboxJobs(store)]
+    .filter((e) => e.text.state !== "ready")
+    .filter((e) => {
+      const t = tries.get(e.id);
+      return !t || (t.state === "failed" && t.tries < maxTries);
+    })
+    .sort((a, b) => rank(a) - rank(b) || (a.firstSeen < b.firstSeen ? 1 : a.firstSeen > b.firstSeen ? -1 : 0))
+    .map((e) => {
+      const { id, source, url, portalId, title } = getJob(store, e.id)!;
+      return { id, source, url, portalId, title };
+    });
+}
+
+const postedOn = (db: Database, id: string) =>
+  db.query<{ day: string }, [string]>("SELECT coalesce(posted_at, first_seen) AS day FROM jobs WHERE id = ?").get(id)?.day ?? now();
+
+// Stores a fetched posting text. A job that already has enough text to score keeps it; a list's short excerpt gives
+// way to the full posting.
+export function saveText({ db }: Store, id: string, text: string, source: Exclude<DescriptionSource, "list">): void {
+  db.transaction(() => {
+    db.query(
+      `UPDATE jobs SET description = ?, description_source = ?, description_at = ?
+       WHERE id = ? AND length(trim(coalesce(description, ''))) < ${MIN_POSTING_CHARS}`,
+    ).run(text, source, now(), id);
+    db.query("UPDATE jobs SET closes_on = ?1 WHERE id = ?2 AND description = ?3").run(closingDate(text, postedOn(db, id)), id, text);
+    db.query("DELETE FROM job_enrich WHERE job_id = ?").run(id);
+  })();
+}
+
+// Records a fetch that brought no text, counting the tries.
+export function textMissing({ db }: Store, id: string, state: "gone" | "blocked" | "failed" | "empty", error: string | null): void {
+  db.query(
+    `INSERT INTO job_enrich (job_id, state, error, tries, at) VALUES (?, ?, ?, 1, ?)
+     ON CONFLICT (job_id) DO UPDATE SET state = excluded.state, error = excluded.error, tries = tries + 1, at = excluded.at`,
+  ).run(id, state, error, now());
+}
+
+// A followed company's open jobs as the user sees them: the jobs its last good read listed (`since`, when that read
+// started) that pass the hard filters and the title gate.
+export function matchingJobs({ db }: Store, source: string, since: string): number {
+  return db
+    .query<{ n: number }, [string, string]>(
+      `SELECT count(*) AS n FROM jobs j
+       WHERE j.source = ? AND j.last_seen >= ?
+         AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed')
+         AND NOT EXISTS (SELECT 1 FROM job_relevance r WHERE r.job_id = j.id AND r.tier = 'off_target')`,
+    )
+    .get(source, since)!.n;
+}
+
+
+// When the last run finished, and whether every source's latest finished run is ok. `before` leaves out runs started
+// at or after it, so a check still under way does not stand in for the last one that ended. `okAt` is when a read last
+// worked, which is what "Checked 2 hours ago" means after a check whose every read failed.
+export function lastCheck({ db }: Store, before = "9999"): { at: string; ok: boolean; okAt: string | null } | null {
+  const okAt = db
+    .query<{ at: string | null }, [string]>(`SELECT max(finished_at) AS at FROM source_runs WHERE outcome = 'ok' AND finished_at IS NOT NULL AND started_at < ?`)
+    .get(before)!.at;
+  const row = db
+    .query<{ at: string | null; errors: number }, [string, string]>(
+      `SELECT max(finished_at) AS at, count(*) FILTER (WHERE outcome = 'error') AS errors FROM source_runs r
+       WHERE finished_at IS NOT NULL AND started_at < ?
+         AND id = (SELECT max(id) FROM source_runs WHERE source = r.source AND finished_at IS NOT NULL AND started_at < ?)`,
+    )
+    .get(before, before)!;
+  return row.at === null ? null : { at: row.at, ok: row.errors === 0, okAt };
+}
+
+// Oldest first.
+export function sourceRuns({ db }: Store, source: string): SourceRun[] {
+  type Row = { id: number; source: string; startedAt: string; outcome: "ok" | "error" | null; error: string | null } & {
+    [K in keyof RunCounts]: number | null;
+  };
+  return db
+    .query<Row, [string]>(
+      `SELECT id, source, started_at AS startedAt, outcome, error, fetched, new, merged, hidden
+       FROM source_runs WHERE source = ? ORDER BY id`,
+    )
+    .all(source)
+    .map(({ id, source, startedAt, outcome, error, fetched, new: added, merged, hidden }): SourceRun => {
+      const base = { id, source, startedAt };
+      if (outcome === "ok") return { ...base, outcome, fetched: fetched!, new: added!, merged: merged!, hidden: hidden! };
+      if (outcome === "error") return { ...base, outcome, error: error ?? "" };
+      return { ...base, outcome };
+    });
+}
+
+// A followed company under another name: its jobs, its runs and the way its site is read go with it. `source` is the
+// name its jobs and runs are stored under, before and after. Jobs a posting already listed under the new name join it.
+export function renameCompanyData({ db }: Store, company: { from: string; to: string }, source: { from: string; to: string }): void {
+  const idOf = (name: string) => db.query<{ id: number }, [string]>("SELECT id FROM companies WHERE name = ?").get(name)?.id;
+  db.transaction(() => {
+    const [old, taken] = [idOf(company.from), idOf(company.to)];
+    if (old !== undefined && taken === undefined) db.query("UPDATE companies SET name = ? WHERE id = ?").run(company.to, old);
+    else if (old !== undefined && taken !== undefined && old !== taken) {
+      db.query("UPDATE jobs SET company_id = ? WHERE company_id = ?").run(taken, old);
+      db.query("UPDATE OR REPLACE company_sources SET company_id = ? WHERE company_id = ?").run(taken, old);
+      db.query("DELETE FROM company_aliases WHERE company_id = ?").run(old);
+      db.query("DELETE FROM companies WHERE id = ?").run(old);
+    }
+    db.query("UPDATE jobs SET source = ? WHERE source = ?").run(source.to, source.from);
+    db.query("UPDATE source_runs SET source = ? WHERE source = ?").run(source.to, source.from);
+  })();
+}
+
+export type CompanySource = { startUrl: string; method: Method; foundAt: string; trail: TrailStep[] };
+
+export function getCompanySource({ db }: Store, company: string): CompanySource | null {
+  type Row = { startUrl: string; kind: Method["kind"]; vendor: string | null; board: string | null; url: string | null; foundAt: string; trail: string };
+  const row = db
+    .query<Row, [string]>(
+      `SELECT s.start_url AS startUrl, s.kind, s.vendor, s.board, s.url, s.found_at AS foundAt, s.trail
+       FROM company_sources s JOIN companies c ON c.id = s.company_id WHERE c.name = ?`,
+    )
+    .get(company);
+  if (!row) return null;
+  // The table's CHECKs guarantee the fields each kind needs.
+  const method: Method =
+    row.kind === "reader" ? { kind: "reader", vendor: row.vendor!, board: row.board!, url: row.url! }
+    : row.kind === "list" ? { kind: "list", url: row.url!, vendor: row.vendor }
+    : { kind: "none" };
+  return { startUrl: row.startUrl, method, foundAt: row.foundAt, trail: JSON.parse(row.trail) as TrailStep[] };
+}
+
+export function setCompanySource(store: Store, company: string, { startUrl, method, trail }: Omit<CompanySource, "foundAt">): void {
+  const vendor = method.kind === "none" ? null : method.vendor;
+  const board = method.kind === "reader" ? method.board : null;
+  const url = method.kind === "none" ? null : method.url;
+  store.db
+    .query(
+      `INSERT INTO company_sources (company_id, start_url, kind, vendor, board, url, found_at, trail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (company_id) DO UPDATE SET start_url = excluded.start_url, kind = excluded.kind, vendor = excluded.vendor,
+         board = excluded.board, url = excluded.url, found_at = excluded.found_at, trail = excluded.trail`,
+    )
+    .run(companyId(store, company), startUrl, method.kind, vendor, board, url, now(), JSON.stringify(trail));
+}
+
+// AI scoring (ui/server/scoring/score.ts). A run row is written before the AI
+// starts and finished after, so every run is on record. A translation and "Suggest rules" are recorded the same way,
+// under their own purpose, so every AI call's spend is in one table.
+export type AiPurpose = "score" | "translate" | "propose";
+export interface ScoreRunStart {
+  // "score" when left out.
+  purpose?: AiPurpose;
+  runtime: Runtime;
+  model: string;
+  effort: string | null;
+  lang: Lang;
+  jobs: number;
+}
+export type ScoreRunEnd = { durationMs: number; usage: Usage | null } & (
+  // `scored` only for a scoring run.
+  | { outcome: "ok"; scored?: number }
+  | { outcome: "error"; error: string }
+);
+type ScoreRunCost = { durationMs: number; costUsd: number | null; tokensIn: number | null; tokensOut: number | null };
+type ScoreRunBase = { id: number; startedAt: string; finishedAt: string | null; purpose: AiPurpose } & Omit<ScoreRunStart, "purpose">;
+export type ScoreRun = ScoreRunBase & (
+  | { outcome: null }
+  | ({ outcome: "ok"; scored: number | null } & ScoreRunCost)
+  | ({ outcome: "error"; error: string } & ScoreRunCost)
+);
+
+export function startScoreRun({ db }: Store, run: ScoreRunStart): number {
+  return Number(
+    db.query("INSERT INTO score_runs (purpose, runtime, model, effort, lang, jobs, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(run.purpose ?? "score", run.runtime, run.model, run.effort, run.lang, run.jobs, now()).lastInsertRowid,
+  );
+}
+
+// The model the runtime reports, when it reports one, replaces the requested one.
+export function finishScoreRun({ db }: Store, id: number, end: ScoreRunEnd): void {
+  const u = end.usage;
+  db.query(
+    `UPDATE score_runs SET finished_at = ?, outcome = ?, error = ?, scored = ?, duration_ms = ?, cost_usd = ?, tokens_in = ?,
+       tokens_out = ?, model = coalesce(?, model) WHERE id = ?`,
+  ).run(
+    now(), end.outcome, end.outcome === "error" ? end.error : null, end.outcome === "ok" ? (end.scored ?? null) : null, end.durationMs,
+    u?.costUsd ?? null, u?.tokensIn ?? null, u?.tokensOut ?? null, u?.model ?? null, id,
+  );
+}
+
+// Oldest first.
+export function scoreRuns({ db }: Store): ScoreRun[] {
+  type Row = ScoreRunBase & { outcome: "ok" | "error" | null; error: string | null; scored: number | null; durationMs: number | null } & Omit<ScoreRunCost, "durationMs">;
+  return db
+    .query<Row, []>(
+      `SELECT id, purpose, runtime, model, effort, lang, jobs, started_at AS startedAt, finished_at AS finishedAt, outcome, error, scored,
+         duration_ms AS durationMs, cost_usd AS costUsd, tokens_in AS tokensIn, tokens_out AS tokensOut
+       FROM score_runs ORDER BY id`,
+    )
+    .all()
+    .map(({ outcome, error, scored, durationMs, costUsd, tokensIn, tokensOut, ...base }): ScoreRun => {
+      const cost = { durationMs: durationMs!, costUsd, tokensIn, tokensOut };
+      if (outcome === "ok") return { ...base, ...cost, outcome, scored };
+      if (outcome === "error") return { ...base, ...cost, outcome, error: error ?? "" };
+      return { ...base, outcome };
+    });
+}
+
+export interface NewScore {
+  jobId: string;
+  aiScore: number;
+  reasons: readonly string[];
+  gaps: readonly string[];
+  // `reasons` and `gaps` in Arabic, when the scorer gave both languages; `reasons` and `gaps` are then English.
+  ar?: { reasons: readonly string[]; gaps: readonly string[] } | null;
+  // Null keeps the job's summary as it is: /rank writes none.
+  summary: string | null;
+  lang: Lang;
+  guard: string;
+  verdicts?: Verdicts;
+}
+// score is the AI's own, the same number as aiScore: a rule sets a job aside and changes no score.
+export type JobScore = Omit<NewScore, "summary" | "verdicts" | "ar"> & { score: number; band: Band; runId: number; scoredAt: string; verdicts: Verdicts | null };
+
+// Writes scores, each job's summary and verdicts, all or none, and ends each job's failed tries. Never touches a title.
+export function saveScores(store: Store, runId: number, scores: readonly NewScore[]): void {
+  const { db } = store;
+  const at = now();
+  db.transaction(() => {
+    for (const s of scores) {
+      if (!getJob(store, s.jobId)) throw new Error(`no job ${s.jobId}`);
+      db.query(
+        `INSERT INTO job_scores (job_id, run_id, ai_score, score, reasons, gaps, reasons_ar, gaps_ar, guard, summary_lang, scored_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (job_id) DO UPDATE SET run_id = excluded.run_id, ai_score = excluded.ai_score, score = excluded.score,
+           reasons = excluded.reasons, gaps = excluded.gaps, reasons_ar = excluded.reasons_ar, gaps_ar = excluded.gaps_ar, guard = excluded.guard,
+           summary_lang = excluded.summary_lang, scored_at = excluded.scored_at`,
+      ).run(
+        s.jobId, runId, s.aiScore, s.aiScore, JSON.stringify(s.reasons), JSON.stringify(s.gaps), s.ar ? JSON.stringify(s.ar.reasons) : null,
+        s.ar ? JSON.stringify(s.ar.gaps) : null, s.guard, s.lang, at,
+      );
+      db.query("UPDATE jobs SET summary = coalesce(?, summary) WHERE id = ?").run(s.summary, s.jobId);
+      db.query("DELETE FROM score_attempts WHERE job_id = ?").run(s.jobId);
+      const v = s.verdicts;
+      if (!v) continue;
+      db.query(
+        `INSERT INTO score_verdicts (job_id, location, language, language_note, deadline) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (job_id) DO UPDATE SET location = excluded.location, language = excluded.language,
+           language_note = excluded.language_note, deadline = excluded.deadline`,
+      ).run(s.jobId, v.location, v.language, v.languageNote, v.deadline);
+    }
+  })();
+}
+
+export function getScore({ db }: Store, id: string): JobScore | null {
+  type Row = Omit<JobScore, "reasons" | "gaps" | "verdicts"> & { reasons: string; gaps: string } & {
+    location: Verdict | null; language: Verdict | null; languageNote: string | null; deadline: string | null;
+  };
+  const row = db
+    .query<Row, [string]>(
+      `SELECT x.job_id AS jobId, x.run_id AS runId, x.ai_score AS aiScore, x.score, x.band, x.reasons, x.gaps, x.guard,
+         x.summary_lang AS lang, x.scored_at AS scoredAt, v.location, v.language, v.language_note AS languageNote, v.deadline
+       FROM job_scores x LEFT JOIN score_verdicts v ON v.job_id = x.job_id WHERE x.job_id = ?`,
+    )
+    .get(id);
+  if (!row) return null;
+  const { location, language, languageNote, deadline, ...score } = row;
+  return {
+    ...score, reasons: JSON.parse(row.reasons) as string[], gaps: JSON.parse(row.gaps) as string[],
+    verdicts: location && language ? { location, language, languageNote, deadline } : null,
+  };
+}
+
+// Scoring's queue. A job takes part while it is new, passed the filters, is not merged into another and has no score.
+// Of those, a job whose relevance tier is off_target is left to the user, and one whose stored posting text is shorter
+// than MIN_POSTING_CHARS waits for text: scoring never works from a title. The rest are queued, on_target before
+// maybe, then newest first, less any whose tries have failed for good.
+export const MIN_POSTING_CHARS = 400;
+const TAKES_PART = `s.status = 'new'
+  AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed')
+  AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id)
+  AND NOT EXISTS (SELECT 1 FROM job_scores x WHERE x.job_id = j.id)`;
+const HAS_TEXT = `length(trim(coalesce(j.description, ''))) >= ${MIN_POSTING_CHARS}`;
+const NOT_FAILED = "NOT EXISTS (SELECT 1 FROM score_attempts a WHERE a.job_id = j.id AND a.failed = 1)";
+
+// Off-target titles are left to the user; a job with no relevance row yet counts as maybe.
+const NOT_OFF_TARGET = "coalesce((SELECT r.tier FROM job_relevance r WHERE r.job_id = j.id), 'maybe') <> 'off_target'";
+const TIER_ORDER = "CASE coalesce((SELECT r.tier FROM job_relevance r WHERE r.job_id = j.id), 'maybe') WHEN 'on_target' THEN 0 ELSE 1 END";
+// The enrich step still means to fetch it: no outcome stored, or a failure it tries again (textQueue's rule).
+const TEXT_COMING = `NOT EXISTS (SELECT 1 FROM job_enrich e WHERE e.job_id = j.id AND (e.state <> 'failed' OR e.tries >= ${TEXT_TRIES}))`;
+
+export function scoringQueue(store: Store): Job[] {
+  const rules = listRules(store);
+  return store.db
+    .query<{ id: string }, []>(
+      `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id
+       WHERE ${TAKES_PART} AND ${HAS_TEXT} AND ${NOT_FAILED} AND ${NOT_OFF_TARGET}
+       ORDER BY ${TIER_ORDER}, coalesce(j.posted_at, j.first_seen) DESC, j.id`,
+    )
+    .all()
+    .map(({ id }) => getJob(store, id)!)
+    // A job one of the user's rules sets aside is left to the user, as an off-target one is.
+    .filter((job) => !setAsideBy(rules, job));
+}
+
+// Queued jobs whose posting text the enrich step has yet to fetch. A job whose fetch gave up is not waiting: it is
+// "couldn't read", and "Score now" on it says so.
+export function waitingForText(store: Store): string[] {
+  const rules = listRules(store);
+  return store.db
+    .query<{ id: string; title: string; company: string | null; location: string | null }, []>(
+      `SELECT j.id, j.title, c.name AS company, j.location FROM jobs j JOIN job_status s ON s.job_id = j.id LEFT JOIN companies c ON c.id = j.company_id
+       WHERE ${TAKES_PART} AND NOT (${HAS_TEXT}) AND ${NOT_FAILED} AND ${NOT_OFF_TARGET} AND ${TEXT_COMING} ORDER BY j.id`,
+    )
+    .all()
+    .filter((job) => !setAsideBy(rules, job))
+    .map(({ id }) => id);
+}
+
+export type ScoreAttempt = { jobId: string; attempts: number; reason: FailReason; detail: string | null; failed: boolean };
+
+export function scoreAttempts({ db }: Store): ScoreAttempt[] {
+  return db
+    .query<Omit<ScoreAttempt, "failed"> & { failed: number }, []>(
+      "SELECT job_id AS jobId, attempts, reason, detail, failed FROM score_attempts ORDER BY job_id",
+    )
+    .all()
+    .map((a) => ({ ...a, failed: a.failed === 1 }));
+}
+
+// Counts one try at a job that gave no score. At `limit` tries, or with `final`, the job has failed for good. Returns
+// whether it has.
+export function recordAttempt({ db }: Store, jobId: string, reason: FailReason, detail: string | null, { limit, final = false }: { limit: number; final?: boolean }): boolean {
+  const { attempts } = db
+    .query<{ attempts: number }, [string, string, string | null, string, string]>(
+      `INSERT INTO score_attempts (job_id, attempts, reason, detail, failed, updated_at) VALUES (?, 1, ?, ?, 0, ?)
+       ON CONFLICT (job_id) DO UPDATE SET attempts = attempts + 1, reason = excluded.reason, detail = excluded.detail,
+         updated_at = ? RETURNING attempts`,
+    )
+    .get(jobId, reason, detail?.slice(0, 200) ?? null, now(), now())!;
+  const failed = final || attempts >= limit;
+  if (failed) db.query("UPDATE score_attempts SET failed = 1 WHERE job_id = ?").run(jobId);
+  return failed;
+}
+
+// The user asked for these jobs again: their failed tries no longer count.
+export function clearAttempts({ db }: Store, ids: readonly string[]): void {
+  const del = db.query("DELETE FROM score_attempts WHERE job_id = ?");
+  for (const id of ids) del.run(id);
+}
+
+// Whether a job the user asked for by id can be scored, whatever its tier, text or tries: one that takes part in
+// scoring (see scoringQueue), or one the user kept, which is scored whatever the filters say of it. Kept is saved,
+// or in the Tracker (a tracked job has no status row). A job with a score, or merged into another, cannot.
+export function canScore({ db }: Store, id: string): boolean {
+  const kept = `(s.status IS NULL OR s.status = 'saved')
+    AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id)
+    AND NOT EXISTS (SELECT 1 FROM job_scores x WHERE x.job_id = j.id)`;
+  return db.query(`SELECT 1 FROM jobs j LEFT JOIN job_status s ON s.job_id = j.id WHERE j.id = ? AND ((${TAKES_PART}) OR (${kept}))`).get(id) !== null;
+}
+
+// Every job with a stored score that is still new: the ones /rank in the terminal may have scored again.
+export function scoredJobs(store: Store): Job[] {
+  return store.db
+    .query<{ id: string }, []>(
+      `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id JOIN job_scores x ON x.job_id = j.id WHERE s.status = 'new' ORDER BY j.id`,
+    )
+    .all()
+    .map(({ id }) => getJob(store, id)!);
+}
+
+// Every job that takes part in scoring and has no score, whatever its tier, text or tries: the jobs /rank's record
+// may already hold a score for.
+export function unscoredJobs(store: Store): Job[] {
+  return store.db
+    .query<{ id: string }, []>(`SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id WHERE ${TAKES_PART} ORDER BY j.first_seen, j.id`)
+    .all()
+    .map(({ id }) => getJob(store, id)!);
+}
+
+// The rules that set jobs aside (ui/server/less.ts). A rule is matched to the jobs when the lists are read, so a
+// change to one shows at once and stores nothing on a job.
+
+type RuleRow = Omit<Rule, "match" | "source" | "enabled"> & { match: string; reasons: string; enabled: number; jobIds: string };
+const RULE_SQL = `
+  SELECT r.id, r.phrase, r.match, r.reasons, r.state, r.enabled, r.created_at AS createdAt, r.updated_at AS updatedAt, r.origin, r.seen_at AS seenAt,
+    (SELECT json_group_array(s.job_id) FROM (SELECT job_id FROM less_rule_sources WHERE rule_id = r.id ORDER BY job_id) s) AS jobIds
+  FROM less_rules r`;
+const ruleOf = ({ match, reasons, enabled, jobIds, ...row }: RuleRow): Rule => ({
+  ...row,
+  match: JSON.parse(match) as RuleMatch,
+  source: { jobIds: JSON.parse(jobIds) as string[], reasons: JSON.parse(reasons) as SkipReason[] },
+  enabled: enabled === 1,
+});
+
+// Proposed rules first, then approved, then rejected; newest first within each.
+export function listRules({ db }: Store): Rule[] {
+  return db
+    .query<RuleRow, []>(`${RULE_SQL} ORDER BY CASE r.state WHEN 'proposed' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, r.id DESC`)
+    .all()
+    .map(ruleOf);
+}
+
+export function getRule({ db }: Store, id: number): Rule | null {
+  const row = db.query<RuleRow, [number]>(`${RULE_SQL} WHERE r.id = ?`).get(id);
+  return row && ruleOf(row);
+}
+
+// What the user can change on a rule. `rejected` is how a rule is deleted: it stays stored, so it is never proposed
+// again, and Undo puts it back as it was (`proposed` for a suggestion that was dismissed).
+export type RuleChange = {
+  phrase?: string;
+  match?: RuleMatch;
+  state?: RuleState;
+  enabled?: boolean;
+};
+
+// Applies the change. Null when there is no such rule.
+export function updateRule(store: Store, id: number, change: RuleChange): Rule | null {
+  const { db } = store;
+  return db.transaction(() => {
+    const rule = getRule(store, id);
+    if (!rule) return null;
+    const next = { ...rule, ...change };
+    db.query("UPDATE less_rules SET phrase = ?, match = ?, state = ?, enabled = ?, updated_at = ? WHERE id = ?").run(
+      next.phrase, JSON.stringify(next.match), next.state, next.enabled ? 1 : 0, now(), id,
+    );
+    return getRule(store, id);
+  })();
+}
+
+// A rule the user makes from a job ("Fewer like this"): in use at once, with that job as its source. Making the same
+// rule again (a match with the same fields and terms) puts the stored one back in use instead of adding a second.
+export function addRule(store: Store, match: RuleMatch, phrase: string, jobId: string | null): Rule {
+  const { db } = store;
+  const key = (m: RuleMatch) => JSON.stringify(Object.entries(m).map(([f, terms]) => [f, [...(terms ?? [])].map((t) => t.toLocaleLowerCase()).sort()]).sort());
+  return db.transaction(() => {
+    const same = listRules(store).find((r) => key(r.match) === key(match));
+    if (same) return updateRule(store, same.id, { state: "approved", enabled: true })!;
+    const at = now();
+    const id = Number(
+      db.query("INSERT INTO less_rules (phrase, match, reasons, state, enabled, created_at, updated_at, seen_at) VALUES (?, ?, '[]', 'approved', 1, ?, ?, ?)")
+        .run(phrase, JSON.stringify(match), at, at, at).lastInsertRowid,
+    );
+    if (jobId !== null && getJob(store, jobId)) db.query("INSERT INTO less_rule_sources (rule_id, job_id) VALUES (?, ?)").run(id, jobId);
+    return getRule(store, id)!;
+  })();
+}
+
+// Stores the AI's proposals and marks the `reviewed` skips as turned into proposals, all or none.
+export function addProposals(store: Store, proposals: readonly Proposal[], reviewed: readonly string[]): Rule[] {
+  const { db } = store;
+  return db.transaction(() => {
+    const at = now();
+    const ids = proposals.map((p) => {
+      const id = Number(
+        db.query("INSERT INTO less_rules (phrase, match, reasons, state, enabled, created_at, updated_at, origin) VALUES (?, ?, ?, 'proposed', 1, ?, ?, 'ai')")
+          .run(p.phrase, JSON.stringify(p.match), JSON.stringify(p.reasons), at, at).lastInsertRowid,
+      );
+      for (const jobId of p.jobIds) db.query("INSERT INTO less_rule_sources (rule_id, job_id) VALUES (?, ?)").run(id, jobId);
+      return id;
+    });
+    for (const jobId of reviewed) {
+      db.query("INSERT INTO reviewed_skips (job_id, reviewed_at) VALUES (?, ?) ON CONFLICT DO NOTHING").run(jobId, at);
+    }
+    return ids.map((id) => getRule(store, id)!);
+  })();
+}
+
+// Skipped jobs the AI has not turned into proposals yet, oldest skip first, with their reasons and note.
+export function unreviewedSkips(store: Store): SkipEvidence[] {
+  return store.db
+    .query<{ id: string }, []>(
+      `SELECT s.job_id AS id FROM job_status s
+       WHERE s.status = 'skipped' AND NOT EXISTS (SELECT 1 FROM reviewed_skips r WHERE r.job_id = s.job_id)
+       ORDER BY (SELECT max(h.id) FROM status_history h WHERE h.job_id = s.job_id)`,
+    )
+    .all()
+    .map(({ id }) => {
+      const { title, company, location } = getJob(store, id)!;
+      return { jobId: id, title, company, location, ...getSkip(store, id) };
+    });
+}
+
+// What the app learns from (learn.ts) and shows scoring (scoring/taste.ts): the jobs the user acted on, the latest
+// first. `at` is when they last did. A removed job carries its reasons; 'other' alone is a removal with no reason
+// tapped, and `note` the reason in the person's own words, if they typed one.
+export type ActedJob = {
+  id: string; title: string; company: string | null; location: string | null; remote: boolean | null; employmentType: EmploymentType | null;
+  workMode: WorkMode | null; at: string;
+};
+export type Removal = ActedJob & { reasons: SkipReason[]; note: string | null };
+
+const ACTED_SQL = `
+  SELECT j.id, j.title, c.name AS company, j.location, j.remote, j.employment_type AS employmentType, j.work_mode AS workMode,
+    (SELECT max(h.at) FROM status_history h WHERE h.job_id = j.id) AS at, (SELECT max(h.id) FROM status_history h WHERE h.job_id = j.id) AS step
+  FROM jobs j LEFT JOIN companies c ON c.id = j.company_id LEFT JOIN job_status s ON s.job_id = j.id`;
+type ActedRow = Omit<ActedJob, "remote"> & { remote: number | null; step: number | null };
+const actedOf = ({ remote, step: _, ...row }: ActedRow): ActedJob => ({ ...row, remote: remote === null ? null : remote === 1 });
+
+export function removals(store: Store): Removal[] {
+  return store.db
+    .query<ActedRow, []>(`${ACTED_SQL} WHERE s.status = 'skipped' ORDER BY step DESC, j.id`)
+    .all()
+    .map((row) => ({ ...actedOf(row), ...getSkip(store, row.id) }));
+}
+
+// The jobs the user kept: saved for review, or sent on to an application (no status here, a `drafted` step in its
+// history).
+export function keptJobs({ db }: Store): ActedJob[] {
+  return db
+    .query<ActedRow, []>(
+      `${ACTED_SQL} WHERE s.status = 'saved'
+         OR (s.job_id IS NULL AND EXISTS (SELECT 1 FROM status_history h WHERE h.job_id = j.id AND h.to_status = 'drafted'))
+       ORDER BY step DESC, j.id`,
+    )
+    .all()
+    .map(actedOf);
+}
+
+// A proposal from the app's own pattern finder, with the removed jobs it came from. Not yet seen.
+export function addLearned(store: Store, p: Proposal): Rule {
+  const { db } = store;
+  return db.transaction(() => {
+    const at = now();
+    const id = Number(
+      db.query("INSERT INTO less_rules (phrase, match, reasons, state, enabled, created_at, updated_at, origin) VALUES (?, ?, ?, 'proposed', 1, ?, ?, 'app')")
+        .run(p.phrase, JSON.stringify(p.match), JSON.stringify(p.reasons), at, at).lastInsertRowid,
+    );
+    setSources(store, id, p.jobIds);
+    return getRule(store, id)!;
+  })();
+}
+
+// The jobs a rule came from, replaced. `again` puts a dismissed rule back as a proposal the user has not seen.
+export function setRuleSources(store: Store, id: number, jobIds: readonly string[], { again = false } = {}): void {
+  const { db } = store;
+  db.transaction(() => {
+    setSources(store, id, jobIds);
+    if (again) db.query("UPDATE less_rules SET state = 'proposed', enabled = 1, seen_at = NULL, updated_at = ? WHERE id = ?").run(now(), id);
+  })();
+}
+
+function setSources({ db }: Store, id: number, jobIds: readonly string[]): void {
+  db.query("DELETE FROM less_rule_sources WHERE rule_id = ?").run(id);
+  for (const jobId of jobIds) db.query("INSERT INTO less_rule_sources (rule_id, job_id) VALUES (?, ?) ON CONFLICT DO NOTHING").run(id, jobId);
+}
+
+// A proposal nobody answered whose pattern has gone (the jobs were brought back): it is taken away, not kept as
+// dismissed, so it may come again.
+export function dropProposal({ db }: Store, id: number): void {
+  db.query("DELETE FROM less_rules WHERE id = ? AND state = 'proposed'").run(id);
+}
+
+// The user has seen every proposal there is now.
+export function markRulesSeen({ db }: Store): number {
+  return db.query("UPDATE less_rules SET seen_at = ? WHERE state = 'proposed' AND seen_at IS NULL").run(now()).changes;
+}
+
+// On-demand translations (ui/server/translate.ts), one per job and UI language. A stored translation is served only
+// while `sourceHash` is the hash of the posting it was made from.
+export function getTranslation({ db }: Store, id: string, lang: Lang, sourceHash: string): string | null {
+  return db
+    .query<{ text: string }, [string, Lang, string]>("SELECT text FROM job_translations WHERE job_id = ? AND lang = ? AND source_hash = ?")
+    .get(id, lang, sourceHash)?.text ?? null;
+}
+
+// Replaces the job's translation into `lang`, a stale one included.
+export function saveTranslation({ db }: Store, id: string, lang: Lang, sourceHash: string, text: string): void {
+  db.query(
+    `INSERT INTO job_translations (job_id, lang, source_hash, text, translated_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (job_id, lang) DO UPDATE SET source_hash = excluded.source_hash, text = excluded.text, translated_at = excluded.translated_at`,
+  ).run(id, lang, sourceHash, text, now());
+}

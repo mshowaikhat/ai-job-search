@@ -1,0 +1,631 @@
+// Screenshots of every screen and state of the app, from made-up data, into ui/.shots/<state>/<viewport>-<theme>-<mode>-<lang>.png,
+// so a person (or the next worker) can look at the whole app in one folder.
+//
+//   bun scripts/shots.ts                                  every state in every viewport, theme, mode and language
+//   bun scripts/shots.ts --state inbox,inbox-menu --viewport 1707 --theme neutral --mode light --lang en
+//   bun scripts/shots.ts --list                           the state names
+//
+// Flags (each a comma list): --state, --viewport (by width), --theme, --mode, --lang. Also --jobs N (browsers at once,
+// default 3) and --no-build (use the page already built into .shots/dist).
+//
+// Every state is a real server state (scripts/scenarios.ts serves one made-up user per kind, no network, no AI), never a
+// switch inside the UI. The page is built into ui/.shots/dist, so a rebuild of ui/dist cannot change a run. The browser
+// is the agent-browser CLI, headless; each browser has its own session, named ksa-shots-<checkout>, then -2 and so on.
+import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { LANGS, type Lang } from "../server/scoring/score.ts";
+import { serveShot, type ShotKind } from "./scenarios.ts";
+
+const UI = resolve(import.meta.dir, "..");
+const OUT = join(UI, ".shots");
+const DIST = join(OUT, "dist");
+// Sessions are named after this checkout, so runs in two worktrees at once never drive each other's browsers (seen:
+// one run's shots held another run's screen).
+const SESSION = `ksa-shots-${Bun.hash(UI).toString(36).slice(0, 6)}`;
+// A step that never comes (a wait for a state the page never reaches) ends in this long, not the CLI's default 25 s.
+const STEP_TIMEOUT_MS = 10_000;
+
+const VIEWPORTS = { 1366: 768, 1536: 864, 1707: 960, 1920: 1080 } as const;
+const THEMES = ["neutral", "linen"] as const;
+const MODES = ["light", "dark"] as const;
+
+type Item = string[];
+
+// The servers log their runs ("scoring ... stopped") with console.log; this script's own lines go through `say`.
+const say = console.log.bind(console);
+console.log = () => {};
+
+// What a page must show before a shot is taken: its fonts loaded, its scenery painted, and no animation that ends still
+// running (a spinner or shimmer that repeats for ever does not count).
+const STILL = "document.getAnimations().every(a=>a.playState!=='running'||a.effect.getComputedTiming().iterations===Infinity)";
+const SETTLED =
+  "document.fonts.status==='loaded'&&(!document.querySelector('canvas.art')||document.querySelector('canvas.art').classList.contains('art-on'))" +
+  `&&${STILL}`;
+const SETTLED_NO_ART = `document.fonts.status==='loaded'&&${STILL}`;
+
+// `!!`: the CLI cannot return a DOM element from a wait, only a value.
+const waitFor = (js: string): Item => ["wait", "--fn", `!!(${js})`];
+const pause = (ms: number): Item => ["wait", String(ms)];
+const click = (selector: string): Item => ["click", selector];
+const run = (js: string): Item => ["eval", js];
+// The list row whose text has `text` in it, opened as a click on it does.
+const rowWith = (text: string) => `[...document.querySelectorAll('li.row')].find(r=>r.textContent.includes(${JSON.stringify(text)}))`;
+const openRow = (text: string): Item => run(`${rowWith(text)}.querySelector('.row-btn').click()`);
+
+// Rows by the job they show: the English posting first in the list, an Arabic one, and a scored job of middling fit.
+const ENGLISH_JOB = "Senior Data Analyst";
+const ARABIC_JOB = "محلل بيانات أول";
+const GOOD_JOB = "Business Intelligence Developer";
+
+type Def = {
+  kind: ShotKind;
+  path?: string;
+  // A shot that changes the server (a click that writes, a job opened and so read) gets a fresh server each time.
+  fresh?: boolean;
+  // Shot in a browser of its own that asks for reduced motion.
+  motion?: boolean;
+  // Every request to the server hangs, and the browser's six connections to it are all taken by them. So the art's
+  // worker script never loads (the shot waits for everything else), and the last shot's page is left for a blank one
+  // first, or the next page could not get a connection to load on.
+  hangs?: boolean;
+  // Runs once on each server before the page opens.
+  before?: (base: string, lang: Lang) => Promise<void>;
+  // True in the page once it holds what the state is about.
+  ready: string;
+  steps?: (lang: Lang) => Item[];
+};
+
+const post = async (base: string, path: string, body: unknown) => {
+  const res = await fetch(`${base}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(`POST ${path} answered ${res.status}`);
+};
+
+const ROWS = "document.querySelector('li.row')";
+const SOLO = "document.querySelector('.inbox-solo')";
+const TRACKED = "document.querySelector('.tracker li.row')";
+const TOAST = "document.querySelector('.toast')";
+// The toast's question once answered: its "Noted" layer is the one showing.
+const NOTED = "document.querySelector('.toast-noted:not([data-off])')";
+const removeThenOther = (): Item[] => [
+  click('footer.actions [data-action="not-for-me"]'),
+  waitFor("document.querySelector('.toast-choice[data-quiet]')"),
+  click(".toast-choice[data-quiet]"),
+  waitFor("document.activeElement?.classList.contains('toast-field')"),
+];
+// A Tracker state: the normal user's Tracker, after these steps.
+const tracked = (steps: (lang: Lang) => Item[] = () => [], fresh = false): Def => ({ kind: "normal", path: "/tracker", fresh, ready: TRACKED, steps });
+// A group opens, the list scrolls it to the top (a timer, then a smooth scroll), and one of its jobs opens.
+const scrolled = (key: string) =>
+  `(()=>{const y=document.querySelector('button.group-head[data-group="${key}"]').getBoundingClientRect().top;const still=window.__y===y;window.__y=y;return still})()`;
+const group = (key: "lower" | "setAside" | "ended"): Item[] => [
+  click(`button.group-head[data-group="${key}"]`),
+  pause(350),
+  waitFor(scrolled(key)),
+  run(`document.querySelector('button.group-head[data-group="${key}"] + .group-body li.row .row-btn').click()`),
+];
+
+// ---------------------------------------------------------------- Preferences and Settings
+
+// Preferences once its counts, its choices and its rules (or the words that say there are none) are on the page.
+const PREFS = "document.querySelector('.prefs .choice')&&document.querySelector('.prefs .counts dd span:not(.skeleton)')&&document.querySelector('.prefs .item, .prefs .rules-empty')";
+// Settings once "How often" shows what is chosen, which waits for this computer's schedule to be read.
+const SETTINGS = "document.querySelector('.settings [data-row=schedule] [aria-checked=true]')";
+// Preferences once the app's own proposal is listed.
+const LEARNED = `${PREFS}&&document.querySelector('.item[data-proposal]')`;
+// The schedule row once its Pause can be pressed.
+// Pause sits in the "on" note, which is laid out but hidden until the schedule has been read.
+const PAUSABLE = "document.querySelector('.settings [data-row=schedule] [data-note=on]:not([aria-hidden]) [data-action=pause]')";
+const SHEET_FAILED = "document.querySelector('.sheet-solo .state')";
+const SHEET_LOADING = "document.querySelector('.sheet-skeleton')";
+// A row low on the sheet, brought into a short window before the shot.
+const show = (row: string): Item[] => [run(`document.querySelector('[data-row=${row}]').scrollIntoView({block:'center'})`), pause(150)];
+const mark = (row: string, state: string) => waitFor(`document.querySelector('[data-row=${row}] .save-mark[data-state=${state}]')`);
+// The ways a person reaches Preferences from a job: "Fewer like this" in a row's menu, and "Change what gets set
+// aside" in a set-aside job.
+const fewerLikeThis = (title: string, ready = ".for .item"): Item[] => [
+  run(`(()=>{const r=${rowWith(title)};r.id='shot-row';r.scrollIntoView({block:'center'})})()`),
+  ["hover", "#shot-row"],
+  click("#shot-row [data-menu-trigger]"),
+  waitFor("document.querySelector('.menu-item[data-action=fewer]')"),
+  click('.menu-item[data-action="fewer"]'),
+  waitFor(`document.querySelector('${ready}')`),
+];
+const whySetAside = (title: string, ready: string): Item[] => [
+  click('button.group-head[data-group="setAside"]'),
+  pause(350),
+  waitFor(scrolled("setAside")),
+  // The jobs the user removed head the group; one of them may have this title too, so the last such row is the one
+  // the app set aside.
+  run(`[...document.querySelectorAll('li.row')].filter(r=>r.textContent.includes(${JSON.stringify(title)})).at(-1).querySelector('.row-btn').click()`),
+  waitFor("document.querySelector('.score-status .link')"),
+  click(".score-status .link"),
+  waitFor(`document.querySelector('${ready}')`),
+];
+// A job in the made-up person's list, one set aside by a preference, and one only the AI's reading set aside.
+const LISTED_JOB = "Data Engineer";
+const REMOTE_JOB = "Business Intelligence Developer";
+const POOR_JOB = "Data Entry Clerk";
+// A job the made-up person removed ("Not for me"): it heads Set aside.
+const REMOVED_JOB = "Head of Analytics";
+
+const PREFERENCES_STATES: Record<string, Def> = {
+  preferences: { kind: "prefs", path: "/preferences", ready: PREFS },
+  "preferences-fewer": { kind: "prefs", ready: ROWS, steps: () => fewerLikeThis(LISTED_JOB) },
+  "preferences-fewer-done": {
+    kind: "prefs", fresh: true, ready: ROWS,
+    steps: () => [...fewerLikeThis(LISTED_JOB), click('.for .item:first-child [data-action="apply"]'), waitFor("document.querySelector('.for [data-action=undo]')&&document.querySelector('.toast')")],
+  },
+  "preferences-fewer-removed": {
+    kind: "prefs", ready: ROWS,
+    // Its company is followed and its city is where most of the list is, so nothing is offered and the page says so.
+    steps: () => [click('button.group-head[data-group="setAside"]'), pause(350), waitFor(scrolled("setAside")), ...fewerLikeThis(REMOVED_JOB, ".for .for-note[data-quiet]")],
+  },
+  "preferences-why": { kind: "prefs", fresh: true, ready: ROWS, steps: () => whySetAside(REMOTE_JOB, ".for .item") },
+  "preferences-why-done": {
+    kind: "prefs", fresh: true, ready: ROWS,
+    steps: () => [...whySetAside(REMOTE_JOB, ".for .item"), click('.for [data-action="apply"]'), waitFor("document.querySelector('.for [data-action=undo]')&&document.querySelector('.toast')")],
+  },
+  "preferences-why-fixed": { kind: "prefs", fresh: true, ready: ROWS, steps: () => whySetAside(POOR_JOB, ".for .for-note[data-quiet]") },
+  "preferences-gone": { kind: "prefs", path: "/preferences?job=gone", ready: "document.querySelector('[data-for=gone]')" },
+  "preferences-changed": {
+    kind: "prefs", fresh: true, path: "/preferences", ready: PREFS,
+    steps: () => [click('[data-row="workModes"] .choice[data-value="remote"]'), mark("workModes", "saved"), waitFor("document.querySelector('.toast')")],
+  },
+  "preferences-keep-one": {
+    kind: "prefs", fresh: true, path: "/preferences", ready: PREFS,
+    steps: () => [click('[data-row="workModes"] .choice[data-value="hybrid"]'), mark("workModes", "saved"), click('[data-row="workModes"] .choice[data-value="onsite"]'), waitFor("document.querySelector('[data-row=workModes] [role=alert]')")],
+  },
+  "preferences-rule-off": { kind: "prefs", fresh: true, path: "/preferences", ready: PREFS, steps: () => [click(".item[data-rule] .switch"), waitFor("document.querySelector('.toast')")] },
+  "preferences-rule-deleted": {
+    kind: "prefs", fresh: true, path: "/preferences", ready: PREFS,
+    steps: () => [click('.item[data-rule] [data-action="delete-rule"]'), waitFor("document.querySelector('.toast')&&document.querySelectorAll('.item[data-rule] .switch').length===1")],
+  },
+  "preferences-suggesting": {
+    kind: "prefsSuggesting", fresh: true, path: "/preferences", ready: PREFS,
+    steps: () => [click('[data-action="suggest"]'), waitFor("document.querySelector('.suggest [data-busy]')")],
+  },
+  "preferences-suggest-failed": {
+    kind: "prefsSuggestFailed", fresh: true, path: "/preferences", ready: PREFS,
+    steps: () => [click('[data-action="suggest"]'), waitFor("document.querySelector('.suggest .for-note')")],
+  },
+  "preferences-suggest-nothing": {
+    kind: "prefs", fresh: true, path: "/preferences", ready: PREFS,
+    steps: () => [click('[data-action="suggest"]'), waitFor("document.querySelector('.suggest .for-note')")],
+  },
+  // Learned from you: the app's own proposal from four removed Presales jobs, new on this visit; its jobs shown; and
+  // accepted, with the toast that says what it set aside.
+  "preferences-learned": { kind: "prefsLearned", fresh: true, path: "/preferences", ready: LEARNED },
+  "preferences-learned-jobs": {
+    kind: "prefsLearned", fresh: true, path: "/preferences", ready: LEARNED,
+    steps: () => [click('.item[data-proposal] [data-action="see-evidence"]'), waitFor("document.querySelector('.item-jobs')")],
+  },
+  // One of the jobs was removed with a reason typed in the person's own words: it shows under the job.
+  "preferences-learned-note": {
+    kind: "prefsLearned", fresh: true, path: "/preferences", ready: LEARNED,
+    steps: () => [click('.item[data-proposal] [data-action="see-evidence"]'), waitFor("document.querySelector('.item-note')")],
+  },
+  "preferences-learned-accepted": {
+    kind: "prefsLearned", fresh: true, path: "/preferences", ready: LEARNED,
+    steps: () => [click('.item[data-proposal] [data-action="add-rule"]'), waitFor("document.querySelector('.toast')")],
+  },
+  "preferences-bare": { kind: "prefsBare", path: "/preferences", ready: PREFS },
+  "preferences-large": { kind: "large", path: "/preferences", ready: PREFS },
+  "preferences-loading": { kind: "loading", path: "/preferences", ready: SHEET_LOADING },
+  "preferences-error": { kind: "settingsFailed", path: "/preferences", ready: SHEET_FAILED },
+};
+
+const SETTINGS_STATES: Record<string, Def> = {
+  settings: { kind: "prefs", path: "/settings", ready: SETTINGS },
+  "settings-saved": { kind: "prefs", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="browser"] [data-value="visible"]'), mark("browser", "saved")] },
+  "settings-time": { kind: "prefs", path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="schedule"] .select'), waitFor("document.querySelector('.select-item')")] },
+  "settings-saving": { kind: "settingsSaving", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="browser"] [data-value="visible"]'), mark("browser", "saving")] },
+  "settings-save-failed": { kind: "settingsSaveFailed", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="browser"] [data-value="visible"]'), mark("browser", "failed")] },
+  "settings-off": { kind: "settingsOff", path: "/settings", ready: "document.querySelector('.settings [data-row=schedule] [data-value=off][aria-checked=true]')" },
+  "settings-paused": { kind: "settingsPaused", path: "/settings", ready: "document.querySelector('.settings [data-action=resume]')" },
+  "settings-pause-menu": { kind: "prefs", path: "/settings", ready: PAUSABLE, steps: () => [click('[data-row="schedule"] [data-action="pause"]'), waitFor("document.querySelector('.calendar.pause')"), pause(350)] },
+  "settings-pause-saved": {
+    kind: "prefs", fresh: true, path: "/settings", ready: PAUSABLE,
+    steps: () => [click('[data-row="schedule"] [data-action="pause"]'), waitFor("document.querySelector('.calendar.pause')"), click('[data-pause="twoWeeks"]'), mark("schedule", "saved"),
+      // The Pause pressed is hidden now, so focus is on Resume, the control that undoes it.
+      waitFor("document.activeElement?.dataset.action==='resume'"), pause(350)],
+  },
+  "settings-pause-ended": { kind: "settingsPauseEnded", path: "/settings", ready: `${SETTINGS}&&document.querySelector('[data-row=schedule] [data-note=on]:not([aria-hidden])')` },
+  "settings-schedule-failed": {
+    kind: "settingsTaskFailing", fresh: true, path: "/settings", ready: SETTINGS,
+    steps: () => [click('[data-row="schedule"] [data-value="daily"]'), waitFor("document.querySelector('[data-row=schedule] .sheet-note[data-tone=error] [data-note=failed]:not([aria-hidden])')&&document.querySelector('[data-row=schedule] .save-mark[data-state=idle]')")],
+  },
+  "settings-models": { kind: "prefs", path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="ai"] .select'), waitFor("document.querySelector('.select-item')")] },
+  "settings-switching": { kind: "prefs", path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="ai"] [data-value="opencode"]'), waitFor("document.querySelector('[data-row=ai] .select-value[data-placeholder]')")] },
+  "settings-opencode": { kind: "settingsOpencode", path: "/settings", ready: SETTINGS, steps: () => show("ai") },
+  "settings-no-ai": { kind: "settingsNoAi", path: "/settings", ready: SETTINGS, steps: () => show("ai") },
+  "settings-not-installed": {
+    kind: "settingsNotInstalled", path: "/settings", ready: `${SETTINGS}&&document.querySelector('[data-row=ai] [data-note=missing]:not([aria-hidden])')`,
+    steps: () => show("ai"),
+  },
+  "settings-updating": { kind: "settingsUpdating", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-action="update"]'), waitFor("document.querySelector('[data-action=update][data-busy]')")] },
+  "settings-update-failed": {
+    kind: "settingsUpdateFailed", fresh: true, path: "/settings", ready: SETTINGS,
+    steps: () => [click('[data-action="update"]'), waitFor("document.querySelector('[data-row=update] .sheet-note[data-tone=error]')")],
+  },
+  "settings-loading": { kind: "loading", path: "/settings", ready: SHEET_LOADING },
+  "settings-error": { kind: "settingsFailed", path: "/settings", ready: SHEET_FAILED },
+};
+
+// The Companies screen (src/companies). A followed company is a row; a follow or a search started before the page
+// opens is a background task the page finds already going, as a person who came back to the screen would.
+const CO = "document.querySelector('.co-row[data-company]')";
+const has = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`;
+const task = (body: unknown) => (base: string) => post(base, "/api/tasks", body);
+// The rows rise into place on the first paint; a click aimed at one that is still moving can miss it.
+const coMenu = (action?: string): Item[] => [
+  waitFor(SETTLED),
+  click('.co-row[data-company="Example Co"] [data-menu-trigger]'),
+  waitFor(has(".menu-item")),
+  ...(action ? [click(`.menu-item[data-action="${action}"]`)] : []),
+];
+const NEW_COMPANY = "Gulf Example Foods";
+const co = (def: Omit<Def, "path">): Def => ({ ...def, path: "/companies" });
+const COMPANIES: Record<string, Def> = {
+  companies: co({ kind: "companies", ready: `${CO}&&${has(".sug-row")}` }),
+  "companies-new": co({ kind: "companiesNew", ready: `${CO}&&${has(".sug-intro")}` }),
+  "companies-problems": co({ kind: "companiesProblems", ready: has(".co-row[data-state=problem]") }),
+  "companies-looking": co({ kind: "companiesLooking", before: (base, lang) => post(base, "/api/refresh", { lang }), ready: has(".co-row[data-state=looking]") }),
+  "companies-menu": co({ kind: "companies", ready: CO, steps: () => coMenu() }),
+  "companies-relink": co({ kind: "companies", ready: CO, steps: () => [...coMenu("relink"), waitFor(has(".dialog"))] }),
+  "companies-rename": co({ kind: "companies", ready: CO, steps: () => [...coMenu("rename"), waitFor(has(".dialog"))] }),
+  "companies-unfollowed": co({ kind: "companies", fresh: true, ready: CO, steps: () => [...coMenu("unfollow"), waitFor(has(".toast"))] }),
+  "companies-followed": co({
+    kind: "companies",
+    fresh: true,
+    ready: CO,
+    steps: () => [["fill", ".co-add input", NEW_COMPANY], click('[data-action="follow"]'), waitFor(`${has(`.co-row[data-company="${NEW_COMPANY}"]`)}&&${has(".toast")}`)],
+  }),
+  "companies-following": co({ kind: "companiesFollowing", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=working]") }),
+  "companies-follow-failed": co({ kind: "companiesNotFound", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=failed]") }),
+  "companies-searching": co({ kind: "companiesSearching", before: task({ kind: "suggest" }), ready: has(".sug-working") }),
+  "companies-search-failed": co({ kind: "companiesSearchFailed", before: task({ kind: "suggest" }), ready: has(".sug-problem") }),
+  "companies-none-found": co({ kind: "companiesNoneFound", ready: has(".sug-none") }),
+  "companies-suggest-following": co({ kind: "companiesFollowing", fresh: true, ready: has(".sug-row"), steps: () => [click(".sug-row [data-action=follow-suggestion]"), waitFor(has(".sug-row .spin"))] }),
+  "companies-suggest-failed": co({
+    kind: "companiesNotFound",
+    fresh: true,
+    ready: has(".sug-row"),
+    steps: () => [click('.sug-row[data-suggestion="Example Logistics"] [data-action=follow-suggestion]'), waitFor(has(".sug-failed"))],
+  }),
+  "companies-empty": co({ kind: "noSources", ready: has(".co-empty") }),
+  "companies-loading": co({ kind: "loading", ready: has(".co-skeleton") }),
+  "companies-error": co({ kind: "companiesFailed", ready: has(".co-solo") }),
+  "companies-large": co({ kind: "companiesLarge", ready: CO }),
+};
+
+// The made-up job search behind the README pictures: the screens it fills, checked with every other state.
+const SHOWCASE_STATES: Record<string, Def> = {
+  "showcase-inbox": { kind: "showcase", ready: ROWS, steps: () => [openRow("AI Engineer, Applied LLMs")] },
+  "showcase-tracker": { kind: "showcase", path: "/tracker", ready: TRACKED, steps: () => [openRow("Python Developer")] },
+  "showcase-companies": { kind: "showcase", path: "/companies", ready: `${CO}&&${has(".sug-row")}` },
+  "showcase-preferences": { kind: "showcase", path: "/preferences", ready: PREFS },
+  "showcase-settings": { kind: "showcase", path: "/settings", ready: SETTINGS },
+};
+
+// In the order they are listed and shot.
+const STATES: Record<string, Def> = {
+  inbox: { kind: "normal", ready: ROWS },
+  "inbox-scored": { kind: "normal", fresh: true, ready: ROWS, steps: () => [openRow(GOOD_JOB)] },
+  "inbox-lower-open": { kind: "normal", ready: ROWS, steps: () => group("lower") },
+  "inbox-aside-open": { kind: "normal", ready: ROWS, steps: () => group("setAside") },
+  "inbox-menu": { kind: "normal", ready: ROWS, steps: () => [["hover", "li.row:nth-child(2)"], click("li.row:nth-child(2) [data-menu-trigger]"), waitFor("document.querySelector('.menu-item')")] },
+  "inbox-saved": { kind: "normal", fresh: true, ready: ROWS, steps: () => [click('footer.actions [data-action="save"]'), waitFor("document.querySelector('.toast')")] },
+  // "Not for me": the toast asks why, with reasons drawn from the job; one press answers it.
+  "inbox-removed-why": { kind: "normal", fresh: true, ready: ROWS, steps: () => [click('footer.actions [data-action="not-for-me"]'), waitFor("document.querySelector('.toast-ask')")] },
+  "inbox-removed-noted": {
+    kind: "normal", fresh: true, ready: ROWS,
+    steps: () => [click('footer.actions [data-action="not-for-me"]'), waitFor("document.querySelector('.toast-choice')"), click(".toast-choice"), waitFor(NOTED)],
+  },
+  // "Other": the reasons give way to one short field in the same place, and the toast keeps its size.
+  "inbox-removed-other": {
+    kind: "normal", fresh: true, ready: ROWS,
+    steps: (lang) => [...removeThenOther(), ["fill", ".toast-field", lang === "ar" ? "الدوام ليلي" : "Night shifts"]],
+  },
+  "inbox-removed-typed": {
+    kind: "normal", fresh: true, ready: ROWS,
+    steps: (lang) => [...removeThenOther(), ["fill", ".toast-field", lang === "ar" ? "الدوام ليلي" : "Night shifts"], ["press", "Enter"], waitFor(NOTED)],
+  },
+  // The app has learned something from what was removed: a dot on Preferences, and nothing else in the Inbox.
+  "inbox-learned": { kind: "prefsLearned", ready: `${ROWS}&&document.querySelector('.nav-dot[data-on]')` },
+  "inbox-search": { kind: "normal", ready: ROWS, steps: (lang) => [["fill", ".search input", lang === "ar" ? "بيانات" : "data"]] },
+  "inbox-search-none": { kind: "normal", ready: ROWS, steps: (lang) => [["fill", ".search input", lang === "ar" ? "كيمياء" : "zzzz"], waitFor("document.querySelector('.list-empty')")] },
+  "inbox-last-failed": { kind: "lastFailed", ready: ROWS },
+  "inbox-empty": { kind: "firstRun", ready: "document.querySelector('[data-empty=first]')" },
+  "inbox-done": { kind: "done", ready: "document.querySelector('[data-empty=done]')" },
+  "inbox-no-sources": { kind: "noSources", ready: "document.querySelector('[data-empty=no-sources]')" },
+  "inbox-loading": { kind: "loading", hangs: true, ready: "document.querySelector('.list-skeleton')" },
+  "inbox-error": { kind: "inboxFailed", ready: SOLO },
+  "load-failed": { kind: "loadFailed", ready: "document.querySelector('main.solo')" },
+  "inbox-looking": {
+    kind: "looking",
+    before: (base, lang) => post(base, "/api/refresh", { lang }),
+    ready: `${ROWS}&&/LinkedIn/.test(document.querySelector('p.status')?.textContent??'')`,
+  },
+  "inbox-scoring": {
+    kind: "scoring",
+    fresh: true,
+    before: (base, lang) => post(base, "/api/score", { lang }),
+    ready: `${ROWS}&&document.querySelector('li.row .spin')`,
+    steps: () => [run("document.querySelector('li.row .spin').closest('li.row').querySelector('.row-btn').click()")],
+  },
+  // Scoring asked to stop: the batch in flight is still being read, so the run is stopping.
+  "inbox-scoring-stopping": {
+    kind: "scoring",
+    fresh: true,
+    before: (base, lang) => post(base, "/api/score", { lang }),
+    ready: `${ROWS}&&document.querySelector('[data-action=stop-scoring]')`,
+    steps: () => [click("p.status ~ [data-action=stop-scoring]"), waitFor("document.querySelector('[data-action=stop-scoring][data-busy]')")],
+  },
+  // Stopped: the two read are kept, the bar says how many remain, and "Score" works again.
+  "inbox-scoring-stopped": {
+    kind: "scoringStops",
+    fresh: true,
+    before: (base, lang) => post(base, "/api/score", { lang }),
+    ready: `${ROWS}&&document.querySelector('[data-action=stop-scoring]')`,
+    steps: () => [click("p.status ~ [data-action=stop-scoring]"), waitFor("!document.querySelector('[data-action=stop-scoring]')&&document.querySelector('p.status[data-tone]')")],
+  },
+  // The AI program is not signed in: the bar, the list and the job say so, with what the program said.
+  "inbox-score-signed-out": {
+    kind: "scoringSignedOut",
+    fresh: true,
+    before: (base, lang) => post(base, "/api/score", { lang }),
+    ready: `${ROWS}&&document.querySelector('.list-note[data-tone=error]')`,
+    steps: () => [openRow("Business Intelligence Developer"), waitFor("document.querySelector('.score-said')")],
+  },
+  // A check that found three jobs: the bar says how many reached the list, and where the others went.
+  "inbox-found": {
+    kind: "found",
+    fresh: true,
+    before: (base, lang) => post(base, "/api/refresh", { lang }),
+    ready: `${ROWS}&&document.querySelector("[data-action=find]:not([data-busy])")&&document.querySelector("p.status .status-text")`,
+  },
+  "inbox-translated": {
+    kind: "translate",
+    fresh: true,
+    ready: ROWS,
+    steps: (lang) => [openRow(lang === "ar" ? ENGLISH_JOB : ARABIC_JOB), waitFor("document.querySelector('[data-action=translate]')"), click('[data-action="translate"]'), waitFor("document.querySelector('.posting-note')")],
+  },
+  // A new graduate who asked for graduate programs and Tamheer: the marks, the closing dates, the filter and its choice,
+  // the list filtered, a program open, and the same person's Tracker and Preferences.
+  "inbox-programs": { kind: "programs", ready: ROWS },
+  "inbox-programs-menu": { kind: "programs", ready: ROWS, steps: () => [click('[data-action="programs"]'), waitFor("document.querySelector('.menu-item')"), pause(250)] },
+  "inbox-programs-only": { kind: "programs", path: "/?only=graduate", ready: ROWS, steps: () => [openRow("Graduate Development Program 2027")] },
+  "inbox-programs-tamheer": { kind: "programs", path: "/?only=tamheer", ready: ROWS, steps: () => [openRow("Tamheer")] },
+  "inbox-programs-none": { kind: "normal", path: "/?only=tamheer", ready: "document.querySelector('.list-empty')" },
+  "tracker-programs": { kind: "programs", path: "/tracker", ready: TRACKED, steps: () => [openRow("Leadership Development Program")] },
+  "preferences-programs": { kind: "programs", path: "/preferences", ready: PREFS, steps: () => show("tamheer") },
+  "setup-needed": { kind: "setupNeeded", ready: "document.querySelector('.solo-panel')" },
+  // The Tracker: a saved job open, then a job at each later stage, the tools a stage has, and what a change says.
+  tracker: tracked(),
+  "tracker-applying": tracked(() => [openRow("Senior Data Analyst")]),
+  "tracker-nudge": tracked(() => [openRow("Accountant")]),
+  "tracker-interview-day": tracked(() => [openRow("Operations Data Lead"), click('[data-action="pick-day"]'), waitFor("document.querySelector('.calendar')")]),
+  "tracker-offer": tracked(() => [openRow("Senior BI Analyst")]),
+  "tracker-closed": tracked(() => group("ended")),
+  "tracker-close-menu": tracked(() => [openRow("Product Designer"), click('footer.actions [data-action="close"]'), waitFor("document.querySelector('.menu-item')")]),
+  "tracker-menu": tracked(() => [["hover", "li.row:nth-child(2)"], click("li.row:nth-child(2) [data-menu-trigger]"), waitFor("document.querySelector('.menu-item')")]),
+  "tracker-moved": tracked(() => [click('footer.actions [data-action="main"]'), waitFor(TOAST)], true),
+  "tracker-removed": tracked(() => [click('footer.actions [data-action="remove"]'), waitFor(TOAST)], true),
+  "tracker-empty": { kind: "trackerEmpty", path: "/tracker", ready: "document.querySelector('[data-empty=picks] .picks li')" },
+  "tracker-empty-none": { kind: "done", path: "/tracker", ready: "document.querySelector('[data-empty=no-jobs]')" },
+  "tracker-no-sources": { kind: "noSources", path: "/tracker", ready: "document.querySelector('[data-empty=no-sources]')" },
+  "tracker-loading": { kind: "loading", path: "/tracker", ready: "document.querySelector('.list-skeleton')" },
+  "tracker-error": { kind: "trackerFailed", path: "/tracker", ready: SOLO },
+  "tracker-large": { kind: "large", path: "/tracker", ready: TRACKED },
+  ...COMPANIES,
+  ...PREFERENCES_STATES,
+  ...SETTINGS_STATES,
+  ...SHOWCASE_STATES,
+  "inbox-large": { kind: "large", ready: ROWS },
+  "reduced-motion": { kind: "normal", motion: true, ready: ROWS },
+};
+const STATE_NAMES = Object.keys(STATES);
+
+// ---------------------------------------------------------------- flags
+
+function flags() {
+  const raw = process.argv.slice(2);
+  const known = new Set(["--state", "--viewport", "--theme", "--mode", "--lang", "--jobs"]);
+  const given = new Map<string, string>();
+  let list = false;
+  let build = true;
+  for (let i = 0; i < raw.length; i++) {
+    const flag = raw[i]!;
+    if (flag === "--list") list = true;
+    else if (flag === "--no-build") build = false;
+    else if (known.has(flag) && raw[i + 1] !== undefined) given.set(flag, raw[++i]!);
+    else fail(`unknown or incomplete flag ${flag}`);
+  }
+  const pick = <T extends string | number>(flag: string, all: readonly T[]): T[] => {
+    const value = given.get(flag);
+    if (value === undefined) return [...all];
+    const chosen = value.split(",").map((v) => v.trim()).filter(Boolean);
+    const unknown = chosen.filter((c) => !all.some((a) => String(a) === c));
+    if (unknown.length || !chosen.length) fail(`${flag} takes ${all.join(", ")}; got ${unknown.join(", ") || "nothing"}`);
+    return all.filter((a) => chosen.includes(String(a)));
+  };
+  const jobs = Number(given.get("--jobs") ?? 3);
+  if (!Number.isInteger(jobs) || jobs < 1 || jobs > 8) fail("--jobs takes a whole number from 1 to 8");
+  return {
+    list,
+    build,
+    jobs,
+    states: pick("--state", STATE_NAMES),
+    viewports: pick("--viewport", Object.keys(VIEWPORTS).map(Number)),
+    themes: pick("--theme", THEMES),
+    modes: pick("--mode", MODES),
+    langs: pick("--lang", LANGS),
+  };
+}
+
+function fail(message: string): never {
+  console.error(message);
+  process.exit(2);
+}
+
+// ---------------------------------------------------------------- build
+
+async function build() {
+  const proc = Bun.spawn([process.execPath, join(UI, "node_modules", "vite", "bin", "vite.js"), "build", "--outDir", DIST, "--logLevel", "warn"], {
+    cwd: UI, stdout: "pipe", stderr: "pipe", windowsHide: true,
+  });
+  const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  if ((await proc.exited) !== 0) {
+    console.error(`building the page into ${DIST} failed:\n${out}${err}`);
+    process.exit(1);
+  }
+}
+
+// ---------------------------------------------------------------- browser
+
+type Outcome = { ok: true; errors: string[] } | { ok: false; why: string };
+
+// One batch = one shot: size the window, open the page, wait for it, act, wait for it to settle, shoot, read its errors.
+async function batch(session: string, items: Item[]): Promise<{ outcome: Outcome; errors: string[] }> {
+  const proc = Bun.spawn(["agent-browser", "--session", session, "batch", "--bail", "--json"], {
+    stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true, env: { ...process.env, AGENT_BROWSER_DEFAULT_TIMEOUT: String(STEP_TIMEOUT_MS) },
+  });
+  proc.stdin.write(JSON.stringify(items));
+  await proc.stdin.end();
+  const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  await proc.exited;
+  let results: { command: string[]; success: boolean; error: string | null; result: { errors?: unknown[] } | null }[];
+  try {
+    results = JSON.parse(out);
+  } catch {
+    return { outcome: { ok: false, why: `agent-browser gave no JSON: ${(out + err).trim().slice(0, 200)}` }, errors: [] };
+  }
+  // A browser that could not start answers with one error object, not a list of steps.
+  if (!Array.isArray(results)) return { outcome: { ok: false, why: `agent-browser: ${JSON.stringify(results).slice(0, 200)}` }, errors: [] };
+  const bad = results.find((r) => !r.success);
+  if (bad) return { outcome: { ok: false, why: `${bad.command.slice(0, 3).join(" ").slice(0, 90)}: ${bad.error ?? "failed"}`.slice(0, 260) }, errors: [] };
+  const read = results.at(-1)?.result?.errors ?? [];
+  const errors = read.map((e) => (typeof e === "string" ? e : JSON.stringify(e)).split("\n")[0]!.slice(0, 160));
+  return { outcome: { ok: true, errors }, errors };
+}
+
+// ---------------------------------------------------------------- run
+
+type Tally = { shots: number; failed: number; errors: number; notes: string[] };
+
+async function shootState(name: string, session: string, opts: ReturnType<typeof flags>): Promise<Tally> {
+  const def = STATES[name]!;
+  const tally: Tally = { shots: 0, failed: 0, errors: 0, notes: [] };
+  const dir = join(OUT, name);
+  mkdirSync(dir, { recursive: true });
+  const servers = new Map<Lang, ReturnType<typeof serveShot>>();
+  const start = async (lang: Lang) => {
+    const server = serveShot(def.kind, lang, DIST);
+    await def.before?.(server.base, lang);
+    return server;
+  };
+  try {
+    for (const lang of opts.langs) {
+      if (!def.fresh) servers.set(lang, await start(lang));
+      for (const width of opts.viewports) {
+        for (const theme of opts.themes) {
+          for (const mode of opts.modes) {
+            const file = `${width}x${VIEWPORTS[width as keyof typeof VIEWPORTS]}-${theme}-${mode}-${lang}`;
+            const png = join(dir, `${file}.png`);
+            // A busy machine can make a step miss its moment (a page slow to load, a click before a button exists): once more
+            // on a fresh page before it counts as failed. A page error is never retried; it is the finding.
+            let outcome: Outcome = { ok: false, why: "not run" };
+            let saved = false;
+            for (let attempt = 1; attempt <= 2 && !(outcome.ok && saved); attempt++) {
+              rmSync(png, { force: true });
+              const server = def.fresh ? await start(lang) : servers.get(lang)!;
+              const path = def.path ?? "/";
+              const url = `${server.base}${path}${path.includes("?") ? "&" : "?"}lang=${lang}&theme=${theme}&mode=${mode}`;
+              const items: Item[] = [
+                ["set", "viewport", String(width), String(VIEWPORTS[width as keyof typeof VIEWPORTS])],
+                ...(def.motion ? [["set", "media", "reduced-motion"]] : []),
+                ["errors", "--clear"],
+                ...(def.hangs ? [["open", "about:blank"]] : []),
+                ["open", url],
+                waitFor(def.ready),
+                ...(def.steps?.(lang) ?? []),
+                pause(120),
+                waitFor(def.hangs ? SETTLED_NO_ART : SETTLED),
+                ["screenshot", png.replaceAll("\\", "/")],
+                ["errors"],
+              ];
+              ({ outcome } = await batch(session, items));
+              if (def.fresh) await server.stop();
+              saved = existsSync(png) && statSync(png).size > 0;
+            }
+            tally.shots++;
+            if (!outcome.ok || !saved) {
+              tally.failed++;
+              tally.notes.push(`FAILED ${name}/${file}: ${outcome.ok ? "no PNG was written" : outcome.why}`);
+            } else if (outcome.errors.length) {
+              tally.errors += outcome.errors.length;
+              for (const e of outcome.errors) tally.notes.push(`PAGE ERROR ${name}/${file}: ${e}`);
+            }
+          }
+        }
+      }
+      const kept = servers.get(lang);
+      if (kept) await kept.stop();
+    }
+  } finally {
+    for (const s of servers.values()) await s.stop().catch(() => {});
+  }
+  return tally;
+}
+
+async function main() {
+  const opts = flags();
+  if (opts.list) {
+    say(STATE_NAMES.join("\n"));
+    return;
+  }
+  if (opts.build || !existsSync(join(DIST, "index.html"))) await build();
+  mkdirSync(OUT, { recursive: true });
+
+  // Reduced motion lasts as long as its browser does, so it keeps a browser of its own; the others share a pool.
+  const sessions = (n: number) => (n === 1 ? SESSION : `${SESSION}-${n}`);
+  const motion = `${SESSION}-motion`;
+  const everySession = [...Array.from({ length: opts.jobs }, (_, i) => sessions(i + 1)), motion];
+  // A browser left over from an earlier run keeps its viewport and media emulation: start every session clean.
+  await Promise.all(everySession.map((s) => Bun.spawn(["agent-browser", "--session", s, "close"], { stdout: "ignore", stderr: "ignore", windowsHide: true }).exited));
+
+  const began = Date.now();
+  const tallies = new Map<string, Tally>();
+  const queue = opts.states.filter((s) => !STATES[s]!.motion);
+  const worker = async (n: number) => {
+    for (let name = queue.shift(); name; name = queue.shift()) {
+      const tally = await shootState(name, sessions(n), opts);
+      tallies.set(name, tally);
+      say(`done ${name}: ${tally.shots} shots, ${tally.failed} failed, ${tally.errors} page errors`);
+    }
+  };
+  const motionStates = async () => {
+    for (const name of opts.states.filter((s) => STATES[s]!.motion)) {
+      const tally = await shootState(name, motion, opts);
+      tallies.set(name, tally);
+      say(`done ${name}: ${tally.shots} shots, ${tally.failed} failed, ${tally.errors} page errors`);
+    }
+  };
+  await Promise.all([...Array.from({ length: opts.jobs }, (_, i) => worker(i + 1)), motionStates()]);
+  await Promise.all(everySession.map((s) => Bun.spawn(["agent-browser", "--session", s, "close"], { stdout: "ignore", stderr: "ignore", windowsHide: true }).exited));
+
+  let bad = false;
+  say("");
+  for (const name of opts.states) {
+    const t = tallies.get(name)!;
+    say(`${name.padEnd(20)} ${String(t.shots).padStart(4)} shots  ${t.failed} failed  ${t.errors} page errors`);
+    for (const note of t.notes) say(`  ${note}`);
+    if (t.failed || t.errors) bad = true;
+  }
+  const total = [...tallies.values()].reduce((n, t) => n + t.shots, 0);
+  say(`\n${total} shots in ${((Date.now() - began) / 1000).toFixed(0)} s, in ${OUT}`);
+  if (bad) process.exitCode = 1;
+}
+
+await main();
+process.exit(process.exitCode ?? 0);

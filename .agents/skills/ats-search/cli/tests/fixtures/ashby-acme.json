@@ -1,0 +1,75 @@
+{
+  "apiVersion": "1",
+  "jobs": [
+    {
+      "id": "c91018c7-8c82-4c05-83e3-821ae9ade49c",
+      "title": "Business Developer Commercial",
+      "department": "Commercial",
+      "team": "Partnerships",
+      "employmentType": "FullTime",
+      "location": "Riyadh",
+      "secondaryLocations": [
+        { "location": "Jeddah", "address": { "postalAddress": { "addressLocality": "Jeddah", "addressCountry": "Saudi Arabia" } } }
+      ],
+      "publishedAt": "2026-11-28T09:15:00.000+00:00",
+      "isListed": true,
+      "isRemote": false,
+      "workplaceType": "OnSite",
+      "address": { "postalAddress": { "addressLocality": "Riyadh", "addressRegion": "Riyadh Province", "addressCountry": "Saudi Arabia" } },
+      "jobUrl": "https://jobs.ashbyhq.com/acme/c91018c7-8c82-4c05-83e3-821ae9ade49c",
+      "applyUrl": "https://jobs.ashbyhq.com/acme/c91018c7-8c82-4c05-83e3-821ae9ade49c/application",
+      "descriptionHtml": "<p>Acme Sample builds payment tools for shops.</p><!-- hidden note --><ul><li>Grow accounts &amp; partners</li><li>Report to the commercial lead</li></ul>",
+      "descriptionPlain": "Acme Sample builds payment tools for shops."
+    },
+    {
+      "id": "d3bc1ced-3ce4-4086-a050-555055dbb1ff",
+      "title": "Backend Engineer",
+      "department": "Product",
+      "team": "Engineering",
+      "employmentType": "FullTime",
+      "location": "Middle East",
+      "secondaryLocations": [],
+      "publishedAt": "2026-11-20T12:00:00.000+00:00",
+      "isListed": true,
+      "isRemote": true,
+      "workplaceType": "Remote",
+      "address": { "postalAddress": { "addressCountry": "Jordan" } },
+      "jobUrl": "https://jobs.ashbyhq.com/acme/d3bc1ced-3ce4-4086-a050-555055dbb1ff",
+      "applyUrl": "https://jobs.ashbyhq.com/acme/d3bc1ced-3ce4-4086-a050-555055dbb1ff/application",
+      "descriptionHtml": "<p>Build the payments API.</p>",
+      "descriptionPlain": "Build the payments API."
+    },
+    {
+      "id": "e5f6a7b8-1c2d-4e3f-9a0b-1c2d3e4f5a6b",
+      "title": "Marketing Intern",
+      "department": "Marketing",
+      "team": "Brand",
+      "employmentType": "Intern",
+      "location": "Dubai",
+      "secondaryLocations": [],
+      "publishedAt": "2026-11-18T08:00:00.000+00:00",
+      "isListed": true,
+      "isRemote": false,
+      "workplaceType": "Hybrid",
+      "address": { "postalAddress": { "addressLocality": "Dubai", "addressCountry": "United Arab Emirates" } },
+      "jobUrl": "https://jobs.ashbyhq.com/acme/e5f6a7b8-1c2d-4e3f-9a0b-1c2d3e4f5a6b",
+      "applyUrl": "https://jobs.ashbyhq.com/acme/e5f6a7b8-1c2d-4e3f-9a0b-1c2d3e4f5a6b/application",
+      "descriptionHtml": "<p>Help the brand team.</p>",
+      "descriptionPlain": "Help the brand team."
+    },
+    {
+      "id": "f0e1d2c3-b4a5-4968-8776-655443322110",
+      "title": "Unlisted Role",
+      "employmentType": "FullTime",
+      "location": "Riyadh",
+      "secondaryLocations": [],
+      "publishedAt": "2026-11-15T08:00:00.000+00:00",
+      "isListed": false,
+      "isRemote": false,
+      "workplaceType": "OnSite",
+      "jobUrl": "https://jobs.ashbyhq.com/acme/f0e1d2c3-b4a5-4968-8776-655443322110",
+      "applyUrl": "https://jobs.ashbyhq.com/acme/f0e1d2c3-b4a5-4968-8776-655443322110/application",
+      "descriptionHtml": "<p>Not shown.</p>"
+    }
+  ]
+}

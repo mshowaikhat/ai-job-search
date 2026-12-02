@@ -1,0 +1,459 @@
+/* Companies: the companies the app watches, suggestions beside them, and scenery at the far end. */
+@layer components {
+  .companies {
+    --frame-cols: minmax(0, 780px) clamp(340px, 29vi, 460px) minmax(clamp(110px, 12vi, 240px), 1fr);
+    --co-pad: var(--panel-pad);
+    --sug-pad: 28px;
+  }
+
+  .co-solo {
+    padding: var(--panel-pad);
+  }
+
+  /* ---------- Head: how many, how they are doing, and the field that follows one more ---------- */
+  .co-head {
+    display: grid;
+    flex: none;
+    gap: 18px;
+    padding-block: 24px 20px;
+    padding-inline: var(--co-pad);
+  }
+
+  .co-count {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .co-count h2 {
+    margin: 0;
+    font-size: var(--text-head);
+    font-weight: 500;
+    line-height: 1.15;
+    letter-spacing: var(--track-tight);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .co-count p {
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .co-add {
+    display: grid;
+    gap: 8px;
+  }
+
+  .co-add-row {
+    display: flex;
+    gap: 10px;
+  }
+
+  .co-add .input {
+    background: var(--fill);
+  }
+
+  /* ---------- Rows: one company each, a hairline between ---------- */
+  .co-list .scroll {
+    padding-block-end: 20px;
+  }
+
+  .co-rows,
+  .sug-rows {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  /* The scroll box keeps 8px for its bar at the far end, so the row's own margin there is that much less. */
+  .co-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 20px;
+    margin-inline: var(--co-pad) calc(var(--co-pad) - 8px);
+    padding-block: 16px;
+    border-block-start: 1px solid var(--line);
+  }
+
+  .co-main,
+  .sug-main {
+    display: grid;
+    gap: 3px;
+    min-inline-size: 0;
+  }
+
+  /* The name hugs its own text, so a name in the other script still starts where the page's lines start. A long
+     name wraps: it is what a person decides by, and nothing else on the row shows it in full. */
+  .co-name {
+    justify-self: start;
+    max-inline-size: 100%;
+    font-size: var(--text-lead);
+    font-weight: 500;
+    line-height: 1.35;
+    letter-spacing: var(--track-ui);
+    overflow-wrap: anywhere;
+  }
+
+  .co-fact {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 12px;
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .co-fact .ic {
+    margin-inline-end: -4px;
+  }
+
+  /* What went wrong, in words: the mark carries the danger colour, the words stay ink. */
+  .co-trouble {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 0;
+    color: var(--fg-2);
+    font-size: var(--text-small);
+    text-wrap: pretty;
+  }
+
+  .co-trouble .ic {
+    margin-block-start: calc((1lh - 16px) / 2);
+    color: var(--danger);
+  }
+
+  .co-end {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-inline-end: -6px;
+  }
+
+  .co-jobs {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    block-size: var(--control-h-small);
+    padding-inline: 10px;
+    border-radius: var(--radius-control);
+    color: var(--fg);
+    font-size: var(--text-ui);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    transition: background-color var(--dur-fast) var(--ease-hover);
+  }
+
+  .co-jobs:hover {
+    background: var(--fill);
+  }
+
+  .co-jobs .ic {
+    transition: transform var(--dur-base) var(--ease-out);
+  }
+
+  .co-jobs:hover .ic {
+    transform: translateX(calc(var(--shift) / 2 * var(--dir)));
+  }
+
+  [dir="rtl"] .co-jobs .ic[data-mirror] {
+    transform: scaleX(-1);
+  }
+
+  [dir="rtl"] .co-jobs:hover .ic[data-mirror] {
+    transform: translateX(calc(var(--shift) / -2)) scaleX(-1);
+  }
+
+  .co-nothing {
+    padding-inline: 10px;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    white-space: nowrap;
+  }
+
+  /* Under a row with a problem: what it means for the person, and the ways out. */
+  .co-more {
+    display: grid;
+    grid-column: 1 / -1;
+    gap: 12px;
+    padding-block: 2px 4px;
+  }
+
+  .co-cover {
+    max-inline-size: 62ch;
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    text-wrap: pretty;
+  }
+
+  .co-fixes {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .co-quiet {
+    block-size: var(--control-h-small);
+    color: var(--muted);
+    font-size: var(--text-small);
+    transition:
+      background-color var(--dur-fast) var(--ease-hover),
+      color var(--dur-fast) var(--ease-hover);
+  }
+
+  .co-quiet:hover {
+    color: var(--fg);
+  }
+
+  /* Rows rise in once on the first paint; after that only a company new to the list does. */
+  .co-list [data-first] .co-row {
+    animation: rise var(--dur-slow) var(--ease-out) both;
+    animation-delay: calc(min(var(--i, 0), 8) * var(--stagger));
+  }
+
+  .co-row[data-new],
+  .sug-row[data-new] {
+    animation: co-in var(--dur-slow) var(--ease-out) both;
+  }
+
+  @keyframes co-in {
+    from {
+      opacity: 0;
+      transform: translateY(calc(var(--shift) * -1));
+    }
+  }
+
+  .co-empty {
+    margin-inline: var(--co-pad) calc(var(--co-pad) - 8px);
+    padding-block: 28px;
+    border-block-start: 1px solid var(--line);
+  }
+
+  .co-skeleton {
+    display: grid;
+    gap: 34px;
+    padding-block: 22px;
+    padding-inline: var(--co-pad);
+  }
+
+  .co-skeleton > div {
+    display: grid;
+    gap: 11px;
+  }
+
+  .co-relink {
+    display: grid;
+    gap: 16px;
+  }
+
+  /* ---------- Suggestions: a panel as tall as what it holds, so the scenery shows under a short one ---------- */
+  .co-suggest {
+    align-self: start;
+    max-block-size: 100%;
+  }
+
+  .co-suggest .scroll {
+    flex: 0 1 auto;
+    padding-block-end: var(--sug-pad);
+    padding-inline: var(--sug-pad) calc(var(--sug-pad) - 8px);
+  }
+
+  .sug-head {
+    display: flex;
+    flex: none;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding-block: 24px 16px;
+    padding-inline: var(--sug-pad) calc(var(--sug-pad) - 8px);
+  }
+
+  .sug-title h2 {
+    margin: 0;
+    font-size: var(--text-heading);
+    font-weight: 500;
+    line-height: 1.3;
+    letter-spacing: var(--track-heading);
+  }
+
+  .sug-title p {
+    margin-block: 2px 0;
+    margin-inline: 0;
+    color: var(--muted);
+    font-size: var(--text-meta);
+  }
+
+  .sug-note {
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-ui);
+    text-wrap: pretty;
+  }
+
+  .sug-intro {
+    display: grid;
+    justify-items: start;
+    gap: 18px;
+  }
+
+  .sug-none {
+    margin-block: 0 -10px;
+    margin-inline: 0;
+    font-weight: 500;
+  }
+
+  .sug-problem {
+    display: grid;
+    gap: 10px;
+  }
+
+  .sug-problem .co-trouble {
+    color: var(--fg);
+    font-size: var(--text-body);
+    font-weight: 500;
+  }
+
+  .sug-problem .co-fixes {
+    margin-block-start: 6px;
+  }
+
+  .sug-reported {
+    font-size: var(--text-meta);
+    overflow-wrap: anywhere;
+  }
+
+  :is(.sug-problem, .sug-working) + :is(.sug-sect, .sug-intro) {
+    margin-block-start: 26px;
+  }
+
+  /* The search under way: a line that keeps moving, since it runs for about two minutes. */
+  .sug-working {
+    display: grid;
+    gap: 14px;
+  }
+
+  .sug-working-title {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin: 0;
+    font-size: var(--text-body);
+    font-weight: 500;
+  }
+
+  .sug-when {
+    margin-inline-start: auto;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    font-weight: 400;
+    white-space: nowrap;
+  }
+
+  .sug-bar {
+    position: relative;
+    display: block;
+    block-size: 2px;
+    overflow: hidden;
+    border-radius: var(--radius-full);
+    background: var(--fill-2);
+  }
+
+  .sug-bar::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    inline-size: 32%;
+    border-radius: var(--radius-full);
+    background: var(--fg);
+    animation: sug-sweep var(--dur-sweep) var(--ease-in-out) infinite;
+  }
+
+  @keyframes sug-sweep {
+    from {
+      transform: translateX(calc(-100% * var(--dir)));
+    }
+
+    to {
+      transform: translateX(calc(320% * var(--dir)));
+    }
+  }
+
+  .sug-sect {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    block-size: 30px;
+    margin: 0;
+    color: var(--fg);
+    font-size: var(--text-meta);
+    font-weight: 500;
+  }
+
+  .sug-sect::after {
+    content: "";
+    flex: 1;
+    block-size: 1px;
+    background: var(--line-strong);
+  }
+
+  .sug-n {
+    order: 1;
+    color: var(--muted);
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sug-rows + .sug-sect {
+    margin-block-start: 22px;
+  }
+
+  .sug-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px 16px;
+    padding-block: 13px;
+  }
+
+  .sug-row + .sug-row {
+    border-block-start: 1px solid var(--line);
+  }
+
+  .sug-row .co-name {
+    font-size: var(--text-body);
+  }
+
+  .sug-failed {
+    display: flex;
+    grid-column: 1 / -1;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .sug-skeleton {
+    display: grid;
+    gap: 12px;
+    padding-block: 4px var(--sug-pad);
+    padding-inline: var(--sug-pad);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .sug-bar::after {
+      inline-size: 100%;
+      opacity: 0.35;
+      animation: none;
+    }
+  }
+}

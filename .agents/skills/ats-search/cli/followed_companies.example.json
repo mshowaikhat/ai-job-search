@@ -1,0 +1,36 @@
+[
+  {
+    "name": "Tamara",
+    "aliases": ["تمارا"],
+    "careers_url": "https://job-boards.eu.greenhouse.io/tamara"
+  },
+  {
+    "name": "Foodics",
+    "careers_url": "https://apply.workable.com/foodics/"
+  },
+  {
+    "name": "Delivery Hero",
+    "aliases": ["HungerStation", "هنقرستيشن"],
+    "careers_url": "https://jobs.smartrecruiters.com/DeliveryHero"
+  },
+  {
+    "name": "Tabby",
+    "aliases": ["تابي"],
+    "careers_url": "https://tabby.pinpointhq.com/"
+  },
+  {
+    "name": "stc",
+    "aliases": ["Saudi Telecom Company", "الاتصالات السعودية"],
+    "careers_url": "https://careers.stc.com.sa/?company=stc"
+  },
+  {
+    "name": "SAB",
+    "aliases": ["Saudi Awwal Bank", "البنك السعودي الأول", "ساب"],
+    "careers_url": "https://careers.sab.com/?company=saudibriti"
+  },
+  {
+    "name": "Mobily",
+    "aliases": ["موبايلي"],
+    "careers_url": "https://careers.mobily.com.sa/hcmUI/CandidateExperience/en/sites/CX_4002"
+  }
+]

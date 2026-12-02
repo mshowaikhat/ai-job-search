@@ -1,71 +1,133 @@
-# /setup - Profile Onboarding
+# /setup - Set Up Job Search
 
-You are running the onboarding setup for the AI Job Search framework. Your goal is to collect the user's professional information and populate all profile files so the `/apply` workflow works out of the box.
+You are setting up **Job Search**, the Saudi + Arabic edition of AI Job Search. This edition is not the upstream project: it adds a local app (the Inbox, the Tracker and the Companies screens) that checks the companies the user follows, and LinkedIn if they allow it, filters and scores new jobs, and shows them in English or Arabic. Setup asks what the app needs, builds the user's profile, and ends by opening the app on the Inbox.
 
-There are three paths into setup. Step 0 picks the right one; all three converge on Step 3 (file generation) and Step 4 (confirmation).
+Say this in your first message, in one or two plain sentences, together with the first question. Tell the user it takes about 15 minutes and that they can stop at any point and run `/setup` again to carry on.
+
+## How to ask
+
+Many people running setup are not technical. Every question follows this shape:
+
+1. **One topic per message.** Never put two questions in one message. A follow-up on the same topic (such as the time for the schedule) is its own short message.
+2. The question in plain words. Explain any technical word in the same sentence, or drop it.
+3. One line that starts **What this means for you:** and says what changes for them, including any cost or risk.
+4. Numbered choices, the recommended one in bold and marked *(recommended)*, so a reply of "1" is enough. Where a question says it has no recommendation, say that instead.
+5. The app's own names whenever you mention the app. Its screens are **Inbox**, **Tracker**, **Companies**, **Preferences** and **Settings** (الوارد، المتابعة، الشركات، التفضيلات، الإعدادات), and the button that looks for jobs is **Find new jobs** (ابحث عن وظائف جديدة). Never make up a name for a screen or a button.
+
+Ask in the language the user picked in question 1. Where this file gives Arabic wording, use it as written; translate the rest plainly. If `"beginner": true` was saved, keep every explanation short and simple.
+
+**Never ask the same thing twice.** Before each question, check the answers file and the conversation. If the user already said it (for example their cities while describing their CV), read it back in one line ("You said Riyadh or the Eastern Province. Right?") instead of asking again.
+
+## How answers are saved
+
+Every answer goes into one file, `profile/setup-answers.json`, keyed by the question id in the heading (`language`, `roles`, ...). After each answer, write the whole file again with the new answer added (read it first if it exists, keep the other answers), then run:
+
+```bash
+cd ui && bun scripts/setup_apply.ts
+```
+
+It checks the answers with the app's own rules, writes every file the app reads (`profile/preferences.json`, `profile/followed_companies.json`, the scheduled task, the shortcut, the private profile files) and prints in plain words what it wrote, what it could not do and which questions are still open. Tell the user anything it could not do. If it says "Nothing was written", fix the answer it names and run it again. Never write `profile/preferences.json` or `profile/followed_companies.json` yourself, never edit a tracked file, and never use `sed` or a script of your own on any file.
+
+A finished answers file, for a made-up person (setup_apply.ts and its tests read this block):
+
+```json answers
+{
+  "language": "ar",
+  "beginner": false,
+  "profile": { "files": { "CLAUDE.md": "profile/drafts/CLAUDE.md", ".claude/skills/job-application-assistant/01-candidate-profile.md": "profile/drafts/01-candidate-profile.md" } },
+  "roles": ["Data Analyst", "Business Intelligence Analyst", "محلل بيانات"],
+  "experience": ["intern", "entry"],
+  "graduatePrograms": true,
+  "tamheer": false,
+  "places": ["Riyadh", "Eastern Province"],
+  "workModes": ["onsite", "hybrid"],
+  "employmentTypes": ["full_time", "internship", "coop"],
+  "pay": { "amount": 8000, "currency": "SAR", "period": "month" },
+  "leaveOut": ["sales", "marketing"],
+  "linkedin": { "enabled": true, "followedCompanies": true, "locations": ["Riyadh, Saudi Arabia", "Dammam, Saudi Arabia"] },
+  "companies": {
+    "named": ["stc", "Tabby", "Example Holding"],
+    "follow": [
+      { "name": "stc", "careersUrl": "https://careers.stc.com.sa/?company=stc" },
+      { "name": "Tabby", "careersUrl": "https://tabby.pinpointhq.com/" }
+    ],
+    "notFollowed": [{ "name": "Example Holding", "reason": "no careers page was found and you chose to skip it" }]
+  },
+  "scoring": { "runtime": "claude", "model": "sonnet", "effort": "medium" },
+  "scheduledScoring": { "auto": true, "perCheck": 24 },
+  "schedule": { "cadence": "weekdays", "time": "18:00", "notify": true },
+  "browser": "headless",
+  "browseExtension": false,
+  "shortcut": true
+}
+```
+
+`schedule` is `"off"` when the user wants no automatic checks; `pay` is `null` for no minimum; `scoring` is `null` for "decide later".
+
+## The questions, in order
+
+1. Language (`language`), 2. Your level (`beginner`), 3. Your profile (`profile`), 4. Roles (`roles`), 5. Experience (`experience`), 6. Graduate programs (`graduatePrograms`), 7. Tamheer (`tamheer`), 8. Places (`places`), 9. Work mode (`workModes`), 10. Job types (`employmentTypes`), 11. Pay (`pay`), 12. Titles to leave out (`leaveOut`), 13. LinkedIn (`linkedin`), 14. Companies (`companies`), 15. Scoring (`scoring`), 16. Scoring after automatic checks (`scheduledScoring`), 17. Schedule (`schedule`), 18. Browser window (`browser`), 19. Browse extension (`browseExtension`), 20. Desktop shortcut (`shortcut`). Then Step 3 and Step 4 finish.
+
+If `$ARGUMENTS` contains `--section <id>` (any id above, such as `--section companies`), ask only that question, save it, run `setup_apply.ts`, confirm in one line and stop. If `profile/setup.json` says setup is complete and no section was given, ask whether they want to change one part (list the 20 by name) or start over.
 
 ---
 
 ## Step 0: Welcome & Choose Path
 
-If `$ARGUMENTS` contains `--section <name>`, skip directly to that section in Path C for an update-only flow. Do not run the path-selection prompt below.
+### 1. Language (`language`)
 
-Otherwise, first check where this working copy would publish to — **before anything is
-written, not after** (the Step 4 privacy note fires only once every file is already on
-disk, which is too late to inform the decision). Run `git remote get-url origin`; if the
-command fails (no remote, or not a git checkout), skip this check silently. If there is
-a GitHub `origin`, check it with `gh repo view <owner/repo> --json visibility,isFork`
-when `gh` is available. If the origin is a **public fork** of the template — or its
-visibility cannot be determined — warn now and wait:
+> **Which language should we use, here and in the app?**
+> **بأي لغة نتحدث هنا وفي التطبيق؟**
+> 1. **العربية** *(recommended if you wrote in Arabic)*
+> 2. **English** *(recommended if you wrote in English)*
 
-> **Heads-up before we start:** your `origin` points at `<owner/repo>`, which is a
-> public GitHub fork. This setup writes your personal data (name, contact details,
-> employment history, salary expectations) into **tracked** files, and anything you
-> commit *and push* to that fork is visible to anyone. Two safe options: keep your
-> profile commits local and never push them, or push to a **private** repository
-> instead — SETUP.md section 8 has the two-minute private-remote recipe. Want to
-> continue with the setup?
+Mark as recommended the one the user wrote their first message in. Save `"language": "ar"` or `"language": "en"`.
 
-Wait for the user's confirmation before showing the path prompt. A private origin, no
-origin, or a non-fork remote needs no warning — continue silently.
+### 2. Your level (`beginner`)
 
-Then, before greeting the user, scan the `documents/` folder. Use Glob with `documents/**/*` and count files per subfolder (`cv/`, `linkedin/`, `diplomas/`, `references/`, `projects/`, `applications/`).
+Skip this when the answers already hold `beginner`.
 
-Then welcome the user with a single message that lists three paths. The wording changes based on what was found.
+> **Is this your first time using tools like this one?**
+> What this means for you: if yes, the AI keeps its explanations simple, in this setup and in every chat after it. The app's screens look the same either way. You can change it any time by telling the AI.
+> - Yes
+> - No
+>
+> There's no right answer here.
 
-**If `documents/` has files** in one or more subfolders, lead with Path A:
+> **هل هذه أول مرة تستخدم فيها أدوات مثل هذه الأداة؟**
+> ماذا يعني هذا لك: إذا كانت إجابتك نعم، يُبسّط الذكاء الاصطناعي شرحه لك، في هذا الإعداد وفي كل محادثة بعده. تبقى شاشات التطبيق كما هي في الحالتين. يمكنك تغيير إجابتك في أي وقت بأن تخبر الذكاء الاصطناعي بذلك.
+> - نعم
+> - لا
+>
+> لا توجد إجابة صحيحة هنا.
 
-> **Welcome to the AI Job Search setup!**
->
-> I'll help you build your professional profile so Claude can evaluate job postings, tailor CVs, write cover letters, and prepare you for interviews.
->
-> I see files in your `documents/` folder: [list per subfolder, e.g. "2 in cv/, 1 in linkedin/, 3 in references/"]. Three ways to start:
->
-> **Path A: Read my documents folder** (recommended for what you have) - I'll read everything in `documents/`, cross-reference for consistency, and build your profile from real source materials. Idempotent and safe to re-run as you add more documents.
->
-> **Path B: Single CV import** - Paste or @-mention a single CV/resume here. I'll extract it and ask follow-up questions for what's missing.
->
-> **Path C: Interview mode** - I'll walk you through structured questions section by section.
->
-> Which would you like?
+On yes, save `"beginner": true`; setup_apply.ts writes it to `profile/preferences.json`, where `.claude/rules/beginner-users.md` reads it. On no, save `beginner` with the value false.
 
-**If `documents/` is empty or missing**, surface Path A as a "do this if you have materials" option:
+### Before the profile: where this copy would publish
 
-> **Welcome to the AI Job Search setup!**
->
-> I'll help you build your professional profile so Claude can evaluate job postings, tailor CVs, write cover letters, and prepare you for interviews.
->
-> Three ways to start:
->
-> **Path A: Documents folder** (best signal if you have several materials) - Drop your CV / LinkedIn export / diplomas / reference letters / project summaries in the `documents/` folder, then say "go". I'll read everything and build your profile from it. See `documents/README.md` for the folder layout.
->
-> **Path B: Single CV import** - Paste or @-mention a single CV/resume here. I'll extract it and ask follow-up questions for what's missing.
->
-> **Path C: Interview mode** - I'll walk you through structured questions section by section. Good if you're starting from scratch.
->
-> Which would you like?
+Before any profile data is written, check silently. Run `git remote get-url origin`; if it fails (no remote, or not a git checkout), say nothing. If there is a GitHub `origin` and `gh` is available, run `gh repo view <owner/repo> --json visibility,isFork`. Only if the origin is a **public fork**, or its visibility cannot be told, warn and wait:
 
-Wait for the user's choice. If they pick A but the folder is still empty, tell them what to add (point at `documents/README.md`) and stop.
+> **Before we start:** this folder's `origin` is `<owner/repo>`, a public GitHub fork. Your profile stays in the private `profile/` folder and a check stops git from committing it, but anything you commit and push to that fork is public. Keep your commits local, or push to a private repository (SETUP.md section 8). Continue?
+
+A private origin, no origin, or a plain clone needs no message.
+
+### 3. Your profile (`profile`)
+
+The profile is what scoring and `/apply` read: who the user is, their experience, what they want. Scan `documents/` first (Glob `documents/**/*`, count files in `cv/`, `linkedin/`, `diplomas/`, `references/`, `projects/`, `applications/`). Then ask:
+
+> **How should I learn about your experience?**
+> What this means for you: the AI scores every new job against this profile, so a fuller profile gives better scores.
+> 1. **Send me your CV** *(recommended)*: paste it, or give the file's path. I'll ask only for what it does not say.
+> 2. Read my `documents/` folder *(recommended instead when it has files: say which ones you found)*
+> 3. No CV: ask me questions instead.
+
+Choice 1 is Path B, choice 2 Path A, choice 3 Path C. Every path also needs, if the material does not say it: their name and contact details, the languages they work in with a level, their work authorization, and their CV language. Ask each as its own short question, the way Path C Section 1 describes. For a user in Saudi Arabia, work authorization is one question: "Are you a Saudi citizen?" A yes is recorded as `Saudi Arabia: citizen, no sponsorship needed`.
+
+**CV language:** "Should your CVs be in English (most employers in Saudi Arabia accept it) or Arabic?" Record it as a `CV language: <language>` line in CLAUDE.md's Identity section. Cover letters always follow each posting's language.
+
+While the user talks about their background, listen for what questions 4 to 12 need (titles they want, their stage, whether they want graduate programs or Tamheer, cities, work mode, job types, pay, roles they rule out) and save each as soon as it is clear, so those questions become one-line confirmations.
+
+The profile answer is saved after Step 3 writes the profile files: `"profile": { "files": { ... } }`, one entry per file written. Save `"profile": { "files": {} }` when the user declined and nothing changed.
 
 ---
 
@@ -96,7 +158,7 @@ If every subfolder is empty, stop and tell the user to populate the folder. Poin
 
 ### Step A2: Read Existing Skill Files
 
-Read these in parallel before extracting anything. You must know what is already there to make the merge intelligent.
+Read these in parallel before extracting anything. For each, read the private copy `profile/<path>` when it exists, else the template at `<path>`:
 
 - `.claude/skills/job-application-assistant/01-candidate-profile.md`
 - `.claude/skills/job-application-assistant/02-behavioral-profile.md`
@@ -114,7 +176,7 @@ Read each document found in Step A1. Process subfolders in this order: `cv/`, `l
 
 **`cv/` documents:** name, contact (email, phone, LinkedIn, GitHub), education (degree, institution, dates, thesis), work experience (title, company, dates, location, bullets), skills, languages (with any stated proficiency), publications, awards, profile/summary.
 
-**`linkedin/` documents:** About/summary section (full text, used for behavioral inference), work experience, education, skills and endorsements, **Languages section** (language name + self-rated proficiency level, e.g. "Spanish - Native or bilingual proficiency" - a high-confidence structured source, feeds the Language Gate in `04-job-evaluation.md`), certifications, volunteer work, publications, recommendations received (full text). If multiple LinkedIn exports are present, use the most recently modified file.
+**`linkedin/` documents:** About/summary section (full text, used for behavioral inference), work experience, education, skills and endorsements, **Languages section** (language name + self-rated proficiency level - a high-confidence structured source, feeds the Language Gate in `04-job-evaluation.md`), certifications, volunteer work, publications, recommendations received (full text). If multiple LinkedIn exports are present, use the most recently modified file.
 
 **`diplomas/` documents:** official degree title and level, institution name (official spelling), graduation date, grade or distinction or GPA if visible.
 
@@ -135,29 +197,9 @@ After reading, proceed to Step A4 without intermediate output. The user sees a c
 
 ### Step A4: Cross-Reference Check
 
-Before mapping anything to skill files, check for inconsistencies:
+Before mapping anything to skill files, check for inconsistencies: date mismatches between CV / LinkedIn / diploma, title mismatches across documents for the same role, education mismatches (degree name, graduation date), employer name variations.
 
-- Date mismatches between CV / LinkedIn / diploma
-- Title mismatches across documents for the same role
-- Education mismatches (degree name, graduation date)
-- Employer name variations
-
-If inconsistencies are found, present them as a numbered list and wait for the user to resolve each one before continuing:
-
-```
-## Cross-Reference Issues Found
-
-These need to be resolved before I continue. For each one, tell me which version is correct.
-
-1. **Role title mismatch - [COMPANY]:**
-   CV says: "[TITLE_A]"
-   LinkedIn says: "[TITLE_B]"
-   Which is correct?
-
-2. ...
-```
-
-If no inconsistencies, state "No cross-reference issues found." and continue.
+If inconsistencies are found, present them as a numbered list and wait for the user to resolve each one before continuing ("CV says X, LinkedIn says Y. Which is correct?"). If none, state "No cross-reference issues found." and continue.
 
 ### Step A5: Build Change Sets
 
@@ -191,182 +233,413 @@ For each skill file, compare extracted document content against the current file
 
 ### Step A6: Present and Confirm Changes
 
-Present the full change set before writing anything.
-
-**Additive changes** (single grouped list, organized by target file):
-
-```
-## Proposed Additive Changes
-
-### 01-candidate-profile.md
-- [ ] New certification: [title], [issuer], [date] - extracted from LinkedIn
-- [ ] New independent project: [PROJECT_NAME] - [description, tech stack, key outcome]
-- [ ] New reference: [name, title, company]
-  Quote: "[relevant quote]"
-
-### 02-behavioral-profile.md
-- [ ] New behavioral observation [labeled as inference]: "[phrase]"
-
-[and so on per file]
-```
-
-Then ask:
-
-> **Apply all additive changes?** These add new content without touching anything already in the files.
-> Reply **yes** to apply all, or list the numbers you want to skip.
-
-Wait for the response. Apply only the confirmed items.
-
-**Conflicting changes** (one at a time):
-
-```
-## Conflict 1 of [N]: Job title - [COMPANY]
-
-**Current in 01-candidate-profile.md:**
-[TITLE_A] - [COMPANY] ([START]-[END])
-
-**Proposed (from LinkedIn export):**
-[TITLE_B] - [COMPANY] ([START]-[END])
-
-Options:
-  [keep] Keep the existing text
-  [replace] Replace with the version from the document
-  [manual] I'll edit this myself - skip for now
-```
-
-Wait for the user's choice on each conflict. If no conflicts, state "No conflicting changes found." and skip this section.
+Present the full change set before writing anything: the additive changes as one list grouped by target file (for example "New certification: [title], [issuer], [date] - extracted from LinkedIn", "New independent project: [PROJECT_NAME] - [description, tech stack, key outcome]"), then ask **"Apply all of these? Reply yes, or the numbers to skip."** Then each conflicting change, one per message: the current text, the document's version, and the choices keep / replace / I'll edit it myself.
 
 ### Step A7: Write Confirmed Changes and Fill Gaps
 
-Apply the confirmed changes with the Edit tool. Make targeted edits only. Do not rewrite entire files. State which changes were applied per file. If a file has no confirmed changes, state "No changes made to [filename]."
+Write each changed file in full as a draft under `profile/drafts/` (for example `profile/drafts/01-candidate-profile.md`): the file as read in Step A2 with only the confirmed changes applied. Step 3 writes the drafts into place. Do not edit the profile files directly.
 
-Documents cover skills, experience, education, references, and behavioral signal. They do not cover everything `/apply` and `/scrape` need. After the writes, ask follow-up questions for gaps:
-
-- Career goals and target role types
-- What excites the user in their next role
-- Deal-breakers and must-haves
-- Languages you work in professionally, with proficiency levels (only if not already extracted from `cv/` or `linkedin/` above) - this feeds the Language Gate in `04-job-evaluation.md`, so ask directly rather than skipping it
-- Work authorization: one yes/no question first, with follow-ups only on a "no" (see Path C Section 1) - this feeds the Eligibility Gate in `04-job-evaluation.md`; CVs rarely state it, so always ask
-- Salary expectations / baseline (optional)
-- Commute or location constraints (if not visible from CV)
-- Job search configuration (use the questions from Path C Section 9 below)
-
-Then proceed to Step 3 to populate the non-skill files (`CLAUDE.md`, `cv/main_example.tex`, `.claude/skills/job-scraper/search-queries.md`). Step 3 will detect that the seven skill files are already populated and skip those substeps.
+Documents rarely cover everything. Fill the gaps listed under question 3 (contact, languages, work authorization, CV language), then go on to question 4.
 
 ---
 
 ## Path B: Single CV Import
 
-If the user provides a single CV/resume:
-
-1. Read the document thoroughly.
-2. Extract all structured information: name, contact, education, experience, skills, languages, publications, awards.
-3. Present a summary of what was extracted.
-4. Ask follow-up questions for gaps (behavioral profile, career goals, deal-breakers, languages and proficiency levels if not already extracted, work authorization and visa sponsorship need (see Path C Section 1), salary expectations, references).
-5. Proceed to Step 3 (file generation).
+1. Read the CV thoroughly and extract: name, contact, education, experience, skills, languages, publications, awards.
+2. Show a short summary of what you found, and say what you will ask next.
+3. Fill the gaps listed under question 3, one question per message.
+4. Offer the behavioral questions (Path C Section 6), with their reason and a way to skip them all.
+5. Go on to question 4.
 
 ---
 
 ## Path C: Interview Mode
 
-Walk through each section conversationally. Ask questions naturally, not as a form. Let the user answer in their own words and you'll structure the data.
+Walk through each section conversationally, one question per message. Let the user answer in their own words; you structure the data.
 
 ### Section 1: Identity & Contact
-Ask about:
-- Full name
-- Location (city, country)
-- Phone, email, LinkedIn, GitHub
-- What languages they work in professionally, and roughly what level in each (native, fluent, conversational, a CEFR letter like B2 - whatever's natural for them to describe, doesn't need to be precise). Worth explaining why: a posting requiring a language they don't list at all gets auto-excluded later by the Language Gate, while one asking for a higher level in a language they do list gets flagged for their own judgment instead of silently passed or rejected - so it's worth being honest here rather than optimistic.
-- Work authorization, as one yes/no question first: "Are you a citizen or permanent resident of every country you're applying in?" Most people are. On a **yes**, record one entry per country, always naming it, for example `Denmark: citizen, no sponsorship needed` (take the countries from their location and target locations, and ask if that leaves any doubt), and move on: the Eligibility Gate then stays out of their way for postings in those countries. Never record a yes without its countries: the gate reads an entry with no country as unknown and asks again. On a **no**, first ask which of those countries they are a citizen or permanent resident of, and record those as citizen entries the same way. Then, only for the remaining countries, ask the follow-ups for each: their permit or visa (which type, and any expiry or start date), then the question application forms ask: "Will you now or in the future require visa sponsorship?" Record the answer as written, for example `United Kingdom: Graduate visa until 2027-06, requires sponsorship`. Separate entries with "; ", for example `Denmark: citizen, no sponsorship needed; United Kingdom: requires sponsorship`, since the gate checks the entry for the posting's country. Worth explaining why: before `/apply` drafts, the Eligibility Gate in `04-job-evaluation.md` reads this to drop postings that require citizenship or refuse sponsorship, and to flag postings that are silent on it, for countries where they are not a citizen or permanent resident only. If a permit also limits *hours* or *start date*, record those limits with their country too; Step 3 item 4 writes them into `04-job-evaluation.md`'s Permit timing gate.
-- Current employment status
-- Family/commute constraints (if any)
+- Full name, city, phone, email, LinkedIn, GitHub (each optional except the name)
+- The languages they work in, with roughly what level. Say why: a posting that requires a language they do not list is set aside later, so honest beats optimistic.
+- Work authorization: one yes/no question first ("Are you a Saudi citizen?" for someone in Saudi Arabia; otherwise "Are you a citizen or permanent resident of every country you're applying in?"). On a yes, record one entry per country, always naming it, such as `Saudi Arabia: citizen, no sponsorship needed`. On a no, ask which permit or visa they hold for each remaining country and whether they will need sponsorship, and record it as written, such as `Saudi Arabia: Premium Residency, no sponsorship needed`. Separate entries with "; ". If a permit limits hours or start date, record that too; Step 3 item 4 writes it.
+- Current employment status, and any commute limits
 
 ### Section 2: Education
-For each degree:
-- Level (PhD, MSc, BSc, etc.), field, institution, years
-- Thesis topic (if applicable)
-- Key coursework or topics
-
-Also ask about certifications (online courses, professional certs).
+For each degree: level, field, institution, years, thesis topic if any, key topics. Also certifications.
 
 ### Section 3: Professional Experience
-For each role (most recent first):
-- Job title, company, dates, location
-- Key responsibilities (3-5 bullets)
-- Key achievements or projects
-- Technologies/tools used
-
-Also ask about independent projects, freelance work, or side projects.
+For each role, most recent first: title, company, dates, location, 3-5 responsibilities, achievements, tools. Also internships, co-op training, freelance and side projects.
 
 ### Section 4: Technical Skills
-- Programming languages + proficiency level
-- ML/AI frameworks and tools
-- Domain expertise
-- Software tools and platforms
-- Any other technical skills
+Programming languages and tools, domain expertise, software and platforms.
 
 ### Section 5: Publications & Awards (optional)
-- Peer-reviewed papers, conference presentations
-- Hackathons, competitions, awards
-- Skip if not applicable
+Papers, presentations, hackathons, competitions, awards. Skip if none.
 
 ### Section 6: Behavioral Profile (optional)
-If they have a formal assessment (PI, DISC, Myers-Briggs, StrengthsFinder):
-- Ask them to describe or share the results
+Say why first: "These help the AI judge whether a team or role suits how you work. You can skip them all." Then, if they have a formal assessment (PI, DISC, Myers-Briggs, StrengthsFinder), ask them to share the results; otherwise ask, one per message, what environments they thrive in, what drains their energy, how they like to work in teams, and how they make decisions. Stop at once if they ask to skip.
 
-If not, ask behavioral questions:
-- "What work environments do you thrive in?"
-- "What drains your energy at work?"
-- "How do you prefer to work in teams?"
-- "How do you make decisions, quickly or deliberately?"
-- "What's your communication style?"
-- Synthesize answers into a behavioral profile
-
-### Section 7: Career Goals & Preferences
-- Target roles and industries
-- What excites you in work
-- Deal-breakers and must-haves
-- Salary expectations/baseline (optional)
-- What environments to avoid
-- Commute/location constraints
+### Section 7: Career Goals
+What excites them in work, deal-breakers and must-haves, environments to avoid. (Roles, stage, programs, places and pay are questions 4 to 11.)
 
 ### Section 8: References (optional)
-For each reference:
-- Name, title, company, email, phone
-- Relationship to the user
+For each: name, title, company, email, phone, relationship.
 
-### Section 9: Job Search Configuration
-This section generates the search queries that power `/scrape`. Use the information from Sections 1, 4, and 7 to build targeted queries.
+---
 
-Ask about:
-- **Role titles to search for:** Job titles for the same underlying work vary a lot across companies and markets - a "Data Scientist" role at one employer may be called "Insights Analyst" or "Data Consultant" at another. Ask about the function first: "What kind of work do you actually want to be doing day-to-day?" Then translate that into concrete search terms: "Given that, what job titles should I search for? For example: Data Scientist, ML Engineer, Geophysicist." Collect 3-8 specific titles, but keep the underlying function in mind - it feeds the category naming in `search-queries.md` and the Experience Match dimension in `04-job-evaluation.md`.
-- **Key skills as search terms:** "Which of your skills are most likely to appear in job postings?" Pick 3-5 that are distinctive and searchable.
-- **Target companies (optional):** "Are there specific companies you'd like to monitor for openings?"
-- **Geographic scope:** "Which cities or regions should I search in? How far are you willing to commute?" Use this to define the location filter tiers (ideal, acceptable, borderline, too far). If the scope adds a country that Section 1's work authorization answer did not cover, ask the same work authorization question for that country now, so its entry is ready before Step 3 writes it.
-- **Job portals:** "AI Job Search ships no job-board CLIs. Portal skills are community-maintained at https://github.com/ai-job-search-dev/community-portals, one folder per board under `portals/<country>/` (multi-market boards such as LinkedIn under `portals/global/`). `/scrape` runs every portal skill installed under `.agents/skills/` (skipping any with `enabled: false`) and uses WebSearch for everything else. Which job boards do you use?" **Then act on the answer:** look the boards up in community-portals' `portals/` tree, and for each one that exists, print this copy prompt with its folder filled in, for the user to paste to their agent:
+## The job inbox: questions 4 to 20
 
-  > Copy https://github.com/ai-job-search-dev/community-portals/tree/main/portals/dk/jobindex-search into `.agents/skills/` and show me its code and what it does. Once I confirm, run `python3 tools/install_portal_clis.py` (Windows: `python tools\install_portal_clis.py`).
+These set what the app reads. Each saves one answer id. Questions 4, 5 and 12 are derived from what the user already said and read back for a yes; the others are asked. Before question 14, Step 3 may run so the profile is written early; the order of the conversation does not change.
 
-  Print the prompt; do not copy the portal yourself - the user reads a portal's code before it runs against their career data. Once copied, the portal skill's own `allowed-tools` pre-approves its CLI only while that skill runs; `/scrape`, `/apply` and `/rank` run it outside the skill, so they prompt unless the user adds its grant (see `/add-portal`'s pre-approval step). If a board the user needs has no portal yet, guide them to `/add-portal` and to contribute the result to community-portals. WebSearch/`site:` queries remain the fallback for boards without a portal skill.
-- **CV language:** "Should your CVs be written in English (the default, accepted in most markets), or in your market's language?" Record the answer as a `CV language: <language>` line in CLAUDE.md's Identity section. Cover letters always match each posting's language automatically; this setting governs the CV only. If the user is unsure, keep English and note they can re-run `/setup --section search` to change it.
+### 4. Roles (`roles`)
 
-**Important:** Also suggest role types the user may not have considered, based on their skill profile. For example:
-- If they have strong Python + domain expertise: "Have you considered roles like 'Technical Consultant' or 'Solutions Engineer' in your domain?"
-- If they have ML + a specific industry: "Companies in adjacent industries also hire for these skills. Should I include searches for [adjacent sector]?"
-- If they have project management experience alongside technical skills: "Would you also want to search for 'Technical Project Manager' or 'Team Lead' roles?"
+From the CV and the conversation, write the job titles that describe the work they want, in English and Arabic, 3 to 8 in all. Use the titles employers in Saudi Arabia post, not invented ones. Read them back:
 
-This proactive suggestion step helps users discover career paths they might not have considered.
+> **I'll look for these job titles: Data Analyst, Business Intelligence Analyst, محلل بيانات. Is that right?**
+> What this means for you: every source searches these titles, and jobs with other titles go lower in your Inbox.
+> 1. **Yes** *(recommended)*
+> 2. Change the list
+
+> **سأبحث عن هذه المسميات الوظيفية: ... هل هذا صحيح؟**
+> ماذا يعني هذا لك: كل المصادر تبحث بهذه المسميات، والوظائف بمسميات أخرى تنزل في قائمة الوارد.
+> 1. **نعم** *(موصى به)*
+> 2. عدّل القائمة
+
+You may suggest one or two related titles their skills fit (for example "Reporting Analyst" for a data analyst), each clearly marked as a suggestion. Save `"roles"` with the confirmed list.
+
+### 5. Experience (`experience`)
+
+Derive their stage from the CV: `intern` (a student or about to graduate), `entry` (new graduate, up to about 2 years), `mid`, `senior`. Most people want their own stage, and a new graduate often also wants `intern`. Read it back:
+
+> **I'll show jobs for new graduates and internships, and set aside senior and manager roles. Right?**
+> What this means for you: a title that names another stage (such as "Senior" or "Manager") is set aside, not deleted; you can still see it.
+> 1. **Yes** *(recommended)*
+> 2. Change it
+
+> **سأعرض وظائف حديثي التخرج والتدريب، وأضع وظائف الخبرة العالية والمديرين جانبًا. صحيح؟**
+> ماذا يعني هذا لك: الوظيفة التي يذكر مسماها مستوى آخر (مثل "أول" أو "مدير") توضع جانبًا ولا تُحذف، ويمكنك رؤيتها.
+
+Save `"experience"`, for example `["intern", "entry"]`.
+
+### 6. Graduate programs (`graduatePrograms`)
+
+A company's graduate development program (برنامج الخريجين), often "منتهي بالتوظيف", is a main way into work for new graduates in Saudi Arabia. Its title rarely names a job ("Graduate Development Program"), so ask:
+
+> **Do you want to see companies' graduate development programs?**
+> What this means for you: yes keeps every graduate program, even one that names no field or a broad one such as engineering, marks it in your Inbox, and also searches LinkedIn for them. No sets them aside, with the reason; you can still see them.
+> 1. **Yes** *(recommended for a student or new graduate)*
+> 2. No
+
+> **هل تريد أن ترى برامج الخريجين التي تقدمها الشركات (برامج تطوير الخريجين)؟**
+> ماذا يعني هذا لك: «نعم» تبقي كل برنامج خريجين، حتى الذي لا يذكر تخصصًا أو يذكر مجالًا واسعًا كالهندسة، وتعلّمه في الوارد، وتبحث عنها في لينكدإن أيضًا. «لا» تضعها جانبًا مع السبب، ويمكنك رؤيتها.
+> 1. **نعم** *(موصى به للطالب أو حديث التخرج)*
+> 2. لا
+
+Recommend yes when question 5 included `intern` or `entry`; for anyone further on, say there is no recommendation. Save `"graduatePrograms": true` or `false`.
+
+### 7. Tamheer (`tamheer`)
+
+Tamheer (تمهير) is a separate thing that people tell apart from graduate programs: on-the-job training funded by HRDF (هدف), for a fixed period with a monthly stipend, not employment. Ask it as its own question:
+
+> **Do you want to see Tamheer placements?**
+> What this means for you: Tamheer is paid on-the-job training for a few months, not a job. Yes keeps every Tamheer placement, marks it as Tamheer in your Inbox and also searches LinkedIn for it. No sets Tamheer aside, with the reason; you can still see it.
+> 1. Yes
+> 2. No
+
+> **هل تريد أن ترى فرص تمهير؟**
+> ماذا يعني هذا لك: تمهير تدريب على رأس العمل بمكافأة شهرية لعدة أشهر، وليس وظيفة. «نعم» تبقي كل فرص تمهير وتعلّمها بـ«تمهير» في الوارد وتبحث عنها في لينكدإن أيضًا. «لا» تضعها جانبًا مع السبب، ويمكنك رؤيتها.
+> 1. نعم
+> 2. لا
+
+There is no recommendation: it depends on whether they want training now or a job. Save `"tamheer": true` or `false`.
+
+### 8. Places (`places`)
+
+> **Which cities or regions can you work in?**
+> What this means for you: on-site and hybrid jobs elsewhere are hidden. Remote jobs are not affected.
+> 1. **The places you named: Riyadh, Eastern Province** *(recommended, when they named some)*
+> 2. Anywhere in Saudi Arabia
+> 3. Other places: tell me
+
+> **في أي المدن أو المناطق يمكنك العمل؟**
+> ماذا يعني هذا لك: تُخفى الوظائف الحضورية والهجينة في الأماكن الأخرى، ولا تتأثر الوظائف عن بُعد.
+
+Save city or region names in English (`"Riyadh"`, `"Jeddah"`, `"Eastern Province"`); the app matches the Arabic spellings itself. Never add the country name: "Saudi Arabia" would let every city through. "Anywhere in Saudi Arabia" saves `[]`.
+
+### 9. Work mode (`workModes`)
+
+> **How do you want to work? Pick one or more.**
+> What this means for you: jobs that say another way of working are hidden; jobs that do not say are kept with a note.
+> 1. **On site and hybrid** *(recommended)*
+> 2. On site only
+> 3. Hybrid only
+> 4. Remote only
+> 5. Any of the three
+
+> **كيف تريد أن تعمل؟ اختر واحدًا أو أكثر.**
+> 1. **حضوري وهجين** *(موصى به)*
+> 2. حضوري فقط
+> 3. هجين فقط
+> 4. عن بُعد فقط
+> 5. أيّ منها
+
+Save `"workModes"` from `onsite`, `hybrid`, `remote`; "any" saves all three.
+
+### 10. Job types (`employmentTypes`)
+
+> **Which kinds of jobs? Pick one or more.**
+> What this means for you: jobs of other kinds are hidden; jobs that do not say are kept with a note.
+> 1. **Full time** *(recommended; add internships for a student or new graduate)*
+> 2. Internships
+> 3. Co-op training (تدريب تعاوني)
+> 4. Part time
+> 5. Contract or freelance
+> 6. Any kind
+
+> **ما أنواع الوظائف التي تريدها؟ اختر واحدًا أو أكثر.**
+> 1. **دوام كامل** *(موصى به)*
+> 2. تدريب
+> 3. تدريب تعاوني
+> 4. دوام جزئي
+> 5. عقد أو عمل حر
+> 6. أي نوع
+
+Save `"employmentTypes"` from `full_time`, `internship`, `coop`, `part_time`, `contract`, `freelance`; "any" saves `[]`.
+
+### 11. Pay (`pay`)
+
+> **Is there a monthly salary below which you would not apply?**
+> What this means for you: jobs that state a lower salary are hidden. Most postings in Saudi Arabia state no salary; those are kept.
+> 1. **No minimum** *(recommended)*
+> 2. Yes: tell me the amount, in riyals a month
+
+> **هل هناك راتب شهري لا تتقدم لوظيفة أقل منه؟**
+> ماذا يعني هذا لك: تُخفى الوظائف التي تذكر راتبًا أقل. معظم الإعلانات لا تذكر الراتب، وهذه تبقى.
+
+Save `"pay": null`, or `{ "amount": 8000, "currency": "SAR", "period": "month" }`. The app holds one amount, so what you save and what you read back must be what the user said:
+
+- **A range** ("8,000 to 12,000"): the least they would apply for is its bottom. Save 8000 and confirm it in the same message as one line: "Saved: at least 8,000 riyals a month, the bottom of your 8,000 to 12,000."
+- **Two amounts for different places or kinds of job** ("9,000 in the Eastern Province, 12,000 in Riyadh"): never pick one silently. Ask once, as its own message: "The app keeps one minimum for every job. Which should it use? 1. **9,000** *(recommended: hides no job you would take in the Eastern Province)* 2. 12,000". Save the one they choose.
+
+In Step 4's read-back, give the amount exactly as saved, and for two amounts add one line saying what the other amount means now. With the lower one saved: "Jobs in Riyadh that pay between 9,000 and 12,000 still show; skip those yourself." With the higher one saved: "Jobs in the Eastern Province that pay between 9,000 and 12,000 are hidden."
+
+### 12. Titles to leave out (`leaveOut`)
+
+Derive these only from what the user said they do not want (for example "nothing in sales"). Never invent a list, and never use it for seniority: question 5 covers that.
+
+> **I'll also hide jobs whose title says: sales, marketing. Right?**
+> What this means for you: a job whose title has one of these words is hidden.
+> 1. **Yes** *(recommended)*
+> 2. Change the words
+
+When they named nothing to avoid, ask instead "Are there kinds of jobs you never want to see, such as sales?" with **No** *(recommended)*. Save `"leaveOut"`, `[]` for none.
+
+### 13. LinkedIn (`linkedin`)
+
+This edition ships a LinkedIn reader (`.agents/skills/linkedin-search`) and a careers-page reader (`.agents/skills/ats-search`). This one answer switches LinkedIn for the app and for `/scrape`; never edit a skill file to switch it.
+
+> **Also look for jobs on LinkedIn?**
+> What this means for you: you see many more jobs in Saudi Arabia. LinkedIn's terms, and its robots.txt (the file a site uses to tell tools what not to read), do not allow tools to read the public job pages this uses. LinkedIn may block your connection from those pages for a while. Your LinkedIn account is never used.
+> - **No, leave LinkedIn off** *(recommended)*
+> - Yes, include LinkedIn. I accept the risk.
+
+> **هل تريد البحث عن وظائف في LinkedIn أيضًا؟**
+> ماذا يعني هذا لك: سترى وظائف أكثر بكثير في السعودية. شروط LinkedIn وملف robots.txt لديه (الملف الذي يخبر به الموقع الأدوات بما لا تقرؤه) لا يسمحان للأدوات بقراءة صفحات الوظائف العامة التي نستخدمها. قد يحجب LinkedIn اتصالك عن هذه الصفحات لفترة. لا نستخدم حسابك في LinkedIn أبدًا.
+> - **لا، أبقِ LinkedIn مغلقًا** *(موصى به)*
+> - نعم، أضِف LinkedIn. أتحمّل المخاطرة.
+
+On "No", save `"linkedin": { "enabled": false }`. On "Yes", ask in its own message:
+
+> **Also check LinkedIn for the companies you follow?**
+> What this means for you: some companies post on LinkedIn before their own careers page. We search each company's name in Saudi Arabia and keep only that company's jobs.
+> - **Yes** *(recommended)*
+> - No
+
+> **هل نبحث في LinkedIn أيضًا عن وظائف الشركات التي تتابعها؟**
+> ماذا يعني هذا لك: بعض الشركات تنشر في LinkedIn قبل صفحة الوظائف لديها. نبحث باسم كل شركة في السعودية ونُبقي وظائف تلك الشركة فقط.
+> - **نعم** *(موصى به)*
+> - لا
+
+Then save `{ "enabled": true, "followedCompanies": <answer>, "locations": [...] }` with question 8's cities written as LinkedIn place names (`"Riyadh, Saudi Arabia"`; a region becomes its main cities, such as `"Dammam, Saudi Arabia"` and `"Al Khobar, Saudi Arabia"`). With `places` empty, leave `locations` out.
+
+### 14. Companies (`companies`)
+
+> **Which companies would you like to follow? Name as many as you like, or groups such as "banks".**
+> What this means for you: the app reads their careers pages on every check and puts their new jobs in your Inbox. You can add more later on the Companies screen.
+
+> **ما الشركات التي تريد متابعتها؟ اذكر ما شئت منها، أو مجموعات مثل "البنوك".**
+> ماذا يعني هذا لك: يقرأ التطبيق صفحات الوظائف لديها في كل بحث ويضع وظائفها الجديدة في الوارد. يمكنك إضافة المزيد لاحقًا من صفحة الشركات.
+
+Include companies the user already named earlier in the conversation; do not ask for them again.
+
+1. **Groups become names.** For a group ("banks in general", "the big telecoms"), run `cd ui && bun scripts/setup_companies.ts --sector <sector>` for the companies the app already knows in that sector (sectors: fintech, banking, telecom, software, ecommerce, ai, automotive, food_delivery), add the main Saudi companies of that kind you know, and show the list for the user to confirm or change, as its own message. Only confirmed names go on.
+2. **Find each careers page.** Run `cd ui && bun scripts/setup_companies.ts --json "<name>" "<name>" ...` with every name, and tell the user it can take a minute or two. It finds known companies at once and searches for the others with the app's careers discovery (a web search, then the links a person would follow, in the background browser when a page needs one). It prints the `companies` answer: `named`, `follow` (found, with links, and for a company it searched for what it `found`) and `notFollowed` (with the reason). Keep each `follow` entry as printed, its `found` included: setup_apply.ts stores it, so the app reads the company the way it was found and shows any doubt about whose page it is on the Companies screen.
+3. **Show the result** in one message: a numbered list of each found company with its link, and each one not found by name. A link whose `how` starts "found by searching" can belong to another company with a similar name, so mark those in the list. The script has already compared each one with the name: a `how` that says "not sure" names what the site calls itself, so mark that one doubtful with that reason, and add any other doubt you see (another country's site, a different name in the address). A site that did not look like the company at all is already in `notFollowed`, with what it called itself as the reason. Ask once for all of them: "Are these the right careers pages? Reply yes, or the numbers that are wrong." Never ask about the links one message at a time. Treat a wrong one like not found. For the ones not found, ask once, in one message for all of them: "Do you have a link to their careers page? Send it, or say skip." A link they send moves that company into `follow` with that link and no `found`; a skip keeps it in `notFollowed`, with the reason "no careers page was found and you chose to skip it".
+4. **Suggestions are only suggestions.** Then ask whether they want suggestions of other companies hiring for their roles (it takes a few minutes). On yes, run `cd ui && bun scripts/suggest.ts --roles "<roles, comma-separated>" --exclude-followed --top 10` and show each company with its evidence line. Add only the ones the user picks to `follow`. Never follow a company the user did not name or pick.
+
+Save the `companies` answer. setup_apply.ts refuses an answer that leaves a named company out of both lists, and its output names every company not followed and why: pass that on.
+
+### 15. Scoring (`scoring`)
+
+Run `cd ui && bun run models claude` and `cd ui && bun run models opencode`. Each lists the models that CLI offers now, with `(free)` on free models and the effort levels each takes. A CLI that is not installed exits 1 with "is not installed"; offer only installed ones. If neither is installed, save `"scoring": null`, tell the user nothing is scored until they install Claude Code or OpenCode and run `/setup --section scoring`, and go on.
+
+These three questions have no recommended answer. Say so when you ask.
+
+> **Which AI should read new jobs and score how well each one fits you?**
+> What this means for you: each new job is sent to this AI together with your profile. Claude Code runs on your Claude plan. OpenCode can use free models.
+> - Claude Code
+> - OpenCode
+> - Decide later (nothing is scored until you choose)
+>
+> There's no recommended choice here. Pick the one you use.
+
+> **أي ذكاء اصطناعي تريده أن يقرأ الوظائف الجديدة ويقيّم مدى مناسبة كل وظيفة لك؟**
+> ماذا يعني هذا لك: تُرسَل كل وظيفة جديدة إلى هذا الذكاء الاصطناعي مع ملفك الشخصي. يعمل Claude Code على اشتراكك في Claude، ويستطيع OpenCode استخدام نماذج مجانية.
+> - Claude Code
+> - OpenCode
+> - أقرر لاحقًا (لن يُقيَّم شيء حتى تختار)
+>
+> لا يوجد خيار موصى به هنا. اختر ما تستخدمه.
+
+Then, in its own message, show the chosen CLI's list as printed, free models marked. The user may also type a model's full name; keep it exactly as typed, version included.
+
+> **Which model should score your jobs?**
+> What this means for you (OpenCode): free models cost nothing, but some keep what you send them and may use it to improve the model, and your profile goes into every scoring run. OpenCode's Zen page says which free models do this: https://opencode.ai/docs/zen/
+> What this means for you (Claude Code): every scoring run uses part of your Claude plan; a larger model uses more of it.
+
+> **أي نموذج يقيّم وظائفك؟**
+> ماذا يعني هذا لك (OpenCode): النماذج المجانية بلا تكلفة، لكن بعضها يحتفظ بما ترسله إليه وقد يستخدمه لتحسين النموذج، وملفك الشخصي يُرسَل في كل تقييم. صفحة Zen في OpenCode تبيّن أي النماذج المجانية تفعل ذلك: https://opencode.ai/docs/zen/
+> ماذا يعني هذا لك (Claude Code): كل تقييم يستهلك جزءًا من اشتراكك في Claude، والنموذج الأكبر يستهلك أكثر.
+
+Then offer only the effort levels the list shows for that model; a model with none skips this and saves `"effort": null`.
+
+> **How carefully should it read each job?**
+> What this means for you: a higher level reads more carefully but takes longer and uses more of your plan.
+> - <each level the list shows for this model>
+> - The model's default
+
+Save `"scoring": { "runtime": "claude" | "opencode", "model": "<id as listed or typed>", "effort": "<level>" | null }`, or `null`.
+
+### 16. Scoring after automatic checks (`scheduledScoring`)
+
+When `scoring` is `null`, do not ask: save `{ "auto": true }` and say in one line that new jobs will be scored once they choose an AI.
+
+> **After each check, should the AI score the new jobs on its own?**
+> What this means for you: scores are ready when you open the Inbox, but each check uses some of your AI plan. With a limit, the rest wait in the Inbox until you press its Score button.
+> 1. **Yes, up to 24 jobs per check** *(recommended)*
+> 2. Yes, up to another number: tell me
+> 3. No, only when I press Score in the Inbox
+
+> **بعد كل بحث، هل يقيّم الذكاء الاصطناعي الوظائف الجديدة تلقائيًا؟**
+> ماذا يعني هذا لك: تكون التقييمات جاهزة حين تفتح الوارد، لكن كل بحث يستهلك جزءًا من اشتراكك. مع الحد الأقصى تنتظر البقية في الوارد حتى تضغط زر «قيّم» فيه.
+> 1. **نعم، حتى 24 وظيفة في كل بحث** *(موصى به)*
+> 2. نعم، حتى عدد آخر: أخبرني به
+> 3. لا، فقط عندما أضغط «قيّم» في الوارد
+
+Save `{ "auto": true, "perCheck": 24 }`, `{ "auto": true, "perCheck": <n> }` or `{ "auto": false }`.
+
+### 17. Schedule (`schedule`)
+
+> **Check for new jobs automatically?**
+> What this means for you: your computer checks at the time you pick while it is on, and shows a Windows notification only when a new job fits. Nothing runs while it is off.
+> 1. **Sunday to Thursday at 18:00** *(recommended)*
+> 2. Every day at 18:00
+> 3. Every 3 days at 18:00
+> 4. Once a week, Thursday at 18:00, with a summary of the week
+> 5. Another time: tell me (for example 20:30)
+> 6. No, I'll press **Find new jobs** in the app myself
+
+> **هل نبحث عن وظائف جديدة تلقائيًا؟**
+> ماذا يعني هذا لك: يبحث جهازك في الوقت الذي تختاره ما دام يعمل، ويُظهر إشعار Windows فقط عند وجود وظيفة جديدة تناسبك. لا يعمل شيء وهو مطفأ.
+> 1. **من الأحد إلى الخميس الساعة 18:00** *(موصى به)*
+> 2. كل يوم الساعة 18:00
+> 3. كل 3 أيام الساعة 18:00
+> 4. مرة في الأسبوع، الخميس الساعة 18:00، مع ملخّص الأسبوع
+> 5. وقت آخر: أخبرني به (مثل 20:30)
+> 6. لا، سأضغط «ابحث عن وظائف جديدة» في التطبيق بنفسي
+
+For "another time", ask which days in the same plain words. On any schedule, ask in its own message:
+
+> **Show a notification when new jobs fit?**
+> What this means for you: with notifications off, checks run silently, and the Inbox still counts new jobs.
+> - **Yes** *(recommended)*
+> - No, run silently
+
+> **هل نُظهر إشعارًا عند وجود وظائف جديدة تناسبك؟**
+> ماذا يعني هذا لك: إذا أوقفت الإشعارات تعمل عمليات البحث بصمت، ويبقى الوارد يعرض عدد الوظائف الجديدة.
+> - **نعم** *(موصى به)*
+> - لا، اعمل بصمت
+
+Save `{ "cadence": "weekdays" | "daily" | "every_3_days" | "weekly", "time": "<HH:MM>", "notify": true | false }`, or `"off"`. setup_apply.ts installs or removes the Windows scheduled task and prints the next run; show that line.
+
+### 18. Browser window (`browser`)
+
+> **When a careers page blocks the check in the background, may we open a browser window you can see?**
+> What this means for you: some careers pages show their jobs only in a browser window. If you allow it, a window may open on your screen during a check, scheduled checks included, and close when the page is read. It uses its own browser profile, never your normal one, so it sees none of your accounts.
+> - **No, stay in the background** *(recommended)*
+> - Yes, open a window when needed
+
+> **إذا حجبت صفحة الوظائف البحث في الخلفية، هل نفتح نافذة متصفح تراها؟**
+> ماذا يعني هذا لك: بعض صفحات الوظائف لا تعرض وظائفها إلا في نافذة متصفح. إذا سمحت بذلك فقد تظهر نافذة على شاشتك أثناء البحث، حتى في البحث المجدول، ثم تُغلق بعد قراءة الصفحة. تستخدم النافذة ملف متصفح خاصًا بها ولا تستخدم ملفك المعتاد أبدًا، فلا ترى أيًّا من حساباتك.
+> - **لا، ابقَ في الخلفية** *(موصى به)*
+> - نعم، افتح نافذة عند الحاجة
+
+Save `"browser": "headless"` for "No" or `"browser": "visible"` for "Yes".
+
+### 19. Browse extension (`browseExtension`)
+
+> **Do you want the AI to use your own browser when you chat with it?**
+> What this means for you: with the browse extension, the AI can open pages in your browser, which helps on sites that block tools. It sees everything that browser profile is signed in to, so use a separate browser profile just for job search.
+> - **Not now** *(recommended)*
+> - Yes, show me how
+
+> **هل تريد أن يستخدم الذكاء الاصطناعي متصفحك أثناء محادثتك معه؟**
+> ماذا يعني هذا لك: مع إضافة browse يستطيع الذكاء الاصطناعي فتح الصفحات في متصفحك، وهذا يفيد في المواقع التي تحجب الأدوات. سيرى كل ما سجّلت الدخول إليه في ملف المتصفح هذا، لذا استخدم ملفًا منفصلًا للبحث عن عمل فقط.
+> - **ليس الآن** *(موصى به)*
+> - نعم، أرني الطريقة
+
+Save `"browseExtension": false` or `true`. On "Yes", give these steps for the user to run; do not run them yourself, because installing the extension and pairing it happen in their browser:
+
+1. In Chrome or Edge, add a new profile named "Job search" from the profile button, and keep that window open.
+2. Install browse in PowerShell: `irm https://opencode.ai/browse/install.ps1 | iex`.
+3. Run `browse install`. When it opens the Chrome Web Store, add the extension in the "Job search" window.
+4. If the extension does not connect by itself, run `browse pair`, then in the "Job search" window open Extensions, then browse, then Options, enter the code and select Connect.
+5. Restart Claude Code or OpenCode.
+
+Tell them: in this project the AI never solves a captcha or a bot check. It stops and hands the page to them.
+
+### 20. Desktop shortcut (`shortcut`)
+
+> **Put a Job Search shortcut on your desktop?**
+> What this means for you: double-click it to open the app. It starts the app if it is not running.
+> 1. **Yes** *(recommended)*
+> 2. No, I'll ask the AI to open it
+
+> **هل نضع اختصارًا لـ Job Search على سطح المكتب؟**
+> ماذا يعني هذا لك: انقر عليه مرتين لفتح التطبيق، ويشغّله إن لم يكن يعمل.
+> 1. **نعم** *(موصى به)*
+> 2. لا، سأطلب من الذكاء الاصطناعي فتحه
+
+Save `"shortcut": true` or `false`. setup_apply.ts creates or removes it.
 
 ---
 
 ## Step 3: Generate Profile Files
 
-Once data collection is complete, generate or finish populating the following files. **For Path A**, the seven skill files are already populated by Step A7; check each before writing and skip if its content is no longer placeholder text.
+Write the profile as drafts under `profile/drafts/`, one full file per profile file, then list them in the `profile` answer and run `cd ui && bun scripts/setup_apply.ts`. For each file, start from the private copy `profile/<path>` when it exists, else from the template at `<path>`, and write the whole file. setup_apply.ts makes the private copy if needed, writes your draft over it with the template's line endings, turns on privacy protection (so git never commits it) and names any `[PLACEHOLDER]` left. The drafts are only the way in: when setup finishes cleanly (`--finish` with nothing left to fix), setup_apply.ts removes `profile/drafts/`. Never write to the tracked paths themselves: the tracked files stay templates.
+
+**For Path A**, the seven skill files already have their drafts from Step A7; check each before writing and skip a file whose content is no longer placeholder text.
+
+**Say what is coming, then report each file.** Writing the drafts takes a few minutes with nothing else on screen, and a silent wait looks like a hang. So:
+
+1. **Before the first draft**, send one short message, in the user's language, with nothing else in it: what you are about to write, how many files, and roughly how long. Count only the files you will write. For example:
+   > Now I'll write your profile from your answers: 9 files, about 3 to 5 minutes. I'll tell you as each one is done.
+2. **Write the drafts one at a time**, in this step's order, one file per write. After each one, send one line naming it in plain words, with the count: "Done: your candidate profile (2 of 9)." Name each file by what it is for the user (your main settings, your candidate profile, how you work, how jobs are judged, your CV templates, your cover letter template, interview stories, your example CV, the search words for /scrape), never by its path. Do not batch several files into one silent stretch, and do not add anything else to these lines.
+3. **When the last draft is written**, say that you are saving them into place, then run setup_apply.ts (item 10).
 
 ### 1. Update `CLAUDE.md`
-Replace all `[PLACEHOLDER]` tokens with the user's actual information. Keep the structure, workflow, and verification checklist intact.
+Replace all `[PLACEHOLDER]` tokens with the user's actual information. Keep the structure, workflow, and verification checklist intact. Under Target Sectors, list the followed companies; under Deal-breakers, what the user ruled out.
 
-Before writing, check that the work authorization answer has an entry for every country the candidate applies in: their own location plus every country in the Section 9 geographic scope (Path A's job search follow-ups for Path A). Ask the work authorization question for any country still missing one, since the answer from Section 1 or Step A7 may predate that list. Then write the answer into the **Work authorization** line under `### Work authorization`, whatever the line holds now: the placeholder, an older answer, or nothing. If the subsection or its line is missing (a `CLAUDE.md` filled in before the field existed), add whichever is missing, with the subsection just before `### Education`:
+Write the work authorization answer into the **Work authorization** line under `### Work authorization`, whatever the line holds now. If the subsection or its line is missing, add whichever is missing, with the subsection just before `### Education`:
 
 ```markdown
 ### Work authorization
@@ -376,10 +649,10 @@ Before writing, check that the work authorization answer has an entry for every 
 ### 2. Populate `01-candidate-profile.md` *(Path B and C; skip if Path A populated it)*
 Write the full candidate profile with structured sections: Identity (including Languages, with levels, and Work authorization), Education, Professional Experience, Independent Projects, Technical Skills, Publications, Awards, References.
 
-Whichever path ran, write the work authorization answer into the **Work authorization** line under `### Work authorization`, the same answer as in `CLAUDE.md` (item 1), whatever the line holds now. Path A asks for it as a Step A7 follow-up, after its file writes, and a profile filled in before the field existed, or rebuilt after `/reset profile`, may have no subsection or no line: add whichever is missing, with the subsection just before `### Languages`, in the same shape as item 1. Never drop a collected answer because the line was not the placeholder. The Eligibility Gate reads it.
+Whichever path ran, write the work authorization answer into the **Work authorization** line under `### Work authorization`, the same answer as in `CLAUDE.md` (item 1). If the subsection or line is missing, add it just before `### Languages`. The Eligibility Gate reads it.
 
 ### 3. Populate `02-behavioral-profile.md` *(Path B and C; skip if Path A populated it)*
-Write the behavioral profile based on assessment results or synthesized answers.
+Write the behavioral profile from the assessment results or the answers to Path C Section 6. If the user skipped those questions, leave the file as it is and leave it out of the `profile` answer.
 
 ### 4. Update `04-job-evaluation.md` *(Path B and C; skip if Path A populated it)*
 Replace skill match areas with the user's actual skills:
@@ -387,75 +660,68 @@ Replace skill match areas with the user's actual skills:
 - Moderate match areas: [their secondary skills]
 - Weak match areas: [skills they lack]
 
-Update career goals and motivation filters with their actual preferences.
+Update career goals and motivation filters with their actual preferences. Seniority, places, pay and job types are app filters (questions 5 to 11): do not add gates for them here.
 
-Whichever path ran, replace the value on the `- **Permit limits:**` line under `### Permit timing gate`: with the candidate's hours and start-date limits, each naming its country and separated by "; " (for example `United Kingdom: 20 hours/week in term time until 2027-06`), or with `[YOUR_PERMIT_TIMING_LIMITS]` when they have none, so limits from an earlier run do not linger. Never add a second block: a later `/setup` run replaces the same line, and `/reset profile` restores its placeholder. If `04-job-evaluation.md` has no `### Permit timing gate` subsection or no `- **Permit limits:**` line (a file from before this field existed), add whichever is missing at the end of the Eligibility Gate section: a `### Permit timing gate` heading followed by the `- **Permit limits:**` line, then write the value as above. If an older `/setup` run left a free-form timing block under the Eligibility Gate, move its limits into this line and remove the block.
+Whichever path ran, replace the value on the `- **Permit limits:**` line under `### Permit timing gate`: with the candidate's hours and start-date limits, each naming its country and separated by "; ", or with `[YOUR_PERMIT_TIMING_LIMITS]` when they have none, so limits from an earlier run do not linger. Never add a second block: a later `/setup` run replaces the same line, and `/reset profile` restores its placeholder. If the file has no `### Permit timing gate` subsection or no `- **Permit limits:**` line, add whichever is missing at the end of the Eligibility Gate section, then write the value as above.
 
 ### 5. Update `05-cv-templates.md` *(Path B and C; skip if Path A populated it)*
-Add role-specific profile statement templates based on their background, and personalise the contact block inside the file's LaTeX template: replace `[FIRST_NAME]`, `[LAST_NAME]`, `[YOUR_ADDRESS]`, `[YOUR_PHONE]`, `[YOUR_EMAIL]`, `[YOUR_LINKEDIN_URL]` and `[YOUR_GITHUB_URL]` (and `[YOUR_NAME]` in the PDF title) with their actual details. Check this block whichever path ran - Path A extracts profile statements from documents, not the contact block. `/apply` builds every tailored CV from this template, so a placeholder left here reaches a compiled document.
+Add role-specific profile statement templates based on their background, and personalise the contact block inside the file's LaTeX template: replace `[FIRST_NAME]`, `[LAST_NAME]`, `[YOUR_ADDRESS]`, `[YOUR_PHONE]`, `[YOUR_EMAIL]`, `[YOUR_LINKEDIN_URL]` and `[YOUR_GITHUB_URL]` (and `[YOUR_NAME]` in the PDF title) with their actual details. Check this block whichever path ran. `/apply` builds every tailored CV from this template, so a placeholder left here reaches a compiled document.
 
 ### 6. Update `06-cover-letter-templates.md` *(all paths - Path A does not fill this block)*
-Personalise the contact line and the signature inside the file's LaTeX template: replace `[YOUR_NAME]`, `[YOUR_EMAIL]`, `[YOUR_PHONE]` and `[YOUR_LINKEDIN_URL]` in the `\namesection{}` line, and `[YOUR_NAME]` in `\signature{}`. Path A merges only structural patterns (openings, bullets, closings) into this file, never the contact block. `/apply` compiles every cover letter from this template.
+Personalise the contact line and the signature inside the file's LaTeX template: replace `[YOUR_NAME]`, `[YOUR_EMAIL]`, `[YOUR_PHONE]` and `[YOUR_LINKEDIN_URL]` in the `\namesection{}` line, and `[YOUR_NAME]` in `\signature{}`. `/apply` compiles every cover letter from this template.
 
 ### 7. Update `07-interview-prep.md` *(Path B and C; skip if Path A populated it)*
-Create STAR examples from their actual experience (at least 3-4 examples). Path A leaves STAR stubs under "## STAR Candidates (Complete Manually)" rather than full examples; if any stubs are present, mention them in Step 4 so the user knows to flesh them out.
+Add STAR stubs under "## STAR Candidates (Complete Manually)" for 3-4 achievements from their experience, in the Step A5 stub shape. Do not invent the situation, task, action or result: the user fills those in.
 
 ### 8. Update `cv/main_example.tex`
-Replace placeholder personal data with their actual name, contact info, and add their education and most recent experience entries.
+Replace placeholder personal data with their actual name, contact info, education and most recent experience entries. If the user said they already have a CV and want none made, leave this file out.
 
 ### 9. Generate `.claude/skills/job-scraper/search-queries.md`
-Replace all placeholder tokens in the search queries file with the user's actual information from Section 9 (or the equivalent follow-up questions in Path A's Step A7):
-- Replace `[YOUR_PRIMARY_ROLE_TYPE]`, `[YOUR_PRIMARY_JOB_TITLE]`, etc. with actual role titles
-- Replace `[YOUR_KEY_SKILL]`, `[YOUR_DOMAIN_KEYWORD_1]`, etc. with actual skills and domain terms
-- Replace `[YOUR_CITY]`, `[YOUR_COUNTRY]`, `[YOUR_REGION]` with actual location
-- Fill in the location filter tiers (ideal, acceptable, borderline, too far) based on commute constraints
-- Organize queries into priority categories matching the user's career direction:
-  - Priority 1: Their strongest/most desired role direction
-  - Priority 2: Their domain expertise
-  - Priority 3: Adjacent roles they could pivot into
-  - Priority 4: Broader roles (wider net)
+`/scrape` reads this. Replace its placeholder tokens from the answers: the `roles` titles as role titles, their distinctive skills as keywords, `places` as the location tiers (ideal: those places; acceptable: elsewhere in Saudi Arabia; too far: abroad unless remote). Organize queries into priority categories: their main roles first, then their domain, adjacent roles, and broader roles.
+
+### 10. Write everything with `ui/scripts/setup_apply.ts`
+Add `"profile": { "files": { "<path>": "profile/drafts/<file>", ... } }` to the answers, with the paths exactly as in this step's headings, and run `cd ui && bun scripts/setup_apply.ts`. Pass on any placeholder it names that should have been filled.
 
 ---
 
 ## Step 4: Confirm & Next Steps
 
-Present a summary:
+When every question is answered, run:
 
-> **Setup complete!** Here's what was generated:
->
-> - `CLAUDE.md` - Your full candidate profile
-> - `.claude/skills/job-application-assistant/01-candidate-profile.md` - Structured profile
-> - `.claude/skills/job-application-assistant/02-behavioral-profile.md` - Behavioral assessment
-> - `.claude/skills/job-application-assistant/04-job-evaluation.md` - Personalized evaluation framework
-> - `.claude/skills/job-application-assistant/05-cv-templates.md` - CV templates with your profile statements and contact block
-> - `.claude/skills/job-application-assistant/06-cover-letter-templates.md` - Cover letter templates with your contact line and signature
-> - `.claude/skills/job-application-assistant/07-interview-prep.md` - STAR examples from your experience
-> - `cv/main_example.tex` - Your LaTeX CV template
-> - `.claude/skills/job-scraper/search-queries.md` - Job search queries for `/scrape`
->
-> **Privacy note:** the files above now contain your personal data and are *tracked by git*.
-> A GitHub fork of the template is always public (forks of public repos cannot be made
-> private), so do not push these commits to a fork. Keep them local, or push to a private
-> repository instead - see SETUP.md section 8 for the private-remote setup.
->
-> **Try it out:**
-> - Run `/scrape` to search for matching jobs right now
-> - Run `/apply` with a job posting URL to see the full application workflow
-> - Run `/setup --section search` later to update your search queries as your priorities evolve
+```bash
+cd ui && bun scripts/setup_apply.ts --finish --open
+```
 
-If Path A left any STAR stubs in `07-interview-prep.md`, also note:
+It refuses while a question is open and names it: ask that question, then run it again. Once it says "Setup is complete", it starts the app and opens the Inbox in the user's language. If it prints "Could not do everything", say what failed in plain words and do not say the app is open unless an `App: opened` line says so.
 
-> Path A flagged [N] STAR candidate stubs in `07-interview-prep.md` that need your situation/task/action/result details before you use them in interviews.
+Then tell the user, in their language. Lead with the app and what to do next, keep it this short, and use the app's own names for its screens and buttons (see "How to ask"):
+
+> **Job Search is set up and open in your browser.**
+>
+> **Start here:** press **Find new jobs** at the top of the Inbox. It looks at the [N] companies you follow [and LinkedIn] and lists the jobs that fit you. [Each time, up to [n] new jobs are scored for you. / Jobs are scored when you press Score in the Inbox. / Nothing is scored until you choose an AI in Settings.]
+>
+> **What I saved:** [their choices read back in two or three lines: roles, places, way of working, job types, minimum pay, LinkedIn on or off, the AI that scores, the schedule]. You follow [names]. Not followed: [each name with why, and that they can add it on the Companies screen once they have its careers link].
+>
+> **To change something:** the roles, places, pay and words to leave out are on the app's **Preferences** screen; the schedule, LinkedIn and scoring are in **Settings**; companies are on **Companies**. You can also tell me, or run `/setup --section <name>` (for example `--section companies`).
+>
+> **To open the app again:** [use the Job Search shortcut on your desktop. / ask me to open Job Search.] While it runs, a small "Job Search is running" window sits on your taskbar; closing it stops the app.
+>
+> **Files I wrote**, all in the private `profile/` folder: your profile (`CLAUDE.md`, `01-candidate-profile.md`, `02-behavioral-profile.md`, `04-job-evaluation.md`, `05-cv-templates.md`, `06-cover-letter-templates.md`, `07-interview-prep.md`), your CV template (`cv/main_example.tex`), the searches `/scrape` runs (`search-queries.md`), and the app's `preferences.json` and `followed_companies.json`.
+>
+> **Privacy note:** your personal data stays on this computer in `profile/`. The tracked files stay templates, and a check stops git from committing your data. To get a new version, use **Update the app** in Settings.
+>
+> **Next:** send me a job link with `/apply` for a tailored CV and cover letter.
+
+In Arabic the screens are الوارد، المتابعة، الشركات، التفضيلات، الإعدادات, the button is «ابحث عن وظائف جديدة» and the update button is «حدّث التطبيق».
+
+Leave out the files that were not written. Add a line only for what needs the user's attention: a placeholder setup_apply.ts named that should have been filled, the pay line question 9 asks for when the user gave two amounts, or, if `07-interview-prep.md` has STAR stubs, "There are [N] interview stories to finish in `07-interview-prep.md` before you rely on them." Notes about how setup itself works are not for the user.
 
 ---
 
 ## Design Principles
 
-- Three onboarding paths converge on the same skill files. Step 0 picks the right path based on what's in `documents/`. Steps 3 and 4 are shared.
-- Path A is read-before-write and idempotent. Re-running it as documents are added does not duplicate or overwrite existing content; conflicts are surfaced for explicit resolution.
-- Path A labels inferred behavioral or style additions so the user can review them critically before relying on them.
-- Each section in Path C is a natural conversation, not a form. The user can skip optional sections.
-- Synthesize answers into structured formats (the user does not need to know markdown or LaTeX).
-- Can be re-run with `--section <name>` to update specific sections (e.g., `/setup --section search` to reconfigure job search queries without re-doing the full profile).
-- Section 9 (search) in Path C, and the equivalent follow-up questions in Path A, proactively suggest role types the user may not have considered.
-- At the end, suggest running `/scrape` and `/apply` with a test job posting.
+- One answers file, one script: setup_apply.ts writes every file the app reads, so the agent never hand-edits JSON, a tracked file or a skill file.
+- One topic per message, the recommended choice marked, and nothing asked twice: earlier answers become one-line confirmations.
+- Every company the user names is followed or named back with the reason; nothing they did not name or pick is followed.
+- Setup ends in a working app: the marker in `profile/setup.json` tells the app setup is done, and the Inbox opens.
+- Path A is read-before-write and idempotent, and labels inferred additions so the user can review them.

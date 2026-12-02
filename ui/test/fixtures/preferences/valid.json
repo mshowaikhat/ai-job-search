@@ -1,0 +1,6 @@
+{
+  "salaryMin": { "amount": 180000, "currency": "sar", "period": "year" },
+  "locations": { "allowed": ["Riyadh", "Eastern Province"], "remote": false },
+  "employmentTypes": ["full_time", "contract"],
+  "excludeTitleTerms": ["Intern", "متدرب", "Sales Executive"]
+}

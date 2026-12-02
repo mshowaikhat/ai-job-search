@@ -1,0 +1,27 @@
+[
+  {
+    "source": "fixture",
+    "url": "https://careers.example.com/testco/jobs/1001",
+    "company": "Example Testco",
+    "title": "Senior Data Analyst",
+    "location": "Riyadh",
+    "description": "Example Testco is hiring a Senior Data Analyst in Riyadh. You will build SQL models and Power BI dashboards for the retail team, work with product managers on experiment design, and present findings to leadership. Requirements: 4+ years of analytics experience, strong SQL, Python (pandas), a dashboard tool, and clear written English. Arabic is a plus. Full time, hybrid, three days a week in the office."
+  },
+  {
+    "source": "fixture",
+    "url": "https://careers.example.com/testco/jobs/1002",
+    "company": "Example Testco",
+    "title": "محلل بيانات أول",
+    "location": "الرياض",
+    "description": "تعلن شركة Example Testco عن حاجتها إلى محلل بيانات أول في الرياض. المهام: بناء لوحات معلومات، تحليل بيانات المبيعات باستخدام SQL وPython، وإعداد تقارير شهرية للإدارة. المتطلبات: خبرة لا تقل عن ثلاث سنوات في تحليل البيانات، إجادة SQL، ومهارات تواصل جيدة باللغتين العربية والإنجليزية. دوام كامل في المكتب."
+  },
+  {
+    "source": "fixture",
+    "url": "https://careers.example.com/testco/jobs/1003",
+    "company": "Example Testco",
+    "title": "Machine Learning Engineer (NLP)",
+    "location": "Remote",
+    "remote": true,
+    "description": "Example Testco is looking for a Machine Learning Engineer to train and ship Arabic and English NLP models. You will fine-tune transformer models, build evaluation sets, and deploy models behind APIs on AWS. Requirements: 3+ years shipping ML to production, PyTorch, Hugging Face, Docker, and experience with Arabic text is a strong plus. Fully remote within Saudi Arabia, full time."
+  }
+]

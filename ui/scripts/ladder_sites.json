@@ -1,0 +1,22 @@
+[
+  { "name": "Aramco", "url": "https://careers.aramco.com/saudi/search/?createNewAlert=false&q=experienced&locationsearch=" },
+  { "name": "SABIC", "url": "https://jobs.sabic.com/search/?q=&locationsearch=" },
+  { "name": "ROSHN", "url": "https://fa-epph-saasfaprod1.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/jobs" },
+  { "name": "PIF", "url": "https://www.pif.gov.sa/en/careers/" },
+  { "name": "noon", "url": "https://careers.noon.com/" },
+  { "name": "Red Sea Global", "url": "https://www.redseaglobal.com/en/careers/" },
+  { "name": "Elm", "url": "https://career.elm.sa/elm/search/?q=&locationsearch=" },
+  { "name": "SNB", "url": "https://www.alahli.com/en/pages/about-us/careers" },
+  { "name": "Ma'aden", "url": "https://careers.maaden.com/gb/en/search-results" },
+  { "name": "NEOM", "url": "https://careers.neom.com/careers?domain=neom.com&query=*" },
+  { "name": "Almarai", "url": "https://www.almarai.com/en/careers" },
+  { "name": "stc bank", "url": "https://stcbank.com.sa/en/web/guest/job-application" },
+  { "name": "Riyad Bank", "url": "https://careers.riyadbank.com/en/job-search-results/" },
+  { "name": "Al Rajhi Bank", "url": "https://careers.alrajhibank.com.sa/en/job-search-results/" },
+  { "name": "Mobily", "url": "https://careers.mobily.com.sa/en/sites/opportunities/jobs?sortBy=POSTING_DATES_DESC" },
+  { "name": "Zain KSA", "url": "https://krb-sjobs.brassring.com/TGnewUI/Search/Home/Home?partnerid=30195&siteid=5160" },
+  { "name": "ACWA Power", "url": "https://careers.acwapower.com/search/" },
+  { "name": "Diriyah Company", "url": "https://www.diriyahcompany.sa/en/careers" },
+  { "name": "Saudia", "url": "https://careers.saudia.com/search/" },
+  { "name": "Qiddiya", "url": "https://apply.workable.com/qiddiya-investment-company-1/" }
+]

@@ -1,0 +1,318 @@
+-- Everything the KSA edition records before the user applies. From `drafted`
+-- on, a job's status lives in upstream's job_search_tracker.csv, written only
+-- by ui/scripts/tracker_write.ts. Every statement is idempotent.
+
+CREATE TABLE IF NOT EXISTS companies (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS company_aliases (
+  company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  alias TEXT NOT NULL,
+  language TEXT NOT NULL CHECK (language IN ('ar', 'en')),
+  PRIMARY KEY (company_id, alias)
+);
+CREATE INDEX IF NOT EXISTS company_aliases_alias ON company_aliases(alias);
+
+-- id is the posting's certain key: dedup.ts's certainKey, or the source's own
+-- vendor key. Two postings with one id are one job; upsertJob merges on it.
+-- upstream_key is tools/job_key.py's make_key, the key upstream's
+-- seen_jobs.json uses. Different postings may share it.
+CREATE TABLE IF NOT EXISTS jobs (
+  id TEXT PRIMARY KEY,
+  upstream_key TEXT NOT NULL,
+  source TEXT NOT NULL,
+  url TEXT NOT NULL,
+  url_clean TEXT NOT NULL,
+  company_id INTEGER REFERENCES companies(id),
+  title TEXT NOT NULL,
+  location TEXT,
+  remote INTEGER CHECK (remote IN (0, 1)),
+  posted_at TEXT,
+  salary_text TEXT,
+  salary_min INTEGER,
+  salary_max INTEGER,
+  salary_currency TEXT CHECK (salary_currency IS NULL OR length(salary_currency) = 3),
+  salary_period TEXT CHECK (salary_period IN ('month', 'year')),
+  employment_type TEXT CHECK (employment_type IN ('full_time', 'part_time', 'contract', 'freelance')),
+  description TEXT,
+  summary TEXT,
+  first_seen TEXT NOT NULL,
+  last_seen TEXT NOT NULL,
+  -- The columns below are added to an older file by db/index.ts (ADD_COLUMNS); keep the two lists alike.
+  -- The id the source's own `detail` command takes (`<vendor>:<board>:<job_id>` for ats-search).
+  portal_id TEXT,
+  -- Where the description came from: the source's list, its `detail` command, or the posting's page.
+  description_source TEXT CHECK (description_source IN ('list', 'detail', 'page')),
+  description_at TEXT,
+  -- What the posting states (text.ts workModeOf); NULL when it states none.
+  work_mode TEXT CHECK (work_mode IN ('onsite', 'hybrid', 'remote')),
+  -- The closing date the posting text states (closing.ts closingDate), YYYY-MM-DD; NULL when it states none.
+  closes_on TEXT,
+  CHECK (salary_min IS NULL OR salary_max IS NULL OR salary_min <= salary_max)
+);
+CREATE INDEX IF NOT EXISTS jobs_url_clean ON jobs(url_clean);
+
+-- The title gate's tier for a job (relevance.ts), recomputed with filter_results whenever the preferences change.
+-- why_code and why_term say why, for the page to word.
+CREATE TABLE IF NOT EXISTS job_relevance (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  tier TEXT NOT NULL CHECK (tier IN ('on_target', 'maybe', 'off_target')),
+  why_code TEXT NOT NULL,
+  why_term TEXT
+);
+
+-- The preferences filter_results and job_relevance were computed from, as a hash: a different hash recomputes both.
+CREATE TABLE IF NOT EXISTS derived_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  prefs_hash TEXT NOT NULL
+);
+
+-- The last attempt to fetch a job's posting text, for a job whose source listed none. A job with no row and no text
+-- is waiting. 'gone': the posting closed. 'blocked': the site refused. 'failed': anything else; tried again a few
+-- times. 'empty': the page held no posting text.
+CREATE TABLE IF NOT EXISTS job_enrich (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  state TEXT NOT NULL CHECK (state IN ('gone', 'blocked', 'failed', 'empty')),
+  error TEXT,
+  tries INTEGER NOT NULL,
+  at TEXT NOT NULL
+);
+
+-- The refresh's hard-filter verdict for a job. A job with a `failed` row is
+-- hidden; `label` rows name what an active filter could not judge.
+CREATE TABLE IF NOT EXISTS filter_results (
+  job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('failed', 'label')),
+  PRIMARY KEY (job_id, name)
+);
+
+-- A row exists only while the job is pre-application.
+CREATE TABLE IF NOT EXISTS job_status (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  status TEXT NOT NULL CHECK (status IN ('new', 'saved', 'skipped')),
+  updated_at TEXT NOT NULL
+);
+
+-- When the user first opened a job in the Inbox. A job with no row is unseen.
+CREATE TABLE IF NOT EXISTS job_seen (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  seen_at TEXT NOT NULL
+);
+
+-- Why the user removed a job. 'other' is a removal with no reason given; a reason picked afterwards replaces it.
+-- A file from before 'job_type' has its table rebuilt by db/index.ts (widenSkipReasons).
+CREATE TABLE IF NOT EXISTS skip_reasons (
+  job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  reason TEXT NOT NULL CHECK (reason IN ('salary', 'location', 'seniority', 'company', 'role_type', 'job_type', 'other')),
+  PRIMARY KEY (job_id, reason)
+);
+
+CREATE TABLE IF NOT EXISTS skip_notes (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  note TEXT NOT NULL
+);
+
+-- from_status is NULL for the job's first status. `drafted` is the last
+-- status this DB sees; later ones are /outcome's, in the CSV.
+CREATE TABLE IF NOT EXISTS status_history (
+  id INTEGER PRIMARY KEY,
+  job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  from_status TEXT CHECK (from_status IN ('new', 'saved', 'skipped')),
+  to_status TEXT NOT NULL CHECK (to_status IN ('new', 'saved', 'skipped', 'drafted')),
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS status_history_job ON status_history(job_id);
+
+-- The first draft of rules, which no code ever wrote; less_rules replaces it.
+DROP TABLE IF EXISTS rules;
+
+-- The rules that set jobs aside (ui/server/less.ts). The user makes one from a job, or approves one the AI or the
+-- app's pattern finder (learn.ts) proposed from the jobs they removed. A rule in use (approved and enabled) sets aside
+-- every job its match covers; it deletes none. match is a JSON object of field to terms; reasons is the JSON list of
+-- skip reasons it came from. origin says who made it; seen_at is when the user first saw it as a proposal.
+CREATE TABLE IF NOT EXISTS less_rules (
+  id INTEGER PRIMARY KEY,
+  phrase TEXT NOT NULL CHECK (length(trim(phrase)) > 0),
+  match TEXT NOT NULL CHECK (json_valid(match)),
+  reasons TEXT NOT NULL CHECK (json_valid(reasons)),
+  state TEXT NOT NULL CHECK (state IN ('proposed', 'approved', 'rejected')),
+  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  -- The columns below are added to an older file by db/index.ts (ADD_COLUMNS); keep the two lists alike.
+  origin TEXT NOT NULL DEFAULT 'you' CHECK (origin IN ('you', 'ai', 'app')),
+  seen_at TEXT
+);
+
+-- The skipped jobs a rule came from: its source line.
+CREATE TABLE IF NOT EXISTS less_rule_sources (
+  rule_id INTEGER NOT NULL REFERENCES less_rules(id) ON DELETE CASCADE,
+  job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  PRIMARY KEY (rule_id, job_id)
+);
+
+-- Skips the AI has already turned into proposals. A skipped job without a row
+-- counts toward the nudge. The row goes when the job leaves `skipped`.
+CREATE TABLE IF NOT EXISTS reviewed_skips (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  reviewed_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notes (
+  id INTEGER PRIMARY KEY,
+  job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS source_runs (
+  id INTEGER PRIMARY KEY,
+  source TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  outcome TEXT CHECK (outcome IN ('ok', 'error')),
+  error TEXT,
+  -- Set when outcome is 'ok'.
+  fetched INTEGER,
+  new INTEGER,
+  merged INTEGER,
+  hidden INTEGER
+);
+CREATE INDEX IF NOT EXISTS source_runs_source ON source_runs(source, id);
+
+-- How refresh reads a followed company, as careers discovery last found it
+-- (ui/server/discover/). kind 'reader': an ats-search reader, its board, and a
+-- careers URL the reader detects. 'list': a page of job links read through the
+-- ladder; vendor names an ATS with no reader, if any. 'none': nothing found.
+-- start_url is where discovery began and where it begins again. trail is the
+-- JSON list of pages it looked at.
+CREATE TABLE IF NOT EXISTS company_sources (
+  company_id INTEGER PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
+  start_url TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('reader', 'list', 'none')),
+  vendor TEXT,
+  board TEXT,
+  url TEXT,
+  found_at TEXT NOT NULL,
+  trail TEXT NOT NULL CHECK (json_valid(trail)),
+  CHECK ((kind = 'reader') = (board IS NOT NULL AND vendor IS NOT NULL)),
+  CHECK ((kind = 'none') = (url IS NULL))
+);
+
+-- The posting translated on demand into one UI language. source_hash is the
+-- SHA-256 of the description it was made from: a row whose hash is not the
+-- current description's is stale and never served, so a changed posting is
+-- translated again.
+CREATE TABLE IF NOT EXISTS job_translations (
+  job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  lang TEXT NOT NULL CHECK (lang IN ('en', 'ar')),
+  source_hash TEXT NOT NULL,
+  text TEXT NOT NULL CHECK (length(trim(text)) > 0),
+  translated_at TEXT NOT NULL,
+  PRIMARY KEY (job_id, lang)
+);
+
+-- A job merged into another. It stays in jobs with its status and history; it is only left out of the Inbox,
+-- scoring and duplicate detection, which show the job it was merged into. kind: 'user' is a merge an older version made
+-- when the user answered a question it asked; 'identical' is dedup.ts's silent merge; 'places' is the same job posted in another city, shown as one more place
+-- of the kept job. Deleting the row undoes the merge.
+CREATE TABLE IF NOT EXISTS merged_jobs (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  into_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  merged_at TEXT NOT NULL,
+  -- Added to an older file by db/index.ts (ADD_COLUMNS).
+  kind TEXT NOT NULL DEFAULT 'user' CHECK (kind IN ('user', 'identical', 'places')),
+  CHECK (job_id <> into_id)
+);
+
+-- A likely duplicate a check found. answer is 'different' once the user split a silent merge apart, which keeps the
+-- two from being merged again; 'same' is from an older version that asked.
+CREATE TABLE IF NOT EXISTS duplicate_pairs (
+  job_a TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  job_b TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  answer TEXT CHECK (answer IN ('same', 'different')),
+  answered_at TEXT,
+  PRIMARY KEY (job_a, job_b),
+  CHECK (job_a < job_b),
+  CHECK ((answer IS NULL) = (answered_at IS NULL))
+);
+
+-- One AI call, recorded before the AI starts so no call is silent: a scoring batch, a posting's translation, or
+-- "Suggest rules" (purpose). Every call's tokens and cost are here, so the spend is in one place.
+-- outcome is NULL while the run is going, or when the process died mid-run. jobs is the jobs sent (the removals read,
+-- for "Suggest rules"); scored is the jobs scored, and NULL for the other purposes. lang is the language asked for.
+CREATE TABLE IF NOT EXISTS score_runs (
+  id INTEGER PRIMARY KEY,
+  runtime TEXT NOT NULL CHECK (runtime IN ('claude', 'opencode')),
+  -- The model the user chose, replaced by the one the runtime reports using.
+  model TEXT NOT NULL,
+  -- The effort level the user chose; NULL is the runtime's default.
+  effort TEXT,
+  lang TEXT NOT NULL CHECK (lang IN ('en', 'ar')),
+  jobs INTEGER NOT NULL,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  outcome TEXT CHECK (outcome IN ('ok', 'error')),
+  error TEXT,
+  scored INTEGER,
+  duration_ms INTEGER,
+  cost_usd REAL,
+  tokens_in INTEGER,
+  tokens_out INTEGER,
+  -- The columns below are added to an older file by db/index.ts (ADD_COLUMNS); keep the two lists alike.
+  purpose TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose')),
+  CHECK ((outcome IS NULL) = (finished_at IS NULL)),
+  CHECK ((outcome IS 'error') = (error IS NOT NULL))
+);
+
+-- A job's latest AI score. score holds the same number as ai_score (band is generated from it). The summary is
+-- jobs.summary, written in summary_lang. reasons and gaps are JSON lists of plain text. reasons_ar and gaps_ar hold them
+-- in Arabic when the scorer gave both languages, and reasons and gaps are then English; when they are null, reasons and
+-- gaps are in summary_lang (a score from before both were asked for) or English (/rank's).
+CREATE TABLE IF NOT EXISTS job_scores (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  run_id INTEGER NOT NULL REFERENCES score_runs(id),
+  ai_score INTEGER NOT NULL CHECK (ai_score BETWEEN 0 AND 100),
+  score INTEGER NOT NULL CHECK (score BETWEEN 0 AND ai_score),
+  band TEXT GENERATED ALWAYS AS (CASE WHEN score >= 75 THEN 'strong' WHEN score >= 55 THEN 'worth_a_look' ELSE 'weak' END) VIRTUAL,
+  reasons TEXT NOT NULL CHECK (json_valid(reasons)),
+  gaps TEXT NOT NULL CHECK (json_valid(gaps)),
+  reasons_ar TEXT CHECK (json_valid(reasons_ar)),
+  gaps_ar TEXT CHECK (json_valid(gaps_ar)),
+  guard TEXT NOT NULL,
+  summary_lang TEXT NOT NULL CHECK (summary_lang IN ('en', 'ar')),
+  scored_at TEXT NOT NULL
+);
+
+-- A job's scoring tries that gave no score (ui/server/scoring/score.ts). attempts counts them; at the limit, or on a
+-- reason no retry can fix (no_posting), failed is 1 and the queue leaves the job out until the user asks for it.
+-- The row goes when the job is scored or asked for again.
+CREATE TABLE IF NOT EXISTS score_attempts (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  attempts INTEGER NOT NULL CHECK (attempts > 0),
+  reason TEXT NOT NULL CHECK (reason IN ('missing', 'invalid', 'no_posting', 'timeout', 'parse', 'failed')),
+  detail TEXT,
+  failed INTEGER NOT NULL CHECK (failed IN (0, 1)),
+  updated_at TEXT NOT NULL
+);
+
+-- The AI's gate verdicts for a scored job, as /rank stores them: a FAIL sets the job aside whatever its score.
+CREATE TABLE IF NOT EXISTS score_verdicts (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  location TEXT NOT NULL CHECK (location IN ('PASS', 'FAIL', 'FLAG')),
+  language TEXT NOT NULL CHECK (language IN ('PASS', 'FAIL', 'FLAG')),
+  language_note TEXT,
+  deadline TEXT
+);
+
+-- Companies the person stopped following, by the name they were followed under: never suggested again. The row goes
+-- when the unfollow is undone. Undoing a follow is not an unfollow and writes no row.
+CREATE TABLE IF NOT EXISTS unfollowed_companies (
+  name TEXT PRIMARY KEY,
+  at TEXT NOT NULL
+);
+
+PRAGMA user_version = 1;

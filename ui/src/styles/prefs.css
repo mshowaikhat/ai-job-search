@@ -1,0 +1,329 @@
+/* Preferences (what jobs a person wants, and what gets set aside) and Settings (how the app behaves). Both are sheets
+   (sheet.css); this file holds their frames and the parts only they have. */
+@layer components {
+  .prefs {
+    --frame-cols: minmax(0, 800px) minmax(0, 520px) minmax(160px, 1fr);
+  }
+
+  /* Settings has no scenery: two sheets across the window, and plain paper past them on a very wide one. */
+  .settings {
+    --frame-cols: minmax(0, 1.75fr) minmax(0, 1fr);
+
+    max-inline-size: 2000px;
+  }
+
+  .settings .sheet:last-child {
+    --label-w: 132px;
+  }
+
+  /* A row with no saved mark gives its control the mark's room. */
+  .sheet-row > .sheet-control:last-child {
+    grid-column: 2 / -1;
+  }
+
+  @media (width <= 1440px) {
+    .prefs {
+      --frame-cols: minmax(0, 1.6fr) minmax(0, 1fr) clamp(80px, 7vi, 120px);
+    }
+
+    .settings {
+      --frame-cols: minmax(0, 1.5fr) minmax(0, 1fr);
+    }
+
+    .sheet {
+      --label-w: 164px;
+    }
+
+    .settings .sheet:last-child {
+      --label-w: 120px;
+    }
+  }
+
+  /* ---------- The three groups of the Inbox, as the preferences leave them now ---------- */
+  .counts {
+    display: flex;
+    flex: none;
+    gap: 48px;
+    margin: 0;
+    padding-block: 26px 22px;
+    padding-inline: var(--panel-pad);
+    border-block-end: 1px solid var(--line);
+  }
+
+  .counts > div {
+    display: grid;
+    gap: 4px;
+    min-inline-size: 88px;
+  }
+
+  .counts dt {
+    color: var(--muted);
+    font-size: var(--text-meta);
+    white-space: nowrap;
+  }
+
+  .counts dd {
+    display: flex;
+    align-items: center;
+    min-block-size: calc(var(--text-head) * 1.15);
+    margin: 0;
+    font-size: var(--text-head);
+    font-weight: 500;
+    line-height: 1.15;
+    letter-spacing: var(--track-tight);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* A number that just changed lifts into place, so the eye finds what moved. */
+  .counts dd > span:not(.skeleton) {
+    animation: status-in var(--dur-slide) var(--ease-out);
+  }
+
+  .prefs .sheet-body {
+    padding-block-start: 4px;
+  }
+
+  /* ---------- Arriving from an Inbox job: the job, and the changes drawn from it ---------- */
+  .for {
+    margin-block-start: 22px;
+    margin-inline: -16px -8px;
+    padding-block: 18px 6px;
+    padding-inline: 16px;
+    border-radius: var(--radius-panel);
+    background: var(--fill);
+    animation: rise var(--dur-slow) var(--ease-out) both;
+  }
+
+  /* Inside "Learned from you", the job a person came from sits under the heading, above the list. */
+  .sheet-head + .for {
+    margin-block: 0 14px;
+  }
+
+  .for-job {
+    position: relative;
+    padding-inline-end: 40px;
+  }
+
+  .for-kicker {
+    margin-block: 0 6px;
+    margin-inline: 0;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    font-weight: 500;
+  }
+
+  /* A title or a rule in the other script still lines up with the page, not with its own direction. Chromium knows
+     only the prefixed name. */
+  .for-job h2,
+  .item-words {
+    text-align: -webkit-match-parent;
+    text-align: match-parent;
+  }
+
+  .for-job h2 {
+    margin: 0;
+    font-size: var(--text-heading);
+    font-weight: 500;
+    line-height: 1.25;
+    letter-spacing: var(--track-heading);
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
+
+  .for-facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 16px;
+    margin-block: 6px 0;
+    margin-inline: 0;
+    color: var(--muted);
+    font-size: var(--text-ui);
+  }
+
+  .for-close {
+    position: absolute;
+    inset-block-start: -6px;
+    inset-inline-end: -6px;
+  }
+
+  .for-note {
+    max-inline-size: 52ch;
+    margin-block: 14px 12px;
+    margin-inline: 0;
+    color: var(--fg-2);
+    font-size: var(--text-ui);
+    text-wrap: pretty;
+  }
+
+  .for-note[data-quiet] {
+    color: var(--muted);
+  }
+
+  .for-note[data-tone="error"] {
+    color: var(--danger);
+  }
+
+  .for .sheet-skeleton {
+    padding-block-end: 14px;
+  }
+
+  /* ---------- A list of changes or rules: what it is, how many jobs, the one thing to press ---------- */
+  .items {
+    display: grid;
+    margin-block: 14px 0;
+    margin-inline: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .sheet-head + .items {
+    margin-block-start: 0;
+  }
+
+  .item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    min-block-size: 64px;
+    padding-block: 10px;
+    border-block-start: 1px solid var(--line);
+  }
+
+  .item-main {
+    display: grid;
+    flex: 1;
+    gap: 2px;
+    min-inline-size: 0;
+  }
+
+  .item-words {
+    margin: 0;
+    color: var(--fg);
+    font-size: var(--text-ui);
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+
+  .item-sub {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Where a rule came from, and the jobs themselves when asked for. */
+  .item-from {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-meta);
+  }
+
+  .item-see {
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: inherit;
+  }
+
+  .item-jobs {
+    display: grid;
+    flex-basis: 100%;
+    gap: 4px;
+    margin-block: 2px;
+    margin-inline: 0;
+    padding-block: 0;
+    padding-inline: 12px 0;
+    border-inline-start: 1px solid var(--line);
+    color: var(--fg-2);
+    font-size: var(--text-meta);
+    list-style: none;
+  }
+
+  .item-jobs li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 10px;
+    overflow-wrap: anywhere;
+  }
+
+  .item-company {
+    color: var(--muted);
+  }
+
+  /* The reason the person typed when they removed the job, on its own line under it. */
+  .item-note {
+    flex-basis: 100%;
+    color: var(--muted);
+  }
+
+  /* A proposal the person had not seen before this visit. */
+  .item-new {
+    margin-inline-end: 8px;
+    color: var(--accent-text);
+    font-size: var(--text-label);
+    font-weight: 500;
+  }
+
+  .item[data-off] .item-words {
+    color: var(--muted);
+    font-weight: 400;
+  }
+
+  .item[data-done] .item-sub {
+    color: var(--fg-2);
+  }
+
+  .item .switch {
+    margin-inline-end: 4px;
+  }
+
+  .rules-empty {
+    display: grid;
+    justify-items: start;
+    gap: 14px;
+    padding-block-start: 18px;
+    border-block-start: 1px solid var(--line);
+    color: var(--muted);
+    font-size: var(--text-ui);
+  }
+
+  .rules-empty p {
+    max-inline-size: 46ch;
+    margin: 0;
+    text-wrap: pretty;
+  }
+
+  .suggest {
+    display: grid;
+    justify-items: start;
+    gap: 10px;
+    margin-block-start: 18px;
+  }
+
+  .suggest .for-note {
+    margin: 0;
+  }
+
+  /* The title words left out are a plain list under its own heading: the row's name would only repeat it. */
+  .plain-words .sheet-row {
+    grid-template-columns: minmax(0, 1fr) var(--mark-w);
+  }
+
+  .plain-words .sheet-label {
+    display: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .for {
+      animation: none;
+    }
+  }
+}

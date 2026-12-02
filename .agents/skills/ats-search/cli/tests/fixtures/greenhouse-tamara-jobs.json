@@ -1,0 +1,233 @@
+{
+  "jobs": [
+    {
+      "absolute_url": "https://job-boards.eu.greenhouse.io/tamara/jobs/5047640101",
+      "data_compliance": [
+        {
+          "type": "gdpr",
+          "requires_consent": false,
+          "requires_processing_consent": false,
+          "requires_retention_consent": false,
+          "retention_period": null,
+          "demographic_data_consent_applies": false
+        }
+      ],
+      "internal_job_id": 4656352101,
+      "location": {
+        "name": "Riyadh"
+      },
+      "metadata": [
+        {
+          "id": 15763658101,
+          "name": "Website Mapping",
+          "value": "Operations",
+          "value_type": "single_select"
+        }
+      ],
+      "id": 5047640101,
+      "updated_at": "2026-11-28T07:07:39-05:00",
+      "requisition_id": "2283",
+      "title": "Collections Team Lead ",
+      "company_name": "Tamara",
+      "first_published": "2026-11-26T08:14:47-05:00",
+      "language": "en",
+      "application_deadline": null,
+      "content": "&lt;p&gt;&lt;strong&gt;About us&amp;nbsp;&lt;/strong&gt;&lt;/p&gt;\n&lt;p&gt;Tamara is the leading fintech platform in Saudi Arabia and the wider GCC region with a mission to help people make their dreams come true by building the most customer-centric financial super-app on earth. The company serves millions of users in KSA, UAE and Kuwait, and partners with leading global and regional brands such as SHEIN, Jarir, noon, Amazon, IKEA, eXtra and Farfetch as well as small and medium businesses.&lt;/p&gt;\n&lt;p&gt;&amp;nbsp;&lt;/p&gt;\n&lt;p&gt;Tamara is Saudi’s first fintech unicorn and is backed by Sanabil Investments, SNB Capital, Checkout.com, amongst others, operating out of its headquarters in Riyadh, Saudi Arabia with other regional and global support offices.&lt;/p&gt;\n&lt;p&gt;&lt;strong&gt;Your role&lt;/strong&gt;&lt;/p&gt;\n&lt;ul&gt;\n&lt;li&gt;Lead and manage a team of internal tele-callers focused on debt collections&lt;/li&gt;\n&lt;li&gt;Define agent efficiency KPIs to monitor day to day performance&lt;/li&gt;\n&lt;li&gt;Monitor daily team performance against defined KPIs and collection targets&lt;/li&gt;\n&lt;li&gt;Conduct regular team huddles, one-on-one reviews, and performance appraisals&lt;/li&gt;\n&lt;li&gt;Ensure adherence to regulatory compliance and internal quality standards in all collection activities.&lt;/li&gt;\n&lt;li&gt;Provide training and development support to team members to improve productivity and call quality.&lt;/li&gt;\n&lt;li&gt;Handle escalations and support resolution of complex customer interactions.&lt;/li&gt;\n&lt;li&gt;Generate daily, weekly, and monthly performance and productivity reports.&lt;/li&gt;\n&lt;li&gt;Collaborate with internal stakeholders to streamline collection workflows and system improvements.&lt;/li&gt;\n&lt;li&gt;Do comparative analysis with industry best practices and suggest improvements in Tamara collection process.&lt;/li&gt;\n&lt;/ul&gt;\n&lt;p&gt;&lt;strong&gt;Your responsibilities&lt;/strong&gt;&lt;/p&gt;\n&lt;h3&gt;We are seeking an experienced and dynamic Collection Team Lead to manage our internal tele-calling collection team in KSA. In this role, you will be responsible for overseeing a team of more than five collectors, creating strategies for collection calling, ensuring daily targets are met, maintaining high standards of compliance and call quality, and driving performance improvements. You must bring previous experience in managing tele-calling or collections teams, with a proven track record of delivering results in high-pressure, target-driven environments.&lt;/h3&gt;\n&lt;p&gt;&lt;strong&gt;Your expertise&lt;/strong&gt;&lt;/p&gt;\n&lt;ul&gt;\n&lt;li&gt;Minimum 3–5 years of experience in a tele-calling or collections environment.&lt;/li&gt;\n&lt;li&gt;At least 1–2 years of proven experience managing a collections or tele-calling team&lt;/li&gt;\n&lt;li&gt;Strong leadership and team management skills.&lt;/li&gt;\n&lt;li&gt;Proficiency in MS EXCEL and or collection CRM systems.&lt;/li&gt;\n&lt;li&gt;Excellent communication and interpersonal skills.&lt;/li&gt;\n&lt;li&gt;Strong analytical mindset and results-driven approach.&lt;/li&gt;\n&lt;li&gt;Fluency in Arabic and English is preferred.&lt;/li&gt;\n&lt;/ul&gt;\n&lt;p&gt;&amp;nbsp;&lt;/p&gt;\n&lt;p&gt;All qualified candidates are encouraged to apply!&lt;/p&gt;\n&lt;p&gt;&lt;br&gt;&lt;br&gt;&lt;/p&gt;",
+      "departments": [
+        {
+          "id": 4058415101,
+          "name": "Credit",
+          "child_ids": [
+            4058416101,
+            4058417101,
+            4058418101
+          ],
+          "parent_id": null
+        }
+      ],
+      "offices": [
+        {
+          "id": 4000279101,
+          "name": "Saudi Arabia ",
+          "location": "Riyadh, Saudi Arabia",
+          "child_ids": [],
+          "parent_id": null
+        }
+      ],
+      "ai_disclaimer": null,
+      "include_ai_disclaimer": false,
+      "ai_opt_out_request_url": "http://s101.recruiting.eu.greenhouse.io/ai_opt_out_request/job_post/5047640101/ai_opt_out"
+    },
+    {
+      "absolute_url": "https://job-boards.eu.greenhouse.io/tamara/jobs/4997585101",
+      "data_compliance": [
+        {
+          "type": "gdpr",
+          "requires_consent": false,
+          "requires_processing_consent": false,
+          "requires_retention_consent": false,
+          "retention_period": null,
+          "demographic_data_consent_applies": false
+        }
+      ],
+      "internal_job_id": 4521507101,
+      "location": {
+        "name": "Riyadh Saudi Arabia,   Dubai United Arab Emirates "
+      },
+      "metadata": [
+        {
+          "id": 15763658101,
+          "name": "Website Mapping",
+          "value": "Talent Programs",
+          "value_type": "single_select"
+        }
+      ],
+      "id": 4997585101,
+      "updated_at": "2026-10-12T12:28:51-04:00",
+      "requisition_id": "2084",
+      "title": "Tamara Builders Program ",
+      "company_name": "Tamara",
+      "first_published": "2026-10-05T10:12:06-04:00",
+      "language": "en",
+      "application_deadline": null,
+      "content": "&lt;p&gt;&lt;strong&gt;Cohorts:&lt;/strong&gt; June (yearly) | &lt;strong&gt;Function:&lt;/strong&gt; Multiple, apply once and tell us where you want to build&lt;/p&gt;\n&lt;h2&gt;&lt;strong&gt;About us&lt;/strong&gt;&lt;/h2&gt;\n&lt;p&gt;Tamara is Saudi Arabia&#39;s first FinTech unicorn, on a mission to help people own their dreams by building the most customer-centric financial super app in the world. There&#39;s no playbook for that; our Tamarians are writing it as we go, and we believe potential should be stretched early.&lt;/p&gt;\n&lt;p&gt;The&amp;nbsp;&lt;strong&gt;Flagship Builders Program&lt;/strong&gt; is our gateway for brilliant minds ready to kick-start their careers. Whether you&#39;re a recent graduate or early in your career with up to two years of experience, this is where you&#39;ll do real meaningful work, alongside some of the most ambitious people in the region.&lt;/p&gt;\n&lt;p&gt;This year, we’re keeping things simple: one application gets you into the running for any area you’re interested in. Just share a bit about yourself, highlight what you’re great at, and tell us which teams get you excited. We want you to work on what you’re passionate about, so we’ll look at your interests to match you with a role where you can jump in and start building.&lt;/p&gt;\n&lt;h2&gt;&lt;strong&gt;Where You Could Build&lt;/strong&gt;&lt;/h2&gt;\n&lt;p&gt;&lt;strong&gt;Product:&lt;/strong&gt; Get hands-on with how a fintech unicorn builds products people actually love. You&#39;ll support Product Managers in shaping features used by millions of shoppers, drawing on data and customer insight to explore areas for improvement, conceptualise new products, and dive into a wide range of financial services, from personal banking to brand new fintech solutions.&lt;/p&gt;\n&lt;p&gt;&lt;strong&gt;Engineering: &lt;/strong&gt;Write code that ships. As part of our engineering team, you&#39;ll work alongside senior engineers on live projects, from feature builds to system improvements, gaining mentorship and real production experience from day one.&lt;/p&gt;\n&lt;p&gt;&lt;strong&gt;Design:&lt;/strong&gt; Help design the experiences behind a product millions of people trust with their money. You&#39;ll contribute to real flows and interfaces, working closely with Product and Engineering to build seamless fintech solutions. You will dive directly into uncovering user needs, mapping out core user journeys, and rapidly iterating through wireframes.&lt;/p&gt;\n&lt;p&gt;&lt;strong&gt;Data:&lt;/strong&gt; Get hands-on with the numbers behind millions of transactions. You&#39;ll support analytics and reporting that help teams understand customers, measure impact, and make better decisions.&lt;/p&gt;\n&lt;p&gt;&lt;strong&gt;Commercial: &lt;/strong&gt;Our Commercial teams cover two sides of the same goal: Sales, where you&#39;ll help find, pitch, and sign new merchant partners, and&amp;nbsp; Account Management, where you&#39;ll help look after existing partners and grow those relationships over time.&lt;/p&gt;\n&lt;p&gt;&lt;strong&gt;Marketing:&lt;/strong&gt; Get hands-on with how a fintech unicorn tells its story. You&#39;ll support brand, growth, and campaign work that reaches customers and merchants across the region.&lt;/p&gt;\n&lt;p&gt;&lt;strong&gt;Finance &amp;amp; Accounting:&lt;/strong&gt; Get inside the financial engine of a unicorn. You&#39;ll support month-end close, financial reporting, and audits, learning what it takes to keep a fast-scaling company&#39;s numbers accurate and controlled.&lt;/p&gt;\n&lt;p&gt;&lt;strong&gt;Strategy:&lt;/strong&gt; Work close to the top. You&#39;ll contribute to market research, competitor benchmarking, and strategic projects that inform decisions made by Tamara&#39;s executive team: real exposure to strategic thinking at the highest level.&lt;/p&gt;\n&lt;p&gt;&lt;em&gt;&lt;strong&gt;Note:&lt;/strong&gt; The functions listed above aren&#39;t an exhaustive list. If you&#39;re interested in an area we haven&#39;t mentioned here, tell us on your application; we still want to hear from you.&lt;/em&gt;&lt;/p&gt;\n&lt;h2&gt;&lt;strong&gt;What We Look For in a Builder&lt;/strong&gt;&lt;/h2&gt;\n&lt;p&gt;&lt;strong&gt;Experience&lt;/strong&gt;&lt;/p&gt;\n&lt;ul&gt;\n&lt;li&gt;A Bachelor&#39;s degree in a relevant field is desirable, but we value proven experience and capability just as highly&lt;/li&gt;\n&lt;li&gt;Up to 2 years of experience, including prior internships or co-ops&lt;/li&gt;\n&lt;li&gt;Passionate about continuous iteration and bringing a creative mindset to solving problems, no matter the function.&lt;/li&gt;\n&lt;li&gt;Some exposure to your area of interest, through coursework, internships, or projects, is a plus, but potential matters more than a perfect CV&lt;/li&gt;\n&lt;/ul&gt;\n&lt;p&gt;&lt;strong&gt;Skills&lt;/strong&gt;&lt;/p&gt;\n&lt;ul&gt;\n&lt;li&gt;Strong analytical and problem-solving abilities, with a bias toward data-driven decisions&lt;/li&gt;\n&lt;li&gt;Excellent communication skills, written and verbal&lt;/li&gt;\n&lt;li&gt;Organisational skills: able to prioritise, multi-task, and work independently&lt;/li&gt;\n&lt;li&gt;Comfortable working with ambiguity and figuring things out as you go&lt;/li&gt;\n&lt;/ul&gt;\n&lt;p&gt;&lt;strong&gt;Attributes&lt;/strong&gt;&lt;/p&gt;\n&lt;ul&gt;\n&lt;li&gt;Curious, driven, and genuinely excited to build&lt;/li&gt;\n&lt;li&gt;A self-starter who takes ownership rather than waiting to be told&lt;/li&gt;\n&lt;li&gt;Resilient and adaptable: you find a way through, not around, a challenge&lt;/li&gt;\n&lt;li&gt;A collaborative team player who leads with empathy and respect&lt;/li&gt;\n&lt;li&gt;Goal-oriented, with high personal standards and the energy to match them&lt;/li&gt;\n&lt;/ul&gt;\n&lt;h2&gt;&lt;strong&gt;Why Tamara?&lt;/strong&gt;&lt;/h2&gt;\n&lt;p&gt;Our teams are made up of innovators, problem-solvers, and learners. We thrive on curiosity and collaboration.&amp;nbsp;If this sounds like you: curious, driven, and ready to build, we&#39;d love to meet you.&lt;/p&gt;\n&lt;h2&gt;&lt;strong&gt;Apply now and join the next generation of Builders.&lt;/strong&gt;&lt;/h2&gt;\n&lt;p&gt;&lt;em&gt;All qualified individuals are encouraged to apply. To learn more about how we protect your privacy, please visit our &lt;/em&gt;&lt;a href=&quot;https://tamara.co/en-SA/candidate-privacy-notice&quot;&gt;&lt;em&gt;Candidate Privacy Notice&lt;/em&gt;&lt;/a&gt;&lt;em&gt;.&lt;/em&gt;&lt;/p&gt;\n&lt;p&gt;&amp;nbsp;&lt;/p&gt;\n&lt;p&gt;&amp;nbsp;&lt;/p&gt;",
+      "departments": [
+        {
+          "id": 4000838101,
+          "name": "All ",
+          "child_ids": [],
+          "parent_id": null
+        }
+      ],
+      "offices": [
+        {
+          "id": 4000279101,
+          "name": "Saudi Arabia ",
+          "location": "Riyadh, Saudi Arabia",
+          "child_ids": [],
+          "parent_id": null
+        }
+      ],
+      "ai_disclaimer": null,
+      "include_ai_disclaimer": false,
+      "ai_opt_out_request_url": "http://s101.recruiting.eu.greenhouse.io/ai_opt_out_request/job_post/4997585101/ai_opt_out"
+    },
+    {
+      "absolute_url": "https://job-boards.eu.greenhouse.io/tamara/jobs/4969403101",
+      "data_compliance": [
+        {
+          "type": "gdpr",
+          "requires_consent": false,
+          "requires_processing_consent": false,
+          "requires_retention_consent": false,
+          "retention_period": null,
+          "demographic_data_consent_applies": false
+        }
+      ],
+      "internal_job_id": 4519477101,
+      "location": {
+        "name": "Dubai, United Arab Emirates"
+      },
+      "metadata": [
+        {
+          "id": 15763658101,
+          "name": "Website Mapping",
+          "value": "Finance",
+          "value_type": "single_select"
+        }
+      ],
+      "id": 4969403101,
+      "updated_at": "2026-10-25T09:20:31-04:00",
+      "requisition_id": "2064",
+      "title": "Accountant",
+      "company_name": "Tamara",
+      "first_published": "2026-09-09T04:48:17-04:00",
+      "language": "en",
+      "application_deadline": null,
+      "content": "&lt;p&gt;&amp;nbsp;&lt;/p&gt;\n&lt;p&gt;&amp;nbsp;&lt;/p&gt;\n&lt;h3&gt;About Us&lt;/h3&gt;\n&lt;p&gt;Tamara is a leading fintech platform in Saudi Arabia and the GCC region with a mission to help people own their dreams built on being simple, trusted, and everywhere our customers need us. Today, more than 25 million customers and over 130,000 partner merchants depend on Tamara every day for reliable financial solutions across retail, travel, education, healthcare, and beyond. Tamara is backed by Sanabil Investments, a wholly owned company of the Public Investment Fund (PIF), and SNB Capital, among others.&lt;/p&gt;\n&lt;p&gt;&amp;nbsp;&lt;/p&gt;\n&lt;h3&gt;Your Role:&lt;/h3&gt;\n&lt;p&gt;Are you ready to dive into the heart of finance and technology? As our Accountant, you&#39;ll&amp;nbsp;be at the forefront of our financial operations, ensuring accuracy, efficiency, and compliance&amp;nbsp;every step of the way. We are all about collaboration here, so team up with our internal&amp;nbsp;squads, analyze financial data and freely apply your strong analytical skills. A keen attention&amp;nbsp;to detail and profound understanding of accounting standards are integral to this role.&lt;/p&gt;\n&lt;p&gt;&amp;nbsp;&lt;/p&gt;\n&lt;h3&gt;Your responsibilities:&lt;/h3&gt;\n&lt;p&gt;&lt;br&gt;&lt;strong&gt;Month-end and Year-end Closing:&lt;/strong&gt;&lt;br&gt;● Conduct month-end and year-end closing activities with precision.&lt;br&gt;● Record journal entries and accruals accurately and in a timely manner.&lt;br&gt;● Prepare balance sheet accounts reconciliations.&lt;br&gt;● Identify and investigate any unusual or significant fluctuations in account balances&amp;nbsp;and take appropriate actions to resolve them.&lt;br&gt;● Collaborate with cross-functional teams for transaction recording and reconciliation.&lt;br&gt;● Reconcile sub-ledgers with the general ledger to ensure accuracy and&amp;nbsp;completeness&lt;br&gt;● Ensure proper classification of financial transactions and reconcile sub-ledgers.&lt;br&gt;● Maintaining the chart of accounts&lt;/p&gt;\n&lt;p&gt;&lt;br&gt;&lt;strong&gt;Financial Control and Compliance:&lt;/strong&gt;&lt;br&gt;● Document accounting policies and procedures for transparency and consistency.&lt;br&gt;● Implement and uphold robust financial control procedures.&lt;br&gt;● Monitor transactions to ensure compliance with accounting standards and regulatory&amp;nbsp;requirements.&lt;br&gt;● Identify and address control weaknesses, driving corrective actions.&lt;/p&gt;\n&lt;p&gt;&lt;br&gt;&lt;strong&gt;ERP Systems &amp;amp; Automation:&lt;/strong&gt;&lt;br&gt;● Identify opportunities for process automation to streamline operations.&lt;br&gt;● Collaborate with teams to identify and address process inefficiencies.&lt;br&gt;Personal Development:&lt;br&gt;● Take charge of your personal and professional growth.&lt;br&gt;● Set and review personal development goals aligned with career objectives.&lt;br&gt;● Stay updated on industry trends and best practices in financial accounting and&lt;br&gt;control.&lt;/p&gt;\n&lt;p&gt;&amp;nbsp;&lt;/p&gt;\n&lt;p&gt;&amp;nbsp;&lt;/p&gt;\n&lt;h3&gt;Your expertise:&lt;/h3&gt;\n&lt;p&gt;&lt;br&gt;● 5+ years of experience in accounting, financial control, or related fields.&lt;br&gt;● ACCA, CA or equivalent certificate.&lt;br&gt;● Experience in fintech, technology, or financial services sectors.&lt;br&gt;● Proficiency in month-end and year-end closing procedures.&lt;br&gt;● Strong knowledge of accounting principles and financial reporting standards (IFRS).&lt;br&gt;● Strong skills in reconciliation and Chart of Accounts maintenance.&lt;br&gt;● Knowledge of Oracle NetSuite software is a big plus.&lt;br&gt;● Experience in developing and implementing financial control processes and procedures.&lt;br&gt;● Experience with Islamic Finance and shariah-compliant products is desirable.&lt;br&gt;● Advanced proficiency in Microsoft Excel and a strive for automation.&lt;br&gt;● Excellent communication and interpersonal skills.&lt;br&gt;● Proven ability to manage multiple priorities and deadlines in a fast-paced environment&amp;nbsp;while maintaining a high level of quality and accuracy.&lt;/p&gt;\n&lt;p&gt;&amp;nbsp;&lt;/p&gt;",
+      "departments": [
+        {
+          "id": 4000623101,
+          "name": "Finance",
+          "child_ids": [
+            4031955101
+          ],
+          "parent_id": null
+        }
+      ],
+      "offices": [
+        {
+          "id": 4000278101,
+          "name": "United Arab Emirates",
+          "location": "Dubai, United Arab Emirates",
+          "child_ids": [],
+          "parent_id": null
+        }
+      ],
+      "ai_disclaimer": null,
+      "include_ai_disclaimer": false,
+      "ai_opt_out_request_url": "http://s101.recruiting.eu.greenhouse.io/ai_opt_out_request/job_post/4969403101/ai_opt_out"
+    },
+    {
+      "absolute_url": "https://job-boards.eu.greenhouse.io/tamara/jobs/5036378101",
+      "data_compliance": [
+        {
+          "type": "gdpr",
+          "requires_consent": false,
+          "requires_processing_consent": false,
+          "requires_retention_consent": false,
+          "retention_period": null,
+          "demographic_data_consent_applies": false
+        }
+      ],
+      "internal_job_id": 4550957101,
+      "location": {
+        "name": "Cairo, Egypt "
+      },
+      "metadata": [
+        {
+          "id": 15763658101,
+          "name": "Website Mapping",
+          "value": "Operations",
+          "value_type": "single_select"
+        }
+      ],
+      "id": 5036378101,
+      "updated_at": "2026-11-16T07:22:22-05:00",
+      "requisition_id": "2266",
+      "title": "Collections Advisor ",
+      "company_name": "Tamara",
+      "first_published": "2026-11-16T07:22:22-05:00",
+      "language": "en",
+      "application_deadline": null,
+      "content": "&lt;p&gt;&lt;strong&gt;About Us&lt;/strong&gt;&lt;/p&gt;\n&lt;p&gt;Tamara is a leading fintech platform in Saudi Arabia and the GCC region with a mission to help people own their dreams built on being simple, trusted, and everywhere our customers need us. Today, more than 25 million customers and over 130,000 partner merchants depend on Tamara every day for reliable financial solutions across retail, travel, education, healthcare, and beyond. Tamara is backed by Sanabil Investments, a wholly owned company of the Public Investment Fund (PIF), and SNB Capital, among others. Operating out of its headquarters in Riyadh, Saudi Arabia, with other regional and global support offices.&lt;/p&gt;\n&lt;p&gt;&lt;strong&gt;Your Role&lt;/strong&gt;&lt;/p&gt;\n&lt;p&gt;Tamara is looking for a detail-oriented and proactive &lt;strong&gt;Collections Associate&lt;/strong&gt; to join our Collections Team. In this role, you will act as a vital link for customers navigating the collection process—investigating complaints, validating information, and driving swift resolutions. This position is ideal for a person who can deep dive in customer payments information and&amp;nbsp; thrives in a fast-paced fintech environment and can transform complex escalations into clear, actionable solutions. This role is based in our Egypt office, located in New Cairo.&lt;/p&gt;\n&lt;p&gt;&lt;strong&gt;Your Responsibilities&lt;/strong&gt;&lt;/p&gt;\n&lt;ol&gt;\n&lt;li&gt;&lt;strong&gt; Escalation Management&lt;/strong&gt;&lt;/li&gt;\n&lt;/ol&gt;\n&lt;ul&gt;\n&lt;li&gt;Take full ownership of day-to-day collection escalation tickets.&lt;/li&gt;\n&lt;li&gt;Coordinate with cross-functional teams to ensure timely resolution of customer grievances.&lt;/li&gt;\n&lt;/ul&gt;\n&lt;ol&gt;\n&lt;li&gt;&lt;strong&gt; Regulatory Compliance &amp;amp; RCA&lt;/strong&gt;&lt;/li&gt;\n&lt;/ol&gt;\n&lt;ul&gt;\n&lt;li&gt;Conduct in-depth &lt;strong&gt;Root Cause Analysis (RCA)&lt;/strong&gt; for all &lt;strong&gt;regulatory and Legal escalations&lt;/strong&gt;.&lt;/li&gt;\n&lt;li&gt;Draft professional, accurate, and compliant responses on Salesfroce portal and Emails.&lt;/li&gt;\n&lt;li&gt;Identify systemic issues within the collection flow through the collection tickets and suggest process improvements to mitigate future risks.&lt;/li&gt;\n&lt;/ul&gt;\n&lt;ol&gt;\n&lt;li&gt;&lt;strong&gt; Quality &amp;amp; Operations Support&lt;/strong&gt;&lt;/li&gt;\n&lt;/ol&gt;\n&lt;ul&gt;\n&lt;li&gt;Perform daily &quot;mundane&quot; but critical ad-hoc tasks, including &lt;strong&gt;call audits&lt;/strong&gt; and transcript reviews.&lt;/li&gt;\n&lt;li&gt;Monitor chat and email interactions to ensure agents are adhering to collection guidelines and local regulations.&lt;/li&gt;\n&lt;/ul&gt;\n&lt;p&gt;&lt;strong&gt;Your Expertise&amp;nbsp;&lt;/strong&gt;&lt;/p&gt;\n&lt;ul&gt;\n&lt;li&gt;&lt;strong&gt;Experience:&lt;/strong&gt; At least &lt;strong&gt;1 year&lt;/strong&gt; of experience in a high-volume Customer Care or Collections role, specifically within &lt;strong&gt;Chat or Email processes&lt;/strong&gt;.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Bilingual Proficiency:&lt;/strong&gt; Native or professional fluency in both &lt;strong&gt;Arabic and English&lt;/strong&gt; is mandatory, as you will be handling legal documentation and communicating with diverse stakeholders.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Analytical Skills:&lt;/strong&gt; Ability to dissect a problem, find the &quot;why&quot; behind an error (RCA), and document it clearly.&lt;/li&gt;\n&lt;li&gt;&lt;strong&gt;Tech-Savvy:&lt;/strong&gt; Familiarity with CRM tools (Zendesk, Salesforce, etc.) and a high level of comfort with Excel/Google Sheets.&lt;/li&gt;\n&lt;/ul&gt;\n&lt;p&gt;&lt;strong&gt;Preferred Skills&lt;/strong&gt;&lt;/p&gt;\n&lt;ul&gt;\n&lt;li&gt;Previous experience in the &lt;strong&gt;Fintech or BNPL&lt;/strong&gt; (Buy Now, Pay Later) sector.&lt;/li&gt;\n&lt;li&gt;Basic understanding of SAMA and CBUAE regulations regarding debt collection.&lt;/li&gt;\n&lt;li&gt;A &quot;customer-first&quot; attitude even when dealing with difficult financial conversations.&lt;/li&gt;\n&lt;/ul&gt;\n&lt;p&gt;&amp;nbsp;&lt;/p&gt;",
+      "departments": [
+        {
+          "id": 4058415101,
+          "name": "Credit",
+          "child_ids": [
+            4058416101,
+            4058417101,
+            4058418101
+          ],
+          "parent_id": null
+        }
+      ],
+      "offices": [
+        {
+          "id": 4010529101,
+          "name": "Egypt",
+          "location": "Egypt ",
+          "child_ids": [],
+          "parent_id": null
+        }
+      ],
+      "ai_disclaimer": null,
+      "include_ai_disclaimer": false,
+      "ai_opt_out_request_url": "http://s101.recruiting.eu.greenhouse.io/ai_opt_out_request/job_post/5036378101/ai_opt_out"
+    }
+  ],
+  "meta": {
+    "total": 4
+  }
+}

@@ -1,0 +1,35 @@
+export type EmploymentType = "full_time" | "part_time" | "contract" | "freelance"
+
+export interface Posting {
+  /** `<vendor>:<board>:<job_id>`, the value `detail` takes. */
+  id: string
+  title: string
+  company: string | null
+  location: string | null
+  /** YYYY-MM-DD */
+  date: string | null
+  url: string
+  vendor: string
+  job_id: string
+  remote: boolean
+  employment_type: EmploymentType | null
+  /** Plain text; `search` drops it, `detail` prints it. */
+  description: string | null
+}
+
+/** One ATS vendor's public job board. The CLI talks to vendors only through this. */
+export interface Reader {
+  vendor: string
+  /** The shape `detail` accepts for this reader's board ids; a plain slug when omitted. */
+  boardPattern?: RegExp
+  /** The board slug a careers URL points at, or null when the URL is not this vendor's. */
+  detect(url: URL): string | null
+  /** Every published posting on the board, or null when the board does not exist. */
+  list(board: string): Promise<Posting[] | null>
+  /** One posting with its description. Readers whose `list` already carries descriptions omit it. */
+  detail?(board: string, jobId: string): Promise<Posting | null>
+}
+
+export function postingId(vendor: string, board: string, jobId: string): string {
+  return `${vendor}:${board}:${jobId}`
+}

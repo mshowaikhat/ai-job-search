@@ -1,0 +1,12 @@
+[
+  { "name": "Tamara", "aliases": ["تمارا"], "careers_url": "https://job-boards.eu.greenhouse.io/tamara", "sector": "fintech", "city": "riyadh" },
+  { "name": "Careem", "careers_url": "https://job-boards.greenhouse.io/careem", "city": "dubai" },
+  { "name": "Lucid", "aliases": ["Lucid Motors", "Lucid Motors Middle East"], "careers_url": "https://job-boards.greenhouse.io/lucidmotors", "sector": "automotive" },
+  { "name": "Foodics", "careers_url": "https://apply.workable.com/foodics/", "sector": "software", "city": "riyadh" },
+  { "name": "Salla", "careers_url": "https://apply.workable.com/salla/", "sector": "ecommerce" },
+  { "name": "Mozn", "careers_url": "https://apply.workable.com/mozn-ai/", "sector": "ai", "city": "riyadh" },
+  { "name": "Delivery Hero", "aliases": ["HungerStation", "هنقرستيشن"], "careers_url": "https://jobs.smartrecruiters.com/DeliveryHero", "sector": "food_delivery" },
+  { "name": "Tabby", "aliases": ["تابي"], "careers_url": "https://tabby.pinpointhq.com/", "sector": "fintech", "city": "riyadh" },
+  { "name": "stc", "aliases": ["Saudi Telecom Company", "الاتصالات السعودية"], "careers_url": "https://careers.stc.com.sa/?company=stc", "sector": "telecom", "city": "riyadh" },
+  { "name": "SAB", "aliases": ["Saudi Awwal Bank", "البنك السعودي الأول", "ساب"], "careers_url": "https://careers.sab.com/?company=saudibriti", "sector": "banking", "city": "riyadh" }
+]

@@ -1,0 +1,414 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseJSON, runCLI, runWithBoards } from "./helpers";
+
+const EXAMPLE = join(import.meta.dir, "../followed_companies.example.json");
+const TAMARA = "https://job-boards.eu.greenhouse.io/tamara";
+const FOODICS = "https://apply.workable.com/foodics/";
+const WORKDAY = "https://acme.wd3.myworkdayjobs.com/careers";
+const DELIVERY_HERO = "https://jobs.smartrecruiters.com/DeliveryHero";
+const TABBY = "https://tabby.pinpointhq.com/";
+
+const dirs: string[] = [];
+function tempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "ats-search-cli-"));
+  dirs.push(dir);
+  return dir;
+}
+afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+
+interface Output {
+  meta: { count: number; total: number; page: number; companies: { company: string; status: string; vendor?: string; count?: number }[] };
+  results: { id: string; title: string; company: string; location: string; date: string; url: string; vendor: string; job_id: string }[];
+}
+
+const errorOf = (stderr: string) => JSON.parse(stderr) as { error: string; code: string };
+
+describe("search end to end over saved board responses", () => {
+  test("reads the example companies and keeps Saudi or remote postings by default", async () => {
+    const { result, requests } = await runWithBoards(["search", "-q", "", "--companies", EXAMPLE]);
+    const out = parseJSON<Output>(result);
+    expect(result.stderr).toBe("");
+    expect(requests.sort()).toEqual([
+      "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings?limit=100&offset=0",
+      "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings?limit=100&offset=3",
+      "https://apply.workable.com/api/v1/widget/accounts/foodics?details=true",
+      "https://boards-api.greenhouse.io/v1/boards/tamara/jobs?content=true",
+      "https://careers.mobily.com.sa/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;siteNumber=CX_4002,limit=200,offset=0,sortBy=POSTING_DATES_DESC",
+      "https://careers.sab.com/search/?q=&locationsearch=&locale=en_US&startrow=0",
+      "https://careers.stc.com.sa/search/?q=&locationsearch=&locale=en_US&startrow=0",
+      "https://careers.stc.com.sa/search/?q=&locationsearch=&locale=en_US&startrow=3",
+      "https://tabby.pinpointhq.com/postings.json",
+    ]);
+    expect(out.meta.companies).toEqual([
+      { company: "Tamara", vendor: "greenhouse", board: "tamara", status: "ok", count: 4 },
+      { company: "Foodics", vendor: "workable", board: "foodics", status: "ok", count: 3 },
+      { company: "Delivery Hero", vendor: "smartrecruiters", board: "DeliveryHero", status: "ok", count: 5 },
+      { company: "Tabby", vendor: "pinpoint", board: "tabby", status: "ok", count: 3 },
+      { company: "stc", vendor: "successfactors", board: "careers.stc.com.sa/stc", status: "ok", count: 5 },
+      { company: "SAB", vendor: "successfactors", board: "careers.sab.com/saudibriti", status: "ok", count: 0 },
+      { company: "Mobily", vendor: "oracle", board: "careers.mobily.com.sa/CX_4002", status: "ok", count: 2 },
+    ] as never);
+    // Newest first, undated (Pinpoint) last; Dubai, Abu Dhabi, Cairo, Barcelona and Singapore are filtered out.
+    expect(out.results.map((r) => r.id)).toEqual([
+      "successfactors:careers.stc.com.sa/stc:857465923",
+      "successfactors:careers.stc.com.sa/stc:857466323",
+      "successfactors:careers.stc.com.sa/stc:857465523",
+      "successfactors:careers.stc.com.sa/stc:857466623",
+      "greenhouse:tamara:5047640101",
+      "smartrecruiters:DeliveryHero:744000163825005",
+      "smartrecruiters:DeliveryHero:744000163661139",
+      "successfactors:careers.stc.com.sa/stc:857464323",
+      "smartrecruiters:DeliveryHero:744000163220429",
+      "oracle:careers.mobily.com.sa/CX_4002:2113",
+      "oracle:careers.mobily.com.sa/CX_4002:2105",
+      "workable:foodics:FB74E1BE9C",
+      "workable:foodics:C479F570CF",
+      "greenhouse:tamara:4997585101",
+      "pinpoint:tabby:541833",
+      "pinpoint:tabby:574593",
+    ]);
+    expect(out.results.find((r) => r.id === "greenhouse:tamara:5047640101")).toEqual({
+      id: "greenhouse:tamara:5047640101",
+      title: "Collections Team Lead",
+      company: "Tamara",
+      location: "Riyadh",
+      date: "2026-11-26",
+      url: "https://job-boards.eu.greenhouse.io/tamara/jobs/5047640101",
+      vendor: "greenhouse",
+      job_id: "5047640101",
+      remote: false,
+      employment_type: null,
+    } as never);
+  });
+
+  test("-q keeps matching titles, --location any drops the place filter, --limit caps", async () => {
+    const { result } = await runWithBoards(["search", "-q", "accountant", "--location", "any", "--company", TAMARA, "--company", FOODICS]);
+    expect(parseJSON<Output>(result).results.map((r) => r.title)).toEqual(["Accountant-ERP", "Accountant"]);
+
+    const limited = parseJSON<Output>((await runWithBoards(["search", "--location", "any", "--company", TAMARA, "--limit", "2", "--page", "2"])).result);
+    expect(limited.meta).toMatchObject({ count: 2, total: 4, page: 2 });
+    expect(limited.results.map((r) => r.job_id)).toEqual(["4997585101", "4969403101"]);
+  });
+
+  test("--with-description keeps the text a board's list carries; without it search leaves it out", async () => {
+    type WithText = { results: { title: string; description?: string | null }[] }
+    const args = ["search", "-q", "accountant", "--location", "any", "--company", TAMARA, "--company", FOODICS]
+    const plain = parseJSON<WithText>((await runWithBoards(args)).result)
+    expect(plain.results.every((r) => !("description" in r))).toBe(true)
+    const full = parseJSON<WithText>((await runWithBoards([...args, "--with-description"])).result)
+    expect(full.results.map((r) => r.title)).toEqual(["Accountant-ERP", "Accountant"])
+    for (const r of full.results) expect(r.description?.length ?? 0).toBeGreaterThan(50)
+  });
+
+  test("a company no reader detects is reported as no_reader, not dropped", async () => {
+    const { result, requests } = await runWithBoards(["search", "--company", WORKDAY, "--company", FOODICS]);
+    const out = parseJSON<Output>(result);
+    expect(out.meta.companies[0]).toEqual({ company: WORKDAY, status: "no_reader" });
+    expect(out.meta.companies[1]).toMatchObject({ vendor: "workable", status: "ok" });
+    expect(requests).toEqual(["https://apply.workable.com/api/v1/widget/accounts/foodics?details=true"]);
+  });
+
+  test("a missing board is board_not_found and a failed one is fetch_error", async () => {
+    const missing = "https://boards-api.greenhouse.io/v1/boards/gone/jobs?content=true";
+    const { result } = await runWithBoards(
+      ["search", "--company", "https://boards.greenhouse.io/gone", "--company", FOODICS],
+      { status: { [missing]: 404 } },
+    );
+    expect(parseJSON<Output>(result).meta.companies[0]).toMatchObject({ board: "gone", status: "board_not_found" });
+
+    const failing = "https://apply.workable.com/api/v1/widget/accounts/foodics?details=true";
+    const all = await runWithBoards(["search", "--company", FOODICS], { status: { [failing]: 403 } });
+    expect(all.result.exitCode).toBe(1);
+    expect(errorOf(all.result.stderr).code).toBe("SEARCH_FAILED");
+  });
+
+  test("table output lists postings and flags problem companies", async () => {
+    const { result } = await runWithBoards(["search", "--company", TAMARA, "--company", WORKDAY, "--format", "table"]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("Collections Team Lead");
+    expect(result.stdout).toContain(`! ${WORKDAY}: no_reader`);
+  });
+
+  test("the default companies file is read from the current directory", async () => {
+    const dir = tempDir();
+    mkdirSync(join(dir, "profile"));
+    writeFileSync(join(dir, "profile/followed_companies.json"), JSON.stringify([{ name: "Foodics", careers_url: FOODICS }]));
+    const { result } = await runWithBoards(["search"], { cwd: dir });
+    expect(parseJSON<Output>(result).meta.companies).toEqual([
+      { company: "Foodics", vendor: "workable", board: "foodics", status: "ok", count: 3 },
+    ] as never);
+  });
+});
+
+describe("SmartRecruiters and Pinpoint boards end to end", () => {
+  test("SmartRecruiters is read page by page until totalFound", async () => {
+    const { result, requests } = await runWithBoards(["search", "--company", DELIVERY_HERO, "--location", "any"]);
+    const out = parseJSON<Output>(result);
+    expect(requests).toEqual([
+      "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings?limit=100&offset=0",
+      "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings?limit=100&offset=3",
+    ]);
+    expect(out.meta.companies[0]).toMatchObject({ vendor: "smartrecruiters", board: "DeliveryHero", status: "ok", count: 5 });
+    expect(out.results.map((r) => r.location)).toEqual([
+      "Barcelona, Spain",
+      "Riyadh, Saudi Arabia",
+      "Vienna, Austria (remote)",
+      "Singapore",
+      "Jeddah, Saudi Arabia",
+    ]);
+  });
+
+  test("Pinpoint keeps Riyadh and remote postings by default", async () => {
+    const { result } = await runWithBoards(["search", "--company", TABBY, "--format", "table"]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("Senior Analyst, Vendor Management");
+    expect(result.stdout).toContain("Belgrade, Remote");
+    expect(result.stdout).not.toContain("Dubai");
+  });
+
+  test("a 404 from either vendor is board_not_found", async () => {
+    const srGone = "https://api.smartrecruiters.com/v1/companies/Gone/postings?limit=100&offset=0";
+    const ppGone = "https://gone.pinpointhq.com/postings.json";
+    const { result } = await runWithBoards(
+      ["search", "--company", "https://jobs.smartrecruiters.com/Gone", "--company", "https://gone.pinpointhq.com/", "--company", TABBY],
+      { status: { [srGone]: 404, [ppGone]: 404 } },
+    );
+    expect(parseJSON<Output>(result).meta.companies.slice(0, 2)).toEqual([
+      { company: "https://jobs.smartrecruiters.com/Gone", vendor: "smartrecruiters", board: "Gone", status: "board_not_found" },
+      { company: "https://gone.pinpointhq.com/", vendor: "pinpoint", board: "gone", status: "board_not_found" },
+    ] as never);
+  });
+});
+
+describe("Lever and Ashby boards end to end", () => {
+  const LEVER = "https://jobs.lever.co/acme";
+  const ASHBY = "https://jobs.ashbyhq.com/acme";
+
+  test("both read with one request each, and the default filter keeps the Saudi and remote postings", async () => {
+    const { result, requests } = await runWithBoards(["search", "--company", LEVER, "--company", ASHBY]);
+    const out = parseJSON<Output>(result);
+    expect(requests.sort()).toEqual(["https://api.ashbyhq.com/posting-api/job-board/acme", "https://api.lever.co/v0/postings/acme?mode=json"]);
+    expect(out.meta.companies).toEqual([
+      { company: LEVER, vendor: "lever", board: "acme", status: "ok", count: 3 },
+      { company: ASHBY, vendor: "ashby", board: "acme", status: "ok", count: 3 },
+    ] as never);
+    expect(out.results.map((r) => `${r.vendor} ${r.title} | ${r.location}`)).toEqual([
+      "lever Business Developer, Commercial | Riyadh, Saudi Arabia (on-site)",
+      "ashby Business Developer Commercial | Riyadh, Saudi Arabia; Jeddah, Saudi Arabia (on-site)",
+      "lever Data Analyst | Amman, Jordan (remote)",
+      "lever Product Designer | Dubai; Jeddah (hybrid)",
+      "ashby Backend Engineer | Middle East, Jordan (remote)",
+    ]);
+  });
+
+  test("an EU Lever account reads from the EU host, and a 404 from either vendor is board_not_found", async () => {
+    const eu = await runWithBoards(["search", "--company", "https://jobs.eu.lever.co/acme", "--location", "any"]);
+    expect(eu.requests).toEqual(["https://api.eu.lever.co/v0/postings/acme?mode=json"]);
+    expect(parseJSON<Output>(eu.result).results[0].id).toBe("lever:eu/acme:0f3c2a1e-5b6d-4c7e-8f90-1a2b3c4d5e6f");
+
+    const leverGone = "https://api.lever.co/v0/postings/gone?mode=json";
+    const ashbyGone = "https://api.ashbyhq.com/posting-api/job-board/gone";
+    const { result } = await runWithBoards(
+      ["search", "--company", "https://jobs.lever.co/gone", "--company", "https://jobs.ashbyhq.com/gone", "--company", LEVER],
+      { status: { [leverGone]: 404, [ashbyGone]: 404 } },
+    );
+    expect(parseJSON<Output>(result).meta.companies.slice(0, 2)).toEqual([
+      { company: "https://jobs.lever.co/gone", vendor: "lever", board: "gone", status: "board_not_found" },
+      { company: "https://jobs.ashbyhq.com/gone", vendor: "ashby", board: "gone", status: "board_not_found" },
+    ] as never);
+  });
+
+  test("Lever detail calls the single-posting endpoint; Ashby detail finds the job on the board", async () => {
+    const lever = await runWithBoards(["detail", "lever:acme:0f3c2a1e-5b6d-4c7e-8f90-1a2b3c4d5e6f", "--format", "plain"]);
+    expect(lever.requests).toEqual(["https://api.lever.co/v0/postings/acme/0f3c2a1e-5b6d-4c7e-8f90-1a2b3c4d5e6f?mode=json"]);
+    expect(lever.result.stdout).toStartWith("Business Developer, Commercial\nRiyadh, Saudi Arabia (on-site), posted 2026-11-30\nEmployment: full_time");
+
+    const ashby = await runWithBoards(["detail", "ashby:acme:d3bc1ced-3ce4-4086-a050-555055dbb1ff"]);
+    expect(parseJSON<{ title: string; description: string }>(ashby.result)).toMatchObject({ title: "Backend Engineer", description: "Build the payments API." });
+
+    const unlisted = await runWithBoards(["detail", "ashby:acme:f0e1d2c3-b4a5-4968-8776-655443322110"]);
+    expect(errorOf(unlisted.result.stderr).code).toBe("NOT_FOUND");
+  });
+});
+
+describe("SuccessFactors career sites end to end", () => {
+  const STC = "https://careers.stc.com.sa/?company=stc";
+  const STC_PAGE1 = "https://careers.stc.com.sa/search/?q=&locationsearch=&locale=en_US&startrow=0";
+
+  test("search pages are read by startrow until the results total, the board id carries host and company", async () => {
+    const { result, requests } = await runWithBoards(["search", "--company", STC, "--format", "table", "--limit", "2"]);
+    expect(result.exitCode).toBe(0);
+    expect(requests).toEqual([STC_PAGE1, "https://careers.stc.com.sa/search/?q=&locationsearch=&locale=en_US&startrow=3"]);
+    expect(result.stdout).toContain("Media Analyst");
+    expect(result.stdout).toContain("Saudi Arabia");
+    expect(result.stdout).toContain("successfactors:careers.stc.com.sa/stc:857466323");
+    expect(result.stdout).not.toContain("Pre-Sales and Bidding Expert");
+  });
+
+  test("a 404 search page is board_not_found and a company id the site does not serve is fetch_error", async () => {
+    const gone = "https://careers.example.com/search/?q=&locationsearch=&locale=en_US&startrow=0";
+    const { result } = await runWithBoards(
+      ["search", "--company", "https://careers.example.com/?company=gone", "--company", "https://careers.stc.com.sa/?company=wrong", "--company", STC],
+      { status: { [gone]: 404 } },
+    );
+    const [missing, wrong] = parseJSON<Output>(result).meta.companies;
+    expect(missing).toEqual({ company: "https://careers.example.com/?company=gone", vendor: "successfactors", board: "careers.example.com/gone", status: "board_not_found" } as never);
+    expect(wrong).toMatchObject({ status: "fetch_error", error: 'careers.stc.com.sa serves SuccessFactors company "stc", not "wrong"; use ?company=stc' });
+  });
+
+  test("detail reads the posting page", async () => {
+    const { result, requests } = await runWithBoards(["detail", "successfactors:careers.stc.com.sa/stc:857465923", "--format", "plain"]);
+    expect(result.exitCode).toBe(0);
+    expect(requests).toEqual(["https://careers.stc.com.sa/job/-/857465923/"]);
+    expect(result.stdout).toStartWith("Media Analyst\nstc in Saudi Arabia, posted 2026-11-28\n\nJob Purpose\n");
+    expect(result.stdout).toContain("URL: https://careers.stc.com.sa/job/Media-Analyst/857465923/");
+  });
+
+  test("a job that has closed is NOT_FOUND, and a board id with a path is BAD_ID", async () => {
+    // The live site redirects a closed job to /errorpage/, which robots.txt disallows; it is not followed.
+    const closedUrl = "https://careers.stc.com.sa/job/-/999999999/";
+    const closed = await runWithBoards(["detail", "successfactors:careers.stc.com.sa/stc:999999999"], { status: { [closedUrl]: 302 } });
+    expect(closed.requests).toEqual([closedUrl]);
+    expect(closed.result.exitCode).toBe(1);
+    expect(errorOf(closed.result.stderr).code).toBe("NOT_FOUND");
+    for (const id of ["successfactors:careers.stc.com.sa/../x:1", "successfactors:careers.stc.com.sa/stc/x:1", "successfactors:careers.stc.com.sa:1"]) {
+      const bad = await runCLI(["detail", id]);
+      expect(errorOf(bad.stderr).code).toBe("BAD_ID");
+    }
+  });
+});
+
+describe("Oracle Recruiting Cloud sites end to end", () => {
+  const MOBILY = "https://careers.mobily.com.sa/hcmUI/CandidateExperience/en/sites/CX_4002";
+  const ORACLE = "https://eeho.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_45001/";
+  const list = (host: string, site: string, offset: number) =>
+    `https://${host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;siteNumber=${site},limit=200,offset=${offset},sortBy=POSTING_DATES_DESC`;
+
+  test("a site is read by offset until its total, and the default filter keeps the Saudi postings", async () => {
+    const { result, requests } = await runWithBoards(["search", "--company", ORACLE, "--company", MOBILY]);
+    const out = parseJSON<Output>(result);
+    expect(requests.sort()).toEqual([
+      list("careers.mobily.com.sa", "CX_4002", 0),
+      list("eeho.fa.us2.oraclecloud.com", "CX_45001", 0),
+      list("eeho.fa.us2.oraclecloud.com", "CX_45001", 3),
+    ]);
+    expect(out.meta.companies).toEqual([
+      { company: ORACLE, vendor: "oracle", board: "eeho.fa.us2.oraclecloud.com/CX_45001", status: "ok", count: 5 },
+      { company: MOBILY, vendor: "oracle", board: "careers.mobily.com.sa/CX_4002", status: "ok", count: 2 },
+    ] as never);
+    expect(out.results.map((r) => [r.title, r.location])).toEqual([
+      ["Account Cloud Engineer", "RIYADH, Saudi Arabia"],
+      ["COOP Trainee", "Saudi Arabia"],
+      ["Elite Program", "Riyadh, Central, Saudi Arabia"],
+    ]);
+  });
+
+  test("a 404 is board_not_found", async () => {
+    const gone = list("careers.example.com", "CX_1", 0);
+    const { result } = await runWithBoards(
+      ["search", "--company", "https://careers.example.com/hcmUI/CandidateExperience/en/sites/CX_1", "--company", MOBILY],
+      { status: { [gone]: 404 } },
+    );
+    expect(parseJSON<Output>(result).meta.companies[0]).toMatchObject({ vendor: "oracle", board: "careers.example.com/CX_1", status: "board_not_found" });
+  });
+
+  test("detail reads the details resource, and an id it does not hold is NOT_FOUND", async () => {
+    const { result, requests } = await runWithBoards(["detail", "oracle:careers.mobily.com.sa/CX_4002:2105", "--format", "plain"]);
+    expect(result.exitCode).toBe(0);
+    expect(requests).toEqual([
+      "https://careers.mobily.com.sa/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?onlyData=true&expand=secondaryLocations&finder=ById;Id=%222105%22,siteNumber=CX_4002",
+    ]);
+    expect(result.stdout).toStartWith("Elite Program\nRiyadh, Central, Saudi Arabia, posted 2026-11-10\nEmployment: full_time\n\nElite Program\n");
+    expect(result.stdout).toContain("URL: https://careers.mobily.com.sa/hcmUI/CandidateExperience/en/sites/CX_4002/job/2105");
+
+    // The live resource answers an unknown id with 200 and an empty items list.
+    const unknownUrl = "https://careers.mobily.com.sa/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?onlyData=true&expand=secondaryLocations&finder=ById;Id=%229999999%22,siteNumber=CX_4002";
+    const unknown = await runWithBoards(["detail", "oracle:careers.mobily.com.sa/CX_4002:9999999"], { status: { [unknownUrl]: 200 } });
+    expect(unknown.result.exitCode).toBe(1);
+    expect(errorOf(unknown.result.stderr).code).toBe("NOT_FOUND");
+    for (const id of ["oracle:careers.mobily.com.sa/../x:1", "oracle:careers.mobily.com.sa/opportunities:1"]) {
+      expect(errorOf((await runCLI(["detail", id])).stderr).code).toBe("BAD_ID");
+    }
+  });
+});
+
+describe("detail end to end", () => {
+  test("Greenhouse detail calls the single-job endpoint", async () => {
+    const { result, requests } = await runWithBoards(["detail", "greenhouse:tamara:5047640101"]);
+    const job = parseJSON<{ title: string; description: string }>(result);
+    expect(requests).toEqual(["https://boards-api.greenhouse.io/v1/boards/tamara/jobs/5047640101"]);
+    expect(job.title).toBe("Collections Team Lead");
+    expect(job.description).toContain("Lead and manage a team");
+  });
+
+  test("Workable detail finds the posting in the board listing", async () => {
+    const { result } = await runWithBoards(["detail", "workable:foodics:C479F570CF", "--format", "plain"]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toStartWith("Junior AI Forward Engineer, Foodics Online\nFoodics in Amman, Jordan (remote)");
+    expect(result.stdout).toContain("URL: https://apply.workable.com/foodics/j/C479F570CF/");
+  });
+
+  test("SmartRecruiters detail calls the single-posting endpoint", async () => {
+    const { result, requests } = await runWithBoards(["detail", "smartrecruiters:DeliveryHero:744000163825005", "--format", "plain"]);
+    expect(result.exitCode).toBe(0);
+    expect(requests).toEqual(["https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings/744000163825005"]);
+    expect(result.stdout).toStartWith("Marketing Communications Specialist\nDelivery Hero in Riyadh, Saudi Arabia, posted 2026-11-26");
+    expect(result.stdout).toContain("Job Description\nMarketing Communication");
+    expect(result.stdout).toContain("URL: https://jobs.smartrecruiters.com/DeliveryHero/744000163825005-marketing-communications-specialist");
+  });
+
+  test("Pinpoint detail finds the posting in the feed", async () => {
+    const { result, requests } = await runWithBoards(["detail", "pinpoint:tabby:541833"]);
+    const job = parseJSON<{ title: string; url: string; description: string }>(result);
+    expect(requests).toEqual(["https://tabby.pinpointhq.com/postings.json"]);
+    expect(job.title).toBe("Senior Analyst, Vendor Management");
+    expect(job.url).toBe("https://tabby.pinpointhq.com/en/postings/c68f0e5e-0f9d-4700-a940-68897bb4ce9c");
+  });
+
+  test("an unknown posting exits 1 with NOT_FOUND", async () => {
+    const { result } = await runWithBoards(["detail", "workable:foodics:NOPE"]);
+    expect(result.exitCode).toBe(1);
+    expect(errorOf(result.stderr).code).toBe("NOT_FOUND");
+  });
+});
+
+describe("argument errors exit 1 with a JSON error on stderr", () => {
+  const cases: [string, string[], string][] = [
+    ["a bogus flag", ["search", "--bogus", "x", "--company", TAMARA], "UNKNOWN_FLAG"],
+    ["a fractional --jobage", ["search", "--jobage", "0.5", "--company", TAMARA], "BAD_ARG"],
+    ["a bad --format", ["search", "--format", "xml", "--company", TAMARA], "BAD_ARG"],
+    ["a repeated --limit", ["search", "--limit", "1", "--limit", "2", "--company", TAMARA], "BAD_ARG"],
+    ["--company with --companies", ["search", "--company", TAMARA, "--companies", EXAMPLE], "CONFLICTING_FLAGS"],
+    ["a missing --companies file", ["search", "--companies", "nope.json"], "FILE_NOT_FOUND"],
+    ["a detail id that is not from search", ["detail", "5047640101"], "BAD_ID"],
+    ["a detail id with a path in the board", ["detail", "greenhouse:../x:1"], "BAD_ID"],
+    ["an unknown command", ["list"], "BAD_CMD"],
+  ];
+  for (const [name, args, code] of cases) {
+    test(name, async () => {
+      const result = await runCLI(args);
+      expect(result.exitCode).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(errorOf(result.stderr).code).toBe(code);
+    });
+  }
+
+  test("no companies file and no flags explains how to add one", async () => {
+    const result = await runCLI(["search", "-q", "engineer"], undefined, tempDir());
+    expect(result.exitCode).toBe(1);
+    const err = errorOf(result.stderr);
+    expect(err.code).toBe("NO_COMPANIES");
+    expect(err.error).toContain("profile/followed_companies.json");
+    expect(err.error).toContain("--company");
+  });
+
+  test("a companies file entry without careers_url is rejected", async () => {
+    const file = join(tempDir(), "c.json");
+    writeFileSync(file, JSON.stringify([{ name: "X" }]));
+    const result = await runCLI(["search", "--companies", file]);
+    expect(errorOf(result.stderr).code).toBe("BAD_COMPANIES");
+  });
+});

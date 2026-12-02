@@ -1,0 +1,1207 @@
+// The UI's server API, mounted at /api. State is read and written through the
+// existing modules only (db, companies, prefs, refresh, discovery), and every
+// change to the user's files reaches open pages over one server-sent event stream.
+import { mkdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { Hono, type Context } from "hono";
+import { streamSSE } from "hono/streaming";
+import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompany, setCareersUrl, unfollowCompany, type ListChange } from "./companies.ts";
+import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
+import {
+  addRule, getJob, IllegalTransition, inboxDetailOf, inboxGroups, inboxJobs, lastCheck, listRules, markSeen,
+  markRulesSeen, markUnseen, open, redoMerge, renameCompanyData, savedCount, scoreAttempts, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
+  textQueue, undoMerge,
+  unreviewedSkips, updateRule, waitingForText, type InboxDetail, type InboxEntry, type InboxGroups,
+  type InboxJob, type RuleChange, type SkipReason, type Store,
+} from "./db/index.ts";
+import { nameFromLink, type Method } from "./discover/ats.ts";
+import { sourceName } from "./discover/company.ts";
+import { nameDoubt, nextStep, type DiscoverStart, type Discovery } from "./discover/discover.ts";
+import { activityOf, foundBy, type Activity, type Ending, type Landed, type Stage } from "./activity.ts";
+import { followedViews, type FollowedView } from "./health.ts";
+import { learn } from "./learn.ts";
+import { liveProposer, NUDGE_AFTER, parseMatch, parsePhrase, phraseOf, RULE_STATES, type Proposer, type Rule, type RuleState } from "./less.ts";
+import { runPowerShell } from "./powershell.ts";
+import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
+import { DAY_OVERRIDES, refreshSource, type DaysOverride, type RunReport } from "./refresh.ts";
+import {
+  describeScoring, discoverCompany, findSuggestions, ladderFor, leftOutNames, planRefresh, proposeRules, RunError, score, scoringProblem, type Planned,
+  type ProposeOutcome,
+} from "./run.ts";
+import { enrichTexts, liveFetcher, type Fetcher } from "./enrich.ts";
+import { isInstalled, RUNTIMES, type Runtime } from "./scoring/runtimes.ts";
+import { install, remove, status as taskStatus, taskSpec } from "./schedule.ts";
+import { scrapeEntries, shareFound } from "./seen.ts";
+import { rankedEntries } from "./scoring/shared.ts";
+import { taskRunner, type AnyTask } from "./tasks.ts";
+import { markerPath, saveLanguage, setupState, type SetupState } from "./setup_marker.ts";
+import { applyChange, BadChange, parseChange, settingsView, updateApp, type SettingsView, type UpdateRun } from "./settings.ts";
+import { listModelsLive, type ModelOption } from "../scripts/models.ts";
+import { autoScoring, LANGS, takeRanked, type FailReason, type JobState, type Lang, type ScoringProblem } from "./scoring/score.ts";
+import { worthSuggesting } from "./suggest.ts";
+import { loadSuggestions, saveSuggestions, type CompanySuggestion, type SuggestionsFound } from "./suggestions.ts";
+import { BadTracker, TRACKER_STATUSES, type Application, type TrackerStatus } from "./tracker.ts";
+import { trackedDetail, trackedList, trackerActions, TrackRefused, type RowRef, type TrackChange, type Tracked, type TrackedDetail, type TrackerNote } from "./tracked.ts";
+import { liveTranslator, translatePosting, type TranslateOutcome, type Translator } from "./translate.ts";
+import { watchWorkspace, type Changed } from "./watch.ts";
+import type { Workspace } from "./workspace.ts";
+
+// `searches` counts the searches the source makes and has finished: one for a board, one per role and place (and
+// followed company) for LinkedIn.
+export type SourceProgress = { source: string; searches: { done: number; of: number } } & (
+  | { state: "waiting" | "running" }
+  | { state: "done"; report: RunReport }
+);
+
+// One refresh, as a snapshot: every event carries the whole run, so a page
+// that connects mid-run needs nothing earlier. `ok` is false only when every
+// source failed, or the refresh could not start.
+export type RefreshRun = {
+  id: number;
+  startedAt: string;
+  sources: SourceProgress[];
+  finished: { at: string; ok: boolean; error: string | null } | null;
+};
+
+// One AI scoring run, as a snapshot like RefreshRun. `jobs` is how many it set out to score (it grows when the user
+// asks for one more job mid-run), `read` how many of them are done either way, `scored` and `failed` the split, and
+// `states` where each job it touched is now. `remaining` is the queue left after it: "Score N more". A run stopped by
+// a limit, a timeout, a missing CLI or an unreadable answer ends as `error` with that `problem`; what it saved stays.
+// `stopping` is a run the user asked to stop: it ends after the batch in flight is saved, as `cancelled`.
+export type ScoringRun = {
+  id: number;
+  startedAt: string;
+  jobs: number;
+  read: number;
+  scored: number;
+  failed: number;
+  states: Record<string, JobState>;
+  remaining: number;
+  stopping: boolean;
+  finished:
+    | { at: string; outcome: "ok" | "cancelled"; scored: number }
+    | { at: string; outcome: "error"; problem: ScoringProblem; error: string }
+    | { at: string; outcome: "not_chosen" | "nothing" }
+    | null;
+};
+
+// Where scoring stands for every Inbox job without a score: queued in order, waiting for posting text, or failed for
+// good with its reason. `auto` is the user's choice for scoring after each check.
+export type ScoringQueue = {
+  queued: string[];
+  waitingText: string[];
+  failed: { id: string; reason: FailReason; detail: string | null }[];
+  auto: { on: boolean; perCheck: number };
+  run: ScoringRun | null;
+};
+
+export type LiveEvent =
+  | { type: "changed"; what: Changed[] }
+  | { type: "refresh"; run: RefreshRun }
+  | { type: "scoring"; run: ScoringRun }
+  | { type: "texts"; run: TextRun }
+  | { type: "activity"; activity: Activity }
+  | { type: "task"; task: Task }
+  | { type: "schedule"; schedule: ScheduleState }
+  | { type: "update"; run: UpdateRun };
+
+// Background work the page starts and follows (tasks.ts): each kind's result. A second start of the same work while
+// it runs (the same kind, and the same job, company or query) joins it.
+export type TaskResults = {
+  // Companies worth following, best first, less the ones followed since. Kept on disk: GET /suggestions reads it back.
+  suggest: SuggestionsFound;
+  // Discovery found how to read the company, and it joined the follow list.
+  follow: FollowedCompany;
+  // A followed company read from a new careers link.
+  relink: Followed;
+  // Rules proposed from the jobs the user removed.
+  propose: ProposeOutcome;
+  // A posting in the UI language.
+  translate: TranslateOutcome;
+};
+export type TaskKind = keyof TaskResults;
+export type Task = AnyTask<TaskResults>;
+// What POST /tasks takes.
+export type TaskStart =
+  | { kind: "suggest" }
+  | { kind: "follow"; query: string; name?: string }
+  | { kind: "relink"; name: string; careersUrl: string }
+  | { kind: "propose" }
+  | { kind: "translate"; id: string; lang: Lang };
+
+// The scheduled task as Task Scheduler last said, read off the request path: at start, every few minutes, and after a
+// schedule change. `installed` is null until the first answer. `saving` is true while a change is being applied to Task
+// Scheduler, and `error` says why the last one failed. `installed` is this copy's task only; `otherCopies` names the
+// folders of other copies of the app whose own tasks this copy leaves alone.
+export type ScheduleState = {
+  installed: boolean | null; nextRun: string | null; checkedAt: string | null; saving: boolean; error: string | null; otherCopies: string[];
+};
+
+export type { Effect, JobOptions, ModelOption, PreferencesView, SettingsView, UpdateRun };
+// What a save answers: the settings now in effect and, when it changed what jobs the user wants, what that did to the
+// jobs listed now.
+export type SettingsSaved = SettingsView & { effect: Effect | null };
+// The models a runtime offers for scoring, listed live from its CLI; `installed` is false when this computer lacks it.
+export type ModelList = { installed: boolean; models: ModelOption[] };
+
+export type Status = {
+  followedCompanies: number;
+  linkedin: boolean;
+  // The jobs the Inbox lists in its main and lower groups: new jobs that passed the hard filters.
+  newJobs: number;
+  // Of those, the ones the latest check found.
+  freshJobs: number;
+  // "Less of this": skips the AI has not turned into proposals yet, whether the nudge to do it is due, how many
+  // proposed rules wait for the user's answer, and how many of those the user has not seen (the dot on Preferences).
+  lessOfThis: { unreviewedSkips: number; nudge: boolean; proposed: number; unseen: number };
+  // The last check, and when a read last worked (null if none ever did).
+  lastRun: { at: string; ok: boolean; okAt: string | null } | null;
+  // When the installed scheduled task runs next (ISO 8601); null when it is not installed or not read yet.
+  nextRun: string | null;
+  schedule: ScheduleState;
+  // The running refresh, or the last one this server ran.
+  refresh: RefreshRun | null;
+  // Whether the user chose an AI to score jobs, how many Inbox jobs are queued for a score, how many wait for posting
+  // text or failed for good, and the running scoring run or the last one this server ran.
+  scoring: { chosen: boolean; waiting: number; waitingText: number; failed: number; run: ScoringRun | null };
+  // The posting-text fetch after a check, running or last run; null before the first.
+  texts: TextRun | null;
+  // The check as one progression: checking, reading postings, scoring, done (activity.ts).
+  activity: Activity;
+  // Jobs saved from the Inbox that have no application drafted yet: the bar's Tracker count. Optional for the same
+  // reason as `setup`.
+  savedJobs?: number;
+  // "needed" until /setup has finished (profile/setup.json, setup_marker.ts); the page then shows how to run it. The
+  // server always sends it; optional so screen fixtures written before it need no change.
+  setup?: SetupState;
+};
+
+// The enrich step after a refresh (enrich.ts), as a snapshot: `done` of `jobs` waiting jobs tried so far, `fetched` of
+// them with text. It starts once the check has finished, so it never holds the check up.
+export type TextRun = { startedAt: string; jobs: number; done: number; fetched: number; finished: string | null };
+
+// A job's status as the Inbox sets it: saved, skipped with at least one reason and an optional note (the reason in the
+// person's own words), or back to new. `asking` is a removal whose reason may still come (the Undo toast asks "Why?"):
+// the app learns nothing from it until that window closes, with a reason or with another status change.
+export type StatusChange =
+  | { status: "saved" | "new" }
+  | { status: "skipped"; reasons: [SkipReason, ...SkipReason[]]; note?: string; asking?: boolean };
+
+export type {
+  Activity, FailReason, InboxDetail, InboxEntry, InboxGroups, InboxJob, JobState, ScoringProblem, SkipReason,
+  TranslateOutcome,
+};
+
+export type { CompanySuggestion, SuggestionsFound };
+
+// A company on the follow list, as the Companies screen lists it: how well it is being read, and what it has for the
+// user.
+export type Followed = FollowedView;
+// `doubt`: what the site found for a name called itself, when discovery was not sure it is that company's.
+export type FollowedCompany = { name: string; careersUrl: string; added: boolean; found: Method["kind"]; doubt: string[] | null };
+// A company taken off the follow list: its entry as the file had it and its place, which POST /companies/restore
+// takes to put it back.
+export type Unfollowed = { name: string; entry: Record<string, unknown>; at: number };
+
+// `code` names an error the UI words itself; `error` is the detail for logs.
+export type ApiErrorCode = "bad_files" | "not_found" | "bad_request" | "changed" | "taken" | "busy";
+export type { Application, TrackChange, Tracked, TrackedDetail, TrackerNote };
+export type ApiErrorBody = { error: string; code: ApiErrorCode };
+
+export interface ApiDeps {
+  // `only` names the one source to run; every source when absent.
+  plan(ws: Workspace, only?: string): Planned;
+  discover(start: DiscoverStart, browser: BrowserSettings): Promise<Discovery>;
+  suggest(ws: Workspace, prefs: Preferences): Promise<CompanySuggestion[]>;
+  // Whether the scheduled task exists and when it runs next, as Windows has it. Slow (PowerShell): never on a request.
+  taskState(): Promise<{ installed: boolean; nextRun: string | null; otherCopies: string[] }>;
+  // Brings Task Scheduler in line with the schedule: `enabled` true installs or moves the task, false removes it, and
+  // absent moves it only when it is installed. A fake in tests, which must never touch Task Scheduler.
+  reschedule(ws: Workspace, schedule: Preferences["schedule"]): Promise<void>;
+  // The models a scoring runtime offers, or null when it is not installed. A fake in tests, which must never start a CLI.
+  models(runtime: Runtime): Promise<ModelOption[] | null>;
+  // Which scoring runtimes this computer has.
+  installed(): Record<Runtime, boolean>;
+  // Brings the app's own folder up to date, passing each output line, and resolves with whether it worked and whether
+  // the folder moved to a newer version. A fake in tests, which must never reach a git remote.
+  update(onLine: (line: string) => void): Promise<{ ok: boolean; changed: boolean }>;
+  // The AI scoring run after a refresh; a fake in tests, which must never pay for one.
+  score: typeof score;
+  // Proposes "Less of this" rules from skips; a fake in tests, which must never call a model.
+  propose: Proposer;
+  // Translates a posting for Job detail; a fake in tests, which must never call a model.
+  translate: Translator;
+  // Fetches one job's posting text after a refresh; a fake in tests, which must never reach a site.
+  texts(ws: Workspace, prefs: Preferences): Fetcher;
+}
+
+const SUGGESTIONS_SHOWN = 20;
+// How long the posting-text fetch after a check may run; jobs left over wait for the next check.
+const TEXT_MINUTES = 15;
+const PING_MS = 5000;
+// Asking Task Scheduler takes about a second, so it is read in the background this often, and after every change.
+const SCHEDULE_READ_MS = 5 * 60_000;
+// How long a removal's reason window stays open at most: the Undo toast's 9 s, held a while by a pointer or by typing.
+const ASKING_MS = 2 * 60_000;
+// Whether two schedules ask Task Scheduler for the same thing: they may differ only in their pause.
+const sameTask = ({ pausedUntil: _a, ...a }: Preferences["schedule"], { pausedUntil: _b, ...b }: Preferences["schedule"]) =>
+  JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+
+// This copy's ui/ folder: the scheduled task it registers starts here.
+const UI_DIR = join(import.meta.dir, "..");
+
+export const liveDeps: ApiDeps = {
+  plan: (ws, only) => planRefresh(ws, { only }),
+  discover: discoverCompany,
+  suggest: async (ws, prefs) =>
+    (await findSuggestions(ws, prefs, { roles: prefs.roles, excludeFollowed: true })).suggestions
+      .slice(0, SUGGESTIONS_SHOWN)
+      .map(({ evidence: _, ...s }) => s),
+  // No Task Scheduler (not Windows) reads as not installed.
+  // Only this copy's task counts as installed; another copy's is named in `otherCopies` and never touched.
+  async taskState() {
+    if (process.platform !== "win32") return { installed: false, nextRun: null, otherCopies: [] };
+    const s = await taskStatus(runPowerShell, UI_DIR);
+    const otherCopies = s.others.map((o) => o.folder ?? o.name);
+    return s.installed ? { installed: true, nextRun: s.nextRun, otherCopies } : { installed: false, nextRun: null, otherCopies };
+  },
+  async reschedule(ws, schedule) {
+    if (process.platform !== "win32") return;
+    if (schedule.enabled === false) {
+      await remove(runPowerShell, UI_DIR);
+      return;
+    }
+    if (schedule.enabled === undefined && !(await taskStatus(runPowerShell, UI_DIR)).installed) return;
+    const uiDir = UI_DIR;
+    const root = resolve(ws.repo) === resolve(uiDir, "..") ? undefined : ws.repo;
+    await install(runPowerShell, taskSpec(schedule, { bun: process.execPath, uiDir, root }));
+  },
+  models: listModelsLive,
+  installed: () => Object.fromEntries(RUNTIMES.map((r) => [r, isInstalled(r)])) as Record<Runtime, boolean>,
+  update: (onLine) => updateApp(onLine),
+  score,
+  propose: liveProposer(),
+  translate: liveTranslator(),
+  texts: (ws, prefs) => liveFetcher(ws.repo, ladderFor(prefs.browser)),
+};
+
+class Refused extends Error {
+  constructor(readonly code: ApiErrorCode, message: string, readonly status: 400 | 404 | 409 | 422) {
+    super(message);
+  }
+}
+
+const failure = (err: unknown) => (err instanceof Refused ? { error: err.message, code: err.code } : { error: err instanceof Error ? err.message : String(err), code: null });
+
+const isHttpUrl = (text: string) => URL.canParse(text) && /^https?:$/.test(new URL(text).protocol);
+
+// A JSON request body, or null when there is none or it is not JSON.
+const body = (c: Context): Promise<unknown> => c.req.json().catch(() => null);
+const field = (sent: unknown, key: string): string => {
+  const value = typeof sent === "object" && sent !== null ? (sent as Record<string, unknown>)[key] : undefined;
+  return typeof value === "string" ? value.trim() : "";
+};
+
+const langOf = (sent: unknown): Lang => {
+  const lang = field(sent, "lang");
+  return (LANGS as readonly string[]).includes(lang) ? (lang as Lang) : "en";
+};
+
+
+function statusChange(sent: unknown): StatusChange {
+  const status = field(sent, "status");
+  if (status === "saved" || status === "new") return { status };
+  if (status !== "skipped") throw new Refused("bad_request", 'send { "status": "saved" | "new" | "skipped" }', 400);
+  const raw = typeof sent === "object" && sent !== null ? (sent as Record<string, unknown>).reasons : undefined;
+  const reasons = Array.isArray(raw) ? raw.filter((r): r is SkipReason => (SKIP_REASONS as readonly unknown[]).includes(r)) : [];
+  if (!Array.isArray(raw) || reasons.length === 0 || reasons.length !== raw.length) {
+    throw new Refused("bad_request", `send "reasons": one or more of ${SKIP_REASONS.join(", ")}`, 400);
+  }
+  const note = field(sent, "note").slice(0, MAX_SKIP_NOTE);
+  const asking = typeof sent === "object" && sent !== null && (sent as Record<string, unknown>).asking === true;
+  return { status, reasons: reasons as [SkipReason, ...SkipReason[]], ...(note ? { note } : {}), ...(asking ? { asking } : {}) };
+}
+
+// What the Tracker adds to a row's notes, from a request body. A note shares one CSV cell with every other, so it is short.
+const MAX_TRACKER_NOTE = 300;
+function trackerNote(sent: unknown): TrackerNote {
+  const note = typeof sent === "object" && sent !== null ? (sent as Record<string, unknown>).note : undefined;
+  const kind = field(note, "kind");
+  if (kind === "followed_up") return { kind };
+  if (kind === "interview" && /^\d{4}-\d{2}-\d{2}$/.test(field(note, "on")) && !Number.isNaN(Date.parse(field(note, "on")))) return { kind, on: field(note, "on") };
+  if (kind === "note" && field(note, "text")) return { kind, text: field(note, "text").slice(0, MAX_TRACKER_NOTE) };
+  throw new Refused("bad_request", 'send "note": { kind: "note", text } | { kind: "followed_up" } | { kind: "interview", on: "YYYY-MM-DD" }', 400);
+}
+
+const RULE_CHANGE_KEYS = ["phrase", "match", "state", "enabled"];
+
+// A rule change from a request body, every field checked; unknown fields are refused.
+function ruleChange(sent: unknown): RuleChange {
+  const bad = (msg: string) => new Refused("bad_request", msg, 400);
+  if (typeof sent !== "object" || sent === null || Array.isArray(sent)) throw bad(`send an object with any of ${RULE_CHANGE_KEYS.join(", ")}`);
+  const v = sent as Record<string, unknown>;
+  const unknown = Object.keys(v).filter((k) => !RULE_CHANGE_KEYS.includes(k));
+  if (unknown.length || Object.keys(v).length === 0) throw bad(`send any of ${RULE_CHANGE_KEYS.join(", ")}`);
+  const change: RuleChange = {};
+  if ("phrase" in v) {
+    const phrase = parsePhrase(v.phrase);
+    if (phrase instanceof Error) throw bad(phrase.message);
+    change.phrase = phrase;
+  }
+  if ("match" in v) {
+    const match = parseMatch(v.match);
+    if (match instanceof Error) throw bad(match.message);
+    change.match = match;
+  }
+  if ("state" in v) {
+    if (!(RULE_STATES as readonly unknown[]).includes(v.state)) throw bad(`state must be one of ${RULE_STATES.join(", ")}`);
+    change.state = v.state as RuleState;
+  }
+  if ("enabled" in v) {
+    if (typeof v.enabled !== "boolean") throw bad("enabled must be true or false");
+    change.enabled = v.enabled;
+  }
+  return change;
+}
+
+// A task request from a body, every field checked.
+function taskStart(sent: unknown): TaskStart {
+  const kind = field(sent, "kind");
+  switch (kind) {
+    case "suggest":
+    case "propose":
+      return { kind };
+    case "follow": {
+      const query = field(sent, "query");
+      if (!query) throw new Refused("bad_request", 'send { "query": "<company name or careers link>" }', 400);
+      const name = field(sent, "name");
+      return { kind, query, ...(name ? { name } : {}) };
+    }
+    case "relink": {
+      const careersUrl = field(sent, "careersUrl");
+      const name = field(sent, "name");
+      if (!name || !isHttpUrl(careersUrl)) throw new Refused("bad_request", 'send { "name": "<a followed company>", "careersUrl": "<http(s) link>" }', 400);
+      return { kind, name, careersUrl };
+    }
+    case "translate": {
+      const lang = field(sent, "lang");
+      if (!(LANGS as readonly string[]).includes(lang)) throw new Refused("bad_request", `send { "lang": ${LANGS.map((l) => `"${l}"`).join(" | ")} }`, 400);
+      return { kind, id: field(sent, "id"), lang: lang as Lang };
+    }
+    default:
+      throw new Refused("bad_request", 'send { "kind": "suggest" | "follow" | "relink" | "propose" | "translate", ... }', 400);
+  }
+}
+
+export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
+  const listeners = new Set<(event: LiveEvent) => void>();
+  const publish = (event: LiveEvent) => {
+    for (const send of listeners) send(event);
+  };
+  // One connection for the server's life. Opening runs the schema, which
+  // writes the file; doing it per request would wake the watcher each time.
+  let store: Store | null = null;
+  const db = () => {
+    if (!store) {
+      mkdirSync(dirname(ws.db), { recursive: true });
+      store = open(ws.db, ws.repo);
+    }
+    return store;
+  };
+
+  // The store with every stored verdict brought in line with the preferences on disk, so a Settings change (or a hand
+  // edit of preferences.json) applies to the jobs already stored. A broken file leaves the verdicts as they were.
+  const judged = () => {
+    const p = loadPreferences(ws.prefs);
+    if (p.ok) syncVerdicts(db(), p.prefs);
+    return db();
+  };
+
+  const lessOfThis = (): Status["lessOfThis"] => {
+    const unreviewed = unreviewedSkips(db()).length;
+    const proposed = listRules(db()).filter((r) => r.state === "proposed");
+    return { unreviewedSkips: unreviewed, nudge: unreviewed >= NUDGE_AFTER, proposed: proposed.length, unseen: proposed.filter((r) => r.seenAt === null).length };
+  };
+
+  const prefs = () => {
+    const p = loadPreferences(ws.prefs);
+    if (!p.ok) throw new Refused("bad_files", p.errors.join("\n"), 409);
+    return p.prefs;
+  };
+  const followed = () => {
+    const c = loadCompanies(ws.companies, "followed");
+    if (!c.ok) throw new Refused("bad_files", c.errors.join("\n"), 409);
+    return c.companies;
+  };
+
+  // A check runs as one progression (activity.ts): checking the sources, reading the postings the lists left out,
+  // scoring when scoring.auto is on, then done. `stage` is where it is; `ending` how the last one ended; `cycle` what
+  // the one going has done so far.
+  let stage: Stage = "idle";
+  let ending: Ending | null = null;
+  // `since` is when the check began: a job first seen since then is one it found.
+  let cycle = { found: 0, read: 0, since: "" };
+  let texts: TextRun | null = null;
+  const activity = (): Activity =>
+    activityOf(stage, {
+      refresh, texts, scoring, ending,
+      queue: () => ({ remaining: scoringQueue(db()).length, waitingText: waitingForText(db()).length, landed: landed(ending?.found ?? 0) }),
+    });
+  // Where the jobs the last check found are now.
+  const landed = (found: number): Landed => {
+    if (found === 0) return { main: 0, lower: 0, setAside: 0, notListed: 0 };
+    const groups = inboxGroups(judged());
+    const mine = (list: readonly { firstSeen: string }[]) => list.filter((j) => j.firstSeen >= cycle.since).length;
+    const at = { main: mine(groups.main), lower: mine(groups.lower), setAside: mine(groups.setAside) };
+    return { ...at, notListed: Math.max(0, found - at.main - at.lower - at.setAside) };
+  };
+  const publishActivity = () => publish({ type: "activity", activity: activity() });
+  const setStage = (next: Stage) => {
+    stage = next;
+    publishActivity();
+  };
+  const finishCycle = (end: Omit<Ending, "at" | "found" | "read" | "stopped"> & { stopped?: boolean }) => {
+    ending = { at: new Date().toISOString(), found: cycle.found, read: cycle.read, stopped: false, ...end };
+    setStage("done");
+  };
+
+  let runs = 0;
+  let refresh: RefreshRun | null = null;
+  const update = (next: RefreshRun) => {
+    refresh = next;
+    publish({ type: "refresh", run: next });
+    if (stage === "checking") publishActivity();
+  };
+
+  let scorings = 0;
+  let scoring: ScoringRun | null = null;
+  const updateScoring = (next: ScoringRun) => {
+    scoring = next;
+    publish({ type: "scoring", run: next });
+    if (stage === "scoring") publishActivity();
+  };
+
+  const setTexts = (next: TextRun) => {
+    texts = next;
+    publish({ type: "texts", run: next });
+    if (stage === "reading") publishActivity();
+  };
+
+  // Jobs the user asked for by id while a run goes: the run takes them first in its next batch.
+  let asked: string[] = [];
+
+  // Starts scoring with the AI the user chose, or returns the run going: `ids` alone, or the queue, at most `limit`
+  // jobs of it. Summaries are written in `lang`. With no AI chosen the run ends at once as not_chosen. Scoring the user
+  // starts outside a check is a progression of its own; during a check, the check's scoring step joins it.
+  function startScoring(lang: Lang, { ids, limit }: { ids?: string[]; limit?: number } = {}): ScoringRun {
+    if (scoring && !scoring.finished) {
+      // "Score N more" while the run is stopping keeps it going.
+      if (!ids) {
+        if (scoring.stopping) updateScoring({ ...scoring, stopping: false });
+        return scoring;
+      }
+      const fresh = ids.filter((id) => !(id in scoring!.states) || scoring!.states[id] !== "scoring");
+      asked.push(...fresh);
+      updateScoring({ ...scoring, jobs: scoring.jobs + fresh.length, states: { ...scoring.states, ...Object.fromEntries(fresh.map((id) => [id, "queued" as const])) } });
+      return scoring;
+    }
+    asked = [];
+    const queued = scoringQueue(db()).length;
+    const jobs = ids ? ids.length : Math.min(queued, limit ?? queued);
+    const states = Object.fromEntries((ids ?? []).map((id) => [id, "queued" as const]));
+    updateScoring({ id: ++scorings, startedAt: new Date().toISOString(), jobs, read: 0, scored: 0, failed: 0, states, remaining: queued, stopping: false, finished: null });
+    if (stage !== "checking" && stage !== "reading") {
+      if (stage !== "scoring") cycle = { found: 0, read: 0, since: new Date().toISOString() };
+      setStage("scoring");
+    }
+    const started = scoring!;
+    const onJob = (id: string, state: JobState) => {
+      const run = scoring!;
+      const done = state === "scored" || state === "failed" || state === "waiting_text";
+      updateScoring({
+        ...run,
+        jobs: Math.max(run.jobs, run.read + (done ? 1 : 0)),
+        read: run.read + (done ? 1 : 0),
+        scored: run.scored + (state === "scored" ? 1 : 0),
+        failed: run.failed + (state === "failed" ? 1 : 0),
+        states: { ...run.states, [id]: state },
+      });
+    };
+    const take = () => asked.splice(0);
+    void (async () => {
+      const at = () => new Date().toISOString();
+      let finished: NonNullable<ScoringRun["finished"]>;
+      let remaining = scoring!.remaining;
+      try {
+        const { runtime, report } = await deps.score(db(), prefs().scoring, { lang, ids, limit, asked: take, onJob, stopped: () => scoring!.stopping });
+        for (const line of describeScoring(runtime, report)) console.log(line);
+        if (report.outcome !== "not_chosen") remaining = report.remaining;
+        finished =
+          report.outcome === "done" || report.outcome === "cancelled" ? { at: at(), outcome: report.outcome === "done" ? "ok" : "cancelled", scored: report.scored }
+          : report.outcome === "stopped" ? { at: at(), outcome: "error", problem: report.problem, error: report.error }
+          : { at: at(), outcome: report.outcome };
+      } catch (err) {
+        const error = err instanceof Error ? err.message : String(err);
+        finished = { at: at(), outcome: "error", problem: scoringProblem(error), error };
+      }
+      updateScoring({ ...scoring!, remaining, stopping: false, finished });
+      if (stage === "scoring") {
+        const failed = finished.outcome === "error" ? finished : null;
+        finishCycle({
+          ok: failed === null, error: failed?.error ?? null, scored: scoring!.scored, problem: failed?.problem ?? null, stopped: finished.outcome === "cancelled",
+        });
+      }
+    })();
+    return started;
+  }
+
+  // Starts a check, or returns the one already running. `days` widens this one check's look-back; the next check
+  // goes back to its usual window, from the last read that worked.
+  function startRefresh(only?: string, lang: Lang = "en", days?: DaysOverride): RefreshRun {
+    if (refresh && !refresh.finished) return refresh;
+    const base = { id: ++runs, startedAt: new Date().toISOString() };
+    cycle = { found: 0, read: 0, since: base.startedAt };
+    let plan: Planned;
+    try {
+      plan = deps.plan(ws, only);
+    } catch (err) {
+      const error = err instanceof RunError ? err.message : String(err);
+      update({ ...base, sources: [], finished: { at: new Date().toISOString(), ok: false, error } });
+      finishCycle({ ok: false, error, scored: 0, problem: null });
+      return refresh!;
+    }
+    update({
+      ...base,
+      sources: plan.sources.map((s) => ({ source: s.name, state: "waiting", searches: { done: 0, of: s.searches ?? 1 } })),
+      finished: null,
+    });
+    setStage("checking");
+    const started = refresh!;
+    void runAll(plan, lang, days);
+    return started;
+  }
+
+  async function runAll({ store: runStore, prefs: runPrefs, sources }: Planned, lang: Lang, days?: DaysOverride) {
+    const progress = [...refresh!.sources];
+    const set = (i: number, p: SourceProgress) => {
+      progress[i] = p;
+      update({ ...refresh!, sources: [...progress] });
+    };
+    let failed = 0;
+    let error: string | null = null;
+    try {
+      for (const [i, source] of sources.entries()) {
+        const of = source.searches ?? 1;
+        let done = 0;
+        set(i, { source: source.name, state: "running", searches: { done, of } });
+        const onSearch = () => set(i, { source: source.name, state: "running", searches: { done: (done = Math.min(of, done + 1)), of } });
+        const report = await refreshSource(runStore, source, runPrefs, { days, onSearch });
+        if (report.outcome === "error") failed++;
+        set(i, { source: source.name, state: "done", report, searches: { done: of, of } });
+      }
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    } finally {
+      runStore.db.close();
+    }
+    const ok = error === null && failed < sources.length;
+    cycle.found = foundBy(refresh!);
+    // The next step is set before the check reads as finished, so no page sees a gap between the two.
+    if (ok) stage = "reading";
+    update({ ...refresh!, finished: { at: new Date().toISOString(), ok, error: error ?? (ok ? null : "every source failed") } });
+    if (!ok) return finishCycle({ ok: false, error: error ?? "every source failed", scored: 0, problem: null });
+    // The posting texts the lists left out are fetched next, so scoring reads them.
+    await fetchTexts(runPrefs).catch((err) => console.error(`posting texts: ${err instanceof Error ? err.message : String(err)}`));
+    // What the check found is known to /scrape and /rank in the terminal too, through upstream's own writer.
+    const shared = await shareFound(ws.repo, scrapeEntries(db()));
+    if ("error" in shared && !shared.error.startsWith("no ")) console.error(`seen_jobs.json: ${shared.error}`);
+    // The rule `bun run refresh` follows: with scoring.auto on, scoring starts on its own once per check, after the
+    // posting texts are in, in the language the check was asked in, for at most scoring.perCheck jobs. A scoring run
+    // the user started during the check is this check's scoring step.
+    const auto = autoScoring(prefs().scoring);
+    if (scoring && !scoring.finished) return setStage("scoring");
+    if (auto.on && scoringQueue(db()).length > 0) {
+      setStage("scoring");
+      startScoring(lang, { limit: auto.perCheck });
+      return;
+    }
+    finishCycle({ ok: true, error: null, scored: 0, problem: null });
+  }
+
+  // Sets the step's run before anything else, so the first "reading" a page sees already counts the jobs.
+  async function fetchTexts(p: Preferences) {
+    const jobs = textQueue(db()).length;
+    setTexts({ startedAt: new Date().toISOString(), jobs, done: 0, fetched: 0, finished: jobs === 0 ? new Date().toISOString() : null });
+    if (jobs === 0) return;
+    // Each stored text changes the DB file, and the watcher tells open pages, which re-read the status and this run.
+    await enrichTexts(db(), deps.texts(ws, p), {
+      deadline: Date.now() + TEXT_MINUTES * 60_000,
+      onDone: (_job, outcome) => {
+        cycle.read += outcome.kind === "ok" ? 1 : 0;
+        setTexts({ ...texts!, done: texts!.done + 1, fetched: texts!.fetched + (outcome.kind === "ok" ? 1 : 0) });
+      },
+    });
+    setTexts({ ...texts!, finished: new Date().toISOString() });
+  }
+
+  // The scheduled task, read off the request path. A change applies the preferences on disk when it runs, and a change
+  // made while one applies runs once more after it, so the last choice always wins.
+  let schedule: ScheduleState = { installed: null, nextRun: null, checkedAt: null, saving: false, error: null, otherCopies: [] };
+  const setSchedule = (next: Partial<ScheduleState>) => {
+    schedule = { ...schedule, ...next };
+    publish({ type: "schedule", schedule });
+  };
+  const readSchedule = () =>
+    deps.taskState().then(
+      (t) => setSchedule({ ...t, checkedAt: new Date().toISOString() }),
+      (err) => setSchedule({ checkedAt: new Date().toISOString(), error: err instanceof Error ? err.message : String(err) }),
+    );
+  let applying: Promise<void> | null = null;
+  let applyAgain = false;
+  function applySchedule() {
+    if (applying) {
+      applyAgain = true;
+      return;
+    }
+    setSchedule({ saving: true });
+    applying = (async () => {
+      let error: string | null = null;
+      // A change made while the task is read back is applied too, or Task Scheduler keeps the one before it.
+      do {
+        applyAgain = false;
+        const p = loadPreferences(ws.prefs);
+        if (p.ok) error = await deps.reschedule(ws, p.prefs.schedule).then(() => null, (err) => (err instanceof Error ? err.message : String(err)));
+        if (applyAgain) continue;
+        setSchedule({ error });
+        await readSchedule();
+      } while (applyAgain);
+    })().finally(() => {
+      applying = null;
+      setSchedule({ saving: false });
+    });
+  }
+  void readSchedule();
+  const scheduleTimer = setInterval(() => void readSchedule(), SCHEDULE_READ_MS);
+  scheduleTimer.unref?.();
+
+  // A job /rank in the terminal scored, or scored again, takes that score. seen_jobs.json is read when it changes.
+  const pickUpRanked = () => {
+    try {
+      const p = loadPreferences(ws.prefs);
+      const taken = takeRanked(db(), rankedEntries(ws.repo), p.ok ? p.prefs.scoring : null);
+      if (taken.length) console.log(`${taken.length} score(s) taken from /rank's seen_jobs.json`);
+    } catch (err) {
+      console.error(`seen_jobs.json: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+  const stopWatching = watchWorkspace(ws, (what) => {
+    if (what.includes("seen")) pickUpRanked();
+    publish({ type: "changed", what });
+  });
+  const firstPickUp = setTimeout(pickUpRanked, 0);
+
+  // Long work runs as a task (tasks.ts) and the request answers at once.
+  const tasks = taskRunner<TaskResults>((task) => publish({ type: "task", task }), failure);
+
+  // The followed companies as the Companies screen lists them.
+  const views = (): Followed[] => {
+    const list = followed();
+    const store = judged();
+    const p = loadPreferences(ws.prefs);
+    return followedViews(store, list, { inbox: inboxJobs(store), linkedinByName: p.ok && p.prefs.linkedin.enabled && p.prefs.linkedin.followedCompanies });
+  };
+
+  // A company already followed is never suggested, whatever found the suggestions and whenever it was followed; nor is
+  // one the person left out since, a placeholder employer or a recruitment agency (worthSuggesting).
+  const notFollowed = (found: SuggestionsFound): SuggestionsFound => {
+    const following = followed();
+    const seed = loadCompanies(ws.seed, "seed");
+    const leftOut = leftOutNames(db(), seed.ok ? seed.companies : []);
+    return { ...found, suggestions: worthSuggesting(found.suggestions.filter((s) => !isFollowed(s, following)), leftOut) };
+  };
+
+  // The search is kept on disk as it was found, so the page shows it again after a reload or a restart.
+  const suggestWork = async (): Promise<SuggestionsFound> => {
+    followed();
+    const suggestions = await deps.suggest(ws, prefs());
+    const found = { foundAt: new Date().toISOString(), suggestions };
+    saveSuggestions(ws.suggestions, found);
+    return notFollowed(found);
+  };
+
+  // Discovery finds how to read the company, it joins the follow list, and the first check reads it the way discovery
+  // found. A name discovery cannot place is refused, since there is no careers link to follow; a link is followed
+  // either way.
+  const followWork = (query: string, name: string) => async (): Promise<FollowedCompany> => {
+    const start: DiscoverStart = isHttpUrl(query) ? { url: query } : { name: query };
+    const found = await deps.discover(start, prefs().browser);
+    const careersUrl = "url" in start ? start.url : found.method.kind === "none" ? null : found.method.url;
+    if (!careersUrl) throw new Refused("not_found", nextStep(query, found), 422);
+    const result = followCompany(ws.companies, { name: "name" in start ? start.name : name || nameFromLink(careersUrl, found.method), careersUrl });
+    if (!result.ok) throw new Refused("bad_files", result.errors.join("\n"), 409);
+    if (result.added) setCompanySource(db(), result.company.name, { startUrl: careersUrl, method: found.method, trail: found.trail });
+    return { name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: found.method.kind, doubt: nameDoubt(found.trail) };
+  };
+
+  // The company is read from the new link from the next check on, the way discovery finds it there.
+  const relinkWork = (name: string, careersUrl: string) => async (): Promise<Followed> => {
+    const found = await deps.discover({ url: careersUrl }, prefs().browser);
+    const company = changed(setCareersUrl(ws.companies, name, careersUrl), name);
+    setCompanySource(db(), company.name, { startUrl: careersUrl, method: found.method, trail: found.trail });
+    return views().find((v) => v.name === company.name)!;
+  };
+
+  const changed = (result: ListChange, name: string) => {
+    if (result.ok) return result.company;
+    if ("missing" in result) throw new Refused("not_found", `${name} is not followed`, 404);
+    throw new Refused("bad_files", result.errors.join("\n"), 409);
+  };
+
+  // Each kind of task, from its checked request: what it works on is the key that joins a second press.
+  type Start<K extends TaskKind> = Extract<TaskStart, { kind: K }>;
+  const starters = {
+    suggest: () => tasks.start("suggest", "suggest", suggestWork),
+    follow: ({ query, name }: Start<"follow">) => {
+      followed();
+      return tasks.start("follow", `follow:${query.toLowerCase()}`, followWork(query, name ?? ""), name || query);
+    },
+    relink: ({ name, careersUrl }: Start<"relink">) => tasks.start("relink", `relink:${name}`, relinkWork(name, careersUrl), name),
+    propose: () => tasks.start("propose", "propose", () => proposeRules(db(), prefs().scoring, deps.propose, prefs().roles)),
+    translate: ({ id, lang }: Start<"translate">) => {
+      const job = getJob(db(), id);
+      if (!job) throw new Refused("not_found", `no job ${id}`, 404);
+      return tasks.start("translate", `translate:${id}:${lang}`, () => translatePosting(db(), job, lang, prefs().scoring, deps.translate));
+    },
+  };
+  // The app's own proposals (learn.ts), brought up to date whenever what they are learned from has changed: a job's
+  // status (from any screen, or the CLI), the preferences, the rules or the followed companies. Read before Status and
+  // Preferences answer, so the dot and the list are never behind.
+  let learnedFrom = "";
+  // Removals whose reason may still come, by when the window opened. A page that went away leaves one open, so a window
+  // closes on its own after ASKING_MS.
+  const asking = new Map<string, number>();
+  const stillAsking = (): string[] => {
+    for (const [id, at] of asking) if (Date.now() - at > ASKING_MS) asking.delete(id);
+    return [...asking.keys()].sort();
+  };
+  const relearn = () => {
+    const p = loadPreferences(ws.prefs);
+    const c = loadCompanies(ws.companies, "followed");
+    if (!p.ok || !c.ok) return;
+    const { db: sql } = db();
+    const stamp = () => JSON.stringify([
+      sql.query<{ a: number | null; b: string | null; c: string | null }, []>(
+        `SELECT (SELECT max(id) FROM status_history) AS a, (SELECT group_concat(job_id || reason) FROM (SELECT * FROM skip_reasons ORDER BY job_id, reason)) AS b,
+           (SELECT group_concat(id || state || enabled || match) FROM less_rules) AS c`,
+      ).get(),
+      p.prefs, c.companies.map((x) => x.name), stillAsking(),
+    ]);
+    if (stamp() === learnedFrom) return;
+    learn(db(), p.prefs, c.companies, { asking: new Set(stillAsking()) });
+    learnedFrom = stamp();
+  };
+
+  const startTask = (t: TaskStart) => starters[t.kind](t as never).task as Task;
+
+  const app = new Hono();
+
+  app.onError((err, c) => {
+    if (err instanceof Refused) return c.json<ApiErrorBody>({ error: err.message, code: err.code }, err.status);
+    throw err;
+  });
+
+  // Never waits on Task Scheduler: the schedule is the last answer read in the background.
+  app.get("/status", (c) => {
+    const p = prefs();
+    const store = judged();
+    relearn();
+    const listed = inboxJobs(store);
+    return c.json<Status>({
+      followedCompanies: followed().length,
+      linkedin: p.linkedin.enabled,
+      newJobs: listed.length,
+      freshJobs: listed.filter((j) => j.fresh).length,
+      lessOfThis: lessOfThis(),
+      lastRun: lastCheck(db(), refresh && !refresh.finished ? refresh.startedAt : undefined),
+      nextRun: schedule.nextRun,
+      schedule,
+      refresh,
+      scoring: {
+        chosen: p.scoring !== null, waiting: scoringQueue(db()).length, waitingText: waitingForText(db()).length,
+        failed: scoreAttempts(db()).filter((a) => a.failed).length, run: scoring,
+      },
+      texts,
+      activity: activity(),
+      savedJobs: savedCount(db()),
+      setup: setupState(ws),
+    });
+  });
+
+  // The main and lower groups as one list, for the screens that read one list.
+  app.get("/inbox", (c) => c.json<InboxJob[]>(inboxJobs(judged())));
+
+  // The Inbox read model: main, lower matches and set aside, each set-aside job with its reason.
+  app.get("/inbox/groups", (c) => c.json<InboxGroups>(inboxGroups(judged())));
+
+  // Undoes a silent merge (a copy merged as identical, or a city grouped into one job): the job is listed on its own
+  // again and is not merged with that job again.
+  app.delete("/jobs/:id/merge", (c) => {
+    if (!undoMerge(db(), c.req.param("id"))) throw new Refused("not_found", `${c.req.param("id")} was not merged silently`, 404);
+    return c.body(null, 204);
+  });
+
+  // Body: { into: "<job id>", kind: "identical" | "places" }. Joins a job split off by the DELETE above back into the
+  // job it was merged with: the Undo of "These are different jobs".
+  app.put("/jobs/:id/merge", async (c) => {
+    const sent = await body(c);
+    const kind = field(sent, "kind");
+    if (kind !== "identical" && kind !== "places") throw new Refused("bad_request", 'send { "into": "<job id>", "kind": "identical" | "places" }', 400);
+    if (!redoMerge(db(), c.req.param("id"), field(sent, "into"), kind)) throw new Refused("not_found", `${c.req.param("id")} cannot be merged into that job`, 404);
+    return c.body(null, 204);
+  });
+
+  const inInbox = (id: string): InboxDetail => {
+    const job = inboxDetailOf(judged(), id);
+    if (!job) throw new Refused("not_found", `${id} is not in the Inbox`, 404);
+    return job;
+  };
+
+  app.get("/jobs/:id", (c) => c.json<InboxDetail>(inInbox(c.req.param("id"))));
+
+  // The job was opened. It stays seen.
+  app.post("/jobs/:id/seen", (c) => {
+    markSeen(db(), inInbox(c.req.param("id")).id);
+    return c.body(null, 204);
+  });
+
+  // "Mark as unread": the job reads as unopened again.
+  app.delete("/jobs/:id/seen", (c) => {
+    markUnseen(db(), inInbox(c.req.param("id")).id);
+    return c.body(null, 204);
+  });
+
+  // Body: a StatusChange. Saving or skipping takes the job out of the Inbox; `new` puts it back (Undo).
+  app.post("/jobs/:id/status", async (c) => {
+    const id = c.req.param("id");
+    const change = statusChange(await body(c));
+    try {
+      if (change.status === "skipped") skip(db(), id, change.reasons, change.note);
+      else setStatus(db(), id, change.status);
+      if (change.status === "skipped" && change.asking) asking.set(id, Date.now());
+      else asking.delete(id);
+    } catch (err) {
+      if (err instanceof IllegalTransition) throw new Refused("bad_request", err.message, 409);
+      if (err instanceof Error && err.message.startsWith("no job")) throw new Refused("not_found", err.message, 404);
+      throw err;
+    }
+    return c.body(null, 204);
+  });
+
+  // Body, optional: { lang: "en" | "ar", ids: ["<job id>", …] }. With ids, scores those jobs, whatever their tier, and
+  // tries again any that failed; during a run they go first in its next batch. Without ids, scores the whole queue, or
+  // joins the run going. `lang` is the language summaries are written in.
+  app.post("/score", async (c) => {
+    const sent = await body(c);
+    const raw = typeof sent === "object" && sent !== null ? (sent as Record<string, unknown>).ids : undefined;
+    if (raw !== undefined && !(Array.isArray(raw) && raw.length > 0 && raw.every((id) => typeof id === "string"))) {
+      throw new Refused("bad_request", 'send "ids" as a list of job ids', 400);
+    }
+    const ids = raw as string[] | undefined;
+    for (const id of ids ?? []) if (!getJob(db(), id)) throw new Refused("not_found", `no job ${id}`, 404);
+    return c.json<ScoringRun>(startScoring(langOf(sent), { ids }), 202);
+  });
+
+  // Asks the scoring run going to stop: it sends no further batch and ends once the batch in flight is saved. Answers
+  // the run, or 409 when none is going.
+  app.post("/score/stop", (c) => {
+    if (!scoring || scoring.finished) throw new Refused("bad_request", "no scoring run is going", 409);
+    if (!scoring.stopping) updateScoring({ ...scoring, stopping: true });
+    return c.json<ScoringRun>(scoring);
+  });
+
+  app.get("/score", (c) => {
+    const p = prefs();
+    return c.json<ScoringQueue>({
+      queued: scoringQueue(db()).map((j) => j.id),
+      waitingText: waitingForText(db()),
+      failed: scoreAttempts(db()).filter((a) => a.failed).map(({ jobId, reason, detail }) => ({ id: jobId, reason, detail })),
+      auto: autoScoring(p.scoring),
+      run: scoring,
+    });
+  });
+
+  app.get("/companies", (c) => c.json<Followed[]>(views()));
+
+  // Body, optional: { company: "<a followed company's name>", lang: "en" | "ar", days: 7 | 14 | 30 } checks that
+  // company alone; `lang` is the language of the summaries scoring writes afterwards; `days` looks that far back this
+  // once. A check already running is joined, whatever it covers.
+  app.post("/refresh", async (c) => {
+    const sent = await body(c);
+    const company = field(sent, "company");
+    if (company && !followed().some((f) => f.name === company)) throw new Refused("not_found", `${company} is not followed`, 422);
+    const days = typeof sent === "object" && sent !== null && "days" in sent ? (sent as { days: unknown }).days : undefined;
+    if (days !== undefined && !DAY_OVERRIDES.includes(days as DaysOverride)) throw new Refused("bad_request", `days must be one of ${DAY_OVERRIDES.join(", ")}`, 400);
+    return c.json<RefreshRun>(startRefresh(company ? sourceName(company) : undefined, langOf(sent), days as DaysOverride | undefined), 202);
+  });
+
+  // Background work: POST starts a task (or joins the one running on the same thing) and answers at once with it; its
+  // progress and result come as "task" events, and GET reads it.
+  app.post("/tasks", async (c) => c.json<Task>(startTask(taskStart(await body(c))), 202));
+  app.get("/tasks", (c) => c.json<Task[]>(tasks.list()));
+  app.get("/tasks/:id", (c) => {
+    const task = tasks.get(Number(c.req.param("id")));
+    if (!task) throw new Refused("not_found", `no task ${c.req.param("id")}`, 404);
+    return c.json<Task>(task);
+  });
+
+  // What the last "suggest" task found, read from disk and answered at once; null before the first search. Following
+  // a company (the "follow" task) and fixing its link (the "relink" task) are tasks only, with no route that waits.
+  app.get("/suggestions", (c) => {
+    const found = loadSuggestions(ws.suggestions);
+    return c.json<SuggestionsFound | null>(found && notFollowed(found));
+  });
+
+  // The company leaves the follow list; what was found from it, and how it is read, stay in the jobs DB. The answer
+  // is what POST /companies/restore takes to undo it. An unfollow is remembered, so the company is not suggested again;
+  // `?undo=1` takes back a follow just made instead, and leaves the company as suggestible as it was before.
+  app.delete("/companies/:name", (c) => {
+    const name = c.req.param("name");
+    const result = unfollowCompany(ws.companies, name);
+    changed(result, name);
+    if (c.req.query("undo") !== "1") setUnfollowed(db(), name);
+    const { entry, at } = result as Extract<ListChange, { ok: true }>;
+    return c.json<Unfollowed>({ name, entry, at });
+  });
+
+  // Body: { name }. The followed company is shown under that name from now on, with everything found from it. A name
+  // another followed company has is refused as `taken`, and so is a rename while a check is reading the companies.
+  app.patch("/companies/:name", async (c) => {
+    const name = c.req.param("name");
+    const to = field(await body(c), "name");
+    if (!to) throw new Refused("bad_request", 'send { "name": "<the new name>" }', 400);
+    if (refresh && !refresh.finished) throw new Refused("busy", "a check is running; rename the company when it is done", 409);
+    if (to !== name) {
+      const result = renameCompany(ws.companies, name, to);
+      if (!result.ok && "taken" in result) throw new Refused("taken", `${to} is already followed`, 409);
+      changed(result, name);
+      renameCompanyData(db(), { from: name, to }, { from: sourceName(name), to: sourceName(to) });
+    }
+    const view = views().find((v) => v.name === to);
+    if (!view) throw new Refused("not_found", `${name} is not followed`, 404);
+    return c.json<Followed>(view);
+  });
+
+  // Body: { entry, at }, as DELETE /companies/:name answered. The company is followed again where it was, as it was
+  // written; one followed again meanwhile is left as it is.
+  app.post("/companies/restore", async (c) => {
+    const sent = await body(c);
+    const { entry, at } = typeof sent === "object" && sent !== null ? (sent as Record<string, unknown>) : {};
+    if (typeof entry !== "object" || entry === null || typeof at !== "number") {
+      throw new Refused("bad_request", 'send { "entry": <the company as it was written>, "at": <its place in the list> }', 400);
+    }
+    followed();
+    const result = refollowCompany(ws.companies, entry, at);
+    if (!result.ok) throw new Refused("bad_request", result.errors.join("\n"), 400);
+    setUnfollowed(db(), result.company.name, true);
+    return c.json<Followed>(views().find((v) => v.name === result.company.name)!);
+  });
+
+  // The Tracker: jobs saved from the Inbox and every row of the tracker CSV, read fresh each time (tracked.ts). Each
+  // change answers with the item as it is now and a token that takes exactly that change back.
+  const track = trackerActions(db);
+  const tracking = <T>(work: () => T): T => {
+    try {
+      return work();
+    } catch (err) {
+      if (err instanceof BadTracker) throw new Refused("bad_files", err.message, 409);
+      if (err instanceof TrackRefused) throw new Refused(err.why === "gone" ? "not_found" : err.why === "changed" ? "changed" : "bad_request", err.message, err.why === "gone" ? 404 : err.why === "changed" ? 409 : 400);
+      if (err instanceof IllegalTransition) throw new Refused("changed", err.message, 409);
+      throw err;
+    }
+  };
+  // What every change sends along: the item as the page showed it, so one changed elsewhere since is refused.
+  const shown = (c: Context, sent: unknown): RowRef => {
+    const ref = { key: c.req.param("key")!, company: field(sent, "company"), role: field(sent, "role"), from: field(sent, "from") };
+    if (!ref.role || !ref.from) throw new Refused("bad_request", 'send { "company", "role", "from" } as the Tracker showed the item', 400);
+    return ref;
+  };
+  app.get("/tracker", (c) => c.json<Tracked[]>(tracking(() => trackedList(db()))));
+
+  app.get("/tracker/:key", (c) => {
+    const item = tracking(() => trackedDetail(db(), c.req.param("key")));
+    if (!item) throw new Refused("not_found", `${c.req.param("key")} is not tracked`, 404);
+    return c.json<TrackedDetail>(item);
+  });
+
+  // Body: { company, role, from, to }. `to` is a stage's status: "saved" (only from "drafted"), or one the CSV holds.
+  app.put("/tracker/:key", async (c) => {
+    const sent = await body(c);
+    const to = field(sent, "to") as "saved" | TrackerStatus;
+    if (to !== "saved" && !TRACKER_STATUSES.includes(to)) throw new Refused("bad_request", `"to" is saved or one of ${TRACKER_STATUSES.join(", ")}`, 400);
+    return c.json<TrackChange>(tracking(() => track.move(shown(c, sent), to)));
+  });
+
+  // Body: { company, role, from }. "Remove from Tracker": a saved job, or an application not sent yet.
+  app.delete("/tracker/:key", async (c) => {
+    const sent = await body(c);
+    return c.json<TrackChange>(tracking(() => track.remove(shown(c, sent))));
+  });
+
+  // Body: { company, role, from, note }, `note` one of { kind: "note", text }, { kind: "followed_up" },
+  // { kind: "interview", on: "YYYY-MM-DD" }. Appended to the row's notes in the CSV.
+  app.post("/tracker/:key/notes", async (c) => {
+    const sent = await body(c);
+    return c.json<TrackChange>(tracking(() => track.note(shown(c, sent), trackerNote(sent))));
+  });
+
+  // Body: { undo: "<token>" }. Takes one Tracker change back; answers with the item as it is again, if it is tracked.
+  app.post("/tracker/undo", async (c) => {
+    const token = field(await body(c), "undo");
+    return c.json<{ item: Tracked | null }>({ item: tracking(() => track.undo(token)) });
+  });
+
+  // The rules that set jobs aside: proposed first, then approved, then rejected (deleted).
+  app.get("/rules", (c) => c.json<Rule[]>(listRules(db())));
+
+  // Body: { match: { title?: [...], company?: [...], location?: [...] }, jobId?: "<the job it was made from>" }. A rule
+  // the user makes ("Fewer like this"): in use at once. The same match again returns the rule it already made, back
+  // in use.
+  app.post("/rules", async (c) => {
+    const sent = await body(c);
+    const match = parseMatch(typeof sent === "object" && sent !== null ? (sent as Record<string, unknown>).match : undefined);
+    if (match instanceof Error) throw new Refused("bad_request", match.message, 400);
+    return c.json<Rule>(addRule(db(), match, phraseOf(match), field(sent, "jobId") || null), 201);
+  });
+
+  // The Preferences screen's read model: the three groups as they are now, and each rule with the jobs it covers.
+  app.get("/preferences", (c) => {
+    judged();
+    relearn();
+    return c.json<PreferencesView>(preferencesView(db(), prefs(), listRules(db())));
+  });
+
+  // The person has seen every proposal there is now: the dot on Preferences goes.
+  app.post("/rules/seen", (c) => {
+    markRulesSeen(db());
+    return c.body(null, 204);
+  });
+
+  // The changes Preferences offers for one Inbox job, each with what it would do to the jobs listed now. `?offer=aside`
+  // or `?offer=back` asks for that kind whatever group the job is in now; without it, the kind that fits the job.
+  app.get("/preferences/job/:id", (c) => {
+    const offer = c.req.query("offer");
+    if (offer !== undefined && !(OFFERS as readonly string[]).includes(offer)) throw new Refused("bad_request", `offer must be ${OFFERS.join(" or ")}`, 400);
+    return c.json<JobOptions>(jobOptions(db(), prefs(), listRules(db()), followed(), inInbox(c.req.param("id")), offer as Offer | undefined));
+  });
+
+  // Body: any of { phrase, match, state: "proposed" | "approved" | "rejected", enabled }.
+  // Approve, edit, delete (reject), switch on or off, in one change or several.
+  app.patch("/rules/:id", async (c) => {
+    const change = ruleChange(await body(c));
+    const rule = updateRule(db(), Number(c.req.param("id")), change);
+    if (!rule) throw new Refused("not_found", `no rule ${c.req.param("id")}`, 404);
+    return c.json<Rule>(rule);
+  });
+
+  // Settings: the scoring choice, the schedule, the browser window, LinkedIn and the filters, as preferences.json has them.
+  app.get("/settings", (c) => c.json<SettingsView>(settingsView(prefs(), deps.installed())));
+
+  // Body: any of { scoring, schedule, browser, linkedin, filters } (filters may be partial). Merged into
+  // preferences.json and checked before it is written; a new schedule also moves the installed scheduled task. A filter
+  // change answers with what it did to the jobs listed now.
+  app.put("/settings", async (c) => {
+    let change;
+    try {
+      change = parseChange(await body(c));
+    } catch (err) {
+      if (err instanceof BadChange) throw new Refused("bad_request", err.message, 400);
+      throw err;
+    }
+    const before = change.filters || change.schedule ? loadPreferences(ws.prefs) : null;
+    let saved: Preferences;
+    try {
+      saved = applyChange(ws.prefs, change);
+    } catch (err) {
+      if (err instanceof BadChange || err instanceof SyntaxError) throw new Refused("bad_files", err.message, 409);
+      throw err;
+    }
+    // A filter change applies to the jobs already stored, not only to the next check's.
+    if (change.filters) syncVerdicts(db(), saved);
+    // The file is the save; Task Scheduler follows in the background, and Status.schedule says when it has.
+    // A pause is read by the scheduled run itself, so pausing or resuming leaves Task Scheduler alone.
+    if (change.schedule && !(before?.ok && sameTask(before.prefs.schedule, saved.schedule))) applySchedule();
+    const effect = before?.ok && change.filters ? effectOfSave(db(), before.prefs, saved, listRules(db())) : null;
+    return c.json<SettingsSaved>({ ...settingsView(saved, deps.installed()), effect });
+  });
+
+  // Body: { lang }. The language chosen in Settings, saved where /setup keeps it so the launcher and the scheduled
+  // check use it too. `saved` is false before setup has finished: the page keeps the choice on its own until then.
+  app.put("/language", async (c) => {
+    const lang = ((await body(c)) as { lang?: unknown } | null)?.lang;
+    if (lang !== "en" && lang !== "ar") throw new Refused("bad_request", "lang must be en or ar", 400);
+    return c.json({ saved: saveLanguage(markerPath(ws), lang) });
+  });
+
+  // The models a scoring runtime offers, listed live from its CLI.
+  app.get("/models/:runtime", async (c) => {
+    const runtime = c.req.param("runtime") as Runtime;
+    if (!RUNTIMES.includes(runtime)) throw new Refused("bad_request", `runtime must be ${RUNTIMES.join(" or ")}`, 400);
+    const models = await deps.models(runtime);
+    return c.json<ModelList>({ installed: models !== null, models: models ?? [] });
+  });
+
+  // Update: the app's folder brought up to date (settings.ts updateApp), its output streamed as "update" events.
+  // Starting while one runs joins it.
+  let updates = 0;
+  let updating: UpdateRun | null = null;
+  const setUpdate = (next: UpdateRun) => {
+    updating = next;
+    publish({ type: "update", run: next });
+  };
+  app.get("/update", (c) => c.json<UpdateRun | null>(updating));
+  app.post("/update", (c) => {
+    if (updating && !updating.finished) return c.json<UpdateRun>(updating, 202);
+    setUpdate({ id: ++updates, startedAt: new Date().toISOString(), lines: [], finished: null });
+    const lines: string[] = [];
+    void (async () => {
+      let end = { ok: false, changed: false };
+      try {
+        end = await deps.update((line) => {
+          lines.push(line);
+          setUpdate({ ...updating!, lines: [...lines] });
+        });
+      } catch (err) {
+        lines.push(err instanceof Error ? err.message : String(err));
+      }
+      setUpdate({ ...updating!, lines: [...lines], finished: { at: new Date().toISOString(), ...end } });
+    })();
+    return c.json<UpdateRun>(updating!, 202);
+  });
+
+  app.get("/events", (c) =>
+    streamSSE(c, async (stream) => {
+      const send = (event: LiveEvent) => void stream.writeSSE({ data: JSON.stringify(event) });
+      listeners.add(send);
+      stream.onAbort(() => {
+        listeners.delete(send);
+      });
+      // A comment line keeps idle proxies and Bun's idle timeout from closing the stream.
+      while (!stream.aborted) {
+        await stream.sleep(PING_MS);
+        if (!stream.aborted) await stream.write(": ping\n\n");
+      }
+      listeners.delete(send);
+    }),
+  );
+
+  return {
+    routes: app,
+    close() {
+      stopWatching();
+      clearInterval(scheduleTimer);
+      clearTimeout(firstPickUp);
+      store?.db.close();
+      store = null;
+    },
+  };
+}

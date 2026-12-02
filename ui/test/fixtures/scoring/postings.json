@@ -1,0 +1,75 @@
+[
+  {
+    "source": "fixture",
+    "url": "https://careers.example.com/testco/jobs/2001",
+    "company": "Example Testco",
+    "title": "Senior Data Analyst",
+    "location": "Riyadh, Saudi Arabia",
+    "postedAt": "2026-11-28",
+    "description": "Senior Data Analyst - Retail Analytics\n\nExample Testco runs 140 grocery and home stores across the Kingdom and is building a central analytics team in Riyadh. As a Senior Data Analyst you will own the numbers our category, pricing and supply chain teams use every week.\n\nWhat you will do\n- Build and maintain SQL models on our PostgreSQL warehouse for sales, margin and stock data.\n- Design Power BI dashboards that category managers open every morning, and retire the ones nobody uses.\n- Work with product managers on experiment design for promotions and price tests, and report the results with their uncertainty.\n- Find the cause when numbers disagree between systems, and fix it at the source with the data engineering team.\n- Present findings to the leadership team every month, in plain language, in Arabic or English.\n- Mentor two junior analysts and review their queries.\n\nWhat you bring\n- 4+ years in analytics, ideally in retail, FMCG or e-commerce.\n- Strong SQL: window functions, query plans, and modelling for reporting.\n- Python with pandas for analysis and automation.\n- A dashboard tool, Power BI preferred.\n- Clear written English; Arabic is a plus.\n- Experience with A/B testing or causal analysis is a plus.\n\nWhat we offer\n- Full time, hybrid: three days a week at our Riyadh head office.\n- Annual bonus, medical insurance for you and your family, and a learning budget.\n\nApply by 2026-12-20."
+  },
+  {
+    "source": "fixture",
+    "url": "https://careers.example.com/testco/jobs/2002",
+    "company": "Example Testco",
+    "title": "محلل بيانات أول",
+    "location": "الرياض",
+    "postedAt": "2026-11-27",
+    "description": "محلل بيانات أول\n\nتعلن شركة Example Testco عن حاجتها إلى محلل بيانات أول للانضمام إلى فريق ذكاء الأعمال في الرياض.\n\nالمهام والمسؤوليات\n- بناء لوحات معلومات تفاعلية لإدارات المبيعات والتسويق باستخدام Power BI.\n- تحليل بيانات المبيعات والعملاء باستخدام SQL وPython، واستخراج التوصيات للإدارة.\n- إعداد تقارير شهرية وربع سنوية للإدارة العليا وعرضها.\n- التحقق من جودة البيانات ومعالجة الفروقات بين الأنظمة بالتنسيق مع فريق تقنية المعلومات.\n- دعم فرق العمل في تصميم المؤشرات وقياس أثر الحملات.\n\nالمتطلبات\n- بكالوريوس في علوم الحاسب أو الإحصاء أو مجال ذي صلة.\n- خبرة لا تقل عن ثلاث سنوات في تحليل البيانات.\n- إجادة SQL وخبرة عملية في Python.\n- مهارات تواصل جيدة باللغتين العربية والإنجليزية كتابةً ومحادثةً.\n\nالمزايا\n- دوام كامل في المكتب الرئيسي بالرياض.\n- تأمين طبي وبدل سكن ومواصلات."
+  },
+  {
+    "source": "fixture",
+    "url": "https://careers.example.com/testco/jobs/2003",
+    "company": "Example Testco",
+    "title": "Machine Learning Engineer (NLP)",
+    "location": "Remote, Saudi Arabia",
+    "remote": true,
+    "postedAt": "2026-11-29",
+    "description": "Machine Learning Engineer, NLP\n\nWe are building search and support assistants that understand Gulf Arabic and English, and we need an engineer to train and ship the models behind them.\n\nResponsibilities\n- Fine-tune transformer models (encoder and decoder) for classification, retrieval and extraction in Arabic and English.\n- Build evaluation sets with our annotation team and keep a regression suite that runs on every model change.\n- Deploy models behind APIs on AWS (SageMaker, ECS) with monitoring for drift and latency.\n- Work with backend engineers to integrate models into our customer apps.\n- Write short design notes and review your colleagues' code.\n\nRequirements\n- 3+ years shipping machine learning to production.\n- PyTorch and Hugging Face Transformers.\n- Docker and one cloud provider, AWS preferred.\n- Solid Python engineering: tests, packaging, profiling.\n- Experience with Arabic text (dialects, normalisation, tokenisation) is a strong plus.\n\nThe role is fully remote within Saudi Arabia, full time, with a team week in Riyadh each quarter. We sponsor certifications and conference travel."
+  },
+  {
+    "source": "fixture",
+    "url": "https://careers.example.com/sample-bank/jobs/77",
+    "company": "Example Sample Bank",
+    "title": "DevOps Engineer",
+    "location": "Riyadh, Saudi Arabia",
+    "postedAt": "2026-11-30",
+    "description": "DevOps Engineer - Digital Banking Platform\n\nExample Sample Bank is moving its digital channels to a cloud-native platform. Join the platform team that runs the build, deploy and observability tooling for 40 product squads.\n\nKey responsibilities\n- Run and improve our Kubernetes clusters (OpenShift) across two data centres.\n- Own CI/CD pipelines in GitLab CI and Argo CD, and help squads move their services onto them.\n- Write infrastructure as code with Terraform and Ansible.\n- Run the observability stack: Prometheus, Grafana, Loki and alerting rules.\n- Take part in an on-call rotation, one week in six, and lead incident reviews.\n- Work with the security team on SAMA cyber security framework controls.\n\nRequirements\n- 3-6 years in DevOps, SRE or platform engineering.\n- Kubernetes in production, Linux, networking basics.\n- One scripting language: Python, Go or Bash.\n- Banking or regulated-industry experience is preferred.\n- Saudi nationals only, per the bank's Saudization policy for this role.\n- Fluent Arabic and English.\n\nFull time, on site at the Riyadh head office, Sunday to Thursday."
+  },
+  {
+    "source": "fixture",
+    "url": "https://careers.example.com/sample-bank/jobs/78",
+    "company": "Example Sample Bank",
+    "title": "Corporate Sales Manager",
+    "location": "Jeddah, Saudi Arabia",
+    "postedAt": "2026-11-26",
+    "description": "Corporate Sales Manager - Western Region\n\nWe are looking for a Corporate Sales Manager to grow our corporate banking book in Jeddah and the Western Region.\n\nResponsibilities\n- Prospect and win new corporate clients with annual turnover above SAR 50 million.\n- Meet quarterly targets for deposits, trade finance and cash management products.\n- Build relationships with CFOs and treasurers, with frequent client visits across the region.\n- Prepare credit proposals with the credit team and negotiate pricing.\n- Report pipeline and forecasts weekly in Salesforce.\n\nRequirements\n- 8+ years in corporate banking sales.\n- A portfolio of corporate relationships in the Western Region.\n- Strong negotiation and presentation skills.\n- Fluent Arabic and English.\n- Willing to travel within the region most weeks.\n\nBased in Jeddah. Full time. Competitive base salary with commission."
+  },
+  {
+    "source": "fixture",
+    "url": "https://jobs.example.org/sample-health/1450",
+    "company": "Example Sample Health",
+    "title": "BI Developer",
+    "location": "Riyadh, Saudi Arabia",
+    "postedAt": "2026-11-25",
+    "description": "BI Developer\n\nExample Sample Health operates 12 hospitals and 40 clinics. Our data office is hiring a BI Developer to deliver reporting for clinical operations and finance.\n\nYou will\n- Build data marts in SQL Server and Azure Synapse from our hospital information system.\n- Develop Power BI reports and paginated reports for bed occupancy, waiting times and revenue cycle.\n- Write DAX measures and keep a shared semantic model with row-level security.\n- Automate data quality checks and document every dataset in our catalogue.\n- Gather requirements from clinicians and finance users and train them on self-service reporting.\n\nYou have\n- 2-5 years as a BI developer or data analyst.\n- SQL and Power BI (DAX, Power Query) in depth.\n- Some Python or Azure Data Factory experience.\n- Healthcare data experience (HL7, FHIR) is a plus.\n- Good English; Arabic is welcome.\n\nFull time in Riyadh, hybrid two days from home. Medical cover and annual leave of 30 days."
+  },
+  {
+    "source": "fixture",
+    "url": "https://jobs.example.org/sample-logistics/backend-22",
+    "company": "Example Sample Logistics",
+    "title": "Backend Engineer (Python)",
+    "location": "Dammam, Saudi Arabia",
+    "postedAt": "2026-11-20",
+    "description": "Backend Engineer (Python)\n\nWe build the routing and tracking platform used by 3,000 delivery drivers across the Eastern Province.\n\nWhat you'll work on\n- Design and build services in Python (FastAPI) and PostgreSQL for orders, routing and driver tracking.\n- Event-driven integrations with Kafka and partner APIs.\n- Improve performance of our routing service, which plans 60,000 stops a day.\n- Write tests, review code and own your services in production.\n\nWhat we're looking for\n- 3+ years of backend development in Python.\n- PostgreSQL, REST API design, Docker.\n- Kafka or another message broker.\n- Experience with geospatial data (PostGIS) is a plus.\n\nOn site in Dammam, full time. Relocation support available for candidates moving from other cities."
+  },
+  {
+    "source": "fixture",
+    "url": "https://jobs.example.org/sample-logistics/compliance-5",
+    "company": "Example Sample Logistics",
+    "title": "Compliance Officer",
+    "location": "Riyadh, Saudi Arabia",
+    "postedAt": "2026-11-18",
+    "description": "Compliance Officer\n\nThe compliance team keeps our customs brokerage and freight business within ZATCA, customs and anti-money laundering rules.\n\nResponsibilities\n- Monitor regulatory changes from ZATCA and the customs authority and update internal policies.\n- Run AML and sanctions screening on new customers and shipments.\n- Prepare reports for regulators and the board audit committee.\n- Train staff on compliance procedures and run yearly attestations.\n- Investigate breaches and track remediation.\n\nRequirements\n- Bachelor's degree in law, finance or business.\n- 3+ years in compliance, ideally in logistics, trade or banking.\n- CAMS or ICA certification is preferred.\n- Excellent written Arabic and English.\n\nFull time, Riyadh office."
+  }
+]

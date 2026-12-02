@@ -1,0 +1,16 @@
+{
+  "aliases": [
+    { "company": "Tamara", "alias": "تمارا" },
+    { "company": "Acme Riyadh", "alias": "أكمي الرياض" }
+  ],
+  "jobs": [
+    { "id": "tamara_data-analyst", "company": "Tamara", "title": "Data Analyst", "location": "Riyadh, Saudi Arabia", "url": "https://jobs.lever.co/tamara/0f3c2a1e-5b6d-4c7e-8f90-1a2b3c4d5e6f" },
+    { "id": "company-1a2b3c_910233", "company": "تمارا", "title": "محلل بيانات", "location": "الرياض", "url": "https://www.bayt.com/ar/saudi-arabia/jobs/910233/" },
+    { "id": "tamara_backend-engineer", "company": "Tamara", "title": "Backend Engineer", "location": "Jeddah", "url": "https://jobs.lever.co/tamara/7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d" },
+    { "id": "acme-riyadh_senior-data-analyst", "company": "Acme Riyadh", "title": "Senior Data Analyst", "location": "Riyadh", "url": "https://acme.example.sa/careers/41" },
+    { "id": "acme-riyadh_data-analyst", "company": "acme riyadh", "title": "Data Analyst", "location": "Riyadh", "url": "https://acme.example.sa/careers/42" },
+    { "id": "acme-riyadh_data-engineer", "company": "Acme Riyadh", "title": "Data Engineer", "location": "Riyadh", "url": "https://acme.example.sa/careers/43" },
+    { "id": "acme-riyadh_data-analyst-li", "company": "أكمي الرياض", "title": "Data Analyst", "location": "Riyadh", "url": "https://acme.example.sa/careers/42?utm_source=linkedin#apply" },
+    { "id": "globex_data-analyst", "company": "Globex", "title": "Data Analyst", "location": "Riyadh", "url": "https://globex.example/jobs/7" }
+  ]
+}

@@ -1,0 +1,154 @@
+{
+  "data": [
+    {
+      "id": "541833",
+      "benefits": null,
+      "benefits_header": "Job Benefits",
+      "compensation": null,
+      "compensation_minimum": null,
+      "compensation_maximum": null,
+      "compensation_currency": null,
+      "compensation_frequency": null,
+      "compensation_visible": true,
+      "deadline_at": null,
+      "description": "<div><!--block-->BNPL businesses don't run on a single core system — they run on a chain of vendors: KYC providers doing identity<br>checks in milliseconds, bureau data feeding underwriting decisions, processors moving money at checkout, and<br>collections agencies chasing missed payments on our behalf. When any link in that chain fails, it isn't an internal<br>inconvenience — it's a customer who can't check out, a credit decision made on bad data, or a regulator asking why<br>a critical service went down with no warning.<br>As Vendor Risk Manager, you will own our third-party risk program end to end, from the first due diligence<br>questionnaire to the day a vendor is offboarded. You will be the person who can tell leadership, in plain terms,<br>which vendors carry the most risk and why, and you will make sure vendor failures never become customer failures.</div>",
+      "employment_type": "full_time",
+      "employment_type_text": "Full Time",
+      "key_responsibilities": "<div><!--block--><strong>Due Diligence &amp; Onboarding</strong></div><ul><li><!--block-->Run due diligence on new vendors before contracts are signed, including financial health checks, SOC 2 / ISO 27001 review, breach history, and subprocessor mapping.</li><li><!--block-->Issue a clear risk rating for every prospective vendor, with conditions attached rather than a simple pass or<br>fail, covering KYC, identity verification, fraud detection, credit bureau, payment processing, card issuing,<br>banking, and collections partners.</li><li><!--block-->Sit inside the contracting process with Legal and Procurement to secure the terms that matter: audit rights,<br>breach notification windows, data localization commitments, exit assistance clauses, and SLAs tied to real penalties.</li></ul><div><!--block--><strong>Risk Assessment &amp; Ongoing Monitoring</strong></div><ul><li><!--block-->Own vendor risk assessments across our active third-party portfolio, prioritizing critical and high-risk vendors for annual deep-dive reviews.</li><li><!--block-->Build and run tiered monitoring cadences — quarterly for critical vendors such as KYC, payment processing, and banking partners, annual for the rest — tracking control drift, subprocessor changes, and<br>adverse media.</li><li><!--block-->Maintain the concentration risk and critical-vendor register, and be ready to explain single points of failure, such as one bureau covering the majority of underwriting volume, and what the contingency plan actually<br>is.</li></ul><div><!--block--><strong>Cross-Functional Partnership</strong></div><ul><li><!--block-->Work with Product before new vendor integrations go live — you're in the room when a new checkout partner or fraud model vendor is being evaluated, not brought in after the contract is signed.<br>• Prepare vendor risk reporting for the Risk Committee and Board, translating control gaps and incident<br>trends into decisions leadership can act on.</li></ul><div><!--block--><strong>Offboarding &amp; Exit Management</strong></div><ul><li><!--block-->Manage the offboarding process for exited vendors, confirming data deletion, access revocation, and transition continuity for anything customer-facing.</li><li><!--block-->Ensure regulatory and contractual exit obligations are met and documented, particularly for vendors<br>classified as critical or important.</li></ul>",
+      "key_responsibilities_header": "Key Responsibilities",
+      "reporting_to": "",
+      "skills_knowledge_expertise": "<ul><li><!--block-->3–4 years in third-party risk management, vendor risk, or operational risk, ideally at a payments company, lender, bank, or fintech where vendor failure has direct customer or regulatory consequences.</li><li><!--block-->Working knowledge of NIST CSF, ISO 27001, SOC 2, and standardized assessment tools like SIG or<br>CAIQ — you know how to read a SOC 2 report and spot what's missing, not just file it away.</li><li><!--block-->Familiarity with the regulatory landscape vendors sit inside: consumer credit rules, data privacy obligations<br>(GDPR/CCPA depending on footprint), PCI-DSS for anything touching card data, and<br>outsourcing/operational resilience expectations for critical third parties.</li><li><!--block-->Comfort negotiating directly with vendors — you've pushed back on a processor's standard MSA, gotten a<br>fraud vendor to commit to a real SLA, and know when “our legal team will follow up” means the deal<br>needs to walk.</li><li><!--block-->Ability to translate risk findings for people who don't think in risk terms, including explaining to a<br>commercial lead why a cheaper KYC vendor isn't worth the onboarding delay it will cause six months later.</li><li><!--block-->Strong analytical skills with the ability to interpret vendor performance and control data to support<br>operational decisions.</li><li><!--block-->Excellent communication and interpersonal skills, with the ability to interact effectively across all levels of<br>the organization.</li><li><!--block-->Full professional proficiency in English required; Arabic is a plus.</li></ul><div><!--block--><strong>Nice to have:</strong></div><ul><li><!--block-->Direct BNPL or consumer credit experience — you've worked with bureau data, alternative credit scoring</li><li><!--block-->vendors, or collections agencies specifically.</li><li><!--block-->Hands-on experience with a GRC platform such as OneTrust, ProcessUnity, or Archer for assessment</li><li><!--block-->workflows and vendor inventory.</li><li><!--block-->CTPRP, CRISC, CISA, or CISM certification.</li></ul>",
+      "skills_knowledge_expertise_header": "Skills, Knowledge & Expertise",
+      "title": "Senior Analyst, Vendor Management",
+      "url": "https://tabby.pinpointhq.com/en/postings/c68f0e5e-0f9d-4700-a940-68897bb4ce9c",
+      "path": "/en/postings/c68f0e5e-0f9d-4700-a940-68897bb4ce9c",
+      "workplace_type": "onsite",
+      "workplace_type_text": "Onsite",
+      "job": {
+        "id": "546021",
+        "requisition_id": "2993",
+        "department": {
+          "id": "51056",
+          "name": "Risk Management"
+        },
+        "division": {
+          "id": "2438",
+          "name": "Risk & Credit"
+        },
+        "structure_custom_group_one": {
+          "id": "5976",
+          "name": "Tabby",
+          "title": "Brand"
+        }
+      },
+      "location": {
+        "id": "25430",
+        "city": "Riyadh",
+        "name": "KSA",
+        "postal_code": "",
+        "province": "Saudi Arabia",
+        "street_address": ""
+      }
+    },
+    {
+      "id": "574593",
+      "benefits": "<div><!--block--><strong>Locations</strong></div><div><!--block--><br>We hire candidates based within <strong>four hours of Dubai time</strong>, with remote work available in eligible locations. Depending on your circumstances, we can also discuss an individual relocation plan to our hubs in Armenia, Georgia, Serbia, Poland, and Spain.<br><br><strong>What you can expect</strong></div><ul><li><!--block-->Flexible working hours, coordinated with your team and the needs of your role.</li><li><!--block-->Autonomy and responsibility from day one.</li><li><!--block-->Opportunities to grow through the quality and impact of your work.</li><li><!--block-->Participation in our employee stock option program.</li></ul><div><!--block-->We’re committed to an inclusive, high-performing workplace where people from different backgrounds have the support to grow and achieve their goals.<br><br></div><div><!--block-->If this sounds like the right opportunity for you, we’d love to hear from you.</div><div><!--block--><br></div>",
+      "benefits_header": "Benefits",
+      "compensation": null,
+      "compensation_minimum": null,
+      "compensation_maximum": null,
+      "compensation_currency": null,
+      "compensation_frequency": null,
+      "compensation_visible": false,
+      "deadline_at": null,
+      "description": "<div><!--block-->Tabby creates financial freedom in the way people shop, earn and save by reshaping their relationship with money. Over 25 million users choose Tabby to stay in control of their spending and make the most out of their money.<br><br>The company’s flagship offering allows shoppers to split their payments online and in-store with no interest or fees. Over 70,000 global brands and small businesses, including Amazon, Noon, IKEA, and SHEIN use Tabby to accelerate growth and gain loyal customers by offering easy and flexible payments online and in stores.<br>Tabby generates over $18 billion in annual transaction volume for its partner brands and is the highest-rated, most-reviewed, largest, and fastest-growing FinTech in the GCC region.<br><br>Tabby launched in 2019 and has since raised +$1 billion in equity and debt funding from global and regional investors, and is now valued at $6,5 billion.<br><br><strong>About the role<br><br></strong>We're looking for a Senior Product Designer to join our BNPL stream and design the merchant side of Tabby's core product. You'll work on the <strong>Merchant Dashboard</strong>, across web and the mobile app, the place where merchants run their business with Tabby: manage transactions, settlements and invoices, set up in-store and integrations, and use self-service tools.<br><br>You'll join a newly formed Merchant Experience team with a lot of attention on it and a lot to build: upgrading core dashboard pages, launching new self-service products, running merchant experiments, and rethinking how Tabby works in physical stores.<br><br>We're looking for someone who thrives on complexity, turns uncertainty into clarity, owns problems end to end, and brings strong product thinking alongside strong craft.<br><br><strong>Why join</strong></div><ul><li><!--block-->Work on the merchant side of Tabby's core BNPL product, in an area that is a current company priority</li><li><!--block-->A lot to build: core page upgrades, new self-service products, experiments and a rethought in-store experience</li><li><!--block-->Real ownership in a newly formed team: shape how the product and the team work from the start</li><li><!--block-->An AI-forward team where design can iterate fast and get close to code</li><li><!--block-->A dedicated UX writer and UX researcher to work with</li></ul><div><!--block--><br><strong>A portfolio website featuring product design case studies written in English is required for consideration.</strong></div>",
+      "employment_type": "full_time",
+      "employment_type_text": "Full Time",
+      "key_responsibilities": "<ul><li><!--block-->Own merchant journeys in the Merchant Dashboard end to end, across web and mobile, from early concept through polished execution</li><li><!--block-->Upgrade core dashboard pages such as transactions, settlements and invoices, and design new self-service tools for merchants</li><li><!--block-->Design clear, data-dense interfaces that make complex financial and operational information easy to understand and act on</li><li><!--block-->Design and iterate on merchant experiments and new features with your Product Manager, and measure what works</li><li><!--block-->Help reimagine the in-store experience together with product and engineering</li><li><!--block-->Collaborate closely with Product Managers, Engineers and our UX researcher and UX writer to identify and solve key merchant problems</li><li><!--block-->Use data, merchant feedback and research insights to inform design decisions and validate hypotheses</li><li><!--block-->Partner with designers from other B2B and B2C streams to keep the experience consistent across Tabby, and contribute to the design system</li><li><!--block-->Use AI tools in your day-to-day workflow: prototyping, ideation, and moving solutions closer to code</li><li><!--block-->Present and advocate for your work to cross-functional and senior stakeholders, ensuring clarity and alignment</li></ul>",
+      "key_responsibilities_header": "What you will be doing",
+      "reporting_to": "",
+      "skills_knowledge_expertise": "<ul><li><!--block-->Proven experience designing digital products, ideally B2B, fintech, or complex data-rich tools</li><li><!--block-->Strong craft skills demonstrated through a portfolio, with excellent Figma skills</li><li><!--block-->Comfort designing across both web/dashboard and native mobile (iOS and Android)</li><li><!--block-->Strong product thinking: you understand business goals, product logic and user needs, and can explain the reasoning behind your decisions</li><li><!--block-->Ability to turn uncertainty into clarity and handle complex flows, states and edge cases</li><li><!--block-->A strong level of AI proficiency: you use AI tools on real project work to prototype, explore and move faster</li><li><!--block-->Understanding of technical constraints and the ability to collaborate effectively with engineering</li><li><!--block-->Confident in your work and strong communication skills, whether you're talking to another designer or a C-level executive</li><li><!--block-->Experience applying systems thinking and contributing to shared design systems</li><li><!--block-->Autonomy: you operate without close supervision and manage multiple priorities in a fast-paced environment</li><li><!--block-->Fluency in English</li></ul><div><!--block--><strong>Nice to have</strong></div><ul><li><!--block-->Experience in fintech or financial products</li><li><!--block-->Experience conducting UX research</li><li><!--block-->A strong base in graphic design</li><li><!--block-->Experience designing for GCC markets or Arabic/RTL interfaces</li><li><!--block-->Comfort working close to code, with interest in contributing to code through AI tools</li></ul>",
+      "skills_knowledge_expertise_header": "What you will need",
+      "title": "Senior Product Designer, BNPL Merchant Experience",
+      "url": "https://tabby.pinpointhq.com/en/postings/71c10dc9-c190-491a-8079-a23c3478e652",
+      "path": "/en/postings/71c10dc9-c190-491a-8079-a23c3478e652",
+      "workplace_type": "remote",
+      "workplace_type_text": "Fully remote",
+      "job": {
+        "id": "576544",
+        "requisition_id": "",
+        "department": {
+          "id": "32019",
+          "name": "Design"
+        },
+        "division": {
+          "id": "2549",
+          "name": "Product"
+        },
+        "structure_custom_group_one": {
+          "id": "5976",
+          "name": "Tabby",
+          "title": "Brand"
+        }
+      },
+      "location": {
+        "id": "25231",
+        "city": "Belgrade",
+        "name": "Remote",
+        "postal_code": "/",
+        "province": "/",
+        "street_address": "/"
+      }
+    },
+    {
+      "id": "603993",
+      "benefits": "<ul><li><!--block--><strong>Ownership &amp; Impact:</strong> A working environment that gives you autonomy and responsibility from day one.</li><li><!--block--><strong>Culture:</strong> Collaborative, inclusive, and driven environment where your voice matters.</li><li><!--block--><strong>Flexibility:</strong> Enjoy flexible working hours designed to optimize productivity and balance.</li><li><!--block--><strong>Growth:</strong> Participate in the company’s employee stock options program and shape your career trajectory.</li><li><!--block--><strong>Support:</strong> Comprehensive health insurance, generous PTO and a Flexible Benefits budget to meet your personal needs.</li></ul><div><!--block-->We are passionate about creating an inclusive, high-performing workplace that gives people from all backgrounds the support they need to thrive, grow, and meet their goals (whatever they may be).</div><div><!--block--><br>If this sounds exciting to you, we’d love to hear from you!</div>",
+      "benefits_header": "Benefits",
+      "compensation": null,
+      "compensation_minimum": null,
+      "compensation_maximum": null,
+      "compensation_currency": null,
+      "compensation_frequency": null,
+      "compensation_visible": false,
+      "deadline_at": null,
+      "description": "<div><!--block-->Tabby creates financial freedom in the way people shop, earn and save by reshaping their relationship with money. Over 25 million users choose Tabby to stay in control of their spending and make the most out of their money.<br><br>The company’s flagship offering allows shoppers to split their payments online and in-store with no interest or fees. Over 70,000 global brands and small businesses, including Amazon, Noon, IKEA, and SHEIN use Tabby to accelerate growth and gain loyal customers by offering easy and flexible payments online and in stores.<br>Tabby generates over $18 billion in annual transaction volume for its partner brands and is the highest-rated, most-reviewed, largest, and fastest-growing FinTech in the GCC region.<br><br>Tabby launched in 2019 and has since raised +$1 billion in equity and debt funding from global and regional investors, and is now valued at $6,5 billion.<br><br><strong>About the role</strong></div><div><!--block-->We are looking for a Senior Product Manager located (or ready for relocation) in the UAE to lead the development and growth of our P2P and local transfer products in Tabby Cash. Since our vision is to become a financial service for daily use, we need a passionate, driven individual to make sending money to friends and family a daily habit for millions of Tabby customers.<br><br>You will lead a dedicated team focused only on P2P and local transfers and work cross-functionally with engineering, design, data, marketing, legal, compliance and our banking partners to deliver a seamless and scalable experience in the UAE and KSA.</div>",
+      "employment_type": "full_time",
+      "employment_type_text": "Full Time",
+      "key_responsibilities": "<ul><li><!--block-->Own the strategy and roadmap for money moving between people inside the country: P2P between wallets, local bank transfers and instant payments.</li><li><!--block-->Launch new local payment rails and partner integrations end to end, from discovery and regulatory requirements to scale.</li><li><!--block-->Invent creative, viral social money mechanics that people love to use and share: request money, split the bill, QR, payment links and sending to people who don't have a wallet yet.</li><li><!--block-->Grow the network by turning millions of Tabby app users into active senders and recipients.</li><li><!--block-->Work closely with legal, compliance, risk and core banking teams so products meet local regulations and security standards without killing innovation, because we are about balance.</li><li><!--block-->Lead the launch of local transfers in KSA together with local partners.</li><li><!--block-->Shape how the team works together with the Team Lead: planning, rituals and a predictable delivery cadence.</li><li><!--block-->Set and track KPIs (senders, transfer frequency, recipients per user, retention) and run experiments to move them.</li><li><!--block-->Keep an ear to the ground on market trends, user behaviour and best-in-class P2P products to keep us ahead of the game.</li><li><!--block-->Plan launches with marketing and communications teams to ensure clear messaging and user adoption.</li></ul>",
+      "key_responsibilities_header": "What you will be doing",
+      "reporting_to": "",
+      "skills_knowledge_expertise": "<ul><li><!--block-->UAE residence or ready for relocation</li><li><!--block--><strong>5+ years</strong> of experience as a Product Manager with hands-on expertise in P2P payments, wallets, instant payments or mobile banking</li><li><!--block-->Proven track record of launching and growing consumer payment products with measurable results</li><li><!--block-->Experience delivering products with banks, payment rails or other regulated partners</li><li><!--block-->Resilience and ability to adapt to a rapidly changing environment</li><li><!--block-->Fluency in English</li></ul>",
+      "skills_knowledge_expertise_header": "What you will need",
+      "title": "Senior Product Manager, P2P & Local Transfers",
+      "url": "https://tabby.pinpointhq.com/en/postings/a94265b3-6585-4055-b4e6-fc81b73f2632",
+      "path": "/en/postings/a94265b3-6585-4055-b4e6-fc81b73f2632",
+      "workplace_type": "onsite",
+      "workplace_type_text": "Onsite",
+      "job": {
+        "id": "603472",
+        "requisition_id": null,
+        "department": {
+          "id": "74968",
+          "name": "B2C Debit, Product"
+        },
+        "division": {
+          "id": "2549",
+          "name": "Product"
+        },
+        "structure_custom_group_one": {
+          "id": "5976",
+          "name": "Tabby",
+          "title": "Brand"
+        }
+      },
+      "location": {
+        "id": "25429",
+        "city": "Dubai",
+        "name": "UAE",
+        "postal_code": "",
+        "province": "United Arab Emirates",
+        "street_address": ""
+      }
+    }
+  ]
+}

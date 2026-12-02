@@ -1,0 +1,277 @@
+/* Every colour, size, radius, shadow and motion value the UI uses. Components read these names only; a literal colour,
+   duration or curve anywhere else fails the lints. Two themes (neutral, linen), each light and dark, switched by
+   data-theme and data-mode on <html> (src/lib/theme.ts). scripts/contrast.ts measures the pairs below. */
+
+html[data-theme="neutral"][data-mode="light"] {
+  --bg: oklch(0.99 0 0);
+  --card: #ffffff;
+  --popover: #ffffff;
+  --fg: #000000;
+  --fg-2: rgb(0 0 0 / 0.8);
+  --muted: oklch(0.44 0 0);
+  --faint: oklch(0.6 0 0);
+  --line: rgb(0 0 0 / 0.09);
+  --line-strong: rgb(0 0 0 / 0.2);
+  --edge: rgb(0 0 0 / 0.46);
+  --fill: rgb(0 0 0 / 0.045);
+  --fill-2: rgb(0 0 0 / 0.075);
+  --primary: #000000;
+  --on-primary: #ffffff;
+  --accent: oklch(0.55 0.22 264.53);
+  --accent-text: oklch(0.55 0.22 264.53);
+  --danger: oklch(0.5 0.19 23.03);
+  --fit-strong: oklch(0.58 0.15 150);
+  --fit-good: oklch(0.57 0.085 160);
+  --fit-moderate: oklch(0.53 0.1 290);
+  --fit-strong-on-primary: oklch(0.78 0.16 152);
+  --fit-good-on-primary: oklch(0.78 0.09 160);
+  --fit-moderate-on-primary: oklch(0.8 0.1 290);
+  --fill-on-primary: rgb(255 255 255 / 0.16);
+  --scroll-thumb: rgb(0 0 0 / 0.22);
+  --scroll-thumb-hover: rgb(0 0 0 / 0.4);
+  --scrim: rgb(0 0 0 / 0.28);
+  --shadow-panel: 0 1px 2px rgb(0 0 0 / 0.04), 0 10px 28px -14px rgb(0 0 0 / 0.14);
+  --shadow-pop: 0 1px 2px rgb(0 0 0 / 0.05), 0 14px 36px -12px rgb(0 0 0 / 0.2);
+  color-scheme: light;
+}
+
+html[data-theme="neutral"][data-mode="dark"] {
+  --bg: #000000;
+  --card: oklch(0.14 0 0);
+  --popover: oklch(0.18 0 0);
+  --fg: #ffffff;
+  --fg-2: rgb(255 255 255 / 0.82);
+  --muted: oklch(0.72 0 0);
+  --faint: oklch(0.56 0 0);
+  --line: rgb(255 255 255 / 0.12);
+  --line-strong: rgb(255 255 255 / 0.24);
+  --edge: rgb(255 255 255 / 0.38);
+  --fill: rgb(255 255 255 / 0.07);
+  --fill-2: rgb(255 255 255 / 0.11);
+  --primary: #ededed;
+  --on-primary: #000000;
+  --accent: oklch(0.68 0.17 258);
+  --accent-text: oklch(0.68 0.17 258);
+  --danger: oklch(0.72 0.18 23.91);
+  --fit-strong: oklch(0.76 0.16 152);
+  --fit-good: oklch(0.74 0.09 160);
+  --fit-moderate: oklch(0.72 0.1 290);
+  --fit-strong-on-primary: oklch(0.5 0.14 150);
+  --fit-good-on-primary: oklch(0.5 0.085 160);
+  --fit-moderate-on-primary: oklch(0.42 0.1 290);
+  --fill-on-primary: rgb(0 0 0 / 0.1);
+  --scroll-thumb: rgb(255 255 255 / 0.24);
+  --scroll-thumb-hover: rgb(255 255 255 / 0.42);
+  --scrim: rgb(0 0 0 / 0.6);
+  --shadow-panel: 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 32px -10px rgb(0 0 0 / 0.6);
+  --shadow-pop: inset 0 1px 0 rgb(255 255 255 / 0.04), 0 16px 40px -12px rgb(0 0 0 / 0.7);
+  color-scheme: dark;
+}
+
+html[data-theme="linen"][data-mode="light"] {
+  --bg: #e9e4d8;
+  --card: #f4efe4;
+  --popover: #f8f4ea;
+  --fg: #1e1e1e;
+  --fg-2: rgb(30 30 30 / 0.84);
+  --muted: #57534b;
+  --faint: #7d786d;
+  --line: #d2cbbb;
+  --line-strong: #ada592;
+  --edge: rgb(46 42 30 / 0.56);
+  --fill: rgb(46 42 30 / 0.06);
+  --fill-2: rgb(46 42 30 / 0.1);
+  --primary: #2e2e2e;
+  --on-primary: #e6e4d7;
+  --accent: #c8452a;
+  --accent-text: #a3371c;
+  --danger: #b3261e;
+  --fit-strong: oklch(0.53 0.12 145);
+  --fit-good: oklch(0.53 0.07 155);
+  --fit-moderate: oklch(0.5 0.1 290);
+  --fit-strong-on-primary: oklch(0.78 0.13 146);
+  --fit-good-on-primary: oklch(0.78 0.075 155);
+  --fit-moderate-on-primary: oklch(0.8 0.1 290);
+  --fill-on-primary: rgb(230 228 215 / 0.16);
+  --scroll-thumb: rgb(46 42 30 / 0.26);
+  --scroll-thumb-hover: rgb(46 42 30 / 0.44);
+  --scrim: rgb(40 34 20 / 0.3);
+  --shadow-panel: 0 1px 2px rgb(60 50 30 / 0.05), 0 10px 26px -14px rgb(60 50 30 / 0.22);
+  --shadow-pop: 0 1px 2px rgb(60 50 30 / 0.06), 0 14px 34px -12px rgb(60 50 30 / 0.3);
+  color-scheme: light;
+}
+
+html[data-theme="linen"][data-mode="dark"] {
+  --bg: #141414;
+  --card: #1c1c1c;
+  --popover: #232323;
+  --fg: #e8e3da;
+  --fg-2: rgb(232 227 218 / 0.84);
+  --muted: #a39e96;
+  --faint: #77736c;
+  --line: #2c2c2c;
+  --line-strong: #474543;
+  --edge: rgb(232 227 218 / 0.42);
+  --fill: rgb(232 227 218 / 0.06);
+  --fill-2: rgb(232 227 218 / 0.1);
+  --primary: #d1cfc0;
+  --on-primary: #262626;
+  --accent: #f26a4b;
+  --accent-text: #f26a4b;
+  --danger: #f0776b;
+  --fit-strong: oklch(0.75 0.12 146);
+  --fit-good: oklch(0.73 0.07 155);
+  --fit-moderate: oklch(0.71 0.1 290);
+  --fit-strong-on-primary: oklch(0.46 0.11 145);
+  --fit-good-on-primary: oklch(0.46 0.07 155);
+  --fit-moderate-on-primary: oklch(0.38 0.1 290);
+  --fill-on-primary: rgb(38 38 38 / 0.12);
+  --scroll-thumb: rgb(232 227 218 / 0.22);
+  --scroll-thumb-hover: rgb(232 227 218 / 0.4);
+  --scrim: rgb(0 0 0 / 0.6);
+  --shadow-panel: 0 1px 2px rgb(0 0 0 / 0.3), 0 14px 30px -12px rgb(0 0 0 / 0.6);
+  --shadow-pop: inset 0 1px 0 rgb(255 255 255 / 0.04), 0 16px 40px -12px rgb(0 0 0 / 0.7);
+  color-scheme: dark;
+}
+
+html {
+  /* Direction: transforms multiply x by --dir. Arabic text is set 7% larger (--fs) on a taller line. */
+  --dir: 1;
+  --fs: 1;
+  --leading: 1.5;
+
+  /* The frame every screen shares: the bar, then panels inside equal margins. */
+  --bar-h: 56px;
+  --frame-pad: 20px;
+  --frame-gap: 16px;
+  --frame-top: 2px;
+  --bar-pad: 40px;
+  --panel-pad: 40px;
+  --row-inset: 20px;
+
+  /* Type: hierarchy comes from size and tracking, never from bold. Weights are 400 and 500 only. */
+  --text-label: calc(12.5px * var(--fs));
+  --text-meta: calc(13px * var(--fs));
+  --text-small: calc(13.5px * var(--fs));
+  --text-ui: calc(14px * var(--fs));
+  --text-reason: calc(14.5px * var(--fs));
+  --text-body: calc(15px * var(--fs));
+  --text-prose: calc(16px * var(--fs));
+  --text-lead: calc(17px * var(--fs));
+  --text-heading: calc(22px * var(--fs));
+  --text-head: calc(30px * var(--fs));
+  --text-title-long: calc(36px * var(--fs));
+  --text-title: calc(46px * var(--fs));
+  --text-score: calc(60px * var(--fs));
+  --track-tight: -0.05em;
+  --track-title: -0.045em;
+  --track-heading: -0.025em;
+  --track-ui: -0.01em;
+  --gap-section: 36px;
+
+  --radius-small: 4px;
+  --radius-control: 6px;
+  --radius-panel: 8px;
+  --radius-full: 999px;
+
+  --control-h: 36px;
+  --control-h-small: 32px;
+
+  /* Motion: enter and exit on ease-out, things that travel on ease-in-out, colour on plain ease. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-hover: ease;
+  --ease-steady: linear;
+  --dur-press: 120ms;
+  --dur-fast: 150ms;
+  --dur-base: 200ms;
+  --dur-slide: 260ms;
+  --dur-slow: 280ms;
+  --dur-sweep: 1500ms;
+  --dur-bump: 900ms;
+  --dur-spin: 900ms;
+  --dur-pulse: 1600ms;
+  --dur-art: 500ms;
+  --stagger: 32ms;
+  --press-scale: 0.97;
+  --press-scale-icon: 0.94;
+  --pop-scale: 0.96;
+  --pop-scale-dialog: 0.97;
+  --shift: 6px;
+}
+
+html[dir="rtl"] {
+  --dir: -1;
+}
+
+html[lang="ar"] {
+  --fs: 1.07;
+  --leading: 1.7;
+}
+
+/* A laptop window: the display sizes step down so the job title and score do not crowd the pane. */
+@media (width <= 1440px), (height <= 820px) {
+  html {
+    --text-title: calc(38px * var(--fs));
+    --text-title-long: calc(30px * var(--fs));
+    --text-score: calc(48px * var(--fs));
+    --text-head: calc(26px * var(--fs));
+    --gap-section: 28px;
+    --panel-pad: 32px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    --shift: 0px;
+    --press-scale: 1;
+    --press-scale-icon: 1;
+    --pop-scale: 1;
+    --pop-scale-dialog: 1;
+    --dur-slide: 150ms;
+    --dur-slow: 150ms;
+    --dur-art: 1ms;
+    --stagger: 0ms;
+  }
+}
+
+/* The role names as Tailwind utilities: bg-card, text-muted, border-line, rounded-panel, shadow-panel. Tailwind's own
+   palette is switched off, so only these exist. */
+@theme inline {
+  --color-*: initial;
+  --color-bg: var(--bg);
+  --color-card: var(--card);
+  --color-popover: var(--popover);
+  --color-fg: var(--fg);
+  --color-fg-2: var(--fg-2);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fill: var(--fill);
+  --color-fill-2: var(--fill-2);
+  --color-primary: var(--primary);
+  --color-on-primary: var(--on-primary);
+  --color-accent: var(--accent);
+  --color-accent-text: var(--accent-text);
+  --color-danger: var(--danger);
+  --radius-*: initial;
+  --radius-small: 4px;
+  --radius-control: 6px;
+  --radius-panel: 8px;
+  --radius-full: 999px;
+  --shadow-*: initial;
+  --shadow-panel: var(--shadow-panel);
+  --shadow-pop: var(--shadow-pop);
+  --font-sans: "Geist", "IBM Plex Sans Arabic", system-ui, sans-serif;
+  --text-label: var(--text-label);
+  --text-meta: var(--text-meta);
+  --text-small: var(--text-small);
+  --text-ui: var(--text-ui);
+  --text-body: var(--text-body);
+  --text-prose: var(--text-prose);
+  --text-heading: var(--text-heading);
+  --text-head: var(--text-head);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+}

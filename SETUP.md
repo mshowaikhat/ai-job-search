@@ -196,7 +196,7 @@ Or manually: fork on GitHub, then clone your fork.
 > identically either way.
 
 ## 3. Add job portals and install their CLI dependencies
-AI Job Search ships no job-board CLIs. Portal skills live in [community-portals](https://github.com/ai-job-search-dev/community-portals), one folder per board under `portals/<country>/` (LinkedIn and multi-market boards under `portals/global/`). For each board you want, ask your agent, swapping in its folder:
+This edition ships two portal CLIs under `.agents/skills/`, `ats-search` and `linkedin-search`, and no others. More portal skills live in [community-portals](https://github.com/ai-job-search-dev/community-portals), one folder per board under `portals/<country>/` (LinkedIn and multi-market boards under `portals/global/`). For each board you want, ask your agent, swapping in its folder:
 
 > Copy https://github.com/ai-job-search-dev/community-portals/tree/main/portals/dk/jobindex-search into `.agents/skills/` and show me its code and what it does. Once I confirm, run `python3 tools/install_portal_clis.py` (Windows: `python tools\install_portal_clis.py`).
 
@@ -213,6 +213,8 @@ For zero-dependency portals such as `linkedin-search` and `freehire-search` the 
 If your job board has no portal yet, generate one with `/add-portal` — it scaffolds the same CLI structure for any public portal and test-runs a live query before registering — then contribute it to community-portals. See the "Job search tools" section in the README.
 
 ## 4. Run the setup interview
+
+**On Windows with the Job Search app** (installed by `install.ps1`, see the README): `/setup` asks one question at a time, in English or Arabic, about your profile and everything the app reads (roles, stage, places, work mode, job types, pay, companies to follow, LinkedIn, the AI that scores jobs, the schedule, the browser and a desktop shortcut). It saves your answers in `profile/setup-answers.json` and writes the app's files with `ui/scripts/setup_apply.ts`, then opens the app on your Inbox. Stop at any point and run `/setup` again to carry on. `/setup --section <name>` changes one answer later; the names are listed under "The questions, in order" in `.claude/commands/setup.md`.
 
 Start Claude Code in the repository:
 
@@ -252,12 +254,12 @@ All three paths produce the same result: fully populated profile files.
 You can update specific sections later:
 
 ```
-/setup --section skills
-/setup --section experience
-/setup --section search
+/setup --section roles
+/setup --section companies
+/setup --section schedule
 ```
 
-The `--section search` option is especially useful as your priorities evolve. It re-runs the search configuration interview and suggests role types you may not have considered based on your full profile.
+`--section roles` is especially useful as your priorities evolve: it reads your titles back and suggests related ones your skills fit.
 
 ## 5. Optional: Set up salary benchmarking
 
@@ -354,7 +356,7 @@ If your fork keeps a tracked placeholder under a personal-data ignore rule (for 
 !leads/.gitkeep
 ```
 
-One negation per line; blank lines and `#` comments are ignored. The file can only *extend* the allowlist: any other line (a plain ignore rule, say) fails the guard, and a negation not listed here or in `ALLOWED_IGNORE_NEGATIONS` still fails. If the file is absent nothing changes. The upstream template never ships it, and the guard fails if it appears there (CI decides which side it is on from `GITHUB_REPOSITORY`).
+One negation per line; blank lines and `#` comments are ignored. The file can only *extend* the allowlist: any other line (a plain ignore rule, say) fails the guard, and a negation not listed here or in `ALLOWED_IGNORE_NEGATIONS` still fails. A negation that can re-include files a required personal-data rule ignores fails too, however it is spelled (`!job_search_tracker.csv`, `!**/job_search_tracker.csv`, `!*.png`, `!*`): the guard compares each line with the required rules as patterns. It reads `*`, `**` and `?`; a line with a backslash, a `[class]` or `***`, over 200 characters, or with more than three `**` segments fails unread. Matching ignores case, as a Windows or macOS checkout does. Some reasonable-looking lines fail because a required rule could match them somewhere: a name with no slash matches at any depth (`!fork-notes.md`, `!leads/`), and `!leads/*.md` also matches `leads/.env.md`. So name your own files by their path from the repo root (`!/fork-notes.md`, `!/leads/.gitkeep`). A named file inside an ignored personal-data folder, such as `!documents/applications/notes.md`, is allowed; a file a required rule names itself, such as `!cv/main_acme.tex` or `!/.env.example` (covered by `.env.*`), is not. If the file is absent nothing changes. The upstream template never ships it, and the guard fails if it appears there (CI decides which side it is on from `GITHUB_REPOSITORY`).
 
 ## Troubleshooting
 

@@ -1,0 +1,64 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": [
+    "CLAUDE.md",
+    "profile/CLAUDE.md",
+    ".claude/rules/beginner-users.md",
+    ".claude/rules/job-search-app.md",
+    ".claude/rules/privacy.md"
+  ],
+  "command": {
+    "add-ats": {
+      "template": "{file:.claude/commands/add-ats.md}",
+      "description": "Add a Reader for a Followed Company's ATS"
+    },
+    "add-portal": {
+      "template": "{file:.claude/commands/add-portal.md}",
+      "description": "Generate a Job-Portal Search Skill for Your Local Market"
+    },
+    "add-template": {
+      "template": "{file:.claude/commands/add-template.md}",
+      "description": "Register a Custom CV or Cover Letter Template"
+    },
+    "apply": {
+      "template": "{file:.claude/commands/apply.md}",
+      "description": "Drafter-Reviewer Job Application Workflow"
+    },
+    "expand": {
+      "template": "{file:.claude/commands/expand.md}",
+      "description": "Competency Expansion from Documents and Online Presence"
+    },
+    "gmail-sync": {
+      "template": "{file:.claude/commands/gmail-sync.md}",
+      "description": "Sync Application Status from Gmail"
+    },
+    "html-report": {
+      "template": "{file:.claude/commands/html-report.md}",
+      "description": "Generate Application Tracker Dashboard"
+    },
+    "interview": {
+      "template": "{file:.claude/commands/interview.md}",
+      "description": "Prepare for an Interview on a Tracked Application"
+    },
+    "notion-sync": {
+      "template": "{file:.claude/commands/notion-sync.md}",
+      "description": "Push Ranked Jobs and Applications to a Notion Database"
+    },
+    "outcome": {
+      "template": "{file:.claude/commands/outcome.md}",
+      "description": "Record the Result of an Application"
+    },
+    "rank": {
+      "template": "{file:.claude/commands/rank.md}",
+      "description": "Triage Scraped Jobs into a Ranked Shortlist"
+    },
+    "reset": {
+      "template": "{file:.claude/commands/reset.md}",
+      "description": "Reset Candidate Profile Data"
+    },
+    "setup": {
+      "template": "{file:.claude/commands/setup.md}",
+      "description": "Set Up Job Search"
+    }
+  }
+}

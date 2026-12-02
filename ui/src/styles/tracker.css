@@ -1,0 +1,352 @@
+/* The Tracker: the Inbox's frame, list and pane (inbox.css), with a job's stages in the list and its path, next step
+   and history in the pane. */
+@layer components {
+  /* ---------- List: one section per stage ---------- */
+  .stage + .stage {
+    margin-block-start: 22px;
+  }
+
+  /* The last row stops clear of the fade above the pinned group, so an open (solid) row is never smeared by it. */
+  .tracker .list .scroll > .list-end {
+    flex-basis: 44px;
+  }
+
+  /* A row's note that asks for something now is in full ink, beside the row's dot. */
+  .match[data-strong] {
+    color: var(--fg);
+  }
+
+  /* ---------- Path: five steps, the current one in solid ink that travels when the job moves ---------- */
+  .track {
+    margin-block-start: 30px;
+  }
+
+  .path {
+    --path-pad: 3px;
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    max-inline-size: 660px;
+    margin: 0;
+    padding: var(--path-pad);
+    border-radius: var(--radius-control);
+    background: var(--fill);
+    list-style: none;
+  }
+
+  .path::before {
+    content: "";
+    position: absolute;
+    inset-block: var(--path-pad);
+    inset-inline-start: var(--path-pad);
+    inline-size: calc((100% - var(--path-pad) * 2) / 5);
+    border-radius: var(--radius-small);
+    background: var(--primary);
+    transform: translateX(calc(100% * var(--at) * var(--dir)));
+    transition: transform var(--dur-slow) var(--ease-in-out);
+  }
+
+  .path[data-ended]::before {
+    display: none;
+  }
+
+  .path-step {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    inline-size: 100%;
+    block-size: 32px;
+    padding-block: 0;
+    padding-inline: 6px;
+    border: 0;
+    border-radius: var(--radius-small);
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--text-small);
+    font-weight: 500;
+    white-space: nowrap;
+    transition:
+      color var(--dur-slow) var(--ease-in-out),
+      background-color var(--dur-fast) var(--ease-hover);
+  }
+
+  .path-step > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .path [data-state="done"] .path-step {
+    color: var(--fg);
+  }
+
+  .path [data-state="now"] .path-step {
+    color: var(--on-primary);
+  }
+
+  button.path-step:hover {
+    background: var(--fill-2);
+    color: var(--fg);
+  }
+
+  /* ---------- Next step ---------- */
+  .next {
+    max-inline-size: 62ch;
+    margin-block-start: 26px;
+  }
+
+  .next-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-label);
+  }
+
+  /* The same dot as the row's: this one needs something today. */
+  .next[data-tone="nudge"] .next-label::before {
+    content: "";
+    inline-size: 7px;
+    block-size: 7px;
+    border-radius: var(--radius-full);
+    background: var(--accent);
+  }
+
+  .next-title {
+    margin-block: 5px 0;
+    margin-inline: 0;
+    font-size: var(--text-heading);
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: var(--track-heading);
+    text-wrap: balance;
+  }
+
+  .next-body {
+    margin-block: 8px 0;
+    margin-inline: 0;
+    color: var(--fg-2);
+    font-size: var(--text-body);
+    text-wrap: pretty;
+  }
+
+  .next-tool {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 16px;
+    margin-block-start: 14px;
+  }
+
+  /* The hint about the agent stacks: the sentence, then its button. */
+  .next-tool[data-hint] {
+    flex-direction: column;
+    align-items: flex-start;
+    margin-block-start: 18px;
+    color: var(--muted);
+    font-size: var(--text-reason);
+  }
+
+  .next-tool[data-hint] p {
+    margin: 0;
+    text-wrap: pretty;
+  }
+
+  .next[data-swap] > * {
+    animation: rise var(--dur-slow) var(--ease-out) both;
+  }
+
+  /* ---------- History and notes ---------- */
+  .history {
+    max-inline-size: 68ch;
+    margin-block-start: var(--gap-section);
+  }
+
+  .note-form {
+    display: flex;
+    gap: 8px;
+  }
+
+  .history-list {
+    margin-block: 14px 0;
+    margin-inline: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .history-list li {
+    display: grid;
+    grid-template-columns: 104px minmax(0, 1fr);
+    gap: 16px;
+    padding-block: 6px;
+    color: var(--fg-2);
+    font-size: var(--text-reason);
+    line-height: 1.45;
+  }
+
+  .history-list li[data-kind="note"] {
+    color: var(--fg);
+  }
+
+  .history-date {
+    color: var(--muted);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.6;
+  }
+
+  .history-list li > [dir="auto"] {
+    /* Aligns with the page, not with the text's own direction. Chromium knows only the prefixed name. */
+    text-align: -webkit-match-parent;
+    text-align: match-parent;
+    overflow-wrap: anywhere;
+  }
+
+  /* ---------- Calendar: the day picker's month ---------- */
+  .calendar {
+    z-index: 40;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-panel);
+    outline: none;
+    background: var(--popover);
+    box-shadow: var(--shadow-pop);
+    color: var(--fg);
+    transform-origin: var(--transform-origin);
+    transition:
+      opacity var(--dur-fast) var(--ease-out),
+      scale var(--dur-base) var(--ease-out);
+  }
+
+  .calendar:is([data-starting-style], [data-ending-style]) {
+    opacity: 0;
+    scale: var(--pop-scale);
+  }
+
+  .calendar-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-block-end: 8px;
+  }
+
+  .calendar-month {
+    margin: 0;
+    font-size: var(--text-ui);
+    font-weight: 500;
+  }
+
+  .calendar-grid {
+    border-spacing: 2px;
+    border-collapse: separate;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .calendar-grid th {
+    inline-size: 36px;
+    block-size: 28px;
+    padding: 0;
+    color: var(--muted);
+    font-size: var(--text-label);
+    font-weight: 400;
+    text-align: center;
+  }
+
+  .calendar-grid td {
+    inline-size: 36px;
+    block-size: 36px;
+    padding: 0;
+    border-radius: var(--radius-control);
+    font-size: var(--text-small);
+    text-align: center;
+    cursor: default;
+    user-select: none;
+    transition: background-color var(--dur-fast) var(--ease-hover);
+  }
+
+  .calendar-grid td:hover {
+    background: var(--fill-2);
+  }
+
+  /* Days of the months beside are still days to pick: reading contrast. Only a day that cannot be picked is faint. */
+  .calendar-grid td[data-outside] {
+    color: var(--muted);
+  }
+
+  /* A day that cannot be picked, such as one already past. */
+  .calendar-grid td[data-disabled] {
+    background: none;
+    color: var(--faint);
+  }
+
+  /* Today is ringed; the chosen day is solid ink. */
+  .calendar-grid td[data-today] {
+    box-shadow: inset 0 0 0 1px var(--muted);
+    font-weight: 500;
+  }
+
+  .calendar-grid td[data-selected] {
+    background: var(--primary);
+    box-shadow: none;
+    color: var(--on-primary);
+    font-weight: 500;
+  }
+
+  /* ---------- Empty: the best matches to save, right here ---------- */
+  .picks {
+    max-inline-size: 660px;
+    margin-block-start: 40px;
+    animation: rise var(--dur-slow) var(--ease-out) both;
+    animation-delay: calc(var(--stagger) * 2);
+  }
+
+  .picks h3 {
+    margin-block: 0 10px;
+    margin-inline: 0;
+    color: var(--muted);
+    font-size: var(--text-label);
+    font-weight: 400;
+  }
+
+  .picks ul {
+    margin: 0;
+    padding: 0;
+    border-block-start: 1px solid var(--line);
+    list-style: none;
+  }
+
+  .picks li {
+    display: grid;
+    grid-template: "title fit save" auto "meta fit save" auto / minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 3px 24px;
+    padding-block: 13px;
+    border-block-end: 1px solid var(--line);
+  }
+
+  .picks .row-title {
+    grid-area: title;
+    color: var(--fg);
+    font-weight: 500;
+  }
+
+  .picks .row-meta {
+    grid-area: meta;
+  }
+
+  .picks .match {
+    grid-area: fit;
+  }
+
+  .picks .btn {
+    grid-area: save;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .path::before {
+      transition: none;
+    }
+  }
+}

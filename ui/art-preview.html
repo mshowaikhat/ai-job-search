@@ -1,0 +1,29 @@
+<!doctype html>
+<!-- Dev only: the scenery behind stand-in panels. Vite serves it in dev; the build's only entry is index.html.
+     /art-preview.html?scene=inbox|tracker|companies|preferences&theme=neutral|linen&mode=light|dark&dir=ltr|rtl
+     &layout=inbox|wide|side|bare&strip=200   and &bench=1 to time the four scenes on this window. -->
+<html lang="en" dir="ltr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Art preview</title>
+    <style>
+      html { --page: oklch(0.99 0 0); --panel: #fff; --line: #0000001a; --text: #00000022; }
+      html[data-mode="dark"] { --page: #000; --panel: oklch(0.14 0 0); --line: #ffffff1f; --text: #ffffff26; }
+      html[data-theme="linen"] { --page: #e9e4d8; --panel: #f4efe4; }
+      html[data-theme="linen"][data-mode="dark"] { --page: #141414; --panel: #1c1c1c; }
+      html { background: var(--page); }
+      body { margin: 0; }
+      .bar { position: fixed; inset: 0 0 auto; block-size: 56px; display: flex; align-items: center; gap: 28px; padding-inline: 40px; }
+      .bar i, .panel i { display: block; block-size: 10px; border-radius: 5px; background: var(--text); }
+      .frame { position: fixed; inset: 56px 0 0; display: flex; gap: 16px; padding: 0 20px 20px; }
+      .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 40px; display: grid; gap: 22px; align-content: start; }
+      .open { flex: none; }
+      #bench { position: fixed; inset: 80px auto auto 40px; margin: 0; font: 14px/1.5 system-ui; color: #888; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/art/preview.ts"></script>
+  </body>
+</html>

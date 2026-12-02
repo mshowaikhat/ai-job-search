@@ -1,0 +1,572 @@
+/* A sheet of settings (src/ui/Sheet.tsx) and the controls it holds: a select, a set of choices, a list of words.
+   Preferences and Settings are built from these. A row keeps three columns: its name, its control, and a place of its
+   own for the "Saved" mark, so nothing moves when the mark shows. */
+@layer components {
+  .sheet {
+    --label-w: 188px;
+    --mark-w: 76px;
+  }
+
+  /* The scroll bar's gutter takes 8px at the far end, so the padding there gives it back. */
+  .sheet-body {
+    padding-block: 10px var(--panel-pad);
+    padding-inline: var(--panel-pad) calc(var(--panel-pad) - 8px);
+  }
+
+  .sheet-solo {
+    padding: var(--panel-pad);
+  }
+
+  .sheet-section + .sheet-section {
+    margin-block-start: var(--gap-section);
+  }
+
+  .sheet-head {
+    padding-block: 22px 16px;
+  }
+
+  .sheet-head h2 {
+    margin: 0;
+    font-size: var(--text-heading);
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: var(--track-heading);
+    text-wrap: balance;
+  }
+
+  .sheet-head p {
+    margin-block: 6px 0;
+    margin-inline: 0;
+    color: var(--muted);
+    font-size: var(--text-ui);
+  }
+
+  .sheet-sub {
+    margin-block: 26px 2px;
+    margin-inline: 0;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    font-weight: 500;
+  }
+
+  /* ---------- A row: name, control, saved mark ---------- */
+  .sheet-row {
+    display: grid;
+    grid-template-columns: var(--label-w) minmax(0, 1fr) var(--mark-w);
+    align-items: start;
+    column-gap: 16px;
+    padding-block: 20px;
+    border-block-start: 1px solid var(--line);
+  }
+
+  /* The name sits level with the middle of a control one line tall. */
+  .sheet-label {
+    padding-block-start: calc((var(--control-h) - 1lh) / 2);
+    font-size: var(--text-ui);
+  }
+
+  .sheet-label > :is(label, span) {
+    display: block;
+    color: var(--fg);
+    font-weight: 500;
+    text-wrap: balance;
+  }
+
+  .sheet-label p {
+    margin-block: 4px 0;
+    margin-inline: 0;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    text-wrap: pretty;
+  }
+
+  .sheet-control {
+    display: grid;
+    justify-items: start;
+    gap: 12px;
+    min-inline-size: 0;
+  }
+
+  .save-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    block-size: var(--control-h);
+    color: var(--muted);
+    font-size: var(--text-meta);
+    white-space: nowrap;
+  }
+
+  .save-mark:not([data-state="idle"]) {
+    animation: mark-in var(--dur-base) var(--ease-out) both;
+  }
+
+  .save-mark[data-state="saved"] .ic {
+    color: var(--fg);
+  }
+
+  .save-mark[data-state="failed"] {
+    color: var(--danger);
+  }
+
+  /* A save that answers at once never shows "Saving": the word waits a moment before it appears. */
+  .save-mark[data-state="saving"] {
+    animation-delay: var(--dur-slow);
+  }
+
+  @keyframes mark-in {
+    from {
+      opacity: 0;
+    }
+  }
+
+  /* ---------- What sits in a control: a line of small parts, a sentence under it ---------- */
+  .sheet-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 12px;
+    color: var(--fg-2);
+    font-size: var(--text-ui);
+  }
+
+  .sheet-line[data-off] > :is(label, span):not(.sheet-switch) {
+    color: var(--muted);
+  }
+
+  .sheet-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-block-size: var(--control-h);
+    color: var(--fg-2);
+    font-size: var(--text-ui);
+  }
+
+  .sheet-onoff {
+    display: inline-grid;
+  }
+
+  .sheet-onoff > span {
+    grid-area: 1 / 1;
+  }
+
+  .sheet-onoff > :not([data-shown]) {
+    visibility: hidden;
+  }
+
+  .sheet-line .input + .sheet-switch {
+    margin-inline-start: 12px;
+  }
+
+  .sheet-switch + label {
+    margin-inline-start: 12px;
+  }
+
+  .sheet-note {
+    max-inline-size: 62ch;
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    text-wrap: pretty;
+  }
+
+  .sheet-note[data-tone="error"] {
+    color: var(--danger);
+  }
+
+  /* One of a few sentences, in the room the longest needs (Note in Sheet.tsx). */
+  .sheet-notes {
+    display: grid;
+  }
+
+  .sheet-notes > span {
+    grid-area: 1 / 1;
+  }
+
+  .sheet-notes > [aria-hidden="true"] {
+    visibility: hidden;
+  }
+
+  .sheet-note .ic {
+    display: inline-block;
+    margin-inline-end: 6px;
+    vertical-align: -2px;
+  }
+
+  .sheet-note .link {
+    color: var(--fg);
+  }
+
+  /* Pause: the lengths at one press over the month (PauseUntil in Settings.tsx). */
+  .pause-lead {
+    margin-block: 0 8px;
+    margin-inline: 0;
+    color: var(--muted);
+    font-size: var(--text-label);
+  }
+
+  .pause-presets {
+    display: flex;
+    gap: 6px;
+    margin-block-end: 14px;
+  }
+
+  .pause-presets > .btn {
+    flex: 1;
+  }
+
+  .sheet-detail {
+    max-inline-size: 100%;
+    margin-block: -6px 0;
+    margin-inline: 0;
+    color: var(--muted);
+    font-size: var(--text-label);
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+
+  .sheet-pair {
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+    gap: 12px;
+    inline-size: 100%;
+    max-inline-size: 500px;
+  }
+
+  .sheet-field {
+    display: grid;
+    gap: 6px;
+    min-inline-size: 0;
+  }
+
+  .sheet-field label {
+    color: var(--muted);
+    font-size: var(--text-meta);
+  }
+
+  .sheet-skeleton {
+    display: grid;
+  }
+
+  .sheet-skeleton > .skeleton {
+    margin-block: 14px 0;
+  }
+
+  .sheet-skeleton .sheet-row {
+    align-items: center;
+  }
+
+  .sheet-time {
+    inline-size: 128px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sheet .input.number {
+    inline-size: 64px;
+    padding-inline: 8px;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+
+  .sheet .input.number.wide {
+    inline-size: 128px;
+    padding-inline: 12px;
+    text-align: start;
+  }
+
+  .sheet .input:disabled {
+    border-color: var(--line);
+    color: var(--muted);
+  }
+
+  .switch[data-disabled] {
+    border-color: var(--line);
+    cursor: default;
+  }
+
+  .switch[data-disabled][data-checked] {
+    background: var(--fill-2);
+  }
+
+  .switch[data-disabled] .switch-thumb {
+    background: var(--faint);
+  }
+
+  .segmented-item[data-disabled] {
+    color: var(--faint);
+    cursor: default;
+  }
+
+  /* ---------- Select ---------- */
+  .select {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    inline-size: 100%;
+    block-size: var(--control-h);
+    padding-block: 0;
+    padding-inline: 12px 10px;
+    border: 1px solid var(--edge);
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--fg);
+    font-size: var(--text-ui);
+    transition: border-color var(--dur-fast) var(--ease-hover);
+  }
+
+  .select:hover,
+  .select[data-open] {
+    border-color: var(--muted);
+  }
+
+  .select > .ic {
+    color: var(--muted);
+  }
+
+  .select-value {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .select-value[data-placeholder] {
+    color: var(--muted);
+  }
+
+  .select[data-disabled] {
+    border-color: var(--line);
+    color: var(--muted);
+    cursor: default;
+  }
+
+  .select[data-disabled] > .ic {
+    color: var(--faint);
+  }
+
+  .select-menu {
+    --list-h: var(--available-height);
+
+    display: flex;
+    flex-direction: column;
+    inline-size: max(var(--anchor-width), 220px);
+    max-inline-size: var(--available-width);
+  }
+
+  .select-search {
+    flex: none;
+    block-size: 34px;
+    margin-block-end: 5px;
+    padding-inline: 10px;
+    border: 0;
+    border-block-end: 1px solid var(--line);
+    outline: none;
+    background: transparent;
+    color: var(--fg);
+    font: inherit;
+  }
+
+  .select-search::placeholder {
+    color: var(--muted);
+  }
+
+  .select-list {
+    max-block-size: min(320px, calc(var(--list-h) - 60px));
+    scrollbar-gutter: auto;
+  }
+
+  .select-empty {
+    padding-block: 10px;
+    padding-inline: 10px;
+    color: var(--muted);
+  }
+
+  .select-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-block-size: 34px;
+    padding-inline: 10px 8px;
+    border-radius: var(--radius-small);
+    outline: none;
+    cursor: default;
+    user-select: none;
+  }
+
+  .select-item[data-highlighted] {
+    background: var(--fill-2);
+  }
+
+  .select-item-text {
+    flex: 1;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .select-item-note {
+    flex: none;
+    color: var(--muted);
+    font-size: var(--text-meta);
+  }
+
+  .select-item-check {
+    display: grid;
+    flex: none;
+    place-items: center;
+    inline-size: 16px;
+  }
+
+  /* ---------- Choices: any number of a few, each with a box that fills ---------- */
+  .choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .choice {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    block-size: var(--control-h);
+    padding-block: 0;
+    padding-inline: 10px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--text-ui);
+    white-space: nowrap;
+    transition:
+      border-color var(--dur-fast) var(--ease-hover),
+      background-color var(--dur-fast) var(--ease-hover),
+      color var(--dur-fast) var(--ease-hover),
+      transform var(--dur-press) var(--ease-out);
+  }
+
+  .choice:hover {
+    border-color: var(--line-strong);
+    color: var(--fg);
+  }
+
+  .choice:active {
+    transform: scale(var(--press-scale));
+  }
+
+  .choice:disabled {
+    border-color: var(--line);
+    color: var(--muted);
+    transform: none;
+  }
+
+  .choice[aria-pressed="true"] {
+    border-color: var(--line-strong);
+    color: var(--fg);
+  }
+
+  .choice-box {
+    display: grid;
+    flex: none;
+    place-items: center;
+    inline-size: 16px;
+    block-size: 16px;
+    border: 1px solid var(--edge);
+    border-radius: var(--radius-small);
+    color: transparent;
+    transition:
+      background-color var(--dur-fast) var(--ease-hover),
+      border-color var(--dur-fast) var(--ease-hover);
+  }
+
+  .choice[aria-pressed="true"] .choice-box {
+    border-color: var(--primary);
+    background: var(--primary);
+    color: var(--on-primary);
+  }
+
+  /* ---------- Words a person keeps ---------- */
+  .words {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    inline-size: 100%;
+  }
+
+  .word-list {
+    display: contents;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .word {
+    display: inline-flex;
+    align-items: center;
+    max-inline-size: 100%;
+    block-size: var(--control-h);
+    padding-inline: 12px 4px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-control);
+    font-size: var(--text-ui);
+    animation: mark-in var(--dur-base) var(--ease-out) both;
+  }
+
+  .word bdi {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .word-remove {
+    display: grid;
+    flex: none;
+    place-items: center;
+    inline-size: 26px;
+    block-size: 26px;
+    margin-inline-start: 4px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-small);
+    background: transparent;
+    color: var(--muted);
+    transition:
+      background-color var(--dur-fast) var(--ease-hover),
+      color var(--dur-fast) var(--ease-hover);
+  }
+
+  .word-remove:hover {
+    background: var(--fill-2);
+    color: var(--fg);
+  }
+
+  .word-add {
+    position: relative;
+    display: flex;
+    flex: 1 1 180px;
+    align-items: center;
+    max-inline-size: 260px;
+  }
+
+  .word-add .input {
+    padding-inline-end: 36px;
+  }
+
+  .word-add .icon-btn {
+    position: absolute;
+    inset-inline-end: 4px;
+    inline-size: 28px;
+    block-size: 28px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .save-mark .spin {
+      animation: none;
+    }
+  }
+}

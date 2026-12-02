@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en" dir="ltr" data-theme="neutral" data-mode="light">
+  <head>
+    <!-- Fixes the cascade-layer order before any stylesheet, so ui-sdk's own layer sits under the app's. -->
+    <style>
+      @layer ui-sdk, theme, base, components, utilities;
+    </style>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/favicon.ico" sizes="16x16 24x24 32x32 48x48" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <title>Job Search</title>
+    <!-- The look chosen last time (src/lib/theme.ts), set before the first paint so the page never flashes. -->
+    <script>
+      (() => {
+        const q = new URLSearchParams(location.search), root = document.documentElement;
+        const pick = (key, allowed, fallback) => {
+          let stored = null;
+          try { stored = localStorage.getItem(key); } catch {}
+          return [q.get(key), stored].find((v) => allowed.includes(v)) ?? fallback;
+        };
+        root.dataset.theme = pick("theme", ["neutral", "linen"], "neutral");
+        root.dataset.mode = pick("mode", ["light", "dark"], matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

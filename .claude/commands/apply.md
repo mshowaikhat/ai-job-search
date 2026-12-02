@@ -244,6 +244,34 @@ After all edits are applied, the two files on disk are the final drafts.
 
 **Never skip this step.** The source files looking fine is not sufficient — page-break decisions are unpredictable and commonly produce broken layouts (orphaned job titles separated from their bullets, cover letters spilling to 2 pages, bullet fonts not matching body text). Compile both documents and visually verify the PDFs before presenting.
 
+### LaTeX on first use
+
+Skip this when a custom template whose compile command is not lualatex or xelatex is active. Otherwise run `lualatex --version`. If it works, go to 5a.
+
+On Windows, first look for an existing TinyTeX: `$env:APPDATA\TinyTeX\bin\windows` or `$env:ProgramData\TinyTeX\bin\windows`. If either holds `lualatex.exe`, put that folder first on `PATH` for this session (`$env:Path = "<folder>;$env:Path"`) and go to 5a. Never run the installer over an existing TinyTeX: it deletes the folder first.
+
+With no LaTeX at all, ask once:
+
+> **To turn your CV and cover letter into PDFs, I need to install LaTeX (TinyTeX).**
+> What this means for you: about 220 MB, installed only for your Windows user, with no admin rights. It takes a few minutes, once.
+> - **Install it now** *(recommended)*
+> - No, I'll install LaTeX myself (SETUP.md has the steps)
+
+On "Install it now", run TinyTeX's official Windows installer from its documented source (https://yihui.org/tinytex/), then the packages the templates use, in PowerShell:
+
+```powershell
+$bat = Join-Path $env:TEMP 'install-bin-windows.bat'
+Invoke-WebRequest https://tinytex.yihui.org/install-bin-windows.bat -OutFile $bat
+& $env:ComSpec /c $bat
+$bin = @("$env:APPDATA\TinyTeX\bin\windows", "$env:ProgramData\TinyTeX\bin\windows") | Where-Object { Test-Path "$_\lualatex.exe" } | Select-Object -First 1
+if (-not $bin) { throw 'TinyTeX did not install: read the installer output above' }
+$env:Path = "$bin;$env:Path"
+tlmgr install moderncv fontawesome5 fontawesome6 academicons import luatexbase pgf titlesec textpos xltxtra xunicode cite realscripts needspace setspace
+lualatex --version
+```
+
+The installer adds TinyTeX to the user's `PATH` for new windows (`tlmgr path add`); the `$env:Path` line covers this session. If any line fails, show the user its output and stop; do not compile without LaTeX. On macOS or Linux, follow SETUP.md's TinyTeX block instead. On "No", stop here, leave the `.tex` files in place, and tell the user to rerun this step once `lualatex --version` works.
+
 ### 5a. Compile
 
 Use `<CV_COMPILE>` and `<COVER_COMPILE>` resolved in Step 2 (the active template's declared compile command, or the stock defaults below if no custom template is active):
@@ -328,7 +356,7 @@ cd cv && pdftotext -layout -enc UTF-8 main_<company>_<role>.pdf main_<company>_<
 **2. Parseability checks** on the extracted text:
 
 - [ ] **Text extracted at all**, with no garbage runs: no `(cid:NNN)` markers, no `�` replacement characters, no stretches of missing text that are visible in the PDF
-- [ ] **Email and phone survive as literal text.** Icon fonts extract as glyph names (the stock template's contact line extracts as `MOBILE-ALT [+XX ...] • Envelope [your.email@...]`) — that noise is harmless, but the actual address and digits must be present. A contact detail carried only by an icon or a hyperlink target (like the `LinkedIn` link text) is invisible to an ATS; the email must be printed as text.
+- [ ] **Email, phone, and the LinkedIn and GitHub URLs where the CV lists them, survive as literal text.** Icon fonts extract as glyph names (the stock template's contact line extracts as `MOBILE-ALT [+XX ...] • Envelope [your.email@...]`) — that noise is harmless, but the actual address, digits and URLs must be present. A contact detail carried only by an icon or a hyperlink target (link text such as `LinkedIn` with the URL only in the link) is invisible to an ATS; print the URL itself as the link text.
 - [ ] **Reading order matches the visual order** — section headings appear in the same sequence as on the page, and lines from different sections are not interleaved. The stock banking template is single-column and safe; custom templates registered via `/add-template` with sidebars or multi-column layouts are where this breaks.
 - [ ] **Dates recognizable and ASCII-joined** — each role and degree has its years present in the extraction with a start *and* an end, and `--ascii-dates` above exited 0. A bare single year (`2016`) is the half the flag cannot see: it imports as a start with no end, so read for it.
 

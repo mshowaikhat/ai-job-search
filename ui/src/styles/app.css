@@ -1,0 +1,154 @@
+@layer ui-sdk;
+@import "tailwindcss" source("..");
+@import "./tokens.css";
+@import "./art.css";
+@import "./ui.css";
+@import "./shell.css";
+@import "./inbox.css";
+@import "./companies.css";
+@import "./tracker.css";
+@import "./sheet.css";
+@import "./prefs.css";
+
+/* Geist draws Latin letters and every digit; IBM Plex Sans Arabic draws Arabic letters only (unhinted, see
+   scripts/unhint_fonts.py). Both are self-hosted; their licences sit beside the files in src/fonts. */
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-display: block;
+  font-weight: 100 900;
+  src: url("../fonts/geist-latin-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-display: block;
+  font-weight: 100 900;
+  src: url("../fonts/geist-latin-ext-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans Arabic";
+  font-style: normal;
+  font-display: block;
+  font-weight: 400;
+  src: url("../fonts/ibm-plex-sans-arabic-arabic-400-unhinted.woff2") format("woff2");
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans Arabic";
+  font-style: normal;
+  font-display: block;
+  font-weight: 500;
+  src: url("../fonts/ibm-plex-sans-arabic-arabic-500-unhinted.woff2") format("woff2");
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans Arabic";
+  font-style: normal;
+  font-display: block;
+  font-weight: 600;
+  src: url("../fonts/ibm-plex-sans-arabic-arabic-600-unhinted.woff2") format("woff2");
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC;
+}
+
+@layer base {
+  /* The page colour sits on <html> alone: the art canvas is behind everything (z-index -1), so a background on
+     <body> or on a wrapper would hide it. The window never scrolls; each panel scrolls inside the frame. Below the
+     app's floor (.app in ui.css), say at 200% zoom on a laptop, the window scrolls instead, so nothing is cut off. */
+  html {
+    block-size: 100%;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    block-size: 100%;
+    margin: 0;
+    overflow: hidden;
+    font-size: var(--text-body);
+    line-height: var(--leading);
+    font-weight: 400;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  #root {
+    block-size: 100%;
+  }
+
+  @media (width < 960px), (height < 360px) {
+    html {
+      overflow: auto;
+    }
+
+    body {
+      overflow: visible;
+    }
+  }
+
+  /* Arabic takes no tracking, wherever it appears. */
+  :lang(ar) {
+    letter-spacing: 0 !important;
+  }
+
+  button,
+  a {
+    color: inherit;
+    font: inherit;
+  }
+
+  button {
+    cursor: pointer;
+    text-align: start;
+  }
+
+  button:disabled,
+  [aria-disabled="true"] {
+    cursor: default;
+  }
+
+  a {
+    text-decoration: none;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--fg);
+    outline-offset: 2px;
+    border-radius: var(--radius-small);
+  }
+
+  /* A panel, or the card a person arrived for, takes focus only to hand it on: the next Tab starts inside it. */
+  .panel:focus,
+  .for:focus {
+    outline: none;
+  }
+
+  ::selection {
+    background: var(--fg);
+    color: var(--bg);
+  }
+
+  /* A change of theme or mode lands in one frame (src/lib/theme.ts). */
+  [data-switching] *,
+  [data-switching] *::before,
+  [data-switching] *::after {
+    transition: none !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      scroll-behavior: auto !important;
+    }
+  }
+}

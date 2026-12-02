@@ -1,0 +1,156 @@
+// LinkedIn as a job source, through community-portals' linkedin-search CLI.
+// Opt-in only (preferences.linkedin.enabled): LinkedIn's terms and robots.txt
+// disallow the /jobs-guest/ pages the CLI reads.
+//
+// The CLI reads one page of 10 cards per call and has no company filter. Each of the user's roles is searched in
+// each place, and a followed company whose own board is not read is searched by name in Saudi Arabia, keeping only
+// its cards that the title gate does not set aside.
+//
+// Measured 2026-11-30 over 30 days: each of Riyadh, Jeddah and Dammam still had cards on page 20, so a page cap, not
+// LinkedIn, bounds a search. Measured on the first real check: 76% of the cards were ones the same check had already
+// read, because overlapping places ("Dammam" inside "Eastern Province") return the same postings. So a place another
+// place covers is not searched, and a search stops at the first page that brings no card new to the check, or, for a
+// role search, no card the title gate keeps. MAX_PAGES only stops a search that keeps finding new relevant cards.
+import type { JobInput } from "./db/index.ts";
+import { companyMatcher, type Company } from "./companies.ts";
+import type { LinkedInSettings } from "./prefs.ts";
+import type { Source } from "./refresh.ts";
+import { kept, type Relevance } from "./relevance.ts";
+import { runSearch } from "./sources.ts";
+import { coveredBy } from "./text.ts";
+
+export const LINKEDIN = "linkedin-search";
+export const PAGE_SIZE = 10;
+export const MAX_PAGES = 10;
+const FOLLOWED_LOCATION = "Saudi Arabia";
+
+// One search the CLI runs: keywords in a place. `company` is set for a
+// followed-company search, whose cards are kept only when they match it.
+export interface LinkedInSearch {
+  location: string;
+  keywords: string | null;
+  company: Company | null;
+}
+
+export type Gate = (title: string) => Relevance;
+
+// The places worth searching: a place another listed place covers is left out.
+export function searchPlaces(locations: readonly string[]): string[] {
+  return locations.filter((place) => !locations.some((other) => other !== place && coveredBy(place, other)));
+}
+
+// Each role in each place, then each company in `followed` by name.
+export function linkedinSearches(settings: LinkedInSettings, roles: readonly string[], followed: readonly Company[]): LinkedInSearch[] {
+  const keywords = roles.length ? roles : [null];
+  const places = searchPlaces(settings.locations).flatMap((location) => keywords.map((k) => ({ location, keywords: k, company: null })));
+  const companies = settings.followedCompanies
+    ? followed.map((c) => ({ location: FOLLOWED_LOCATION, keywords: c.name, company: c }))
+    : [];
+  return [...places, ...companies];
+}
+
+function label({ location, keywords }: LinkedInSearch): string {
+  return keywords ? `"${keywords}" in ${location}` : location;
+}
+
+// A card's company becomes the followed company's own name when it matches one
+// through the alias list, so its postings group with that company's board.
+// A followed-company search drops every card for another company, and, with a gate, every card it sets aside.
+export function keepMatching(postings: readonly JobInput[], search: LinkedInSearch, followed: readonly Company[], gate?: Gate): JobInput[] {
+  const match = companyMatcher(followed);
+  const out: JobInput[] = [];
+  for (const p of postings) {
+    const company = match(p.company);
+    if (search.company && company !== search.company) continue;
+    if (search.company && gate && !kept(gate(p.title))) continue;
+    out.push(company ? { ...p, company: company.name } : p);
+  }
+  return out;
+}
+
+export interface SearchCount {
+  search: LinkedInSearch;
+  pages: number;
+  // Cards the CLI returned, before the company filter.
+  fetched: number;
+  kept: JobInput[];
+  keptPerPage: number[];
+  error: string | null;
+}
+
+export type SearchOptions = {
+  firstPage?: number;
+  maxPages?: number;
+  // The cards the check has read so far, by link; shared across its searches.
+  seen?: Set<string>;
+  gate?: Gate;
+};
+
+// Runs one search page by page. A failed page ends the search and keeps what
+// the earlier pages found.
+export async function runLinkedInSearch(
+  cli: string, root: string, timeoutS: number, days: number, search: LinkedInSearch, followed: readonly Company[],
+  { firstPage = 1, maxPages = MAX_PAGES, seen = new Set(), gate }: SearchOptions = {},
+): Promise<SearchCount> {
+  const count: SearchCount = { search, pages: 0, fetched: 0, kept: [], keptPerPage: [], error: null };
+  const args = ["-l", search.location, ...(search.keywords ? ["-q", search.keywords] : []), "--jobage", String(days)];
+  for (let page = firstPage; page < firstPage + maxPages; page++) {
+    const result = await runSearch(LINKEDIN, cli, [...args, "--page", String(page)], root, timeoutS);
+    if (result.kind === "error") {
+      count.error = result.message;
+      break;
+    }
+    count.pages++;
+    count.fetched += result.postings.length;
+    const fresh = result.postings.filter((p) => !seen.has(p.url));
+    for (const p of result.postings) seen.add(p.url);
+    const keep = keepMatching(result.postings, search, followed, gate);
+    count.kept.push(...keep);
+    count.keptPerPage.push(keep.length);
+    if (result.postings.length < PAGE_SIZE) break;
+    // The company's own cards come first in LinkedIn's results (measured, see
+    // above), so a page without one ends a followed-company search.
+    if (search.company && keep.length === 0) break;
+    // A page of cards this check already read, or of cards the gate sets aside, ends the search: the pages after it
+    // repeat the overlap or drift further from the role.
+    if (fresh.length === 0) break;
+    if (!search.company && gate && !fresh.some((p) => kept(gate(p.title)))) break;
+  }
+  return count;
+}
+
+// `followed` names every followed company, so a card of one takes its name; `byName` are the ones searched by name,
+// all of them when left out.
+export type LinkedInPlan = {
+  settings: LinkedInSettings;
+  roles: readonly string[];
+  followed: readonly Company[];
+  byName?: readonly Company[];
+  gate?: Gate;
+};
+
+// One source for every search, run one after another to keep the volume low.
+// It errors only when every search failed; a failed search is a warning.
+export function linkedinSource(cli: string, root: string, timeoutS: number, { settings, roles, followed, byName = followed, gate }: LinkedInPlan): Source {
+  const searches = linkedinSearches(settings, roles, byName);
+  return {
+    name: LINKEDIN,
+    searches: searches.length,
+    async run({ days }, onSearch = () => {}) {
+      const postings: JobInput[] = [];
+      const warnings: string[] = [];
+      const seen = new Set<string>();
+      let failed = 0;
+      for (const search of searches) {
+        const count = await runLinkedInSearch(cli, root, timeoutS, days, search, followed, { seen, gate });
+        onSearch();
+        postings.push(...count.kept);
+        if (count.error === null) continue;
+        warnings.push(`${label(search)}: ${count.error}`);
+        if (count.pages === 0) failed++;
+      }
+      if (searches.length > 0 && failed === searches.length) return { kind: "error", message: warnings[0]! };
+      return { kind: "ok", postings, warnings };
+    },
+  };
+}

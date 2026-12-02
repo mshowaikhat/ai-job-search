@@ -65,5 +65,28 @@
       "Bash(ncat:*)",
       "Bash(netcat:*)"
     ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Read|Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"$CLAUDE_PROJECT_DIR/ui/scripts/profile_overlay.py\" pretooluse"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"$CLAUDE_PROJECT_DIR/ui/scripts/profile_overlay.py\" session-start"
+          }
+        ]
+      }
+    ]
   }
 }

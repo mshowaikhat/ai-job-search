@@ -1,0 +1,135 @@
+import { useCallback, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { leaveRow } from "../inbox/motion.ts";
+import {
+  ApiError, COMPANIES_KEY, getCompanies, getSuggestions, refollowCompany, renameCompany, startRefresh, STATUS_KEY, SUGGESTIONS_KEY, unfollowCompany, type CompanySuggestion,
+  type Followed, type Status, type Task,
+} from "../lib/api.ts";
+import { useLang } from "../lib/i18n.tsx";
+import { Button } from "../ui/Button.tsx";
+import { Frame, OpenSpace, Panel } from "../ui/Frame.tsx";
+import { State } from "../ui/State.tsx";
+import { toast, ToastSlot } from "../ui/Toast.tsx";
+import { FollowedList, FollowedSkeleton, rowOf } from "./Followed.tsx";
+import { suggestionQuery } from "./model.ts";
+import { Relink } from "./Relink.tsx";
+import { Rename } from "./Rename.tsx";
+import { Suggestions } from "./Suggestions.tsx";
+import { begin, dismiss, useDismissed, useTasks } from "../lib/tasks.ts";
+
+const NO_SUGGESTIONS: CompanySuggestion[] = [];
+
+export function Companies({ status }: { status: Status | null }) {
+  const { t } = useLang();
+  const client = useQueryClient();
+  const companies = useQuery({ queryKey: COMPANIES_KEY, queryFn: getCompanies });
+  const found = useQuery({ queryKey: SUGGESTIONS_KEY, queryFn: getSuggestions });
+  const tasks = useTasks();
+  const dismissed = useDismissed();
+  const [relinking, setRelinking] = useState<Followed | null>(null);
+  const [renaming, setRenaming] = useState<Followed | null>(null);
+  const suggestions = found.data?.suggestions ?? NO_SUGGESTIONS;
+
+  const failed = useCallback(() => {
+    toast({ title: t("error.action"), icon: "warning-circle" });
+    void client.invalidateQueries();
+  }, [client, t]);
+
+  // Stop following: the row leaves, and a toast says so with the way back. Undo puts the company back where it was.
+  const unfollow = useCallback(
+    async (company: Followed) => {
+      await leaveRow(rowOf(company.name), "removed");
+      client.setQueryData<Followed[]>(COMPANIES_KEY, (list) => list?.filter((c) => c.name !== company.name));
+      client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, followedCompanies: Math.max(0, s.followedCompanies - 1) });
+      try {
+        const gone = await unfollowCompany(company.name);
+        const undo = () => {
+          refollowCompany(gone)
+            .then(() => client.invalidateQueries())
+            .catch(failed);
+        };
+        toast({ title: t("companies.toast.unfollowed"), what: company.name, icon: "minus", actions: [{ label: t("common.undo"), onAction: undo }] });
+      } catch (err) {
+        // A company already taken off the list elsewhere is simply gone.
+        if (err instanceof ApiError && err.code === "not_found") void client.invalidateQueries();
+        else failed();
+      }
+    },
+    [client, failed, t],
+  );
+
+  // The row shows the new name at once, in the place it had; the lists that name the company are read again.
+  const rename = useCallback(
+    async (company: Followed, name: string) => {
+      const renamed = await renameCompany(company.name, name);
+      client.setQueryData<Followed[]>(COMPANIES_KEY, (list) => list?.map((c) => (c.name === company.name ? renamed : c)));
+      void client.invalidateQueries();
+      toast({ title: t("companies.toast.renamed"), what: renamed.name, icon: "check" });
+    },
+    [client, t],
+  );
+
+  // Reads one company now. A look already under way is joined, and covers this company or it does not.
+  const look = useCallback(
+    async (company: Followed) => {
+      try {
+        const run = await startRefresh(company.name);
+        client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, refresh: run });
+      } catch {
+        toast({ title: t("companies.toast.lookFailed"), icon: "warning-circle" });
+      }
+    },
+    [client, t],
+  );
+
+  const follow = useCallback((query: string, name?: string) => begin(client, { kind: "follow", query, ...(name ? { name } : {}) }), [client]);
+  const followSuggestion = useCallback((s: CompanySuggestion) => follow(suggestionQuery(s), s.name).catch(failed), [failed, follow]);
+  const search = useCallback(() => begin(client, { kind: "suggest" }).catch(failed), [client, failed]);
+  const retry = useCallback(
+    (task: Task) => {
+      dismiss(task);
+      if (task.kind === "follow") void follow(task.subject ?? task.key.slice("follow:".length)).catch(failed);
+    },
+    [failed, follow],
+  );
+
+  const list = companies.isPending ? (
+    <Panel className="co-list" aria-busy="true">
+      <FollowedSkeleton />
+    </Panel>
+  ) : companies.isError && !companies.data ? (
+    <Panel className="co-list co-solo">
+      <State tone="error" title={t(`error.${errorKind(companies.error)}.title`)} body={t(`error.${errorKind(companies.error)}.body`)}>
+        <Button variant="primary" onClick={() => void companies.refetch()}>
+          {t("common.retry")}
+        </Button>
+      </State>
+    </Panel>
+  ) : (
+    <Panel className="co-list" aria-label={t("companies.list.label")}>
+      <FollowedList
+        companies={companies.data ?? []}
+        refresh={status?.refresh}
+        tasks={tasks}
+        suggestions={suggestions}
+        dismissed={dismissed}
+        handlers={{ onFollow: follow, onUnfollow: (c) => void unfollow(c), onLook: (c) => void look(c), onRelink: setRelinking, onConfirm: (c) => begin(client, { kind: "relink", name: c.name, careersUrl: c.careersUrl }), onRename: setRenaming, onRetry: retry, onDismiss: dismiss }}
+      />
+      <ToastSlot />
+    </Panel>
+  );
+
+  return (
+    <Frame scene="companies" className="companies">
+      {list}
+      <Panel className="co-suggest" aria-label={t("companies.sug.title")} aria-busy={found.isPending || undefined}>
+        <Suggestions found={found.data} loading={found.isPending} tasks={tasks} dismissed={dismissed} onSearch={() => void search()} onFollow={(s) => void followSuggestion(s)} onDismiss={dismiss} />
+      </Panel>
+      <OpenSpace />
+      <Relink company={relinking} onClose={() => setRelinking(null)} onSave={(company, careersUrl) => begin(client, { kind: "relink", name: company.name, careersUrl })} />
+      <Rename company={renaming} onClose={() => setRenaming(null)} onSave={rename} />
+    </Frame>
+  );
+}
+
+const errorKind = (error: unknown) => (error instanceof ApiError && error.code === "offline" ? "offline" : error instanceof ApiError && error.code === "bad_files" ? "files" : "generic");

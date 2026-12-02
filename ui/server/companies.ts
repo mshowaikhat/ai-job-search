@@ -1,0 +1,244 @@
+// Company lists: profile/followed_companies.json (the companies the user follows,
+// the file ats-search also reads) and the suggestion seed, both
+// `[{ name?, aliases?, careers_url, robots_override? }]`. A company with no name
+// is named after its careers host, as ats-search does. A seed company may also say
+// its `sector` and `city`, from a fixed list, only where they are certain; the
+// Companies screen shows them on its suggestion card.
+//
+// robots_override is off unless present, and only a followed company may carry it:
+// `{ "on_since": "<ISO date-time>", "also_covers"?: ["<URL prefix>", ...] }`.
+// It lets the ladder's browser rungs open pages under careers_url (and any
+// also_covers prefix) that the site's robots.txt disallows. Personal use only: the
+// site's robots.txt asks automated tools not to read these pages, and by switching
+// this on you take responsibility for reading them anyway.
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import type { RobotsOverride } from "./fetch/ladder.ts";
+import { nameKey } from "./text.ts";
+
+export const SECTORS = ["fintech", "banking", "telecom", "software", "ecommerce", "ai", "automotive", "food_delivery"] as const;
+export const CITIES = ["riyadh", "jeddah", "dubai"] as const;
+export type Sector = (typeof SECTORS)[number];
+export type City = (typeof CITIES)[number];
+
+export interface Company {
+  name: string;
+  aliases: string[];
+  careersUrl: string;
+  robotsOverride: RobotsOverride | null;
+  sector?: Sector;
+  city?: City;
+}
+
+const oneOf = <T extends string>(list: readonly T[], value: unknown): T | undefined =>
+  typeof value === "string" && (list as readonly string[]).includes(value) ? (value as T) : undefined;
+
+export type CompanyList = "followed" | "seed";
+export type ParsedCompanies = { ok: true; companies: Company[] } | { ok: false; errors: string[] };
+
+type Obj = Record<string, unknown>;
+const isObject = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+const httpUrl = (v: unknown): v is string => typeof v === "string" && URL.canParse(v) && /^https?:$/.test(new URL(v).protocol);
+
+function robotsOverride(v: unknown, careersUrl: string, at: string, errors: string[]): RobotsOverride | null {
+  if (v === undefined || v === null) return null;
+  if (!isObject(v)) {
+    errors.push(`${at} must be an object with on_since`);
+    return null;
+  }
+  const before = errors.length;
+  for (const key of Object.keys(v)) {
+    if (key !== "on_since" && key !== "also_covers") errors.push(`${at}.${key} is not a setting (allowed: on_since, also_covers)`);
+  }
+  const { on_since: since, also_covers: also = [] } = v;
+  if (typeof since !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(since) || !Number.isFinite(Date.parse(since))) {
+    errors.push(`${at}.on_since must be the date and time it was switched on, such as 2026-11-30T09:00:00Z, got ${JSON.stringify(since)}`);
+  }
+  if (!Array.isArray(also) || !also.every(httpUrl)) errors.push(`${at}.also_covers must be a list of http(s) URLs`);
+  if (errors.length > before) return null;
+  return { since: new Date(since as string).toISOString(), covers: [careersUrl, ...(also as string[])] };
+}
+
+// A seed company is not followed, so a robots_override on it is an error.
+export function parseCompanies(raw: unknown, list: CompanyList): ParsedCompanies {
+  if (!Array.isArray(raw)) return { ok: false, errors: ["must be a list of companies"] };
+  const errors: string[] = [];
+  const companies: Company[] = [];
+  raw.forEach((c, i) => {
+    const url = isObject(c) && typeof c.careers_url === "string" ? c.careers_url.trim() : undefined;
+    if (!isObject(c) || !httpUrl(url)) {
+      errors.push(`[${i}] needs an http(s) careers_url`);
+      return;
+    }
+    if (c.name !== undefined && (typeof c.name !== "string" || !c.name.trim())) {
+      errors.push(`[${i}] name must be a non-empty string when given`);
+      return;
+    }
+    const name = typeof c.name === "string" ? c.name.trim() : new URL(url).hostname;
+    if (list === "seed" && c.robots_override !== undefined) {
+      errors.push(`[${i}] ${name}: robots_override is only for a company you follow`);
+      return;
+    }
+    const aliases = Array.isArray(c.aliases) ? c.aliases.filter((a): a is string => typeof a === "string" && !!a.trim()) : [];
+    const override = robotsOverride(c.robots_override, url, `[${i}] ${name}: robots_override`, errors);
+    for (const [field, list] of [["sector", SECTORS], ["city", CITIES]] as const) {
+      if (c[field] !== undefined && !oneOf(list, c[field])) errors.push(`[${i}] ${name}: ${field} must be one of ${list.join(", ")}`);
+    }
+    const sector = oneOf(SECTORS, c.sector);
+    const city = oneOf(CITIES, c.city);
+    companies.push({ name, aliases, careersUrl: url, robotsOverride: override, ...(sector && { sector }), ...(city && { city }) });
+  });
+  return errors.length ? { ok: false, errors } : { ok: true, companies };
+}
+
+type Read = { ok: true; raw: unknown } | { ok: false; errors: string[] };
+
+function readList(path: string, list: CompanyList): Read {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (err) {
+    if (list === "followed" && (err as NodeJS.ErrnoException).code === "ENOENT") return { ok: true, raw: [] };
+    return { ok: false, errors: [`cannot read ${path}: ${(err as Error).message}`] };
+  }
+  try {
+    // Windows editors often save JSON with a byte-order mark.
+    return { ok: true, raw: JSON.parse(text.replace(/^﻿/, "")) };
+  } catch (err) {
+    return { ok: false, errors: [`${path} is not valid JSON: ${(err as Error).message}`] };
+  }
+}
+
+const located = (path: string, errors: string[]) => errors.map((e) => `${path}${e.startsWith("[") ? "" : " "}${e}`);
+
+// A missing follow list follows no company; a missing seed is an error.
+export function loadCompanies(path: string, list: CompanyList): ParsedCompanies {
+  const read = readList(path, list);
+  if (!read.ok) return read;
+  const parsed = parseCompanies(read.raw, list);
+  return parsed.ok ? parsed : { ok: false, errors: located(path, parsed.errors) };
+}
+
+export type Followed = { ok: true; company: Company; added: boolean } | { ok: false; errors: string[] };
+
+const sameUrl = (a: string, b: string) => a.toLowerCase().replace(/\/+$/, "") === b.toLowerCase().replace(/\/+$/, "");
+
+// One company is followed when its board URL or any of its names matches.
+export function isFollowed(c: { name: string; aliases?: readonly string[]; careersUrl: string | null }, followed: readonly Company[]): boolean {
+  const mine = [c.name, ...(c.aliases ?? [])].map(nameKey);
+  return followed.some(
+    (f) => (c.careersUrl !== null && sameUrl(f.careersUrl, c.careersUrl)) || [f.name, ...f.aliases].some((n) => mine.includes(nameKey(n))),
+  );
+}
+
+// Adds a company to the follow list, keeping every entry already there as it is
+// written. A company already followed, by careers URL or by name, is returned
+// unchanged. With no name, the company is named after its careers host.
+export function followCompany(path: string, entry: { name?: string; careersUrl: string }): Followed {
+  const read = readList(path, "followed");
+  if (!read.ok) return read;
+  const before = parseCompanies(read.raw, "followed");
+  if (!before.ok) return { ok: false, errors: located(path, before.errors) };
+  const name = entry.name?.trim();
+  const known = before.companies.find(
+    (c) => sameUrl(c.careersUrl, entry.careersUrl) || (name && [c.name, ...c.aliases].some((n) => nameKey(n) === nameKey(name))),
+  );
+  if (known) return { ok: true, company: known, added: false };
+  const raw = [...(read.raw as unknown[]), { ...(name ? { name } : {}), careers_url: entry.careersUrl }];
+  const after = parseCompanies(raw, "followed");
+  if (!after.ok) return { ok: false, errors: located(path, after.errors) };
+  writeList(path, raw);
+  return { ok: true, company: after.companies.at(-1)!, added: true };
+}
+
+// `entry` is the company as it was written in the file before the change, and `at` its place in the list.
+export type ListChange = { ok: true; company: Company; entry: Record<string, unknown>; at: number } | { ok: false; errors: string[] } | { ok: false; missing: true };
+
+function writeList(path: string, raw: unknown[]): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(raw, null, 2) + "\n");
+  renameSync(tmp, path);
+}
+
+// Rewrites the one entry named `name` (by its name as listed, so a nameless entry by its careers host), keeping every
+// other entry as it is written. `change` returns the entry's new raw form, or null to drop it.
+function rewriteEntry(path: string, name: string, change: (raw: Record<string, unknown>) => Record<string, unknown> | null): ListChange {
+  const read = readList(path, "followed");
+  if (!read.ok) return read;
+  const before = parseCompanies(read.raw, "followed");
+  if (!before.ok) return { ok: false, errors: located(path, before.errors) };
+  const at = before.companies.findIndex((c) => c.name === name);
+  if (at < 0) return { ok: false, missing: true };
+  const raw = [...(read.raw as Record<string, unknown>[])];
+  const next = change(raw[at]!);
+  if (next) raw[at] = next;
+  else raw.splice(at, 1);
+  const after = parseCompanies(raw, "followed");
+  if (!after.ok) return { ok: false, errors: located(path, after.errors) };
+  writeList(path, raw);
+  return { ok: true, company: before.companies[at]!, entry: (read.raw as Record<string, unknown>[])[at]!, at };
+}
+
+// Stops following a company. Returns the company as it was followed, with its entry for refollowCompany.
+export function unfollowCompany(path: string, name: string): ListChange {
+  return rewriteEntry(path, name, () => null);
+}
+
+// Puts back an entry unfollowCompany took out, where it was, with everything it carried (aliases, a robots override).
+// A company followed again meanwhile, by careers link or by name, is returned as it is: twice gives the same list.
+export function refollowCompany(path: string, entry: unknown, at: number): Followed {
+  const one = parseCompanies([entry], "followed");
+  if (!one.ok) return { ok: false, errors: one.errors };
+  const read = readList(path, "followed");
+  if (!read.ok) return read;
+  const before = parseCompanies(read.raw, "followed");
+  if (!before.ok) return { ok: false, errors: located(path, before.errors) };
+  const company = one.companies[0]!;
+  const known = before.companies.find((c) => isFollowed(company, [c]));
+  if (known) return { ok: true, company: known, added: false };
+  const raw = [...(read.raw as unknown[])];
+  raw.splice(Math.min(Math.max(0, Math.trunc(at) || 0), raw.length), 0, entry);
+  writeList(path, raw);
+  return { ok: true, company, added: true };
+}
+
+// Points a followed company at a new careers link, keeping its name (a nameless entry keeps the name it was shown
+// under, so it does not turn into another company) and everything else it carries.
+export function setCareersUrl(path: string, name: string, careersUrl: string): ListChange {
+  const changed = rewriteEntry(path, name, (raw) => ({ ...raw, name, careers_url: careersUrl }));
+  return changed.ok ? { ...changed, company: { ...changed.company, careersUrl } } : changed;
+}
+
+// Gives a followed company another name. The name it had stays as one it answers to, so a posting that still says it
+// is known as this company's. A name another followed company answers to is refused as `taken`.
+export function renameCompany(path: string, name: string, to: string): ListChange | { ok: false; taken: true } {
+  const list = loadCompanies(path, "followed");
+  const same = (a: string, b: string) => nameKey(a) === nameKey(b);
+  if (list.ok && list.companies.some((c) => c.name !== name && [c.name, ...c.aliases].some((n) => same(n, to)))) return { ok: false, taken: true };
+  const changed = rewriteEntry(path, name, (raw) => {
+    const aliases = [...(Array.isArray(raw.aliases) ? (raw.aliases as unknown[]) : []), ...(typeof raw.name === "string" ? [raw.name] : [])];
+    const kept = aliases.filter((a, i) => typeof a === "string" && !same(a, to) && aliases.findIndex((b) => typeof b === "string" && same(a, b)) === i);
+    const { aliases: _old, ...rest } = raw;
+    return { ...rest, name: to, ...(kept.length ? { aliases: kept } : {}) };
+  });
+  return changed.ok ? { ...changed, company: { ...changed.company, name: to } } : changed;
+}
+
+// Finds the company a posting's company text names, through each company's
+// name and aliases. Whole names only: "stc pay" is not "stc". LinkedIn often
+// writes both names, "Tabby | تابي", so each side of a bar is tried too.
+export function companyMatcher(companies: readonly Company[]): (text: string | null) => Company | undefined {
+  const byName = new Map<string, Company>();
+  for (const c of companies) {
+    for (const n of [c.name, ...c.aliases]) if (!byName.has(nameKey(n))) byName.set(nameKey(n), c);
+  }
+  return (text) => {
+    if (!text) return undefined;
+    for (const part of [text, ...text.split("|")]) {
+      const found = byName.get(nameKey(part));
+      if (found) return found;
+    }
+    return undefined;
+  };
+}

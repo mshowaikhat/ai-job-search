@@ -37,6 +37,46 @@
 >
 > This project has **no affiliated cryptocurrency, token, or paid sponsorship program**. Anything claiming otherwise is unauthorized and should be treated as a scam. The only ways to support the project are the Ko-fi link below and contributing on GitHub.
 
+## The Job Search app (English and Arabic)
+
+<p align="center">
+  <img src="assets/showcase/hero.webp" alt="The Job Search app showing the Inbox in English, with a 91 point strong match for an AI engineer role open beside the list, and the same Inbox in Arabic behind it, laid out right to left." width="100%">
+</p>
+
+This edition adds a small app that runs on your own Windows computer, for people looking for work in Saudi Arabia. It finds jobs on the careers pages of the companies you follow and, if you turn it on, on LinkedIn. It reads each posting, and the AI agent you already use, Claude Code or OpenCode, scores it against your profile and says why it fits and what is missing, in English or Arabic as you read. You save the ones you like to a Tracker that follows each application through To review, Applying, Applied, Interview and Offer. Everything works in English and in Arabic, right to left, in two themes with light and dark.
+
+- **Graduate programs and Tamheer** are their own kinds of job. A row carries the kind as a mark and, when the posting states a closing day, says when it closes. Preferences lets you keep or set aside each kind.
+- **The app learns from what you remove.** On the toast after you remove a job you can say why. When several removals share something, Preferences proposes a rule under "Learned from you". Nothing is set aside until you accept it.
+- **You can stop scoring** while it runs, with Stop, and **pause scheduled checks** from Settings for a week, two weeks, a month or until a day you pick.
+
+Your profile, jobs and tracker are files on your computer. There is no account and no server of ours; the only thing that leaves is each job's text and your profile, sent to the AI agent you chose in order to score it.
+
+<p align="center">
+  <img src="assets/showcase/walkthrough.gif" alt="A walkthrough of about 25 seconds: Find new jobs reads six companies, three new jobs appear and are scored, the strongest is opened and saved, and it appears in the Tracker." width="100%">
+</p>
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><a href="assets/showcase/inbox.webp"><img src="assets/showcase/inbox.webp" alt="The Inbox: new jobs scored by fit on the left, from Strong match to Worth a look, and the open job with its 91 score, reasons and posting on the right." width="420"></a><br><sub>Inbox. Each job is scored, as Strong match, Good match or Worth a look, with the reasons it fits and what is missing.</sub></td>
+    <td width="50%" valign="top"><a href="assets/showcase/inbox-ar.webp"><img src="assets/showcase/inbox-ar.webp" alt="The same Inbox in Arabic, right to left, with the list on the right and the open job beside it, its score and reasons in Arabic." width="420"></a><br><sub>The Inbox in Arabic, right to left.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><a href="assets/showcase/programs.webp"><img src="assets/showcase/programs.webp" alt="The Inbox with the Programs filter on, showing a graduate program and a Tamheer placement, each with its kind and closing day." width="420"></a><br><sub>Programs. Graduate programs and Tamheer, with the day each closes.</sub></td>
+    <td width="50%" valign="top"><a href="assets/showcase/tracker.webp"><img src="assets/showcase/tracker.webp" alt="The Tracker in dark mode, with jobs grouped from To review to Interview and a job at the interview stage open, its interview day shown." width="420"></a><br><sub>Tracker, in dark mode. To review, applying, applied, interview, offer.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><a href="assets/showcase/companies.webp"><img src="assets/showcase/companies.webp" alt="The Companies screen in the Linen theme: six followed companies, one with no list of jobs found at its careers link, and four suggestions of companies to follow." width="420"></a><br><sub>Companies, in the Linen theme. Followed companies and suggestions.</sub></td>
+    <td width="50%" valign="top"><a href="assets/showcase/preferences.webp"><img src="assets/showcase/preferences.webp" alt="Preferences, opened from Fewer like this on a job. What you are looking for is on the left. On the right, Learned from you offers rules that set similar jobs aside, each with Set aside to accept it." width="420"></a><br><sub>Preferences, reached from "Fewer like this" on a job. Learned from you proposes rules.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><a href="assets/showcase/settings.webp"><img src="assets/showcase/settings.webp" alt="Settings: how often to look for jobs with a Pause link, LinkedIn, the browser window, which AI scores jobs, language, theme and updates." width="420"></a><br><sub>Settings: schedule and pause, LinkedIn, the AI that scores, language and theme.</sub></td>
+  </tr>
+</table>
+
+Every company, job and posting in these pictures is made up. They are taken from the app running on invented data (`ui/scripts/showcase_data.ts`), not from a real person's search; `cd ui && bun scripts/showcase.ts stills`, `bun scripts/showcase.ts walkthrough` and then `python ui/scripts/showcase_assets.py` from the repo root take them again.
+
+**Where to start.** You need Windows 10 or 11. Run `install.ps1`, then open Claude Code or OpenCode in the `ai-job-search` folder and type `/setup`. The steps are under [On Windows: the app](#on-windows-the-app-english-and-arabic).
+
 ## Does it actually work?
 
 I'm a geophysicist by training. When my position was cut in late 2025, I built this framework to run my own job search - the same `/scrape`, `/apply`, and `/interview` workflow in this repo, used weekly, on my own career. I was upfront about it with every employer I spoke to, and instead of counting against me, it usually sparked a genuine technical conversation.
@@ -75,6 +115,36 @@ The framework encodes career guidance best practices, including structured evalu
 ## Quick start
 
 > 🎥 **Prefer to see it in action first?** [The Next New Thing did a hands-on walkthrough](https://www.youtube.com/watch?v=HoVxjMNFYv4) of how the workflow is actually used, from setup to a finished application (recorded August 2026 - commands may have evolved since).
+
+### On Windows: the app (English and Arabic)
+
+This edition adds an app called **Job Search** for job seekers in Saudi Arabia, in English and Arabic: an Inbox of new jobs from the companies you follow, scored by the AI you choose, a Tracker for your applications, and checks on a schedule. Getting it takes two steps.
+
+**1. Install.** One script installs what is missing (Git, Python, Bun, agent-browser) for your user only, with no admin rights, clones the repo into your user folder and builds the app. It needs **Windows 10 or 11 with winget** (the App Installer from the Microsoft Store, already there on current Windows). On a clean PC it takes about a minute and a half. Install it either way:
+
+- **Ask your AI agent.** In Claude Code or OpenCode, say: *Install the job search app from https://github.com/mshowaikhat/ai-job-search by running its install.ps1.*
+- **Run the script yourself.** Download [install.ps1](install.ps1), then in PowerShell, in the folder you saved it to:
+
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
+  ```
+
+Running it again only checks: it changes nothing that is already set up.
+
+**2. Run `/setup`.** Open Claude Code or OpenCode in the `ai-job-search` folder and type `/setup`. In about 15 minutes, one question at a time, it builds your profile from your CV and asks what the app needs: the roles and stage you want, cities, work mode, job types, the companies to follow (it finds their careers pages itself), LinkedIn, which AI scores jobs, the schedule and whether you want a desktop shortcut. It ends by opening the app on your Inbox. Until setup is done the app has nothing to show, so install does not open it.
+
+**While the app runs**, a small "Job Search is running" window with the app's icon sits on the taskbar; it has Open and Stop, and closing it stops the app. Open the app again from the **Job Search** shortcut on your desktop (if you asked for one) or by asking your agent to open Job Search. `/setup --section <name>` changes one answer later, for example `/setup --section companies`.
+
+**Scheduled checks** (set up when `/setup` asks, and changed later in the app's Settings) run only while the PC is on and you are signed in. A check missed while the PC was off runs the next time you sign in.
+
+**To remove the schedule**, open a normal PowerShell window (not a terminal inside the Claude desktop app, which cannot reach the Windows setting that lets the app send notifications) and run:
+
+```powershell
+cd $HOME\ai-job-search\ui
+bun run schedule remove
+```
+
+This removes the scheduled task and the app's notifications from Windows. The rest of the setup below is for using the commands in Claude Code directly.
 
 ### What you need
 
@@ -123,7 +193,7 @@ cd ai-job-search
 
 ### 2. Add job portals for your market (optional)
 
-AI Job Search ships no job-board CLIs; without one, `/scrape` searches with WebSearch. Pick your boards in [community-portals](https://github.com/ai-job-search-dev/community-portals) (`portals/<country>/`, or `portals/global/` for LinkedIn and multi-market boards), and ask your agent, swapping in your board's folder:
+This edition ships two portal CLIs under `.agents/skills/`, `ats-search` and `linkedin-search`, and no others; without a CLI for your board, `/scrape` searches with WebSearch. Pick more boards in [community-portals](https://github.com/ai-job-search-dev/community-portals) (`portals/<country>/`, or `portals/global/` for LinkedIn and multi-market boards), and ask your agent, swapping in your board's folder:
 
 > Copy https://github.com/ai-job-search-dev/community-portals/tree/main/portals/dk/jobindex-search into `.agents/skills/` and show me its code and what it does. Once I confirm, run `python3 tools/install_portal_clis.py` (Windows: `python tools\install_portal_clis.py`).
 
@@ -175,7 +245,7 @@ This runs the full workflow: evaluate fit, draft CV + cover letter, review with 
 
 ## Commands
 
-`/setup`, `/scrape`, and `/apply` form the core workflow. Ten more commands extend it once your profile is in place.
+`/setup`, `/scrape`, and `/apply` form the core workflow. Twelve more commands extend it once your profile is in place.
 
 | Command | What it does |
 |---|---|
@@ -192,6 +262,7 @@ This runs the full workflow: evaluate fit, draft CV + cover letter, review with 
 | `/upskill` | Maps your skill gaps and builds a learning plan |
 | `/add-template` | Registers your own CV or cover letter template |
 | `/add-portal` | Generates a search skill for a job board in your market |
+| `/add-ats` | Adds a reader for a followed company's applicant tracking system |
 | `/reset` | Wipes profile data or documents - see [Starting over](#starting-over) |
 
 <details>
@@ -206,6 +277,7 @@ This runs the full workflow: evaluate fit, draft CV + cover letter, review with 
 - **`/upskill`** analyzes the gap between your profile, your tracked job postings, and your ranked-but-untracked postings (`/rank`'s recorded gaps in `job_scraper/seen_jobs.json`) — or a single posting via `/upskill <URL>`. Produces a prioritized heatmap of skill gaps and a learning plan with web-searched study resources and time estimates. Useful for career planning between applications.
 - **`/html-report`** runs `tools/html_report.py` to generate a self-contained HTML dashboard from `job_search_tracker.csv` and the application archives: a KPI strip, funnel, status, applications-over-time, stage, sector and channel charts (inline SVG and CSS), a follow-up table and a sortable, filterable applications table, with system fonts and light and dark themes. Opens directly in a browser, fully offline. Re-run it any time after `/apply` or `/outcome` adds new entries.
 - **`/add-template`** registers your own CV or cover letter template (LaTeX, Typst, or another toolchain) in place of the stock ones. It captures the template's instructions (source extension, compile command, fonts, style rules, page limit), runs a mandatory test compile, and wires the template into `/apply`. See [Custom templates](#custom-templates) below.
+- **`/add-ats`** adds a reader to `ats-search` for a followed company whose careers site runs on an applicant tracking system it cannot read yet. It identifies the vendor, finds the public listing behind the careers site, writes the reader from a template, saves a real response as a test fixture, runs the tests and switches the company over to it.
 - **`/add-portal`** generates a job-portal search skill for a job board in your market. It investigates the portal (search URL pattern, result structure, access rules), scaffolds the CLI skill from the same structure as the community portals, and test-runs a live query before registering. See [Job search tools](#job-search-tools) below.
 
 </details>
@@ -261,7 +333,7 @@ If you prefer editing files directly instead of using `/setup`:
 As your priorities evolve, you can reconfigure just the job search without re-running the full profile setup:
 
 ```
-/setup --section search
+/setup --section roles
 ```
 
 This re-runs the search configuration interview: which roles to target, which skills to search for, which locations, and which portals. It also suggests role types you may not have considered based on your profile.
@@ -286,7 +358,7 @@ If you prefer doing it by hand, the manual route still works: update the guidanc
 
 ### Job search tools
 
-Job portal CLIs live in [community-portals](https://github.com/ai-job-search-dev/community-portals), not here: Danish boards under `portals/dk/`, and country-agnostic `linkedin-search` (LinkedIn's public listings, personal use only) and `freehire-search` (the [freehire.me](https://freehire.me) tech aggregator) under `portals/global/`. Each portal is owned by its users through CODEOWNERS. Copy the ones you need into `.agents/skills/` (see [step 2](#2-add-job-portals-for-your-market-optional)). If your board has no portal yet, run:
+This edition ships two portal CLIs under `.agents/skills/`: `ats-search` (the careers pages of the companies you follow, read from their applicant tracking system) and `linkedin-search` (LinkedIn's public listings, personal use only). More live in [community-portals](https://github.com/ai-job-search-dev/community-portals): Danish boards under `portals/dk/`, and the country-agnostic `freehire-search` (the [freehire.me](https://freehire.me) tech aggregator) under `portals/global/`. Each portal is owned by its users through CODEOWNERS. Copy the ones you need into `.agents/skills/` (see [step 2](#2-add-job-portals-for-your-market-optional)). If your board has no portal yet, run:
 
 ```
 /add-portal
@@ -377,6 +449,7 @@ ai-job-search/
 │   │   ├── expand.md                  # /expand competency enrichment from documents and online presence
 │   │   ├── add-template.md            # /add-template register custom templates (LaTeX, Typst, ...)
 │   │   ├── add-portal.md              # /add-portal generate a job-portal search skill for your market
+│   │   ├── add-ats.md                 # /add-ats add a reader for a followed company's applicant tracking system
 │   │   ├── rank.md                    # /rank triage scraped jobs into a ranked shortlist
 │   │   ├── outcome.md                 # /outcome record application results, archive materials
 │   │   ├── gmail-sync.md              # /gmail-sync auto-detect application status from Gmail
@@ -397,7 +470,7 @@ ai-job-search/
 │   │   ├── job-scraper/               # Job search orchestration
 │   │   └── upskill/                   # /upskill skill gap analysis and learning plan
 │   └── settings.json                  # Claude Code permissions (shared, scoped)
-├── .agents/skills/                    # Job portal CLIs you copy in from community-portals (none shipped)
+├── .agents/skills/                    # Job portal CLIs: ats-search and linkedin-search ship here, others you copy in from community-portals
 ├── assets/                            # README artwork (Pip the mascot, animated SVG diagrams)
 ├── cv/
 │   └── main_example.tex               # moderncv LaTeX template
