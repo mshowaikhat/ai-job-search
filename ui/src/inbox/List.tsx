@@ -42,6 +42,18 @@ export function ProgramMark({ kind, row = false }: { kind: ProgramKind; row?: bo
   );
 }
 
+// A posting by a recruiting agency or a company that hides its name: the same quiet mark as a programme's, with a
+// building, for jobs that do not say who would employ you.
+export function AgencyMark({ row = false }: { row?: boolean }) {
+  const { t } = useLang();
+  return (
+    <span className="program-mark" data-kind="agency">
+      <Icon name="buildings" size={15} />
+      {t(row ? "row.agency" : "pane.agency")}
+    </span>
+  );
+}
+
 // The end of a row's first line: when the posting closes while that is two weeks off or nearer, or that it has
 // closed; else when it was posted.
 function RowDate({ job }: { job: InboxEntry }) {
@@ -127,6 +139,7 @@ function Row({ job, index, selected, isNew, queue, run, handlers }: {
             </bdi>
           )}
           {job.program && <ProgramMark kind={job.program} row />}
+          {job.agency && <AgencyMark row />}
           <Place job={job} />
         </span>
         <Match job={job} queue={queue} run={run} />

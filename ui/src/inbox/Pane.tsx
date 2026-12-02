@@ -20,7 +20,7 @@ import { ToastSlot } from "../ui/Toast.tsx";
 import { dayOf, daysUntil } from "../tracker/model.ts";
 import { causeOf, lastLine } from "../../server/scoring/cause.ts";
 import { stopWords } from "../shell/findStatus.ts";
-import { langOf, ProgramMark } from "./List.tsx";
+import { AgencyMark, langOf, ProgramMark } from "./List.tsx";
 import { asideReason, foundOn, isRemoved, scoreState } from "./model.ts";
 
 function salaryText(job: InboxEntry, lang: Lang, t: ReturnType<typeof useLang>["t"]): string {
@@ -351,6 +351,7 @@ export function Pane({ job, from, queue, run, status, handlers }: PaneProps) {
               {job.company}
             </bdi>
             {job.program && <ProgramMark kind={job.program} />}
+            {job.agency && <AgencyMark />}
             <span className="found">{t(`pane.foundOn.${foundOn(job)}`)}</span>
             <ActionMenu label={t("common.more")} actions={handlers.menuFor(job)} />
           </div>

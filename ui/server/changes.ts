@@ -224,6 +224,8 @@ function backChanges(job: InboxEntry, aside: SetAside, prefs: Preferences, rules
   } else if (aside.kind === "off_target") {
     const { code, term } = aside.why;
     const stage = stageOf(job.title)?.stage;
+    // An event or a list of jobs is not a role to add.
+    if (code === "not_a_job") return out;
     if (code === "left_out" && term) keepWord(term);
     else if (code === "stage" && stage) out.push({ what: { kind: "stage", stage, on: true }, apply: { filters: { experience: withValue(prefs.experience, EXPERIENCE_LEVELS, stage) } } });
     else if (job.title.length <= MAX_ROLE) out.push({ what: { kind: "addRole", role: job.title }, apply: { filters: { roles: [...prefs.roles, job.title] } } });

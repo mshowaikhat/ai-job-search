@@ -4,13 +4,14 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeDrafted, type TrackerFields } from "../../scripts/tracker_write.ts";
-import type { WorkMode } from "../choices.ts";
+import { localDay, type WorkMode } from "../choices.ts";
 import {
   certainKey, cleanUrl, silentMerges, type CompanyAlias, type DedupJob, type MergeJob, type MergeKind, type Pair,
 } from "../dedup.ts";
 import { applyFilters, type FilterName, type Label } from "../filters.ts";
 import { makeKey } from "./job_key.ts";
 import type { EmploymentType, Period, Preferences } from "../prefs.ts";
+import { isAgency } from "../agency.ts";
 import { closingDate } from "../closing.ts";
 import { programOf, titleGate, type ProgramKind, type Tier, type Why, type WhyCode } from "../relevance.ts";
 import { normalizeLocation, workModeOf } from "../text.ts";
@@ -538,10 +539,11 @@ const DERIVED_CODE = (() => {
 })();
 
 // The preferences the stored verdicts depend on, as a hash.
-export function prefsHash(prefs: Preferences): string {
+// The day is part of it: a posting ages past the freshness rule (filters.ts FRESH_DAYS) without anything else changing.
+export function prefsHash(prefs: Preferences, today = new Date()): string {
   const { roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin, graduatePrograms, tamheer } = prefs;
   const basis = {
-    v: DERIVED_VERSION, code: DERIVED_CODE, roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin: salaryMin ?? null, graduatePrograms: graduatePrograms ?? null,
+    v: DERIVED_VERSION, code: DERIVED_CODE, day: localDay(today), roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin: salaryMin ?? null, graduatePrograms: graduatePrograms ?? null,
     tamheer: tamheer ?? null,
   };
   return createHash("sha256").update(JSON.stringify(basis)).digest("hex");
@@ -678,6 +680,8 @@ export type PostingText = { state: TextState; source: DescriptionSource | null; 
 export interface InboxEntry extends InboxJob {
   // The kind of programme the title names (relevance.ts programOf), or null for any other job.
   program: ProgramKind | null;
+  // The company is a recruiting agency, or hides its name (agency.ts): the posting does not say who the employer is.
+  agency: boolean;
   // The last day to apply, YYYY-MM-DD: the date the posting text states (closing.ts), else the one the AI read from
   // it; null when neither says.
   closesOn: string | null;
@@ -788,6 +792,7 @@ function inboxEntry(row: InboxRow, merged: readonly Merged[], rules: readonly Ru
     },
     labels: JSON.parse(labels) as Label[],
     program: programOf(row.title)?.kind ?? null,
+    agency: isAgency(row.company),
     closesOn: closesOn ?? (deadline && /^\d{4}-\d{2}-\d{2}$/.test(deadline) ? deadline : null),
     group,
     tier,
@@ -809,13 +814,15 @@ function mergedInto({ db }: Store): Merged[] {
 }
 
 const TIER_RANK: Record<Tier, number> = { on_target: 0, maybe: 1, off_target: 2 };
-type Ordered = Pick<InboxEntry, "id" | "tier" | "fresh" | "score" | "postedAt" | "firstSeen">;
+type Ordered = Pick<InboxEntry, "id" | "tier" | "fresh" | "score" | "postedAt" | "firstSeen"> & Partial<Pick<InboxEntry, "agency">>;
 const dated = (e: Ordered) => e.postedAt ?? e.firstSeen;
 
-// Within a group: scored jobs first, a better fit above a worse one whatever their tier or age; then the jobs not yet
-// scored, on target before maybe, the latest check's first, then the most recently posted.
+// Within a group: postings of a named employer above an agency's, whatever their fit (an agency's posting does not say
+// who the user would work for); then scored jobs first, a better fit above a worse one whatever their tier or age;
+// then the jobs not yet scored, on target before maybe, the latest check's first, then the most recently posted.
 export function inboxOrder(a: Ordered, b: Ordered): number {
   return (
+    Number(a.agency ?? false) - Number(b.agency ?? false) ||
     (b.score?.score ?? -1) - (a.score?.score ?? -1) ||
     TIER_RANK[a.tier] - TIER_RANK[b.tier] ||
     Number(b.fresh) - Number(a.fresh) ||

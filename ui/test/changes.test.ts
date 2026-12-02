@@ -89,7 +89,7 @@ test("the counts a hypothetical grouping gives are the Inbox's own for the prefe
 
 test("the counts stay the Inbox's own when it lists a job the user removed and has tidied an old one out of view", async () => {
   // Found 75 days ago and off target: set aside, and by now out of the Inbox's view.
-  const old = job("Graphic Designer", "Sample Bank", "Riyadh", { foundDaysAgo: 75, postedDaysAgo: 80 });
+  const old = job("Graphic Designer", "Sample Bank", "Riyadh", { foundDaysAgo: 75, postedDaysAgo: 10 });
   const { call, counts, idOf, options, make } = setup([...JOBS, old]);
   const view = async () => (await call<PreferencesView>("/preferences")).body.counts;
   expect(await counts()).toEqual({ main: 9, lower: 1, setAside: 7 });
