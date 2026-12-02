@@ -8,7 +8,7 @@ import { loadCompanies } from "../server/companies.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import { readMarker, setupState } from "../server/setup_marker.ts";
 import { workspace } from "../server/workspace.ts";
-import { apply, parseAnswers, type Answers } from "../scripts/setup_apply.ts";
+import { apply, parseAnswers, placeholdersIn, type Answers } from "../scripts/setup_apply.ts";
 import { QUESTION_IDS } from "../scripts/setup_questions.ts";
 
 const SETUP = readFileSync(join(import.meta.dir, "..", "..", ".claude", "commands", "setup.md"), "utf8").replace(/\r\n/g, "\n");
@@ -147,4 +147,16 @@ test("profile drafts land in the private copies with the template's line endings
 
   const again = await apply(repo, { profile: { files: { "CLAUDE.md": "profile/drafts/CLAUDE.md" } } }, { system: false });
   expect(again.done).toContain("Unchanged profile files: CLAUDE.md.");
+});
+
+test("code in the shipped CV templates is not reported as a placeholder left unfilled", () => {
+  const repoRoot = join(import.meta.dir, "..", "..");
+  const cv = placeholdersIn(readFileSync(join(repoRoot, "cv", "main_example.tex"), "utf8"));
+  const templates = placeholdersIn(readFileSync(join(repoRoot, ".claude", "skills", "job-application-assistant", "05-cv-templates.md"), "utf8"));
+  for (const found of [cv, templates]) {
+    expect(found).not.toContain("[T1]");
+    expect(found).not.toContain("[MPM]");
+  }
+  expect(templates).toContain("[YOUR_EMAIL]");
+  expect(placeholdersIn("\\name{[FIRST_NAME]}{[LAST_NAME]} lives in [YOUR_CITY], see `[PLACEHOLDER]`")).toEqual(["[FIRST_NAME]", "[LAST_NAME]", "[YOUR_CITY]"]);
 });
