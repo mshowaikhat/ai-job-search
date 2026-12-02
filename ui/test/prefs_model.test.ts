@@ -8,7 +8,7 @@ import { counted, message, type Vars } from "../src/lib/i18n.tsx";
 import { withWaiting } from "../src/lib/settings.ts";
 import type { MessageKey } from "../src/messages/index.ts";
 import { before, movedWords, optionKey, ruleWords, shown, toggled, whatWords } from "../src/prefs/model.ts";
-import { perCheckOf, scheduleChoice, timeChoices, withSchedule } from "../src/settings/model.ts";
+import { firstPauseEnd, pauseEnd, PAUSES, perCheckOf, scheduleChoice, timeChoices, withSchedule } from "../src/settings/model.ts";
 
 const words = (lang: Lang) => ({
   lang,
@@ -91,6 +91,15 @@ describe("how often", () => {
     expect(scheduleChoice(schedule, false)).toBe("off");
     // Until this computer's schedule has been read, nothing is shown as chosen.
     expect(scheduleChoice(schedule, null)).toBeNull();
+  });
+
+  test("a pause ends on the day checks start again: a week, two weeks, or the same date next month, and never before tomorrow", () => {
+    const now = new Date(2026, 11, 2, 21, 30);
+    expect(PAUSES.map((p) => pauseEnd(p, now))).toEqual(["2026-12-09", "2026-12-16", "2027-01-02"]);
+    // The 31st has no twin in February: the month ends the pause on its last day.
+    expect(pauseEnd("month", new Date(2027, 0, 31))).toBe("2027-02-28");
+    expect(firstPauseEnd(now)).toBe("2026-12-03");
+    expect(firstPauseEnd(new Date(2026, 11, 31))).toBe("2027-01-01");
   });
 
   test("the times offered are every half hour, and a time written by hand keeps its place among them", () => {

@@ -233,6 +233,9 @@ const TEXT_MINUTES = 15;
 const PING_MS = 5000;
 // Asking Task Scheduler takes about a second, so it is read in the background this often, and after every change.
 const SCHEDULE_READ_MS = 5 * 60_000;
+// Whether two schedules ask Task Scheduler for the same thing: they may differ only in their pause.
+const sameTask = ({ pausedUntil: _a, ...a }: Preferences["schedule"], { pausedUntil: _b, ...b }: Preferences["schedule"]) =>
+  JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 
 export const liveDeps: ApiDeps = {
   plan: (ws, only) => planRefresh(ws, { only }),
@@ -1064,7 +1067,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       if (err instanceof BadChange) throw new Refused("bad_request", err.message, 400);
       throw err;
     }
-    const before = change.filters ? loadPreferences(ws.prefs) : null;
+    const before = change.filters || change.schedule ? loadPreferences(ws.prefs) : null;
     let saved: Preferences;
     try {
       saved = applyChange(ws.prefs, change);
@@ -1075,8 +1078,9 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     // A filter change applies to the jobs already stored, not only to the next check's.
     if (change.filters) syncVerdicts(db(), saved);
     // The file is the save; Task Scheduler follows in the background, and Status.schedule says when it has.
-    if (change.schedule) applySchedule();
-    const effect = before?.ok ? effectOfSave(db(), before.prefs, saved, listRules(db())) : null;
+    // A pause is read by the scheduled run itself, so pausing or resuming leaves Task Scheduler alone.
+    if (change.schedule && !(before?.ok && sameTask(before.prefs.schedule, saved.schedule))) applySchedule();
+    const effect = before?.ok && change.filters ? effectOfSave(db(), before.prefs, saved, listRules(db())) : null;
     return c.json<SettingsSaved>({ ...settingsView(saved, deps.installed()), effect });
   });
 
