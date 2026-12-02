@@ -5,6 +5,7 @@ import { LANGS, type Lang } from "../server/scoring/score.ts";
 import {
   FIXTURE_COMPANY, FIXTURE_SUGGESTIONS, serveFixture, type FixtureApplication, type FixtureJob, type FixtureOptions, type FixtureRule, type FixtureSkip, type FixtureSuggestion, type Said,
 } from "./fixture_workspace.ts";
+import { SHOWCASE } from "./showcase_data.ts";
 
 export const SCENARIOS = ["normal", "empty", "loading", "error", "large"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
@@ -419,6 +420,8 @@ export const SHOT_KINDS = [
   "companies", "companiesNew", "companiesProblems", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
   "companiesNotFound", "companiesFailed", "companiesLarge",
   "trackerEmpty", "trackerFailed",
+  // The believable job search behind the README pictures (scripts/showcase_data.ts).
+  "showcase",
 ] as const;
 export type ShotKind = (typeof SHOT_KINDS)[number];
 
@@ -540,7 +543,8 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
   const options: FixtureOptions =
     prefsShots(normal)[kind]
     ?? COMPANY_SHOTS[kind]
-    ?? (kind === "normal" || kind === "looking" ? normal
+    ?? (kind === "showcase" ? SHOWCASE
+    : kind === "normal" || kind === "looking" ? normal
     : kind === "lastFailed" ? failing
     : kind === "firstRun" ? { followed: NORMAL, scoring: CHOICE }
     : kind === "done" ? { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, scoring: CHOICE }

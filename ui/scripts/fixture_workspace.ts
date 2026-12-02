@@ -71,7 +71,9 @@ export type FixtureOptions = {
   // The AI the user chose for scoring; none chosen when absent.
   scoring?: ScoringChoice;
   // A scorer that is reading the first two queued jobs, with the rest queued, and never finishes: a scoring run in progress.
-  scorer?: "hang";
+  // Given a table of scores by job title, a scorer that reads each queued job in the table in turn (`delayMs` each) and
+  // scores it as the table says: the walkthrough's check that finds jobs and then scores them.
+  scorer?: "hang" | ScriptedScores;
   // Settings saves that never answer, or fail (the Settings screen's saving and save-failed states).
   save?: "hang" | "fail";
   // An update (`git pull`) that prints its first lines and never ends, or one that cannot reach the remote.
@@ -109,6 +111,8 @@ export type FixtureRule = { phrase: Said; match: RuleMatch; state: RuleState; en
 
 // Words scoring writes, in each language a run can ask for.
 export type Said = Record<Lang, string>;
+export type FixtureScore = { score: number; reasons: Said[]; gaps: Said[]; summary: Said };
+export type ScriptedScores = { delayMs: number; scores: Record<string, FixtureScore> };
 
 // One Inbox job. `foundDaysAgo` 0 is a job the latest check found; `postedDaysAgo` null is a posting with no date.
 // `salary` is the pay as a source reads it: the posting's own words and, when it states them, the numbers.
@@ -124,8 +128,10 @@ export type FixtureJob = {
   // Saved to the Tracker this many days ago, so it has left the Inbox; still in the Inbox when absent.
   savedDaysAgo?: number;
   employmentType?: EmploymentType;
-  score?: { score: number; reasons: Said[]; gaps: Said[]; summary: Said };
+  score?: FixtureScore;
   description?: string;
+  // Found on LinkedIn, not on the company's own careers page.
+  linkedin?: boolean;
 };
 
 const DAY_MS = 86_400_000;
@@ -136,8 +142,8 @@ function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang): string
   const scored: NewScore[] = [];
   const ids = jobs.map((j, n) => {
     const { id } = upsertJob(store, {
-      source: sourceName(j.company),
-      url: `https://jobs.example.com/postings/${n + 1}`,
+      source: j.linkedin ? "linkedin-search" : sourceName(j.company),
+      url: j.linkedin ? `https://www.linkedin.com/jobs/view/${3_800_000_000 + n + 1}` : `https://jobs.example.com/postings/${n + 1}`,
       company: j.company,
       title: j.title,
       location: j.location ?? null,
@@ -283,6 +289,24 @@ export const fakeDiscover: ApiDeps["discover"] = async (start): Promise<Discover
         trail: [{ url: `${start.name} careers`, depth: 0, result: "search", note: "1 results" }],
       };
 
+// Scores the queued jobs the table knows, one after another, as a real run does, each as the table says.
+function scriptedScorer({ delayMs, scores }: ScriptedScores): ApiDeps["score"] {
+  return async (store, _choice, { lang, onJob }) => {
+    const queue = scoringQueue(store).filter((j) => scores[j.title]);
+    const run = startScoreRun(store, { runtime: "claude", model: "fixture", effort: null, lang, jobs: queue.length });
+    for (const job of queue) onJob?.(job.id, "queued");
+    for (const job of queue) {
+      onJob?.(job.id, "scoring");
+      await Bun.sleep(delayMs);
+      const { score, reasons, gaps, summary } = scores[job.title]!;
+      saveScores(store, run, [{ jobId: job.id, aiScore: score, reasons: reasons.map((r) => r[lang]), gaps: gaps.map((g) => g[lang]), summary: summary[lang], lang, guard: "clean" }]);
+      onJob?.(job.id, "scored");
+    }
+    finishScoreRun(store, run, { outcome: "ok", scored: queue.length, durationMs: 1, usage: null });
+    return { runtime: "claude", report: { outcome: "done", ...tallyOf({ scored: queue.length }) } };
+  };
+}
+
 // The built UI and the API over a fixture workspace, on a free port.
 export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Workspace) => Source[]) {
   const fixture = fixtureWorkspace(options);
@@ -294,7 +318,7 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
         scoringQueue(store).forEach((job, i) => onJob?.(job.id, i < 2 ? "scoring" : "queued"));
         hangs.add(() => resolve({ runtime: null, report: { outcome: "stopped", problem: "failed", error: "stopped", ...tallyOf() } }));
       });
-  }
+  } else if (options.scorer) deps.score = scriptedScorer(options.scorer);
   if (options.proposer === "hang") deps.propose = () => new Promise((resolve) => hangs.add(() => resolve([])));
   // Ended by a failure, so a search stopped with its server writes nothing into the folder being removed.
   if (options.suggester === "hang") deps.suggest = () => new Promise((_, reject) => hangs.add(() => reject(new Error("stopped"))));

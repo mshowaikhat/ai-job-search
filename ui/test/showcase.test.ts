@@ -1,0 +1,42 @@
+// The made-up job search behind the README pictures must stay a believable one: enough jobs in every group, every stage in
+// the Tracker, one company that needs attention, and nothing that could be a real person's.
+import { afterAll, expect, test } from "bun:test";
+import { serveFixture } from "../scripts/fixture_workspace.ts";
+import { SHOWCASE, SHOWCASE_JOBS, showcaseWalkthrough } from "../scripts/showcase_data.ts";
+
+const servers = (["en", "ar"] as const).map((lang) => serveFixture({ ...SHOWCASE, lang }));
+afterAll(() => servers.forEach((s) => s.stop()));
+const get = async <T>(base: string, path: string) => (await fetch(`${base}${path}`)).json() as Promise<T>;
+
+test("fifteen to twenty-five jobs, in both scripts, every reason written in both languages", () => {
+  expect(SHOWCASE_JOBS.length).toBeGreaterThanOrEqual(15);
+  expect(SHOWCASE_JOBS.length).toBeLessThanOrEqual(25);
+  expect(SHOWCASE_JOBS.some((j) => /[؀-ۿ]/.test(j.title))).toBe(true);
+  for (const j of SHOWCASE_JOBS) if (j.score) expect(j.score.reasons.every((r) => r.en && r.ar)).toBe(true);
+});
+
+test("every Inbox group has jobs, and the scores spread over every band", async () => {
+  const groups = await get<{ main: { score: { score: number } | null }[]; lower: unknown[]; setAside: unknown[] }>(servers[0]!.base, "/api/inbox/groups");
+  expect(groups.main.length).toBeGreaterThanOrEqual(8);
+  expect(groups.lower.length).toBeGreaterThanOrEqual(2);
+  expect(groups.setAside.length).toBeGreaterThanOrEqual(3);
+  const scores = groups.main.map((j) => j.score?.score ?? 0);
+  expect(scores.some((s) => s >= 75) && scores.some((s) => s >= 60 && s < 75) && scores.some((s) => s >= 45 && s < 60)).toBe(true);
+});
+
+test("the Tracker holds saved jobs and every stage from drafted to closed", async () => {
+  const tracked = await get<{ stage: string }[]>(servers[1]!.base, "/api/tracker");
+  const stages = new Set(tracked.map((t) => t.stage));
+  for (const stage of ["saved", "drafted", "applied", "interview", "ended"]) expect(stages.has(stage)).toBe(true);
+});
+
+test("six followed companies, one of them needing attention", async () => {
+  const companies = await get<{ health: { state: string } }[]>(servers[0]!.base, "/api/companies");
+  expect(companies).toHaveLength(6);
+  expect(companies.filter((c) => c.health.state === "needs_look")).toHaveLength(1);
+});
+
+test("the walkthrough's check finds three jobs that are not in the Inbox before it", () => {
+  const { options } = showcaseWalkthrough();
+  expect(SHOWCASE.inbox!.length - options.inbox!.length).toBe(3);
+});

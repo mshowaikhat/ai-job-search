@@ -265,6 +265,15 @@ const COMPANIES: Record<string, Def> = {
   "companies-large": co({ kind: "companiesLarge", ready: CO }),
 };
 
+// The made-up job search behind the README pictures: the screens it fills, checked with every other state.
+const SHOWCASE_STATES: Record<string, Def> = {
+  "showcase-inbox": { kind: "showcase", ready: ROWS, steps: () => [openRow("AI Engineer, Applied LLMs")] },
+  "showcase-tracker": { kind: "showcase", path: "/tracker", ready: TRACKED, steps: () => [openRow("Python Developer")] },
+  "showcase-companies": { kind: "showcase", path: "/companies", ready: `${CO}&&${has(".sug-row")}` },
+  "showcase-preferences": { kind: "showcase", path: "/preferences", ready: PREFS },
+  "showcase-settings": { kind: "showcase", path: "/settings", ready: SETTINGS },
+};
+
 // In the order they are listed and shot.
 const STATES: Record<string, Def> = {
   inbox: { kind: "normal", ready: ROWS },
@@ -321,6 +330,7 @@ const STATES: Record<string, Def> = {
   ...COMPANIES,
   ...PREFERENCES_STATES,
   ...SETTINGS_STATES,
+  ...SHOWCASE_STATES,
   "inbox-large": { kind: "large", ready: ROWS },
   "reduced-motion": { kind: "normal", motion: true, ready: ROWS },
 };
