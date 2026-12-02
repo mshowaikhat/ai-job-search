@@ -11,7 +11,7 @@
 //   off_target  a left-out word, a programme of a kind the user set aside, a career stage the user does not look for,
 //               a field far from the roles (sales, marketing, media), or nothing of the roles at all.
 import type { ExperienceLevel } from "./choices.ts";
-import { containsPhrase, tokens } from "./text.ts";
+import { containsPhrase, normalize, tokens } from "./text.ts";
 
 export const TIERS = ["on_target", "maybe", "off_target"] as const;
 export type Tier = (typeof TIERS)[number];
@@ -29,6 +29,7 @@ export type WhyCode =
   | "tamheer_off" // off_target: a Tamheer placement (term), and the user set Tamheer aside
   | "stage" // off_target: the title names a career stage (term) the user does not look for
   | "other_field" // off_target: a field far from the roles (term)
+  | "student_only" // off_target: the posting asks for a current student (term), and the user said they are not one
   | "no_match"; // off_target: nothing of the roles
 export type Why = { code: WhyCode; term: string | null };
 export type Relevance = { tier: Tier; why: Why };
@@ -37,6 +38,13 @@ export type Relevance = { tier: Tier; why: Why };
 // leaves it to the rules every title meets.
 export type RelevancePrefs = {
   roles: readonly string[]; experience: readonly ExperienceLevel[]; excludeTitleTerms: readonly string[]; graduatePrograms?: boolean; tamheer?: boolean;
+};
+
+// Whether the user said they are a current student (the preference `student`): true, false, or null when they have not
+// said. Read from any preferences, so it holds whether or not the file has the answer.
+export const studentOf = (prefs: object): boolean | null => {
+  const answer = (prefs as { student?: unknown }).student;
+  return typeof answer === "boolean" ? answer : null;
 };
 
 // Kinds of role. A role names its field with the rest of its words: "Site Reliability Engineer" is the field
@@ -240,6 +248,46 @@ export function titleGate(prefs: RelevancePrefs): (title: string) => Relevance {
   };
 }
 
+// Phrases, in normalized text (text.ts), by which a posting asks for someone who is a student now. A posting that also
+// welcomes graduates asks for no one in particular, so ENROLMENT_OPEN cancels the match.
+const ENROLMENT = [
+  /\bcurrently\s+(?:pursuing|enrolled|studying|attending|completing|registered|working\s+toward(?:s)?)\b/g,
+  /\b(?:must|should|need\s+to|have\s+to)\s+be\s+(?:a\s+)?(?:currently\s+)?(?:enrolled|registered)\b/g,
+  /\b(?:must|should|need\s+to|have\s+to)\s+be\s+(?:a\s+)?(?:current|full[ -]time|final[ -]year|penultimate[ -]year|returning|university|college)\s+(?:\w+\s+)?student\b/g,
+  /\bcurrent\s+(?:university\s+|college\s+|undergraduate\s+|graduate\s+|masters?\s+|phd\s+)?student\b/g,
+  /\benrolled\s+in\s+(?:a|an)\s+(?:accredited\s+)?(?:university|college|bachelors?|masters?|degree|undergraduate|graduate\s+program)/g,
+  /\b(?:proof\s+of\s+enrol?lment|student\s+status|rising\s+(?:junior|senior|sophomore))\b/g,
+  /\breturn(?:ing)?\s+to\s+(?:school|university|college)\b/g,
+  /على مقاعد الدراسه|طالبه? (?:جامعي|حالي|منتظم|مسجل)|يدرس حاليا|(?:مسجل|مقيد|ملتحق)(?:ا)? (?:حاليا )?(?:في|ب)(?:ال)?(?:جامعه|كليه|برنامج دراسي)/gu,
+];
+const ENROLMENT_OPEN = /\b(?:recent|fresh|new)\s+graduates?\b|\bgraduates?\s+(?:are\s+)?(?:also\s+)?(?:welcome|eligible|can\s+apply|may\s+apply)\b|\bor\s+(?:a\s+)?graduates?\b|حديثي التخرج|الخريجين/u;
+// What came just before a match says it is one choice among others: "a degree, or currently pursuing one".
+const ALTERNATIVE = /(?:\bor|\band\/or|,)\s+(?:are\s+|be\s+)?$/;
+
+// The phrase by which a posting's text asks for someone currently enrolled in a degree ("currently pursuing a
+// Bachelor's"), or null when it does not, or also welcomes graduates, or offers it as one choice among others.
+export function requiresEnrolment(text: string | null): string | null {
+  if (!text) return null;
+  const hay = normalize(text);
+  if (ENROLMENT_OPEN.test(hay)) return null;
+  for (const re of ENROLMENT) {
+    for (const m of hay.matchAll(re)) {
+      if (!ALTERNATIVE.test(hay.slice(Math.max(0, m.index - 12), m.index))) return m[0].trim();
+    }
+  }
+  return null;
+}
+
+// Builds the posting rule once per preferences. Only a user who said they are not a student has it: a posting that asks
+// for a current student is then off target, whatever its title. For one who is, or has not said, it sets nothing aside.
+export function studentGate(student: boolean | null): (text: string | null) => Relevance | null {
+  return (text) => {
+    if (student !== false) return null;
+    const term = requiresEnrolment(text);
+    return term ? { tier: "off_target", why: { code: "student_only", term } } : null;
+  };
+}
+
 // The words a page or log uses for a reason, in English.
 export function whyText({ code, term }: Why): string {
   switch (code) {
@@ -254,6 +302,7 @@ export function whyText({ code, term }: Why): string {
     case "tamheer_off": return `A Tamheer placement (${term}); you set Tamheer aside`;
     case "stage": return `"${term}" is not a stage you look for`;
     case "other_field": return `${term} role, not in your target roles`;
+    case "student_only": return "Asks for a current student; you are not one";
     case "no_match": return "Not one of your target roles";
   }
 }

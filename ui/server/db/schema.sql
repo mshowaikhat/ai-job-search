@@ -66,7 +66,10 @@ CREATE TABLE IF NOT EXISTS job_relevance (
 -- The preferences filter_results and job_relevance were computed from, as a hash: a different hash recomputes both.
 CREATE TABLE IF NOT EXISTS derived_state (
   id INTEGER PRIMARY KEY CHECK (id = 1),
-  prefs_hash TEXT NOT NULL
+  prefs_hash TEXT NOT NULL,
+  -- The user's answer to "are you a current student" in those preferences: 1 yes, 0 no, NULL not said. A posting text
+  -- fetched later is judged by it (saveText).
+  student INTEGER CHECK (student IN (0, 1))
 );
 
 -- The last attempt to fetch a job's posting text, for a job whose source listed none. A job with no row and no text
