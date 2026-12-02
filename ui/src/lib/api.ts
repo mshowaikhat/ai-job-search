@@ -4,8 +4,8 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type {
   Activity, ApiErrorBody, ApiErrorCode, CompanySuggestion, FailReason, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, JobState, LiveEvent,
-  ModelList, ModelOption, RefreshRun, ScoringProblem, ScoringQueue, ScoringRun, SettingsView, SkipReason, Status, StatusChange, Task, TaskStart,
-  TranslateOutcome, UpdateRun,
+  ModelList, ModelOption, RefreshRun, ScoringProblem, ScoringQueue, ScoringRun, SettingsView, SkipReason, Status, StatusChange, SuggestionsFound, Task, TaskStart,
+  TranslateOutcome, Unfollowed, UpdateRun,
 } from "../../server/api.ts";
 import type { SetAside, SilentMerge, TextState } from "../../server/db/index.ts";
 import type { Application, TrackerStatus } from "../../server/tracker.ts";
@@ -17,7 +17,7 @@ import type { Lang } from "./format.ts";
 
 export type {
   Activity, CompanySuggestion, FailReason, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, JobState, RefreshRun, ScoringProblem, ScoringQueue,
-  ScoringRun, SetAside, SilentMerge, SkipReason, Status, StatusChange, Task, TaskStart, TextState, TranslateOutcome,
+  ScoringRun, SetAside, SilentMerge, SkipReason, Status, StatusChange, SuggestionsFound, Task, TaskStart, TextState, TranslateOutcome, Unfollowed,
 };
 export type { Filters, ModelList, ModelOption, Runtime, SettingsChange, SettingsView, UpdateRun };
 export type { Application, TrackerStatus };
@@ -58,25 +58,21 @@ export function getCompanies(): Promise<Followed[]> {
   return call<Followed[]>("/companies");
 }
 
+// What the last search for companies to follow found, kept by the server; null before the first search. A new search
+// is the "suggest" task.
 export const SUGGESTIONS_KEY = ["suggestions"] as const;
 
-export function suggestCompanies(): Promise<CompanySuggestion[]> {
-  return call<CompanySuggestion[]>("/suggestions");
+export function getSuggestions(): Promise<SuggestionsFound | null> {
+  return call<SuggestionsFound | null>("/suggestions");
 }
 
-// `name` is what to call a company followed by its careers link; without it the link's host names it.
-export function addCompany(nameOrCareersUrl: string, name?: string): Promise<FollowedCompany> {
-  return post<FollowedCompany>("/companies", { query: nameOrCareersUrl, name });
+// Stops following a company. The answer is what `refollowCompany` takes to put it back as it was: the Undo.
+export function unfollowCompany(name: string): Promise<Unfollowed> {
+  return call<Unfollowed>(`/companies/${encodeURIComponent(name)}`, { method: "DELETE" });
 }
 
-const companyPath = (name: string) => `/companies/${encodeURIComponent(name)}`;
-
-export function setCompanyLink(name: string, careersUrl: string): Promise<Followed> {
-  return call<Followed>(companyPath(name), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ careersUrl }) });
-}
-
-export function unfollowCompany(name: string): Promise<null> {
-  return call<null>(companyPath(name), { method: "DELETE" });
+export function refollowCompany({ entry, at }: Unfollowed): Promise<Followed> {
+  return post<Followed>("/companies/restore", { entry, at });
 }
 
 // The Inbox read model: main, lower matches and set aside.
@@ -272,8 +268,24 @@ export function connectLive(client: QueryClient): () => void {
     if (e.type === "activity") return void client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, activity: e.activity });
     if (e.type === "texts") return void client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, texts: e.run });
     if (e.type === "schedule") return void client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, schedule: e.schedule, nextRun: e.schedule.nextRun });
-    // The latest task under each key replaces the one before it.
-    if (e.type === "task") return void client.setQueryData<Task[]>(TASKS_KEY, (list) => [e.task, ...(list ?? []).filter((t) => t.key !== e.task.key)]);
+    if (e.type === "task") {
+      // The latest task under each key replaces the one before it. A list not read yet is left to its first read, so
+      // one event never stands in for the tasks already running.
+      if (client.getQueryData(TASKS_KEY)) client.setQueryData<Task[]>(TASKS_KEY, (list) => list && [e.task, ...list.filter((t) => t.key !== e.task.key)]);
+      else void client.invalidateQueries({ queryKey: TASKS_KEY });
+      // A finished search is the new list of suggestions; a follow or a new link changed the followed companies.
+      if (e.task.kind === "suggest" && e.task.finished?.ok) client.setQueryData<SuggestionsFound | null>(SUGGESTIONS_KEY, e.task.finished.result);
+      if (e.task.kind === "follow" && e.task.finished?.ok) {
+        // The company just followed leaves the suggestions at once, ahead of the server's own list.
+        const { name, careersUrl } = e.task.finished.result;
+        client.setQueryData<SuggestionsFound | null>(SUGGESTIONS_KEY, (found) => found && { ...found, suggestions: found.suggestions.filter((s) => s.name !== name && s.careersUrl !== careersUrl) });
+      }
+      if ((e.task.kind === "follow" || e.task.kind === "relink") && e.task.finished) {
+        void client.invalidateQueries({ queryKey: COMPANIES_KEY });
+        void client.invalidateQueries({ queryKey: SUGGESTIONS_KEY });
+      }
+      return;
+    }
     client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, refresh: e.run });
     const done = e.run.sources.filter((s) => s.state === "done").length;
     if (done !== read || e.run.finished) void client.invalidateQueries({ queryKey: COMPANIES_KEY });

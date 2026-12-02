@@ -7,7 +7,7 @@ import { jobAnchors } from "../fetch/detect.ts";
 import type { Outcome, RobotsOverride } from "../fetch/ladder.ts";
 import type { Source, SourceResult, Window } from "../refresh.ts";
 import type { Method, SourceMethod } from "./ats.ts";
-import { nextStep, sameMethod, type DiscoverStart, type Discovery } from "./discover.ts";
+import { nextStep, sameMethod, type DiscoverStart, type Discovery, type TrailStep } from "./discover.ts";
 
 export type CompanyDeps = {
   // Both ladder uses get the company's robots override, null when it is off.
@@ -20,6 +20,25 @@ export type CompanyDeps = {
 
 export const sourceName = (company: string) => `company:${company}`;
 
+// The ways a careers page turns the app away, as distinct from a page that is down: its robots.txt asks automated
+// tools to stay out, it wants a person to pass a check, or it refuses the request. The Companies screen words each.
+export type Block = "robots" | "captcha" | "refused";
+type Blocking = Extract<Outcome["kind"], "robots_disallowed" | "captcha" | "blocked">;
+const BLOCK: Record<Blocking, Block> = { robots_disallowed: "robots", captcha: "captcha", blocked: "refused" };
+// How a failed read's error starts for each. One table writes the error and reads it back from a stored run.
+const BLOCK_ERROR: Record<Block, string> = { robots: "robots.txt disallows ", captcha: "captcha at ", refused: "blocked on the " };
+
+// Why a stored run's error says the page turned the app away, or null when it failed some other way.
+export function blockOf(error: string): Block | null {
+  return (Object.keys(BLOCK_ERROR) as Block[]).find((b) => error.startsWith(BLOCK_ERROR[b])) ?? null;
+}
+
+// The same for a discovery that found no job list: the last page on its way that turned the app away, if one did.
+export function blockOfTrail(trail: readonly TrailStep[]): Block | null {
+  const step = trail.findLast((s) => s.result in BLOCK);
+  return step ? BLOCK[step.result as Blocking] : null;
+}
+
 function listPostings(source: string, company: string, out: Outcome): SourceResult {
   switch (out.kind) {
     case "ok":
@@ -28,11 +47,11 @@ function listPostings(source: string, company: string, out: Outcome): SourceResu
         postings: jobAnchors(out.html, out.finalUrl).map((a): JobInput => ({ source, url: a.url, title: a.title, company })),
       };
     case "captcha":
-      return { kind: "error", message: `captcha at ${out.url}; open it and solve it yourself` };
+      return { kind: "error", message: `${BLOCK_ERROR.captcha}${out.url}; open it and solve it yourself` };
     case "robots_disallowed":
-      return { kind: "error", message: `robots.txt disallows ${out.url}` };
+      return { kind: "error", message: `${BLOCK_ERROR.robots}${out.url}` };
     case "blocked":
-      return { kind: "error", message: `blocked on the ${out.rung} rung (${out.reason}${out.status ? ` ${out.status}` : ""})` };
+      return { kind: "error", message: `${BLOCK_ERROR.refused}${out.rung} rung (${out.reason}${out.status ? ` ${out.status}` : ""})` };
     case "error":
       return { kind: "error", message: out.message };
   }

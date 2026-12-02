@@ -1,5 +1,7 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { CompanyNews } from "./companies/Announce.tsx";
+import { Companies } from "./companies/Companies.tsx";
 import { Inbox } from "./inbox/Inbox.tsx";
 import { ApiError, getStatus, STATUS_KEY } from "./lib/api.ts";
 import { useLang } from "./lib/i18n.tsx";
@@ -32,8 +34,9 @@ export function App() {
       <Bar current={screen.id} status={status} />
       <div id="screen" className="contents">
         <h1 className="sr-only">{title}</h1>
-        {screen.id === "inbox" ? <Inbox status={status} /> : <Rebuilding screen={screen} />}
+        {screen.id === "inbox" ? <Inbox status={status} /> : screen.id === "companies" ? <Companies status={status} /> : <Rebuilding screen={screen} />}
       </div>
+      <CompanyNews onCompanies={screen.id === "companies"} />
       <Toasts />
     </div>
   );

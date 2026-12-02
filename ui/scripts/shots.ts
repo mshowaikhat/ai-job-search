@@ -85,6 +85,52 @@ const group = (key: "lower" | "setAside"): Item[] => [
   run(`document.querySelector('button.group-head[data-group="${key}"] + .group-body li.row .row-btn').click()`),
 ];
 
+// The Companies screen (src/companies). A followed company is a row; a follow or a search started before the page
+// opens is a background task the page finds already going, as a person who came back to the screen would.
+const CO = "document.querySelector('.co-row[data-company]')";
+const has = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`;
+const task = (body: unknown) => (base: string) => post(base, "/api/tasks", body);
+// The rows rise into place on the first paint; a click aimed at one that is still moving can miss it.
+const coMenu = (action?: string): Item[] => [
+  waitFor(SETTLED),
+  click('.co-row[data-company="Example Co"] [data-menu-trigger]'),
+  waitFor(has(".menu-item")),
+  ...(action ? [click(`.menu-item[data-action="${action}"]`)] : []),
+];
+const NEW_COMPANY = "Gulf Example Foods";
+const co = (def: Omit<Def, "path">): Def => ({ ...def, path: "/companies" });
+const COMPANIES: Record<string, Def> = {
+  companies: co({ kind: "companies", ready: `${CO}&&${has(".sug-row")}` }),
+  "companies-new": co({ kind: "companiesNew", ready: `${CO}&&${has(".sug-intro")}` }),
+  "companies-problems": co({ kind: "companiesProblems", ready: has(".co-row[data-state=problem]") }),
+  "companies-looking": co({ kind: "companiesLooking", before: (base, lang) => post(base, "/api/refresh", { lang }), ready: has(".co-row[data-state=looking]") }),
+  "companies-menu": co({ kind: "companies", ready: CO, steps: () => coMenu() }),
+  "companies-relink": co({ kind: "companies", ready: CO, steps: () => [...coMenu("relink"), waitFor(has(".dialog"))] }),
+  "companies-unfollowed": co({ kind: "companies", fresh: true, ready: CO, steps: () => [...coMenu("unfollow"), waitFor(has(".toast"))] }),
+  "companies-followed": co({
+    kind: "companies",
+    fresh: true,
+    ready: CO,
+    steps: () => [["fill", ".co-add input", NEW_COMPANY], click('[data-action="follow"]'), waitFor(`${has(`.co-row[data-company="${NEW_COMPANY}"]`)}&&${has(".toast")}`)],
+  }),
+  "companies-following": co({ kind: "companiesFollowing", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=working]") }),
+  "companies-follow-failed": co({ kind: "companiesNotFound", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=failed]") }),
+  "companies-searching": co({ kind: "companiesSearching", before: task({ kind: "suggest" }), ready: has(".sug-working") }),
+  "companies-search-failed": co({ kind: "companiesSearchFailed", before: task({ kind: "suggest" }), ready: has(".sug-problem") }),
+  "companies-none-found": co({ kind: "companiesNoneFound", ready: has(".sug-none") }),
+  "companies-suggest-following": co({ kind: "companiesFollowing", fresh: true, ready: has(".sug-row"), steps: () => [click(".sug-row [data-action=follow-suggestion]"), waitFor(has(".sug-row .spin"))] }),
+  "companies-suggest-failed": co({
+    kind: "companiesNotFound",
+    fresh: true,
+    ready: has(".sug-row"),
+    steps: () => [click('.sug-row[data-suggestion="Example Logistics"] [data-action=follow-suggestion]'), waitFor(has(".sug-failed"))],
+  }),
+  "companies-empty": co({ kind: "noSources", ready: has(".co-empty") }),
+  "companies-loading": co({ kind: "loading", ready: has(".co-skeleton") }),
+  "companies-error": co({ kind: "companiesFailed", ready: has(".co-solo") }),
+  "companies-large": co({ kind: "companiesLarge", ready: CO }),
+};
+
 // In the order they are listed and shot.
 const STATES: Record<string, Def> = {
   inbox: { kind: "normal", ready: ROWS },
@@ -122,7 +168,7 @@ const STATES: Record<string, Def> = {
   },
   "setup-needed": { kind: "setupNeeded", ready: "document.querySelector('.solo-panel')" },
   tracker: { kind: "normal", path: "/tracker", ready: REBUILDING },
-  companies: { kind: "normal", path: "/companies", ready: REBUILDING },
+  ...COMPANIES,
   preferences: { kind: "normal", path: "/preferences", ready: REBUILDING },
   settings: { kind: "normal", path: "/settings", ready: REBUILDING },
   "inbox-large": { kind: "large", ready: ROWS },

@@ -28,7 +28,8 @@ export function Inbox({ status }: { status: Status | null }) {
   const run = status?.scoring.run ?? queue?.run;
 
   const all = inbox.data ?? EMPTY;
-  const [query, setQuery] = useState("");
+  // A link from another screen may open the list already searched (?q=), as "3 jobs in your Inbox" on a company does.
+  const [query, setQuery] = useState(() => new URLSearchParams(location.search).get("q") ?? "");
   const [open, setOpen] = useState({ lower: false, setAside: false });
   const groups = useMemo(() => search(all, query), [all, query]);
   const searching = query.trim() !== "";

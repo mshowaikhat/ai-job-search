@@ -402,8 +402,58 @@ export function serveScenarios() {
 // fresh one), serving the page built into `dist`. Each kind is a real server state, never a switch inside the UI.
 export const SHOT_KINDS = [
   "normal", "lastFailed", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
+  "companies", "companiesNew", "companiesProblems", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
+  "companiesNotFound", "companiesFailed", "companiesLarge",
 ] as const;
 export type ShotKind = (typeof SHOT_KINDS)[number];
+
+// The Companies screen. Its usual user follows the normal six with LinkedIn on: four read well, one has no list of jobs
+// at its careers link, one was followed since the last look; a search three hours ago suggested four more.
+const WATCHING: FixtureOptions = {
+  ...SCENARIO_FIXTURES.normal,
+  linkedin: true,
+  history: { ...NORMAL_HISTORY.history, "Sample Health": [5, 4], "Riyadh Digital Payments": [7, 3] },
+  suggestedHoursAgo: 3,
+};
+// Every way a careers page can fail: one that listed no jobs this time, one with no list of jobs, one read through its
+// ATS that has not answered for two looks (LinkedIn does not search that one by name), and one whose robots.txt keeps
+// the app out.
+const AIRLINE = company("Example Airlines", "careers.example-air.sa");
+const PROBLEMS: FixtureOptions = {
+  ...SCENARIO_FIXTURES.normal,
+  linkedin: true,
+  followed: [...NORMAL, AIRLINE],
+  found: {
+    ...NORMAL_HISTORY.found,
+    "Example Airlines": { kind: "none" },
+    "Riyadh Digital Payments": { kind: "reader", vendor: "workable", board: "riyadh-digital-payments", url: "https://apply.workable.com/riyadh-digital-payments" },
+  },
+  trails: { "Example Airlines": [{ url: AIRLINE.careers_url, depth: 0, result: "robots_disallowed" }] },
+  suggestedHoursAgo: 3,
+};
+const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
+  companies: WATCHING,
+  // Never searched for suggestions: the panel offers the search.
+  companiesNew: { ...WATCHING, suggestedHoursAgo: undefined },
+  companiesProblems: PROBLEMS,
+  companiesLooking: WATCHING,
+  companiesSearching: { ...WATCHING, suggestedHoursAgo: undefined, suggester: "hang" },
+  companiesSearchFailed: { ...WATCHING, suggester: "fail" },
+  companiesNoneFound: { ...WATCHING, suggestions: [] },
+  companiesFollowing: { ...WATCHING, discoverer: "hang" },
+  companiesNotFound: { ...WATCHING, discoverer: "lost" },
+  companiesFailed: { ...WATCHING, failRoutes: ["/api/companies"] },
+  companiesLarge: { ...SCENARIO_FIXTURES.large, linkedin: true, suggestedHoursAgo: 26 },
+};
+
+// A look under way from the Companies screen: the first two companies have answered, the third never does, and the
+// rest wait their turn (and answer at once when the third is let go, so the look can end).
+function companiesLooking(hung: Set<() => void>): Source[] {
+  return NORMAL.map((c, i): Source => ({
+    name: `company:${c.name}`,
+    run: i === 2 ? () => new Promise((resolve) => hung.add(() => resolve({ kind: "ok", postings: [] }))) : async () => ({ kind: "ok", postings: [] }),
+  }));
+}
 
 // A check under way: the companies answer at once, then a LinkedIn sweep of twelve searches stops after four of them.
 function lookingSources(hung: Set<() => void>): Source[] {
@@ -433,7 +483,8 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
   const failing = SCENARIO_FIXTURES.normal;
   const normal: FixtureOptions = { ...failing, history: { ...NORMAL_HISTORY.history, "Riyadh Digital Payments": [7, 3] } };
   const options: FixtureOptions =
-    kind === "normal" || kind === "looking" ? normal
+    COMPANY_SHOTS[kind] ? COMPANY_SHOTS[kind]
+    : kind === "normal" || kind === "looking" ? normal
     : kind === "lastFailed" ? failing
     : kind === "firstRun" ? { followed: NORMAL, scoring: CHOICE }
     : kind === "done" ? { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, scoring: CHOICE }
@@ -445,7 +496,8 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     : kind === "scoring" ? { ...normal, inbox: SCORING_INBOX, scorer: "hang" }
     : kind === "translate" ? { ...normal, translator: TRANSLATED }
     : { ...normal, setup: "needed" };
-  const server = serveFixture({ ...options, lang, dist }, kind === "looking" ? () => lookingSources(hung) : undefined);
+  const sources = kind === "looking" ? () => lookingSources(hung) : kind === "companiesLooking" ? () => companiesLooking(hung) : undefined;
+  const server = serveFixture({ ...options, lang, dist }, sources);
   return {
     base: server.base,
     // A source that never answers ends first, so its run closes its database before the folders are removed.

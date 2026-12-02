@@ -96,6 +96,11 @@ instant action, patch the query cache first, then call the server, and on failur
 `moveOut` in `inbox/Inbox.tsx`). `useNow()` ticks relative times. `navigate()` and `onLinkClick()` in
 `src/lib/nav.ts` move between screens without a reload and keep `?lang`, `?theme`, `?mode`.
 
+Work that takes longer than a moment is a background task (`POST /api/tasks`). `begin(client, start)` and
+`useTasks()` in `src/companies/tasks.ts` start one and read them all; show it in place from the task, not from
+local state, so it is still there when the person comes back to the screen. A failed task says what happened and
+what to do next, and stays until it is dismissed (`dismiss`, `useDismissed`). See `src/companies/model.ts`.
+
 ## Checks
 
 `bun run lint` (types, ESLint, stylelint, `lint_ui`, contrast), `bun test`, and `bun run shots` (every state, four
