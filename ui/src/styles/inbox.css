@@ -273,6 +273,18 @@
     color: inherit;
   }
 
+  .row[data-selected] .fit[data-fit="strong"] {
+    color: var(--fit-strong-on-primary);
+  }
+
+  .row[data-selected] .fit[data-fit="good"] {
+    color: var(--fit-good-on-primary);
+  }
+
+  .row[data-selected] .fit[data-fit="moderate"] {
+    color: var(--fit-moderate-on-primary);
+  }
+
   .row[data-selected] :is(.row-date, .row-meta, .match) {
     opacity: 0.72;
   }
@@ -795,10 +807,22 @@
     padding-inline: var(--panel-pad);
   }
 
-  /* The five fit marks: a disc filled by how well the job fits. */
+  /* The five fit marks: a disc filled by how well the job fits. The top three carry a quiet colour, on the mark only. */
   .fit {
     display: block;
     flex: none;
+  }
+
+  .fit[data-fit="strong"] {
+    color: var(--fit-strong);
+  }
+
+  .fit[data-fit="good"] {
+    color: var(--fit-good);
+  }
+
+  .fit[data-fit="moderate"] {
+    color: var(--fit-moderate);
   }
 
   @media (prefers-reduced-motion: reduce) {

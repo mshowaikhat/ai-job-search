@@ -33,6 +33,12 @@ export const PAIRS: readonly Pair[] = [
   ...mark("faint", ["card"], ["fill", "card"], ["popover"]),
   ...mark("muted", ["fill", "card"]),
   ...mark("on-primary", ["primary"]),
+  // The fit marks in their band colour: on a row, a hovered row and the job pane, and on the open (ink) row, where
+  // the middle band is dimmed with its word.
+  ...["fit-strong", "fit-good", "fit-moderate"].flatMap((fg) => mark(fg, ["card"], ["fill", "card"])),
+  ...mark("fit-strong-on-primary", ["primary"]),
+  ...mark("fit-good-on-primary", ["primary"]),
+  { fg: "fit-moderate-on-primary", on: ["primary"], min: 3, alpha: 0.72 },
 ];
 
 function block(css: string, look: Look): string {
