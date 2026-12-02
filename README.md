@@ -37,6 +37,39 @@
 >
 > This project has **no affiliated cryptocurrency, token, or paid sponsorship program**. Anything claiming otherwise is unauthorized and should be treated as a scam. The only ways to support the project are the Ko-fi link below and contributing on GitHub.
 
+## The Job Search app (English and Arabic)
+
+<p align="center">
+  <img src="assets/showcase/hero.webp" alt="The Job Search app showing the Inbox in English, with a 91 point strong match for an AI engineer role open beside the list, and the same Inbox in Arabic behind it, laid out right to left." width="100%">
+</p>
+
+This edition adds a small app that runs on your own Windows computer, for people looking for work in Saudi Arabia. It finds jobs on the careers pages of the companies you follow and, if you turn it on, on LinkedIn. It reads each posting, and the AI agent you already use, Claude Code or OpenCode, scores it against your profile and says why it fits and what is missing. You save the ones you like to a Tracker that follows each application from saved to offer. Everything works in English and in Arabic, right to left, in two themes with light and dark.
+
+Your profile, jobs and tracker are files on your computer. There is no account and no server of ours; the only thing that leaves is each job's text and your profile, sent to the AI agent you chose in order to score it.
+
+<p align="center">
+  <img src="assets/showcase/walkthrough.gif" alt="A 17 second walkthrough: Find new jobs reads six companies, three new jobs appear and are scored, the strongest is opened and saved, and it appears in the Tracker." width="100%">
+</p>
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><a href="assets/showcase/inbox.webp"><img src="assets/showcase/inbox.webp" alt="The Inbox: new jobs scored by fit on the left, the open job with its reasons and posting on the right." width="420"></a><br><sub>Inbox. Each job is scored with the reasons it fits and what is missing.</sub></td>
+    <td width="50%" valign="top"><a href="assets/showcase/inbox-ar.webp"><img src="assets/showcase/inbox-ar.webp" alt="The same Inbox in Arabic, right to left." width="420"></a><br><sub>The Inbox in Arabic, right to left.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><a href="assets/showcase/tracker.webp"><img src="assets/showcase/tracker.webp" alt="The Tracker in dark mode, with a job at the interview stage open and the interview day shown." width="420"></a><br><sub>Tracker, in dark mode. To review, applying, applied, interview, offer.</sub></td>
+    <td width="50%" valign="top"><a href="assets/showcase/companies.webp"><img src="assets/showcase/companies.webp" alt="The Companies screen in the Linen theme: six followed companies, one that needs attention, and suggestions of companies to follow." width="420"></a><br><sub>Companies, in the Linen theme. Followed companies and suggestions.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><a href="assets/showcase/preferences.webp"><img src="assets/showcase/preferences.webp" alt="Preferences, opened from Fewer like this on a job, offering rules that set similar jobs aside." width="420"></a><br><sub>Preferences, reached from "Fewer like this" on a job.</sub></td>
+    <td width="50%" valign="top"><a href="assets/showcase/settings.webp"><img src="assets/showcase/settings.webp" alt="Settings: how often to look for jobs, LinkedIn, which AI scores jobs, language and theme." width="420"></a><br><sub>Settings: schedule, LinkedIn, the AI that scores, language and theme.</sub></td>
+  </tr>
+</table>
+
+Every company, job and posting in these pictures is made up. They are taken from the app running on invented data (`ui/scripts/showcase_data.ts`), not from a real person's search; `cd ui && bun scripts/showcase.ts stills` takes them again.
+
+**Where to start.** You need Windows 10 or 11. Run `install.ps1`, then open Claude Code or OpenCode in the `ai-job-search` folder and type `/setup`. The steps are under [On Windows: the app](#on-windows-the-app-english-and-arabic).
+
 ## Does it actually work?
 
 I'm a geophysicist by training. When my position was cut in late 2025, I built this framework to run my own job search - the same `/scrape`, `/apply`, and `/interview` workflow in this repo, used weekly, on my own career. I was upfront about it with every employer I spoke to, and instead of counting against me, it usually sparked a genuine technical conversation.
