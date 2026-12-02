@@ -114,6 +114,23 @@ test("two ids from one board are two openings; other cities make one job with se
   ]);
 });
 
+// The owner's Set aside listed one remote job six times, once per country, each from the same board.
+test("one job the filters hide in several countries folds into one, apart from the copies they show", () => {
+  const remote = (id: string, location: string, hidden = true) => merging(`pinpoint:tabby/${id}`, { title: "Risk Analyst", location, hidden });
+  const jobs = [
+    remote("a1", "Portugal, Remote/Portugal"), remote("b2", "Spain, Remote/Spain"), remote("c3", "Belgrade, Remote/Serbia"), remote("d4", "Belgrade, Remote/Serbia"),
+    remote("e5", "Riyadh, Saudi Arabia", false), remote("f6", "Dammam, Saudi Arabia", false),
+  ];
+  expect(silentMerges(jobs, [])).toEqual([
+    { job: "pinpoint:tabby/f6", into: "pinpoint:tabby/e5", kind: "places" },
+    { job: "pinpoint:tabby/b2", into: "pinpoint:tabby/a1", kind: "places" },
+    { job: "pinpoint:tabby/c3", into: "pinpoint:tabby/a1", kind: "places" },
+    { job: "pinpoint:tabby/d4", into: "pinpoint:tabby/a1", kind: "places" },
+  ]);
+  // Two openings of one board in one place stay two jobs, hidden or not.
+  expect(silentMerges([remote("c3", "Belgrade, Remote/Serbia"), remote("d4", "Belgrade, Remote/Serbia")], [])).toEqual([]);
+});
+
 test("an Arabic and an English posting in different cities are not paired", () => {
   const ar = { ...jobs[1]!, location: "جدة" };
   expect(likelyDuplicates([jobs[0]!, ar], aliases)).toEqual([]);

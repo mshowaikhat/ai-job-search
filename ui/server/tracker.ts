@@ -78,6 +78,10 @@ export function stageOf(status: string): Stage {
   return (OPEN_STATUSES as readonly string[]).includes(s) ? (s as Stage) : "ended";
 }
 
+// The comma of a note the user typed, as the file holds it: the low quotation mark, which looks like one and splits
+// no row. Read back as a comma.
+export const NOTE_COMMA = "\u201A";
+
 const DAY = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/;
 function isoDay(text: string | undefined): string | null {
   const m = DAY.exec((text ?? "").trim());
@@ -105,8 +109,9 @@ export function historyOf(notes: string): HistoryEntry[] {
       if ((m = MOVED.exec(n))) return { date: m[1]!, kind: "moved", to: m[2]! };
       if ((m = FOLLOWED_UP.exec(n))) return { date: m[1]!, kind: "followed_up" };
       if ((m = INTERVIEW.exec(n))) return { date: m[1]!, kind: "interview", on: m[2]! };
-      if ((m = DATED.exec(n))) return { date: m[1]!, kind: "note", text: m[2]! };
-      return { date: null, kind: "note", text: n };
+      const typed = (text: string) => text.replaceAll(NOTE_COMMA, ",");
+      if ((m = DATED.exec(n))) return { date: m[1]!, kind: "note", text: typed(m[2]!) };
+      return { date: null, kind: "note", text: typed(n) };
     });
 }
 

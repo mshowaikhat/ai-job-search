@@ -7,8 +7,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  clearAttempts, finishScoreRun, getJob, getScore, MIN_POSTING_CHARS, recordAttempt, saveScores, scoreAttempts, scoredJobs, scoringQueue, startScoreRun,
-  takesPart, unscoredJobs, waitingForText, type Job, type Store,
+  canScore, clearAttempts, finishScoreRun, getJob, getScore, MIN_POSTING_CHARS, recordAttempt, saveScores, scoreAttempts, scoredJobs, scoringQueue,
+  startScoreRun, unscoredJobs, waitingForText, type Job, type Store,
 } from "../db/index.ts";
 
 import { PER_CHECK } from "../choices.ts";
@@ -313,7 +313,7 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
   const nextBatch = (): Job[] => {
     ask(opts.asked?.() ?? []);
     const failed = new Set(scoreAttempts(store).filter((a) => a.failed).map((a) => a.jobId));
-    const askedJobs = asked.filter((id) => takesPart(store, id) && !failed.has(id)).map((id) => getJob(store, id)!);
+    const askedJobs = asked.filter((id) => canScore(store, id) && !failed.has(id)).map((id) => getJob(store, id)!);
     for (const job of askedJobs.filter((j) => !hasText(j))) {
       asked.splice(asked.indexOf(job.id), 1);
       tally.waitingText.push(job.id);

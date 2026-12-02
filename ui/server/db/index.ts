@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { writeDrafted, type TrackerFields } from "../../scripts/tracker_write.ts";
 import type { WorkMode } from "../choices.ts";
 import {
-  certainKey, cleanUrl, keeper, pairId, uncertain, type CompanyAlias, type DedupJob, type MergeJob, type MergeKind, type Pair,
+  certainKey, cleanUrl, keeper, pairId, silentMerges, uncertain, type CompanyAlias, type DedupJob, type MergeJob, type MergeKind, type Pair,
 } from "../dedup.ts";
 import { applyFilters, type FilterName, type Label } from "../filters.ts";
 import { makeKey } from "./job_key.ts";
@@ -520,8 +520,9 @@ export function getRelevance({ db }: Store, id: string): { tier: Tier; why: Why 
   return row && { tier: row.tier, why: { code: row.code, term: row.term } };
 }
 
-// Bump when filters.ts, relevance.ts or text.ts's places change what they decide, so stored verdicts are recomputed.
-const DERIVED_VERSION = 2;
+// Bump when filters.ts, relevance.ts, text.ts's places or the folding of places change what they decide, so stored
+// verdicts are recomputed.
+const DERIVED_VERSION = 3;
 
 // The preferences the stored verdicts depend on, as a hash.
 export function prefsHash(prefs: Preferences): string {
@@ -554,6 +555,15 @@ export function evaluateJobs(store: Store, prefs: Preferences, ids?: readonly st
   })();
 }
 
+// Which jobs the filters hide decides which places fold into one job (dedup.ts silentMerges), so new verdicts redo
+// that folding: every `places` merge into a job that is still new is taken apart and made again.
+function refoldPlaces(store: Store): void {
+  store.db.transaction(() => {
+    store.db.query("DELETE FROM merged_jobs WHERE kind = 'places' AND into_id IN (SELECT job_id FROM job_status WHERE status = 'new')").run();
+    recordMerges(store, silentMerges(mergeCandidates(store), companyAliases(store), differentPairs(store)));
+  })();
+}
+
 // Brings every stored verdict in line with `prefs`: a Settings change applies to the jobs already stored, not only
 // to the next check's. Does nothing while the verdicts already match. True when it recomputed.
 export function syncVerdicts(store: Store, prefs: Preferences): boolean {
@@ -563,6 +573,7 @@ export function syncVerdicts(store: Store, prefs: Preferences): boolean {
   const missing = db.query("SELECT 1 FROM jobs j WHERE NOT EXISTS (SELECT 1 FROM job_relevance r WHERE r.job_id = j.id) LIMIT 1").get() !== null;
   if (stored === hash && !missing) return false;
   evaluateJobs(store, prefs);
+  refoldPlaces(store);
   db.query("INSERT INTO derived_state (id, prefs_hash) VALUES (1, ?) ON CONFLICT DO UPDATE SET prefs_hash = excluded.prefs_hash").run(hash);
   return true;
 }
@@ -1262,9 +1273,14 @@ export function clearAttempts({ db }: Store, ids: readonly string[]): void {
   for (const id of ids) del.run(id);
 }
 
-// Whether a job takes part in scoring at all (see scoringQueue), whatever its tier, text or tries.
-export function takesPart({ db }: Store, id: string): boolean {
-  return db.query(`SELECT 1 FROM jobs j JOIN job_status s ON s.job_id = j.id WHERE j.id = ? AND ${TAKES_PART}`).get(id) !== null;
+// Whether a job the user asked for by id can be scored, whatever its tier, text or tries: one that takes part in
+// scoring (see scoringQueue), or one the user kept, which is scored whatever the filters say of it. Kept is saved,
+// or in the Tracker (a tracked job has no status row). A job with a score, or merged into another, cannot.
+export function canScore({ db }: Store, id: string): boolean {
+  const kept = `(s.status IS NULL OR s.status = 'saved')
+    AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id)
+    AND NOT EXISTS (SELECT 1 FROM job_scores x WHERE x.job_id = j.id)`;
+  return db.query(`SELECT 1 FROM jobs j LEFT JOIN job_status s ON s.job_id = j.id WHERE j.id = ? AND ((${TAKES_PART}) OR (${kept}))`).get(id) !== null;
 }
 
 // Every job with a stored score that is still new: the ones /rank in the terminal may have scored again.

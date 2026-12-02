@@ -96,14 +96,17 @@ describe("notes, removing and undo", () => {
   const bank = { key: "row-2", company: "Sample Bank", role: "Engineer", from: "applied" };
   const draft = { key: "row-1", company: "Example Co", role: "Data Analyst", from: "drafted" };
 
-  test("a follow-up is written as /outcome counts it, an interview day is read back, and a comma never splits the row", () => {
+  test("a follow-up is written as /outcome counts it, an interview day is read back, and a note keeps its commas without splitting the row", () => {
     const repo = repoWith(rows.join("\n") + "\n");
     noteTracked(repo, bank, { kind: "followed_up" }, "2026-12-01");
     noteTracked(repo, bank, { kind: "interview", on: "2026-12-10" }, "2026-12-02");
     noteTracked(repo, bank, { kind: "note", text: 'Called, no answer; "try Sunday"' }, "2026-12-03");
-    expect(csvOf(repo).split("\n")[2]).toBe(
-      "2026-10-01,Sample Bank,,Engineer,,,applied,,,a note; followed up 2026-12-01; 2026-12-02 interview on 2026-12-10; 2026-12-03 Called - no answer. try Sunday,,,,",
+    const line = csvOf(repo).split("\n")[2]!;
+    expect(line).toBe(
+      "2026-10-01,Sample Bank,,Engineer,,,applied,,,a note; followed up 2026-12-01; 2026-12-02 interview on 2026-12-10; 2026-12-03 Called\u201A no answer. 'try Sunday',,,,",
     );
+    // The row still has every cell, for a reader that splits on commas as much as for a CSV parser.
+    expect(line.split(",")).toHaveLength(HEADER.split(",").length);
     const app = readApplications(repo)[1]!;
     // The interview's own day is a plan, so it does not count as the last sign of life.
     expect(app).toMatchObject({ followUps: 1, interviewOn: "2026-12-10", lastActivity: "2026-12-03" });
@@ -111,7 +114,7 @@ describe("notes, removing and undo", () => {
       { date: null, kind: "note", text: "a note" },
       { date: "2026-12-01", kind: "followed_up" },
       { date: "2026-12-02", kind: "interview", on: "2026-12-10" },
-      { date: "2026-12-03", kind: "note", text: "Called - no answer. try Sunday" },
+      { date: "2026-12-03", kind: "note", text: "Called, no answer. 'try Sunday'" },
     ]);
   });
 

@@ -197,10 +197,19 @@ function keepOrder(a: MergeJob, b: MergeJob): number {
   return a.id < b.id ? -1 : 1;
 }
 
+// Two place texts that are different places: places the app knows that do not meet, or, where it knows neither (a
+// city in another country), two different texts.
+function otherPlace(a: string | null, b: string | null): boolean {
+  if (!samePlace(a, b)) return true;
+  const known = (t: string | null) => !!t && [...places(t)].some((p) => p !== "remote");
+  return !known(a) && !known(b) && nameKey(a ?? "") !== nameKey(b ?? "");
+}
+
 // Merges no one needs to be asked about, within one company after aliases and one title after nameKey:
 //   identical: a compatible place (text.ts samePlace) and not two ids from one employer board, which are two openings.
-//   places:    the same job in other cities, shown as one job with several places. Only among jobs the filters show,
-//              so a city the user left out never hides behind one they allow.
+//   places:    the same job in other cities, shown as one job with several places. The jobs the filters show fold
+//              together and the ones they hide fold together, so a city the user left out never hides behind one
+//              they allow, and one job posted in six countries is not six rows of Set aside.
 // A pair the user answered "different" is never merged. Every merge points at a job that is not merged itself.
 export function silentMerges(jobs: readonly MergeJob[], aliases: readonly CompanyAlias[], different: readonly Pair[] = []): Merge[] {
   const canonical = new Map(aliases.map(({ company, alias }) => [nameKey(alias), nameKey(company)]));
@@ -229,11 +238,12 @@ export function silentMerges(jobs: readonly MergeJob[], aliases: readonly Compan
       } else clusters.push([job]);
     }
     const kept = clusters.map(([k]) => k!);
-    const shown = kept.filter((k) => !k.hidden);
-    const [head, ...rest] = shown;
-    // Two openings of one board in one place stay two jobs.
-    for (const job of rest) {
-      if (!differentPair(head!.id, job.id) && !samePlace(head!.location, job.location)) merges.push({ job: job.id, into: head!.id, kind: "places" });
+    for (const side of [kept.filter((k) => !k.hidden), kept.filter((k) => k.hidden)]) {
+      const [head, ...rest] = side;
+      // Two openings of one board in one place stay two jobs.
+      for (const job of rest) {
+        if (!differentPair(head!.id, job.id) && otherPlace(head!.location, job.location)) merges.push({ job: job.id, into: head!.id, kind: "places" });
+      }
     }
   }
   return merges;

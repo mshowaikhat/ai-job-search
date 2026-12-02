@@ -7,6 +7,7 @@ import {
 import { useLang } from "../lib/i18n.tsx";
 import { useListKeys } from "../lib/listKeys.ts";
 import { useNow } from "../lib/now.ts";
+import { useScoring } from "../lib/scoring.ts";
 import { ListSkeleton } from "../inbox/List.tsx";
 import { leaveRow, rowOf } from "../inbox/motion.ts";
 import { PaneSkeleton } from "../inbox/Pane.tsx";
@@ -33,6 +34,7 @@ export function Tracker({ status }: { status: Status | null }) {
   const now = useNow();
   const client = useQueryClient();
   const tracker = useQuery({ queryKey: TRACKER_KEY, queryFn: getTracker });
+  const { queue, run, score } = useScoring(status);
   // While a row slides out the list is drawn from this copy, so a refresh that lands mid-slide (the server tells every
   // page when a file changes) cannot cut the slide short or hand the selection to the wrong job.
   const [held, setHeld] = useState<Tracked[] | null>(null);
@@ -240,7 +242,17 @@ export function Tracker({ status }: { status: Status | null }) {
         <List list={list} selected={sel.key} endedOpen={endedShown} onToggleEnded={() => setEndedOpen(!endedShown)} handlers={{ onOpen: (it) => pick(it.key), onRemove: remove, menuFor }} scroller={scroller} />
       </Panel>
       <Panel className="pane" aria-label={item ? titleOf(item) : undefined}>
-        {item && <Pane key={sel.view} item={item} from={sel.from} handlers={{ onMove: move, onRemove: remove, onNote: note, onCopy: copy, menuFor }} />}
+        {item && (
+          <Pane
+            key={sel.view}
+            item={item}
+            from={sel.from}
+            queue={queue}
+            run={run}
+            status={status}
+            handlers={{ onMove: move, onRemove: remove, onNote: note, onCopy: copy, onScore: (job) => void score([job.id]).catch(refused), menuFor }}
+          />
+        )}
       </Panel>
       <OpenSpace />
     </Frame>

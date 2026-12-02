@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ApiError, getInbox, getScoreQueue, INBOX_KEY, joinMerged, markSeen, markUnseen, SCORE_KEY, setJobStatus, splitMerged, startRefresh, startScoring,
-  STATUS_KEY, type InboxEntry, type InboxGroups, type Status,
+  ApiError, getInbox, INBOX_KEY, joinMerged, markSeen, markUnseen, setJobStatus, splitMerged, startRefresh, STATUS_KEY, type InboxEntry, type InboxGroups,
+  type Status,
 } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useListKeys } from "../lib/listKeys.ts";
 import { navigate } from "../lib/nav.ts";
+import { useScoring } from "../lib/scoring.ts";
 import { Button } from "../ui/Button.tsx";
 import { Frame, OpenSpace, Panel } from "../ui/Frame.tsx";
 import type { MenuAction } from "../ui/Menu.tsx";
@@ -23,10 +24,7 @@ export function Inbox({ status }: { status: Status | null }) {
   const { t, count } = useLang();
   const client = useQueryClient();
   const inbox = useQuery({ queryKey: INBOX_KEY, queryFn: getInbox });
-  const scoreQueue = useQuery({ queryKey: SCORE_KEY, queryFn: getScoreQueue });
-  const queue = scoreQueue.data;
-  // The run as the event stream last said it; the queue's own copy is from the last fetch.
-  const run = status?.scoring.run ?? queue?.run;
+  const { queue, run, score: startScore } = useScoring(status);
 
   const all = inbox.data ?? EMPTY;
   // A link from another screen may open the list already searched (?q=), as "3 jobs in your Inbox" on a company does.
@@ -167,17 +165,7 @@ export function Inbox({ status }: { status: Status | null }) {
     [failed, patchInbox],
   );
 
-  const score = useCallback(
-    (ids?: string[]) => {
-      startScoring(ids)
-        .then((started) => {
-          client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, scoring: { ...s.scoring, run: started } });
-          void client.invalidateQueries({ queryKey: SCORE_KEY });
-        })
-        .catch(failed);
-    },
-    [client, failed],
-  );
+  const score = useCallback((ids?: string[]) => void startScore(ids).catch(failed), [failed, startScore]);
 
   // "These are different jobs": every job merged into this one without asking is listed on its own again.
   const split = useCallback(

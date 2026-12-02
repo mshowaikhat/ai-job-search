@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { getTracked, trackedKey, type Ending, type Tracked, type TrackerNote, type TrackerStatus } from "../lib/api.ts";
+import { getTracked, trackedKey, type Ending, type InboxEntry, type ScoringQueue, type ScoringRun, type Status, type Tracked, type TrackerNote, type TrackerStatus } from "../lib/api.ts";
 import { formatDate, formatLongDate } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useNow } from "../lib/now.ts";
 import { langOf } from "../inbox/List.tsx";
-import { Facts, Fit, Posting } from "../inbox/Pane.tsx";
+import { Facts, Fit, Posting, Score } from "../inbox/Pane.tsx";
 import { Button, TextLink, Tip } from "../ui/Button.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { ActionMenu, MenuButton, type MenuAction } from "../ui/Menu.tsx";
@@ -20,6 +20,7 @@ export type PaneHandlers = {
   onRemove: (item: Tracked) => void;
   onNote: (item: Tracked, note: TrackerNote) => void;
   onCopy: (command: string) => void;
+  onScore: (job: InboxEntry) => void;
   menuFor: (item: Tracked) => MenuAction[];
 };
 
@@ -145,10 +146,14 @@ type PaneProps = {
   item: Tracked;
   // Which way the selection moved: 1 down the list, -1 up, 0 for no entrance.
   from: number;
+  // Where scoring stands, as the Inbox reads it.
+  queue: ScoringQueue | undefined;
+  run: ScoringRun | null | undefined;
+  status: Status | null;
   handlers: PaneHandlers;
 };
 
-export function Pane({ item, from, handlers }: PaneProps) {
+export function Pane({ item, from, queue, run, status, handlers }: PaneProps) {
   const words = useLang();
   const { t, lang } = words;
   const now = useNow();
@@ -192,7 +197,8 @@ export function Pane({ item, from, handlers }: PaneProps) {
               </dl>
             )
           )}
-          {item.job && <Fit job={item.job} />}
+          {/* Before an application is sent the score helps decide, so a job without one can be scored here. */}
+          {item.job && (item.stage === "saved" || item.stage === "drafted" ? <Score job={item.job} queue={queue} run={run} status={status} onScore={handlers.onScore} kept /> : <Fit job={item.job} />)}
           {item.stage !== "saved" && <History item={item} onNote={(note) => handlers.onNote(item, note)} />}
           {full ? (
             <Posting key={full.id} job={full} />

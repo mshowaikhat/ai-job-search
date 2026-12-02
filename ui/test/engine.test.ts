@@ -76,6 +76,22 @@ test("a Settings change applies to the jobs already stored", async () => {
   expect(syncVerdicts(store, wider)).toBe(false);
 });
 
+test("one remote job posted in several countries is one row of Set aside, and a Settings change folds its places again", async () => {
+  const store = open(":memory:");
+  const tabby = (id: string, location: string) =>
+    posting("Cloud Engineer", { company: "Tabby", url: `https://tabby.pinpointhq.com/en/postings/${id}`, location, remote: true });
+  await check(store, [tabby("a1", "Portugal, Remote/Portugal"), tabby("b2", "Spain, Remote/Spain"), tabby("c3", "Tbilisi, Remote/Georgia")]);
+  const aside = inboxGroups(store).setAside;
+  expect(aside).toHaveLength(1);
+  expect(aside[0]).toMatchObject({ setAside: { kind: "filter" }, places: ["Spain, Remote/Spain", "Tbilisi, Remote/Georgia"] });
+
+  // Remote allowed: the three are shown, still as one job with its places.
+  const remote = prefs({ ...OWNER, workModes: ["onsite", "hybrid", "remote"], locations: { allowed: [] } });
+  expect(syncVerdicts(store, remote)).toBe(true);
+  expect(inboxGroups(store).setAside).toHaveLength(0);
+  expect(inboxJobs(store).map((j) => [j.title, j.places.length])).toEqual([["Cloud Engineer", 2]]);
+});
+
 // Enough text to score from (db MIN_POSTING_CHARS).
 const LONG_TEXT = `The posting. ${"Build and run the platform. ".repeat(20)}`;
 

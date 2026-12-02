@@ -10,7 +10,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { canonicalStatus, columnIndex, parseTracker, trackerPath, type TrackerStatus } from "../server/tracker.ts";
+import { canonicalStatus, columnIndex, NOTE_COMMA, parseTracker, trackerPath, type TrackerStatus } from "../server/tracker.ts";
 
 // /apply Step 6b's standard header, shared with /outcome Step 1.1.
 export const TRACKER_HEADER = [
@@ -165,8 +165,10 @@ export function moveTracked(repo: string, move: TrackerMove, today = localDate()
 // spelling, so /outcome counts it), or the day an interview is on.
 export type TrackerNote = { kind: "note"; text: string } | { kind: "followed_up" } | { kind: "interview"; on: string };
 
-// A note cannot hold the cell's comma or this app's entry separator: a comma becomes a dash, as /outcome Step 4 asks.
-const noteSafe = (text: string) => csvSafe(text.replace(/\s*,\s*/g, " - ").replace(/;/g, "."));
+// A note in the user's words, made safe for the cell. No tracker field is quoted (/outcome Step 4), so the note holds
+// no comma: each is written as NOTE_COMMA and read back as a comma, and the person sees what they typed. This app's
+// entry separator becomes a full stop and a double quote a single one.
+const noteSafe = (text: string) => csvSafe(text.replace(/,/g, NOTE_COMMA).replace(/;/g, ".").replace(/"/g, "'"));
 
 export function noteTracked(repo: string, ref: RowRef, note: TrackerNote, today = localDate()): RowChange {
   const entry = note.kind === "followed_up" ? `followed up ${today}` : note.kind === "interview" ? `${today} interview on ${note.on}` : `${today} ${noteSafe(note.text)}`;

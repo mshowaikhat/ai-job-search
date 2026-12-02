@@ -49,14 +49,15 @@ export type ScoreState =
   // No score and nothing under way: "Score now" starts one.
   | { kind: "none" };
 
-export function scoreState(job: InboxEntry, queue: ScoringQueue | undefined, run: ScoringRun | null | undefined): ScoreState {
+// `kept` is a job in the Tracker: its posting is read whatever group the Inbox would give it.
+export function scoreState(job: InboxEntry, queue: ScoringQueue | undefined, run: ScoringRun | null | undefined, kept = false): ScoreState {
   if (job.score) return { kind: "scored", fit: job.score.fit, score: job.score.score };
   const live = run && !run.finished ? run.states[job.id] : undefined;
   if (live === "scoring" || live === "queued") return { kind: live };
   const failed = queue?.failed.find((f) => f.id === job.id);
   if (failed) return { kind: "failed", reason: failed.reason };
   if (live === "failed") return { kind: "failed", reason: "failed" };
-  if (job.group !== "set_aside" && job.text.state !== "ready") return { kind: "waiting_text" };
+  if ((kept || job.group !== "set_aside") && job.text.state !== "ready") return { kind: "waiting_text" };
   return { kind: "none" };
 }
 

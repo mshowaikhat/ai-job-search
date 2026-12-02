@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  getJob, getScore, inboxDetailOf, open, scoreAttempts, scoreRuns, scoringQueue, setFilterResult, skip, upsertJob, waitingForText, type JobInput, type Store,
+  getJob, getScore, inboxDetailOf, open, scoreAttempts, scoreRuns, scoringQueue, setFilterResult, setStatus, skip, upsertJob, waitingForText, type JobInput,
+  type Store,
 } from "../server/db/index.ts";
 import { FRAMEWORK_FILE, PROFILE_FILE, buildRubric, frameworkSections } from "../server/scoring/rubric.ts";
 import {
@@ -174,6 +175,25 @@ test("ids score only those jobs, whatever their tier, and try a failed one again
   await run(s2, mid.runner, { batchSize: 2, asked: () => asked.splice(0) });
   expect(mid.sent[0]!.jobs[0]!.title).toBe(POSTINGS[4]!.title);
   asked = [];
+});
+
+// The Tracker's "Score now": a job the user kept is scored when asked for, though it is no longer new.
+test("a saved job, or one in the Tracker, is scored when asked for by id, and a removed one is not", async () => {
+  const { store, ids } = setup(4);
+  const [saved, tracked, removed, hidden] = ids as [string, string, string, string];
+  setStatus(store, saved, "saved");
+  store.db.query("DELETE FROM job_status WHERE job_id = ?").run(tracked);
+  skip(store, removed, ["other"]);
+  // A saved job the filters would hide is still the user's own choice.
+  setStatus(store, hidden, "saved");
+  setFilterResult(store, hidden, { failed: ["location"], labels: [] });
+  expect(scoringQueue(store)).toEqual([]);
+
+  const { runner, titles } = allScored();
+  const report = await run(store, runner, { ids: [saved, tracked, removed, hidden] });
+  expect(report).toMatchObject({ outcome: "done", scored: 3 });
+  expect(titles()).toEqual([[POSTINGS[0]!.title, POSTINGS[1]!.title, POSTINGS[3]!.title]]);
+  expect([saved, tracked, removed, hidden].map((id) => getScore(store, id) !== null)).toEqual([true, true, false, true]);
 });
 
 test("the queue goes on_target, then maybe, newest first within each, and leaves off_target jobs to the user", async () => {

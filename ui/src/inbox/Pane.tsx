@@ -102,12 +102,13 @@ export function Fit({ job, reveal = false, children }: { job: InboxEntry; reveal
 }
 
 // The score, shown in place: the number and reasons, or exactly where scoring stands and the one thing to do next.
-function Score({ job, queue, run, status, onScore }: {
-  job: InboxEntry; queue: ScoringQueue | undefined; run: ScoringRun | null | undefined; status: Status | null; onScore: (job: InboxEntry) => void;
+// `kept` is a job in the Tracker, which says nothing of why the Inbox would have set it aside.
+export function Score({ job, queue, run, status, onScore, kept = false }: {
+  job: InboxEntry; queue: ScoringQueue | undefined; run: ScoringRun | null | undefined; status: Status | null; onScore: (job: InboxEntry) => void; kept?: boolean;
 }) {
   const { t } = useLang();
-  const state = scoreState(job, queue, run);
-  const aside = asideReason(job);
+  const state = scoreState(job, queue, run, kept);
+  const aside = kept ? null : asideReason(job);
   // A score that arrives while the job is open rises into place; one already there does not.
   const before = useRef({ id: job.id, scored: state.kind === "scored" });
   const reveal = state.kind === "scored" && before.current.id === job.id && !before.current.scored;
@@ -116,7 +117,7 @@ function Score({ job, queue, run, status, onScore }: {
   });
 
   // A job the user removed says so, and how long it stays; one the app set aside says why, with the way to change that.
-  const asideNote = isRemoved(job) ? (
+  const asideNote = kept ? null : isRemoved(job) ? (
     <p className="score-status" data-tone="strong">
       {t("aside.removed.note")}
     </p>
