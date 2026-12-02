@@ -1,0 +1,344 @@
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  getJob, getTasks, jobKey, startTask, TASKS_KEY, translateKey, translateTask, type InboxDetail, type InboxEntry, type ScoringQueue, type ScoringRun, type Status,
+} from "../lib/api.ts";
+import { currencySymbol, formatDayAgo, formatLongDate, formatNumber, type Lang } from "../lib/format.ts";
+import { useLang } from "../lib/i18n.tsx";
+import { hrefFor, onLinkClick } from "../lib/nav.ts";
+import { useNow } from "../lib/now.ts";
+import { joinPlaces, placeName } from "../lib/places.ts";
+import { postingBlocks, textLang } from "../lib/posting.ts";
+import { Button, TextLink } from "../ui/Button.tsx";
+import { FitMark } from "../ui/FitMark.tsx";
+import { Icon } from "../ui/Icon.tsx";
+import { ActionMenu, type MenuAction } from "../ui/Menu.tsx";
+import { Scroll } from "../ui/Scroll.tsx";
+import { Skeleton, State } from "../ui/State.tsx";
+import { ToastSlot } from "../ui/Toast.tsx";
+import { langOf } from "./List.tsx";
+import { asideReason, foundOn, scoreState } from "./model.ts";
+
+function salaryText(job: InboxEntry, lang: Lang, t: ReturnType<typeof useLang>["t"]): string {
+  const s = job.salary;
+  if (!s) return job.salaryText ?? t("pane.notStated");
+  const currency = s.currency ? currencySymbol(s.currency, lang) : "";
+  const n = (v: number) => formatNumber(v, lang);
+  const amount =
+    s.min !== null && s.max !== null && s.min !== s.max ? t("pane.salary.range", { currency, min: n(s.min), max: n(s.max) })
+    : s.min !== null ? (s.max === null ? t("pane.salary.from", { currency, min: n(s.min) }) : `${currency} ${n(s.min)}`.trim())
+    : t("pane.salary.upTo", { currency, max: n(s.max!) });
+  return s.period ? t(`pane.salary.${s.period}`, { amount: amount.trim() }) : amount.trim();
+}
+
+function Facts({ job }: { job: InboxEntry }) {
+  const { t, lang } = useLang();
+  const now = useNow();
+  const where = [job.location, ...job.places].filter((p): p is string => !!p).map((p) => placeName(p, lang));
+  const facts: [string, string][] = [];
+  if (where.length) facts.push([t("pane.where"), joinPlaces(where.length > 1 ? where.map((p) => p.split(/[,،]/)[0]!.trim()) : where, lang)]);
+  facts.push(
+    job.postedAt
+      ? [t("pane.posted"), formatLongDate(new Date(`${job.postedAt}T12:00:00`), lang, now)]
+      : [t("pane.found"), formatDayAgo(new Date(job.firstSeen), now, lang).replace(/^./, (c) => c.toUpperCase())],
+  );
+  if (job.employmentType) facts.push([t("pane.type"), t(`type.${job.employmentType}`)]);
+  if (job.workMode) facts.push([t("pane.mode"), t(`work.${job.workMode}`)]);
+  facts.push([t("pane.salary"), salaryText(job, lang, t)]);
+  return (
+    <dl className="facts">
+      {facts.map(([k, v]) => (
+        <div key={k}>
+          <dt>{k}</dt>
+          <dd>
+            <bdi>{v}</bdi>
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+// The score, shown in place: the number and reasons, or exactly where scoring stands and the one thing to do next.
+function Score({ job, queue, run, status, onScore }: {
+  job: InboxEntry; queue: ScoringQueue | undefined; run: ScoringRun | null | undefined; status: Status | null; onScore: (job: InboxEntry) => void;
+}) {
+  const { t } = useLang();
+  const state = scoreState(job, queue, run);
+  const aside = asideReason(job);
+  // A score that arrives while the job is open rises into place; one already there does not.
+  const before = useRef({ id: job.id, scored: state.kind === "scored" });
+  const reveal = state.kind === "scored" && before.current.id === job.id && !before.current.scored;
+  useEffect(() => {
+    before.current = { id: job.id, scored: state.kind === "scored" };
+  });
+
+  const asideNote = aside && (
+    <p className="score-status" data-tone="strong">
+      {t("aside.note", { reason: t(aside.key, aside.vars) })}{" "}
+      <a className="link" href={hrefFor(`/preferences?job=${encodeURIComponent(job.id)}`)} onClick={onLinkClick(`/preferences?job=${encodeURIComponent(job.id)}`)}>
+        {t("aside.change")}
+      </a>
+    </p>
+  );
+
+  if (state.kind === "scored" && job.score) {
+    const li = (text: string, icon: "check" | "minus") => (
+      <li key={text}>
+        <Icon name={icon} size={15} />
+        <span dir="auto">{text}</span>
+      </li>
+    );
+    return (
+      <section className="score" data-reveal={reveal ? "" : undefined} aria-label={t(`fit.${state.fit}`)}>
+        <div className="score-top">
+          <span className="score-num">{job.score.score}</span>
+          <span className="score-band">
+            <FitMark fit={state.fit} size={18} />
+            {t(`fit.${state.fit}`)}
+          </span>
+        </div>
+        {job.score.reasons.length + job.score.gaps.length > 0 ? (
+          <div className="reasons">
+            <div>
+              <h3>{t("score.fits")}</h3>
+              <ul>{job.score.reasons.map((r) => li(r, "check"))}</ul>
+            </div>
+            <div className="gaps">
+              <h3>{t("score.gaps")}</h3>
+              <ul>{job.score.gaps.map((g) => li(g, "minus"))}</ul>
+            </div>
+          </div>
+        ) : (
+          <p className="score-status">{t("score.noReasons")}</p>
+        )}
+        {asideNote}
+      </section>
+    );
+  }
+  if (aside) return <section className="score" data-plain="">{asideNote}</section>;
+  if (status && !status.scoring.chosen) {
+    return (
+      <section className="score" data-plain="">
+        <p className="score-status">
+          {t("score.notChosen")}{" "}
+          <a className="link" href={hrefFor("/settings")} onClick={onLinkClick("/settings")}>
+            {t("score.choose")}
+          </a>
+        </p>
+      </section>
+    );
+  }
+  const busy = state.kind === "scoring" || state.kind === "queued";
+  const says =
+    state.kind === "scoring" ? t("score.reading")
+    : state.kind === "queued" ? t("score.queued")
+    : state.kind === "waiting_text" ? t("score.waitingText")
+    : state.kind === "failed" ? t(`score.failed.${state.reason}`)
+    : t("score.notYet");
+  return (
+    <section className="score" data-plain="" data-score-state={state.kind}>
+      {state.kind !== "waiting_text" && (
+        <Button icon="sparkle" busy={busy} busyLabel={t("score.scoring")} onClick={() => onScore(job)} data-action="score">
+          {state.kind === "failed" ? t("score.again") : t("score.now")}
+        </Button>
+      )}
+      <p className="score-status" role="status">
+        {says}
+      </p>
+    </section>
+  );
+}
+
+function Prose({ text, swap }: { text: string; swap?: boolean }) {
+  const lang = textLang(text);
+  return (
+    <div className="prose" dir={lang === "ar" ? "rtl" : "ltr"} lang={lang} data-swap={swap ? "" : undefined}>
+      {postingBlocks(text).map((block, i) =>
+        block.kind === "heading" ? (
+          <h3 key={i}>{block.text}</h3>
+        ) : block.kind === "list" ? (
+          <ul key={i}>
+            {block.items.map((item, n) => (
+              <li key={n}>{item}</li>
+            ))}
+          </ul>
+        ) : (
+          <p key={i}>{block.text}</p>
+        ),
+      )}
+    </div>
+  );
+}
+
+// The posting, in its own language and direction, with a way to read it in the page's language.
+function Posting({ job }: { job: InboxDetail }) {
+  const { t, lang } = useLang();
+  const text = job.description?.trim() ?? "";
+  const other = text !== "" && textLang(text) !== lang;
+  const [wanted, setWanted] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const tasks = useQuery({ queryKey: TASKS_KEY, queryFn: getTasks, enabled: wanted });
+  const task = wanted ? tasks.data?.find((x) => x.key === translateKey(job.id, lang) && x.kind === "translate") : undefined;
+  const result = task?.kind === "translate" && task.finished?.ok ? task.finished.result : null;
+  const running = wanted && !failed && (!task || !task.finished);
+  const broke = failed || (task?.finished ? !task.finished.ok : false) || result?.outcome === "error";
+  const translated = wanted && result?.outcome === "ok" ? result.text : null;
+
+  const translate = async () => {
+    setWanted(true);
+    setFailed(false);
+    try {
+      await startTask(translateTask(job.id, lang));
+    } catch {
+      setFailed(true);
+    }
+  };
+
+  return (
+    <section className="posting" aria-labelledby="posting-title">
+      <div className="posting-head">
+        <h2 id="posting-title">{t("posting.title")}</h2>
+        {other &&
+          (translated ? (
+            <button type="button" className="text-btn" onClick={() => setWanted(false)}>
+              {t("posting.original")}
+            </button>
+          ) : (
+            <Button size="sm" icon="translate" busy={running} busyLabel={t("posting.translating")} onClick={() => void translate()} data-action="translate">
+              {t(`posting.translate.${lang}`)}
+            </Button>
+          ))}
+      </div>
+      {translated && <p className="posting-note">{t("posting.translated")}</p>}
+      {wanted && result?.outcome === "not_chosen" && (
+        <p className="posting-note" role="status">
+          {t("posting.translate.notChosen")}{" "}
+          <a className="link" href={hrefFor("/settings")} onClick={onLinkClick("/settings")}>
+            {t("score.choose")}
+          </a>
+        </p>
+      )}
+      {wanted && broke && (
+        <p className="posting-note" data-tone="error" role="alert">
+          {t("posting.translate.failed")}
+        </p>
+      )}
+      {text ? (
+        <Prose key={translated ? "translated" : "original"} text={translated ?? text} swap={translated !== null} />
+      ) : (
+        <p className="prose" data-empty="">
+          {t(`posting.none.${job.text.state === "ready" ? "empty" : job.text.state}`)}{" "}
+          {job.text.state !== "gone" && (
+            <a className="link" href={job.url} target="_blank" rel="noreferrer">
+              {t("posting.readThere")}
+            </a>
+          )}
+        </p>
+      )}
+    </section>
+  );
+}
+
+export type PaneHandlers = {
+  onSave: (job: InboxEntry) => void;
+  onRemove: (job: InboxEntry) => void;
+  onScore: (job: InboxEntry) => void;
+  menuFor: (job: InboxEntry) => MenuAction[];
+};
+
+type PaneProps = {
+  // The open job as the list has it: shown at once, while its posting text loads.
+  job: InboxEntry | null;
+  // Which way the selection moved: 1 down the list, -1 up, 0 for no entrance.
+  from: number;
+  queue: ScoringQueue | undefined;
+  run: ScoringRun | null | undefined;
+  status: Status | null;
+  handlers: PaneHandlers;
+};
+
+export function Pane({ job, from, queue, run, status, handlers }: PaneProps) {
+  const { t, lang } = useLang();
+  const detail = useQuery({ queryKey: jobKey(job?.id ?? ""), queryFn: () => getJob(job!.id), enabled: job !== null });
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    box.current?.scrollTo({ top: 0 });
+  }, [job?.id]);
+
+  if (!job) {
+    return (
+      <>
+        <div className="pane-state">
+          <State title={t("pane.empty.title")} body={t("pane.empty.body")} />
+        </div>
+        <ToastSlot />
+      </>
+    );
+  }
+  // The list's copy is the freshest for everything but the posting text, which only the detail has.
+  const full = detail.data && detail.data.id === job.id ? detail.data : null;
+  return (
+    <>
+      <Scroll ref={box}>
+        <div className="pane-inner" key={job.id} data-enter={from ? "" : undefined} style={{ "--from": from } as CSSProperties}>
+          <div className="eyebrow">
+            <bdi className="company" lang={job.company ? langOf(job.company, lang) : undefined}>
+              {job.company}
+            </bdi>
+            <span className="found">{t(`pane.foundOn.${foundOn(job)}`)}</span>
+            <ActionMenu label={t("common.more")} actions={handlers.menuFor(job)} />
+          </div>
+          <h1 className="title" data-long={job.title.length > 44 ? "" : undefined} dir="auto" lang={langOf(job.title, lang)}>
+            {job.title}
+          </h1>
+          <Facts job={job} />
+          <Score job={job} queue={queue} run={run} status={status} onScore={handlers.onScore} />
+          {full ? (
+            <Posting key={job.id} job={full} />
+          ) : detail.isError ? (
+            <section className="posting">
+              <p className="posting-note" data-tone="error" role="alert">
+                {t("posting.none.failed")}{" "}
+                <button type="button" className="link" onClick={() => void detail.refetch()}>
+                  {t("common.retry")}
+                </button>
+              </p>
+            </section>
+          ) : (
+            <div className="pane-skeleton" aria-hidden="true">
+              <Skeleton width="62%" />
+              <Skeleton width="78%" />
+              <Skeleton width="54%" />
+            </div>
+          )}
+        </div>
+      </Scroll>
+      <ToastSlot />
+      <footer className="actions">
+        <Button variant="primary" icon="bookmark-simple" onClick={() => handlers.onSave(job)} data-action="save">
+          {t("action.save")}
+        </Button>
+        <Button onClick={() => handlers.onRemove(job)} data-action="not-for-me">
+          {t("action.notForMe")}
+        </Button>
+        <span className="spacer" />
+        <TextLink href={job.url} icon="arrow-square-out" target="_blank" rel="noreferrer">
+          {t("action.open")}
+        </TextLink>
+      </footer>
+    </>
+  );
+}
+
+export function PaneSkeleton() {
+  return (
+    <div className="pane-skeleton" aria-hidden="true">
+      <Skeleton width={140} />
+      <Skeleton width="56%" height={40} />
+      <Skeleton width="40%" />
+      <Skeleton width="72%" />
+      <Skeleton width="64%" />
+    </div>
+  );
+}

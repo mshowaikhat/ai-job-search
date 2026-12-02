@@ -1,0 +1,65 @@
+// What the bar says about looking for jobs, from the server's one progression (Status.activity): the sources by name
+// with a moving count, reading postings, scoring k of n, then how it ended. Pure, so tests hold every line.
+import type { Status } from "../lib/api.ts";
+import { formatList, formatRelative, type Lang } from "../lib/format.ts";
+import type { Vars } from "../lib/i18n.tsx";
+import type { MessageKey } from "../messages/index.ts";
+
+export type Words = { lang: Lang; t: (key: MessageKey, vars?: Vars) => string; count: (key: MessageKey, n: number, vars?: Vars) => string };
+// `text` is the line, `detail` a count that follows it, `busy` whether work is going on.
+export type FindView = { text: string; detail?: string; tone: "plain" | "error"; busy: boolean };
+
+// How long the bar keeps saying how the last look ended before it goes back to "Last looked ...".
+export const ENDED_SHOWN_MS = 2 * 60_000;
+
+const PORTALS: Record<string, string> = { "linkedin-search": "LinkedIn" };
+// A job board's name as people know it; an unknown one keeps its own name without the "-search" ending.
+export const portalName = (source: string) => PORTALS[source] ?? source.replace(/-search$/, "").replace(/^./, (c) => c.toUpperCase());
+
+const STOPS: Record<string, MessageKey> = {
+  limit: "find.stop.limit", timeout: "find.stop.timeout", not_installed: "find.stop.notInstalled", parse: "find.stop.parse", failed: "find.stop.failed",
+};
+
+function lastLooked(status: Status, now: Date, { lang, t }: Words): FindView {
+  const last = status.lastRun;
+  if (!last) return { text: t("find.never"), tone: "plain", busy: false };
+  const at = new Date(last.at);
+  if (!last.ok) return { text: t("find.lastFailed", { when: formatRelative(at, now, lang) }), tone: "error", busy: false };
+  if (now.getTime() - at.getTime() < 60_000) return { text: t("find.lastNow"), tone: "plain", busy: false };
+  return { text: t("find.last", { when: formatRelative(at, now, lang) }), tone: "plain", busy: false };
+}
+
+export function findView(status: Status, now: Date, words: Words): FindView {
+  const { lang, t, count } = words;
+  const a = status.activity;
+  switch (a.phase) {
+    case "idle":
+      return lastLooked(status, now, words);
+    case "checking": {
+      const portals = a.portals.length ? formatList(a.portals.map(portalName), lang) : null;
+      const companies = a.companies.of > 0 ? count("find.companies", a.companies.of) : null;
+      const text =
+        portals && companies ? t("find.on.both", { portals, companies })
+        : portals ? t("find.on.portals", { portals })
+        : companies ? t("find.on.companies", { companies })
+        : t("find.looking");
+      // The search under way is the one after those finished.
+      const detail = a.of > 1 ? t("find.search", { done: Math.min(a.done + 1, a.of), of: a.of }) : undefined;
+      return { text, detail, tone: "plain", busy: true };
+    }
+    case "reading":
+      return { text: a.of > 0 ? t("find.reading", { done: a.done, of: a.of }) : t("find.readingStart"), tone: "plain", busy: true };
+    case "scoring":
+      return { text: a.of > 0 ? t("find.scoring", { done: Math.min(a.done + 1, a.of), of: a.of }) : t("find.scoringStart"), tone: "plain", busy: true };
+    case "done": {
+      if (now.getTime() - new Date(a.at).getTime() > ENDED_SHOWN_MS) return lastLooked(status, now, words);
+      if (!a.ok) {
+        if (a.problem) return { text: t(STOPS[a.problem] ?? "find.stop.failed"), detail: a.remaining > 0 ? count("find.left", a.remaining) : undefined, tone: "error", busy: false };
+        return { text: t(a.error === "every source failed" ? "find.stop.sources" : "find.stop.start"), tone: "error", busy: false };
+      }
+      if (a.found > 0) return { text: count("find.done.found", a.found), detail: a.scored > 0 ? count("find.done.scored", a.scored) : undefined, tone: "plain", busy: false };
+      if (a.scored > 0) return { text: count("find.done.scoredOnly", a.scored), tone: "plain", busy: false };
+      return { text: t("find.done.none"), tone: "plain", busy: false };
+    }
+  }
+}

@@ -8,7 +8,8 @@ import { streamSSE } from "hono/streaming";
 import { followCompany, isFollowed, loadCompanies, setCareersUrl, unfollowCompany, type ListChange } from "./companies.ts";
 import {
   answerDuplicate, duplicatePairs, findPair, getJob, IllegalTransition, inboxDetailOf, inboxGroups, inboxJobs, inboxMark, lastCheck, listRules, markSeen,
-  open, PairRefused, scoreAttempts, scoringQueue, setCompanySource, setInboxMark, setStatus, skip, SKIP_REASONS, syncVerdicts, textQueue, undoMerge,
+  markUnseen, open, PairRefused, redoMerge, savedCount, scoreAttempts, scoringQueue, setCompanySource, setInboxMark, setStatus, skip, SKIP_REASONS, syncVerdicts,
+  textQueue, undoMerge,
   unreviewedSkips, updateRule, waitingForText, type DuplicatePair, type DuplicateResult, type InboxDetail, type InboxEntry, type InboxGroups,
   type InboxJob, type RuleChange, type SkipReason, type Store,
 } from "./db/index.ts";
@@ -160,6 +161,9 @@ export type Status = {
   texts: TextRun | null;
   // The check as one progression: checking, reading postings, scoring, done (activity.ts).
   activity: Activity;
+  // Jobs saved from the Inbox that have no application drafted yet: the bar's Tracker count. Optional for the same
+  // reason as `setup`.
+  savedJobs?: number;
   // "needed" until /setup has finished (profile/setup.json, setup_marker.ts); the page then shows how to run it. The
   // server always sends it; optional so screen fixtures written before it need no change.
   setup?: SetupState;
@@ -741,6 +745,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       },
       texts,
       activity: activity(),
+      savedJobs: savedCount(db()),
       setup: setupState(ws),
     });
   });
@@ -755,6 +760,16 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // again and is not merged with that job again.
   app.delete("/jobs/:id/merge", (c) => {
     if (!undoMerge(db(), c.req.param("id"))) throw new Refused("not_found", `${c.req.param("id")} was not merged silently`, 404);
+    return c.body(null, 204);
+  });
+
+  // Body: { into: "<job id>", kind: "identical" | "places" }. Joins a job split off by the DELETE above back into the
+  // job it was merged with: the Undo of "These are different jobs".
+  app.put("/jobs/:id/merge", async (c) => {
+    const sent = await body(c);
+    const kind = field(sent, "kind");
+    if (kind !== "identical" && kind !== "places") throw new Refused("bad_request", 'send { "into": "<job id>", "kind": "identical" | "places" }', 400);
+    if (!redoMerge(db(), c.req.param("id"), field(sent, "into"), kind)) throw new Refused("not_found", `${c.req.param("id")} cannot be merged into that job`, 404);
     return c.body(null, 204);
   });
 
@@ -780,6 +795,12 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // The job was opened. It stays seen.
   app.post("/jobs/:id/seen", (c) => {
     markSeen(db(), inInbox(c.req.param("id")).id);
+    return c.body(null, 204);
+  });
+
+  // "Mark as unread": the job reads as unopened again.
+  app.delete("/jobs/:id/seen", (c) => {
+    markUnseen(db(), inInbox(c.req.param("id")).id);
     return c.body(null, 204);
   });
 

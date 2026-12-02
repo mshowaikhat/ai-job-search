@@ -1,0 +1,790 @@
+/* The Inbox: a list of jobs, the open job beside it, and a strip of scenery at the far end. */
+@layer components {
+  .inbox {
+    --frame-cols: clamp(380px, 26vi, 470px) minmax(0, 1060px) minmax(clamp(110px, 12vi, 240px), 1fr);
+    --pinned-h: 44px;
+  }
+
+  /* With one panel (loading failed, nothing to list) the message takes the list's place. */
+  .inbox-solo {
+    grid-column: 1 / 3;
+    padding: var(--panel-pad);
+  }
+
+  /* ---------- List head: the count, the search, what is left to score ---------- */
+  .list-head {
+    display: grid;
+    flex: none;
+    gap: 14px;
+    padding-block: 22px 12px;
+    padding-inline: var(--row-inset) 16px;
+  }
+
+  .list-count {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .list-count h2 {
+    margin: 0;
+    font-size: var(--text-head);
+    font-weight: 500;
+    line-height: 1.15;
+    letter-spacing: var(--track-tight);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .list-count p {
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .search {
+    position: relative;
+    display: flex;
+    align-items: center;
+    margin-inline-start: -2px;
+  }
+
+  .search > .ic {
+    position: absolute;
+    inset-inline-start: 11px;
+    color: var(--muted);
+    pointer-events: none;
+  }
+
+  .search .input {
+    padding-inline: 34px;
+    border-color: var(--line);
+    background: var(--fill);
+  }
+
+  .search .input:hover {
+    border-color: var(--line-strong);
+  }
+
+  .search .input::-webkit-search-cancel-button {
+    display: none;
+  }
+
+  .search .icon-btn {
+    position: absolute;
+    inset-inline-end: 4px;
+    inline-size: 28px;
+    block-size: 28px;
+  }
+
+  .list-note {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-block-size: 32px;
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .list .scroll {
+    position: relative;
+    padding-inline: 8px 0;
+    scroll-padding-block: 40px calc(var(--pinned-h) * 2 + 12px);
+  }
+
+  /* ---------- Sections: Today, then an unmistakable line where Earlier starts ---------- */
+  .sect {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    block-size: 34px;
+    margin: 0;
+    padding-inline: 12px 10px;
+    background: var(--card);
+    color: var(--fg);
+    font-size: var(--text-meta);
+    font-weight: 500;
+  }
+
+  .sect::after {
+    content: "";
+    flex: 1;
+    block-size: 1px;
+    background: var(--line-strong);
+  }
+
+  .sect .sect-n {
+    order: 1;
+    color: var(--muted);
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .rows + .sect {
+    margin-block-start: 22px;
+  }
+
+  .rows {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  /* ---------- Row ---------- */
+  .row {
+    position: relative;
+  }
+
+  .row-btn {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 16px;
+    inline-size: 100%;
+    padding-block: 11px;
+    padding-inline: 30px 12px;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    transition:
+      background-color var(--dur-fast) var(--ease-hover),
+      color var(--dur-fast) var(--ease-hover);
+  }
+
+  .row:hover .row-btn,
+  .row:focus-within .row-btn {
+    background: var(--fill);
+  }
+
+  /* The unread dot sits in its own gutter, clear of the panel's edge and of the title. */
+  .dot {
+    position: absolute;
+    inset-block-start: 19px;
+    inset-inline-start: 12px;
+    inline-size: 7px;
+    block-size: 7px;
+    border-radius: var(--radius-full);
+    background: var(--accent);
+    opacity: 0;
+    transform: scale(0.4);
+    transition:
+      opacity var(--dur-base) var(--ease-hover),
+      transform var(--dur-base) var(--ease-out);
+  }
+
+  .row[data-unread] .dot {
+    opacity: 1;
+    transform: none;
+  }
+
+  .row-title {
+    overflow: hidden;
+    color: var(--fg-2);
+    font-size: var(--text-body);
+    font-weight: 400;
+    letter-spacing: var(--track-ui);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: color var(--dur-base) var(--ease-hover);
+  }
+
+  .row[data-unread] .row-title {
+    color: var(--fg);
+    font-weight: 500;
+  }
+
+  .row-date,
+  .row-meta,
+  .match {
+    color: var(--muted);
+    font-size: var(--text-meta);
+    white-space: nowrap;
+  }
+
+  .row-date {
+    align-self: center;
+    justify-self: end;
+    font-variant-numeric: tabular-nums;
+    transition: opacity var(--dur-fast) var(--ease-hover);
+  }
+
+  .row-meta {
+    display: flex;
+    gap: 12px;
+    min-inline-size: 0;
+  }
+
+  .row-meta .co {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .row-meta .place {
+    flex: none;
+    max-inline-size: 60%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .match {
+    display: inline-flex;
+    align-items: center;
+    justify-self: end;
+    gap: 6px;
+  }
+
+  .match[data-fit="strong"],
+  .match[data-fit="good"] {
+    color: var(--fg);
+  }
+
+  .match[data-fit="weak"] .fit,
+  .match[data-fit="poor"] .fit {
+    color: var(--faint);
+  }
+
+  .row[data-quiet] .row-title {
+    color: var(--muted);
+  }
+
+  /* The open job's row is solid ink. */
+  .row[data-selected] .row-btn {
+    background: var(--primary);
+    color: var(--on-primary);
+  }
+
+  .row[data-selected] :is(.row-title, .match, .row-date, .row-meta, .match .fit) {
+    color: inherit;
+  }
+
+  .row[data-selected] :is(.row-date, .row-meta, .match) {
+    opacity: 0.72;
+  }
+
+  .row[data-selected] .match:is([data-fit="strong"], [data-fit="good"]) {
+    opacity: 1;
+  }
+
+  .row[data-selected] .dot {
+    background: var(--on-primary);
+  }
+
+  /* Row actions take the date's place while the pointer or focus is on the row, and on the open row. */
+  .row-actions {
+    position: absolute;
+    inset-block-start: 6px;
+    inset-inline-end: 6px;
+    display: flex;
+    gap: 2px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur-fast) var(--ease-hover);
+  }
+
+  .row-actions .icon-btn {
+    inline-size: 28px;
+    block-size: 28px;
+  }
+
+  .row:hover .row-actions,
+  .row:focus-within .row-actions,
+  .row[data-selected] .row-actions,
+  .row-actions:has([aria-expanded="true"]) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .row:hover .row-date,
+  .row:focus-within .row-date,
+  .row[data-selected] .row-date,
+  .row:has([aria-expanded="true"]) .row-date {
+    opacity: 0;
+  }
+
+  .row[data-selected] .row-actions .icon-btn {
+    color: var(--on-primary);
+    opacity: 0.8;
+  }
+
+  .row[data-selected] .row-actions .icon-btn:is(:hover, [aria-expanded="true"]) {
+    background: var(--fill-on-primary);
+    opacity: 1;
+  }
+
+  .row[data-selected] :focus-visible {
+    outline-color: var(--on-primary);
+    outline-offset: -3px;
+  }
+
+  /* A row that just arrived (a new job, or one brought back by Undo) grows into place. */
+  .row[data-new] {
+    animation: row-in var(--dur-slow) var(--ease-out) both;
+  }
+
+  .list [data-first] .row {
+    animation: rise var(--dur-slow) var(--ease-out) both;
+    animation-delay: calc(min(var(--i), 8) * var(--stagger));
+  }
+
+  @keyframes row-in {
+    from {
+      opacity: 0;
+      transform: translateY(calc(var(--shift) * -1));
+    }
+  }
+
+  /* ---------- Groups: Lower matches and Set aside, pinned at the foot of the list until opened ---------- */
+  .list-end {
+    block-size: 24px;
+  }
+
+  .group-head {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    inline-size: calc(100% + 8px);
+    block-size: var(--pinned-h);
+    margin-inline-start: -8px;
+    padding-block: 0;
+    padding-inline: var(--row-inset) 18px;
+    border: 0;
+    border-block-start: 1px solid var(--line);
+    background: var(--card);
+    color: var(--fg-2);
+    font-size: var(--text-small);
+    font-weight: 500;
+    transition: color var(--dur-fast) var(--ease-hover);
+  }
+
+  .group-head:hover {
+    color: var(--fg);
+  }
+
+  .group-head[data-group="lower"] {
+    inset-block-end: var(--pinned-h);
+  }
+
+  .group-head[data-group="setAside"] {
+    inset-block-end: 0;
+  }
+
+  /* Rows fade out before they reach the pinned headers, so a row is never sliced by them. */
+  .group-head[data-group="lower"]::before {
+    content: "";
+    position: absolute;
+    inset-block-end: calc(100% + 1px);
+    inset-inline: 0;
+    block-size: 40px;
+    background: linear-gradient(to top, var(--card) 8%, transparent);
+    pointer-events: none;
+  }
+
+  .group-head .count {
+    margin-inline-start: auto;
+    color: var(--muted);
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .group-head .caret {
+    margin-inline-start: -3px;
+    color: var(--muted);
+    transform: rotate(calc(-90deg * var(--dir)));
+    transition: transform var(--dur-base) var(--ease-out);
+  }
+
+  .group-head[aria-expanded="true"] .caret {
+    transform: none;
+  }
+
+  .group-body {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows var(--dur-slide) var(--ease-out);
+  }
+
+  .group-body > .rows {
+    min-block-size: 0;
+    overflow: hidden;
+    opacity: 0;
+    transition: opacity var(--dur-base) var(--ease-hover);
+  }
+
+  .group-body[data-open] {
+    grid-template-rows: 1fr;
+  }
+
+  .group-body[data-open] > .rows {
+    padding-block-end: 10px;
+    opacity: 1;
+  }
+
+  .list-empty {
+    padding-block: 20px 28px;
+    padding-inline: 14px 16px;
+  }
+
+  .list-skeleton {
+    display: grid;
+    gap: 26px;
+    padding-block: 14px;
+    padding-inline: 26px 20px;
+  }
+
+  .list-skeleton > div {
+    display: grid;
+    gap: 10px;
+  }
+
+  /* ---------- Pane ---------- */
+  .pane-inner {
+    padding-block: 26px 56px;
+    padding-inline: var(--panel-pad);
+  }
+
+  .pane-inner[data-enter] {
+    animation: pane-in var(--dur-slide) var(--ease-out) both;
+  }
+
+  @keyframes pane-in {
+    from {
+      opacity: 0;
+      transform: translateY(calc(var(--shift) * var(--from, 1)));
+    }
+  }
+
+  .eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    min-block-size: 32px;
+    font-size: var(--text-ui);
+  }
+
+  .eyebrow .company {
+    overflow: hidden;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .eyebrow .found {
+    flex: none;
+    margin-inline-start: auto;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    white-space: nowrap;
+  }
+
+  .eyebrow .icon-btn {
+    margin-inline-end: -8px;
+  }
+
+  .title {
+    max-inline-size: 22ch;
+    margin-block: 8px 0;
+    margin-inline: 0;
+    font-size: var(--text-title);
+    font-weight: 500;
+    line-height: 1.04;
+    letter-spacing: var(--track-tight);
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+  }
+
+  .title[data-long] {
+    max-inline-size: 30ch;
+    font-size: var(--text-title-long);
+    line-height: 1.08;
+    letter-spacing: var(--track-title);
+  }
+
+  /* A Latin title in the Arabic page keeps its own direction but lines up with the page. */
+  [dir="rtl"] :is(.row-title, .title)[dir="auto"] {
+    text-align: start;
+  }
+
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px 44px;
+    margin-block: var(--gap-section) 0;
+    margin-inline: 0;
+  }
+
+  .facts dt {
+    color: var(--muted);
+    font-size: var(--text-label);
+  }
+
+  .facts dd {
+    margin-block: 1px 0;
+    margin-inline: 0;
+    font-size: var(--text-reason);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .score {
+    margin-block-start: var(--gap-section);
+    padding-block: 22px;
+    border-block: 1px solid var(--line);
+  }
+
+  .score-top {
+    display: flex;
+    align-items: baseline;
+    gap: 18px;
+  }
+
+  .score-num {
+    font-size: var(--text-score);
+    font-weight: 500;
+    line-height: 1;
+    letter-spacing: var(--track-title);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .score-band {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--text-lead);
+    font-weight: 500;
+    letter-spacing: var(--track-ui);
+  }
+
+  .reasons {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 32px;
+    margin-block-start: 18px;
+  }
+
+  .reasons h3 {
+    margin-block: 0 8px;
+    margin-inline: 0;
+    color: var(--muted);
+    font-size: var(--text-label);
+    font-weight: 400;
+  }
+
+  .reasons ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .reasons li {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding-block: 3px;
+    color: var(--fg-2);
+    font-size: var(--text-reason);
+    line-height: 1.45;
+  }
+
+  .reasons li .ic {
+    margin-block-start: 3px;
+    color: var(--fg);
+  }
+
+  .reasons .gaps li .ic {
+    color: var(--faint);
+  }
+
+  .score[data-plain] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 16px;
+    min-block-size: 82px;
+  }
+
+  .score-status {
+    flex: 1;
+    min-inline-size: 240px;
+    max-inline-size: 60ch;
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-reason);
+    text-wrap: pretty;
+  }
+
+  .score-status[data-tone="strong"] {
+    color: var(--fg-2);
+  }
+
+  .score[data-reveal] > * {
+    animation: rise var(--dur-slow) var(--ease-out) both;
+  }
+
+  .score[data-reveal] > :nth-child(2) {
+    animation-delay: calc(var(--stagger) * 2);
+  }
+
+  .posting {
+    margin-block-start: var(--gap-section);
+  }
+
+  .posting-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    max-inline-size: 68ch;
+    min-block-size: 32px;
+    margin-block-end: 8px;
+  }
+
+  .posting-head h2 {
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-label);
+    font-weight: 400;
+  }
+
+  .posting-head .text-btn {
+    block-size: 32px;
+    margin-inline-end: -10px;
+    font-size: var(--text-meta);
+  }
+
+  .posting-note {
+    margin-block: 0 12px;
+    margin-inline: 0;
+    color: var(--muted);
+    font-size: var(--text-meta);
+  }
+
+  .posting-note[data-tone="error"] {
+    color: var(--danger);
+  }
+
+  .prose {
+    max-inline-size: 68ch;
+    color: var(--fg-2);
+    font-size: var(--text-prose);
+    line-height: 1.72;
+  }
+
+  .prose:lang(ar) {
+    line-height: 1.9;
+  }
+
+  .prose p {
+    margin: 0;
+    white-space: pre-line;
+  }
+
+  .prose > * + p,
+  .prose > * + ul {
+    margin-block-start: 1.1em;
+  }
+
+  .prose h3 {
+    margin-block: 1.6em 0.45em;
+    margin-inline: 0;
+    color: var(--fg);
+    font-size: 1em;
+    font-weight: 500;
+    letter-spacing: var(--track-ui);
+  }
+
+  .prose h3 + * {
+    margin-block-start: 0;
+  }
+
+  .prose > h3:first-child {
+    margin-block-start: 0;
+  }
+
+  .prose ul {
+    margin-block-end: 0;
+    margin-inline: 0;
+    padding-inline-start: 1.15em;
+    list-style: disc;
+  }
+
+  .prose li {
+    padding-block: 0.12em;
+  }
+
+  .prose li::marker {
+    color: var(--faint);
+  }
+
+  .prose[data-empty] {
+    max-inline-size: 56ch;
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-body);
+    line-height: var(--leading);
+  }
+
+  .prose[data-swap] {
+    animation: rise var(--dur-slide) var(--ease-out) both;
+  }
+
+  .actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 10px;
+    block-size: 68px;
+    padding-inline: var(--panel-pad);
+    border-block-start: 1px solid var(--line);
+    background: var(--card);
+  }
+
+  .actions .spacer {
+    flex: 1;
+  }
+
+  .actions .text-btn {
+    margin-inline-end: -10px;
+  }
+
+  /* The toast sits just above the pane's actions, beside the job it is about. */
+  .pane .toast-slot {
+    inset-block-end: 84px;
+    inset-inline: var(--panel-pad);
+  }
+
+  .pane-state {
+    display: grid;
+    flex: 1;
+    place-content: center;
+    padding: var(--panel-pad);
+  }
+
+  .pane-skeleton {
+    display: grid;
+    gap: 18px;
+    padding-block: 34px;
+    padding-inline: var(--panel-pad);
+  }
+
+  /* The five fit marks: a disc filled by how well the job fits. */
+  .fit {
+    display: block;
+    flex: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .group-body {
+      transition: none;
+    }
+  }
+}

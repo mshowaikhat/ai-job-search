@@ -149,15 +149,14 @@ test("each failure a CLI reports maps to its kind, and the app's own budget is n
 });
 
 test("every stop reason has its own message in both languages, and none blames the AI's limit for anything else", async () => {
-  const { en } = await import("../src/messages/en.ts");
-  const { ar } = await import("../src/messages/ar.ts");
-  const problems = ["limit", "timeout", "not_installed", "parse", "failed"] as const;
-  for (const m of [en, ar] as Record<string, string>[]) {
-    const said = problems.map((p) => m[`scoring.problem.${p}`]);
+  const { MESSAGES } = await import("../src/messages/index.ts");
+  const keys = { limit: "find.stop.limit", timeout: "find.stop.timeout", not_installed: "find.stop.notInstalled", parse: "find.stop.parse", failed: "find.stop.failed" } as const;
+  for (const m of [MESSAGES.en, MESSAGES.ar]) {
+    const said = Object.values(keys).map((k) => m[k]);
     expect(said.every(Boolean)).toBe(true);
-    expect(new Set(said).size).toBe(problems.length);
+    expect(new Set(said).size).toBe(said.length);
   }
-  for (const p of problems.filter((p) => p !== "limit")) expect((en as Record<string, string>)[`scoring.problem.${p}`]).not.toContain("limit");
+  for (const [problem, key] of Object.entries(keys)) if (problem !== "limit") expect(MESSAGES.en[key]).not.toContain("limit");
 });
 
 test("ids score only those jobs, whatever their tier, and try a failed one again", async () => {

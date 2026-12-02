@@ -1,11 +1,13 @@
-// The made-up users behind each `?scenario=` that shots.ts and impeccable.ts shoot. Every scenario is a real server
-// state, never a switch inside the UI: the page under test is the page a user gets.
-import type { Scenario } from "../src/screens.ts";
+// The made-up users behind the screenshots (scripts/shots.ts). Every scenario is a real server state, never a switch
+// inside the UI: the page under test is the page a user gets.
 import type { Source } from "../server/refresh.ts";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
 import {
   FIXTURE_COMPANY, FIXTURE_SUGGESTIONS, serveFixture, type FixtureApplication, type FixtureJob, type FixtureOptions, type FixtureRule, type FixtureSkip, type FixtureSuggestion, type Said,
 } from "./fixture_workspace.ts";
+
+export const SCENARIOS = ["normal", "empty", "loading", "error", "large"] as const;
+export type Scenario = (typeof SCENARIOS)[number];
 
 const company = (name: string, host: string) => ({ name, careers_url: `https://${host}/careers` });
 

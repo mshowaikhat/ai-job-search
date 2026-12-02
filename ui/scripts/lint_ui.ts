@@ -7,9 +7,9 @@ export type LintRule = "physical-class" | "color-literal" | "palette-class" | "m
 export type Finding = { file: string; line: number; rule: LintRule; text: string };
 
 const SRC = join(import.meta.dir, "..", "src");
-const TOKENS_FILE = "styles/tokens.css";
-// A verbatim copy of Liquid Glass UI (MIT), whose rules forbid editing it; its own motion and colours are its look.
-const VENDORED = "liquid-glass";
+// The token stylesheets, where literal colours live, and the icon paths generated from Phosphor's files.
+const TOKEN_FILES = ["styles/tokens.css", "styles/art.css"];
+const GENERATED = "icon-paths.ts";
 // Start of a class token: line start, whitespace, a quote or backtick, or the end of a variant (`md:`, `!`).
 const B = "(?<=^|[\\s\"'`:!])";
 const E = "(?=$|[\\s\"'`])";
@@ -23,14 +23,14 @@ const CHECKS: readonly { rule: LintRule; re: RegExp; why: string }[] = [
     ),
     why: "use logical classes (ms-, me-, ps-, pe-, start-, end-, border-s, rounded-s, text-start)",
   },
-  { rule: "color-literal", re: /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|oklch|oklab|lab|lch|color-mix)\(|--(?:stone|ink|blue|green|amber|red|white|shade|black|night)-[\w-]+/g, why: "use a role token" },
+  { rule: "color-literal", re: /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|oklch|oklab|lab|lch|color-mix)\(/g, why: "use a role token" },
   {
     rule: "palette-class",
     re: new RegExp(
       `${B}(?:bg|text|border|ring|outline|fill|stroke|from|via|to|shadow|accent|caret|decoration|divide|placeholder)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|white|black)(?:-\\d+)?(?:/\\d+)?${E}`,
       "g",
     ),
-    why: "use a role token class (bg-surface, text-text-muted)",
+    why: "use a role token class (bg-card, text-muted)",
   },
   {
     rule: "motion-class",
@@ -45,7 +45,7 @@ export function lintSource(file: string, text: string): Finding[] {
   const findings: Finding[] = [];
   const lines = text.split("\n");
   for (const { rule, re } of CHECKS) {
-    if (rule === "color-literal" && file.replaceAll("\\", "/").endsWith(TOKENS_FILE)) continue;
+    if (rule === "color-literal" && TOKEN_FILES.some((f) => file.replaceAll("\\", "/").endsWith(f))) continue;
     lines.forEach((line, i) => {
       for (const m of line.matchAll(re)) findings.push({ file, line: i + 1, rule, text: m[0] });
     });
@@ -55,7 +55,7 @@ export function lintSource(file: string, text: string): Finding[] {
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((d) =>
-    d.isDirectory() ? (d.name === VENDORED ? [] : sourceFiles(join(dir, d.name))) : /\.(tsx?|css)$/.test(d.name) && !d.name.endsWith(".d.ts") ? [join(dir, d.name)] : [],
+    d.isDirectory() ? sourceFiles(join(dir, d.name)) : /\.(tsx?|css)$/.test(d.name) && !d.name.endsWith(".d.ts") && d.name !== GENERATED ? [join(dir, d.name)] : [],
   );
 }
 

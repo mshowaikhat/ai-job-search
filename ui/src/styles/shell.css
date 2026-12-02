@@ -1,0 +1,290 @@
+/* The bar every screen sits under, the setup page, and the screens still being rebuilt. */
+@layer components {
+  .bar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 32px;
+    block-size: var(--bar-h);
+    padding-inline: var(--frame-pad);
+  }
+
+  .skip {
+    position: fixed;
+    inset-block-start: 10px;
+    inset-inline-start: 10px;
+    z-index: 70;
+    transform: translateY(-200%);
+  }
+
+  .skip:focus-visible {
+    transform: none;
+  }
+
+  /* ---------- Sections: words with presence, the current one on a chip ---------- */
+  .nav {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .nav-item {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    block-size: 34px;
+    padding-inline: 14px;
+    border-radius: var(--radius-control);
+    color: var(--fg-2);
+    font-size: var(--text-body);
+    font-weight: 500;
+    letter-spacing: var(--track-ui);
+    white-space: nowrap;
+    transition:
+      background-color var(--dur-fast) var(--ease-hover),
+      color var(--dur-fast) var(--ease-hover);
+  }
+
+  .nav-item:hover {
+    background: var(--fill);
+    color: var(--fg);
+  }
+
+  .nav-item[aria-current="page"] {
+    background: var(--primary);
+    color: var(--on-primary);
+  }
+
+  /* A count sits beside its word as a small figure: the accent for unread jobs, quiet for the rest. */
+  .nav-count {
+    display: inline-block;
+    min-inline-size: 1ch;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0;
+    text-align: center;
+  }
+
+  .nav-item[data-screen="inbox"] .nav-count {
+    color: var(--accent);
+  }
+
+  .nav-item[aria-current="page"] .nav-count {
+    color: inherit;
+    opacity: 0.72;
+  }
+
+  /* A count that just went up lifts into place, and a line sweeps under its word once. */
+  .nav-count[data-bump] {
+    animation: bump var(--dur-bump) var(--ease-out);
+  }
+
+  .nav-item::after {
+    content: "";
+    position: absolute;
+    inset-block-end: 3px;
+    inset-inline: 14px;
+    block-size: 1.5px;
+    border-radius: var(--radius-full);
+    background: currentcolor;
+    opacity: 0;
+    transform: scaleX(0);
+    transform-origin: 0 50%;
+  }
+
+  [dir="rtl"] .nav-item::after {
+    transform-origin: 100% 50%;
+  }
+
+  .nav-item[data-flash]::after {
+    animation: sweep var(--dur-sweep) var(--ease-in-out);
+  }
+
+  @keyframes bump {
+    0% {
+      opacity: 0;
+      transform: translateY(var(--shift));
+    }
+
+    30% {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  @keyframes sweep {
+    0% {
+      opacity: 1;
+      transform: scaleX(0);
+    }
+
+    35%,
+    70% {
+      opacity: 1;
+      transform: scaleX(1);
+    }
+
+    100% {
+      opacity: 0;
+      transform: scaleX(1);
+    }
+  }
+
+  /* ---------- The end of the bar: status, the main action, light or dark, Settings ---------- */
+  .bar-end {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+    min-inline-size: 0;
+  }
+
+  /* The status takes the room that is left and is cut short before it can push a control. */
+  .status {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    margin: 0;
+    overflow: hidden;
+    color: var(--muted);
+    font-size: var(--text-small);
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .status[data-tone="error"] {
+    color: var(--danger);
+  }
+
+  .status-text {
+    display: inline-block;
+    animation: status-in var(--dur-base) var(--ease-out);
+  }
+
+  @keyframes status-in {
+    from {
+      opacity: 0;
+      transform: translateY(calc(var(--shift) * 0.6));
+    }
+  }
+
+  .bar-rule {
+    flex: none;
+    inline-size: 1px;
+    block-size: 18px;
+    margin-inline: 4px;
+    background: var(--line-strong);
+  }
+
+  .bar-end .nav-item {
+    flex: none;
+  }
+
+  /* ---------- Setup needed, and a screen being rebuilt: one panel, centred ---------- */
+  .solo {
+    display: grid;
+    flex: 1;
+    place-items: center;
+    min-block-size: 0;
+    padding: var(--frame-pad);
+  }
+
+  .solo-panel {
+    gap: 22px;
+    inline-size: min(560px, 100%);
+    padding: 40px;
+    animation: rise var(--dur-slow) var(--ease-out) both;
+  }
+
+  .solo-title {
+    margin: 0;
+    font-size: var(--text-head);
+    font-weight: 500;
+    line-height: 1.1;
+    letter-spacing: var(--track-tight);
+    text-wrap: balance;
+  }
+
+  .solo-body {
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-prose);
+    text-wrap: pretty;
+  }
+
+  .steps {
+    display: grid;
+    gap: 14px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: step;
+  }
+
+  .steps li {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr);
+    align-items: baseline;
+    column-gap: 14px;
+    font-size: var(--text-prose);
+    counter-increment: step;
+  }
+
+  .steps li::before {
+    content: counter(step);
+    display: grid;
+    place-items: center;
+    inline-size: 28px;
+    block-size: 28px;
+    border-radius: var(--radius-full);
+    background: var(--primary);
+    color: var(--on-primary);
+    font-size: var(--text-ui);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .solo-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding-block-start: 18px;
+    border-block-start: 1px solid var(--line);
+    color: var(--muted);
+    font-size: var(--text-ui);
+  }
+
+  .rebuild {
+    align-items: flex-start;
+    gap: 28px;
+    padding: var(--panel-pad);
+  }
+
+  .look {
+    display: grid;
+    grid-template-columns: max-content max-content;
+    align-items: center;
+    gap: 14px 28px;
+    padding-block-start: 24px;
+    border-block-start: 1px solid var(--line);
+  }
+
+  .look-label {
+    color: var(--muted);
+    font-size: var(--text-ui);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .nav-item[data-flash]::after {
+      animation: none;
+    }
+  }
+}

@@ -30,6 +30,22 @@ export function formatDate(date: Date, lang: Lang, now: Date = new Date()): stri
   }).format(date);
 }
 
+// "LinkedIn and Bayt", "LinkedIn, Bayt and Tanqeeb": a list as the language joins it.
+export function formatList(items: readonly string[], lang: Lang): string {
+  return new Intl.ListFormat(LOCALE[lang], { type: "conjunction", style: "long" }).format(items);
+}
+
+// "1 December": a day with its month in full, for a fact read on its own line.
+export function formatLongDate(date: Date, lang: Lang, now: Date = new Date()): string {
+  return new Intl.DateTimeFormat(LOCALE[lang], {
+    calendar: "gregory",
+    numberingSystem: "latn",
+    day: "numeric",
+    month: "long",
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  }).format(date);
+}
+
 // A name put into a sentence that is a plain string (a toast, an accessible name, an announcement), where no <bdi>
 // can go: first-strong isolates, so a Latin name keeps its own direction inside an Arabic sentence and the
 // punctuation around it stays put (DESIGN §7). Screen readers skip the two marks.

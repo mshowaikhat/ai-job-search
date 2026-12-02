@@ -1,0 +1,334 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ApiError, getInbox, getScoreQueue, INBOX_KEY, joinMerged, markSeen, markUnseen, SCORE_KEY, setJobStatus, splitMerged, startRefresh, startScoring,
+  STATUS_KEY, type InboxEntry, type InboxGroups, type Status,
+} from "../lib/api.ts";
+import { useLang } from "../lib/i18n.tsx";
+import { navigate } from "../lib/nav.ts";
+import { Button } from "../ui/Button.tsx";
+import { Frame, OpenSpace, Panel } from "../ui/Frame.tsx";
+import type { MenuAction } from "../ui/Menu.tsx";
+import { State } from "../ui/State.tsx";
+import { toast } from "../ui/Toast.tsx";
+import { List, ListSkeleton } from "./List.tsx";
+import { allJobs, nextAfter, search, sections, without, withSeen } from "./model.ts";
+import { leaveRow, rowOf } from "./motion.ts";
+import { Pane, PaneSkeleton } from "./Pane.tsx";
+
+const EMPTY: InboxGroups = { main: [], lower: [], setAside: [] };
+
+export function Inbox({ status }: { status: Status | null }) {
+  const { t, count } = useLang();
+  const client = useQueryClient();
+  const inbox = useQuery({ queryKey: INBOX_KEY, queryFn: getInbox });
+  const scoreQueue = useQuery({ queryKey: SCORE_KEY, queryFn: getScoreQueue });
+  const queue = scoreQueue.data;
+  // The run as the event stream last said it; the queue's own copy is from the last fetch.
+  const run = status?.scoring.run ?? queue?.run;
+
+  const all = inbox.data ?? EMPTY;
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState({ lower: false, setAside: false });
+  const groups = useMemo(() => search(all, query), [all, query]);
+  const searching = query.trim() !== "";
+
+  // The rows a person can reach, in the order they are drawn.
+  const visible = useMemo(() => {
+    const { today, earlier } = sections(groups.main, new Date());
+    const shown = (key: "lower" | "setAside") => (searching ? groups[key].length > 0 : open[key]);
+    return [...today, ...earlier, ...(shown("lower") ? groups.lower : []), ...(shown("setAside") ? groups.setAside : [])];
+  }, [groups, open, searching]);
+
+  const [selected, setSelected] = useState<string | null>(null);
+  const [from, setFrom] = useState(0);
+  const scroller = useRef<HTMLDivElement>(null);
+  const job = useMemo(() => allJobs(all).find((j) => j.id === selected) ?? null, [all, selected]);
+
+  const patchInbox = useCallback((change: (groups: InboxGroups) => InboxGroups) => client.setQueryData<InboxGroups>(INBOX_KEY, (g) => g && change(g)), [client]);
+  const failed = useCallback(() => {
+    toast({ title: t("error.action"), icon: "warning-circle" });
+    void client.invalidateQueries();
+  }, [client, t]);
+
+  // Opening a job marks it read, as opening an email does.
+  const read = useCallback(
+    (id: string) => {
+      patchInbox((g) => withSeen(g, id, true));
+      markSeen(id).catch(() => {});
+    },
+    [patchInbox],
+  );
+
+  const select = useCallback(
+    (id: string, { mark = true, reveal = false }: { mark?: boolean; reveal?: boolean } = {}) => {
+      const order = visible.map((j) => j.id);
+      setFrom(selected === null || id === selected ? 0 : order.indexOf(id) > order.indexOf(selected) ? 1 : -1);
+      setSelected(id);
+      if (mark && allJobs(all).some((j) => j.id === id && !j.seen)) read(id);
+      if (reveal) requestAnimationFrame(() => rowOf(id)?.scrollIntoView({ block: "nearest" }));
+    },
+    [all, read, selected, visible],
+  );
+
+  // The first job opens by itself so the pane is never blank, but it is not marked read until it is chosen. A job
+  // that has left the list hands over to the first one too.
+  useEffect(() => {
+    if (!inbox.data) return;
+    if (selected && job) return;
+    const first = visible[0]?.id ?? null;
+    if (first !== selected) {
+      setFrom(0);
+      setSelected(first);
+    }
+  }, [inbox.data, job, selected, visible]);
+
+  // Arrow keys walk the list. Not advertised, and never while typing or inside a menu or dialog.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const el = e.target instanceof Element ? e.target : null;
+      if (el?.closest("input, textarea, select, [contenteditable], [role=dialog], [role=menu], [role=radiogroup]")) return;
+      const order = visible.map((j) => j.id);
+      const next = order[(selected ? order.indexOf(selected) : -1) + (e.key === "ArrowDown" ? 1 : -1)];
+      if (!next) return;
+      e.preventDefault();
+      select(next, { reveal: true });
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [select, selected, visible]);
+
+  // Save and "Not for me": the row leaves, the next job opens, and a toast says where it went, with the way back.
+  const moveOut = useCallback(
+    async (j: InboxEntry, to: "saved" | "removed") => {
+      const next = j.id === selected ? nextAfter(visible.map((v) => v.id), j.id) : selected;
+      await leaveRow(rowOf(j.id), to);
+      patchInbox((g) => without(g, j.id));
+      if (to === "saved") client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, savedJobs: (s.savedJobs ?? 0) + 1 });
+      if (j.id === selected) {
+        setFrom(1);
+        setSelected(next);
+        if (next) read(next);
+      }
+      const undo = async () => {
+        try {
+          await setJobStatus(j.id, { status: "new" });
+          await client.invalidateQueries({ queryKey: INBOX_KEY });
+          void client.invalidateQueries({ queryKey: STATUS_KEY });
+          if (j.group !== "main") setOpen((o) => ({ ...o, [j.group === "lower" ? "lower" : "setAside"]: true }));
+          setFrom(0);
+          setSelected(j.id);
+          requestAnimationFrame(() => rowOf(j.id)?.scrollIntoView({ block: "nearest" }));
+        } catch {
+          failed();
+        }
+      };
+      toast({
+        title: t(to === "saved" ? "toast.saved" : "toast.removed"),
+        what: j.title,
+        icon: to === "saved" ? "bookmark-simple-fill" : "eye-slash",
+        actions: [
+          { label: t("common.undo"), onAction: () => void undo() },
+          ...(to === "saved" ? [{ label: t("toast.openTracker"), onAction: () => navigate("/tracker") }] : []),
+        ],
+      });
+      try {
+        await setJobStatus(j.id, to === "saved" ? { status: "saved" } : { status: "skipped", reasons: ["other"] });
+      } catch (err) {
+        // A job already handled elsewhere is simply gone; anything else puts the list back as the server has it.
+        if (!(err instanceof ApiError && err.code === "not_found")) failed();
+        else void client.invalidateQueries();
+      }
+    },
+    [client, failed, patchInbox, read, selected, t, visible],
+  );
+
+  const setRead = useCallback(
+    (j: InboxEntry, seen: boolean) => {
+      patchInbox((g) => withSeen(g, j.id, seen));
+      (seen ? markSeen(j.id) : markUnseen(j.id)).catch(failed);
+    },
+    [failed, patchInbox],
+  );
+
+  const score = useCallback(
+    (ids?: string[]) => {
+      startScoring(ids)
+        .then((started) => {
+          client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, scoring: { ...s.scoring, run: started } });
+          void client.invalidateQueries({ queryKey: SCORE_KEY });
+        })
+        .catch(failed);
+    },
+    [client, failed],
+  );
+
+  // "These are different jobs": every job merged into this one without asking is listed on its own again.
+  const split = useCallback(
+    async (j: InboxEntry) => {
+      try {
+        for (const m of j.merged) await splitMerged(m.id);
+        await client.invalidateQueries({ queryKey: INBOX_KEY });
+      } catch {
+        return failed();
+      }
+      const undo = async () => {
+        try {
+          for (const m of j.merged) await joinMerged(m.id, j.id, m.kind);
+          await client.invalidateQueries({ queryKey: INBOX_KEY });
+        } catch {
+          failed();
+        }
+      };
+      toast({ title: t("toast.split"), what: j.title, icon: "arrows-split", actions: [{ label: t("common.undo"), onAction: () => void undo() }] });
+    },
+    [client, failed, t],
+  );
+
+  const menuFor = useCallback(
+    (j: InboxEntry): MenuAction[] => [
+      { id: "save", label: t("action.save"), icon: "bookmark-simple", onSelect: () => void moveOut(j, "saved") },
+      { id: "not-for-me", label: t("action.notForMe"), icon: "x", onSelect: () => void moveOut(j, "removed") },
+      "separator",
+      { id: "open", label: t("action.open"), icon: "arrow-square-out", onSelect: () => window.open(j.url, "_blank", "noopener,noreferrer") },
+      j.seen
+        ? { id: "unread", label: t("action.markUnread"), icon: "envelope-simple", onSelect: () => setRead(j, false) }
+        : { id: "read", label: t("action.markRead"), icon: "check", onSelect: () => setRead(j, true) },
+      { id: "fewer", label: t("action.fewer"), icon: "sliders-horizontal", onSelect: () => navigate(`/preferences?job=${encodeURIComponent(j.id)}`) },
+      ...(j.merged.length ? (["separator", { id: "split", label: t("action.split"), icon: "arrows-split", onSelect: () => void split(j) }] as MenuAction[]) : []),
+    ],
+    [moveOut, setRead, split, t],
+  );
+
+  const find = () => startRefresh().catch(failed);
+
+  if (inbox.isPending) {
+    return (
+      <Frame scene="inbox" className="inbox">
+        <Panel className="list" aria-busy="true">
+          <ListSkeleton />
+        </Panel>
+        <Panel className="pane" aria-busy="true">
+          <PaneSkeleton />
+        </Panel>
+        <OpenSpace />
+      </Frame>
+    );
+  }
+  if (inbox.isError && !inbox.data) {
+    const kind = inbox.error instanceof ApiError && inbox.error.code === "offline" ? "offline" : inbox.error instanceof ApiError && inbox.error.code === "bad_files" ? "files" : "generic";
+    return (
+      <Frame scene="inbox" className="inbox">
+        <Panel className="inbox-solo">
+          <State tone="error" title={t(`error.${kind}.title`)} body={t(`error.${kind}.body`)}>
+            <Button variant="primary" onClick={() => void inbox.refetch()}>
+              {t("common.retry")}
+            </Button>
+          </State>
+        </Panel>
+        <OpenSpace />
+      </Frame>
+    );
+  }
+
+  const total = all.main.length + all.lower.length + all.setAside.length;
+  const looking = status ? status.activity.phase === "checking" || status.activity.phase === "reading" : false;
+  const noSources = status ? status.followedCompanies === 0 && !status.linkedin : false;
+
+  // Nothing to list at all: say why, and offer the step that fills the list.
+  if (total === 0) {
+    return (
+      <Frame scene="inbox" className="inbox">
+        <Panel className="inbox-solo" data-empty={looking ? "looking" : noSources ? "no-sources" : status?.lastRun ? "done" : "first"}>
+          {looking ? (
+            <State title={t("empty.looking.title")} body={t("empty.looking.body")} />
+          ) : noSources ? (
+            <State title={t("empty.noSources.title")} body={t("empty.noSources.body")}>
+              <Button variant="primary" icon="plus" onClick={() => navigate("/companies")}>
+                {t("empty.noSources.action")}
+              </Button>
+            </State>
+          ) : (
+            <State title={t(status?.lastRun ? "empty.done.title" : "empty.first.title")} body={t(status?.lastRun ? "empty.done.body" : "empty.first.body")}>
+              <Button variant="primary" icon="arrows-clockwise" onClick={() => void find()}>
+                {t("find.action")}
+              </Button>
+            </State>
+          )}
+        </Panel>
+        <OpenSpace />
+      </Frame>
+    );
+  }
+
+  // What is left to score, and the one press that scores it. Jobs waiting for their posting text are read by the
+  // next look, so they are counted but offer nothing to press.
+  const waiting = status?.scoring.waiting ?? queue?.queued.length ?? 0;
+  const waitingText = status?.scoring.waitingText ?? queue?.waitingText.length ?? 0;
+  const scoring = !!run && !run.finished;
+  const note =
+    status && !status.scoring.chosen && waiting + waitingText > 0 ? (
+      <p className="list-note">{t("inbox.chooseAi")}</p>
+    ) : waiting > 0 ? (
+      <p className="list-note">
+        <span>{count("inbox.notScored", waiting)}</span>
+        <Button size="sm" icon="sparkle" busy={scoring} busyLabel={t("score.scoring")} onClick={() => score()} data-action="score-more">
+          {count("inbox.scoreMore", waiting)}
+        </Button>
+      </p>
+    ) : waitingText > 0 ? (
+      <p className="list-note">{count("inbox.waitingText", waitingText)}</p>
+    ) : null;
+
+  const found = groups.main.length + groups.lower.length + groups.setAside.length;
+  const empty =
+    searching && found === 0 ? (
+      <div className="list-empty">
+        <State title={t("empty.search.title", { query: query.trim() })} body={t("empty.search.body")}>
+          <Button onClick={() => setQuery("")}>{t("inbox.search.clear")}</Button>
+        </State>
+      </div>
+    ) : !searching && all.main.length === 0 ? (
+      <div className="list-empty">
+        <State title={t("empty.mainOnly.title")} body={t("empty.mainOnly.body")}>
+          <Button icon="arrows-clockwise" onClick={() => void find()}>
+            {t("find.action")}
+          </Button>
+        </State>
+      </div>
+    ) : null;
+
+  return (
+    <Frame scene="inbox" className="inbox">
+      <Panel className="list" aria-label={t("inbox.title")}>
+        <List
+          groups={groups}
+          all={all}
+          selected={selected}
+          query={query}
+          onQuery={setQuery}
+          open={open}
+          onToggle={(key) => setOpen((o) => ({ ...o, [key]: !o[key] }))}
+          queue={queue}
+          run={run}
+          handlers={{ onOpen: (j) => select(j.id), onRemove: (j) => void moveOut(j, "removed"), menuFor }}
+          note={note}
+          empty={empty}
+          scroller={scroller}
+        />
+      </Panel>
+      <Panel className="pane" aria-label={job?.title}>
+        <Pane
+          job={job}
+          from={from}
+          queue={queue}
+          run={run}
+          status={status}
+          handlers={{ onSave: (j) => void moveOut(j, "saved"), onRemove: (j) => void moveOut(j, "removed"), onScore: (j) => score([j.id]), menuFor }}
+        />
+      </Panel>
+      <OpenSpace />
+    </Frame>
+  );
+}

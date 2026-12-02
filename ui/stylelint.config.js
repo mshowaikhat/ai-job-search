@@ -3,7 +3,6 @@ import useLogical from "stylelint-use-logical-spec";
 const COLOR_FUNCTIONS = ["rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color", "color-mix"];
 const LITERAL_DURATION = "/(?<![\\w-])\\d*\\.?\\d+m?s\\b/";
 const LITERAL_EASING = "/(?<![\\w-])(?:ease|ease-in|ease-out|ease-in-out|linear)(?![\\w-])|cubic-bezier|steps\\(/";
-const PRIMITIVE = "/var\\(--(?:stone|ink|blue|green|amber|red|white|shade|black|night)-/";
 
 /** @type {import("stylelint").Config} */
 export default {
@@ -19,12 +18,12 @@ export default {
       "/^transition(?:-property)?$/": ["/\\ball\\b/"],
       "/^(?:transform|scale)$/": ["/scale\\(\\s*0\\s*\\)/", "/^0$/"],
       "/^font(?:-family)?$/": ["/mono/i"],
-      "/.*/": [PRIMITIVE],
     },
   },
   overrides: [
     {
-      files: ["src/styles/tokens.css"],
+      // The two token stylesheets hold every literal colour, duration and curve.
+      files: ["src/styles/tokens.css", "src/styles/art.css"],
       rules: {
         "color-no-hex": null,
         "function-disallowed-list": null,

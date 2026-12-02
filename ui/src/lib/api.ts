@@ -3,18 +3,22 @@
 // from anywhere else, and carries refresh progress.
 import type { QueryClient } from "@tanstack/react-query";
 import type {
-  ApiErrorBody, ApiErrorCode, CompanySuggestion, DuplicatePair, DuplicateResult, Followed, FollowedCompany, InboxDetail, InboxJob, LiveEvent, RefreshRun, ScoringProblem,
-  ScoringRun, SkipReason, Status, StatusChange, TranslateOutcome,
+  Activity, ApiErrorBody, ApiErrorCode, CompanySuggestion, FailReason, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, JobState, LiveEvent,
+  ModelList, ModelOption, RefreshRun, ScoringProblem, ScoringQueue, ScoringRun, SettingsView, SkipReason, Status, StatusChange, Task, TaskStart,
+  TranslateOutcome, UpdateRun,
 } from "../../server/api.ts";
+import type { SetAside, SilentMerge, TextState } from "../../server/db/index.ts";
 import type { Application, TrackerStatus } from "../../server/tracker.ts";
-import type { ModelList, ModelOption, SettingsView, UpdateRun } from "../../server/api.ts";
 import type { Filters, SettingsChange } from "../../server/settings.ts";
 import type { Runtime } from "../../server/scoring/runtimes.ts";
 import type { Rule, Strength } from "../../server/less.ts";
 import type { ProposeOutcome } from "../../server/run.ts";
 import type { Lang } from "./format.ts";
 
-export type { CompanySuggestion, DuplicatePair, DuplicateResult, Followed, FollowedCompany, InboxDetail, InboxJob, RefreshRun, ScoringProblem, ScoringRun, SkipReason, Status, StatusChange, TranslateOutcome };
+export type {
+  Activity, CompanySuggestion, FailReason, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, JobState, RefreshRun, ScoringProblem, ScoringQueue,
+  ScoringRun, SetAside, SilentMerge, SkipReason, Status, StatusChange, Task, TaskStart, TextState, TranslateOutcome,
+};
 export type { Filters, ModelList, ModelOption, Runtime, SettingsChange, SettingsView, UpdateRun };
 export type { Application, TrackerStatus };
 export type { ProposeOutcome, Rule, Strength };
@@ -75,10 +79,11 @@ export function unfollowCompany(name: string): Promise<null> {
   return call<null>(companyPath(name), { method: "DELETE" });
 }
 
+// The Inbox read model: main, lower matches and set aside.
 export const INBOX_KEY = ["inbox"] as const;
 
-export function getInbox(): Promise<InboxJob[]> {
-  return call<InboxJob[]>("/inbox");
+export function getInbox(): Promise<InboxGroups> {
+  return call<InboxGroups>("/inbox/groups");
 }
 
 const jobPath = (id: string) => `/jobs/${encodeURIComponent(id)}`;
@@ -88,45 +93,64 @@ export function getJob(id: string): Promise<InboxDetail> {
   return call<InboxDetail>(jobPath(id));
 }
 
-// "Mark all seen": "now" empties the Inbox's New group; its Undo sends back the mark it replaced.
-export function markInbox(at: "now" | string | null): Promise<{ at: string | null }> {
-  return call<{ at: string | null }>("/inbox/mark", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ at }) });
-}
-
+// Opening a job marks it read; "Mark as unread" takes that back.
 export function markSeen(id: string): Promise<null> {
   return post<null>(`${jobPath(id)}/seen`);
+}
+
+export function markUnseen(id: string): Promise<null> {
+  return call<null>(`${jobPath(id)}/seen`, { method: "DELETE" });
 }
 
 export function setJobStatus(id: string, change: StatusChange): Promise<null> {
   return post<null>(`${jobPath(id)}/status`, change);
 }
 
-// A job's posting in `lang`, asked for only when the user presses Translate: the query never runs by itself, so a
-// refetch of everything on screen never starts the AI again.
-export const translationKey = (id: string, lang: Lang) => ["translation", id, lang] as const;
-
-export function translatePosting(id: string, lang: Lang): Promise<TranslateOutcome> {
-  return post<TranslateOutcome>(`${jobPath(id)}/translate`, { lang });
+// "These are different jobs": a job merged into another without asking is listed on its own again. `joinMerged` is
+// its Undo.
+export function splitMerged(id: string): Promise<null> {
+  return call<null>(`${jobPath(id)}/merge`, { method: "DELETE" });
 }
 
-// Likely duplicates waiting for the user's "Same job?" answer.
-export const DUPLICATES_KEY = ["duplicates"] as const;
-
-export function getDuplicates(): Promise<DuplicatePair[]> {
-  return call<DuplicatePair[]>("/duplicates");
-}
-
-export function answerDuplicate(pair: string, answer: "same" | "different"): Promise<DuplicateResult> {
-  return post<DuplicateResult>(`/duplicates/${encodeURIComponent(pair)}`, { answer });
+export function joinMerged(id: string, into: string, kind: SilentMerge): Promise<null> {
+  return call<null>(`${jobPath(id)}/merge`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ into, kind }) });
 }
 
 // The page's language, set with its `lang` attribute by LangProvider. Scoring writes its summaries in it.
 const uiLang = (): Lang => (typeof document !== "undefined" && document.documentElement.lang === "ar" ? "ar" : "en");
 
-// Starts scoring the jobs that wait for a score, or joins the run going.
-export function startScoring(): Promise<ScoringRun> {
-  return post<ScoringRun>("/score", { lang: uiLang() });
+// Where scoring stands for every Inbox job without a score: queued, waiting for posting text, or failed with a reason.
+export const SCORE_KEY = ["score"] as const;
+
+export function getScoreQueue(): Promise<ScoringQueue> {
+  return call<ScoringQueue>("/score");
 }
+
+// Scores `ids`, or without them the whole queue. A run already going takes them next.
+export function startScoring(ids?: string[]): Promise<ScoringRun> {
+  return post<ScoringRun>("/score", { lang: uiLang(), ...(ids ? { ids } : {}) });
+}
+
+// Starts a check ("Find new jobs"), or joins the one running. Its progress arrives as Status.activity.
+export function startRefresh(company?: string, days?: 7 | 14 | 30): Promise<RefreshRun> {
+  return post<RefreshRun>("/refresh", { company, lang: uiLang(), days });
+}
+
+// Background work (a translation, a company search): started here, followed through the "task" events, which land in
+// this list.
+export const TASKS_KEY = ["tasks"] as const;
+
+export function getTasks(): Promise<Task[]> {
+  return call<Task[]>("/tasks");
+}
+
+export function startTask(start: TaskStart): Promise<Task> {
+  return post<Task>("/tasks", start);
+}
+
+// A posting in the page's language: the "translate" task for one job.
+export const translateTask = (id: string, lang: Lang): TaskStart => ({ kind: "translate", id, lang });
+export const translateKey = (id: string, lang: Lang) => `translate:${id}:${lang}`;
 
 export const TRACKER_KEY = ["tracker"] as const;
 
@@ -229,37 +253,6 @@ function listen(fn: (event: LiveEvent) => void): () => void {
   return () => listeners.delete(fn);
 }
 
-function opened(source: EventSource): Promise<void> {
-  if (source.readyState === EventSource.OPEN) return Promise.resolve();
-  return new Promise((resolve) => source.addEventListener("open", () => resolve(), { once: true }));
-}
-
-// Starts a refresh, of every source or of one followed `company`, or joins the one running, and settles when it
-// finishes. Rejects when every source failed or the refresh could not start.
-// `days` looks that far back for this one check (Settings: look further back once).
-export async function runRefresh(company?: string, days?: 7 | 14 | 30): Promise<RefreshRun> {
-  // Listening starts before the request, so a fast run's end is never missed.
-  let id: number | null = null;
-  const ended = new Map<number, RefreshRun>();
-  let resolveEnd = (_run: RefreshRun) => {};
-  const finished = new Promise<RefreshRun>((resolve) => (resolveEnd = resolve));
-  const stop = listen((e) => {
-    if (e.type !== "refresh" || !e.run.finished) return;
-    ended.set(e.run.id, e.run);
-    if (e.run.id === id) resolveEnd(e.run);
-  });
-  try {
-    await opened(connect());
-    const started = await post<RefreshRun>("/refresh", { company, lang: uiLang(), days });
-    id = started.id;
-    const run = started.finished ? started : (ended.get(id) ?? (await finished));
-    if (!run.finished!.ok) throw new ApiError("bad_request", run.finished!.error ?? "refresh failed");
-    return run;
-  } finally {
-    stop();
-  }
-}
-
 // Keeps the query cache in step with the server: a file change refetches what
 // is on screen, refresh progress lands in the status without a refetch (and a
 // source read, or the check's end, refetches each company's health), and a
@@ -279,13 +272,11 @@ export function connectLive(client: QueryClient): () => void {
     if (e.type === "activity") return void client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, activity: e.activity });
     if (e.type === "texts") return void client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, texts: e.run });
     if (e.type === "schedule") return void client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, schedule: e.schedule, nextRun: e.schedule.nextRun });
-    // Background tasks are read by the screens that start them.
-    if (e.type === "task") return;
+    // The latest task under each key replaces the one before it.
+    if (e.type === "task") return void client.setQueryData<Task[]>(TASKS_KEY, (list) => [e.task, ...(list ?? []).filter((t) => t.key !== e.task.key)]);
     client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, refresh: e.run });
     const done = e.run.sources.filter((s) => s.state === "done").length;
     if (done !== read || e.run.finished) void client.invalidateQueries({ queryKey: COMPANIES_KEY });
-    // A check queues the likely duplicates it found for the user's "Same job?" answer.
-    if (e.run.finished) void client.invalidateQueries({ queryKey: DUPLICATES_KEY });
     read = e.run.finished ? 0 : done;
   });
   const refetch = () => void client.invalidateQueries();

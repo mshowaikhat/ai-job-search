@@ -1,0 +1,47 @@
+// Where the page is: the path, kept in step with the browser's history. Screens move with `navigate` or a <Link>,
+// so the page never reloads.
+import { useSyncExternalStore, type MouseEvent } from "react";
+
+const listeners = new Set<() => void>();
+const changed = () => {
+  for (const l of listeners) l();
+};
+
+if (typeof window !== "undefined") window.addEventListener("popstate", changed);
+
+// The look and the language chosen in the address (?theme=, ?mode=, ?lang=) travel with every move.
+const KEPT = ["lang", "theme", "mode"];
+
+export function hrefFor(to: string): string {
+  const [path = "/", query = ""] = to.split("?");
+  const next = new URLSearchParams(query);
+  const now = new URLSearchParams(location.search);
+  for (const key of KEPT) if (now.has(key) && !next.has(key)) next.set(key, now.get(key)!);
+  const q = next.toString();
+  return q ? `${path}?${q}` : path;
+}
+
+export function navigate(to: string) {
+  history.pushState(null, "", hrefFor(to));
+  changed();
+}
+
+export function usePath(): string {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => location.pathname,
+    () => "/",
+  );
+}
+
+// For an <a href>: a plain left click moves inside the app; anything else (a new tab, a middle click) is the browser's.
+export function onLinkClick(to: string) {
+  return (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigate(to);
+  };
+}

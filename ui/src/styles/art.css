@@ -1,0 +1,108 @@
+/* The scenery behind the page (src/art). A token stylesheet: the inks and the fade are literals here and nowhere else.
+   One ink per layer of a scene, for each theme and mode; a scene may retint a layer through `.art[data-scene]`. */
+
+:root {
+  --art-fade: 500ms;
+
+  --art-sky: #c9d3e6;
+  --art-far: #b4c2db;
+  --art-mid: #a3b3d0;
+  --art-near: #93a5c6;
+  --art-ground: #d6c5ab;
+  --art-water: #a9c3d3;
+  --art-sun: #f2b08a;
+  --art-star: #c9d3e6;
+  --art-rock-far: #dcc3b4;
+  --art-rock-mid: #d0a994;
+  --art-rock-near: #bf917c;
+  --art-sand-far: #d3c4a9;
+  --art-sand-mid: #c9b596;
+  --art-leaf: #8fa693;
+}
+
+:root[data-mode="dark"] {
+  --art-sky: #55627e;
+  --art-far: #262f40;
+  --art-mid: #2c374b;
+  --art-near: #333f57;
+  --art-ground: #463b2d;
+  --art-water: #2a4055;
+  --art-sun: #dfe6f5;
+  --art-star: #7d8aa6;
+  --art-rock-far: #3a2c27;
+  --art-rock-mid: #47342c;
+  --art-rock-near: #543c31;
+  --art-sand-far: #3a3327;
+  --art-sand-mid: #443a2a;
+  --art-leaf: #34483e;
+}
+
+:root[data-theme="linen"] {
+  --art-sky: #d2c5aa;
+  --art-far: #b4ad96;
+  --art-mid: #a6a48b;
+  --art-near: #979a80;
+  --art-ground: #cba177;
+  --art-water: #9fb0a4;
+  --art-sun: #ea8163;
+  --art-star: #d2c5aa;
+  --art-rock-far: #d3b294;
+  --art-rock-mid: #c79d7c;
+  --art-rock-near: #b6876a;
+  --art-sand-far: #cdb893;
+  --art-sand-mid: #c4a67c;
+  --art-leaf: #8a9577;
+}
+
+:root[data-theme="linen"][data-mode="dark"] {
+  --art-sky: #5d564c;
+  --art-far: #2c2a26;
+  --art-mid: #33312b;
+  --art-near: #3a3831;
+  --art-ground: #4f3f2d;
+  --art-water: #2f3d3a;
+  --art-sun: #e07f63;
+  --art-star: #8a7f6e;
+  --art-rock-far: #3d2f27;
+  --art-rock-mid: #4a372b;
+  --art-rock-near: #573f30;
+  --art-sand-far: #3d3528;
+  --art-sand-mid: #46392a;
+  --art-leaf: #3a4536;
+}
+
+.art {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  inline-size: 100%;
+  block-size: 100%;
+  pointer-events: none;
+  image-rendering: pixelated;
+  opacity: 0;
+  transition: opacity var(--art-fade) var(--ease-out);
+}
+
+.art.art-on {
+  opacity: 1;
+}
+
+/* Sandstone: the three rock layers take the warm inks. */
+.art[data-scene="companies"] {
+  --art-far: var(--art-rock-far);
+  --art-mid: var(--art-rock-mid);
+  --art-near: var(--art-rock-near);
+}
+
+/* Oasis: dunes far off, palms in leaf green. */
+.art[data-scene="preferences"] {
+  --art-far: var(--art-sand-far);
+  --art-mid: var(--art-sand-mid);
+  --art-near: var(--art-leaf);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .art {
+    transition: none;
+  }
+}

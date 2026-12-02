@@ -405,6 +405,21 @@ export function undoMerge(store: Store, id: string): boolean {
   })();
 }
 
+// Joins a job split off by undoMerge back into `into` (the Undo of "These are different jobs"): the merge is recorded
+// again and the "different" answer that kept the two apart is dropped. False when either job is missing, the job is
+// already merged, or the two are the same job.
+export function redoMerge(store: Store, id: string, into: string, kind: Exclude<MergeKind, "user">): boolean {
+  const { db } = store;
+  return db.transaction(() => {
+    const known = (job: string) => db.query("SELECT 1 FROM jobs WHERE id = ?").get(job) !== null;
+    if (id === into || !known(id) || !known(into) || db.query("SELECT 1 FROM merged_jobs WHERE job_id IN (?, ?)").get(id, into)) return false;
+    const [a, b] = id < into ? [id, into] : [into, id];
+    db.query("DELETE FROM duplicate_pairs WHERE job_a = ? AND job_b = ? AND answer = 'different'").run(a, b);
+    db.query("INSERT INTO merged_jobs (job_id, into_id, merged_at, kind) VALUES (?, ?, ?, ?)").run(id, into, now(), kind);
+    return true;
+  })();
+}
+
 // Queues likely duplicates for the user and returns how many were not queued
 // before. A pair already queued or answered stays as it is.
 export function addLikelyPairs({ db }: Store, pairs: readonly Pair[]): number {
@@ -610,7 +625,10 @@ export interface InboxEntry extends InboxJob {
   places: string[];
   // The same posting found elsewhere, merged into it as `identical`: each copy's id, source and link.
   copies: { id: string; source: string; url: string }[];
+  // Every job merged into it without asking, by how: what "These are different jobs" splits off, and its Undo joins back.
+  merged: { id: string; kind: SilentMerge }[];
 }
+export type SilentMerge = Exclude<MergeKind, "user">;
 export type InboxGroups = { [G in InboxGroup as G extends "set_aside" ? "setAside" : G]: InboxEntry[] };
 export type InboxDetail = InboxEntry & { description: string | null };
 
@@ -699,6 +717,7 @@ function inboxEntry(row: InboxRow, merged: readonly Merged[]): InboxDetail {
     text: { state, source: hasText ? textSource : null, at: hasText ? textAt : null },
     places: [...new Set(mine.filter((m) => m.kind === "places" && m.location).map((m) => m.location!))],
     copies: mine.filter((m) => m.kind === "identical").map(({ id, source, url }) => ({ id, source, url })),
+    merged: mine.filter((m) => m.kind !== "user").map(({ id, kind }) => ({ id, kind: kind as SilentMerge })),
   };
 }
 
@@ -763,6 +782,18 @@ export function inboxDetailOf(store: Store, id: string): InboxDetail | null {
 // Marks a job opened. Opening it again keeps the first time.
 export function markSeen({ db }: Store, id: string): void {
   db.query("INSERT INTO job_seen (job_id, seen_at) VALUES (?, ?) ON CONFLICT DO NOTHING").run(id, now());
+}
+
+// Marks a job unopened again ("Mark as unread").
+export function markUnseen({ db }: Store, id: string): void {
+  db.query("DELETE FROM job_seen WHERE job_id = ?").run(id);
+}
+
+// Jobs the user saved from the Inbox and has not drafted an application for yet: the bar's Tracker count.
+export function savedCount({ db }: Store): number {
+  return db
+    .query<{ n: number }, []>("SELECT count(*) AS n FROM job_status s WHERE s.status = 'saved' AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = s.job_id)")
+    .get()!.n;
 }
 
 // What the Inbox lists: the main group and the lower matches.
