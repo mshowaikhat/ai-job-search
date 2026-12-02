@@ -318,9 +318,17 @@ function Invoke-Install {
     $took = (Get-Date) - $started
     $summary = if ($changed -eq 0) { ' Nothing changed: everything was already set up.' } else { '' }
     Write-Host ("Done in {0}m {1:d2}s.{2}" -f [int][math]::Floor($took.TotalMinutes), $took.Seconds, $summary)
+    # /setup and scoring run in an AI agent this script does not install, so say which one is here, or that none is.
+    $agents = @(@{ Name = 'Claude Code'; Command = 'claude' }, @{ Name = 'OpenCode'; Command = 'opencode' } |
+      Where-Object { Find-Command $_.Command } | ForEach-Object { $_.Name })
     Write-Host ''
-    Write-Host 'Next: set up Job Search with your AI. It asks what jobs you want, then opens the app.'
-    Write-Host "  1. Open Claude Code or OpenCode in this folder: $Path"
+    if ($agents) {
+      Write-Host 'Next: set up Job Search with your AI. It asks what jobs you want, then opens the app.'
+      Write-Host "  1. Open $($agents -join ' or ') in this folder: $Path"
+    } else {
+      Write-Host 'Next: Job Search is set up, and its jobs are scored, by an AI agent. None was found on this computer.'
+      Write-Host "  1. Install Claude Code (https://claude.com/claude-code) or OpenCode (https://opencode.ai), then open it in this folder: $Path"
+    }
     Write-Host '  2. Type /setup and press Enter.'
   } catch {
     if ($script:lineOpen) { Write-Host 'failed' }
