@@ -97,7 +97,25 @@ function parseAgentJson(proc: Proc): AgentData {
 // system has given to another program is left alone.
 const endDaemon = (pid: number) => ["taskkill", "/F", "/T", "/FI", "IMAGENAME eq agent-browser*", "/PID", String(pid)];
 
-async function browse(url: string, { runner, sessionPrefix }: RungContext, launchFlags: string[]): Promise<Page> {
+// One browser at a time per thing a browser cannot share. The visible rung's persistent profile is one Chrome user
+// directory: a second window on it is handed to the first Chrome process, and agent-browser then finds no page of its
+// own ("No active page", or a browser that restarted). A session name is one daemon, and a finished page ends it, so a
+// second page of the same host read meanwhile loses its browser the same way. Pages on other hosts run side by side.
+const queues = new Map<string, Promise<unknown>>();
+function exclusive<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const run = (queues.get(key) ?? Promise.resolve()).then(work, work);
+  const tail = run.catch(() => {});
+  queues.set(key, tail);
+  void tail.then(() => queues.get(key) === tail && queues.delete(key));
+  return run;
+}
+
+function browse(url: string, ctx: RungContext, launchFlags: string[]): Promise<Page> {
+  const profile = launchFlags.includes("--profile") ? launchFlags[launchFlags.indexOf("--profile") + 1] : undefined;
+  return exclusive(profile ? `profile:${profile}` : `session:${sessionName(url, ctx.sessionPrefix)}`, () => browseNow(url, ctx, launchFlags));
+}
+
+async function browseNow(url: string, { runner, sessionPrefix }: RungContext, launchFlags: string[]): Promise<Page> {
   const session = sessionName(url, sessionPrefix);
   // Every daemon this page started. When a command cannot reach the session's daemon, agent-browser launches a new
   // daemon and browser and forgets the old pair. `close` reaches only the newest, and when it cannot connect it
