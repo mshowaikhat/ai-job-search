@@ -1,11 +1,11 @@
-// A stand-in for claude or opencode, compiled to an executable of that name (as the real CLIs are: an npm .cmd shim
-// cannot take the JSON Schema argument on Windows), that records how it was started
+// A stand-in for claude or opencode, compiled to an executable of that name, that records how it was started
 // (argv, working folder, stdin and the opencode config) to RECORD_TO, and answers RECORD_ANSWER (a JSON object) the way
 // the real CLI prints a tool-free answer.
 import { writeFileSync } from "node:fs";
 import { basename } from "node:path";
 
-const name = basename(process.execPath).replace(/\.exe$/i, "");
+// RECORD_AS names it when it stands in for node under an npm shim.
+const name = process.env.RECORD_AS ?? basename(process.execPath).replace(/\.exe$/i, "");
 const argv = process.argv.slice(2);
 const stdin = await new Response(Bun.stdin.stream()).text();
 writeFileSync(process.env.RECORD_TO!, JSON.stringify({ argv, cwd: process.cwd(), stdin, config: process.env.OPENCODE_CONFIG_CONTENT ?? null }));

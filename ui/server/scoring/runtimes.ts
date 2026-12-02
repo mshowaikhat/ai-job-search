@@ -3,8 +3,9 @@
 // folder with none of the user's tools, skills, MCP servers or CLAUDE.md. The runner returns the answer with what the
 // CLI reported about model, cost and tokens.
 import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Stop, type BatchCall, type BatchRunner, type Gate, type ScoringProblem, type Usage } from "./score.ts";
 
 import { RUNTIMES, type Runtime } from "../choices.ts";
@@ -58,6 +59,20 @@ function endTree(pid: number) {
   }
 }
 
+// npm installs a CLI on Windows as a .cmd shim, and Bun refuses to pass a .cmd an argument that holds a quote, a line
+// break or &, as the JSON Schema and the system prompt do. So the shim's own target starts instead: the program it
+// runs, or node with the script it names. A .cmd of any other shape starts as it is.
+export function unshim(exe: string, PATH?: string): string[] {
+  if (!/\.cmd$/i.test(exe)) return [exe];
+  const target = [...readFileSync(exe, "utf8").matchAll(/"%(?:~dp0|dp0%)\\?([^"%]+)"\s+%\*/g)].at(-1)?.[1];
+  if (!target) return [exe];
+  const dir = dirname(exe);
+  const script = join(dir, target);
+  if (/\.exe$/i.test(script)) return [script];
+  const node = join(dir, "node.exe");
+  return [existsSync(node) ? node : (Bun.which("node", { PATH }) ?? "node"), script];
+}
+
 async function eachLine(stream: ReadableStream<Uint8Array>, take: (line: string) => void): Promise<void> {
   let rest = "";
   const decoder = new TextDecoder();
@@ -86,7 +101,7 @@ async function run(cmd: string[], opts: {
   // Bun.which reads the PATH Bun started with unless told otherwise; the CLI
   // is looked up on the PATH it runs with.
   const exe = Bun.which(cmd[0]!, { PATH: env.PATH }) ?? cmd[0]!;
-  const proc = Bun.spawn([exe, ...cmd.slice(1)], {
+  const proc = Bun.spawn([...unshim(exe, env.PATH), ...cmd.slice(1)], {
     cwd, stdin: opts.stdin === undefined ? "ignore" : new Blob([opts.stdin]), stdout: "pipe", stderr: "pipe",
     env, windowsHide: true, detached: process.platform !== "win32", // its own process group, so endTree reaches its children
   });

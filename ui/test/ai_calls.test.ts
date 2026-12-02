@@ -2,11 +2,11 @@
 // server, session or CLAUDE.md of the user's, an empty working folder, and what the AI needs inline on stdin. The CLIs
 // are stand-ins on PATH that record how they were started; no test calls a model.
 import { afterAll, expect, test } from "bun:test";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { liveProposer } from "../server/less.ts";
-import type { ScoringChoice } from "../server/scoring/runtimes.ts";
+import { claudeBatchRunner, type ScoringChoice } from "../server/scoring/runtimes.ts";
 import { liveTranslator } from "../server/translate.ts";
 
 const RECORD = join(import.meta.dir, "fixtures", "scoring", "record_cli.ts");
@@ -73,5 +73,47 @@ for (const choice of CHOICES) {
     const call = started();
     expectToolFree(call, choice.runtime);
     expect(JSON.parse(call.stdin)).toEqual(input);
+  }, 20_000);
+}
+
+// npm installs claude on Windows as claude.cmd, which Bun will not pass the JSON Schema or a multi-line system prompt.
+// Through either shape of npm shim, the call reaches the CLI with both whole.
+for (const shape of ["exe", "node"] as const) {
+  test.if(process.platform === "win32")(`a call through npm's claude.cmd (${shape}) passes the schema and prompt whole`, async () => {
+    const npm = mkdtempSync(join(tmpdir(), "ksa-npm-"));
+    const pkg = join(npm, "node_modules", "@anthropic-ai", "claude-code");
+    mkdirSync(pkg, { recursive: true });
+    const target = shape === "exe" ? "claude.exe" : "cli.js";
+    if (shape === "exe") copyFileSync(join(bin, "claude.exe"), join(pkg, target));
+    else {
+      writeFileSync(join(pkg, target), "");
+      copyFileSync(join(bin, "claude.exe"), join(npm, "node.exe"));
+    }
+    // The two shapes npm writes: a program started directly, and node started with a script (cmd-shim).
+    const where = ["node_modules", "@anthropic-ai", "claude-code", target].join("\\");
+    const lines = shape === "exe"
+      ? ["@ECHO off", `"%~dp0\\${where}" %*`]
+      : [
+        "@ECHO off", "SETLOCAL", `IF EXIST "%dp0%\\node.exe" (SET "_prog=%dp0%\\node.exe") ELSE (SET "_prog=node")`,
+        `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${where}" %*`,
+      ];
+    writeFileSync(join(npm, "claude.cmd"), lines.join("\r\n") + "\r\n");
+    const path = process.env.PATH;
+    process.env.PATH = `${npm}${delimiter}${path}`;
+    process.env.RECORD_AS = "claude";
+    try {
+      const started = recorder({ ok: true });
+      const schema = { type: "object", properties: { ok: { type: "boolean" } } };
+      const system = 'Line one.\nSay "yes" & stop.';
+      const { answer } = await claudeBatchRunner()({ system, input: "{}", schema, model: "sonnet", effort: null });
+      expect(answer).toEqual({ ok: true });
+      const { argv } = started();
+      expect(argv[argv.indexOf("--json-schema") + 1]).toBe(JSON.stringify(schema));
+      expect(argv[argv.indexOf("--system-prompt") + 1]).toBe(system);
+    } finally {
+      process.env.PATH = path;
+      delete process.env.RECORD_AS;
+      rmSync(npm, { recursive: true, force: true });
+    }
   }, 20_000);
 }
