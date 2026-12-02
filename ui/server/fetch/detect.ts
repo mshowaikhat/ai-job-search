@@ -89,9 +89,13 @@ export function judgePage(page: Page): Verdict {
 
 const JOB_WORD = /job|vacanc|position|requisition|opening|posting|career/i;
 const JOB_ID = /\d{3,}|[0-9a-f]{8}-[0-9a-f]{4}/i;
+const JOBS_HOST = /^(?:jobs?|careers?)\./i;
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 // A link to a single posting: the URL names a job and carries an id. Listing
 // pages, filters and "why work here" pages have the word but no id, so they drop out.
+// A jobs host may keep the word out of the path (jobs.ashbyhq.com/<company>/<uuid>,
+// jobs.lever.co/<company>/<uuid>): there the host names the job and the path carries a full id.
 function jobUrl(href: string, baseUrl: string): string | null {
   let u: URL;
   try {
@@ -101,7 +105,8 @@ function jobUrl(href: string, baseUrl: string): string | null {
   }
   if (u.protocol !== "http:" && u.protocol !== "https:") return null;
   const tail = u.pathname + u.search;
-  return JOB_WORD.test(tail) && JOB_ID.test(tail) ? u.origin + tail : null;
+  const named = JOB_WORD.test(tail) ? JOB_ID.test(tail) : JOBS_HOST.test(u.hostname) && UUID.test(u.pathname);
+  return named ? u.origin + tail : null;
 }
 
 export function jobLinks(html: string, baseUrl: string): Set<string> {

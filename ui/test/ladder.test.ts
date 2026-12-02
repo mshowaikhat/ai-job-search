@@ -299,4 +299,11 @@ describe("detectors", () => {
   test("job links need a job word and an id, counted once each", () => {
     expect(jobLinks(LISTING + `<a href="/job/Riyadh-Data-Analyst/10012345/">again</a>`, URL_).size).toBe(2);
   });
+
+  test("on a jobs host the path needs only a full id, so Ashby and Lever boards list their postings", () => {
+    const board = `<a href="/acme/c91018c7-8c82-4c05-83e3-821ae9ade49c">Software Engineer</a><a href="/acme">All jobs</a><a href="/acme/2024">News</a>`;
+    expect([...jobLinks(board, "https://jobs.ashbyhq.com/acme")]).toEqual(["https://jobs.ashbyhq.com/acme/c91018c7-8c82-4c05-83e3-821ae9ade49c"]);
+    expect(jobLinks(board, "https://jobs.lever.co/acme").size).toBe(1);
+    expect(jobLinks(board, "https://www.acme.sa/acme").size).toBe(0);
+  });
 });

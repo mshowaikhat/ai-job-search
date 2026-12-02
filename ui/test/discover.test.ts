@@ -175,6 +175,15 @@ describe("discover", () => {
     expect(d.method).toMatchObject({ kind: "reader", vendor: "oracle" });
     expect(d.trail[0]).toMatchObject({ result: "search", url: "Acme careers" });
   });
+
+  test("a search result that is one posting on Ashby or Lever stands for the company's whole list", async () => {
+    const found = async (result: string) =>
+      (await discover({ name: "Acme" }, { runner: fakeWeb({}).runner, maxRung: "plain", search: async () => [result] })).method;
+    expect(await found("https://jobs.ashbyhq.com/Acme/c91018c7-8c82-4c05-83e3-821ae9ade49c"))
+      .toEqual({ kind: "list", url: "https://jobs.ashbyhq.com/Acme", vendor: "ashby" });
+    expect(await found("https://jobs.lever.co/acme/0f3c2a1e-5b6d-4c7e-8f90-1a2b3c4d5e6f/apply"))
+      .toEqual({ kind: "list", url: "https://jobs.lever.co/acme", vendor: "lever" });
+  });
 });
 
 describe("candidates", () => {
