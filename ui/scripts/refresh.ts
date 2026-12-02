@@ -127,7 +127,7 @@ async function main(): Promise<void> {
   // Everything found is stored by now; fetching the posting texts only adds to it.
   if (!values["no-text"]) {
     const deadline = Date.now() + Number(values["text-minutes"]) * 60_000;
-    const r = await enrichTexts(store, liveFetcher(ws.repo, ladderFor(prefs.browser)), { deadline });
+    const r = await enrichTexts(store, liveFetcher(ws.repo, ladderFor(prefs.browser)), { deadline, prefs });
     const missing = Object.entries(r.missing).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`);
     log(`posting texts: ${r.fetched} of ${r.tried} fetched${missing.length ? ` (${missing.join(", ")})` : ""}${r.left ? `, ${r.left} left for the next check` : ""}`);
   }

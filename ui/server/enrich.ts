@@ -10,28 +10,34 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MIN_POSTING_CHARS, saveText, textMissing, textQueue, type Job, type Store } from "./db/index.ts";
+import { evaluateJobs, mergeCopies, MIN_POSTING_CHARS, saveFacts, saveText, textMissing, textQueue, type Facts, type Job, type Store } from "./db/index.ts";
 import { climb, type ClimbOptions } from "./fetch/ladder.ts";
-import { LINKEDIN } from "./linkedin.ts";
+import { LINKEDIN, isLinkedInPosting } from "./linkedin.ts";
+import type { EmploymentType } from "./choices.ts";
+import type { Preferences } from "./prefs.ts";
+import { agoDay } from "./text.ts";
 
 export type TextTarget = Pick<Job, "id" | "source" | "url" | "portalId" | "title">;
 export type Missing = "gone" | "blocked" | "failed" | "empty";
-export type TextFetch = { kind: "ok"; text: string; via: "detail" | "page" } | { kind: Missing; error: string | null };
+// `facts` are what the posting states of the job itself, kept where the job has none (db saveFacts).
+export type TextFetch = { kind: "ok"; text: string; via: "detail" | "page"; facts?: Facts } | { kind: Missing; error: string | null };
 export type Fetcher = (job: TextTarget) => Promise<TextFetch>;
 export type EnrichReport = { tried: number; fetched: number; missing: Record<Missing, number>; left: number };
 
 export const ENRICH_CONCURRENCY = 3;
 
 // Fetches the waiting jobs' texts, `concurrency` at a time, until none wait or `deadline` (ms since the epoch)
-// passes. `onDone` hears each job's outcome as it lands.
+// passes. `onDone` hears each job's outcome as it lands. With `prefs`, the jobs a posting gave facts or a stated work
+// mode are judged again once the step ends, so a type or a mode the page states reaches the filters.
 export async function enrichTexts(
   store: Store,
   fetch: Fetcher,
-  { concurrency = ENRICH_CONCURRENCY, deadline = Infinity, onDone = () => {} }: { concurrency?: number; deadline?: number; onDone?: (job: TextTarget, outcome: TextFetch) => void } = {},
+  { concurrency = ENRICH_CONCURRENCY, deadline = Infinity, onDone = () => {}, prefs }: { concurrency?: number; deadline?: number; onDone?: (job: TextTarget, outcome: TextFetch) => void; prefs?: Preferences } = {},
 ): Promise<EnrichReport> {
   const queue = textQueue(store);
   const report: EnrichReport = { tried: 0, fetched: 0, missing: { gone: 0, blocked: 0, failed: 0, empty: 0 }, left: 0 };
   let next = 0;
+  const stored: string[] = [];
   const worker = async () => {
     while (next < queue.length && Date.now() < deadline) {
       const job = queue[next++]!;
@@ -46,6 +52,8 @@ export async function enrichTexts(
       if (outcome.kind === "ok" && outcome.text.trim().length < MIN_POSTING_CHARS) outcome = { kind: "empty", error: "too short to be a posting" };
       if (outcome.kind === "ok") {
         saveText(store, job.id, outcome.text, outcome.via);
+        if (outcome.facts) saveFacts(store, job.id, outcome.facts);
+        stored.push(job.id);
         report.fetched++;
       } else {
         textMissing(store, job.id, outcome.kind, outcome.error);
@@ -55,6 +63,10 @@ export async function enrichTexts(
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, queue.length)) }, worker));
+  if (prefs && stored.length) {
+    evaluateJobs(store, prefs, stored);
+    mergeCopies(store);
+  }
   report.left = queue.length - next;
   return report;
 }
@@ -102,18 +114,54 @@ function cliFailure(stderr: string, code: number): TextFetch {
   return { kind: "failed", error: last.slice(0, 300) || `detail exited ${code}` };
 }
 
-function fromDetail(stdout: string): TextFetch {
-  const body = JSON.parse(stdout) as { description?: unknown };
+// What linkedin-search's `detail` prints for a posting (db/index.ts holds what the app keeps of it).
+type Detail = {
+  description?: unknown; title?: unknown; company?: unknown; location?: unknown; employmentType?: unknown; seniority?: unknown;
+  workMode?: unknown; posted?: unknown; applicants?: unknown;
+};
+const line = (v: unknown, max = 120): string | null => {
+  const t = typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "";
+  return t ? t.slice(0, max) : null;
+};
+// The kinds of employment a page states that jobs.employment_type holds; "Internship" is read from the text's own
+// "Job type" line (filters.ts), and the rest ("Volunteer", "Other") state no kind of job the filters know.
+const STORED_TYPES: Record<string, EmploymentType> = { "full-time": "full_time", "part-time": "part_time", contract: "contract", temporary: "contract" };
+const MODE_WORDS: Record<string, string> = { onsite: "On-site", hybrid: "Hybrid", remote: "Remote" };
+
+// A LinkedIn posting's stored text: the job's own facts as short lines, then the description. Nothing else of the page
+// is kept: its sign-in text, buttons, prompts and the other jobs it lists are not the posting.
+export function linkedinText(d: Detail, description: string): string {
+  const where = [line(d.company), line(d.location)].filter(Boolean).join(" in ");
+  const facts = [
+    line(d.title), where || null,
+    ...[["Posted", d.posted], ["Applicants", d.applicants], ["Job type", d.employmentType], ["Seniority", d.seniority], ["Work mode", d.workMode]]
+      .flatMap(([label, value]) => (line(value) ? [`${label}: ${line(value)}`] : [])),
+  ].filter((l): l is string => l !== null);
+  return `${facts.join("\n")}\n\n${description}`;
+}
+
+export function fromDetail(stdout: string, now = new Date()): TextFetch {
+  const body = JSON.parse(stdout) as Detail;
   const raw = typeof body.description === "string" ? body.description.trim() : "";
   if (!raw) return { kind: "empty", error: "the posting lists no description" };
   const text = guard(raw, "text");
-  return text ? { kind: "ok", text, via: "detail" } : { kind: "empty", error: "posting_guard found no posting text" };
+  if (!text) return { kind: "empty", error: "posting_guard found no posting text" };
+  // A description too short to be a posting is not made one by the facts above it.
+  if (text.length < MIN_POSTING_CHARS) return { kind: "empty", error: "too short to be a posting" };
+  const mode = line(body.workMode);
+  const type = line(body.employmentType)?.toLowerCase();
+  return {
+    kind: "ok", via: "detail", text: linkedinText({ ...body, workMode: mode ? (MODE_WORDS[mode] ?? null) : null }, text),
+    facts: { location: line(body.location), employmentType: type ? (STORED_TYPES[type] ?? null) : null, postedAt: agoDay(line(body.posted), now) },
+  };
 }
 
 // The live fetcher: a portal CLI's detail where the job has one, else the page through the ladder.
 export function liveFetcher(root: string, ladder: ClimbOptions, run: Cli = cliRunner(root)): Fetcher {
   return async (job) => {
-    const linkedin = job.source === LINKEDIN;
+    // A LinkedIn posting is read through linkedin-search whichever source listed it (a company's LinkedIn list does
+    // too): the page itself is mostly the site's own chrome, in the language of the visitor's country.
+    const linkedin = job.source === LINKEDIN || isLinkedInPosting(job.url);
     if (linkedin || (job.portalId && ATS_ID.test(job.portalId))) {
       const skill = linkedin ? LINKEDIN : "ats-search";
       const { code, stdout, stderr } = await run(skill, ["detail", linkedin ? job.url : job.portalId!, "--format", "json"]);

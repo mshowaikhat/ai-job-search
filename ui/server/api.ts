@@ -635,6 +635,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     if (jobs === 0) return;
     // Each stored text changes the DB file, and the watcher tells open pages, which re-read the status and this run.
     await enrichTexts(db(), deps.texts(ws, p), {
+      prefs: p,
       deadline: Date.now() + TEXT_MINUTES * 60_000,
       onDone: (_job, outcome) => {
         cycle.read += outcome.kind === "ok" ? 1 : 0;

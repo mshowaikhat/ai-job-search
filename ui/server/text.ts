@@ -1,4 +1,5 @@
 // Text matching shared by the filters and dedup, for Arabic and English alike.
+import { localDay } from "./choices.ts";
 
 // Harakat, Quranic marks, superscript alef and tatweel: spelling variants, not letters.
 const ARABIC_MARKS = /[ؐ-ًؚ-ٰٟۖ-ۭـ]/g;
@@ -220,15 +221,77 @@ export type WorkModeText = "onsite" | "hybrid" | "remote";
 const HYBRID = ["hybrid", "هجين"];
 const ONSITE = ["on site", "onsite", "in office", "حضوري"];
 
+// A line of a posting that names its mode outright ("Work mode: Hybrid", "Workplace type: On-site"), which is how the
+// facts the app puts above a LinkedIn posting read, and how some postings head their text.
+const MODE_LINE = /^[ \t]*work(?:place)?[ \t]+(?:mode|type|arrangement|model)[ \t]*[:\-–][ \t]*(.+)$/gim;
+// Phrases that say the mode of this one job. A bare "hybrid" or "remote" is not here: "hybrid infrastructure" and "remote
+// teams" are about the work, not the place.
+const MODE_PHRASES: readonly [WorkModeText, RegExp][] = [
+  ["hybrid", /\bhybrid[ \t]+(?:work|working|model|role|position|schedule|arrangement|setup|set-up|mode)\b/gi],
+  ["remote", /\b(?:fully[ \t]+remote|100%[ \t]+remote|remote[ \t-]first|work(?:ing)?[ \t]+(?:fully[ \t]+)?remotely|remote[ \t]+(?:role|position|job|opportunity))\b/gi],
+  ["onsite", /\b(?:fully[ \t]+on[ \t-]?site|on[ \t-]?site[ \t]+(?:role|position|job)|work[ \t]+from[ \t]+(?:the[ \t]+)?office)\b/gi],
+];
+const NEGATED = /\b(?:not|no|non|never|without|isn't|aren't)\b[\s-]*(?:\w+[\s-]+)?$/i;
+
+function modeNamed(value: string): WorkModeText | null {
+  const v = value.toLowerCase();
+  if (/\bhybrid\b/.test(v)) return "hybrid";
+  if (/\bremote\b/.test(v)) return "remote";
+  if (/\bon[\s-]?site\b/.test(v)) return "onsite";
+  return null;
+}
+
+// The mode a posting's text states: a line that names it, else one phrase that says it of this job, unless the text
+// says two. Null when it says none, or when the phrase is denied ("not a remote role").
+export function statedWorkMode(description: string | null | undefined): WorkModeText | null {
+  if (!description) return null;
+  const lines = [...description.matchAll(MODE_LINE)].map((m) => modeNamed(m[1]!)).filter((m): m is WorkModeText => m !== null);
+  if (lines.length) return lines[0]!;
+  const found = new Set<WorkModeText>();
+  for (const [mode, re] of MODE_PHRASES) {
+    for (const m of description.matchAll(re)) {
+      if (!NEGATED.test(description.slice(Math.max(0, m.index! - 24), m.index!))) found.add(mode);
+    }
+  }
+  return found.size === 1 ? [...found][0]! : null;
+}
+
 // The work mode a posting states: its source's remote flag, else the words in its location or title
-// ("Junior Vue.js Developer – Remote", "Riyadh (Hybrid)"). Null when it states none. A source's `false` is not read
-// as on-site: the boards flatten "hybrid" and "not said" into it.
-export function workModeOf(job: { remote?: boolean | null; location: string | null; title: string }): WorkModeText | null {
+// ("Junior Vue.js Developer – Remote", "Riyadh (Hybrid)"), else its text when that says so outright. Null when it
+// states none. A source's `false` is not read as on-site: the boards flatten "hybrid" and "not said" into it.
+export function workModeOf(job: { remote?: boolean | null; location: string | null; title: string; description?: string | null }): WorkModeText | null {
   const text = `${job.title} ${job.location ?? ""}`;
   if (HYBRID.some((w) => containsPhrase(text, w))) return "hybrid";
   if (job.remote === true || REMOTE.some((w) => containsPhrase(text, w))) return "remote";
   if (ONSITE.some((w) => containsPhrase(text, w))) return "onsite";
-  return null;
+  return statedWorkMode(job.description);
+}
+
+// The day a posting's own "3 weeks ago" names, as YYYY-MM-DD in `now`'s local days; null when the words give no
+// count of days or longer. A month is 30 days and a year 365: the page only says "about".
+const UNIT_DAYS: Record<string, number> = { day: 1, week: 7, month: 30, year: 365 };
+export function agoDay(words: string | null | undefined, now: Date): string | null {
+  const m = /\b(\d{1,3})\s*(day|week|month|year)s?\s+ago\b/i.exec(words ?? "");
+  if (!m) return /\b(?:\d+\s*(?:minute|hour)s?\s+ago|just now|today)\b/i.test(words ?? "") ? localDay(now) : null;
+  const then = new Date(now.getFullYear(), now.getMonth(), now.getDate() - Number(m[1]) * UNIT_DAYS[m[2]!.toLowerCase()]!);
+  return localDay(then);
+}
+
+// A place text with its repeats taken out, so one place reads one way: "Riyadh, Riyadh, Saudi Arabia" and "Riyadh,
+// Riyadh Region, Saudi Arabia" both read "Riyadh, Saudi Arabia". A part that repeats the one before it, or names the
+// region of a city already named ("Dammam, Eastern Province"), says nothing more.
+export function normalizeLocation(text: string | null | undefined): string | null {
+  const parts = (text ?? "").split(/\s*[,،]\s*/).map((p) => p.trim()).filter(Boolean);
+  if (parts.length === 0) return null;
+  const out: string[] = [];
+  for (const part of parts) {
+    const regions = [...places(part)].filter(isRegion);
+    // LinkedIn writes the Eastern Province as "Eastern" after a city.
+    const holdsCity = (cities: readonly string[]) => out.some((o) => [...places(o)].some((p) => isCity(p) && cities.includes(p)));
+    const says = out.some((o) => samePlaceName(o, part)) || (regions.length > 0 && holdsCity(regions.flatMap(citiesOf))) || (nameKey(part) === "eastern" && holdsCity(citiesOf("eastern_province")));
+    if (!says) out.push(part);
+  }
+  return out.join(", ");
 }
 
 // The place a location text starts with ("Riyadh" of "Riyadh, Saudi Arabia"). Null when that is the country alone or

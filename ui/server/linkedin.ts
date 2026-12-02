@@ -34,6 +34,16 @@ export interface LinkedInSearch {
 
 export type Gate = (title: string) => Relevance;
 
+// A link to one LinkedIn job's page, on any of its country hosts.
+export function isLinkedInPosting(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return /(^|\.)linkedin\.com$/i.test(u.hostname) && /^\/jobs\/view\//.test(u.pathname);
+  } catch {
+    return false;
+  }
+}
+
 // The places worth searching: a place another listed place covers is left out.
 export function searchPlaces(locations: readonly string[]): string[] {
   return locations.filter((place) => !locations.some((other) => other !== place && coveredBy(place, other)));
