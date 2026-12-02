@@ -147,6 +147,8 @@ export const inbox: Record<keyof typeof en, string> = {
   "toast.why": "لماذا؟",
   "toast.reasons": "سبب حذفها",
   "toast.noted": "سُجّل",
+  "toast.other": "سبب آخر",
+  "toast.otherField": "اكتب السبب ثم اضغط Enter",
   "reason.role_type": "ليس هذا النوع من الوظائف",
   "reason.senior": "أعلى من مستواي",
   "reason.junior": "أدنى من مستواي",

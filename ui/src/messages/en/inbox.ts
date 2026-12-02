@@ -146,6 +146,8 @@ export const inbox = {
   "toast.why": "Why?",
   "toast.reasons": "Why you removed it",
   "toast.noted": "Noted",
+  "toast.other": "Other",
+  "toast.otherField": "Say why, then press Enter",
   "reason.role_type": "Not this kind of role",
   "reason.senior": "Too senior",
   "reason.junior": "Too junior",

@@ -4,6 +4,7 @@ import {
   ApiError, COMPANIES_KEY, getCompanies, getInbox, INBOX_KEY, joinMerged, markSeen, markUnseen, setJobStatus, splitMerged, startRefresh, STATUS_KEY, type InboxEntry,
   type InboxGroups, type Status,
 } from "../lib/api.ts";
+import { MAX_SKIP_NOTE } from "../../server/choices.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useListKeys } from "../lib/listKeys.ts";
 import { navigate, setParam, useParam } from "../lib/nav.ts";
@@ -121,23 +122,47 @@ export function Inbox({ status }: { status: Status | null }) {
           failed();
         }
       };
-      const sent = setJobStatus(j.id, to === "saved" ? { status: "saved" } : { status: "skipped", reasons: ["other"] });
-      // "Why?": optional, one press, sent after the removal itself so the removal never overwrites it.
+      // A removal opens its reason window: the server learns nothing from it until a reason comes or the toast goes,
+      // so the Preferences dot is decided once, not shown and then taken back.
+      const sent = setJobStatus(j.id, to === "saved" ? { status: "saved" } : { status: "skipped", reasons: ["other"], asking: true });
+      // "Why?": optional, one press or a few typed words, sent after the removal itself so the removal never overwrites it.
       const reasons = to === "removed" ? removeReasons(j, settings?.filters ?? null, followed) : [];
-      const why = (reason: (typeof reasons)[number]["reason"]) =>
+      let closed = false;
+      const close = (change: Extract<Parameters<typeof setJobStatus>[1], { status: "skipped" }>) => {
+        if (closed) return;
+        closed = true;
         void sent
-          .then(() => setJobStatus(j.id, { status: "skipped", reasons: [reason] }))
+          .then(() => setJobStatus(j.id, change))
           .then(() => client.invalidateQueries({ queryKey: STATUS_KEY }), failed);
+      };
       toast({
+        ...(to === "removed" && { onClose: () => close({ status: "skipped", reasons: ["other"] }) }),
         title: t(to === "saved" ? "toast.saved" : "toast.removed"),
         what: j.title,
         icon: to === "saved" ? "bookmark-simple-fill" : "eye-slash",
         actions: [
-          { label: t("common.undo"), onAction: () => void undo() },
+          {
+            label: t("common.undo"),
+            onAction: () => {
+              closed = true;
+              void undo();
+            },
+          },
           ...(to === "saved" ? [{ label: t("toast.openTracker"), onAction: () => navigate("/tracker") }] : []),
         ],
-        ...(reasons.length > 0 && {
-          ask: { label: t("toast.why"), name: t("toast.reasons"), done: t("toast.noted"), choices: reasons.map((r) => ({ label: t(r.key), onAction: () => why(r.reason) })) },
+        ...(to === "removed" && {
+          ask: {
+            label: t("toast.why"),
+            name: t("toast.reasons"),
+            done: t("toast.noted"),
+            choices: reasons.map((r) => ({ label: t(r.key), onAction: () => close({ status: "skipped", reasons: [r.reason] }) })),
+            other: {
+              label: t("toast.other"),
+              field: t("toast.otherField"),
+              max: MAX_SKIP_NOTE,
+              onSave: (note: string) => close({ status: "skipped", reasons: ["other"], note }),
+            },
+          },
         }),
       });
       try {

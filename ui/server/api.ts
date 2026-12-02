@@ -9,7 +9,7 @@ import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompan
 import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
   addRule, getJob, IllegalTransition, inboxDetailOf, inboxGroups, inboxJobs, lastCheck, listRules, markSeen,
-  markRulesSeen, markUnseen, open, redoMerge, renameCompanyData, savedCount, scoreAttempts, scoringQueue, setCompanySource, setStatus, skip, SKIP_REASONS, syncVerdicts,
+  markRulesSeen, markUnseen, open, redoMerge, renameCompanyData, savedCount, scoreAttempts, scoringQueue, setCompanySource, setStatus, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
   textQueue, undoMerge,
   unreviewedSkips, updateRule, waitingForText, type InboxDetail, type InboxEntry, type InboxGroups,
   type InboxJob, type RuleChange, type SkipReason, type Store,
@@ -176,8 +176,12 @@ export type Status = {
 // them with text. It starts once the check has finished, so it never holds the check up.
 export type TextRun = { startedAt: string; jobs: number; done: number; fetched: number; finished: string | null };
 
-// A job's status as the Inbox sets it: saved, skipped with at least one reason and an optional note, or back to new.
-export type StatusChange = { status: "saved" | "new" } | { status: "skipped"; reasons: [SkipReason, ...SkipReason[]]; note?: string };
+// A job's status as the Inbox sets it: saved, skipped with at least one reason and an optional note (the reason in the
+// person's own words), or back to new. `asking` is a removal whose reason may still come (the Undo toast asks "Why?"):
+// the app learns nothing from it until that window closes, with a reason or with another status change.
+export type StatusChange =
+  | { status: "saved" | "new" }
+  | { status: "skipped"; reasons: [SkipReason, ...SkipReason[]]; note?: string; asking?: boolean };
 
 export type {
   Activity, FailReason, InboxDetail, InboxEntry, InboxGroups, InboxJob, JobState, ScoringProblem, SkipReason,
@@ -232,6 +236,8 @@ const TEXT_MINUTES = 15;
 const PING_MS = 5000;
 // Asking Task Scheduler takes about a second, so it is read in the background this often, and after every change.
 const SCHEDULE_READ_MS = 5 * 60_000;
+// How long a removal's reason window stays open at most: the Undo toast's 9 s, held a while by a pointer or by typing.
+const ASKING_MS = 2 * 60_000;
 // Whether two schedules ask Task Scheduler for the same thing: they may differ only in their pause.
 const sameTask = ({ pausedUntil: _a, ...a }: Preferences["schedule"], { pausedUntil: _b, ...b }: Preferences["schedule"]) =>
   JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
@@ -291,7 +297,6 @@ const langOf = (sent: unknown): Lang => {
   return (LANGS as readonly string[]).includes(lang) ? (lang as Lang) : "en";
 };
 
-const MAX_NOTE = 1000;
 
 function statusChange(sent: unknown): StatusChange {
   const status = field(sent, "status");
@@ -302,8 +307,9 @@ function statusChange(sent: unknown): StatusChange {
   if (!Array.isArray(raw) || reasons.length === 0 || reasons.length !== raw.length) {
     throw new Refused("bad_request", `send "reasons": one or more of ${SKIP_REASONS.join(", ")}`, 400);
   }
-  const note = field(sent, "note").slice(0, MAX_NOTE);
-  return { status, reasons: reasons as [SkipReason, ...SkipReason[]], ...(note ? { note } : {}) };
+  const note = field(sent, "note").slice(0, MAX_SKIP_NOTE);
+  const asking = typeof sent === "object" && sent !== null && (sent as Record<string, unknown>).asking === true;
+  return { status, reasons: reasons as [SkipReason, ...SkipReason[]], ...(note ? { note } : {}), ...(asking ? { asking } : {}) };
 }
 
 // What the Tracker adds to a row's notes, from a request body. A note shares one CSV cell with every other, so it is short.
@@ -757,6 +763,13 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // status (from any screen, or the CLI), the preferences, the rules or the followed companies. Read before Status and
   // Preferences answer, so the dot and the list are never behind.
   let learnedFrom = "";
+  // Removals whose reason may still come, by when the window opened. A page that went away leaves one open, so a window
+  // closes on its own after ASKING_MS.
+  const asking = new Map<string, number>();
+  const stillAsking = (): string[] => {
+    for (const [id, at] of asking) if (Date.now() - at > ASKING_MS) asking.delete(id);
+    return [...asking.keys()].sort();
+  };
   const relearn = () => {
     const p = loadPreferences(ws.prefs);
     const c = loadCompanies(ws.companies, "followed");
@@ -767,10 +780,10 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
         `SELECT (SELECT max(id) FROM status_history) AS a, (SELECT group_concat(job_id || reason) FROM (SELECT * FROM skip_reasons ORDER BY job_id, reason)) AS b,
            (SELECT group_concat(id || state || enabled || match) FROM less_rules) AS c`,
       ).get(),
-      p.prefs, c.companies.map((x) => x.name),
+      p.prefs, c.companies.map((x) => x.name), stillAsking(),
     ]);
     if (stamp() === learnedFrom) return;
-    learn(db(), p.prefs, c.companies);
+    learn(db(), p.prefs, c.companies, { asking: new Set(stillAsking()) });
     learnedFrom = stamp();
   };
 
@@ -860,6 +873,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     try {
       if (change.status === "skipped") skip(db(), id, change.reasons, change.note);
       else setStatus(db(), id, change.status);
+      if (change.status === "skipped" && change.asking) asking.set(id, Date.now());
+      else asking.delete(id);
     } catch (err) {
       if (err instanceof IllegalTransition) throw new Refused("bad_request", err.message, 409);
       if (err instanceof Error && err.message.startsWith("no job")) throw new Refused("not_found", err.message, 404);

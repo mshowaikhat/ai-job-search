@@ -425,15 +425,34 @@
     padding-block: 6px;
   }
 
+  /* Its states share one grid cell: the cell is as wide as the widest, so nothing moves as the question changes. */
   .toast-ask {
-    display: flex;
+    display: grid;
     flex-basis: 100%;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
+    /* Room enough to type in, even when there are few reasons to tap. */
+    grid-template-columns: minmax(16em, auto);
     min-block-size: 30px;
     padding-inline-start: 29px;
     font-size: var(--text-meta);
+  }
+
+  .toast-ask-layer {
+    display: flex;
+    flex-wrap: wrap;
+    grid-area: 1 / 1;
+    align-items: center;
+    gap: 6px;
+    min-inline-size: 0;
+  }
+
+  /* The field and the answer take the room the reasons made, and add none of their own. */
+  .toast-ask-layer[data-fill] {
+    flex-wrap: nowrap;
+    contain: inline-size;
+  }
+
+  .toast-ask-layer[data-off] {
+    visibility: hidden;
   }
 
   .toast-why,
@@ -445,10 +464,43 @@
     margin-inline-end: 2px;
   }
 
-  .toast-noted {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
+  .toast-noted-text {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .toast-choice[data-quiet] {
+    box-shadow: none;
+    opacity: 0.7;
+  }
+
+  .toast-choice[data-quiet]:hover {
+    opacity: 1;
+  }
+
+  .toast-field {
+    flex: 1;
+    min-inline-size: 0;
+    block-size: 26px;
+    padding-block: 0;
+    padding-inline: 8px;
+    border: 0;
+    border-radius: var(--radius-small);
+    background: var(--fill-on-primary);
+    color: inherit;
+    font: inherit;
+  }
+
+  .toast-field::placeholder {
+    color: inherit;
+    opacity: 0.6;
+  }
+
+  .toast-field:focus-visible {
+    outline: 1px solid var(--on-primary);
+    outline-offset: 0;
   }
 
   .toast-choice {

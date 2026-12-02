@@ -107,6 +107,7 @@ export const preferences = {
   "prefs.learned.seeOne": "See it",
   "prefs.learned.hide": "Hide",
   "prefs.learned.jobs": "The jobs it came from",
+  "prefs.learned.said": "You said:",
 
   "aside.rule.title": "You chose fewer jobs with “{term}” in the title",
   "aside.rule.company": "You chose fewer jobs from {term}",

@@ -3,7 +3,7 @@
 // comes from the same grouping the Inbox uses (db grouper), run on the preferences and rules as they would be.
 import { EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, WORK_MODES, type EmploymentType, type ExperienceLevel, type WorkMode } from "./choices.ts";
 import { isFollowed, type Company } from "./companies.ts";
-import { getJob, grouper, type AsideView, type InboxEntry, type InboxGroup, type SetAside, type Store } from "./db/index.ts";
+import { getJob, getSkip, grouper, type AsideView, type InboxEntry, type InboxGroup, type SetAside, type Store } from "./db/index.ts";
 import { employmentTypeOf } from "./filters.ts";
 import { inUse, type MatchField, type Rule, type RuleMatch } from "./less.ts";
 import type { Preferences } from "./prefs.ts";
@@ -71,8 +71,8 @@ const draftRule = (id: number, match: RuleMatch): Rule => ({
 
 // A rule with how many of the jobs listed now it covers: the jobs it sets aside while in use (they come back when it
 // is switched off), or the jobs it would set aside once switched on or approved. `evidence` is the jobs it came from,
-// for the person to see why it is there.
-export type Evidence = { id: string; title: string; company: string | null };
+// for the person to see why it is there, each with the reason they typed when they removed it.
+export type Evidence = { id: string; title: string; company: string | null; note: string | null };
 export type RuleView = Rule & { jobs: number; evidence: Evidence[] };
 
 // The three groups as they are now, and every rule that is not deleted with its count.
@@ -90,7 +90,7 @@ export function preferencesView(store: Store, prefs: Preferences, rules: readonl
         const effect = effectOf(now, under(flipped.prefs, flipped.rules), under.view);
         const evidence = r.source.jobIds.flatMap((id) => {
           const job = getJob(store, id);
-          return job ? [{ id, title: job.title, company: job.company }] : [];
+          return job ? [{ id, title: job.title, company: job.company, note: getSkip(store, id).note }] : [];
         });
         return { ...r, jobs: inUse(r) ? effect.back : effect.aside, evidence };
       }),

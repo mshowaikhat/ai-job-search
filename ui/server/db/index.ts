@@ -34,6 +34,7 @@ export type TrackedStatus =
   | "hired" | "rejected" | "no_response" | "offer_declined" | "withdrawn";
 export const SKIP_REASONS = ["salary", "location", "seniority", "company", "role_type", "job_type", "other"] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
+export { MAX_SKIP_NOTE } from "../choices.ts";
 type Target = PreStatus | Extract<TrackedStatus, "drafted">;
 
 // A skipped job goes back through `saved` or `new` before it can be drafted,
@@ -1387,12 +1388,13 @@ export function unreviewedSkips(store: Store): SkipEvidence[] {
 }
 
 // What the app learns from (learn.ts) and shows scoring (scoring/taste.ts): the jobs the user acted on, the latest
-// first. `at` is when they last did. A removed job carries its reasons; 'other' alone is a removal with no reason.
+// first. `at` is when they last did. A removed job carries its reasons; 'other' alone is a removal with no reason
+// tapped, and `note` the reason in the person's own words, if they typed one.
 export type ActedJob = {
   id: string; title: string; company: string | null; location: string | null; remote: boolean | null; employmentType: EmploymentType | null;
   workMode: WorkMode | null; at: string;
 };
-export type Removal = ActedJob & { reasons: SkipReason[] };
+export type Removal = ActedJob & { reasons: SkipReason[]; note: string | null };
 
 const ACTED_SQL = `
   SELECT j.id, j.title, c.name AS company, j.location, j.remote, j.employment_type AS employmentType, j.work_mode AS workMode,
@@ -1405,7 +1407,7 @@ export function removals(store: Store): Removal[] {
   return store.db
     .query<ActedRow, []>(`${ACTED_SQL} WHERE s.status = 'skipped' ORDER BY step DESC, j.id`)
     .all()
-    .map((row) => ({ ...actedOf(row), reasons: getSkip(store, row.id).reasons }));
+    .map((row) => ({ ...actedOf(row), ...getSkip(store, row.id) }));
 }
 
 // The jobs the user kept: saved for review, or sent on to an application (no status here, a `drafted` step in its

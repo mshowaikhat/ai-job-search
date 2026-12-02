@@ -25,7 +25,7 @@ test("a removal never offers a reason the person's own choices contradict", () =
 });
 
 test("a rule says where it came from only when that is still true", () => {
-  const one = [{ id: "a", title: "Presales Engineer", company: null }];
+  const one = [{ id: "a", title: "Presales Engineer", company: null, note: null }];
   expect(evidenceKey({ origin: "app", evidence: one })).toEqual({ key: "prefs.learned.from.app", counted: true });
   expect(evidenceKey({ origin: "ai", evidence: one })).toEqual({ key: "prefs.learned.from.ai", counted: true });
   expect(evidenceKey({ origin: "app", evidence: [] })).toBeNull();

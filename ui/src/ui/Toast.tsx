@@ -1,14 +1,20 @@
 // One toast at a time: what just happened, the thing it happened to, and the way back. A new toast replaces the one
 // showing. It stays 9 seconds, and waits while the pointer or focus is on it.
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { Icon, type IconName } from "./Icon.tsx";
 
 export type ToastAction = { label: string; onAction: () => void };
-// An optional question under the toast, answered with one press or not at all ("Why?" and two or three reasons). The
-// pressed answer stays in its place, so nothing moves; the toast stays until it times out as usual.
-export type ToastAsk = { label: string; name: string; done: string; choices: ToastAction[] };
-export type ToastSpec = { title: string; what?: string; icon?: IconName; actions?: ToastAction[]; ask?: ToastAsk };
+// An optional question under the toast, answered with one press or not at all ("Why?", up to three reasons and a quiet
+// "Other"). "Other" turns into one short text field in its place: Enter saves, Escape or leaving it goes back. Every
+// state of the question sits in the same place at once, the inactive ones hidden, so the toast keeps its size as it
+// changes; the toast stays until it times out as usual.
+export type ToastAsk = {
+  label: string; name: string; done: string; choices: ToastAction[];
+  other?: { label: string; field: string; max: number; onSave: (text: string) => void };
+};
+// `onClose` runs when the toast goes without one of its actions pressed: timed out, dismissed or replaced.
+export type ToastSpec = { title: string; what?: string; icon?: IconName; actions?: ToastAction[]; ask?: ToastAsk; onClose?: () => void };
 type Shown = ToastSpec & { id: number };
 
 const STAY_MS = 9000;
@@ -26,11 +32,21 @@ const subscribe = (l: () => void) => {
 };
 
 export function toast(spec: ToastSpec) {
+  const before = current;
   current = { ...spec, id: ++ids };
   emit();
+  before?.onClose?.();
 }
 
 export function dismissToast() {
+  const before = current;
+  current = null;
+  emit();
+  before?.onClose?.();
+}
+
+// An action pressed: the toast goes, and what the action does stands in for `onClose`.
+function closeForAction() {
   current = null;
   emit();
 }
@@ -83,9 +99,10 @@ export function Toasts() {
   }, [shown]);
 
   const item = shown ?? leaving;
-  // The answer pressed on the toast showing, by its id, so a new toast starts unanswered.
-  const [answered, setAnswered] = useState<{ id: number; label: string } | null>(null);
-  const answer = item && answered?.id === item.id ? answered.label : null;
+  // Where the question stands on the toast showing, by its id, so a new toast starts unanswered.
+  const [asked, setAsked] = useState<{ id: number; state: Asked } | null>(null);
+  const state: Asked = item && asked?.id === item.id ? asked.state : { kind: "asking" };
+  const setState = (next: Asked) => item && setAsked({ id: item.id, state: next });
   return (
     <>
       <ToastSlot fallback />
@@ -120,7 +137,7 @@ export function Toasts() {
                         type="button"
                         className="toast-action"
                         onClick={() => {
-                          dismissToast();
+                          closeForAction();
                           a.onAction();
                         }}
                       >
@@ -129,40 +146,99 @@ export function Toasts() {
                     ))}
                   </span>
                 )}
-                {item.ask && (
-                  <span className="toast-ask" role="group" aria-label={item.ask.name}>
-                    {answer === null ? (
-                      <>
-                        <span className="toast-why" aria-hidden="true">
-                          {item.ask.label}
-                        </span>
-                        {item.ask.choices.map((c) => (
-                          <button
-                            key={c.label}
-                            type="button"
-                            className="toast-choice"
-                            onClick={() => {
-                              setAnswered({ id: item.id, label: c.label });
-                              c.onAction();
-                            }}
-                          >
-                            {c.label}
-                          </button>
-                        ))}
-                      </>
-                    ) : (
-                      <span className="toast-noted">
-                        <Icon name="check" size={14} />
-                        {`${item.ask.done}: ${answer}`}
-                      </span>
-                    )}
-                  </span>
-                )}
+                {item.ask && <Ask ask={item.ask} state={state} onState={setState} />}
               </div>
             )}
           </div>,
           slot,
         )}
     </>
+  );
+}
+
+type Asked = { kind: "asking" } | { kind: "typing" } | { kind: "noted"; label: string };
+
+// The question's three states, stacked in one place. Only the active one is seen and reachable; the others still hold
+// their room, so the toast is as wide as its widest state from the start and never changes size.
+function Ask({ ask, state, onState }: { ask: ToastAsk; state: Asked; onState: (s: Asked) => void }) {
+  const otherRef = useRef<HTMLButtonElement>(null);
+  const fieldRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (state.kind === "typing") fieldRef.current?.focus();
+  }, [state.kind]);
+  // Set once the field has had its answer or been left, so the blur its own removal may bring changes nothing.
+  const settled = useRef(false);
+  useEffect(() => {
+    if (state.kind === "typing") settled.current = false;
+  }, [state.kind]);
+  const back = (refocus: boolean) => {
+    if (settled.current) return;
+    settled.current = true;
+    onState({ kind: "asking" });
+    if (refocus) requestAnimationFrame(() => otherRef.current?.focus());
+  };
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape") {
+      // Escape leaves the field only; the toast stays.
+      e.stopPropagation();
+      back(true);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const text = e.currentTarget.value.trim();
+      if (!text) return back(true);
+      settled.current = true;
+      onState({ kind: "noted", label: `\u201c${text}\u201d` });
+      ask.other!.onSave(text);
+    }
+  };
+  const off = (kind: Asked["kind"]) => (state.kind === kind ? undefined : "");
+  return (
+    <span className="toast-ask" role="group" aria-label={ask.name}>
+      <span className="toast-ask-layer" data-off={off("asking")}>
+        <span className="toast-why" aria-hidden="true">
+          {ask.label}
+        </span>
+        {ask.choices.map((c) => (
+          <button
+            key={c.label}
+            type="button"
+            className="toast-choice"
+            onClick={() => {
+              onState({ kind: "noted", label: c.label });
+              c.onAction();
+            }}
+          >
+            {c.label}
+          </button>
+        ))}
+        {ask.other && (
+          <button ref={otherRef} type="button" className="toast-choice" data-quiet="" onClick={() => onState({ kind: "typing" })}>
+            {ask.other.label}
+          </button>
+        )}
+      </span>
+      {ask.other && (
+        <span className="toast-ask-layer" data-off={off("typing")} data-fill="">
+          {state.kind === "typing" && (
+            <input
+              ref={fieldRef}
+              className="toast-field"
+              dir="auto"
+              aria-label={ask.other.field}
+              placeholder={ask.other.field}
+              maxLength={ask.other.max}
+              onKeyDown={onKey}
+              onBlur={() => back(false)}
+            />
+          )}
+        </span>
+      )}
+      <span className="toast-ask-layer toast-noted" data-off={off("noted")} data-fill="">
+        <Icon name="check" size={14} />
+        <span className="toast-noted-text" dir="auto">
+          {state.kind === "noted" ? `${ask.done}: ${state.label}` : ask.done}
+        </span>
+      </span>
+    </span>
   );
 }
