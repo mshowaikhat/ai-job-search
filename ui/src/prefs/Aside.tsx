@@ -2,7 +2,7 @@
 // with the job they came from ("Fewer like this"), then every proposal (the app's own, from the jobs they removed, and
 // the AI's) and every rule, each with where it came from, the jobs it moves, and the way back. Under it are the title
 // words they leave out.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { asideReason } from "../inbox/model.ts";
 import {
@@ -65,6 +65,8 @@ function ForJob({ id, changes }: { id: string; changes: Changes }) {
   const [offered, setOffered] = useState<JobOptions | null>(null);
   const [made, setMade] = useState<Record<string, Made>>({});
   const [busy, setBusy] = useState<string | null>(null);
+  // Each option's button is named by its own words too, or a screen reader hears "Set aside" three times over.
+  const uid = useId();
   useEffect(() => {
     if (first.data && !offered) setOffered(first.data);
   }, [first.data, offered]);
@@ -162,14 +164,17 @@ function ForJob({ id, changes }: { id: string; changes: Changes }) {
         </p>
       ) : (
         <ul className="items" aria-label={t(back ? "prefs.why.kicker" : "prefs.fewer.kicker")}>
-          {offered.options.map((option) => {
+          {offered.options.map((option, index) => {
             const key = optionKey(option);
+            const ids = { words: `${uid}-${index}-words`, button: `${uid}-${index}-button` };
             const done = made[key];
             const n = back ? option.effect.back : option.effect.aside;
             return (
               <li key={key} className="item" data-done={done ? "" : undefined}>
                 <div className="item-main">
-                  <p className="item-words">{whatWords(option.what, words)}</p>
+                  <p className="item-words" id={ids.words}>
+                    {whatWords(option.what, words)}
+                  </p>
                   <p className="item-sub">
                     {done ? (
                       <>
@@ -184,11 +189,11 @@ function ForJob({ id, changes }: { id: string; changes: Changes }) {
                   </p>
                 </div>
                 {done ? (
-                  <Button size="sm" onClick={() => void done.undo().catch(changes.failed)} data-action="undo">
+                  <Button size="sm" onClick={() => void done.undo().catch(changes.failed)} data-action="undo" id={ids.button} aria-labelledby={`${ids.button} ${ids.words}`}>
                     {t("common.undo")}
                   </Button>
                 ) : (
-                  <Button size="sm" variant={offered.options.length === 1 ? "primary" : "outline"} busy={busy === key} disabled={n === 0 || (busy !== null && busy !== key)} onClick={() => void apply(option)} data-action="apply">
+                  <Button size="sm" variant={offered.options.length === 1 ? "primary" : "outline"} busy={busy === key} disabled={n === 0 || (busy !== null && busy !== key)} onClick={() => void apply(option)} data-action="apply" id={ids.button} aria-labelledby={`${ids.button} ${ids.words}`}>
                     {t(back ? "prefs.why.do" : "prefs.fewer.do")}
                   </Button>
                 )}
