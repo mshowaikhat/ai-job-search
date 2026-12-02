@@ -10,7 +10,7 @@ const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
 const status = (activity: Activity, lastRun: Status["lastRun"] = { at: ago(2 * 3_600_000), ok: true, okAt: ago(2 * 3_600_000) }) => ({ activity, lastRun }) as Status;
 const en = (activity: Activity, lastRun?: Status["lastRun"]) => findView(status(activity, lastRun), NOW, words("en"));
 const done = (over: Partial<Extract<Activity, { phase: "done" }>>): Activity => ({
-  phase: "done", at: ago(5000), ok: true, error: null, found: 0, read: 0, scored: 0, problem: null, remaining: 0, waitingText: 0, ...over,
+  phase: "done", at: ago(5000), ok: true, error: null, found: 0, read: 0, scored: 0, problem: null, stopped: false, remaining: 0, waitingText: 0, ...over,
 });
 
 describe("idle", () => {
@@ -43,8 +43,14 @@ describe("while it runs", () => {
 
   test("then reads postings, then scores k of n", () => {
     expect(en({ phase: "reading", done: 12, of: 40, fetched: 10 })).toMatchObject({ text: "Reading postings, 12 of 40", busy: true });
-    expect(en({ phase: "scoring", done: 2, of: 20, scored: 2 })).toMatchObject({ text: "Scoring 3 of 20", busy: true });
-    expect(en({ phase: "scoring", done: 0, of: 0, scored: 0 }).text).toBe("Scoring");
+    expect(en({ phase: "scoring", done: 2, of: 20, scored: 2, stopping: false })).toMatchObject({ text: "Scoring 3 of 20", busy: true });
+    expect(en({ phase: "scoring", done: 0, of: 0, scored: 0, stopping: false }).text).toBe("Scoring");
+  });
+
+  test("scoring can be stopped, and says when it is stopping", () => {
+    expect(en({ phase: "scoring", done: 2, of: 20, scored: 2, stopping: false }).stop).toBe("ready");
+    expect(en({ phase: "scoring", done: 2, of: 20, scored: 2, stopping: true })).toMatchObject({ text: "Scoring 3 of 20", busy: true, stop: "stopping" });
+    expect(en({ phase: "reading", done: 1, of: 4, fetched: 1 }).stop).toBeUndefined();
   });
 
   test("an unknown job board keeps its own name", () => {
@@ -72,6 +78,11 @@ describe("how it ended", () => {
     expect(en(done({ ok: false, error: "preferences.json is broken" })).text).toBe("Could not start looking");
   });
 
+  test("a run the user stopped says how many were scored and how many are left, as a plain ending", () => {
+    expect(en(done({ stopped: true, scored: 8, remaining: 32 }))).toEqual({ text: "Stopped. 8 jobs scored", detail: "32 still to score", tone: "plain", busy: false });
+    expect(en(done({ stopped: true, scored: 1, remaining: 0 }))).toEqual({ text: "Stopped. 1 job scored", tone: "plain", busy: false });
+  });
+
   test("after a while the bar goes back to when it last looked", () => {
     expect(en(done({ at: ago(ENDED_SHOWN_MS + 1000), found: 3 })).text).toBe("Last looked 2 hours ago");
   });
@@ -85,7 +96,7 @@ test("Arabic counts take their own forms and Western digits", () => {
 });
 
 test("an app that stopped answering says so, and nothing it was doing reads as going on", () => {
-  const scoring: Activity = { phase: "scoring", done: 24, of: 53, scored: 24 };
+  const scoring: Activity = { phase: "scoring", done: 24, of: 53, scored: 24, stopping: false };
   expect(findView(status(scoring), NOW, words("en"), false)).toEqual({ text: "The app is closed. Start it again", tone: "error", busy: false });
   expect(findView(status(scoring), NOW, words("en"), true).busy).toBe(true);
 });

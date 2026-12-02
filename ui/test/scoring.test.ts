@@ -89,6 +89,28 @@ test("one bad item costs no other job its score, and is tried again", async () =
   expect(ids.every((id) => getScore(store, id) !== null)).toBe(true);
 });
 
+test("a run the user stops ends after the batch in flight is saved, and the next run takes the rest", async () => {
+  const { store, ids } = setup(8);
+  let stop = false;
+  // The user presses Stop while the first batch is with the AI.
+  const { runner, sent } = fakeRunner((b) => {
+    stop = true;
+    return { results: b.jobs.map((j) => scored(j.key, b.lang)) };
+  });
+  const first = await run(store, runner, { batchSize: 3, stopped: () => stop });
+  expect(sent.map((b) => b.jobs.length)).toEqual([3]);
+  expect(first).toMatchObject({ outcome: "cancelled", batches: 1, scored: 3, failed: [], remaining: 5 });
+  expect(ids.filter((id) => getScore(store, id) !== null)).toHaveLength(3);
+  expect(scoreAttempts(store)).toEqual([]);
+
+  const again = await run(store, allScored().runner, { batchSize: 3 });
+  expect(again).toMatchObject({ outcome: "done", scored: 5, remaining: 0 });
+  // Stopped before its first batch, a run sends nothing.
+  const idle = fakeRunner(() => ({ results: [] }));
+  expect(await run(setup(2).store, idle.runner, { stopped: () => true })).toMatchObject({ outcome: "cancelled", batches: 0, remaining: 2 });
+  expect(idle.sent).toEqual([]);
+});
+
 test("a stopped run keeps what it saved, and the next run resumes without sending a saved job again", async () => {
   const { store, ids } = setup(8);
   const limited = fakeRunner((b, call) => {

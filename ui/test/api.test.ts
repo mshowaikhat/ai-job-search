@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fakeDeps, fakeDiscover, fixtureJob, fixtureWorkspace, FIXTURE_COMPANY, type FixtureJob } from "../scripts/fixture_workspace.ts";
 import { writeDrafted } from "../scripts/tracker_write.ts";
 import {
-  createApi, type Followed, type InboxGroups, type InboxJob, type LiveEvent, type RefreshRun, type ScoringQueue, type Status, type SuggestionsFound, type Task,
+  createApi, type Followed, type InboxGroups, type InboxJob, type LiveEvent, type RefreshRun, type ScoringQueue, type ScoringRun, type Status, type SuggestionsFound, type Task,
   type TaskStart, type Unfollowed,
 } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
@@ -543,6 +543,42 @@ test("with scoring.auto off a check scores nothing, and Score scores the whole q
   const seen = await events(app, (e) => e.type === "scoring" && e.run.finished !== null, () => app.request("/api/score", { method: "POST" }));
   expect(limits).toEqual([undefined]);
   expect(seen.findLast((e) => e.type === "scoring")).toMatchObject({ run: { jobs: 30, remaining: 0, finished: { outcome: "ok", scored: 30 } } });
+});
+
+test("Stop ends a scoring run after the batch in flight, says what it scored and what is left, and Score works again", async () => {
+  const { ws } = setup({ scoring: { ...CHOICE, auto: false } });
+  let release: () => void = () => {};
+  // A scorer whose batch in flight is saved once the test lets it go: it stops then if it was asked to.
+  const api = createApi(ws, {
+    ...fakeDeps(),
+    score: async (_s, _c, { stopped }) => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return { runtime: "claude", report: { outcome: stopped?.() ? "cancelled" : "done", ...tallyOf({ scored: 8, batches: 1, remaining: 22 }) } };
+    },
+  });
+  cleanups.push(() => api.close());
+  const app = createApp({ api: api.routes });
+  const call = async (path: string) => (await app.request(`/api${path}`, { method: "POST" })).json() as Promise<ScoringRun>;
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    expect((await app.request("/api/score/stop", { method: "POST" })).status).toBe(409);
+    await call("/score");
+    expect(await call("/score/stop")).toMatchObject({ stopping: true, finished: null });
+    expect((await (await app.request("/api/status")).json() as Status).activity).toMatchObject({ phase: "scoring", stopping: true });
+    // "Score N more" while it stops keeps it going; Stop again stops it.
+    expect(await call("/score")).toMatchObject({ stopping: false, finished: null });
+    await call("/score/stop");
+    const seen = await events(app, (e) => e.type === "scoring" && e.run.finished !== null, () => release());
+    expect(seen.findLast((e) => e.type === "scoring")).toMatchObject({ run: { stopping: false, remaining: 22, finished: { outcome: "cancelled", scored: 8 } } });
+    const status = (await (await app.request("/api/status")).json()) as Status;
+    expect(status.activity).toMatchObject({ phase: "done", ok: true, stopped: true });
+    expect(status.scoring.run?.finished).toMatchObject({ outcome: "cancelled" });
+    // Nothing is going now: Score starts a new run at once.
+    expect(await call("/score")).toMatchObject({ id: 2, stopping: false, finished: null });
+    release();
+  } finally {
+    log.mockRestore();
+  }
 });
 
 test("each job's state reaches the page, ids score one job, and a stop names its kind", async () => {

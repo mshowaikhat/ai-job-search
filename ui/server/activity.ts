@@ -10,8 +10,10 @@ export type Stage = (typeof STAGES)[number];
 export type Count = { done: number; of: number };
 
 // How the last progression ended. `found` is the new jobs the check stored (0 when it was scoring alone), `read` the
-// posting texts fetched, `scored` the jobs scored.
-export type Ending = { at: string; ok: boolean; error: string | null; found: number; read: number; scored: number; problem: ScoringProblem | null };
+// posting texts fetched, `scored` the jobs scored, `stopped` whether the user stopped its scoring.
+export type Ending = {
+  at: string; ok: boolean; error: string | null; found: number; read: number; scored: number; problem: ScoringProblem | null; stopped: boolean;
+};
 
 export type Activity =
   | { phase: "idle" }
@@ -21,7 +23,8 @@ export type Activity =
   | { phase: "checking"; done: number; of: number; portals: string[]; companies: Count; searches: Count; found: number }
   // `fetched` of the `done` postings tried had text.
   | { phase: "reading"; done: number; of: number; fetched: number }
-  | { phase: "scoring"; done: number; of: number; scored: number }
+  // `stopping` once the user asked it to stop: it ends after the batch in flight.
+  | { phase: "scoring"; done: number; of: number; scored: number; stopping: boolean }
   // `remaining` jobs stay queued for a score, `waitingText` still wait for their posting text.
   | ({ phase: "done"; remaining: number; waitingText: number } & Ending);
 
@@ -60,7 +63,7 @@ export function activityOf(
     case "reading":
       return { phase: "reading", done: texts?.done ?? 0, of: texts?.jobs ?? 0, fetched: texts?.fetched ?? 0 };
     case "scoring":
-      return { phase: "scoring", done: scoring?.read ?? 0, of: scoring?.jobs ?? 0, scored: scoring?.scored ?? 0 };
+      return { phase: "scoring", done: scoring?.read ?? 0, of: scoring?.jobs ?? 0, scored: scoring?.scored ?? 0, stopping: scoring?.stopping ?? false };
     case "done":
       return ending ? { phase: "done", ...ending, ...queue() } : { phase: "idle" };
   }

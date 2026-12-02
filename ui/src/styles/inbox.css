@@ -93,6 +93,12 @@
     font-variant-numeric: tabular-nums;
   }
 
+  .list-note-actions {
+    display: flex;
+    flex: none;
+    gap: 8px;
+  }
+
   /* A column, so a short list still pins its two groups at the foot of the panel. */
   .list .scroll {
     position: relative;

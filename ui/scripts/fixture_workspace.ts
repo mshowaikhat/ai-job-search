@@ -70,10 +70,11 @@ export type FixtureOptions = {
   inbox?: FixtureJob[];
   // The AI the user chose for scoring; none chosen when absent.
   scoring?: ScoringChoice;
-  // A scorer that is reading the first two queued jobs, with the rest queued, and never finishes: a scoring run in progress.
+  // A scorer that is reading the first two queued jobs, with the rest queued, and never finishes: a scoring run in progress
+  // (asked to stop, it keeps stopping). "stops" is the same run that ends once asked to stop, the two it read saved.
   // Given a table of scores by job title, a scorer that reads each queued job in the table in turn (`delayMs` each) and
   // scores it as the table says: the walkthrough's check that finds jobs and then scores them.
-  scorer?: "hang" | ScriptedScores;
+  scorer?: "hang" | "stops" | ScriptedScores;
   // Settings saves that never answer, or fail (the Settings screen's saving and save-failed states).
   save?: "hang" | "fail";
   // An update that prints its first lines and never ends, or one that cannot reach the remote.
@@ -308,11 +309,24 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
   const fixture = fixtureWorkspace(options);
   const deps = fakeDeps(sources, options.suggestions);
   const hangs = new Set<() => void>();
-  if (options.scorer === "hang") {
-    deps.score = (store, _choice, { onJob }) =>
+  if (options.scorer === "hang" || options.scorer === "stops") {
+    const stops = options.scorer === "stops";
+    deps.score = (store, _choice, { onJob, stopped }) =>
       new Promise((resolve) => {
-        scoringQueue(store).forEach((job, i) => onJob?.(job.id, i < 2 ? "scoring" : "queued"));
-        hangs.add(() => resolve({ runtime: null, report: { outcome: "stopped", problem: "failed", error: "stopped", ...tallyOf() } }));
+        const queue = scoringQueue(store);
+        queue.forEach((job, i) => onJob?.(job.id, i < 2 ? "scoring" : "queued"));
+        const end = () => resolve({ runtime: null, report: { outcome: "stopped", problem: "failed", error: "stopped", ...tallyOf() } });
+        hangs.add(end);
+        if (!stops) return;
+        const timer = setInterval(() => {
+          if (!stopped?.()) return;
+          clearInterval(timer);
+          hangs.delete(end);
+          // The batch in flight is saved as scored in the run; the fixture's DB keeps them unscored.
+          queue.slice(0, 2).forEach((job) => onJob?.(job.id, "scored"));
+          resolve({ runtime: null, report: { outcome: "cancelled", ...tallyOf({ scored: 2, batches: 1, remaining: queue.length - 2 }) } });
+        }, 50);
+        hangs.add(() => clearInterval(timer));
       });
   } else if (options.scorer) deps.score = scriptedScorer(options.scorer);
   if (options.proposer === "hang") deps.propose = () => new Promise((resolve) => hangs.add(() => resolve([])));

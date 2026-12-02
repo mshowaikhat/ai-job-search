@@ -66,6 +66,7 @@ export type RefreshRun = {
 // asks for one more job mid-run), `read` how many of them are done either way, `scored` and `failed` the split, and
 // `states` where each job it touched is now. `remaining` is the queue left after it: "Score N more". A run stopped by
 // a limit, a timeout, a missing CLI or an unreadable answer ends as `error` with that `problem`; what it saved stays.
+// `stopping` is a run the user asked to stop: it ends after the batch in flight is saved, as `cancelled`.
 export type ScoringRun = {
   id: number;
   startedAt: string;
@@ -75,8 +76,9 @@ export type ScoringRun = {
   failed: number;
   states: Record<string, JobState>;
   remaining: number;
+  stopping: boolean;
   finished:
-    | { at: string; outcome: "ok"; scored: number }
+    | { at: string; outcome: "ok" | "cancelled"; scored: number }
     | { at: string; outcome: "error"; problem: ScoringProblem; error: string }
     | { at: string; outcome: "not_chosen" | "nothing" }
     | null;
@@ -432,8 +434,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     stage = next;
     publishActivity();
   };
-  const finishCycle = (end: Omit<Ending, "at" | "found" | "read">) => {
-    ending = { at: new Date().toISOString(), found: cycle.found, read: cycle.read, ...end };
+  const finishCycle = (end: Omit<Ending, "at" | "found" | "read" | "stopped"> & { stopped?: boolean }) => {
+    ending = { at: new Date().toISOString(), found: cycle.found, read: cycle.read, stopped: false, ...end };
     setStage("done");
   };
 
@@ -467,7 +469,11 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // starts outside a check is a progression of its own; during a check, the check's scoring step joins it.
   function startScoring(lang: Lang, { ids, limit }: { ids?: string[]; limit?: number } = {}): ScoringRun {
     if (scoring && !scoring.finished) {
-      if (!ids) return scoring;
+      // "Score N more" while the run is stopping keeps it going.
+      if (!ids) {
+        if (scoring.stopping) updateScoring({ ...scoring, stopping: false });
+        return scoring;
+      }
       const fresh = ids.filter((id) => !(id in scoring!.states) || scoring!.states[id] !== "scoring");
       asked.push(...fresh);
       updateScoring({ ...scoring, jobs: scoring.jobs + fresh.length, states: { ...scoring.states, ...Object.fromEntries(fresh.map((id) => [id, "queued" as const])) } });
@@ -477,7 +483,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const queued = scoringQueue(db()).length;
     const jobs = ids ? ids.length : Math.min(queued, limit ?? queued);
     const states = Object.fromEntries((ids ?? []).map((id) => [id, "queued" as const]));
-    updateScoring({ id: ++scorings, startedAt: new Date().toISOString(), jobs, read: 0, scored: 0, failed: 0, states, remaining: queued, finished: null });
+    updateScoring({ id: ++scorings, startedAt: new Date().toISOString(), jobs, read: 0, scored: 0, failed: 0, states, remaining: queued, stopping: false, finished: null });
     if (stage !== "checking" && stage !== "reading") {
       if (stage !== "scoring") cycle = { found: 0, read: 0 };
       setStage("scoring");
@@ -501,21 +507,23 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       let finished: NonNullable<ScoringRun["finished"]>;
       let remaining = scoring!.remaining;
       try {
-        const { runtime, report } = await deps.score(db(), prefs().scoring, { lang, ids, limit, asked: take, onJob });
+        const { runtime, report } = await deps.score(db(), prefs().scoring, { lang, ids, limit, asked: take, onJob, stopped: () => scoring!.stopping });
         for (const line of describeScoring(runtime, report)) console.log(line);
         if (report.outcome !== "not_chosen") remaining = report.remaining;
         finished =
-          report.outcome === "done" ? { at: at(), outcome: "ok", scored: report.scored }
+          report.outcome === "done" || report.outcome === "cancelled" ? { at: at(), outcome: report.outcome === "done" ? "ok" : "cancelled", scored: report.scored }
           : report.outcome === "stopped" ? { at: at(), outcome: "error", problem: report.problem, error: report.error }
           : { at: at(), outcome: report.outcome };
       } catch (err) {
         const error = err instanceof Error ? err.message : String(err);
         finished = { at: at(), outcome: "error", problem: scoringProblem(error), error };
       }
-      updateScoring({ ...scoring!, remaining, finished });
+      updateScoring({ ...scoring!, remaining, stopping: false, finished });
       if (stage === "scoring") {
         const failed = finished.outcome === "error" ? finished : null;
-        finishCycle({ ok: failed === null, error: failed?.error ?? null, scored: scoring!.scored, problem: failed?.problem ?? null });
+        finishCycle({
+          ok: failed === null, error: failed?.error ?? null, scored: scoring!.scored, problem: failed?.problem ?? null, stopped: finished.outcome === "cancelled",
+        });
       }
     })();
     return started;
@@ -862,6 +870,14 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const ids = raw as string[] | undefined;
     for (const id of ids ?? []) if (!getJob(db(), id)) throw new Refused("not_found", `no job ${id}`, 404);
     return c.json<ScoringRun>(startScoring(langOf(sent), { ids }), 202);
+  });
+
+  // Asks the scoring run going to stop: it sends no further batch and ends once the batch in flight is saved. Answers
+  // the run, or 409 when none is going.
+  app.post("/score/stop", (c) => {
+    if (!scoring || scoring.finished) throw new Refused("bad_request", "no scoring run is going", 409);
+    if (!scoring.stopping) updateScoring({ ...scoring, stopping: true });
+    return c.json<ScoringRun>(scoring);
   });
 
   app.get("/score", (c) => {

@@ -232,6 +232,8 @@ export interface ScoreOptions {
   batchSize?: number;
   // At most this many jobs are sent to the AI in this run; the rest stay queued.
   limit?: number;
+  // True once the user asked the run to stop: it sends no further batch, and the one in flight is saved as usual.
+  stopped?: () => boolean;
   // upstream /rank's record (shared.ts): its ranked jobs are taken as scored first, and each batch's scores are
   // written back to it.
   shared?: { ranked: () => Map<string, Ranked>; write: (results: RankResult[]) => string | null };
@@ -242,9 +244,11 @@ export type Failure = { id: string; reason: FailReason; detail: string | null };
 // last write to it failed.
 export type Tally = { batches: number; scored: number; fromRank: number; failed: Failure[]; waitingText: string[]; remaining: number; notShared: string | null };
 export const tallyOf = (counts: Partial<Tally> = {}): Tally => ({ batches: 0, scored: 0, fromRank: 0, failed: [], waitingText: [], remaining: 0, notShared: null, ...counts });
+// `cancelled` is a run the user stopped before the queue was empty.
 export type ScoreReport =
   | ({ outcome: "nothing" } & Tally)
   | ({ outcome: "done" } & Tally)
+  | ({ outcome: "cancelled" } & Tally)
   | ({ outcome: "stopped"; problem: ScoringProblem; error: string } & Tally);
 
 const hasText = (job: Job) => (job.description?.trim().length ?? 0) >= MIN_POSTING_CHARS;
@@ -327,7 +331,9 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
     } else emit(id, "queued");
   };
 
-  for (let batch = nextBatch(); batch.length; batch = nextBatch()) {
+  // A stop the user asked for is read between batches: null is a run that ends there.
+  let batch: Job[] | null;
+  while ((batch = opts.stopped?.() ? null : nextBatch()) && batch.length) {
     tally.batches++;
     budget -= batch.filter((j) => !asked.includes(j.id)).length;
     for (const job of batch) emit(job.id, "scoring");
@@ -391,6 +397,7 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
       return end({ outcome: "stopped", problem: stop.problem, error: stop.message, ...tally });
     }
   }
+  if (batch === null) return end({ outcome: "cancelled", ...tally });
   if (tally.batches === 0) return end({ outcome: "nothing", ...tally, waitingText: opts.ids ? tally.waitingText : waitingForText(store) });
   return end({ outcome: "done", ...tally });
 }

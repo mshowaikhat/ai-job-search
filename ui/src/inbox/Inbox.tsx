@@ -25,7 +25,7 @@ export function Inbox({ status }: { status: Status | null }) {
   const { t, count } = useLang();
   const client = useQueryClient();
   const inbox = useQuery({ queryKey: INBOX_KEY, queryFn: getInbox });
-  const { queue, run, score: startScore } = useScoring(status);
+  const { queue, run, score: startScore, stop: stopScore } = useScoring(status);
   // What the reasons offered on a removal must not contradict: the person's choices and the companies they follow.
   const { settings } = useSettings();
   const companies = useQuery({ queryKey: COMPANIES_KEY, queryFn: getCompanies });
@@ -185,6 +185,7 @@ export function Inbox({ status }: { status: Status | null }) {
   );
 
   const score = useCallback((ids?: string[]) => void startScore(ids).catch(failed), [failed, startScore]);
+  const stop = useCallback(() => void stopScore().catch(failed), [failed, stopScore]);
 
   // "These are different jobs": every job merged into this one without asking is listed on its own again.
   const split = useCallback(
@@ -290,15 +291,24 @@ export function Inbox({ status }: { status: Status | null }) {
   const waiting = status?.scoring.waiting ?? queue?.queued.length ?? 0;
   const waitingText = status?.scoring.waitingText ?? queue?.waitingText.length ?? 0;
   const scoring = !!run && !run.finished;
+  const stopping = scoring && run.stopping;
   const note =
     status && !status.scoring.chosen && waiting + waitingText > 0 ? (
       <p className="list-note">{t("inbox.chooseAi")}</p>
     ) : waiting > 0 ? (
       <p className="list-note">
         <span>{count("inbox.notScored", waiting)}</span>
-        <Button size="sm" icon="sparkle" busy={scoring} busyLabel={t("score.scoring")} onClick={() => score()} data-action="score-more">
-          {count("inbox.scoreMore", waiting)}
-        </Button>
+        <span className="list-note-actions">
+          {/* A run can be stopped; it ends after the batch in flight is saved. While it stops, "Score N more" keeps it going. */}
+          {scoring && (
+            <Button size="sm" icon="stop" busy={stopping} busyLabel={t("find.stoppingScoring")} onClick={stop} data-action="stop-scoring">
+              {t("find.stopScoring")}
+            </Button>
+          )}
+          <Button size="sm" icon="sparkle" busy={scoring && !stopping} busyLabel={t("score.scoring")} onClick={() => score()} data-action="score-more">
+            {count("inbox.scoreMore", waiting)}
+          </Button>
+        </span>
       </p>
     ) : waitingText > 0 ? (
       <p className="list-note">{count("inbox.waitingText", waitingText)}</p>

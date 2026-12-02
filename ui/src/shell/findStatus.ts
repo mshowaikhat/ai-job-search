@@ -7,8 +7,9 @@ import type { MessageKey } from "../messages/index.ts";
 
 export type Words = { lang: Lang; t: (key: MessageKey, vars?: Vars) => string; count: (key: MessageKey, n: number, vars?: Vars) => string };
 // `text` is the line, `detail` a count that follows it, `busy` whether work is going on. `cause` is what the AI's own
-// program said when it failed for a reason the app has no words for, as it was written.
-export type FindView = { text: string; detail?: string; cause?: string; tone: "plain" | "error"; busy: boolean };
+// program said when it failed for a reason the app has no words for, as it was written. `stop` is set while scoring
+// runs: it can be stopped, or is stopping after the batch in flight.
+export type FindView = { text: string; detail?: string; cause?: string; tone: "plain" | "error"; busy: boolean; stop?: "ready" | "stopping" };
 
 // How long the bar keeps saying how the last look ended before it goes back to "Last looked ...".
 export const ENDED_SHOWN_MS = 2 * 60_000;
@@ -54,7 +55,10 @@ export function findView(status: Status, now: Date, words: Words, reachable = tr
     case "reading":
       return { text: a.of > 0 ? t("find.reading", { done: a.done, of: a.of }) : t("find.readingStart"), tone: "plain", busy: true };
     case "scoring":
-      return { text: a.of > 0 ? t("find.scoring", { done: Math.min(a.done + 1, a.of), of: a.of }) : t("find.scoringStart"), tone: "plain", busy: true };
+      return {
+        text: a.of > 0 ? t("find.scoring", { done: Math.min(a.done + 1, a.of), of: a.of }) : t("find.scoringStart"), tone: "plain", busy: true,
+        stop: a.stopping ? "stopping" : "ready",
+      };
     case "done": {
       if (now.getTime() - new Date(a.at).getTime() > ENDED_SHOWN_MS) return lastLooked(status, now, words);
       if (!a.ok) {
@@ -64,6 +68,7 @@ export function findView(status: Status, now: Date, words: Words, reachable = tr
         }
         return { text: t(a.error === "every source failed" ? "find.stop.sources" : "find.stop.start"), tone: "error", busy: false };
       }
+      if (a.stopped) return { text: count("find.done.stopped", a.scored), detail: a.remaining > 0 ? count("find.left", a.remaining) : undefined, tone: "plain", busy: false };
       if (a.found > 0) return { text: count("find.done.found", a.found), detail: a.scored > 0 ? count("find.done.scored", a.scored) : undefined, tone: "plain", busy: false };
       if (a.scored > 0) return { text: count("find.done.scoredOnly", a.scored), tone: "plain", busy: false };
       return { text: t("find.done.none"), tone: "plain", busy: false };
