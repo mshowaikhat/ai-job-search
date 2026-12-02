@@ -5,22 +5,26 @@ import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-
 import { Switch as SdkSwitch, SwitchThumb } from "@ui-sdk/react/switch";
 import { Icon } from "./Icon.tsx";
 
-export function Switch({ checked, onChange, id, label }: { checked: boolean; onChange: (checked: boolean) => void; id?: string; label?: string }) {
+// `labelledBy` names it by the id of words already on the page; `label` when there are none.
+export function Switch({ checked, onChange, id, label, labelledBy, disabled = false }: {
+  checked: boolean; onChange: (checked: boolean) => void; id?: string; label?: string; labelledBy?: string; disabled?: boolean;
+}) {
   return (
-    <SdkSwitch id={id} aria-label={label} checked={checked} onCheckedChange={(next: boolean) => onChange(next)} className="switch">
+    <SdkSwitch id={id} aria-label={label} aria-labelledby={labelledBy} checked={checked} disabled={disabled} onCheckedChange={(next: boolean) => onChange(next)} className="switch">
       <SwitchThumb className="switch-thumb" />
     </SdkSwitch>
   );
 }
 
 // A few choices side by side, one chosen. The chosen one is a raised chip; nothing slides, so it never looks half set.
-export function Segmented<T extends string>({ value, onChange, options, label }: {
-  value: T; onChange: (value: T) => void; options: readonly { value: T; label: string }[]; label: string;
+// A null value chooses none (the answer is not known yet); an option or the whole control can be disabled.
+export function Segmented<T extends string>({ value, onChange, options, label, disabled = false }: {
+  value: T | null; onChange: (value: T) => void; options: readonly { value: T; label: string; disabled?: boolean }[]; label: string; disabled?: boolean;
 }) {
   return (
-    <SegmentedControl<T> value={value} onValueChange={(next) => onChange(next as T)} aria-label={label} className="segmented">
+    <SegmentedControl<T> value={value} onValueChange={(next) => next !== null && onChange(next as T)} aria-label={label} disabled={disabled} className="segmented">
       {options.map((o) => (
-        <SegmentedControlItem key={o.value} value={o.value} className="segmented-item">
+        <SegmentedControlItem key={o.value} value={o.value} disabled={o.disabled} className="segmented-item" data-value={o.value}>
           {o.label}
         </SegmentedControlItem>
       ))}

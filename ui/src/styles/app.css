@@ -5,6 +5,8 @@
 @import "./ui.css";
 @import "./shell.css";
 @import "./inbox.css";
+@import "./sheet.css";
+@import "./prefs.css";
 
 /* Geist draws Latin letters and every digit; IBM Plex Sans Arabic draws Arabic letters only (unhinted, see
    scripts/unhint_fonts.py). Both are self-hosted; their licences sit beside the files in src/fonts. */

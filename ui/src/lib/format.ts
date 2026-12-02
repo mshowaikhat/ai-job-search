@@ -35,6 +35,11 @@ export function formatList(items: readonly string[], lang: Lang): string {
   return new Intl.ListFormat(LOCALE[lang], { type: "conjunction", style: "long" }).format(items);
 }
 
+// "sales or marketing", "sales, marketing or media": any one of a list, as the language joins it.
+export function formatChoices(items: readonly string[], lang: Lang): string {
+  return new Intl.ListFormat(LOCALE[lang], { type: "disjunction", style: "long" }).format(items);
+}
+
 // "1 December": a day with its month in full, for a fact read on its own line.
 export function formatLongDate(date: Date, lang: Lang, now: Date = new Date()): string {
   return new Intl.DateTimeFormat(LOCALE[lang], {

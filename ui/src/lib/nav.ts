@@ -37,6 +37,18 @@ export function usePath(): string {
   );
 }
 
+// One value of the address's query (`?job=...`), kept in step with moves the same way the path is.
+export function useParam(name: string): string | null {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => new URLSearchParams(location.search).get(name),
+    () => null,
+  );
+}
+
 // For an <a href>: a plain left click moves inside the app; anything else (a new tab, a middle click) is the browser's.
 export function onLinkClick(to: string) {
   return (event: MouseEvent<HTMLAnchorElement>) => {
