@@ -590,6 +590,13 @@ Write the profile as drafts under `profile/drafts/`, one full file per profile f
 
 **For Path A**, the seven skill files already have their drafts from Step A7; check each before writing and skip a file whose content is no longer placeholder text.
 
+**Say what is coming, then report each file.** Writing the drafts takes a few minutes with nothing else on screen, and a silent wait looks like a hang. So:
+
+1. **Before the first draft**, send one short message, in the user's language, with nothing else in it: what you are about to write, how many files, and roughly how long. Count only the files you will write. For example:
+   > Now I'll write your profile from your answers: 9 files, about 3 to 5 minutes. I'll tell you as each one is done.
+2. **Write the drafts one at a time**, in this step's order, one file per write. After each one, send one line naming it in plain words, with the count: "Done: your candidate profile (2 of 9)." Name each file by what it is for the user (your main settings, your candidate profile, how you work, how jobs are judged, your CV templates, your cover letter template, interview stories, your example CV, the search words for /scrape), never by its path. Do not batch several files into one silent stretch, and do not add anything else to these lines.
+3. **When the last draft is written**, say that you are saving them into place, then run setup_apply.ts (item 10).
+
 ### 1. Update `CLAUDE.md`
 Replace all `[PLACEHOLDER]` tokens with the user's actual information. Keep the structure, workflow, and verification checklist intact. Under Target Sectors, list the followed companies; under Deal-breakers, what the user ruled out.
 
