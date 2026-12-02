@@ -63,6 +63,19 @@ export function Tracker({ status }: { status: Status | null }) {
     if (first !== sel.key) setSel((s) => ({ key: first, view: s.view + 1, from: 0 }));
   }, [tracker.data, item, order, sel.key]);
 
+  // Saving a first job from the empty Tracker swaps the whole screen for the list and its pane. Focus, lost with the
+  // Save button, goes to the open row instead of the page.
+  const wasEmpty = useRef(false);
+  useEffect(() => {
+    if (tracker.data && list.length === 0) {
+      wasEmpty.current = true;
+      return;
+    }
+    if (!wasEmpty.current || !item) return;
+    wasEmpty.current = false;
+    if (document.activeElement === document.body) rowOf(item.key)?.querySelector<HTMLElement>(".row-btn")?.focus();
+  }, [tracker.data, list.length, item]);
+
   // A job opened by a click or an arrow key is brought fully into view, clear of the pinned group.
   const pick = useCallback(
     (key: string) => {

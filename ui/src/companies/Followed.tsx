@@ -62,6 +62,8 @@ function Add({ onFollow, field }: { onFollow: (query: string) => Promise<unknown
     try {
       await onFollow(query);
       setText("");
+      // The button goes disabled with the field empty: focus goes back to the field, never to the page.
+      field.current?.focus();
     } catch (err) {
       setFailure(err instanceof ApiError && err.code === "bad_files" ? "files" : err instanceof ApiError && err.code === "offline" ? "offline" : "stopped");
     } finally {

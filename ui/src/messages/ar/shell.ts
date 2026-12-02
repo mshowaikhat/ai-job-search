@@ -83,6 +83,7 @@ export const shell: Record<keyof typeof en, string> = {
   "common.close": "إغلاق",
   "common.retry": "حاول مرة أخرى",
   "common.more": "إجراءات أخرى",
+  "common.forItem": "{action}: {title}",
   "error.offline.title": "تعذّر الوصول إلى التطبيق",
   "error.offline.body": "ربما أُغلقت نافذة التطبيق. شغّل التطبيق من جديد ثم حاول مرة أخرى.",
   "error.files.title": "تعذّرت قراءة أحد ملفات الإعدادات",

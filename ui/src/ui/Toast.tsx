@@ -165,6 +165,14 @@ type Asked = { kind: "asking" } | { kind: "typing" } | { kind: "noted"; label: s
 function Ask({ ask, state, onState }: { ask: ToastAsk; state: Asked; onState: (s: Asked) => void }) {
   const otherRef = useRef<HTMLButtonElement>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
+  const groupRef = useRef<HTMLSpanElement>(null);
+  // Answered: the pressed choice or the field is hidden, so focus moves on to the toast's first action (Undo) rather
+  // than falling to the page.
+  const noted = (label: string) => {
+    const hadFocus = groupRef.current?.contains(document.activeElement) ?? false;
+    onState({ kind: "noted", label });
+    if (hadFocus) requestAnimationFrame(() => groupRef.current?.closest(".toast")?.querySelector<HTMLElement>(".toast-action")?.focus());
+  };
   useEffect(() => {
     if (state.kind === "typing") fieldRef.current?.focus();
   }, [state.kind]);
@@ -189,13 +197,13 @@ function Ask({ ask, state, onState }: { ask: ToastAsk; state: Asked; onState: (s
       const text = e.currentTarget.value.trim();
       if (!text) return back(true);
       settled.current = true;
-      onState({ kind: "noted", label: ask.other!.quote(text) });
+      noted(ask.other!.quote(text));
       ask.other!.onSave(text);
     }
   };
   const off = (kind: Asked["kind"]) => (state.kind === kind ? undefined : "");
   return (
-    <span className="toast-ask" role="group" aria-label={ask.name}>
+    <span ref={groupRef} className="toast-ask" role="group" aria-label={ask.name}>
       <span className="toast-ask-layer" data-off={off("asking")}>
         <span className="toast-why" aria-hidden="true">
           {ask.label}
@@ -206,7 +214,7 @@ function Ask({ ask, state, onState }: { ask: ToastAsk; state: Asked; onState: (s
             type="button"
             className="toast-choice"
             onClick={() => {
-              onState({ kind: "noted", label: c.label });
+              noted(c.label);
               c.onAction();
             }}
           >

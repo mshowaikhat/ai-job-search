@@ -223,10 +223,10 @@ function PauseUntil({ now, onPick }: { now: Date; onPick: (day: string) => void 
   const { t } = useLang();
   return (
     <DatePicker value={null} min={firstPauseEnd(now)} onValueChange={(day) => typeof day === "string" && onPick(day)} {...useCalendarLocale()}>
-      <DatePickerTrigger className="link" data-action="pause">
+      <DatePickerTrigger className="link" data-action="pause" aria-label={t("settings.pause.action")}>
         {t("settings.pause.action")}
       </DatePickerTrigger>
-      <DatePickerContent className="calendar pause" aria-label={t("settings.pause.title")} side="bottom" align="start" sideOffset={6} collisionPadding={12} finalFocus="none">
+      <DatePickerContent className="calendar pause" aria-label={t("settings.pause.title")} side="bottom" align="start" sideOffset={6} collisionPadding={12}>
         <p className="pause-lead">{t("settings.pause.title")}</p>
         <div className="pause-presets">
           {PAUSES.map((p) => (
@@ -415,8 +415,8 @@ function LookRows() {
             void langRun(done);
           }}
           options={[
-            { value: "en", label: "English" },
-            { value: "ar", label: "العربية" },
+            { value: "en", label: "English", lang: "en" },
+            { value: "ar", label: "العربية", lang: "ar" },
           ]}
         />
       </Row>

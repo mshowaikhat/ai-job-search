@@ -78,7 +78,7 @@ export function Empty({ status }: { status: Status | null }) {
                     <FitMark fit={job.score.fit} />
                   </span>
                 )}
-                <Button size="sm" icon="bookmark-simple" onClick={() => void save(job)} data-action="save">
+                <Button size="sm" icon="bookmark-simple" onClick={() => void save(job)} aria-label={t("common.forItem", { action: t("action.save"), title: job.title })} data-action="save">
                   {t("action.save")}
                 </Button>
               </li>

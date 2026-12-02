@@ -1,5 +1,5 @@
 // Lists a person edits in place: a few fixed choices of which any number can be on, and words they add and remove.
-import { useId, useState, type KeyboardEvent } from "react";
+import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { Icon } from "./Icon.tsx";
 
 // Several choices side by side, any number of them on. Each is a button that says whether it is on, with a box that
@@ -43,10 +43,13 @@ export function Words({ label, value, onAdd, onRemove, placeholder, addLabel, re
 }) {
   const id = useId();
   const [draft, setDraft] = useState("");
+  const field = useRef<HTMLInputElement>(null);
   const add = () => {
     const word = draft.trim();
     if (!word) return;
     setDraft("");
+    // The button goes disabled with the field empty: focus goes back to the field, never to the page.
+    field.current?.focus();
     if (!value.some((v) => v.toLowerCase() === word.toLowerCase())) onAdd(word);
   };
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -69,7 +72,7 @@ export function Words({ label, value, onAdd, onRemove, placeholder, addLabel, re
         </ul>
       )}
       <div className="word-add">
-        <input id={id} className="input" dir="auto" value={draft} placeholder={placeholder} aria-label={placeholder} onChange={(e) => setDraft(e.target.value)} onKeyDown={onKey} enterKeyHint="done" />
+        <input ref={field} id={id} className="input" dir="auto" value={draft} placeholder={placeholder} aria-label={placeholder} onChange={(e) => setDraft(e.target.value)} onKeyDown={onKey} enterKeyHint="done" />
         <button type="button" className="icon-btn" aria-label={addLabel} disabled={draft.trim() === ""} onClick={add}>
           <Icon name="plus" size={16} />
         </button>

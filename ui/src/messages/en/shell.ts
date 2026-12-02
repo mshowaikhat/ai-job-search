@@ -82,6 +82,8 @@ export const shell = {
   "common.close": "Close",
   "common.retry": "Try again",
   "common.more": "More actions",
+  // The accessible name of a row's button: its word, then the row it acts on, so ten "Not for me" buttons differ.
+  "common.forItem": "{action}: {title}",
   "error.offline.title": "Can't reach the app",
   "error.offline.body": "The app's window may have been closed. Start the app again, then try again.",
   "error.files.title": "A settings file can't be read",

@@ -19,12 +19,12 @@ export function Switch({ checked, onChange, id, label, labelledBy, disabled = fa
 // A few choices side by side, one chosen. The chosen one is a raised chip; nothing slides, so it never looks half set.
 // A null value chooses none (the answer is not known yet); an option or the whole control can be disabled.
 export function Segmented<T extends string>({ value, onChange, options, label, disabled = false }: {
-  value: T | null; onChange: (value: T) => void; options: readonly { value: T; label: string; disabled?: boolean }[]; label: string; disabled?: boolean;
+  value: T | null; onChange: (value: T) => void; options: readonly { value: T; label: string; disabled?: boolean; lang?: string }[]; label: string; disabled?: boolean;
 }) {
   return (
     <SegmentedControl<T> value={value} onValueChange={(next) => next !== null && onChange(next as T)} aria-label={label} disabled={disabled} className="segmented">
       {options.map((o) => (
-        <SegmentedControlItem key={o.value} value={o.value} disabled={o.disabled} className="segmented-item" data-value={o.value}>
+        <SegmentedControlItem key={o.value} value={o.value} disabled={o.disabled} className="segmented-item" data-value={o.value} lang={o.lang}>
           {o.label}
         </SegmentedControlItem>
       ))}
@@ -58,7 +58,8 @@ export function Modal({ open, onOpenChange, title, closeLabel, children }: {
   return (
     <Dialog open={open} onOpenChange={(next: boolean) => onOpenChange(next)}>
       <DialogBackdrop className="dialog-backdrop" />
-      <DialogContent className="dialog">
+      {/* Focus starts in the dialog's field, so a person can type at once; the Close button is one Tab back. */}
+      <DialogContent className="dialog" initialFocus="input">
         <div className="dialog-head">
           <DialogTitle className="dialog-title">{title}</DialogTitle>
           <DialogClose aria-label={closeLabel} className="icon-btn">

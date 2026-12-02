@@ -105,10 +105,13 @@ function History({ item, onNote }: { item: Tracked; onNote: (note: TrackerNote) 
   const { t, lang } = words;
   const now = useNow();
   const [text, setText] = useState("");
+  const field = useRef<HTMLInputElement>(null);
   const add = () => {
     if (!text.trim()) return;
     onNote({ kind: "note", text: text.trim() });
     setText("");
+    // The button goes disabled with the field empty: focus goes back to the field, never to the page.
+    field.current?.focus();
   };
   return (
     <section className="history" aria-labelledby="history-title">
@@ -122,7 +125,7 @@ function History({ item, onNote }: { item: Tracked; onNote: (note: TrackerNote) 
           add();
         }}
       >
-        <input className="input" value={text} maxLength={300} placeholder={t("tracker.note.placeholder")} aria-label={t("tracker.note.label")} onChange={(e) => setText(e.target.value)} />
+        <input ref={field} className="input" value={text} maxLength={300} placeholder={t("tracker.note.placeholder")} aria-label={t("tracker.note.label")} onChange={(e) => setText(e.target.value)} />
         <Button onClick={add} disabled={!text.trim()} data-action="add-note">
           {t("tracker.note.add")}
         </Button>

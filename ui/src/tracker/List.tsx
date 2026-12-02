@@ -74,7 +74,7 @@ function Row({ item, index, selected, isNew, handlers }: { item: Tracked; index:
       </button>
       <div className="row-actions">
         <ActionMenu label={t("action.menu", { title: titleOf(item) })} actions={handlers.menuFor(item)} />
-        {removable(item) && <IconButton icon="x" label={t("tracker.do.removeLong")} tip="top" onClick={() => handlers.onRemove(item)} data-action="remove" />}
+        {removable(item) && <IconButton icon="x" label={t("tracker.do.removeLong")} name={t("common.forItem", { action: t("tracker.do.removeLong"), title: titleOf(item) })} tip="top" onClick={() => handlers.onRemove(item)} data-action="remove" />}
       </div>
     </li>
   );
@@ -121,7 +121,7 @@ export function List({ list, selected, endedOpen, onToggleEnded, handlers, scrol
           <p>{count("tracker.head.total", list.length)}</p>
         </div>
       </header>
-      <Scroll ref={scroller} data-first={first ? "" : undefined} aria-label={t("tracker.list.label")}>
+      <Scroll ref={scroller} data-first={first ? "" : undefined}>
         {open.map(({ stage, items }) => (
           <section key={stage} className="stage" data-stage={stage}>
             <h3 className="sect" data-glide={`stage-${stage}`}>

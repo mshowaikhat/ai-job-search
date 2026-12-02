@@ -56,12 +56,13 @@ export function Tip({ label, side = "bottom", children }: { label: string; side?
   );
 }
 
-type IconButtonProps = Native & { onClick: () => void; icon: IconName; label: string; size?: number; tip?: "top" | "bottom" | false };
+type IconButtonProps = Native & { onClick: () => void; icon: IconName; label: string; name?: string; size?: number; tip?: "top" | "bottom" | false };
 
-// An icon alone: `label` names it for screen readers and shows as a tip on hover and focus.
-export function IconButton({ onClick, icon, label, size = 18, tip = "bottom", className = "", ...rest }: IconButtonProps) {
+// An icon alone: `label` names it for screen readers and shows as a tip on hover and focus. `name`, on a row's
+// button, is the fuller name a screen reader hears (`label`, then the row: common.forItem).
+export function IconButton({ onClick, icon, label, name, size = 18, tip = "bottom", className = "", ...rest }: IconButtonProps) {
   const button = (
-    <button type="button" {...rest} aria-label={label} className={`icon-btn ${className}`} onClick={onClick}>
+    <button type="button" {...rest} aria-label={name ?? label} className={`icon-btn ${className}`} onClick={onClick}>
       <Icon name={icon} size={size} />
     </button>
   );

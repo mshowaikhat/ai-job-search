@@ -134,9 +134,9 @@ function Row({ job, index, selected, isNew, queue, run, handlers }: {
       <div className="row-actions">
         <ActionMenu label={t("action.menu", { title: job.title })} actions={handlers.menuFor(job)} />
         {isRemoved(job) ? (
-          <IconButton icon="arrow-u-up-left" label={t("action.bringBack")} tip="top" onClick={() => handlers.onBringBack(job)} data-action="bring-back" />
+          <IconButton icon="arrow-u-up-left" label={t("action.bringBack")} name={t("common.forItem", { action: t("action.bringBack"), title: job.title })} tip="top" onClick={() => handlers.onBringBack(job)} data-action="bring-back" />
         ) : (
-          <IconButton icon="x" label={t("row.notForMe")} tip="top" onClick={() => handlers.onRemove(job)} data-action="not-for-me" />
+          <IconButton icon="x" label={t("row.notForMe")} name={t("common.forItem", { action: t("row.notForMe"), title: job.title })} tip="top" onClick={() => handlers.onRemove(job)} data-action="not-for-me" />
         )}
       </div>
     </li>
@@ -279,7 +279,7 @@ export function List({ groups, all, selected, query, onQuery, programs, open, on
       <header className="list-head">
         <div className="list-count">
           <h2>{unread ? count("inbox.head.new", unread) : t("inbox.head.allRead")}</h2>
-          <p>{programs.only ? count(`inbox.only.${programs.only}`, found) : searching ? count("inbox.head.found", found) : count("inbox.head.matches", all.main.length)}</p>
+          <p role="status">{programs.only ? count(`inbox.only.${programs.only}`, found) : searching ? count("inbox.head.found", found) : count("inbox.head.matches", all.main.length)}</p>
         </div>
         <div className="list-find">
         <div className="search">
@@ -299,7 +299,7 @@ export function List({ groups, all, selected, query, onQuery, programs, open, on
         </div>
         {note}
       </header>
-      <Scroll ref={scroller} data-first={first ? "" : undefined} aria-label={t("inbox.list.label")}>
+      <Scroll ref={scroller} data-first={first ? "" : undefined}>
         {empty}
         {today.length > 0 && (
           <>

@@ -13,7 +13,6 @@ export const inbox: Record<keyof typeof en, string> = {
   "inbox.sect.earlier": "وُجدت سابقًا",
   "inbox.group.lower": "تطابق أقل",
   "inbox.group.aside": "مستبعدة",
-  "inbox.list.label": "الوظائف",
   "inbox.programs": "البرامج",
   "inbox.programs.show": "اعرض البرامج فقط",
   "inbox.programs.clear": "اعرض كل الوظائف",
