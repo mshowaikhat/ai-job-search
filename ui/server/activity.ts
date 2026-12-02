@@ -25,8 +25,12 @@ export type Activity =
   | { phase: "reading"; done: number; of: number; fetched: number }
   // `stopping` once the user asked it to stop: it ends after the batch in flight.
   | { phase: "scoring"; done: number; of: number; scored: number; stopping: boolean }
-  // `remaining` jobs stay queued for a score, `waitingText` still wait for their posting text.
-  | ({ phase: "done"; remaining: number; waitingText: number } & Ending);
+  // `remaining` jobs stay queued for a score, `waitingText` still wait for their posting text. `landed` is where the
+  // `found` jobs are now: in the person's list, among the lower matches, set aside, or not listed at all (merged into a
+  // job already listed, or left out by a hard filter).
+  | ({ phase: "done"; remaining: number; waitingText: number; landed: Landed } & Ending);
+
+export type Landed = { main: number; lower: number; setAside: number; notListed: number };
 
 const isCompany = (source: string) => source.startsWith("company:");
 
@@ -52,7 +56,8 @@ export const foundBy = (refresh: RefreshRun): number =>
 export function activityOf(
   stage: Stage,
   { refresh, texts, scoring, ending, queue }: {
-    refresh: RefreshRun | null; texts: TextRun | null; scoring: ScoringRun | null; ending: Ending | null; queue: () => { remaining: number; waitingText: number };
+    refresh: RefreshRun | null; texts: TextRun | null; scoring: ScoringRun | null; ending: Ending | null;
+    queue: () => { remaining: number; waitingText: number; landed: Landed };
   },
 ): Activity {
   switch (stage) {

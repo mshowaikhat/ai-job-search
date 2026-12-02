@@ -259,6 +259,8 @@ export function Inbox({ status }: { status: Status | null }) {
   const total = all.main.length + all.lower.length + all.setAside.length;
   const looking = status ? status.activity.phase === "checking" || status.activity.phase === "reading" : false;
   const noSources = status ? status.followedCompanies === 0 && !status.linkedin : false;
+  // Where "Find new jobs" looks, as the person set it up: LinkedIn only when it is on.
+  const looksAt = !status || (status.linkedin && status.followedCompanies > 0) ? "both" : status.linkedin ? "linkedin" : "companies";
 
   // Nothing to list at all: say why, and offer the step that fills the list.
   if (total === 0) {
@@ -274,7 +276,7 @@ export function Inbox({ status }: { status: Status | null }) {
               </Button>
             </State>
           ) : (
-            <State title={t(status?.lastRun ? "empty.done.title" : "empty.first.title")} body={t(status?.lastRun ? "empty.done.body" : "empty.first.body")}>
+            <State title={t(status?.lastRun ? "empty.done.title" : "empty.first.title")} body={t(status?.lastRun ? "empty.done.body" : `empty.first.body.${looksAt}`)}>
               <Button variant="primary" icon="arrows-clockwise" onClick={() => void find()}>
                 {t("find.action")}
               </Button>

@@ -8,8 +8,11 @@ import type { MessageKey } from "../messages/index.ts";
 export type Words = { lang: Lang; t: (key: MessageKey, vars?: Vars) => string; count: (key: MessageKey, n: number, vars?: Vars) => string };
 // `text` is the line, `detail` a count that follows it, `busy` whether work is going on. `cause` is what the AI's own
 // program said when it failed for a reason the app has no words for, as it was written. `stop` is set while scoring
-// runs: it can be stopped, or is stopping after the batch in flight.
-export type FindView = { text: string; detail?: string; cause?: string; tone: "plain" | "error"; busy: boolean; stop?: "ready" | "stopping" };
+// runs: it can be stopped, or is stopping after the batch in flight. `more` is a quiet fact for whoever asks (the
+// tooltip): where the new jobs that did not reach the person's list went.
+export type FindView = {
+  text: string; detail?: string; cause?: string; more?: string; tone: "plain" | "error"; busy: boolean; stop?: "ready" | "stopping";
+};
 
 // How long the bar keeps saying how the last look ended before it goes back to "Last looked ...".
 export const ENDED_SHOWN_MS = 2 * 60_000;
@@ -69,7 +72,17 @@ export function findView(status: Status, now: Date, words: Words, reachable = tr
         return { text: t(a.error === "every source failed" ? "find.stop.sources" : "find.stop.start"), tone: "error", busy: false };
       }
       if (a.stopped) return { text: count("find.done.stopped", a.scored), detail: a.remaining > 0 ? count("find.left", a.remaining) : undefined, tone: "plain", busy: false };
-      if (a.found > 0) return { text: count("find.done.found", a.found), detail: a.scored > 0 ? count("find.done.scored", a.scored) : undefined, tone: "plain", busy: false };
+      if (a.found > 0) {
+        // Only the jobs that reached the person's list are news; the rest are a quiet fact.
+        const { main, lower, setAside, notListed } = a.landed;
+        const rest = [count("find.others.lower", lower), count("find.others.aside", setAside), count("find.others.unlisted", notListed)].filter((_, i) => [lower, setAside, notListed][i]! > 0);
+        return {
+          text: main > 0 ? count("find.done.forYou", main) : t("find.done.noneForYou"),
+          ...(a.scored > 0 && { detail: count("find.done.scored", a.scored) }),
+          ...(rest.length > 0 && { more: t("find.others", { list: formatList(rest, lang) }) }),
+          tone: "plain", busy: false,
+        };
+      }
       if (a.scored > 0) return { text: count("find.done.scoredOnly", a.scored), tone: "plain", busy: false };
       return { text: t("find.done.none"), tone: "plain", busy: false };
     }

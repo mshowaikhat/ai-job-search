@@ -787,6 +787,24 @@ test("Suggest companies answers at once as a task, finishes by event, and a seco
   expect((await app.request("/api/tasks", { method: "POST", body: JSON.stringify({ kind: "dance" }) })).status).toBe(400);
 });
 
+test("a check's ending says where the jobs it found went, not only how many it found", async () => {
+  const { ws } = setup({ scoring: { ...CHOICE, auto: false }, prefs: { roles: ["Data Analyst"], excludeTitleTerms: ["Intern"] } });
+  // One job for the person, one off-target title, and one a hard filter leaves out of the list.
+  const board: Source = {
+    name: "company:Example Co",
+    run: async () => ({ kind: "ok", postings: [withText(31), { ...withText(32), title: "Pastry Chef" }, { ...withText(33), title: "Data Analyst Intern" }] }),
+  };
+  const api = createApi(ws, { ...fakeDeps(() => [board]), texts: () => async () => ({ kind: "ok", text: TEXT, via: "detail" }) });
+  cleanups.push(() => api.close());
+  const app = createApp({ api: api.routes });
+  await events(app, (e) => e.type === "activity" && e.activity.phase === "done", () => app.request("/api/refresh", { method: "POST" }));
+  const status = (await (await app.request("/api/status")).json()) as Status;
+  expect(status.activity).toMatchObject({ phase: "done", found: 3 });
+  const landed = status.activity.phase === "done" ? status.activity.landed : null;
+  expect(landed?.main).toBe(1);
+  expect(landed!.lower + landed!.setAside + landed!.notListed).toBe(2);
+});
+
 test("a check with scoring.auto off goes checking, reading postings, done, and its progress counts searches", async () => {
   const { ws } = setup({ scoring: { ...CHOICE, auto: false } });
   const sweep: Source = {
@@ -814,7 +832,8 @@ test("a check with scoring.auto off goes checking, reading postings, done, and i
   const checking = phases.filter((a) => a.phase === "checking");
   expect(checking[0]).toMatchObject({ portals: ["linkedin-search"], companies: { done: 0, of: 1 }, searches: { done: 0, of: 4 } });
   expect(checking.map((a) => a.phase === "checking" && a.searches.done)).toEqual(expect.arrayContaining([1, 2, 3, 4]));
-  expect(phases.at(-1)).toMatchObject({ phase: "done", ok: true, found: 2, read: 1, scored: 0, remaining: 2, waitingText: 0 });
+  // Both new jobs reached the list.
+  expect(phases.at(-1)).toMatchObject({ phase: "done", ok: true, found: 2, read: 1, scored: 0, remaining: 2, waitingText: 0, landed: { main: 2, lower: 0, setAside: 0, notListed: 0 } });
   const status = (await (await app.request("/api/status")).json()) as Status;
   expect(status.scoring.run).toBeNull();
 });

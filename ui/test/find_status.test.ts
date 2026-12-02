@@ -9,8 +9,9 @@ const NOW = new Date("2026-12-02T12:00:00.000Z");
 const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
 const status = (activity: Activity, lastRun: Status["lastRun"] = { at: ago(2 * 3_600_000), ok: true, okAt: ago(2 * 3_600_000) }) => ({ activity, lastRun }) as Status;
 const en = (activity: Activity, lastRun?: Status["lastRun"]) => findView(status(activity, lastRun), NOW, words("en"));
+const landed = (main = 0, lower = 0, setAside = 0, notListed = 0) => ({ main, lower, setAside, notListed });
 const done = (over: Partial<Extract<Activity, { phase: "done" }>>): Activity => ({
-  phase: "done", at: ago(5000), ok: true, error: null, found: 0, read: 0, scored: 0, problem: null, stopped: false, remaining: 0, waitingText: 0, ...over,
+  phase: "done", at: ago(5000), ok: true, error: null, found: 0, read: 0, scored: 0, problem: null, stopped: false, remaining: 0, waitingText: 0, landed: landed(), ...over,
 });
 
 describe("idle", () => {
@@ -60,9 +61,14 @@ describe("while it runs", () => {
 });
 
 describe("how it ended", () => {
-  test("says what was found and scored", () => {
-    expect(en(done({ found: 12, scored: 20 }))).toMatchObject({ text: "Done. 12 new jobs", detail: "20 scored", busy: false });
-    expect(en(done({ found: 1 })).text).toBe("Done. 1 new job");
+  test("says how many new jobs reached the person's list, and keeps the rest as a quiet fact", () => {
+    expect(en(done({ found: 12, scored: 20, landed: landed(12) }))).toEqual({ text: "Done. 12 new jobs for you", detail: "20 scored", tone: "plain", busy: false });
+    expect(en(done({ found: 1, landed: landed(1) })).text).toBe("Done. 1 new job for you");
+    // The look that found 17 jobs, none of which reached the list.
+    expect(en(done({ found: 17, landed: landed(0, 1, 10, 6) }))).toEqual({
+      text: "Done. Nothing new for you", more: "Also found: 1 lower match, 10 set aside and 6 not listed", tone: "plain", busy: false,
+    });
+    expect(en(done({ found: 5, landed: landed(2, 0, 3) }))).toMatchObject({ text: "Done. 2 new jobs for you", more: "Also found: 3 set aside" });
     expect(en(done({})).text).toBe("Done. No new jobs");
     expect(en(done({ scored: 1 })).text).toBe("Done. 1 job scored");
   });
@@ -90,8 +96,9 @@ describe("how it ended", () => {
 
 test("Arabic counts take their own forms and Western digits", () => {
   const ar = (activity: Activity) => findView(status(activity), NOW, words("ar"));
-  expect(ar(done({ found: 2 })).text).toBe("انتهى البحث. وظيفتان جديدتان");
-  expect(ar(done({ found: 5 })).text).toBe("انتهى البحث. 5 وظائف جديدة");
+  expect(ar(done({ found: 2, landed: landed(2) })).text).toBe("انتهى البحث. وظيفتان جديدتان لك");
+  expect(ar(done({ found: 5, landed: landed(5) })).text).toBe("انتهى البحث. 5 وظائف جديدة لك");
+  expect(ar(done({ found: 5, landed: landed(0, 0, 5) })).text).toBe("انتهى البحث. لا جديد لك");
   expect(ar({ phase: "reading", done: 12, of: 40, fetched: 10 }).text).toBe("جارٍ قراءة الإعلانات، 12 من 40");
 });
 

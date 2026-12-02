@@ -154,7 +154,9 @@ export const inbox: Record<keyof typeof en, string> = {
   "reason.job_type": "نوع الوظيفة لا يناسبني",
 
   "empty.first.title": "لا وظائف بعد",
-  "empty.first.body": "«ابحث عن وظائف جديدة» ينظر في LinkedIn والشركات التي تتابعها، ثم يعرض هنا ما يناسبك.",
+  "empty.first.body.both": "«ابحث عن وظائف جديدة» ينظر في LinkedIn والشركات التي تتابعها، ثم يعرض هنا ما يناسبك.",
+  "empty.first.body.linkedin": "«ابحث عن وظائف جديدة» ينظر في LinkedIn، ثم يعرض هنا ما يناسبك.",
+  "empty.first.body.companies": "«ابحث عن وظائف جديدة» ينظر في الشركات التي تتابعها، ثم يعرض هنا ما يناسبك.",
   "empty.noSources.title": "لا مكان للبحث بعد",
   "empty.noSources.body": "تابع شركة أو فعّل LinkedIn ليجد التطبيق مكانًا يبحث فيه.",
   "empty.noSources.action": "أضف شركة",

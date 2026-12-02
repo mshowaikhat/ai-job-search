@@ -17,7 +17,7 @@ import {
 import { nameFromLink, type Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
 import { nextStep, type DiscoverStart, type Discovery } from "./discover/discover.ts";
-import { activityOf, foundBy, type Activity, type Ending, type Stage } from "./activity.ts";
+import { activityOf, foundBy, type Activity, type Ending, type Landed, type Stage } from "./activity.ts";
 import { followedViews, type FollowedView } from "./health.ts";
 import { learn } from "./learn.ts";
 import { liveProposer, NUDGE_AFTER, parseMatch, parsePhrase, phraseOf, RULE_STATES, type Proposer, type Rule, type RuleState } from "./less.ts";
@@ -423,12 +423,22 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // the one going has done so far.
   let stage: Stage = "idle";
   let ending: Ending | null = null;
-  let cycle = { found: 0, read: 0 };
+  // `since` is when the check began: a job first seen since then is one it found.
+  let cycle = { found: 0, read: 0, since: "" };
   let texts: TextRun | null = null;
   const activity = (): Activity =>
     activityOf(stage, {
-      refresh, texts, scoring, ending, queue: () => ({ remaining: scoringQueue(db()).length, waitingText: waitingForText(db()).length }),
+      refresh, texts, scoring, ending,
+      queue: () => ({ remaining: scoringQueue(db()).length, waitingText: waitingForText(db()).length, landed: landed(ending?.found ?? 0) }),
     });
+  // Where the jobs the last check found are now.
+  const landed = (found: number): Landed => {
+    if (found === 0) return { main: 0, lower: 0, setAside: 0, notListed: 0 };
+    const groups = inboxGroups(judged());
+    const mine = (list: readonly { firstSeen: string }[]) => list.filter((j) => j.firstSeen >= cycle.since).length;
+    const at = { main: mine(groups.main), lower: mine(groups.lower), setAside: mine(groups.setAside) };
+    return { ...at, notListed: Math.max(0, found - at.main - at.lower - at.setAside) };
+  };
   const publishActivity = () => publish({ type: "activity", activity: activity() });
   const setStage = (next: Stage) => {
     stage = next;
@@ -485,7 +495,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const states = Object.fromEntries((ids ?? []).map((id) => [id, "queued" as const]));
     updateScoring({ id: ++scorings, startedAt: new Date().toISOString(), jobs, read: 0, scored: 0, failed: 0, states, remaining: queued, stopping: false, finished: null });
     if (stage !== "checking" && stage !== "reading") {
-      if (stage !== "scoring") cycle = { found: 0, read: 0 };
+      if (stage !== "scoring") cycle = { found: 0, read: 0, since: new Date().toISOString() };
       setStage("scoring");
     }
     const started = scoring!;
@@ -534,7 +544,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   function startRefresh(only?: string, lang: Lang = "en", days?: DaysOverride): RefreshRun {
     if (refresh && !refresh.finished) return refresh;
     const base = { id: ++runs, startedAt: new Date().toISOString() };
-    cycle = { found: 0, read: 0 };
+    cycle = { found: 0, read: 0, since: base.startedAt };
     let plan: Planned;
     try {
       plan = deps.plan(ws, only);
