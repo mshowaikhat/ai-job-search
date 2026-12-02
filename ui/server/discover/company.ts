@@ -2,6 +2,7 @@
 // first time and remembers that in the DB; every refresh reads it that way,
 // and a refresh that needs attention runs discovery again from the start URL.
 import type { Company } from "../companies.ts";
+import { linkedinCompanyLists } from "../linkedin.ts";
 import { getCompanySource, setCompanySource, type CompanySource, type JobInput, type Store } from "../db/index.ts";
 import { jobAnchors } from "../fetch/detect.ts";
 import type { Outcome, RobotsOverride } from "../fetch/ladder.ts";
@@ -16,6 +17,8 @@ export type CompanyDeps = {
   readReader(method: Extract<SourceMethod, { kind: "reader" }>, window: Window): Promise<SourceResult>;
   // Renders a job list page through the ladder.
   readList(url: string, robotsOverride: RobotsOverride | null): Promise<Outcome>;
+  // The user's LinkedIn places: a company's LinkedIn jobs list is read in each of them, not worldwide.
+  places?: readonly string[];
 };
 
 export const sourceName = (company: string) => `company:${company}`;
@@ -83,8 +86,17 @@ export function followedSource(store: Store, company: Pick<Company, "name" | "ca
         if (result.postings.length === 0 && result.warnings?.length) return { kind: "error", message: result.warnings.join("; ") };
         return { ...result, postings: result.postings.map((p) => ({ ...p, source: name, company: company.name })) };
       }
-      case "list":
-        return listPostings(name, company.name, await deps.readList(method.url, company.robotsOverride));
+      case "list": {
+        const lists = linkedinCompanyLists(method.url, deps.places ?? []) ?? [method.url];
+        const results = [];
+        for (const url of lists) results.push(listPostings(name, company.name, await deps.readList(url, company.robotsOverride)));
+        const ok = results.filter((r): r is Extract<SourceResult, { kind: "ok" }> => r.kind === "ok");
+        // One place that cannot be read is a warning when another can; with none read, the first one's error.
+        if (ok.length === 0) return results[0]!;
+        const postings = [...new Map(ok.flatMap((r) => r.postings).map((p) => [p.url, p])).values()];
+        const warnings = results.flatMap((r, i) => (r.kind === "error" ? [`${lists[i]}: ${r.message}`] : []));
+        return { kind: "ok", postings, ...(warnings.length ? { warnings } : {}) };
+      }
       case "none":
         return { kind: "error", message: nextStep(company.name, { method, trail }) };
     }

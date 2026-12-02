@@ -6,8 +6,13 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getJob, inboxEntries, open, syncVerdicts, textQueue, upsertJob, type JobInput } from "../server/db/index.ts";
+import { certainKey } from "../server/dedup.ts";
+import type { CompanyDeps } from "../server/discover/company.ts";
+import { followedSource } from "../server/discover/company.ts";
 import { enrichTexts, liveFetcher, type TextTarget } from "../server/enrich.ts";
-import type { Runner } from "../server/fetch/ladder.ts";
+import type { Outcome, Runner } from "../server/fetch/ladder.ts";
+import { linkedinCompanyLists } from "../server/linkedin.ts";
+import { html } from "./fake_web.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
 import { agoDay, normalizeLocation, statedWorkMode, workModeOf } from "../server/text.ts";
 
@@ -96,6 +101,45 @@ test("a LinkedIn page stored whole by an older version is dropped on open and fe
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+const WORLDWIDE = "https://www.linkedin.com/jobs/northwind-cloud-jobs-worldwide?f_C=1000001&position=1&pageNum=0";
+const listOf = (...ids: number[]) =>
+  html(ids.map((id) => `<a href="https://www.linkedin.com/jobs/view/devops-engineer-at-northwind-cloud-${id}?refId=x">DevOps Engineer</a>`).join(""));
+const page = (body: string): Outcome => ({ kind: "ok", rung: "plain", html: body, finalUrl: "https://www.linkedin.com/jobs/search/" });
+
+test("a company's LinkedIn jobs list is read in the user's places, never worldwide (item 7)", async () => {
+  const store = open(":memory:");
+  expect(linkedinCompanyLists(WORLDWIDE, ["Riyadh, Saudi Arabia", "Eastern Province, Saudi Arabia", "Dammam, Saudi Arabia"])).toEqual([
+    "https://www.linkedin.com/jobs/search/?f_C=1000001&location=Riyadh%2C+Saudi+Arabia",
+    "https://www.linkedin.com/jobs/search/?f_C=1000001&location=Eastern+Province%2C+Saudi+Arabia",
+  ]);
+  expect(linkedinCompanyLists(WORLDWIDE, [])).toEqual(["https://www.linkedin.com/jobs/search/?f_C=1000001&location=Saudi+Arabia"]);
+  expect(linkedinCompanyLists("https://jobs.acme.sa/search/?f_C=1", ["Riyadh"])).toBeNull();
+  expect(linkedinCompanyLists("https://www.linkedin.com/company/northwind-cloud", ["Riyadh"])).toBeNull();
+
+  const asked: string[] = [];
+  const pages: Record<string, Outcome> = {
+    "https://www.linkedin.com/jobs/search/?f_C=1000001&location=Riyadh%2C+Saudi+Arabia": page(listOf(4400000021, 4400000022)),
+    "https://www.linkedin.com/jobs/search/?f_C=1000001&location=Jeddah%2C+Saudi+Arabia": page(listOf(4400000022, 4400000023)),
+  };
+  const deps: CompanyDeps = {
+    discover: async () => ({ method: { kind: "list", url: WORLDWIDE, vendor: null }, trail: [] }),
+    readReader: async () => ({ kind: "error", message: "not a reader" }),
+    readList: async (url) => {
+      asked.push(url);
+      return pages[url] ?? { kind: "error", rung: "plain", message: "HTTP 404" };
+    },
+    places: ["Riyadh, Saudi Arabia", "Jeddah, Saudi Arabia", "Dhahran, Saudi Arabia"],
+  };
+  const source = followedSource(store, { name: "Northwind Cloud", careersUrl: "https://www.linkedin.com/company/northwind-cloud", robotsOverride: null }, deps);
+  const result = await source.run({ days: 14 });
+  // The worldwide list is never asked for; a place that cannot be read is a warning, and a job in two places is one.
+  expect(asked.every((url) => !url.includes("worldwide"))).toBe(true);
+  expect(asked).toHaveLength(3);
+  if (result.kind !== "ok") throw new Error(result.message);
+  expect(result.postings.map((p) => certainKey(p)).sort()).toEqual(["linkedin:4400000021", "linkedin:4400000022", "linkedin:4400000023"]);
+  expect(result.warnings).toHaveLength(1);
 });
 
 test("a place reads one way: repeats and a region that only repeats its city are left out", () => {
