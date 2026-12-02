@@ -24,6 +24,8 @@ test("Claude's aliases, named for people, and effort levels come from its help, 
     { id: "fable", name: "Claude Fable", free: false, efforts },
     { id: "opus", name: "Claude Opus", free: false, efforts },
     { id: "sonnet", name: "Claude Sonnet", free: false, efforts },
+    // Not quoted in the help, which gives examples only; Claude Code accepts it.
+    { id: "haiku", name: "Claude Haiku", free: false, efforts },
   ]);
 });
 

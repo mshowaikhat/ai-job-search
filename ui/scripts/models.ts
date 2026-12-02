@@ -31,6 +31,8 @@ export function parseOpencodeModels(text: string): ModelOption[] {
   return models;
 }
 
+const DOCUMENTED_ALIASES = ["haiku"];
+
 // The aliases quoted in --model's description, and the levels in --effort's.
 export function parseClaudeHelp(text: string): ModelOption[] {
   const option = (flag: string) => {
@@ -40,7 +42,10 @@ export function parseClaudeHelp(text: string): ModelOption[] {
     const next = rest.search(/\n {2}-/);
     return (next < 0 ? rest : rest.slice(0, next)).replace(/\s+/g, " ");
   };
-  const aliases = [...option("--model").matchAll(/'([a-z][\w.-]*)'/g)].map((m) => m[1]!);
+  // The help quotes its aliases as examples only ("e.g. 'fable', 'opus', or 'sonnet'"); "haiku" is an alias Claude
+  // Code also accepts (its model-config docs list it), and the cheapest for scoring, so it is offered beside them.
+  const quoted = [...option("--model").matchAll(/'([a-z][\w.-]*)'/g)].map((m) => m[1]!);
+  const aliases = quoted.length ? [...new Set([...quoted, ...DOCUMENTED_ALIASES])] : [];
   const efforts = option("--effort").match(/\(([a-z, ]+)\)/)?.[1]!.split(",").map((e) => e.trim()).filter(Boolean) ?? [];
   return aliases.map((id) => ({ id, name: `Claude ${id.charAt(0).toUpperCase()}${id.slice(1)}`, free: false, efforts }));
 }
