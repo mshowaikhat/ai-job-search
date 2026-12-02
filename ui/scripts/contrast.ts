@@ -33,6 +33,9 @@ export const PAIRS: readonly Pair[] = [
   ...mark("faint", ["card"], ["fill", "card"], ["popover"]),
   ...mark("muted", ["fill", "card"]),
   ...mark("on-primary", ["primary"]),
+  // A control's edge where it is the only cue (a field, a select, an empty checkbox, a switch that is off): against
+  // the surface around it and the fill inside it.
+  ...mark("edge", ...SURFACES, ["fill", "card"], ["fill", "bg"]),
   // The fit marks in their band colour: on a row, a hovered row and the job pane, and on the open (ink) row, where
   // the middle band is dimmed with its word.
   ...["fit-strong", "fit-good", "fit-moderate"].flatMap((fg) => mark(fg, ["card"], ["fill", "card"])),

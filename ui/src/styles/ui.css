@@ -624,7 +624,7 @@
     inline-size: 38px;
     block-size: 22px;
     padding: 2px;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--edge);
     border-radius: var(--radius-full);
     background: var(--fill);
     transition:
@@ -717,7 +717,7 @@
     block-size: var(--control-h);
     padding-block: 0;
     padding-inline: 12px;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--edge);
     border-radius: var(--radius-control);
     outline: none;
     background: transparent;

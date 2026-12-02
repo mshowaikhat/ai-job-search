@@ -54,16 +54,7 @@
   }
 
   .co-add .input {
-    border-color: var(--line);
     background: var(--fill);
-  }
-
-  .co-add .input:hover {
-    border-color: var(--line-strong);
-  }
-
-  .co-add .input:focus-visible {
-    border-color: var(--fg);
   }
 
   /* ---------- Rows: one company each, a hairline between ---------- */

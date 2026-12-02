@@ -111,16 +111,7 @@
   .search .input {
     padding-inline: 34px;
     text-overflow: ellipsis;
-    border-color: var(--line);
     background: var(--fill);
-  }
-
-  .search .input:hover {
-    border-color: var(--line-strong);
-  }
-
-  .search .input:focus-visible {
-    border-color: var(--fg);
   }
 
   .search .input::-webkit-search-cancel-button {

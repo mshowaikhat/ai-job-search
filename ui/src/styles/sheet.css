@@ -309,7 +309,7 @@
     block-size: var(--control-h);
     padding-block: 0;
     padding-inline: 12px 10px;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--edge);
     border-radius: var(--radius-control);
     background: transparent;
     color: var(--fg);
@@ -474,7 +474,7 @@
     place-items: center;
     inline-size: 16px;
     block-size: 16px;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--edge);
     border-radius: var(--radius-small);
     color: transparent;
     transition:
@@ -555,15 +555,6 @@
 
   .word-add .input {
     padding-inline-end: 36px;
-    border-color: var(--line);
-  }
-
-  .word-add .input:hover {
-    border-color: var(--line-strong);
-  }
-
-  .word-add .input:focus-visible {
-    border-color: var(--fg);
   }
 
   .word-add .icon-btn {

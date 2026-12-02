@@ -25,7 +25,7 @@ Every colour, duration and curve is a token. A literal anywhere else fails style
 |---|---|
 | Surfaces | `--bg` (page), `--card` (panels), `--popover` (menus, dialogs) |
 | Text | `--fg`, `--fg-2` (reading text), `--muted` (secondary), `--faint` (icons and marks only, 3:1) |
-| Lines and fills | `--line`, `--line-strong`, `--fill` (hover), `--fill-2` (highlight) |
+| Lines and fills | `--line`, `--line-strong`, `--edge` (a control's boundary, 3:1), `--fill` (hover), `--fill-2` (highlight) |
 | Ink | `--primary` with `--on-primary` (selected row, primary button, toast, tooltip), `--fill-on-primary` |
 | Meaning | `--accent` (unread dot), `--accent-text` (accent as words), `--danger` (errors, always with words), `--fit-strong`, `--fit-good`, `--fit-moderate` (fit marks only; each has an `-on-primary` twin for the selected row) |
 | Type | `--text-label` 12.5, `-meta` 13, `-small` 13.5, `-ui` 14, `-reason` 14.5, `-body` 15, `-prose` 16, `-lead` 17, `-heading` 22, `-head` 30, `-title` 46, `-score` 60; `--track-*` |
