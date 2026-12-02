@@ -12,7 +12,7 @@ import type { MenuAction } from "../ui/Menu.tsx";
 import { State } from "../ui/State.tsx";
 import { toast } from "../ui/Toast.tsx";
 import { List, ListSkeleton } from "./List.tsx";
-import { allJobs, nextAfter, search, sections, without, withSeen } from "./model.ts";
+import { allJobs, isRemoved, nextAfter, removedTo, search, sections, without, withSeen } from "./model.ts";
 import { leaveRow, rowOf } from "./motion.ts";
 import { Pane, PaneSkeleton } from "./Pane.tsx";
 
@@ -100,11 +100,12 @@ export function Inbox({ status }: { status: Status | null }) {
   }, [select, selected, visible]);
 
   // Save and "Not for me": the row leaves, the next job opens, and a toast says where it went, with the way back.
+  // A removed job is not gone: it heads Set aside, where "Bring back" lists it again.
   const moveOut = useCallback(
     async (j: InboxEntry, to: "saved" | "removed") => {
       const next = j.id === selected ? nextAfter(visible.map((v) => v.id), j.id) : selected;
       await leaveRow(rowOf(j.id), to);
-      patchInbox((g) => without(g, j.id));
+      patchInbox((g) => (to === "saved" ? without(g, j.id) : removedTo(g, j.id)));
       if (to === "saved") client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, savedJobs: (s.savedJobs ?? 0) + 1 });
       if (j.id === selected) {
         setFrom(1);
@@ -142,6 +143,31 @@ export function Inbox({ status }: { status: Status | null }) {
       }
     },
     [client, failed, patchInbox, read, selected, t, visible],
+  );
+
+  // "Bring back": a job the user removed is listed as new again, where it was.
+  const bringBack = useCallback(
+    async (j: InboxEntry) => {
+      const put = async (change: Parameters<typeof setJobStatus>[1]) => {
+        await setJobStatus(j.id, change);
+        await client.invalidateQueries({ queryKey: INBOX_KEY });
+      };
+      try {
+        await put({ status: "new" });
+      } catch {
+        return failed();
+      }
+      setFrom(0);
+      setSelected(j.id);
+      requestAnimationFrame(() => rowOf(j.id)?.scrollIntoView({ block: "nearest" }));
+      toast({
+        title: t("toast.broughtBack"),
+        what: j.title,
+        icon: "arrow-u-up-left",
+        actions: [{ label: t("common.undo"), onAction: () => void put({ status: "skipped", reasons: ["other"] }).catch(failed) }],
+      });
+    },
+    [client, failed, t],
   );
 
   const setRead = useCallback(
@@ -188,8 +214,9 @@ export function Inbox({ status }: { status: Status | null }) {
 
   const menuFor = useCallback(
     (j: InboxEntry): MenuAction[] => [
+      ...(isRemoved(j) ? ([{ id: "bring-back", label: t("action.bringBack"), icon: "arrow-u-up-left", onSelect: () => void bringBack(j) }] as MenuAction[]) : []),
       { id: "save", label: t("action.save"), icon: "bookmark-simple", onSelect: () => void moveOut(j, "saved") },
-      { id: "not-for-me", label: t("action.notForMe"), icon: "x", onSelect: () => void moveOut(j, "removed") },
+      ...(isRemoved(j) ? [] : ([{ id: "not-for-me", label: t("action.notForMe"), icon: "x", onSelect: () => void moveOut(j, "removed") }] as MenuAction[])),
       "separator",
       { id: "open", label: t("action.open"), icon: "arrow-square-out", onSelect: () => window.open(j.url, "_blank", "noopener,noreferrer") },
       j.seen
@@ -198,7 +225,7 @@ export function Inbox({ status }: { status: Status | null }) {
       { id: "fewer", label: t("action.fewer"), icon: "sliders-horizontal", onSelect: () => navigate(`/preferences?job=${encodeURIComponent(j.id)}`) },
       ...(j.merged.length ? (["separator", { id: "split", label: t("action.split"), icon: "arrows-split", onSelect: () => void split(j) }] as MenuAction[]) : []),
     ],
-    [moveOut, setRead, split, t],
+    [bringBack, moveOut, setRead, split, t],
   );
 
   const find = () => startRefresh().catch(failed);
@@ -312,7 +339,7 @@ export function Inbox({ status }: { status: Status | null }) {
           onToggle={(key) => setOpen((o) => ({ ...o, [key]: !o[key] }))}
           queue={queue}
           run={run}
-          handlers={{ onOpen: (j) => select(j.id), onRemove: (j) => void moveOut(j, "removed"), menuFor }}
+          handlers={{ onOpen: (j) => select(j.id), onRemove: (j) => void moveOut(j, "removed"), onBringBack: (j) => void bringBack(j), menuFor }}
           note={note}
           empty={empty}
           scroller={scroller}
@@ -325,7 +352,7 @@ export function Inbox({ status }: { status: Status | null }) {
           queue={queue}
           run={run}
           status={status}
-          handlers={{ onSave: (j) => void moveOut(j, "saved"), onRemove: (j) => void moveOut(j, "removed"), onScore: (j) => score([j.id]), menuFor }}
+          handlers={{ onSave: (j) => void moveOut(j, "saved"), onRemove: (j) => void moveOut(j, "removed"), onBringBack: (j) => void bringBack(j), onScore: (j) => score([j.id]), menuFor }}
         />
       </Panel>
       <OpenSpace />

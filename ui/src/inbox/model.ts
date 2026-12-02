@@ -71,6 +71,8 @@ export function asideReason(job: InboxEntry): { key: MessageKey; vars?: Vars } |
       return { key: "aside.lowScore" };
     case "veto":
       return { key: `aside.veto.${aside.gates[0]!}` };
+    case "removed":
+      return { key: "aside.removed" };
     case "off_target":
       if (aside.why.code === "left_out" && aside.why.term) return { key: "aside.leftOut", vars: { term: aside.why.term } };
       if (aside.why.code === "stage" && aside.why.term) return { key: "aside.stage", vars: { term: aside.why.term } };
@@ -95,6 +97,8 @@ export function asideLabel(job: InboxEntry): { key: MessageKey; vars?: Vars } | 
       return { key: "aside.lowScore" };
     case "veto":
       return { key: `aside.row.veto.${aside.gates[0]!}` };
+    case "removed":
+      return { key: "aside.removed" };
     case "off_target":
       if (aside.why.code === "left_out" && aside.why.term) return { key: "aside.row.leftOut", vars: { term: aside.why.term } };
       if (aside.why.code === "stage" && aside.why.term) return { key: "aside.row.stage", vars: { term: aside.why.term } };
@@ -127,6 +131,16 @@ export const without = (groups: InboxGroups, id: string): InboxGroups => ({
   lower: groups.lower.filter((j) => j.id !== id),
   setAside: groups.setAside.filter((j) => j.id !== id),
 });
+
+// "Not for me": the job leaves where it was and heads Set aside, as removed by the user, where it can be found again.
+export function removedTo(groups: InboxGroups, id: string): InboxGroups {
+  const job = allJobs(groups).find((j) => j.id === id);
+  const rest = without(groups, id);
+  return job ? { ...rest, setAside: [{ ...job, group: "set_aside", setAside: { kind: "removed" }, seen: true }, ...rest.setAside] } : rest;
+}
+
+// Whether the user removed this job: it offers "Bring back" where other jobs offer Save and "Not for me".
+export const isRemoved = (job: Pick<InboxEntry, "setAside">) => job.setAside?.kind === "removed";
 
 export const withSeen = (groups: InboxGroups, id: string, seen: boolean): InboxGroups => {
   const mark = (list: InboxEntry[]) => list.map((j) => (j.id === id && j.seen !== seen ? { ...j, seen } : j));

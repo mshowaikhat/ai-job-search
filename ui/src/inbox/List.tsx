@@ -11,7 +11,7 @@ import { Icon } from "../ui/Icon.tsx";
 import { ActionMenu, type MenuAction } from "../ui/Menu.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton } from "../ui/State.tsx";
-import { asideLabel, scoreState, sections } from "./model.ts";
+import { asideLabel, isRemoved, scoreState, sections } from "./model.ts";
 import { reducedMotion } from "./motion.ts";
 
 // Latin text inside the Arabic page keeps Latin spacing and face, so it is tagged with its own language.
@@ -60,6 +60,7 @@ function Match({ job, queue, run }: { job: InboxEntry; queue: ScoringQueue | und
 export type RowHandlers = {
   onOpen: (job: InboxEntry) => void;
   onRemove: (job: InboxEntry) => void;
+  onBringBack: (job: InboxEntry) => void;
   menuFor: (job: InboxEntry) => MenuAction[];
 };
 
@@ -98,7 +99,11 @@ function Row({ job, index, selected, isNew, queue, run, handlers }: {
       </button>
       <div className="row-actions">
         <ActionMenu label={t("action.menu", { title: job.title })} actions={handlers.menuFor(job)} />
-        <IconButton icon="x" label={t("row.notForMe")} tip="top" onClick={() => handlers.onRemove(job)} data-action="not-for-me" />
+        {isRemoved(job) ? (
+          <IconButton icon="arrow-u-up-left" label={t("action.bringBack")} tip="top" onClick={() => handlers.onBringBack(job)} data-action="bring-back" />
+        ) : (
+          <IconButton icon="x" label={t("row.notForMe")} tip="top" onClick={() => handlers.onRemove(job)} data-action="not-for-me" />
+        )}
       </div>
     </li>
   );
