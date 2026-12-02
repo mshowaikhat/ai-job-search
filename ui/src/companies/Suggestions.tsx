@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useArrivals } from "../lib/arrivals.ts";
 import { langOf } from "../inbox/List.tsx";
 import type { CompanySuggestion, SuggestionsFound, Task } from "../lib/api.ts";
 import { formatRelative } from "../lib/format.ts";
@@ -117,11 +117,7 @@ export function Suggestions({ found, loading, tasks, dismissed, onSearch, onFoll
   const { matching, others } = suggestionGroups(list);
 
   // A company new to the list (a search that just ended) rises into place; the list a page opens with does not.
-  const known = useRef<Set<string> | null>(null);
-  const isNew = (name: string) => known.current !== null && !known.current.has(name);
-  useEffect(() => {
-    if (found !== undefined) known.current = new Set(list.map((s) => s.name));
-  });
+  const isNew = useArrivals(list.map((s) => s.name), found !== undefined);
 
   const rows = (items: CompanySuggestion[]) =>
     items.map((s) => <Suggestion key={s.name} s={s} tasks={tasks} dismissed={dismissed} isNew={isNew(s.name)} onFollow={onFollow} onDismiss={onDismiss} />);

@@ -274,7 +274,7 @@
 
   .menu:is([data-starting-style], [data-ending-style]) {
     opacity: 0;
-    scale: 0.96;
+    scale: var(--pop-scale);
   }
 
   .menu[data-ending-style] {
@@ -335,7 +335,12 @@
 
   .tooltip:is([data-starting-style], [data-ending-style]) {
     opacity: 0;
-    scale: 0.96;
+    scale: var(--pop-scale);
+  }
+
+  /* A tooltip that opens straight after another (a sweep along a row of buttons) is there at once. */
+  .tooltip[data-instant] {
+    transition: none;
   }
 
   /* ---------- Toast: what happened and the way back ---------- */
@@ -368,6 +373,10 @@
     font-size: var(--text-ui);
     pointer-events: auto;
     animation: toast-in var(--dur-base) var(--ease-out) both;
+  }
+
+  .toast[data-replaced] {
+    animation: none;
   }
 
   .toast[data-leaving] {
@@ -574,7 +583,7 @@
 
   .dialog:is([data-starting-style], [data-ending-style]) {
     opacity: 0;
-    scale: 0.97;
+    scale: var(--pop-scale-dialog);
   }
 
   .dialog-head {

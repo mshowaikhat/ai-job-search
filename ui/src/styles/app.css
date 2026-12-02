@@ -126,6 +126,13 @@
     color: var(--bg);
   }
 
+  /* A change of theme or mode lands in one frame (src/lib/theme.ts). */
+  [data-switching] *,
+  [data-switching] *::before,
+  [data-switching] *::after {
+    transition: none !important;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,

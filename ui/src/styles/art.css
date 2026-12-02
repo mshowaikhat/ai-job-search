@@ -87,6 +87,10 @@
   opacity: 1;
 }
 
+.art.art-now {
+  transition: none;
+}
+
 /* Sandstone: the three rock layers take the warm inks. */
 .art[data-scene="companies"] {
   --art-far: var(--art-rock-far);

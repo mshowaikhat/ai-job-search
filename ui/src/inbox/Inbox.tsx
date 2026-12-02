@@ -85,9 +85,10 @@ export function Inbox({ status }: { status: Status | null }) {
   );
 
   const select = useCallback(
-    (id: string, { mark = true, reveal = false }: { mark?: boolean; reveal?: boolean } = {}) => {
+    (id: string, { mark = true, reveal = false, still = false }: { mark?: boolean; reveal?: boolean; still?: boolean } = {}) => {
       const order = visible.map((j) => j.id);
-      setFrom(selected === null || id === selected ? 0 : order.indexOf(id) > order.indexOf(selected) ? 1 : -1);
+      // A step by arrow key swaps the pane at once: a key held down must never show a blank pane mid-fade.
+      setFrom(still || selected === null || id === selected ? 0 : order.indexOf(id) > order.indexOf(selected) ? 1 : -1);
       setSelected(id);
       if (mark && allJobs(all).some((j) => j.id === id && !j.seen)) read(id);
       if (reveal) requestAnimationFrame(() => rowOf(id)?.scrollIntoView({ block: "nearest" }));
@@ -108,7 +109,7 @@ export function Inbox({ status }: { status: Status | null }) {
   }, [inbox.data, job, selected, visible]);
 
   const order = useMemo(() => visible.map((j) => j.id), [visible]);
-  useListKeys(order, selected, useCallback((id: string) => select(id, { reveal: true }), [select]));
+  useListKeys(order, selected, useCallback((id: string) => select(id, { reveal: true, still: true }), [select]));
 
   // Save and "Not for me": the row leaves, the next job opens, and a toast says where it went, with the way back.
   // A removed job is not gone: it heads Set aside, where "Bring back" lists it again.

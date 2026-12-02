@@ -341,10 +341,14 @@
     color: var(--muted);
   }
 
-  /* The open job's row is solid ink. */
+  /* The open job's row is solid ink, at once: an arrow key steps through rows faster than a fade. */
   .row[data-selected] .row-btn {
     background: var(--primary);
     color: var(--on-primary);
+  }
+
+  .row[data-selected] :is(.row-btn, .row-title, .row-date, .row-actions, .dot) {
+    transition: none;
   }
 
   .row[data-selected] :is(.row-title, .match, .row-date, .row-meta, .match .fit) {

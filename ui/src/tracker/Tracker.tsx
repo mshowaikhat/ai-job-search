@@ -71,7 +71,15 @@ export function Tracker({ status }: { status: Status | null }) {
     },
     [open],
   );
-  useListKeys(order, sel.key, pick);
+  // A step by arrow key swaps the pane at once: a key held down must never show a blank pane mid-fade.
+  useListKeys(
+    order,
+    sel.key,
+    useCallback((key: string) => {
+      setSel((s) => (key === s.key ? s : { key, view: s.view + 1, from: 0 }));
+      reveal(key);
+    }, []),
+  );
 
   const patch = useCallback((change: (list: Tracked[]) => Tracked[]) => client.setQueryData<Tracked[]>(TRACKER_KEY, (l) => l && change(l)), [client]);
   // The bar's count and the Inbox's Set aside group both follow what the Tracker holds.

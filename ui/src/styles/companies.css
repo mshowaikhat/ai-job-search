@@ -167,7 +167,7 @@
   }
 
   .co-jobs:hover .ic {
-    transform: translateX(calc(3px * var(--dir)));
+    transform: translateX(calc(var(--shift) / 2 * var(--dir)));
   }
 
   [dir="rtl"] .co-jobs .ic[data-mirror] {
@@ -175,7 +175,7 @@
   }
 
   [dir="rtl"] .co-jobs:hover .ic[data-mirror] {
-    transform: translateX(-3px) scaleX(-1);
+    transform: translateX(calc(var(--shift) / -2)) scaleX(-1);
   }
 
   .co-nothing {

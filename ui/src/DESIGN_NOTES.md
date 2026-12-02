@@ -31,14 +31,14 @@ Every colour, duration and curve is a token. A literal anywhere else fails style
 | Type | `--text-label` 12.5, `-meta` 13, `-small` 13.5, `-ui` 14, `-reason` 14.5, `-body` 15, `-prose` 16, `-lead` 17, `-heading` 22, `-head` 30, `-title` 46, `-score` 60; `--track-*` |
 | Space | `--bar-h` 56, `--frame-pad` 20, `--frame-gap` 16, `--panel-pad` 40 (32 on a laptop), `--row-inset` 20 |
 | Shape | `--radius-small` 4, `--radius-control` 6, `--radius-panel` 8; controls are 36 tall, small ones 32 |
-| Motion | `--ease-out` (enter, exit), `--ease-in-out` (travel), `--ease-hover` (colour); `--dur-press` 120, `--dur-fast` 150, `--dur-base` 200, `--dur-slide` 260, `--dur-slow` 320; `--shift`, `--stagger`, `--press-scale` |
+| Motion | `--ease-out` (enter, exit), `--ease-in-out` (travel), `--ease-hover` (colour); `--dur-press` 120, `--dur-fast` 150, `--dur-base` 200, `--dur-slide` 260, `--dur-slow` 280; `--shift`, `--stagger`, `--press-scale`, `--pop-scale` (menus, tooltips, dialogs start this small) |
 
 Sizes are `calc(px * var(--fs))`: Arabic runs 7% larger on a taller line, so use the tokens, not raw px, for text.
 The same roles exist as Tailwind utilities (`bg-card`, `text-muted`, `border-line`, `rounded-panel`,
 `shadow-panel`, `text-meta`); Tailwind's own palette is switched off. `bun scripts/contrast.ts --all` prints the
 contrast of every pair; add a pair there when you put two tokens together in a new way.
 
-Reduced motion is handled in the tokens: `--shift` and the press scales go to nothing, so keyframes written with
+Reduced motion is handled in the tokens: `--shift`, the press scales and the pop scales go to nothing, so keyframes written with
 `var(--shift)` become fades. Write movement with those tokens and you get it for free. Spinners and skeleton pulses
 stop.
 

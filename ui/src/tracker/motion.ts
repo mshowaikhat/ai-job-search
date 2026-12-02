@@ -15,10 +15,12 @@ export function glide(box: HTMLElement | null, change: () => void, renamed?: { f
   for (const el of marked()) {
     const was = before.get(el.dataset.glide!);
     if (was === undefined) continue;
+    // A glide still running is stopped before the new place is measured, so a second change starts from where the
+    // row is seen (`before`), not from where the first glide would have put it. A row that glides in does not also
+    // fade in as a new one.
+    for (const a of el.getAnimations()) a.cancel();
     const by = was - el.getBoundingClientRect().top;
     if (Math.abs(by) < 1) continue;
-    // A row that glides in does not also fade in as a new one.
-    for (const a of el.getAnimations()) a.cancel();
     el.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], options);
   }
 }

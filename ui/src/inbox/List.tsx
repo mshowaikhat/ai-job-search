@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useArrivals } from "../lib/arrivals.ts";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import type { InboxEntry, InboxGroups, ScoringQueue, ScoringRun } from "../lib/api.ts";
 import type { ProgramKind } from "../../server/relevance.ts";
@@ -239,12 +240,7 @@ export function List({ groups, all, selected, query, onQuery, programs, open, on
     const timer = setTimeout(() => setFirst(false), 900);
     return () => clearTimeout(timer);
   }, []);
-  const known = useRef<Set<string> | null>(null);
-  const ids = [...all.main, ...all.lower, ...all.setAside].map((j) => j.id);
-  const isNew = (id: string) => known.current !== null && !known.current.has(id);
-  useEffect(() => {
-    known.current = new Set(ids);
-  });
+  const isNew = useArrivals([...all.main, ...all.lower, ...all.setAside].map((j) => j.id));
 
   // An opened group scrolls up to the top of the list once it has grown.
   const toggle = (key: "lower" | "setAside") => {

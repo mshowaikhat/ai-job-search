@@ -15,7 +15,8 @@ export type ToastAsk = {
 };
 // `onClose` runs when the toast goes without one of its actions pressed: timed out, dismissed or replaced.
 export type ToastSpec = { title: string; what?: string; icon?: IconName; actions?: ToastAction[]; ask?: ToastAsk; onClose?: () => void };
-type Shown = ToastSpec & { id: number };
+// `replaced`: it took the place of a toast still showing, so it is there at once rather than fading in from nothing.
+type Shown = ToastSpec & { id: number; replaced: boolean };
 
 const STAY_MS = 9000;
 const LEAVE_MS = 160;
@@ -33,7 +34,7 @@ const subscribe = (l: () => void) => {
 
 export function toast(spec: ToastSpec) {
   const before = current;
-  current = { ...spec, id: ++ids };
+  current = { ...spec, id: ++ids, replaced: before !== null };
   emit();
   before?.onClose?.();
 }
@@ -115,6 +116,7 @@ export function Toasts() {
                 key={item.id}
                 className="toast"
                 data-leaving={shown ? undefined : ""}
+                data-replaced={shown?.replaced ? "" : undefined}
                 data-ask={item.ask ? "" : undefined}
                 onPointerEnter={() => (held.current = true)}
                 onPointerLeave={() => (held.current = false)}

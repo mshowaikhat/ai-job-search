@@ -43,11 +43,16 @@ function initial(): Look {
 let look: Look = { theme: "neutral", mode: "light" };
 const listeners = new Set<() => void>();
 
+// The whole page changes look in one frame: with `data-switching` set, no colour transition runs, so text never
+// fades across a surface that has already turned.
 function apply(next: Look) {
   look = next;
-  document.documentElement.dataset.theme = next.theme;
-  document.documentElement.dataset.mode = next.mode;
+  const root = document.documentElement;
+  root.dataset.switching = "";
+  root.dataset.theme = next.theme;
+  root.dataset.mode = next.mode;
   for (const l of listeners) l();
+  requestAnimationFrame(() => requestAnimationFrame(() => delete root.dataset.switching));
 }
 
 export function startTheme() {

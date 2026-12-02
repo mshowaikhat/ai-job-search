@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useArrivals } from "../lib/arrivals.ts";
 import { langOf } from "../inbox/List.tsx";
 import { ApiError, tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../lib/api.ts";
 import { formatRelative } from "../lib/format.ts";
@@ -284,11 +285,7 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
     const timer = setTimeout(() => setFirst(false), 900);
     return () => clearTimeout(timer);
   }, []);
-  const known = useRef<Set<string> | null>(null);
-  const isNew = (name: string) => known.current !== null && !known.current.has(name);
-  useEffect(() => {
-    known.current = new Set(companies.map((c) => c.name));
-  });
+  const isNew = useArrivals(companies.map((c) => c.name));
 
   const relinkFailed = (name: string) => {
     const task = tasks.find((x) => x.key === relinkKey(name));

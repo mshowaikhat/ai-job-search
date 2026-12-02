@@ -64,6 +64,8 @@ function frameFor(params: SceneParams): Promise<Frame> {
 
 const round = (r: DOMRect): Rect => ({ x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) });
 
+let faded = false;
+
 /** Draws `scene` on `canvas` and keeps it current. Returns the function that stops watching. */
 export function mountArt(canvas: HTMLCanvasElement, scene: SceneName): () => void {
   const ctx = typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
@@ -106,7 +108,11 @@ export function mountArt(canvas: HTMLCanvasElement, scene: SceneName): () => voi
       canvas.width = frame.cols;
       canvas.height = frame.rows;
       ctx.putImageData(new ImageData(paint(frame, inks.map(toRgb)), frame.cols, frame.rows), 0, 0);
+      // The scenery fades in once, on the page's first paint. A screen change after that swaps it at once: a fade
+      // there would drop the page to bare paper on every visit to another screen.
+      if (faded) canvas.classList.add("art-now");
       canvas.classList.add("art-on");
+      faded = true;
     });
   };
   // A resize restarts the wait; other changes only start one, so a busy page cannot put the redraw off for ever.

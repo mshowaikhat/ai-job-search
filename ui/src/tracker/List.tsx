@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useEffect, useState, type CSSProperties, type RefObject } from "react";
+import { useArrivals } from "../lib/arrivals.ts";
 import type { Tracked } from "../lib/api.ts";
 import { useRovingRows } from "../lib/focus.ts";
 import { formatDayAgo } from "../lib/format.ts";
@@ -101,11 +102,7 @@ export function List({ list, selected, endedOpen, onToggleEnded, handlers, scrol
     const timer = setTimeout(() => setFirst(false), 900);
     return () => clearTimeout(timer);
   }, []);
-  const known = useRef<Set<string> | null>(null);
-  const isNew = (key: string) => known.current !== null && !known.current.has(key);
-  useEffect(() => {
-    known.current = new Set(list.map((item) => item.key));
-  });
+  const isNew = useArrivals(list.map((item) => item.key));
 
   const toggleEnded = () => {
     if (!endedOpen) revealGroup(scroller.current, "ended");
