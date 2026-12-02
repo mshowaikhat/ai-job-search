@@ -184,16 +184,26 @@ const PROGRAMME_WORDS = new Set([
 // A programme role ("Graduate Development Program") names no role of its own: the programme rule covers it.
 const isProgrammeOnly = (r: Role) => r.kinds.length === 0 && tokens(r.phrase).every((w) => PROGRAMME_WORDS.has(w) || FILLER.has(w));
 
+const rolesOf = (phrases: readonly string[]) => phrases.map(parseRole).filter((r) => !isProgrammeOnly(r));
+const fieldsOf = (roles: readonly Role[]) => [...new Set(roles.flatMap((r) => (r.field ? [r.field] : [])))];
+const isTech = (fields: readonly string[]) => fields.some((f) => f.split(" ").some((w) => TECH.has(w)));
+
+// The kinds of role the user's roles name, with every kind the gate counts as the same: in software work an engineer,
+// a developer and a programmer are one kind, so a "Software Engineer" looks for "Backend Developer" and "Java
+// Developer" too. Anything that offers to set a word aside must not offer one of these.
+export function roleKinds(phrases: readonly string[]): string[] {
+  const roles = rolesOf(phrases);
+  const own = roles.flatMap((r) => r.kinds);
+  return [...new Set(isTech(fieldsOf(roles)) && own.some((k) => SOFTWARE_KINDS.includes(k)) ? [...own, ...SOFTWARE_KINDS] : own)];
+}
+
 // Builds the gate once per preferences; the returned function tiers one title.
 export function titleGate(prefs: RelevancePrefs): (title: string) => Relevance {
-  const roles = prefs.roles.map(parseRole).filter((r) => !isProgrammeOnly(r));
-  const fields = [...new Set(roles.flatMap((r) => (r.field ? [r.field] : [])))];
+  const roles = rolesOf(prefs.roles);
+  const fields = fieldsOf(roles);
   const fieldWords = new Set(fields.flatMap((f) => f.split(" ")));
-  const tech = [...fieldWords].some((w) => TECH.has(w));
-  // In software work an engineer, a developer and a programmer are one kind of role: a "Software Engineer" looks for
-  // "Backend Developer" and "Java Developer" too.
-  const ownKinds = roles.flatMap((r) => r.kinds);
-  const kinds = [...new Set(tech && ownKinds.some((k) => SOFTWARE_KINDS.includes(k)) ? [...ownKinds, ...SOFTWARE_KINDS] : ownKinds)];
+  const tech = isTech(fields);
+  const kinds = roleKinds(prefs.roles);
   // A word of the title near the user's fields: one of their field words, or, for a software profile, any tech word.
   const near = (title: string) => tokens(title).some((w) => fieldWords.has(w) || (tech && TECH.has(w))) || (tech && !!firstIn(title, TECH_KINDS));
   const off = (code: WhyCode, term: string | null): Relevance => ({ tier: "off_target", why: { code, term } });

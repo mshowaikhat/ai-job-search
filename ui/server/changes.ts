@@ -7,7 +7,7 @@ import { getJob, getSkip, grouper, type AsideView, type InboxEntry, type InboxGr
 import { employmentTypeOf } from "./filters.ts";
 import { inUse, type MatchField, type Rule, type RuleMatch } from "./less.ts";
 import type { Preferences } from "./prefs.ts";
-import { stageOf } from "./relevance.ts";
+import { roleKinds, stageOf } from "./relevance.ts";
 import type { Filters } from "./settings.ts";
 import { containsPhrase, nameKey, placeOf, samePlaceName, tokens, workModeOf } from "./text.ts";
 
@@ -141,10 +141,11 @@ const MAX_WORDS = 4;
 // Words too common in titles to be worth a rule of their own.
 const PLAIN = new Set(["of", "and", "the", "for", "in", "to", "a", "an", "at", "with", "و", "في", "من"]);
 
-// The words of a title worth offering: not a number, not one of the user's own role words, not a career stage (the
-// stage has its own change), each once, in the title's order.
+// The words of a title worth offering: not a number, not one of the user's own role words or a kind of role the title
+// gate counts as theirs ("Developer" for an engineer in software), not a career stage (the stage has its own change),
+// each once, in the title's order.
 export function titleTerms(title: string, prefs: Pick<Preferences, "roles" | "excludeTitleTerms">): string[] {
-  const own = new Set(prefs.roles.flatMap((r) => tokens(r)));
+  const own = new Set([...prefs.roles.flatMap((r) => tokens(r)), ...roleKinds(prefs.roles)]);
   const stage = stageOf(title)?.word;
   const stageWords = new Set(stage ? tokens(stage) : []);
   const seen = new Set<string>();
