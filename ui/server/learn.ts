@@ -26,7 +26,7 @@ import {
   type Store,
 } from "./db/index.ts";
 import { employmentTypeOf } from "./filters.ts";
-import { inUse, matches, phraseOf, type RuleMatch } from "./less.ts";
+import { againstOwnRoles, inUse, matches, phraseOf, type RuleMatch } from "./less.ts";
 import type { Preferences } from "./prefs.ts";
 import { stageOf } from "./relevance.ts";
 import { containsPhrase, nameKey, placeOf, places, samePlaceName, tokens, workModeOf } from "./text.ts";
@@ -204,7 +204,9 @@ export function learn(store: Store, prefs: Preferences, followed: readonly Compa
     }
   }
   for (const r of rules) {
-    if (r.origin === "app" && r.state === "proposed" && !keep.has(r.id)) {
+    // A proposal stored before a guard existed, the AI's included, goes once the guard would refuse it.
+    const refused = r.state === "proposed" && againstOwnRoles(r.match, prefs.roles) !== null;
+    if (refused || (r.origin === "app" && r.state === "proposed" && !keep.has(r.id))) {
       dropProposal(store, r.id);
       done.dropped++;
     }

@@ -9,7 +9,8 @@ import { SKIP_REASONS, type SkipReason } from "./db/index.ts";
 import { employmentTypeOf } from "./filters.ts";
 import { batchRunnerFor, type ScoringChoice } from "./scoring/runtimes.ts";
 import { answerObject, Stop, type BatchRunner } from "./scoring/score.ts";
-import { containsPhrase, places } from "./text.ts";
+import { roleKinds } from "./relevance.ts";
+import { containsPhrase, places, tokens } from "./text.ts";
 
 export const RULE_STATES = ["proposed", "approved", "rejected"] as const;
 export type RuleState = (typeof RULE_STATES)[number];
@@ -71,6 +72,17 @@ export function matchedBy(match: RuleMatch, job: Matchable): { field: MatchField
 }
 
 export const matches = (match: RuleMatch, job: Matchable): boolean => matchedBy(match, job) !== null;
+
+// Never against the user: a proposed rule on titles alone that would set aside one of their roles ("Fewer AI roles"
+// for an AI Engineer), or a kind of role the title gate counts as theirs ("Developer" for a software engineer), is
+// theirs to make, not the AI's or the app's. Returns the role or term it would set aside, or null.
+export function againstOwnRoles(match: RuleMatch, roles: readonly string[]): string | null {
+  if (!match.title || Object.keys(match).length !== 1) return null;
+  const role = roles.find((r) => matches(match, { title: r, company: null, location: null }));
+  if (role !== undefined) return role;
+  const kinds = new Set(roleKinds(roles));
+  return match.title.find((term) => tokens(term).length > 0 && tokens(term).every((w) => kinds.has(w))) ?? null;
+}
 
 // A rule in use: approved and switched on. Proposed, rejected and switched-off rules change nothing.
 export const inUse = (r: Pick<Rule, "state" | "enabled">) => r.state === "approved" && r.enabled;
@@ -172,10 +184,8 @@ export function checkProposals(raw: unknown, skips: readonly SkipEvidence[], rol
       drop((phrase instanceof Error ? phrase : (match as Error)).message);
       continue;
     }
-    // Never against the user, as the app's own learner holds (learn.ts): a rule on titles alone that would set aside a
-    // job named as one of their roles ("Fewer AI roles" for an AI Engineer) is theirs to make, not the AI's.
-    const own = match.title && Object.keys(match).length === 1 ? roles.find((role) => matches(match, { title: role, company: null, location: null })) : undefined;
-    if (own !== undefined) {
+    const own = againstOwnRoles(match, roles);
+    if (own !== null) {
       drop(`its match covers "${own}", a role you look for`);
       continue;
     }

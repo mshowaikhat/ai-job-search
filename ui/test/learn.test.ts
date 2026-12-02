@@ -10,7 +10,7 @@ import { createApi, type PreferencesView, type Status } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import type { Company } from "../server/companies.ts";
 import {
-  getRule, listRules, MAX_SKIP_NOTE, open, removals, setStatus, skip, upsertJob, updateRule, type JobInput, type SkipReason, type Store,
+  addProposals, getRule, listRules, MAX_SKIP_NOTE, open, removals, setStatus, skip, upsertJob, updateRule, type JobInput, type SkipReason, type Store,
 } from "../server/db/index.ts";
 import { findPatterns, learn, patternKeyOf } from "../server/learn.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
@@ -163,6 +163,24 @@ test("an unanswered proposal whose removals were brought back is taken away", ()
   setStatus(store, ids[0]!, "new");
   expect(learn(store, prefsOf(), NONE).dropped).toBe(1);
   expect(listRules(store)).toEqual([]);
+});
+
+test("a stored proposal the guards now refuse is dropped on the next look, whoever made it", () => {
+  const store = open(":memory:");
+  listed(store);
+  const [ai, dev, other] = ["AI Researcher", "Java Developer", "Presales Consultant"].map((t) => remove(store, t));
+  // Stored before the guards: one sets aside the user's own role, one a kind of role the gate counts as theirs.
+  addProposals(
+    store,
+    [
+      { phrase: "Fewer AI roles", match: { title: ["AI"] }, reasons: ["other"], jobIds: [ai!] },
+      { phrase: "Fewer developer roles", match: { title: ["Developer"] }, reasons: ["other"], jobIds: [dev!] },
+      { phrase: "Fewer presales roles", match: { title: ["Presales"] }, reasons: ["other"], jobIds: [other!] },
+    ],
+    [],
+  );
+  expect(learn(store, prefsOf({ roles: ["AI Engineer", "Backend Engineer"] }), NONE).dropped).toBe(2);
+  expect(proposals(store).map((r) => r.phrase)).toEqual(["Fewer presales roles"]);
 });
 
 test("an accepted proposal is not proposed again", () => {

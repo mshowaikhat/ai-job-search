@@ -260,6 +260,8 @@ test("a proposal on titles that covers one of the user's roles is dropped, and t
     return [
       { phrase: "Fewer AI roles", match: { title: ["AI", "الذكاء الاصطناعي"] }, reasons: ["role_type"] },
       { phrase: "Fewer engineering roles", match: { title: ["engineer"] }, reasons: ["role_type"] },
+      // The title gate counts a developer as an engineer in software work.
+      { phrase: "Fewer developer roles", match: { title: ["Developer"] }, reasons: ["role_type"] },
       { phrase: "Fewer trainer and annotator roles", match: { title: ["trainer", "annotator"] }, reasons: ["role_type"] },
       // Narrowed by a company, it no longer covers the roles in general.
       { phrase: "Fewer AI roles at Outlier", match: { title: ["AI"], company: ["Outlier"] }, reasons: ["company"] },
@@ -270,6 +272,7 @@ test("a proposal on titles that covers one of the user's roles is dropped, and t
   expect(ok.dropped).toEqual([
     'proposal 0: its match covers "AI Engineer", a role you look for',
     'proposal 1: its match covers "AI Engineer", a role you look for',
+    'proposal 2: its match covers "Developer", a role you look for',
   ]);
   expect(ok.proposed.map((r) => r.phrase)).toEqual(["Fewer trainer and annotator roles", "Fewer AI roles at Outlier"]);
 });
