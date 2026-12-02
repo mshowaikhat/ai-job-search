@@ -271,7 +271,11 @@ export async function apply(
         try {
           const r = writeProfileFile(repo, listed, from);
           (r.changed ? written : same).push(listed);
-          if (r.placeholders.length) done.push(`${listed} still has placeholders: ${r.placeholders.join(", ")}.`);
+          if (r.placeholders.length) {
+            const shown = r.placeholders.slice(0, 6).join(", ");
+            const more = r.placeholders.length > 6 ? ` and ${r.placeholders.length - 6} more` : "";
+            done.push(`${listed} still has placeholders: ${shown}${more}.`);
+          }
         } catch (err) {
           problems.push((err as Error).message);
         }
