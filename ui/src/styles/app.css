@@ -59,7 +59,8 @@
 
 @layer base {
   /* The page colour sits on <html> alone: the art canvas is behind everything (z-index -1), so a background on
-     <body> or on a wrapper would hide it. The window never scrolls; each panel scrolls inside the frame. */
+     <body> or on a wrapper would hide it. The window never scrolls; each panel scrolls inside the frame. Below the
+     app's floor (.app in ui.css), say at 200% zoom on a laptop, the window scrolls instead, so nothing is cut off. */
   html {
     block-size: 100%;
     overflow: hidden;
@@ -82,6 +83,16 @@
 
   #root {
     block-size: 100%;
+  }
+
+  @media (width < 960px), (height < 360px) {
+    html {
+      overflow: auto;
+    }
+
+    body {
+      overflow: visible;
+    }
   }
 
   /* Arabic takes no tracking, wherever it appears. */

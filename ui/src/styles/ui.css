@@ -10,6 +10,15 @@
     min-inline-size: 960px;
   }
 
+  /* The floor: the bar's controls need 960px across, and the Inbox list shows two rows at 360px tall. Below it the
+     window scrolls (app.css); 100% leaves out the window's own scrollbar, where 100dvb would run under it. */
+  @media (width < 960px), (height < 360px) {
+    .app {
+      block-size: 100%;
+      min-block-size: 360px;
+    }
+  }
+
   /* The one frame under the bar: equal margins on every screen, panels inside, the art in whatever is left open.
      A screen sets its columns with --frame-cols. */
   .frame {
