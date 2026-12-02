@@ -28,7 +28,7 @@ describe("a programme is known as one, and by its kind", () => {
   test.each([
     "Program Manager", "Graduate Studies Coordinator", "Graduate Program Coordinator", "Development Program Manager", "Software Development Engineer",
     "Programmer", "Talent Acquisition Specialist - Graduate Programs", "مدير برنامج تمهير", "مدير برامج", "Data Analyst",
-    "Software Engineering Intern",
+    "Software Engineering Intern", "Senior Manager - PlayPath Development Programs", "Head of Graduate Programs",
     // Co-op training is a job type, not a kind of programme, so it is never marked twice.
     "Co-op Training Program", "تدريب تعاوني - علوم الحاسب", "Co-op Trainee - Data", "Trainee Program Coordinator",
   ])("%s is not a programme", (title) => {
