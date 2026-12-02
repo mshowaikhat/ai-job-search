@@ -210,6 +210,21 @@ export function setCareersUrl(path: string, name: string, careersUrl: string): L
   return changed.ok ? { ...changed, company: { ...changed.company, careersUrl } } : changed;
 }
 
+// Gives a followed company another name. The name it had stays as one it answers to, so a posting that still says it
+// is known as this company's. A name another followed company answers to is refused as `taken`.
+export function renameCompany(path: string, name: string, to: string): ListChange | { ok: false; taken: true } {
+  const list = loadCompanies(path, "followed");
+  const same = (a: string, b: string) => nameKey(a) === nameKey(b);
+  if (list.ok && list.companies.some((c) => c.name !== name && [c.name, ...c.aliases].some((n) => same(n, to)))) return { ok: false, taken: true };
+  const changed = rewriteEntry(path, name, (raw) => {
+    const aliases = [...(Array.isArray(raw.aliases) ? (raw.aliases as unknown[]) : []), ...(typeof raw.name === "string" ? [raw.name] : [])];
+    const kept = aliases.filter((a, i) => typeof a === "string" && !same(a, to) && aliases.findIndex((b) => typeof b === "string" && same(a, b)) === i);
+    const { aliases: _old, ...rest } = raw;
+    return { ...rest, name: to, ...(kept.length ? { aliases: kept } : {}) };
+  });
+  return changed.ok ? { ...changed, company: { ...changed.company, name: to } } : changed;
+}
+
 // Finds the company a posting's company text names, through each company's
 // name and aliases. Whole names only: "stc pay" is not "stc". LinkedIn often
 // writes both names, "Tabby | تابي", so each side of a bar is tried too.

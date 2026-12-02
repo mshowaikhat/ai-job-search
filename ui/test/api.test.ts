@@ -425,6 +425,35 @@ test("Undo of an unfollow puts the company back where it was, as it was written 
   expect((await post<{ code: string }>("/companies/restore", { at: 0 })).status).toBe(400);
 });
 
+test("a renamed company keeps its place, its link, what was read from it and its jobs, and answers to its old name", async () => {
+  const first = { name: "First", careers_url: "https://first.example/jobs", aliases: ["First Co"] };
+  const list = [first, FIXTURE_COMPANY];
+  const { ws, json } = setup({ ranHoursAgo: 2, jobs: 3, followed: list, history: { First: [3, 5] }, found: { First: { kind: "list", url: "https://first.example/jobs", vendor: null } } });
+  const patch = <T>(name: string, to: unknown) =>
+    json<T>(`/companies/${encodeURIComponent(name)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: to }) });
+  const before = (await json<Followed[]>("/companies")).body;
+  const jobs = (await json<InboxGroups>("/inbox/groups")).body.main.length;
+  expect(before[1]!.inbox).toBe(jobs);
+
+  const renamed = await patch<Followed>("First", "  الأولى ");
+  expect(renamed.status).toBe(200);
+  expect(renamed.body).toEqual({ ...before[0]!, name: "الأولى" });
+  expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toEqual([{ name: "الأولى", careers_url: first.careers_url, aliases: ["First Co", "First"] }, FIXTURE_COMPANY]);
+
+  // The company the jobs came from: they show its new name, and its row still counts them.
+  const company = await patch<Followed>("Example Co", "Example Company");
+  expect(company.body).toEqual({ ...before[1]!, name: "Example Company" });
+  const inbox = (await json<InboxGroups>("/inbox/groups")).body.main;
+  expect([inbox.length, [...new Set(inbox.map((j) => j.company))]]).toEqual([jobs, ["Example Company"]]);
+
+  // Named back, it still answers to the name in between. A name in use, an empty one or an unknown company is refused.
+  expect((await patch<Followed>("الأولى", "First")).body).toEqual(before[0]!);
+  expect(JSON.parse(readFileSync(ws.companies, "utf8"))[0]).toEqual({ name: "First", careers_url: first.careers_url, aliases: ["First Co", "الأولى"] });
+  expect((await patch<{ code: string }>("First", "example co")).body.code).toBe("taken");
+  expect((await patch<{ code: string }>("First", " ")).status).toBe(400);
+  expect((await patch<{ code: string }>("Nobody", "Somebody")).status).toBe(404);
+});
+
 test("a refresh for one company runs that company's source alone", async () => {
   const ran: string[] = [];
   const source = (name: string): Source => ({ name, run: async () => (ran.push(name), { kind: "ok", postings: [] }) });

@@ -1067,6 +1067,24 @@ export function sourceRuns({ db }: Store, source: string): SourceRun[] {
     });
 }
 
+// A followed company under another name: its jobs, its runs and the way its site is read go with it. `source` is the
+// name its jobs and runs are stored under, before and after. Jobs a posting already listed under the new name join it.
+export function renameCompanyData({ db }: Store, company: { from: string; to: string }, source: { from: string; to: string }): void {
+  const idOf = (name: string) => db.query<{ id: number }, [string]>("SELECT id FROM companies WHERE name = ?").get(name)?.id;
+  db.transaction(() => {
+    const [old, taken] = [idOf(company.from), idOf(company.to)];
+    if (old !== undefined && taken === undefined) db.query("UPDATE companies SET name = ? WHERE id = ?").run(company.to, old);
+    else if (old !== undefined && taken !== undefined && old !== taken) {
+      db.query("UPDATE jobs SET company_id = ? WHERE company_id = ?").run(taken, old);
+      db.query("UPDATE OR REPLACE company_sources SET company_id = ? WHERE company_id = ?").run(taken, old);
+      db.query("DELETE FROM company_aliases WHERE company_id = ?").run(old);
+      db.query("DELETE FROM companies WHERE id = ?").run(old);
+    }
+    db.query("UPDATE jobs SET source = ? WHERE source = ?").run(source.to, source.from);
+    db.query("UPDATE source_runs SET source = ? WHERE source = ?").run(source.to, source.from);
+  })();
+}
+
 export type CompanySource = { startUrl: string; method: Method; foundAt: string; trail: TrailStep[] };
 
 export function getCompanySource({ db }: Store, company: string): CompanySource | null {

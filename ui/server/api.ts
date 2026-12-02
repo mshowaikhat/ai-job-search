@@ -5,11 +5,11 @@ import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
-import { followCompany, isFollowed, loadCompanies, refollowCompany, setCareersUrl, unfollowCompany, type ListChange } from "./companies.ts";
+import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompany, setCareersUrl, unfollowCompany, type ListChange } from "./companies.ts";
 import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
   addRule, answerDuplicate, duplicatePairs, findPair, getJob, IllegalTransition, inboxDetailOf, inboxGroups, inboxJobs, inboxMark, lastCheck, listRules, markSeen,
-  markUnseen, open, PairRefused, redoMerge, savedCount, scoreAttempts, scoringQueue, setCompanySource, setInboxMark, setStatus, skip, SKIP_REASONS, syncVerdicts,
+  markUnseen, open, PairRefused, redoMerge, renameCompanyData, savedCount, scoreAttempts, scoringQueue, setCompanySource, setInboxMark, setStatus, skip, SKIP_REASONS, syncVerdicts,
   textQueue, undoMerge,
   unreviewedSkips, updateRule, waitingForText, type DuplicatePair, type DuplicateResult, type InboxDetail, type InboxEntry, type InboxGroups,
   type InboxJob, type RuleChange, type SkipReason, type Store,
@@ -196,7 +196,7 @@ export type FollowedCompany = { name: string; careersUrl: string; added: boolean
 export type Unfollowed = { name: string; entry: Record<string, unknown>; at: number };
 
 // `code` names an error the UI words itself; `error` is the detail for logs.
-export type ApiErrorCode = "bad_files" | "not_found" | "bad_request" | "changed";
+export type ApiErrorCode = "bad_files" | "not_found" | "bad_request" | "changed" | "taken" | "busy";
 export type { Application, TrackChange, Tracked, TrackedDetail, TrackerNote };
 export type ApiErrorBody = { error: string; code: ApiErrorCode };
 
@@ -910,6 +910,24 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     changed(result, name);
     const { entry, at } = result as Extract<ListChange, { ok: true }>;
     return c.json<Unfollowed>({ name, entry, at });
+  });
+
+  // Body: { name }. The followed company is shown under that name from now on, with everything found from it. A name
+  // another followed company has is refused as `taken`, and so is a rename while a check is reading the companies.
+  app.patch("/companies/:name", async (c) => {
+    const name = c.req.param("name");
+    const to = field(await body(c), "name");
+    if (!to) throw new Refused("bad_request", 'send { "name": "<the new name>" }', 400);
+    if (refresh && !refresh.finished) throw new Refused("busy", "a check is running; rename the company when it is done", 409);
+    if (to !== name) {
+      const result = renameCompany(ws.companies, name, to);
+      if (!result.ok && "taken" in result) throw new Refused("taken", `${to} is already followed`, 409);
+      changed(result, name);
+      renameCompanyData(db(), { from: name, to }, { from: sourceName(name), to: sourceName(to) });
+    }
+    const view = views().find((v) => v.name === to);
+    if (!view) throw new Refused("not_found", `${name} is not followed`, 404);
+    return c.json<Followed>(view);
   });
 
   // Body: { entry, at }, as DELETE /companies/:name answered. The company is followed again where it was, as it was

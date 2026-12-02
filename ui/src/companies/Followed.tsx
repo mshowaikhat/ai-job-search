@@ -19,6 +19,7 @@ export type FollowedHandlers = {
   onUnfollow: (company: Followed) => void;
   onLook: (company: Followed) => void;
   onRelink: (company: Followed) => void;
+  onRename: (company: Followed) => void;
   onRetry: (task: Task) => void;
   onDismiss: (task: Task) => void;
 };
@@ -174,6 +175,7 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
     ...(busy ? [] : [{ id: "look", label: t("companies.menu.look"), icon: "arrows-clockwise" as const, onSelect: () => handlers.onLook(company) }]),
     { id: "open", label: t("companies.menu.open"), icon: "arrow-square-out", onSelect: () => window.open(company.careersUrl, "_blank", "noopener,noreferrer") },
     ...(busy ? [] : [{ id: "relink", label: t("companies.menu.relink"), icon: "link-simple" as const, onSelect: () => handlers.onRelink(company) }]),
+    ...(busy ? [] : [{ id: "rename", label: t("companies.menu.rename"), icon: "pencil-simple" as const, onSelect: () => handlers.onRename(company) }]),
     "separator",
     { id: "unfollow", label: t("companies.menu.unfollow"), icon: "minus", onSelect: () => handlers.onUnfollow(company) },
   ];

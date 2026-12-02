@@ -227,6 +227,7 @@ const COMPANIES: Record<string, Def> = {
   "companies-looking": co({ kind: "companiesLooking", before: (base, lang) => post(base, "/api/refresh", { lang }), ready: has(".co-row[data-state=looking]") }),
   "companies-menu": co({ kind: "companies", ready: CO, steps: () => coMenu() }),
   "companies-relink": co({ kind: "companies", ready: CO, steps: () => [...coMenu("relink"), waitFor(has(".dialog"))] }),
+  "companies-rename": co({ kind: "companies", ready: CO, steps: () => [...coMenu("rename"), waitFor(has(".dialog"))] }),
   "companies-unfollowed": co({ kind: "companies", fresh: true, ready: CO, steps: () => [...coMenu("unfollow"), waitFor(has(".toast"))] }),
   "companies-followed": co({
     kind: "companies",

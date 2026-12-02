@@ -73,6 +73,12 @@ export function unfollowCompany(name: string): Promise<Unfollowed> {
   return call<Unfollowed>(`/companies/${encodeURIComponent(name)}`, { method: "DELETE" });
 }
 
+// Gives a followed company another name. Refused as `taken` when another followed company has it, and as `busy`
+// while a check is reading the companies.
+export function renameCompany(name: string, to: string): Promise<Followed> {
+  return call<Followed>(`/companies/${encodeURIComponent(name)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: to }) });
+}
+
 export function refollowCompany({ entry, at }: Unfollowed): Promise<Followed> {
   return post<Followed>("/companies/restore", { entry, at });
 }

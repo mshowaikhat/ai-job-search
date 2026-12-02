@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { leaveRow } from "../inbox/motion.ts";
 import {
-  ApiError, COMPANIES_KEY, getCompanies, getSuggestions, refollowCompany, startRefresh, STATUS_KEY, SUGGESTIONS_KEY, unfollowCompany, type CompanySuggestion,
+  ApiError, COMPANIES_KEY, getCompanies, getSuggestions, refollowCompany, renameCompany, startRefresh, STATUS_KEY, SUGGESTIONS_KEY, unfollowCompany, type CompanySuggestion,
   type Followed, type Status, type Task,
 } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
@@ -13,6 +13,7 @@ import { toast, ToastSlot } from "../ui/Toast.tsx";
 import { FollowedList, FollowedSkeleton, rowOf } from "./Followed.tsx";
 import { suggestionQuery } from "./model.ts";
 import { Relink } from "./Relink.tsx";
+import { Rename } from "./Rename.tsx";
 import { Suggestions } from "./Suggestions.tsx";
 import { begin, dismiss, useDismissed, useTasks } from "../lib/tasks.ts";
 
@@ -26,6 +27,7 @@ export function Companies({ status }: { status: Status | null }) {
   const tasks = useTasks();
   const dismissed = useDismissed();
   const [relinking, setRelinking] = useState<Followed | null>(null);
+  const [renaming, setRenaming] = useState<Followed | null>(null);
   const suggestions = found.data?.suggestions ?? NO_SUGGESTIONS;
 
   const failed = useCallback(() => {
@@ -54,6 +56,17 @@ export function Companies({ status }: { status: Status | null }) {
       }
     },
     [client, failed, t],
+  );
+
+  // The row shows the new name at once, in the place it had; the lists that name the company are read again.
+  const rename = useCallback(
+    async (company: Followed, name: string) => {
+      const renamed = await renameCompany(company.name, name);
+      client.setQueryData<Followed[]>(COMPANIES_KEY, (list) => list?.map((c) => (c.name === company.name ? renamed : c)));
+      void client.invalidateQueries();
+      toast({ title: t("companies.toast.renamed"), what: renamed.name, icon: "check" });
+    },
+    [client, t],
   );
 
   // Reads one company now. A look already under way is joined, and covers this company or it does not.
@@ -100,7 +113,7 @@ export function Companies({ status }: { status: Status | null }) {
         tasks={tasks}
         suggestions={suggestions}
         dismissed={dismissed}
-        handlers={{ onFollow: follow, onUnfollow: (c) => void unfollow(c), onLook: (c) => void look(c), onRelink: setRelinking, onRetry: retry, onDismiss: dismiss }}
+        handlers={{ onFollow: follow, onUnfollow: (c) => void unfollow(c), onLook: (c) => void look(c), onRelink: setRelinking, onRename: setRenaming, onRetry: retry, onDismiss: dismiss }}
       />
       <ToastSlot />
     </Panel>
@@ -114,6 +127,7 @@ export function Companies({ status }: { status: Status | null }) {
       </Panel>
       <OpenSpace />
       <Relink company={relinking} onClose={() => setRelinking(null)} onSave={(company, careersUrl) => begin(client, { kind: "relink", name: company.name, careersUrl })} />
+      <Rename company={renaming} onClose={() => setRenaming(null)} onSave={rename} />
     </Frame>
   );
 }
