@@ -40,6 +40,22 @@ describe("a posting's text", () => {
     expect(postingBlocks("You will join a small team.\nIt ships weekly.")).toEqual([{ kind: "text", text: "You will join a small team.\nIt ships weekly." }]);
   });
 
+  test("text with one line break between whole paragraphs gives each its own block, and a label between two its heading", () => {
+    const long = (start: string) => `${start} ${"and the rest of a paragraph a page wrote on one line ".repeat(3).trim()}.`;
+    expect(postingBlocks(["About the team", long("We build"), long("We ship"), "Why this role matters", long("You will"), "What you will do", "Build pipelines", "Write SQL"].join("\n"))).toEqual([
+      { kind: "heading", text: "About the team" },
+      { kind: "text", text: long("We build") },
+      { kind: "text", text: long("We ship") },
+      { kind: "heading", text: "Why this role matters" },
+      { kind: "text", text: long("You will") },
+      { kind: "heading", text: "What you will do" },
+      { kind: "text", text: "Build pipelines\nWrite SQL" },
+    ]);
+    // Lines a person wrapped by hand stay one paragraph, short line after a full stop or not.
+    const wrapped = "We are a small team that ships weekly.\nWe build tools for people\nwho like them.";
+    expect(postingBlocks(wrapped)).toEqual([{ kind: "text", text: wrapped }]);
+  });
+
   test("is in the language most of its letters are written in", () => {
     expect(textLang("We are looking for an analyst in Riyadh.")).toBe("en");
     expect(textLang("نبحث عن محلل بيانات في الرياض لفريق Example Co.")).toBe("ar");

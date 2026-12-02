@@ -195,8 +195,9 @@ function asideChanges(job: InboxEntry, prefs: Preferences, followed: readonly Co
     out.push({ what: { kind: "stage", stage, on: false }, apply: { filters: { experience: without(prefs.experience, EXPERIENCE_LEVELS, stage) } } });
   }
   // An internship is both a level and a job type, and the title's one word says both: the level alone is offered.
+  // Full time is what a job is unless it says otherwise, so it is never what sets this job apart.
   const type = employmentTypeOf(job);
-  if (type && !(type === "internship" && stage === "intern") && chosen(prefs.employmentTypes, EMPLOYMENT_TYPES).length > 1) {
+  if (type && type !== "full_time" && !(type === "internship" && stage === "intern") && chosen(prefs.employmentTypes, EMPLOYMENT_TYPES).length > 1) {
     out.push({ what: { kind: "type", type, on: false }, apply: { filters: { employmentTypes: without(prefs.employmentTypes, EMPLOYMENT_TYPES, type) } } });
   }
   const mode = workModeOf(job);

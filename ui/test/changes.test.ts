@@ -198,25 +198,26 @@ test("a place is offered as a rule only when it is not one of the user's own, an
 });
 
 test("a job that states its level, type or way of working is offered that choice, and never the last one left", async () => {
-  const { idOf, options, make, call } = setup();
+  const { idOf, options, make, call } = setup(JOBS, { ...PREFS, employmentTypes: ["full_time", "contract", "internship"] });
   // The title says "Intern": that is its level and, with no type from the source, its job type. It is offered once, as
   // the level, and never as a title word.
   const intern = (await options(await idOf("Data Analyst Intern"))).options;
   expect(intern.map((o) => [o.what, o.effect.aside])).toEqual([
     [{ kind: "company", name: "Sample Retail Group" }, 2],
-    [{ kind: "place", place: "Riyadh" }, 5],
     [{ kind: "stage", stage: "intern", on: false }, 1],
   ]);
-  const fullTime = await idOf("Data Analyst", "Sample Bank");
-  const type = (await options(fullTime)).options.find((o) => o.what.kind === "type")!;
-  expect(type.what).toEqual({ kind: "type", type: "full_time", on: false });
-  expect(type.apply).toEqual({ filters: { employmentTypes: ["internship"] } });
-  expect(type.effect.aside).toBeGreaterThan(0);
+  // Full time is what a job is unless it says otherwise: a job that states it is not offered "fewer full-time jobs".
+  const kinds = async (title: string, company: string) => (await options(await idOf(title, company))).options.map((o) => o.what.kind);
+  expect(await kinds("Data Analyst", "Sample Bank")).not.toContain("type");
+  const type = (await options(await idOf("Data Analyst", "Sample Foods"))).options.find((o) => o.what.kind === "type")!;
+  expect(type.what).toEqual({ kind: "type", type: "contract", on: false });
+  expect(type.apply).toEqual({ filters: { employmentTypes: ["full_time", "internship"] } });
+  expect(type.effect.aside).toBe(1);
   expect(await make(type)).toEqual(type.effect.after);
-  expect((await call<SettingsView>("/settings")).body.filters.employmentTypes).toEqual(["internship"]);
-  // With one job type left, the job that states it is not offered a change that would leave none.
-  const left = (await options(await idOf("Data Analyst Intern"))).options;
-  expect(left.some((o) => o.what.kind === "type")).toBe(false);
+  expect((await call<SettingsView>("/settings")).body.filters.employmentTypes).toEqual(["full_time", "internship"]);
+  // With one job type chosen, the job that states it is not offered a change that would leave none.
+  const one = setup(JOBS, { ...PREFS, employmentTypes: ["contract"] });
+  expect((await one.options(await one.idOf("Data Analyst", "Sample Foods"))).options.some((o) => o.what.kind === "type")).toBe(false);
 });
 
 test("the page keeps asking for the kind of change it first showed, so a change just made stays on the list with what it did", async () => {
