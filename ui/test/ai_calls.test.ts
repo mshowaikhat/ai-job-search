@@ -67,6 +67,7 @@ for (const choice of CHOICES) {
     const started = recorder({ rules: [{ phrase: "Fewer senior roles", match: { title: ["senior"] }, reasons: ["seniority"] }] });
     const input = {
       skips: [{ jobId: "a", title: "Senior Analyst", company: null, location: null, reasons: ["other" as const], note: "too senior for me" }],
+      roles: ["Data Analyst"],
       existing: [],
     };
     expect(await liveProposer()(input, choice)).toEqual([{ phrase: "Fewer senior roles", match: { title: ["senior"] }, reasons: ["seniority"] }]);

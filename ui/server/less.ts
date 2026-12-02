@@ -131,6 +131,8 @@ export interface SkipEvidence {
 }
 export interface ProposeInput {
   skips: SkipEvidence[];
+  // The roles the user looks for: a rule never sets them aside.
+  roles: string[];
   // Rules the user already has, so the AI does not propose one again.
   existing: { phrase: string; state: RuleState }[];
 }
@@ -150,7 +152,7 @@ const MAX_PROPOSALS = 5;
 // The proposer's answer as proposals. Each must be { phrase, match, reasons }. Its source is every given skip its
 // match covers, never what the AI claims, so the source line is true; a proposal that covers no skip is dropped.
 // Its reasons are the ones it names that its sources share, or all of theirs when it names none of them.
-export function checkProposals(raw: unknown, skips: readonly SkipEvidence[]): { proposals: Proposal[]; dropped: string[] } {
+export function checkProposals(raw: unknown, skips: readonly SkipEvidence[], roles: readonly string[] = []): { proposals: Proposal[]; dropped: string[] } {
   if (!Array.isArray(raw)) throw new Error("the proposer's answer is not a list");
   const proposals: Proposal[] = [];
   const dropped: string[] = [];
@@ -168,6 +170,13 @@ export function checkProposals(raw: unknown, skips: readonly SkipEvidence[]): { 
     const match = parseMatch(item.match);
     if (phrase instanceof Error || match instanceof Error) {
       drop((phrase instanceof Error ? phrase : (match as Error)).message);
+      continue;
+    }
+    // Never against the user, as the app's own learner holds (learn.ts): a rule on titles alone that would set aside a
+    // job named as one of their roles ("Fewer AI roles" for an AI Engineer) is theirs to make, not the AI's.
+    const own = match.title && Object.keys(match).length === 1 ? roles.find((role) => matches(match, { title: role, company: null, location: null })) : undefined;
+    if (own !== undefined) {
+      drop(`its match covers "${own}", a role you look for`);
       continue;
     }
     const sources = skips.filter((s) => matches(match, s));

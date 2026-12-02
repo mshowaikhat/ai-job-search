@@ -156,14 +156,14 @@ export type ProposeOutcome =
 // Turns the skips the AI has not reviewed yet into proposed "Less of this" rules, with the AI the user chose for
 // scoring. With no choice it does nothing; no AI is ever picked for the user. The skips count as reviewed only when
 // the proposals are stored, so a failed run leaves the nudge in place.
-export async function proposeRules(store: Store, choice: ScoringChoice | null, propose: Proposer): Promise<ProposeOutcome> {
+export async function proposeRules(store: Store, choice: ScoringChoice | null, propose: Proposer, roles: readonly string[] = []): Promise<ProposeOutcome> {
   if (choice === null) return { outcome: "not_chosen" };
   const skips = unreviewedSkips(store);
   if (skips.length === 0) return { outcome: "nothing" };
   const rules = listRules(store);
   const existing = rules.map(({ phrase, state }) => ({ phrase, state }));
   try {
-    const checked = checkProposals(await propose({ skips, existing }, choice), skips);
+    const checked = checkProposals(await propose({ skips, roles: [...roles], existing }, choice), skips, roles);
     // One list: a proposal for a pattern the user already has a rule or a proposal for (the app's own included), or
     // dismissed, is not added again.
     const had = new Set(rules.map((r) => sameRuleKey(r.match)));

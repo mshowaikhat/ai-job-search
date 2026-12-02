@@ -761,7 +761,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       return tasks.start("follow", `follow:${query.toLowerCase()}`, followWork(query, name ?? ""), name || query);
     },
     relink: ({ name, careersUrl }: Start<"relink">) => tasks.start("relink", `relink:${name}`, relinkWork(name, careersUrl), name),
-    propose: () => tasks.start("propose", "propose", () => proposeRules(db(), prefs().scoring, deps.propose)),
+    propose: () => tasks.start("propose", "propose", () => proposeRules(db(), prefs().scoring, deps.propose, prefs().roles)),
     translate: ({ id, lang }: Start<"translate">) => {
       const job = getJob(db(), id);
       if (!job) throw new Refused("not_found", `no job ${id}`, 404);
