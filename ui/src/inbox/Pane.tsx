@@ -175,19 +175,29 @@ export function Score({ job, queue, run, status, onScore, kept = false }: {
 
 function Prose({ text, swap }: { text: string; swap?: boolean }) {
   const lang = textLang(text);
+  // A posting may say one part in the other language (an Arabic paragraph under an English one): that part reads in
+  // its own direction and face. A part with no letters follows the rest.
+  const own = (part: string) => {
+    const mine = /\p{L}/u.test(part) ? textLang(part) : lang;
+    return mine === lang ? undefined : ({ dir: mine === "ar" ? "rtl" : "ltr", lang: mine } as const);
+  };
   return (
     <div className="prose" dir={lang === "ar" ? "rtl" : "ltr"} lang={lang} data-swap={swap ? "" : undefined}>
       {postingBlocks(text).map((block, i) =>
         block.kind === "heading" ? (
-          <h3 key={i}>{block.text}</h3>
+          <h3 key={i} {...own(block.text)}>
+            {block.text}
+          </h3>
         ) : block.kind === "list" ? (
-          <ul key={i}>
+          <ul key={i} {...own(block.items.join(" "))}>
             {block.items.map((item, n) => (
               <li key={n}>{item}</li>
             ))}
           </ul>
         ) : (
-          <p key={i}>{block.text}</p>
+          <p key={i} {...own(block.text)}>
+            {block.text}
+          </p>
         ),
       )}
     </div>

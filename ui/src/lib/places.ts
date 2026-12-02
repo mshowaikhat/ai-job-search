@@ -50,12 +50,15 @@ const ARABIC: Record<string, string> = {
 // "Al-Khobar", "al khobar" and "AL KHOBAR" are one key.
 const key = (part: string) => part.trim().toLowerCase().replace(/[-\s]+/g, " ");
 
-// "Riyadh, Saudi Arabia" reads "الرياض، السعودية" in Arabic. In English, or with no known part, the text is unchanged.
+// "Riyadh, Saudi Arabia" reads "الرياض، السعودية" in Arabic. In English, or with no known part, the text is as the
+// posting wrote it, except that a city named again as its own region ("Riyadh, Riyadh, Saudi Arabia") is said once.
 export function placeName(location: string, lang: Lang): string {
-  if (lang !== "ar") return location;
-  const parts = location.split(",");
+  const all = location.split(",");
+  const parts = all.filter((p, i) => i === 0 || key(p) !== key(all[i - 1]!));
+  const once = parts.length < all.length ? parts.map((p) => p.trim()).join(", ") : location;
+  if (lang !== "ar") return once;
   const named = parts.map((p) => ARABIC[key(p)]);
-  if (named.every((n) => n === undefined)) return location;
+  if (named.every((n) => n === undefined)) return once;
   return parts.map((p, i) => named[i] ?? p.trim()).join("، ");
 }
 

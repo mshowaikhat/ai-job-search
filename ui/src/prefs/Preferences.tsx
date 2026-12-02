@@ -15,7 +15,7 @@ import { Frame, OpenSpace, Panel } from "../ui/Frame.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Section } from "../ui/Sheet.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
-import { toast } from "../ui/Toast.tsx";
+import { toast, ToastSlot } from "../ui/Toast.tsx";
 import { Aside } from "./Aside.tsx";
 import { before } from "./model.ts";
 import { ChoiceRow, PayRow, WordsRow, type Changes } from "./rows.tsx";
@@ -122,6 +122,7 @@ export function Preferences({ status }: { status: Status | null }) {
             )}
           </Section>
         </Scroll>
+        <ToastSlot />
       </Panel>
       <Panel className="sheet">
         <Aside jobId={jobId} changes={changes} rules={view.data?.rules ?? null} status={status} canSuggest={settings ? settings.scoring !== null : null} />
