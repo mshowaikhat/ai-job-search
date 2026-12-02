@@ -89,6 +89,18 @@ export function Note<K extends string>({ shown, options, tone }: { shown: K; opt
   );
 }
 
+// The word beside a switch. Both words are laid in the same place, so what follows the switch on its line stays where
+// it is when the switch is turned.
+export function OnOff({ on }: { on: boolean }) {
+  const { t } = useLang();
+  return (
+    <span className="sheet-onoff" aria-hidden="true">
+      <span data-shown={on || undefined}>{t("settings.on")}</span>
+      <span data-shown={!on || undefined}>{t("settings.off")}</span>
+    </span>
+  );
+}
+
 // `label` names the row; pass `labelFor` when the row holds one field, or `labelId` to name a group of controls with
 // it. `save` shows the row's mark.
 export function Row({ label, hint, labelFor, labelId, save, children, ...rest }: {

@@ -87,6 +87,8 @@ export type FixtureOptions = {
   prefs?: Record<string, unknown>;
   // What Task Scheduler says of the scheduled task; installed, running next at FIXTURE_NEXT_RUN, when absent.
   task?: "absent" | "failing";
+  // An AI tool that is not on this computer; both are, when absent.
+  missing?: "claude" | "opencode";
 };
 
 // A job the user skipped, with why. `reviewed` skips were already turned into proposals; the rest count toward the nudge.
@@ -274,6 +276,7 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
   if (options.proposer === "fail") deps.propose = async () => Promise.reject(new Error("the answer is not JSON: fixture"));
   if (options.task === "absent") deps.taskState = async () => ({ installed: false, nextRun: null });
   if (options.task === "failing") deps.reschedule = async () => Promise.reject(new Error("Register-ScheduledTask: Access is denied."));
+  if (options.missing) deps.installed = () => ({ claude: options.missing !== "claude", opencode: options.missing !== "opencode" });
   const api = createApi(fixture.ws, deps);
   const app = createApp({ api: api.routes, distDir: options.dist });
   const hung = new Set<() => void>();

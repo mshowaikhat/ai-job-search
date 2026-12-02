@@ -144,6 +144,18 @@
     font-size: var(--text-ui);
   }
 
+  .sheet-onoff {
+    display: inline-grid;
+  }
+
+  .sheet-onoff > span {
+    grid-area: 1 / 1;
+  }
+
+  .sheet-onoff > :not([data-shown]) {
+    visibility: hidden;
+  }
+
   .sheet-line .input + .sheet-switch {
     margin-inline-start: 12px;
   }

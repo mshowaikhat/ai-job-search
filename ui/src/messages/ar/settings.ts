@@ -53,7 +53,7 @@ export const settings: Record<keyof typeof en, string> = {
   "settings.ai.effort.xhigh": "عالٍ جدًا",
   "settings.ai.effort.max": "الأقصى",
   "settings.ai.free": "مجاني",
-  "settings.ai.missing": "{name} غير مثبّت على هذا الجهاز.",
+  "settings.ai.missing": "{name} غير مثبّت على هذا الجهاز. ثبّته أو اختر الآخر.",
   "settings.ai.none": "لم تختر ذكاءً اصطناعيًا بعد، فلن يُقيَّم شيء.",
   "settings.ai.switching": "اختر نموذجًا للتحويل إلى {name}.",
   "settings.ai.listFailed": "لم يعرض {name} نماذجه. النموذج الذي اخترته ما زال يعمل.",

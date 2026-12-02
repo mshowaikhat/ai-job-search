@@ -403,7 +403,7 @@ export function serveScenarios() {
 export const SHOT_KINDS = [
   "normal", "lastFailed", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
   "prefs", "prefsBare", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed",
-  "settingsNoAi", "settingsOff", "settingsPaused", "settingsTaskFailing", "settingsOpencode",
+  "settingsNoAi", "settingsOff", "settingsPaused", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
 ] as const;
 export type ShotKind = (typeof SHOT_KINDS)[number];
 
@@ -460,6 +460,8 @@ function prefsShots(normal: FixtureOptions): Partial<Record<ShotKind, FixtureOpt
     settingsOff: { ...wants, task: "absent", prefs: { ...WANTS, schedule: { ...SCHEDULE, enabled: false } } },
     settingsPaused: { ...wants, pausedForDays: 9 },
     settingsTaskFailing: { ...wants, task: "failing" },
+    // The AI the person chose has since been removed from this computer.
+    settingsNotInstalled: { ...wants, missing: "claude" },
     settingsOpencode: { ...wants, scoring: { runtime: "opencode", model: "opencode/beam-free", effort: null }, prefs: { ...WANTS, linkedin: { enabled: true }, browser: { maxRung: "visible" } } },
   };
 }

@@ -13,7 +13,7 @@ import { Frame, Panel } from "../ui/Frame.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Select } from "../ui/Select.tsx";
-import { Note, Row, Section, useSave } from "../ui/Sheet.tsx";
+import { Note, OnOff, Row, Section, useSave } from "../ui/Sheet.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
 import { perCheckOf, scheduleChoice, withSchedule, type ScheduleChoice } from "./model.ts";
 
@@ -204,7 +204,7 @@ function LinkedInRow({ settings, change }: { settings: SettingsView; change: Cha
     <Row label="LinkedIn" labelFor={id} save={save} data-row="linkedin">
       <span className="sheet-switch">
         <Switch id={id} checked={settings.linkedin} onChange={(linkedin) => void run(change((s) => ({ ...s, linkedin }), { linkedin })).catch(() => {})} />
-        <span aria-hidden="true">{t(settings.linkedin ? "settings.on" : "settings.off")}</span>
+        <OnOff on={settings.linkedin} />
       </span>
       <p className="sheet-note">{t("settings.linkedin.hint")}</p>
     </Row>
@@ -330,7 +330,7 @@ function AutoRow({ settings, change }: { settings: SettingsView; change: Change 
       <div className="sheet-line" data-off={!on || undefined}>
         <span className="sheet-switch">
           <Switch id={id} label={t("settings.auto.label")} checked={on} disabled={!scoring} onChange={(auto) => scoring && send({ ...scoring, auto })} />
-          <span aria-hidden="true">{t(on ? "settings.on" : "settings.off")}</span>
+          <OnOff on={on} />
         </span>
         <label htmlFor={limitId}>{t("settings.auto.limit")}</label>
         <input

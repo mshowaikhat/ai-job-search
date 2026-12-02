@@ -52,7 +52,7 @@ export const settings = {
   "settings.ai.effort.xhigh": "Extra high",
   "settings.ai.effort.max": "Maximum",
   "settings.ai.free": "Free",
-  "settings.ai.missing": "{name} is not installed on this computer.",
+  "settings.ai.missing": "{name} is not installed on this computer. Install it, or choose the other one.",
   "settings.ai.none": "No AI chosen yet, so nothing is scored.",
   "settings.ai.switching": "Choose a model to switch to {name}.",
   "settings.ai.listFailed": "{name} did not list its models. The one you chose still works.",

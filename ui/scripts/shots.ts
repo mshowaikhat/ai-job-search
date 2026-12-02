@@ -179,6 +179,7 @@ const SETTINGS_STATES: Record<string, Def> = {
   "settings-switching": { kind: "prefs", path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="ai"] [data-value="opencode"]'), waitFor("document.querySelector('[data-row=ai] .select-value[data-placeholder]')")] },
   "settings-opencode": { kind: "settingsOpencode", path: "/settings", ready: SETTINGS },
   "settings-no-ai": { kind: "settingsNoAi", path: "/settings", ready: SETTINGS },
+  "settings-not-installed": { kind: "settingsNotInstalled", path: "/settings", ready: `${SETTINGS}&&document.querySelector('[data-row=ai] [data-note=missing]:not([aria-hidden])')` },
   "settings-updating": { kind: "settingsUpdating", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-action="update"]'), waitFor("document.querySelector('[data-action=update][data-busy]')")] },
   "settings-update-failed": {
     kind: "settingsUpdateFailed", fresh: true, path: "/settings", ready: SETTINGS,
