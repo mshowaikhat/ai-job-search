@@ -204,6 +204,8 @@ async function batch(session: string, items: Item[]): Promise<{ outcome: Outcome
   } catch {
     return { outcome: { ok: false, why: `agent-browser gave no JSON: ${(out + err).trim().slice(0, 200)}` }, errors: [] };
   }
+  // A browser that could not start answers with one error object, not a list of steps.
+  if (!Array.isArray(results)) return { outcome: { ok: false, why: `agent-browser: ${JSON.stringify(results).slice(0, 200)}` }, errors: [] };
   const bad = results.find((r) => !r.success);
   if (bad) return { outcome: { ok: false, why: `${bad.command.slice(0, 3).join(" ").slice(0, 90)}: ${bad.error ?? "failed"}`.slice(0, 260) }, errors: [] };
   const read = results.at(-1)?.result?.errors ?? [];

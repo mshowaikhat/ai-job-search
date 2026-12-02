@@ -91,8 +91,11 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* A column, so a short list still pins its two groups at the foot of the panel. */
   .list .scroll {
     position: relative;
+    display: flex;
+    flex-direction: column;
     padding-inline: 8px 0;
     scroll-padding-block: 40px calc(var(--pinned-h) * 2 + 12px);
   }
@@ -345,8 +348,12 @@
   }
 
   /* ---------- Groups: Lower matches and Set aside, pinned at the foot of the list until opened ---------- */
-  .list-end {
-    block-size: 24px;
+  .list .scroll > * {
+    flex: none;
+  }
+
+  .list .scroll > .list-end {
+    flex: 1 0 24px;
   }
 
   .group-head {
