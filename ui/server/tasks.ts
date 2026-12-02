@@ -46,7 +46,8 @@ export function taskRunner<Results>(
         let finished: Finished<Results[typeof kind]>;
         let thrown: unknown;
         try {
-          finished = { at: new Date().toISOString(), ok: true, result: await work() };
+          const result = await work();
+          finished = { at: new Date().toISOString(), ok: true, result };
         } catch (err) {
           thrown = err;
           finished = { at: new Date().toISOString(), ok: false, ...fail(err) };
