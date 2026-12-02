@@ -16,7 +16,7 @@ import {
 } from "./db/index.ts";
 import { nameFromLink, type Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
-import { nextStep, type DiscoverStart, type Discovery } from "./discover/discover.ts";
+import { nameDoubt, nextStep, type DiscoverStart, type Discovery } from "./discover/discover.ts";
 import { activityOf, foundBy, type Activity, type Ending, type Stage } from "./activity.ts";
 import { followedViews, type FollowedView } from "./health.ts";
 import { learn } from "./learn.ts";
@@ -187,7 +187,8 @@ export type { CompanySuggestion, SuggestionsFound };
 // A company on the follow list, as the Companies screen lists it: how well it is being read, and what it has for the
 // user.
 export type Followed = FollowedView;
-export type FollowedCompany = { name: string; careersUrl: string; added: boolean; found: Method["kind"] };
+// `doubt`: what the site found for a name called itself, when discovery was not sure it is that company's.
+export type FollowedCompany = { name: string; careersUrl: string; added: boolean; found: Method["kind"]; doubt: string[] | null };
 // A company taken off the follow list: its entry as the file had it and its place, which POST /companies/restore
 // takes to put it back.
 export type Unfollowed = { name: string; entry: Record<string, unknown>; at: number };
@@ -702,7 +703,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const result = followCompany(ws.companies, { name: "name" in start ? start.name : name || nameFromLink(careersUrl, found.method), careersUrl });
     if (!result.ok) throw new Refused("bad_files", result.errors.join("\n"), 409);
     if (result.added) setCompanySource(db(), result.company.name, { startUrl: careersUrl, method: found.method, trail: found.trail });
-    return { name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: found.method.kind };
+    return { name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: found.method.kind, doubt: nameDoubt(found.trail) };
   };
 
   // The company is read from the new link from the next check on, the way discovery finds it there.

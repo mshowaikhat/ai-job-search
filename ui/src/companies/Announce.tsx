@@ -25,13 +25,15 @@ export function CompanyNews({ onCompanies }: { onCompanies: boolean }) {
     const say = (task: Task) => {
       if (!task.finished) return;
       if (task.kind === "follow" && task.finished.ok) {
-        const { name, added } = task.finished.result;
+        const { name, added, doubt } = task.finished.result;
         const undo = () => {
           unfollowCompany(name)
             .catch(() => toast({ title: t("error.action"), icon: "warning-circle" }))
             .finally(() => void client.invalidateQueries({ queryKey: COMPANIES_KEY }));
         };
-        if (added) toast({ title: t("companies.toast.following"), what: name, icon: "check", actions: [{ label: t("common.undo"), onAction: undo }, ...(onCompanies ? [] : [open])] });
+        // A careers page found by name that may be another company's is said as a doubt, and its row says why.
+        if (added && doubt) toast({ title: t("companies.toast.followingDoubt"), what: name, icon: "warning-circle", actions: [{ label: t("common.undo"), onAction: undo }, ...(onCompanies ? [] : [open])] });
+        else if (added) toast({ title: t("companies.toast.following"), what: name, icon: "check", actions: [{ label: t("common.undo"), onAction: undo }, ...(onCompanies ? [] : [open])] });
         else toast({ title: t("companies.toast.already"), what: name, icon: "info" });
         return;
       }

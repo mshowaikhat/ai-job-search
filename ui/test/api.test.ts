@@ -157,7 +157,7 @@ test("adding a company by name follows the board discovery found, once", async (
   const { ws, app } = setup();
   const first = await runTask(app, { kind: "follow", query: " Sample Bank " });
   expect(first.task?.subject).toBe("Sample Bank");
-  expect(resultOf(first.task, "follow").result).toEqual({ name: "Sample Bank", careersUrl: "https://job-boards.greenhouse.io/sample-bank", added: true, found: "reader" });
+  expect(resultOf(first.task, "follow").result).toEqual({ name: "Sample Bank", careersUrl: "https://job-boards.greenhouse.io/sample-bank", added: true, found: "reader", doubt: null });
   const file = JSON.parse(readFileSync(ws.companies, "utf8"));
   expect(file).toEqual([FIXTURE_COMPANY, { name: "Sample Bank", careers_url: "https://job-boards.greenhouse.io/sample-bank" }]);
   const store = open(ws.db, ws.repo);
@@ -207,6 +207,26 @@ test("a careers link sent with a name is followed under that name", async () => 
   expect(task?.subject).toBe("Sample Bank");
   expect(resultOf(task, "follow").result).toMatchObject({ name: "Sample Bank", added: true });
   expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toEqual([{ name: "Sample Bank", careers_url: "https://careers.sample.sa/jobs" }]);
+});
+
+test("a site found by name that may be another company's is followed as a doubt, until the person keeps the link", async () => {
+  const { ws } = setup({ followed: [] });
+  const url = "https://www.acmesamples.com/jobs/";
+  const api = createApi(ws, {
+    ...fakeDeps(),
+    discover: async (start) => "name" in start
+      ? { method: { kind: "list", url, vendor: null }, trail: [{ url, depth: 0, result: "name_unsure", names: ["Open roles", "acmesamples.com"] }] }
+      : { method: { kind: "list", url, vendor: null }, trail: [{ url, depth: 0, result: "ok" }] },
+  });
+  cleanups.push(() => api.close());
+  const app = createApp({ api: api.routes });
+  const { task } = await runTask(app, { kind: "follow", query: "Acme Sample" });
+  expect(resultOf(task, "follow").result).toMatchObject({ name: "Acme Sample", added: true, doubt: ["Open roles", "acmesamples.com"] });
+  const listed = async () => ((await (await app.request("/api/companies")).json()) as { name: string; doubt: string[] | null }[])[0]!.doubt;
+  expect(await listed()).toEqual(["Open roles", "acmesamples.com"]);
+  // "It's the right page" reads the same link again as one the person gave.
+  await runTask(app, { kind: "relink", name: "Acme Sample", careersUrl: url });
+  expect(await listed()).toBeNull();
 });
 
 test("a name discovery cannot place ends the task as not found, and nothing is written", async () => {

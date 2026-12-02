@@ -19,6 +19,8 @@ export type FollowedHandlers = {
   onUnfollow: (company: Followed) => void;
   onLook: (company: Followed) => void;
   onRelink: (company: Followed) => void;
+  // Keeps a careers link discovery was not sure of: it is read again as a link the person gave.
+  onConfirm: (company: Followed) => void;
   onRename: (company: Followed) => void;
   onRetry: (task: Task) => void;
   onDismiss: (task: Task) => void;
@@ -231,6 +233,18 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
         <div className="co-more">
           {cover && <p className="co-cover">{cover}</p>}
           <div className="co-fixes">{PROBLEMS[state.problem].fixes.map((f) => fix[f])}</div>
+        </div>
+      )}
+      {company.doubt && state.kind !== "looking" && (
+        <div className="co-more" data-doubt="">
+          <Trouble>{t("companies.doubt.line", { name: company.name, saw: company.doubt.join(", ") })}</Trouble>
+          <div className="co-fixes">
+            <Button size="sm" icon="check" onClick={() => handlers.onConfirm(company)} data-action="confirm">
+              {t("companies.doubt.right")}
+            </Button>
+            {fix.relink}
+            {fix.open}
+          </div>
         </div>
       )}
       {relinkFailed && state.kind !== "looking" && (

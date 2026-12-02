@@ -6,8 +6,8 @@ import { getCompanySource, setCompanySource, type CompanySource, type JobInput, 
 import { jobAnchors } from "../fetch/detect.ts";
 import type { Outcome, RobotsOverride } from "../fetch/ladder.ts";
 import type { Source, SourceResult, Window } from "../refresh.ts";
-import type { Method, SourceMethod } from "./ats.ts";
-import { nextStep, sameMethod, type DiscoverStart, type Discovery, type TrailStep } from "./discover.ts";
+import type { SourceMethod } from "./ats.ts";
+import { nameDoubt, nextStep, sameMethod, type DiscoverStart, type Discovery, type TrailStep } from "./discover.ts";
 
 export type CompanyDeps = {
   // Both ladder uses get the company's robots override, null when it is off.
@@ -62,12 +62,15 @@ export function followedSource(store: Store, company: Pick<Company, "name" | "ca
   // Discovery runs at most once per refresh of this company.
   let discovered = false;
 
-  // A `none` never replaces a way that worked: the site may only be down.
-  async function find(previous: Method | null): Promise<boolean> {
+  // A `none` never replaces a way that worked: the site may only be down. A doubt about whose site the link is stays
+  // with the link: looking again from it does not settle that.
+  async function find(before: CompanySource | null): Promise<boolean> {
     discovered = true;
+    const previous = before?.method ?? null;
     const d = await deps.discover({ url: company.careersUrl }, company.robotsOverride);
     if (previous && previous.kind !== "none" && d.method.kind === "none") return false;
-    setCompanySource(store, company.name, { startUrl: company.careersUrl, method: d.method, trail: d.trail });
+    const doubt = before?.startUrl === company.careersUrl && nameDoubt(before.trail) ? before.trail[0]! : null;
+    setCompanySource(store, company.name, { startUrl: company.careersUrl, method: d.method, trail: doubt ? [doubt, ...d.trail] : d.trail });
     return !previous || !sameMethod(previous, d.method);
   }
 
@@ -100,7 +103,7 @@ export function followedSource(store: Store, company: Pick<Company, "name" | "ca
     },
     async rediscover() {
       if (discovered) return false;
-      return find(getCompanySource(store, company.name)?.method ?? null);
+      return find(getCompanySource(store, company.name));
     },
   };
 }

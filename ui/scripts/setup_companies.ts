@@ -4,13 +4,15 @@
 // the suggestion seed under its name or an alias, is found at once; any other goes through the app's careers
 // discovery (a web search for "<name> careers", then the links a person would follow, through the browser ladder the
 // user's preferences allow). Prints one line per company: found with its link, or not found with the reason, so no
-// name is ever dropped without one. --json prints the same as the `companies` answer setup_apply.ts takes; a link
-// marked "found by searching" may belong to another company, so /setup shows it to the user before following it.
+// name is ever dropped without one. --json prints the same as the `companies` answer setup_apply.ts takes. Discovery
+// checks a site found by searching against the name: one that does not carry it is not found, with what it called
+// itself, and one that may not be the company's says "not sure" and why in its `how`. /setup shows every link found by
+// searching to the user before following it.
 // --sector lists the seed companies in that sector (for turning "banks in general" into names the user confirms).
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { loadCompanies, SECTORS, type Company } from "../server/companies.ts";
-import { nextStep } from "../server/discover/discover.ts";
+import { nameDoubt, nextStep } from "../server/discover/discover.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import { discoverCompany } from "../server/run.ts";
 import { nameKey } from "../server/text.ts";
@@ -63,7 +65,9 @@ async function main(): Promise<void> {
     if (hit) return hit.name === name ? hit : { ...hit, named: name };
     try {
       const d = await discoverCompany({ name }, browser);
-      return d.method.kind === "none" ? { name, reason: nextStep(name, d) } : { name, careersUrl: d.method.url, how: "found by searching" };
+      if (d.method.kind === "none") return { name, reason: nextStep(name, d) };
+      const doubt = nameDoubt(d.trail);
+      return { name, careersUrl: d.method.url, how: doubt ? `found by searching, not sure it is ${name}: the site calls itself ${doubt.join(", ")}` : "found by searching" };
     } catch (err) {
       return { name, reason: `the search failed (${(err as Error).message})` };
     }

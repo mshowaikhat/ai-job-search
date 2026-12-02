@@ -13,7 +13,7 @@ export type SourceMethod =
 
 export type Method = SourceMethod | { kind: "none" };
 
-type Reader = { vendor: string; list(board: string): Promise<unknown[] | null> };
+type Reader = { vendor: string; list(board: string): Promise<{ company?: string | null }[] | null> };
 type Detect = (url: string) => { reader: Reader; board: string } | null;
 
 const READERS = join(import.meta.dir, "..", "..", "..", ".agents", "skills", "ats-search", "cli", "src", "readers", "index.ts");
@@ -104,15 +104,17 @@ export function listPage(method: Extract<SourceMethod, { kind: "reader" }>): str
   return method.vendor === "successfactors" ? `${new URL(method.url).origin}/search/?q=&locationsearch=` : null;
 }
 
-// How many postings the reader lists on the board, or the error it met.
-export type ReaderCount = { kind: "ok"; count: number } | { kind: "error"; message: string };
+// How many postings the reader lists on the board, and the company the board names where it names one, or the error
+// it met.
+export type ReaderCount = { kind: "ok"; count: number; company?: string | null } | { kind: "error"; message: string };
 
 export async function countReader(method: Extract<SourceMethod, { kind: "reader" }>): Promise<ReaderCount> {
   const found = detectReader(method.url);
   if (!found) return { kind: "error", message: `no reader detects ${method.url}` };
   try {
     const postings = await found.reader.list(found.board);
-    return postings === null ? { kind: "error", message: "board not found" } : { kind: "ok", count: postings.length };
+    if (postings === null) return { kind: "error", message: "board not found" };
+    return { kind: "ok", count: postings.length, company: postings.find((p) => p.company)?.company ?? null };
   } catch (e) {
     return { kind: "error", message: e instanceof Error ? e.message : String(e) };
   }

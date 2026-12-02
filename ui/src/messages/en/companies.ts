@@ -44,6 +44,8 @@ export const companies = {
   "companies.fix.retry": "Try again",
   "companies.fix.relink": "Use another link",
   "companies.fix.open": "Open its careers page",
+  "companies.doubt.line": "This page was found by searching for the name, and it may not be {name}'s. It calls itself {saw}.",
+  "companies.doubt.right": "It's the right page",
 
   "companies.menu.label": "Actions for {name}",
   "companies.menu.look": "Look now",
@@ -73,6 +75,7 @@ export const companies = {
   "companies.empty.body": "Type a company's name above, or paste the link to its careers page. Its new jobs then show up in your Inbox.",
 
   "companies.toast.following": "Following",
+  "companies.toast.followingDoubt": "Following, but check its careers page",
   "companies.toast.already": "Already following",
   "companies.toast.unfollowed": "Stopped following",
   "companies.toast.renamed": "Renamed",

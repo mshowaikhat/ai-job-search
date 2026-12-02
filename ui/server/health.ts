@@ -3,6 +3,7 @@
 import { companyMatcher, type Company } from "./companies.ts";
 import { getCompanySource, matchingJobs, sourceRuns, type CompanySource, type SourceRun, type Store } from "./db/index.ts";
 import { blockOf, blockOfTrail, sourceName, type Block } from "./discover/company.ts";
+import { nameDoubt } from "./discover/discover.ts";
 import { needsAttention } from "./refresh.ts";
 
 // `unchecked`: followed, not read yet. `working`: the last read listed its jobs. `needs_look`: the site answers but
@@ -49,8 +50,9 @@ export function companyHealth(store: Store, company: Pick<Company, "name">): Com
 
 // A followed company as the Companies screen lists it. `inbox` counts the Inbox jobs that name it, whichever source
 // found them: what a search for the company in the Inbox lists. `viaLinkedin` is true when LinkedIn is also searched
-// for it by name, so its jobs still arrive when its careers page cannot be read.
-export type FollowedView = { name: string; careersUrl: string; health: CompanyHealth; inbox: number; viaLinkedin: boolean };
+// for it by name, so its jobs still arrive when its careers page cannot be read. `doubt` holds what the careers site
+// called itself when it was found by the company's name and discovery was not sure it is that company's.
+export type FollowedView = { name: string; careersUrl: string; health: CompanyHealth; inbox: number; viaLinkedin: boolean; doubt: string[] | null };
 
 export function followedViews(
   store: Store,
@@ -63,12 +65,16 @@ export function followedViews(
     const company = match(job.company);
     if (company) counts.set(company.name, (counts.get(company.name) ?? 0) + 1);
   }
-  return followed.map(({ name, careersUrl }) => ({
-    name,
-    careersUrl,
-    health: companyHealth(store, { name }),
-    inbox: counts.get(name) ?? 0,
-    // refreshSources searches LinkedIn by name for every followed company it has no ATS reader for.
-    viaLinkedin: linkedinByName && getCompanySource(store, name)?.method.kind !== "reader",
-  }));
+  return followed.map(({ name, careersUrl }) => {
+    const source = getCompanySource(store, name);
+    return {
+      name,
+      careersUrl,
+      health: companyHealth(store, { name }),
+      inbox: counts.get(name) ?? 0,
+      // refreshSources searches LinkedIn by name for every followed company it has no ATS reader for.
+      viaLinkedin: linkedinByName && source?.method.kind !== "reader",
+      doubt: source ? nameDoubt(source.trail) : null,
+    };
+  });
 }
