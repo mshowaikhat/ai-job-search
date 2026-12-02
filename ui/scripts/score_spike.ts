@@ -94,8 +94,16 @@ try {
   // A typical result item, to size the answer.
   const sample = JSON.stringify({
     key: "1", status: "scored", scores: { technical: 78, experience: 70, behavioral: 65, career: 80 }, location_verdict: "PASS", language_gate: "PASS",
-    language_note: null, deadline: null, strengths: ["Asks for the SQL and dashboards you use daily", "Retail analytics matches your current role", "Python automation you already do"],
-    gaps: ["Wants mentoring of juniors; you have not led", "Causal analysis depth beyond your A/B work"],
+    language_note: null, deadline: null,
+    strengths: [
+      { en: "Asks for the SQL and dashboards you use daily", ar: "يطلب SQL ولوحات المعلومات التي تستخدمها يوميًا" },
+      { en: "Retail analytics matches your current role", ar: "تحليلات التجزئة تطابق دورك الحالي" },
+      { en: "Python automation you already do", ar: "أتمتة Python التي تقوم بها بالفعل" },
+    ],
+    gaps: [
+      { en: "Wants mentoring of juniors; you have not led", ar: "يريد توجيه المبتدئين؛ لم تقُد فريقًا" },
+      { en: "Causal analysis depth beyond your A/B work", ar: "عمق في التحليل السببي يتجاوز عملك في اختبارات A/B" },
+    ],
     summary: "A senior analyst role building SQL models and Power BI dashboards for a retail chain. It matches your daily work closely and adds mentoring, which would stretch you.",
   });
   const system = tokens(rubric.text) + tokens(JSON.stringify(ANSWER_SCHEMA));

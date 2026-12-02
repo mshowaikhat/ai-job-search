@@ -35,6 +35,7 @@ export type TrackedStatus =
   | "hired" | "rejected" | "no_response" | "offer_declined" | "withdrawn";
 export const SKIP_REASONS = ["salary", "location", "seniority", "company", "role_type", "job_type", "other"] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
+export { MAX_SKIP_NOTE } from "../choices.ts";
 type Target = PreStatus | Extract<TrackedStatus, "drafted">;
 
 // A skipped job goes back through `saved` or `new` before it can be drafted,
@@ -83,6 +84,8 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["merged_jobs", "kind", "TEXT NOT NULL DEFAULT 'user' CHECK (kind IN ('user', 'identical', 'places'))"],
   ["less_rules", "origin", "TEXT NOT NULL DEFAULT 'you' CHECK (origin IN ('you', 'ai', 'app'))"],
   ["less_rules", "seen_at", "TEXT"],
+  ["job_scores", "reasons_ar", "TEXT CHECK (json_valid(reasons_ar))"],
+  ["job_scores", "gaps_ar", "TEXT CHECK (json_valid(gaps_ar))"],
 ];
 
 function addColumns(db: Database): void {
@@ -582,8 +585,11 @@ export interface InboxJob {
   fresh: boolean;
   seen: boolean;
   // `band` is the Inbox's three bands; `fit` is upstream /rank's five. `verdicts` is null for a job scored before they
-  // were stored.
-  score: { score: number; band: Band; fit: Fit; reasons: string[]; gaps: string[]; verdicts: Verdicts | null } | null;
+  // were stored. `reasons` and `gaps` are as the job was scored; `ar` holds them in Arabic when the scorer gave both
+  // languages (they are then English), and is null for a score from before that, which the page shows as it is.
+  score: {
+    score: number; band: Band; fit: Fit; reasons: string[]; gaps: string[]; ar: { reasons: string[]; gaps: string[] } | null; verdicts: Verdicts | null;
+  } | null;
   labels: Label[];
 }
 
@@ -664,7 +670,7 @@ const entrySql = (description: "j.description" | "NULL", where: string, unfolded
     length(coalesce(j.description, '')) AS textLength, e.state AS fetchState,
     j.first_seen >= coalesce((SELECT max(r.started_at) FROM source_runs r WHERE r.source = j.source AND r.finished_at IS NOT NULL), '') AS fresh,
     EXISTS (SELECT 1 FROM job_seen v WHERE v.job_id = j.id) AS seen,
-    x.score, x.ai_score AS aiScore, x.band, x.reasons, x.gaps,
+    x.score, x.ai_score AS aiScore, x.band, x.reasons, x.gaps, x.reasons_ar AS reasonsAr, x.gaps_ar AS gapsAr,
     sv.location AS locationVerdict, sv.language AS languageGate, sv.language_note AS languageNote, sv.deadline, j.closes_on AS closesOn,
     coalesce(rel.tier, 'maybe') AS tier, coalesce(rel.why_code, 'no_roles') AS whyCode, rel.why_term AS whyTerm,
     (SELECT json_group_array(f.name) FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'label') AS labels,
@@ -684,7 +690,7 @@ type InboxRow = Omit<InboxJob, "remote" | "fresh" | "seen" | "score" | "labels" 
   description: string | null; workMode: WorkMode | null; hasText: number; textLength: number; textSource: DescriptionSource | null; textAt: string | null;
   fetchState: Exclude<TextState, "ready" | "waiting" | "not_fetched"> | null;
   remote: number | null; fresh: number; seen: number; score: number | null; aiScore: number | null; band: Band | null; reasons: string | null; gaps: string | null;
-  tier: Tier; whyCode: WhyCode; whyTerm: string | null; labels: string; failed: string;
+  reasonsAr: string | null; gapsAr: string | null; tier: Tier; whyCode: WhyCode; whyTerm: string | null; labels: string; failed: string;
   salaryMin: number | null; salaryMax: number | null; salaryCurrency: string | null; salaryPeriod: Period | null;
   locationVerdict: Verdict | null; languageGate: Verdict | null; languageNote: string | null; deadline: string | null; closesOn: string | null;
   // Null once the job is tracked upstream.
@@ -695,7 +701,7 @@ type Merged = { into: string; id: string; source: string; url: string; location:
 
 function inboxEntry(row: InboxRow, merged: readonly Merged[], rules: readonly Rule[]): InboxDetail {
   const {
-    remote, fresh, seen, score, aiScore, band, reasons, gaps, labels, failed, tier, whyCode, whyTerm, hasText, textLength: _length, textSource, textAt, fetchState,
+    remote, fresh, seen, score, aiScore, band, reasons, gaps, reasonsAr, gapsAr, labels, failed, tier, whyCode, whyTerm, hasText, textLength: _length, textSource, textAt, fetchState,
     locationVerdict, languageGate, languageNote, deadline, closesOn, status, statusAt: _at, ...rest
   } = row;
   const { salaryMin, salaryMax, salaryCurrency, salaryPeriod, ...job } = rest;
@@ -717,7 +723,8 @@ function inboxEntry(row: InboxRow, merged: readonly Merged[], rules: readonly Ru
     fresh: fresh === 1,
     seen: seen === 1,
     score: score === null ? null : {
-      score, band: band!, fit: fitOf(score), reasons: JSON.parse(reasons!) as string[], gaps: JSON.parse(gaps!) as string[], verdicts,
+      score, band: band!, fit: fitOf(score), reasons: JSON.parse(reasons!) as string[], gaps: JSON.parse(gaps!) as string[],
+      ar: reasonsAr && gapsAr ? { reasons: JSON.parse(reasonsAr) as string[], gaps: JSON.parse(gapsAr) as string[] } : null, verdicts,
     },
     labels: JSON.parse(labels) as Label[],
     program: programOf(row.title)?.kind ?? null,
@@ -1127,6 +1134,8 @@ export interface NewScore {
   aiScore: number;
   reasons: readonly string[];
   gaps: readonly string[];
+  // `reasons` and `gaps` in Arabic, when the scorer gave both languages; `reasons` and `gaps` are then English.
+  ar?: { reasons: readonly string[]; gaps: readonly string[] } | null;
   // Null keeps the job's summary as it is: /rank writes none.
   summary: string | null;
   lang: Lang;
@@ -1134,7 +1143,7 @@ export interface NewScore {
   verdicts?: Verdicts;
 }
 // score is the AI's own, the same number as aiScore: a rule sets a job aside and changes no score.
-export type JobScore = Omit<NewScore, "summary" | "verdicts"> & { score: number; band: Band; runId: number; scoredAt: string; verdicts: Verdicts | null };
+export type JobScore = Omit<NewScore, "summary" | "verdicts" | "ar"> & { score: number; band: Band; runId: number; scoredAt: string; verdicts: Verdicts | null };
 
 // Writes scores, each job's summary and verdicts, all or none, and ends each job's failed tries. Never touches a title.
 export function saveScores(store: Store, runId: number, scores: readonly NewScore[]): void {
@@ -1144,11 +1153,15 @@ export function saveScores(store: Store, runId: number, scores: readonly NewScor
     for (const s of scores) {
       if (!getJob(store, s.jobId)) throw new Error(`no job ${s.jobId}`);
       db.query(
-        `INSERT INTO job_scores (job_id, run_id, ai_score, score, reasons, gaps, guard, summary_lang, scored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO job_scores (job_id, run_id, ai_score, score, reasons, gaps, reasons_ar, gaps_ar, guard, summary_lang, scored_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (job_id) DO UPDATE SET run_id = excluded.run_id, ai_score = excluded.ai_score, score = excluded.score,
-           reasons = excluded.reasons, gaps = excluded.gaps, guard = excluded.guard, summary_lang = excluded.summary_lang,
-           scored_at = excluded.scored_at`,
-      ).run(s.jobId, runId, s.aiScore, s.aiScore, JSON.stringify(s.reasons), JSON.stringify(s.gaps), s.guard, s.lang, at);
+           reasons = excluded.reasons, gaps = excluded.gaps, reasons_ar = excluded.reasons_ar, gaps_ar = excluded.gaps_ar, guard = excluded.guard,
+           summary_lang = excluded.summary_lang, scored_at = excluded.scored_at`,
+      ).run(
+        s.jobId, runId, s.aiScore, s.aiScore, JSON.stringify(s.reasons), JSON.stringify(s.gaps), s.ar ? JSON.stringify(s.ar.reasons) : null,
+        s.ar ? JSON.stringify(s.ar.gaps) : null, s.guard, s.lang, at,
+      );
       db.query("UPDATE jobs SET summary = coalesce(?, summary) WHERE id = ?").run(s.summary, s.jobId);
       db.query("DELETE FROM score_attempts WHERE job_id = ?").run(s.jobId);
       const v = s.verdicts;
@@ -1393,12 +1406,13 @@ export function unreviewedSkips(store: Store): SkipEvidence[] {
 }
 
 // What the app learns from (learn.ts) and shows scoring (scoring/taste.ts): the jobs the user acted on, the latest
-// first. `at` is when they last did. A removed job carries its reasons; 'other' alone is a removal with no reason.
+// first. `at` is when they last did. A removed job carries its reasons; 'other' alone is a removal with no reason
+// tapped, and `note` the reason in the person's own words, if they typed one.
 export type ActedJob = {
   id: string; title: string; company: string | null; location: string | null; remote: boolean | null; employmentType: EmploymentType | null;
   workMode: WorkMode | null; at: string;
 };
-export type Removal = ActedJob & { reasons: SkipReason[] };
+export type Removal = ActedJob & { reasons: SkipReason[]; note: string | null };
 
 const ACTED_SQL = `
   SELECT j.id, j.title, c.name AS company, j.location, j.remote, j.employment_type AS employmentType, j.work_mode AS workMode,
@@ -1411,7 +1425,7 @@ export function removals(store: Store): Removal[] {
   return store.db
     .query<ActedRow, []>(`${ACTED_SQL} WHERE s.status = 'skipped' ORDER BY step DESC, j.id`)
     .all()
-    .map((row) => ({ ...actedOf(row), reasons: getSkip(store, row.id).reasons }));
+    .map((row) => ({ ...actedOf(row), ...getSkip(store, row.id) }));
 }
 
 // The jobs the user kept: saved for review, or sent on to an application (no status here, a `drafted` step in its

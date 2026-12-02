@@ -131,6 +131,7 @@ export const inbox = {
   "score.failed.timeout": "Could not score: the AI took too long.",
   "score.failed.parse": "Could not score: the AI's answer could not be read.",
   "score.failed.failed": "Could not score: the AI failed.",
+  "score.failed.cause": "Could not score: {cause}.",
   "score.notChosen": "No AI is chosen for scoring yet.",
   "score.choose": "Choose one in Settings",
 
@@ -168,6 +169,9 @@ export const inbox = {
   "toast.why": "Why?",
   "toast.reasons": "Why you removed it",
   "toast.noted": "Noted",
+  "toast.other": "Other",
+  "toast.quoted": "“{text}”",
+  "toast.otherField": "Say why, then press Enter",
   "reason.role_type": "Not this kind of role",
   "reason.senior": "Too senior",
   "reason.junior": "Too junior",
@@ -176,7 +180,9 @@ export const inbox = {
   "reason.job_type": "Wrong job type",
 
   "empty.first.title": "No jobs yet",
-  "empty.first.body": "Find new jobs looks at LinkedIn and the companies you follow, then lists what fits you here.",
+  "empty.first.body.both": "Find new jobs looks at LinkedIn and the companies you follow, then lists what fits you here.",
+  "empty.first.body.linkedin": "Find new jobs looks at LinkedIn, then lists what fits you here.",
+  "empty.first.body.companies": "Find new jobs looks at the companies you follow, then lists what fits you here.",
   "empty.noSources.title": "Nowhere to look yet",
   "empty.noSources.body": "Follow a company or turn on LinkedIn so the app has somewhere to look.",
   "empty.noSources.action": "Add a company",

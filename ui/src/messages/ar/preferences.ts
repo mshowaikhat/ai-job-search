@@ -114,6 +114,8 @@ export const preferences: Record<keyof typeof en, string> = {
   "prefs.learned.seeOne": "اعرضها",
   "prefs.learned.hide": "أخفها",
   "prefs.learned.jobs": "الوظائف التي جاءت منها",
+  "prefs.learned.said": "قلت:",
+  "prefs.learned.quoted": "«{text}»",
 
   "aside.rule.title": "اخترت وظائف أقل في مسمّاها «{term}»",
   "aside.rule.company": "اخترت وظائف أقل من {term}",

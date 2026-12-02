@@ -13,7 +13,7 @@ const job = (over: Partial<InboxEntry> = {}): InboxEntry => ({
 const groups = (main: InboxEntry[], lower: InboxEntry[] = [], setAside: InboxEntry[] = []): InboxGroups => ({ main, lower, setAside });
 const queue = (over: Partial<ScoringQueue> = {}): ScoringQueue => ({ queued: [], waitingText: [], failed: [], auto: { on: false, perCheck: 24 }, run: null, ...over });
 const run = (states: ScoringRun["states"], finished: ScoringRun["finished"] = null): ScoringRun => ({
-  id: 1, startedAt: "2026-12-02T08:00:00.000Z", jobs: 1, read: 0, scored: 0, failed: 0, states, remaining: 0, finished,
+  id: 1, startedAt: "2026-12-02T08:00:00.000Z", jobs: 1, read: 0, scored: 0, failed: 0, states, remaining: 0, stopping: false, finished,
 });
 
 describe("the list", () => {
@@ -56,7 +56,7 @@ describe("the list", () => {
 });
 
 describe("a job's score state", () => {
-  const scored = job({ score: { score: 62, band: "worth_a_look", fit: "good", reasons: [], gaps: [], verdicts: null } });
+  const scored = job({ score: { score: 62, band: "worth_a_look", fit: "good", reasons: [], gaps: [], ar: null, verdicts: null } });
 
   test("a scored job says its fit, whatever else is going on", () => {
     expect(scoreState(scored, queue(), run({ a: "scoring" }))).toEqual({ kind: "scored", fit: "good", score: 62 });

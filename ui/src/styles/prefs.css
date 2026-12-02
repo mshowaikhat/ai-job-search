@@ -258,6 +258,12 @@
     color: var(--muted);
   }
 
+  /* The reason the person typed when they removed the job, on its own line under it. */
+  .item-note {
+    flex-basis: 100%;
+    color: var(--muted);
+  }
+
   /* A proposal the person had not seen before this visit. */
   .item-new {
     margin-inline-end: 8px;

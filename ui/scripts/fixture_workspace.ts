@@ -70,10 +70,12 @@ export type FixtureOptions = {
   inbox?: FixtureJob[];
   // The AI the user chose for scoring; none chosen when absent.
   scoring?: ScoringChoice;
-  // A scorer that is reading the first two queued jobs, with the rest queued, and never finishes: a scoring run in progress.
+  // A scorer that is reading the first two queued jobs, with the rest queued, and never finishes: a scoring run in progress
+  // (asked to stop, it keeps stopping). "stops" is the same run that ends once asked to stop, the two it read saved.
+  // "signedOut" is a run whose AI program ends at once, saying it is not signed in.
   // Given a table of scores by job title, a scorer that reads each queued job in the table in turn (`delayMs` each) and
   // scores it as the table says: the walkthrough's check that finds jobs and then scores them.
-  scorer?: "hang" | ScriptedScores;
+  scorer?: "hang" | "stops" | "signedOut" | ScriptedScores;
   // Settings saves that never answer, or fail (the Settings screen's saving and save-failed states).
   save?: "hang" | "fail";
   // An update that prints its first lines and never ends, or one that cannot reach the remote.
@@ -100,14 +102,19 @@ export type FixtureOptions = {
   missing?: "claude" | "opencode";
 };
 
-// A job the user skipped, with why. `reviewed` skips were already turned into proposals; the rest count toward the nudge.
-export type FixtureSkip = { title: string; company: string; location: string; reasons: [SkipReason, ...SkipReason[]]; reviewed?: boolean };
+// A job the user skipped, with why (and `note`, the reason typed in their own words). `reviewed` skips were already
+// turned into proposals; the rest count toward the nudge.
+export type FixtureSkip = { title: string; company: string; location: string; reasons: [SkipReason, ...SkipReason[]]; note?: string; reviewed?: boolean };
 // A rule in the language the user reads. Its source line is every fixture skip its match covers, as a real proposal's is.
 export type FixtureRule = { phrase: Said; match: RuleMatch; state: RuleState; enabled?: boolean };
 
 // Words scoring writes, in each language a run can ask for.
 export type Said = Record<Lang, string>;
 export type FixtureScore = { score: number; reasons: Said[]; gaps: Said[]; summary: Said };
+// A score's reasons as the scorer stores them: English, with the Arabic beside them.
+const bothLangs = (reasons: readonly Said[], gaps: readonly Said[]) => ({
+  reasons: reasons.map((r) => r.en), gaps: gaps.map((g) => g.en), ar: { reasons: reasons.map((r) => r.ar), gaps: gaps.map((g) => g.ar) },
+});
 export type ScriptedScores = { delayMs: number; scores: Record<string, FixtureScore> };
 
 // One Inbox job. `foundDaysAgo` 0 is a job the latest check found; `postedDaysAgo` null is a posting with no date.
@@ -163,7 +170,7 @@ function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang): string
     }
     if (j.score) {
       const { score, reasons, gaps, summary } = j.score;
-      scored.push({ jobId: id, aiScore: score, reasons: reasons.map((r) => r[lang]), gaps: gaps.map((g) => g[lang]), summary: summary[lang], lang, guard: "clean" });
+      scored.push({ jobId: id, aiScore: score, ...bothLangs(reasons, gaps), summary: summary[lang], lang, guard: "clean" });
     }
     return id;
   });
@@ -178,7 +185,7 @@ function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang): string
 function addRules(store: Store, skips: readonly FixtureSkip[], rules: readonly FixtureRule[], lang: Lang) {
   const skipped = skips.map((j, n) => {
     const { id } = upsertJob(store, { source: sourceName(j.company), url: `https://jobs.example.com/passed/${n + 1}`, company: j.company, title: j.title, location: j.location });
-    skip(store, id, j.reasons);
+    skip(store, id, j.reasons, j.note);
     return { ...j, id };
   });
   for (const r of rules) {
@@ -295,7 +302,7 @@ function scriptedScorer({ delayMs, scores }: ScriptedScores): ApiDeps["score"] {
       onJob?.(job.id, "scoring");
       await Bun.sleep(delayMs);
       const { score, reasons, gaps, summary } = scores[job.title]!;
-      saveScores(store, run, [{ jobId: job.id, aiScore: score, reasons: reasons.map((r) => r[lang]), gaps: gaps.map((g) => g[lang]), summary: summary[lang], lang, guard: "clean" }]);
+      saveScores(store, run, [{ jobId: job.id, aiScore: score, ...bothLangs(reasons, gaps), summary: summary[lang], lang, guard: "clean" }]);
       onJob?.(job.id, "scored");
     }
     finishScoreRun(store, run, { outcome: "ok", scored: queue.length, durationMs: 1, usage: null });
@@ -308,12 +315,34 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
   const fixture = fixtureWorkspace(options);
   const deps = fakeDeps(sources, options.suggestions);
   const hangs = new Set<() => void>();
-  if (options.scorer === "hang") {
-    deps.score = (store, _choice, { onJob }) =>
+  if (options.scorer === "hang" || options.scorer === "stops") {
+    const stops = options.scorer === "stops";
+    deps.score = (store, _choice, { onJob, stopped }) =>
       new Promise((resolve) => {
-        scoringQueue(store).forEach((job, i) => onJob?.(job.id, i < 2 ? "scoring" : "queued"));
-        hangs.add(() => resolve({ runtime: null, report: { outcome: "stopped", problem: "failed", error: "stopped", ...tallyOf() } }));
+        const queue = scoringQueue(store);
+        queue.forEach((job, i) => onJob?.(job.id, i < 2 ? "scoring" : "queued"));
+        const end = () => resolve({ runtime: null, report: { outcome: "stopped", problem: "failed", error: "stopped", ...tallyOf() } });
+        hangs.add(end);
+        if (!stops) return;
+        const timer = setInterval(() => {
+          if (!stopped?.()) return;
+          clearInterval(timer);
+          hangs.delete(end);
+          // The batch in flight is saved as scored in the run; the fixture's DB keeps them unscored.
+          queue.slice(0, 2).forEach((job) => onJob?.(job.id, "scored"));
+          resolve({ runtime: null, report: { outcome: "cancelled", ...tallyOf({ scored: 2, batches: 1, remaining: queue.length - 2 }) } });
+        }, 50);
+        hangs.add(() => clearInterval(timer));
       });
+  } else if (options.scorer === "signedOut") {
+    deps.score = async (store, _choice, { onJob }) => {
+      const queue = scoringQueue(store);
+      for (const job of queue) onJob?.(job.id, "queued");
+      return {
+        runtime: "claude",
+        report: { outcome: "stopped", problem: "failed", error: "claude exited with code 1\nInvalid API key \u00b7 Please run /login", ...tallyOf({ remaining: queue.length }) },
+      };
+    };
   } else if (options.scorer) deps.score = scriptedScorer(options.scorer);
   if (options.proposer === "hang") deps.propose = () => new Promise((resolve) => hangs.add(() => resolve([])));
   // Ended by a failure, so a search stopped with its server writes nothing into the folder being removed.

@@ -1,18 +1,17 @@
-// The two AI runtimes scoring can use, and the posting integrity gate. Each
-// runner starts its CLI, streams its JSON events to `onEvent`, and returns the
-// final answer with what the CLI reported about model, cost and tokens.
+// The two AI runtimes the app calls, and the posting integrity gate. Every AI call (scoring, translation, suggested
+// rules) is one tool-free call: a system prompt, a JSON message on stdin and the answer's JSON Schema, in an empty
+// folder with none of the user's tools, skills, MCP servers or CLAUDE.md. The runner returns the answer with what the
+// CLI reported about model, cost and tokens.
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
-import { Stop, type BatchCall, type BatchRunner, type Gate, type Runner, type ScoringProblem, type Usage } from "./score.ts";
+import { join } from "node:path";
+import { Stop, type BatchCall, type BatchRunner, type Gate, type ScoringProblem, type Usage } from "./score.ts";
 
 import { RUNTIMES, type Runtime } from "../choices.ts";
 export { RUNTIMES, type Runtime };
 
 const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
 const PYTHON = process.platform === "win32" ? "python" : "python3";
-// The OpenCode command scoring defines for its run; see opencodeRunner.
-export const OPENCODE_COMMAND = "ksa-score";
 
 // The AI the user chose for scoring. Effort is the runtime's own level
 // (claude --effort, opencode --variant); null leaves the runtime's default.
@@ -36,7 +35,7 @@ export const cliEnv = (extra: Record<string, string> = {}): Record<string, strin
   ...process.env, ...extra, PWD: REPO_ROOT,
 });
 
-// How long a scoring run may take, and how long opencode may stay silent
+// How long a call may take, and how long opencode may stay silent
 // after the model provider refused a request. Without a retry-after from the
 // provider, opencode retries within 37 s; a longer wait is the provider's
 // retry-after, which for a used-up free quota is hours.
@@ -44,7 +43,6 @@ interface Limits {
   timeoutMs: number;
   retryWaitMs: number;
 }
-const LIMITS: Limits = { timeoutMs: 20 * 60_000, retryWaitMs: 2 * 60_000 };
 
 const duration = (ms: number) => (ms >= 60_000 ? `${ms / 60_000} min` : `${ms / 1000} s`);
 
@@ -76,13 +74,12 @@ async function eachLine(stream: ReadableStream<Uint8Array>, take: (line: string)
 // provider refused one (`refused` is its error), or one started (null).
 type ProviderLog = { session: string; refused: string | null };
 
-// Reads a CLI's JSON-lines stdout. Lines that are not JSON are passed to
-// onEvent and otherwise ignored. The run and every process it started are
+// Reads a CLI's JSON-lines stdout. Lines that are not JSON are ignored. The run and every process it started are
 // ended, and the run fails, when it outlives limits.timeoutMs, or when a
 // session whose request the provider refused (per `providerLog` over stderr)
 // starts no new request within limits.retryWaitMs.
 async function run(cmd: string[], opts: {
-  limits: Limits; stdin?: string; env?: Record<string, string>; cwd?: string; onEvent?: (l: string) => void; providerLog?: (l: string) => ProviderLog | null;
+  limits: Limits; stdin?: string; env?: Record<string, string>; cwd?: string; providerLog?: (l: string) => ProviderLog | null;
 }): Promise<{ lines: Line[]; code: number; stderr: string[] }> {
   const cwd = opts.cwd ?? REPO_ROOT;
   const env: Record<string, string | undefined> = { ...cliEnv(opts.env), PWD: cwd };
@@ -120,7 +117,6 @@ async function run(cmd: string[], opts: {
   });
   await eachLine(proc.stdout, (raw) => {
     if (!raw.trim()) return;
-    opts.onEvent?.(raw);
     try {
       lines.push(JSON.parse(raw));
     } catch {}
@@ -146,15 +142,6 @@ function claudeUsage(result: Line, lines: readonly Line[]): Usage {
   };
 }
 
-// `claude -p --output-format stream-json`: the last line is the `result`
-// event, with the answer, total cost and per-model token counts.
-export function parseClaude(lines: readonly Line[]): { text: string; usage: Usage } {
-  const result = lines.findLast((l) => l.type === "result");
-  if (!result) throw new Error("claude gave no result event");
-  if (result.is_error || result.subtype !== "success") throw new Error(`claude: ${result.subtype}: ${String(result.result ?? "").slice(0, 300)}`);
-  return { text: String(result.result ?? ""), usage: claudeUsage(result, lines) };
-}
-
 // What a failed CLI call's message means for the user: their plan's or the provider's usage limit, a call that ran out
 // of time, a CLI that is not there, or anything else. An app-set budget is never a limit of the user's plan.
 export function scoringProblem(error: string): Exclude<ScoringProblem, "parse"> {
@@ -164,12 +151,12 @@ export function scoringProblem(error: string): Exclude<ScoringProblem, "parse"> 
   return "failed";
 }
 
-// How long one batch may take. A batch of postings with no tools is one model turn.
+// How long one call may take. A call with no tools is one model turn.
 const BATCH_LIMITS: Limits = { timeoutMs: 5 * 60_000, retryWaitMs: 2 * 60_000 };
 
-// One scoring call to claude: no tools, no skills, hooks, CLAUDE.md, MCP or plugins of the user's (--safe-mode keeps
-// the plan login, which --bare does not), the rubric as the whole system prompt, the answer checked against `schema`.
-// No --max-budget-usd: the batch size bounds what a call costs.
+// One call to claude: no tools, no skills, hooks, CLAUDE.md, MCP or plugins of the user's (--safe-mode keeps the plan
+// login, which --bare does not), `system` as the whole system prompt, the answer checked against `schema`. No
+// --max-budget-usd: what is sent bounds what a call costs.
 export const claudeBatchArgs = ({ system, schema, model, effort }: Omit<BatchCall, "input">): string[] => [
   "claude", "-p", "--safe-mode", "--strict-mcp-config", "--tools", "", "--disable-slash-commands", "--no-session-persistence",
   "--output-format", "json", "--json-schema", JSON.stringify(schema), "--system-prompt", system,
@@ -209,23 +196,23 @@ export function claudeBatchRunner(limits = BATCH_LIMITS): BatchRunner {
   };
 }
 
-// The agent opencode scores with, defined for its run only: the rubric and the answer's schema as its prompt, and
+// The agent opencode answers with, defined for its run only: the system prompt and the answer's schema as its prompt, and
 // every tool off (opencode resolves `"*": false` to each built-in tool off, and the last permission rule denies all).
 export const OPENCODE_AGENT = "ksa-score";
 export function opencodeBatchConfig(system: string, schema: object): string {
   return JSON.stringify({
     agent: {
       [OPENCODE_AGENT]: {
-        mode: "primary", description: "Score stored jobs for the inbox", prompt: `${system}\n\nThe answer's JSON Schema:\n${JSON.stringify(schema)}\n`,
+        mode: "primary", description: "One call for the job inbox, with no tools", prompt: `${system}\n\nThe answer's JSON Schema:\n${JSON.stringify(schema)}\n`,
         tools: { "*": false }, permission: { "*": "deny" },
       },
     },
   });
 }
-// The batch goes in on stdin; the message only points at it.
+// The JSON message goes in on stdin; the message on the command line only points at it.
 export const opencodeBatchArgs = (model: string, effort: string | null): string[] => [
   "opencode", "run", "--pure", "--agent", OPENCODE_AGENT, "--format", "json", "--print-logs", "-m", model, ...(effort ? ["--variant", effort] : []),
-  "Score the jobs in the JSON that follows.",
+  "Answer the JSON that follows.",
 ];
 
 export function opencodeBatchRunner(limits = BATCH_LIMITS): BatchRunner {
@@ -246,33 +233,8 @@ export function opencodeBatchRunner(limits = BATCH_LIMITS): BatchRunner {
 
 export const batchRunnerFor = (runtime: Runtime): BatchRunner => (runtime === "claude" ? claudeBatchRunner() : opencodeBatchRunner());
 
-// The tools the scoring run needs that the workspace settings do not already
-// allow. The posting-scorer agent's own tool list still bounds the subagents.
-const CLAUDE_TOOLS = ["Read", "Glob", "Agent", "WebFetch", "WebSearch"];
-
-// No --max-budget-usd: a fixed dollar cap is the app's own limit, which the user cannot see or change, and it stopped
-// whole runs. The wall-clock limit bounds a run instead.
-export const claudeArgs = (workDir: string, model: string, effort: string | null): string[] => [
-  "claude", "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config",
-  "--add-dir", workDir, "--model", model, ...(effort ? ["--effort", effort] : []),
-  "--allowedTools", ...CLAUDE_TOOLS,
-];
-
-export function claudeRunner(limits = LIMITS): Runner {
-  return async ({ template, args, workDir, model, effort, onEvent }) => {
-    const { lines, code, stderr } = await run(claudeArgs(workDir, model, effort), {
-      limits, stdin: template.replaceAll("$ARGUMENTS", args), onEvent,
-    });
-    if (!lines.some((l) => l.type === "result")) throw new Error(`claude exited ${code}: ${tail(stderr.join("\n")) || "no output"}`);
-    return parseClaude(lines);
-  };
-}
-
-// `opencode run --format json`: one event per line, each with the session it
-// came from. It writes only the primary session's events, so opencodeRunner
-// adds each subagent's from `opencode export` (see subagentEvents). The answer
-// is the last text part of the primary session; cost and tokens add up every
-// step of every session, and are unknown (null) when a subagent's are missing.
+// `opencode run --format json`: one event per line, each with the session it came from. The answer is the last text
+// part of the primary session; cost and tokens add up every step, and are unknown (null) when no step reported them.
 export function parseOpencode(lines: readonly Line[], model: string): { text: string; usage: Usage } {
   const error = lines.find((l) => l.type === "error");
   if (error) {
@@ -285,7 +247,7 @@ export function parseOpencode(lines: readonly Line[], model: string): { text: st
   if (typeof text !== "string") throw new Error("opencode gave no answer");
   const steps = lines.filter((l) => l.type === "step_finish").map((l) => l.part ?? {});
   const tokens = steps.map((p) => p.tokens ?? {});
-  const known = steps.length > 0 && unseenSubagents(lines).length === 0;
+  const known = steps.length > 0;
   return {
     text,
     usage: {
@@ -296,78 +258,6 @@ export function parseOpencode(lines: readonly Line[], model: string): { text: st
     },
   };
 }
-
-// The subagent sessions opencode's task calls started, from their finished
-// task parts (state.metadata.sessionId).
-const subagents = (lines: readonly Line[]): (string | undefined)[] =>
-  lines.filter((l) => l.type === "tool_use" && l.part?.tool === "task").map((l) => l.part.state?.metadata?.sessionId);
-
-// The subagents with no event among `lines`: their reads and usage are unknown.
-// A task part that names no session counts, as its subagent may have run.
-function unseenSubagents(lines: readonly Line[]): string[] {
-  const seen = new Set(lines.map((l) => l.sessionID));
-  return subagents(lines).filter((id) => !seen.has(id)).map((id) => id ?? "unnamed");
-}
-
-// `opencode export <id>` prints a session as { info, messages: [{ parts }] }.
-// Its parts become the events `run --format json` writes for them.
-const EVENT: Record<string, string> = { "step-start": "step_start", "step-finish": "step_finish", tool: "tool_use", text: "text", reasoning: "reasoning" };
-const exportedEvents =(session: Line): Line[] =>
-  (session.messages ?? []).flatMap((m: Line) =>
-    (m.parts ?? []).filter((p: Line) => EVENT[p.type]).map((part: Line) => ({ type: EVENT[part.type], sessionID: session.info?.id, part })),
-  );
-
-async function exportSession(id: string): Promise<Line | null> {
-  const env = cliEnv();
-  const proc = Bun.spawn([Bun.which("opencode", { PATH: env.PATH }) ?? "opencode", "export", id], {
-    cwd: REPO_ROOT, env, stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true, detached: process.platform !== "win32",
-  });
-  const timer = setTimeout(() => endTree(proc.pid), 60_000);
-  const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-  clearTimeout(timer);
-  try {
-    return code === 0 ? JSON.parse(out) : null;
-  } catch {
-    return null;
-  }
-}
-
-// Every subagent session's events, subagents of subagents included, each
-// passed to onEvent. A session opencode cannot export adds none, which leaves
-// it in unseenSubagents.
-async function subagentEvents(lines: readonly Line[], onEvent?: (l: string) => void): Promise<Line[]> {
-  const added: Line[] = [];
-  const queue = subagents(lines);
-  const tried = new Set<string>();
-  while (queue.length) {
-    const id = queue.shift();
-    if (!id || tried.has(id)) continue;
-    tried.add(id);
-    const events = exportedEvents((await exportSession(id)) ?? {});
-    events.forEach((e) => onEvent?.(JSON.stringify(e)));
-    added.push(...events);
-    queue.push(...subagents(events));
-  }
-  return added;
-}
-
-// OpenCode does not expand a slash command in a `run` message, so the prompt
-// is defined as a command for this run only, through OPENCODE_CONFIG_CONTENT,
-// and started with --command. The batch directory is opened to its read tool.
-export function opencodeConfig(template: string, workDir: string): string {
-  const dir = workDir.replaceAll("\\", "/");
-  return JSON.stringify({
-    command: { [OPENCODE_COMMAND]: { template, description: "Score stored jobs for the inbox" } },
-    permission: { external_directory: { [`${dir}/*`]: "allow", [`${workDir}\\*`]: "allow" } },
-  });
-}
-
-// --print-logs writes opencode's log to stderr: a provider error and its
-// retry are logged there, while --format json writes neither.
-export const opencodeArgs = (model: string, effort: string | null, args: string): string[] => [
-  "opencode", "run", "--command", OPENCODE_COMMAND, "--format", "json", "--print-logs", "-m", model,
-  ...(effort ? ["--variant", effort] : []), args,
-];
 
 // opencode's log lines for a model request that started (message=stream) or
 // that the provider refused (message="stream error"). Title requests
@@ -380,48 +270,6 @@ const opencodeLog = (line: string): ProviderLog | null => {
   const refusal = REFUSAL.exec(line);
   return { session, refused: refusal ? refusal[1]!.replaceAll('\\"', '"') || "no message" : null };
 };
-
-export function opencodeRunner(limits = LIMITS): Runner {
-  return async ({ template, args, workDir, model, effort, onEvent }) => {
-    const { lines, code, stderr } = await run(opencodeArgs(model, effort, args), {
-      limits, env: { OPENCODE_CONFIG_CONTENT: opencodeConfig(template, workDir) }, onEvent, providerLog: opencodeLog,
-    });
-    const lastError = stderr.findLast((l) => /\blevel=ERROR\b/.test(l));
-    if (lines.length === 0) throw new Error(`opencode exited ${code}: ${lastError?.slice(0, 300) ?? (tail(stderr.join("\n")) || "no output")}`);
-    return parseOpencode([...lines, ...(await subagentEvents(lines, onEvent))], model);
-  };
-}
-
-// The paths a run's read tools opened outside `root`, from its JSON events:
-// opencode's tool_use parts and claude's tool_use blocks, subagents'
-// included. A relative path counts from the CLI's `cwd`. An opencode subagent
-// whose events are missing is listed too, since its reads cannot be checked.
-const READ_TOOLS = new Set(["read", "glob", "grep", "list", "Read", "Glob", "Grep", "LS"]);
-const slashes = (p: string) => p.replaceAll("\\", "/");
-const isAbsolute = (p: string) => /^([a-z]:)?\//i.test(slashes(p));
-const key = (p: string) => posix.normalize(slashes(p)).replace(/\/$/, "").toLowerCase();
-
-function readPaths(l: Line): string[] {
-  const inputs: Line[] =
-    l.type === "tool_use" && READ_TOOLS.has(l.part?.tool) ? [l.part.state?.input ?? {}]
-    : l.type === "assistant" && Array.isArray(l.message?.content)
-      ? l.message.content.filter((c: Line) => c.type === "tool_use" && READ_TOOLS.has(c.name)).map((c: Line) => c.input ?? {})
-      : [];
-  return inputs.flatMap((i) => [i.filePath, i.file_path, i.path, i.pattern].filter((p): p is string => typeof p === "string" && p !== ""));
-}
-
-export function readsOutside(lines: readonly Line[], cwd: string, root = cwd): string[] {
-  const paths = lines.flatMap(readPaths);
-  const r = key(root);
-  const inside = (p: string) => {
-    const k = key(isAbsolute(p) ? p : `${slashes(cwd)}/${p}`);
-    return k === r || k.startsWith(`${r}/`);
-  };
-  const unseen = unseenSubagents(lines).map((id) => `subagent session ${id}: opencode did not give its reads, so they could not be checked`);
-  return [...new Set(paths.filter((p) => !inside(p))), ...unseen];
-}
-
-export const runnerFor =(runtime: Runtime): Runner => (runtime === "claude" ? claudeRunner() : opencodeRunner());
 
 // tools/posting_guard.py over stored posting text. Exit 1 is a body with no
 // posting text; exit 2 means the gate did not run, which fails the run.

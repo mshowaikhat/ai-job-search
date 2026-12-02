@@ -142,6 +142,26 @@
     font-variant-numeric: tabular-nums;
   }
 
+  .list-note[data-tone="error"] {
+    color: var(--danger);
+  }
+
+  /* Takes the room left beside the buttons and asks for none, so a long cause never widens the list. */
+  .list-note-text {
+    flex: 1;
+    min-inline-size: 0;
+    contain: inline-size;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .list-note-actions {
+    display: flex;
+    flex: none;
+    gap: 8px;
+  }
+
   /* A column, so a short list still pins its two groups at the foot of the panel. */
   .list .scroll {
     position: relative;
@@ -704,6 +724,16 @@
     color: var(--muted);
     font-size: var(--text-reason);
     text-wrap: pretty;
+  }
+
+  /* The AI program's own last line under a failure: on a line of its own, quiet, never in the way. */
+  .score-said {
+    flex-basis: 100%;
+    max-inline-size: 72ch;
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    overflow-wrap: anywhere;
   }
 
   .score-status[data-tone="strong"] {

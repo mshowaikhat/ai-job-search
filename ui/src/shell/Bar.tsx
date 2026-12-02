@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { getInbox, INBOX_KEY, startRefresh, type Status } from "../lib/api.ts";
+import { getInbox, INBOX_KEY, startRefresh, stopScoring, type Status } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { hrefFor, onLinkClick } from "../lib/nav.ts";
 import { useNow } from "../lib/now.ts";
@@ -80,16 +80,22 @@ function FindJobs({ status }: { status: Status | null }) {
       setStarting(false);
     }
   };
+  const stop = () => stopScoring().catch(() => toast({ title: words.t("error.action"), icon: "warning-circle" }));
   const line = view ? (view.detail ? `${view.text}${words.lang === "ar" ? "، " : ", "}${view.detail}` : view.text) : "";
   return (
     <>
-      <p className="status" role="status" data-tone={view?.tone} title={view?.cause ? `${line}
-${view.cause}` : line}>
+      <p className="status" role="status" data-tone={view?.tone} title={[line, view?.more, view?.cause].filter(Boolean).join("\n")}>
         {/* Keyed by the words without their numbers, so a new step settles in and a moving count does not flicker. */}
         <span className="status-text" key={view?.text.replace(/\d+/g, "#") ?? "none"}>
           {starting && !view?.busy ? words.t("find.starting") : line}
         </span>
       </p>
+      {/* While scoring runs it can be stopped; it ends after the batch in flight is saved. */}
+      {view?.stop && (
+        <Button size="sm" icon="stop" busy={view.stop === "stopping"} busyLabel={words.t("find.stoppingScoring")} onClick={() => void stop()} data-action="stop-scoring">
+          {words.t("find.stopScoring")}
+        </Button>
+      )}
       <Button size="sm" icon="arrows-clockwise" busy={busy} busyLabel={words.t("find.working")} onClick={() => void find()} disabled={!status} data-action="find">
         {words.t("find.action")}
       </Button>

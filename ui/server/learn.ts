@@ -5,7 +5,10 @@
 //
 // When a pattern is worth a proposal:
 //   - Weight. A silent removal counts 1 toward every pattern of its job. A removal with a tapped reason says what was
-//     wrong, so it counts 2 toward patterns of that kind and nothing toward the others.
+//     wrong, so it counts 2 toward patterns of that kind and nothing toward the others. A reason typed in the person's
+//     own words names no kind this code can read, so it counts as a silent one here; the AI's "Suggest rules" reads it.
+//   - Only once asked. A removal whose reason may still come (the Undo toast is up) is left out until that window has
+//     closed, so a tapped reason never takes back a proposal the silent removal had just made.
 //   - Enough of it. At least MIN_JOBS removals and MIN_WEIGHT weight: four silent removals, or three with one reason
 //     tapped. Two alike are a coincidence in a list of hundreds.
 //   - Never against the user. Not a word of a role they look for, a company they follow, a place, level or job type
@@ -148,9 +151,10 @@ export type Learned = { proposed: number; updated: number; dropped: number };
 
 // Brings the app's proposals in line with what the user has removed now: new patterns proposed, a proposal's evidence
 // kept current, a dismissed one proposed again once its evidence has grown enough, and an unanswered one whose
-// pattern has gone taken away. Running it twice changes nothing the second time.
-export function learn(store: Store, prefs: Preferences, followed: readonly Company[]): Learned {
-  const removed = removals(store);
+// pattern has gone taken away. Running it twice changes nothing the second time. `asking` names removals whose reason
+// window is still open: they count once it closes.
+export function learn(store: Store, prefs: Preferences, followed: readonly Company[], { asking = new Set<string>() }: { asking?: ReadonlySet<string> } = {}): Learned {
+  const removed = removals(store).filter((r) => !asking.has(r.id));
   const rules = listRules(store);
   const candidates = findPatterns(removed, keptJobs(store), prefs, followed);
   const done: Learned = { proposed: 0, updated: 0, dropped: 0 };

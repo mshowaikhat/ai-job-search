@@ -135,6 +135,11 @@ export function startScoring(ids?: string[]): Promise<ScoringRun> {
   return post<ScoringRun>("/score", { lang: uiLang(), ...(ids ? { ids } : {}) });
 }
 
+// Asks the scoring run going to stop after the batch in flight is saved.
+export function stopScoring(): Promise<ScoringRun> {
+  return post<ScoringRun>("/score/stop", {});
+}
+
 // Starts a check ("Find new jobs"), or joins the one running. Its progress arrives as Status.activity.
 export function startRefresh(company?: string, days?: 7 | 14 | 30): Promise<RefreshRun> {
   return post<RefreshRun>("/refresh", { company, lang: uiLang(), days });

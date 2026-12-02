@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fakeDeps, fakeDiscover, fixtureJob, fixtureWorkspace, FIXTURE_COMPANY, type FixtureJob } from "../scripts/fixture_workspace.ts";
 import { writeDrafted } from "../scripts/tracker_write.ts";
 import {
-  createApi, type Followed, type InboxGroups, type InboxJob, type LiveEvent, type RefreshRun, type ScoringQueue, type Status, type SuggestionsFound, type Task,
+  createApi, type Followed, type InboxGroups, type InboxJob, type LiveEvent, type RefreshRun, type ScoringQueue, type ScoringRun, type Status, type SuggestionsFound, type Task,
   type TaskStart, type Unfollowed,
 } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
@@ -570,6 +570,42 @@ test("with scoring.auto off a check scores nothing, and Score scores the whole q
   expect(seen.findLast((e) => e.type === "scoring")).toMatchObject({ run: { jobs: 30, remaining: 0, finished: { outcome: "ok", scored: 30 } } });
 });
 
+test("Stop ends a scoring run after the batch in flight, says what it scored and what is left, and Score works again", async () => {
+  const { ws } = setup({ scoring: { ...CHOICE, auto: false } });
+  let release: () => void = () => {};
+  // A scorer whose batch in flight is saved once the test lets it go: it stops then if it was asked to.
+  const api = createApi(ws, {
+    ...fakeDeps(),
+    score: async (_s, _c, { stopped }) => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return { runtime: "claude", report: { outcome: stopped?.() ? "cancelled" : "done", ...tallyOf({ scored: 8, batches: 1, remaining: 22 }) } };
+    },
+  });
+  cleanups.push(() => api.close());
+  const app = createApp({ api: api.routes });
+  const call = async (path: string) => (await app.request(`/api${path}`, { method: "POST" })).json() as Promise<ScoringRun>;
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    expect((await app.request("/api/score/stop", { method: "POST" })).status).toBe(409);
+    await call("/score");
+    expect(await call("/score/stop")).toMatchObject({ stopping: true, finished: null });
+    expect((await (await app.request("/api/status")).json() as Status).activity).toMatchObject({ phase: "scoring", stopping: true });
+    // "Score N more" while it stops keeps it going; Stop again stops it.
+    expect(await call("/score")).toMatchObject({ stopping: false, finished: null });
+    await call("/score/stop");
+    const seen = await events(app, (e) => e.type === "scoring" && e.run.finished !== null, () => release());
+    expect(seen.findLast((e) => e.type === "scoring")).toMatchObject({ run: { stopping: false, remaining: 22, finished: { outcome: "cancelled", scored: 8 } } });
+    const status = (await (await app.request("/api/status")).json()) as Status;
+    expect(status.activity).toMatchObject({ phase: "done", ok: true, stopped: true });
+    expect(status.scoring.run?.finished).toMatchObject({ outcome: "cancelled" });
+    // Nothing is going now: Score starts a new run at once.
+    expect(await call("/score")).toMatchObject({ id: 2, stopping: false, finished: null });
+    release();
+  } finally {
+    log.mockRestore();
+  }
+});
+
 test("each job's state reaches the page, ids score one job, and a stop names its kind", async () => {
   const { ws } = setup({ jobs: 3, scoring: CHOICE });
   const store = open(ws.db, ws.repo);
@@ -776,6 +812,24 @@ test("Suggest companies answers at once as a task, finishes by event, and a seco
   expect((await app.request("/api/tasks", { method: "POST", body: JSON.stringify({ kind: "dance" }) })).status).toBe(400);
 });
 
+test("a check's ending says where the jobs it found went, not only how many it found", async () => {
+  const { ws } = setup({ scoring: { ...CHOICE, auto: false }, prefs: { roles: ["Data Analyst"], excludeTitleTerms: ["Intern"] } });
+  // One job for the person, one off-target title, and one a hard filter leaves out of the list.
+  const board: Source = {
+    name: "company:Example Co",
+    run: async () => ({ kind: "ok", postings: [withText(31), { ...withText(32), title: "Pastry Chef" }, { ...withText(33), title: "Data Analyst Intern" }] }),
+  };
+  const api = createApi(ws, { ...fakeDeps(() => [board]), texts: () => async () => ({ kind: "ok", text: TEXT, via: "detail" }) });
+  cleanups.push(() => api.close());
+  const app = createApp({ api: api.routes });
+  await events(app, (e) => e.type === "activity" && e.activity.phase === "done", () => app.request("/api/refresh", { method: "POST" }));
+  const status = (await (await app.request("/api/status")).json()) as Status;
+  expect(status.activity).toMatchObject({ phase: "done", found: 3 });
+  const landed = status.activity.phase === "done" ? status.activity.landed : null;
+  expect(landed?.main).toBe(1);
+  expect(landed!.lower + landed!.setAside + landed!.notListed).toBe(2);
+});
+
 test("a check with scoring.auto off goes checking, reading postings, done, and its progress counts searches", async () => {
   const { ws } = setup({ scoring: { ...CHOICE, auto: false } });
   const sweep: Source = {
@@ -803,7 +857,8 @@ test("a check with scoring.auto off goes checking, reading postings, done, and i
   const checking = phases.filter((a) => a.phase === "checking");
   expect(checking[0]).toMatchObject({ portals: ["linkedin-search"], companies: { done: 0, of: 1 }, searches: { done: 0, of: 4 } });
   expect(checking.map((a) => a.phase === "checking" && a.searches.done)).toEqual(expect.arrayContaining([1, 2, 3, 4]));
-  expect(phases.at(-1)).toMatchObject({ phase: "done", ok: true, found: 2, read: 1, scored: 0, remaining: 2, waitingText: 0 });
+  // Both new jobs reached the list.
+  expect(phases.at(-1)).toMatchObject({ phase: "done", ok: true, found: 2, read: 1, scored: 0, remaining: 2, waitingText: 0, landed: { main: 2, lower: 0, setAside: 0, notListed: 0 } });
   const status = (await (await app.request("/api/status")).json()) as Status;
   expect(status.scoring.run).toBeNull();
 });

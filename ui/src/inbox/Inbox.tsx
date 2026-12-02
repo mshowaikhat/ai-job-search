@@ -4,6 +4,7 @@ import {
   ApiError, COMPANIES_KEY, getCompanies, getInbox, INBOX_KEY, joinMerged, markSeen, markUnseen, setJobStatus, splitMerged, startRefresh, STATUS_KEY, type InboxEntry,
   type InboxGroups, type Status,
 } from "../lib/api.ts";
+import { MAX_SKIP_NOTE } from "../../server/choices.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useListKeys } from "../lib/listKeys.ts";
 import { navigate, setParam, useParam } from "../lib/nav.ts";
@@ -17,15 +18,17 @@ import { toast } from "../ui/Toast.tsx";
 import { List, ListSkeleton, type ProgramFilter } from "./List.tsx";
 import { allJobs, isRemoved, nextAfter, PROGRAM_ONLY, programsOnly, removedTo, removeReasons, search, sections, without, withSeen } from "./model.ts";
 import { leaveRow, rowOf } from "./motion.ts";
+import { stopWords } from "../shell/findStatus.ts";
 import { Pane, PaneSkeleton } from "./Pane.tsx";
 
 const EMPTY: InboxGroups = { main: [], lower: [], setAside: [] };
 
 export function Inbox({ status }: { status: Status | null }) {
-  const { t, count } = useLang();
+  const words = useLang();
+  const { t, count } = words;
   const client = useQueryClient();
   const inbox = useQuery({ queryKey: INBOX_KEY, queryFn: getInbox });
-  const { queue, run, score: startScore } = useScoring(status);
+  const { queue, run, score: startScore, stop: stopScore } = useScoring(status);
   // What the reasons offered on a removal must not contradict: the person's choices and the companies they follow.
   const { settings } = useSettings();
   const companies = useQuery({ queryKey: COMPANIES_KEY, queryFn: getCompanies });
@@ -133,23 +136,48 @@ export function Inbox({ status }: { status: Status | null }) {
           failed();
         }
       };
-      const sent = setJobStatus(j.id, to === "saved" ? { status: "saved" } : { status: "skipped", reasons: ["other"] });
-      // "Why?": optional, one press, sent after the removal itself so the removal never overwrites it.
+      // A removal opens its reason window: the server learns nothing from it until a reason comes or the toast goes,
+      // so the Preferences dot is decided once, not shown and then taken back.
+      const sent = setJobStatus(j.id, to === "saved" ? { status: "saved" } : { status: "skipped", reasons: ["other"], asking: true });
+      // "Why?": optional, one press or a few typed words, sent after the removal itself so the removal never overwrites it.
       const reasons = to === "removed" ? removeReasons(j, settings?.filters ?? null, followed) : [];
-      const why = (reason: (typeof reasons)[number]["reason"]) =>
+      let closed = false;
+      const close = (change: Extract<Parameters<typeof setJobStatus>[1], { status: "skipped" }>) => {
+        if (closed) return;
+        closed = true;
         void sent
-          .then(() => setJobStatus(j.id, { status: "skipped", reasons: [reason] }))
+          .then(() => setJobStatus(j.id, change))
           .then(() => client.invalidateQueries({ queryKey: STATUS_KEY }), failed);
+      };
       toast({
+        ...(to === "removed" && { onClose: () => close({ status: "skipped", reasons: ["other"] }) }),
         title: t(to === "saved" ? "toast.saved" : "toast.removed"),
         what: j.title,
         icon: to === "saved" ? "bookmark-simple-fill" : "eye-slash",
         actions: [
-          { label: t("common.undo"), onAction: () => void undo() },
+          {
+            label: t("common.undo"),
+            onAction: () => {
+              closed = true;
+              void undo();
+            },
+          },
           ...(to === "saved" ? [{ label: t("toast.openTracker"), onAction: () => navigate("/tracker") }] : []),
         ],
-        ...(reasons.length > 0 && {
-          ask: { label: t("toast.why"), name: t("toast.reasons"), done: t("toast.noted"), choices: reasons.map((r) => ({ label: t(r.key), onAction: () => why(r.reason) })) },
+        ...(to === "removed" && {
+          ask: {
+            label: t("toast.why"),
+            name: t("toast.reasons"),
+            done: t("toast.noted"),
+            choices: reasons.map((r) => ({ label: t(r.key), onAction: () => close({ status: "skipped", reasons: [r.reason] }) })),
+            other: {
+              label: t("toast.other"),
+              field: t("toast.otherField"),
+              max: MAX_SKIP_NOTE,
+              quote: (text: string) => t("toast.quoted", { text }),
+              onSave: (note: string) => close({ status: "skipped", reasons: ["other"], note }),
+            },
+          },
         }),
       });
       try {
@@ -199,6 +227,7 @@ export function Inbox({ status }: { status: Status | null }) {
   );
 
   const score = useCallback((ids?: string[]) => void startScore(ids).catch(failed), [failed, startScore]);
+  const stop = useCallback(() => void stopScore().catch(failed), [failed, stopScore]);
 
   // "These are different jobs": every job merged into this one without asking is listed on its own again.
   const split = useCallback(
@@ -272,6 +301,8 @@ export function Inbox({ status }: { status: Status | null }) {
   const total = all.main.length + all.lower.length + all.setAside.length;
   const looking = status ? status.activity.phase === "checking" || status.activity.phase === "reading" : false;
   const noSources = status ? status.followedCompanies === 0 && !status.linkedin : false;
+  // Where "Find new jobs" looks, as the person set it up: LinkedIn only when it is on.
+  const looksAt = !status || (status.linkedin && status.followedCompanies > 0) ? "both" : status.linkedin ? "linkedin" : "companies";
 
   // Nothing to list at all: say why, and offer the step that fills the list.
   if (total === 0) {
@@ -287,7 +318,7 @@ export function Inbox({ status }: { status: Status | null }) {
               </Button>
             </State>
           ) : (
-            <State title={t(status?.lastRun ? "empty.done.title" : "empty.first.title")} body={t(status?.lastRun ? "empty.done.body" : "empty.first.body")}>
+            <State title={t(status?.lastRun ? "empty.done.title" : "empty.first.title")} body={t(status?.lastRun ? "empty.done.body" : `empty.first.body.${looksAt}`)}>
               <Button variant="primary" icon="arrows-clockwise" onClick={() => void find()}>
                 {t("find.action")}
               </Button>
@@ -304,15 +335,32 @@ export function Inbox({ status }: { status: Status | null }) {
   const waiting = status?.scoring.waiting ?? queue?.queued.length ?? 0;
   const waitingText = status?.scoring.waitingText ?? queue?.waitingText.length ?? 0;
   const scoring = !!run && !run.finished;
+  const stopping = scoring && run.stopping;
+  // The last run stopped on a problem: it says why in place of the count, until the next run.
+  const stoppedOn = run?.finished?.outcome === "error" ? stopWords(run.finished.problem, run.finished.error, words) : null;
   const note =
     status && !status.scoring.chosen && waiting + waitingText > 0 ? (
       <p className="list-note">{t("inbox.chooseAi")}</p>
     ) : waiting > 0 ? (
-      <p className="list-note">
-        <span>{count("inbox.notScored", waiting)}</span>
-        <Button size="sm" icon="sparkle" busy={scoring} busyLabel={t("score.scoring")} onClick={() => score()} data-action="score-more">
-          {count("inbox.scoreMore", waiting)}
-        </Button>
+      <p className="list-note" data-tone={stoppedOn && !scoring ? "error" : undefined}>
+        {stoppedOn && !scoring ? (
+          <span className="list-note-text" title={stoppedOn.detail && t("cause.said", { said: stoppedOn.detail })}>
+            {stoppedOn.text}
+          </span>
+        ) : (
+          <span className="list-note-text">{count("inbox.notScored", waiting)}</span>
+        )}
+        <span className="list-note-actions">
+          {/* A run can be stopped; it ends after the batch in flight is saved. While it stops, "Score N more" keeps it going. */}
+          {scoring && (
+            <Button size="sm" icon="stop" busy={stopping} busyLabel={t("find.stoppingScoring")} onClick={stop} data-action="stop-scoring">
+              {t("find.stopScoring")}
+            </Button>
+          )}
+          <Button size="sm" icon="sparkle" busy={scoring && !stopping} busyLabel={t("score.scoring")} onClick={() => score()} data-action="score-more">
+            {count("inbox.scoreMore", waiting)}
+          </Button>
+        </span>
       </p>
     ) : waitingText > 0 ? (
       <p className="list-note">{count("inbox.waitingText", waitingText)}</p>

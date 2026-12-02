@@ -2,14 +2,13 @@
 // AI proposed from the jobs they removed. Matching a rule to a job is plain code, so a rule's effect is the same on
 // every job, free to recompute whenever the user changes it, and countable before it is applied. A job a rule covers
 // is set aside with that rule as its reason; nothing is deleted, and switching the rule off brings the job back.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { EMPLOYMENT_TYPES, type EmploymentType } from "./choices.ts";
-import type { SkipReason } from "./db/index.ts";
+import { SKIP_REASONS, type SkipReason } from "./db/index.ts";
 import { employmentTypeOf } from "./filters.ts";
-import { runnerFor, type ScoringChoice } from "./scoring/runtimes.ts";
-import type { Runner } from "./scoring/score.ts";
+import { batchRunnerFor, type ScoringChoice } from "./scoring/runtimes.ts";
+import { answerObject, Stop, type BatchRunner } from "./scoring/score.ts";
 import { containsPhrase, places } from "./text.ts";
 
 export const RULE_STATES = ["proposed", "approved", "rejected"] as const;
@@ -184,30 +183,39 @@ export function checkProposals(raw: unknown, skips: readonly SkipEvidence[]): { 
   return { proposals, dropped };
 }
 
-// The AI's final message: one JSON array, bare or in one ```json block.
-export function parseProposerAnswer(text: string): unknown {
-  const fences = [...text.matchAll(/```(?:json)?\s*\n([\s\S]*?)\n```/g)];
-  if (fences.length > 1) throw new Error("the answer has more than one code block");
-  try {
-    return JSON.parse((fences[0]?.[1] ?? text).trim());
-  } catch {
-    throw new Error(`the answer is not JSON: ${text.trim().replace(/\s+/g, " ").slice(0, 300)}`);
-  }
-}
-
 const PROMPT = readFileSync(join(import.meta.dir, "less_prompt.md"), "utf8");
+const TERMS = { type: "array", items: { type: "string" }, minItems: 1, maxItems: MAX_TERMS };
+// The answer: up to MAX_PROPOSALS rules. checkProposals checks each again, since a runtime may not hold to the schema.
+// A function, as db/index.ts (SKIP_REASONS) imports this module.
+export const proposalsSchema = () => ({
+  type: "object",
+  additionalProperties: false,
+  required: ["rules"],
+  properties: {
+    rules: {
+      type: "array",
+      maxItems: MAX_PROPOSALS,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["phrase", "match", "reasons"],
+        properties: {
+          phrase: { type: "string" },
+          match: { type: "object", additionalProperties: false, properties: { title: TERMS, company: TERMS, location: TERMS } },
+          reasons: { type: "array", items: { type: "string", enum: SKIP_REASONS } },
+        },
+      },
+    },
+  },
+});
 
-// The proposer that runs the AI the user chose for scoring, through the same runners scoring uses.
-export function liveProposer(runner: (choice: ScoringChoice) => Runner = (c) => runnerFor(c.runtime)): Proposer {
+// The proposer that runs the AI the user chose for scoring, through the same tool-free call scoring makes
+// (runtimes.ts): the instructions as the system prompt and the skips inline, with no tool, file or web search.
+export function liveProposer(runner: (choice: ScoringChoice) => BatchRunner = (c) => batchRunnerFor(c.runtime)): Proposer {
   return async (input, choice) => {
-    const workDir = mkdtempSync(join(tmpdir(), "ksa-less-"));
-    try {
-      const file = join(workDir, "skips.json");
-      writeFileSync(file, JSON.stringify(input, null, 2));
-      const { text } = await runner(choice)({ template: PROMPT, args: file, workDir, model: choice.model, effort: choice.effort });
-      return parseProposerAnswer(text);
-    } finally {
-      rmSync(workDir, { recursive: true, force: true });
-    }
+    const { answer } = await runner(choice)({ system: PROMPT, input: JSON.stringify(input), schema: proposalsSchema(), model: choice.model, effort: choice.effort });
+    const rules = answerObject(answer).rules;
+    if (!Array.isArray(rules)) throw new Stop("parse", "the answer has no rules list");
+    return rules;
   };
 }

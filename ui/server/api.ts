@@ -9,7 +9,7 @@ import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompan
 import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
   addRule, getJob, IllegalTransition, inboxDetailOf, inboxGroups, inboxJobs, lastCheck, listRules, markSeen,
-  markRulesSeen, markUnseen, open, redoMerge, renameCompanyData, savedCount, scoreAttempts, scoringQueue, setCompanySource, setStatus, skip, SKIP_REASONS, syncVerdicts,
+  markRulesSeen, markUnseen, open, redoMerge, renameCompanyData, savedCount, scoreAttempts, scoringQueue, setCompanySource, setStatus, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
   textQueue, undoMerge,
   unreviewedSkips, updateRule, waitingForText, type InboxDetail, type InboxEntry, type InboxGroups,
   type InboxJob, type RuleChange, type SkipReason, type Store,
@@ -17,7 +17,7 @@ import {
 import { nameFromLink, type Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
 import { nameDoubt, nextStep, type DiscoverStart, type Discovery } from "./discover/discover.ts";
-import { activityOf, foundBy, type Activity, type Ending, type Stage } from "./activity.ts";
+import { activityOf, foundBy, type Activity, type Ending, type Landed, type Stage } from "./activity.ts";
 import { followedViews, type FollowedView } from "./health.ts";
 import { learn } from "./learn.ts";
 import { liveProposer, NUDGE_AFTER, parseMatch, parsePhrase, phraseOf, RULE_STATES, type Proposer, type Rule, type RuleState } from "./less.ts";
@@ -66,6 +66,7 @@ export type RefreshRun = {
 // asks for one more job mid-run), `read` how many of them are done either way, `scored` and `failed` the split, and
 // `states` where each job it touched is now. `remaining` is the queue left after it: "Score N more". A run stopped by
 // a limit, a timeout, a missing CLI or an unreadable answer ends as `error` with that `problem`; what it saved stays.
+// `stopping` is a run the user asked to stop: it ends after the batch in flight is saved, as `cancelled`.
 export type ScoringRun = {
   id: number;
   startedAt: string;
@@ -75,8 +76,9 @@ export type ScoringRun = {
   failed: number;
   states: Record<string, JobState>;
   remaining: number;
+  stopping: boolean;
   finished:
-    | { at: string; outcome: "ok"; scored: number }
+    | { at: string; outcome: "ok" | "cancelled"; scored: number }
     | { at: string; outcome: "error"; problem: ScoringProblem; error: string }
     | { at: string; outcome: "not_chosen" | "nothing" }
     | null;
@@ -177,8 +179,12 @@ export type Status = {
 // them with text. It starts once the check has finished, so it never holds the check up.
 export type TextRun = { startedAt: string; jobs: number; done: number; fetched: number; finished: string | null };
 
-// A job's status as the Inbox sets it: saved, skipped with at least one reason and an optional note, or back to new.
-export type StatusChange = { status: "saved" | "new" } | { status: "skipped"; reasons: [SkipReason, ...SkipReason[]]; note?: string };
+// A job's status as the Inbox sets it: saved, skipped with at least one reason and an optional note (the reason in the
+// person's own words), or back to new. `asking` is a removal whose reason may still come (the Undo toast asks "Why?"):
+// the app learns nothing from it until that window closes, with a reason or with another status change.
+export type StatusChange =
+  | { status: "saved" | "new" }
+  | { status: "skipped"; reasons: [SkipReason, ...SkipReason[]]; note?: string; asking?: boolean };
 
 export type {
   Activity, FailReason, InboxDetail, InboxEntry, InboxGroups, InboxJob, JobState, ScoringProblem, SkipReason,
@@ -234,6 +240,8 @@ const TEXT_MINUTES = 15;
 const PING_MS = 5000;
 // Asking Task Scheduler takes about a second, so it is read in the background this often, and after every change.
 const SCHEDULE_READ_MS = 5 * 60_000;
+// How long a removal's reason window stays open at most: the Undo toast's 9 s, held a while by a pointer or by typing.
+const ASKING_MS = 2 * 60_000;
 // Whether two schedules ask Task Scheduler for the same thing: they may differ only in their pause.
 const sameTask = ({ pausedUntil: _a, ...a }: Preferences["schedule"], { pausedUntil: _b, ...b }: Preferences["schedule"]) =>
   JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
@@ -298,7 +306,6 @@ const langOf = (sent: unknown): Lang => {
   return (LANGS as readonly string[]).includes(lang) ? (lang as Lang) : "en";
 };
 
-const MAX_NOTE = 1000;
 
 function statusChange(sent: unknown): StatusChange {
   const status = field(sent, "status");
@@ -309,8 +316,9 @@ function statusChange(sent: unknown): StatusChange {
   if (!Array.isArray(raw) || reasons.length === 0 || reasons.length !== raw.length) {
     throw new Refused("bad_request", `send "reasons": one or more of ${SKIP_REASONS.join(", ")}`, 400);
   }
-  const note = field(sent, "note").slice(0, MAX_NOTE);
-  return { status, reasons: reasons as [SkipReason, ...SkipReason[]], ...(note ? { note } : {}) };
+  const note = field(sent, "note").slice(0, MAX_SKIP_NOTE);
+  const asking = typeof sent === "object" && sent !== null && (sent as Record<string, unknown>).asking === true;
+  return { status, reasons: reasons as [SkipReason, ...SkipReason[]], ...(note ? { note } : {}), ...(asking ? { asking } : {}) };
 }
 
 // What the Tracker adds to a row's notes, from a request body. A note shares one CSV cell with every other, so it is short.
@@ -430,19 +438,29 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // the one going has done so far.
   let stage: Stage = "idle";
   let ending: Ending | null = null;
-  let cycle = { found: 0, read: 0 };
+  // `since` is when the check began: a job first seen since then is one it found.
+  let cycle = { found: 0, read: 0, since: "" };
   let texts: TextRun | null = null;
   const activity = (): Activity =>
     activityOf(stage, {
-      refresh, texts, scoring, ending, queue: () => ({ remaining: scoringQueue(db()).length, waitingText: waitingForText(db()).length }),
+      refresh, texts, scoring, ending,
+      queue: () => ({ remaining: scoringQueue(db()).length, waitingText: waitingForText(db()).length, landed: landed(ending?.found ?? 0) }),
     });
+  // Where the jobs the last check found are now.
+  const landed = (found: number): Landed => {
+    if (found === 0) return { main: 0, lower: 0, setAside: 0, notListed: 0 };
+    const groups = inboxGroups(judged());
+    const mine = (list: readonly { firstSeen: string }[]) => list.filter((j) => j.firstSeen >= cycle.since).length;
+    const at = { main: mine(groups.main), lower: mine(groups.lower), setAside: mine(groups.setAside) };
+    return { ...at, notListed: Math.max(0, found - at.main - at.lower - at.setAside) };
+  };
   const publishActivity = () => publish({ type: "activity", activity: activity() });
   const setStage = (next: Stage) => {
     stage = next;
     publishActivity();
   };
-  const finishCycle = (end: Omit<Ending, "at" | "found" | "read">) => {
-    ending = { at: new Date().toISOString(), found: cycle.found, read: cycle.read, ...end };
+  const finishCycle = (end: Omit<Ending, "at" | "found" | "read" | "stopped"> & { stopped?: boolean }) => {
+    ending = { at: new Date().toISOString(), found: cycle.found, read: cycle.read, stopped: false, ...end };
     setStage("done");
   };
 
@@ -476,7 +494,11 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // starts outside a check is a progression of its own; during a check, the check's scoring step joins it.
   function startScoring(lang: Lang, { ids, limit }: { ids?: string[]; limit?: number } = {}): ScoringRun {
     if (scoring && !scoring.finished) {
-      if (!ids) return scoring;
+      // "Score N more" while the run is stopping keeps it going.
+      if (!ids) {
+        if (scoring.stopping) updateScoring({ ...scoring, stopping: false });
+        return scoring;
+      }
       const fresh = ids.filter((id) => !(id in scoring!.states) || scoring!.states[id] !== "scoring");
       asked.push(...fresh);
       updateScoring({ ...scoring, jobs: scoring.jobs + fresh.length, states: { ...scoring.states, ...Object.fromEntries(fresh.map((id) => [id, "queued" as const])) } });
@@ -486,9 +508,9 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const queued = scoringQueue(db()).length;
     const jobs = ids ? ids.length : Math.min(queued, limit ?? queued);
     const states = Object.fromEntries((ids ?? []).map((id) => [id, "queued" as const]));
-    updateScoring({ id: ++scorings, startedAt: new Date().toISOString(), jobs, read: 0, scored: 0, failed: 0, states, remaining: queued, finished: null });
+    updateScoring({ id: ++scorings, startedAt: new Date().toISOString(), jobs, read: 0, scored: 0, failed: 0, states, remaining: queued, stopping: false, finished: null });
     if (stage !== "checking" && stage !== "reading") {
-      if (stage !== "scoring") cycle = { found: 0, read: 0 };
+      if (stage !== "scoring") cycle = { found: 0, read: 0, since: new Date().toISOString() };
       setStage("scoring");
     }
     const started = scoring!;
@@ -510,21 +532,23 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       let finished: NonNullable<ScoringRun["finished"]>;
       let remaining = scoring!.remaining;
       try {
-        const { runtime, report } = await deps.score(db(), prefs().scoring, { lang, ids, limit, asked: take, onJob });
+        const { runtime, report } = await deps.score(db(), prefs().scoring, { lang, ids, limit, asked: take, onJob, stopped: () => scoring!.stopping });
         for (const line of describeScoring(runtime, report)) console.log(line);
         if (report.outcome !== "not_chosen") remaining = report.remaining;
         finished =
-          report.outcome === "done" ? { at: at(), outcome: "ok", scored: report.scored }
+          report.outcome === "done" || report.outcome === "cancelled" ? { at: at(), outcome: report.outcome === "done" ? "ok" : "cancelled", scored: report.scored }
           : report.outcome === "stopped" ? { at: at(), outcome: "error", problem: report.problem, error: report.error }
           : { at: at(), outcome: report.outcome };
       } catch (err) {
         const error = err instanceof Error ? err.message : String(err);
         finished = { at: at(), outcome: "error", problem: scoringProblem(error), error };
       }
-      updateScoring({ ...scoring!, remaining, finished });
+      updateScoring({ ...scoring!, remaining, stopping: false, finished });
       if (stage === "scoring") {
         const failed = finished.outcome === "error" ? finished : null;
-        finishCycle({ ok: failed === null, error: failed?.error ?? null, scored: scoring!.scored, problem: failed?.problem ?? null });
+        finishCycle({
+          ok: failed === null, error: failed?.error ?? null, scored: scoring!.scored, problem: failed?.problem ?? null, stopped: finished.outcome === "cancelled",
+        });
       }
     })();
     return started;
@@ -535,7 +559,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   function startRefresh(only?: string, lang: Lang = "en", days?: DaysOverride): RefreshRun {
     if (refresh && !refresh.finished) return refresh;
     const base = { id: ++runs, startedAt: new Date().toISOString() };
-    cycle = { found: 0, read: 0 };
+    cycle = { found: 0, read: 0, since: base.startedAt };
     let plan: Planned;
     try {
       plan = deps.plan(ws, only);
@@ -748,6 +772,13 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // status (from any screen, or the CLI), the preferences, the rules or the followed companies. Read before Status and
   // Preferences answer, so the dot and the list are never behind.
   let learnedFrom = "";
+  // Removals whose reason may still come, by when the window opened. A page that went away leaves one open, so a window
+  // closes on its own after ASKING_MS.
+  const asking = new Map<string, number>();
+  const stillAsking = (): string[] => {
+    for (const [id, at] of asking) if (Date.now() - at > ASKING_MS) asking.delete(id);
+    return [...asking.keys()].sort();
+  };
   const relearn = () => {
     const p = loadPreferences(ws.prefs);
     const c = loadCompanies(ws.companies, "followed");
@@ -758,10 +789,10 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
         `SELECT (SELECT max(id) FROM status_history) AS a, (SELECT group_concat(job_id || reason) FROM (SELECT * FROM skip_reasons ORDER BY job_id, reason)) AS b,
            (SELECT group_concat(id || state || enabled || match) FROM less_rules) AS c`,
       ).get(),
-      p.prefs, c.companies.map((x) => x.name),
+      p.prefs, c.companies.map((x) => x.name), stillAsking(),
     ]);
     if (stamp() === learnedFrom) return;
-    learn(db(), p.prefs, c.companies);
+    learn(db(), p.prefs, c.companies, { asking: new Set(stillAsking()) });
     learnedFrom = stamp();
   };
 
@@ -851,6 +882,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     try {
       if (change.status === "skipped") skip(db(), id, change.reasons, change.note);
       else setStatus(db(), id, change.status);
+      if (change.status === "skipped" && change.asking) asking.set(id, Date.now());
+      else asking.delete(id);
     } catch (err) {
       if (err instanceof IllegalTransition) throw new Refused("bad_request", err.message, 409);
       if (err instanceof Error && err.message.startsWith("no job")) throw new Refused("not_found", err.message, 404);
@@ -871,6 +904,14 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const ids = raw as string[] | undefined;
     for (const id of ids ?? []) if (!getJob(db(), id)) throw new Refused("not_found", `no job ${id}`, 404);
     return c.json<ScoringRun>(startScoring(langOf(sent), { ids }), 202);
+  });
+
+  // Asks the scoring run going to stop: it sends no further batch and ends once the batch in flight is saved. Answers
+  // the run, or 409 when none is going.
+  app.post("/score/stop", (c) => {
+    if (!scoring || scoring.finished) throw new Refused("bad_request", "no scoring run is going", 409);
+    if (!scoring.stopping) updateScoring({ ...scoring, stopping: true });
+    return c.json<ScoringRun>(scoring);
   });
 
   app.get("/score", (c) => {

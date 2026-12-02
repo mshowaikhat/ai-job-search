@@ -8,8 +8,7 @@ import {
 } from "../server/db/index.ts";
 import { FRAMEWORK_FILE, PROFILE_FILE, buildRubric, frameworkSections } from "../server/scoring/rubric.ts";
 import {
-  claudeArgs, claudeBatchArgs, cliEnv, opencodeArgs, opencodeBatchArgs, opencodeBatchConfig, opencodeConfig, OPENCODE_AGENT, OPENCODE_COMMAND,
-  parseClaudeBatch, parseOpencode, postingGuard, readsOutside, scoringProblem,
+  claudeBatchArgs, cliEnv, opencodeBatchArgs, opencodeBatchConfig, OPENCODE_AGENT, parseClaudeBatch, parseOpencode, postingGuard, scoringProblem,
 } from "../server/scoring/runtimes.ts";
 import {
   ANSWER_SCHEMA, autoScoring, bandOf, fitOf, MAX_TRIES, overall, PER_CHECK, scoreJobs, Stop, WEIGHTS, type BatchRunner, type Gate, type JobState, type Lang,
@@ -35,7 +34,8 @@ const fakeGate: Gate = (text, out) => {
 const SUMMARY = { en: "A data role that fits the profile well.", ar: "دور في تحليل البيانات يناسب الملف الشخصي." };
 const scored = (key: string, lang: Lang, extra: object = {}) => ({
   key, status: "scored", scores: { technical: 80, experience: 70, behavioral: 60, career: 90 },
-  location_verdict: "PASS", language_gate: "PASS", language_note: null, deadline: null, strengths: ["SQL and dashboards"], gaps: ["No retail domain"],
+  location_verdict: "PASS", language_gate: "PASS", language_note: null, deadline: null, strengths: [{ en: "SQL and dashboards", ar: "SQL ولوحات المعلومات" }],
+  gaps: [{ en: "No retail domain", ar: "لا خبرة في التجزئة" }],
   summary: SUMMARY[lang], ...extra,
 });
 
@@ -88,6 +88,28 @@ test("one bad item costs no other job its score, and is tried again", async () =
   }));
   expect(await run(store, runner)).toMatchObject({ outcome: "done", batches: 2, scored: 3, failed: [] });
   expect(ids.every((id) => getScore(store, id) !== null)).toBe(true);
+});
+
+test("a run the user stops ends after the batch in flight is saved, and the next run takes the rest", async () => {
+  const { store, ids } = setup(8);
+  let stop = false;
+  // The user presses Stop while the first batch is with the AI.
+  const { runner, sent } = fakeRunner((b) => {
+    stop = true;
+    return { results: b.jobs.map((j) => scored(j.key, b.lang)) };
+  });
+  const first = await run(store, runner, { batchSize: 3, stopped: () => stop });
+  expect(sent.map((b) => b.jobs.length)).toEqual([3]);
+  expect(first).toMatchObject({ outcome: "cancelled", batches: 1, scored: 3, failed: [], remaining: 5 });
+  expect(ids.filter((id) => getScore(store, id) !== null)).toHaveLength(3);
+  expect(scoreAttempts(store)).toEqual([]);
+
+  const again = await run(store, allScored().runner, { batchSize: 3 });
+  expect(again).toMatchObject({ outcome: "done", scored: 5, remaining: 0 });
+  // Stopped before its first batch, a run sends nothing.
+  const idle = fakeRunner(() => ({ results: [] }));
+  expect(await run(setup(2).store, idle.runner, { stopped: () => true })).toMatchObject({ outcome: "cancelled", batches: 0, remaining: 2 });
+  expect(idle.sent).toEqual([]);
 });
 
 test("a stopped run keeps what it saved, and the next run resumes without sending a saved job again", async () => {
@@ -159,7 +181,7 @@ test("each failure a CLI reports maps to its kind, and the app's own budget is n
 
 test("every stop reason has its own message in both languages, and none blames the AI's limit for anything else", async () => {
   const { MESSAGES } = await import("../src/messages/index.ts");
-  const keys = { limit: "find.stop.limit", timeout: "find.stop.timeout", not_installed: "find.stop.notInstalled", parse: "find.stop.parse", failed: "find.stop.failed" } as const;
+  const keys = { limit: "find.stop.limit", timeout: "find.stop.timeout", not_installed: "find.stop.notInstalled", parse: "find.stop.parse", failed: "find.stop.cause" } as const;
   for (const m of [MESSAGES.en, MESSAGES.ar]) {
     const said = Object.values(keys).map((k) => m[k]);
     expect(said.every(Boolean)).toBe(true);
@@ -298,6 +320,28 @@ test("a title is stored unchanged, a summary asked for in Arabic must be in Arab
   expect(scoreAttempts(en.store)).toMatchObject([{ reason: "invalid", detail: "summary is not in Arabic" }]);
 });
 
+test("each reason is stored in English and Arabic, whatever language the job was scored in, and an old score shows as it was", async () => {
+  const { store, ids } = setup(3);
+  const { runner } = fakeRunner((b) => ({
+    // The third job's "Arabic" is English: its reasons keep the English alone rather than show the wrong language.
+    results: b.jobs.map((j) => scored(j.key, b.lang, j.title === POSTINGS[2]!.title ? { gaps: [{ en: "No retail domain", ar: "No retail domain" }] } : {})),
+  }));
+  await run(store, runner, { lang: "ar" });
+  expect(inboxDetailOf(store, ids[0]!)!.score).toMatchObject({
+    reasons: ["SQL and dashboards"], gaps: ["No retail domain"], ar: { reasons: ["SQL ولوحات المعلومات"], gaps: ["لا خبرة في التجزئة"] },
+  });
+  expect(inboxDetailOf(store, ids[2]!)!.score).toMatchObject({ reasons: ["SQL and dashboards"], ar: null });
+  // A score from before both languages (or /rank's) has no Arabic: the page shows its reasons as they were written.
+  const old = setup(1);
+  const run1 = old.store.db.query("INSERT INTO score_runs (runtime, model, effort, lang, jobs, started_at) VALUES ('claude', 'm', NULL, 'ar', 1, 'now') RETURNING id").get() as { id: number };
+  old.store.db.query("INSERT INTO job_scores (job_id, run_id, ai_score, score, reasons, gaps, guard, summary_lang, scored_at) VALUES (?, ?, 70, 70, ?, '[]', 'clean', 'ar', 'now')")
+    .run(old.ids[0]!, run1.id, JSON.stringify(["لوحات المعلومات"]));
+  expect(inboxDetailOf(old.store, old.ids[0]!)!.score).toMatchObject({ reasons: ["لوحات المعلومات"], gaps: [], ar: null });
+  // The schema asks for both, and nothing else, in every phrase.
+  const phrase = ANSWER_SCHEMA.properties.results.items.properties.strengths.items;
+  expect(phrase).toEqual({ type: "object", additionalProperties: false, required: ["en", "ar"], properties: { en: { type: "string" }, ar: { type: "string" } } });
+});
+
 test("the runner gets the rubric as its system prompt, the chosen model and effort, and the answer schema", async () => {
   const { store } = setup(1);
   const calls: { system: string; model: string; effort: string | null; schema: object }[] = [];
@@ -327,7 +371,7 @@ test("opencode scores through a run-only agent with every tool off and the batch
   expect(config.agent[OPENCODE_AGENT].prompt.startsWith("RUBRIC")).toBe(true);
   expect(opencodeBatchArgs("opencode/m", "high")).toEqual([
     "opencode", "run", "--pure", "--agent", OPENCODE_AGENT, "--format", "json", "--print-logs", "-m", "opencode/m", "--variant", "high",
-    "Score the jobs in the JSON that follows.",
+    "Answer the JSON that follows.",
   ]);
 });
 
@@ -413,7 +457,6 @@ test("the posting integrity gate runs on stored text", () => {
   rmSync(dir, { recursive: true, force: true });
 }, 20_000); // two Python starts; slow on a busy Windows machine
 
-// The agentic runners "Less of this" and translation still use.
 test("opencode's json events: a real rate-limit error is a failure, and an answer is the primary session's last text", () => {
   expect(() => parseOpencode(lines("opencode-429.jsonl"), "m")).toThrow("opencode: APIError (HTTP 429): Rate limit exceeded: free-models-per-day");
   const s = "ses_primary";
@@ -427,25 +470,6 @@ test("opencode's json events: a real rate-limit error is a failure, and an answe
   expect(parseOpencode(events, "openrouter/x:free")).toEqual({
     text: "```json\n[]\n```", usage: { model: "openrouter/x:free", costUsd: 0, tokensIn: 160, tokensOut: 26 },
   });
-});
-
-test("an agentic opencode run gets its prompt as a command for this run only, and the chosen model and effort", () => {
-  const config = JSON.parse(opencodeConfig("Score $ARGUMENTS", "C:\\Temp\\ksa-score-1"));
-  expect(config.command[OPENCODE_COMMAND].template).toBe("Score $ARGUMENTS");
-  expect(Object.keys(config.permission.external_directory)).toContain("C:/Temp/ksa-score-1/*");
-  expect(opencodeArgs("opencode/m", "high", "batch.json")).toEqual([
-    "opencode", "run", "--command", OPENCODE_COMMAND, "--format", "json", "--print-logs", "-m", "opencode/m", "--variant", "high", "batch.json",
-  ]);
-  const argv = claudeArgs("C:\\Temp\\batch", "sonnet", "high");
-  expect(argv.slice(argv.indexOf("--model"), argv.indexOf("--model") + 4)).toEqual(["--model", "sonnet", "--effort", "high"]);
-});
-
-test("a read outside the copy is caught in a run's events, for both runtimes", () => {
-  expect(readsOutside(lines("opencode-reads.jsonl"), "C:\\COPY")).toEqual([
-    "C:\\CHECKOUT\\.claude\\commands\\rank.md",
-    "C:\\CHECKOUT\\.claude\\skills\\job-application-assistant\\04-job-evaluation.md",
-    "C:\\CHECKOUT\\.claude\\skills\\job-application-assistant\\01-candidate-profile.md",
-  ]);
 });
 
 test("a runtime's working directory is the one it runs in, whatever PWD the shell left", () => {

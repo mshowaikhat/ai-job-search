@@ -16,6 +16,9 @@ export const CADENCES = ["weekdays", "daily", "every_3_days", "weekly"] as const
 export type Cadence = (typeof CADENCES)[number];
 export const BROWSER_WINDOWS = ["headless", "visible"] as const;
 export type BrowserWindow = (typeof BROWSER_WINDOWS)[number];
+// A removal's reason in the person's own words is one short line: it goes to the AI as data, so it is kept short. The
+// Inbox's field stops at it too.
+export const MAX_SKIP_NOTE = 120;
 // The most jobs one look scores by itself when the user has set no number of their own.
 export const PER_CHECK = 24;
 

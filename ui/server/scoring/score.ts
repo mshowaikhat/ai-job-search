@@ -70,21 +70,8 @@ export interface Usage {
   tokensOut: number | null;
 }
 
-// An agentic CLI run from a prompt template, as "Less of this" and translation use it.
-export interface RunRequest {
-  // The prompt template; $ARGUMENTS stands for `args`.
-  template: string;
-  args: string;
-  // A directory the AI must be able to read.
-  workDir: string;
-  model: string;
-  effort: string | null;
-  onEvent?: (line: string) => void;
-}
-// Rejects when the CLI fails; the error message is recorded.
-export type Runner = (req: RunRequest) => Promise<{ text: string; usage: Usage }>;
-
-// One scoring call: the rubric as the system prompt, the batch as the message, and the answer's JSON Schema.
+// One tool-free AI call (runtimes.ts): the system prompt, the message (a JSON object), and the answer's JSON Schema.
+// Scoring sends the rubric and a batch; translation and suggested rules send their own.
 export interface BatchCall {
   system: string;
   input: string;
@@ -111,7 +98,9 @@ export type Gate = (text: string, out: string) => { verdict: string } | null;
 
 const STATUSES = ["scored", "not_a_posting"] as const;
 const SCORE = { type: "integer", minimum: 0, maximum: 100 };
-const PHRASES = { type: "array", items: { type: "string" }, maxItems: 3 };
+// Each strength and gap in both page languages, so the Arabic page never shows English reasons. Short strings.
+const PHRASE = { type: "object", additionalProperties: false, required: ["en", "ar"], properties: { en: { type: "string" }, ar: { type: "string" } } };
+const PHRASES = { type: "array", items: PHRASE, maxItems: 3 };
 const VERDICT = { type: "string", enum: VERDICTS };
 // The answer's shape, given to the runtime. The code checks each result again on its own.
 export const ANSWER_SCHEMA = {
@@ -148,9 +137,10 @@ export const ANSWER_SCHEMA = {
 } as const;
 
 // One job's result: a score, or the AI's word that the text is no posting. An item that breaks the contract is
-// `invalid`, with what was wrong.
+// `invalid`, with what was wrong. `strengths` and `gaps` are English; `ar` holds them in Arabic, or is null when the AI
+// gave an Arabic version that is not Arabic (the page then shows the English).
 export type Item =
-  | { status: "scored"; scores: Dimensions; verdicts: Verdicts; strengths: string[]; gaps: string[]; summary: string }
+  | { status: "scored"; scores: Dimensions; verdicts: Verdicts; strengths: string[]; gaps: string[]; ar: { strengths: string[]; gaps: string[] } | null; summary: string }
   | { status: "not_a_posting"; summary: string }
   | { status: "invalid"; error: string };
 
@@ -163,9 +153,14 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 class Invalid extends Error {}
 
-function texts(v: unknown, at: string, min: number): string[] {
-  if (!Array.isArray(v) || v.length < min || v.length > 3 || !v.every(isText)) throw new Invalid(`${at} must be a list of ${min} to 3 non-empty strings`);
-  return v.map((s) => s.trim());
+// A list of { en, ar } phrases, as the English list and the Arabic one (null when any Arabic phrase is not Arabic).
+function phrases(v: unknown, at: string, min: number): { en: string[]; ar: string[] | null } {
+  if (!Array.isArray(v) || v.length < min || v.length > 3 || !v.every((p) => isObject(p) && isText(p.en) && isText(p.ar))) {
+    throw new Invalid(`${at} must be a list of ${min} to 3 objects of non-empty en and ar strings`);
+  }
+  const both = v as { en: string; ar: string }[];
+  const ar = both.map((p) => p.ar.trim());
+  return { en: both.map((p) => p.en.trim()), ar: ar.every((s) => ARABIC.test(s)) ? ar : null };
 }
 
 function dimensions(v: unknown): Dimensions {
@@ -189,8 +184,11 @@ function item(v: Obj, lang: Lang): Item {
   if (v.status === "not_a_posting") return { status: "not_a_posting", summary };
   if (v.status !== "scored") throw new Invalid("status must be scored or not_a_posting");
   const language = verdict(v.language_gate, "language_gate");
+  const strengths = phrases(v.strengths, "strengths", 1);
+  const gaps = phrases(v.gaps, "gaps", 0);
   return {
-    status: "scored", scores: dimensions(v.scores), strengths: texts(v.strengths, "strengths", 1), gaps: texts(v.gaps, "gaps", 0), summary,
+    status: "scored", scores: dimensions(v.scores), strengths: strengths.en, gaps: gaps.en, summary,
+    ar: strengths.ar && gaps.ar ? { strengths: strengths.ar, gaps: gaps.ar } : null,
     verdicts: {
       location: verdict(v.location_verdict, "location_verdict"), language,
       languageNote: language !== "PASS" && isText(v.language_note) ? v.language_note.trim().slice(0, 300) : null,
@@ -200,7 +198,7 @@ function item(v: Obj, lang: Lang): Item {
 }
 
 // The answer as structured output, or as text holding one JSON object, bare or in one ```json block.
-function answerObject(answer: unknown): Obj {
+export function answerObject(answer: unknown): Obj {
   if (isObject(answer)) return answer;
   const text = String(answer ?? "");
   const body = (text.match(/```(?:json)?\s*\n([\s\S]*?)\n```/)?.[1] ?? text).trim();
@@ -245,6 +243,8 @@ export interface ScoreOptions {
   batchSize?: number;
   // At most this many jobs are sent to the AI in this run; the rest stay queued.
   limit?: number;
+  // True once the user asked the run to stop: it sends no further batch, and the one in flight is saved as usual.
+  stopped?: () => boolean;
   // upstream /rank's record (shared.ts): its ranked jobs are taken as scored first, and each batch's scores are
   // written back to it.
   shared?: { ranked: () => Map<string, Ranked>; write: (results: RankResult[]) => string | null };
@@ -255,9 +255,11 @@ export type Failure = { id: string; reason: FailReason; detail: string | null };
 // last write to it failed.
 export type Tally = { batches: number; scored: number; fromRank: number; failed: Failure[]; waitingText: string[]; remaining: number; notShared: string | null };
 export const tallyOf = (counts: Partial<Tally> = {}): Tally => ({ batches: 0, scored: 0, fromRank: 0, failed: [], waitingText: [], remaining: 0, notShared: null, ...counts });
+// `cancelled` is a run the user stopped before the queue was empty.
 export type ScoreReport =
   | ({ outcome: "nothing" } & Tally)
   | ({ outcome: "done" } & Tally)
+  | ({ outcome: "cancelled" } & Tally)
   | ({ outcome: "stopped"; problem: ScoringProblem; error: string } & Tally);
 
 const hasText = (job: Job) => (job.description?.trim().length ?? 0) >= MIN_POSTING_CHARS;
@@ -340,7 +342,9 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
     } else emit(id, "queued");
   };
 
-  for (let batch = nextBatch(); batch.length; batch = nextBatch()) {
+  // A stop the user asked for is read between batches: null is a run that ends there.
+  let batch: Job[] | null;
+  while ((batch = opts.stopped?.() ? null : nextBatch()) && batch.length) {
     tally.batches++;
     budget -= batch.filter((j) => !asked.includes(j.id)).length;
     for (const job of batch) emit(job.id, "scoring");
@@ -380,7 +384,8 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
         else if (it.status === "not_a_posting") fail(job.id, "no_posting", it.summary.slice(0, 200), true);
         else {
           saveScores(store, runId, [{
-            jobId: job.id, aiScore: overall(it.scores), reasons: it.strengths, gaps: it.gaps, summary: it.summary, lang: opts.lang, guard,
+            jobId: job.id, aiScore: overall(it.scores), reasons: it.strengths, gaps: it.gaps, ar: it.ar && { reasons: it.ar.strengths, gaps: it.ar.gaps },
+            summary: it.summary, lang: opts.lang, guard,
             verdicts: it.verdicts,
           }]);
           emit(job.id, "scored");
@@ -404,6 +409,7 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
       return end({ outcome: "stopped", problem: stop.problem, error: stop.message, ...tally });
     }
   }
+  if (batch === null) return end({ outcome: "cancelled", ...tally });
   if (tally.batches === 0) return end({ outcome: "nothing", ...tally, waitingText: opts.ids ? tally.waitingText : waitingForText(store) });
   return end({ outcome: "done", ...tally });
 }

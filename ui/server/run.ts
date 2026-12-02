@@ -112,7 +112,7 @@ export function planRefresh(ws: Workspace, { only, timeoutS = DEFAULT_TIMEOUT_S 
 
 export type ScoreOutcome = { runtime: Runtime | null; report: ScoreReport | { outcome: "not_chosen" } };
 
-export type ScoreRequest = Pick<ScoreOptions, "lang" | "ids" | "asked" | "onJob" | "limit"> & { installed?: (r: Runtime) => boolean };
+export type ScoreRequest = Pick<ScoreOptions, "lang" | "ids" | "asked" | "onJob" | "limit" | "stopped"> & { installed?: (r: Runtime) => boolean };
 
 // Scores the queued jobs (or `ids`) with the AI the user chose, against the rubric built from the store's repo, and
 // shares the results with /rank's record in that repo. With no choice it does nothing; no CLI is ever picked for the
@@ -135,7 +135,7 @@ export function describeScoring(runtime: Runtime | null, r: ScoreOutcome["report
   if (r.outcome === "nothing") return ["scoring: no jobs wait for a score", ...waiting];
   const head = `scoring with ${runtime ?? "no runtime"}: ${r.scored} scored in ${r.batches} call(s)`;
   return [
-    r.outcome === "stopped" ? `${head}, then stopped (${r.problem}): ${r.error}` : head,
+    r.outcome === "stopped" ? `${head}, then stopped (${r.problem}): ${r.error}` : r.outcome === "cancelled" ? `${head}, then stopped as asked` : head,
     ...(r.fromRank ? [`  ${r.fromRank} taken from /rank's scores`] : []),
     ...r.failed.map((f) => `  ${f.id}: failed (${f.reason})${f.detail ? `: ${f.detail}` : ""}`),
     ...waiting,

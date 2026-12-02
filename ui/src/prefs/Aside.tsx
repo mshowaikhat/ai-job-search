@@ -340,6 +340,11 @@ function EvidenceJobs({ rule }: { rule: RuleView }) {
               {job.company}
             </bdi>
           )}
+          {job.note && (
+            <span className="item-note">
+              {t("prefs.learned.said")} <bdi dir="auto">{t("prefs.learned.quoted", { text: job.note })}</bdi>
+            </span>
+          )}
         </li>
       ))}
     </ul>

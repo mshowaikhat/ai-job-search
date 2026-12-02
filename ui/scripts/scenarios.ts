@@ -277,7 +277,7 @@ const SKIPS: FixtureSkip[] = [
 ];
 // Four Presales jobs removed without a reason, and two still listed: enough for the app to propose setting them aside.
 const PRESALES_REMOVED: FixtureSkip[] = [
-  passed("Presales Engineer", "Sample Health", "Riyadh", ["other"], false),
+  { ...passed("Presales Engineer", "Sample Health", "Riyadh", ["other"], false), note: "Presales means travel every week" },
   passed("Presales Consultant", "Example Co", "Riyadh", ["other"], false),
   passed("Senior Presales Specialist", "Riyadh Digital Payments", "Riyadh", ["other"], false),
   passed("Presales Solutions Architect", "Sample Retail Group", "Jeddah", ["other"], false),
@@ -461,6 +461,8 @@ export const SHOT_KINDS = [
   "companies", "companiesNew", "companiesProblems", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
   "companiesNotFound", "companiesFailed", "companiesLarge",
   "trackerEmpty", "trackerFailed", "programs",
+  // A scoring run that ends once asked to stop; one whose AI program is not signed in; a check that finds three jobs.
+  "scoringStops", "scoringSignedOut", "found",
   // The believable job search behind the README pictures (scripts/showcase_data.ts).
   "showcase",
 ] as const;
@@ -535,6 +537,19 @@ const SCORING_INBOX = INBOX_NORMAL.map((j) =>
   ["Business Intelligence Developer", "Data Engineer", "أخصائي تقارير مالية"].includes(j.title) ? { ...j, score: undefined } : j,
 );
 
+// What one check finds: two jobs for the person and one their preferences leave out.
+const FOUND: Source[] = [{
+  name: "company:Example Co",
+  run: async () => ({
+    kind: "ok",
+    postings: [
+      { source: "company:Example Co", url: "https://jobs.example.com/careers/201", company: "Example Co", title: "Data Analyst, Customer Insights", location: "Riyadh" },
+      { source: "company:Example Co", url: "https://jobs.example.com/careers/202", company: "Example Co", title: "محلل بيانات", location: "الرياض" },
+      { source: "company:Example Co", url: "https://jobs.example.com/careers/203", company: "Example Co", title: "Sales Data Analyst", location: "Riyadh" },
+    ],
+  }),
+}];
+
 // What the made-up person told setup they want, for the Preferences and Settings screens: enough that every group of
 // the Inbox has jobs in it for a reason a preference can change (a remote job, a place outside the list, a junior
 // title, a left-out word) beside the ones only the AI's reading decides. The "normal" user of the Inbox shots has none.
@@ -596,13 +611,16 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     : kind === "large" ? SCENARIO_FIXTURES.large
     : kind === "inboxFailed" ? { ...normal, failRoutes: ["/api/inbox"] }
     : kind === "scoring" ? { ...normal, inbox: SCORING_INBOX, scorer: "hang" }
+    : kind === "scoringStops" ? { ...normal, inbox: SCORING_INBOX, scorer: "stops" }
+    : kind === "scoringSignedOut" ? { ...normal, inbox: SCORING_INBOX, scorer: "signedOut" }
+    : kind === "found" ? { ...normal, prefs: WANTS }
     : kind === "translate" ? { ...normal, translator: TRANSLATED }
     // Jobs in the Inbox and nothing tracked yet; and a tracker file the app cannot read.
     : kind === "trackerEmpty" ? { ...normal, inbox: INBOX_NORMAL, tracker: undefined }
     : kind === "trackerFailed" ? { ...normal, failRoutes: ["/api/tracker"] }
     : kind === "programs" ? { ...normal, inbox: [...PROGRAMS_EXTRA, ...(normal.inbox ?? []), PROGRAMS_SAVED], prefs: { graduatePrograms: true, tamheer: true } }
     : { ...normal, setup: "needed" });
-  const sources = kind === "looking" ? () => lookingSources(hung) : kind === "companiesLooking" ? () => companiesLooking(hung) : undefined;
+  const sources = kind === "looking" ? () => lookingSources(hung) : kind === "companiesLooking" ? () => companiesLooking(hung) : kind === "found" ? () => FOUND : undefined;
   const server = serveFixture({ ...options, lang, dist }, sources);
   return {
     base: server.base,
