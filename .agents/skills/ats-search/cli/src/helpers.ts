@@ -60,6 +60,20 @@ async function fetchWithBackoff(url: string, accept: string, redirect: RequestRe
   throw new Error("Request failed after max retries")
 }
 
+/** The most pages one board is read for; a site that never says it is done stops here. */
+export const MAX_PAGES = 200
+
+/**
+ * Whether a paged list has another page. A site that states its total is read until the offset
+ * reaches it. A site that states none (total 0: the label changed, or the resource leaves it out)
+ * is read until a page brings no posting not seen before, so a total the reader cannot find never
+ * cuts a list at its first page.
+ */
+export function morePages(page: { size: number; total: number }, offset: number, fresh: number): boolean {
+  if (page.size === 0) return false
+  return page.total > 0 ? offset < page.total : fresh > 0
+}
+
 /**
  * Convert a Unicode code point to a string. Uses `fromCodePoint` (not
  * `fromCharCode`) so supplementary-plane code points (e.g. emoji, U+1F600)
