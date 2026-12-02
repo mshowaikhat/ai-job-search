@@ -79,7 +79,10 @@ bun run .agents/skills/linkedin-search/cli/src/cli.ts detail <id|url> [--format 
 
 `id` is the job ID from `search` results (e.g. `4426311357`). You may also pass a full
 LinkedIn `jobs/view/...` URL or a `urn:li:jobPosting:...` URN. Returns the full description,
-seniority, employment type, job function, and industries.
+seniority, employment type, job function, and industries, and the top card's own words for
+when it was posted (`posted`, "3 days ago") and how many applied (`applicants`). `workMode`
+is set only when the page's criteria list states one; the guest page usually does not. The page
+is requested in English whatever the visitor's country.
 
 ## Usage examples
 
