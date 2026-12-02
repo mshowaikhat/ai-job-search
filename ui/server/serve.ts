@@ -9,7 +9,7 @@ const api = createApi(workspace(process.env.KSA_ROOT ? resolve(process.env.KSA_R
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: Number(process.env.PORT ?? 5180),
-  fetch: createApp({ api: api.routes }).fetch,
+  fetch: createApp({ api: api.routes, copy: resolve(import.meta.dir, "..", "..") }).fetch,
   // A backstop only: long work runs as a background task (tasks.ts) and answers at once. Bun's default of 10 s cut the
   // older routes that still wait for it; 255 s is Bun's ceiling.
   idleTimeout: 255,

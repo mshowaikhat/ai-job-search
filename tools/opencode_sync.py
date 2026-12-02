@@ -2,7 +2,8 @@
 """Generate the OpenCode wiring from the Claude Code sources.
 
 OpenCode does not read .claude/commands/ or .claude/agents/. This script writes:
-  opencode.json            one command per .claude/commands/*.md, as {file:...} so the prompt text is not copied
+  opencode.json            CLAUDE.md, the private profile/CLAUDE.md and every .claude/rules/*.md as instructions, and
+                           one command per .claude/commands/*.md, as {file:...} so the prompt text is not copied
   .opencode/agents/*.md    one subagent per .claude/agents/*.md, same body, Claude tools mapped to OpenCode permissions
 
 Usage:
@@ -93,7 +94,9 @@ def expected(root: Path) -> dict[Path, str]:
     rules = sorted((root / ".claude" / "rules").glob("*.md"))
     config = {
         "$schema": "https://opencode.ai/config.json",
-        "instructions": ["CLAUDE.md", *(p.relative_to(root).as_posix() for p in rules)],
+        # OpenCode has no hook to swap in the private profile, so it loads the copy /setup writes beside the template;
+        # until that exists the path matches nothing. .claude/rules/job-search-app.md says which of the two is real.
+        "instructions": ["CLAUDE.md", "profile/CLAUDE.md", *(p.relative_to(root).as_posix() for p in rules)],
         "command": {
             p.stem: {"template": f"{{file:.claude/commands/{p.name}}}", "description": command_description(p)}
             for p in commands

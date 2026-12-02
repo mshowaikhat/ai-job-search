@@ -36,10 +36,13 @@ $env:Path = (@($env:Path -split ';') +
   @([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';') |
   Where-Object { $_ } | Select-Object -Unique) -join ';'
 
-# Bun.serve listens on IPv4 only, and Windows tries ::1 first for "localhost", so ask 127.0.0.1.
-function Test-Running {
-  try { (Invoke-RestMethod "http://127.0.0.1:$port/api/health" -UseBasicParsing -TimeoutSec 2).ok -eq $true } catch { $false }
+# The app answering on the port, or nothing. Bun.serve listens on IPv4 only, and Windows tries ::1 first for
+# "localhost", so ask 127.0.0.1.
+function Get-Running {
+  try { $health = Invoke-RestMethod "http://127.0.0.1:$port/api/health" -UseBasicParsing -TimeoutSec 2 } catch { return }
+  if ($health.ok -eq $true) { $health }
 }
+function Test-Running { [bool](Get-Running) }
 
 function Invoke-Quiet([string]$exe, [string[]]$arguments) {
   $old = $ErrorActionPreference
@@ -59,7 +62,15 @@ function Find-Exe([string]$name) {
 }
 
 try {
-  if (-not $BuildOnly -and (Test-Running)) {
+  $running = if (-not $BuildOnly) { Get-Running }
+  if ($running) {
+    # Another copy of the app on this port would open with its own jobs and settings. A copy from before health
+    # named its folder is another copy too: this one always names it.
+    $same = $running.copy -and ([IO.Path]::GetFullPath("$($running.copy)").TrimEnd('\') -eq [IO.Path]::GetFullPath($repo).TrimEnd('\'))
+    if (-not $same) {
+      $where = if ($running.copy) { " from $($running.copy)" } else { '' }
+      throw "Another copy of Job Search is already running$where. Close its window (it says Job Search on the taskbar), then try again."
+    }
     Write-Host 'App: already running'
   } else {
     $bun = Find-Exe 'bun'

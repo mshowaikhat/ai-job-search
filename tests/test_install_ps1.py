@@ -4,12 +4,14 @@ The script runs in a real Windows PowerShell with a PATH that holds only the stu
 itself. Only the two functions that read and write the user's PATH in the registry are replaced,
 so a test never sees the real tools or changes the real PATH.
 """
+import http.server
 import json
 import os
 import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -128,6 +130,9 @@ def test_fresh_machine_installs_everything_and_points_at_setup(machine):
     assert not (machine.root / "state" / "server-window.txt").exists()
     assert "App: running" not in out
     assert "  2. Type /setup and press Enter." in out.splitlines()
+    # No AI agent on this machine: the closing lines say so and where to get one, not to open one that is not there.
+    assert "None was found on this computer." in out
+    assert "  1. Install Claude Code (https://claude.com/claude-code) or OpenCode (https://opencode.ai)" in out
     for line in ("Git: installing... done", "agent-browser: installing... done", "App: building, about a minute... done"):
         assert line in out.splitlines()
     assert "Nothing changed" not in out
@@ -153,6 +158,14 @@ def test_tools_already_present_skips_winget(machine):
     assert winget_ids(calls) == []
     assert ["bun", "add", "-g", "agent-browser", "--ignore-scripts", "--minimum-release-age=604800"] not in calls
     assert "Git: already installed" in out
+
+
+def test_the_closing_lines_name_the_ai_agent_that_is_installed(machine):
+    machine.has("git", "python", "bun", "agent-browser", "opencode")
+    code, out, _ = machine.run()
+    assert code == 0, out
+    assert f"  1. Open OpenCode in this folder: {machine.repo}" in out.splitlines()
+    assert "None was found" not in out
 
 
 def test_winget_failure_stops_with_a_next_step_and_no_trace(machine):
@@ -331,3 +344,48 @@ def test_the_launcher_starts_the_server_with_no_console_and_opens_it_in_the_save
     assert done.returncode == 0, done.stdout + done.stderr
     assert f"App: running at http://localhost:{machine.env['PORT']}/?lang=ar" in done.stdout
     assert (machine.root / "state" / "server-window.txt").read_text(encoding="utf-8") in ("hidden", "none")
+
+
+def test_the_launcher_opens_its_own_running_app_and_refuses_another_copys(machine):
+    """Two copies share the default port. Opening the other copy would show its jobs and settings as this one's."""
+    machine.has("winget")
+    assert machine.run()[0] == 0
+    answer = {}
+
+    class Health(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps(answer).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", int(machine.env["PORT"])), Health)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    launcher = machine.repo / "ui" / "scripts" / "start.ps1"
+
+    def launch():
+        return subprocess.run([str(POWERSHELL), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(launcher), "-NoBrowser"],
+                              env=machine.env, cwd=machine.root, capture_output=True, text=True, timeout=120)
+    try:
+        answer.update(ok=True, copy=str(machine.repo))
+        mine = launch()
+        assert mine.returncode == 0, mine.stdout + mine.stderr
+        assert "App: already running" in mine.stdout
+
+        answer.update(copy=str(machine.root / "another-copy"))
+        other = launch()
+        assert other.returncode == 1
+        assert f"Stopped: Another copy of Job Search is already running from {machine.root / 'another-copy'}." in other.stdout
+
+        # A copy from before health named its folder.
+        del answer["copy"]
+        old = launch()
+        assert old.returncode == 1
+        assert "Stopped: Another copy of Job Search is already running. Close its window" in old.stdout
+    finally:
+        server.shutdown()

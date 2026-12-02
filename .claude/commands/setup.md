@@ -12,6 +12,7 @@ Many people running setup are not technical. Every question follows this shape:
 2. The question in plain words. Explain any technical word in the same sentence, or drop it.
 3. One line that starts **What this means for you:** and says what changes for them, including any cost or risk.
 4. Numbered choices, the recommended one in bold and marked *(recommended)*, so a reply of "1" is enough. Where a question says it has no recommendation, say that instead.
+5. The app's own names whenever you mention the app. Its screens are **Inbox**, **Tracker**, **Companies**, **Preferences** and **Settings** (الوارد، المتابعة، الشركات، التفضيلات، الإعدادات), and the button that looks for jobs is **Find new jobs** (ابحث عن وظائف جديدة). Never make up a name for a screen or a button.
 
 Ask in the language the user picked in question 1. Where this file gives Arabic wording, use it as written; translate the rest plainly. If `"beginner": true` was saved, keep every explanation short and simple.
 
@@ -433,7 +434,7 @@ Include companies the user already named earlier in the conversation; do not ask
 
 1. **Groups become names.** For a group ("banks in general", "the big telecoms"), run `cd ui && bun scripts/setup_companies.ts --sector <sector>` for the companies the app already knows in that sector (sectors: fintech, banking, telecom, software, ecommerce, ai, automotive, food_delivery), add the main Saudi companies of that kind you know, and show the list for the user to confirm or change, as its own message. Only confirmed names go on.
 2. **Find each careers page.** Run `cd ui && bun scripts/setup_companies.ts --json "<name>" "<name>" ...` with every name, and tell the user it can take a minute or two. It finds known companies at once and searches for the others with the app's careers discovery (a web search, then the links a person would follow, in the background browser when a page needs one). It prints the `companies` answer: `named`, `follow` (found, with links) and `notFollowed` (with the reason).
-3. **Show the result** in one message: each found company with its link, and each one not found by name. A link whose `how` is "found by searching" can belong to another company with a similar name: ask the user to confirm each one ("Is this Example Co's careers page?"), and treat a no like not found. For the ones not found, ask once: "Do you have a link to their careers page? Send it, or say skip." A link they send moves that company into `follow` with that link; a skip keeps it in `notFollowed`, with the reason "no careers page was found and you chose to skip it".
+3. **Show the result** in one message: a numbered list of each found company with its link, and each one not found by name. A link whose `how` is "found by searching" can belong to another company with a similar name, so mark those in the list, say which ones look doubtful and why (another country's site, a different name in the address), and ask once for all of them: "Are these the right careers pages? Reply yes, or the numbers that are wrong." Never ask about the links one message at a time. Treat a wrong one like not found. For the ones not found, ask once, in one message for all of them: "Do you have a link to their careers page? Send it, or say skip." A link they send moves that company into `follow` with that link; a skip keeps it in `notFollowed`, with the reason "no careers page was found and you chose to skip it".
 4. **Suggestions are only suggestions.** Then ask whether they want suggestions of other companies hiring for their roles (it takes a few minutes). On yes, run `cd ui && bun scripts/suggest.ts --roles "<roles, comma-separated>" --exclude-followed --top 10` and show each company with its evidence line. Add only the ones the user picks to `follow`. Never follow a company the user did not name or pick.
 
 Save the `companies` answer. setup_apply.ts refuses an answer that leaves a named company out of both lists, and its output names every company not followed and why: pass that on.
@@ -484,16 +485,16 @@ Save `"scoring": { "runtime": "claude" | "opencode", "model": "<id as listed or 
 When `scoring` is `null`, do not ask: save `{ "auto": true }` and say in one line that new jobs will be scored once they choose an AI.
 
 > **After each check, should the AI score the new jobs on its own?**
-> What this means for you: scores are ready when you open the Inbox, but each check uses some of your AI plan. With a limit, the rest wait for you to press Score.
+> What this means for you: scores are ready when you open the Inbox, but each check uses some of your AI plan. With a limit, the rest wait in the Inbox until you press its Score button.
 > 1. **Yes, up to 24 jobs per check** *(recommended)*
 > 2. Yes, up to another number: tell me
-> 3. No, only when I press Score
+> 3. No, only when I press Score in the Inbox
 
 > **بعد كل بحث، هل يقيّم الذكاء الاصطناعي الوظائف الجديدة تلقائيًا؟**
-> ماذا يعني هذا لك: تكون التقييمات جاهزة حين تفتح الوارد، لكن كل بحث يستهلك جزءًا من اشتراكك. مع الحد الأقصى تنتظر البقية حتى تضغط "قيّم".
+> ماذا يعني هذا لك: تكون التقييمات جاهزة حين تفتح الوارد، لكن كل بحث يستهلك جزءًا من اشتراكك. مع الحد الأقصى تنتظر البقية في الوارد حتى تضغط زر «قيّم» فيه.
 > 1. **نعم، حتى 24 وظيفة في كل بحث** *(موصى به)*
 > 2. نعم، حتى عدد آخر: أخبرني به
-> 3. لا، فقط عندما أضغط "قيّم"
+> 3. لا، فقط عندما أضغط «قيّم» في الوارد
 
 Save `{ "auto": true, "perCheck": 24 }`, `{ "auto": true, "perCheck": <n> }` or `{ "auto": false }`.
 
@@ -506,7 +507,7 @@ Save `{ "auto": true, "perCheck": 24 }`, `{ "auto": true, "perCheck": <n> }` or 
 > 3. Every 3 days at 18:00
 > 4. Once a week, Thursday at 18:00, with a summary of the week
 > 5. Another time: tell me (for example 20:30)
-> 6. No, I'll check from the app myself
+> 6. No, I'll press **Find new jobs** in the app myself
 
 > **هل نبحث عن وظائف جديدة تلقائيًا؟**
 > ماذا يعني هذا لك: يبحث جهازك في الوقت الذي تختاره ما دام يعمل، ويُظهر إشعار Windows فقط عند وجود وظيفة جديدة تناسبك. لا يعمل شيء وهو مطفأ.
@@ -515,7 +516,7 @@ Save `{ "auto": true, "perCheck": 24 }`, `{ "auto": true, "perCheck": <n> }` or 
 > 3. كل 3 أيام الساعة 18:00
 > 4. مرة في الأسبوع، الخميس الساعة 18:00، مع ملخّص الأسبوع
 > 5. وقت آخر: أخبرني به (مثل 20:30)
-> 6. لا، سأبحث بنفسي من التطبيق
+> 6. لا، سأضغط «ابحث عن وظائف جديدة» في التطبيق بنفسي
 
 For "another time", ask which days in the same plain words. On any schedule, ask in its own message:
 
@@ -645,23 +646,29 @@ When every question is answered, run:
 cd ui && bun scripts/setup_apply.ts --finish --open
 ```
 
-It refuses while a question is open and names it: ask that question, then run it again. Once it says "Setup is complete", it starts the app and opens the Inbox in the user's language. Then tell the user, in their language:
+It refuses while a question is open and names it: ask that question, then run it again. Once it says "Setup is complete", it starts the app and opens the Inbox in the user's language. If it prints "Could not do everything", say what failed in plain words and do not say the app is open unless an `App: opened` line says so.
 
-> **Job Search is set up and open in your browser.** Here's what was written:
->
-> - `CLAUDE.md` and the profile skill files `01-candidate-profile.md`, `02-behavioral-profile.md`, `04-job-evaluation.md`, `05-cv-templates.md`, `06-cover-letter-templates.md` and `07-interview-prep.md` - your profile, which scoring and `/apply` read
-> - `cv/main_example.tex` - your CV template
-> - `.claude/skills/job-scraper/search-queries.md` - the searches `/scrape` runs
-> - `profile/preferences.json` - your filters, LinkedIn, scoring, schedule and browser choices
-> - `profile/followed_companies.json` - the companies you follow: [names]; not followed: [names, with why]
->
-> **Privacy note:** your personal data is in the private `profile/` folder. The tracked files stay templates, and a check stops git from committing your data. Use the app's Update button to get new versions.
->
-> **Using the app:** a small "Job Search is running" window sits on your taskbar while the app runs; closing it stops the app. To open the app again, use the desktop shortcut [if they made one], or ask me to open Job Search. The first check starts from the Inbox: press **Check now**.
->
-> **Later:** `/setup --section <name>` changes one answer (for example `--section companies`). `/apply` with a job link writes a tailored CV and cover letter.
+Then tell the user, in their language. Lead with the app and what to do next, keep it this short, and use the app's own names for its screens and buttons (see "How to ask"):
 
-Leave out the lines for files that were not written. If Path A left STAR stubs in `07-interview-prep.md`, add: "There are [N] interview stories to finish in `07-interview-prep.md` before you rely on them."
+> **Job Search is set up and open in your browser.**
+>
+> **Start here:** press **Find new jobs** at the top of the Inbox. It looks at the [N] companies you follow [and LinkedIn] and lists the jobs that fit you. [Each time, up to [n] new jobs are scored for you. / Jobs are scored when you press Score in the Inbox. / Nothing is scored until you choose an AI in Settings.]
+>
+> **What I saved:** [their choices read back in two or three lines: roles, places, way of working, job types, minimum pay, LinkedIn on or off, the AI that scores, the schedule]. You follow [names]. Not followed: [each name with why, and that they can add it on the Companies screen once they have its careers link].
+>
+> **To change something:** the roles, places, pay and words to leave out are on the app's **Preferences** screen; the schedule, LinkedIn and scoring are in **Settings**; companies are on **Companies**. You can also tell me, or run `/setup --section <name>` (for example `--section companies`).
+>
+> **To open the app again:** [use the Job Search shortcut on your desktop. / ask me to open Job Search.] While it runs, a small "Job Search is running" window sits on your taskbar; closing it stops the app.
+>
+> **Files I wrote**, all in the private `profile/` folder: your profile (`CLAUDE.md`, `01-candidate-profile.md`, `02-behavioral-profile.md`, `04-job-evaluation.md`, `05-cv-templates.md`, `06-cover-letter-templates.md`, `07-interview-prep.md`), your CV template (`cv/main_example.tex`), the searches `/scrape` runs (`search-queries.md`), and the app's `preferences.json` and `followed_companies.json`.
+>
+> **Privacy note:** your personal data stays on this computer in `profile/`. The tracked files stay templates, and a check stops git from committing your data. To get a new version, use **Update the app** in Settings.
+>
+> **Next:** send me a job link with `/apply` for a tailored CV and cover letter.
+
+In Arabic the screens are الوارد، المتابعة، الشركات، التفضيلات، الإعدادات, the button is «ابحث عن وظائف جديدة» and the update button is «حدّث التطبيق».
+
+Leave out the files that were not written. Add a line only for what needs the user's attention: a placeholder setup_apply.ts named that should have been filled, a second pay amount the filter does not hold, or, if `07-interview-prep.md` has STAR stubs, "There are [N] interview stories to finish in `07-interview-prep.md` before you rely on them." Notes about how setup itself works are not for the user.
 
 ---
 

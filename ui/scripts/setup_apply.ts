@@ -194,6 +194,12 @@ const PYTHON = process.platform === "win32" ? "python" : "python3";
 const powershell = (script: string, args: string[]) =>
   ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(import.meta.dir, script), ...args];
 
+// The [PLACEHOLDER] tokens a profile text still holds. A token quoted in backticks is prose about a token, an option
+// of a LaTeX command (\usepackage[T1]{fontenc}) is code, and so is one glued to a name ([MPM]AutoInstall=1).
+export function placeholdersIn(text: string): string[] {
+  return [...new Set(text.replace(/`[^`\n]*`/g, "").match(/(?<!\\[A-Za-z]+)\[[A-Z][A-Z0-9_]+\](?![A-Za-z0-9=])/g) ?? [])];
+}
+
 // The private copy of one overlay file, made the way the overlay hook makes it on first read (so its update base is
 // recorded), then the draft written over it with the template's line endings.
 function writeProfileFile(repo: string, path: string, draft: string): { changed: boolean; placeholders: string[] } {
@@ -204,9 +210,7 @@ function writeProfileFile(repo: string, path: string, draft: string): { changed:
   const template = readFileSync(join(repo, path), "utf8");
   const eol = template.includes("\r\n") ? "\r\n" : "\n";
   const text = readFileSync(draft, "utf8").replace(/^﻿/, "").replace(/\r?\n/g, eol);
-  // A token quoted in backticks is prose about a token, not a value left unfilled.
-  const placeholders = [...new Set(text.replace(/`[^`]*`/g, "").match(/\[[A-Z][A-Z0-9_]+\]/g) ?? [])];
-  return { changed: writeIfChanged(copy, text), placeholders };
+  return { changed: writeIfChanged(copy, text), placeholders: placeholdersIn(text) };
 }
 
 const CADENCE_WORDS: Record<string, string> = {
@@ -304,7 +308,7 @@ export async function apply(
     else {
       const r = run([process.execPath, "run", ...args], UI_DIR);
       if (!r.ok) problems.push(`automatic checks: ${r.out}`);
-      else if (schedule === "off") done.push("Automatic checks are off. Check from the app whenever you like.");
+      else if (schedule === "off") done.push("Automatic checks are off. Press Find new jobs in the app whenever you like.");
       else done.push(`Automatic checks: ${words}. ${r.out.split("\n").find((l) => l.includes("next run"))?.trim() ?? ""}`.trim());
     }
   }
