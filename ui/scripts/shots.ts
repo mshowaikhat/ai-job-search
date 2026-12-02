@@ -103,13 +103,13 @@ const show = (row: string): Item[] => [run(`document.querySelector('[data-row=${
 const mark = (row: string, state: string) => waitFor(`document.querySelector('[data-row=${row}] .save-mark[data-state=${state}]')`);
 // The ways a person reaches Preferences from a job: "Fewer like this" in a row's menu, and "Change what gets set
 // aside" in a set-aside job.
-const fewerLikeThis = (title: string): Item[] => [
+const fewerLikeThis = (title: string, ready = ".for .item"): Item[] => [
   run(`(()=>{const r=${rowWith(title)};r.id='shot-row';r.scrollIntoView({block:'center'})})()`),
   ["hover", "#shot-row"],
   click("#shot-row [data-menu-trigger]"),
   waitFor("document.querySelector('.menu-item[data-action=fewer]')"),
   click('.menu-item[data-action="fewer"]'),
-  waitFor("document.querySelector('.for .item')"),
+  waitFor(`document.querySelector('${ready}')`),
 ];
 const whySetAside = (title: string, ready: string): Item[] => [
   click('button.group-head[data-group="setAside"]'),
@@ -138,7 +138,8 @@ const PREFERENCES_STATES: Record<string, Def> = {
   },
   "preferences-fewer-removed": {
     kind: "prefs", ready: ROWS,
-    steps: () => [click('button.group-head[data-group="setAside"]'), pause(350), waitFor(scrolled("setAside")), ...fewerLikeThis(REMOVED_JOB)],
+    // Its company is followed and its city is where most of the list is, so nothing is offered and the page says so.
+    steps: () => [click('button.group-head[data-group="setAside"]'), pause(350), waitFor(scrolled("setAside")), ...fewerLikeThis(REMOVED_JOB, ".for .for-note[data-quiet]")],
   },
   "preferences-why": { kind: "prefs", fresh: true, ready: ROWS, steps: () => whySetAside(REMOTE_JOB, ".for .item") },
   "preferences-why-done": {
