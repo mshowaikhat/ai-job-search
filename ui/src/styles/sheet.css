@@ -457,6 +457,12 @@
     transform: scale(var(--press-scale));
   }
 
+  .choice:disabled {
+    border-color: var(--line);
+    color: var(--muted);
+    transform: none;
+  }
+
   .choice[aria-pressed="true"] {
     border-color: var(--line-strong);
     color: var(--fg);
@@ -556,16 +562,15 @@
     border-color: var(--line-strong);
   }
 
+  .word-add .input:focus-visible {
+    border-color: var(--fg);
+  }
+
   .word-add .icon-btn {
     position: absolute;
     inset-inline-end: 4px;
     inline-size: 28px;
     block-size: 28px;
-  }
-
-  .word-add .icon-btn:disabled {
-    background: transparent;
-    color: var(--faint);
   }
 
   @media (prefers-reduced-motion: reduce) {

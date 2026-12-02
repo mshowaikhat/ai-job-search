@@ -62,6 +62,10 @@
     border-color: var(--line-strong);
   }
 
+  .co-add .input:focus-visible {
+    border-color: var(--fg);
+  }
+
   /* ---------- Rows: one company each, a hairline between ---------- */
   .co-list .scroll {
     padding-block-end: 20px;

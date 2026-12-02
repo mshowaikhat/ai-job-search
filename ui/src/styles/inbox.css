@@ -119,6 +119,10 @@
     border-color: var(--line-strong);
   }
 
+  .search .input:focus-visible {
+    border-color: var(--fg);
+  }
+
   .search .input::-webkit-search-cancel-button {
     display: none;
   }
@@ -471,6 +475,11 @@
     font-size: var(--text-small);
     font-weight: 500;
     transition: color var(--dur-fast) var(--ease-hover);
+  }
+
+  /* Pinned flush against the scroller's edges, the head draws its focus ring inside itself, as the open row does. */
+  .group-head:focus-visible {
+    outline-offset: -3px;
   }
 
   .group-head:hover {

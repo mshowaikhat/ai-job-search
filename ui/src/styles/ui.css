@@ -217,6 +217,13 @@
     transform: scale(var(--press-scale-icon));
   }
 
+  /* Disabled: no hover, no press, the icon in its faintest tone. */
+  .icon-btn:disabled {
+    background: transparent;
+    color: var(--faint);
+    transform: none;
+  }
+
   .text-btn {
     display: inline-flex;
     align-items: center;
@@ -395,7 +402,7 @@
     text-align: -webkit-match-parent;
     text-align: match-parent;
     overflow: hidden;
-    opacity: 0.7;
+    opacity: 0.72;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -466,7 +473,7 @@
 
   .toast-why,
   .toast-noted {
-    opacity: 0.7;
+    opacity: 0.72;
   }
 
   .toast-why {
@@ -482,7 +489,7 @@
 
   .toast-choice[data-quiet] {
     box-shadow: none;
-    opacity: 0.7;
+    opacity: 0.72;
   }
 
   .toast-choice[data-quiet]:hover {
@@ -504,7 +511,7 @@
 
   .toast-field::placeholder {
     color: inherit;
-    opacity: 0.6;
+    opacity: 0.8;
   }
 
   .toast-field:focus-visible {
@@ -721,8 +728,9 @@
       box-shadow var(--dur-fast) var(--ease-hover);
   }
 
+  /* Placeholder words are read, so they take reading contrast: --muted, not --faint (icons and marks only). */
   .input::placeholder {
-    color: var(--faint);
+    color: var(--muted);
   }
 
   .input:hover {
