@@ -130,7 +130,7 @@ test("companies in LinkedIn's Saudi results become candidates; one with no known
 });
 
 test("LinkedIn's hidden-employer placeholders are never suggested", () => {
-  const seen = ["Confidential", "Confidential Government", "Confidentiel", "Confidence Labs"].map((c, i) => seenPosting(c, `linkedin:${i}`));
+  const seen = ["Confidential", "Confidential Government", "Confidentiel", "Confidental", "Confidence Labs"].map((c, i) => seenPosting(c, `linkedin:${i}`));
   expect(seenCandidates(seen, [], []).map((c) => c.name)).toEqual(["Confidence Labs"]);
 });
 

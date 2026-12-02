@@ -87,8 +87,8 @@ export function suggest(candidates: readonly Candidate[], options: SuggestOption
 }
 
 // LinkedIn's stand-in for a hidden employer ("Confidential", "Confidential
-// Government", "Confidentiel"): no company anyone could follow.
-const HIDDEN_EMPLOYER = /^(confidential|confidentiel)\b/i;
+// Government", "Confidentiel", and the misspelt "Confidental"): no company anyone could follow.
+const HIDDEN_EMPLOYER = /^(confidential|confidental|confidentiel)\b/i;
 
 // One candidate per company in `seen`, after aliases. A company in `known`
 // takes its name and careers URL; any other keeps a null URL. A company whose
