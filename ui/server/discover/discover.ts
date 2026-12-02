@@ -258,6 +258,14 @@ async function crawl(seed: string, opts: DiscoverOptions): Promise<Discovery> {
     // One posting link makes a list only on a page whose URL says it is one:
     // elsewhere a lone match is usually an Apply button or a language switch.
     if (links >= (LIST_URL.test(new URL(finalUrl).pathname) ? 1 : 2)) {
+      // A company page that lists its jobs as links to one ATS board is read through that board's reader, which knows
+      // each job's title and place apart; the page's link text runs them together.
+      const board = boardOfLinks(jobLinks(out.html, finalUrl));
+      if (board && !(emptyReader && sameMethod(board, emptyReader))) {
+        const boardStep: TrailStep = { url: board.url, depth: depth + 1, result: "matched", note: board.vendor };
+        trail.push(boardStep);
+        if (await settle(board, boardStep)) return { method: board, trail };
+      }
       return { method: { kind: "list", url: finalUrl, vendor: here?.kind === "list" ? here.vendor : null }, trail };
     }
     if (depth >= maxDepth) continue;
@@ -277,6 +285,34 @@ async function crawl(seed: string, opts: DiscoverOptions): Promise<Discovery> {
     for (const c of next) enqueue({ url: c.url, depth: depth + 1, score: c.score });
   }
   return { method: emptyReader ?? { kind: "none" }, trail };
+}
+
+type ReaderMethod = Extract<SourceMethod, { kind: "reader" }>;
+
+// The ATS board most of a page's job links go to, when a reader reads it, at the board's own address (the shortest
+// part of a posting's URL that still names the board): "jobs.ashbyhq.com/LeanTech/8fbf…" is the board
+// "jobs.ashbyhq.com/LeanTech". Null when the links go to the company's own site or to several boards.
+export function boardOfLinks(links: Iterable<string>): ReaderMethod | null {
+  const all = [...links];
+  const boards = new Map<string, { method: ReaderMethod; n: number }>();
+  for (const link of all) {
+    const m = matchUrl(link);
+    if (m?.kind !== "reader") continue;
+    const key = `${m.vendor}:${m.board.toLowerCase()}`;
+    const seen = boards.get(key);
+    if (seen) seen.n++;
+    else boards.set(key, { method: m, n: 1 });
+  }
+  const best = [...boards.values()].sort((a, b) => b.n - a.n)[0];
+  if (!best || best.n * 2 <= all.length) return null;
+  const u = new URL(best.method.url);
+  const parts = u.pathname.split("/").filter(Boolean);
+  for (let i = 1; i <= parts.length; i++) {
+    const url = `${u.origin}/${parts.slice(0, i).join("/")}`;
+    const m = matchUrl(url);
+    if (m?.kind === "reader" && sameMethod(m, best.method)) return { ...m, url };
+  }
+  return best.method;
 }
 
 function note(out: Exclude<Outcome, { kind: "ok" }>): string {
