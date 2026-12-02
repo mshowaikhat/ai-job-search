@@ -32,7 +32,7 @@
 
 ## What this edition is
 
-AI Job Search, Saudi edition is for people looking for work in Saudi Arabia, including graduates and people who read Arabic. It adds a small app that runs on your own Windows computer to the AI Job Search chat commands. The app finds jobs on the careers pages of the companies you follow and, if you turn it on, on LinkedIn. It reads each posting. The AI agent you already use, Claude Code or OpenCode, scores it against your profile and says why it fits and what is missing, in English or Arabic as you read. You save the ones you like to a Tracker that follows each application through To review, Applying, Applied, Interview and Offer. Everything works in English and in Arabic, right to left, in a light and a dark theme.
+AI Job Search, Saudi edition is for people looking for work in Saudi Arabia, including graduates and people who read Arabic. It adds a small app that runs on your own Windows computer to the AI Job Search chat commands. The app finds jobs on the careers pages of the companies you follow and, if you turn it on, on LinkedIn. It reads each posting. The AI agent you already use, Claude Code or OpenCode, scores it against your profile and says why it fits and what is missing, in English or Arabic as you read. You save the ones you like to a Tracker that follows each application through To review, Applying, Applied, Interview and Offer. Everything works in English and in Arabic, right to left, in two themes that each come in light and dark.
 
 <p align="center">
   <img src="assets/showcase/hero.webp" alt="The AI Job Search app showing the Inbox in English, with a 91 point strong match for an AI engineer role open beside the list, and the same Inbox in Arabic behind it, laid out right to left." width="100%">
@@ -149,7 +149,7 @@ The chat commands are the original project's, kept as they are. `/setup`, `/scra
 | `/add-template` | Registers your own CV or cover letter template |
 | `/add-portal` | Generates a search skill for a job board in your market |
 | `/add-ats` | Adds a reader for a followed company's applicant tracking system. Added by this edition |
-| `/reset` | Wipes profile data or documents. See [Starting over](#starting-over) |
+| `/reset` | Wipes profile data or documents. See [Customization](#customization) |
 
 Each command's steps are written in `.claude/commands/<name>.md` (`/scrape` and `/upskill` are skills under `.claude/skills/`). The [original README](https://github.com/ai-job-search-dev/ai-job-search#commands) describes each command in full.
 
