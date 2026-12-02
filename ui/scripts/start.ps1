@@ -1,16 +1,21 @@
 <#
 .SYNOPSIS
-Starts the job search app and opens it in the browser. The desktop shortcut runs this.
+Starts Job Search and opens it in the browser. The desktop shortcut and /setup run this.
 
 .DESCRIPTION
 Rebuilds the app first when the code changed since the last build (after an update), starts the
-server in its own minimized window (close that window to stop it), waits until it answers, then
-opens it. When the app is already running it only opens the browser.
+server behind a small "Job Search is running" window (server_window.ps1: close it or press Stop to
+stop the app), waits until it answers, then opens the Inbox in the language setup saved. When the
+app is already running it only opens the browser.
 #>
 param(
   # Print the address instead of opening the browser.
   [switch]$NoBrowser,
-  # Keep the window open on an error so the message can be read (the shortcut sets this).
+  # Only build the app when it is out of date; start nothing (install.ps1 does this).
+  [switch]$BuildOnly,
+  # The page language; without it, the one /setup saved in profile/setup.json.
+  [ValidateSet('', 'en', 'ar')][string]$Lang = '',
+  # Show a problem in a message box (the shortcut sets this, since its window is minimized).
   [switch]$PauseOnError
 )
 
@@ -18,7 +23,11 @@ $ErrorActionPreference = 'Stop'
 $ui = Split-Path $PSScriptRoot -Parent
 $repo = Split-Path $ui -Parent
 $port = if ($env:PORT) { $env:PORT } else { '5180' }
-$url = "http://localhost:$port"
+if (-not $Lang) {
+  try { $Lang = "$((Get-Content (Join-Path $repo 'profile\setup.json') -Raw | ConvertFrom-Json).language)" } catch { }
+  if ($Lang -notin 'en', 'ar') { $Lang = '' }
+}
+$url = if ($Lang) { "http://localhost:$port/?lang=$Lang" } else { "http://localhost:$port" }
 $lineOpen = $false
 
 # Explorer can hold a PATH from before install.ps1 added Bun, so read the saved one too.
@@ -50,7 +59,7 @@ function Find-Exe([string]$name) {
 }
 
 try {
-  if (Test-Running) {
+  if (-not $BuildOnly -and (Test-Running)) {
     Write-Host 'App: already running'
   } else {
     $bun = Find-Exe 'bun'
@@ -71,18 +80,23 @@ try {
       Write-Host 'done'
       $lineOpen = $false
     }
+    if ($BuildOnly) { exit 0 }
 
     if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) {
       throw "Another program is using port $port. Close it, or set the PORT environment variable to a free number, then try again."
     }
-    $command = "title Job Search server - close this window to stop && `"$bun`" server\serve.ts"
-    # A person gets a minimized window to close; tests set JOB_SEARCH_SERVER_WINDOW=Hidden so none appears.
-    $style = if ($env:JOB_SEARCH_SERVER_WINDOW -eq 'Hidden') { 'Hidden' } else { 'Minimized' }
-    Start-Process cmd.exe -ArgumentList '/c', $command -WorkingDirectory $ui -WindowStyle $style
+    if ($env:JOB_SEARCH_SERVER_WINDOW -eq 'Hidden') {
+      # Tests: the server alone, with no window at all.
+      Start-Process $bun -ArgumentList 'server\serve.ts' -WorkingDirectory $ui -WindowStyle Hidden
+    } else {
+      $window = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$(Join-Path $PSScriptRoot 'server_window.ps1')`"",
+        '-Bun', "`"$bun`"", '-Port', $port, '-Lang', $(if ($Lang) { $Lang } else { 'en' }))
+      Start-Process (Join-Path $PSHOME 'powershell.exe') -ArgumentList $window -WindowStyle Hidden
+    }
     $deadline = (Get-Date).AddSeconds(30)
     while (-not (Test-Running)) {
       if ((Get-Date) -gt $deadline) {
-        throw "The app did not answer within 30 seconds. Open the 'Job Search server' window on the taskbar to see why."
+        throw "The app did not answer within 30 seconds. The log in profile\server.log may say why."
       }
       Start-Sleep -Milliseconds 500
     }
@@ -98,6 +112,9 @@ try {
 } catch {
   if ($lineOpen) { Write-Host 'failed' }
   Write-Host "Stopped: $($_.Exception.Message)"
-  if ($PauseOnError) { Read-Host 'Press Enter to close' | Out-Null }
+  if ($PauseOnError) {
+    Add-Type -AssemblyName System.Windows.Forms
+    [Windows.Forms.MessageBox]::Show("Job Search could not start.`n`n$($_.Exception.Message)", 'Job Search', 'OK', 'Warning') | Out-Null
+  }
   exit 1
 }
