@@ -79,6 +79,29 @@ export function asideReason(job: InboxEntry): { key: MessageKey; vars?: Vars } |
   }
 }
 
+// The same reason in two or three words, for the end of a list row. Where the job says how or what it is ("Remote",
+// "Contract"), that word is the reason.
+export function asideLabel(job: InboxEntry): { key: MessageKey; vars?: Vars } | null {
+  const aside = job.setAside;
+  if (!aside) return null;
+  switch (aside.kind) {
+    case "filter": {
+      const filter = aside.filters[0]!;
+      if (filter === "work_mode" && job.workMode) return { key: `work.${job.workMode}` };
+      if (filter === "employment_type" && job.employmentType) return { key: `type.${job.employmentType}` };
+      return { key: `aside.row.${filter}` };
+    }
+    case "low_score":
+      return { key: "aside.lowScore" };
+    case "veto":
+      return { key: `aside.row.veto.${aside.gates[0]!}` };
+    case "off_target":
+      if (aside.why.code === "left_out" && aside.why.term) return { key: "aside.row.leftOut", vars: { term: aside.why.term } };
+      if (aside.why.code === "stage" && aside.why.term) return { key: "aside.row.stage", vars: { term: aside.why.term } };
+      return { key: aside.why.code === "other_field" ? "aside.row.otherField" : "aside.row.noMatch" };
+  }
+}
+
 // Where a job was found, from its own link and the copies merged into it.
 export function foundOn(job: Pick<InboxEntry, "url" | "copies">): "linkedin" | "company" | "both" {
   const isLinkedIn = (url: string) => {

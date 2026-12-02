@@ -3,7 +3,7 @@
 import { expect, test } from "bun:test";
 import {
   duplicatePairs, getJob, inboxDetailOf, inboxGroups, inboxJobs, matchingJobs, open, saveScores, sourceRuns, startScoreRun,
-  syncVerdicts, textQueue, undoMerge, upsertJob, type JobInput, type Store,
+  redoMerge, syncVerdicts, textQueue, undoMerge, upsertJob, type JobInput, type Store,
 } from "../server/db/index.ts";
 import { enrichTexts, type Fetcher, type TextTarget } from "../server/enrich.ts";
 import { healthOf } from "../server/health.ts";
@@ -105,9 +105,19 @@ test("identical copies merge silently, other cities group as one job, and only u
 
   // A silent merge comes undone, and the pair is not merged again on the next check.
   const copy = tabby.copies[0]!.id;
+  expect(tabby.merged).toEqual(tabby.copies.map((c) => ({ id: c.id, kind: "identical" })));
   expect(undoMerge(store, copy)).toBe(true);
   await check(store, []);
   expect(inboxJobs(store).some((j) => j.id === copy)).toBe(true);
+
+  // Undo of that: the job joins the one it was split from, once.
+  expect(redoMerge(store, copy, tabby.id, "identical")).toBe(true);
+  expect(redoMerge(store, copy, tabby.id, "identical")).toBe(false);
+  expect(redoMerge(store, "nope", tabby.id, "identical")).toBe(false);
+  expect(inboxJobs(store).some((j) => j.id === copy)).toBe(false);
+  expect(inboxJobs(store).find((j) => j.id === tabby.id)!.copies).toHaveLength(2);
+  await check(store, []);
+  expect(inboxJobs(store).some((j) => j.id === copy)).toBe(false);
 });
 
 test("a re-read fills in a posting text the first read lacked", () => {

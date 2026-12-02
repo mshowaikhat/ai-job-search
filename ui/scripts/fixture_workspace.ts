@@ -1,5 +1,4 @@
-// A made-up user in a temp folder, for tests, shots.ts, impeccable.ts and
-// live_check.ts: the real profile is never read or written. Its sources and
+// A made-up user in a temp folder, for tests and shots.ts: the real profile is never read or written. Its sources and
 // discovery are fakes, so nothing reaches the network.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { parseClaudeHelp, parseOpencodeModels } from "./models.ts";
@@ -19,6 +18,8 @@ import { sourceName } from "../server/discover/company.ts";
 import type { Discovery } from "../server/discover/discover.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import type { Source } from "../server/refresh.ts";
+import type { EmploymentType } from "../server/choices.ts";
+import { markerPath, type SetupMarker } from "../server/setup_marker.ts";
 import { workspace, type Workspace } from "../server/workspace.ts";
 import { csvSafe, TRACKER_HEADER } from "./tracker_write.ts";
 
@@ -42,6 +43,13 @@ export type FixtureOptions = {
   suggestions?: FixtureSuggestion[];
   // A server that never answers /api (the UI's loading state) or answers it with a failure (its error state).
   api?: "hang" | "fail";
+  // Only these API paths (a prefix each, as "/api/inbox") answer with a failure; the rest of the app works.
+  failRoutes?: string[];
+  // "needed" leaves out the finished-setup marker (profile/setup.json), so the app shows only its "Set up first" panel.
+  // Absent, setup is finished, as it is for every user past the first run.
+  setup?: "needed";
+  // The folder of the built page to serve; the app's own dist when absent.
+  dist?: string;
   // Each named company's reads, oldest first, a day apart, the last one `ranHoursAgo` (default 1) hours ago: a number
   // is a read that listed that many jobs, "error" one that failed. Given, it replaces the one Example Co run.
   history?: Record<string, (number | "error")[]>;
@@ -51,7 +59,7 @@ export type FixtureOptions = {
   inbox?: FixtureJob[];
   // The AI the user chose for scoring; none chosen when absent.
   scoring?: ScoringChoice;
-  // A scorer that opens two postings and then never finishes, for a scoring run in progress.
+  // A scorer that is reading the first two queued jobs, with the rest queued, and never finishes: a scoring run in progress.
   scorer?: "hang";
   // Settings saves that never answer, or fail (the Settings screen's saving and save-failed states).
   save?: "hang" | "fail";
@@ -95,6 +103,7 @@ export type FixtureJob = {
   postedDaysAgo: number | null;
   foundDaysAgo: number;
   seen?: boolean;
+  employmentType?: EmploymentType;
   score?: { score: number; reasons: Said[]; gaps: Said[]; summary: Said };
   description?: string;
 };
@@ -113,12 +122,14 @@ function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang): string
       title: j.title,
       location: j.location ?? null,
       remote: j.remote ?? null,
-      postedAt: j.postedDaysAgo === null ? null : ago(j.postedDaysAgo),
+      // A source gives a posting date as a day (YYYY-MM-DD), never a time.
+      postedAt: j.postedDaysAgo === null ? null : ago(j.postedDaysAgo).slice(0, 10),
       salaryText: j.salary?.text ?? null,
       salaryMin: j.salary?.min ?? null,
       salaryMax: j.salary?.max ?? null,
       salaryCurrency: j.salary?.currency ?? null,
       salaryPeriod: j.salary?.period ?? null,
+      employmentType: j.employmentType ?? null,
       description: j.description ?? null,
     });
     // Found in the latest check: after its source's last run started. Earlier: days before it.
@@ -182,11 +193,15 @@ function backdate(store: Store, id: number, hoursAgo: number) {
   store.db.query("UPDATE source_runs SET started_at = ?, finished_at = ? WHERE id = ?").run(at, at, id);
 }
 
-export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, inbox = [], scoring, lang = "en", tracker, skips = [], rules = [], duplicates = [], markedHoursAgo, pausedForDays }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
+export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, inbox = [], scoring, lang = "en", tracker, skips = [], rules = [], duplicates = [], markedHoursAgo, pausedForDays, setup }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
   const repo = mkdtempSync(join(tmpdir(), "ksa-fixture-"));
   const ws = workspace(repo);
   mkdirSync(join(repo, "profile"), { recursive: true });
   if (tracker) writeFileSync(join(repo, "job_search_tracker.csv"), trackerCsv(tracker));
+  if (setup !== "needed") {
+    const marker: SetupMarker = { version: 1, answered: [], language: lang, completedAt: new Date().toISOString() };
+    writeFileSync(markerPath(ws), JSON.stringify(marker, null, 2) + "\n");
+  }
   writeFileSync(ws.companies, JSON.stringify(followed, null, 2) + "\n");
   const pausedUntil = pausedForDays === undefined ? {} : { pausedUntil: isoDaysFrom(pausedForDays) };
   writeFileSync(ws.prefs, JSON.stringify({ schedule: { cadence: "weekdays", time: "18:00", notify: true, ...pausedUntil }, ...(scoring ? { scoring } : {}) }, null, 2) + "\n");
@@ -236,7 +251,7 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
   if (options.scorer === "hang") {
     deps.score = (store, _choice, { onJob }) =>
       new Promise((resolve) => {
-        for (const job of scoringQueue(store).slice(0, 2)) onJob?.(job.id, "scored");
+        scoringQueue(store).forEach((job, i) => onJob?.(job.id, i < 2 ? "scoring" : "queued"));
         hangs.add(() => resolve({ runtime: null, report: { outcome: "stopped", problem: "failed", error: "stopped", ...tallyOf() } }));
       });
   }
@@ -253,7 +268,7 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
   }
   if (options.proposer === "fail") deps.propose = async () => Promise.reject(new Error("the answer is not JSON: fixture"));
   const api = createApi(fixture.ws, deps);
-  const app = createApp({ api: api.routes });
+  const app = createApp({ api: api.routes, distDir: options.dist });
   const hung = new Set<() => void>();
   if (options.update === "hang") {
     deps.update = (_repo, onLine) =>
@@ -272,6 +287,9 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
     if (options.save && req.method === "PUT" && url.pathname === "/api/settings") {
       if (options.save === "fail") return new Response(JSON.stringify({ error: "disk full", code: "bad_request" }), { status: 500, headers: { "Content-Type": "application/json" } });
       return new Promise<Response>((resolve) => hung.add(() => resolve(new Response(null, { status: 503 }))));
+    }
+    if (options.failRoutes?.some((route) => url.pathname === route || url.pathname.startsWith(`${route}/`))) {
+      return new Response(JSON.stringify({ error: "unavailable", code: "bad_files" }), { status: 503, headers: { "Content-Type": "application/json" } });
     }
     if (!options.api || !url.pathname.startsWith("/api/")) return app.fetch(req);
     if (options.api === "fail") return new Response("unavailable", { status: 503 });

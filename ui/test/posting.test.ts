@@ -27,6 +27,14 @@ describe("a posting's text", () => {
     ]);
   });
 
+  test("a label ending in a colon is a sub-head even with a blank line under it", () => {
+    expect(postingBlocks("About us:\n\nWe build payment tools.\n\nRiyadh")).toEqual([
+      { kind: "heading", text: "About us" },
+      { kind: "text", text: "We build payment tools." },
+      { kind: "text", text: "Riyadh" },
+    ]);
+  });
+
   test("a short line alone, or a sentence over more text, is not a sub-head", () => {
     expect(postingBlocks("Apply by Friday")).toEqual([{ kind: "text", text: "Apply by Friday" }]);
     expect(postingBlocks("You will join a small team.\nIt ships weekly.")).toEqual([{ kind: "text", text: "You will join a small team.\nIt ships weekly." }]);

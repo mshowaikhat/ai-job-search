@@ -446,6 +446,22 @@ test("opening a job marks it seen, and Save, Skip with reasons and Undo move it 
   expect((await post("/jobs/nope/status", { status: "saved" })).status).toBe(404);
 });
 
+test("Mark as unread takes a job's seen mark back, and the status counts the saved jobs", async () => {
+  const { json, post } = setup({ jobs: 2 });
+  const [a, b] = (await json<InboxJob[]>("/inbox")).body;
+  const path = (id: string) => `/jobs/${encodeURIComponent(id)}`;
+  await post(`${path(a!.id)}/seen`);
+  expect((await json(`${path(a!.id)}/seen`, { method: "DELETE" })).status).toBe(204);
+  expect((await json<InboxJob[]>("/inbox")).body.find((j) => j.id === a!.id)?.seen).toBe(false);
+  expect((await json("/jobs/nope/seen", { method: "DELETE" })).status).toBe(404);
+
+  expect((await json<Status>("/status")).body.savedJobs).toBe(0);
+  await post(`${path(b!.id)}/status`, { status: "saved" });
+  expect((await json<Status>("/status")).body.savedJobs).toBe(1);
+  await post(`${path(b!.id)}/status`, { status: "new" });
+  expect((await json<Status>("/status")).body.savedJobs).toBe(0);
+});
+
 test("a check with no AI chosen for scoring starts no scoring and still ends ok", async () => {
   const finds: Source = { name: "company:Example Co", run: async () => ({ kind: "ok", postings: [withText(7)] }) };
   const { ws } = setup();

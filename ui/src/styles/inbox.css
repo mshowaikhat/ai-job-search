@@ -239,6 +239,9 @@
     align-items: center;
     justify-self: end;
     gap: 6px;
+    max-inline-size: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .match[data-fit="strong"],
@@ -511,8 +514,10 @@
   }
 
   /* A Latin title in the Arabic page keeps its own direction but lines up with the page. */
-  [dir="rtl"] :is(.row-title, .title)[dir="auto"] {
-    text-align: start;
+  :is(.row-title, .title, .reasons li span)[dir="auto"] {
+    /* Aligns with the page, not with the text's own direction. Chromium knows only the prefixed name. */
+    text-align: -webkit-match-parent;
+    text-align: match-parent;
   }
 
   .facts {

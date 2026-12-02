@@ -46,6 +46,14 @@ export function formatLongDate(date: Date, lang: Lang, now: Date = new Date()): 
   }).format(date);
 }
 
+// A posting's date as a local day. Sources give "YYYY-MM-DD"; a full timestamp is read as it is. Null when it is
+// neither, so a bad date is left out and never breaks a row.
+export function postedDay(postedAt: string | null): Date | null {
+  if (!postedAt) return null;
+  const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(postedAt) ? `${postedAt}T12:00:00` : postedAt);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 // A name put into a sentence that is a plain string (a toast, an accessible name, an announcement), where no <bdi>
 // can go: first-strong isolates, so a Latin name keeps its own direction inside an Arabic sentence and the
 // punctuation around it stays put (DESIGN §7). Screen readers skip the two marks.

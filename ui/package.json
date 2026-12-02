@@ -7,7 +7,7 @@
     "build": "vite build",
     "serve": "bun server/serve.ts",
     "shots": "bun scripts/shots.ts",
-    "impeccable": "bun scripts/impeccable.ts",
+    "icons": "bun scripts/icons.ts",
     "test": "bun test",
     "refresh": "bun scripts/refresh.ts",
     "schedule": "bun scripts/schedule.ts",
@@ -15,7 +15,7 @@
     "models": "bun scripts/models.ts",
     "prefs": "bun scripts/prefs.ts",
     "follow": "bun scripts/follow.ts",
-    "lint": "bun node_modules/typescript7/bin/tsc -b && eslint . && stylelint \"src/**/*.css\" && bun scripts/lint_ui.ts"
+    "lint": "bun node_modules/typescript7/bin/tsc -b && eslint . && stylelint \"src/**/*.css\" && bun scripts/lint_ui.ts && bun scripts/contrast.ts"
   },
   "devDependencies": {
     "@phosphor-icons/core": "2.1.1",

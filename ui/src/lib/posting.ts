@@ -19,7 +19,10 @@ export function postingBlocks(text: string): PostingBlock[] {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   lines.forEach((line, i) => {
     const next = lines[i + 1]?.trim();
-    if (!para.length && !MARKER.test(line) && next && HEADING.test(line.trim()) && !SENTENCE_END.test(line.trim())) {
+    const own = line.trim();
+    // A label over the lines right under it, or a label ending in a colon that stands alone with more text below.
+    const labels = next ? !SENTENCE_END.test(own) : /[:：]$/u.test(own) && lines.slice(i + 1).some((l) => l.trim());
+    if (!para.length && !MARKER.test(line) && HEADING.test(own) && labels) {
       flush();
       blocks.push({ kind: "heading", text: line.trim().replace(/[:：]$/u, "") });
     } else if (MARKER.test(line)) {

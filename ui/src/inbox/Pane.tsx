@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   getJob, getTasks, jobKey, startTask, TASKS_KEY, translateKey, translateTask, type InboxDetail, type InboxEntry, type ScoringQueue, type ScoringRun, type Status,
 } from "../lib/api.ts";
-import { currencySymbol, formatDayAgo, formatLongDate, formatNumber, type Lang } from "../lib/format.ts";
+import { currencySymbol, formatDayAgo, formatLongDate, formatNumber, postedDay, type Lang } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { hrefFor, onLinkClick } from "../lib/nav.ts";
 import { useNow } from "../lib/now.ts";
@@ -35,11 +35,12 @@ function Facts({ job }: { job: InboxEntry }) {
   const { t, lang } = useLang();
   const now = useNow();
   const where = [job.location, ...job.places].filter((p): p is string => !!p).map((p) => placeName(p, lang));
+  const posted = postedDay(job.postedAt);
   const facts: [string, string][] = [];
   if (where.length) facts.push([t("pane.where"), joinPlaces(where.length > 1 ? where.map((p) => p.split(/[,،]/)[0]!.trim()) : where, lang)]);
   facts.push(
-    job.postedAt
-      ? [t("pane.posted"), formatLongDate(new Date(`${job.postedAt}T12:00:00`), lang, now)]
+    posted
+      ? [t("pane.posted"), formatLongDate(posted, lang, now)]
       : [t("pane.found"), formatDayAgo(new Date(job.firstSeen), now, lang).replace(/^./, (c) => c.toUpperCase())],
   );
   if (job.employmentType) facts.push([t("pane.type"), t(`type.${job.employmentType}`)]);

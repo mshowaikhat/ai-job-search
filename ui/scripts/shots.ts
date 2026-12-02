@@ -1,0 +1,331 @@
+// Screenshots of every screen and state of the app, from made-up data, into ui/.shots/<state>/<viewport>-<theme>-<mode>-<lang>.png,
+// so a person (or the next worker) can look at the whole app in one folder.
+//
+//   bun scripts/shots.ts                                  every state in every viewport, theme, mode and language
+//   bun scripts/shots.ts --state inbox,inbox-menu --viewport 1707 --theme neutral --mode light --lang en
+//   bun scripts/shots.ts --list                           the state names
+//
+// Flags (each a comma list): --state, --viewport (by width), --theme, --mode, --lang. Also --jobs N (browsers at once,
+// default 3) and --no-build (use the page already built into .shots/dist).
+//
+// Every state is a real server state (scripts/scenarios.ts serves one made-up user per kind, no network, no AI), never a
+// switch inside the UI. The page is built into ui/.shots/dist, so a rebuild of ui/dist cannot change a run. The browser
+// is the agent-browser CLI, headless; each browser has its own session, named ksa-shots, ksa-shots-2 and so on.
+import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { LANGS, type Lang } from "../server/scoring/score.ts";
+import { serveShot, type ShotKind } from "./scenarios.ts";
+
+const UI = resolve(import.meta.dir, "..");
+const OUT = join(UI, ".shots");
+const DIST = join(OUT, "dist");
+const SESSION = "ksa-shots";
+// A step that never comes (a wait for a state the page never reaches) ends in this long, not the CLI's default 25 s.
+const STEP_TIMEOUT_MS = 10_000;
+
+const VIEWPORTS = { 1366: 768, 1536: 864, 1707: 960, 1920: 1080 } as const;
+const THEMES = ["neutral", "linen"] as const;
+const MODES = ["light", "dark"] as const;
+
+type Item = string[];
+
+// The servers log their runs ("scoring ... stopped") with console.log; this script's own lines go through `say`.
+const say = console.log.bind(console);
+console.log = () => {};
+
+// What a page must show before a shot is taken: its fonts loaded, its scenery painted, and no animation that ends still
+// running (a spinner or shimmer that repeats for ever does not count).
+const SETTLED =
+  "document.fonts.status==='loaded'&&(!document.querySelector('canvas.art')||document.querySelector('canvas.art').classList.contains('art-on'))" +
+  "&&document.getAnimations().every(a=>a.playState!=='running'||a.effect.getComputedTiming().iterations===Infinity)";
+
+// `!!`: the CLI cannot return a DOM element from a wait, only a value.
+const waitFor = (js: string): Item => ["wait", "--fn", `!!(${js})`];
+const pause = (ms: number): Item => ["wait", String(ms)];
+const click = (selector: string): Item => ["click", selector];
+const run = (js: string): Item => ["eval", js];
+// The list row whose text has `text` in it, opened as a click on it does.
+const rowWith = (text: string) => `[...document.querySelectorAll('li.row')].find(r=>r.textContent.includes(${JSON.stringify(text)}))`;
+const openRow = (text: string): Item => run(`${rowWith(text)}.querySelector('.row-btn').click()`);
+
+// Rows by the job they show: the English posting first in the list, an Arabic one, and a scored job of middling fit.
+const ENGLISH_JOB = "Senior Data Analyst";
+const ARABIC_JOB = "محلل بيانات أول";
+const GOOD_JOB = "Business Intelligence Developer";
+
+type Def = {
+  kind: ShotKind;
+  path?: string;
+  // A shot that changes the server (a click that writes, a job opened and so read) gets a fresh server each time.
+  fresh?: boolean;
+  // Shot in a browser of its own that asks for reduced motion.
+  motion?: boolean;
+  // Runs once on each server before the page opens.
+  before?: (base: string, lang: Lang) => Promise<void>;
+  // True in the page once it holds what the state is about.
+  ready: string;
+  steps?: (lang: Lang) => Item[];
+};
+
+const post = async (base: string, path: string, body: unknown) => {
+  const res = await fetch(`${base}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(`POST ${path} answered ${res.status}`);
+};
+
+const ROWS = "document.querySelector('li.row')";
+const SOLO = "document.querySelector('.inbox-solo')";
+const REBUILDING = "document.querySelector('.rebuild')";
+// A group opens, the list scrolls it to the top (a timer, then a smooth scroll), and one of its jobs opens.
+const scrolled = (key: string) =>
+  `(()=>{const y=document.querySelector('button.group-head[data-group="${key}"]').getBoundingClientRect().top;const still=window.__y===y;window.__y=y;return still})()`;
+const group = (key: "lower" | "setAside"): Item[] => [
+  click(`button.group-head[data-group="${key}"]`),
+  pause(350),
+  waitFor(scrolled(key)),
+  run(`document.querySelector('button.group-head[data-group="${key}"] + .group-body li.row .row-btn').click()`),
+];
+
+// In the order they are listed and shot.
+const STATES: Record<string, Def> = {
+  inbox: { kind: "normal", ready: ROWS },
+  "inbox-scored": { kind: "normal", fresh: true, ready: ROWS, steps: () => [openRow(GOOD_JOB)] },
+  "inbox-lower-open": { kind: "normal", ready: ROWS, steps: () => group("lower") },
+  "inbox-aside-open": { kind: "normal", ready: ROWS, steps: () => group("setAside") },
+  "inbox-menu": { kind: "normal", ready: ROWS, steps: () => [["hover", "li.row:nth-child(2)"], click("li.row:nth-child(2) [data-menu-trigger]"), waitFor("document.querySelector('.menu-item')")] },
+  "inbox-saved": { kind: "normal", fresh: true, ready: ROWS, steps: () => [click('footer.actions [data-action="save"]'), waitFor("document.querySelector('.toast')")] },
+  "inbox-search": { kind: "normal", ready: ROWS, steps: (lang) => [["fill", ".search input", lang === "ar" ? "بيانات" : "data"]] },
+  "inbox-search-none": { kind: "normal", ready: ROWS, steps: (lang) => [["fill", ".search input", lang === "ar" ? "كيمياء" : "zzzz"], waitFor("document.querySelector('.list-empty')")] },
+  "inbox-last-failed": { kind: "lastFailed", ready: ROWS },
+  "inbox-empty": { kind: "firstRun", ready: "document.querySelector('[data-empty=first]')" },
+  "inbox-done": { kind: "done", ready: "document.querySelector('[data-empty=done]')" },
+  "inbox-no-sources": { kind: "noSources", ready: "document.querySelector('[data-empty=no-sources]')" },
+  "inbox-loading": { kind: "loading", ready: "document.querySelector('.list-skeleton')" },
+  "inbox-error": { kind: "inboxFailed", ready: SOLO },
+  "load-failed": { kind: "loadFailed", ready: "document.querySelector('main.solo')" },
+  "inbox-looking": {
+    kind: "looking",
+    before: (base, lang) => post(base, "/api/refresh", { lang }),
+    ready: `${ROWS}&&/LinkedIn/.test(document.querySelector('p.status')?.textContent??'')`,
+  },
+  "inbox-scoring": {
+    kind: "scoring",
+    fresh: true,
+    before: (base, lang) => post(base, "/api/score", { lang }),
+    ready: `${ROWS}&&document.querySelector('li.row .spin')`,
+    steps: () => [run("document.querySelector('li.row .spin').closest('li.row').querySelector('.row-btn').click()")],
+  },
+  "inbox-translated": {
+    kind: "translate",
+    fresh: true,
+    ready: ROWS,
+    steps: (lang) => [openRow(lang === "ar" ? ENGLISH_JOB : ARABIC_JOB), waitFor("document.querySelector('[data-action=translate]')"), click('[data-action="translate"]'), waitFor("document.querySelector('.posting-note')")],
+  },
+  "setup-needed": { kind: "setupNeeded", ready: "document.querySelector('.solo-panel')" },
+  tracker: { kind: "normal", path: "/tracker", ready: REBUILDING },
+  companies: { kind: "normal", path: "/companies", ready: REBUILDING },
+  preferences: { kind: "normal", path: "/preferences", ready: REBUILDING },
+  settings: { kind: "normal", path: "/settings", ready: REBUILDING },
+  "inbox-large": { kind: "large", ready: ROWS },
+  "reduced-motion": { kind: "normal", motion: true, ready: ROWS },
+};
+const STATE_NAMES = Object.keys(STATES);
+
+// ---------------------------------------------------------------- flags
+
+function flags() {
+  const raw = process.argv.slice(2);
+  const known = new Set(["--state", "--viewport", "--theme", "--mode", "--lang", "--jobs"]);
+  const given = new Map<string, string>();
+  let list = false;
+  let build = true;
+  for (let i = 0; i < raw.length; i++) {
+    const flag = raw[i]!;
+    if (flag === "--list") list = true;
+    else if (flag === "--no-build") build = false;
+    else if (known.has(flag) && raw[i + 1] !== undefined) given.set(flag, raw[++i]!);
+    else fail(`unknown or incomplete flag ${flag}`);
+  }
+  const pick = <T extends string | number>(flag: string, all: readonly T[]): T[] => {
+    const value = given.get(flag);
+    if (value === undefined) return [...all];
+    const chosen = value.split(",").map((v) => v.trim()).filter(Boolean);
+    const unknown = chosen.filter((c) => !all.some((a) => String(a) === c));
+    if (unknown.length || !chosen.length) fail(`${flag} takes ${all.join(", ")}; got ${unknown.join(", ") || "nothing"}`);
+    return all.filter((a) => chosen.includes(String(a)));
+  };
+  const jobs = Number(given.get("--jobs") ?? 3);
+  if (!Number.isInteger(jobs) || jobs < 1 || jobs > 8) fail("--jobs takes a whole number from 1 to 8");
+  return {
+    list,
+    build,
+    jobs,
+    states: pick("--state", STATE_NAMES),
+    viewports: pick("--viewport", Object.keys(VIEWPORTS).map(Number)),
+    themes: pick("--theme", THEMES),
+    modes: pick("--mode", MODES),
+    langs: pick("--lang", LANGS),
+  };
+}
+
+function fail(message: string): never {
+  console.error(message);
+  process.exit(2);
+}
+
+// ---------------------------------------------------------------- build
+
+async function build() {
+  const proc = Bun.spawn([process.execPath, join(UI, "node_modules", "vite", "bin", "vite.js"), "build", "--outDir", DIST, "--logLevel", "warn"], {
+    cwd: UI, stdout: "pipe", stderr: "pipe", windowsHide: true,
+  });
+  const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  if ((await proc.exited) !== 0) {
+    console.error(`building the page into ${DIST} failed:\n${out}${err}`);
+    process.exit(1);
+  }
+}
+
+// ---------------------------------------------------------------- browser
+
+type Outcome = { ok: true; errors: string[] } | { ok: false; why: string };
+
+// One batch = one shot: size the window, open the page, wait for it, act, wait for it to settle, shoot, read its errors.
+async function batch(session: string, items: Item[]): Promise<{ outcome: Outcome; errors: string[] }> {
+  const proc = Bun.spawn(["agent-browser", "--session", session, "batch", "--bail", "--json"], {
+    stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true, env: { ...process.env, AGENT_BROWSER_DEFAULT_TIMEOUT: String(STEP_TIMEOUT_MS) },
+  });
+  proc.stdin.write(JSON.stringify(items));
+  await proc.stdin.end();
+  const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  await proc.exited;
+  let results: { command: string[]; success: boolean; error: string | null; result: { errors?: unknown[] } | null }[];
+  try {
+    results = JSON.parse(out);
+  } catch {
+    return { outcome: { ok: false, why: `agent-browser gave no JSON: ${(out + err).trim().slice(0, 200)}` }, errors: [] };
+  }
+  const bad = results.find((r) => !r.success);
+  if (bad) return { outcome: { ok: false, why: `${bad.command.slice(0, 3).join(" ").slice(0, 90)}: ${bad.error ?? "failed"}`.slice(0, 260) }, errors: [] };
+  const read = results.at(-1)?.result?.errors ?? [];
+  const errors = read.map((e) => (typeof e === "string" ? e : JSON.stringify(e)).split("\n")[0]!.slice(0, 160));
+  return { outcome: { ok: true, errors }, errors };
+}
+
+// ---------------------------------------------------------------- run
+
+type Tally = { shots: number; failed: number; errors: number; notes: string[] };
+
+async function shootState(name: string, session: string, opts: ReturnType<typeof flags>): Promise<Tally> {
+  const def = STATES[name]!;
+  const tally: Tally = { shots: 0, failed: 0, errors: 0, notes: [] };
+  const dir = join(OUT, name);
+  mkdirSync(dir, { recursive: true });
+  const servers = new Map<Lang, ReturnType<typeof serveShot>>();
+  const start = async (lang: Lang) => {
+    const server = serveShot(def.kind, lang, DIST);
+    await def.before?.(server.base, lang);
+    return server;
+  };
+  try {
+    for (const lang of opts.langs) {
+      if (!def.fresh) servers.set(lang, await start(lang));
+      for (const width of opts.viewports) {
+        for (const theme of opts.themes) {
+          for (const mode of opts.modes) {
+            const file = `${width}x${VIEWPORTS[width as keyof typeof VIEWPORTS]}-${theme}-${mode}-${lang}`;
+            const png = join(dir, `${file}.png`);
+            // A busy machine can make a step miss its moment (a page slow to load, a click before a button exists): once more
+            // on a fresh page before it counts as failed. A page error is never retried; it is the finding.
+            let outcome: Outcome = { ok: false, why: "not run" };
+            let saved = false;
+            for (let attempt = 1; attempt <= 2 && !(outcome.ok && saved); attempt++) {
+              rmSync(png, { force: true });
+              const server = def.fresh ? await start(lang) : servers.get(lang)!;
+              const url = `${server.base}${def.path ?? "/"}?lang=${lang}&theme=${theme}&mode=${mode}`;
+              const items: Item[] = [
+                ["set", "viewport", String(width), String(VIEWPORTS[width as keyof typeof VIEWPORTS])],
+                ...(def.motion ? [["set", "media", "reduced-motion"]] : []),
+                ["errors", "--clear"],
+                ["open", url],
+                waitFor(def.ready),
+                ...(def.steps?.(lang) ?? []),
+                pause(120),
+                waitFor(SETTLED),
+                ["screenshot", png.replaceAll("\\", "/")],
+                ["errors"],
+              ];
+              ({ outcome } = await batch(session, items));
+              if (def.fresh) await server.stop();
+              saved = existsSync(png) && statSync(png).size > 0;
+            }
+            tally.shots++;
+            if (!outcome.ok || !saved) {
+              tally.failed++;
+              tally.notes.push(`FAILED ${name}/${file}: ${outcome.ok ? "no PNG was written" : outcome.why}`);
+            } else if (outcome.errors.length) {
+              tally.errors += outcome.errors.length;
+              for (const e of outcome.errors) tally.notes.push(`PAGE ERROR ${name}/${file}: ${e}`);
+            }
+          }
+        }
+      }
+      const kept = servers.get(lang);
+      if (kept) await kept.stop();
+    }
+  } finally {
+    for (const s of servers.values()) await s.stop().catch(() => {});
+  }
+  return tally;
+}
+
+async function main() {
+  const opts = flags();
+  if (opts.list) {
+    say(STATE_NAMES.join("\n"));
+    return;
+  }
+  if (opts.build || !existsSync(join(DIST, "index.html"))) await build();
+  mkdirSync(OUT, { recursive: true });
+
+  // Reduced motion lasts as long as its browser does, so it keeps a browser of its own; the others share a pool.
+  const sessions = (n: number) => (n === 1 ? SESSION : `${SESSION}-${n}`);
+  const motion = `${SESSION}-motion`;
+  const everySession = [...Array.from({ length: opts.jobs }, (_, i) => sessions(i + 1)), motion];
+  // A browser left over from an earlier run keeps its viewport and media emulation: start every session clean.
+  await Promise.all(everySession.map((s) => Bun.spawn(["agent-browser", "--session", s, "close"], { stdout: "ignore", stderr: "ignore", windowsHide: true }).exited));
+
+  const began = Date.now();
+  const tallies = new Map<string, Tally>();
+  const queue = opts.states.filter((s) => !STATES[s]!.motion);
+  const worker = async (n: number) => {
+    for (let name = queue.shift(); name; name = queue.shift()) {
+      const tally = await shootState(name, sessions(n), opts);
+      tallies.set(name, tally);
+      say(`done ${name}: ${tally.shots} shots, ${tally.failed} failed, ${tally.errors} page errors`);
+    }
+  };
+  const motionStates = async () => {
+    for (const name of opts.states.filter((s) => STATES[s]!.motion)) {
+      const tally = await shootState(name, motion, opts);
+      tallies.set(name, tally);
+      say(`done ${name}: ${tally.shots} shots, ${tally.failed} failed, ${tally.errors} page errors`);
+    }
+  };
+  await Promise.all([...Array.from({ length: opts.jobs }, (_, i) => worker(i + 1)), motionStates()]);
+  await Promise.all(everySession.map((s) => Bun.spawn(["agent-browser", "--session", s, "close"], { stdout: "ignore", stderr: "ignore", windowsHide: true }).exited));
+
+  let bad = false;
+  say("");
+  for (const name of opts.states) {
+    const t = tallies.get(name)!;
+    say(`${name.padEnd(20)} ${String(t.shots).padStart(4)} shots  ${t.failed} failed  ${t.errors} page errors`);
+    for (const note of t.notes) say(`  ${note}`);
+    if (t.failed || t.errors) bad = true;
+  }
+  const total = [...tallies.values()].reduce((n, t) => n + t.shots, 0);
+  say(`\n${total} shots in ${((Date.now() - began) / 1000).toFixed(0)} s, in ${OUT}`);
+  if (bad) process.exitCode = 1;
+}
+
+await main();
+process.exit(process.exitCode ?? 0);

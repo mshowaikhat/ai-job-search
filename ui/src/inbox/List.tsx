@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import type { InboxEntry, InboxGroups, ScoringQueue, ScoringRun } from "../lib/api.ts";
-import { formatDayAgo, type Lang } from "../lib/format.ts";
+import { formatDayAgo, postedDay, type Lang } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useNow } from "../lib/now.ts";
 import { placeName } from "../lib/places.ts";
@@ -11,7 +11,7 @@ import { Icon } from "../ui/Icon.tsx";
 import { ActionMenu, type MenuAction } from "../ui/Menu.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton } from "../ui/State.tsx";
-import { asideReason, scoreState, sections, type GroupKey } from "./model.ts";
+import { asideLabel, scoreState, sections } from "./model.ts";
 import { reducedMotion } from "./motion.ts";
 
 // Latin text inside the Arabic page keeps Latin spacing and face, so it is tagged with its own language.
@@ -28,7 +28,7 @@ function Place({ job }: { job: InboxEntry }) {
 // The end of a row's second line: the fit as a word and a mark, where its scoring stands, or why it was set aside.
 function Match({ job, queue, run }: { job: InboxEntry; queue: ScoringQueue | undefined; run: ScoringRun | null | undefined }) {
   const { t } = useLang();
-  const aside = asideReason(job);
+  const aside = asideLabel(job);
   if (aside && job.setAside?.kind !== "low_score") return <span className="match">{t(aside.key, aside.vars)}</span>;
   const state = scoreState(job, queue, run);
   switch (state.kind) {
@@ -68,11 +68,12 @@ function Row({ job, index, selected, isNew, queue, run, handlers }: {
 }) {
   const { t, lang } = useLang();
   const now = useNow();
+  const posted = postedDay(job.postedAt);
   return (
     <li
       className="row"
       data-job={job.id}
-      data-unread={job.seen ? undefined : ""}
+      data-unread={job.seen || job.group === "set_aside" ? undefined : ""}
       data-selected={selected ? "" : undefined}
       data-quiet={job.group === "set_aside" ? "" : undefined}
       data-new={isNew ? "" : undefined}
@@ -80,11 +81,11 @@ function Row({ job, index, selected, isNew, queue, run, handlers }: {
     >
       <button type="button" className="row-btn" aria-current={selected ? "true" : undefined} onClick={() => handlers.onOpen(job)}>
         <span className="dot" aria-hidden="true" />
-        {!job.seen && <span className="sr-only">{t("row.unread")}</span>}
+        {!job.seen && job.group !== "set_aside" && <span className="sr-only">{t("row.unread")}</span>}
         <span className="row-title" dir="auto" lang={langOf(job.title, lang)}>
           {job.title}
         </span>
-        <span className="row-date">{job.postedAt ? formatDayAgo(new Date(`${job.postedAt}T12:00:00`), now, lang).replace(/^./, (c) => c.toUpperCase()) : ""}</span>
+        <span className="row-date">{posted ? formatDayAgo(posted, now, lang).replace(/^./, (c) => c.toUpperCase()) : ""}</span>
         <span className="row-meta">
           {job.company && (
             <bdi className="co" lang={langOf(job.company, lang)}>

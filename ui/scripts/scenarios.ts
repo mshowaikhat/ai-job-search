@@ -124,24 +124,41 @@ What we look for
 - Fluent Arabic and English.`,
 };
 
-const INBOX_NORMAL: FixtureJob[] = [
-  { title: "Senior Data Analyst", company: "Example Co", location: "Riyadh", salary: sar(18_000, 24_000), postedDaysAgo: 0, foundDaysAgo: 0,
+// Two weak matches ("Lower matches") and three the AI scored poor ("Set aside") join the six above, so every group of the
+// Inbox has jobs in it, in both scripts.
+const INBOX_NORMAL_BASE: FixtureJob[] = [
+  { title: "Senior Data Analyst", company: "Example Co", location: "Riyadh", salary: sar(18_000, 24_000), employmentType: "full_time", postedDaysAgo: 0, foundDaysAgo: 0,
     score: fits(86, [said("Matches your SQL and dashboard experience", "يطابق خبرتك في SQL ولوحات المعلومات"), said("In Riyadh, inside your commute", "في الرياض، ضمن مسافة تنقلك")],
       [said("Asks for insurance experience you have not listed", "يطلب خبرة في التأمين لم تذكرها")]), description: POSTING },
-  { title: "محلل بيانات أول", company: "مثال للتقنية", location: "الرياض", postedDaysAgo: 1, foundDaysAgo: 0,
+  { title: "محلل بيانات أول", company: "مثال للتقنية", location: "الرياض", employmentType: "full_time", postedDaysAgo: 1, foundDaysAgo: 0,
     score: fits(78, [said("Uses the SQL and dashboards you work with", "يستخدم SQL ولوحات المعلومات التي تعمل بها"), said("Based in Riyadh", "مقر العمل في الرياض")], [],
       said("A data analysis role close to what you do now.", "دور في تحليل البيانات قريب مما تعمل عليه.")), description: POSTING_AR },
   { title: "Business Intelligence Developer", company: "Riyadh Digital Payments", location: "Riyadh", remote: true, postedDaysAgo: 2, foundDaysAgo: 0,
     score: fits(64, [said("Power BI, which you know, is listed first", "يضع Power BI الذي تعرفه أولًا")], [said("Wants five years; you have four", "يطلب خمس سنوات ولديك أربع")]) },
   { title: "Product Analyst", company: "Sample Health", location: "Jeddah", postedDaysAgo: null, foundDaysAgo: 0 },
-  { title: "Data Engineer", company: "Example Co", location: "Riyadh", salary: sar(20_000), postedDaysAgo: 5, foundDaysAgo: 4, seen: true,
+  { title: "Data Engineer", company: "Example Co", location: "Riyadh", salary: sar(20_000), employmentType: "contract", postedDaysAgo: 5, foundDaysAgo: 4, seen: true,
     score: fits(71, [said("Asks for the Python and SQL you use daily", "يطلب Python وSQL اللذين تستخدمهما يوميًا")], [said("Spark is required and new to you", "يشترط Spark وهو جديد عليك")]) },
   { title: "أخصائي تقارير مالية", company: "مثال للتقنية", location: "الخبر", postedDaysAgo: 6, foundDaysAgo: 5, seen: true,
     score: fits(58, [said("Builds on your financial reporting work", "يبني على خبرتك في التقارير المالية")], [said("An accounting degree is required", "يشترط شهادة في المحاسبة")]) },
   { title: "Marketing Data Specialist", company: "Sample Health", location: "Riyadh", postedDaysAgo: 8, foundDaysAgo: 7,
     score: fits(41, [said("You would build dashboards, as you do now", "ستبني لوحات معلومات كما تفعل الآن")], [said("Mostly campaign work", "معظمه عمل على الحملات"), said("Needs a marketing degree", "يتطلب شهادة في التسويق")]) },
   { title: "Operations Analyst", company: "Riyadh Digital Payments", location: "Dammam", postedDaysAgo: 9, foundDaysAgo: 8, seen: true },
+  { title: "Sales Data Coordinator", company: "Sample Retail Group", location: "Jeddah", postedDaysAgo: 10, foundDaysAgo: 9, seen: true,
+    score: fits(36, [said("Uses spreadsheets and basic SQL", "يستخدم جداول البيانات وSQL الأساسي")], [said("Mostly sales support, not analysis", "معظمه دعم للمبيعات لا تحليل")]) },
+  { title: "مساعد بيانات", company: "مجموعة مثال الطبية", location: "جدة", postedDaysAgo: 11, foundDaysAgo: 9, seen: true,
+    score: fits(33, [said("Some data entry and reporting", "بعض إدخال البيانات وإعداد التقارير")], [said("Entry level, below your experience", "مستوى مبتدئ دون خبرتك")]) },
+  { title: "Data Entry Clerk", company: "Sample Retail Group", location: "Riyadh", postedDaysAgo: 12, foundDaysAgo: 10, seen: true,
+    score: fits(22, [said("Uses spreadsheets, as you do", "يستخدم جداول البيانات كما تفعل")], [said("Typing work with no analysis", "عمل كتابي بلا تحليل"), said("Well below your seniority", "أقل بكثير من مستواك الوظيفي")]) },
+  { title: "محلل بيانات مبتدئ", company: "مثال القابضة", location: "الدمام", postedDaysAgo: 12, foundDaysAgo: 10, seen: true,
+    score: fits(18, [said("Based in Dammam, near you", "مقره في الدمام قريبًا منك")], [said("Junior role, below your seniority", "وظيفة مبتدئة دون مستواك الوظيفي")]) },
+  { title: "Customer Support Agent", company: "Example Logistics", location: "Dammam", postedDaysAgo: 13, foundDaysAgo: 11, seen: true,
+    score: fits(12, [said("A full-time, permanent post", "وظيفة دائمة بدوام كامل")], [said("Not a data role", "ليست وظيفة في البيانات")]) },
 ];
+// Every job has its posting text but Product Analyst's (waiting for it), so unscored jobs can be scored.
+const hasArabic = (text: string) => /[؀-ۿ]/.test(text);
+const INBOX_NORMAL: FixtureJob[] = INBOX_NORMAL_BASE.map((j) =>
+  j.description || j.title === "Product Analyst" ? j : { ...j, description: hasArabic(j.title) ? POSTING_AR : POSTING },
+);
 
 // About 480 jobs, a few with very long titles in each script, so the list scrolls far under the bars.
 const LONG_TITLES = [
@@ -377,6 +394,66 @@ export function serveScenarios() {
       }
       await Bun.sleep(300);
       for (const s of [...Object.values(servers), refreshing, notChosen, scoring, ...Object.values(settings), ...Object.values(lessReady), lessNotChosen, lessHang, lessFail, ...Object.values(translating), ...own]) s.stop();
+    },
+  };
+}
+
+// The servers behind shots.ts: one made-up user per kind, started on demand (a shot that writes, such as Save, gets a
+// fresh one), serving the page built into `dist`. Each kind is a real server state, never a switch inside the UI.
+export const SHOT_KINDS = [
+  "normal", "lastFailed", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
+] as const;
+export type ShotKind = (typeof SHOT_KINDS)[number];
+
+// A check under way: the companies answer at once, then a LinkedIn sweep of twelve searches stops after four of them.
+function lookingSources(hung: Set<() => void>): Source[] {
+  const linkedin: Source = {
+    name: "linkedin-search",
+    searches: 12,
+    run: (_window, onSearch) =>
+      new Promise((resolve) => {
+        for (let i = 0; i < 4; i++) onSearch?.();
+        hung.add(() => resolve({ kind: "ok", postings: [] }));
+      }),
+  };
+  const companies = NORMAL.map((c): Source => ({ name: `company:${c.name}`, run: async () => ({ kind: "ok", postings: [] }) }));
+  return [...companies, linkedin];
+}
+
+// Four jobs wait for a score and a scorer that reads two of them and never finishes: a scoring run under way once
+// POST /api/score has been sent.
+const SCORING_INBOX = INBOX_NORMAL.map((j) =>
+  ["Business Intelligence Developer", "Data Engineer", "أخصائي تقارير مالية"].includes(j.title) ? { ...j, score: undefined } : j,
+);
+
+export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
+  const hung = new Set<() => void>();
+  // The normal user's checks all worked, so the bar says "Last looked 2 hours ago"; "lastFailed" is the one whose last check
+  // had a company that failed (Riyadh Digital Payments), so the bar says it failed.
+  const failing = SCENARIO_FIXTURES.normal;
+  const normal: FixtureOptions = { ...failing, history: { ...NORMAL_HISTORY.history, "Riyadh Digital Payments": [7, 3] } };
+  const options: FixtureOptions =
+    kind === "normal" || kind === "looking" ? normal
+    : kind === "lastFailed" ? failing
+    : kind === "firstRun" ? { followed: NORMAL, scoring: CHOICE }
+    : kind === "done" ? { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, scoring: CHOICE }
+    : kind === "noSources" ? SCENARIO_FIXTURES.empty
+    : kind === "loading" ? SCENARIO_FIXTURES.loading
+    : kind === "loadFailed" ? SCENARIO_FIXTURES.error
+    : kind === "large" ? SCENARIO_FIXTURES.large
+    : kind === "inboxFailed" ? { ...normal, failRoutes: ["/api/inbox"] }
+    : kind === "scoring" ? { ...normal, inbox: SCORING_INBOX, scorer: "hang" }
+    : kind === "translate" ? { ...normal, translator: TRANSLATED }
+    : { ...normal, setup: "needed" };
+  const server = serveFixture({ ...options, lang, dist }, kind === "looking" ? () => lookingSources(hung) : undefined);
+  return {
+    base: server.base,
+    // A source that never answers ends first, so its run closes its database before the folders are removed.
+    async stop() {
+      for (const end of hung) end();
+      hung.clear();
+      await Bun.sleep(150);
+      server.stop();
     },
   };
 }

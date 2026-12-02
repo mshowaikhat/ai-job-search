@@ -71,7 +71,7 @@
   }
 
   .nav-item[data-screen="inbox"] .nav-count {
-    color: var(--accent);
+    color: var(--accent-text);
   }
 
   .nav-item[aria-current="page"] .nav-count {
@@ -190,9 +190,8 @@
   /* ---------- Setup needed, and a screen being rebuilt: one panel, centred ---------- */
   .solo {
     display: grid;
-    flex: 1;
     place-items: center;
-    min-block-size: 0;
+    min-block-size: 100dvb;
     padding: var(--frame-pad);
   }
 

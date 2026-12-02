@@ -376,6 +376,9 @@
 
   .toast-what {
     min-inline-size: 0;
+    /* Aligns with the page, not with the text's own direction. Chromium knows only the prefixed name. */
+    text-align: -webkit-match-parent;
+    text-align: match-parent;
     overflow: hidden;
     opacity: 0.7;
     text-overflow: ellipsis;
