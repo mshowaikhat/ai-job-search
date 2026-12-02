@@ -47,6 +47,9 @@ export type DiscoverStart = { url: string } | { name: string };
 export type DiscoverOptions = {
   runner: Runner;
   maxRung: "plain" | "headless" | "visible";
+  // The first rung to try. A person who has passed a captcha in the visible window has its cookies only in that
+  // window's profile, so the retry starts there instead of at a plain fetch that meets the captcha again.
+  minRung?: Rung;
   profileDir?: string;
   sessionPrefix?: string;
   // The followed company's robots override, for the browser rungs.
@@ -152,7 +155,7 @@ async function render(url: string, opts: DiscoverOptions, worthFollowing: (page:
     robotsOverride: opts.robotsOverride,
   };
   let best: Outcome | undefined;
-  for (const rung of RUNG_ORDER.slice(0, RUNG_ORDER.indexOf(opts.maxRung) + 1)) {
+  for (const rung of RUNG_ORDER.slice(RUNG_ORDER.indexOf(opts.minRung ?? "plain"), RUNG_ORDER.indexOf(opts.maxRung) + 1)) {
     const out = await attempt(rung, url, ctx);
     if (out.kind === "ok" && worthFollowing(out)) return out;
     if (best?.kind !== "ok") best = out;
