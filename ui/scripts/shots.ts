@@ -90,7 +90,9 @@ const group = (key: "lower" | "setAside"): Item[] => [
 const CO = "document.querySelector('.co-row[data-company]')";
 const has = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`;
 const task = (body: unknown) => (base: string) => post(base, "/api/tasks", body);
+// The rows rise into place on the first paint; a click aimed at one that is still moving can miss it.
 const coMenu = (action?: string): Item[] => [
+  waitFor(SETTLED),
   click('.co-row[data-company="Example Co"] [data-menu-trigger]'),
   waitFor(has(".menu-item")),
   ...(action ? [click(`.menu-item[data-action="${action}"]`)] : []),
