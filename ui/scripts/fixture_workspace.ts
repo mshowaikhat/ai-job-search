@@ -332,7 +332,7 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
     };
   }
   if (options.proposer === "fail") deps.propose = async () => Promise.reject(new Error("the answer is not JSON: fixture"));
-  if (options.task === "absent") deps.taskState = async () => ({ installed: false, nextRun: null });
+  if (options.task === "absent") deps.taskState = async () => ({ installed: false, nextRun: null, otherCopies: [] });
   if (options.task === "failing") deps.reschedule = async () => Promise.reject(new Error("Register-ScheduledTask: Access is denied."));
   if (options.missing) deps.installed = () => ({ claude: options.missing !== "claude", opencode: options.missing !== "opencode" });
   const api = createApi(fixture.ws, deps);
@@ -413,7 +413,7 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     discover: fakeDiscover,
     suggest: async () => suggestions.map((s) => ({ ...s, checkedAt: new Date().toISOString() })),
     // An installed task that runs in five hours, on one clock for every server, so each language names the same minute.
-    taskState: async () => ({ installed: true, nextRun: FIXTURE_NEXT_RUN }),
+    taskState: async () => ({ installed: true, nextRun: FIXTURE_NEXT_RUN, otherCopies: [] }),
     // Never a paid runtime: every waiting job is reported unscored.
     score: async () => ({ runtime: null, report: { outcome: "stopped", problem: "failed", error: "no scoring in fixtures", ...tallyOf() } }),
     // Never a model: no skip pattern is found.

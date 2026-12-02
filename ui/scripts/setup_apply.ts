@@ -310,6 +310,8 @@ export async function apply(
       if (!r.ok) problems.push(`automatic checks: ${r.out}`);
       else if (schedule === "off") done.push("Automatic checks are off. Press Find new jobs in the app whenever you like.");
       else done.push(`Automatic checks: ${words}. ${r.out.split("\n").find((l) => l.includes("next run"))?.trim() ?? ""}`.trim());
+      // Another copy of the app with its own schedule is never changed here, and the user is told so.
+      if (r.ok) done.push(...r.out.split("\n").filter((l) => l.startsWith("Another copy of Job Search")).map((l) => l.trim()));
     }
   }
 

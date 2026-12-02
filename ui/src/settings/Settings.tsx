@@ -206,6 +206,13 @@ function ScheduleRow({ settings, status, change }: { settings: SettingsView; sta
           ),
         }}
       />
+      {/* Another copy of the app on this computer keeps its own schedule, which nothing here changes. */}
+      {task?.otherCopies.map((folder) => (
+        <p key={folder} className="sheet-note" data-other-copy="">
+          {t("settings.schedule.otherCopy")}{" "}
+          <bdi dir="ltr">{folder}</bdi>
+        </p>
+      ))}
     </Row>
   );
 }

@@ -107,10 +107,15 @@ test("status counts followed companies, new jobs that passed the filters, the la
 
 test("the next run comes from the scheduled task, and is null when none is installed", async () => {
   const { ws, app } = setup();
-  const api = createApi(ws, { ...fakeDeps(), taskState: async () => ({ installed: false, nextRun: null }) });
+  const api = createApi(ws, { ...fakeDeps(), taskState: async () => ({ installed: false, nextRun: null, otherCopies: ["C:\\Users\\a\\other-copy"] }) });
   cleanups.push(() => api.close());
-  const res = await createApp({ api: api.routes }).request("/api/status");
-  expect(((await res.json()) as Status).nextRun).toBeNull();
+  const read = async () => (await (await createApp({ api: api.routes }).request("/api/status")).json()) as Status;
+  let status = await read();
+  // Task Scheduler is read in the background; the first answer lands soon after start.
+  for (let i = 0; i < 100 && !status.schedule.checkedAt; i++) status = (await Bun.sleep(5), await read());
+  expect(status.nextRun).toBeNull();
+  // Another copy's task is named, never counted as this copy's.
+  expect(status.schedule).toMatchObject({ installed: false, otherCopies: ["C:\\Users\\a\\other-copy"] });
   expect(((await (await app.request("/api/status")).json()) as Status).nextRun).not.toBeNull();
 });
 
