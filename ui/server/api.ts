@@ -552,12 +552,11 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     if (ok) stage = "reading";
     update({ ...refresh!, finished: { at: new Date().toISOString(), ok, error: error ?? (ok ? null : "every source failed") } });
     if (!ok) return finishCycle({ ok: false, error: error ?? "every source failed", scored: 0, problem: null });
-    publishActivity();
+    // The posting texts the lists left out are fetched next, so scoring reads them.
+    await fetchTexts(runPrefs).catch((err) => console.error(`posting texts: ${err instanceof Error ? err.message : String(err)}`));
     // What the check found is known to /scrape and /rank in the terminal too, through upstream's own writer.
     const shared = await shareFound(ws.repo, scrapeEntries(db()));
     if ("error" in shared && !shared.error.startsWith("no ")) console.error(`seen_jobs.json: ${shared.error}`);
-    // The posting texts the lists left out are fetched next, so scoring reads them.
-    await fetchTexts(runPrefs).catch((err) => console.error(`posting texts: ${err instanceof Error ? err.message : String(err)}`));
     // The rule `bun run refresh` follows: with scoring.auto on, scoring starts on its own once per check, after the
     // posting texts are in, in the language the check was asked in, for at most scoring.perCheck jobs. A scoring run
     // the user started during the check is this check's scoring step.
@@ -571,10 +570,11 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     finishCycle({ ok: true, error: null, scored: 0, problem: null });
   }
 
+  // Sets the step's run before anything else, so the first "reading" a page sees already counts the jobs.
   async function fetchTexts(p: Preferences) {
     const jobs = textQueue(db()).length;
+    setTexts({ startedAt: new Date().toISOString(), jobs, done: 0, fetched: 0, finished: jobs === 0 ? new Date().toISOString() : null });
     if (jobs === 0) return;
-    setTexts({ startedAt: new Date().toISOString(), jobs, done: 0, fetched: 0, finished: null });
     // Each stored text changes the DB file, and the watcher tells open pages, which re-read the status and this run.
     await enrichTexts(db(), deps.texts(ws, p), {
       deadline: Date.now() + TEXT_MINUTES * 60_000,

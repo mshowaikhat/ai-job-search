@@ -53,10 +53,12 @@ export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, 
     readList: (url, robotsOverride) => climb(url, { ...ladder, robotsOverride: robotsOverride ?? undefined }),
   };
   const byName = followed.filter((c) => getCompanySource(store, c.name)?.method.kind !== "reader");
+  // The followed companies' boards first: each takes seconds, while LinkedIn's sweep takes a minute or two, so a
+  // check's progress moves from the start.
   return [
+    ...followed.map((c) => keepRelevant(followedSource(store, c, deps), gate)),
     ...discoverSources(ws.repo, { linkedin: prefs.linkedin, roles: prefs.roles, followed, byName, gate, timeoutS })
       .filter((s) => !(followed.length && s.name === "ats-search")),
-    ...followed.map((c) => keepRelevant(followedSource(store, c, deps), gate)),
   ];
 }
 
