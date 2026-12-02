@@ -10,6 +10,7 @@ import {
   type TaskStart, type Unfollowed,
 } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
+import { nameFromLink, type Method } from "../server/discover/ats.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
 import type { Outcome } from "../server/fetch/ladder.ts";
 import { getCompanySource, getJob, open, saveScores, scoringQueue, setFilterResult, startScoreRun, unscoredJobs, upsertJob } from "../server/db/index.ts";
@@ -133,8 +134,7 @@ function resultOf<K extends Task["kind"]>(task: Task | null, kind: K): Extract<T
 }
 
 test("the follow list comes back as names and careers links, a nameless company under its careers host", async () => {
-  const { app, json } = setup();
-  await runTask(app, { kind: "follow", query: "https://careers.sample.sa/jobs" });
+  const { json } = setup({ followed: [FIXTURE_COMPANY, { careers_url: "https://careers.sample.sa/jobs" }] });
   const { status, body } = await json<{ name: string; careersUrl: string }[]>("/companies");
   expect(status).toBe(200);
   expect(body.map(({ name, careersUrl }) => ({ name, careersUrl }))).toEqual([
@@ -169,11 +169,26 @@ test("adding a company by name follows the board discovery found, once", async (
   expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toHaveLength(2);
 });
 
-test("a careers link is followed as given, named after its host", async () => {
+test("a careers link is followed as given, under the company's name as the link has it", async () => {
   const { ws, app } = setup({ followed: [] });
   const { task } = await runTask(app, { kind: "follow", query: "https://careers.sample.sa/jobs" });
-  expect(resultOf(task, "follow").result).toMatchObject({ name: "careers.sample.sa", added: true, found: "list" });
-  expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toEqual([{ careers_url: "https://careers.sample.sa/jobs" }]);
+  expect(resultOf(task, "follow").result).toMatchObject({ name: "Sample", added: true, found: "list" });
+  expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toEqual([{ name: "Sample", careers_url: "https://careers.sample.sa/jobs" }]);
+});
+
+test("a link to a board on a shared jobs site is named after the company, never after the jobs site", () => {
+  const reader = (board: string, url: string): Method => ({ kind: "reader", vendor: "any", board, url });
+  const list = (url: string): Method => ({ kind: "list", url, vendor: null });
+  const named = (url: string, method: Method = list(url)) => nameFromLink(url, method);
+  expect(named("https://jobs.smartrecruiters.com/SampleFoods", reader("SampleFoods", "https://jobs.smartrecruiters.com/SampleFoods"))).toBe("Sample Foods");
+  expect(named("https://apply.workable.com/sample-bank/", reader("sample-bank", "https://apply.workable.com/sample-bank/"))).toBe("Sample Bank");
+  expect(named("https://samplepay.wd5.myworkdayjobs.com/en-US/Careers")).toBe("Samplepay");
+  expect(named("https://jobs.lever.co/sample-health/")).toBe("Sample Health");
+  expect(named("https://www.sample.com/careers")).toBe("Sample");
+  // No part of the address reads as a name: the host, as before.
+  expect(named("https://jobs.lever.co/")).toBe("jobs.lever.co");
+  expect(named("https://careers.sample.sa/?company=S4", reader("S4", "https://careers.sample.sa/?company=S4"))).toBe("Sample");
+  expect(named("https://10.0.0.7/jobs")).toBe("10.0.0.7");
 });
 
 test("adding a company discovers it with the browser the user allowed", async () => {

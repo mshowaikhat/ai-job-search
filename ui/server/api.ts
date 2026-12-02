@@ -13,7 +13,7 @@ import {
   unreviewedSkips, updateRule, waitingForText, type DuplicatePair, type DuplicateResult, type InboxDetail, type InboxEntry, type InboxGroups,
   type InboxJob, type RuleChange, type SkipReason, type Store,
 } from "./db/index.ts";
-import type { Method } from "./discover/ats.ts";
+import { nameFromLink, type Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
 import { nextStep, type DiscoverStart, type Discovery } from "./discover/discover.ts";
 import { activityOf, foundBy, type Activity, type Ending, type Stage } from "./activity.ts";
@@ -687,7 +687,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const found = await deps.discover(start, prefs().browser);
     const careersUrl = "url" in start ? start.url : found.method.kind === "none" ? null : found.method.url;
     if (!careersUrl) throw new Refused("not_found", nextStep(query, found), 422);
-    const result = followCompany(ws.companies, { name: "name" in start ? start.name : name || undefined, careersUrl });
+    const result = followCompany(ws.companies, { name: "name" in start ? start.name : name || nameFromLink(careersUrl, found.method), careersUrl });
     if (!result.ok) throw new Refused("bad_files", result.errors.join("\n"), 409);
     if (result.added) setCompanySource(db(), result.company.name, { startUrl: careersUrl, method: found.method, trail: found.trail });
     return { name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: found.method.kind };
