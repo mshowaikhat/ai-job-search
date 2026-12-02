@@ -38,9 +38,9 @@ import { alreadyCurrent, applyChange, BadChange, gitPull, parseChange, settingsV
 import { listModelsLive, type ModelOption } from "../scripts/models.ts";
 import { autoScoring, LANGS, takeRanked, type FailReason, type JobState, type Lang, type ScoringProblem } from "./scoring/score.ts";
 import { loadSuggestions, saveSuggestions, type CompanySuggestion, type SuggestionsFound } from "./suggestions.ts";
-import { BadTracker, readApplications, TRACKER_STATUSES, type Application, type TrackerStatus } from "./tracker.ts";
+import { BadTracker, TRACKER_STATUSES, type Application, type TrackerStatus } from "./tracker.ts";
+import { trackedDetail, trackedList, trackerActions, TrackRefused, type RowRef, type TrackChange, type Tracked, type TrackedDetail, type TrackerNote } from "./tracked.ts";
 import { liveTranslator, translatePosting, type TranslateOutcome, type Translator } from "./translate.ts";
-import { moveTracked, MoveRefused } from "../scripts/tracker_write.ts";
 import { watchWorkspace, type Changed } from "./watch.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -193,7 +193,7 @@ export type Unfollowed = { name: string; entry: Record<string, unknown>; at: num
 
 // `code` names an error the UI words itself; `error` is the detail for logs.
 export type ApiErrorCode = "bad_files" | "not_found" | "bad_request" | "changed";
-export type { Application };
+export type { Application, TrackChange, Tracked, TrackedDetail, TrackerNote };
 export type ApiErrorBody = { error: string; code: ApiErrorCode };
 
 export interface ApiDeps {
@@ -298,6 +298,17 @@ function statusChange(sent: unknown): StatusChange {
   }
   const note = field(sent, "note").slice(0, MAX_NOTE);
   return { status, reasons: reasons as [SkipReason, ...SkipReason[]], ...(note ? { note } : {}) };
+}
+
+// What the Tracker adds to a row's notes, from a request body. A note shares one CSV cell with every other, so it is short.
+const MAX_TRACKER_NOTE = 300;
+function trackerNote(sent: unknown): TrackerNote {
+  const note = typeof sent === "object" && sent !== null ? (sent as Record<string, unknown>).note : undefined;
+  const kind = field(note, "kind");
+  if (kind === "followed_up") return { kind };
+  if (kind === "interview" && /^\d{4}-\d{2}-\d{2}$/.test(field(note, "on")) && !Number.isNaN(Date.parse(field(note, "on")))) return { kind, on: field(note, "on") };
+  if (kind === "note" && field(note, "text")) return { kind, text: field(note, "text").slice(0, MAX_TRACKER_NOTE) };
+  throw new Refused("bad_request", 'send "note": { kind: "note", text } | { kind: "followed_up" } | { kind: "interview", on: "YYYY-MM-DD" }', 400);
 }
 
 const RULE_CHANGE_KEYS = ["phrase", "match", "state", "enabled", "strength"];
@@ -920,33 +931,58 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.json<Followed>(views().find((v) => v.name === result.company.name)!);
   });
 
-  // The Tracker board: every row of the tracker CSV, read fresh each time. None when there is no file yet.
-  const applications = () => {
+  // The Tracker: jobs saved from the Inbox and every row of the tracker CSV, read fresh each time (tracked.ts). Each
+  // change answers with the item as it is now and a token that takes exactly that change back.
+  const track = trackerActions(db);
+  const tracking = <T>(work: () => T): T => {
     try {
-      return readApplications(ws.repo);
+      return work();
     } catch (err) {
       if (err instanceof BadTracker) throw new Refused("bad_files", err.message, 409);
+      if (err instanceof TrackRefused) throw new Refused(err.why === "gone" ? "not_found" : err.why === "changed" ? "changed" : "bad_request", err.message, err.why === "gone" ? 404 : err.why === "changed" ? 409 : 400);
+      if (err instanceof IllegalTransition) throw new Refused("changed", err.message, 409);
       throw err;
     }
   };
-  app.get("/tracker", (c) => c.json<Application[]>(applications()));
+  // What every change sends along: the item as the page showed it, so one changed elsewhere since is refused.
+  const shown = (c: Context, sent: unknown): RowRef => {
+    const ref = { key: c.req.param("key")!, company: field(sent, "company"), role: field(sent, "role"), from: field(sent, "from") };
+    if (!ref.role || !ref.from) throw new Refused("bad_request", 'send { "company", "role", "from" } as the Tracker showed the item', 400);
+    return ref;
+  };
+  app.get("/tracker", (c) => c.json<Tracked[]>(tracking(() => trackedList(db()))));
 
-  // Body: { company, role, from, to }, as the board showed the row. The row's status becomes `to` in the CSV; a row
-  // that has changed or gone since is refused, and the board reloads it.
+  app.get("/tracker/:key", (c) => {
+    const item = tracking(() => trackedDetail(db(), c.req.param("key")));
+    if (!item) throw new Refused("not_found", `${c.req.param("key")} is not tracked`, 404);
+    return c.json<TrackedDetail>(item);
+  });
+
+  // Body: { company, role, from, to }. `to` is a stage's status: "saved" (only from "drafted"), or one the CSV holds.
   app.put("/tracker/:key", async (c) => {
     const sent = await body(c);
-    const move = { key: c.req.param("key"), company: field(sent, "company"), role: field(sent, "role"), from: field(sent, "from"), to: field(sent, "to") as TrackerStatus };
-    if (!move.company || !move.from || !TRACKER_STATUSES.includes(move.to)) {
-      throw new Refused("bad_request", `send { "company", "role", "from", "to": one of ${TRACKER_STATUSES.join(", ")} }`, 400);
-    }
-    applications();
-    try {
-      moveTracked(ws.repo, move);
-    } catch (err) {
-      if (err instanceof MoveRefused) throw new Refused(err.why === "gone" ? "not_found" : "changed", err.message, err.why === "gone" ? 404 : 409);
-      throw err;
-    }
-    return c.json<Application>(applications().find((a) => a.key === move.key)!);
+    const to = field(sent, "to") as "saved" | TrackerStatus;
+    if (to !== "saved" && !TRACKER_STATUSES.includes(to)) throw new Refused("bad_request", `"to" is saved or one of ${TRACKER_STATUSES.join(", ")}`, 400);
+    return c.json<TrackChange>(tracking(() => track.move(shown(c, sent), to)));
+  });
+
+  // Body: { company, role, from }. "Remove from Tracker": a saved job, or an application not sent yet.
+  app.delete("/tracker/:key", async (c) => {
+    const sent = await body(c);
+    return c.json<TrackChange>(tracking(() => track.remove(shown(c, sent))));
+  });
+
+  // Body: { company, role, from, note }, `note` one of { kind: "note", text }, { kind: "followed_up" },
+  // { kind: "interview", on: "YYYY-MM-DD" }. Appended to the row's notes in the CSV.
+  app.post("/tracker/:key/notes", async (c) => {
+    const sent = await body(c);
+    return c.json<TrackChange>(tracking(() => track.note(shown(c, sent), trackerNote(sent))));
+  });
+
+  // Body: { undo: "<token>" }. Takes one Tracker change back; answers with the item as it is again, if it is tracked.
+  app.post("/tracker/undo", async (c) => {
+    const token = field(await body(c), "undo");
+    return c.json<{ item: Tracked | null }>({ item: tracking(() => track.undo(token)) });
   });
 
   // "Less of this" rules: proposed first, then approved, then rejected.

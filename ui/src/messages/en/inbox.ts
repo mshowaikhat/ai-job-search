@@ -57,6 +57,8 @@ export const inbox = {
   "aside.row.noMatch": "Different role",
   "aside.row.veto.location": "Needs a move",
   "aside.row.veto.language": "Needs a language",
+  "aside.removed": "You removed this",
+  "aside.removed.note": "You removed this job. It stays here for 60 days, or until its posting closes.",
   "aside.note": "Set aside: {reason}.",
   "aside.change": "Change what gets set aside",
 
@@ -126,6 +128,7 @@ export const inbox = {
   "posting.readThere": "Read it on the site",
 
   "action.save": "Save",
+  "action.bringBack": "Bring back",
   "action.notForMe": "Not for me",
   "action.open": "Open posting",
   "action.markUnread": "Mark as unread",
@@ -135,7 +138,8 @@ export const inbox = {
   "action.menu": "More actions for {title}",
 
   "toast.saved": "Saved to Tracker",
-  "toast.removed": "Removed from Inbox",
+  "toast.removed": "Moved to Set aside",
+  "toast.broughtBack": "Back in your Inbox",
   "toast.split": "Listed separately",
   "toast.openTracker": "Open Tracker",
 

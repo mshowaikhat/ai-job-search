@@ -148,6 +148,12 @@
     opacity: 0.86;
   }
 
+  /* The caret of a button that opens a list of choices. */
+  .btn-caret {
+    margin-inline-end: -4px;
+    color: var(--muted);
+  }
+
   .btn-sm {
     block-size: var(--control-h-small);
     padding-inline: 12px;

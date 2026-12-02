@@ -9,6 +9,7 @@ import { usePath } from "./lib/nav.ts";
 import { screenForPath } from "./screens.ts";
 import { Bar } from "./shell/Bar.tsx";
 import { LoadFailed, Rebuilding, SetupNeeded } from "./shell/Solo.tsx";
+import { Tracker } from "./tracker/Tracker.tsx";
 import { Toasts } from "./ui/Toast.tsx";
 
 export function App() {
@@ -34,7 +35,15 @@ export function App() {
       <Bar current={screen.id} status={status} />
       <div id="screen" className="contents">
         <h1 className="sr-only">{title}</h1>
-        {screen.id === "inbox" ? <Inbox status={status} /> : screen.id === "companies" ? <Companies status={status} /> : <Rebuilding screen={screen} />}
+        {screen.id === "inbox" ? (
+          <Inbox status={status} />
+        ) : screen.id === "tracker" ? (
+          <Tracker status={status} />
+        ) : screen.id === "companies" ? (
+          <Companies status={status} />
+        ) : (
+          <Rebuilding screen={screen} />
+        )}
       </div>
       <CompanyNews onCompanies={screen.id === "companies"} />
       <Toasts />

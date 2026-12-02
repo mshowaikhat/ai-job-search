@@ -5,10 +5,10 @@ import type { QueryClient } from "@tanstack/react-query";
 import type {
   Activity, ApiErrorBody, ApiErrorCode, CompanySuggestion, FailReason, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, JobState, LiveEvent,
   ModelList, ModelOption, RefreshRun, ScoringProblem, ScoringQueue, ScoringRun, SettingsView, SkipReason, Status, StatusChange, SuggestionsFound, Task, TaskStart,
-  TranslateOutcome, Unfollowed, UpdateRun,
+  TrackChange, Tracked, TrackedDetail, TrackerNote, TranslateOutcome, Unfollowed, UpdateRun,
 } from "../../server/api.ts";
 import type { SetAside, SilentMerge, TextState } from "../../server/db/index.ts";
-import type { Application, TrackerStatus } from "../../server/tracker.ts";
+import type { Ending, HistoryEntry, Stage, TrackerStatus } from "../../server/tracker.ts";
 import type { Filters, SettingsChange } from "../../server/settings.ts";
 import type { Runtime } from "../../server/scoring/runtimes.ts";
 import type { Rule, Strength } from "../../server/less.ts";
@@ -20,7 +20,7 @@ export type {
   ScoringRun, SetAside, SilentMerge, SkipReason, Status, StatusChange, SuggestionsFound, Task, TaskStart, TextState, TranslateOutcome, Unfollowed,
 };
 export type { Filters, ModelList, ModelOption, Runtime, SettingsChange, SettingsView, UpdateRun };
-export type { Application, TrackerStatus };
+export type { Ending, HistoryEntry, Stage, TrackChange, Tracked, TrackedDetail, TrackerNote, TrackerStatus };
 export type { ProposeOutcome, Rule, Strength };
 
 export class ApiError extends Error {
@@ -148,17 +148,41 @@ export function startTask(start: TaskStart): Promise<Task> {
 export const translateTask = (id: string, lang: Lang): TaskStart => ({ kind: "translate", id, lang });
 export const translateKey = (id: string, lang: Lang) => `translate:${id}:${lang}`;
 
+// The Tracker: jobs saved from the Inbox and the applications in the tracker file, as one list.
 export const TRACKER_KEY = ["tracker"] as const;
 
-export function getTracker(): Promise<Application[]> {
-  return call<Application[]>("/tracker");
+export function getTracker(): Promise<Tracked[]> {
+  return call<Tracked[]>("/tracker");
 }
 
-// Writes the row's new status to the tracker CSV. The row as the board shows it goes along, so a row changed
-// elsewhere meanwhile is refused instead of overwritten.
-export function moveApplication(app: Application, to: TrackerStatus): Promise<Application> {
-  const body = { company: app.company, role: app.role, from: app.status, to };
-  return call<Application>(`/tracker/${encodeURIComponent(app.key)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const trackedPath = (key: string) => `/tracker/${encodeURIComponent(key)}`;
+export const trackedKey = (key: string) => ["tracked", key] as const;
+
+// One tracked item with its job's posting text.
+export function getTracked(key: string): Promise<TrackedDetail> {
+  return call<TrackedDetail>(trackedPath(key));
+}
+
+// Every change sends the item as the page shows it, so one changed elsewhere meanwhile is refused instead of
+// overwritten, and answers with the item as it is now and a token for `undoTracked`.
+const shown = (item: Tracked) => ({ company: item.company, role: item.role, from: item.status });
+const json = (method: string, body: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+export function moveTracked(item: Tracked, to: "saved" | TrackerStatus): Promise<TrackChange> {
+  return call<TrackChange>(trackedPath(item.key), json("PUT", { ...shown(item), to }));
+}
+
+// "Remove from Tracker": the job is set aside in the Inbox, where it can be brought back.
+export function removeTracked(item: Tracked): Promise<TrackChange> {
+  return call<TrackChange>(trackedPath(item.key), json("DELETE", shown(item)));
+}
+
+export function noteTracked(item: Tracked, note: TrackerNote): Promise<TrackChange> {
+  return call<TrackChange>(`${trackedPath(item.key)}/notes`, json("POST", { ...shown(item), note }));
+}
+
+export function undoTracked(undo: string): Promise<{ item: Tracked | null }> {
+  return post<{ item: Tracked | null }>("/tracker/undo", { undo });
 }
 
 export const SETTINGS_KEY = ["settings"] as const;

@@ -11,8 +11,8 @@ import { Icon } from "../ui/Icon.tsx";
 import { ActionMenu, type MenuAction } from "../ui/Menu.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton } from "../ui/State.tsx";
-import { asideLabel, scoreState, sections } from "./model.ts";
-import { reducedMotion } from "./motion.ts";
+import { asideLabel, isRemoved, scoreState, sections } from "./model.ts";
+import { revealGroup } from "./motion.ts";
 
 // Latin text inside the Arabic page keeps Latin spacing and face, so it is tagged with its own language.
 export const langOf = (text: string, page: Lang) => (textLang(text) === page ? undefined : textLang(text));
@@ -60,6 +60,7 @@ function Match({ job, queue, run }: { job: InboxEntry; queue: ScoringQueue | und
 export type RowHandlers = {
   onOpen: (job: InboxEntry) => void;
   onRemove: (job: InboxEntry) => void;
+  onBringBack: (job: InboxEntry) => void;
   menuFor: (job: InboxEntry) => MenuAction[];
 };
 
@@ -98,7 +99,11 @@ function Row({ job, index, selected, isNew, queue, run, handlers }: {
       </button>
       <div className="row-actions">
         <ActionMenu label={t("action.menu", { title: job.title })} actions={handlers.menuFor(job)} />
-        <IconButton icon="x" label={t("row.notForMe")} tip="top" onClick={() => handlers.onRemove(job)} data-action="not-for-me" />
+        {isRemoved(job) ? (
+          <IconButton icon="arrow-u-up-left" label={t("action.bringBack")} tip="top" onClick={() => handlers.onBringBack(job)} data-action="bring-back" />
+        ) : (
+          <IconButton icon="x" label={t("row.notForMe")} tip="top" onClick={() => handlers.onRemove(job)} data-action="not-for-me" />
+        )}
       </div>
     </li>
   );
@@ -146,17 +151,7 @@ export function List({ groups, all, selected, query, onQuery, open, onToggle, qu
   const toggle = (key: "lower" | "setAside") => {
     const opening = !open[key];
     onToggle(key);
-    if (!opening) return;
-    const instant = reducedMotion();
-    setTimeout(
-      () => {
-        const box = scroller.current;
-        const head = box?.querySelector<HTMLElement>(`.group-head[data-group="${key}"]`);
-        const body = head?.nextElementSibling as HTMLElement | null;
-        if (box && body) box.scrollTo({ top: body.offsetTop - (head?.offsetHeight ?? 0), behavior: instant ? "auto" : "smooth" });
-      },
-      instant ? 0 : 280,
-    );
+    if (opening) revealGroup(scroller.current, key);
   };
 
   let i = 0;

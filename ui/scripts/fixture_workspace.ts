@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createApi, type ApiDeps, type CompanySuggestion } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import {
-  addLikelyPairs, addProposals, finishRun, finishScoreRun, markSeen, open, saveScores, scoringQueue, setCompanySource, setInboxMark, skip, startRun, startScoreRun,
+  addLikelyPairs, addProposals, finishRun, finishScoreRun, markSeen, open, putStatus, saveScores, scoringQueue, setCompanySource, setInboxMark, skip, startRun, startScoreRun,
   updateRule, upsertJob, type JobInput, type NewScore, type SkipReason, type Store,
 } from "../server/db/index.ts";
 import { matches, type RuleMatch, type RuleState, type Strength } from "../server/less.ts";
@@ -114,6 +114,8 @@ export type FixtureJob = {
   postedDaysAgo: number | null;
   foundDaysAgo: number;
   seen?: boolean;
+  // Saved to the Tracker this many days ago, so it has left the Inbox; still in the Inbox when absent.
+  savedDaysAgo?: number;
   employmentType?: EmploymentType;
   score?: { score: number; reasons: Said[]; gaps: Said[]; summary: Said };
   description?: string;
@@ -146,6 +148,10 @@ function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang): string
     // Found in the latest check: after its source's last run started. Earlier: days before it.
     store.db.query("UPDATE jobs SET first_seen = ?, last_seen = ? WHERE id = ?").run(ago(j.foundDaysAgo, j.foundDaysAgo ? 0 : 1), ago(0, 1), id);
     if (j.seen) markSeen(store, id);
+    if (j.savedDaysAgo !== undefined) {
+      putStatus(store, id, "saved");
+      store.db.query("UPDATE job_status SET updated_at = ? WHERE job_id = ?").run(ago(j.savedDaysAgo), id);
+    }
     if (j.score) {
       const { score, reasons, gaps, summary } = j.score;
       scored.push({ jobId: id, aiScore: score, reasons: reasons.map((r) => r[lang]), gaps: gaps.map((g) => g[lang]), summary: summary[lang], lang, guard: "clean" });
@@ -177,8 +183,8 @@ function addRules(store: Store, skips: readonly FixtureSkip[], rules: readonly F
 }
 
 // One tracker row. `daysAgo` is its date column; `noteDaysAgo` adds a dated note that many days back; `deadlineIn` sets
-// its deadline that many days ahead (negative for a passed one).
-export type FixtureApplication = { company: string; role: string; status: string; daysAgo: number; noteDaysAgo?: number; deadlineIn?: number };
+// its deadline that many days ahead (negative for a passed one); `interviewIn` notes an interview that many days ahead.
+export type FixtureApplication = { company: string; role: string; status: string; daysAgo: number; noteDaysAgo?: number; deadlineIn?: number; interviewIn?: number };
 
 const isoDaysFrom = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 
@@ -189,7 +195,10 @@ export function trackerCsv(rows: FixtureApplication[]): string {
       company: r.company,
       role: r.role,
       status: r.status,
-      notes: r.noteDaysAgo === undefined ? "" : `${isoDaysFrom(-r.noteDaysAgo)} recruiter replied`,
+      notes: [
+        r.noteDaysAgo === undefined ? null : `${isoDaysFrom(-r.noteDaysAgo)} recruiter replied`,
+        r.interviewIn === undefined ? null : `${isoDaysFrom(-1)} interview on ${isoDaysFrom(r.interviewIn)}`,
+      ].filter(Boolean).join("; "),
       deadline: r.deadlineIn === undefined ? "" : isoDaysFrom(r.deadlineIn),
     };
     return TRACKER_HEADER.map((h) => csvSafe(values[h] ?? "")).join(",");

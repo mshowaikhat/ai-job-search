@@ -1,6 +1,8 @@
-/* The Inbox: a list of jobs, the open job beside it, and a strip of scenery at the far end. */
+/* The Inbox: a list of jobs, the open job beside it, and a strip of scenery at the far end. The Tracker sits in the
+   same frame, so nothing shifts between the two. */
 @layer components {
-  .inbox {
+  .inbox,
+  .tracker {
     --frame-cols: clamp(380px, 26vi, 470px) minmax(0, 1060px) minmax(clamp(110px, 12vi, 240px), 1fr);
     --pinned-h: 44px;
   }
@@ -385,12 +387,12 @@
     inset-block-end: var(--pinned-h);
   }
 
-  .group-head[data-group="setAside"] {
+  .group-head:is([data-group="setAside"], [data-group="ended"]) {
     inset-block-end: 0;
   }
 
   /* Rows fade out before they reach the pinned headers, so a row is never sliced by them. */
-  .group-head[data-group="lower"]::before {
+  .group-head:is([data-group="lower"], [data-group="ended"])::before {
     content: "";
     position: absolute;
     inset-block-end: calc(100% + 1px);
