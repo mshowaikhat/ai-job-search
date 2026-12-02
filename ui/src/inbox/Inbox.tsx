@@ -1,20 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ApiError, getInbox, INBOX_KEY, joinMerged, markSeen, markUnseen, setJobStatus, splitMerged, startRefresh, STATUS_KEY, type InboxEntry, type InboxGroups,
-  type Status,
+  ApiError, COMPANIES_KEY, getCompanies, getInbox, INBOX_KEY, joinMerged, markSeen, markUnseen, setJobStatus, splitMerged, startRefresh, STATUS_KEY, type InboxEntry,
+  type InboxGroups, type Status,
 } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useListKeys } from "../lib/listKeys.ts";
 import { navigate, setParam, useParam } from "../lib/nav.ts";
 import { useScoring } from "../lib/scoring.ts";
+import { useSettings } from "../lib/settings.ts";
 import { Button } from "../ui/Button.tsx";
 import { Frame, OpenSpace, Panel } from "../ui/Frame.tsx";
 import type { MenuAction } from "../ui/Menu.tsx";
 import { State } from "../ui/State.tsx";
 import { toast } from "../ui/Toast.tsx";
 import { List, ListSkeleton } from "./List.tsx";
-import { allJobs, isRemoved, nextAfter, removedTo, search, sections, without, withSeen } from "./model.ts";
+import { allJobs, isRemoved, nextAfter, removedTo, removeReasons, search, sections, without, withSeen } from "./model.ts";
 import { leaveRow, rowOf } from "./motion.ts";
 import { Pane, PaneSkeleton } from "./Pane.tsx";
 
@@ -25,6 +26,10 @@ export function Inbox({ status }: { status: Status | null }) {
   const client = useQueryClient();
   const inbox = useQuery({ queryKey: INBOX_KEY, queryFn: getInbox });
   const { queue, run, score: startScore } = useScoring(status);
+  // What the reasons offered on a removal must not contradict: the person's choices and the companies they follow.
+  const { settings } = useSettings();
+  const companies = useQuery({ queryKey: COMPANIES_KEY, queryFn: getCompanies });
+  const followed = useMemo(() => (companies.data ?? []).map((c) => c.name), [companies.data]);
 
   const all = inbox.data ?? EMPTY;
   // The search is the address's ?q=, so a link from another screen opens the list already searched ("3 jobs in your
@@ -114,6 +119,13 @@ export function Inbox({ status }: { status: Status | null }) {
           failed();
         }
       };
+      const sent = setJobStatus(j.id, to === "saved" ? { status: "saved" } : { status: "skipped", reasons: ["other"] });
+      // "Why?": optional, one press, sent after the removal itself so the removal never overwrites it.
+      const reasons = to === "removed" ? removeReasons(j, settings?.filters ?? null, followed) : [];
+      const why = (reason: (typeof reasons)[number]["reason"]) =>
+        void sent
+          .then(() => setJobStatus(j.id, { status: "skipped", reasons: [reason] }))
+          .then(() => client.invalidateQueries({ queryKey: STATUS_KEY }), failed);
       toast({
         title: t(to === "saved" ? "toast.saved" : "toast.removed"),
         what: j.title,
@@ -122,16 +134,21 @@ export function Inbox({ status }: { status: Status | null }) {
           { label: t("common.undo"), onAction: () => void undo() },
           ...(to === "saved" ? [{ label: t("toast.openTracker"), onAction: () => navigate("/tracker") }] : []),
         ],
+        ...(reasons.length > 0 && {
+          ask: { label: t("toast.why"), name: t("toast.reasons"), done: t("toast.noted"), choices: reasons.map((r) => ({ label: t(r.key), onAction: () => why(r.reason) })) },
+        }),
       });
       try {
-        await setJobStatus(j.id, to === "saved" ? { status: "saved" } : { status: "skipped", reasons: ["other"] });
+        await sent;
+        // What was removed may have taught the app something: the bar's dot on Preferences reads the status.
+        if (to === "removed") void client.invalidateQueries({ queryKey: STATUS_KEY });
       } catch (err) {
         // A job already handled elsewhere is simply gone; anything else puts the list back as the server has it.
         if (!(err instanceof ApiError && err.code === "not_found")) failed();
         else void client.invalidateQueries();
       }
     },
-    [client, failed, patchInbox, read, selected, t, visible],
+    [client, failed, followed, patchInbox, read, selected, settings, t, visible],
   );
 
   // "Bring back": a job the user removed is listed as new again, where it was.

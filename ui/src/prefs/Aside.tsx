@@ -1,11 +1,12 @@
-// The second panel of Preferences: what gets set aside. On arrival from an Inbox job it opens with the changes that
-// job suggests, each with the number of jobs it would move; under that are the person's rules, the ones the AI
-// suggests from the jobs they removed, and the title words they leave out.
+// The second panel of Preferences: what the app has learned from the person, in one place. "Learned from you" opens
+// with the job they came from ("Fewer like this"), then every proposal (the app's own, from the jobs they removed, and
+// the AI's) and every rule, each with where it came from, the jobs it moves, and the way back. Under it are the title
+// words they leave out.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { asideReason } from "../inbox/model.ts";
 import {
-  ApiError, changeRule, getJobOptions, jobOptionsKey, PREFERENCES_KEY, PROPOSE_KEY, PROPOSE_TASK, type Effect,
+  ApiError, changeRule, getJobOptions, jobOptionsKey, markRulesSeen, PREFERENCES_KEY, PROPOSE_KEY, PROPOSE_TASK, STATUS_KEY, type Effect,
   type JobOptions, type Option, type PreferencesView, type RuleView, type Status,
 } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
@@ -19,7 +20,7 @@ import { Scroll } from "../ui/Scroll.tsx";
 import { Section } from "../ui/Sheet.tsx";
 import { Skeleton } from "../ui/State.tsx";
 import { toast } from "../ui/Toast.tsx";
-import { movedWords, optionKey, ruleWords, whatWords } from "./model.ts";
+import { evidenceKey, movedWords, optionKey, ruleWords, whatWords } from "./model.ts";
 import { WordsRow, type Changes } from "./rows.tsx";
 
 export function Aside({ jobId, changes, rules, status, canSuggest }: {
@@ -28,12 +29,12 @@ export function Aside({ jobId, changes, rules, status, canSuggest }: {
   const { t } = useLang();
   return (
     <Scroll className="sheet-body">
-      {jobId && changes && <ForJob key={jobId} id={jobId} changes={changes} />}
-      <Section title={t("prefs.rules.title")}>
-        {/* The rules wait for the app's status too: it says whether to offer suggestions, and a button that arrived
+      <Section title={t("prefs.learned.title")}>
+        {jobId && changes && <ForJob key={jobId} id={jobId} changes={changes} />}
+        {/* The list waits for the app's status too: it says whether to offer suggestions, and a button that arrived
             after the list would push what is under it down. */}
         {changes && rules && status ? (
-          <Rules rules={rules} changes={changes} skips={status.lessOfThis.unreviewedSkips} canSuggest={canSuggest ?? false} />
+          <Learned rules={rules} changes={changes} skips={status.lessOfThis.unreviewedSkips} canSuggest={canSuggest ?? false} />
         ) : (
           <div className="sheet-skeleton" aria-hidden="true">
             <Skeleton width="70%" height={14} />
@@ -104,7 +105,7 @@ function ForJob({ id, changes }: { id: string; changes: Changes }) {
   if (first.isError && !offered) {
     const gone = first.error instanceof ApiError && first.error.code === "not_found";
     return (
-      <section className="sheet-section for" data-for="gone">
+      <section className="for" data-for="gone">
         {head(t("prefs.fewer.kicker"))}
         <p className="for-note">{t(gone ? "prefs.job.gone" : "error.generic.body")}</p>
       </section>
@@ -112,7 +113,7 @@ function ForJob({ id, changes }: { id: string; changes: Changes }) {
   }
   if (!offered) {
     return (
-      <section className="sheet-section for" aria-busy="true">
+      <section className="for" aria-busy="true">
         <div className="sheet-skeleton" aria-hidden="true">
           <Skeleton width={110} height={12} />
           <Skeleton width="80%" height={22} />
@@ -152,7 +153,7 @@ function ForJob({ id, changes }: { id: string; changes: Changes }) {
   };
 
   return (
-    <section className="sheet-section for" data-for={offered.offer} ref={card} tabIndex={-1}>
+    <section className="for" data-for={offered.offer} ref={card} tabIndex={-1}>
       {head(t(back ? "prefs.why.kicker" : "prefs.fewer.kicker"), offered.job)}
       {back && reason && <p className="for-note">{t(reason.key, reason.vars)}</p>}
       {offered.options.length === 0 ? (
@@ -200,16 +201,31 @@ function ForJob({ id, changes }: { id: string; changes: Changes }) {
   );
 }
 
-// The rules in use and switched off, each with the jobs it covers, then the AI's suggestions and the way to ask for more.
-function Rules({ rules, changes, skips, canSuggest }: { rules: RuleView[]; changes: Changes; skips: number; canSuggest: boolean }) {
+// Every proposal, then every rule, in one list. A proposal says where it came from and how many jobs it would set aside
+// now, and is accepted or dismissed; a rule is switched on or off, or deleted. Every change has its Undo. The
+// proposals the person had not seen are marked New for this visit, and seen from now on, so the bar's dot goes.
+function Learned({ rules, changes, skips, canSuggest }: { rules: RuleView[]; changes: Changes; skips: number; canSuggest: boolean }) {
   const words = useLang();
   const { t, count } = words;
   const client = useQueryClient();
   const own = rules.filter((r) => r.state === "approved");
-  const suggested = rules.filter((r) => r.state === "proposed");
+  const proposed = rules.filter((r) => r.state === "proposed");
   const patch = (change: (rules: RuleView[]) => RuleView[]) => client.setQueryData<PreferencesView>(PREFERENCES_KEY, (v) => v && { ...v, rules: change(v.rules) });
+  // The one rule whose jobs are shown.
+  const [opened, setOpened] = useState<number | null>(null);
+  const toggle = (id: number) => () => setOpened((was) => (was === id ? null : id));
 
-  // One rule change with its way back: the list shows it at once, and a toast says what moved.
+  // New on this visit: marked for the whole visit, though the server hears at once that they have been seen. One that
+  // arrives while the screen is open is new too.
+  const [fresh, setFresh] = useState<ReadonlySet<number>>(() => new Set());
+  const unseen = proposed.filter((r) => r.seenAt === null && !fresh.has(r.id)).map((r) => r.id).join(",");
+  useEffect(() => {
+    if (!unseen) return;
+    setFresh((was) => new Set([...was, ...unseen.split(",").map(Number)]));
+    markRulesSeen().then(() => client.invalidateQueries({ queryKey: STATUS_KEY }), () => {});
+  }, [client, unseen]);
+
+  // One change with its way back: the list shows it at once, and a toast says what moved.
   const act = async (rule: RuleView, to: Parameters<typeof changeRule>[1], from: Parameters<typeof changeRule>[1], title: string, moved: "aside" | "back" | null) => {
     patch((list) => (to.state === "rejected" ? list.filter((r) => r.id !== rule.id) : list.map((r) => (r.id === rule.id ? { ...r, ...to } : r))));
     try {
@@ -226,65 +242,107 @@ function Rules({ rules, changes, skips, canSuggest }: { rules: RuleView[]; chang
     }
   };
 
-  const sentence = (rule: RuleView) => ruleWords(rule.match, words);
-  const covers = (rule: RuleView, on: boolean) => (rule.jobs === 0 ? t("prefs.rule.jobs.none") : count(on ? "prefs.rule.jobs.on" : "prefs.rule.jobs.off", rule.jobs));
-  return (
-    <>
-      {own.length === 0 && suggested.length === 0 ? (
+  const covers = (rule: RuleView) =>
+    rule.state === "proposed"
+      ? rule.jobs === 0 ? t("prefs.fewer.zero") : count("prefs.fewer.count", rule.jobs)
+      : rule.jobs === 0 ? t("prefs.rule.jobs.none") : count(rule.enabled ? "prefs.rule.jobs.on" : "prefs.rule.jobs.off", rule.jobs);
+
+  if (own.length === 0 && proposed.length === 0) {
+    return (
+      <>
         <div className="rules-empty">
-          <p>{t("prefs.rules.empty")}</p>
+          <p>{t("prefs.learned.empty")}</p>
           <a className="btn btn-sm" href={hrefFor("/")} onClick={onLinkClick("/")}>
             {t("prefs.rules.inbox")}
           </a>
         </div>
-      ) : (
-        <ul className="items" aria-label={t("prefs.rules.title")}>
-          {own.map((rule) => (
-            <li key={rule.id} className="item" data-rule={rule.id} data-off={rule.enabled ? undefined : ""}>
-              <div className="item-main">
-                <p className="item-words" dir="auto">
-                  {sentence(rule)}
-                </p>
-                <p className="item-sub">{covers(rule, rule.enabled)}</p>
-              </div>
-              <Switch
-                label={t("prefs.rule.use", { rule: sentence(rule) })}
-                checked={rule.enabled}
-                onChange={(enabled) => void act(rule, { enabled }, { enabled: !enabled }, t(enabled ? "prefs.rule.on" : "prefs.rule.off"), enabled ? "aside" : "back")}
-              />
-              <IconButton
-                icon="trash"
-                label={t("prefs.rule.delete")}
-                onClick={() => void act(rule, { state: "rejected" }, { state: "approved" }, t("prefs.rule.deleted"), rule.enabled ? "back" : null)}
-                data-action="delete-rule"
-              />
-            </li>
-          ))}
-        </ul>
-      )}
-      {suggested.length > 0 && (
-        <>
-          <h3 className="sheet-sub">{t("prefs.suggest.title")}</h3>
-          <ul className="items" aria-label={t("prefs.suggest.title")}>
-            {suggested.map((rule) => (
-              <li key={rule.id} className="item" data-rule={rule.id}>
-                <div className="item-main">
-                  <p className="item-words" dir="auto">
-                    {sentence(rule)}
-                  </p>
-                  <p className="item-sub">{covers(rule, false)}</p>
-                </div>
-                <Button size="sm" onClick={() => void act(rule, { state: "approved", enabled: true }, { state: "proposed" }, t("prefs.suggest.added"), "aside")} data-action="add-rule">
-                  {t("prefs.suggest.add")}
-                </Button>
-                <IconButton icon="x" label={t("prefs.suggest.dismiss")} onClick={() => void act(rule, { state: "rejected" }, { state: "proposed" }, t("prefs.suggest.dismissed"), null)} />
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+        <Suggest skips={skips} canSuggest={canSuggest} refresh={changes.refresh} />
+      </>
+    );
+  }
+  return (
+    <>
+      <ul className="items" aria-label={t("prefs.learned.title")}>
+        {proposed.map((rule) => (
+          <li key={rule.id} className="item" data-rule={rule.id} data-proposal="" data-new={fresh.has(rule.id) ? "" : undefined}>
+            <div className="item-main">
+              <p className="item-words" dir="auto">
+                {fresh.has(rule.id) && <span className="item-new">{t("prefs.learned.new")}</span>}
+                {ruleWords(rule.match, words)}
+              </p>
+              <p className="item-sub">{covers(rule)}</p>
+              <Evidence rule={rule} open={opened === rule.id} onToggle={toggle(rule.id)} />
+            </div>
+            <Button size="sm" onClick={() => void act(rule, { state: "approved", enabled: true }, { state: "proposed" }, t("prefs.suggest.added"), "aside")} data-action="add-rule">
+              {t("prefs.learned.accept")}
+            </Button>
+            <IconButton icon="x" label={t("prefs.suggest.dismiss")} onClick={() => void act(rule, { state: "rejected" }, { state: "proposed" }, t("prefs.suggest.dismissed"), null)} data-action="dismiss-rule" />
+            {opened === rule.id && <EvidenceJobs rule={rule} />}
+          </li>
+        ))}
+        {own.map((rule) => (
+          <li key={rule.id} className="item" data-rule={rule.id} data-off={rule.enabled ? undefined : ""}>
+            <div className="item-main">
+              <p className="item-words" dir="auto">
+                {ruleWords(rule.match, words)}
+              </p>
+              <p className="item-sub">{covers(rule)}</p>
+              <Evidence rule={rule} open={opened === rule.id} onToggle={toggle(rule.id)} />
+            </div>
+            <Switch
+              label={t("prefs.rule.use", { rule: ruleWords(rule.match, words) })}
+              checked={rule.enabled}
+              onChange={(enabled) => void act(rule, { enabled }, { enabled: !enabled }, t(enabled ? "prefs.rule.on" : "prefs.rule.off"), enabled ? "aside" : "back")}
+            />
+            <IconButton
+              icon="trash"
+              label={t("prefs.rule.delete")}
+              onClick={() => void act(rule, { state: "rejected" }, { state: "approved" }, t("prefs.rule.deleted"), rule.enabled ? "back" : null)}
+              data-action="delete-rule"
+            />
+            {opened === rule.id && <EvidenceJobs rule={rule} />}
+          </li>
+        ))}
+      </ul>
       <Suggest skips={skips} canSuggest={canSuggest} refresh={changes.refresh} />
     </>
+  );
+}
+
+// Where a rule came from, in plain words, with the press that shows the jobs themselves.
+function Evidence({ rule, open, onToggle }: { rule: RuleView; open: boolean; onToggle: () => void }) {
+  const { t, count } = useLang();
+  const key = evidenceKey(rule);
+  if (!key) return null;
+  const n = rule.evidence.length;
+  return (
+    <p className="item-from">
+      <span>{key.counted ? count(key.key, n) : t(key.key)}</span>
+      {n > 0 && (
+        <button type="button" className="link item-see" aria-expanded={open} onClick={onToggle} data-action="see-evidence">
+          {t(open ? "prefs.learned.hide" : n === 1 ? "prefs.learned.seeOne" : "prefs.learned.see")}
+        </button>
+      )}
+    </p>
+  );
+}
+
+// The jobs a rule came from, on a line of their own under the rule, so its buttons stay where they were.
+function EvidenceJobs({ rule }: { rule: RuleView }) {
+  const { t } = useLang();
+  return (
+    <ul className="item-jobs" aria-label={t("prefs.learned.jobs")}>
+      {rule.evidence.map((job) => (
+        <li key={job.id}>
+          <bdi dir="auto">{job.title}</bdi>
+          {job.company && (
+            <bdi className="item-company" dir="auto">
+              {job.company}
+            </bdi>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }
 

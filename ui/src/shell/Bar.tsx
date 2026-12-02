@@ -30,7 +30,9 @@ function useRose(value: number | null): boolean {
   return rose;
 }
 
-function NavItem({ screen, current, count, countLabel }: { screen: Screen; current: boolean; count?: number | null; countLabel?: string }) {
+function NavItem({ screen, current, count, countLabel, dot }: {
+  screen: Screen; current: boolean; count?: number | null; countLabel?: string; dot?: string | null;
+}) {
   const { t } = useLang();
   const rose = useRose(count ?? null);
   return (
@@ -51,6 +53,9 @@ function NavItem({ screen, current, count, countLabel }: { screen: Screen; curre
           <span className="sr-only">{countLabel}</span>
         </>
       ) : null}
+      {/* Something new to look at there. It takes no room of its own, so nothing in the bar moves when it comes. */}
+      <span className="nav-dot" aria-hidden="true" data-on={dot ? "" : undefined} />
+      {dot && <span className="sr-only">{dot}</span>}
     </a>
   );
 }
@@ -95,6 +100,10 @@ export function Bar({ current, status }: { current: ScreenId; status: Status | n
   const inbox = useQuery({ queryKey: INBOX_KEY, queryFn: getInbox, enabled: status !== null });
   const unread = inbox.data ? inbox.data.main.filter((j) => !j.seen).length : null;
   const saved = status?.savedJobs ?? null;
+  // Proposals learned from what the person removed that they have not seen yet. Not on Preferences itself: there they
+  // are being seen.
+  const unseen = current === "preferences" ? 0 : (status?.lessOfThis.unseen ?? 0);
+  const dots: Partial<Record<ScreenId, string | null>> = { preferences: unseen ? count("nav.learned", unseen) : null };
   const counts: Partial<Record<ScreenId, { n: number | null; label: string }>> = {
     inbox: { n: unread, label: count("nav.unread", unread ?? 0) },
     tracker: { n: saved, label: count("nav.saved", saved ?? 0) },
@@ -103,7 +112,7 @@ export function Bar({ current, status }: { current: ScreenId; status: Status | n
     <header className="bar">
       <nav className="nav" aria-label={t("nav.label")}>
         {SECTIONS.map((s) => (
-          <NavItem key={s.id} screen={s} current={s.id === current} count={counts[s.id]?.n} countLabel={counts[s.id]?.label} />
+          <NavItem key={s.id} screen={s} current={s.id === current} count={counts[s.id]?.n} countLabel={counts[s.id]?.label} dot={dots[s.id]} />
         ))}
       </nav>
       <div className="bar-end">

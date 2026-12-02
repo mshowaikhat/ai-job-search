@@ -261,6 +261,11 @@ export function changeRule(id: number, change: RuleChange): Promise<Rule> {
   return call<Rule>(`/rules/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change) });
 }
 
+// The person has seen the proposals there are now: the dot on Preferences goes.
+export function markRulesSeen(): Promise<null> {
+  return post<null>("/rules/seen");
+}
+
 const listeners = new Set<(event: LiveEvent) => void>();
 // Called when the stream comes back after a gap, in which events were missed.
 const resumed = new Set<() => void>();

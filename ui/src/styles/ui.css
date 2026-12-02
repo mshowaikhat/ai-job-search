@@ -418,6 +418,56 @@
     outline-color: var(--on-primary);
   }
 
+  /* A toast that asks "Why?": the question is a second, quieter line under what happened. */
+  .toast[data-ask] {
+    flex-wrap: wrap;
+    row-gap: 2px;
+    padding-block: 6px;
+  }
+
+  .toast-ask {
+    display: flex;
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-block-size: 30px;
+    padding-inline-start: 29px;
+    font-size: var(--text-meta);
+  }
+
+  .toast-why,
+  .toast-noted {
+    opacity: 0.7;
+  }
+
+  .toast-why {
+    margin-inline-end: 2px;
+  }
+
+  .toast-noted {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .toast-choice {
+    block-size: 26px;
+    padding-block: 0;
+    padding-inline: 10px;
+    border: 0;
+    border-radius: var(--radius-small);
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--fill-on-primary);
+    color: inherit;
+    white-space: nowrap;
+    transition: background-color var(--dur-fast) var(--ease-hover);
+  }
+
+  .toast-choice:hover {
+    background: var(--fill-on-primary);
+  }
+
   @keyframes toast-in {
     from {
       opacity: 0;

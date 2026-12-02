@@ -96,6 +96,8 @@ const group = (key: "lower" | "setAside" | "ended"): Item[] => [
 const PREFS = "document.querySelector('.prefs .choice')&&document.querySelector('.prefs .counts dd span:not(.skeleton)')&&document.querySelector('.prefs .item, .prefs .rules-empty')";
 // Settings once "How often" shows what is chosen, which waits for this computer's schedule to be read.
 const SETTINGS = "document.querySelector('.settings [data-row=schedule] [aria-checked=true]')";
+// Preferences once the app's own proposal is listed.
+const LEARNED = `${PREFS}&&document.querySelector('.item[data-proposal]')`;
 // The schedule row once its Pause can be pressed.
 const PAUSABLE = "document.querySelector('.settings [data-row=schedule] [data-action=pause]')";
 const SHEET_FAILED = "document.querySelector('.sheet-solo .state')";
@@ -174,6 +176,17 @@ const PREFERENCES_STATES: Record<string, Def> = {
   "preferences-suggest-nothing": {
     kind: "prefs", fresh: true, path: "/preferences", ready: PREFS,
     steps: () => [click('[data-action="suggest"]'), waitFor("document.querySelector('.suggest .for-note')")],
+  },
+  // Learned from you: the app's own proposal from four removed Presales jobs, new on this visit; its jobs shown; and
+  // accepted, with the toast that says what it set aside.
+  "preferences-learned": { kind: "prefsLearned", fresh: true, path: "/preferences", ready: LEARNED },
+  "preferences-learned-jobs": {
+    kind: "prefsLearned", fresh: true, path: "/preferences", ready: LEARNED,
+    steps: () => [click('.item[data-proposal] [data-action="see-evidence"]'), waitFor("document.querySelector('.item-jobs')")],
+  },
+  "preferences-learned-accepted": {
+    kind: "prefsLearned", fresh: true, path: "/preferences", ready: LEARNED,
+    steps: () => [click('.item[data-proposal] [data-action="add-rule"]'), waitFor("document.querySelector('.toast')")],
   },
   "preferences-bare": { kind: "prefsBare", path: "/preferences", ready: PREFS },
   "preferences-large": { kind: "large", path: "/preferences", ready: PREFS },
@@ -273,6 +286,14 @@ const STATES: Record<string, Def> = {
   "inbox-aside-open": { kind: "normal", ready: ROWS, steps: () => group("setAside") },
   "inbox-menu": { kind: "normal", ready: ROWS, steps: () => [["hover", "li.row:nth-child(2)"], click("li.row:nth-child(2) [data-menu-trigger]"), waitFor("document.querySelector('.menu-item')")] },
   "inbox-saved": { kind: "normal", fresh: true, ready: ROWS, steps: () => [click('footer.actions [data-action="save"]'), waitFor("document.querySelector('.toast')")] },
+  // "Not for me": the toast asks why, with reasons drawn from the job; one press answers it.
+  "inbox-removed-why": { kind: "normal", fresh: true, ready: ROWS, steps: () => [click('footer.actions [data-action="not-for-me"]'), waitFor("document.querySelector('.toast-ask')")] },
+  "inbox-removed-noted": {
+    kind: "normal", fresh: true, ready: ROWS,
+    steps: () => [click('footer.actions [data-action="not-for-me"]'), waitFor("document.querySelector('.toast-choice')"), click(".toast-choice"), waitFor("document.querySelector('.toast-noted')")],
+  },
+  // The app has learned something from what was removed: a dot on Preferences, and nothing else in the Inbox.
+  "inbox-learned": { kind: "prefsLearned", ready: `${ROWS}&&document.querySelector('.nav-dot[data-on]')` },
   "inbox-search": { kind: "normal", ready: ROWS, steps: (lang) => [["fill", ".search input", lang === "ar" ? "بيانات" : "data"]] },
   "inbox-search-none": { kind: "normal", ready: ROWS, steps: (lang) => [["fill", ".search input", lang === "ar" ? "كيمياء" : "zzzz"], waitFor("document.querySelector('.list-empty')")] },
   "inbox-last-failed": { kind: "lastFailed", ready: ROWS },

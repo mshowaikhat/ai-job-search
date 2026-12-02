@@ -94,6 +94,11 @@
     animation: rise var(--dur-slow) var(--ease-out) both;
   }
 
+  /* Inside "Learned from you", the job a person came from sits under the heading, above the list. */
+  .sheet-head + .for {
+    margin-block: 0 14px;
+  }
+
   .for-job {
     position: relative;
     padding-inline-end: 40px;
@@ -177,6 +182,7 @@
 
   .item {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 10px;
     min-block-size: 64px;
@@ -207,6 +213,57 @@
     color: var(--muted);
     font-size: var(--text-meta);
     font-variant-numeric: tabular-nums;
+  }
+
+  /* Where a rule came from, and the jobs themselves when asked for. */
+  .item-from {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-meta);
+  }
+
+  .item-see {
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: inherit;
+  }
+
+  .item-jobs {
+    display: grid;
+    flex-basis: 100%;
+    gap: 4px;
+    margin-block: 2px;
+    margin-inline: 0;
+    padding-block: 0;
+    padding-inline: 12px 0;
+    border-inline-start: 1px solid var(--line);
+    color: var(--fg-2);
+    font-size: var(--text-meta);
+    list-style: none;
+  }
+
+  .item-jobs li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 10px;
+    overflow-wrap: anywhere;
+  }
+
+  .item-company {
+    color: var(--muted);
+  }
+
+  /* A proposal the person had not seen before this visit. */
+  .item-new {
+    margin-inline-end: 8px;
+    color: var(--accent-text);
+    font-size: var(--text-label);
+    font-weight: 500;
   }
 
   .item[data-off] .item-words {

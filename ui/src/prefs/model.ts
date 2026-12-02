@@ -1,6 +1,7 @@
 // The Preferences screen's rules, free of React and the DOM so tests can hold them: how a list of fixed choices is
 // shown and changed, and the words for a rule, a change and what a change did.
-import type { Effect, Filters, Option, RuleMatch, What } from "../lib/api.ts";
+import type { EmploymentType } from "../../server/choices.ts";
+import type { Effect, Filters, Option, RuleMatch, RuleView, What } from "../lib/api.ts";
 import { formatChoices, formatList, type Lang } from "../lib/format.ts";
 import type { Vars } from "../lib/i18n.tsx";
 import type { MessageKey } from "../messages/index.ts";
@@ -28,6 +29,7 @@ export function ruleWords(match: RuleMatch, { t, lang }: Words): string {
   if (match.title?.length) parts.push(t("prefs.rule.title", { terms: formatChoices(match.title.map((term) => quoted(term, lang)), lang) }));
   if (match.company?.length) parts.push(t("prefs.rule.company", { terms: formatChoices(match.company, lang) }));
   if (match.location?.length) parts.push(t("prefs.rule.location", { terms: formatChoices(match.location, lang) }));
+  if (match.type?.length) parts.push(t("prefs.rule.type", { terms: formatChoices(match.type.map((type) => t(`type.${type as EmploymentType}`)), lang) }));
   // Each part starts a sentence on its own; joined, only the first one does.
   return formatList(parts.map((part, i) => (i ? part.replace(/^[A-Z]/, (c) => c.toLowerCase()) : part)), lang);
 }
@@ -79,3 +81,11 @@ export function before(filters: Filters, change: Partial<Filters>): Partial<Filt
 // One offered change's identity, to find it again after the list is read anew.
 export const optionKey = (option: Pick<Option, "what">): string =>
   option.what.kind === "ruleOff" ? `ruleOff:${option.what.rule.id}` : JSON.stringify(option.what);
+
+// Where a rule came from, as the message that says it: counted by the jobs it came from when the app or the AI made it
+// from jobs the person removed. Null for a learned rule whose jobs are all gone: nothing true is left to say.
+export function evidenceKey(rule: Pick<RuleView, "origin" | "evidence">): { key: MessageKey; counted: boolean } | null {
+  if (rule.origin === "you") return { key: rule.evidence.length ? "prefs.learned.from.you" : "prefs.learned.from.youAlone", counted: false };
+  if (rule.evidence.length === 0) return null;
+  return { key: rule.origin === "ai" ? "prefs.learned.from.ai" : "prefs.learned.from.app", counted: true };
+}

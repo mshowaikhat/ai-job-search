@@ -1,6 +1,10 @@
 // The Inbox's rules, free of React and the DOM so tests can hold them: how the list is sectioned and searched, where
 // each job's score stands, why a job was set aside, and which job opens after one leaves.
-import type { FailReason, InboxEntry, InboxGroups, ScoringQueue, ScoringRun } from "../lib/api.ts";
+import type { EmploymentType } from "../../server/choices.ts";
+import { employmentTypeOf } from "../../server/filters.ts";
+import { stageOf } from "../../server/relevance.ts";
+import { nameKey, placeOf, samePlaceName } from "../../server/text.ts";
+import type { FailReason, Filters, InboxEntry, InboxGroups, ScoringQueue, ScoringRun, SkipReason } from "../lib/api.ts";
 import type { Vars } from "../lib/i18n.tsx";
 import type { MessageKey } from "../messages/index.ts";
 
@@ -69,6 +73,7 @@ export function asideReason(job: Pick<InboxEntry, "setAside">): { key: MessageKe
     case "filter":
       return { key: `aside.filter.${aside.filters[0]!}` };
     case "rule":
+      if (aside.field === "type") return { key: `aside.rule.type.${aside.term as EmploymentType}` };
       return { key: `aside.rule.${aside.field}`, vars: { term: aside.term } };
     case "low_score":
       return { key: "aside.lowScore" };
@@ -153,3 +158,28 @@ export const withSeen = (groups: InboxGroups, id: string, seen: boolean): InboxG
 };
 
 export const allJobs = (groups: InboxGroups): InboxEntry[] => [...groups.main, ...groups.lower, ...groups.setAside];
+
+// The reasons offered under "Not for me" for one job: two or three things true of it that the person did not ask for.
+// Not "not this kind of role" for a title that is one of their roles, a level they chose, a company they follow, a
+// place they listed, or a job type they chose. One press records it; the app learns more from it than from a silent
+// removal (server/learn.ts).
+export type RemoveReason = { reason: Exclude<SkipReason, "other" | "salary">; key: MessageKey };
+export const MAX_REASONS = 3;
+
+export function removeReasons(
+  job: Pick<InboxEntry, "title" | "company" | "location" | "tier" | "workMode" | "employmentType">,
+  filters: Pick<Filters, "experience" | "places" | "employmentTypes"> | null,
+  followed: readonly string[],
+): RemoveReason[] {
+  const out: RemoveReason[] = [];
+  if (job.tier !== "on_target") out.push({ reason: "role_type", key: "reason.role_type" });
+  const stage = stageOf(job.title)?.stage;
+  if (stage && stage !== "mid" && !(filters?.experience ?? []).includes(stage)) out.push({ reason: "seniority", key: stage === "senior" ? "reason.senior" : "reason.junior" });
+  const company = job.company;
+  if (company && !followed.some((name) => nameKey(name) === nameKey(company))) out.push({ reason: "company", key: "reason.company" });
+  const place = placeOf(job.location);
+  if (place && job.workMode !== "remote" && !(filters?.places ?? []).some((want) => samePlaceName(want, place))) out.push({ reason: "location", key: "reason.location" });
+  const type = employmentTypeOf(job);
+  if (type && type !== "full_time" && !(filters?.employmentTypes ?? []).includes(type)) out.push({ reason: "job_type", key: "reason.job_type" });
+  return out.slice(0, MAX_REASONS);
+}
