@@ -764,15 +764,16 @@ function mergedInto({ db }: Store): Merged[] {
 }
 
 const TIER_RANK: Record<Tier, number> = { on_target: 0, maybe: 1, off_target: 2 };
-const dated = (e: InboxEntry) => e.postedAt ?? e.firstSeen;
+type Ordered = Pick<InboxEntry, "id" | "tier" | "fresh" | "score" | "postedAt" | "firstSeen">;
+const dated = (e: Ordered) => e.postedAt ?? e.firstSeen;
 
-// Within a group: the latest check's jobs first, then on target before maybe, then the best scored, then the most
-// recently posted.
-function inboxOrder(a: InboxEntry, b: InboxEntry): number {
+// Within a group: scored jobs first, a better fit above a worse one whatever their tier or age; then the jobs not yet
+// scored, on target before maybe, the latest check's first, then the most recently posted.
+export function inboxOrder(a: Ordered, b: Ordered): number {
   return (
-    Number(b.fresh) - Number(a.fresh) ||
-    TIER_RANK[a.tier] - TIER_RANK[b.tier] ||
     (b.score?.score ?? -1) - (a.score?.score ?? -1) ||
+    TIER_RANK[a.tier] - TIER_RANK[b.tier] ||
+    Number(b.fresh) - Number(a.fresh) ||
     (dated(a) < dated(b) ? 1 : dated(a) > dated(b) ? -1 : 0) ||
     (a.id < b.id ? -1 : 1)
   );

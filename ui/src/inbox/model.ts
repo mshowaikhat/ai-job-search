@@ -20,6 +20,33 @@ export function sections(main: readonly InboxEntry[], now: Date): { today: Inbox
   return { today: main.filter((j) => new Date(j.firstSeen).getTime() >= start), earlier: main.filter((j) => new Date(j.firstSeen).getTime() < start) };
 }
 
+// Where each job stood in the list when its order was last decided: the server's order, flattened across the groups.
+export type HeldOrder = ReadonlyMap<string, number>;
+export const holdOf = (groups: InboxGroups): HeldOrder => new Map(allJobs(groups).map((j, i) => [j.id, i]));
+
+// The list in the order it had when `held` was taken, so a row never moves under the person while they read: a score
+// arriving, or a job being read, leaves every row where it was. A job the held order does not know (one just found,
+// or one brought back) goes in after the job the server puts before it, so it still lands near its own place. A job
+// that moved to another group keeps its place among that group's jobs.
+export function holdOrder(groups: InboxGroups, held: HeldOrder | null): InboxGroups {
+  if (!held) return groups;
+  const keep = (list: InboxEntry[]) => {
+    let after = -1;
+    let step = 0;
+    const placed = list.map((job) => {
+      const at = held.get(job.id);
+      if (at !== undefined) {
+        after = at;
+        step = 0;
+        return { job, at, step: 0 };
+      }
+      return { job, at: after, step: ++step };
+    });
+    return placed.sort((a, b) => a.at - b.at || a.step - b.step).map((p) => p.job);
+  };
+  return { main: keep(groups.main), lower: keep(groups.lower), setAside: keep(groups.setAside) };
+}
+
 // Letters as a search compares them: case, Arabic marks and the forms of alef, yeh and teh marbuta make no difference.
 export const fold = (text: string) =>
   text

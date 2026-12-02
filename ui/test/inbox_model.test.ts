@@ -2,7 +2,8 @@
 // its score, why a job was set aside, and which job opens next.
 import { describe, expect, test } from "bun:test";
 import type { InboxEntry, InboxGroups, ScoringQueue, ScoringRun } from "../src/lib/api.ts";
-import { asideLabel, asideReason, closing, foundOn, matches, nextAfter, programsOnly, scoreState, search, sections, without, withSeen } from "../src/inbox/model.ts";
+import { inboxOrder } from "../server/db/index.ts";
+import { asideLabel, asideReason, closing, foundOn, holdOf, holdOrder, matches, nextAfter, programsOnly, scoreState, search, sections, without, withSeen } from "../src/inbox/model.ts";
 
 const job = (over: Partial<InboxEntry> = {}): InboxEntry => ({
   id: "a", title: "Data Engineer", company: "Example Co", location: "Riyadh", remote: null, postedAt: "2026-11-30", firstSeen: "2026-12-02T08:00:00.000Z",
@@ -52,6 +53,56 @@ describe("the list", () => {
     expect(without(g, "b").lower).toEqual([]);
     expect(withSeen(g, "b", true).lower[0]!.seen).toBe(true);
     expect(withSeen(g, "b", true).main[0]!.seen).toBe(false);
+  });
+});
+
+describe("the list's order", () => {
+  const scoredAt = (id: string, score: number, over: Partial<InboxEntry> = {}) =>
+    job({ id, score: { score, band: "strong", fit: "strong", reasons: [], gaps: [], ar: null, verdicts: null }, ...over });
+  const ids = (list: InboxEntry[]) => list.map((j) => j.id);
+
+  test("a better fit is never below a worse one, whatever its tier or how fresh it is", () => {
+    const list = [
+      scoredAt("on45", 45, { tier: "on_target", fresh: true }),
+      scoredAt("maybe82", 82, { tier: "maybe", fresh: false, postedAt: "2026-10-01" }),
+      job({ id: "unscored", tier: "on_target", fresh: true }),
+      scoredAt("on60", 60),
+    ];
+    expect(ids([...list].sort(inboxOrder))).toEqual(["maybe82", "on60", "on45", "unscored"]);
+  });
+
+  test("jobs not yet scored go on target first, then the latest check's, then the most recently posted", () => {
+    const list = [
+      job({ id: "maybe-new", tier: "maybe", fresh: true, postedAt: "2026-12-01" }),
+      job({ id: "on-old", tier: "on_target", fresh: false, postedAt: "2026-11-01" }),
+      job({ id: "on-fresh-older", tier: "on_target", fresh: true, postedAt: "2026-11-20" }),
+      job({ id: "on-fresh-newer", tier: "on_target", fresh: true, postedAt: "2026-11-29" }),
+    ];
+    expect(ids([...list].sort(inboxOrder))).toEqual(["on-fresh-newer", "on-fresh-older", "on-old", "maybe-new"]);
+  });
+
+  test("while the person reads, a score arriving moves no row", () => {
+    const before = groups([scoredAt("a", 70), job({ id: "b" }), job({ id: "c" })]);
+    const held = holdOf(before);
+    // The server now puts c, scored 90, first.
+    const after = groups([scoredAt("c", 90), scoredAt("a", 70), job({ id: "b" })]);
+    expect(ids(holdOrder(after, held).main)).toEqual(["a", "b", "c"]);
+    // Taken again (the list loads, or a scoring run ends), the order is the server's.
+    expect(ids(holdOrder(after, holdOf(after)).main)).toEqual(["c", "a", "b"]);
+  });
+
+  test("a job new to the list lands after the job the server puts before it", () => {
+    const held = holdOf(groups([job({ id: "a" }), job({ id: "b" }), job({ id: "c" })]));
+    const after = groups([job({ id: "new0" }), job({ id: "b" }), job({ id: "new1" }), job({ id: "new2" }), job({ id: "a" }), job({ id: "c" })]);
+    expect(ids(holdOrder(after, held).main)).toEqual(["new0", "a", "b", "new1", "new2", "c"]);
+  });
+
+  test("a removed job heads Set aside, and one brought back returns to its place", () => {
+    const start = groups([job({ id: "a" }), job({ id: "b" }), job({ id: "c" })], [], [job({ id: "x", group: "set_aside" })]);
+    const held = holdOf(start);
+    const removed = groups([job({ id: "a" }), job({ id: "c" })], [], [job({ id: "x", group: "set_aside" }), job({ id: "b", group: "set_aside" })]);
+    expect(ids(holdOrder(removed, held).setAside)).toEqual(["b", "x"]);
+    expect(ids(holdOrder(groups([job({ id: "a" }), job({ id: "c" }), job({ id: "b" })]), held).main)).toEqual(["a", "b", "c"]);
   });
 });
 
