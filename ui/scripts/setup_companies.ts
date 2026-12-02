@@ -4,7 +4,8 @@
 // the suggestion seed under its name or an alias, is found at once; any other goes through the app's careers
 // discovery (a web search for "<name> careers", then the links a person would follow, through the browser ladder the
 // user's preferences allow). Prints one line per company: found with its link, or not found with the reason, so no
-// name is ever dropped without one. --json prints the same as the `companies` answer setup_apply.ts takes.
+// name is ever dropped without one. --json prints the same as the `companies` answer setup_apply.ts takes; a link
+// marked "found by searching" may belong to another company, so /setup shows it to the user before following it.
 // --sector lists the seed companies in that sector (for turning "banks in general" into names the user confirms).
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -74,7 +75,7 @@ async function main(): Promise<void> {
   if (values.json) {
     console.log(JSON.stringify({
       named: positionals,
-      follow: results.flatMap((r) => ("careersUrl" in r ? [{ name: r.name, careersUrl: r.careersUrl, ...(r.named && { named: r.named }) }] : [])),
+      follow: results.flatMap((r) => ("careersUrl" in r ? [{ name: r.name, careersUrl: r.careersUrl, how: r.how, ...(r.named && { named: r.named }) }] : [])),
       notFollowed: results.flatMap((r) => ("reason" in r ? [{ name: r.name, reason: r.reason }] : [])),
     }, null, 2));
     return;
