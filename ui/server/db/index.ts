@@ -477,15 +477,26 @@ export function getRelevance({ db }: Store, id: string): { tier: Tier; why: Why 
   return row && { tier: row.tier, why: { code: row.code, term: row.term } };
 }
 
-// Bump when filters.ts, relevance.ts, text.ts's places or the folding of places change what they decide, so stored
-// verdicts are recomputed.
+// Bump when the folding of places changes what it decides, so stored verdicts are recomputed. The code that decides
+// the rest is read below: an update that changes it recomputes them without anyone remembering to bump this.
 const DERIVED_VERSION = 4;
+const DERIVED_CODE = (() => {
+  const hash = createHash("sha256");
+  for (const file of ["filters.ts", "relevance.ts", "text.ts", "closing.ts", "choices.ts"]) {
+    try {
+      hash.update(readFileSync(join(import.meta.dir, "..", file)));
+    } catch {
+      hash.update(`${file} unread`);
+    }
+  }
+  return hash.digest("hex");
+})();
 
 // The preferences the stored verdicts depend on, as a hash.
 export function prefsHash(prefs: Preferences): string {
   const { roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin, graduatePrograms, tamheer } = prefs;
   const basis = {
-    v: DERIVED_VERSION, roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin: salaryMin ?? null, graduatePrograms: graduatePrograms ?? null,
+    v: DERIVED_VERSION, code: DERIVED_CODE, roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin: salaryMin ?? null, graduatePrograms: graduatePrograms ?? null,
     tamheer: tamheer ?? null,
   };
   return createHash("sha256").update(JSON.stringify(basis)).digest("hex");
