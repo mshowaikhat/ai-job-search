@@ -128,6 +128,21 @@ test("a schedule change made while the task is read back after the last one is s
   expect((await call<{ schedule: { saving: boolean } }>("/status")).body.schedule.saving).toBe(false);
 });
 
+test("the language chosen in Settings is saved where setup keeps it, for the launcher and the scheduled check", async () => {
+  const { ws, call } = setup();
+  const marker = join(dirname(ws.prefs), "setup.json");
+  const before = JSON.parse(readFileSync(marker, "utf8"));
+  expect((await call<{ saved: boolean }>("/language", "PUT", { lang: "ar" })).body).toEqual({ saved: true });
+  expect(JSON.parse(readFileSync(marker, "utf8"))).toEqual({ ...before, language: "ar" });
+  expect((await call("/language", "PUT", { lang: "fr" })).status).toBe(400);
+  expect((await call("/language", "PUT")).status).toBe(400);
+
+  // Before setup has finished there is no marker to hold it, and none is made.
+  const fresh = setup({ setup: "needed" });
+  expect((await fresh.call<{ saved: boolean }>("/language", "PUT", { lang: "ar" })).body).toEqual({ saved: false });
+  expect(existsSync(join(dirname(fresh.ws.prefs), "setup.json"))).toBe(false);
+});
+
 test("status never waits on Task Scheduler", async () => {
   const { call } = setup({}, { taskState: () => new Promise(() => {}) });
   const started = Date.now();

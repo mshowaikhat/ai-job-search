@@ -34,7 +34,7 @@ import { install, remove, status as taskStatus, taskSpec } from "./schedule.ts";
 import { scrapeEntries, shareFound } from "./seen.ts";
 import { rankedEntries } from "./scoring/shared.ts";
 import { taskRunner, type AnyTask } from "./tasks.ts";
-import { setupState, type SetupState } from "./setup_marker.ts";
+import { markerPath, saveLanguage, setupState, type SetupState } from "./setup_marker.ts";
 import { applyChange, BadChange, parseChange, settingsView, updateApp, type SettingsView, type UpdateRun } from "./settings.ts";
 import { listModelsLive, type ModelOption } from "../scripts/models.ts";
 import { autoScoring, LANGS, takeRanked, type FailReason, type JobState, type Lang, type ScoringProblem } from "./scoring/score.ts";
@@ -1125,6 +1125,14 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     if (change.schedule && !(before?.ok && sameTask(before.prefs.schedule, saved.schedule))) applySchedule();
     const effect = before?.ok && change.filters ? effectOfSave(db(), before.prefs, saved, listRules(db())) : null;
     return c.json<SettingsSaved>({ ...settingsView(saved, deps.installed()), effect });
+  });
+
+  // Body: { lang }. The language chosen in Settings, saved where /setup keeps it so the launcher and the scheduled
+  // check use it too. `saved` is false before setup has finished: the page keeps the choice on its own until then.
+  app.put("/language", async (c) => {
+    const lang = ((await body(c)) as { lang?: unknown } | null)?.lang;
+    if (lang !== "en" && lang !== "ar") throw new Refused("bad_request", "lang must be en or ar", 400);
+    return c.json({ saved: saveLanguage(markerPath(ws), lang) });
   });
 
   // The models a scoring runtime offers, listed live from its CLI.

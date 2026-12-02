@@ -208,6 +208,11 @@ export function getSettings(): Promise<SettingsView> {
 }
 
 // Saves at once. A change to what jobs the user wants answers with what it did to the jobs listed now.
+// The page's language, saved for the launcher and the scheduled check as well as this browser.
+export function saveLanguage(lang: "en" | "ar"): Promise<{ saved: boolean }> {
+  return call<{ saved: boolean }>("/language", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang }) });
+}
+
 export function saveSettings(change: SettingsChange): Promise<SettingsSaved> {
   return call<SettingsSaved>("/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change) });
 }
