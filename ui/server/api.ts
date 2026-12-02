@@ -20,7 +20,7 @@ import { nextStep, type DiscoverStart, type Discovery } from "./discover/discove
 import { activityOf, foundBy, type Activity, type Ending, type Stage } from "./activity.ts";
 import { followedViews, type FollowedView } from "./health.ts";
 import { heldBack } from "./held.ts";
-import { liveProposer, NUDGE_AFTER, parseMatch, parsePhrase, RULE_STATES, STRENGTHS, type Proposer, type Rule, type RuleMatch, type RuleState, type Strength } from "./less.ts";
+import { liveProposer, NUDGE_AFTER, parseMatch, parsePhrase, RULE_STATES, type Proposer, type Rule, type RuleMatch, type RuleState } from "./less.ts";
 import { runPowerShell } from "./powershell.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import { DAY_OVERRIDES, refreshSource, type DaysOverride, type RunReport } from "./refresh.ts";
@@ -315,7 +315,7 @@ function trackerNote(sent: unknown): TrackerNote {
   throw new Refused("bad_request", 'send "note": { kind: "note", text } | { kind: "followed_up" } | { kind: "interview", on: "YYYY-MM-DD" }', 400);
 }
 
-const RULE_CHANGE_KEYS = ["phrase", "match", "state", "enabled", "strength"];
+const RULE_CHANGE_KEYS = ["phrase", "match", "state", "enabled"];
 
 // A rule change from a request body, every field checked; unknown fields are refused.
 function ruleChange(sent: unknown): RuleChange {
@@ -342,10 +342,6 @@ function ruleChange(sent: unknown): RuleChange {
   if ("enabled" in v) {
     if (typeof v.enabled !== "boolean") throw bad("enabled must be true or false");
     change.enabled = v.enabled;
-  }
-  if ("strength" in v) {
-    if (!(STRENGTHS as readonly unknown[]).includes(v.strength)) throw bad(`strength must be one of ${STRENGTHS.join(", ")}`);
-    change.strength = v.strength as Strength;
   }
   return change;
 }
@@ -1008,8 +1004,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.json<JobOptions>(jobOptions(db(), prefs(), listRules(db()), inInbox(c.req.param("id")), offer as Offer | undefined));
   });
 
-  // Body: any of { phrase, match, state: "proposed" | "approved" | "rejected", enabled, strength: "low" | "medium" | "high" }.
-  // Approve, edit, delete (reject), switch on or off, in one change or several. Every stored score is recomputed.
+  // Body: any of { phrase, match, state: "proposed" | "approved" | "rejected", enabled }.
+  // Approve, edit, delete (reject), switch on or off, in one change or several.
   app.patch("/rules/:id", async (c) => {
     const change = ruleChange(await body(c));
     const rule = updateRule(db(), Number(c.req.param("id")), change);

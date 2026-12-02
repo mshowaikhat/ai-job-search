@@ -67,7 +67,7 @@ export function withChange(prefs: Preferences, rules: readonly Rule[], apply: Ap
 }
 
 const draftRule = (id: number, match: RuleMatch): Rule => ({
-  id, phrase: "", match, source: { jobIds: [], reasons: [] }, state: "approved", enabled: true, strength: "medium", createdAt: "", updatedAt: "",
+  id, phrase: "", match, source: { jobIds: [], reasons: [] }, state: "approved", enabled: true, createdAt: "", updatedAt: "",
 });
 
 // A rule with how many of the jobs listed now it covers: the jobs it sets aside while in use (they come back when it

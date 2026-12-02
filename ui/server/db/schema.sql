@@ -125,11 +125,9 @@ CREATE INDEX IF NOT EXISTS status_history_job ON status_history(job_id);
 -- The first draft of rules, which no code ever wrote; less_rules replaces it.
 DROP TABLE IF EXISTS rules;
 
--- "Less of this" rules (ui/server/less.ts). The AI proposes a rule from the
--- user's skips; the user approves, edits or rejects it. An approved, enabled
--- rule lowers the score of every job its match covers, by its strength; it
--- never hides one. match is a JSON object of field to terms; reasons is the
--- JSON list of skip reasons it came from.
+-- The rules that set jobs aside (ui/server/less.ts). The user makes one from a job, or approves one the AI proposed
+-- from the jobs they removed. A rule in use (approved and enabled) sets aside every job its match covers; it deletes
+-- none. match is a JSON object of field to terms; reasons is the JSON list of skip reasons it came from.
 CREATE TABLE IF NOT EXISTS less_rules (
   id INTEGER PRIMARY KEY,
   phrase TEXT NOT NULL CHECK (length(trim(phrase)) > 0),
@@ -137,7 +135,6 @@ CREATE TABLE IF NOT EXISTS less_rules (
   reasons TEXT NOT NULL CHECK (json_valid(reasons)),
   state TEXT NOT NULL CHECK (state IN ('proposed', 'approved', 'rejected')),
   enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
-  strength TEXT NOT NULL CHECK (strength IN ('low', 'medium', 'high')),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -265,9 +262,8 @@ CREATE TABLE IF NOT EXISTS score_runs (
   CHECK ((outcome IS 'error') = (error IS NOT NULL))
 );
 
--- A job's latest AI score. ai_score is the AI's; score is after approved
--- "Less of this" rules, which can only lower it. The summary is jobs.summary,
--- written in summary_lang. reasons and gaps are JSON lists of plain text.
+-- A job's latest AI score. score holds the same number as ai_score (band is generated from it). The summary is
+-- jobs.summary, written in summary_lang. reasons and gaps are JSON lists of plain text.
 CREATE TABLE IF NOT EXISTS job_scores (
   job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
   run_id INTEGER NOT NULL REFERENCES score_runs(id),

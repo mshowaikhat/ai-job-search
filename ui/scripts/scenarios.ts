@@ -241,8 +241,8 @@ const UNREVIEWED = SKIPS.slice(0, 6).map((s) => ({ ...s, reviewed: false }));
 // Two to review, two in use (one switched off), one turned down.
 const RULES: FixtureRule[] = [
   { phrase: said("Fewer jobs at Example Co", "وظائف أقل لدى Example Co"), match: { company: ["Example Co"] }, state: "rejected" },
-  { phrase: said("Fewer marketing roles", "وظائف تسويق أقل"), match: { title: ["marketing", "تسويق"] }, state: "approved", enabled: false, strength: "low" },
-  { phrase: said("Fewer senior manager roles", "مناصب إدارية عليا أقل"), match: { title: ["manager", "head of", "مدير"] }, state: "approved", strength: "medium" },
+  { phrase: said("Fewer marketing roles", "وظائف تسويق أقل"), match: { title: ["marketing", "تسويق"] }, state: "approved", enabled: false },
+  { phrase: said("Fewer senior manager roles", "مناصب إدارية عليا أقل"), match: { title: ["manager", "head of", "مدير"] }, state: "approved" },
   { phrase: said("Fewer sales roles", "وظائف مبيعات أقل"), match: { title: ["sales", "مبيعات"] }, state: "proposed" },
   { phrase: said("Fewer roles in Jeddah", "وظائف أقل في جدة"), match: { location: ["Jeddah", "جدة"] }, state: "proposed" },
 ];
@@ -257,7 +257,6 @@ const RULES_LARGE: FixtureRule[] = Array.from({ length: 18 }, (_, i): FixtureRul
   match: [{ title: ["manager", "head of"] }, { location: ["Jeddah", "جدة"] }, { title: ["sales", "analyst"] }][i % 3]!,
   state: i < 6 ? "rejected" : i < 12 ? "approved" : "proposed",
   enabled: i % 4 !== 0,
-  strength: (["low", "medium", "high"] as const)[i % 3],
 }));
 
 export const SCENARIO_FIXTURES: Record<Scenario, FixtureOptions> = {

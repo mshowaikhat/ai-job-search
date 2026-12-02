@@ -12,7 +12,7 @@ import type { SetAside, SilentMerge, TextState } from "../../server/db/index.ts"
 import type { Ending, HistoryEntry, Stage, TrackerStatus } from "../../server/tracker.ts";
 import type { Filters, SettingsChange } from "../../server/settings.ts";
 import type { Runtime } from "../../server/scoring/runtimes.ts";
-import type { MatchField, Rule, RuleMatch, RuleState, Strength } from "../../server/less.ts";
+import type { MatchField, Rule, RuleMatch, RuleState } from "../../server/less.ts";
 import type { ProposeOutcome } from "../../server/run.ts";
 import type { Lang } from "./format.ts";
 
@@ -23,7 +23,7 @@ export type {
 export type { Filters, ModelList, ModelOption, Runtime, SettingsChange, SettingsSaved, SettingsView, UpdateRun };
 export type { Apply, Effect, GroupCounts, JobOptions, MatchField, Offer, Option, PreferencesView, RuleMatch, RuleView, What };
 export type { Ending, HistoryEntry, Stage, TrackChange, Tracked, TrackedDetail, TrackerNote, TrackerStatus };
-export type { ProposeOutcome, Rule, Strength };
+export type { ProposeOutcome, Rule };
 
 export class ApiError extends Error {
   constructor(readonly code: ApiErrorCode | "offline", message: string) {
@@ -134,8 +134,8 @@ export function startRefresh(company?: string, days?: 7 | 14 | 30): Promise<Refr
   return post<RefreshRun>("/refresh", { company, lang: uiLang(), days });
 }
 
-// Background work (a translation, a company search): started here, followed through the "task" events, which land in
-// this list.
+// Background work (a translation, a company search), followed through the "task" events, which land in this list.
+// Screens start and read it through lib/tasks.ts.
 export const TASKS_KEY = ["tasks"] as const;
 
 export function getTasks(): Promise<Task[]> {
@@ -145,6 +145,9 @@ export function getTasks(): Promise<Task[]> {
 export function startTask(start: TaskStart): Promise<Task> {
   return post<Task>("/tasks", start);
 }
+
+// A task this run of the server, told apart from the same id after a restart.
+export const tagOf = (task: Task) => `${task.id}:${task.startedAt}`;
 
 // A posting in the page's language: the "translate" task for one job.
 export const translateTask = (id: string, lang: Lang): TaskStart => ({ kind: "translate", id, lang });
@@ -246,7 +249,7 @@ export function addRule(match: RuleMatch, jobId?: string): Promise<Rule> {
 }
 
 // `rejected` deletes a rule; Undo sends back the state it had.
-export type RuleChange = Partial<Pick<Rule, "phrase" | "match" | "enabled" | "strength">> & { state?: RuleState };
+export type RuleChange = Partial<Pick<Rule, "phrase" | "match" | "enabled">> & { state?: RuleState };
 
 export function changeRule(id: number, change: RuleChange): Promise<Rule> {
   return call<Rule>(`/rules/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change) });

@@ -2,7 +2,6 @@
 // AI proposed from the jobs they removed. Matching a rule to a job is plain code, so a rule's effect is the same on
 // every job, free to recompute whenever the user changes it, and countable before it is applied. A job a rule covers
 // is set aside with that rule as its reason; nothing is deleted, and switching the rule off brings the job back.
-// (A rule also still lowers a stored score by its strength, as it did before rules could set aside.)
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,12 +9,6 @@ import type { SkipReason } from "./db/index.ts";
 import { runnerFor, type ScoringChoice } from "./scoring/runtimes.ts";
 import type { Runner } from "./scoring/score.ts";
 import { containsPhrase, places } from "./text.ts";
-
-export const STRENGTHS = ["low", "medium", "high"] as const;
-export type Strength = (typeof STRENGTHS)[number];
-// Points a matching rule takes off the AI's score. The UI shows the step, never the points (DESIGN).
-export const STRENGTH_POINTS: Record<Strength, number> = { low: 5, medium: 12, high: 25 };
-export const NEW_RULE_STRENGTH: Strength = "medium";
 
 export const RULE_STATES = ["proposed", "approved", "rejected"] as const;
 export type RuleState = (typeof RULE_STATES)[number];
@@ -38,7 +31,6 @@ export interface Rule {
   source: { jobIds: string[]; reasons: SkipReason[] };
   state: RuleState;
   enabled: boolean;
-  strength: Strength;
   createdAt: string;
   updatedAt: string;
 }
@@ -80,21 +72,6 @@ export function setAsideBy(rules: readonly Rule[], job: Matchable): RuleHit | nu
   }
   return null;
 }
-
-export interface RulePenalty {
-  ruleId: number;
-  points: number;
-}
-
-// The rules in use that match the job.
-export const penalties = (rules: readonly Rule[], job: Matchable): RulePenalty[] =>
-  rules
-    .filter((r) => inUse(r) && matches(r.match, job))
-    .map((r) => ({ ruleId: r.id, points: STRENGTH_POINTS[r.strength] }));
-
-// Rules only lower a score: a negative penalty counts as zero, and the score never drops below 0.
-export const applyRules = (aiScore: number, list: readonly RulePenalty[]): number =>
-  Math.max(0, aiScore - list.reduce((sum, p) => sum + Math.max(0, p.points), 0));
 
 const MAX_PHRASE = 120;
 const MAX_TERM = 80;

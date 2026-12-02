@@ -19,8 +19,8 @@ import type { SeenPosting } from "../suggest.ts";
 import type { Runtime } from "../scoring/runtimes.ts";
 import { fitOf, type Band, type FailReason, type Fit, type Lang, type Usage, type Verdict, type Verdicts } from "../scoring/score.ts";
 import {
-  applyRules, NEW_RULE_STRENGTH, penalties, setAsideBy, type MatchField, type Proposal, type Rule, type RuleHit, type RuleMatch, type RuleState,
-  type SkipEvidence, type Strength,
+  setAsideBy, type MatchField, type Proposal, type Rule, type RuleHit, type RuleMatch, type RuleState,
+  type SkipEvidence,
 } from "../less.ts";
 
 const SCHEMA_VERSION = 1;
@@ -66,6 +66,7 @@ export function open(path: string, repo = REPO_ROOT): Store {
   }
   db.exec(SCHEMA);
   addColumns(db);
+  dropRuleStrength(db);
   return { db, repo };
 }
 
@@ -84,6 +85,12 @@ function addColumns(db: Database): void {
     const has = db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().some((c) => c.name === column);
     if (!has) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${declaration}`);
   }
+}
+
+// A file from when a rule lowered scores by its strength: the column goes, and every score is the AI's own again.
+function dropRuleStrength(db: Database): void {
+  if (!db.query<{ name: string }, []>("PRAGMA table_info(less_rules)").all().some((c) => c.name === "strength")) return;
+  db.exec("ALTER TABLE less_rules DROP COLUMN strength; UPDATE job_scores SET score = ai_score WHERE score <> ai_score");
 }
 
 export interface JobInput {
@@ -1129,25 +1136,22 @@ export interface NewScore {
   guard: string;
   verdicts?: Verdicts;
 }
-// score is aiScore lowered by the "Less of this" rules that apply now.
+// score is the AI's own, the same number as aiScore: a rule sets a job aside and changes no score.
 export type JobScore = Omit<NewScore, "summary" | "verdicts"> & { score: number; band: Band; runId: number; scoredAt: string; verdicts: Verdicts | null };
 
-// Writes scores, each job's summary and verdicts, all or none, each score lowered by the rules that apply now, and
-// ends each job's failed tries. Never touches a title.
+// Writes scores, each job's summary and verdicts, all or none, and ends each job's failed tries. Never touches a title.
 export function saveScores(store: Store, runId: number, scores: readonly NewScore[]): void {
   const { db } = store;
   const at = now();
   db.transaction(() => {
-    const rules = listRules(store);
     for (const s of scores) {
-      const job = getJob(store, s.jobId);
-      if (!job) throw new Error(`no job ${s.jobId}`);
+      if (!getJob(store, s.jobId)) throw new Error(`no job ${s.jobId}`);
       db.query(
         `INSERT INTO job_scores (job_id, run_id, ai_score, score, reasons, gaps, guard, summary_lang, scored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (job_id) DO UPDATE SET run_id = excluded.run_id, ai_score = excluded.ai_score, score = excluded.score,
            reasons = excluded.reasons, gaps = excluded.gaps, guard = excluded.guard, summary_lang = excluded.summary_lang,
            scored_at = excluded.scored_at`,
-      ).run(s.jobId, runId, s.aiScore, applyRules(s.aiScore, penalties(rules, job)), JSON.stringify(s.reasons), JSON.stringify(s.gaps), s.guard, s.lang, at);
+      ).run(s.jobId, runId, s.aiScore, s.aiScore, JSON.stringify(s.reasons), JSON.stringify(s.gaps), s.guard, s.lang, at);
       db.query("UPDATE jobs SET summary = coalesce(?, summary) WHERE id = ?").run(s.summary, s.jobId);
       db.query("DELETE FROM score_attempts WHERE job_id = ?").run(s.jobId);
       const v = s.verdicts;
@@ -1282,12 +1286,12 @@ export function unscoredJobs(store: Store): Job[] {
     .map(({ id }) => getJob(store, id)!);
 }
 
-// "Less of this" rules (ui/server/less.ts). Every change to a rule recomputes the stored scores in the same
-// transaction, from each job's AI score, so a score is always the AI's lowered by the rules that apply now.
+// The rules that set jobs aside (ui/server/less.ts). A rule is matched to the jobs when the lists are read, so a
+// change to one shows at once and stores nothing on a job.
 
 type RuleRow = Omit<Rule, "match" | "source" | "enabled"> & { match: string; reasons: string; enabled: number; jobIds: string };
 const RULE_SQL = `
-  SELECT r.id, r.phrase, r.match, r.reasons, r.state, r.enabled, r.strength, r.created_at AS createdAt, r.updated_at AS updatedAt,
+  SELECT r.id, r.phrase, r.match, r.reasons, r.state, r.enabled, r.created_at AS createdAt, r.updated_at AS updatedAt,
     (SELECT json_group_array(s.job_id) FROM (SELECT job_id FROM less_rule_sources WHERE rule_id = r.id ORDER BY job_id) s) AS jobIds
   FROM less_rules r`;
 const ruleOf = ({ match, reasons, enabled, jobIds, ...row }: RuleRow): Rule => ({
@@ -1317,20 +1321,18 @@ export type RuleChange = {
   match?: RuleMatch;
   state?: RuleState;
   enabled?: boolean;
-  strength?: Strength;
 };
 
-// Applies the change and recomputes every stored score. Null when there is no such rule.
+// Applies the change. Null when there is no such rule.
 export function updateRule(store: Store, id: number, change: RuleChange): Rule | null {
   const { db } = store;
   return db.transaction(() => {
     const rule = getRule(store, id);
     if (!rule) return null;
     const next = { ...rule, ...change };
-    db.query("UPDATE less_rules SET phrase = ?, match = ?, state = ?, enabled = ?, strength = ?, updated_at = ? WHERE id = ?").run(
-      next.phrase, JSON.stringify(next.match), next.state, next.enabled ? 1 : 0, next.strength, now(), id,
+    db.query("UPDATE less_rules SET phrase = ?, match = ?, state = ?, enabled = ?, updated_at = ? WHERE id = ?").run(
+      next.phrase, JSON.stringify(next.match), next.state, next.enabled ? 1 : 0, now(), id,
     );
-    reapplyRules(store);
     return getRule(store, id);
   })();
 }
@@ -1345,11 +1347,10 @@ export function addRule(store: Store, match: RuleMatch, phrase: string, jobId: s
     if (same) return updateRule(store, same.id, { state: "approved", enabled: true })!;
     const at = now();
     const id = Number(
-      db.query("INSERT INTO less_rules (phrase, match, reasons, state, enabled, strength, created_at, updated_at) VALUES (?, ?, '[]', 'approved', 1, ?, ?, ?)")
-        .run(phrase, JSON.stringify(match), NEW_RULE_STRENGTH, at, at).lastInsertRowid,
+      db.query("INSERT INTO less_rules (phrase, match, reasons, state, enabled, created_at, updated_at) VALUES (?, ?, '[]', 'approved', 1, ?, ?)")
+        .run(phrase, JSON.stringify(match), at, at).lastInsertRowid,
     );
     if (jobId !== null && getJob(store, jobId)) db.query("INSERT INTO less_rule_sources (rule_id, job_id) VALUES (?, ?)").run(id, jobId);
-    reapplyRules(store);
     return getRule(store, id)!;
   })();
 }
@@ -1361,8 +1362,8 @@ export function addProposals(store: Store, proposals: readonly Proposal[], revie
     const at = now();
     const ids = proposals.map((p) => {
       const id = Number(
-        db.query("INSERT INTO less_rules (phrase, match, reasons, state, enabled, strength, created_at, updated_at) VALUES (?, ?, ?, 'proposed', 1, ?, ?, ?)")
-          .run(p.phrase, JSON.stringify(p.match), JSON.stringify(p.reasons), NEW_RULE_STRENGTH, at, at).lastInsertRowid,
+        db.query("INSERT INTO less_rules (phrase, match, reasons, state, enabled, created_at, updated_at) VALUES (?, ?, ?, 'proposed', 1, ?, ?)")
+          .run(p.phrase, JSON.stringify(p.match), JSON.stringify(p.reasons), at, at).lastInsertRowid,
       );
       for (const jobId of p.jobIds) db.query("INSERT INTO less_rule_sources (rule_id, job_id) VALUES (?, ?)").run(id, jobId);
       return id;
@@ -1387,23 +1388,6 @@ export function unreviewedSkips(store: Store): SkipEvidence[] {
       const { title, company, location } = getJob(store, id)!;
       return { jobId: id, title, company, location, ...getSkip(store, id) };
     });
-}
-
-// Recomputes every stored score from its AI score and the rules that apply now.
-function reapplyRules(store: Store): void {
-  const rules = listRules(store);
-  type Row = { id: string; aiScore: number; score: number; title: string; company: string | null; location: string | null };
-  const rows = store.db
-    .query<Row, []>(
-      `SELECT x.job_id AS id, x.ai_score AS aiScore, x.score, j.title, c.name AS company, j.location
-       FROM job_scores x JOIN jobs j ON j.id = x.job_id LEFT JOIN companies c ON c.id = j.company_id`,
-    )
-    .all();
-  const set = store.db.query("UPDATE job_scores SET score = ? WHERE job_id = ?");
-  for (const row of rows) {
-    const score = applyRules(row.aiScore, penalties(rules, row));
-    if (score !== row.score) set.run(score, row.id);
-  }
 }
 
 // On-demand translations (ui/server/translate.ts), one per job and UI language. A stored translation is served only

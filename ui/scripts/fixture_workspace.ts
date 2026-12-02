@@ -10,7 +10,7 @@ import {
   addLikelyPairs, addProposals, finishRun, finishScoreRun, markSeen, open, putStatus, saveScores, scoringQueue, setCompanySource, setInboxMark, skip, startRun, startScoreRun,
   updateRule, upsertJob, type JobInput, type NewScore, type SkipReason, type Store,
 } from "../server/db/index.ts";
-import { matches, type RuleMatch, type RuleState, type Strength } from "../server/less.ts";
+import { matches, type RuleMatch, type RuleState } from "../server/less.ts";
 import type { ScoringChoice } from "../server/scoring/runtimes.ts";
 import { tallyOf, type Lang } from "../server/scoring/score.ts";
 import type { Method } from "../server/discover/ats.ts";
@@ -105,7 +105,7 @@ export type FixtureOptions = {
 // A job the user skipped, with why. `reviewed` skips were already turned into proposals; the rest count toward the nudge.
 export type FixtureSkip = { title: string; company: string; location: string; reasons: [SkipReason, ...SkipReason[]]; reviewed?: boolean };
 // A rule in the language the user reads. Its source line is every fixture skip its match covers, as a real proposal's is.
-export type FixtureRule = { phrase: Said; match: RuleMatch; state: RuleState; enabled?: boolean; strength?: Strength };
+export type FixtureRule = { phrase: Said; match: RuleMatch; state: RuleState; enabled?: boolean };
 
 // Words scoring writes, in each language a run can ask for.
 export type Said = Record<Lang, string>;
@@ -184,7 +184,7 @@ function addRules(store: Store, skips: readonly FixtureSkip[], rules: readonly F
     const reasons = [...new Set(sources.flatMap((j) => j.reasons))].sort();
     const [rule] = addProposals(store, [{ phrase: r.phrase[lang], match: r.match, reasons, jobIds: sources.map((j) => j.id) }], []);
     const state = r.state === "proposed" ? {} : { state: r.state };
-    updateRule(store, rule!.id, { ...state, enabled: r.enabled ?? true, strength: r.strength ?? "medium" });
+    updateRule(store, rule!.id, { ...state, enabled: r.enabled ?? true });
   }
   addProposals(store, [], skipped.filter((j) => j.reviewed).map((j) => j.id));
 }

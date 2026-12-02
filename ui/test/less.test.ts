@@ -1,7 +1,9 @@
-// The rules that set jobs aside: how they match, what they do to the Inbox and to scores, how they are proposed, and
-// the API the Preferences screen uses. Every proposer here is a fake; no test calls a model.
+// The rules that set jobs aside: how they match, what they do to the Inbox, how they are proposed, and the API the
+// Preferences screen uses. Every proposer here is a fake; no test calls a model.
 import { afterEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fakeDeps, fixtureJob, fixtureWorkspace } from "../scripts/fixture_workspace.ts";
 import { createApi, type Status } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
@@ -9,9 +11,7 @@ import {
   addProposals, addRule, getFilterResult, getScore, getStatus, inboxCount, inboxGroups, listRules, open, saveScores, scoringQueue, setStatus, skip, startScoreRun,
   unreviewedSkips, updateRule, upsertJob, type JobInput, type SkipReason, type Store,
 } from "../server/db/index.ts";
-import {
-  applyRules, checkProposals, matchedBy, matches, NUDGE_AFTER, parseProposerAnswer, STRENGTH_POINTS, type Proposal, type Proposer, type Rule,
-} from "../server/less.ts";
+import { checkProposals, matchedBy, matches, NUDGE_AFTER, parseProposerAnswer, type Proposal, type Proposer, type Rule } from "../server/less.ts";
 import { proposeRules, type ProposeOutcome } from "../server/run.ts";
 import { runTask } from "./task_helper.ts";
 import type { ScoringChoice } from "../server/scoring/runtimes.ts";
@@ -37,14 +37,6 @@ const seniorRule = (store: Store, title = ["senior"]): Rule =>
 
 const scores = (store: Store, ids: string[]) => ids.map((id) => getScore(store, id)!.score);
 
-test("a rule only lowers a score, and never below 0", () => {
-  expect(applyRules(60, [{ ruleId: 1, points: -40 }])).toBe(60);
-  expect(applyRules(60, [{ ruleId: 1, points: 10 }, { ruleId: 2, points: -5 }])).toBe(50);
-  expect(applyRules(20, [{ ruleId: 1, points: 50 }])).toBe(0);
-  expect(STRENGTH_POINTS.low).toBeLessThan(STRENGTH_POINTS.medium);
-  expect(STRENGTH_POINTS.medium).toBeLessThan(STRENGTH_POINTS.high);
-});
-
 test("a match needs every field it names, and any one term of each, in any letter case", () => {
   const riyadhSenior = { title: "Senior Data Manager", company: "Example Co", location: "Riyadh" };
   expect(matches({ title: ["SENIOR"] }, riyadhSenior)).toBe(true);
@@ -55,13 +47,13 @@ test("a match needs every field it names, and any one term of each, in any lette
 });
 
 // The owner's hands-on test (2026-12-02) turned "Less of this" into filtering: a rule in use sets its jobs aside.
-test("a rule in use sets its jobs aside with the rule as the reason, deletes nothing, and gives them back when it is switched off", () => {
+test("a rule in use sets its jobs aside with the rule as the reason, changes no score, deletes nothing, and gives them back when it is switched off", () => {
   const { store, ids } = scoredStore(70);
   expect(inboxCount(store)).toBe(3);
   const rule = seniorRule(store);
-  updateRule(store, rule.id, { state: "approved", strength: "high" });
+  updateRule(store, rule.id, { state: "approved" });
 
-  expect(scores(store, ids)).toEqual([70 - STRENGTH_POINTS.high, 70, 70 - STRENGTH_POINTS.high]);
+  expect(scores(store, ids)).toEqual([70, 70, 70]);
   expect(inboxCount(store)).toBe(1);
   const groups = inboxGroups(store);
   expect(groups.main.map((j) => j.id)).toEqual([ids[1]!]);
@@ -80,16 +72,16 @@ test("a rule in use sets its jobs aside with the rule as the reason, deletes not
   expect(inboxCount(store)).toBe(3);
 });
 
-test("a job found after the rule was made is set aside and scored lower too, and is never queued for a score", () => {
+test("a job found after the rule was made is set aside too, keeps the AI's score, and is never queued for a score", () => {
   const { store } = scoredStore(70);
-  updateRule(store, seniorRule(store).id, { state: "approved", strength: "low" });
+  updateRule(store, seniorRule(store).id, { state: "approved" });
   const id = upsertJob(store, job("Senior Analyst")).id;
   const waiting = upsertJob(store, { ...job("Senior Engineer"), description: "x".repeat(500) }).id;
   expect(scoringQueue(store).map((j) => j.id)).not.toContain(waiting);
   saveScores(store, startScoreRun(store, { runtime: "claude", model: "fake", effort: null, lang: "en", jobs: 1 }), [
     { jobId: id, aiScore: 80, reasons: ["fits"], gaps: [], summary: "A role.", lang: "en", guard: "clean" },
   ]);
-  expect(getScore(store, id)).toMatchObject({ aiScore: 80, score: 80 - STRENGTH_POINTS.low });
+  expect(getScore(store, id)).toMatchObject({ aiScore: 80, score: 80 });
   expect(inboxCount(store)).toBe(1);
   expect(inboxGroups(store).setAside.map((j) => j.id)).toContain(id);
 });
@@ -116,56 +108,75 @@ test("a rule the user makes from a job is in use at once, and making it again do
   expect(inboxCount(store)).toBe(2);
 });
 
+const asideIds = (store: Store) => inboxGroups(store).setAside.map((j) => j.id).sort();
+
 test("a proposed, rejected or switched-off rule changes nothing", () => {
   const { store, ids } = scoredStore(70);
   const rule = seniorRule(store);
-  expect(scores(store, ids)).toEqual([70, 70, 70]);
+  expect(asideIds(store)).toEqual([]);
 
-  updateRule(store, rule.id, { strength: "high", enabled: true });
-  expect(scores(store, ids)).toEqual([70, 70, 70]);
+  updateRule(store, rule.id, { enabled: true });
+  expect(asideIds(store)).toEqual([]);
 
   updateRule(store, rule.id, { state: "rejected" });
-  expect(scores(store, ids)).toEqual([70, 70, 70]);
+  expect(asideIds(store)).toEqual([]);
 
   updateRule(store, rule.id, { state: "approved" });
-  expect(scores(store, ids)).toEqual([45, 70, 45]);
+  expect(asideIds(store)).toEqual([ids[0]!, ids[2]!].sort());
   updateRule(store, rule.id, { enabled: false });
-  expect(scores(store, ids)).toEqual([70, 70, 70]);
+  expect(asideIds(store)).toEqual([]);
   updateRule(store, rule.id, { enabled: true, state: "rejected" });
-  expect(scores(store, ids)).toEqual([70, 70, 70]);
+  expect(asideIds(store)).toEqual([]);
 });
 
-test("no change to any rule ever raises a score above the AI's", () => {
+test("no change to any rule changes a score", () => {
   const { store, ids } = scoredStore(40);
   const a = seniorRule(store);
   const b = seniorRule(store, ["data"]);
   const steps: [Rule, Parameters<typeof updateRule>[2]][] = [
-    [a, { state: "approved" }], [b, { state: "approved", strength: "high" }], [a, { strength: "high" }],
-    [a, { match: { location: ["jeddah"] } }], [b, { enabled: false }], [a, { phrase: "Fewer roles in Jeddah", strength: "low" }],
-    [b, { enabled: true }], [a, { state: "rejected" }], [b, { state: "rejected" }],
+    [a, { state: "approved" }], [b, { state: "approved" }], [a, { match: { location: ["jeddah"] } }], [b, { enabled: false }],
+    [a, { phrase: "Fewer roles in Jeddah" }], [b, { enabled: true }], [a, { state: "rejected" }], [b, { state: "rejected" }],
   ];
   for (const [rule, change] of steps) {
     updateRule(store, rule.id, change);
-    for (const id of ids) {
-      const s = getScore(store, id)!;
-      expect(s.score).toBeLessThanOrEqual(s.aiScore);
-      expect(s.score).toBeGreaterThanOrEqual(0);
-    }
+    expect(scores(store, ids)).toEqual([40, 40, 40]);
   }
-  expect(scores(store, ids)).toEqual([40, 40, 40]);
-  // The store itself refuses a score above the AI's.
-  expect(() => store.db.query("UPDATE job_scores SET score = ai_score + 1 WHERE job_id = ?").run(ids[0]!)).toThrow();
 });
 
 test("editing a rule's match moves its effect to the jobs the new match covers", () => {
   const { store, ids } = scoredStore(70);
   const rule = seniorRule(store);
-  updateRule(store, rule.id, { state: "approved", strength: "medium" });
-  expect(scores(store, ids)).toEqual([58, 70, 58]);
+  updateRule(store, rule.id, { state: "approved" });
+  expect(asideIds(store)).toEqual([ids[0]!, ids[2]!].sort());
   const edited = updateRule(store, rule.id, { phrase: "Fewer roles in Jeddah", match: { location: ["jeddah"] } })!;
-  expect(edited).toMatchObject({ phrase: "Fewer roles in Jeddah", match: { location: ["jeddah"] }, state: "approved", strength: "medium" });
-  expect(scores(store, ids)).toEqual([70, 70, 58]);
+  expect(edited).toMatchObject({ phrase: "Fewer roles in Jeddah", match: { location: ["jeddah"] }, state: "approved" });
+  expect(asideIds(store)).toEqual([ids[2]!]);
   expect(updateRule(store, 999, { state: "approved" })).toBeNull();
+});
+
+// Rules used to lower a score by a strength. A file from then loses the column and gets the AI's scores back.
+test("a database from when rules lowered scores opens with the AI's own scores and no strength", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ksa-rules-"));
+  const path = join(dir, "jobs.db");
+  try {
+    const old = open(path);
+    const { id } = upsertJob(old, job("Senior Data Manager"));
+    saveScores(old, startScoreRun(old, { runtime: "claude", model: "fake", effort: null, lang: "en", jobs: 1 }), [
+      { jobId: id, aiScore: 70, reasons: ["fits"], gaps: [], summary: "A role.", lang: "en", guard: "clean" },
+    ]);
+    old.db.exec("ALTER TABLE less_rules ADD COLUMN strength TEXT NOT NULL DEFAULT 'medium' CHECK (strength IN ('low', 'medium', 'high'))");
+    old.db.exec("INSERT INTO less_rules (phrase, match, reasons, state, enabled, strength, created_at, updated_at) VALUES ('Fewer senior roles', '{\"title\":[\"senior\"]}', '[]', 'approved', 1, 'high', '2026-12-01', '2026-12-01')");
+    old.db.query("UPDATE job_scores SET score = 45 WHERE job_id = ?").run(id);
+    old.db.close();
+
+    const store = open(path);
+    expect(getScore(store, id)).toMatchObject({ aiScore: 70, score: 70 });
+    expect(listRules(store).map((r) => [r.phrase, r.state, r.enabled, "strength" in r])).toEqual([["Fewer senior roles", "approved", true, false]]);
+    expect(addRule(store, { location: ["Jeddah"] }, "Fewer jobs in Jeddah", null).state).toBe("approved");
+    store.db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // Five skipped jobs: three senior roles skipped for seniority, two in Jeddah skipped for location.
@@ -221,9 +232,9 @@ test("proposing turns unreviewed skips into proposed rules, with a true source l
     "proposal 3: its match covers none of the skips",
     "proposal 4: not an object",
   ]);
-  expect(ok.proposed.map((r) => [r.phrase, r.state, r.enabled, r.strength, r.source.reasons, r.source.jobIds.length])).toEqual([
-    ["Fewer senior roles", "proposed", true, "medium", ["seniority"], 3],
-    ["Fewer roles in Jeddah", "proposed", true, "medium", ["location"], 2],
+  expect(ok.proposed.map((r) => [r.phrase, r.state, r.enabled, r.source.reasons, r.source.jobIds.length])).toEqual([
+    ["Fewer senior roles", "proposed", true, ["seniority"], 3],
+    ["Fewer roles in Jeddah", "proposed", true, ["location"], 2],
   ]);
   expect(unreviewedSkips(store)).toEqual([]);
 
@@ -305,7 +316,7 @@ test("status says the nudge is due from five unreviewed skips, and proposing cle
   expect((await call<Status>("GET", "/status")).body.lessOfThis).toEqual({ unreviewedSkips: 0, nudge: false, proposed: 1 });
 });
 
-test("the rules API lists, approves, edits, switches, sets strength and rejects, and refuses bad changes", async () => {
+test("the rules API lists, approves, edits, switches and rejects, and refuses bad changes", async () => {
   const { ws, call, propose } = api(async () => [], null);
   expect((await propose()).body).toEqual({ outcome: "not_chosen" });
 
@@ -315,18 +326,17 @@ test("the rules API lists, approves, edits, switches, sets strength and rejects,
   const path = `/rules/${rule!.id}`;
 
   expect((await call<Rule[]>("GET", "/rules")).body.map((r) => r.phrase)).toEqual(["Fewer analyst roles"]);
-  expect((await call<Rule>("PATCH", path, { state: "approved" })).body).toMatchObject({ state: "approved", enabled: true, strength: "medium" });
+  expect((await call<Rule>("PATCH", path, { state: "approved" })).body).toMatchObject({ state: "approved", enabled: true });
   expect((await call<Rule>("PATCH", path, { phrase: "  Fewer data roles ", match: { title: ["data"] } })).body).toMatchObject({ phrase: "Fewer data roles", match: { title: ["data"] } });
   expect((await call<Rule>("PATCH", path, { enabled: false })).body.enabled).toBe(false);
-  expect((await call<Rule>("PATCH", path, { strength: "high" })).body.strength).toBe("high");
   expect((await call<Rule>("PATCH", path, { state: "rejected" })).body.state).toBe("rejected");
 
-  for (const bad of [{}, { state: "gone" }, { strength: 3 }, { enabled: "yes" }, { phrase: " " }, { match: {} }, { match: { salary: ["low"] } }, { points: 10 }]) {
+  for (const bad of [{}, { state: "gone" }, { strength: "high" }, { enabled: "yes" }, { phrase: " " }, { match: {} }, { match: { salary: ["low"] } }, { points: 10 }]) {
     const res = await call<{ code: string }>("PATCH", path, bad);
     expect([JSON.stringify(bad), res.status, res.body.code]).toEqual([JSON.stringify(bad), 400, "bad_request"]);
   }
   expect((await call<{ code: string }>("PATCH", "/rules/999", { state: "approved" })).status).toBe(404);
-  expect((await call<Rule[]>("GET", "/rules")).body[0]).toMatchObject({ phrase: "Fewer data roles", state: "rejected", enabled: false, strength: "high" });
+  expect((await call<Rule[]>("GET", "/rules")).body[0]).toMatchObject({ phrase: "Fewer data roles", state: "rejected", enabled: false });
 });
 
 test("a second propose request while one runs joins it, so the AI runs once", async () => {
