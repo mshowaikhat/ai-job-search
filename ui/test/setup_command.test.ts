@@ -5,6 +5,7 @@ import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parsePreferences, PREFERENCES_PATH } from "../server/prefs.ts";
+import { MESSAGES } from "../src/messages/index.ts";
 import { parseAnswers, preferencesFrom } from "../scripts/setup_apply.ts";
 import { NOT_ASKED, QUESTIONS, QUESTION_IDS } from "../scripts/setup_questions.ts";
 
@@ -94,4 +95,29 @@ test("every bun script setup runs exists", () => {
   const files = [...SETUP.matchAll(/bun (scripts\/[\w-]+\.ts)/g)].map((m) => m[1]!);
   expect(files).toContain("scripts/setup_apply.ts");
   for (const file of files) expect(existsSync(join(UI, file))).toBe(true);
+});
+
+test("setup calls the app's screens and buttons what the app calls them", () => {
+  const { en, ar } = MESSAGES;
+  for (const key of ["nav.inbox", "nav.tracker", "nav.companies", "nav.preferences", "nav.settings", "find.action", "settings.update.action"] as const) {
+    expect(SETUP).toContain(`**${en[key]}**`);
+    expect(SETUP).toContain(ar[key]);
+  }
+  // Names the app had before, which a user would look for and not find.
+  expect(SETUP).not.toMatch(/Check now|Update button/);
+});
+
+test("a chat after setup knows the app, how to open it and where the real profile is, in both runtimes", () => {
+  const repo = join(UI, "..");
+  const RULE = ".claude/rules/job-search-app.md";
+  const rule = readFileSync(join(repo, RULE), "utf8");
+  // Setup tells a user without a shortcut to ask the AI to open Job Search; this is what that later chat reads.
+  const launcher = /-File (ui\/scripts\/[\w.]+)/.exec(rule)![1]!;
+  expect(existsSync(join(repo, launcher))).toBe(true);
+  expect(rule).toContain(MESSAGES.en["find.action"]);
+  const overlay = JSON.parse(readFileSync(join(UI, "scripts", "profile_overlay.json"), "utf8")) as { root: string };
+  expect(rule).toContain(`${overlay.root}/CLAUDE.md`);
+  const opencode = JSON.parse(readFileSync(join(repo, "opencode.json"), "utf8")) as { instructions: string[] };
+  expect(opencode.instructions).toContain(RULE);
+  expect(opencode.instructions).toContain(`${overlay.root}/CLAUDE.md`);
 });

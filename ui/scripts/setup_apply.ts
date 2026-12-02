@@ -308,7 +308,7 @@ export async function apply(
     else {
       const r = run([process.execPath, "run", ...args], UI_DIR);
       if (!r.ok) problems.push(`automatic checks: ${r.out}`);
-      else if (schedule === "off") done.push("Automatic checks are off. Check from the app whenever you like.");
+      else if (schedule === "off") done.push("Automatic checks are off. Press Find new jobs in the app whenever you like.");
       else done.push(`Automatic checks: ${words}. ${r.out.split("\n").find((l) => l.includes("next run"))?.trim() ?? ""}`.trim());
     }
   }
