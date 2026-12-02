@@ -142,6 +142,10 @@ const PREFERENCES_STATES: Record<string, Def> = {
     steps: () => [click('[data-row="workModes"] .choice[data-value="hybrid"]'), mark("workModes", "saved"), click('[data-row="workModes"] .choice[data-value="onsite"]'), waitFor("document.querySelector('[data-row=workModes] [role=alert]')")],
   },
   "preferences-rule-off": { kind: "prefs", fresh: true, path: "/preferences", ready: PREFS, steps: () => [click(".item[data-rule] .switch"), waitFor("document.querySelector('.toast')")] },
+  "preferences-rule-deleted": {
+    kind: "prefs", fresh: true, path: "/preferences", ready: PREFS,
+    steps: () => [click('.item[data-rule] [data-action="delete-rule"]'), waitFor("document.querySelector('.toast')&&document.querySelectorAll('.item[data-rule] .switch').length===1")],
+  },
   "preferences-suggesting": {
     kind: "prefsSuggesting", fresh: true, path: "/preferences", ready: PREFS,
     steps: () => [click('[data-action="suggest"]'), waitFor("document.querySelector('.suggest [data-busy]')")],

@@ -21,6 +21,9 @@ type Change = ReturnType<typeof useSettings>["change"];
 
 const RUNTIME_NAMES: Record<Runtime, string> = { claude: "Claude Code", opencode: "OpenCode" };
 const DEFAULT_EFFORT = "default";
+// The effort levels the runtimes name today, in words; one they add later shows under its own name.
+const EFFORT_WORDS = ["low", "medium", "high", "xhigh", "max"] as const;
+const isNamed = (effort: string): effort is (typeof EFFORT_WORDS)[number] => (EFFORT_WORDS as readonly string[]).includes(effort);
 
 export function Settings({ status }: { status: Status | null }) {
   const { t } = useLang();
@@ -284,7 +287,7 @@ function AiRow({ settings, change }: { settings: SettingsView; change: Change })
             value={model ? (saved?.effort ?? DEFAULT_EFFORT) : null}
             placeholder={t("settings.ai.effort.default")}
             disabled={!saved || switching || efforts.length === 0}
-            options={[{ value: DEFAULT_EFFORT, label: t("settings.ai.effort.default") }, ...efforts.map((e) => ({ value: e, label: e.charAt(0).toUpperCase() + e.slice(1) }))]}
+            options={[{ value: DEFAULT_EFFORT, label: t("settings.ai.effort.default") }, ...efforts.map((e) => ({ value: e, label: isNamed(e) ? t(`settings.ai.effort.${e}`) : e }))]}
             onChange={(effort) => saved && send({ ...saved, effort: effort === DEFAULT_EFFORT ? null : effort })}
           />
         </div>

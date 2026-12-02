@@ -107,6 +107,14 @@
     font-weight: 500;
   }
 
+  /* A title or a rule in the other script still lines up with the page, not with its own direction. Chromium knows
+     only the prefixed name. */
+  .for-job h2,
+  .item-words {
+    text-align: -webkit-match-parent;
+    text-align: match-parent;
+  }
+
   .for-job h2 {
     margin: 0;
     font-size: var(--text-heading);
