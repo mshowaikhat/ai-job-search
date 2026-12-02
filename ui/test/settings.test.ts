@@ -32,7 +32,7 @@ test("settings read the scoring choice, schedule, browser and filters, with noth
   expect(body.scoring).toBeNull();
   expect(body.schedule).toEqual({ cadence: "weekdays", time: "18:00", notify: true } as SettingsView["schedule"]);
   expect(body.browser).toBe("headless");
-  expect(body.filters).toEqual({ salaryMin: null, places: [], remote: true, workModes: [], employmentTypes: [], excludeTitleTerms: [], roles: [], experience: [] });
+  expect(body.filters).toEqual({ salaryMin: null, places: [], remote: true, workModes: [], employmentTypes: [], excludeTitleTerms: [], roles: [], experience: [], graduatePrograms: null, tamheer: null });
   expect(body.installed).toEqual({ claude: true, opencode: true });
 });
 
@@ -48,7 +48,7 @@ test("a change is merged into preferences.json, keeping what Settings does not s
   const { status, body } = await call<SettingsView>("/settings", "PUT", change);
   expect(status).toBe(200);
   expect(body.scoring).toEqual(change.scoring as SettingsView["scoring"]);
-  expect(body.filters).toEqual({ salaryMin: 15000, places: ["Riyadh", "Jeddah"], remote: true, workModes: [], employmentTypes: ["full_time"], excludeTitleTerms: ["intern"], roles: [], experience: [] });
+  expect(body.filters).toEqual({ salaryMin: 15000, places: ["Riyadh", "Jeddah"], remote: true, workModes: [], employmentTypes: ["full_time"], excludeTitleTerms: ["intern"], roles: [], experience: [], graduatePrograms: null, tamheer: null });
   const file = raw();
   expect(file.beginner).toBe(true);
   expect(file.linkedin).toEqual({ enabled: true });

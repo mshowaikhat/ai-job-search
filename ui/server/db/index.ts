@@ -11,7 +11,8 @@ import {
 import { applyFilters, type FilterName, type Label } from "../filters.ts";
 import { makeKey } from "./job_key.ts";
 import type { EmploymentType, Period, Preferences } from "../prefs.ts";
-import { titleGate, type Tier, type Why, type WhyCode } from "../relevance.ts";
+import { closingDate } from "../closing.ts";
+import { programOf, titleGate, type ProgramKind, type Tier, type Why, type WhyCode } from "../relevance.ts";
 import { workModeOf } from "../text.ts";
 import type { Method } from "../discover/ats.ts";
 import type { TrailStep } from "../discover/discover.ts";
@@ -77,6 +78,7 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["jobs", "description_source", "TEXT CHECK (description_source IN ('list', 'detail', 'page'))"],
   ["jobs", "description_at", "TEXT"],
   ["jobs", "work_mode", "TEXT CHECK (work_mode IN ('onsite', 'hybrid', 'remote'))"],
+  ["jobs", "closes_on", "TEXT"],
   ["merged_jobs", "kind", "TEXT NOT NULL DEFAULT 'user' CHECK (kind IN ('user', 'identical', 'places'))"],
 ];
 
@@ -447,17 +449,20 @@ export function getRelevance({ db }: Store, id: string): { tier: Tier; why: Why 
 
 // Bump when filters.ts, relevance.ts, text.ts's places or the folding of places change what they decide, so stored
 // verdicts are recomputed.
-const DERIVED_VERSION = 3;
+const DERIVED_VERSION = 4;
 
 // The preferences the stored verdicts depend on, as a hash.
 export function prefsHash(prefs: Preferences): string {
-  const { roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin } = prefs;
-  const basis = { v: DERIVED_VERSION, roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin: salaryMin ?? null };
+  const { roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin, graduatePrograms, tamheer } = prefs;
+  const basis = {
+    v: DERIVED_VERSION, roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin: salaryMin ?? null, graduatePrograms: graduatePrograms ?? null,
+    tamheer: tamheer ?? null,
+  };
   return createHash("sha256").update(JSON.stringify(basis)).digest("hex");
 }
 
-// Recomputes the hard-filter verdict, the title gate's tier and the stated work mode of `ids` (every job when left
-// out) under `prefs`.
+// Recomputes the hard-filter verdict, the title gate's tier, the stated work mode and the stated closing date of `ids`
+// (every job when left out) under `prefs`.
 export function evaluateJobs(store: Store, prefs: Preferences, ids?: readonly string[]): void {
   const { db } = store;
   const gate = titleGate(prefs);
@@ -466,6 +471,7 @@ export function evaluateJobs(store: Store, prefs: Preferences, ids?: readonly st
      ON CONFLICT (job_id) DO UPDATE SET tier = excluded.tier, why_code = excluded.why_code, why_term = excluded.why_term`,
   );
   const setMode = db.query("UPDATE jobs SET work_mode = ? WHERE id = ?");
+  const setCloses = db.query("UPDATE jobs SET closes_on = ? WHERE id = ?");
   const all = ids ?? db.query<{ id: string }, []>("SELECT id FROM jobs").all().map((r) => r.id);
   db.transaction(() => {
     for (const id of all) {
@@ -476,6 +482,7 @@ export function evaluateJobs(store: Store, prefs: Preferences, ids?: readonly st
       setTier.run(id, tier, why.code, why.term);
       const mode = workModeOf(job);
       if (mode !== job.workMode) setMode.run(mode, id);
+      setCloses.run(closingDate(job.description, job.postedAt ?? job.firstSeen), id);
     }
   })();
 }
@@ -580,6 +587,11 @@ export type TextState = "ready" | "waiting" | "not_fetched" | "gone" | "blocked"
 export type PostingText = { state: TextState; source: DescriptionSource | null; at: string | null };
 
 export interface InboxEntry extends InboxJob {
+  // The kind of programme the title names (relevance.ts programOf), or null for any other job.
+  program: ProgramKind | null;
+  // The last day to apply, YYYY-MM-DD: the date the posting text states (closing.ts), else the one the AI read from
+  // it; null when neither says.
+  closesOn: string | null;
   group: InboxGroup;
   tier: Tier;
   why: Why;
@@ -630,7 +642,7 @@ const entrySql = (description: "j.description" | "NULL", where: string, unfolded
     j.first_seen >= coalesce((SELECT max(r.started_at) FROM source_runs r WHERE r.source = j.source AND r.finished_at IS NOT NULL), '') AS fresh,
     EXISTS (SELECT 1 FROM job_seen v WHERE v.job_id = j.id) AS seen,
     x.score, x.ai_score AS aiScore, x.band, x.reasons, x.gaps,
-    sv.location AS locationVerdict, sv.language AS languageGate, sv.language_note AS languageNote, sv.deadline,
+    sv.location AS locationVerdict, sv.language AS languageGate, sv.language_note AS languageNote, sv.deadline, j.closes_on AS closesOn,
     coalesce(rel.tier, 'maybe') AS tier, coalesce(rel.why_code, 'no_roles') AS whyCode, rel.why_term AS whyTerm,
     (SELECT json_group_array(f.name) FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'label') AS labels,
     (SELECT json_group_array(f.name) FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed') AS failed,
@@ -651,7 +663,7 @@ type InboxRow = Omit<InboxJob, "remote" | "fresh" | "seen" | "score" | "labels" 
   remote: number | null; fresh: number; seen: number; score: number | null; aiScore: number | null; band: Band | null; reasons: string | null; gaps: string | null;
   tier: Tier; whyCode: WhyCode; whyTerm: string | null; labels: string; failed: string;
   salaryMin: number | null; salaryMax: number | null; salaryCurrency: string | null; salaryPeriod: Period | null;
-  locationVerdict: Verdict | null; languageGate: Verdict | null; languageNote: string | null; deadline: string | null;
+  locationVerdict: Verdict | null; languageGate: Verdict | null; languageNote: string | null; deadline: string | null; closesOn: string | null;
   // Null once the job is tracked upstream.
   status: PreStatus | null; statusAt: string | null;
 };
@@ -661,7 +673,7 @@ type Merged = { into: string; id: string; source: string; url: string; location:
 function inboxEntry(row: InboxRow, merged: readonly Merged[], rules: readonly Rule[]): InboxDetail {
   const {
     remote, fresh, seen, score, aiScore, band, reasons, gaps, labels, failed, tier, whyCode, whyTerm, hasText, textLength: _length, textSource, textAt, fetchState,
-    locationVerdict, languageGate, languageNote, deadline, status, statusAt: _at, ...rest
+    locationVerdict, languageGate, languageNote, deadline, closesOn, status, statusAt: _at, ...rest
   } = row;
   const { salaryMin, salaryMax, salaryCurrency, salaryPeriod, ...job } = rest;
   const why: Why = { code: whyCode, term: whyTerm };
@@ -685,6 +697,8 @@ function inboxEntry(row: InboxRow, merged: readonly Merged[], rules: readonly Ru
       score, band: band!, fit: fitOf(score), reasons: JSON.parse(reasons!) as string[], gaps: JSON.parse(gaps!) as string[], verdicts,
     },
     labels: JSON.parse(labels) as Label[],
+    program: programOf(row.title)?.kind ?? null,
+    closesOn: closesOn ?? (deadline && /^\d{4}-\d{2}-\d{2}$/.test(deadline) ? deadline : null),
     group,
     tier,
     why,
@@ -817,7 +831,7 @@ export function grouper(store: Store, today = new Date()): Grouper {
       filtered.set(prefs, (judged = { failed, folded }));
     }
     const { failed, folded } = judged;
-    const reads = JSON.stringify([prefs.roles, prefs.experience, prefs.excludeTitleTerms]);
+    const reads = JSON.stringify([prefs.roles, prefs.experience, prefs.excludeTitleTerms, prefs.graduatePrograms, prefs.tamheer]);
     let gates = gated.get(reads);
     if (!gates) {
       const gate = titleGate(prefs);
@@ -903,6 +917,9 @@ export function textQueue(store: Store, { maxTries = TEXT_TRIES } = {}): Pick<Jo
     });
 }
 
+const postedOn = (db: Database, id: string) =>
+  db.query<{ day: string }, [string]>("SELECT coalesce(posted_at, first_seen) AS day FROM jobs WHERE id = ?").get(id)?.day ?? now();
+
 // Stores a fetched posting text. A job that already has enough text to score keeps it; a list's short excerpt gives
 // way to the full posting.
 export function saveText({ db }: Store, id: string, text: string, source: Exclude<DescriptionSource, "list">): void {
@@ -911,6 +928,7 @@ export function saveText({ db }: Store, id: string, text: string, source: Exclud
       `UPDATE jobs SET description = ?, description_source = ?, description_at = ?
        WHERE id = ? AND length(trim(coalesce(description, ''))) < ${MIN_POSTING_CHARS}`,
     ).run(text, source, now(), id);
+    db.query("UPDATE jobs SET closes_on = ?1 WHERE id = ?2 AND description = ?3").run(closingDate(text, postedOn(db, id)), id, text);
     db.query("DELETE FROM job_enrich WHERE job_id = ?").run(id);
   })();
 }

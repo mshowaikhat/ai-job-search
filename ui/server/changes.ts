@@ -56,6 +56,8 @@ export function withChange(prefs: Preferences, rules: readonly Rule[], apply: Ap
       ...prefs,
       roles: f.roles ?? prefs.roles,
       experience: f.experience ?? prefs.experience,
+      graduatePrograms: f.graduatePrograms === undefined ? prefs.graduatePrograms : (f.graduatePrograms ?? undefined),
+      tamheer: f.tamheer === undefined ? prefs.tamheer : (f.tamheer ?? undefined),
       workModes: f.workModes ?? prefs.workModes,
       employmentTypes: f.employmentTypes ?? prefs.employmentTypes,
       excludeTitleTerms: f.excludeTitleTerms ?? prefs.excludeTitleTerms,

@@ -13,7 +13,7 @@ import { checkProposals, type Proposer, type Rule } from "./less.ts";
 import { LINKEDIN, linkedinSource } from "./linkedin.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import type { Source } from "./refresh.ts";
-import { kept, titleGate, type Relevance } from "./relevance.ts";
+import { kept, searchRoles, titleGate, type Relevance } from "./relevance.ts";
 import { buildRubric } from "./scoring/rubric.ts";
 import { batchRunnerFor, isInstalled, postingGuard, scoringProblem, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
 import { autoScoring, scoreJobs, tallyOf, type Lang, type ScoreOptions, type ScoreReport } from "./scoring/score.ts";
@@ -57,7 +57,7 @@ export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, 
   // check's progress moves from the start.
   return [
     ...followed.map((c) => keepRelevant(followedSource(store, c, deps), gate)),
-    ...discoverSources(ws.repo, { linkedin: prefs.linkedin, roles: prefs.roles, followed, byName, gate, timeoutS })
+    ...discoverSources(ws.repo, { linkedin: prefs.linkedin, roles: searchRoles(prefs), followed, byName, gate, timeoutS })
       .filter((s) => !(followed.length && s.name === "ats-search")),
   ];
 }

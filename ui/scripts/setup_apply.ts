@@ -46,6 +46,8 @@ export type Answers = Partial<{
   profile: { files: Record<string, string> };
   roles: string[];
   experience: string[];
+  graduatePrograms: boolean;
+  tamheer: boolean;
   places: string[];
   workModes: string[];
   employmentTypes: string[];
@@ -74,6 +76,8 @@ const CHECKS: Record<QuestionId, [(v: unknown) => boolean, string]> = {
     '{ "files": { "<profile file>": "<draft path>" } }, with {} when nothing changed'],
   roles: [strings, "a list of job titles"],
   experience: [listOf(EXPERIENCE_LEVELS), `a list of ${EXPERIENCE_LEVELS.join(", ")}`],
+  graduatePrograms: [(v) => typeof v === "boolean", "true or false"],
+  tamheer: [(v) => typeof v === "boolean", "true or false"],
   places: [(v) => Array.isArray(v) && v.every((s) => typeof s === "string" && s.trim() !== ""), "a list of cities or regions, [] for anywhere"],
   workModes: [listOf(WORK_MODES), `a list of ${WORK_MODES.join(", ")}`],
   employmentTypes: [listOf(EMPLOYMENT_TYPES), `a list of ${EMPLOYMENT_TYPES.join(", ")}`],
@@ -129,6 +133,8 @@ export function preferencesFrom(current: Obj, a: Answers): { raw: Obj; pending: 
     if (isObject(raw.linkedin)) delete (raw.linkedin as Obj).keywords;
   }
   if (a.experience) raw.experience = a.experience;
+  if (a.graduatePrograms !== undefined) raw.graduatePrograms = a.graduatePrograms;
+  if (a.tamheer !== undefined) raw.tamheer = a.tamheer;
   if (a.places) sub("locations").allowed = a.places;
   if (a.workModes) {
     raw.workModes = a.workModes;

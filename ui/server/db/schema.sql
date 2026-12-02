@@ -48,6 +48,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   description_at TEXT,
   -- What the posting states (text.ts workModeOf); NULL when it states none.
   work_mode TEXT CHECK (work_mode IN ('onsite', 'hybrid', 'remote')),
+  -- The closing date the posting text states (closing.ts closingDate), YYYY-MM-DD; NULL when it states none.
+  closes_on TEXT,
   CHECK (salary_min IS NULL OR salary_max IS NULL OR salary_min <= salary_max)
 );
 CREATE INDEX IF NOT EXISTS jobs_url_clean ON jobs(url_clean);

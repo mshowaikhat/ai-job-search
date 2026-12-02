@@ -6,9 +6,10 @@
 //               ("Cloud Infrastructure Engineer" for "Cloud Engineer").
 //   maybe       only the kind of role near the user's fields ("Java Developer"), only the field ("Cloud Support
 //               Associate"), or an entry programme with no track or a track near those fields ("Graduate
-//               Development Program").
-//   off_target  a left-out word, a career stage the user does not look for, a field far from the roles (sales,
-//               marketing, media), or nothing of the roles at all.
+//               Development Program"). A programme of a kind the user asked for is kept even for a broad track
+//               ("Engineering Graduate Program") or a stage they do not look for.
+//   off_target  a left-out word, a programme of a kind the user set aside, a career stage the user does not look for,
+//               a field far from the roles (sales, marketing, media), or nothing of the roles at all.
 import type { ExperienceLevel } from "./choices.ts";
 import { containsPhrase, tokens } from "./text.ts";
 
@@ -24,13 +25,19 @@ export type WhyCode =
   | "programme" // maybe: an entry programme (term)
   | "no_roles" // maybe: the user named no roles, so nothing is judged
   | "left_out" // off_target: the title holds a left-out word (term)
+  | "program_off" // off_target: a graduate programme (term), and the user set graduate programmes aside
+  | "tamheer_off" // off_target: a Tamheer placement (term), and the user set Tamheer aside
   | "stage" // off_target: the title names a career stage (term) the user does not look for
   | "other_field" // off_target: a field far from the roles (term)
   | "no_match"; // off_target: nothing of the roles
 export type Why = { code: WhyCode; term: string | null };
 export type Relevance = { tier: Tier; why: Why };
 
-export type RelevancePrefs = { roles: readonly string[]; experience: readonly ExperienceLevel[]; excludeTitleTerms: readonly string[] };
+// `graduatePrograms` and `tamheer`, one per kind of programme: true keeps that kind, false sets it aside, absent
+// leaves it to the rules every title meets.
+export type RelevancePrefs = {
+  roles: readonly string[]; experience: readonly ExperienceLevel[]; excludeTitleTerms: readonly string[]; graduatePrograms?: boolean; tamheer?: boolean;
+};
 
 // Kinds of role. A role names its field with the rest of its words: "Site Reliability Engineer" is the field
 // "site reliability" and the kind "engineer".
@@ -42,17 +49,84 @@ const KINDS = [
 // Words that name a career stage. Checked senior first, so "Associate Director" is senior.
 const STAGES: readonly [ExperienceLevel, readonly string[]][] = [
   ["senior", ["senior", "sr", "lead", "principal", "staff", "head", "director", "manager", "chief", "vice president", "vp", "expert", "مدير", "رئيس", "خبير", "اول"]],
-  ["intern", ["intern", "internship", "co op", "coop", "trainee", "apprentice", "apprenticeship", "متدرب", "تدريب", "تعاوني", "تمهير"]],
+  ["intern", ["intern", "internship", "co op", "coop", "trainee", "apprentice", "apprenticeship", "tamheer", "متدرب", "تدريب", "تعاوني", "تمهير"]],
   ["entry", ["junior", "jr", "graduate", "graduates", "entry level", "fresh", "new grad", "associate", "خريج", "خريجين", "حديثي التخرج", "حديث التخرج", "مبتدئ"]],
   ["mid", ["mid level", "mid", "intermediate", "ii", "iii"]],
 ];
 
-// Entry programmes whose title rarely names the track: kept as maybe so they are never lost.
-const PROGRAMMES = [
-  "graduate program", "graduate programme", "graduate development program", "graduate development programme", "development program",
-  "trainee program", "internship", "intern", "co op", "coop", "summer internship", "تدريب تعاوني", "برنامج تطوير الخريجين",
-  "برنامج الخريجين", "تمهير", "منتهي بالتوظيف",
+// The two kinds of programme a new graduate in Saudi Arabia looks for, which people tell apart:
+//   graduate  a company's own graduate development or trainee programme, employment or leading to it (often
+//             "منتهي بالتوظيف").
+//   tamheer   HRDF's Tamheer: fixed-term on-the-job training with a stipend, not employment.
+// Co-op training (تدريب تعاوني) is neither: it is a job type of its own (choices.ts), so it is never marked twice.
+export const PROGRAM_KINDS = ["graduate", "tamheer"] as const;
+export type ProgramKind = (typeof PROGRAM_KINDS)[number];
+const PROGRAMS: readonly [ProgramKind, readonly string[]][] = [
+  // Tamheer first: a title that names both ("Tamheer - Graduate Development Program") is a Tamheer placement, paid as
+  // training and not employment.
+  ["tamheer", ["tamheer", "تمهير"]],
+  ["graduate", [
+    "graduate program", "graduate programme", "graduate programs", "graduates program", "graduate development program",
+    "graduate development programme", "development program", "development programme", "development programs", "trainee program",
+    "trainee programme", "traineeship", "management trainee", "graduate trainee", "برنامج الخريجين", "برنامج تطوير الخريجين",
+    "برنامج تطوير", "منتهي بالتوظيف", "early career program", "early career programme",
+    // Last, so a title's fuller term is the one named: "Network Security Trainee" is a company's trainee scheme.
+    "trainee",
+  ]],
 ];
+// A programme's staff, not its trainees: "Graduate Program Coordinator", "مدير برنامج تمهير". English names the job
+// after the programme, Arabic before it; hiring work names it anywhere.
+const STAFF_AFTER = new Set(["manager", "managers", "coordinator", "officer", "director", "administrator", "advisor", "adviser", "lead", "head", "supervisor", "specialist", "partner"]);
+const STAFF_BEFORE = new Set(["مدير", "منسق", "مشرف", "مسؤول", "مسئول", "اخصائي", "رئيس"]);
+// Co-op training is a job type, so a co-op trainee is never also a programme.
+const CO_OP = ["co op","coop", "تدريب تعاوني", "تعاوني"];
+const HIRING = ["recruiter","recruitment", "talent acquisition", "human resources", "hr", "توظيف", "موارد بشريه"];
+
+// The programme a title names, its kind and the term that says so, or null: "Graduate Development Program" is one,
+// "Program Manager" and "Graduate Studies Coordinator" are not.
+export function programOf(title: string): { kind: ProgramKind; term: string } | null {
+  if (firstIn(title, HIRING) || firstIn(title, CO_OP)) return null;
+  const words = tokens(title);
+  for (const [kind, terms] of PROGRAMS) {
+    for (const term of terms) {
+      const needle = tokens(term);
+      const at = words.findIndex((_, i) => needle.every((t, j) => words[i + j] === t));
+      if (at === -1) continue;
+      if (words.slice(at + needle.length).some((w) => STAFF_AFTER.has(w)) || words.slice(0, at).some((w) => STAFF_BEFORE.has(w))) return null;
+      return { kind, term };
+    }
+  }
+  return null;
+}
+
+// The user's answer for one kind of programme.
+const askedFor = (prefs: Pick<RelevancePrefs, "graduatePrograms" | "tamheer">, kind: ProgramKind) => (kind === "graduate" ? prefs.graduatePrograms : prefs.tamheer);
+
+// What LinkedIn also searches for a user who asked for a kind of programme. Careers boards are read whole, so they need
+// no words to find one.
+const PROGRAM_SEARCHES: Record<ProgramKind, readonly string[]> = { graduate: ["Graduate Program", "Development Program"], tamheer: ["Tamheer"] };
+
+// The words each LinkedIn search looks for: the roles, and the searches for each kind of programme the user asked for,
+// when they named roles (with none, each place's newest postings are read, programmes among them).
+export function searchRoles(prefs: Pick<RelevancePrefs, "roles" | "graduatePrograms" | "tamheer">): string[] {
+  if (prefs.roles.length === 0) return [];
+  const extra = PROGRAM_KINDS.flatMap((kind) => (askedFor(prefs, kind) === true ? PROGRAM_SEARCHES[kind] : []));
+  return [...prefs.roles, ...extra.filter((term) => !prefs.roles.some((role) => containsPhrase(role, term)))];
+}
+
+// Entry programmes whose title rarely names the track: kept as maybe so they are never lost. Co-op training is one,
+// though it is a job type and not a kind of programme.
+const PROGRAMMES = [
+  ...PROGRAMS.flatMap(([, terms]) => terms), "internship", "intern", "summer internship", "co op", "coop", "trainee program", "تدريب تعاوني",
+];
+
+// A programme track this broad says nothing of the work ("Engineering Graduate Program"): kept when the user asked for
+// programmes.
+const BROAD_TRACKS = new Set([
+  "engineering", "technology", "technical", "business", "leadership", "leaders", "professional", "professionals", "management", "future",
+  "young", "talent", "talents", "elite", "national", "saudi", "early", "career", "careers", "excellence", "هندسه", "هندسي", "تقنيه",
+  "اعمال", "قياده", "قيادي", "قاده", "وطني", "سعودي", "مواهب", "مهني",
+]);
 
 // Fields far from any role the user named. They only set aside a title the roles did not already claim, so a user
 // whose roles include "Sales Engineer" still gets it as on_target.
@@ -66,6 +140,8 @@ const OTHER_FIELDS = [
   "مبيعات", "تسويق", "محاسب", "محاسبه", "موارد بشريه", "خدمه العملاء", "مندوب",
 ];
 
+const firstIn = (title: string, words: readonly string[]) => words.find((w) => containsPhrase(title, w)) ?? null;
+
 const FILLER = new Set(["of", "and", "the", "for", "in", "to", "a", "an", "و"]);
 const STAGE_WORDS = new Set(STAGES.flatMap(([, words]) => words.flatMap((w) => tokens(w))));
 
@@ -77,8 +153,6 @@ function parseRole(phrase: string): Role {
   const field = words.filter((w) => !KINDS.includes(w) && !STAGE_WORDS.has(w) && !FILLER.has(w)).join(" ");
   return { phrase, field: field || null, kinds };
 }
-
-const firstIn = (title: string, words: readonly string[]) => words.find((w) => containsPhrase(title, w)) ?? null;
 
 // The career stage a title names, and the word that names it; null when it names none.
 export function stageOf(title: string): { stage: ExperienceLevel; word: string } | null {
@@ -100,7 +174,7 @@ const TECH = new Set([
 const TECH_KINDS = ["developer", "programmer", "مطور", "مبرمج"];
 // Words an entry programme's title uses beside the programme itself.
 const PROGRAMME_WORDS = new Set([
-  ...PROGRAMMES.flatMap((p) => tokens(p)), ...STAGE_WORDS, "training", "program", "programme", "summer", "trainee", "برنامج",
+  ...PROGRAMMES.flatMap((p) => tokens(p)), ...STAGE_WORDS, "training", "program", "programme", "programs", "summer", "trainee", "برنامج",
 ]);
 
 // A programme role ("Graduate Development Program") names no role of its own: the programme rule covers it.
@@ -120,8 +194,12 @@ export function titleGate(prefs: RelevancePrefs): (title: string) => Relevance {
   return (title) => {
     const left = firstIn(title, prefs.excludeTitleTerms);
     if (left) return off("left_out", left);
+    const program = programOf(title);
+    const answer = program && askedFor(prefs, program.kind);
+    if (program && answer === false) return off(program.kind === "tamheer" ? "tamheer_off" : "program_off", program.term);
+    const wanted = answer === true;
     const stage = stageOf(title);
-    if (stage && prefs.experience.length && !prefs.experience.includes(stage.stage)) return off("stage", stage.word);
+    if (stage && !wanted && prefs.experience.length && !prefs.experience.includes(stage.stage)) return off("stage", stage.word);
     if (roles.length === 0) return maybe("no_roles", null);
     const role = roles.find((r) => containsPhrase(title, r.phrase));
     if (role) return { tier: "on_target", why: { code: "role", term: role.phrase } };
@@ -133,10 +211,11 @@ export function titleGate(prefs: RelevancePrefs): (title: string) => Relevance {
     if (other) return off("other_field", other);
     if (field) return maybe("field_only", field);
     // An entry programme is kept when it names no track ("Graduate Development Program") or a track near the user's
-    // fields; one for another track ("Graphic Designer Internship") is not.
+    // fields, or, for a user who asked for programmes, a broad one; one for another track ("Graphic Designer
+    // Internship") is not.
     const programme = firstIn(title, PROGRAMMES);
     const track = tokens(title).filter((w) => !PROGRAMME_WORDS.has(w) && !FILLER.has(w) && !/^\d+$/.test(w));
-    if (programme && (track.length === 0 || near(title))) return maybe("programme", programme);
+    if (programme && (track.length === 0 || near(title) || (wanted && track.every((w) => BROAD_TRACKS.has(w))))) return maybe("programme", programme);
     // The user's kind of role in another field is worth a look only near their fields ("Network Engineer", not
     // "Safety Engineer").
     if (kind && near(title)) return maybe("kind_only", kind);
@@ -154,6 +233,8 @@ export function whyText({ code, term }: Why): string {
     case "programme": return `Entry programme (${term}); check the track`;
     case "no_roles": return "No target roles set";
     case "left_out": return `Title has "${term}", which you leave out`;
+    case "program_off": return `A graduate programme (${term}); you set graduate programmes aside`;
+    case "tamheer_off": return `A Tamheer placement (${term}); you set Tamheer aside`;
     case "stage": return `"${term}" is not a stage you look for`;
     case "other_field": return `${term} role, not in your target roles`;
     case "no_match": return "Not one of your target roles";
