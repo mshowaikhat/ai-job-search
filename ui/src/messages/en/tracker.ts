@@ -46,7 +46,7 @@ export const tracker = {
   "tracker.next.drafted.agent": "Your AI agent can write a CV and cover letter for this job. Type /apply there with the posting's link.",
   "tracker.next.copy": "Copy the command",
   "tracker.next.applied.title": "Waiting for a reply",
-  "tracker.next.applied.body": "When you hear back, move it on or close it.",
+  "tracker.next.applied.body": "When you hear back, move it to the next stage or close it.",
   "tracker.next.applied.followedUp": "You followed up once.|You followed up {n} times.",
   "tracker.next.applied.quiet": "No reply for {n} day|No reply for {n} days",
   "tracker.next.applied.followUp": "A short, polite follow-up is worth sending. Mark it here when you have.",
@@ -56,7 +56,7 @@ export const tracker = {
   "tracker.next.interview.on": "Interview {day}",
   "tracker.next.interview.prepare": "Your AI agent can help you prepare. Type /interview there.",
   "tracker.next.interview.was": "Interviewed on {day}",
-  "tracker.next.interview.after": "When you hear back, move it on or close it.",
+  "tracker.next.interview.after": "When you hear back, move it to the next stage or close it.",
   "tracker.next.offer.title": "You have an offer",
   "tracker.next.offer.body": "Take the time you need, then mark your answer here.",
   "tracker.next.ended.body": "Nothing more to do. It stays here as a record.",
@@ -103,7 +103,7 @@ export const tracker = {
 
   "tracker.outside": "This application was not started from a job in this app, so there is no posting to show.",
 
-  "tracker.error.title": "The tracker file can't be read",
+  "tracker.error.title": "The tracker file cannot be read",
   "tracker.error.body": "Open job_search_tracker.csv in the app's folder and save it again as comma-separated CSV (UTF-8).",
 
   "tracker.empty.title": "Nothing tracked yet",

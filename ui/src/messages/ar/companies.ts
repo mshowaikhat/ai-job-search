@@ -95,7 +95,7 @@ export const companies: Record<keyof typeof en, string> = {
   "companies.sug.working": "جارٍ البحث عن شركات",
   "companies.sug.working.body": "يستغرق هذا نحو دقيقتين. تابع استخدام التطبيق، وستجد القائمة هنا عندما تجهز.",
   "companies.sug.started": "بدأ {when}",
-  "companies.sug.found": "آخر بحث {when}",
+  "companies.sug.found": "وُجدت {when}",
   "companies.sug.matching": "توظّف في أدوارك",
   "companies.sug.others": "توظّف أيضًا",
   "companies.sug.none.title": "لا شركات جديدة هذه المرة",

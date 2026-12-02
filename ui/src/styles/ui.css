@@ -181,6 +181,7 @@
 
   .swap > * {
     grid-area: 1 / 1;
+    justify-self: center;
     transition: opacity var(--dur-fast) var(--ease-hover);
   }
 

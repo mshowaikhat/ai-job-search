@@ -29,7 +29,7 @@ export function ruleWords(match: RuleMatch, { t, lang }: Words): string {
   const parts: string[] = [];
   if (match.title?.length) parts.push(t("prefs.rule.title", { terms: formatChoices(match.title.map((term) => quoted(term, lang)), lang) }));
   if (match.company?.length) parts.push(t("prefs.rule.company", { terms: formatChoices(match.company, lang) }));
-  if (match.location?.length) parts.push(t("prefs.rule.location", { terms: formatChoices(match.location.map((place) => placeName(place, lang)), lang) }));
+  if (match.location?.length) parts.push(t("prefs.rule.location", { terms: formatChoices([...new Set(match.location.map((place) => placeName(place, lang)))], lang) }));
   if (match.type?.length) parts.push(t("prefs.rule.type", { terms: formatChoices(match.type.map((type) => t(`type.${type as EmploymentType}`)), lang) }));
   // Each part starts a sentence on its own; joined, only the first one does.
   return formatList(parts.map((part, i) => (i ? part.replace(/^[A-Z]/, (c) => c.toLowerCase()) : part)), lang);

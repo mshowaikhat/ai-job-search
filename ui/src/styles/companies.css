@@ -96,17 +96,16 @@
     min-inline-size: 0;
   }
 
-  /* The name hugs its own text, so a name in the other script still starts where the page's lines start. */
+  /* The name hugs its own text, so a name in the other script still starts where the page's lines start. A long
+     name wraps: it is what a person decides by, and nothing else on the row shows it in full. */
   .co-name {
     justify-self: start;
     max-inline-size: 100%;
-    overflow: hidden;
     font-size: var(--text-lead);
     font-weight: 500;
     line-height: 1.35;
     letter-spacing: var(--track-ui);
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
 
   .co-fact {

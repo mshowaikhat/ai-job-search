@@ -75,11 +75,11 @@ describe("how it ended", () => {
 
   test("a stop says why, in its own words for each reason, and what is left", () => {
     const limit = en(done({ ok: false, error: "usage limit", problem: "limit", remaining: 95 }));
-    expect(limit).toEqual({ text: "Scoring stopped: the AI reached its usage limit", detail: "95 still to score", tone: "error", busy: false });
+    expect(limit).toEqual({ text: "Scoring stopped: the AI reached its usage limit. Try again later, or choose another AI in Settings", detail: "95 still to score", tone: "error", busy: false });
     expect(en(done({ ok: false, error: "x", problem: "timeout" })).text).toContain("took too long");
     // A plain failure names its cause in plain words on the line; the AI program's last line is the detail.
     expect(en(done({ ok: false, error: "claude: 404: no such model", problem: "failed" }))).toMatchObject({
-      text: "Scoring stopped: the chosen model is not available", cause: "claude: 404: no such model", tone: "error",
+      text: "Scoring stopped: the chosen model is not available. Choose another in Settings", cause: "claude: 404: no such model", tone: "error",
     });
     expect(limit.cause).toBeUndefined();
     expect(en(done({ ok: false, error: "every source failed" })).text).toBe("Could not look: no source answered");
@@ -94,15 +94,15 @@ describe("how it ended", () => {
   test("a plain AI failure names its cause, and keeps the program's last line as the detail", () => {
     const said = (error: string) => stopWords("failed", error, words("en"));
     expect(said("claude: success: 401: Invalid API key · Please run /login")).toEqual({
-      text: "Scoring stopped: the AI program is signed out", detail: "claude: success: 401: Invalid API key · Please run /login",
+      text: "Scoring stopped: the AI program is signed out. Sign in to it, then try again", detail: "claude: success: 401: Invalid API key · Please run /login",
     });
     expect(said("opencode exited 1: Error: getaddrinfo ENOTFOUND api.example.com").text).toBe("Scoring stopped: the AI could not be reached");
     expect(said("claude: success: 529: Overloaded").text).toBe("Scoring stopped: the AI service is busy");
     expect(said("claude exited 1: something odd\nWarning: config ignored\nFatal: the thing broke")).toEqual({
       text: "Scoring stopped: the AI program reported an error", detail: "Fatal: the thing broke",
     });
-    expect(stopWords("failed", "claude: 401: Invalid API key", words("ar")).text).toBe("توقف التقييم: برنامج الذكاء الاصطناعي غير مسجّل الدخول");
-    expect(stopWords("limit", "429", words("en"))).toEqual({ text: "Scoring stopped: the AI reached its usage limit" });
+    expect(stopWords("failed", "claude: 401: Invalid API key", words("ar")).text).toBe("توقف التقييم: برنامج الذكاء الاصطناعي غير مسجّل الدخول. سجّل الدخول إليه ثم حاول مرة أخرى");
+    expect(stopWords("limit", "429", words("en"))).toEqual({ text: "Scoring stopped: the AI reached its usage limit. Try again later, or choose another AI in Settings" });
   });
 
   test("after a while the bar goes back to when it last looked", () => {

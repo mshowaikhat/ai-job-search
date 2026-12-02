@@ -94,14 +94,19 @@ export function Fit({ job, reveal = false, children }: { job: InboxEntry; reveal
       </div>
       {said.reasons.length + said.gaps.length > 0 ? (
         <div className="reasons">
-          <div>
-            <h3>{t("score.fits")}</h3>
-            <ul>{said.reasons.map((r) => li(r, "check"))}</ul>
-          </div>
-          <div className="gaps">
-            <h3>{t("score.gaps")}</h3>
-            <ul>{said.gaps.map((g) => li(g, "minus"))}</ul>
-          </div>
+          {/* A heading with nothing under it reads as broken: each column shows only with something in it. */}
+          {said.reasons.length > 0 && (
+            <div>
+              <h3>{t("score.fits")}</h3>
+              <ul>{said.reasons.map((r) => li(r, "check"))}</ul>
+            </div>
+          )}
+          {said.gaps.length > 0 && (
+            <div className="gaps">
+              <h3>{t("score.gaps")}</h3>
+              <ul>{said.gaps.map((g) => li(g, "minus"))}</ul>
+            </div>
+          )}
         </div>
       ) : (
         <p className="score-status">{t("score.noReasons")}</p>

@@ -80,6 +80,6 @@ export const settings: Record<keyof typeof en, string> = {
   "settings.update.busy": "جارٍ جلب أحدث إصدار.",
   "settings.update.done": "تم التحديث. أغلق التطبيق وافتحه من جديد لاستخدام الإصدار الجديد.",
   "settings.update.current": "لديك أحدث إصدار.",
-  "settings.update.failed": "لم ينجح التحديث. لم يتغيّر شيء.",
-  "settings.update.attention": "تم التحديث، لكن بعض ملفات ملفك الشخصي تحتاج إلى مراجعة. افتح مساعدك الذكي في مجلد التطبيق واطلب منه إكمال التحديث.",
+  "settings.update.failed": "لم ينجح التحديث. لم يتغيّر شيء. حاول مرة أخرى.",
+  "settings.update.attention": "تم التحديث، لكن بعض ملفات الملف الشخصي تحتاج إلى مراجعة. افتح مساعدك الذكي في مجلد التطبيق واطلب منه إكمال التحديث.",
 };
