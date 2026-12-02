@@ -237,6 +237,17 @@ const SKIPS: FixtureSkip[] = [
   passed("Customer Data Specialist", "Sample Health", "Riyadh", ["other"], false),
   passed("Data Entry Clerk", "Sample Retail Group", "Riyadh", ["seniority"], false),
 ];
+// Four Presales jobs removed without a reason, and two still listed: enough for the app to propose setting them aside.
+const PRESALES_REMOVED: FixtureSkip[] = [
+  passed("Presales Engineer", "Sample Health", "Riyadh", ["other"], false),
+  passed("Presales Consultant", "Example Co", "Riyadh", ["other"], false),
+  passed("Senior Presales Specialist", "Riyadh Digital Payments", "Riyadh", ["other"], false),
+  passed("Presales Solutions Architect", "Sample Retail Group", "Jeddah", ["other"], false),
+];
+const PRESALES_LISTED: FixtureJob[] = [
+  { title: "Presales Data Analyst", company: "Riyadh Digital Payments", location: "Riyadh", employmentType: "full_time", postedDaysAgo: 1, foundDaysAgo: 0, description: POSTING },
+  { title: "Data Analyst, Presales", company: "Sample Health", location: "Jeddah", employmentType: "full_time", postedDaysAgo: 2, foundDaysAgo: 1, description: POSTING },
+];
 // Six skips the AI has not seen: enough for the nudge.
 const UNREVIEWED = SKIPS.slice(0, 6).map((s) => ({ ...s, reviewed: false }));
 // Two to review, two in use (one switched off), one turned down.
@@ -407,7 +418,7 @@ export function serveScenarios() {
 // fresh one), serving the page built into `dist`. Each kind is a real server state, never a switch inside the UI.
 export const SHOT_KINDS = [
   "normal", "lastFailed", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
-  "prefs", "prefsBare", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed",
+  "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed",
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
   "companies", "companiesNew", "companiesProblems", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
   "companiesNotFound", "companiesFailed", "companiesLarge",
@@ -507,6 +518,7 @@ function prefsShots(normal: FixtureOptions): Partial<Record<ShotKind, FixtureOpt
     prefs: wants,
     // Before any preference, rule or removed job: every choice on, nothing to list.
     prefsBare: { ...normal, skips: [], rules: [] },
+    prefsLearned: { ...wants, skips: [...SKIPS, ...PRESALES_REMOVED], inbox: [...INBOX_NORMAL, ...PRESALES_LISTED, ...SAVED] },
     prefsSuggesting: { ...wants, skips: UNREVIEWED, rules: [], proposer: "hang" },
     prefsSuggestFailed: { ...wants, skips: UNREVIEWED, rules: [], proposer: "fail" },
     settingsFailed: { ...wants, failRoutes: ["/api/settings"] },

@@ -194,3 +194,18 @@ export function workModeOf(job: { remote?: boolean | null; location: string | nu
   if (ONSITE.some((w) => containsPhrase(text, w))) return "onsite";
   return null;
 }
+
+// The place a location text starts with ("Riyadh" of "Riyadh, Saudi Arabia"). Null when that is the country alone or
+// "Remote": neither is a place to leave out.
+export function placeOf(location: string | null): string | null {
+  const first = location?.split(/[,،(]/)[0]?.trim();
+  if (!first) return null;
+  const named = places(first);
+  return named.has("remote") || (named.size === 0 && inSaudiArabia(first)) ? null : first;
+}
+
+// Whether two place texts name the same place: the same known city or region in either script, or the same words.
+export function samePlaceName(a: string, b: string): boolean {
+  const named = places(b);
+  return nameKey(a) === nameKey(b) || [...places(a)].some((p) => p !== "remote" && named.has(p));
+}

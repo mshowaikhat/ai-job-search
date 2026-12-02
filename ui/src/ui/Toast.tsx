@@ -5,7 +5,10 @@ import { createPortal } from "react-dom";
 import { Icon, type IconName } from "./Icon.tsx";
 
 export type ToastAction = { label: string; onAction: () => void };
-export type ToastSpec = { title: string; what?: string; icon?: IconName; actions?: ToastAction[] };
+// An optional question under the toast, answered with one press or not at all ("Why?" and two or three reasons). The
+// pressed answer stays in its place, so nothing moves; the toast stays until it times out as usual.
+export type ToastAsk = { label: string; name: string; done: string; choices: ToastAction[] };
+export type ToastSpec = { title: string; what?: string; icon?: IconName; actions?: ToastAction[]; ask?: ToastAsk };
 type Shown = ToastSpec & { id: number };
 
 const STAY_MS = 9000;
@@ -80,6 +83,9 @@ export function Toasts() {
   }, [shown]);
 
   const item = shown ?? leaving;
+  // The answer pressed on the toast showing, by its id, so a new toast starts unanswered.
+  const [answered, setAnswered] = useState<{ id: number; label: string } | null>(null);
+  const answer = item && answered?.id === item.id ? answered.label : null;
   return (
     <>
       <ToastSlot fallback />
@@ -92,6 +98,7 @@ export function Toasts() {
                 key={item.id}
                 className="toast"
                 data-leaving={shown ? undefined : ""}
+                data-ask={item.ask ? "" : undefined}
                 onPointerEnter={() => (held.current = true)}
                 onPointerLeave={() => (held.current = false)}
                 onFocus={() => (held.current = true)}
@@ -120,6 +127,35 @@ export function Toasts() {
                         {a.label}
                       </button>
                     ))}
+                  </span>
+                )}
+                {item.ask && (
+                  <span className="toast-ask" role="group" aria-label={item.ask.name}>
+                    {answer === null ? (
+                      <>
+                        <span className="toast-why" aria-hidden="true">
+                          {item.ask.label}
+                        </span>
+                        {item.ask.choices.map((c) => (
+                          <button
+                            key={c.label}
+                            type="button"
+                            className="toast-choice"
+                            onClick={() => {
+                              setAnswered({ id: item.id, label: c.label });
+                              c.onAction();
+                            }}
+                          >
+                            {c.label}
+                          </button>
+                        ))}
+                      </>
+                    ) : (
+                      <span className="toast-noted">
+                        <Icon name="check" size={14} />
+                        {`${item.ask.done}: ${answer}`}
+                      </span>
+                    )}
                   </span>
                 )}
               </div>

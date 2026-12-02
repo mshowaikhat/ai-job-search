@@ -301,19 +301,19 @@ function api(propose: Proposer, choice: ScoringChoice | null = CHOICE) {
 test("status says the nudge is due from five unreviewed skips, and proposing clears it", async () => {
   const { ws, call, propose } = api(async () => [{ phrase: "Fewer roles in Jeddah", match: { location: ["jeddah"] }, reasons: ["location"] }]);
   const store = open(ws.db, ws.repo);
-  for (let n = 1; n < NUDGE_AFTER; n++) skip(store, upsertJob(store, { ...fixtureJob(10 + n), location: "Jeddah" }).id, ["location"]);
+  for (let n = 1; n < NUDGE_AFTER; n++) skip(store, upsertJob(store, { ...fixtureJob(10 + n), location: "Jeddah" }).id, ["salary"]);
   store.db.close();
-  expect((await call<Status>("GET", "/status")).body.lessOfThis).toEqual({ unreviewedSkips: 4, nudge: false, proposed: 0 });
+  expect((await call<Status>("GET", "/status")).body.lessOfThis).toEqual({ unreviewedSkips: 4, nudge: false, proposed: 0, unseen: 0 });
 
   const again = open(ws.db, ws.repo);
-  skip(again, upsertJob(again, { ...fixtureJob(20), location: "Jeddah" }).id, ["location"]);
+  skip(again, upsertJob(again, { ...fixtureJob(20), location: "Jeddah" }).id, ["salary"]);
   again.db.close();
-  expect((await call<Status>("GET", "/status")).body.lessOfThis).toEqual({ unreviewedSkips: 5, nudge: true, proposed: 0 });
+  expect((await call<Status>("GET", "/status")).body.lessOfThis).toEqual({ unreviewedSkips: 5, nudge: true, proposed: 0, unseen: 0 });
 
   const proposed = await propose();
   expect(proposed.status).toBe(200);
   expect(proposed.body).toMatchObject({ outcome: "ok", reviewed: 5, dropped: [] });
-  expect((await call<Status>("GET", "/status")).body.lessOfThis).toEqual({ unreviewedSkips: 0, nudge: false, proposed: 1 });
+  expect((await call<Status>("GET", "/status")).body.lessOfThis).toEqual({ unreviewedSkips: 0, nudge: false, proposed: 1, unseen: 1 });
 });
 
 test("the rules API lists, approves, edits, switches and rejects, and refuses bad changes", async () => {

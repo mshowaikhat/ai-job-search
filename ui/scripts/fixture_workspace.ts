@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createApi, type ApiDeps, type CompanySuggestion } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import {
-  addProposals, finishRun, finishScoreRun, markSeen, open, putStatus, saveScores, scoringQueue, setCompanySource, skip, startRun, startScoreRun,
+  addProposals, finishRun, finishScoreRun, markRulesSeen, markSeen, open, putStatus, saveScores, scoringQueue, setCompanySource, skip, startRun, startScoreRun,
   updateRule, upsertJob, type JobInput, type NewScore, type SkipReason, type Store,
 } from "../server/db/index.ts";
 import { matches, type RuleMatch, type RuleState } from "../server/less.ts";
@@ -189,6 +189,8 @@ function addRules(store: Store, skips: readonly FixtureSkip[], rules: readonly F
     updateRule(store, rule!.id, { ...state, enabled: r.enabled ?? true });
   }
   addProposals(store, [], skipped.filter((j) => j.reviewed).map((j) => j.id));
+  // The made-up user has seen the suggestions they were given; what the app learns while a shot runs is new.
+  markRulesSeen(store);
 }
 
 // One tracker row. `daysAgo` is its date column; `noteDaysAgo` adds a dated note that many days back; `deadlineIn` sets
