@@ -132,10 +132,10 @@ export function Inbox({ status }: { status: Status | null }) {
       await leaveRow(rowOf(j.id), to);
       patchInbox((g) => (to === "saved" ? without(g, j.id) : removedTo(g, j.id)));
       if (to === "saved") client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, savedJobs: (s.savedJobs ?? 0) + 1 });
+      // The next job opens but stays unread: the removal moved onto it, the person did not choose it.
       if (j.id === selected) {
         setFrom(1);
         setSelected(next);
-        if (next) read(next);
       }
       const undo = async () => {
         try {
@@ -204,7 +204,7 @@ export function Inbox({ status }: { status: Status | null }) {
         else void client.invalidateQueries();
       }
     },
-    [client, failed, followed, patchInbox, read, selected, settings, t, visible],
+    [client, failed, followed, patchInbox, selected, settings, t, visible],
   );
 
   // "Bring back": a job the user removed is listed as new again, where it was.
