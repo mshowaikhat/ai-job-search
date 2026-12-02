@@ -19,3 +19,9 @@ export function withSchedule(schedule: Schedule, choice: ScheduleChoice): Schedu
 
 // The most jobs one look scores.
 export const perCheckOf = (scoring: SettingsView["scoring"]): number => scoring?.perCheck ?? PER_CHECK;
+
+// The times of day "At" offers: every half hour, and the stored time when a hand-edited file holds another.
+export function timeChoices(stored: string): string[] {
+  const grid = Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`);
+  return grid.includes(stored) ? grid : [...grid, stored].sort();
+}

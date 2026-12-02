@@ -180,14 +180,15 @@ const PREFERENCES_STATES: Record<string, Def> = {
 
 const SETTINGS_STATES: Record<string, Def> = {
   settings: { kind: "prefs", path: "/settings", ready: SETTINGS },
-  "settings-saved": { kind: "prefs", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="schedule"] [data-value="daily"]'), mark("schedule", "saved")] },
+  "settings-saved": { kind: "prefs", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="browser"] [data-value="visible"]'), mark("browser", "saved")] },
+  "settings-time": { kind: "prefs", path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="schedule"] .select'), waitFor("document.querySelector('.select-item')")] },
   "settings-saving": { kind: "settingsSaving", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="browser"] [data-value="visible"]'), mark("browser", "saving")] },
   "settings-save-failed": { kind: "settingsSaveFailed", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="browser"] [data-value="visible"]'), mark("browser", "failed")] },
   "settings-off": { kind: "settingsOff", path: "/settings", ready: "document.querySelector('.settings [data-row=schedule] [data-value=off][aria-checked=true]')" },
   "settings-paused": { kind: "settingsPaused", path: "/settings", ready: "document.querySelector('.settings [data-action=resume]')" },
   "settings-schedule-failed": {
     kind: "settingsTaskFailing", fresh: true, path: "/settings", ready: SETTINGS,
-    steps: () => [click('[data-row="schedule"] [data-value="daily"]'), waitFor("document.querySelector('[data-row=schedule] .sheet-note[data-tone=error] [data-note=failed]:not([aria-hidden])')")],
+    steps: () => [click('[data-row="schedule"] [data-value="daily"]'), waitFor("document.querySelector('[data-row=schedule] .sheet-note[data-tone=error] [data-note=failed]:not([aria-hidden])')&&document.querySelector('[data-row=schedule] .save-mark[data-state=idle]')")],
   },
   "settings-models": { kind: "prefs", path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="ai"] .select'), waitFor("document.querySelector('.select-item')")] },
   "settings-switching": { kind: "prefs", path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="ai"] [data-value="opencode"]'), waitFor("document.querySelector('[data-row=ai] .select-value[data-placeholder]')")] },

@@ -8,7 +8,7 @@ import { counted, message, type Vars } from "../src/lib/i18n.tsx";
 import { withWaiting } from "../src/lib/settings.ts";
 import type { MessageKey } from "../src/messages/index.ts";
 import { before, movedWords, optionKey, ruleWords, shown, toggled, whatWords } from "../src/prefs/model.ts";
-import { perCheckOf, scheduleChoice, withSchedule } from "../src/settings/model.ts";
+import { perCheckOf, scheduleChoice, timeChoices, withSchedule } from "../src/settings/model.ts";
 
 const words = (lang: Lang) => ({
   lang,
@@ -91,6 +91,13 @@ describe("how often", () => {
     expect(scheduleChoice(schedule, false)).toBe("off");
     // Until this computer's schedule has been read, nothing is shown as chosen.
     expect(scheduleChoice(schedule, null)).toBeNull();
+  });
+
+  test("the times offered are every half hour, and a time written by hand keeps its place among them", () => {
+    const grid = timeChoices("18:00");
+    expect([grid.length, grid[0], grid[1], grid.at(-1)]).toEqual([48, "00:00", "00:30", "23:30"]);
+    const own = timeChoices("06:45");
+    expect([own.length, own.slice(13, 16)]).toEqual([49, ["06:30", "06:45", "07:00"]]);
   });
 
   test("off keeps the rhythm, the time and the notice for when it is turned on again", () => {

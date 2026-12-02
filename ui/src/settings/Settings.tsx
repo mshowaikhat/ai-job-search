@@ -15,7 +15,7 @@ import { Scroll } from "../ui/Scroll.tsx";
 import { Select } from "../ui/Select.tsx";
 import { Note, OnOff, Row, Section, useSave } from "../ui/Sheet.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
-import { perCheckOf, scheduleChoice, withSchedule, type ScheduleChoice } from "./model.ts";
+import { perCheckOf, scheduleChoice, timeChoices, withSchedule, type ScheduleChoice } from "./model.ts";
 
 type Change = ReturnType<typeof useSettings>["change"];
 
@@ -110,22 +110,20 @@ function ScheduleRow({ settings, status, change }: { settings: SettingsView; sta
   const task = status?.schedule ?? null;
   const choice = scheduleChoice(schedule, task?.installed ?? null);
   const off = choice === "off";
-  const [time, setTime] = useState<string>(schedule.time);
-  useEffect(() => setTime(schedule.time), [schedule.time]);
-
   const send = (next: SettingsView["schedule"], resume = false) =>
     void run(change((s) => ({ ...s, schedule: next }), { schedule: { ...next, pausedUntil: resume ? null : next.pausedUntil } })).catch(() => {});
   const choose = (next: ScheduleChoice) => send(withSchedule(schedule, next));
-  const commitTime = () => {
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return setTime(schedule.time);
-    if (time !== schedule.time) send({ ...schedule, time: time as typeof schedule.time });
-  };
+  // A time of day as the page's language says it, on any day.
+  const clock = (time: string) => formatTime(new Date(2000, 0, 1, Number(time.slice(0, 2)), Number(time.slice(3, 5))), lang);
 
   const next = task?.nextRun ? new Date(task.nextRun) : null;
   const nextDay = next ? dayAhead(next, now) : null;
   const paused = schedule.pausedUntil && !off ? schedule.pausedUntil : null;
+  // The row says one thing about a change: while Windows is being told, and when it refused, the note below says so,
+  // and "Saved" beside either would be a second answer.
+  const mark = task?.saving || (task?.error && !off) ? "idle" : save;
   return (
-    <Row label={t("settings.schedule.label")} save={save} data-row="schedule">
+    <Row label={t("settings.schedule.label")} save={mark} data-row="schedule">
       <Segmented<ScheduleChoice>
         label={t("settings.schedule.label")}
         value={choice}
@@ -134,16 +132,16 @@ function ScheduleRow({ settings, status, change }: { settings: SettingsView; sta
       />
       <div className="sheet-line" data-off={off || undefined}>
         <label htmlFor={timeId}>{t("settings.schedule.at")}</label>
-        <input
-          id={timeId}
-          type="time"
-          className="input time"
-          value={time}
-          disabled={off}
-          onChange={(e) => setTime(e.target.value)}
-          onBlur={commitTime}
-          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-        />
+        <span className="sheet-time">
+          <Select
+            id={timeId}
+            label={t("settings.schedule.at")}
+            value={schedule.time}
+            disabled={off}
+            options={timeChoices(schedule.time).map((value) => ({ value, label: clock(value) }))}
+            onChange={(time) => time !== schedule.time && send({ ...schedule, time: time as typeof schedule.time })}
+          />
+        </span>
         <span className="sheet-switch">
           <Switch id={notifyId} labelledBy={`${notifyId}-label`} checked={schedule.notify} disabled={off} onChange={(notify) => send({ ...schedule, notify })} />
           <label id={`${notifyId}-label`} htmlFor={notifyId}>
