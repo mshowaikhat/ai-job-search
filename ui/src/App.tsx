@@ -25,12 +25,15 @@ export function App() {
     document.title = `${title} | ${t("app.title")}`;
   }, [title, t]);
 
-  // Preferences and Settings open with their data already here.
+  // Preferences and Settings open with their data already here. It is fetched once the app has answered, so it never
+  // holds a connection the screen's own first load (or its fonts) is waiting for.
   const client = useQueryClient();
+  const answered = status !== null;
   useEffect(() => {
+    if (!answered) return;
     void client.prefetchQuery({ queryKey: SETTINGS_KEY, queryFn: getSettings });
     void client.prefetchQuery({ queryKey: PREFERENCES_KEY, queryFn: getPreferences });
-  }, [client]);
+  }, [client, answered]);
 
   // Nothing works before /setup has run, and nothing can be shown when the app itself does not answer.
   if (status?.setup === "needed") return <SetupNeeded />;

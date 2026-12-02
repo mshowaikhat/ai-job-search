@@ -99,6 +99,8 @@ const PREFS = "document.querySelector('.prefs .choice')&&document.querySelector(
 const SETTINGS = "document.querySelector('.settings [data-row=schedule] [aria-checked=true]')";
 const SHEET_FAILED = "document.querySelector('.sheet-solo .state')";
 const SHEET_LOADING = "document.querySelector('.sheet-skeleton')";
+// A row low on the sheet, brought into a short window before the shot.
+const show = (row: string): Item[] => [run(`document.querySelector('[data-row=${row}]').scrollIntoView({block:'center'})`), pause(150)];
 const mark = (row: string, state: string) => waitFor(`document.querySelector('[data-row=${row}] .save-mark[data-state=${state}]')`);
 // The ways a person reaches Preferences from a job: "Fewer like this" in a row's menu, and "Change what gets set
 // aside" in a set-aside job.
@@ -190,9 +192,12 @@ const SETTINGS_STATES: Record<string, Def> = {
   },
   "settings-models": { kind: "prefs", path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="ai"] .select'), waitFor("document.querySelector('.select-item')")] },
   "settings-switching": { kind: "prefs", path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="ai"] [data-value="opencode"]'), waitFor("document.querySelector('[data-row=ai] .select-value[data-placeholder]')")] },
-  "settings-opencode": { kind: "settingsOpencode", path: "/settings", ready: SETTINGS },
-  "settings-no-ai": { kind: "settingsNoAi", path: "/settings", ready: SETTINGS },
-  "settings-not-installed": { kind: "settingsNotInstalled", path: "/settings", ready: `${SETTINGS}&&document.querySelector('[data-row=ai] [data-note=missing]:not([aria-hidden])')` },
+  "settings-opencode": { kind: "settingsOpencode", path: "/settings", ready: SETTINGS, steps: () => show("ai") },
+  "settings-no-ai": { kind: "settingsNoAi", path: "/settings", ready: SETTINGS, steps: () => show("ai") },
+  "settings-not-installed": {
+    kind: "settingsNotInstalled", path: "/settings", ready: `${SETTINGS}&&document.querySelector('[data-row=ai] [data-note=missing]:not([aria-hidden])')`,
+    steps: () => show("ai"),
+  },
   "settings-updating": { kind: "settingsUpdating", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-action="update"]'), waitFor("document.querySelector('[data-action=update][data-busy]')")] },
   "settings-update-failed": {
     kind: "settingsUpdateFailed", fresh: true, path: "/settings", ready: SETTINGS,

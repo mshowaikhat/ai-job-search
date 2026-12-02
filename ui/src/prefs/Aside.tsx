@@ -28,8 +28,10 @@ export function Aside({ jobId, changes, rules, status, canSuggest }: {
     <Scroll className="sheet-body">
       {jobId && changes && <ForJob key={jobId} id={jobId} changes={changes} />}
       <Section title={t("prefs.rules.title")}>
-        {changes && rules ? (
-          <Rules rules={rules} changes={changes} skips={status?.lessOfThis.unreviewedSkips ?? 0} canSuggest={canSuggest ?? false} />
+        {/* The rules wait for the app's status too: it says whether to offer suggestions, and a button that arrived
+            after the list would push what is under it down. */}
+        {changes && rules && status ? (
+          <Rules rules={rules} changes={changes} skips={status.lessOfThis.unreviewedSkips} canSuggest={canSuggest ?? false} />
         ) : (
           <div className="sheet-skeleton" aria-hidden="true">
             <Skeleton width="70%" height={14} />
