@@ -257,26 +257,29 @@ export function fixtureWorkspace({
     saveSuggestions(ws.suggestions, { foundAt: at, suggestions: suggestions.map((s) => ({ ...s, checkedAt: at })) });
   }
   const store = open(ws.db, repo);
-  for (let n = 1; n <= jobs; n++) upsertJob(store, fixtureJob(n));
-  if (history) {
-    for (const [company, reads] of Object.entries(history)) {
-      reads.forEach((read, i) => {
-        const id = startRun(store, sourceName(company));
-        finishRun(store, id, read === "error" ? { outcome: "error", error: "timed out after 120s" } : { outcome: "ok", fetched: read, new: 0, merged: read, hidden: 0 });
-        backdate(store, id, (ranHoursAgo ?? 1) + (reads.length - 1 - i) * 24);
-      });
+  // One transaction for the whole fill: the file is written once, not once per row.
+  store.db.transaction(() => {
+    for (let n = 1; n <= jobs; n++) upsertJob(store, fixtureJob(n));
+    if (history) {
+      for (const [company, reads] of Object.entries(history)) {
+        reads.forEach((read, i) => {
+          const id = startRun(store, sourceName(company));
+          finishRun(store, id, read === "error" ? { outcome: "error", error: "timed out after 120s" } : { outcome: "ok", fetched: read, new: 0, merged: read, hidden: 0 });
+          backdate(store, id, (ranHoursAgo ?? 1) + (reads.length - 1 - i) * 24);
+        });
+      }
+    } else if (ranHoursAgo !== undefined) {
+      const id = startRun(store, "company:Example Co");
+      finishRun(store, id, { outcome: "ok", fetched: jobs, new: jobs, merged: 0, hidden: 0 });
+      backdate(store, id, ranHoursAgo);
     }
-  } else if (ranHoursAgo !== undefined) {
-    const id = startRun(store, "company:Example Co");
-    finishRun(store, id, { outcome: "ok", fetched: jobs, new: jobs, merged: 0, hidden: 0 });
-    backdate(store, id, ranHoursAgo);
-  }
-  for (const [company, method] of Object.entries(found)) {
-    const url = (followed as { name?: string; careers_url: string }[]).find((c) => c.name === company)!.careers_url;
-    setCompanySource(store, company, { startUrl: url, method, trail: trails[company] ?? [] });
-  }
-  addInbox(store, inbox, lang);
-  addRules(store, skips, rules, lang);
+    for (const [company, method] of Object.entries(found)) {
+      const url = (followed as { name?: string; careers_url: string }[]).find((c) => c.name === company)!.careers_url;
+      setCompanySource(store, company, { startUrl: url, method, trail: trails[company] ?? [] });
+    }
+    addInbox(store, inbox, lang);
+    addRules(store, skips, rules, lang);
+  })();
   store.db.close();
   return { ws, cleanup: () => rmSync(repo, { recursive: true, force: true }) };
 }
