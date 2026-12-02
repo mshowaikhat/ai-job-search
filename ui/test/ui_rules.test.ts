@@ -101,6 +101,7 @@ describe("lint_ui", () => {
     ["scale-0", `<div className="scale-0" />`, "motion-class"],
     ["font-mono", `<code className="font-mono" />`, "monospace"],
     ["kbd", `<kbd>K</kbd>`, "keycap"],
+    ["unnamed date picker button", `<DatePickerTrigger className="link">{t("x")}</DatePickerTrigger>`, "english-name"],
   ];
   for (const [name, code, rule] of bad) {
     test(`flags ${name}`, () => {

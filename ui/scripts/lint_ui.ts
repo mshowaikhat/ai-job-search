@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
-export type LintRule = "physical-class" | "color-literal" | "palette-class" | "motion-class" | "monospace" | "keycap";
+export type LintRule = "physical-class" | "color-literal" | "palette-class" | "motion-class" | "monospace" | "keycap" | "english-name";
 export type Finding = { file: string; line: number; rule: LintRule; text: string };
 
 const SRC = join(import.meta.dir, "..", "src");
@@ -39,6 +39,9 @@ const CHECKS: readonly { rule: LintRule; re: RegExp; why: string }[] = [
   },
   { rule: "monospace", re: new RegExp(`${B}font-mono${E}|\\bmonospace\\b`, "g"), why: "no monospace in the UI" },
   { rule: "keycap", re: /<kbd\b/g, why: "no advertised shortcuts" },
+  // ui-sdk names a date picker's button and calendar in English ("Choose date") unless told otherwise, and a screen
+  // reader says that name on an Arabic page instead of the button's own text.
+  { rule: "english-name", re: /<DatePicker(?:Trigger|Content)\b(?![^>]*aria-label)/g, why: "give it an aria-label in the page's language" },
 ];
 
 export function lintSource(file: string, text: string): Finding[] {

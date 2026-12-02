@@ -41,7 +41,7 @@ export function DayPicker({ value, label, onChange }: { value: string | null; la
   const { t } = useLang();
   return (
     <DatePicker value={value} onValueChange={(day) => typeof day === "string" && day !== value && onChange(day)} {...useCalendarLocale()}>
-      <DatePickerTrigger className="btn btn-sm" data-action="pick-day">
+      <DatePickerTrigger className="btn btn-sm" data-action="pick-day" aria-label={label}>
         <Icon name="calendar-blank" size={15} />
         {label}
       </DatePickerTrigger>
