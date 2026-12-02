@@ -1,44 +1,69 @@
-// /setup is a markdown spec an agent follows. These checks hold it to the code
-// it drives: every preference shape it shows parses the way the app reads it,
-// every script it runs exists, and the rule that reads its beginner answer names
-// the key the app reads and is loaded once by Claude Code and by OpenCode.
+// /setup is a markdown spec an agent follows, and setup_apply.ts writes what it collects. These checks hold the spec
+// to the code: every preference the app reads has a setup question, every question has its heading, the example
+// answers write preferences the app's parser accepts, and every script the spec runs exists.
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parsePreferences, PREFERENCES_PATH } from "../server/prefs.ts";
+import { parseAnswers, preferencesFrom } from "../scripts/setup_apply.ts";
+import { NOT_ASKED, QUESTIONS, QUESTION_IDS } from "../scripts/setup_questions.ts";
 
 const UI = join(import.meta.dir, "..");
-const SETUP = readFileSync(join(UI, "..", ".claude", "commands", "setup.md"), "utf8");
+const SETUP = readFileSync(join(UI, "..", ".claude", "commands", "setup.md"), "utf8").replace(/\r\n/g, "\n");
 const SCRIPTS = Object.keys((JSON.parse(readFileSync(join(UI, "package.json"), "utf8")) as { scripts: Record<string, string> }).scripts);
 
-const preferenceBlocks = [...SETUP.matchAll(/```json preferences\r?\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]!) as Record<string, unknown>);
-
-test("every preferences example in setup parses with the app's own parser", () => {
-  expect(preferenceBlocks.length).toBeGreaterThan(0);
-  for (const block of preferenceBlocks) expect(parsePreferences(block)).toMatchObject({ ok: true });
-});
-
-test("setup shows the shape of every preference its questions save", () => {
-  const keys = new Set(preferenceBlocks.flatMap((b) => Object.keys(b)));
-  expect([...keys].sort()).toEqual(["beginner", "browser", "linkedin", "schedule", "scoring"]);
-});
-
-// The text from a heading line to the next heading of the same depth.
-function section(text: string, heading: string): string {
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
-  const start = lines.indexOf(heading);
-  if (start < 0) throw new Error(`no "${heading}" heading`);
-  const depth = heading.split(" ")[0]!;
-  const end = lines.findIndex((line, i) => i > start && line.startsWith(`${depth} `));
-  return lines.slice(start, end < 0 ? undefined : end).join("\n").trim();
+// The fields the app's parser reads, found by asking it: an unknown key in an object is rejected with the list of the
+// keys that object allows, so each allowed key that is itself an object is probed the same way.
+function parserFields(at: string[] = []): string[] {
+  const probe = at.reduceRight<Record<string, unknown>>((inner, key) => ({ [key]: inner }), { zz_probe: 1 });
+  const errors = (parsePreferences(probe) as { errors?: string[] }).errors ?? [];
+  const prefix = at.length ? `${at.join(".")}.` : "";
+  const line = errors.find((e) => e.startsWith(`${prefix}zz_probe is not a preference`));
+  if (!line) return [at.join(".")];
+  const keys = /\(allowed: ([^)]*)\)/.exec(line)![1]!.split(", ");
+  return keys.flatMap((k) => parserFields([...at, k]));
 }
 
+test("the probe finds the parser's nested fields", () => {
+  const fields = parserFields();
+  for (const f of ["roles", "locations.allowed", "linkedin.enabled", "schedule.time", "scoring.model", "salaryMin.amount"]) expect(fields).toContain(f);
+});
+
+test("every preference the app reads has a setup question, or a reason setup never writes it", () => {
+  const asked = new Set<string>(QUESTIONS.flatMap((q) => [...q.fields, ...("laterFields" in q ? q.laterFields : [])]));
+  const unasked = parserFields().filter((f) => !asked.has(f) && !(f in NOT_ASKED));
+  expect(unasked).toEqual([]);
+});
+
+test("every field a question says it writes is one the parser reads", () => {
+  const fields = new Set(parserFields());
+  const unknown = QUESTIONS.flatMap((q) => q.fields).filter((f) => !fields.has(f));
+  expect(unknown).toEqual([]);
+});
+
+test("setup.md has one numbered heading per question, in the registry's order", () => {
+  const ids = [...SETUP.matchAll(/^### (\d+)\. [^\n]*\(`(\w+)`\)$/gm)].map((m) => [Number(m[1]), m[2]]);
+  expect(ids).toEqual(QUESTION_IDS.map((id, i) => [i + 1, id]));
+});
+
+const answerBlocks = [...SETUP.matchAll(/```json answers\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]!) as unknown);
+
+test("the example answers answer every question and become preferences the app accepts", () => {
+  expect(answerBlocks).toHaveLength(1);
+  const parsed = parseAnswers(answerBlocks[0]);
+  if (!parsed.ok) throw new Error(parsed.errors.join("\n"));
+  expect(Object.keys(parsed.answers).sort()).toEqual([...QUESTION_IDS].sort());
+  const prefs = preferencesFrom({}, parsed.answers);
+  expect(prefs.errors).toEqual([]);
+  expect(parsePreferences(prefs.raw)).toMatchObject({ ok: true, prefs: { roles: ["Data Analyst", "Business Intelligence Analyst", "محلل بيانات"] } });
+});
+
 test("setup's level question is a yes or no, in English and in Arabic, and only yes saves beginner", () => {
-  const level = section(SETUP, "### Your level");
+  const start = SETUP.indexOf("### 2. Your level");
+  const level = SETUP.slice(start, SETUP.indexOf("\n### ", start + 1));
   expect(level.match(/^> - /gm)).toHaveLength(4);
   expect(level).toContain("There's no right answer here.");
   const saved = [...level.matchAll(/"beginner": (\w+)/g)].map((m) => m[1]);
-  expect(saved.length).toBeGreaterThan(0);
   expect(new Set(saved)).toEqual(new Set(["true"]));
 });
 
@@ -56,17 +81,17 @@ test("the always-loaded beginner rule reads the key and file the app reads, and 
   expect(PREFERENCES_PATH.replace(/\\/g, "/").endsWith("/profile/preferences.json")).toBe(true);
 });
 
-test("each browser answer setup saves parses, and together they reach both values of each key", () => {
-  const saves = [...SETUP.matchAll(/`("browser": \{[^`]*\})`/g)].map((m) => JSON.parse(`{${m[1]!}}`) as { browser: Record<string, unknown> });
-  for (const save of saves) expect(parsePreferences(save)).toMatchObject({ ok: true });
-  const values = (key: string) => new Set(saves.map((s) => s.browser[key]).filter((v) => v !== undefined));
-  expect(values("maxRung")).toEqual(new Set(["headless", "visible"]));
-  expect(values("browseExtension")).toEqual(new Set([false, true]));
+test("setup never tells the agent to write the app's files or a skill file by hand", () => {
+  expect(SETUP).not.toMatch(/```json preferences/);
+  expect(SETUP).not.toMatch(/sed -i|enabled: true/);
+  expect(SETUP).toContain("never edit a tracked file");
 });
 
 test("every bun script setup runs exists", () => {
   const runs = [...SETUP.matchAll(/bun run ([\w:-]+)/g)].map((m) => m[1]!);
   expect(runs.length).toBeGreaterThan(0);
   for (const name of runs) expect(SCRIPTS).toContain(name);
-  for (const [, file] of SETUP.matchAll(/bun (scripts\/[\w-]+\.ts)/g)) expect(existsSync(join(UI, file!))).toBe(true);
+  const files = [...SETUP.matchAll(/bun (scripts\/[\w-]+\.ts)/g)].map((m) => m[1]!);
+  expect(files).toContain("scripts/setup_apply.ts");
+  for (const file of files) expect(existsSync(join(UI, file))).toBe(true);
 });

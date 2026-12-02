@@ -56,7 +56,7 @@
     },
     "setup": {
       "template": "{file:.claude/commands/setup.md}",
-      "description": "Profile Onboarding"
+      "description": "Set Up Job Search"
     }
   }
 }

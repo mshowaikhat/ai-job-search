@@ -28,6 +28,7 @@ import {
 import { enrichTexts, liveFetcher, type Fetcher } from "./enrich.ts";
 import { isInstalled, postingsOpened, RUNTIMES, type Runtime } from "./scoring/runtimes.ts";
 import { install, nextRun, status as taskStatus, taskSpec } from "./schedule.ts";
+import { setupState, type SetupState } from "./setup_marker.ts";
 import { alreadyCurrent, applyChange, BadChange, gitPull, parseChange, settingsView, type SettingsView, type UpdateRun } from "./settings.ts";
 import { listModelsLive, type ModelOption } from "../scripts/models.ts";
 import { LANGS, trigger, type Lang } from "./scoring/score.ts";
@@ -98,6 +99,8 @@ export type Status = {
   scoring: { chosen: boolean; waiting: number; run: ScoringRun | null };
   // The posting-text fetch after a check, running or last run; null (or left out) before the first.
   texts?: TextRun | null;
+  // "needed" until /setup has finished (profile/setup.json, setup_marker.ts); the page then shows how to run it.
+  setup?: SetupState;
 };
 
 // The enrich step after a refresh (enrich.ts), as a snapshot: `done` of `jobs` waiting jobs tried so far, `fetched` of
@@ -436,6 +439,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       refresh,
       scoring: { chosen: p.scoring !== null, waiting: unscoredJobs(db()).length, run: scoring },
       texts,
+      setup: setupState(ws),
     });
   });
 
