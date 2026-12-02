@@ -66,10 +66,14 @@ export function open(path: string, repo = REPO_ROOT): Store {
   if (user_version > SCHEMA_VERSION) {
     throw new Error(`${path} has schema version ${user_version}; this code knows ${SCHEMA_VERSION}`);
   }
-  db.exec(SCHEMA);
-  widenSkipReasons(db);
-  addColumns(db);
-  dropRuleStrength(db);
+  // One transaction: a new file is written once rather than once per statement, and an older one is brought up to
+  // date whole or not at all. It locks the file only if a statement writes, so opening a current file waits on no one.
+  db.transaction(() => {
+    db.exec(SCHEMA);
+    widenSkipReasons(db);
+    addColumns(db);
+    dropRuleStrength(db);
+  })();
   return { db, repo };
 }
 
