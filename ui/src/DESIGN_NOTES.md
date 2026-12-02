@@ -14,8 +14,8 @@ short. No separator dots between facts, no visible keyboard hints, no monospace.
 
 `<html data-theme="neutral|linen" data-mode="light|dark" dir lang>`. `src/lib/theme.ts` owns it: `useLook()`,
 `setTheme()`, `setMode()`; both are kept in localStorage, and `?theme=`, `?mode=`, `?lang=` in the address win for
-one visit. `index.html` sets the attributes before first paint. The light/dark button is in the bar; the theme and
-language controls sit on the Settings placeholder (`src/shell/Solo.tsx`, `Look`) until Settings is rebuilt.
+one visit. `index.html` sets the attributes before first paint. The light/dark button is in the bar; the theme,
+light or dark, and the language are rows of the Settings screen (`src/settings/Settings.tsx`, `LookRows`).
 
 ## Tokens (`src/styles/tokens.css`)
 
@@ -69,12 +69,13 @@ so never give `body` or a full-page wrapper a background.
 | Tooltip | `<Tip label>` |
 | Toast | `toast({ title, what, icon, actions })`: one at a time, 9 s, pauses on hover; put `<ToastSlot />` in a panel to show it there. Every action that removes or moves something offers Undo here |
 | Dialog | `<Modal open onOpenChange title closeLabel>` |
-| Form | `<Field label htmlFor hint error>` around an `<input className="input">`; `<Switch>`; `<Segmented>` |
+| Form | `<Field label htmlFor hint error>` around an `<input className="input">`; `<Switch>`; `<Segmented>` (one of a few); `<Select>` (one of many, with `search` for a long list); `<Choices>` (any number of a few); `<Words>` (a list a person adds to and removes from) |
+| Settings | `<Section title>` of `<Row label hint save>` (`src/ui/Sheet.tsx`, `styles/sheet.css`): name, control, and a place of its own for the Saved mark. `const [save, run] = useSave()` and `run(promise)` drive the mark. A sentence that changes with the choice is a `<Note shown options>`, which keeps the room of its longest sentence. Nothing on a row may move when it saves |
 | Empty, error, loading | `<State title body tone>` with the next step as its buttons; `<Skeleton>`. An empty state must offer an action that changes it, never a pointer to another empty screen |
 | Icons | `<Icon name>` (Phosphor light). Add a name to `scripts/icons.ts`, then `bun run icons`. Directional icons flip in Arabic through the `MIRRORED` set in `Icon.tsx` |
 | Fit | `<FitMark fit>` with its word (`fit.*` messages): five bands, shape not colour |
 
-`ui-sdk` supplies behaviour (menu, tooltip, dialog, switch, segmented); its parts are styled by the classes above
+`ui-sdk` supplies behaviour (menu, tooltip, dialog, switch, segmented, select); its parts are styled by the classes above
 through `data-highlighted`, `data-checked`, `data-starting-style` and `data-ending-style`.
 
 ## Words (`src/messages/`)
@@ -93,7 +94,8 @@ Latin string on the Arabic page `lang="en"` so it keeps Latin spacing (`langOf` 
 
 Reads are TanStack queries; one event stream (`connectLive`) refetches what changed, so nothing polls. For an
 instant action, patch the query cache first, then call the server, and on failure toast and invalidate (see
-`moveOut` in `inbox/Inbox.tsx`). `useNow()` ticks relative times. `navigate()` and `onLinkClick()` in
+`moveOut` in `inbox/Inbox.tsx`). Settings and preferences go through `useSettings()` (`src/lib/settings.ts`), which
+lays a change over the stored settings until its save answers, so a refetch in between cannot put a control back. `useNow()` ticks relative times. `navigate()` and `onLinkClick()` in
 `src/lib/nav.ts` move between screens without a reload and keep `?lang`, `?theme`, `?mode`.
 
 ## Checks

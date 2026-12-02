@@ -267,20 +267,6 @@
     padding: var(--panel-pad);
   }
 
-  .look {
-    display: grid;
-    grid-template-columns: max-content max-content;
-    align-items: center;
-    gap: 14px 28px;
-    padding-block-start: 24px;
-    border-block-start: 1px solid var(--line);
-  }
-
-  .look-label {
-    color: var(--muted);
-    font-size: var(--text-ui);
-  }
-
   @media (prefers-reduced-motion: reduce) {
     .nav-item[data-flash]::after {
       animation: none;
