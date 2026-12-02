@@ -63,6 +63,12 @@ export interface JobDetail extends JobCard {
   employmentType: string | null
   jobFunction: string | null
   industries: string | null
+  /** "remote", "hybrid" or "onsite", only when the page's criteria list states it (the guest page usually does not). */
+  workMode: "remote" | "hybrid" | "onsite" | null
+  /** The page's own words for when it was posted ("3 weeks ago"), not a date: the page gives none. */
+  posted: string | null
+  /** The page's own words for how many applied ("Over 200 applicants"). */
+  applicants: string | null
   isActive: boolean
 }
 
@@ -337,6 +343,12 @@ export function parseJobDetail(html: string, id: string): JobDetail {
   const topcard = descStart === -1 ? html : html.slice(0, descStart)
   const isActive = !/closed-job__flavor|no longer accepting applications/i.test(topcard)
 
+  // The top card's own facts. A full job page repeats these classes on the "similar jobs" cards below the
+  // description, so only the top card is read.
+  const postedText = topcard.match(/class="posted-time-ago__text[^"]*"[^>]*>([\s\S]*?)<\/span>/i)?.[1]
+  const applicantsText = topcard.match(/class="num-applicants__caption[^"]*"[^>]*>([\s\S]*?)<\/(?:figcaption|span)>/i)?.[1]
+  const workModeText = criteria["workplace type"] ?? criteria["work type"] ?? criteria["work mode"] ?? null
+
   return {
     id,
     title: title ? clean(title) : "(untitled)",
@@ -350,8 +362,20 @@ export function parseJobDetail(html: string, id: string): JobDetail {
     employmentType: criteria["employment type"] ?? null,
     jobFunction: criteria["job function"] ?? null,
     industries: criteria["industries"] ?? null,
+    workMode: workModeOf(workModeText),
+    posted: postedText ? clean(postedText) || null : null,
+    applicants: applicantsText ? clean(applicantsText) || null : null,
     isActive,
   }
+}
+
+/** A criteria value ("Hybrid", "On-site", "Remote") as the three work modes; null for anything else. */
+function workModeOf(text: string | null): JobDetail["workMode"] {
+  const t = (text ?? "").toLowerCase()
+  if (/\bhybrid\b/.test(t)) return "hybrid"
+  if (/\bremote\b/.test(t)) return "remote"
+  if (/\bon[\s-]?site\b/.test(t)) return "onsite"
+  return null
 }
 
 /** Convert a job-age in days to LinkedIn's f_TPR seconds value. */
