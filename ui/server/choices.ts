@@ -16,6 +16,8 @@ export const CADENCES = ["weekdays", "daily", "every_3_days", "weekly"] as const
 export type Cadence = (typeof CADENCES)[number];
 export const BROWSER_WINDOWS = ["headless", "visible"] as const;
 export type BrowserWindow = (typeof BROWSER_WINDOWS)[number];
+// The most jobs one look scores by itself when the user has set no number of their own.
+export const PER_CHECK = 24;
 
 // A local day, "YYYY-MM-DD", as schedule.pausedUntil is written.
 const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;

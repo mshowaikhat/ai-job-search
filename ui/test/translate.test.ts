@@ -9,6 +9,7 @@ import { open, upsertJob } from "../server/db/index.ts";
 import type { ScoringChoice } from "../server/scoring/runtimes.ts";
 import type { Lang, RunRequest } from "../server/scoring/score.ts";
 import { liveTranslator, postingLang, type TranslateOutcome, type Translator } from "../server/translate.ts";
+import { runTask } from "./task_helper.ts";
 
 const CHOICE: ScoringChoice = { runtime: "opencode", model: "opencode/free-model", effort: null };
 const ENGLISH = "We are hiring a data analyst in Riyadh. You will build dashboards in SQL and Power BI.";
@@ -38,12 +39,7 @@ function setup(translate: Translator, { description = ENGLISH, choice = CHOICE }
   const server = createApi(ws, { ...fakeDeps(), translate });
   cleanups.push(cleanup, () => store.db.close(), () => server.close());
   const app = createApp({ api: server.routes });
-  const translateJob = async (lang: unknown, jobId = id) => {
-    const res = await app.request(`/api/jobs/${encodeURIComponent(jobId)}/translate`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang }),
-    });
-    return { status: res.status, body: (await res.json()) as TranslateOutcome & { code?: string } };
-  };
+  const translateJob = (lang: unknown, jobId = id) => runTask<TranslateOutcome & { code?: string }>(app, { kind: "translate", id: jobId, lang });
   return { id, store, translateJob };
 }
 

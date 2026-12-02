@@ -4,14 +4,15 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type {
   Activity, ApiErrorBody, ApiErrorCode, CompanySuggestion, FailReason, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, JobState, LiveEvent,
-  ModelList, ModelOption, RefreshRun, ScoringProblem, ScoringQueue, ScoringRun, SettingsView, SkipReason, Status, StatusChange, Task, TaskStart,
+  ModelList, ModelOption, RefreshRun, ScoringProblem, ScoringQueue, ScoringRun, SettingsSaved, SettingsView, SkipReason, Status, StatusChange, Task, TaskStart,
   TranslateOutcome, UpdateRun,
 } from "../../server/api.ts";
+import type { Apply, Effect, GroupCounts, JobOptions, Offer, Option, PreferencesView, RuleView, What } from "../../server/changes.ts";
 import type { SetAside, SilentMerge, TextState } from "../../server/db/index.ts";
 import type { Application, TrackerStatus } from "../../server/tracker.ts";
 import type { Filters, SettingsChange } from "../../server/settings.ts";
 import type { Runtime } from "../../server/scoring/runtimes.ts";
-import type { Rule, Strength } from "../../server/less.ts";
+import type { MatchField, Rule, RuleMatch, RuleState, Strength } from "../../server/less.ts";
 import type { ProposeOutcome } from "../../server/run.ts";
 import type { Lang } from "./format.ts";
 
@@ -19,7 +20,8 @@ export type {
   Activity, CompanySuggestion, FailReason, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, JobState, RefreshRun, ScoringProblem, ScoringQueue,
   ScoringRun, SetAside, SilentMerge, SkipReason, Status, StatusChange, Task, TaskStart, TextState, TranslateOutcome,
 };
-export type { Filters, ModelList, ModelOption, Runtime, SettingsChange, SettingsView, UpdateRun };
+export type { Filters, ModelList, ModelOption, Runtime, SettingsChange, SettingsSaved, SettingsView, UpdateRun };
+export type { Apply, Effect, GroupCounts, JobOptions, MatchField, Offer, Option, PreferencesView, RuleMatch, RuleView, What };
 export type { Application, TrackerStatus };
 export type { ProposeOutcome, Rule, Strength };
 
@@ -171,8 +173,24 @@ export function getSettings(): Promise<SettingsView> {
   return call<SettingsView>("/settings");
 }
 
-export function saveSettings(change: SettingsChange): Promise<SettingsView> {
-  return call<SettingsView>("/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change) });
+// Saves at once. A change to what jobs the user wants answers with what it did to the jobs listed now.
+export function saveSettings(change: SettingsChange): Promise<SettingsSaved> {
+  return call<SettingsSaved>("/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change) });
+}
+
+// The Preferences screen's own numbers: the three groups as they are now, and each rule with the jobs it covers.
+export const PREFERENCES_KEY = ["preferences"] as const;
+
+export function getPreferences(): Promise<PreferencesView> {
+  return call<PreferencesView>("/preferences");
+}
+
+// The changes offered for one Inbox job ("Fewer like this"), each with what it would do. `offer` asks for the same
+// kind of change again after one was made, so the other rows' counts stay true.
+export const jobOptionsKey = (id: string) => ["job-options", id] as const;
+
+export function getJobOptions(id: string, offer?: Offer): Promise<JobOptions> {
+  return call<JobOptions>(`/preferences/job/${encodeURIComponent(id)}${offer ? `?offer=${offer}` : ""}`);
 }
 
 export const modelsKey = (runtime: Runtime) => ["models", runtime] as const;
@@ -198,12 +216,17 @@ export function getRules(): Promise<Rule[]> {
   return call<Rule[]>("/rules");
 }
 
-// Asks the AI chosen for scoring to turn the skips it has not seen into proposed rules. Settles when it is done.
-export function proposeRules(): Promise<ProposeOutcome> {
-  return post<ProposeOutcome>("/rules/propose");
+// Asks the AI chosen for scoring to turn the removed jobs it has not seen into proposed rules: the "propose" task.
+export const PROPOSE_TASK: TaskStart = { kind: "propose" };
+export const PROPOSE_KEY = "propose";
+
+// A rule the user makes from a job: in use at once.
+export function addRule(match: RuleMatch, jobId?: string): Promise<Rule> {
+  return post<Rule>("/rules", { match, jobId });
 }
 
-export type RuleChange = Partial<Pick<Rule, "phrase" | "match" | "enabled" | "strength">> & { state?: "approved" | "rejected" };
+// `rejected` deletes a rule; Undo sends back the state it had.
+export type RuleChange = Partial<Pick<Rule, "phrase" | "match" | "enabled" | "strength">> & { state?: RuleState };
 
 export function changeRule(id: number, change: RuleChange): Promise<Rule> {
   return call<Rule>(`/rules/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change) });

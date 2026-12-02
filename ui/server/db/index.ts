@@ -19,7 +19,8 @@ import type { SeenPosting } from "../suggest.ts";
 import type { Runtime } from "../scoring/runtimes.ts";
 import { fitOf, type Band, type FailReason, type Fit, type Lang, type Usage, type Verdict, type Verdicts } from "../scoring/score.ts";
 import {
-  applyRules, NEW_RULE_STRENGTH, penalties, type Proposal, type Rule, type RuleMatch, type RuleState, type SkipEvidence, type Strength,
+  applyRules, NEW_RULE_STRENGTH, penalties, setAsideBy, type MatchField, type Proposal, type Rule, type RuleHit, type RuleMatch, type RuleState,
+  type SkipEvidence, type Strength,
 } from "../less.ts";
 
 const SCHEMA_VERSION = 1;
@@ -597,13 +598,15 @@ export interface InboxJob {
 }
 
 // Where an Inbox job is listed. main: on target or maybe while unscored, and a Strong, Good or Moderate score (45 and
-// up). lower: a Weak score (30 to 44). set_aside: off target, a Poor score (under 30), a location or language FAIL, or
-// hidden by a hard filter. Nothing is deleted: set-aside jobs stay
+// up). lower: a Weak score (30 to 44). set_aside: off target, a Poor score (under 30), a location or language FAIL,
+// hidden by a hard filter, or covered by a rule the user has in use. Nothing is deleted: set-aside jobs stay
 // reachable, each with its reason.
 export const INBOX_GROUPS = ["main", "lower", "set_aside"] as const;
 export type InboxGroup = (typeof INBOX_GROUPS)[number];
 export type SetAside =
   | { kind: "filter"; filters: FilterName[] }
+  // A rule the user has in use covers the job: which rule, and the field and term of it that matched.
+  | { kind: "rule"; ruleId: number; field: MatchField; term: string }
   | { kind: "low_score"; score: number }
   | { kind: "off_target"; why: Why }
   // The AI's gate failed: the posting needs a move or a language the profile does not have. `note` quotes it.
@@ -636,13 +639,13 @@ export type InboxDetail = InboxEntry & { description: string | null };
 // "probably skip", Poor is "skip".
 export const FIT_GROUP: Record<Fit, InboxGroup> = { strong: "main", good: "main", moderate: "main", weak: "lower", poor: "set_aside" };
 
-// The group of one job, by the rule above. A hard filter wins over everything, then a FAIL from the AI's location or
-// language gate, then the score's band, then the title's tier. The score is the AI's own: "Less of this" rules lower
-// a job's place in its group, never move it out.
-export function inboxGroup({ failed, score, tier, why, verdicts = null }: {
-  failed: readonly FilterName[]; score: number | null; tier: Tier; why: Why; verdicts?: Verdicts | null;
+// The group of one job, by the rule above. A hard filter wins over everything, then a rule of the user's, then a FAIL
+// from the AI's location or language gate, then the score's band, then the title's tier. The score is the AI's own.
+export function inboxGroup({ failed, score, tier, why, verdicts = null, rule = null }: {
+  failed: readonly FilterName[]; score: number | null; tier: Tier; why: Why; verdicts?: Verdicts | null; rule?: RuleHit | null;
 }): { group: InboxGroup; setAside: SetAside | null } {
   if (failed.length) return { group: "set_aside", setAside: { kind: "filter", filters: [...failed] } };
+  if (rule) return { group: "set_aside", setAside: { kind: "rule", ...rule } };
   const vetoed = verdicts ? (["location", "language"] as const).filter((g) => verdicts[g] === "FAIL") : [];
   if (vetoed.length) return { group: "set_aside", setAside: { kind: "veto", gates: vetoed, note: verdicts!.languageNote } };
   if (score !== null) {
@@ -689,7 +692,7 @@ type InboxRow = Omit<InboxJob, "remote" | "fresh" | "seen" | "score" | "labels" 
 
 type Merged = { into: string; id: string; source: string; url: string; location: string | null; kind: MergeKind };
 
-function inboxEntry(row: InboxRow, merged: readonly Merged[]): InboxDetail {
+function inboxEntry(row: InboxRow, merged: readonly Merged[], rules: readonly Rule[]): InboxDetail {
   const {
     remote, fresh, seen, score, aiScore, band, reasons, gaps, labels, failed, tier, whyCode, whyTerm, hasText, textSource, textAt, fetchState,
     locationVerdict, languageGate, languageNote, deadline, ...rest
@@ -697,7 +700,7 @@ function inboxEntry(row: InboxRow, merged: readonly Merged[]): InboxDetail {
   const { salaryMin, salaryMax, salaryCurrency, salaryPeriod, ...job } = rest;
   const why: Why = { code: whyCode, term: whyTerm };
   const verdicts: Verdicts | null = locationVerdict && languageGate ? { location: locationVerdict, language: languageGate, languageNote, deadline } : null;
-  const { group, setAside } = inboxGroup({ failed: JSON.parse(failed) as FilterName[], score: aiScore, tier, why, verdicts });
+  const { group, setAside } = inboxGroup({ failed: JSON.parse(failed) as FilterName[], score: aiScore, tier, why, verdicts, rule: setAsideBy(rules, row) });
   const state: TextState = hasText ? "ready" : (fetchState ?? (group === "set_aside" ? "not_fetched" : "waiting"));
   const mine = merged.filter((m) => m.into === row.id);
   return {
@@ -747,11 +750,12 @@ function inboxOrder(a: InboxEntry, b: InboxEntry): number {
 // Every new job not merged into another, grouped and in list order, without its posting text.
 export function inboxEntries(store: Store): InboxEntry[] {
   const merged = mergedInto(store);
+  const rules = listRules(store);
   const entries = store.db
     .query<InboxRow, []>(inboxSql("NULL"))
     .all()
     .map((row) => {
-      const { description: _, ...entry } = inboxEntry(row, merged);
+      const { description: _, ...entry } = inboxEntry(row, merged, rules);
       return entry;
     });
   return INBOX_GROUPS.flatMap((g) => entries.filter((e) => e.group === g).sort(inboxOrder));
@@ -776,7 +780,31 @@ export function inboxJobs(store: Store): InboxEntry[] {
 // One new job with its posting text, set aside or not, or null when there is none or it was merged into another.
 export function inboxDetailOf(store: Store, id: string): InboxDetail | null {
   const row = store.db.query<InboxRow, [string]>(`${inboxSql("j.description")} AND j.id = ?`).get(id);
-  return row && inboxEntry(row, mergedInto(store));
+  return row && inboxEntry(row, mergedInto(store), listRules(store));
+}
+
+// Where every Inbox job would be listed under other preferences and rules, by the same rule as inboxEntries and
+// without writing anything: what a change would do, counted before it is made. The jobs are read once; the returned
+// function groups them under any preferences and rules, and judges the filters and the title gate once per
+// preferences object, so trying many rules against the same preferences costs only the rule matching.
+export function grouper(store: Store): (prefs: Preferences, rules: readonly Rule[]) => Map<string, InboxGroup> {
+  const jobs = store.db.query<InboxRow, []>(inboxSql("NULL")).all().map((row) => ({
+    ...row,
+    remote: row.remote === null ? null : row.remote === 1,
+    verdicts: (row.locationVerdict && row.languageGate
+      ? { location: row.locationVerdict, language: row.languageGate, languageNote: row.languageNote, deadline: row.deadline }
+      : null) as Verdicts | null,
+  }));
+  const judged = new WeakMap<Preferences, { failed: FilterName[]; tier: Tier; why: Why }[]>();
+  return (prefs, rules) => {
+    let verdicts = judged.get(prefs);
+    if (!verdicts) {
+      const gate = titleGate(prefs);
+      verdicts = jobs.map((job) => ({ failed: applyFilters(job, prefs).failed, ...gate(job.title) }));
+      judged.set(prefs, verdicts);
+    }
+    return new Map(jobs.map((job, i) => [job.id, inboxGroup({ ...verdicts[i]!, score: job.aiScore, verdicts: job.verdicts, rule: setAsideBy(rules, job) }).group]));
+  };
 }
 
 // Marks a job opened. Opening it again keeps the first time.
@@ -1062,6 +1090,7 @@ const TIER_ORDER = "CASE coalesce((SELECT r.tier FROM job_relevance r WHERE r.jo
 const TEXT_COMING = `NOT EXISTS (SELECT 1 FROM job_enrich e WHERE e.job_id = j.id AND (e.state <> 'failed' OR e.tries >= ${TEXT_TRIES}))`;
 
 export function scoringQueue(store: Store): Job[] {
+  const rules = listRules(store);
   return store.db
     .query<{ id: string }, []>(
       `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id
@@ -1069,18 +1098,22 @@ export function scoringQueue(store: Store): Job[] {
        ORDER BY ${TIER_ORDER}, coalesce(j.posted_at, j.first_seen) DESC, j.id`,
     )
     .all()
-    .map(({ id }) => getJob(store, id)!);
+    .map(({ id }) => getJob(store, id)!)
+    // A job one of the user's rules sets aside is left to the user, as an off-target one is.
+    .filter((job) => !setAsideBy(rules, job));
 }
 
 // Queued jobs whose posting text the enrich step has yet to fetch. A job whose fetch gave up is not waiting: it is
 // "couldn't read", and "Score now" on it says so.
 export function waitingForText(store: Store): string[] {
+  const rules = listRules(store);
   return store.db
-    .query<{ id: string }, []>(
-      `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id
+    .query<{ id: string; title: string; company: string | null; location: string | null }, []>(
+      `SELECT j.id, j.title, c.name AS company, j.location FROM jobs j JOIN job_status s ON s.job_id = j.id LEFT JOIN companies c ON c.id = j.company_id
        WHERE ${TAKES_PART} AND NOT (${HAS_TEXT}) AND ${NOT_FAILED} AND ${NOT_OFF_TARGET} AND ${TEXT_COMING} ORDER BY j.id`,
     )
     .all()
+    .filter((job) => !setAsideBy(rules, job))
     .map(({ id }) => id);
 }
 
@@ -1168,11 +1201,12 @@ export function getRule({ db }: Store, id: number): Rule | null {
   return row && ruleOf(row);
 }
 
-// What the user can change on a rule. A rule never goes back to `proposed`: the user has seen it.
+// What the user can change on a rule. `rejected` is how a rule is deleted: it stays stored, so it is never proposed
+// again, and Undo puts it back as it was (`proposed` for a suggestion that was dismissed).
 export type RuleChange = {
   phrase?: string;
   match?: RuleMatch;
-  state?: Exclude<RuleState, "proposed">;
+  state?: RuleState;
   enabled?: boolean;
   strength?: Strength;
 };
@@ -1189,6 +1223,25 @@ export function updateRule(store: Store, id: number, change: RuleChange): Rule |
     );
     reapplyRules(store);
     return getRule(store, id);
+  })();
+}
+
+// A rule the user makes from a job ("Fewer like this"): in use at once, with that job as its source. Making the same
+// rule again (a match with the same fields and terms) puts the stored one back in use instead of adding a second.
+export function addRule(store: Store, match: RuleMatch, phrase: string, jobId: string | null): Rule {
+  const { db } = store;
+  const key = (m: RuleMatch) => JSON.stringify(Object.entries(m).map(([f, terms]) => [f, [...(terms ?? [])].map((t) => t.toLocaleLowerCase()).sort()]).sort());
+  return db.transaction(() => {
+    const same = listRules(store).find((r) => key(r.match) === key(match));
+    if (same) return updateRule(store, same.id, { state: "approved", enabled: true })!;
+    const at = now();
+    const id = Number(
+      db.query("INSERT INTO less_rules (phrase, match, reasons, state, enabled, strength, created_at, updated_at) VALUES (?, ?, '[]', 'approved', 1, ?, ?, ?)")
+        .run(phrase, JSON.stringify(match), NEW_RULE_STRENGTH, at, at).lastInsertRowid,
+    );
+    if (jobId !== null && getJob(store, jobId)) db.query("INSERT INTO less_rule_sources (rule_id, job_id) VALUES (?, ?)").run(id, jobId);
+    reapplyRules(store);
+    return getRule(store, id)!;
   })();
 }
 

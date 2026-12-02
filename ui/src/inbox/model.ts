@@ -61,12 +61,14 @@ export function scoreState(job: InboxEntry, queue: ScoringQueue | undefined, run
 }
 
 // Why a job was set aside, in plain words: the message and what fills it.
-export function asideReason(job: InboxEntry): { key: MessageKey; vars?: Vars } | null {
+export function asideReason(job: Pick<InboxEntry, "setAside">): { key: MessageKey; vars?: Vars } | null {
   const aside = job.setAside;
   if (!aside) return null;
   switch (aside.kind) {
     case "filter":
       return { key: `aside.filter.${aside.filters[0]!}` };
+    case "rule":
+      return { key: `aside.rule.${aside.field}`, vars: { term: aside.term } };
     case "low_score":
       return { key: "aside.lowScore" };
     case "veto":
@@ -91,6 +93,8 @@ export function asideLabel(job: InboxEntry): { key: MessageKey; vars?: Vars } | 
       if (filter === "employment_type" && job.employmentType) return { key: `type.${job.employmentType}` };
       return { key: `aside.row.${filter}` };
     }
+    case "rule":
+      return { key: "aside.row.rule" };
     case "low_score":
       return { key: "aside.lowScore" };
     case "veto":

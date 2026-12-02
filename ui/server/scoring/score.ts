@@ -11,6 +11,7 @@ import {
   takesPart, unscoredJobs, waitingForText, type Job, type Store,
 } from "../db/index.ts";
 
+import { PER_CHECK } from "../choices.ts";
 import type { ScoringChoice } from "./runtimes.ts";
 import type { RankResult, Ranked } from "./shared.ts";
 
@@ -28,7 +29,7 @@ export const fitOf = (score: number): Fit => (score >= 75 ? "strong" : score >= 
 
 // After each check, scoring starts on its own unless the user turned `scoring.auto` off, and scores at most
 // `scoring.perCheck` jobs from the head of the queue; the rest stay queued for "Score N more".
-export const PER_CHECK = 24;
+export { PER_CHECK };
 export const autoScoring = (choice: ScoringChoice | null): { on: boolean; perCheck: number } => ({
   on: choice !== null && choice.auto !== false, perCheck: choice?.perCheck ?? PER_CHECK,
 });

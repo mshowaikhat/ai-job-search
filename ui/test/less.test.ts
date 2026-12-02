@@ -1,18 +1,19 @@
-// "Less of this" rules: how they apply to scores, how they are proposed, and the API the screen will wire. Every
-// proposer here is a fake; no test calls a model.
+// The rules that set jobs aside: how they match, what they do to the Inbox and to scores, how they are proposed, and
+// the API the Preferences screen uses. Every proposer here is a fake; no test calls a model.
 import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { fakeDeps, fixtureJob, fixtureWorkspace } from "../scripts/fixture_workspace.ts";
 import { createApi, type Status } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import {
-  addProposals, getFilterResult, getScore, getStatus, inboxCount, listRules, open, saveScores, setStatus, skip, startScoreRun,
+  addProposals, addRule, getFilterResult, getScore, getStatus, inboxCount, inboxGroups, listRules, open, saveScores, scoringQueue, setStatus, skip, startScoreRun,
   unreviewedSkips, updateRule, upsertJob, type JobInput, type SkipReason, type Store,
 } from "../server/db/index.ts";
 import {
-  applyRules, checkProposals, matches, NUDGE_AFTER, parseProposerAnswer, STRENGTH_POINTS, type Proposal, type Proposer, type Rule,
+  applyRules, checkProposals, matchedBy, matches, NUDGE_AFTER, parseProposerAnswer, STRENGTH_POINTS, type Proposal, type Proposer, type Rule,
 } from "../server/less.ts";
 import { proposeRules, type ProposeOutcome } from "../server/run.ts";
+import { runTask } from "./task_helper.ts";
 import type { ScoringChoice } from "../server/scoring/runtimes.ts";
 
 const CHOICE: ScoringChoice = { runtime: "claude", model: "haiku", effort: null };
@@ -53,36 +54,66 @@ test("a match needs every field it names, and any one term of each, in any lette
   expect(matches({ location: ["جدة"] }, { title: "محلل بيانات", company: null, location: "جدة" })).toBe(true);
 });
 
-// PLAN item 22's check.
-test("an approved rule at full strength never hides a job: it stays in the Inbox with a lower score", () => {
+// The owner's hands-on test (2026-12-02) turned "Less of this" into filtering: a rule in use sets its jobs aside.
+test("a rule in use sets its jobs aside with the rule as the reason, deletes nothing, and gives them back when it is switched off", () => {
   const { store, ids } = scoredStore(70);
   expect(inboxCount(store)).toBe(3);
   const rule = seniorRule(store);
   updateRule(store, rule.id, { state: "approved", strength: "high" });
 
   expect(scores(store, ids)).toEqual([70 - STRENGTH_POINTS.high, 70, 70 - STRENGTH_POINTS.high]);
-  expect(inboxCount(store)).toBe(3);
+  expect(inboxCount(store)).toBe(1);
+  const groups = inboxGroups(store);
+  expect(groups.main.map((j) => j.id)).toEqual([ids[1]!]);
+  expect(groups.setAside.map((j) => j.setAside)).toEqual([
+    { kind: "rule", ruleId: rule.id, field: "title", term: "senior" },
+    { kind: "rule", ruleId: rule.id, field: "title", term: "senior" },
+  ]);
   for (const id of ids) {
     expect(getStatus(store, id)).toBe("new");
     expect(getFilterResult(store, id).failed).toEqual([]);
   }
 
-  // Rules that take a score all the way to 0 still leave the job in the Inbox.
-  for (const title of [["manager"], ["data"], ["senior manager"]]) updateRule(store, seniorRule(store, title).id, { state: "approved", strength: "high" });
-  expect(getScore(store, ids[0]!)).toMatchObject({ aiScore: 70, score: 0, band: "weak" });
+  updateRule(store, rule.id, { enabled: false });
   expect(inboxCount(store)).toBe(3);
-  expect(getStatus(store, ids[0]!)).toBe("new");
+  updateRule(store, rule.id, { enabled: true, state: "rejected" });
+  expect(inboxCount(store)).toBe(3);
 });
 
-test("a job scored after the rule was approved is lowered too", () => {
+test("a job found after the rule was made is set aside and scored lower too, and is never queued for a score", () => {
   const { store } = scoredStore(70);
   updateRule(store, seniorRule(store).id, { state: "approved", strength: "low" });
   const id = upsertJob(store, job("Senior Analyst")).id;
+  const waiting = upsertJob(store, { ...job("Senior Engineer"), description: "x".repeat(500) }).id;
+  expect(scoringQueue(store).map((j) => j.id)).not.toContain(waiting);
   saveScores(store, startScoreRun(store, { runtime: "claude", model: "fake", effort: null, lang: "en", jobs: 1 }), [
     { jobId: id, aiScore: 80, reasons: ["fits"], gaps: [], summary: "A role.", lang: "en", guard: "clean" },
   ]);
   expect(getScore(store, id)).toMatchObject({ aiScore: 80, score: 80 - STRENGTH_POINTS.low });
-  expect(inboxCount(store)).toBe(4);
+  expect(inboxCount(store)).toBe(1);
+  expect(inboxGroups(store).setAside.map((j) => j.id)).toContain(id);
+});
+
+test("a rule matches whole words in any letter case, and a place in either spelling", () => {
+  const international = { title: "International Sales Intern", company: "Example Co", location: "جدة" };
+  expect(matches({ title: ["intern"] }, international)).toBe(true);
+  expect(matches({ title: ["intern"] }, { ...international, title: "International Sales Lead" })).toBe(false);
+  expect(matches({ location: ["Jeddah"] }, international)).toBe(true);
+  expect(matches({ location: ["Riyadh"] }, international)).toBe(false);
+  expect(matches({ company: ["example"] }, international)).toBe(true);
+  expect(matchedBy({ title: ["lead", "intern"], location: ["Jeddah"] }, international)).toEqual({ field: "title", term: "intern" });
+});
+
+test("a rule the user makes from a job is in use at once, and making it again does not add a second", () => {
+  const { store, ids } = scoredStore(70);
+  const made = addRule(store, { location: ["Jeddah"] }, "Fewer jobs with location Jeddah", ids[2]!);
+  expect(made).toMatchObject({ state: "approved", enabled: true, source: { jobIds: [ids[2]!], reasons: [] } });
+  expect(inboxCount(store)).toBe(2);
+  updateRule(store, made.id, { state: "rejected" });
+  expect(inboxCount(store)).toBe(3);
+  expect(addRule(store, { location: ["jeddah"] }, "again", null).id).toBe(made.id);
+  expect(listRules(store).filter((r) => r.state !== "rejected")).toHaveLength(1);
+  expect(inboxCount(store)).toBe(2);
 });
 
 test("a proposed, rejected or switched-off rule changes nothing", () => {
@@ -253,11 +284,11 @@ function api(propose: Proposer, choice: ScoringChoice | null = CHOICE) {
     });
     return { status: res.status, body: (await res.json()) as T };
   };
-  return { ws, call };
+  return { ws, call, propose: () => runTask<ProposeOutcome>(app, { kind: "propose" }) };
 }
 
 test("status says the nudge is due from five unreviewed skips, and proposing clears it", async () => {
-  const { ws, call } = api(async () => [{ phrase: "Fewer roles in Jeddah", match: { location: ["jeddah"] }, reasons: ["location"] }]);
+  const { ws, call, propose } = api(async () => [{ phrase: "Fewer roles in Jeddah", match: { location: ["jeddah"] }, reasons: ["location"] }]);
   const store = open(ws.db, ws.repo);
   for (let n = 1; n < NUDGE_AFTER; n++) skip(store, upsertJob(store, { ...fixtureJob(10 + n), location: "Jeddah" }).id, ["location"]);
   store.db.close();
@@ -268,15 +299,15 @@ test("status says the nudge is due from five unreviewed skips, and proposing cle
   again.db.close();
   expect((await call<Status>("GET", "/status")).body.lessOfThis).toEqual({ unreviewedSkips: 5, nudge: true, proposed: 0 });
 
-  const proposed = await call<ProposeOutcome>("POST", "/rules/propose");
+  const proposed = await propose();
   expect(proposed.status).toBe(200);
   expect(proposed.body).toMatchObject({ outcome: "ok", reviewed: 5, dropped: [] });
   expect((await call<Status>("GET", "/status")).body.lessOfThis).toEqual({ unreviewedSkips: 0, nudge: false, proposed: 1 });
 });
 
 test("the rules API lists, approves, edits, switches, sets strength and rejects, and refuses bad changes", async () => {
-  const { ws, call } = api(async () => [], null);
-  expect((await call<ProposeOutcome>("POST", "/rules/propose")).body).toEqual({ outcome: "not_chosen" });
+  const { ws, call, propose } = api(async () => [], null);
+  expect((await propose()).body).toEqual({ outcome: "not_chosen" });
 
   const store = open(ws.db, ws.repo);
   const [rule] = addProposals(store, [{ phrase: "Fewer analyst roles", match: { title: ["analyst"] }, reasons: ["role_type"], jobIds: [] }], []);
@@ -290,7 +321,7 @@ test("the rules API lists, approves, edits, switches, sets strength and rejects,
   expect((await call<Rule>("PATCH", path, { strength: "high" })).body.strength).toBe("high");
   expect((await call<Rule>("PATCH", path, { state: "rejected" })).body.state).toBe("rejected");
 
-  for (const bad of [{}, { state: "proposed" }, { strength: 3 }, { enabled: "yes" }, { phrase: " " }, { match: {} }, { match: { salary: ["low"] } }, { points: 10 }]) {
+  for (const bad of [{}, { state: "gone" }, { strength: 3 }, { enabled: "yes" }, { phrase: " " }, { match: {} }, { match: { salary: ["low"] } }, { points: 10 }]) {
     const res = await call<{ code: string }>("PATCH", path, bad);
     expect([JSON.stringify(bad), res.status, res.body.code]).toEqual([JSON.stringify(bad), 400, "bad_request"]);
   }
@@ -301,7 +332,7 @@ test("the rules API lists, approves, edits, switches, sets strength and rejects,
 test("a second propose request while one runs joins it, so the AI runs once", async () => {
   let calls = 0;
   let finish = () => {};
-  const { ws, call } = api(async () => {
+  const { ws, call, propose } = api(async () => {
     calls++;
     await new Promise<void>((resolve) => (finish = resolve));
     return [{ phrase: "Fewer roles in Jeddah", match: { location: ["jeddah"] }, reasons: ["location"] }];
@@ -309,8 +340,8 @@ test("a second propose request while one runs joins it, so the AI runs once", as
   const store = open(ws.db, ws.repo);
   skip(store, upsertJob(store, { ...fixtureJob(30), location: "Jeddah" }).id, ["location"]);
   store.db.close();
-  const first = call<ProposeOutcome>("POST", "/rules/propose");
-  const second = call<ProposeOutcome>("POST", "/rules/propose");
+  const first = propose();
+  const second = propose();
   while (calls === 0) await Bun.sleep(5);
   finish();
   const answers = await Promise.all([first, second]);

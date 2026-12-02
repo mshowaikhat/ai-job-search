@@ -82,6 +82,11 @@ export type FixtureOptions = {
   markedHoursAgo?: number;
   // Scheduled checks paused until this many days from today; not paused when absent.
   pausedForDays?: number;
+  // More of profile/preferences.json, as /setup writes it (roles, experience, workModes, linkedin and so on), merged
+  // over the made-up user's schedule and scoring choice.
+  prefs?: Record<string, unknown>;
+  // What Task Scheduler says of the scheduled task; installed, running next at FIXTURE_NEXT_RUN, when absent.
+  task?: "absent" | "failing";
 };
 
 // A job the user skipped, with why. `reviewed` skips were already turned into proposals; the rest count toward the nudge.
@@ -193,7 +198,7 @@ function backdate(store: Store, id: number, hoursAgo: number) {
   store.db.query("UPDATE source_runs SET started_at = ?, finished_at = ? WHERE id = ?").run(at, at, id);
 }
 
-export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, inbox = [], scoring, lang = "en", tracker, skips = [], rules = [], duplicates = [], markedHoursAgo, pausedForDays, setup }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
+export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, inbox = [], scoring, lang = "en", tracker, skips = [], rules = [], duplicates = [], markedHoursAgo, pausedForDays, setup, prefs = {} }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
   const repo = mkdtempSync(join(tmpdir(), "ksa-fixture-"));
   const ws = workspace(repo);
   mkdirSync(join(repo, "profile"), { recursive: true });
@@ -204,7 +209,7 @@ export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_CO
   }
   writeFileSync(ws.companies, JSON.stringify(followed, null, 2) + "\n");
   const pausedUntil = pausedForDays === undefined ? {} : { pausedUntil: isoDaysFrom(pausedForDays) };
-  writeFileSync(ws.prefs, JSON.stringify({ schedule: { cadence: "weekdays", time: "18:00", notify: true, ...pausedUntil }, ...(scoring ? { scoring } : {}) }, null, 2) + "\n");
+  writeFileSync(ws.prefs, JSON.stringify({ schedule: { cadence: "weekdays", time: "18:00", notify: true, ...pausedUntil }, ...(scoring ? { scoring } : {}), ...prefs }, null, 2) + "\n");
   const store = open(ws.db, repo);
   for (let n = 1; n <= jobs; n++) upsertJob(store, fixtureJob(n));
   if (history) {
@@ -267,6 +272,8 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
     };
   }
   if (options.proposer === "fail") deps.propose = async () => Promise.reject(new Error("the answer is not JSON: fixture"));
+  if (options.task === "absent") deps.taskState = async () => ({ installed: false, nextRun: null });
+  if (options.task === "failing") deps.reschedule = async () => Promise.reject(new Error("Register-ScheduledTask: Access is denied."));
   const api = createApi(fixture.ws, deps);
   const app = createApp({ api: api.routes, distDir: options.dist });
   const hung = new Set<() => void>();

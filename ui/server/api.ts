@@ -6,8 +6,9 @@ import { dirname, join, resolve } from "node:path";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { followCompany, isFollowed, loadCompanies, setCareersUrl, unfollowCompany, type ListChange } from "./companies.ts";
+import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
-  answerDuplicate, duplicatePairs, findPair, getJob, IllegalTransition, inboxDetailOf, inboxGroups, inboxJobs, inboxMark, lastCheck, listRules, markSeen,
+  addRule, answerDuplicate, duplicatePairs, findPair, getJob, IllegalTransition, inboxDetailOf, inboxGroups, inboxJobs, inboxMark, lastCheck, listRules, markSeen,
   markUnseen, open, PairRefused, redoMerge, savedCount, scoreAttempts, scoringQueue, setCompanySource, setInboxMark, setStatus, skip, SKIP_REASONS, syncVerdicts,
   textQueue, undoMerge,
   unreviewedSkips, updateRule, waitingForText, type DuplicatePair, type DuplicateResult, type InboxDetail, type InboxEntry, type InboxGroups,
@@ -19,7 +20,7 @@ import { nextStep, type DiscoverStart, type Discovery } from "./discover/discove
 import { activityOf, foundBy, type Activity, type Ending, type Stage } from "./activity.ts";
 import { companyHealth, type CompanyHealth, type ReadFrom } from "./health.ts";
 import { heldBack } from "./held.ts";
-import { liveProposer, NUDGE_AFTER, parseMatch, parsePhrase, STRENGTHS, type Proposer, type Rule, type Strength } from "./less.ts";
+import { liveProposer, NUDGE_AFTER, parseMatch, parsePhrase, RULE_STATES, STRENGTHS, type Proposer, type Rule, type RuleMatch, type RuleState, type Strength } from "./less.ts";
 import { runPowerShell } from "./powershell.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import { DAY_OVERRIDES, refreshSource, type DaysOverride, type RunReport } from "./refresh.ts";
@@ -110,7 +111,7 @@ export type TaskResults = {
   follow: FollowedCompany;
   // A followed company read from a new careers link.
   relink: Followed;
-  // "Less of this" rules proposed from the skips.
+  // Rules proposed from the jobs the user removed.
   propose: ProposeOutcome;
   // A posting in the UI language.
   translate: TranslateOutcome;
@@ -130,7 +131,10 @@ export type TaskStart =
 // Scheduler, and `error` says why the last one failed.
 export type ScheduleState = { installed: boolean | null; nextRun: string | null; checkedAt: string | null; saving: boolean; error: string | null };
 
-export type { ModelOption, SettingsView, UpdateRun };
+export type { Effect, JobOptions, ModelOption, PreferencesView, SettingsView, UpdateRun };
+// What a save answers: the settings now in effect and, when it changed what jobs the user wants, what that did to the
+// jobs listed now.
+export type SettingsSaved = SettingsView & { effect: Effect | null };
 // The models a runtime offers for scoring, listed live from its CLI; `installed` is false when this computer lacks it.
 export type ModelList = { installed: boolean; models: ModelOption[] };
 
@@ -317,8 +321,8 @@ function ruleChange(sent: unknown): RuleChange {
     change.match = match;
   }
   if ("state" in v) {
-    if (v.state !== "approved" && v.state !== "rejected") throw bad('state must be "approved" or "rejected"');
-    change.state = v.state;
+    if (!(RULE_STATES as readonly unknown[]).includes(v.state)) throw bad(`state must be one of ${RULE_STATES.join(", ")}`);
+    change.state = v.state as RuleState;
   }
   if ("enabled" in v) {
     if (typeof v.enabled !== "boolean") throw bad("enabled must be true or false");
@@ -330,6 +334,11 @@ function ruleChange(sent: unknown): RuleChange {
   }
   return change;
 }
+
+// A rule's stored phrase when the user makes it from a job: plain English for the logs and for the proposer's list
+// of rules the user already has. The page words a rule from its match, in its own language.
+const phraseOf = (match: RuleMatch) =>
+  `Fewer jobs with ${Object.entries(match).map(([field, terms]) => `${field} ${(terms ?? []).join(" or ")}`).join(" and ")}`.slice(0, 120);
 
 // A task request from a body, every field checked.
 function taskStart(sent: unknown): TaskStart {
@@ -870,8 +879,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.json<Task>(task);
   });
 
-  // The routes below wait for their task, for the screens that still read them this way. They join the same task as
-  // POST /tasks, so a press on either never starts the work twice.
+  // The routes below wait for their task, for the Companies screen, which still reads them this way. They join the
+  // same task as POST /tasks, so a press on either never starts the work twice.
 
   // A company already followed is never suggested, whatever finds the suggestions.
   app.get("/suggestions", async (c) => c.json<CompanySuggestion[]>(await awaited(starters.suggest())));
@@ -922,27 +931,37 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.json<Application>(applications().find((a) => a.key === move.key)!);
   });
 
-  // "Less of this" rules: proposed first, then approved, then rejected.
+  // The rules that set jobs aside: proposed first, then approved, then rejected (deleted).
   app.get("/rules", (c) => c.json<Rule[]>(listRules(db())));
 
-  // The "propose" task: the AI the user chose for scoring proposes rules from the skips it has not reviewed yet;
-  // `outcome` says whether anything was proposed, and `not_chosen` when no AI is chosen yet.
-  app.post("/rules/propose", async (c) => c.json<ProposeOutcome>(await awaited(starters.propose())));
+  // Body: { match: { title?: [...], company?: [...], location?: [...] }, jobId?: "<the job it was made from>" }. A rule
+  // the user makes ("Fewer like this"): in use at once. The same match again returns the rule it already made, back
+  // in use.
+  app.post("/rules", async (c) => {
+    const sent = await body(c);
+    const match = parseMatch(typeof sent === "object" && sent !== null ? (sent as Record<string, unknown>).match : undefined);
+    if (match instanceof Error) throw new Refused("bad_request", match.message, 400);
+    return c.json<Rule>(addRule(db(), match, phraseOf(match), field(sent, "jobId") || null), 201);
+  });
 
-  // Body: any of { phrase, match, state: "approved" | "rejected", enabled, strength: "low" | "medium" | "high" }.
-  // Approve, edit, reject, switch on or off, and set the strength, in one change or several. Every stored score is
-  // recomputed; a rule only ever lowers one.
+  // The Preferences screen's read model: the three groups as they are now, and each rule with the jobs it covers.
+  app.get("/preferences", (c) => c.json<PreferencesView>(preferencesView(db(), prefs(), listRules(db()))));
+
+  // The changes Preferences offers for one Inbox job, each with what it would do to the jobs listed now. `?offer=aside`
+  // or `?offer=back` asks for that kind whatever group the job is in now; without it, the kind that fits the job.
+  app.get("/preferences/job/:id", (c) => {
+    const offer = c.req.query("offer");
+    if (offer !== undefined && !(OFFERS as readonly string[]).includes(offer)) throw new Refused("bad_request", `offer must be ${OFFERS.join(" or ")}`, 400);
+    return c.json<JobOptions>(jobOptions(db(), prefs(), listRules(db()), inInbox(c.req.param("id")), offer as Offer | undefined));
+  });
+
+  // Body: any of { phrase, match, state: "proposed" | "approved" | "rejected", enabled, strength: "low" | "medium" | "high" }.
+  // Approve, edit, delete (reject), switch on or off, in one change or several. Every stored score is recomputed.
   app.patch("/rules/:id", async (c) => {
     const change = ruleChange(await body(c));
     const rule = updateRule(db(), Number(c.req.param("id")), change);
     if (!rule) throw new Refused("not_found", `no rule ${c.req.param("id")}`, 404);
     return c.json<Rule>(rule);
-  });
-
-  // Body: { lang: "en" | "ar" }, the UI language. The "translate" task: the job's posting in that language, as it is
-  // when it is already in it, else translated by the AI the user chose for scoring and cached until the text changes.
-  app.post("/jobs/:id/translate", async (c) => {
-    return c.json<TranslateOutcome>(await awaited(starters.translate(asKind("translate", await body(c), { id: c.req.param("id") }))));
   });
 
   // Likely duplicates waiting for the user's "Same job?" answer, as refresh found them.
@@ -964,11 +983,12 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     }
   });
 
-  // Settings: the scoring choice, the schedule, the browser window and the filters, as preferences.json has them.
+  // Settings: the scoring choice, the schedule, the browser window, LinkedIn and the filters, as preferences.json has them.
   app.get("/settings", (c) => c.json<SettingsView>(settingsView(prefs(), deps.installed())));
 
-  // Body: any of { scoring, schedule, browser, filters } (filters may be partial). Merged into preferences.json and
-  // checked before it is written; a new schedule also moves the installed scheduled task.
+  // Body: any of { scoring, schedule, browser, linkedin, filters } (filters may be partial). Merged into
+  // preferences.json and checked before it is written; a new schedule also moves the installed scheduled task. A filter
+  // change answers with what it did to the jobs listed now.
   app.put("/settings", async (c) => {
     let change;
     try {
@@ -977,6 +997,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       if (err instanceof BadChange) throw new Refused("bad_request", err.message, 400);
       throw err;
     }
+    const before = change.filters ? loadPreferences(ws.prefs) : null;
     let saved: Preferences;
     try {
       saved = applyChange(ws.prefs, change);
@@ -988,7 +1009,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     if (change.filters) syncVerdicts(db(), saved);
     // The file is the save; Task Scheduler follows in the background, and Status.schedule says when it has.
     if (change.schedule) applySchedule();
-    return c.json<SettingsView>(settingsView(saved, deps.installed()));
+    const effect = before?.ok ? effectOfSave(db(), before.prefs, saved, listRules(db())) : null;
+    return c.json<SettingsSaved>({ ...settingsView(saved, deps.installed()), effect });
   });
 
   // The models a scoring runtime offers, listed live from its CLI.

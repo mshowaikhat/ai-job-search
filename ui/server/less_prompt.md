@@ -1,6 +1,6 @@
-# Propose "Less of this" rules from skipped jobs
+# Propose rules from the jobs the user removed
 
-The user skipped some jobs in their job inbox and said why. You propose a few plain rules that would lower the score of similar jobs in future. You never edit or write files.
+The user removed some jobs from their job inbox and said why. You propose a few plain rules that would set similar jobs aside in future. The user sees how many jobs each rule covers before adding it, so a rule must be narrow: it should cover the jobs they do not want and nothing else. You never edit or write files.
 
 The input is the JSON file at this path: $ARGUMENTS
 
@@ -14,10 +14,10 @@ Read that file and nothing else. It holds `skips` and `existing`.
 
 A rule is a short plain phrase the user reads, such as "Fewer senior manager roles" or "Fewer roles in Jeddah", and a `match` that says which jobs it covers.
 
-- `match` is an object with one or more of `title`, `company` and `location`, each a list of short terms. A job matches when every field you name contains one of its terms, in any letter case. Name two fields to combine reasons, such as senior titles in one city.
+- `match` is an object with one or more of `title`, `company` and `location`, each a list of short terms. A job matches when every field you name contains one of its terms as whole words, in any letter case. Name two fields to combine reasons, such as senior titles in one city.
 - Terms are words or short phrases as postings write them. Add the Arabic form of a term when postings may use Arabic.
 - Propose a rule only when at least two skips share the pattern, or one skip's note asks for it in so many words.
-- `salary` skips cannot become rules: a salary minimum is a filter, set in Settings. Leave them out.
+- `salary` skips cannot become rules: a salary minimum is a preference of its own. Leave them out.
 - Propose at most 5 rules, the clearest first. Propose none when nothing repeats.
 
 ## Answer

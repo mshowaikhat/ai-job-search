@@ -1,6 +1,6 @@
-// What the Settings screen reads and changes in profile/preferences.json. A change is merged into the file as it is
-// on disk, so fields Settings does not show (LinkedIn, beginner) stay as /setup wrote them, and the result is checked
-// by the same parser every reader uses before anything is written.
+// What the Settings and Preferences screens read and change in profile/preferences.json. A change is merged into the
+// file as it is on disk, so fields they do not show (LinkedIn's places, beginner) stay as /setup wrote them, and the
+// result is checked by the same parser every reader uses before anything is written.
 import { readFileSync, writeFileSync } from "node:fs";
 import {
   BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, isDay, parsePreferences, scoringChoice, WORK_MODES, type BrowserWindow,
@@ -31,12 +31,14 @@ export type SettingsView = {
   installed: Record<Runtime, boolean>;
   schedule: Schedule;
   browser: BrowserWindow;
+  // Whether LinkedIn is one of the places the app looks for jobs.
+  linkedin: boolean;
   filters: Filters;
 };
 
 // A schedule as Settings sends it: pausedUntil null (or left out) resumes the checks.
 export type ScheduleChange = Omit<Schedule, "pausedUntil"> & { pausedUntil?: string | null };
-export type SettingsChange = { scoring?: ScoringChoice; schedule?: ScheduleChange; browser?: BrowserWindow; filters?: Partial<Filters> };
+export type SettingsChange = { scoring?: ScoringChoice; schedule?: ScheduleChange; browser?: BrowserWindow; linkedin?: boolean; filters?: Partial<Filters> };
 
 export function settingsView(prefs: Preferences, installed: Record<Runtime, boolean>): SettingsView {
   const salary = prefs.salaryMin;
@@ -45,6 +47,7 @@ export function settingsView(prefs: Preferences, installed: Record<Runtime, bool
     installed,
     schedule: prefs.schedule,
     browser: prefs.browser.maxRung,
+    linkedin: prefs.linkedin.enabled,
     filters: {
       // A minimum stated per year reads as its monthly share, the only period Settings shows.
       salaryMin: salary ? Math.round(salary.period === "year" ? salary.amount / 12 : salary.amount) : null,
@@ -68,8 +71,8 @@ const FILTER_KEYS = ["salaryMin", "places", "remote", "workModes", "employmentTy
 
 // A change from a request body, every field checked; unknown fields are refused.
 export function parseChange(sent: unknown): SettingsChange {
-  if (!isObject(sent) || Object.keys(sent).length === 0) throw new BadChange("send any of scoring, schedule, browser, filters");
-  const unknown = Object.keys(sent).filter((k) => !["scoring", "schedule", "browser", "filters"].includes(k));
+  if (!isObject(sent) || Object.keys(sent).length === 0) throw new BadChange("send any of scoring, schedule, browser, linkedin, filters");
+  const unknown = Object.keys(sent).filter((k) => !["scoring", "schedule", "browser", "linkedin", "filters"].includes(k));
   if (unknown.length) throw new BadChange(`not a setting: ${unknown.join(", ")}`);
   const change: SettingsChange = {};
   if ("scoring" in sent) {
@@ -97,6 +100,10 @@ export function parseChange(sent: unknown): SettingsChange {
   if ("browser" in sent) {
     if (!BROWSER_WINDOWS.includes(sent.browser as BrowserWindow)) throw new BadChange(`browser must be ${BROWSER_WINDOWS.join(" or ")}`);
     change.browser = sent.browser as BrowserWindow;
+  }
+  if ("linkedin" in sent) {
+    if (typeof sent.linkedin !== "boolean") throw new BadChange("linkedin must be true or false");
+    change.linkedin = sent.linkedin;
   }
   if ("filters" in sent) {
     const f = sent.filters;
@@ -151,6 +158,8 @@ export function applyChange(path: string, change: SettingsChange): Preferences {
   if (change.scoring) raw.scoring = { ...(isObject(raw.scoring) ? raw.scoring : {}), ...change.scoring };
   if (change.schedule) raw.schedule = change.schedule;
   if (change.browser) raw.browser = { ...(isObject(raw.browser) ? raw.browser : {}), maxRung: change.browser };
+  // The places and the followed-company search stay as /setup wrote them; only the switch changes.
+  if (change.linkedin !== undefined) raw.linkedin = { ...(isObject(raw.linkedin) ? raw.linkedin : {}), enabled: change.linkedin };
   const f = change.filters;
   if (f) {
     if (f.salaryMin !== undefined) {
