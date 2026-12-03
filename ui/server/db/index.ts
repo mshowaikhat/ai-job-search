@@ -13,7 +13,7 @@ import { makeKey } from "./job_key.ts";
 import type { EmploymentType, Period, Preferences } from "../prefs.ts";
 import { isAgency } from "../agency.ts";
 import { closingDate } from "../closing.ts";
-import { programOf, titleGate, type ProgramKind, type Tier, type Why, type WhyCode } from "../relevance.ts";
+import { programOf, requiresEnrolment, studentGate, studentOf, titleGate, type ProgramKind, type Tier, type Why, type WhyCode } from "../relevance.ts";
 import { normalizeLocation, workModeOf } from "../text.ts";
 import type { Method } from "../discover/ats.ts";
 import type { Rung } from "../fetch/ladder.ts";
@@ -21,7 +21,7 @@ import type { ReadHow } from "../fetch/read.ts";
 import type { TrailStep } from "../discover/discover.ts";
 import type { SeenPosting } from "../suggest.ts";
 import type { Runtime } from "../scoring/runtimes.ts";
-import { fitOf, type Band, type FailReason, type Fit, type Lang, type Usage, type Verdict, type Verdicts } from "../scoring/score.ts";
+import { fitOf, type Band, type FailReason, type Fit, type Lang, type ScoringProblem, type Usage, type Verdict, type Verdicts } from "../scoring/score.ts";
 import {
   setAsideBy, type MatchField, type Proposal, type Rule, type RuleHit, type RuleMatch, type RuleState,
   type SkipEvidence,
@@ -120,6 +120,7 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["source_runs", "how", "TEXT CHECK (how IS NULL OR json_valid(how))"],
   ["company_sources", "read_rung", "TEXT CHECK (read_rung IN ('plain', 'headless', 'visible'))"],
   ["score_runs", "purpose", "TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose'))"],
+  ["derived_state", "student", "INTEGER CHECK (student IN (0, 1))"],
 ];
 
 function addColumns(db: Database): void {
@@ -549,7 +550,7 @@ export function prefsHash(prefs: Preferences): string {
   const { roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin, graduatePrograms, tamheer } = prefs;
   const basis = {
     v: DERIVED_VERSION, code: DERIVED_CODE, roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin: salaryMin ?? null, graduatePrograms: graduatePrograms ?? null,
-    tamheer: tamheer ?? null,
+    tamheer: tamheer ?? null, student: studentOf(prefs),
   };
   return createHash("sha256").update(JSON.stringify(basis)).digest("hex");
 }
@@ -559,6 +560,7 @@ export function prefsHash(prefs: Preferences): string {
 export function evaluateJobs(store: Store, prefs: Preferences, ids?: readonly string[]): void {
   const { db } = store;
   const gate = titleGate(prefs);
+  const postingGate = studentGate(studentOf(prefs));
   const setTier = db.query(
     `INSERT INTO job_relevance (job_id, tier, why_code, why_term) VALUES (?, ?, ?, ?)
      ON CONFLICT (job_id) DO UPDATE SET tier = excluded.tier, why_code = excluded.why_code, why_term = excluded.why_term`,
@@ -571,7 +573,10 @@ export function evaluateJobs(store: Store, prefs: Preferences, ids?: readonly st
       const job = getJob(store, id);
       if (!job) continue;
       setFilterResult(store, id, applyFilters(job, prefs));
-      const { tier, why } = gate(job.title);
+      const titled = gate(job.title);
+      // A title already off target keeps its own reason; otherwise a posting that asks for a current student, for a user
+      // who is not one, sets the job aside.
+      const { tier, why } = titled.tier === "off_target" ? titled : (postingGate(job.description) ?? titled);
       setTier.run(id, tier, why.code, why.term);
       const mode = workModeOf(job);
       if (mode !== job.workMode) setMode.run(mode, id);
@@ -608,7 +613,9 @@ export function syncVerdicts(store: Store, prefs: Preferences): boolean {
   if (stored === hash && !missing) return false;
   evaluateJobs(store, prefs);
   mergeCopies(store);
-  db.query("INSERT INTO derived_state (id, prefs_hash) VALUES (1, ?) ON CONFLICT DO UPDATE SET prefs_hash = excluded.prefs_hash").run(hash);
+  const student = studentOf(prefs);
+  db.query("INSERT INTO derived_state (id, prefs_hash, student) VALUES (1, ?, ?) ON CONFLICT DO UPDATE SET prefs_hash = excluded.prefs_hash, student = excluded.student")
+    .run(hash, student === null ? null : Number(student));
   return true;
 }
 
@@ -721,6 +728,8 @@ export function inboxGroup({ failed, score, tier, why, verdicts = null, rule = n
   if (rule) return { group: "set_aside", setAside: { kind: "rule", ...rule } };
   const vetoed = verdicts ? (["location", "language"] as const).filter((g) => verdicts[g] === "FAIL") : [];
   if (vetoed.length) return { group: "set_aside", setAside: { kind: "veto", gates: vetoed, note: verdicts!.languageNote } };
+  // A posting for a current student, for a user who is not one, is set aside whatever the AI scored it.
+  if (why.code === "student_only") return { group: "set_aside", setAside: { kind: "off_target", why } };
   if (score !== null) {
     const group = FIT_GROUP[fitOf(score)];
     return { group, setAside: group === "set_aside" ? { kind: "low_score", score } : null };
@@ -939,7 +948,8 @@ export function grouper(store: Store, today = new Date()): Grouper {
     let gates = gated.get(reads);
     if (!gates) {
       const gate = titleGate(prefs);
-      gated.set(reads, (gates = jobs.map((job) => gate(job.title))));
+      // A posting set aside for asking for a current student stays so under any roles: the text decided it.
+      gated.set(reads, (gates = jobs.map((job): { tier: Tier; why: Why } => (job.whyCode === "student_only" ? { tier: "off_target", why: { code: "student_only", term: job.whyTerm } } : gate(job.title)))));
     }
     return new Map(
       jobs.flatMap((job, i) =>
@@ -1033,6 +1043,10 @@ export function saveText({ db }: Store, id: string, text: string, source: Exclud
        WHERE id = ? AND length(trim(coalesce(description, ''))) < ${MIN_POSTING_CHARS}`,
     ).run(text, source, now(), id);
     db.query("UPDATE jobs SET closes_on = ?1 WHERE id = ?2 AND description = ?3").run(closingDate(text, postedOn(db, id)), id, text);
+    // A user who is not a student does not see a posting that asks for one: the text decides it only now it is here.
+    const stored = db.query<{ student: number | null }, []>("SELECT student FROM derived_state").get()?.student ?? null;
+    const aside = studentGate(stored === null ? null : stored === 1)(db.query<{ d: string | null }, [string]>("SELECT description AS d FROM jobs WHERE id = ?").get(id)?.d ?? null);
+    if (aside) db.query("UPDATE job_relevance SET tier = ?, why_code = ?, why_term = ? WHERE job_id = ? AND tier <> 'off_target'").run(aside.tier, aside.why.code, aside.why.term, id);
     db.query("DELETE FROM job_enrich WHERE job_id = ?").run(id);
   })();
 }
@@ -1085,6 +1099,50 @@ export function lastCheck({ db }: Store, before = "9999"): { at: string; ok: boo
     )
     .get(before, before)!;
   return row.at === null ? null : { at: row.at, ok: row.errors === 0, okAt };
+}
+
+// What is failing now: each source whose latest finished read failed, and the AI's scoring when its latest finished run
+// failed. A later read of a source that works, or a later scoring run that works, takes its entry away, so the list is
+// empty once everything last tried has worked. `before` leaves out reads started at or after it, as lastCheck does.
+export type Failure =
+  | { kind: "source"; source: string; at: string; error: string }
+  | { kind: "scoring"; at: string; problem: ScoringProblem; error: string };
+
+const PROBLEMS: readonly ScoringProblem[] = ["limit", "timeout", "not_installed", "parse", "failed"];
+
+export function lastFailures({ db }: Store, before = "9999"): Failure[] {
+  const sources = db
+    .query<{ source: string; at: string; error: string | null }, [string, string]>(
+      `SELECT source, finished_at AS at, error FROM source_runs r
+       WHERE outcome = 'error' AND finished_at IS NOT NULL AND started_at < ?
+         AND id = (SELECT max(id) FROM source_runs WHERE source = r.source AND finished_at IS NOT NULL AND started_at < ?)
+       ORDER BY source`,
+    )
+    .all(before, before)
+    .map((r): Failure => ({ kind: "source", source: r.source, at: r.at, error: r.error ?? "" }));
+  const run = db
+    .query<{ outcome: string; at: string; error: string | null }, []>(
+      "SELECT outcome, finished_at AS at, error FROM score_runs WHERE purpose = 'score' AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 1",
+    )
+    .get();
+  if (run?.outcome !== "error") return sources;
+  // finishScoreRun stored it as "<problem>: <what the AI program said>".
+  const [, problem, said] = /^(\w+): ([\s\S]*)$/.exec(run.error ?? "") ?? [];
+  const known = PROBLEMS.find((p) => p === problem);
+  return [...sources, { kind: "scoring", at: run.at, problem: known ?? "failed", error: known ? said! : (run.error ?? "") }];
+}
+
+// What scoring cost over the last `days` days, from the runs the AI program reported a price for: the dollars, and how many
+// jobs those runs scored. Null when no run in that time reported a price.
+export function scoreCost({ db }: Store, days = 7, today = new Date()): { days: number; usd: number; scored: number } | null {
+  const since = new Date(today.getTime() - days * 86_400_000).toISOString();
+  const row = db
+    .query<{ usd: number | null; scored: number | null; known: number }, [string]>(
+      `SELECT sum(cost_usd) AS usd, sum(scored) AS scored, count(cost_usd) AS known FROM score_runs
+       WHERE purpose = 'score' AND outcome = 'ok' AND started_at >= ?`,
+    )
+    .get(since)!;
+  return row.known === 0 ? null : { days, usd: row.usd ?? 0, scored: row.scored ?? 0 };
 }
 
 // Oldest first.

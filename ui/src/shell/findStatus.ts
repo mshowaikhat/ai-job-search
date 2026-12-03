@@ -10,9 +10,10 @@ export type Words = { lang: Lang; t: (key: MessageKey, vars?: Vars) => string; c
 // `text` is the line, `detail` a count that follows it, `busy` whether work is going on. `cause` is the AI program's
 // last line when it failed by itself, for whoever wants the detail (the tooltip); the line already says why in plain words. `stop` is set while scoring
 // runs: it can be stopped, or is stopping after the batch in flight. `more` is a quiet fact for whoever asks (the
-// tooltip): where the new jobs that did not reach the person's list went.
+// tooltip): where the new jobs that did not reach the person's list went. `problems` is set when the line is a failure
+// that can be opened to see what failed (Status.failures).
 export type FindView = {
-  text: string; detail?: string; cause?: string; more?: string; tone: "plain" | "error"; busy: boolean; stop?: "ready" | "stopping";
+  text: string; detail?: string; cause?: string; more?: string; tone: "plain" | "error"; busy: boolean; stop?: "ready" | "stopping"; problems?: true;
 };
 
 // How long the bar keeps saying how the last look ended before it goes back to "Last looked ...".
@@ -38,13 +39,21 @@ function lastLooked(status: Status, now: Date, { lang, t }: Words): FindView {
   if (!last) return { text: t("find.never"), tone: "plain", busy: false };
   const at = new Date(last.at);
   if (!last.ok) return { text: t("find.lastFailed", { when: formatRelative(at, now, lang) }), tone: "error", busy: false };
+  // The look worked, but scoring after it, or since, has not.
+  const scoring = (status.failures ?? []).find((f) => f.kind === "scoring");
+  if (scoring) return { text: t("find.scoringFailed", { when: formatRelative(new Date(scoring.at), now, lang) }), tone: "error", busy: false };
   if (now.getTime() - at.getTime() < 60_000) return { text: t("find.lastNow"), tone: "plain", busy: false };
   return { text: t("find.last", { when: formatRelative(at, now, lang) }), tone: "plain", busy: false };
 }
 
 // `reachable` is false once the app has stopped answering: whatever it was doing when the page last heard from it,
-// nothing is going on now.
+// nothing is going on now. An error line opens what failed whenever something is still failing.
 export function findView(status: Status, now: Date, words: Words, reachable = true): FindView {
+  const view = findViewOf(status, now, words, reachable);
+  return reachable && view.tone === "error" && (status.failures?.length ?? 0) > 0 ? { ...view, problems: true } : view;
+}
+
+function findViewOf(status: Status, now: Date, words: Words, reachable: boolean): FindView {
   const { lang, t, count } = words;
   if (!reachable) return { text: t("find.unreachable"), tone: "error", busy: false };
   const a = status.activity;

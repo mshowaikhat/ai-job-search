@@ -147,6 +147,27 @@ describe("why a job was set aside", () => {
     expect(asideLabel(left)).toEqual({ key: "aside.row.leftOut", vars: { term: "sales" } });
   });
 
+  test("a different field names the word that put it there, and a title with none of the roles says so", () => {
+    const field = job({ group: "set_aside", setAside: { kind: "off_target", why: { code: "other_field", term: "sales" } } });
+    expect(asideReason(field)).toEqual({ key: "aside.otherField", vars: { term: "sales" } });
+    expect(asideLabel(field)).toEqual({ key: "aside.row.otherField", vars: { term: "sales" } });
+    const none = job({ group: "set_aside", setAside: { kind: "off_target", why: { code: "no_match", term: null } } });
+    expect(asideReason(none)).toEqual({ key: "aside.noMatch" });
+    expect(asideLabel(none)).toEqual({ key: "aside.row.noMatch" });
+  });
+
+  test("a posting for a current student has a reason of its own", () => {
+    const student = job({ group: "set_aside", setAside: { kind: "off_target", why: { code: "student_only", term: "currently pursuing" } } });
+    expect(asideReason(student)).toEqual({ key: "aside.student" });
+    expect(asideLabel(student)).toEqual({ key: "aside.row.student" });
+  });
+
+  test("an event or a list of jobs has its own reason beside the student's and the field's", () => {
+    const event = job({ group: "set_aside", setAside: { kind: "off_target", why: { code: "not_a_job", term: "career expo" } } });
+    expect(asideReason(event)).toEqual({ key: "aside.notJob" });
+    expect(asideLabel(event)).toEqual({ key: "aside.row.notJob" });
+  });
+
   test("a job in the list has no reason", () => {
     expect(asideReason(job())).toBeNull();
     expect(asideLabel(job())).toBeNull();

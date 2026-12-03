@@ -351,8 +351,10 @@ export function Inbox({ status }: { status: Status | null }) {
   const waitingText = status?.scoring.waitingText ?? queue?.waitingText.length ?? 0;
   const scoring = !!run && !run.finished;
   const stopping = scoring && run.stopping;
-  // The last run stopped on a problem: it says why in place of the count, until the next run.
-  const stoppedOn = run?.finished?.outcome === "error" ? stopWords(run.finished.problem, run.finished.error, words) : null;
+  // The last run stopped on a problem: it says why in place of the count, until a later run works. The run this page
+  // watched says so first; after the app was closed and opened again, the failure the app kept does.
+  const stopped = run?.finished?.outcome === "error" ? run.finished : (status?.failures.find((f) => f.kind === "scoring") ?? null);
+  const stoppedOn = stopped ? stopWords(stopped.problem, stopped.error, words) : null;
   const note =
     status && !status.scoring.chosen && waiting + waitingText > 0 ? (
       <p className="list-note">{t("inbox.chooseAi")}</p>
@@ -373,7 +375,7 @@ export function Inbox({ status }: { status: Status | null }) {
             </Button>
           )}
           <Button size="sm" icon="sparkle" busy={scoring && !stopping} busyLabel={t("score.scoring")} onClick={() => score()} data-action="score-more">
-            {count("inbox.scoreMore", waiting)}
+            {stoppedOn && !scoring ? t("score.tryAgain") : count("inbox.scoreMore", waiting)}
           </Button>
         </span>
       </p>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { getInbox, INBOX_KEY, startRefresh, stopScoring, type Status } from "../lib/api.ts";
+import { getInbox, INBOX_KEY, startRefresh, startScoring, stopScoring, type Status } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { hrefFor, onLinkClick } from "../lib/nav.ts";
 import { useNow } from "../lib/now.ts";
@@ -10,6 +10,7 @@ import { SCREENS, type Screen, type ScreenId } from "../screens.ts";
 import { Button, IconButton } from "../ui/Button.tsx";
 import { toast } from "../ui/Toast.tsx";
 import { findView } from "./findStatus.ts";
+import { Problems } from "./Problems.tsx";
 
 const SETTINGS = SCREENS.at(-1)!;
 const SECTIONS = SCREENS.filter((s) => s !== SETTINGS);
@@ -81,15 +82,38 @@ function FindJobs({ status }: { status: Status | null }) {
     }
   };
   const stop = () => stopScoring().catch(() => toast({ title: words.t("error.action"), icon: "warning-circle" }));
+  const scoreAgain = () => startScoring().catch(() => toast({ title: words.t("error.action"), icon: "warning-circle" }));
+  const [opened, setOpened] = useState(false);
   const line = view ? (view.detail ? `${view.text}${words.lang === "ar" ? "، " : ", "}${view.detail}` : view.text) : "";
+  // A failure opens what failed: which source or scoring, what it said, and the next step.
+  const shown = starting && !view?.busy ? words.t("find.starting") : line;
   return (
     <>
       <p className="status" role="status" data-tone={view?.tone} title={[line, view?.more, view?.cause].filter(Boolean).join("\n")}>
         {/* Keyed by the words without their numbers, so a new step settles in and a moving count does not flicker. */}
         <span className="status-text" key={view?.text.replace(/\d+/g, "#") ?? "none"}>
-          {starting && !view?.busy ? words.t("find.starting") : line}
+          {view?.problems && !starting ? (
+            <button type="button" className="link" data-action="problems" aria-haspopup="dialog" onClick={() => setOpened(true)}>
+              {shown}
+            </button>
+          ) : (
+            shown
+          )}
         </span>
       </p>
+      <Problems
+        failures={status?.failures ?? []}
+        open={opened && (status?.failures.length ?? 0) > 0}
+        onOpenChange={setOpened}
+        onLook={() => {
+          setOpened(false);
+          void find();
+        }}
+        onScore={() => {
+          setOpened(false);
+          void scoreAgain();
+        }}
+      />
       {/* While scoring runs it can be stopped; it ends after the batch in flight is saved. */}
       {view?.stop && (
         <Button size="sm" icon="stop" busy={view.stop === "stopping"} busyLabel={words.t("find.stoppingScoring")} onClick={() => void stop()} data-action="stop-scoring">

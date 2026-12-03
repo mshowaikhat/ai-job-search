@@ -26,6 +26,39 @@ describe("idle", () => {
   });
 });
 
+describe("a failure that can be opened", () => {
+  const source = { kind: "source", source: "company:Bank AlJazira", at: ago(3_600_000), error: "no job list found after 1 page" } as const;
+  const scoring = { kind: "scoring", at: ago(7_200_000), problem: "failed", error: "Not logged in" } as const;
+  const withFailures = (failures: Status["failures"], lastRun: Status["lastRun"]) => ({ activity: { phase: "idle" }, lastRun, failures }) as Status;
+
+  test("a failed look opens what failed", () => {
+    const view = findView(withFailures([source], { at: ago(3_600_000), ok: false, okAt: null }), NOW, words("en"));
+    expect(view).toMatchObject({ text: "Last look failed 1 hour ago", tone: "error", problems: true });
+  });
+
+  test("a look that worked but whose scoring failed says so, and opens it", () => {
+    const view = findView(withFailures([scoring], { at: ago(3_600_000), ok: true, okAt: ago(3_600_000) }), NOW, words("en"));
+    expect(view).toMatchObject({ text: "Scoring failed 2 hours ago", tone: "error", problems: true });
+  });
+
+  test("it clears once nothing is failing: the line is the plain 'Last looked'", () => {
+    const view = findView(withFailures([], { at: ago(3_600_000), ok: true, okAt: ago(3_600_000) }), NOW, words("en"));
+    expect(view).toEqual({ text: "Last looked 1 hour ago", tone: "plain", busy: false });
+  });
+
+  test("the app being closed is not something to open", () => {
+    expect(findView(withFailures([source], { at: ago(1), ok: false, okAt: null }), NOW, words("en"), false).problems).toBeUndefined();
+  });
+
+  test("an ending that stopped on scoring opens it too", () => {
+    const view = findView(
+      { ...withFailures([scoring], { at: ago(1000), ok: true, okAt: ago(1000) }), activity: done({ ok: false, problem: "failed", error: "Not logged in" }) } as Status,
+      NOW, words("en"),
+    );
+    expect(view).toMatchObject({ text: expect.stringContaining("signed out"), problems: true });
+  });
+});
+
 describe("while it runs", () => {
   const checking = (portals: string[], companies: number, donePart = 13, of = 36): Activity => ({
     phase: "checking", done: donePart, of, portals, companies: { done: 0, of: companies }, searches: { done: donePart, of }, found: 0,

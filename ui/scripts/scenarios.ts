@@ -161,6 +161,12 @@ const INBOX_NORMAL: FixtureJob[] = INBOX_NORMAL_BASE.map((j) =>
   j.description || j.title === "Product Analyst" ? j : { ...j, description: hasArabic(j.title) ? POSTING_AR : POSTING },
 );
 
+// Two jobs the app sets aside, each for its own reason: a title that is none of the person's roles, and one in another field.
+const ASIDE_REASONS: FixtureJob[] = [
+  { title: "Procurement Officer", company: "Sample Retail Group", location: "Riyadh", postedDaysAgo: 2, foundDaysAgo: 0, description: POSTING },
+  { title: "Registered Nurse", company: "Sample Health", location: "Jeddah", postedDaysAgo: 2, foundDaysAgo: 0, description: POSTING },
+];
+
 // A new graduate who asked for graduate programs: programs found today beside the usual list, three stating when they
 // close (in two days, in nine, and one that has closed), an ordinary job that closes in five days, and a saved program
 // whose closing date the Tracker shows as Apply by.
@@ -356,8 +362,12 @@ function refreshBreak(kind: RefreshBreak, hung: Set<() => void>) {
   });
 }
 
-// Settings while a save is under way, after a save failed, while an update runs, and after an update failed.
-const SETTINGS_STATES = { saving: { save: "hang" }, saveFailed: { save: "fail" }, updating: { update: "hang" }, updateFailed: { update: "fail" } } as const;
+// Settings while a save is under way, after a save failed, while the check for updates runs, when it could not reach the
+// remote, and when it finds a newer version (with local changes, and without).
+const SETTINGS_STATES = {
+  saving: { save: "hang" }, saveFailed: { save: "fail" }, updating: { update: "hang" }, updateFailed: { update: "fail" },
+  updateNewer: { update: "newer" }, updateNewerClean: { update: "newerClean" },
+} as const;
 
 // One server per scenario and language (the user scored in the language they read in), plus one whose refresh is
 // still running: one company read, one that never answers.
@@ -382,6 +392,8 @@ export function serveScenarios() {
     saveFailed: serveFixture({ ...settingsBase, ...SETTINGS_STATES.saveFailed }),
     updating: serveFixture({ ...settingsBase, ...SETTINGS_STATES.updating }),
     updateFailed: serveFixture({ ...settingsBase, ...SETTINGS_STATES.updateFailed }),
+    updateNewer: serveFixture({ ...settingsBase, ...SETTINGS_STATES.updateNewer }),
+    updateNewerClean: serveFixture({ ...settingsBase, ...SETTINGS_STATES.updateNewerClean }),
   };
   // "Less of this" before any rule: six skips waiting, the nudge due (in the Inbox beside its jobs), with an AI chosen
   // or not, and an AI that never answers or answers with something that is not rules.
@@ -456,7 +468,7 @@ export function serveScenarios() {
 // fresh one), serving the page built into `dist`. Each kind is a real server state, never a switch inside the UI.
 export const SHOT_KINDS = [
   "normal", "lastFailed", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
-  "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed",
+  "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed", "settingsUpdateNewer", "settingsUpdateNewerClean", "settingsCost", "asideReasons",
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
   "companies", "companiesNew", "companiesProblems", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
   "companiesNotFound", "companiesFailed", "companiesLarge",
@@ -589,6 +601,12 @@ function prefsShots(normal: FixtureOptions): Partial<Record<ShotKind, FixtureOpt
     settingsSaveFailed: { ...wants, ...SETTINGS_STATES.saveFailed },
     settingsUpdating: { ...wants, ...SETTINGS_STATES.updating },
     settingsUpdateFailed: { ...wants, ...SETTINGS_STATES.updateFailed },
+    settingsUpdateNewer: { ...wants, ...SETTINGS_STATES.updateNewer },
+    settingsUpdateNewerClean: { ...wants, ...SETTINGS_STATES.updateNewerClean },
+    // The Inbox jobs were scored in a run the AI reported a cost for: the line beside "Score after each look".
+    settingsCost: { ...wants, inbox: INBOX_NORMAL, costUsd: 0.42 },
+    // A title that is none of the person's roles and one in another field: Set aside says why, job by job.
+    asideReasons: { ...wants, inbox: [...INBOX_NORMAL, ...ASIDE_REASONS] },
     settingsNoAi: { ...wants, scoring: undefined },
     settingsOff: { ...wants, task: "absent", prefs: { ...WANTS, schedule: { ...SCHEDULE, enabled: false } } },
     settingsPaused: { ...wants, pausedForDays: 9 },

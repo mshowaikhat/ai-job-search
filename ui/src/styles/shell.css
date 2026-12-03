@@ -196,6 +196,52 @@
     }
   }
 
+  /* A failure in the status opens what failed: it keeps the status' own look, underlined like any link. */
+  .status .link {
+    color: inherit;
+    font: inherit;
+    text-decoration-color: currentcolor;
+    cursor: pointer;
+  }
+
+  /* What failed, in the dialog the failure opens: one block per source or for scoring. */
+  .problems {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .problem {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .problem-name {
+    margin: 0;
+    font-size: var(--text-ui);
+    font-weight: 500;
+  }
+
+  .problem-body,
+  .problem-said {
+    margin: 0;
+    font-size: var(--text-small);
+    line-height: 1.5;
+  }
+
+  .problem-body {
+    color: var(--fg-2);
+  }
+
+  .problem-said {
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+
   .bar-rule {
     flex: none;
     inline-size: 1px;

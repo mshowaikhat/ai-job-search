@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { DatePicker, DatePickerContent, DatePickerPreset, DatePickerTrigger } from "@ui-sdk/react/date-picker";
 import { CADENCES, pausedOn, RUNTIMES, type BrowserWindow, type Cadence, type Runtime } from "../../server/choices.ts";
-import { ApiError, getModels, getUpdate, modelsKey, saveLanguage, startUpdate, UPDATE_KEY, type SettingsView, type Status, type UpdateRun } from "../lib/api.ts";
+import { ApiError, checkUpdate, getModels, modelsKey, saveLanguage, type SettingsView, type Status, type UpdateCheck } from "../lib/api.ts";
 import { dayAhead, formatDay, formatLongDate, formatTime } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useNow } from "../lib/now.ts";
@@ -17,7 +17,7 @@ import { Select } from "../ui/Select.tsx";
 import { Note, OnOff, Row, Section, useSave } from "../ui/Sheet.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
 import { Month, useCalendarLocale } from "../tracker/DayPicker.tsx";
-import { firstPauseEnd, pauseEnd, PAUSES, perCheckOf, scheduleChoice, timeChoices, withSchedule, type ScheduleChoice } from "./model.ts";
+import { costWords, firstPauseEnd, pauseEnd, PAUSES, perCheckOf, scheduleChoice, timeChoices, updateLines, withSchedule, type ScheduleChoice } from "./model.ts";
 
 type Change = ReturnType<typeof useSettings>["change"];
 
@@ -67,7 +67,7 @@ export function Settings({ status }: { status: Status | null }) {
             {settings ? (
               <>
                 <AiRow settings={settings} change={change} />
-                <AutoRow settings={settings} change={change} />
+                <AutoRow settings={settings} status={status} change={change} />
               </>
             ) : (
               <RowsSkeleton rows={2} />
@@ -355,8 +355,9 @@ function AiRow({ settings, change }: { settings: SettingsView; change: Change })
 }
 
 // Whether a look also scores what it found, and how many jobs at most.
-function AutoRow({ settings, change }: { settings: SettingsView; change: Change }) {
+function AutoRow({ settings, status, change }: { settings: SettingsView; status: Status | null; change: Change }) {
   const { t } = useLang();
+  const cost = costWords(status?.scoring.cost ?? null);
   const [save, run] = useSave();
   const id = useId();
   const limitId = useId();
@@ -392,6 +393,12 @@ function AutoRow({ settings, change }: { settings: SettingsView; change: Change 
         <span>{t("settings.auto.unit")}</span>
       </div>
       <Note shown={scoring ? "hint" : "needsAi"} options={{ hint: t("settings.auto.hint"), needsAi: t("settings.auto.needsAi") }} />
+      {/* What scoring has cost lately, so "At most N jobs each time" can be judged. */}
+      {status && (
+        <p className="sheet-note" data-cost="">
+          {t(cost.key, cost.vars)}
+        </p>
+      )}
     </Row>
   );
 }
@@ -446,48 +453,54 @@ function LookRows() {
   );
 }
 
-// Brings the app up to date. The result is one plain sentence; when it failed, or took the new version and left
-// profile files to look at, the last thing the update said is shown under it as it was written.
+// Checks whether a newer version is out. It only looks: the update is done by the person's AI agent, which can keep
+// whatever they changed, so a newer version comes with the sentence to say to it.
 function UpdateRow() {
   const { t } = useLang();
-  const client = useQueryClient();
-  const update = useQuery({ queryKey: UPDATE_KEY, queryFn: getUpdate });
+  const [busy, setBusy] = useState(false);
+  const [found, setFound] = useState<UpdateCheck | null>(null);
   const [failed, setFailed] = useState(false);
-  const run = update.data ?? null;
-  const busy = run !== null && !run.finished;
-  const end = run?.finished ?? null;
-  const start = () => {
+  const check = () => {
+    setBusy(true);
     setFailed(false);
-    // A short update can end, and say so on the event stream, before this answer arrives: the answer never replaces
-    // the end of its own run.
-    startUpdate().then(
-      (started) => client.setQueryData<UpdateRun | null>(UPDATE_KEY, (now) => (now?.id === started.id && now.finished ? now : started)),
-      () => setFailed(true),
-    );
+    checkUpdate()
+      .then(setFound, () => setFailed(true))
+      .finally(() => setBusy(false));
   };
-  const broke = failed || (end !== null && !end.ok);
+  const newer = !busy && !failed && found?.state === "newer" ? found : null;
+  const shown = failed ? "failed" : busy ? "busy" : found === null ? "hint" : found.state === "unknown" ? found.why : found.state === "newer" ? "newer" : "current";
   return (
     <Row label={t("settings.update.label")} data-row="update">
-      <Button icon="arrows-clockwise" busy={busy} busyLabel={t("settings.update.working")} onClick={start} data-action="update">
+      <Button icon="arrows-clockwise" busy={busy} busyLabel={t("settings.update.working")} onClick={check} data-action="update">
         {t("settings.update.action")}
       </Button>
       <Note
-        shown={broke ? (!failed && end?.changed ? "attention" : "failed") : end ? (end.changed ? "done" : "current") : busy ? "busy" : "hint"}
-        tone={broke ? "error" : undefined}
+        shown={shown}
+        tone={failed || found?.state === "unknown" ? "error" : undefined}
         options={{
           hint: t("settings.update.hint"),
           busy: t("settings.update.busy"),
-          done: t("settings.update.done"),
           current: t("settings.update.current"),
           failed: t("settings.update.failed"),
-          attention: t("settings.update.attention"),
+          offline: t("settings.update.offline"),
+          no_branch: t("settings.update.noBranch"),
+          newer: t("settings.update.newer"),
         }}
       />
-      {broke && run?.lines.length ? (
-        <p className="sheet-detail" dir="ltr" lang="en">
-          {run.lines.at(-1)}
-        </p>
-      ) : null}
+      {newer && (
+        <div className="sheet-update" data-update="newer">
+          {updateLines(newer).map((line) => (
+            <p key={line} className="sheet-note" dir="auto">
+              {line}
+            </p>
+          ))}
+          <p className="sheet-note">{t("settings.update.say")}</p>
+          <blockquote className="sheet-say" data-say="">
+            {t("settings.update.sentence")}
+          </blockquote>
+          {newer.localChanges && <p className="sheet-note">{t("settings.update.local")}</p>}
+        </div>
+      )}
     </Row>
   );
 }
