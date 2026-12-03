@@ -4,7 +4,7 @@
 // is built to read like a believable search: a spread of scores with reasons, a few jobs saved and a few applied to, six
 // followed companies with one that needs attention, and a couple of rules.
 import type { Method } from "../server/discover/ats.ts";
-import type { FixtureApplication, FixtureJob, FixtureOptions, FixtureRule, FixtureScore, FixtureSkip, FixtureSuggestion, Said } from "./fixture_workspace.ts";
+import type { FixtureApplication,FixtureJob, FixtureOptions, FixtureRule, FixtureScore, FixtureSkip, FixtureSuggestion, Said } from "./fixture_workspace.ts";
 import type { Source } from "../server/refresh.ts";
 
 const said = (en: string, ar: string): Said => ({ en, ar });
@@ -436,9 +436,14 @@ export const SHOWCASE: FixtureOptions = {
 
 // ---------------------------------------------------------------- the walkthrough
 
-// The jobs the walkthrough's check finds: three of the Inbox's, left out of the Inbox beforehand and handed to the check
-// by the companies' own sources. The AI scores them one after another as the check ends.
-const ARRIVING = new Set([AI_ENGINEER, JUNIOR_BACKEND, ML_ENGINEER]);
+// The walkthrough tells one search in two parts, each on a server of its own (scripts/showcase.ts):
+//   first run: nothing in the Inbox yet; a check finds five jobs, the AI scores them, and the person saves one and moves it along;
+//   a month in: the same person later, with many applications in every stage, to show what the Tracker becomes.
+// Both are made up and share the strongest job, so the second part's Interview is the first part's save.
+
+// The jobs the first run's check finds: five of the Inbox's, left out of the Inbox beforehand and handed to the check by
+// the companies' own sources. The AI scores them one after another as the check ends.
+const ARRIVING = new Set([AI_ENGINEER, JUNIOR_BACKEND, SOFTWARE_AR, ML_ENGINEER, FULL_STACK]);
 const ARRIVALS = INBOX.filter((j) => ARRIVING.has(j.title));
 const ARRIVAL_SCORES = Object.fromEntries(ARRIVALS.map((j) => [j.title, j.score!]));
 
@@ -468,11 +473,33 @@ function arrivalSources(delayMs: number): Source[] {
   }));
 }
 
-// The same search a day earlier: the arrivals are not in it, and the two jobs found today are already seen.
-export function showcaseWalkthrough(delayMs = 700): { options: FixtureOptions; sources: () => Source[] } {
-  const before = SHOWCASE_JOBS.filter((j) => !ARRIVING.has(j.title)).map((j) => (j.foundDaysAgo === 0 ? { ...j, foundDaysAgo: 1, seen: true } : j));
+// First run: six companies followed and an AI chosen, nothing found yet, nothing tracked. The check reads each company
+// for `delayMs` and then the AI scores each arrival for `scoreMs`.
+export function showcaseFirstRun(delayMs = 800, scoreMs = 800): { options: FixtureOptions; sources: () => Source[] } {
   return {
-    options: { ...SHOWCASE, inbox: before, scorer: { delayMs: 900, scores: ARRIVAL_SCORES } },
+    options: {
+      ...SHOWCASE, ranHoursAgo: undefined, history: undefined, suggestedHoursAgo: undefined, inbox: [], tracker: undefined, skips: [], rules: [],
+      scorer: { delayMs: scoreMs, scores: ARRIVAL_SCORES },
+    },
     sources: () => arrivalSources(delayMs),
+  };
+}
+
+// A month in: the strongest job of the first run is now an application with its interview set, among applications in
+// every stage, and the Inbox of the search above without the job that was saved.
+const MANY_ROWS: FixtureApplication[] = [
+  { company: QIMMA, role: AI_ENGINEER, status: "interview", daysAgo: 12, noteDaysAgo: 2, interviewIn: 5 },
+  { company: "Nabd Health", role: "Data Engineer", status: "offer", daysAgo: 34, noteDaysAgo: 2 },
+  { company: "Hadaf Systems", role: "Junior ML Engineer", status: "interview", daysAgo: 19, noteDaysAgo: 3, interviewIn: 2 },
+  { company: "Khayal Studio", role: "Backend Developer", status: "applied", daysAgo: 6 },
+  { company: "Rimal Works", role: "Software Engineer", status: "applied", daysAgo: 11 },
+  { company: "Najm Mobility", role: "Python Developer", status: "drafted", daysAgo: 2, deadlineIn: 4 },
+];
+export function showcaseManyJobs(): FixtureOptions {
+  const strongest: FixtureJob = { ...INBOX.find((j) => j.title === AI_ENGINEER)!, foundDaysAgo: 12, seen: true, savedDaysAgo: 12 };
+  return {
+    ...SHOWCASE,
+    inbox: [...SHOWCASE_JOBS.filter((j) => j.title !== AI_ENGINEER), strongest],
+    tracker: [...MANY_ROWS, ...TRACKER],
   };
 }
