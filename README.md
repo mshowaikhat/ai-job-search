@@ -32,7 +32,7 @@
 
 ## What this edition is
 
-AI Job Search, Saudi edition is for people looking for work in Saudi Arabia, including graduates and people who read Arabic. It adds a small app that runs on your own Windows computer to the AI Job Search chat commands. The app finds jobs on the careers pages of the companies you follow and, if you turn it on, on LinkedIn. It reads each posting. The AI agent you already use, Claude Code or OpenCode, scores it against your profile and says why it fits and what is missing, in English or Arabic as you read. You save the ones you like to a Tracker that follows each application through To review, Applying, Applied, Interview and Offer. Everything works in English and in Arabic, right to left, in two themes that each come in light and dark.
+AI Job Search, Saudi edition is for people looking for work in Saudi Arabia, including graduates and people who read Arabic. It adds a small app that runs on your own Windows computer to the AI Job Search chat commands. The app finds jobs on the careers pages of the companies you follow and, if you turn it on, on LinkedIn. It reads each posting. The AI agent you already use, Claude Code or OpenCode, scores it against your profile and says why it fits and what is missing, in English or Arabic as you read. You save the ones you like to a Tracker that follows each application through To review, Preparing, Applied, Interview and Offer. Everything works in English and in Arabic, right to left, in two themes that each come in light and dark.
 
 <p align="center">
   <img src="assets/showcase/hero.webp" alt="The AI Job Search app showing the Inbox in English, with a 91 point strong match for an AI engineer role open beside the list, and the same Inbox in Arabic behind it, laid out right to left." width="100%">
@@ -102,7 +102,7 @@ You need Windows 10 or 11 with winget (the App Installer from the Microsoft Stor
 
 Running it again only checks. It changes nothing that is already set up.
 
-**2. Run `/setup`.** Open Claude Code or OpenCode in the `ai-job-search` folder and type `/setup`. In about 15 minutes, one question at a time, it builds your profile from your CV and asks what the app needs. That is the roles and stage you want, cities, work mode, job types, the companies to follow (it finds their careers pages itself), LinkedIn, which AI scores jobs, the schedule and whether you want a desktop shortcut. It ends by opening the app on your Inbox. Until setup is done the app has nothing to show, so install does not open it.
+**2. Run `/setup`.** Open Claude Code or OpenCode in the `ai-job-search` folder and type `/setup`. In about 15 minutes it builds your profile from your CV and asks what the app needs, in short groups of questions with a recommended answer for each (say "one at a time" if you prefer them singly). That is the roles and stage you want, cities or whole regions (a region covers its cities), work mode, job types, the companies to follow (it finds their careers pages itself), LinkedIn, which AI scores jobs, the schedule and whether you want a desktop shortcut. It ends by opening the app on your Inbox. Until setup is done the app has nothing to show, so install does not open it.
 
 **Your personal data stays out of git.** `/setup` writes your profile to a private copy under `profile/`, which git ignores, and a check installed with the app refuses any commit that holds it. You do not need a fork, and a fork of this repo would be public. Keep any copy of your profile somewhere private. [SETUP.md, section 8](SETUP.md#8-updates-and-keeping-your-data-private) has the details.
 
@@ -119,7 +119,7 @@ bun run schedule remove
 
 This removes the scheduled task and the app's notifications from Windows.
 
-**Updates.** In Settings, "Update the app" brings the folder up to date and keeps your jobs and settings. To update from a terminal, run `python ui/scripts/privacy.py update --remote origin --branch master` in the folder. Use it in place of `git pull`, which stops on your profile files.
+**Updates.** In Settings, "Check for updates" looks for a newer version and changes nothing. If there is one, it gives you a sentence to say to your AI agent in the app's folder, and the agent updates the app and keeps your jobs, settings and changes. To update from a terminal, run `python ui/scripts/privacy.py update --remote origin --branch master` in the folder. Use it in place of `git pull`, which stops on your profile files.
 
 **Other systems.** The app is made and tested for Windows. On macOS or Linux the chat commands work, and [SETUP.md](SETUP.md) has the manual steps, including how to start the app with `bun run serve`. Scheduled checks, notifications and the desktop shortcut are Windows only.
 
@@ -207,6 +207,8 @@ This edition ships two portal readers under `.agents/skills/`. Each is a command
 
 - **`ats-search`** reads the careers pages of the companies you follow, straight from their applicant tracking system (Greenhouse, Workable, SmartRecruiters, Pinpoint, SuccessFactors, Oracle and others). It was written for this edition. A plain fetch comes first, and a headless browser is used when a site needs one.
 - **`linkedin-search`** reads LinkedIn's public job listings. It is off until you turn it on. See below.
+
+A company site whose `robots.txt` asks apps to stay out of its job pages is not read unless you allow it. You can allow one company (Read anyway, on its row in Companies) or all of them (Settings, Pages closed to apps). The app then reads the page through a hidden browser, and the site may block your connection for a while. A page that asks for a human check is still left to you.
 
 Boards for other markets live in [community-portals](https://github.com/ai-job-search-dev/community-portals), one folder per board, owned by the people who use it. To add one, ask your agent to copy its folder into `.agents/skills/`, read its code with you, and then run `python tools/install_portal_clis.py`. The copy step is manual on purpose, so that you read the code first. If your board has no portal yet, run `/add-portal`.
 
