@@ -1,6 +1,6 @@
 {
-  "name": "Job Search",
-  "short_name": "Job Search",
+  "name": "AI Job Search",
+  "short_name": "AI Job Search",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

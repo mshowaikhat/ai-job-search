@@ -237,10 +237,16 @@ test("a chat after setup knows the app, how to open it and where the real profil
   const repo = join(UI, "..");
   const RULE = ".claude/rules/job-search-app.md";
   const rule = readFileSync(join(repo, RULE), "utf8");
-  // Setup tells a user without a shortcut to ask the AI to open Job Search; this is what that later chat reads.
+  // Setup tells a user without a shortcut to ask the AI to open AI Job Search; this is what that later chat reads.
   const launcher = /-File (ui\/scripts\/[\w.]+)/.exec(rule)![1]!;
   expect(existsSync(join(repo, launcher))).toBe(true);
   expect(rule).toContain(MESSAGES.en["find.action"]);
+  // The product is "AI Job Search" in every language: the Arabic page keeps the Latin name rather than a translation,
+  // and the rule and /setup say the name the page shows.
+  expect(MESSAGES.ar["app.title"]).toBe(MESSAGES.en["app.title"]);
+  expect(MESSAGES.en["app.title"]).toBe("AI Job Search");
+  expect(rule).toContain(MESSAGES.en["app.title"]);
+  expect(SETUP).toContain(`**${MESSAGES.en["app.title"]}**`);
   // An Arabic chat names the screens as the Arabic page does, not in English.
   for (const lang of ["en", "ar"] as const) {
     for (const key of ["nav.inbox", "nav.tracker", "nav.companies", "nav.preferences", "nav.settings", "find.action"] as const) expect(rule).toContain(MESSAGES[lang][key]);

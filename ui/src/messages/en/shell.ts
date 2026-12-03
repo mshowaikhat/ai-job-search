@@ -1,7 +1,7 @@
 // The bar, the status line, the setup page, the screens still being rebuilt, and the words every screen shares.
 // A counted message lists its forms split by "|" (English: one|other).
 export const shell = {
-  "app.title": "Job Search",
+  "app.title": "AI Job Search",
   "nav.label": "Sections",
   "nav.inbox": "Inbox",
   "nav.tracker": "Tracker",
