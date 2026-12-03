@@ -13,6 +13,7 @@ import type { Source, SourceResult, Window } from "../refresh.ts";
 import { chooseSource, needsFallback, type CareersState } from "../source_choice.ts";
 import type { SourceMethod } from "./ats.ts";
 import { nameDoubt, nextStep, sameMethod, type DiscoverStart, type Discovery, type TrailStep } from "./discover.ts";
+import { BLOCK_ERROR } from "./failure.ts";
 
 export type CompanyDeps = {
   // Both ladder uses get the company's robots override, null when it is off.
@@ -40,8 +41,6 @@ export const sourceName = (company: string) => `company:${company}`;
 export type Block = "robots" | "captcha" | "refused";
 type Blocking = Extract<Outcome["kind"], "robots_disallowed" | "captcha" | "blocked">;
 const BLOCK: Record<Blocking, Block> = { robots_disallowed: "robots", captcha: "captcha", blocked: "refused" };
-// How a failed read's error starts for each. One table writes the error and reads it back from a stored run.
-const BLOCK_ERROR: Record<Block, string> = { robots: "robots.txt disallows ", captcha: "captcha at ", refused: "blocked on the " };
 
 // Why a stored run's error says the page turned the app away, or null when it failed some other way.
 export function blockOf(error: string): Block | null {

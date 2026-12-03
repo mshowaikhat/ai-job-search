@@ -55,7 +55,7 @@ export type FixtureOptions = {
   // Each named company's reads, oldest first, a day apart, the last one `ranHoursAgo` (default 1) hours ago: a number
   // is a read that listed that many jobs, "error" one that failed. Given, it replaces the one Example Co run.
   // A read may also say how it got its list: `{ fetched, how }`.
-  history?: Record<string, (number | "error" | { fetched: number; how: ReadHow })[]>;
+  history?: Record<string, (number | "error" | { error: string } | { fetched: number; how: ReadHow })[]>;
   // How discovery found each named company, and the pages it opened on the way (none when absent): a company with no
   // job list and a page that turned the app away reads as blocked.
   found?: Record<string, Method>;
@@ -270,9 +270,9 @@ export function fixtureWorkspace({
       for (const [company, reads] of Object.entries(history)) {
         reads.forEach((read, i) => {
           const id = startRun(store, sourceName(company));
-          if (read === "error") finishRun(store, id, { outcome: "error", error: "timed out after 120s" });
+          if (read === "error" || (typeof read === "object" && "error" in read)) finishRun(store, id, { outcome: "error", error: read === "error" ? "timed out after 120s" : read.error });
           else {
-            const { fetched, how } = typeof read === "object" ? read : { fetched: read, how: undefined };
+            const { fetched, how } = typeof read === "object" ? (read as { fetched: number; how?: ReadHow }) : { fetched: read, how: undefined };
             finishRun(store, id, { outcome: "ok", fetched, new: 0, merged: fetched, hidden: 0, ...(how && { how }) });
           }
           backdate(store, id, (ranHoursAgo ?? 1) + (reads.length - 1 - i) * 24);

@@ -11,7 +11,7 @@ import { Icon } from "../ui/Icon.tsx";
 import { ActionMenu, type MenuAction } from "../ui/Menu.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
-import { asQuery, errorOf, failureOf, inOrder, isLink, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, summary, type Fix, type FollowTask, type RowState } from "./model.ts";
+import { asQuery, detailOf, failureOf, inOrder, isLink, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, summary, type Fix, type FollowTask, type RowState } from "./model.ts";
 
 export const rowOf = (name: string) => document.querySelector<HTMLElement>(`[data-company="${CSS.escape(name)}"]`);
 
@@ -218,7 +218,7 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
         ].join(" ")
       : null;
   const notes = readNotes(company);
-  const said = errorOf(company);
+  const detail = detailOf(company);
   return (
     <li className="co-row" data-company={company.name} data-state={state.kind} data-new={isNew ? "" : undefined} style={{ "--i": index } as CSSProperties}>
       <div className="co-main">
@@ -249,9 +249,14 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
       )}
       {state.kind === "problem" && (
         <div className="co-more">
-          {said && (
-            <p className="co-cover" data-said="">
-              {t("companies.read.said")} <bdi dir="auto" lang="en">{said}</bdi>
+          {detail?.kind === "http" && (
+            <p className="co-cover" data-detail="http">
+              {t("companies.read.http", { status: detail.status })}
+            </p>
+          )}
+          {detail?.kind === "raw" && (
+            <p className="co-cover" data-detail="raw">
+              {t("companies.read.detail")} <bdi dir="ltr" lang="en">{detail.text}</bdi>
             </p>
           )}
           {cover && <p className="co-cover">{cover}</p>}

@@ -8,6 +8,7 @@ import { emptyStatement, jobLinks, visibleText } from "../fetch/detect.ts";
 import { allowedDespiteRobots, attempt, checkRobots, robotsOnce, RUNG_ORDER, USER_AGENT, type Outcome, type RobotsOverride, type Rung, type Runner } from "../fetch/ladder.ts";
 import { countReader, isAtsHost, isVendorMarketing, listPage, matchPage, matchUrl, nameFromLink, type Method, type ReaderCount, type SourceMethod } from "./ats.ts";
 import { nameVerdict, pageNames, sawLine } from "./name.ts";
+import { BLOCK_ERROR, NO_LIST_ERROR, WRONG_SITE_ERROR } from "./failure.ts";
 
 // One page or link discovery looked at. `matched`: a link recognised as an ATS
 // without being opened. `jobLinks` counts links to single postings on the page.
@@ -362,7 +363,7 @@ export function boardOfLinks(links: Iterable<string>): ReaderMethod | null {
 function note(out: Exclude<Outcome, { kind: "ok" }>): string {
   switch (out.kind) {
     case "captcha":
-      return `captcha at ${out.url}; open it and solve it yourself`;
+      return `${BLOCK_ERROR.captcha}${out.url}; open it and solve it yourself`;
     case "robots_disallowed":
       return out.reason;
     case "blocked":
@@ -381,14 +382,14 @@ export function sameMethod(a: Method, b: Method): boolean {
 // The next step for a company discovery could not place.
 export function nextStep(company: string, d: Discovery): string {
   const captcha = captchaOf(d);
-  if (captcha) return `captcha at ${captcha}; open it and solve it yourself`;
+  if (captcha) return `${BLOCK_ERROR.captcha}${captcha}; open it and solve it yourself`;
   const unlike = d.trail.filter((s) => s.result === "name_unlike");
   if (unlike.length) {
     const sites = unlike.map((s) => `${new URL(s.url).hostname} (it calls itself ${(s.names ?? []).join(", ")})`).join("; ");
-    return `no careers page for ${company} found: the search led to ${sites}, which does not look like ${company}; give the careers link if you have it`;
+    return `${WRONG_SITE_ERROR}${company} found: the search led to ${sites}, which does not look like ${company}; give the careers link if you have it`;
   }
   const tried = d.trail.filter((s) => s.result !== "search").length;
-  return `no job list found for ${company} after ${tried} page${tried === 1 ? "" : "s"}; run /add-ats for ${company}`;
+  return `${NO_LIST_ERROR}${company} after ${tried} page${tried === 1 ? "" : "s"}; run /add-ats for ${company}`;
 }
 
 const SEARCH_URL = "https://html.duckduckgo.com/html/?q=";

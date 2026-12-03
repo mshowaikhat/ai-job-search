@@ -286,6 +286,7 @@ const COMPANIES: Record<string, Def> = {
   companies: co({ kind: "companies", ready: `${CO}&&${has(".sug-row")}` }),
   "companies-new": co({ kind: "companiesNew", ready: `${CO}&&${has(".sug-intro")}` }),
   "companies-problems": co({ kind: "companiesProblems", ready: has(".co-row[data-state=problem]") }),
+  "companies-kinds": co({ kind: "lastFailedKinds", ready: `${has(".co-row[data-state=problem]")}&&${has("[data-detail]")}` }),
   "companies-robots": co({ kind: "companiesRobots", ready: `${has(".co-row[data-state=problem]")}&&${has("[data-robots-ask]")}` }),
   "companies-empty-list": co({ kind: "companiesEmpty", ready: has("[data-company=\"Sample Retail Group\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Sample Retail Group"]').scrollIntoView({block:'center'})`), pause(250)] }),
   "companies-robots-read": co({ kind: "companiesRobots", ready: has("[data-company=\"Sample Health\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Sample Health"]').scrollIntoView({block:'center'})`), pause(250)] }),
@@ -368,6 +369,12 @@ const STATES: Record<string, Def> = {
   "inbox-problems": {
     kind: "lastFailed", ready: `${ROWS}&&document.querySelector('[data-action=problems]')`,
     steps: () => [click('[data-action="problems"]'), waitFor("document.querySelector('.problems .problem')"), pause(350)],
+  },
+  // The same with a company whose page has no job list and one that answered with an error: each in a plain sentence, and
+  // the engine's own words (the third, a timeout) shown only as technical detail.
+  "inbox-problems-kinds": {
+    kind: "lastFailedKinds", ready: `${ROWS}&&document.querySelector('[data-action=problems]')`,
+    steps: () => [click('[data-action="problems"]'), waitFor("document.querySelectorAll('.problems .problem').length>=1"), pause(350)],
   },
   "inbox-empty": { kind: "firstRun", ready: "document.querySelector('[data-empty=first]')" },
   "inbox-done": { kind: "done", ready: "document.querySelector('[data-empty=done]')" },

@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../src/lib/api.ts";
 import {
-  asQuery, errorOf, followKey, inOrder, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, searchState, suggestionGroups, suggestionQuery, suggestionState, summary,
+  asQuery, detailOf, followKey, inOrder, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, searchState, suggestionGroups, suggestionQuery, suggestionState, summary,
 } from "../src/companies/model.ts";
 
 const AT = "2026-12-02T08:00:00.000Z";
@@ -87,8 +87,12 @@ describe("what a row says of its last read", () => {
 
   test("a company with a problem says it in its own words, not here", () => {
     expect(readNotes(company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: null, error: "HTTP 500" }))).toEqual([]);
-    expect(errorOf(company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: null, error: "HTTP 500" }))).toBe("HTTP 500");
-    expect(errorOf(company("A"))).toBeNull();
+    const failed = (error: string) => company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: null, error });
+    expect(detailOf(failed("HTTP 500"))).toEqual({ kind: "http", status: 500 });
+    // The engine's own words are never shown as what the page said: a known failure is said by the row, an unknown one as detail.
+    expect(detailOf(failed("no job list found for Acme after 1 page; run /add-ats for Acme"))).toBeNull();
+    expect(detailOf(failed("fetch failed"))).toEqual({ kind: "raw", text: "fetch failed" });
+    expect(detailOf(company("A"))).toBeNull();
   });
 
   test("a company read although its robots file asks apps to stay out says so, and whose allowance it was", () => {

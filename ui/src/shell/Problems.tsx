@@ -1,3 +1,4 @@
+import { failureWhat } from "../../server/discover/failure.ts";
 import { causeOf, lastLine } from "../../server/scoring/cause.ts";
 import type { Failure } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
@@ -22,18 +23,27 @@ export function Problems({ failures, open, onOpenChange, onLook, onScore }: {
       <ul className="problems">
         {sources.map((f) => {
           const company = f.source.startsWith(COMPANY);
+          // A company's failure the app knows is told in one plain sentence with its next step. The engine's own English is
+          // shown only for what no sentence is true of, and as technical detail: it is the app's wording, not the page's.
+          const { kind, status } = company ? failureWhat(f.error) : { kind: "other" as const, status: null };
           return (
-            <li className="problem" key={f.source} data-source={f.source}>
+            <li className="problem" key={f.source} data-source={f.source} data-kind={kind}>
               <h3 className="problem-name" dir="auto">
                 {company ? f.source.slice(COMPANY.length) : portalName(f.source)}
               </h3>
-              <p className="problem-body">{t(company ? "problems.company.what" : "problems.portal.what")}</p>
-              {f.error && (
-                <p className="problem-said" dir="ltr" lang="en">
-                  {t("problems.said", { said: lastLine(f.error) })}
-                </p>
+              {kind === "other" ? (
+                <>
+                  <p className="problem-body">{t(company ? "problems.company.what" : "problems.portal.what")}</p>
+                  {f.error && (
+                    <p className="problem-said" dir="ltr" lang="en">
+                      {t("problems.detail", { said: lastLine(f.error) })}
+                    </p>
+                  )}
+                  <p className="problem-body">{t(company ? "problems.company.next" : "problems.portal.next")}</p>
+                </>
+              ) : (
+                <p className="problem-body">{t(`problems.why.${kind}`, { status: status ?? "" })}</p>
               )}
-              <p className="problem-body">{t(company ? "problems.company.next" : "problems.portal.next")}</p>
             </li>
           );
         })}

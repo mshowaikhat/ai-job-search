@@ -1,6 +1,7 @@
 // The Companies screen's rules, free of React and the DOM so tests can hold them: what a followed company's row
 // says, which way out a problem offers, where a follow under way is shown, and how suggestions are grouped.
 import { tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../lib/api.ts";
+import { failureWhat } from "../../server/discover/failure.ts";
 import type { MessageKey } from "../messages/index.ts";
 
 type Health = Followed["health"];
@@ -87,8 +88,18 @@ export function readNotes(company: Followed): Note[] {
   return notes;
 }
 
-// What the last read said when it went wrong, for the row to show as the page said it.
-export const errorOf = (company: Followed): string | null => ("error" in company.health ? company.health.error : null);
+// What the last failed read adds to the row's own words for the problem, or null when those words are all there is. The
+// engine writes its errors in its own English ("run /add-ats for X"), so a known one is never shown as it is: the row
+// already says what it means, and a status from the site is told in a plain sentence. Only an error no sentence is
+// true of is shown as it came, labelled as technical detail and not as what the page said.
+export type Detail = { kind: "http"; status: number } | { kind: "raw"; text: string };
+export function detailOf(company: Followed): Detail | null {
+  const error = "error" in company.health ? company.health.error : null;
+  if (!error) return null;
+  const { kind, status } = failureWhat(error);
+  if (kind === "http") return { kind, status: status! };
+  return kind === "other" ? { kind: "raw", text: error } : null;
+}
 
 const running = (task: Task | undefined) => !!task && task.finished === null;
 
