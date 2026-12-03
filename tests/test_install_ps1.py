@@ -384,13 +384,13 @@ def test_the_launcher_opens_its_own_running_app_and_refuses_another_copys(machin
         answer.update(copy=str(machine.root / "another-copy"))
         other = launch()
         assert other.returncode == 1
-        assert f"Stopped: Another copy of Job Search is already running from {machine.root / 'another-copy'}." in other.stdout
+        assert f"Stopped: Another copy of AI Job Search is already running from {machine.root / 'another-copy'}." in other.stdout
 
         # A copy from before health named its folder.
         del answer["copy"]
         old = launch()
         assert old.returncode == 1
-        assert "Stopped: Another copy of Job Search is already running. Close its window" in old.stdout
+        assert "Stopped: Another copy of AI Job Search is already running. Close its window" in old.stdout
     finally:
         server.shutdown()
 
