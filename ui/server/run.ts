@@ -52,6 +52,13 @@ export function discoverCompany(start: DiscoverStart, browser: BrowserSettings, 
 // `company:<name>`, read the way discovery found. These replace the ats-search
 // portal's own pass over the follow list.
 //
+// How a followed company's board is read by ats-search: all of it. The CLI's own place filter (its default keeps only
+// Saudi Arabia, remote and unplaced jobs) is turned off with `--location any`, because the app's place filter judges
+// every stored job by the user's places and shows a job set aside for its place with that reason. Left on, a job in
+// another country vanished before it was counted: it was not in the Companies row's numbers, nor in the set-aside list,
+// and a user who allows any place never saw it.
+export const readerArgs = (boardUrl: string): string[] => ["--company", boardUrl, "-q", "", "--location", "any", "--with-description"];
+
 // A board is read whole, with no date window: "new" is decided by when a job was first seen, and the count of what
 // the board lists stays a true count. Every posting is stored; the title gate sets the ones it does not keep aside,
 // with its reason, where the person can look at them. The jobs the gate keeps get their own page read, for their text,
@@ -66,7 +73,7 @@ export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, 
   const allowance = (company: RobotsOverride | null) => ladder.robotsOverride ?? company ?? undefined;
   const deps: CompanyDeps = {
     discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: "discover", robotsOverride: allowance(robotsOverride) }),
-    readReader: (method) => runSearch("ats-search", atsCli(ws.repo), ["--company", method.url, "-q", "", "--with-description"], ws.repo, timeoutS),
+    readReader: (method) => runSearch("ats-search", atsCli(ws.repo), readerArgs(method.url), ws.repo, timeoutS),
     readList: (url, robotsOverride, start) => readList(url, { ...ladder, robotsOverride: allowance(robotsOverride), start }),
     places: prefs.linkedin.locations,
     worth: (title) => kept(gate(title)),
