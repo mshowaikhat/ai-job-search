@@ -49,9 +49,14 @@ export function blockOf(error: string): Block | null {
 }
 
 // The same for a discovery that found no job list: the last page on its way that turned the app away, if one did.
+// A careers link that itself answered is not blocked: an address discovery tried from it (a search form's action, say)
+// that robots.txt disallows or the site refused is a guess that failed, not the careers page. A captcha always counts:
+// the page it guards exists, and a person can pass it.
 export function blockOfTrail(trail: readonly TrailStep[]): Block | null {
   const step = trail.findLast((s) => s.result in BLOCK);
-  return step ? BLOCK[step.result as Blocking] : null;
+  if (!step) return null;
+  const startAnswered = trail.some((s) => s.depth === 0 && s.result === "ok");
+  return startAnswered && step.result !== "captcha" ? null : BLOCK[step.result as Blocking];
 }
 
 function listPostings(source: string, company: string, { outcome: out, anchors, how }: ListRead): SourceResult {
