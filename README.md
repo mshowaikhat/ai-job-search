@@ -45,7 +45,11 @@ AI Job Search, Saudi edition is for people looking for work in Saudi Arabia, inc
 Your profile, jobs and tracker are files on your computer. There is no account and no server run by this project. Three things leave the computer. The app reads the career pages of the companies you follow, and LinkedIn if you turn it on. It sends the name of a company you ask it to find to DuckDuckGo, to look for the company's careers page. And it sends each job's text and your profile to the AI agent you chose, in order to score it.
 
 <p align="center">
-  <img src="assets/showcase/walkthrough.gif" alt="A walkthrough of about 25 seconds: Find new jobs reads six companies, three new jobs appear and are scored, the strongest is opened and saved, and it appears in the Tracker." width="100%">
+  <img src="assets/showcase/walkthrough.gif" alt="AI Job Search, Saudi edition, in 21 seconds: Find new jobs, the jobs fill in with scores, one job opens to show why it fits and what is missing, it is saved, and it moves through its stages in the Tracker." width="100%">
+</p>
+
+<p align="center">
+  <sub>Watch the full walkthrough, <a href="assets/showcase/walkthrough.mp4">83 seconds with sound</a>, <a href="assets/showcase/walkthrough-silent.mp4">without sound</a>, or <a href="assets/showcase/walkthrough-ar.mp4">بالعربية</a>.</sub>
 </p>
 
 <table>
