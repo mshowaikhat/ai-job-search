@@ -40,6 +40,7 @@ export const companies = {
   "companies.problem.no_answer": "Its careers page did not answer",
   "companies.read.counts": "Read {n} job. {kept} for you, {aside} set aside.|Read {n} jobs. {kept} for you, {aside} set aside.",
   "companies.read.said": "It said:",
+  "companies.read.empty": "Its careers page lists no jobs right now.",
   "companies.source.careers": "Read from its careers page.",
   "companies.source.careersNew": "Will be read from its careers page.",
   "companies.how.reader": "Read through the job system it uses.",

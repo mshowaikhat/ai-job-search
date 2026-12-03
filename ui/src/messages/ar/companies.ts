@@ -42,6 +42,7 @@ export const companies: Record<keyof typeof en, string> = {
   "companies.problem.no_answer": "صفحة الوظائف لديها لم تستجب",
   "companies.read.counts": "لم تُقرأ أي وظيفة.|قُرئت وظيفة واحدة. منها {kept} لك و{aside} وُضعت جانبًا.|قُرئت وظيفتان. منهما {kept} لك و{aside} وُضعت جانبًا.|قُرئت {n} وظائف. منها {kept} لك و{aside} وُضعت جانبًا.|قُرئت {n} وظيفة. منها {kept} لك و{aside} وُضعت جانبًا.|قُرئت {n} وظيفة. منها {kept} لك و{aside} وُضعت جانبًا.",
   "companies.read.said": "قالت الصفحة:",
+  "companies.read.empty": "صفحة الوظائف لديها لا تعرض أي وظائف الآن.",
   "companies.source.careers": "تُقرأ من صفحة الوظائف لديها.",
   "companies.source.careersNew": "ستُقرأ من صفحة الوظائف لديها.",
   "companies.how.reader": "تُقرأ عبر نظام الوظائف الذي تستخدمه.",

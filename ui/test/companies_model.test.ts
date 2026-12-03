@@ -73,6 +73,14 @@ describe("what a row says of its last read", () => {
     ]);
   });
 
+  test("a careers page that says it lists no jobs is a calm row, not a problem, and says so in one sentence", () => {
+    const empty = company("A", { state: "empty", checkedAt: AT });
+    expect(rowState(empty, { refresh: null, tasks: [] })).toEqual({ kind: "ok", checkedAt: AT });
+    expect(readNotes(empty)).toEqual([{ key: "companies.read.empty" }, { key: "companies.source.careers" }]);
+    expect(readNotes({ ...empty, source: { why: "empty", linkedin: true } }).map((n) => n.key)).toEqual(["companies.read.empty", "companies.cover.linkedin"]);
+    expect(summary([rowState(empty, { refresh: null, tasks: [] })])).toEqual({ key: "companies.summary.ok" });
+  });
+
   test("a company not read yet says where it will be read from", () => {
     expect(readNotes(company("A", { state: "unchecked" }))).toEqual([{ key: "companies.source.careersNew" }]);
   });

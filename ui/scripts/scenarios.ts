@@ -476,7 +476,7 @@ export const SHOT_KINDS = [
   "normal", "lastFailed", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
   "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed", "settingsUpdateNewer", "settingsUpdateNewerClean", "settingsCost", "asideReasons",
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
-  "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
+  "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesEmpty", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
   "companiesNotFound", "companiesFailed", "companiesLarge",
   "trackerEmpty", "trackerFailed", "programs",
   // A scoring run that ends once asked to stop; one whose AI program is not signed in; a check that finds three jobs.
@@ -529,12 +529,22 @@ const ROBOTS: FixtureOptions = {
     "Sample Health": [{ fetched: 5, how: { start: "headless", remembered: false, steps: [{ rung: "headless", code: "found" }], pages: 1, claimed: null, capped: null, robots: { by: "company", reason: "DISALLOWED for * - do not retry" } } }],
   },
 };
+// The same as the usual user, with one company whose careers page says it lists no jobs right now.
+const EMPTY_LIST: FixtureOptions = {
+  ...WATCHING,
+  found: { ...WATCHING.found, "Sample Retail Group": { kind: "list", url: "https://careers.sample-retail.example/careers", vendor: null } },
+  history: {
+    ...WATCHING.history,
+    "Sample Retail Group": [{ fetched: 0, how: { start: "plain", remembered: false, steps: [{ rung: "plain", code: "found" }], pages: 1, claimed: null, capped: null, empty: true } }],
+  },
+};
 const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companies: WATCHING,
   // Never searched for suggestions: the panel offers the search.
   companiesNew: { ...WATCHING, suggestedHoursAgo: undefined },
   companiesProblems: PROBLEMS,
   companiesRobots: ROBOTS,
+  companiesEmpty: EMPTY_LIST,
   companiesLooking: WATCHING,
   companiesSearching: { ...WATCHING, suggestedHoursAgo: undefined, suggester: "hang" },
   companiesSearchFailed: { ...WATCHING, suggester: "fail" },
