@@ -165,7 +165,7 @@ On every `/setup` run, before any profile data is written, run:
 ./ui/scripts/bunrun.cmd scripts/setup_checks.ts origin
 ```
 
-It reads `git remote get-url origin` and decides whether that repository is public without any sign-in: GitHub's public API first, then `git ls-remote` with no stored credentials when the API cannot be reached. It does not use `gh`, which fails when `gh` is signed out. It prints nothing for no remote, a private repository or a repository that is not a git checkout. When the origin is public, or its visibility cannot be told, it prints one line. Pass that one line on to the user as it is, once per run, and go on: it is a warning, not a question, and setup does not wait for an answer.
+It reads `git remote get-url origin` and decides whether that repository is public without any sign-in: GitHub's public API first, then `git ls-remote` with no stored credentials when the API cannot be reached. It does not use `gh`, which fails when `gh` is signed out. It prints nothing for no remote, a private repository or a repository that is not a git checkout. When the origin is public, or its visibility cannot be told, it prints one line. The line ends by pointing at SETUP.md section 8, where the details are. Pass that one line on to the user as it is, once per run, and go on: it is a warning, not a question, and setup does not wait for an answer.
 
 ### 3. Your profile (`profile`)
 

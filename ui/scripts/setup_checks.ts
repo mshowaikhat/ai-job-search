@@ -111,7 +111,7 @@ export async function checkOrigin(repoDir: string, runIt: Run = run, get: Fetch 
 
 // The one line /setup shows, or null when there is nothing to say.
 export function originLine(o: Origin): string | null {
-  const keep = "Your profile stays in the private `profile/` folder and a check stops git from committing it, but anything you commit and push to `origin` is public. Keep your commits local, or push to a private repository.";
+  const keep = "Your profile stays in the private `profile/` folder and a check stops git from committing it, but anything you commit and push to `origin` is public. Keep your commits local, or push to a private repository (SETUP.md section 8).";
   if (o.kind === "public") return `Heads up: this folder's \`origin\` is ${o.where}, a public ${o.fork ? "fork" : "repository"}. ${keep}`;
   if (o.kind === "unknown") return `Heads up: I could not tell whether this folder's \`origin\` (${o.where}) is public, so treat it as public. ${keep}`;
   return null;
