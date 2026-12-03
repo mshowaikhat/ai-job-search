@@ -108,11 +108,14 @@ $ErrorActionPreference = 'Stop'
 Unregister-ScheduledTask -TaskName $env:TASK_NAME -TaskPath $env:TASK_PATH -Confirm:$false
 `;
 
-// The notification sender every copy shares.
+// The notification sender every copy shares. Forgetting it also clears its notifications from the Action Center and
+// drops the entry Windows adds under Settings > Notifications on the first notification.
 const FORGET_SENDER_PS = `
 $ErrorActionPreference = 'Stop'
-$key = "HKCU:\\Software\\Classes\\AppUserModelId\\$env:APP_ID"
-if (Test-Path $key) { Remove-Item -Path $key -Recurse -Force }
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.UI.Notifications.ToastNotificationManager]::History.Clear($env:APP_ID)
+$keys = "HKCU:\\Software\\Classes\\AppUserModelId\\$env:APP_ID", "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\$env:APP_ID"
+foreach ($key in $keys) { if (Test-Path $key) { Remove-Item -Path $key -Recurse -Force } }
 `;
 
 // The scripts by what they do, so a fake scheduler in the tests can answer each.

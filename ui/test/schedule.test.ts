@@ -151,3 +151,9 @@ test("PowerShell's error is surfaced, and the spec reaches it as JSON data", asy
   await install(s.ps, spec);
   expect(s.tasks()[0]).toMatchObject({ name: spec.name, workingDirectory: UI });
 });
+
+test("forgetting the sender clears its notifications and its Windows notification settings entry", () => {
+  expect(SCRIPTS.forgetSender).toContain("History.Clear($env:APP_ID)");
+  expect(SCRIPTS.forgetSender).toContain("Classes\\AppUserModelId\\$env:APP_ID");
+  expect(SCRIPTS.forgetSender).toContain("Notifications\\Settings\\$env:APP_ID");
+});
