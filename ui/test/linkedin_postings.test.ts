@@ -11,8 +11,9 @@ import type { CompanyDeps } from "../server/discover/company.ts";
 import { followedSource } from "../server/discover/company.ts";
 import { enrichTexts, liveFetcher, type TextTarget } from "../server/enrich.ts";
 import type { Outcome, Runner } from "../server/fetch/ladder.ts";
-import { linkedinCompanyLists } from "../server/linkedin.ts";
-import { html } from "./fake_web.ts";
+import { followedPlaces, linkedinCompanyLists, companySearches } from "../server/linkedin.ts";
+import { refreshSource } from "../server/refresh.ts";
+import { html, listRead } from "./fake_web.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
 import { agoDay, normalizeLocation, statedWorkMode, workModeOf } from "../server/text.ts";
 
@@ -128,7 +129,7 @@ test("a company's LinkedIn jobs list is read in the user's places, never worldwi
     readReader: async () => ({ kind: "error", message: "not a reader" }),
     readList: async (url) => {
       asked.push(url);
-      return pages[url] ?? { kind: "error", rung: "plain", message: "HTTP 404" };
+      return listRead(pages[url] ?? { kind: "error", rung: "plain", message: "HTTP 404" });
     },
     places: ["Riyadh, Saudi Arabia", "Jeddah, Saudi Arabia", "Dhahran, Saudi Arabia"],
   };
@@ -216,4 +217,62 @@ test("the day a posting's own words name is counted back from today", () => {
   expect(agoDay("Reposted 2 weeks ago", now)).toBe("2026-11-19");
   expect(agoDay("recently", now)).toBeNull();
   expect(agoDay(null, now)).toBeNull();
+});
+
+const PLACES = ["Riyadh, Saudi Arabia", "Eastern Province, Saudi Arabia", "Dammam, Saudi Arabia"];
+
+test("a company's LinkedIn jobs are read in the same places whether its link is a LinkedIn list or the careers page failed", () => {
+  const lists = linkedinCompanyLists(WORLDWIDE, PLACES)!.map((u) => new URL(u).searchParams.get("location"));
+  const searches = companySearches({ ...prefs({}).linkedin, locations: PLACES }, { name: "Northwind Cloud" } as never).map((s) => s.location);
+  // One answer for both, and a region covers its city.
+  expect(lists).toEqual(followedPlaces(PLACES));
+  expect(searches).toEqual(followedPlaces(PLACES));
+  expect(followedPlaces(PLACES)).toEqual(["Riyadh, Saudi Arabia", "Eastern Province, Saudi Arabia"]);
+  expect(followedPlaces([])).toEqual(["Saudi Arabia"]);
+});
+
+test("a LinkedIn job reached through a company is read through linkedin-search, never opened as a whole page", async () => {
+  const store = open(":memory:");
+  const url = (id: number) => `https://www.linkedin.com/jobs/view/devops-engineer-at-northwind-cloud-${id}`;
+  const opened: string[] = [];
+  const cloud = { name: "Northwind Cloud", careersUrl: "https://careers.northwind.example/jobs", robotsOverride: null };
+  const base: CompanyDeps = {
+    discover: async () => ({ method: { kind: "list", url: cloud.careersUrl, vendor: null }, trail: [] }),
+    readReader: async () => ({ kind: "error", message: "not a reader" }),
+    readList: async () => listRead({ kind: "ok", rung: "plain", html: html(""), finalUrl: cloud.careersUrl }),
+    worth: () => true,
+    readPosting: async (u) => {
+      opened.push(u);
+      return { text: "a whole LinkedIn page", location: null, locationFrom: null, postedAt: null };
+    },
+  };
+
+  // 1. The careers page lists nothing, so the company's LinkedIn jobs (the fallback) are its postings.
+  const fallback: CompanyDeps = {
+    ...base,
+    readLinkedIn: async () => ({ kind: "ok", postings: [{ source: "linkedin-search", url: url(4400000031), title: "DevOps Engineer", company: cloud.name }] }),
+  };
+  await refreshSource(store, followedSource(store, cloud, fallback), prefs({}));
+
+  // 2. The link is a LinkedIn list: its job links are the postings, and fill must leave them to the reader as well.
+  const other = { name: "Contoso", careersUrl: "https://www.linkedin.com/company/contoso", robotsOverride: null };
+  const listed: CompanyDeps = {
+    ...base,
+    discover: async () => ({ method: { kind: "list", url: "https://www.linkedin.com/jobs/contoso-jobs-worldwide?f_C=7", vendor: null }, trail: [] }),
+    readList: async (u) => listRead({ kind: "ok", rung: "plain", html: listOf(4400000041), finalUrl: u }),
+    places: ["Riyadh, Saudi Arabia"],
+  };
+  await refreshSource(store, followedSource(store, other, listed), prefs({}));
+
+  expect(opened).toEqual([]);
+  const ids = [...store.db.query<{ id: string; url: string }, []>("SELECT id, url FROM jobs").all()];
+  expect(ids).toHaveLength(2);
+  for (const { id } of ids) expect(getJob(store, id)).toMatchObject({ description: null });
+
+  // The text step then reads each through linkedin-search; the page ladder is never reached.
+  const calls: string[][] = [];
+  const report = await enrichTexts(store, liveFetcher("/repo", NO_LADDER, detailRun(calls)), { prefs: prefs({}) });
+  expect(report).toMatchObject({ tried: 2, fetched: 2 });
+  expect(calls.map((c) => c.slice(0, 2))).toEqual([["linkedin-search", "detail"], ["linkedin-search", "detail"]]);
+  for (const { id } of ids) expect(getJob(store, id)).toMatchObject({ descriptionSource: "detail" });
 });

@@ -44,6 +44,10 @@ export const BOARD_FIXTURES: Record<string, string> = {
   "https://careers.stc.com.sa/search/?q=&locationsearch=&locale=en_US&startrow=0": "successfactors-stc-search-page1.html",
   "https://careers.stc.com.sa/search/?q=&locationsearch=&locale=en_US&startrow=3": "successfactors-stc-search-page2.html",
   "https://careers.stc.com.sa/job/-/857465923/": "successfactors-stc-job.html",
+  // The same site with a results label that states no total: the list must still be read to its end.
+  "https://careers.nototal.example/search/?q=&locationsearch=&locale=en_US&startrow=0": "successfactors-nototal-page1.html",
+  "https://careers.nototal.example/search/?q=&locationsearch=&locale=en_US&startrow=3": "successfactors-nototal-page2.html",
+  "https://careers.nototal.example/search/?q=&locationsearch=&locale=en_US&startrow=5": "successfactors-nototal-page3.html",
   "https://careers.sab.com/search/?q=&locationsearch=&locale=en_US&startrow=0": "successfactors-sab-search.html",
   "https://careers.mobily.com.sa/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;siteNumber=CX_4002,limit=200,offset=0,sortBy=POSTING_DATES_DESC": "oracle-mobily-search.json",
   "https://careers.mobily.com.sa/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?onlyData=true&expand=secondaryLocations&finder=ById;Id=%222105%22,siteNumber=CX_4002": "oracle-mobily-job.json",

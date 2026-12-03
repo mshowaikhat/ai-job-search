@@ -182,7 +182,7 @@ test("a careers page setup was not sure of is followed with that doubt, as the C
   expect(r.problems).toEqual([]);
   expect(r.done).toContain(`Not sure ${url} is Acme Sample's careers page: the Companies screen says so until it is checked there.`);
   const store = open(workspace(repo).db, repo);
-  const views = followedViews(store, [{ name: "Acme Sample", aliases: [], careersUrl: url, robotsOverride: null }], { inbox: [], linkedinByName: false });
+  const views = followedViews(store, [{ name: "Acme Sample", aliases: [], careersUrl: url, robotsOverride: null }], { inbox: [], linkedinOn: false });
   store.db.close();
   expect(views[0]!.doubt).toEqual(["Acme Samples"]);
   expect(parseAnswers({ companies: { ...answers.companies, follow: [{ name: "Acme Sample", careersUrl: url, found: { method: "list" } }] } }).ok).toBe(false);

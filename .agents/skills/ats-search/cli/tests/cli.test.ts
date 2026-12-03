@@ -248,6 +248,14 @@ describe("SuccessFactors career sites end to end", () => {
     expect(result.stdout).not.toContain("Pre-Sales and Bidding Expert");
   });
 
+  test("a results label with no total does not cut the list at its first page", async () => {
+    const { result, requests } = await runWithBoards(["search", "--company", "https://careers.nototal.example/?company=stc", "-q", "", "--location", "any", "--format", "json"]);
+    expect(result.exitCode).toBe(0);
+    const out = parseJSON<Output>(result);
+    expect(out.meta.companies[0]).toMatchObject({ status: "ok", count: 5 });
+    expect(requests.map((u) => u.slice(-10))).toEqual(["startrow=0", "startrow=3", "startrow=5"]);
+  });
+
   test("a 404 search page is board_not_found and a company id the site does not serve is fetch_error", async () => {
     const gone = "https://careers.example.com/search/?q=&locationsearch=&locale=en_US&startrow=0";
     const { result } = await runWithBoards(

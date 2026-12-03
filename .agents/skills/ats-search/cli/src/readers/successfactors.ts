@@ -1,6 +1,6 @@
 // SAP SuccessFactors Recruiting Marketing (RMK) career sites, read as plain HTML. No
 // authentication; see url-reference.md.
-import { ATTRS, clean, closeTag, decodeHtmlEntities, htmlFetch, htmlToText, saysRemote, text, visibleHtml } from "../helpers.js"
+import { ATTRS, MAX_PAGES, clean, closeTag, decodeHtmlEntities, htmlFetch, htmlToText, morePages, saysRemote, text, visibleHtml } from "../helpers.js"
 import { postingId, type Posting, type Reader } from "../posting.js"
 
 // A board is `<rmk host>/<company id>`: the host is the company's own career-site domain and
@@ -179,17 +179,26 @@ export const successfactors: Reader = {
   async list(board) {
     const { host } = splitBoard(board)
     const postings: Posting[] = []
-    for (let startrow = 0; ; ) {
+    const seen = new Set<string>()
+    let startrow = 0
+    let totalKnown = false
+    for (let n = 0; n < MAX_PAGES; n++) {
       const html = await htmlFetch(`https://${host}/search/?q=&locationsearch=&locale=en_US&startrow=${startrow}`)
       if (html === null) {
         if (startrow === 0) return null
+        // Past the last page a site that never stated its total may answer with a redirect: that is its end.
+        if (!totalKnown) break
         throw new Error(`${host} search page at startrow ${startrow} returned 404 or a redirect`)
       }
       const page = parseSuccessFactorsPage(html, board)
-      postings.push(...page.postings)
+      totalKnown = page.total > 0
+      const fresh = page.postings.filter((p) => !seen.has(p.id))
+      for (const p of fresh) seen.add(p.id)
+      postings.push(...fresh)
       startrow += page.size
-      if (page.size === 0 || startrow >= page.total) return postings
+      if (!morePages(page, startrow, fresh.length)) break
     }
+    return postings
   },
   async detail(board, jobId) {
     const { host } = splitBoard(board)

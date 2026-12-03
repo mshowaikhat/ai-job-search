@@ -1,7 +1,21 @@
 // An offline web for the ladder: each URL answers with scripted pages for the
 // plain rung and for the browser, and robots.txt answers per URL.
-import type { Page } from "../server/fetch/detect.ts";
-import type { Proc, Runner } from "../server/fetch/ladder.ts";
+import { jobAnchors, type Page } from "../server/fetch/detect.ts";
+import type { Outcome, Proc, Runner } from "../server/fetch/ladder.ts";
+import type { ListRead } from "../server/fetch/list.ts";
+
+// A list read as the ladder answers it, for a test that scripts the answer: the page's own job links, read at the rung
+// the outcome names.
+export function listRead(outcome: Outcome): ListRead {
+  const rung = "rung" in outcome ? outcome.rung : "plain";
+  const found = outcome.kind === "ok" ? rung : null;
+  return {
+    outcome,
+    anchors: outcome.kind === "ok" ? jobAnchors(outcome.html, outcome.finalUrl) : [],
+    found,
+    how: { start: rung, remembered: false, steps: [{ rung, code: found ? "found" : "failed" }] },
+  };
+}
 
 export type FakePage = { plain?: string; browser?: string; status?: number; disallowed?: boolean };
 

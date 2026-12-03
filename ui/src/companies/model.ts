@@ -45,6 +45,48 @@ function problemOf(health: Health): Extract<RowState, { kind: "problem" }> | nul
   }
 }
 
+// A sentence under a row's name: a message, with the number that picks its plural form when it has one.
+export type Note = { key: MessageKey; n?: number; vars?: Record<string, string | number> };
+
+// How the last read got its list, in words, when that is worth saying: a plain request is what is expected, so only a
+// read that needed more is told.
+function howNote(read: NonNullable<Followed["read"]>): Note | null {
+  switch (read.via) {
+    case "reader":
+      return { key: "companies.how.reader" };
+    case "plain":
+      return null;
+    case "browser":
+      return { key: read.why === "needs_js" ? "companies.how.browser.needs_js" : read.why === "refused" ? "companies.how.browser.refused" : "companies.how.browser.again" };
+    case "window":
+      return { key: "companies.how.window" };
+  }
+}
+
+// What a row says of its last read, beyond the line under the name: how many jobs it listed and what became of them,
+// which source it came from, how it was read, and whether the list may be longer than what was read. Problem rows say
+// theirs in their own words, so they have none here.
+export function readNotes(company: Followed): Note[] {
+  const { health, read } = company;
+  if (health.state === "unchecked") return [{ key: "companies.source.careersNew" }];
+  if (health.state !== "working") return [];
+  const notes: Note[] = [
+    { key: "companies.read.counts", n: health.onBoard, vars: { kept: health.openJobs, aside: health.setAside } },
+    { key: "companies.source.careers" },
+  ];
+  const how = read && howNote(read);
+  if (how) notes.push(how);
+  if (read?.capped === "partial") {
+    notes.push(read.claimed != null ? { key: "companies.cap.claimed", n: read.claimed, vars: { read: health.onBoard } } : { key: "companies.cap.more" });
+  } else if (read?.capped === "round") {
+    notes.push({ key: "companies.cap.round", n: health.onBoard });
+  }
+  return notes;
+}
+
+// What the last read said when it went wrong, for the row to show as the page said it.
+export const errorOf = (company: Followed): string | null => ("error" in company.health ? company.health.error : null);
+
 const running = (task: Task | undefined) => !!task && task.finished === null;
 
 // The source a check reads a followed company as (server/discover/company.ts).

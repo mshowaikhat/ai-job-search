@@ -16,6 +16,7 @@ import { tallyOf, type Lang } from "../server/scoring/score.ts";
 import type { Method } from "../server/discover/ats.ts";
 import { sourceName } from "../server/discover/company.ts";
 import type { Discovery, TrailStep } from "../server/discover/discover.ts";
+import type { ReadHow } from "../server/fetch/read.ts";
 import { saveSuggestions } from "../server/suggestions.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import type { Source } from "../server/refresh.ts";
@@ -53,7 +54,8 @@ export type FixtureOptions = {
   dist?: string;
   // Each named company's reads, oldest first, a day apart, the last one `ranHoursAgo` (default 1) hours ago: a number
   // is a read that listed that many jobs, "error" one that failed. Given, it replaces the one Example Co run.
-  history?: Record<string, (number | "error")[]>;
+  // A read may also say how it got its list: `{ fetched, how }`.
+  history?: Record<string, (number | "error" | { fetched: number; how: ReadHow })[]>;
   // How discovery found each named company, and the pages it opened on the way (none when absent): a company with no
   // job list and a page that turned the app away reads as blocked.
   found?: Record<string, Method>;
@@ -264,7 +266,11 @@ export function fixtureWorkspace({
       for (const [company, reads] of Object.entries(history)) {
         reads.forEach((read, i) => {
           const id = startRun(store, sourceName(company));
-          finishRun(store, id, read === "error" ? { outcome: "error", error: "timed out after 120s" } : { outcome: "ok", fetched: read, new: 0, merged: read, hidden: 0 });
+          if (read === "error") finishRun(store, id, { outcome: "error", error: "timed out after 120s" });
+          else {
+            const { fetched, how } = typeof read === "object" ? read : { fetched: read, how: undefined };
+            finishRun(store, id, { outcome: "ok", fetched, new: 0, merged: fetched, hidden: 0, ...(how && { how }) });
+          }
           backdate(store, id, (ranHoursAgo ?? 1) + (reads.length - 1 - i) * 24);
         });
       }

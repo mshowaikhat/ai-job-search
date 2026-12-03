@@ -5,23 +5,28 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { companyMatcher, isFollowed, loadCompanies, type Company, type CompanyList } from "./companies.ts";
 import {
-  addProposals, companyJobs, finishScoreRun, getCompanySource, leftOutCompanies, listRules, open, scoringQueue, startScoreRun, syncVerdicts, unreviewedSkips, type Store,
+  addProposals, companyJobs, finishScoreRun, leftOutCompanies, listRules, open, scoringQueue, startScoreRun, syncVerdicts, unreviewedSkips, type Store,
 } from "./db/index.ts";
 import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
 import { discover, type DiscoverStart, type Discovery } from "./discover/discover.ts";
+import { guard } from "./enrich.ts";
 import { climb, systemRunner, type ClimbOptions, type Runner } from "./fetch/ladder.ts";
+import { readList } from "./fetch/list.ts";
+import type { PostingFill } from "./fetch/fill.ts";
+import { postingFacts } from "./fetch/posting_page.ts";
 import { sameRuleKey } from "./learn.ts";
 import { checkProposals, type Proposer, type Rule } from "./less.ts";
-import { LINKEDIN, linkedinSource } from "./linkedin.ts";
+import { LINKEDIN, linkedinSource, readCompanyOnLinkedIn } from "./linkedin.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
-import type { Source } from "./refresh.ts";
-import { kept, searchRoles, titleGate, type Relevance } from "./relevance.ts";
+import type { Source, Window } from "./refresh.ts";
+import { kept, searchRoles, titleGate } from "./relevance.ts";
 import { buildRubric } from "./scoring/rubric.ts";
 import { batchRunnerFor, isInstalled, postingGuard, scoringProblem, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
 import { autoScoring, scoreJobs, Stop, tallyOf, type Lang, type ScoreOptions, type ScoreReport, type Usage } from "./scoring/score.ts";
 import { rankedEntries, shareWithRank, type RankResult } from "./scoring/shared.ts";
 import { DEFAULT_TIMEOUT_S, discoverSources, runSearch } from "./sources.ts";
+import { linkedinFor } from "./source_choice.ts";
 import { MAX_AGE_DAYS, seenCandidates, suggest, worthSuggesting, type Candidate, type SeenPosting, type Suggestion } from "./suggest.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -45,37 +50,45 @@ export function discoverCompany(start: DiscoverStart, browser: BrowserSettings):
 // portal's own pass over the follow list.
 //
 // A board is read whole, with no date window: "new" is decided by when a job was first seen, and the count of what
-// the board lists stays a true count. Only the postings the title gate keeps are stored. LinkedIn searches a followed
-// company by name only when its own board is not read.
+// the board lists stays a true count. Every posting is stored; the title gate sets the ones it does not keep aside,
+// with its reason, where the person can look at them. The jobs the gate keeps get their own page read, for their text,
+// place and date. LinkedIn is searched for a followed company only when its careers page lists nothing and the person
+// allows it (source_choice.ts), in the person's places.
 export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, followed: readonly Company[], timeoutS = DEFAULT_TIMEOUT_S): Source[] {
   const ladder = ladderFor(prefs.browser);
   const gate = titleGate(prefs);
+  const linkedinCli = join(ws.repo, ".agents", "skills", LINKEDIN, "cli", "src", "cli.ts");
+  const fallback = linkedinFor(prefs.linkedin) && existsSync(linkedinCli);
   const deps: CompanyDeps = {
     discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: "discover", robotsOverride: robotsOverride ?? undefined }),
     readReader: (method) => runSearch("ats-search", atsCli(ws.repo), ["--company", method.url, "-q", "", "--with-description"], ws.repo, timeoutS),
-    readList: (url, robotsOverride) => climb(url, { ...ladder, robotsOverride: robotsOverride ?? undefined }),
+    readList: (url, robotsOverride, start) => readList(url, { ...ladder, robotsOverride: robotsOverride ?? undefined, start }),
     places: prefs.linkedin.locations,
+    worth: (title) => kept(gate(title)),
+    readPosting: (url, robotsOverride) => readJobPage(url, { ...ladder, robotsOverride: robotsOverride ?? undefined }),
+    ...(fallback && {
+      readLinkedIn: (name: string, window: Window) => {
+        const company = followed.find((c) => c.name === name)!;
+        return readCompanyOnLinkedIn(linkedinCli, ws.repo, timeoutS, { settings: prefs.linkedin, company, followed }, window);
+      },
+    }),
   };
-  const byName = followed.filter((c) => getCompanySource(store, c.name)?.method.kind !== "reader");
   // The followed companies' boards first: each takes seconds, while LinkedIn's sweep takes a minute or two, so a
   // check's progress moves from the start.
   return [
-    ...followed.map((c) => keepRelevant(followedSource(store, c, deps), gate)),
-    ...discoverSources(ws.repo, { linkedin: prefs.linkedin, roles: searchRoles(prefs), followed, byName, gate, timeoutS })
+    ...followed.map((c) => followedSource(store, c, deps)),
+    ...discoverSources(ws.repo, { linkedin: prefs.linkedin, roles: searchRoles(prefs), followed, gate, timeoutS })
       .filter((s) => !(followed.length && s.name === "ats-search")),
   ];
 }
 
-// A source that stores only the postings the gate keeps, and still reports how many it read.
-export function keepRelevant(source: Source, gate: (title: string) => Relevance): Source {
-  return {
-    ...source,
-    async run(window, onSearch) {
-      const result = await source.run(window, onSearch);
-      if (result.kind === "error") return result;
-      return { ...result, postings: result.postings.filter((p) => kept(gate(p.title))), read: result.read ?? result.postings.length };
-    },
-  };
+// A job's own page through the ladder: its text after the integrity gate, and the place and date it states. Null when
+// the page cannot be read, which leaves the job as its list gave it.
+export async function readJobPage(url: string, ladder: ClimbOptions): Promise<PostingFill | null> {
+  const page = await climb(url, ladder);
+  if (page.kind !== "ok") return null;
+  const text = guard(page.html, "html");
+  return { text, ...postingFacts(page.html, text) };
 }
 
 // Why LinkedIn is left out of a refresh, when it is installed but off.
@@ -275,8 +288,7 @@ export async function findSuggestions(
     const cli = join(ws.repo, ".agents", "skills", LINKEDIN, "cli", "src", "cli.ts");
     if (!existsSync(cli)) throw new RunError(`LinkedIn is on in preferences but ${LINKEDIN} is not installed: no ${cli}.`);
     // Location searches only: followed companies are not suggestions.
-    const settings = { ...prefs.linkedin, followedCompanies: false };
-    const result = await linkedinSource(cli, ws.repo, timeoutS, { settings, roles: prefs.roles, followed: [] }).run({ days: MAX_AGE_DAYS });
+    const result = await linkedinSource(cli, ws.repo, timeoutS, { settings: prefs.linkedin, roles: prefs.roles, followed: [] }).run({ days: MAX_AGE_DAYS });
     if (result.kind === "error") warn(`${LINKEDIN}: error: ${result.message}`);
     else {
       for (const w of result.warnings ?? []) warn(`${LINKEDIN}: ! ${w}`);

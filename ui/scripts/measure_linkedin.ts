@@ -35,7 +35,7 @@ async function main(): Promise<void> {
   const days = Number(values.days);
   const cli = join(REPO_ROOT, ".agents", "skills", LINKEDIN, "cli", "src", "cli.ts");
   const keywords = values.keywords.split(",").map((k) => k.trim()).filter(Boolean);
-  const searches = linkedinSearches({ enabled: true, followedCompanies: true, locations: CITIES }, keywords, followed);
+  const searches = linkedinSearches({ enabled: true, followedCompanies: true, locations: CITIES }, keywords);
   const run = (s: (typeof searches)[number], opts?: { firstPage?: number; maxPages?: number }) =>
     runLinkedInSearch(cli, REPO_ROOT, DEFAULT_TIMEOUT_S, days, s, followed, opts);
 
