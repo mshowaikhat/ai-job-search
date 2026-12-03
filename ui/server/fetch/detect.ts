@@ -59,15 +59,23 @@ function visibleChallengeFrame(src: string): boolean {
   return /challenges\.cloudflare\.com/.test(src);
 }
 
+// A page with this much text of its own is a page, not a gate: a job page that holds the whole posting also carries a
+// reCAPTCHA widget for its hidden sign-in or apply form (careers.alrajhibank.com.sa does), and asks nothing of a reader.
+// A gate holds a line or two. Only the widgets are judged by this: a challenge script or a "verify you are human" line
+// is a gate whatever else the page says.
+const GATE_TEXT = 1500;
+
 export function hasCaptcha(html: string): boolean {
   if (CHALLENGE_PAGES.some((re) => re.test(html))) return true;
   const text = visibleText(html);
   if (HUMAN_CHECK_TEXT.test(text)) return true;
-  for (const [tag] of html.matchAll(WIDGET_CLASS)) {
-    if (!/data-size=["']invisible["']/i.test(tag)) return true;
-  }
-  for (const [, src] of html.matchAll(IFRAME_SRC)) {
-    if (src && visibleChallengeFrame(src)) return true;
+  if (text.length < GATE_TEXT) {
+    for (const [tag] of html.matchAll(WIDGET_CLASS)) {
+      if (!/data-size=["']invisible["']/i.test(tag)) return true;
+    }
+    for (const [, src] of html.matchAll(IFRAME_SRC)) {
+      if (src && visibleChallengeFrame(src)) return true;
+    }
   }
   // A captcha script on a page with nothing else on it is the challenge itself.
   return SCRIPT_SRC.test(html) && text.length < MIN_TEXT;

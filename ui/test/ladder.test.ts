@@ -280,6 +280,8 @@ describe("detectors", () => {
     ["invisible reCAPTCHA v3 on a listing", `<script src="https://www.google.com/recaptcha/api.js?render=k"></script><iframe src="https://www.google.com/recaptcha/api2/anchor?k=x&size=invisible"></iframe>${LISTING}`],
     ["invisible reCAPTCHA response field on a listing", `<textarea name="g-recaptcha-response" class="g-recaptcha-response" style="display: none"></textarea>${LISTING}`],
     ["Cloudflare bot script on a listing", `<script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script>${LISTING}`],
+    // Seen on a bank's job page (read plain, 79 KB): the whole posting, and a reCAPTCHA checkbox widget for the sign-in form.
+    ["reCAPTCHA widget of a sign-in form on a page that holds a whole posting", `<div class="c g-recaptcha" data-sitekey="k" data-callback="done"></div><html><body><h1>Branch Teller</h1>${"<p>The role serves customers at the branch and handles cash.</p>".repeat(40)}</body></html>`],
   ])("not a captcha: %s", (_name, html) => {
     expect(hasCaptcha(html)).toBe(false);
   });
