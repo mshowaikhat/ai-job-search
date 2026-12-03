@@ -205,3 +205,13 @@ test("the AI for scoring is the user's choice of runtime, model and effort, and 
   });
   expect(parsePreferences({ scoring: "claude" })).toEqual({ ok: false, errors: ["scoring must be an object with runtime, model and effort"] });
 });
+
+test("student is a yes or no the user gave, absent until they answer, and the places keep their order", () => {
+  const prefs = (raw: unknown) => (parsePreferences(raw) as { prefs: { student?: boolean; locations: { allowed: string[] } } }).prefs;
+  expect(prefs({}).student).toBeUndefined();
+  expect(prefs({ student: false }).student).toBe(false);
+  expect(prefs({ student: true }).student).toBe(true);
+  expect(parsePreferences({ student: "yes" })).toEqual({ ok: false, errors: ['student must be true or false, got "yes"'] });
+  // The first place listed is the first choice: the parser keeps the order it was given.
+  expect(prefs({ locations: { allowed: ["Eastern Province", "Riyadh"] } }).locations.allowed).toEqual(["Eastern Province", "Riyadh"]);
+});

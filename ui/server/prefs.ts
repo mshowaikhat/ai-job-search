@@ -79,7 +79,12 @@ export interface Preferences {
   // rules as every title.
   graduatePrograms?: boolean;
   tamheer?: boolean;
+  // Whether the user is still a student, from /setup's "Are you still a student?". True means internships, co-op and
+  // Tamheer that ask for a current student are open to them; false means they are not. Absent until the user answers.
+  student?: boolean;
   // An empty `allowed` list allows every place. Places apply to on-site and hybrid jobs; a remote job ignores them.
+  // The list is in order of preference, first choice first: the Inbox puts a job in an earlier place above one in a
+  // later place when both fit equally well (inboxOrder).
   locations: { allowed: string[] };
   // Empty allows every mode. An older file's locations.remote reads as all three (true) or on-site and hybrid (false).
   workModes: WorkMode[];
@@ -163,7 +168,7 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
   const prefs = defaults();
   rejectUnknown(
     raw,
-    ["beginner", "salaryMin", "roles", "experience", "graduatePrograms", "tamheer", "locations", "workModes", "employmentTypes", "excludeTitleTerms", "linkedin", "schedule", "browser", "scoring"],
+    ["beginner", "salaryMin", "roles", "experience", "graduatePrograms", "tamheer", "student", "locations", "workModes", "employmentTypes", "excludeTitleTerms", "linkedin", "schedule", "browser", "scoring"],
     "",
     errors,
   );
@@ -193,7 +198,7 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
   if (raw.employmentTypes !== undefined) prefs.employmentTypes = choices(raw.employmentTypes, "employmentTypes", EMPLOYMENT_TYPES, errors);
   if (raw.experience !== undefined) prefs.experience = choices(raw.experience, "experience", EXPERIENCE_LEVELS, errors);
   if (raw.roles !== undefined) prefs.roles = unique(strings(raw.roles, "roles", errors));
-  for (const key of ["graduatePrograms", "tamheer"] as const) {
+  for (const key of ["graduatePrograms", "tamheer", "student"] as const) {
     if (raw[key] === undefined) continue;
     if (typeof raw[key] === "boolean") prefs[key] = raw[key];
     else errors.push(`${key} must be true or false, got ${JSON.stringify(raw[key])}`);
