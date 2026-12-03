@@ -17,7 +17,7 @@ import { SHOWCASE, showcaseFirstRun, showcaseManyJobs } from "./showcase_data.ts
 const UI = resolve(import.meta.dir, "..");
 const OUT = join(UI, ".shots", "showcase");
 const DIST = join(UI, ".shots", "showcase-dist");
-const SESSION = "showcase";
+const SESSION = process.env.SHOWCASE_SESSION ?? "showcase";
 const STEP_TIMEOUT_MS = 20_000;
 const say = console.log.bind(console);
 console.log = () => {};
