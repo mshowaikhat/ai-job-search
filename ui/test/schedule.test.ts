@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { PsResult, RunPowerShell } from "../server/powershell.ts";
 import { parsePreferences, type Preferences, type Schedule } from "../server/prefs.ts";
-import { describe, install, nextRun, remove, SCRIPTS, status, taskNameFor, taskSpec, type ScheduledTask } from "../server/schedule.ts";
+import { describe, install, nextRun, remove, SCRIPTS, status, TASK_NAME, taskNameFor, taskSpec, type ScheduledTask } from "../server/schedule.ts";
 
 const schedule = (raw: object): Schedule => (parsePreferences({ schedule: raw }) as { ok: true; prefs: Preferences }).prefs.schedule;
 const UI = "C:\\repo\\ui";
@@ -33,7 +33,7 @@ test("each copy's task carries its folder in its name and description, and two f
   expect(taskNameFor(UI)).toMatch(/^Job search refresh \(repo [0-9a-f]{6}\)$/);
   expect(taskNameFor("C:\\Repo\\UI\\").toLowerCase()).toBe(taskNameFor(UI).toLowerCase());
   expect(taskNameFor("D:\\repo\\ui")).not.toBe(taskNameFor(UI));
-  expect(taskSpec(schedule({}), PATHS).description).toContain("Job Search in C:\\repo.");
+  expect(taskSpec(schedule({}), PATHS).description).toContain("AI Job Search in C:\\repo.");
 });
 
 // Task Scheduler in memory: it answers the module's four scripts and records every change made to it.
@@ -98,6 +98,19 @@ test("an older task named before names carried the folder is this copy's when it
   expect(mine.tasks().map((t) => t.name)).toEqual([taskNameFor(UI)]);
 });
 
+test("a task installed before the rename to AI Job Search keeps its name and gets the new description in place", async () => {
+  // The name is the identifier every copy finds its task by, so it does not change; a task a pre-rename copy made is
+  // registered again under the same name (Register-ScheduledTask -Force replaces its description), not duplicated.
+  expect(TASK_NAME).toBe("Job search refresh");
+  const s = fakeScheduler([task(taskNameFor(UI), UI)]);
+  const spec = taskSpec(schedule({}), PATHS);
+  await install(s.ps, spec);
+  expect(s.changes).toEqual([`register ${taskNameFor(UI)}`]);
+  expect(spec.description).toContain("AI Job Search in C:\\repo.");
+  expect(SCRIPTS.register).toContain("-Description $s.description");
+  expect(SCRIPTS.register).toMatch(/Register-ScheduledTask [^\n]*-Force/);
+});
+
 test("a change moves only this copy's task, and a name another copy holds is refused, not overwritten", async () => {
   const other = task(taskNameFor(OTHER_UI), OTHER_UI);
   const s = fakeScheduler([other]);
@@ -117,7 +130,7 @@ test("status reads this copy's task and names the others plainly", async () => {
   expect(none).toMatchObject({ installed: false });
   expect(describe(none)).toEqual([
     "This copy's scheduled task is not installed. Run: bun run schedule install",
-    `Another copy of Job Search (C:\\Users\\a\\ai-job-search-test) has its own scheduled task, "${other.name}". It was left alone.`,
+    `Another copy of AI Job Search (C:\\Users\\a\\ai-job-search-test) has its own scheduled task, "${other.name}". It was left alone.`,
   ]);
 
   const ran = await status(fakeScheduler([task(taskNameFor(UI), UI)]).ps, UI);

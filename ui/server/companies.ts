@@ -210,6 +210,19 @@ export function setCareersUrl(path: string, name: string, careersUrl: string): L
   return changed.ok ? { ...changed, company: { ...changed.company, careersUrl } } : changed;
 }
 
+// Allows (or stops allowing) reading a followed company's pages despite its robots.txt: the entry gets, or loses, its
+// robots_override. `also` are the URLs it covers besides its careers link (the careers site's own address, and the
+// address a read was refused at). Allowing twice keeps the first date.
+export function setRobotsAllowed(path: string, name: string, allow: false | { now: Date; also: readonly string[] }): ListChange {
+  return rewriteEntry(path, name, (raw) => {
+    const { robots_override: had, ...rest } = raw;
+    if (!allow) return { ...rest, name: typeof raw.name === "string" ? raw.name : name };
+    const since = isObject(had) && typeof had.on_since === "string" ? had.on_since : allow.now.toISOString();
+    const covered = [...new Set(allow.also.filter((u) => httpUrl(u)))];
+    return { ...raw, name: typeof raw.name === "string" ? raw.name : name, robots_override: { on_since: since, ...(covered.length ? { also_covers: covered } : {}) } };
+  });
+}
+
 // Gives a followed company another name. The name it had stays as one it answers to, so a posting that still says it
 // is known as this company's. A name another followed company answers to is refused as `taken`.
 export function renameCompany(path: string, name: string, to: string): ListChange | { ok: false; taken: true } {

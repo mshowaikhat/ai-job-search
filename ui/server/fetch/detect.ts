@@ -59,15 +59,23 @@ function visibleChallengeFrame(src: string): boolean {
   return /challenges\.cloudflare\.com/.test(src);
 }
 
+// A page with this much text of its own is a page, not a gate: a job page that holds the whole posting also carries a
+// reCAPTCHA widget for its hidden sign-in or apply form (careers.alrajhibank.com.sa does), and asks nothing of a reader.
+// A gate holds a line or two. Only the widgets are judged by this: a challenge script or a "verify you are human" line
+// is a gate whatever else the page says.
+const GATE_TEXT = 1500;
+
 export function hasCaptcha(html: string): boolean {
   if (CHALLENGE_PAGES.some((re) => re.test(html))) return true;
   const text = visibleText(html);
   if (HUMAN_CHECK_TEXT.test(text)) return true;
-  for (const [tag] of html.matchAll(WIDGET_CLASS)) {
-    if (!/data-size=["']invisible["']/i.test(tag)) return true;
-  }
-  for (const [, src] of html.matchAll(IFRAME_SRC)) {
-    if (src && visibleChallengeFrame(src)) return true;
+  if (text.length < GATE_TEXT) {
+    for (const [tag] of html.matchAll(WIDGET_CLASS)) {
+      if (!/data-size=["']invisible["']/i.test(tag)) return true;
+    }
+    for (const [, src] of html.matchAll(IFRAME_SRC)) {
+      if (src && visibleChallengeFrame(src)) return true;
+    }
   }
   // A captcha script on a page with nothing else on it is the challenge itself.
   return SCRIPT_SRC.test(html) && text.length < MIN_TEXT;
@@ -116,6 +124,35 @@ export function jobLinks(html: string, baseUrl: string): Set<string> {
     if (url) seen.add(url);
   }
   return seen;
+}
+
+// A careers page that says, in a line of its own, that it has no jobs ("Sorry, no posted jobs yet", "لا توجد وظائف
+// حاليا"). It is a list that is empty right now, not a page with no list. The words are the ones seen on careers pages in
+// English and Arabic; a line must be short, so a sentence in a long paragraph ("we have no vacancies in Dubai, but...")
+// does not count, and the caller only asks of a page with no job links on it.
+const THING = String.raw`(?:jobs?|positions?|vacanc(?:y|ies)|openings?|roles?|opportunit(?:y|ies)|postings?)`;
+const EMPTY_STATEMENTS: readonly RegExp[] = [
+  new RegExp(String.raw`\bno\s+(?:posted|open|current|available|active|advertised|published|matching)\s+${THING}\b`, "i"),
+  new RegExp(String.raw`\bno\s+${THING}\s+(?:are\s+|is\s+)?(?:posted|available|open|listed|found|currently|at the moment|right now|yet)\b`, "i"),
+  /\bno\s+vacanc(?:y|ies)\b/i,
+  new RegExp(String.raw`\b(?:there\s+are|we\s+have|we\s+currently\s+have|currently)\s+no\s+(?:open\s+)?${THING}\b`, "i"),
+  new RegExp(String.raw`\bwe\s+(?:do\s+not|don['’]t)\s+have\s+any\s+(?:open\s+)?${THING}\b`, "i"),
+  /لا\s+(?:توجد|يوجد|تتوفر|يتوفر)\s+(?:حال[يى]ً?ا\s+|حاليًا\s+)?(?:أي\s+|اي\s+)?(?:وظائف|وظيفة|شواغر|فرص)/,
+];
+const MAX_EMPTY_LINE = 160;
+const LINE_BREAKS = /<\/?(?:p|div|li|ul|ol|tr|td|th|table|section|article|header|footer|main|aside|h[1-6]|dt|dd|dl|br|form|label|button)\b[^>]*>/gi;
+
+// The line of the page that says it lists no jobs, or null when no line does.
+export function emptyStatement(html: string): string | null {
+  const lines = html
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style|noscript|template|svg)\b[\s\S]*?<\/\1\s*>/gi, " ")
+    .replace(LINE_BREAKS, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .split("\n")
+    .map((l) => l.replace(/\s+/g, " ").trim());
+  return lines.find((l) => l.length > 0 && l.length <= MAX_EMPTY_LINE && EMPTY_STATEMENTS.some((re) => re.test(l))) ?? null;
 }
 
 export type JobAnchor = { url: string; title: string };

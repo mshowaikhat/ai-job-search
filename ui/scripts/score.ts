@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { open } from "../server/db/index.ts";
 import { loadPreferences, scoringChoice } from "../server/prefs.ts";
+import { studentOf } from "../server/relevance.ts";
 import { describeScoring, score } from "../server/run.ts";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
 
@@ -46,7 +47,7 @@ async function main(): Promise<void> {
   }
   const store = open(resolve(values.db));
   const onJob = values.verbose ? (id: string, state: string) => console.error(`${id}: ${state}`) : undefined;
-  const outcome = await score(store, choice, { lang, ids: values.ids?.split(",").filter(Boolean), limit, onJob });
+  const outcome = await score(store, choice, { lang, ids: values.ids?.split(",").filter(Boolean), limit, onJob, student: studentOf(prefs.prefs) });
   store.db.close();
   for (const line of describeScoring(outcome.runtime, outcome.report)) console.log(line);
   if (outcome.report.outcome === "stopped" || outcome.report.outcome === "not_chosen") process.exit(1);

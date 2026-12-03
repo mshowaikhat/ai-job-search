@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { leaveRow } from "../inbox/motion.ts";
 import {
-  ApiError, COMPANIES_KEY, getCompanies, getSuggestions, refollowCompany, renameCompany, startRefresh, STATUS_KEY, SUGGESTIONS_KEY, unfollowCompany, type CompanySuggestion,
+  allowRobots, ApiError, COMPANIES_KEY, getCompanies, getSuggestions, refollowCompany, renameCompany, startRefresh, STATUS_KEY, SUGGESTIONS_KEY, unfollowCompany, type CompanySuggestion,
   type Followed, type Status, type Task,
 } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
@@ -82,6 +82,22 @@ export function Companies({ status }: { status: Status | null }) {
     [client, t],
   );
 
+  // "Read anyway" allows this one company and looks again at once; stopping only takes the allowance back. A check
+  // under way refuses it, and the toast says to try when it is done.
+  const robots = useCallback(
+    async (company: Followed, allow: boolean) => {
+      try {
+        const changed = await allowRobots(company.name, allow);
+        client.setQueryData<Followed[]>(COMPANIES_KEY, (list) => list?.map((c) => (c.name === company.name ? changed : c)));
+        if (allow) await look(company);
+        else toast({ title: t("companies.toast.robotsOff"), what: company.name, icon: "check" });
+      } catch (err) {
+        toast({ title: t(err instanceof ApiError && err.code === "busy" ? "companies.toast.robotsBusy" : "companies.toast.robotsFailed"), icon: "warning-circle" });
+      }
+    },
+    [client, look, t],
+  );
+
   const follow = useCallback((query: string, name?: string) => begin(client, { kind: "follow", query, ...(name ? { name } : {}) }), [client]);
   const followSuggestion = useCallback((s: CompanySuggestion) => follow(suggestionQuery(s), s.name).catch(failed), [failed, follow]);
   const search = useCallback(() => begin(client, { kind: "suggest" }).catch(failed), [client, failed]);
@@ -113,7 +129,7 @@ export function Companies({ status }: { status: Status | null }) {
         tasks={tasks}
         suggestions={suggestions}
         dismissed={dismissed}
-        handlers={{ onFollow: follow, onUnfollow: (c) => void unfollow(c), onLook: (c) => void look(c), onRelink: setRelinking, onConfirm: (c) => begin(client, { kind: "relink", name: c.name, careersUrl: c.careersUrl }), onRename: setRenaming, onRetry: retry, onDismiss: dismiss }}
+        handlers={{ onFollow: follow, onUnfollow: (c) => void unfollow(c), onLook: (c) => void look(c), onRelink: setRelinking, onConfirm: (c) => begin(client, { kind: "relink", name: c.name, careersUrl: c.careersUrl }), onRename: setRenaming, onAllowRobots: (c, allow) => void robots(c, allow), onRetry: retry, onDismiss: dismiss }}
       />
       <ToastSlot />
     </Panel>

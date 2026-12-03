@@ -7,11 +7,11 @@ import { useLang } from "../lib/i18n.tsx";
 import { hrefFor, onLinkClick } from "../lib/nav.ts";
 import { useNow } from "../lib/now.ts";
 import { Button, TextLink } from "../ui/Button.tsx";
-import { Icon } from "../ui/Icon.tsx";
+import { FIND_ICON, Icon } from "../ui/Icon.tsx";
 import { ActionMenu, type MenuAction } from "../ui/Menu.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
-import { asQuery, failureOf, inOrder, isLink, pendingFollows, PROBLEMS, relinkKey, rowState, summary, type Fix, type FollowTask, type RowState } from "./model.ts";
+import { asQuery, detailOf, failureOf, inOrder, isLink, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, summary, type Fix, type FollowTask, type RowState } from "./model.ts";
 
 export const rowOf = (name: string) => document.querySelector<HTMLElement>(`[data-company="${CSS.escape(name)}"]`);
 
@@ -23,6 +23,8 @@ export type FollowedHandlers = {
   // Keeps a careers link discovery was not sure of: it is read again as a link the person gave.
   onConfirm: (company: Followed) => void;
   onRename: (company: Followed) => void;
+  // Allows (or stops allowing) reading this company despite its robots.txt; allowing also looks again.
+  onAllowRobots: (company: Followed, allow: boolean) => void;
   onRetry: (task: Task) => void;
   onDismiss: (task: Task) => void;
 };
@@ -177,10 +179,11 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
   const inbox = `/?q=${encodeURIComponent(company.name)}`;
   const busy = state.kind === "looking";
   const menu: MenuAction[] = [
-    ...(busy ? [] : [{ id: "look", label: t("companies.menu.look"), icon: "arrows-clockwise" as const, onSelect: () => handlers.onLook(company) }]),
+    ...(busy ? [] : [{ id: "look", label: t("companies.menu.look"), icon: FIND_ICON, onSelect: () => handlers.onLook(company) }]),
     { id: "open", label: t("companies.menu.open"), icon: "arrow-square-out", onSelect: () => window.open(company.careersUrl, "_blank", "noopener,noreferrer") },
     ...(busy ? [] : [{ id: "relink", label: t("companies.menu.relink"), icon: "link-simple" as const, onSelect: () => handlers.onRelink(company) }]),
     ...(busy ? [] : [{ id: "rename", label: t("companies.menu.rename"), icon: "pencil-simple" as const, onSelect: () => handlers.onRename(company) }]),
+    ...(busy || !company.robotsAllowed ? [] : [{ id: "robots-off", label: t("companies.menu.robotsOff"), icon: "eye-slash" as const, onSelect: () => handlers.onAllowRobots(company, false) }]),
     "separator",
     { id: "unfollow", label: t("companies.menu.unfollow"), icon: "minus", onSelect: () => handlers.onUnfollow(company) },
   ];
@@ -195,6 +198,11 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
         {t("companies.fix.relink")}
       </Button>
     ),
+    allow: (
+      <Button key="allow" size="sm" icon="eye" onClick={() => handlers.onAllowRobots(company, true)} data-action="allow-robots">
+        {t("companies.fix.allow")}
+      </Button>
+    ),
     open: (
       <TextLink key="open" href={company.careersUrl} target="_blank" rel="noopener noreferrer" icon="arrow-square-out" data-action="open">
         {t("companies.fix.open")}
@@ -203,12 +211,14 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
   };
   // What the problem means for the person: whether the company's jobs still arrive, and when it last worked.
   const cover =
-    state.kind === "problem" && PROBLEMS[state.problem].unread
+    state.kind === "problem" && (PROBLEMS[state.problem].unread || company.source.linkedin)
       ? [
-          t(company.viaLinkedin ? "companies.cover.linkedin" : "companies.cover.none"),
+          t(company.source.linkedin ? "companies.cover.linkedin" : "companies.cover.none"),
           ...(state.lastReachedAt ? [t("companies.cover.lastRead", { when: formatRelative(new Date(state.lastReachedAt), now, lang) })] : []),
         ].join(" ")
       : null;
+  const notes = readNotes(company);
+  const detail = detailOf(company);
   return (
     <li className="co-row" data-company={company.name} data-state={state.kind} data-new={isNew ? "" : undefined} style={{ "--i": index } as CSSProperties}>
       <div className="co-main">
@@ -232,10 +242,26 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
         ) : null}
         <ActionMenu label={t("companies.menu.label", { name: company.name })} actions={menu} />
       </div>
+      {notes.length > 0 && state.kind !== "looking" && (
+        <div className="co-more" data-read="">
+          <p className="co-cover">{notes.map((n) => (n.n === undefined ? t(n.key, n.vars) : count(n.key, n.n, n.vars))).join(" ")}</p>
+        </div>
+      )}
       {state.kind === "problem" && (
         <div className="co-more">
+          {detail?.kind === "http" && (
+            <p className="co-cover" data-detail="http">
+              {t("companies.read.http", { status: detail.status })}
+            </p>
+          )}
+          {detail?.kind === "raw" && (
+            <p className="co-cover" data-detail="raw">
+              {t("companies.read.detail")} <bdi dir="ltr" lang="en">{detail.text}</bdi>
+            </p>
+          )}
           {cover && <p className="co-cover">{cover}</p>}
-          <div className="co-fixes">{PROBLEMS[state.problem].fixes.map((f) => fix[f])}</div>
+          {state.problem === "robots" && !company.robotsAllowed && <p className="co-cover" data-robots-ask="">{t("companies.robots.ask")}</p>}
+          <div className="co-fixes">{PROBLEMS[state.problem].fixes.filter((f) => f !== "allow" || !company.robotsAllowed).map((f) => fix[f])}</div>
         </div>
       )}
       {company.doubt && state.kind !== "looking" && (

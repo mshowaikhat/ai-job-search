@@ -1,6 +1,7 @@
 // The Companies screen's rules, free of React and the DOM so tests can hold them: what a followed company's row
 // says, which way out a problem offers, where a follow under way is shown, and how suggestions are grouped.
 import { tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../lib/api.ts";
+import { failureWhat } from "../../server/discover/failure.ts";
 import type { MessageKey } from "../messages/index.ts";
 
 type Health = Followed["health"];
@@ -11,7 +12,7 @@ export type RelinkTask = Extract<Task, { kind: "relink" }>;
 // jobs was found at the link, the list came back empty after it had jobs, or the page did not answer.
 export type Problem = "robots" | "captcha" | "refused" | "no_page" | "found_none" | "no_answer";
 // The ways out of a problem: read it again, give the app another link, or open the page and look by hand.
-export type Fix = "retry" | "relink" | "open";
+export type Fix = "retry" | "relink" | "open" | "allow";
 
 // One row's state. A row is being read (`looking`: a look under way, or its new link), reads well, has not been
 // looked at yet, or has a problem.
@@ -24,7 +25,7 @@ export type RowState =
 // What each problem offers, the first as the main way out, and whether "no jobs are found from it" is true of it:
 // a page that listed no jobs was still read.
 export const PROBLEMS: Record<Problem, { fixes: readonly [Fix, ...Fix[]]; unread: boolean }> = {
-  robots: { fixes: ["relink", "open"], unread: true },
+  robots: { fixes: ["allow", "relink", "open"], unread: true },
   captcha: { fixes: ["relink", "open"], unread: true },
   refused: { fixes: ["retry", "relink"], unread: true },
   no_page: { fixes: ["relink"], unread: true },
@@ -45,6 +46,61 @@ function problemOf(health: Health): Extract<RowState, { kind: "problem" }> | nul
   }
 }
 
+// A sentence under a row's name: a message, with the number that picks its plural form when it has one.
+export type Note = { key: MessageKey; n?: number; vars?: Record<string, string | number> };
+
+// How the last read got its list, in words, when that is worth saying: a plain request is what is expected, so only a
+// read that needed more is told.
+function howNote(read: NonNullable<Followed["read"]>): Note | null {
+  switch (read.via) {
+    case "reader":
+      return { key: "companies.how.reader" };
+    case "plain":
+      return null;
+    case "browser":
+      return { key: read.why === "needs_js" ? "companies.how.browser.needs_js" : read.why === "refused" ? "companies.how.browser.refused" : "companies.how.browser.again" };
+    case "window":
+      return { key: "companies.how.window" };
+  }
+}
+
+// What a row says of its last read, beyond the line under the name: how many jobs it listed and what became of them,
+// which source it came from, how it was read, and whether the list may be longer than what was read. Problem rows say
+// theirs in their own words, so they have none here.
+export function readNotes(company: Followed): Note[] {
+  const { health, read } = company;
+  if (health.state === "unchecked") return [{ key: "companies.source.careersNew" }];
+  // A careers page that says it lists no jobs is calm: the row says so, and says where LinkedIn comes in.
+  if (health.state === "empty") return [{ key: "companies.read.empty" }, { key: company.source.linkedin ? "companies.cover.linkedin" : "companies.source.careers" }];
+  if (health.state !== "working") return [];
+  const notes: Note[] = [
+    { key: "companies.read.counts", n: health.onBoard, vars: { kept: health.openJobs, aside: health.setAside } },
+    { key: "companies.source.careers" },
+  ];
+  const how = read && howNote(read);
+  if (how) notes.push(how);
+  if (read?.robots) notes.push({ key: read.robots === "company" ? "companies.robots.read.company" : "companies.robots.read.settings" });
+  if (read?.capped === "partial") {
+    notes.push(read.claimed != null ? { key: "companies.cap.claimed", n: read.claimed, vars: { read: health.onBoard } } : { key: "companies.cap.more" });
+  } else if (read?.capped === "round") {
+    notes.push({ key: "companies.cap.round", n: health.onBoard });
+  }
+  return notes;
+}
+
+// What the last failed read adds to the row's own words for the problem, or null when those words are all there is. The
+// engine writes its errors in its own English ("run /add-ats for X"), so a known one is never shown as it is: the row
+// already says what it means, and a status from the site is told in a plain sentence. Only an error no sentence is
+// true of is shown as it came, labelled as technical detail and not as what the page said.
+export type Detail = { kind: "http"; status: number } | { kind: "raw"; text: string };
+export function detailOf(company: Followed): Detail | null {
+  const error = "error" in company.health ? company.health.error : null;
+  if (!error) return null;
+  const { kind, status } = failureWhat(error);
+  if (kind === "http") return { kind, status: status! };
+  return kind === "other" ? { kind: "raw", text: error } : null;
+}
+
 const running = (task: Task | undefined) => !!task && task.finished === null;
 
 // The source a check reads a followed company as (server/discover/company.ts).
@@ -57,12 +113,12 @@ export function rowState(company: Followed, { refresh, tasks }: { refresh: Refre
   const source = refresh && !refresh.finished ? refresh.sources.find((s) => s.source === sourceOf(company.name)) : undefined;
   if (source && source.state !== "done") return { kind: "looking", what: "look" };
   const { health } = company;
-  if (health.state === "working") return { kind: "ok", checkedAt: health.checkedAt };
+  if (health.state === "working" || health.state === "empty") return { kind: "ok", checkedAt: health.checkedAt };
   return problemOf(health) ?? { kind: "new" };
 }
 
 // Companies that need the person first, then the ones not looked at yet, then the rest; each in the list's own order.
-const RANK: Record<Health["state"], number> = { blocked: 0, needs_look: 0, cant_reach: 0, unchecked: 1, working: 2 };
+const RANK: Record<Health["state"], number> = { blocked: 0, needs_look: 0, cant_reach: 0, unchecked: 1, working: 2, empty: 2 };
 
 export function inOrder(companies: readonly Followed[]): Followed[] {
   return companies.map((c, i) => ({ c, i })).sort((a, b) => RANK[a.c.health.state] - RANK[b.c.health.state] || a.i - b.i).map(({ c }) => c);

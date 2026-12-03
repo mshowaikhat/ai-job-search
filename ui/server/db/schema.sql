@@ -66,7 +66,10 @@ CREATE TABLE IF NOT EXISTS job_relevance (
 -- The preferences filter_results and job_relevance were computed from, as a hash: a different hash recomputes both.
 CREATE TABLE IF NOT EXISTS derived_state (
   id INTEGER PRIMARY KEY CHECK (id = 1),
-  prefs_hash TEXT NOT NULL
+  prefs_hash TEXT NOT NULL,
+  -- The user's answer to "are you a current student" in those preferences: 1 yes, 0 no, NULL not said. A posting text
+  -- fetched later is judged by it (saveText).
+  student INTEGER CHECK (student IN (0, 1))
 );
 
 -- The last attempt to fetch a job's posting text, for a job whose source listed none. A job with no row and no text
@@ -179,7 +182,9 @@ CREATE TABLE IF NOT EXISTS source_runs (
   fetched INTEGER,
   new INTEGER,
   merged INTEGER,
-  hidden INTEGER
+  hidden INTEGER,
+  -- How the source was read and why: the rung that read a careers page and what led to it (fetch/read.ts ReadHow).
+  how TEXT CHECK (how IS NULL OR json_valid(how))
 );
 CREATE INDEX IF NOT EXISTS source_runs_source ON source_runs(source, id);
 
@@ -198,6 +203,8 @@ CREATE TABLE IF NOT EXISTS company_sources (
   url TEXT,
   found_at TEXT NOT NULL,
   trail TEXT NOT NULL CHECK (json_valid(trail)),
+  -- The rung of the blocked-page ladder that last held this company's job list; its next read starts there.
+  read_rung TEXT CHECK (read_rung IN ('plain', 'headless', 'visible')),
   CHECK ((kind = 'reader') = (board IS NOT NULL AND vendor IS NOT NULL)),
   CHECK ((kind = 'none') = (url IS NULL))
 );

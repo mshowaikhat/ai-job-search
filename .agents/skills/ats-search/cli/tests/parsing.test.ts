@@ -6,6 +6,7 @@ import { parseSmartRecruitersPage, parseSmartRecruitersPosting } from "../src/re
 import { parsePinpointPostings } from "../src/readers/pinpoint";
 import { parseLeverPosting, parseLeverPostings } from "../src/readers/lever";
 import { parseAshbyJobs } from "../src/readers/ashby";
+import { morePages } from "../src/helpers";
 import { parseSuccessFactorsJob, parseSuccessFactorsPage } from "../src/readers/successfactors";
 import { parseOraclePage, parseOraclePosting } from "../src/readers/oracle";
 import { template } from "../src/readers/_template";
@@ -420,5 +421,20 @@ describe("matching", () => {
     expect(isFresh(dated("2026-11-15"), 14, today)).toBe(false);
     expect(isFresh(dated(null), 14, today)).toBe(true);
     expect(isFresh(dated("2020-01-01"), undefined, today)).toBe(true);
+  });
+});
+
+describe("when a paged list has another page", () => {
+  const page = (size: number, total: number) => ({ size, total });
+
+  test("a stated total is read to the end, and no further", () => {
+    expect(morePages(page(10, 25), 10, 10)).toBe(true);
+    expect(morePages(page(5, 25), 25, 5)).toBe(false);
+  });
+
+  test("a total the site does not state is read until a page brings nothing new", () => {
+    expect(morePages(page(10, 0), 10, 10)).toBe(true);
+    expect(morePages(page(10, 0), 20, 0)).toBe(false);
+    expect(morePages(page(0, 0), 20, 0)).toBe(false);
   });
 });

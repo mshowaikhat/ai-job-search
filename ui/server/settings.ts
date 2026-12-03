@@ -1,7 +1,6 @@
 // What the Settings and Preferences screens read and change in profile/preferences.json. A change is merged into the
 // file as it is on disk, so fields they do not show (LinkedIn's places, beginner) stay as /setup wrote them, and the
 // result is checked by the same parser every reader uses before anything is written.
-import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -38,12 +37,14 @@ export type SettingsView = {
   browser: BrowserWindow;
   // Whether LinkedIn is one of the places the app looks for jobs.
   linkedin: boolean;
+  // Whether pages are read although their robots.txt asks tools to stay out (a company can be allowed on its own too).
+  readDespiteRobots: boolean;
   filters: Filters;
 };
 
 // A schedule as Settings sends it: pausedUntil null (or left out) resumes the checks.
 export type ScheduleChange = Omit<Schedule, "pausedUntil"> & { pausedUntil?: string | null };
-export type SettingsChange = { scoring?: ScoringChoice; schedule?: ScheduleChange; browser?: BrowserWindow; linkedin?: boolean; filters?: Partial<Filters> };
+export type SettingsChange = { scoring?: ScoringChoice; schedule?: ScheduleChange; browser?: BrowserWindow; linkedin?: boolean; readDespiteRobots?: boolean; filters?: Partial<Filters> };
 
 export function settingsView(prefs: Preferences, installed: Record<Runtime, boolean>): SettingsView {
   const salary = prefs.salaryMin;
@@ -53,6 +54,7 @@ export function settingsView(prefs: Preferences, installed: Record<Runtime, bool
     schedule: prefs.schedule,
     browser: prefs.browser.maxRung,
     linkedin: prefs.linkedin.enabled,
+    readDespiteRobots: prefs.browser.readDespiteRobots,
     filters: {
       // A minimum stated per year reads as its monthly share, the only period Settings shows.
       salaryMin: salary ? Math.round(salary.period === "year" ? salary.amount / 12 : salary.amount) : null,
@@ -78,8 +80,8 @@ const FILTER_KEYS = ["salaryMin", "places", "remote", "workModes", "employmentTy
 
 // A change from a request body, every field checked; unknown fields are refused.
 export function parseChange(sent: unknown): SettingsChange {
-  if (!isObject(sent) || Object.keys(sent).length === 0) throw new BadChange("send any of scoring, schedule, browser, linkedin, filters");
-  const unknown = Object.keys(sent).filter((k) => !["scoring", "schedule", "browser", "linkedin", "filters"].includes(k));
+  if (!isObject(sent) || Object.keys(sent).length === 0) throw new BadChange("send any of scoring, schedule, browser, linkedin, readDespiteRobots, filters");
+  const unknown = Object.keys(sent).filter((k) => !["scoring", "schedule", "browser", "linkedin", "readDespiteRobots", "filters"].includes(k));
   if (unknown.length) throw new BadChange(`not a setting: ${unknown.join(", ")}`);
   const change: SettingsChange = {};
   if ("scoring" in sent) {
@@ -111,6 +113,10 @@ export function parseChange(sent: unknown): SettingsChange {
   if ("linkedin" in sent) {
     if (typeof sent.linkedin !== "boolean") throw new BadChange("linkedin must be true or false");
     change.linkedin = sent.linkedin;
+  }
+  if ("readDespiteRobots" in sent) {
+    if (typeof sent.readDespiteRobots !== "boolean") throw new BadChange("readDespiteRobots must be true or false");
+    change.readDespiteRobots = sent.readDespiteRobots;
   }
   if ("filters" in sent) {
     const f = sent.filters;
@@ -171,6 +177,7 @@ export function applyChange(path: string, change: SettingsChange): Preferences {
   if (change.scoring) raw.scoring = { ...(isObject(raw.scoring) ? raw.scoring : {}), ...change.scoring };
   if (change.schedule) raw.schedule = change.schedule;
   if (change.browser) raw.browser = { ...(isObject(raw.browser) ? raw.browser : {}), maxRung: change.browser };
+  if (change.readDespiteRobots !== undefined) raw.browser = { ...(isObject(raw.browser) ? raw.browser : {}), readDespiteRobots: change.readDespiteRobots };
   // The places and the followed-company search stay as /setup wrote them; only the switch changes.
   if (change.linkedin !== undefined) raw.linkedin = { ...(isObject(raw.linkedin) ? raw.linkedin : {}), enabled: change.linkedin };
   const f = change.filters;
@@ -206,48 +213,49 @@ export function applyChange(path: string, change: SettingsChange): Preferences {
   return parsed.prefs;
 }
 
-// One update of the app's own folder, as a snapshot: every event carries the whole output so far.
-export type UpdateRun = {
-  id: number;
-  startedAt: string;
-  lines: string[];
-  // `changed` is whether the folder moved to a newer version. An update that moved it and still is not `ok` left
-  // profile files for the user to look at.
-  finished: { at: string; ok: boolean; changed: boolean } | null;
-};
+// What "Check for updates" found, as one answer. It only fetches and compares: nothing is merged and no file changes,
+// because the person's own AI agent does the update (`privacy.py update`, and .claude/rules/privacy.md), and can keep
+// whatever they changed. `newer` says how far behind this copy is, the latest release tag and its title (the tag's own
+// words, or the newest change when the project has no tag), up to two things that changed, and whether this copy has
+// local changes to tracked files. `unknown` is a check that could not be made: no branch to compare with, or no answer
+// from the remote.
+export type UpdateCheck =
+  | { state: "current" }
+  | { state: "newer"; behind: number; tag: string | null; title: string; changes: string[]; localChanges: boolean }
+  | { state: "unknown"; why: "no_branch" | "offline" };
 
 // The folder the app's code is in, whichever folder holds the user's files.
 const APP_ROOT = join(import.meta.dir, "..", "..");
-const PYTHON = process.platform === "win32" ? "python" : "python3";
+const FETCH_SECONDS = 25;
 
-// Brings `root` up to date with the branch it follows, through `privacy.py update`: /setup writes the user's profile
-// into tracked template files that git is told to leave alone, and a plain `git pull` refuses as soon as a new version
-// changes one of them. The script backs those files up, takes the new version, and merges the template's changes
-// into the user's text. Each line of its output is passed as it comes.
-export async function updateApp(onLine: (line: string) => void, root = APP_ROOT): Promise<{ ok: boolean; changed: boolean }> {
-  const git = (...args: string[]) => spawnSync("git", args, { cwd: root, encoding: "utf8", windowsHide: true });
-  const head = () => git("rev-parse", "HEAD").stdout.trim();
-  const before = head();
-  const follows = git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}");
-  if (follows.status !== 0) {
-    onLine("This folder does not follow a branch to update from.");
-    return { ok: false, changed: false };
-  }
-  const [remote, ...branch] = follows.stdout.trim().split("/");
-  const proc = Bun.spawn([PYTHON, join(root, "ui", "scripts", "privacy.py"), "update", "--remote", remote!, "--branch", branch.join("/")], {
-    cwd: root, stdout: "pipe", stderr: "pipe", windowsHide: true,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", PYTHONIOENCODING: "utf-8", PYTHONUNBUFFERED: "1" },
-  });
-  const pump = async (stream: ReadableStream<Uint8Array>) => {
-    const decoder = new TextDecoder();
-    let rest = "";
-    for await (const chunk of stream) {
-      const parts = (rest + decoder.decode(chunk, { stream: true })).split(/\r\n|\r|\n/);
-      rest = parts.pop() ?? "";
-      for (const p of parts) if (p.trim()) onLine(p);
+// "feat(inbox): set aside a student-only posting" as a person reads it: "Set aside a student-only posting".
+const plain = (subject: string) => subject.replace(/^\w+(?:\([^)]*\))?!?:\s*/, "").replace(/^./, (c) => c.toUpperCase());
+
+export async function checkForUpdate(root = APP_ROOT): Promise<UpdateCheck> {
+  const git = async (...args: string[]): Promise<{ ok: boolean; out: string }> => {
+    const proc = Bun.spawn(["git", ...args], {
+      cwd: root, stdout: "pipe", stderr: "pipe", windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    });
+    const timer = setTimeout(() => proc.kill(), FETCH_SECONDS * 1000);
+    try {
+      const [out] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+      return { ok: (await proc.exited) === 0, out: out.trim() };
+    } finally {
+      clearTimeout(timer);
     }
-    if (rest.trim()) onLine(rest);
   };
-  await Promise.all([pump(proc.stdout), pump(proc.stderr)]);
-  return { ok: (await proc.exited) === 0, changed: head() !== before };
+  const follows = await git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}");
+  if (!follows.ok) return { state: "unknown", why: "no_branch" };
+  const [remote, ...branch] = follows.out.split("/");
+  const fetched = await git("fetch", "--quiet", "--tags", remote!, branch.join("/"));
+  if (!fetched.ok) return { state: "unknown", why: "offline" };
+  const behind = Number((await git("rev-list", "--count", "HEAD..FETCH_HEAD")).out);
+  if (!(behind > 0)) return { state: "current" };
+  const subjects = (await git("log", "--no-merges", "--format=%s", "-n", "2", "HEAD..FETCH_HEAD")).out.split(/\r?\n/).filter(Boolean).map(plain);
+  const tag = (await git("describe", "--tags", "--abbrev=0", "FETCH_HEAD")).out || null;
+  const named = tag ? (await git("tag", "-l", "--format=%(contents:subject)", tag)).out : "";
+  const newest = (await git("log", "-1", "--format=%s", "FETCH_HEAD")).out;
+  // Tracked files only: the profile files /setup filled in are marked for git to leave alone, so they never count.
+  const localChanges = (await git("status", "--porcelain", "--untracked-files=no")).out !== "";
+  return { state: "newer", behind, tag, title: plain(named || newest), changes: subjects, localChanges };
 }

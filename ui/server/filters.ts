@@ -20,10 +20,10 @@
 import { WORK_MODES, type EmploymentType } from "./choices.ts";
 import type { Job } from "./db/index.ts";
 import type { Period, Preferences } from "./prefs.ts";
-import { containsPhrase, placeFit, workModeOf } from "./text.ts";
+import { containsPhrase, containsTerm, placeFit, workModeOf } from "./text.ts";
 
 export type FilterJob = Pick<Job, "title" | "location" | "salaryMin" | "salaryMax" | "salaryCurrency"> &
-  Partial<Pick<Job, "salaryPeriod" | "employmentType" | "remote">>;
+  Partial<Pick<Job, "salaryPeriod" | "employmentType" | "remote" | "description">>;
 
 export type Label =
   | "salary_not_stated" | "salary_not_comparable" | "location_not_stated" | "location_not_specific" | "employment_type_not_stated"
@@ -62,11 +62,15 @@ function location(job: FilterJob, { locations: { allowed } }: Preferences): Outc
 const COOP = ["co op", "coop", "تدريب تعاوني", "تعاوني"];
 const INTERNSHIP = ["intern", "internship", "summer internship", "trainee", "متدرب", "تدريب"];
 
-// The source's employment type, else the one the title states.
-export function employmentTypeOf(job: Pick<FilterJob, "title" | "employmentType">): EmploymentType | null {
+// The "Job type: Internship" line the app puts above a LinkedIn posting from the page's criteria list: the stored kinds
+// (jobs.employment_type) have no internship.
+const INTERNSHIP_LINE = /^[ \t]*job type[ \t]*:[ \t]*internship[ \t]*$/im;
+
+// The source's employment type, else the one the title states, else the one the posting's own line states.
+export function employmentTypeOf(job: Pick<FilterJob, "title" | "employmentType" | "description">): EmploymentType | null {
   if (job.employmentType) return job.employmentType;
   if (COOP.some((w) => containsPhrase(job.title, w))) return "coop";
-  if (INTERNSHIP.some((w) => containsPhrase(job.title, w))) return "internship";
+  if (INTERNSHIP.some((w) => containsPhrase(job.title, w)) || (job.description && INTERNSHIP_LINE.test(job.description))) return "internship";
   return null;
 }
 
@@ -78,7 +82,7 @@ function employmentType(job: FilterJob, { employmentTypes }: Preferences): Outco
 }
 
 function titleTerms(job: FilterJob, { excludeTitleTerms }: Preferences): Outcome {
-  return excludeTitleTerms.some((term) => containsPhrase(job.title, term)) ? FAIL : PASS;
+  return excludeTitleTerms.some((term) => containsTerm(job.title, term)) ? FAIL : PASS;
 }
 
 const FILTERS = [

@@ -128,8 +128,6 @@ export interface SourceOptions {
   roles?: readonly string[];
   // Every followed company: a LinkedIn card of one takes its name.
   followed: readonly Company[];
-  // The followed companies LinkedIn searches by name; all of them when left out.
-  byName?: readonly Company[];
   gate?: Gate;
   timeoutS?: number;
 }
@@ -138,7 +136,7 @@ export interface SourceOptions {
 // after its skill, in name order. linkedin-search is left out unless enabled.
 export function discoverSources(
   root: string,
-  { linkedin, roles = [], followed, byName, gate, timeoutS = DEFAULT_TIMEOUT_S }: SourceOptions,
+  { linkedin, roles = [], followed, gate, timeoutS = DEFAULT_TIMEOUT_S }: SourceOptions,
 ): Source[] {
   const skills = join(root, ".agents", "skills");
   if (!existsSync(skills)) return [];
@@ -150,7 +148,7 @@ export function discoverSources(
     .map((name) => {
       const cli = join(skills, name, "cli", "src", "cli.ts");
       return name === LINKEDIN
-        ? linkedinSource(cli, root, timeoutS, { settings: linkedin, roles, followed, byName, gate })
+        ? linkedinSource(cli, root, timeoutS, { settings: linkedin, roles, followed, gate })
         : portalSource(name, cli, root, timeoutS);
     });
 }

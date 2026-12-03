@@ -3,12 +3,12 @@
 import { describe, expect, test } from "bun:test";
 import { tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../src/lib/api.ts";
 import {
-  asQuery, followKey, inOrder, pendingFollows, PROBLEMS, relinkKey, rowState, searchState, suggestionGroups, suggestionQuery, suggestionState, summary,
+  asQuery, detailOf, followKey, inOrder, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, searchState, suggestionGroups, suggestionQuery, suggestionState, summary,
 } from "../src/companies/model.ts";
 
 const AT = "2026-12-02T08:00:00.000Z";
-const company = (name: string, health: Followed["health"] = { state: "working", openJobs: 3, onBoard: 9, checkedAt: AT }): Followed => ({
-  name, careersUrl: `https://jobs.example.com/${name}`, health, inbox: 0, viaLinkedin: false, doubt: null,
+const company = (name: string, health: Followed["health"] = { state: "working", openJobs: 3, onBoard: 9, setAside: 6, checkedAt: AT }): Followed => ({
+  name, careersUrl: `https://jobs.example.com/${name}`, health, inbox: 0, source: { why: "listed", linkedin: false }, read: null, doubt: null, robotsAllowed: false,
 });
 const suggestion = (name: string, over: Partial<CompanySuggestion> = {}): CompanySuggestion => ({ name, careersUrl: null, open: 4, matches: 2, checkedAt: AT, ...over });
 const followed = { name: "Example Co", careersUrl: "https://jobs.example.com", added: true, found: "reader", doubt: null } as const;
@@ -24,14 +24,14 @@ describe("a company's row", () => {
   test("says when it was last read, that it was never read, or what is wrong with its careers page", () => {
     expect(rowState(company("A"), none)).toEqual({ kind: "ok", checkedAt: AT });
     expect(rowState(company("A", { state: "unchecked" }), none)).toEqual({ kind: "new" });
-    expect(rowState(company("A", { state: "blocked", why: "captcha", checkedAt: AT, lastReachedAt: null }), none)).toEqual({ kind: "problem", problem: "captcha", lastReachedAt: null });
-    expect(rowState(company("A", { state: "needs_look", reason: "no_jobs_page", checkedAt: null }), none)).toMatchObject({ problem: "no_page" });
-    expect(rowState(company("A", { state: "needs_look", reason: "found_none", checkedAt: AT }), none)).toMatchObject({ problem: "found_none" });
-    expect(rowState(company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: AT }), none)).toEqual({ kind: "problem", problem: "no_answer", lastReachedAt: AT });
+    expect(rowState(company("A", { state: "blocked", why: "captcha", checkedAt: AT, lastReachedAt: null, error: null }), none)).toEqual({ kind: "problem", problem: "captcha", lastReachedAt: null });
+    expect(rowState(company("A", { state: "needs_look", reason: "no_jobs_page", checkedAt: null, error: null }), none)).toMatchObject({ problem: "no_page" });
+    expect(rowState(company("A", { state: "needs_look", reason: "found_none", checkedAt: AT, error: null }), none)).toMatchObject({ problem: "found_none" });
+    expect(rowState(company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: AT, error: "timed out" }), none)).toEqual({ kind: "problem", problem: "no_answer", lastReachedAt: AT });
   });
 
   test("reads as being looked at while a look has not finished with it, and only then", () => {
-    const broken = company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: null });
+    const broken = company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: null, error: "timed out" });
     const searches = { done: 0, of: 1 };
     const report = { source: "company:A", ok: true, found: 2, added: 0, error: null } as unknown as Extract<RefreshRun["sources"][number], { state: "done" }>["report"];
     expect(rowState(broken, { refresh: look([{ source: "company:A", searches, state: "waiting" }]), tasks: [] }).kind).toBe("looking");
@@ -48,8 +48,8 @@ describe("a company's row", () => {
     expect(rowState(company("A"), { refresh: null, tasks: [{ ...relink, finished: failedWith(null) }] }).kind).toBe("ok");
   });
 
-  test("a page that keeps the app out offers another link and the page itself, never a retry that cannot work", () => {
-    expect(PROBLEMS.robots.fixes).toEqual(["relink", "open"]);
+  test("a page that keeps the app out offers to read it anyway first, then another link and the page itself, never a retry that cannot work", () => {
+    expect(PROBLEMS.robots.fixes).toEqual(["allow", "relink", "open"]);
     expect(PROBLEMS.captcha.fixes).toEqual(["relink", "open"]);
     expect(PROBLEMS.no_answer.fixes[0]).toBe("retry");
     expect(PROBLEMS.no_page.fixes).toEqual(["relink"]);
@@ -60,14 +60,73 @@ describe("a company's row", () => {
   });
 });
 
+describe("what a row says of its last read", () => {
+  const read = (over: Partial<NonNullable<Followed["read"]>> = {}): Followed => ({
+    ...company("A", { state: "working", openJobs: 0, onBoard: 12, setAside: 12, checkedAt: AT }),
+    read: { via: "plain", why: "first", pages: 1, claimed: null, capped: null, robots: null, ...over },
+  });
+
+  test("a read says how many jobs it listed, how many are for the person and how many were set aside", () => {
+    expect(readNotes(read())).toEqual([
+      { key: "companies.read.counts", n: 12, vars: { kept: 0, aside: 12 } },
+      { key: "companies.source.careers" },
+    ]);
+  });
+
+  test("a careers page that says it lists no jobs is a calm row, not a problem, and says so in one sentence", () => {
+    const empty = company("A", { state: "empty", checkedAt: AT });
+    expect(rowState(empty, { refresh: null, tasks: [] })).toEqual({ kind: "ok", checkedAt: AT });
+    expect(readNotes(empty)).toEqual([{ key: "companies.read.empty" }, { key: "companies.source.careers" }]);
+    expect(readNotes({ ...empty, source: { why: "empty", linkedin: true } }).map((n) => n.key)).toEqual(["companies.read.empty", "companies.cover.linkedin"]);
+    expect(summary([rowState(empty, { refresh: null, tasks: [] })])).toEqual({ key: "companies.summary.ok" });
+  });
+
+  test("a company not read yet says where it will be read from", () => {
+    expect(readNotes(company("A", { state: "unchecked" }))).toEqual([{ key: "companies.source.careersNew" }]);
+  });
+
+  test("a company with a problem says it in its own words, not here", () => {
+    expect(readNotes(company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: null, error: "HTTP 500" }))).toEqual([]);
+    const failed = (error: string) => company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: null, error });
+    expect(detailOf(failed("HTTP 500"))).toEqual({ kind: "http", status: 500 });
+    // The engine's own words are never shown as what the page said: a known failure is said by the row, an unknown one as detail.
+    expect(detailOf(failed("no job list found for Acme after 1 page; run /add-ats for Acme"))).toBeNull();
+    expect(detailOf(failed("fetch failed"))).toEqual({ kind: "raw", text: "fetch failed" });
+    expect(detailOf(company("A"))).toBeNull();
+  });
+
+  test("a company read although its robots file asks apps to stay out says so, and whose allowance it was", () => {
+    const keys = (over: Partial<NonNullable<Followed["read"]>>) => readNotes(read(over)).map((n) => n.key);
+    expect(keys({ via: "browser", why: "first", robots: "company" })).toContain("companies.robots.read.company");
+    expect(keys({ via: "browser", why: "first", robots: "settings" })).toContain("companies.robots.read.settings");
+    expect(keys({ via: "browser", why: "first" })).not.toContain("companies.robots.read.company");
+  });
+
+  test("a read that needed a browser says why, and a plain one says nothing more", () => {
+    const keys = (over: Partial<NonNullable<Followed["read"]>>) => readNotes(read(over)).map((n) => n.key);
+    expect(keys({ via: "browser", why: "needs_js" })).toContain("companies.how.browser.needs_js");
+    expect(keys({ via: "browser", why: "refused" })).toContain("companies.how.browser.refused");
+    expect(keys({ via: "browser", why: "remembered" })).toContain("companies.how.browser.again");
+    expect(keys({ via: "window", why: "refused" })).toContain("companies.how.window");
+    expect(keys({ via: "reader", why: "first" })).toContain("companies.how.reader");
+    expect(keys({ via: "plain", why: "remembered" })).toEqual(["companies.read.counts", "companies.source.careers"]);
+  });
+
+  test("a list that may be longer than what was read says so", () => {
+    expect(readNotes(read({ capped: "partial", claimed: 25 })).at(-1)).toEqual({ key: "companies.cap.claimed", n: 25, vars: { read: 12 } });
+    expect(readNotes(read({ capped: "partial" })).at(-1)).toEqual({ key: "companies.cap.more" });
+    expect(readNotes(read({ capped: "round" })).at(-1)).toEqual({ key: "companies.cap.round", n: 12 });
+  });
+});
+
 describe("the list", () => {
   test("companies that need the person come first, then the ones never read, then the rest, each in the file's order", () => {
     const list = [
       company("fine 1"),
       company("new", { state: "unchecked" }),
-      company("down", { state: "cant_reach", checkedAt: AT, lastReachedAt: null }),
+      company("down", { state: "cant_reach", checkedAt: AT, lastReachedAt: null, error: "timed out" }),
       company("fine 2"),
-      company("blocked", { state: "blocked", why: "robots", checkedAt: AT, lastReachedAt: null }),
+      company("blocked", { state: "blocked", why: "robots", checkedAt: AT, lastReachedAt: null, error: null }),
     ];
     expect(inOrder(list).map((c) => c.name)).toEqual(["down", "blocked", "new", "fine 1", "fine 2"]);
   });

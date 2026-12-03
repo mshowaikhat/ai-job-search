@@ -6,7 +6,7 @@ created from the tracked file on first access.
 
 Modes:
   pretooluse     PreToolUse hook: rewrite file_path to the profile/ copy.
-  session-start  SessionStart hook: print profile/CLAUDE.md as extra context.
+  session-start  SessionStart hook: print a short summary of profile/CLAUDE.md and where to read it.
 
 Any internal error exits 0 with nothing printed, so a hook bug never blocks work.
 """
@@ -74,15 +74,38 @@ def pretooluse(event):
     }))
 
 
+SUMMARY_LABELS = ("Location", "Status", "CV language", "Work authorization")
+SUMMARY_MAX = 1500
+
+
+def profile_summary(text):
+    """The few lines that say whose profile this is. The whole file is about 14 KB,
+    which the harness truncates when it is injected at session start."""
+    lines = text.splitlines()
+    out = []
+    title = next((l.strip() for l in lines if l.startswith("# ")), "")
+    if title:
+        out.append(title)
+    for label in SUMMARY_LABELS:
+        prefix = f"- **{label}:**"
+        line = next((l.strip() for l in lines if l.strip().startswith(prefix)), "")
+        if line:
+            out.append(line)
+    return "\n".join(out)[:SUMMARY_MAX]
+
+
 def session_start(event):
     root = json.loads(REGISTRY.read_text(encoding="utf-8"))["root"]
     profile = project_dir(event) / root / "CLAUDE.md"
     if not profile.exists():
         return
+    summary = profile_summary(profile.read_text(encoding="utf-8"))
     print(
         "The candidate profile in the tracked CLAUDE.md is a placeholder template; "
-        f"the real profile from {root}/CLAUDE.md follows.\n"
-        + profile.read_text(encoding="utf-8")
+        f"the real profile is {root}/CLAUDE.md. Read {root}/CLAUDE.md for the full profile "
+        "(identity, education, experience, skills, goals) before any CV, cover letter or job-fit work. "
+        "A Read of CLAUDE.md is redirected to it.\n"
+        + summary
     )
 
 

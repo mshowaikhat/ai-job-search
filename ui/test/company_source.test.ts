@@ -3,10 +3,10 @@ import { getCompanySource, open, setCompanySource, sourceRuns, type JobInput } f
 import type { Method } from "../server/discover/ats.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
 import type { Discovery } from "../server/discover/discover.ts";
-import type { Outcome, RobotsOverride } from "../server/fetch/ladder.ts";
+import type { Outcome, RobotsOverride, Rung } from "../server/fetch/ladder.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
 import { refreshSource, type SourceResult } from "../server/refresh.ts";
-import { html } from "./fake_web.ts";
+import { html, listRead } from "./fake_web.ts";
 
 const NO_FILTERS = (parsePreferences({}) as { ok: true; prefs: Preferences }).prefs;
 const ACME = { name: "Acme", careersUrl: "https://www.acme.sa/careers", robotsOverride: null };
@@ -20,6 +20,7 @@ const posting = (n: number): JobInput => ({ source: "ats-search", url: `https://
 function deps(found: Method[], reads: SourceResult[], pages: Record<string, Outcome> = {}) {
   const starts: string[] = [];
   const overrides: (RobotsOverride | null)[] = [];
+  const listStarts: (Rung | null)[] = [];
   const d: CompanyDeps = {
     async discover(start, robotsOverride) {
       starts.push("url" in start ? start.url : start.name);
@@ -28,12 +29,13 @@ function deps(found: Method[], reads: SourceResult[], pages: Record<string, Outc
       return { method, trail: [{ url: ACME.careersUrl, depth: 0, result: "ok", jobLinks: 0 }] } satisfies Discovery;
     },
     readReader: async () => reads.shift() ?? { kind: "error", message: "script ran out" },
-    readList: async (url, robotsOverride) => {
+    readList: async (url, robotsOverride, start) => {
       overrides.push(robotsOverride);
-      return pages[url] ?? { kind: "error", rung: "plain", message: "HTTP 404" };
+      listStarts.push(start);
+      return listRead(pages[url] ?? { kind: "error", rung: "plain", message: "HTTP 404" });
     },
   };
-  return { d, starts, overrides };
+  return { d, starts, overrides, listStarts };
 }
 
 test("the first refresh discovers the source, stores it, and reads through it", async () => {

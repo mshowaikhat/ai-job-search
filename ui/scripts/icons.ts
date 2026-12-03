@@ -10,7 +10,7 @@ const NAMES = [
   "check", "check-circle", "check-circle-fill", "circle", "circle-notch", "clock", "cloud-slash", "copy-simple",
   "dots-three", "envelope-simple", "eye", "eye-slash", "funnel-simple", "gear-six", "globe", "graduation-cap", "info", "link-simple",
   "magnifying-glass", "map-pin", "minus", "moon", "pencil-simple", "plus", "question", "sliders-horizontal", "sparkle", "stop",
-  "sun", "terminal-window", "translate", "trash", "warning", "warning-circle", "x",
+  "sun", "terminal-window", "translate", "tray-arrow-down", "trash", "warning", "warning-circle", "x",
 ] as const;
 
 const ASSETS = join(import.meta.dir, "..", "node_modules", "@phosphor-icons", "core", "assets");

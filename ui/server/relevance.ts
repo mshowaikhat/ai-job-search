@@ -11,7 +11,8 @@
 //   off_target  a left-out word, a programme of a kind the user set aside, a career stage the user does not look for,
 //               a field far from the roles (sales, marketing, media), or nothing of the roles at all.
 import type { ExperienceLevel } from "./choices.ts";
-import { containsPhrase, tokens } from "./text.ts";
+import type { Preferences } from "./prefs.ts";
+import { containsPhrase, containsTerm, normalize, tokens } from "./text.ts";
 
 export const TIERS = ["on_target", "maybe", "off_target"] as const;
 export type Tier = (typeof TIERS)[number];
@@ -24,11 +25,13 @@ export type WhyCode =
   | "field_only" // maybe: the field (term) without the kind of role
   | "programme" // maybe: an entry programme (term)
   | "no_roles" // maybe: the user named no roles, so nothing is judged
+  | "not_a_job" // off_target: the title is an event or a list of jobs, not one job (term)
   | "left_out" // off_target: the title holds a left-out word (term)
   | "program_off" // off_target: a graduate programme (term), and the user set graduate programmes aside
   | "tamheer_off" // off_target: a Tamheer placement (term), and the user set Tamheer aside
   | "stage" // off_target: the title names a career stage (term) the user does not look for
   | "other_field" // off_target: a field far from the roles (term)
+  | "student_only" // off_target: the posting asks for a current student (term), and the user said they are not one
   | "no_match"; // off_target: nothing of the roles
 export type Why = { code: WhyCode; term: string | null };
 export type Relevance = { tier: Tier; why: Why };
@@ -38,6 +41,28 @@ export type Relevance = { tier: Tier; why: Why };
 export type RelevancePrefs = {
   roles: readonly string[]; experience: readonly ExperienceLevel[]; excludeTitleTerms: readonly string[]; graduatePrograms?: boolean; tamheer?: boolean;
 };
+
+// Titles that are not one job: an event to attend, or a post that announces several jobs. A recruiter posts these on
+// LinkedIn beside its real postings.
+const NOT_A_JOB = [
+  "career expo", "careers expo", "career fair", "careers fair", "job fair", "jobs fair", "recruitment fair", "career day", "careers day",
+  "career event", "recruitment event", "recruitment day", "recruitment drive", "hiring event", "hiring day", "open day", "open house",
+  "walk in interview", "walk in interviews", "webinar", "معرض الوظائف", "معرض التوظيف", "ملتقى التوظيف", "يوم التوظيف", "يوم مفتوح",
+];
+// "WE ARE HIRING | ..." and "11 CAREER OPPORTUNITIES IN ...": a list of jobs under one title.
+const ROUNDUP = /^\s*we are hiring\b|\b\d+\s+(?:career|job)\s+(?:opportunities|openings|vacancies)\b/i;
+
+// The words that make a title an event or a list of jobs, or null when it is one job.
+export function notAJob(title: string): string | null {
+  const event = firstIn(title, NOT_A_JOB);
+  if (event) return event;
+  const roundup = ROUNDUP.exec(title.normalize("NFKC"));
+  return roundup ? roundup[0].trim().toLowerCase() : null;
+}
+
+// Whether the user said they are a current student (the preference `student`, from /setup): true, false, or null when they
+// have not said.
+export const studentOf = (prefs: Pick<Preferences, "student">): boolean | null => prefs.student ?? null;
 
 // Kinds of role. A role names its field with the rest of its words: "Site Reliability Engineer" is the field
 // "site reliability" and the kind "engineer".
@@ -182,7 +207,12 @@ const PROGRAMME_WORDS = new Set([
 ]);
 
 // A programme role ("Graduate Development Program") names no role of its own: the programme rule covers it.
-const isProgrammeOnly = (r: Role) => r.kinds.length === 0 && tokens(r.phrase).every((w) => PROGRAMME_WORDS.has(w) || FILLER.has(w));
+// A phrase with a person who runs or staffs it ("Program Manager", "Graduate Programs Coordinator") is a role: a job at a
+// programme, not the programme. ("manager" is also a stage word, which the programme words include.)
+const isProgrammeOnly = (r: Role) => {
+  const words = tokens(r.phrase);
+  return r.kinds.length === 0 && !words.some((w) => STAFF_AFTER.has(w) || STAFF_BEFORE.has(w)) && words.every((w) => PROGRAMME_WORDS.has(w) || FILLER.has(w));
+};
 
 const rolesOf = (phrases: readonly string[]) => phrases.map(parseRole).filter((r) => !isProgrammeOnly(r));
 const fieldsOf = (roles: readonly Role[]) => [...new Set(roles.flatMap((r) => (r.field ? [r.field] : [])))];
@@ -197,6 +227,19 @@ export function roleKinds(phrases: readonly string[]): string[] {
   return [...new Set(isTech(fieldsOf(roles)) && own.some((k) => SOFTWARE_KINDS.includes(k)) ? [...own, ...SOFTWARE_KINDS] : own)];
 }
 
+// Whether a title is "<brand> Program", with nothing after the word, or only words near the user's fields ("Tamara Builders
+// Program - Data"). Not one that has staff or a role after it ("Program Manager", "Loyalty Program Analyst"), a senior or
+// hiring title, or co-op training.
+function namesOwnProgram(title: string, near: (title: string) => boolean): boolean {
+  if (firstIn(title, HIRING) || firstIn(title, CO_OP) || stageOf(title)?.stage === "senior") return false;
+  const words = tokens(title);
+  const at = words.findIndex((w) => w === "program" || w === "programme");
+  if (at < 1) return false;
+  const after = words.slice(at + 1);
+  if (after.some((w) => STAFF_AFTER.has(w) || KINDS.includes(w))) return false;
+  return after.length === 0 || near(after.join(" "));
+}
+
 // Builds the gate once per preferences; the returned function tiers one title.
 export function titleGate(prefs: RelevancePrefs): (title: string) => Relevance {
   const roles = rolesOf(prefs.roles);
@@ -209,7 +252,9 @@ export function titleGate(prefs: RelevancePrefs): (title: string) => Relevance {
   const off = (code: WhyCode, term: string | null): Relevance => ({ tier: "off_target", why: { code, term } });
   const maybe = (code: WhyCode, term: string | null): Relevance => ({ tier: "maybe", why: { code, term } });
   return (title) => {
-    const left = firstIn(title, prefs.excludeTitleTerms);
+    const event = notAJob(title);
+    if (event) return off("not_a_job", event);
+    const left = prefs.excludeTitleTerms.find((t) => containsTerm(title, t)) ?? null;
     if (left) return off("left_out", left);
     const program = programOf(title);
     const answer = program && askedFor(prefs, program.kind);
@@ -227,6 +272,9 @@ export function titleGate(prefs: RelevancePrefs): (title: string) => Relevance {
     const other = firstIn(title, OTHER_FIELDS);
     if (other) return off("other_field", other);
     if (field) return maybe("field_only", field);
+    // A company's own name for its entry scheme ("Builders Program", "Elite Program") is no term of ours and names no
+    // track. For a user who asked for graduate programmes it is kept when nothing after the word names another job.
+    if (prefs.graduatePrograms === true && namesOwnProgram(title, near)) return maybe("programme", "program");
     // An entry programme is kept when it names no track ("Graduate Development Program") or a track near the user's
     // fields, or, for a user who asked for programmes, a broad one; one for another track ("Graphic Designer
     // Internship") is not.
@@ -240,6 +288,46 @@ export function titleGate(prefs: RelevancePrefs): (title: string) => Relevance {
   };
 }
 
+// Phrases, in normalized text (text.ts), by which a posting asks for someone who is a student now. A posting that also
+// welcomes graduates asks for no one in particular, so ENROLMENT_OPEN cancels the match.
+const ENROLMENT = [
+  /\bcurrently\s+(?:pursuing|enrolled|studying|attending|completing|registered|working\s+toward(?:s)?)\b/g,
+  /\b(?:must|should|need\s+to|have\s+to)\s+be\s+(?:a\s+)?(?:currently\s+)?(?:enrolled|registered)\b/g,
+  /\b(?:must|should|need\s+to|have\s+to)\s+be\s+(?:a\s+)?(?:current|full[ -]time|final[ -]year|penultimate[ -]year|returning|university|college)\s+(?:\w+\s+)?student\b/g,
+  /\bcurrent\s+(?:university\s+|college\s+|undergraduate\s+|graduate\s+|masters?\s+|phd\s+)?student\b/g,
+  /\benrolled\s+in\s+(?:a|an)\s+(?:accredited\s+)?(?:university|college|bachelors?|masters?|degree|undergraduate|graduate\s+program)/g,
+  /\b(?:proof\s+of\s+enrol?lment|student\s+status|rising\s+(?:junior|senior|sophomore))\b/g,
+  /\breturn(?:ing)?\s+to\s+(?:school|university|college)\b/g,
+  /على مقاعد الدراسه|طالبه? (?:جامعي|حالي|منتظم|مسجل)|يدرس حاليا|(?:مسجل|مقيد|ملتحق)(?:ا)? (?:حاليا )?(?:في|ب)(?:ال)?(?:جامعه|كليه|برنامج دراسي)/gu,
+];
+const ENROLMENT_OPEN = /\b(?:recent|fresh|new)\s+graduates?\b|\bgraduates?\s+(?:are\s+)?(?:also\s+)?(?:welcome|eligible|can\s+apply|may\s+apply)\b|\bor\s+(?:a\s+)?graduates?\b|حديثي التخرج|الخريجين/u;
+// What came just before a match says it is one choice among others: "a degree, or currently pursuing one".
+const ALTERNATIVE = /(?:\bor|\band\/or|,)\s+(?:are\s+|be\s+)?$/;
+
+// The phrase by which a posting's text asks for someone currently enrolled in a degree ("currently pursuing a
+// Bachelor's"), or null when it does not, or also welcomes graduates, or offers it as one choice among others.
+export function requiresEnrolment(text: string | null): string | null {
+  if (!text) return null;
+  const hay = normalize(text);
+  if (ENROLMENT_OPEN.test(hay)) return null;
+  for (const re of ENROLMENT) {
+    for (const m of hay.matchAll(re)) {
+      if (!ALTERNATIVE.test(hay.slice(Math.max(0, m.index - 12), m.index))) return m[0].trim();
+    }
+  }
+  return null;
+}
+
+// Builds the posting rule once per preferences. Only a user who said they are not a student has it: a posting that asks
+// for a current student is then off target, whatever its title. For one who is, or has not said, it sets nothing aside.
+export function studentGate(student: boolean | null): (text: string | null) => Relevance | null {
+  return (text) => {
+    if (student !== false) return null;
+    const term = requiresEnrolment(text);
+    return term ? { tier: "off_target", why: { code: "student_only", term } } : null;
+  };
+}
+
 // The words a page or log uses for a reason, in English.
 export function whyText({ code, term }: Why): string {
   switch (code) {
@@ -249,11 +337,13 @@ export function whyText({ code, term }: Why): string {
     case "field_only": return `${term} work, not a role you named`;
     case "programme": return `Entry programme (${term}); check the track`;
     case "no_roles": return "No target roles set";
+    case "not_a_job": return `An event or a list of jobs ("${term}"), not one job`;
     case "left_out": return `Title has "${term}", which you leave out`;
     case "program_off": return `A graduate programme (${term}); you set graduate programmes aside`;
     case "tamheer_off": return `A Tamheer placement (${term}); you set Tamheer aside`;
     case "stage": return `"${term}" is not a stage you look for`;
     case "other_field": return `${term} role, not in your target roles`;
+    case "student_only": return "Asks for a current student; you are not one";
     case "no_match": return "Not one of your target roles";
   }
 }

@@ -58,7 +58,7 @@
     },
     "setup": {
       "template": "{file:.claude/commands/setup.md}",
-      "description": "Set Up Job Search"
+      "description": "Set Up AI Job Search"
     }
   }
 }

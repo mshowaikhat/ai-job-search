@@ -228,7 +228,7 @@ Start your agent in the repository (`claude` for Claude Code, `opencode` for Ope
 /setup
 ```
 
-`/setup` asks one question at a time, in English or Arabic, about your profile and everything the app reads: roles, stage, places, work mode, job types, pay, companies to follow, LinkedIn, the AI that scores jobs, the schedule, the browser and a desktop shortcut. It saves your answers in `profile/setup-answers.json`, writes the app's files with `ui/scripts/setup_apply.ts`, and opens the app on your Inbox. Stop at any point and run `/setup` again to carry on. The questions are listed under "The questions, in order" in `.claude/commands/setup.md`.
+`/setup` asks, in English or Arabic, about your profile and everything the app reads: roles, stage, places (a region covers its cities), work mode, job types, pay, companies to follow, LinkedIn, the AI that scores jobs, the schedule, the browser and a desktop shortcut. From the app's questions on it asks in six short groups with a recommended answer for each; say "all at once" or "one at a time" to change that. A company site that asks apps to stay out of its job pages is skipped unless you allow it later, in Settings (Pages closed to apps) or with Read anyway on the company's row. It saves your answers in `profile/setup-answers.json`, writes the app's files with `ui/scripts/setup_apply.ts`, and opens the app on your Inbox. Stop at any point and run `/setup` again to carry on. The questions are listed under "The questions, in order" in `.claude/commands/setup.md`.
 
 For your profile it offers three ways in:
 
@@ -319,7 +319,7 @@ These commands apply to the stock templates (moderncv CV, `cover.cls` cover lett
 
 ## 8. Updates, and keeping your data private
 
-**Update the app.** In the app, Settings has "Update the app". It brings the folder up to date and keeps your jobs and settings. From a terminal, run this in the repository, in place of `git pull`:
+**Update the app.** In the app, Settings has "Check for updates". It looks for a newer version and changes nothing. If there is one, it gives you a sentence to say to your AI agent in the app's folder, and the agent does the update and keeps your jobs, settings and changes. From a terminal, run this in the repository, in place of `git pull`:
 
 ```bash
 python ui/scripts/privacy.py update --remote origin --branch master

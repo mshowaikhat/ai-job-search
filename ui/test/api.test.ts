@@ -13,11 +13,13 @@ import { createApp } from "../server/app.ts";
 import { nameFromLink, type Method } from "../server/discover/ats.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
 import type { Outcome } from "../server/fetch/ladder.ts";
-import { getCompanySource, getJob, open, saveScores, scoringQueue, setFilterResult, startScoreRun, unscoredJobs, upsertJob } from "../server/db/index.ts";
+import { finishScoreRun, getCompanySource, getJob, open, saveScores, scoringQueue, setFilterResult, startScoreRun, unscoredJobs, upsertJob } from "../server/db/index.ts";
 import { tallyOf } from "../server/scoring/score.ts";
 import type { Source } from "../server/refresh.ts";
+import type { SourceChoice } from "../server/source_choice.ts";
 import { score } from "../server/run.ts";
 import type { Workspace } from "../server/workspace.ts";
+import { listRead } from "./fake_web.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -203,7 +205,7 @@ test("adding a company discovers it with the browser the user allowed", async ()
   const api = createApi(ws, { ...fakeDeps(), discover: async (start, browser) => (seen.push(browser), fakeDiscover(start, browser)) });
   cleanups.push(() => api.close());
   await runTask(createApp({ api: api.routes }), { kind: "follow", query: "https://careers.sample.sa/jobs" });
-  expect(seen).toEqual([{ maxRung: "visible", browseExtension: false }]);
+  expect(seen).toEqual([{ maxRung: "visible", browseExtension: false, readDespiteRobots: false }]);
 });
 
 test("a careers link sent with a name is followed under that name", async () => {
@@ -385,9 +387,9 @@ test("a careers page that turns the app away is blocked, with why, and a page th
     discover: async (start) =>
       "url" in start && start.url.includes("hidden")
         ? { method: { kind: "none" }, trail: [{ url: start.url, depth: 0, result: "robots_disallowed" }] }
-        : fakeDiscover(start, { maxRung: "headless", browseExtension: false }),
+        : fakeDiscover(start, { maxRung: "headless", browseExtension: false, readDespiteRobots: false }),
     readReader: async () => ({ kind: "ok", postings: [] }),
-    readList: async (url) => answers[url]!,
+    readList: async (url) => listRead(answers[url]!),
   };
   // The real reader of a followed company, as a check runs it.
   const { app, json } = setup(
@@ -408,10 +410,11 @@ test("a careers page that turns the app away is blocked, with why, and a page th
   expect(by.Down).toMatchObject({ state: "cant_reach" });
 });
 
-test("each followed company counts its jobs in the Inbox, whichever source found them, and says when LinkedIn covers it", async () => {
+test("each followed company counts its jobs in the Inbox, whichever source found them, and says which source is read and why", async () => {
   const job = (title: string, company: string, more: Partial<FixtureJob> = {}): FixtureJob => ({ title, company, postedDaysAgo: 1, foundDaysAgo: 0, ...more });
   const { ws, json } = setup({
     ranHoursAgo: 2,
+    history: { Works: [3], Paged: [0], Quiet: ["error"] },
     followed: [{ ...careers("Works", "a.example"), aliases: ["Works Arabia"] }, careers("Paged", "b.example"), careers("Quiet", "c.example")],
     found: {
       Works: { kind: "reader", vendor: "greenhouse", board: "works", url: "https://job-boards.greenhouse.io/works" },
@@ -426,12 +429,15 @@ test("each followed company counts its jobs in the Inbox, whichever source found
   addPrefs(ws, { excludeTitleTerms: ["Planner"] });
   expect((await by()).Paged!.inbox).toBe(0);
 
-  // LinkedIn is searched by name for every followed company without an ATS reader, when the user lets it.
-  expect(Object.values(await by()).map((c) => c.viaLinkedin)).toEqual([false, false, false]);
+  // The careers page is the first source. LinkedIn is added for a company whose page lists nothing or did not answer,
+  // and only when the user lets it: never beside a page that lists jobs.
+  const via = async () => Object.fromEntries(Object.values(await by()).map((c) => [c.name, c.source]));
+  const off: Record<string, SourceChoice> = { Works: { why: "listed", linkedin: false }, Paged: { why: "empty", linkedin: false }, Quiet: { why: "failed", linkedin: false } };
+  expect(await via()).toEqual(off);
   addPrefs(ws, { linkedin: { enabled: true } });
-  expect(Object.fromEntries(Object.values(await by()).map((c) => [c.name, c.viaLinkedin]))).toEqual({ Works: false, Paged: true, Quiet: true });
+  expect(await via()).toEqual({ ...off, Paged: { why: "empty", linkedin: true }, Quiet: { why: "failed", linkedin: true } });
   addPrefs(ws, { linkedin: { enabled: true, followedCompanies: false } });
-  expect(Object.values(await by()).map((c) => c.viaLinkedin)).toEqual([false, false, false]);
+  expect(await via()).toEqual(off);
 });
 
 test("fixing a company's link keeps its name, reads it from the new link, and leaves every other entry as written", async () => {
@@ -783,6 +789,73 @@ test("after a check whose every read failed, okAt is still the check before it",
   expect(lastRun!.ok).toBe(false);
   expect(Date.now() - Date.parse(lastRun!.at)).toBeLessThan(60_000);
   expect(Date.now() - Date.parse(lastRun!.okAt!)).toBeGreaterThan(3_500_000);
+});
+
+test("a failed read is listed with its source and what it said, and a later read that works takes it away", async () => {
+  let down = true;
+  const flaky: Source = { name: "company:Bank AlJazira", run: async () => (down ? { kind: "error", message: "no job list found after 1 page" } : { kind: "ok", postings: [] }) };
+  const fine: Source = { name: "company:Example Co", run: async () => ({ kind: "ok", postings: [] }) };
+  const followed = [{ name: "Example Co", careers_url: "https://jobs.example.com/careers" }, { name: "Bank AlJazira", careers_url: "https://careers.example-bank.sa/" }];
+  const { app, json, post } = setup({ ranHoursAgo: 2, followed }, () => [flaky, fine]);
+  await events(app, (e) => e.type === "refresh" && e.run.finished !== null, () => post("/refresh"));
+  const first = (await json<Status>("/status")).body;
+  expect(first.lastRun!.ok).toBe(false);
+  expect(first.failures).toMatchObject([{ kind: "source", source: "company:Bank AlJazira", error: "no job list found after 1 page" }]);
+  down = false;
+  await events(app, (e) => e.type === "refresh" && e.run.finished !== null && e.run.id > 1, () => post("/refresh"));
+  const second = (await json<Status>("/status")).body;
+  expect(second.lastRun!.ok).toBe(true);
+  expect(second.failures).toEqual([]);
+});
+
+// Seen on a real check: Alinma Bank's read failed, the person stopped following it, and "What went wrong" still listed it
+// (and the top bar still said the look failed) with no company left to open.
+test("a failed read of a company the person no longer follows is neither listed nor counted as a failed look", async () => {
+  const flaky: Source = { name: "company:Bank AlJazira", run: async () => ({ kind: "error", message: "no job list found after 1 page" }) };
+  const fine: Source = { name: "company:Example Co", run: async () => ({ kind: "ok", postings: [] }) };
+  const followed = [{ name: "Example Co", careers_url: "https://jobs.example.com/careers" }, { name: "Bank AlJazira", careers_url: "https://careers.example-bank.sa/" }];
+  const { app, json, post } = setup({ ranHoursAgo: 2, followed }, () => [flaky, fine]);
+  await events(app, (e) => e.type === "refresh" && e.run.finished !== null, () => post("/refresh"));
+  const before = (await json<Status>("/status")).body;
+  expect(before.lastRun!.ok).toBe(false);
+  expect(before.failures).toHaveLength(1);
+  await json("/companies/Bank%20AlJazira", { method: "DELETE" });
+  const after = (await json<Status>("/status")).body;
+  expect(after.failures).toEqual([]);
+  expect(after.lastRun!.ok).toBe(true);
+});
+
+test("a scoring run that failed is listed with what the AI program said until a later run works", async () => {
+  const { ws, json } = setup();
+  const store = open(ws.db, ws.repo);
+  const failed = startScoreRun(store, { runtime: "claude", model: "haiku", effort: null, lang: "en", jobs: 8 });
+  finishScoreRun(store, failed, { outcome: "error", error: "failed: Not logged in · Please run /login", durationMs: 3000, usage: null });
+  expect((await json<Status>("/status")).body.failures).toMatchObject([{ kind: "scoring", problem: "failed", error: "Not logged in · Please run /login" }]);
+  const worked = startScoreRun(store, { runtime: "claude", model: "haiku", effort: null, lang: "en", jobs: 8 });
+  finishScoreRun(store, worked, { outcome: "ok", scored: 8, durationMs: 9000, usage: { model: null, costUsd: 0.09, tokensIn: 1, tokensOut: 1 } });
+  store.db.close();
+  expect((await json<Status>("/status")).body.failures).toEqual([]);
+});
+
+test("what scoring cost over the last 7 days is in the status, and only for runs that reported a price", async () => {
+  const { ws, json } = setup();
+  expect((await json<Status>("/status")).body.scoring.cost).toBeNull();
+  const store = open(ws.db, ws.repo);
+  for (const cost of [0.1, 0.2]) {
+    const id = startScoreRun(store, { runtime: "claude", model: "haiku", effort: null, lang: "en", jobs: 8 });
+    finishScoreRun(store, id, { outcome: "ok", scored: 8, durationMs: 1000, usage: { model: null, costUsd: cost, tokensIn: 1, tokensOut: 1 } });
+  }
+  // A run with no price, a run for another purpose, and one from long ago are left out.
+  finishScoreRun(store, startScoreRun(store, { runtime: "claude", model: "haiku", effort: null, lang: "en", jobs: 8 }), { outcome: "ok", scored: 8, durationMs: 1, usage: null });
+  finishScoreRun(store, startScoreRun(store, { purpose: "translate", runtime: "claude", model: "haiku", effort: null, lang: "en", jobs: 1 }), { outcome: "ok", durationMs: 1, usage: { model: null, costUsd: 5, tokensIn: 1, tokensOut: 1 } });
+  const old = startScoreRun(store, { runtime: "claude", model: "haiku", effort: null, lang: "en", jobs: 8 });
+  finishScoreRun(store, old, { outcome: "ok", scored: 8, durationMs: 1, usage: { model: null, costUsd: 9, tokensIn: 1, tokensOut: 1 } });
+  store.db.query("UPDATE score_runs SET started_at = ? WHERE id = ?").run(new Date(Date.now() - 10 * 86_400_000).toISOString(), old);
+  store.db.close();
+  const cost = (await json<Status>("/status")).body.scoring.cost!;
+  expect(cost.days).toBe(7);
+  expect(cost.usd).toBeCloseTo(0.3, 5);
+  expect(cost.scored).toBe(24);
 });
 
 test("a refresh asked for while one runs joins it, and one with every source failing ends not ok", async () => {

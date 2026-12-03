@@ -5,13 +5,13 @@ import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
-import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompany, setCareersUrl, unfollowCompany, type ListChange } from "./companies.ts";
+import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompany, setCareersUrl, setRobotsAllowed, unfollowCompany, type ListChange } from "./companies.ts";
 import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
-  addRule, getJob, IllegalTransition, inboxDetailOf, inboxGroups, inboxJobs, lastCheck, listRules, markSeen,
-  markRulesSeen, markUnseen, open, redoMerge, renameCompanyData, savedCount, scoreAttempts, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
+  addRule, getJob, IllegalTransition, inboxDetailOf, inboxGroups, inboxJobs, lastCheck, lastFailures, listRules, markSeen,
+  markRulesSeen, markUnseen, open, redoMerge, getCompanySource, renameCompanyData, savedCount, scoreAttempts, scoreCost, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
   textQueue, undoMerge,
-  unreviewedSkips, updateRule, waitingForText, type InboxDetail, type InboxEntry, type InboxGroups,
+  unreviewedSkips, updateRule, waitingForText, type Failure, type InboxDetail, type InboxEntry, type InboxGroups,
   type InboxJob, type RuleChange, type SkipReason, type Store,
 } from "./db/index.ts";
 import { nameFromLink, type Method } from "./discover/ats.ts";
@@ -29,13 +29,15 @@ import {
   type ProposeOutcome,
 } from "./run.ts";
 import { enrichTexts, liveFetcher, type Fetcher } from "./enrich.ts";
+import { studentOf } from "./relevance.ts";
 import { isInstalled, RUNTIMES, type Runtime } from "./scoring/runtimes.ts";
 import { install, remove, status as taskStatus, taskSpec } from "./schedule.ts";
 import { scrapeEntries, shareFound } from "./seen.ts";
+import { linkedinFor } from "./source_choice.ts";
 import { rankedEntries } from "./scoring/shared.ts";
 import { taskRunner, type AnyTask } from "./tasks.ts";
 import { markerPath, saveLanguage, setupState, type SetupState } from "./setup_marker.ts";
-import { applyChange, BadChange, parseChange, settingsView, updateApp, type SettingsView, type UpdateRun } from "./settings.ts";
+import { applyChange, BadChange, checkForUpdate, parseChange, settingsView, type SettingsView, type UpdateCheck } from "./settings.ts";
 import { listModelsLive, type ModelOption } from "../scripts/models.ts";
 import { autoScoring, LANGS, takeRanked, type FailReason, type JobState, type Lang, type ScoringProblem } from "./scoring/score.ts";
 import { worthSuggesting } from "./suggest.ts";
@@ -102,8 +104,7 @@ export type LiveEvent =
   | { type: "texts"; run: TextRun }
   | { type: "activity"; activity: Activity }
   | { type: "task"; task: Task }
-  | { type: "schedule"; schedule: ScheduleState }
-  | { type: "update"; run: UpdateRun };
+  | { type: "schedule"; schedule: ScheduleState };
 
 // Background work the page starts and follows (tasks.ts): each kind's result. A second start of the same work while
 // it runs (the same kind, and the same job, company or query) joins it.
@@ -137,7 +138,7 @@ export type ScheduleState = {
   installed: boolean | null; nextRun: string | null; checkedAt: string | null; saving: boolean; error: string | null; otherCopies: string[];
 };
 
-export type { Effect, JobOptions, ModelOption, PreferencesView, SettingsView, UpdateRun };
+export type { Effect, JobOptions, ModelOption, PreferencesView, SettingsView, UpdateCheck };
 // What a save answers: the settings now in effect and, when it changed what jobs the user wants, what that did to the
 // jobs listed now.
 export type SettingsSaved = SettingsView & { effect: Effect | null };
@@ -156,6 +157,9 @@ export type Status = {
   lessOfThis: { unreviewedSkips: number; nudge: boolean; proposed: number; unseen: number };
   // The last check, and when a read last worked (null if none ever did).
   lastRun: { at: string; ok: boolean; okAt: string | null } | null;
+  // What is failing now, so the bar can open it: each source whose latest read failed, and scoring when its latest run
+  // failed. Empty once a later read or run has worked.
+  failures: Failure[];
   // When the installed scheduled task runs next (ISO 8601); null when it is not installed or not read yet.
   nextRun: string | null;
   schedule: ScheduleState;
@@ -163,7 +167,8 @@ export type Status = {
   refresh: RefreshRun | null;
   // Whether the user chose an AI to score jobs, how many Inbox jobs are queued for a score, how many wait for posting
   // text or failed for good, and the running scoring run or the last one this server ran.
-  scoring: { chosen: boolean; waiting: number; waitingText: number; failed: number; run: ScoringRun | null };
+  // `cost` is what the last 7 days of scoring cost, when the AI program reported a price (db scoreCost).
+  scoring: { chosen: boolean; waiting: number; waitingText: number; failed: number; run: ScoringRun | null; cost: ReturnType<typeof scoreCost> };
   // The posting-text fetch after a check, running or last run; null before the first.
   texts: TextRun | null;
   // The check as one progression: checking, reading postings, scoring, done (activity.ts).
@@ -222,9 +227,9 @@ export interface ApiDeps {
   models(runtime: Runtime): Promise<ModelOption[] | null>;
   // Which scoring runtimes this computer has.
   installed(): Record<Runtime, boolean>;
-  // Brings the app's own folder up to date, passing each output line, and resolves with whether it worked and whether
-  // the folder moved to a newer version. A fake in tests, which must never reach a git remote.
-  update(onLine: (line: string) => void): Promise<{ ok: boolean; changed: boolean }>;
+  // Whether a newer version of the app is out, by fetching and comparing only (settings.ts checkForUpdate). A fake in tests,
+  // which must never reach a git remote.
+  checkUpdate(): Promise<UpdateCheck>;
   // The AI scoring run after a refresh; a fake in tests, which must never pay for one.
   score: typeof score;
   // Proposes "Less of this" rules from skips; a fake in tests, which must never call a model.
@@ -278,7 +283,7 @@ export const liveDeps: ApiDeps = {
   },
   models: listModelsLive,
   installed: () => Object.fromEntries(RUNTIMES.map((r) => [r, isInstalled(r)])) as Record<Runtime, boolean>,
-  update: (onLine) => updateApp(onLine),
+  checkUpdate: () => checkForUpdate(),
   score,
   propose: liveProposer(),
   translate: liveTranslator(),
@@ -428,6 +433,11 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     if (!p.ok) throw new Refused("bad_files", p.errors.join("\n"), 409);
     return p.prefs;
   };
+  // The user's places, first choice first, for the Inbox order. A broken preferences file leaves the order by score alone.
+  const rankedPlaces = () => {
+    const p = loadPreferences(ws.prefs);
+    return p.ok ? p.prefs.locations.allowed : [];
+  };
   const followed = () => {
     const c = loadCompanies(ws.companies, "followed");
     if (!c.ok) throw new Refused("bad_files", c.errors.join("\n"), 409);
@@ -533,7 +543,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       let finished: NonNullable<ScoringRun["finished"]>;
       let remaining = scoring!.remaining;
       try {
-        const { runtime, report } = await deps.score(db(), prefs().scoring, { lang, ids, limit, asked: take, onJob, stopped: () => scoring!.stopping });
+        const { runtime, report } = await deps.score(db(), prefs().scoring, { lang, ids, limit, asked: take, onJob, stopped: () => scoring!.stopping, student: studentOf(prefs()) });
         for (const line of describeScoring(runtime, report)) console.log(line);
         if (report.outcome !== "not_chosen") remaining = report.remaining;
         finished =
@@ -635,6 +645,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     if (jobs === 0) return;
     // Each stored text changes the DB file, and the watcher tells open pages, which re-read the status and this run.
     await enrichTexts(db(), deps.texts(ws, p), {
+      prefs: p,
       deadline: Date.now() + TEXT_MINUTES * 60_000,
       onDone: (_job, outcome) => {
         cycle.read += outcome.kind === "ok" ? 1 : 0;
@@ -708,7 +719,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const list = followed();
     const store = judged();
     const p = loadPreferences(ws.prefs);
-    return followedViews(store, list, { inbox: inboxJobs(store), linkedinByName: p.ok && p.prefs.linkedin.enabled && p.prefs.linkedin.followedCompanies });
+    return followedViews(store, list, { inbox: inboxJobs(store), linkedinOn: p.ok && linkedinFor(p.prefs.linkedin) });
   };
 
   // A company already followed is never suggested, whatever found the suggestions and whenever it was followed; nor is
@@ -810,6 +821,22 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     throw err;
   });
 
+  // What is failing now (db lastFailures). A scoring run that stopped for want of the AI program made no call, so it left no
+  // row: the run this server holds says so until a later run replaces it.
+  // A company the user no longer follows is no part of either answer: its failed read is nothing left to fix.
+  const stillRead = () => {
+    const names = new Set(followed().map((c) => sourceName(c.name)));
+    return (source: string) => !source.startsWith("company:") || names.has(source);
+  };
+  const failures = (): Failure[] => {
+    const list = lastFailures(db(), refresh && !refresh.finished ? refresh.startedAt : undefined, stillRead());
+    const ended = scoring?.finished;
+    if (ended?.outcome === "error" && ended.problem === "not_installed" && !list.some((f) => f.kind === "scoring")) {
+      list.push({ kind: "scoring", at: ended.at, problem: ended.problem, error: ended.error });
+    }
+    return list;
+  };
+
   // Never waits on Task Scheduler: the schedule is the last answer read in the background.
   app.get("/status", (c) => {
     const p = prefs();
@@ -822,13 +849,14 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       newJobs: listed.length,
       freshJobs: listed.filter((j) => j.fresh).length,
       lessOfThis: lessOfThis(),
-      lastRun: lastCheck(db(), refresh && !refresh.finished ? refresh.startedAt : undefined),
+      lastRun: lastCheck(db(), refresh && !refresh.finished ? refresh.startedAt : undefined, stillRead()),
+      failures: failures(),
       nextRun: schedule.nextRun,
       schedule,
       refresh,
       scoring: {
         chosen: p.scoring !== null, waiting: scoringQueue(db()).length, waitingText: waitingForText(db()).length,
-        failed: scoreAttempts(db()).filter((a) => a.failed).length, run: scoring,
+        failed: scoreAttempts(db()).filter((a) => a.failed).length, run: scoring, cost: scoreCost(db()),
       },
       texts,
       activity: activity(),
@@ -838,10 +866,10 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   });
 
   // The main and lower groups as one list, for the screens that read one list.
-  app.get("/inbox", (c) => c.json<InboxJob[]>(inboxJobs(judged())));
+  app.get("/inbox", (c) => c.json<InboxJob[]>(inboxJobs(judged(), rankedPlaces())));
 
   // The Inbox read model: main, lower matches and set aside, each set-aside job with its reason.
-  app.get("/inbox/groups", (c) => c.json<InboxGroups>(inboxGroups(judged())));
+  app.get("/inbox/groups", (c) => c.json<InboxGroups>(inboxGroups(judged(), new Date(), rankedPlaces())));
 
   // Undoes a silent merge (a copy merged as identical, or a city grouped into one job): the job is listed on its own
   // again and is not merged with that job again.
@@ -989,6 +1017,23 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const view = views().find((v) => v.name === to);
     if (!view) throw new Refused("not_found", `${name} is not followed`, 404);
     return c.json<Followed>(view);
+  });
+
+  // Body: { allow: true | false }. Allows (or stops allowing) reading this one company's pages although its robots.txt
+  // asks tools to stay out; the allowance is kept on the company in the follow list, and covers its careers site, and
+  // the site its list was found on. The page then looks again, which is a check of its own. Refused while a check runs,
+  // since that check has read the list already. A captcha is never passed either way.
+  app.post("/companies/:name/robots", async (c) => {
+    const name = c.req.param("name");
+    const allow = (await body(c) as { allow?: unknown } | null)?.allow;
+    if (typeof allow !== "boolean") throw new Refused("bad_request", 'send { "allow": true | false }', 400);
+    if (refresh && !refresh.finished) throw new Refused("busy", "a check is running; change this when it is done", 409);
+    const company = followed().find((f) => f.name === name);
+    if (!company) throw new Refused("not_found", `${name} is not followed`, 404);
+    const found = getCompanySource(db(), name);
+    const origins = [company.careersUrl, ...(found && found.method.kind !== "none" ? [found.method.url] : [])].map((u) => `${new URL(u).origin}/`);
+    changed(setRobotsAllowed(ws.companies, name, allow ? { now: new Date(), also: origins } : false), name);
+    return c.json<Followed>(views().find((v) => v.name === name)!);
   });
 
   // Body: { entry, at }, as DELETE /companies/:name answered. The company is followed again where it was, as it was
@@ -1150,32 +1195,10 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.json<ModelList>({ installed: models !== null, models: models ?? [] });
   });
 
-  // Update: the app's folder brought up to date (settings.ts updateApp), its output streamed as "update" events.
-  // Starting while one runs joins it.
-  let updates = 0;
-  let updating: UpdateRun | null = null;
-  const setUpdate = (next: UpdateRun) => {
-    updating = next;
-    publish({ type: "update", run: next });
-  };
-  app.get("/update", (c) => c.json<UpdateRun | null>(updating));
-  app.post("/update", (c) => {
-    if (updating && !updating.finished) return c.json<UpdateRun>(updating, 202);
-    setUpdate({ id: ++updates, startedAt: new Date().toISOString(), lines: [], finished: null });
-    const lines: string[] = [];
-    void (async () => {
-      let end = { ok: false, changed: false };
-      try {
-        end = await deps.update((line) => {
-          lines.push(line);
-          setUpdate({ ...updating!, lines: [...lines] });
-        });
-      } catch (err) {
-        lines.push(err instanceof Error ? err.message : String(err));
-      }
-      setUpdate({ ...updating!, lines: [...lines], finished: { at: new Date().toISOString(), ...end } });
-    })();
-    return c.json<UpdateRun>(updating!, 202);
+  // Check for updates: fetches and compares, and changes nothing here. The update itself is the person's AI agent's.
+  app.post("/update/check", async (c) => {
+    const found = await deps.checkUpdate().catch((): UpdateCheck => ({ state: "unknown", why: "offline" }));
+    return c.json<UpdateCheck>(found);
   });
 
   app.get("/events", (c) =>

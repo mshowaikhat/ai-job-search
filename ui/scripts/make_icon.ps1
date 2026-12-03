@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Draws the Job Search icon and writes ui/public/icon.ico and favicon.ico.
+Draws the AI Job Search icon and writes ui/public/icon.ico and favicon.ico.
 
 .DESCRIPTION
 The mark is a magnifier over two listing lines on a rounded square, the same geometry as ui/public/icon.svg (a 512

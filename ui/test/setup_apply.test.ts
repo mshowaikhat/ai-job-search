@@ -5,12 +5,12 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { loadCompanies } from "../server/companies.ts";
-import { open } from "../server/db/index.ts";
+import { open, placeRank } from "../server/db/index.ts";
 import { followedViews } from "../server/health.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import { readMarker, setupState } from "../server/setup_marker.ts";
 import { workspace } from "../server/workspace.ts";
-import { apply, parseAnswers, placeholdersIn, type Answers } from "../scripts/setup_apply.ts";
+import { apply, parseAnswers, placeholdersIn, storedPlace, type Answers } from "../scripts/setup_apply.ts";
 import { QUESTION_IDS } from "../scripts/setup_questions.ts";
 
 const SETUP = readFileSync(join(import.meta.dir, "..", "..", ".claude", "commands", "setup.md"), "utf8").replace(/\r\n/g, "\n");
@@ -182,10 +182,149 @@ test("a careers page setup was not sure of is followed with that doubt, as the C
   expect(r.problems).toEqual([]);
   expect(r.done).toContain(`Not sure ${url} is Acme Sample's careers page: the Companies screen says so until it is checked there.`);
   const store = open(workspace(repo).db, repo);
-  const views = followedViews(store, [{ name: "Acme Sample", aliases: [], careersUrl: url, robotsOverride: null }], { inbox: [], linkedinByName: false });
+  const views = followedViews(store, [{ name: "Acme Sample", aliases: [], careersUrl: url, robotsOverride: null }], { inbox: [], linkedinOn: false });
   store.db.close();
   expect(views[0]!.doubt).toEqual(["Acme Samples"]);
   expect(parseAnswers({ companies: { ...answers.companies, follow: [{ name: "Acme Sample", careersUrl: url, found: { method: "list" } }] } }).ok).toBe(false);
+});
+
+test("Claude Code is chosen for scoring only when it is signed in, and the fix is in the message", async () => {
+  const claude = { scoring: { runtime: "claude", model: "sonnet", effort: null } };
+  const refused = await apply(repo, claude, { system: false, signIn: () => ({ ok: false, message: "Claude Code is not signed in. Fix: run claude auth login." }) });
+  expect(refused.problems).toEqual(["scoring was not saved. Claude Code is not signed in. Fix: run claude auth login."]);
+  const prefsPath = workspace(repo).prefs;
+  expect(JSON.parse(readFileSync(prefsPath, "utf8")).scoring).toBeUndefined();
+  // The choice is still open, so setup does not call itself finished.
+  expect(readMarker(join(repo, "profile", "setup.json"))!.answered).not.toContain("scoring");
+
+  const signedIn = await apply(repo, claude, { system: false, signIn: () => ({ ok: true, message: "" }) });
+  expect(signedIn.problems).toEqual([]);
+  expect(JSON.parse(readFileSync(prefsPath, "utf8")).scoring).toMatchObject({ runtime: "claude", model: "sonnet" });
+  expect(readMarker(join(repo, "profile", "setup.json"))!.answered).toContain("scoring");
+
+  // Another AI, or deciding later, never asks Claude Code anything.
+  const never = () => {
+    throw new Error("the sign-in check must not run");
+  };
+  expect((await apply(repo, { scoring: { runtime: "opencode", model: "x/y", effort: null } }, { system: false, signIn: never })).problems).toEqual([]);
+  expect((await apply(repo, { scoring: null }, { system: false, signIn: never })).problems).toEqual([]);
+});
+
+test("the student answer and the ranked places are saved as the app's own preferences", async () => {
+  const r = await apply(repo, { student: true, places: ["Dammam", "Eastern Province", "dammam", "Riyadh"] }, { system: false });
+  expect(r.problems).toEqual([]);
+  const prefs = loadPreferences(workspace(repo).prefs);
+  if (!prefs.ok) throw new Error(prefs.errors.join("\n"));
+  expect(prefs.prefs.student).toBe(true);
+  // Each place once, in the order given.
+  expect(prefs.prefs.locations.allowed).toEqual(["Dammam", "Eastern Province", "Riyadh"]);
+  // Every stored place passes through storedPlace, so a spelling is changed in one place.
+  expect(storedPlace("  Dammam ")).toBe("Dammam");
+  const spaced = await apply(repo, { places: ["  Jeddah ", "Jeddah"] }, { system: false });
+  expect(spaced.problems).toEqual([]);
+  const after = loadPreferences(workspace(repo).prefs);
+  expect(after.ok && after.prefs.locations.allowed).toEqual(["Jeddah"]);
+  // A place typed in another spelling or in Arabic is stored by the name the app knows it by; one it does not know stays as typed.
+  expect(["al khubar", "الخبر", "Khobar"].map(storedPlace)).toEqual(["Al Khobar", "Al Khobar", "Al Khobar"]);
+  expect(storedPlace(" Eastern Region ")).toBe("Eastern Province");
+  expect(storedPlace(" Olaya Street ")).toBe("Olaya Street");
+  const spelled = await apply(repo, { places: ["Khubar", "الخبر", "Eastern Region", "Dammam"] }, { system: false });
+  expect(spelled.problems).toEqual([]);
+  const stored = loadPreferences(workspace(repo).prefs);
+  expect(stored.ok && stored.prefs.locations.allowed).toEqual(["Al Khobar", "Eastern Province", "Dammam"]);
+  // The order the user gave ranks the Inbox, and a region covers its cities: the region's rank is the cities' rank too.
+  expect(placeRank({ location: "Dammam, Saudi Arabia", places: [] }, ["Riyadh", "Eastern Province"])).toBe(1);
+  expect(placeRank({ location: "Dammam, Saudi Arabia", places: [] }, ["Dammam", "Eastern Province"])).toBe(0);
+  expect(placeRank({ location: "Jeddah", places: [] }, ["Riyadh", "Eastern Province"])).toBe(2);
+  expect(parseAnswers({ student: "yes" }).ok).toBe(false);
+  expect(parseAnswers({ cvLocation: "" }).ok).toBe(false);
+  expect(parseAnswers({ careerGoals: ["a", "b", "c", "d"] }).ok).toBe(false);
+  expect(parseAnswers({ cvLocation: null, careerGoals: [] }).ok).toBe(true);
+});
+
+const FACTS_PATHS = [
+  "CLAUDE.md", ".claude/skills/job-application-assistant/01-candidate-profile.md", ".claude/skills/job-application-assistant/04-job-evaluation.md",
+  ".claude/skills/job-application-assistant/05-cv-templates.md", ".claude/skills/job-application-assistant/06-cover-letter-templates.md", "cv/main_example.tex",
+];
+
+// A scratch repo whose overlay files are the repo's real templates (the others one-line stand-ins), committed.
+function templateRepo(): void {
+  git("init", "-q");
+  git("config", "user.email", "t@example.com");
+  git("config", "user.name", "t");
+  const real = join(import.meta.dir, "..", "..");
+  const overlay = JSON.parse(readFileSync(join(import.meta.dir, "..", "scripts", "profile_overlay.json"), "utf8")) as { paths: string[] };
+  for (const path of overlay.paths) {
+    mkdirSync(dirname(join(repo, path)), { recursive: true });
+    writeFileSync(join(repo, path), FACTS_PATHS.includes(path) ? readFileSync(join(real, path), "utf8") : "[YOUR_NAME]\n");
+  }
+  git("add", ".");
+  git("commit", "-qm", "template");
+}
+
+const LAYLA = {
+  name: "Layla Al Example", email: "layla@example.com", phone: "+966 50 000 0000", linkedin: null, github: null, headline: null,
+  status: "New graduate", constraints: null, cvLanguage: "English", workAuthorization: "Saudi Arabia: citizen, no sponsorship needed",
+  languages: [{ language: "Arabic", level: "Native" }],
+  education: [{ degree: "BSc in Computer Science", years: "2021-2026", institution: "Example University" }],
+  experience: [{ title: "Data Intern", company: "Example Co", start: "Jun 2025", end: "Aug 2025", bullets: ["Built weekly sales dashboards in Power BI"] }],
+  skills: { primary: ["SQL", "Python"], tools: ["Git"] },
+  sections: { Certifications: [], Publications: [], Awards: [] },
+  skipped: ["behavioral"],
+};
+const CV_TEXT = "Layla Al Example. BSc in Computer Science, Example University, 2021 to 2026. Data Intern at Example Co, June to August 2025. Built weekly sales dashboards in Power BI. Skills: SQL, Git. Arabic native.";
+
+test("facts fill the private profile files without a draft, the tracked templates stay, and a skipped section is left out", async () => {
+  templateRepo();
+  mkdirSync(join(repo, "profile", "drafts"), { recursive: true });
+  writeFileSync(join(repo, "profile", "drafts", "cv-text.txt"), CV_TEXT);
+  const answers: Answers = { profile: { facts: LAYLA, sources: ["profile/drafts/cv-text.txt"] }, cvLocation: "Riyadh, Saudi Arabia", careerGoals: ["Grow into analytics engineering"] };
+  const r = await apply(repo, answers, { system: false });
+  expect(r.problems).toEqual([]);
+  const text = (path: string) => readFileSync(join(repo, "profile", path), "utf8").replace(/\r\n/g, "\n");
+  expect(text("CLAUDE.md")).toContain("# Job Application Assistant for Layla Al Example");
+  expect(text("CLAUDE.md")).toContain("- **Location:** Riyadh, Saudi Arabia");
+  expect(text("CLAUDE.md")).not.toContain("<!--");
+  expect(text("CLAUDE.md")).not.toContain("### Behavioral Profile");
+  expect(text("cv/main_example.tex")).toContain("layla@example.com");
+  // The citizen has no permit limits: the placeholder is not left for every run to report.
+  expect(text(".claude/skills/job-application-assistant/04-job-evaluation.md")).toContain("- **Permit limits:** none");
+  expect(r.done.join("\n")).not.toContain("[YOUR_PERMIT_TIMING_LIMITS]");
+  expect(readFileSync(join(repo, "CLAUDE.md"), "utf8")).toContain("[YOUR_NAME]");
+  // A file with no fact to fill gets no private copy.
+  expect(existsSync(join(repo, "profile", ".claude/skills/job-application-assistant/03-writing-style.md"))).toBe(false);
+  expect(r.done.some((l) => l.startsWith("Wrote your private profile files under profile/: CLAUDE.md"))).toBe(true);
+
+  const again = await apply(repo, answers, { system: false });
+  expect(again.problems).toEqual([]);
+  expect(again.done.some((l) => l.startsWith("Wrote your private profile files"))).toBe(false);
+}, 30000);
+
+test("a name or number the CV text does not say is listed, and a word the user confirmed is not", async () => {
+  templateRepo();
+  mkdirSync(join(repo, "profile", "drafts"), { recursive: true });
+  // The CV text says SQL and Git but not Python.
+  writeFileSync(join(repo, "profile", "drafts", "cv-text.txt"), CV_TEXT);
+  const flagged = await apply(repo, { profile: { facts: LAYLA, sources: ["profile/drafts/cv-text.txt"] } }, { system: false });
+  const lines = flagged.done.filter((l) => l.startsWith("  CLAUDE.md line"));
+  expect(lines.some((l) => l.includes("Python"))).toBe(true);
+  expect(flagged.done.some((l) => l.startsWith("Not found in your CV text"))).toBe(true);
+
+  const confirmed = await apply(repo, { profile: { facts: { ...LAYLA, confirmed: ["Python"] }, sources: ["profile/drafts/cv-text.txt"] } }, { system: false });
+  expect(confirmed.done.filter((l) => l.includes("Python"))).toEqual([]);
+
+  const none = await apply(repo, { profile: { facts: LAYLA } }, { system: false });
+  expect(none.done.some((l) => l.startsWith("No source text was listed"))).toBe(true);
+  const missing = await apply(repo, { profile: { facts: LAYLA, sources: ["profile/drafts/nope.txt"] } }, { system: false });
+  expect(missing.problems.some((p) => p.includes("profile/drafts/nope.txt is missing"))).toBe(true);
+}, 30000);
+
+test("the facts' problems are named by field and never print the user's details", () => {
+  const bad = parseAnswers({ profile: { facts: { email: 5, name: "Layla Secret" } } });
+  expect(bad).toEqual({ ok: false, errors: ["profile: facts.email must be text or null to leave it out"] });
+  expect(JSON.stringify(bad)).not.toContain("Secret");
+  expect(parseAnswers({ profile: { facts: { education: [{ degree: "x" }] } } }).ok).toBe(false);
+  expect(parseAnswers({ profile: { facts: LAYLA, files: {}, sources: ["a.txt"] } }).ok).toBe(true);
 });
 
 test("code in the shipped CV templates is not reported as a placeholder left unfilled", () => {

@@ -9,8 +9,6 @@ import { enrichTexts, type Fetcher, type TextTarget } from "../server/enrich.ts"
 import { healthOf } from "../server/health.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
 import { refreshSource, type Source, type SourceResult } from "../server/refresh.ts";
-import { titleGate } from "../server/relevance.ts";
-import { keepRelevant } from "../server/run.ts";
 
 function prefs(raw: object): Preferences {
   const parsed = parsePreferences(raw);
@@ -116,7 +114,7 @@ test("identical copies merge silently, other cities group as one job, and only u
   expect(tabby.id).toBe("pinpoint:tabby/9f1");
   expect(tabby.copies).toHaveLength(2);
   expect(tabby.text.state).toBe("ready");
-  expect(listed.find((j) => j.company === "Datamatics")!.places).toEqual(["Dammam, Eastern, Saudi Arabia"]);
+  expect(listed.find((j) => j.company === "Datamatics")!.places).toEqual(["Dammam, Saudi Arabia"]);
   expect(pendingPairs(store).map((p) => p.map((id) => getJob(store, id)!.title).sort())).toEqual([["Cloud Engineer", "Cloud Engineer Saudization"]]);
 
   // A silent merge comes undone, and the pair is not merged again on the next check.
@@ -170,11 +168,27 @@ test("posting texts are fetched for listed jobs only, failures are kept per job,
   expect(await enrichTexts(store, fetcher, { deadline: 0 })).toMatchObject({ tried: 0, left: 1 });
 });
 
-test("a board keeps only the postings the gate keeps, and still reports what it read", async () => {
-  const board: Source = { name: "company:Tabby", run: async () => ({ kind: "ok", postings: [posting("Cloud Engineer"), posting("Sales Executive"), posting("Customer Service Representative")] }) };
-  const result = await keepRelevant(board, titleGate(OWNER)).run({ days: 14 });
-  expect(result).toMatchObject({ kind: "ok", read: 3 });
-  expect(result.kind === "ok" && result.postings.map((p) => p.title)).toEqual(["Cloud Engineer"]);
+test("every posting a board lists is stored, the ones the gate does not keep are set aside with their reason, and the run counts all of them", async () => {
+  const store = open(":memory:");
+  const source = "company:Tabby";
+  const board: Source = {
+    name: source,
+    run: async () => ({
+      kind: "ok",
+      postings: [
+        posting("Cloud Engineer", { source }), posting("Sales Executive", { source }), posting("Customer Service Representative", { source }),
+      ],
+    }),
+  };
+  const report = await refreshSource(store, board, OWNER);
+  expect(report).toMatchObject({ outcome: "ok", fetched: 3, new: 3 });
+  const { main, setAside } = inboxGroups(store);
+  expect(titles(main)).toEqual(["Cloud Engineer"]);
+  expect(titles(setAside)).toEqual(["Customer Service Representative", "Sales Executive"]);
+  expect(setAside.every((j) => j.setAside?.kind === "off_target")).toBe(true);
+  // Found, kept and set aside, as the Companies row says them.
+  const health = healthOf(null, sourceRuns(store, source), (since) => matchingJobs(store, source, since));
+  expect(health).toMatchObject({ state: "working", onBoard: 3, openJobs: 1, setAside: 2 });
 });
 
 test("a company's open jobs are the ones the user would see, and its health is judged on the whole board", async () => {
@@ -186,5 +200,15 @@ test("a company's open jobs are the ones the user would see, and its health is j
   };
   await refreshSource(store, board, OWNER);
   const runs = sourceRuns(store, source);
-  expect(healthOf(null, runs, (since) => matchingJobs(store, source, since))).toMatchObject({ state: "working", openJobs: 1, onBoard: 40 });
+  expect(healthOf(null, runs, (since) => matchingJobs(store, source, since))).toMatchObject({ state: "working", openJobs: 1, onBoard: 40, setAside: 39 });
+});
+
+test("a page that lists no jobs needs a look on the first read as much as on the tenth, and says what it said", () => {
+  const run = (id: number, fetched: number) => ({ id, source: "company:Acme", startedAt: `2026-12-0${id}T09:00:00.000Z`, outcome: "ok" as const, fetched, new: 0, merged: 0, hidden: 0 });
+  expect(healthOf(null, [run(1, 0)])).toMatchObject({ state: "needs_look", reason: "found_none" });
+  expect(healthOf(null, [run(1, 0), run(2, 0), run(3, 0)])).toMatchObject({ state: "needs_look", reason: "found_none" });
+  expect(healthOf(null, [run(1, 3), run(2, 0)])).toMatchObject({ state: "needs_look", reason: "found_none" });
+  expect(healthOf(null, [run(1, 0), run(2, 4)])).toMatchObject({ state: "working", onBoard: 4 });
+  const failed = { id: 4, source: "company:Acme", startedAt: "2026-12-04T09:00:00.000Z", outcome: "error" as const, error: "timed out after 120s" };
+  expect(healthOf(null, [run(1, 3), failed])).toMatchObject({ state: "cant_reach", error: "timed out after 120s" });
 });

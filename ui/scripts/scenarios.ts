@@ -161,6 +161,18 @@ const INBOX_NORMAL: FixtureJob[] = INBOX_NORMAL_BASE.map((j) =>
   j.description || j.title === "Product Analyst" ? j : { ...j, description: hasArabic(j.title) ? POSTING_AR : POSTING },
 );
 
+// Three jobs the app sets aside, each for its own reason: a title that is none of the person's roles, one in another
+// field, and a posting for a current student (the person said they are not one).
+const STUDENT_POSTING = `${POSTING}
+
+Who can apply
+- You are currently pursuing a Bachelor's degree at a university in the Kingdom.`;
+export const ASIDE_REASONS: FixtureJob[] = [
+  { title: "Event Planner", company: "Sample Retail Group", location: "Riyadh", postedDaysAgo: 2, foundDaysAgo: 0, description: POSTING },
+  { title: "Registered Nurse", company: "Sample Health", location: "Jeddah", postedDaysAgo: 2, foundDaysAgo: 0, description: POSTING },
+  { title: "Data Analyst", company: "Sample Bank", location: "Riyadh", postedDaysAgo: 2, foundDaysAgo: 0, description: STUDENT_POSTING },
+];
+
 // A new graduate who asked for graduate programs: programs found today beside the usual list, three stating when they
 // close (in two days, in nine, and one that has closed), an ordinary job that closes in five days, and a saved program
 // whose closing date the Tracker shows as Apply by.
@@ -356,8 +368,12 @@ function refreshBreak(kind: RefreshBreak, hung: Set<() => void>) {
   });
 }
 
-// Settings while a save is under way, after a save failed, while an update runs, and after an update failed.
-const SETTINGS_STATES = { saving: { save: "hang" }, saveFailed: { save: "fail" }, updating: { update: "hang" }, updateFailed: { update: "fail" } } as const;
+// Settings while a save is under way, after a save failed, while the check for updates runs, when it could not reach the
+// remote, and when it finds a newer version (with local changes, and without).
+const SETTINGS_STATES = {
+  saving: { save: "hang" }, saveFailed: { save: "fail" }, updating: { update: "hang" }, updateFailed: { update: "fail" },
+  updateNewer: { update: "newer" }, updateNewerClean: { update: "newerClean" },
+} as const;
 
 // One server per scenario and language (the user scored in the language they read in), plus one whose refresh is
 // still running: one company read, one that never answers.
@@ -382,6 +398,8 @@ export function serveScenarios() {
     saveFailed: serveFixture({ ...settingsBase, ...SETTINGS_STATES.saveFailed }),
     updating: serveFixture({ ...settingsBase, ...SETTINGS_STATES.updating }),
     updateFailed: serveFixture({ ...settingsBase, ...SETTINGS_STATES.updateFailed }),
+    updateNewer: serveFixture({ ...settingsBase, ...SETTINGS_STATES.updateNewer }),
+    updateNewerClean: serveFixture({ ...settingsBase, ...SETTINGS_STATES.updateNewerClean }),
   };
   // "Less of this" before any rule: six skips waiting, the nudge due (in the Inbox beside its jobs), with an AI chosen
   // or not, and an AI that never answers or answers with something that is not rules.
@@ -455,10 +473,10 @@ export function serveScenarios() {
 // The servers behind shots.ts: one made-up user per kind, started on demand (a shot that writes, such as Save, gets a
 // fresh one), serving the page built into `dist`. Each kind is a real server state, never a switch inside the UI.
 export const SHOT_KINDS = [
-  "normal", "lastFailed", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
-  "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed",
+  "normal", "lastFailed", "lastFailedKinds", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
+  "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed", "settingsUpdateNewer", "settingsUpdateNewerClean", "settingsCost", "asideReasons",
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
-  "companies", "companiesNew", "companiesProblems", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
+  "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesEmpty", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
   "companiesNotFound", "companiesFailed", "companiesLarge",
   "trackerEmpty", "trackerFailed", "programs",
   // A scoring run that ends once asked to stop; one whose AI program is not signed in; a check that finds three jobs.
@@ -473,7 +491,17 @@ export type ShotKind = (typeof SHOT_KINDS)[number];
 const WATCHING: FixtureOptions = {
   ...SCENARIO_FIXTURES.normal,
   linkedin: true,
-  history: { ...NORMAL_HISTORY.history, "Sample Health": [5, 4], "Riyadh Digital Payments": [7, 3] },
+  history: {
+    ...NORMAL_HISTORY.history,
+    "Example Co": [4, { fetched: 6, how: { reader: "greenhouse", start: "plain", remembered: false, steps: [] } }],
+    // A list that fills in with JavaScript, and says it holds more than the ten that were read.
+    "مثال للتقنية": [10, {
+      fetched: 10,
+      how: { start: "plain", remembered: false, steps: [{ rung: "plain", code: "empty" }, { rung: "headless", code: "found" }], pages: 1, claimed: 25, capped: "partial" },
+    }],
+    "Sample Health": [5, 4],
+    "Riyadh Digital Payments": [7, 3],
+  },
   suggestedHoursAgo: 3,
 };
 // Every way a careers page can fail: one that listed no jobs this time, one with no list of jobs, one read through its
@@ -492,11 +520,31 @@ const PROBLEMS: FixtureOptions = {
   trails: { "Example Airlines": [{ url: AIRLINE.careers_url, depth: 0, result: "robots_disallowed" }] },
   suggestedHoursAgo: 3,
 };
+// The same, with one company the person allowed to be read although its robots.txt asks apps to stay out, and read so.
+const ROBOTS: FixtureOptions = {
+  ...PROBLEMS,
+  followed: PROBLEMS.followed!.map((c) => ((c as { name: string }).name === "Sample Health" ? { ...(c as object), robots_override: { on_since: "2026-12-02T09:00:00Z" } } : c)),
+  history: {
+    ...PROBLEMS.history,
+    "Sample Health": [{ fetched: 5, how: { start: "headless", remembered: false, steps: [{ rung: "headless", code: "found" }], pages: 1, claimed: null, capped: null, robots: { by: "company", reason: "DISALLOWED for * - do not retry" } } }],
+  },
+};
+// The same as the usual user, with one company whose careers page says it lists no jobs right now.
+const EMPTY_LIST: FixtureOptions = {
+  ...WATCHING,
+  found: { ...WATCHING.found, "Sample Retail Group": { kind: "list", url: "https://careers.sample-retail.example/careers", vendor: null } },
+  history: {
+    ...WATCHING.history,
+    "Sample Retail Group": [{ fetched: 0, how: { start: "plain", remembered: false, steps: [{ rung: "plain", code: "found" }], pages: 1, claimed: null, capped: null, empty: true } }],
+  },
+};
 const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companies: WATCHING,
   // Never searched for suggestions: the panel offers the search.
   companiesNew: { ...WATCHING, suggestedHoursAgo: undefined },
   companiesProblems: PROBLEMS,
+  companiesRobots: ROBOTS,
+  companiesEmpty: EMPTY_LIST,
   companiesLooking: WATCHING,
   companiesSearching: { ...WATCHING, suggestedHoursAgo: undefined, suggester: "hang" },
   companiesSearchFailed: { ...WATCHING, suggester: "fail" },
@@ -553,7 +601,7 @@ const FOUND: Source[] = [{
 // What the made-up person told setup they want, for the Preferences and Settings screens: enough that every group of
 // the Inbox has jobs in it for a reason a preference can change (a remote job, a place outside the list, a junior
 // title, a left-out word) beside the ones only the AI's reading decides. The "normal" user of the Inbox shots has none.
-const WANTS = {
+export const WANTS = {
   roles: ["Data Analyst", "Business Intelligence Developer", "محلل بيانات"],
   experience: ["mid", "senior"],
   workModes: ["onsite", "hybrid"],
@@ -579,6 +627,12 @@ function prefsShots(normal: FixtureOptions): Partial<Record<ShotKind, FixtureOpt
     settingsSaveFailed: { ...wants, ...SETTINGS_STATES.saveFailed },
     settingsUpdating: { ...wants, ...SETTINGS_STATES.updating },
     settingsUpdateFailed: { ...wants, ...SETTINGS_STATES.updateFailed },
+    settingsUpdateNewer: { ...wants, ...SETTINGS_STATES.updateNewer },
+    settingsUpdateNewerClean: { ...wants, ...SETTINGS_STATES.updateNewerClean },
+    // The Inbox jobs were scored in a run the AI reported a cost for: the line beside "Score after each look".
+    settingsCost: { ...wants, inbox: INBOX_NORMAL, costUsd: 0.42 },
+    // A title that is none of the person's roles and one in another field: Set aside says why, job by job.
+    asideReasons: { ...wants, prefs: { ...WANTS, student: false }, inbox: [...INBOX_NORMAL, ...ASIDE_REASONS] },
     settingsNoAi: { ...wants, scoring: undefined },
     settingsOff: { ...wants, task: "absent", prefs: { ...WANTS, schedule: { ...SCHEDULE, enabled: false } } },
     settingsPaused: { ...wants, pausedForDays: 9 },
@@ -603,6 +657,7 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     ?? (kind === "showcase" ? SHOWCASE
     : kind === "normal" || kind === "looking" ? normal
     : kind === "lastFailed" ? failing
+    : kind === "lastFailedKinds" ? { ...failing, found: { ...normal.found, "Sample Health": { kind: "none" } }, history: { ...normal.history, "Example Co": [4, { error: "HTTP 503" }], "Sample Health": [5, { error: "no job list found for Sample Health after 3 pages; run /add-ats for Sample Health" }] } }
     : kind === "firstRun" ? { followed: NORMAL, scoring: CHOICE }
     : kind === "done" ? { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, scoring: CHOICE }
     : kind === "noSources" ? SCENARIO_FIXTURES.empty

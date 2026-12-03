@@ -217,6 +217,7 @@ const PREFERENCES_STATES: Record<string, Def> = {
 const SETTINGS_STATES: Record<string, Def> = {
   settings: { kind: "prefs", path: "/settings", ready: SETTINGS },
   "settings-saved": { kind: "prefs", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="browser"] [data-value="visible"]'), mark("browser", "saved")] },
+  "settings-robots": { kind: "prefs", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="robots"] [role="switch"]'), mark("robots", "saved"), ...show("robots")] },
   "settings-time": { kind: "prefs", path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="schedule"] .select'), waitFor("document.querySelector('.select-item')")] },
   "settings-saving": { kind: "settingsSaving", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="browser"] [data-value="visible"]'), mark("browser", "saving")] },
   "settings-save-failed": { kind: "settingsSaveFailed", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="browser"] [data-value="visible"]'), mark("browser", "failed")] },
@@ -247,6 +248,22 @@ const SETTINGS_STATES: Record<string, Def> = {
     kind: "settingsUpdateFailed", fresh: true, path: "/settings", ready: SETTINGS,
     steps: () => [click('[data-action="update"]'), waitFor("document.querySelector('[data-row=update] .sheet-note[data-tone=error]')")],
   },
+  // Check for updates: nothing newer (the made-up copy is up to date), a newer version with the sentence for the AI agent and
+  // a note that local changes are kept, and the same without local changes.
+  "settings-update-current": {
+    kind: "prefs", fresh: true, path: "/settings", ready: SETTINGS,
+    steps: () => [click('[data-action="update"]'), waitFor("document.querySelector('[data-row=update] [data-note=current]:not([aria-hidden])')"), ...show("update")],
+  },
+  "settings-update-newer": {
+    kind: "settingsUpdateNewer", fresh: true, path: "/settings", ready: SETTINGS,
+    steps: () => [click('[data-action="update"]'), waitFor("document.querySelector('[data-update=newer] [data-say]')"), ...show("update")],
+  },
+  "settings-update-newer-clean": {
+    kind: "settingsUpdateNewerClean", fresh: true, path: "/settings", ready: SETTINGS,
+    steps: () => [click('[data-action="update"]'), waitFor("document.querySelector('[data-update=newer] [data-say]')"), ...show("update")],
+  },
+  // What scoring cost in the last 7 days, as one line beside "Score after each look".
+  "settings-cost": { kind: "settingsCost", path: "/settings", ready: `${SETTINGS}&&document.querySelector('[data-cost]')`, steps: () => show("auto") },
   "settings-loading": { kind: "loading", path: "/settings", ready: SHEET_LOADING },
   "settings-error": { kind: "settingsFailed", path: "/settings", ready: SHEET_FAILED },
 };
@@ -269,6 +286,10 @@ const COMPANIES: Record<string, Def> = {
   companies: co({ kind: "companies", ready: `${CO}&&${has(".sug-row")}` }),
   "companies-new": co({ kind: "companiesNew", ready: `${CO}&&${has(".sug-intro")}` }),
   "companies-problems": co({ kind: "companiesProblems", ready: has(".co-row[data-state=problem]") }),
+  "companies-kinds": co({ kind: "lastFailedKinds", ready: `${has(".co-row[data-state=problem]")}&&${has("[data-detail]")}` }),
+  "companies-robots": co({ kind: "companiesRobots", ready: `${has(".co-row[data-state=problem]")}&&${has("[data-robots-ask]")}` }),
+  "companies-empty-list": co({ kind: "companiesEmpty", ready: has("[data-company=\"Sample Retail Group\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Sample Retail Group"]').scrollIntoView({block:'center'})`), pause(250)] }),
+  "companies-robots-read": co({ kind: "companiesRobots", ready: has("[data-company=\"Sample Health\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Sample Health"]').scrollIntoView({block:'center'})`), pause(250)] }),
   "companies-looking": co({ kind: "companiesLooking", before: (base, lang) => post(base, "/api/refresh", { lang }), ready: has(".co-row[data-state=looking]") }),
   "companies-menu": co({ kind: "companies", ready: CO, steps: () => coMenu() }),
   "companies-relink": co({ kind: "companies", ready: CO, steps: () => [...coMenu("relink"), waitFor(has(".dialog"))] }),
@@ -312,6 +333,15 @@ const STATES: Record<string, Def> = {
   inbox: { kind: "normal", ready: ROWS },
   "inbox-scored": { kind: "normal", fresh: true, ready: ROWS, steps: () => [openRow(GOOD_JOB)] },
   "inbox-lower-open": { kind: "normal", ready: ROWS, steps: () => group("lower") },
+  // Set aside says why for each job in plain words: for a person who is not a student, a posting for current students, a
+  // title that is none of their roles and one in another field. The group opens and its last jobs are brought into view.
+  "inbox-aside-reasons": {
+    kind: "asideReasons", ready: ROWS,
+    steps: () => [
+      click('button.group-head[data-group="setAside"]'), pause(350),
+      run("document.querySelector('button.group-head[data-group=setAside] + .group-body li.row:last-child').scrollIntoView({block:'end'})"), pause(250),
+    ],
+  },
   "inbox-aside-open": { kind: "normal", ready: ROWS, steps: () => group("setAside") },
   "inbox-menu": { kind: "normal", ready: ROWS, steps: () => [["hover", "li.row:nth-child(2)"], click("li.row:nth-child(2) [data-menu-trigger]"), waitFor("document.querySelector('.menu-item')")] },
   "inbox-saved": { kind: "normal", fresh: true, ready: ROWS, steps: () => [click('footer.actions [data-action="save"]'), waitFor("document.querySelector('.toast')")] },
@@ -335,6 +365,17 @@ const STATES: Record<string, Def> = {
   "inbox-search": { kind: "normal", ready: ROWS, steps: (lang) => [["fill", ".search input", lang === "ar" ? "بيانات" : "data"]] },
   "inbox-search-none": { kind: "normal", ready: ROWS, steps: (lang) => [["fill", ".search input", lang === "ar" ? "كيمياء" : "zzzz"], waitFor("document.querySelector('.list-empty')")] },
   "inbox-last-failed": { kind: "lastFailed", ready: ROWS },
+  // "Last look failed" opens what failed: each company or portal with what it said and what to do, and a button to look again.
+  "inbox-problems": {
+    kind: "lastFailed", ready: `${ROWS}&&document.querySelector('[data-action=problems]')`,
+    steps: () => [click('[data-action="problems"]'), waitFor("document.querySelector('.problems .problem')"), pause(350)],
+  },
+  // The same with a company whose page has no job list and one that answered with an error: each in a plain sentence, and
+  // the engine's own words (the third, a timeout) shown only as technical detail.
+  "inbox-problems-kinds": {
+    kind: "lastFailedKinds", ready: `${ROWS}&&document.querySelector('[data-action=problems]')`,
+    steps: () => [click('[data-action="problems"]'), waitFor("document.querySelectorAll('.problems .problem').length>=1"), pause(350)],
+  },
   "inbox-empty": { kind: "firstRun", ready: "document.querySelector('[data-empty=first]')" },
   "inbox-done": { kind: "done", ready: "document.querySelector('[data-empty=done]')" },
   "inbox-no-sources": { kind: "noSources", ready: "document.querySelector('[data-empty=no-sources]')" },

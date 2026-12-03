@@ -18,7 +18,8 @@ type ButtonProps = Native & {
 // The app's button. Outline for most actions, primary for the one main action of a view.
 export function Button({ onClick, variant = "outline", size = "md", icon, busy = false, busyLabel, className = "", children, ...rest }: ButtonProps) {
   const cls = `btn${variant === "primary" ? " btn-primary" : ""}${size === "sm" ? " btn-sm" : ""} ${className}`;
-  const mark = size === "sm" ? 15 : 16;
+  // 16 in both: the size Phosphor draws on (one grid unit is 1/16 px), and even, so it centres in a small button.
+  const mark = 16;
   return (
     <button type="button" {...rest} className={cls} aria-disabled={busy || undefined} data-busy={busy || undefined} onClick={() => !busy && onClick()}>
       {busy ? <Icon name="circle-notch" size={mark} className="spin" /> : icon ? <Icon name={icon} size={mark} /> : null}

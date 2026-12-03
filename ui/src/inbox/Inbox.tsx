@@ -11,6 +11,7 @@ import { navigate, setParam, useParam } from "../lib/nav.ts";
 import { useScoring } from "../lib/scoring.ts";
 import { useSettings } from "../lib/settings.ts";
 import { Button } from "../ui/Button.tsx";
+import { FIND_ICON } from "../ui/Icon.tsx";
 import { Frame, OpenSpace, Panel } from "../ui/Frame.tsx";
 import type { MenuAction } from "../ui/Menu.tsx";
 import { State } from "../ui/State.tsx";
@@ -334,7 +335,7 @@ export function Inbox({ status }: { status: Status | null }) {
             </State>
           ) : (
             <State title={t(status?.lastRun ? "empty.done.title" : "empty.first.title")} body={t(status?.lastRun ? "empty.done.body" : `empty.first.body.${looksAt}`)}>
-              <Button variant="primary" icon="arrows-clockwise" onClick={() => void find()}>
+              <Button variant="primary" icon={FIND_ICON} onClick={() => void find()}>
                 {t("find.action")}
               </Button>
             </State>
@@ -351,8 +352,10 @@ export function Inbox({ status }: { status: Status | null }) {
   const waitingText = status?.scoring.waitingText ?? queue?.waitingText.length ?? 0;
   const scoring = !!run && !run.finished;
   const stopping = scoring && run.stopping;
-  // The last run stopped on a problem: it says why in place of the count, until the next run.
-  const stoppedOn = run?.finished?.outcome === "error" ? stopWords(run.finished.problem, run.finished.error, words) : null;
+  // The last run stopped on a problem: it says why in place of the count, until a later run works. The run this page
+  // watched says so first; after the app was closed and opened again, the failure the app kept does.
+  const stopped = run?.finished?.outcome === "error" ? run.finished : (status?.failures.find((f) => f.kind === "scoring") ?? null);
+  const stoppedOn = stopped ? stopWords(stopped.problem, stopped.error, words) : null;
   const note =
     status && !status.scoring.chosen && waiting + waitingText > 0 ? (
       <p className="list-note">{t("inbox.chooseAi")}</p>
@@ -373,7 +376,7 @@ export function Inbox({ status }: { status: Status | null }) {
             </Button>
           )}
           <Button size="sm" icon="sparkle" busy={scoring && !stopping} busyLabel={t("score.scoring")} onClick={() => score()} data-action="score-more">
-            {count("inbox.scoreMore", waiting)}
+            {stoppedOn && !scoring ? t("score.tryAgain") : count("inbox.scoreMore", waiting)}
           </Button>
         </span>
       </p>
@@ -398,7 +401,7 @@ export function Inbox({ status }: { status: Status | null }) {
     ) : !searching && all.main.length === 0 ? (
       <div className="list-empty">
         <State title={t("empty.mainOnly.title")} body={t("empty.mainOnly.body")}>
-          <Button icon="arrows-clockwise" onClick={() => void find()}>
+          <Button icon={FIND_ICON} onClick={() => void find()}>
             {t("find.action")}
           </Button>
         </State>

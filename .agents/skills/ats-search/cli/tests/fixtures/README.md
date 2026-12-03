@@ -89,3 +89,9 @@ SHA-256 of the untrimmed Oracle Recruiting Cloud captures:
 `tests/helpers.ts` serves these files over loopback. Its child-process fetch preload
 accepts only the endpoint URLs it lists and throws on any other request, so the tests
 make no network calls and never regenerate the fixtures.
+
+## SuccessFactors without a stated total (derived)
+
+`successfactors-nototal-page1.html`, `-page2.html` and `-page3.html` are the stc search pages above with the
+`of <b>5</b>` part of the results label removed, and a third page with no result rows. They stand for a site whose label
+the reader cannot read, served from `careers.nototal.example` in the tests.
