@@ -3,18 +3,16 @@
 // from Job detail. A translation is cached per job and language, and a posting
 // already in the UI language is returned as it is, with no model call.
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { getTranslation, saveTranslation, type Job, type Store } from "./db/index.ts";
-import { scoringProblem, type ScoringProblem } from "./run.ts";
-import { isInstalled, runnerFor, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
-import type { Lang, Runner } from "./scoring/score.ts";
+import { finishScoreRun, getTranslation, saveTranslation, startScoreRun, type Job, type Store } from "./db/index.ts";
+import { batchRunnerFor, isInstalled, scoringProblem, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
+import { answerObject, Stop, type BatchRunner, type Lang, type ScoringProblem, type Usage } from "./scoring/score.ts";
 import { isArabic } from "./text.ts";
 
-// Translates `text` into `to` and returns the translation. Injected everywhere, so tests use a fake and never call
-// a model.
-export type Translator = (input: { text: string; to: Lang }, choice: ScoringChoice) => Promise<string>;
+// Translates `text` into `to` and returns the translation, telling `spent` what the call used once it answers.
+// Injected everywhere, so tests use a fake and never call a model.
+export type Translator = (input: { text: string; to: Lang }, choice: ScoringChoice, spent?: (usage: Usage) => void) => Promise<string>;
 
 export type TranslateOutcome =
   // `from` says where the text came from: the posting itself (already in `lang`), the cache, or the model just now.
@@ -41,36 +39,45 @@ export async function translatePosting(store: Store, job: Job, lang: Lang, choic
   const cached = getTranslation(store, job.id, lang, sourceHash);
   if (cached !== null) return { outcome: "ok", lang, text: cached, from: "cache" };
   if (choice === null) return { outcome: "not_chosen" };
+  // Recorded as scoring records its calls, so the spend is in one place.
+  const runId = startScoreRun(store, { purpose: "translate", runtime: choice.runtime, model: choice.model, effort: choice.effort, lang, jobs: 1 });
+  const started = performance.now();
+  let usage: Usage | null = null;
   try {
-    const text = (await translate({ text: posting, to: lang }, choice)).trim();
+    const text = (await translate({ text: posting, to: lang }, choice, (u) => (usage = u))).trim();
     if (!text) throw new Error("the translation came back empty");
     saveTranslation(store, job.id, lang, sourceHash, text);
+    finishScoreRun(store, runId, { outcome: "ok", durationMs: Math.round(performance.now() - started), usage });
     return { outcome: "ok", lang, text, from: "model" };
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
-    return { outcome: "error", problem: scoringProblem(error), error };
+    const problem = err instanceof Stop ? err.problem : scoringProblem(error);
+    finishScoreRun(store, runId, { outcome: "error", error: `${problem}: ${error}`, durationMs: Math.round(performance.now() - started), usage });
+    return { outcome: "error", problem, error };
   }
 }
 
 const PROMPT = readFileSync(join(import.meta.dir, "translate_prompt.md"), "utf8");
 const LANGUAGE: Record<Lang, string> = { en: "English", ar: "Arabic" };
+// The answer: the translation alone.
+export const TRANSLATION_SCHEMA = {
+  type: "object", additionalProperties: false, required: ["translation"], properties: { translation: { type: "string" } },
+} as const;
 
-// The translator that runs the AI the user chose for scoring, through the runners scoring uses, so it has their time
-// limit and ends the CLI's whole process tree when it runs over. The posting goes in a file, never on a command line.
+// The translator that runs the AI the user chose for scoring, through the same tool-free call scoring makes
+// (runtimes.ts): the instructions as the system prompt and the posting inline as `{ "text": ... }`, with no tool, file
+// or web search, and the same time limit.
 export function liveTranslator(
-  runner: (choice: ScoringChoice) => Runner = (c) => runnerFor(c.runtime),
+  runner: (choice: ScoringChoice) => BatchRunner = (c) => batchRunnerFor(c.runtime),
   installed: (r: Runtime) => boolean = isInstalled,
 ): Translator {
-  return async ({ text, to }, choice) => {
+  return async ({ text, to }, choice, spent) => {
     if (!installed(choice.runtime)) throw new Error(`${choice.runtime} is not installed`);
-    const workDir = mkdtempSync(join(tmpdir(), "ksa-translate-"));
-    try {
-      const file = join(workDir, "posting.txt");
-      writeFileSync(file, text);
-      const template = PROMPT.replaceAll("$LANGUAGE", LANGUAGE[to]);
-      return (await runner(choice)({ template, args: file, workDir, model: choice.model, effort: choice.effort })).text;
-    } finally {
-      rmSync(workDir, { recursive: true, force: true });
-    }
+    const system = PROMPT.replaceAll("$LANGUAGE", LANGUAGE[to]);
+    const { answer, usage } = await runner(choice)({ system, input: JSON.stringify({ text }), schema: TRANSLATION_SCHEMA, model: choice.model, effort: choice.effort });
+    spent?.(usage);
+    const translation = answerObject(answer).translation;
+    if (typeof translation !== "string") throw new Stop("parse", "the answer has no translation");
+    return translation;
   };
 }

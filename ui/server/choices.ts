@@ -2,11 +2,35 @@
 // list them from the same source the server checks against.
 export const RUNTIMES = ["claude", "opencode"] as const;
 export type Runtime = (typeof RUNTIMES)[number];
-export const EMPLOYMENT_TYPES = ["full_time", "part_time", "contract", "freelance"] as const;
+export const EMPLOYMENT_TYPES = ["full_time", "part_time", "contract", "freelance", "internship", "coop"] as const;
 export type EmploymentType = (typeof EMPLOYMENT_TYPES)[number];
+// The career stages a user looks for. A title that names another stage is set aside.
+export const EXPERIENCE_LEVELS = ["intern", "entry", "mid", "senior"] as const;
+export type ExperienceLevel = (typeof EXPERIENCE_LEVELS)[number];
+// Where the work happens. An empty preference allows all three.
+export const WORK_MODES = ["onsite", "hybrid", "remote"] as const;
+export type WorkMode = (typeof WORK_MODES)[number];
 // How often a scheduled refresh runs. "weekdays" is the Saudi working week, Sunday to Thursday; "weekly" runs on
 // Thursday and its notification is a digest of the week.
 export const CADENCES = ["weekdays", "daily", "every_3_days", "weekly"] as const;
 export type Cadence = (typeof CADENCES)[number];
 export const BROWSER_WINDOWS = ["headless", "visible"] as const;
 export type BrowserWindow = (typeof BROWSER_WINDOWS)[number];
+// A removal's reason in the person's own words is one short line: it goes to the AI as data, so it is kept short. The
+// Inbox's field stops at it too.
+export const MAX_SKIP_NOTE = 120;
+// The most jobs one look scores by itself when the user has set no number of their own.
+export const PER_CHECK = 24;
+
+// A local day, "YYYY-MM-DD", as schedule.pausedUntil is written.
+const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+export const isDay = (v: unknown): v is string => typeof v === "string" && DAY.test(v) && !Number.isNaN(Date.parse(v));
+
+// The local day of `now` as "YYYY-MM-DD", the way pausedUntil is written.
+export const localDay = (now: Date) =>
+  `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+
+// Whether scheduled checks are paused on `now`'s local day: paused before pausedUntil, running again on it.
+export function pausedOn(schedule: { pausedUntil?: string }, now: Date): boolean {
+  return !!schedule.pausedUntil && localDay(now) < schedule.pausedUntil;
+}

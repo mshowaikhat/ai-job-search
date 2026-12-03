@@ -1,4 +1,4 @@
-// Measures every role-token pair in src/styles/tokens.css with WCAG 2 contrast, in both themes.
+// Measures the token pairs the UI puts together, with WCAG 2 contrast, in both themes and both modes.
 // `bun scripts/contrast.ts` prints the table as Markdown and exits 1 when a pair misses its threshold.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -6,58 +6,68 @@ import { join } from "node:path";
 export const TOKENS_CSS = join(import.meta.dir, "..", "src", "styles", "tokens.css");
 
 type Rgba = { r: number; g: number; b: number; a: number };
-export type Theme = "light" | "dark";
+export const LOOKS = ["neutral light", "neutral dark", "linen light", "linen dark"] as const;
+export type Look = (typeof LOOKS)[number];
 // `on` lists what the foreground sits on, top layer first; translucent layers are blended down to the last, solid one.
-export type Pair = { fg: string; on: readonly string[]; min: 3 | 4.5 };
-export type Row = Pair & { theme: Theme; ratio: number; pass: boolean };
+// `alpha` is the foreground's own opacity where the UI dims it.
+export type Pair = { fg: string; on: readonly string[]; min: 3 | 4.5; alpha?: number };
+export type Row = Pair & { look: Look; ratio: number; pass: boolean };
 
-const SOLID = ["bg", "surface", "surface-raised"];
-const STATUS = ["save", "attention", "skip", "danger"];
 const text = (fg: string, ...grounds: string[][]): Pair[] => grounds.map((on) => ({ fg, on, min: 4.5 }));
-const edge = (fg: string, ...grounds: string[][]): Pair[] => grounds.map((on) => ({ fg, on, min: 3 }));
-const solids = SOLID.map((bg) => [bg]);
-// The bars float over the page ground and over list surfaces.
-const glass = [["glass", "bg"], ["glass", "surface"]];
-const lens = glass.map((g) => ["lens", ...g]);
+const mark = (fg: string, ...grounds: string[][]): Pair[] => grounds.map((on) => ({ fg, on, min: 3 }));
+const SURFACES = [["bg"], ["card"], ["popover"]];
+// A hovered row or button, and a highlighted menu item.
+const TINTED = [["fill", "card"], ["fill", "bg"], ["fill-2", "popover"], ["fill-2", "card"]];
 
 export const PAIRS: readonly Pair[] = [
-  // Hover tints are translucent, so they are measured over what they sit on: the page, a card, the bar.
-  ...["text", "text-muted"].flatMap((fg) => text(fg, ...solids, ["fill"], ["fill-hover", "bg"], ["fill-hover", "surface"], ["accent-soft"], ["accent-soft-hover", "bg"], ["accent-soft-hover", ...glass[0]!], ["hover", "bg"], ["hover", "surface"], ...glass, ["hover", ...glass[0]!])),
-  // Accent words: links, the plain action (also under its hover tint), the tinted row action, the current tab.
-  ...text("accent-text", ...solids, ["accent-soft"], ["hover", "bg"], ["hover", "surface"], ...lens),
-  ...text("text", ...lens, ["lens", "fill"]),
-  ...["text", "text-muted"].flatMap((fg) => text(fg, ["glass-sheet", "scrim", "bg"], ["fill", "glass-sheet", "scrim", "bg"])),
-  ...text("on-accent", ["accent-solid"]),
-  ...STATUS.flatMap((s) => text(`${s}-text`, [`${s}-soft`], ...solids)),
-  // A failed check in the bar, and each source's state in the glass popover that lists them.
-  ...["danger-text", "save-text", "accent-text"].flatMap((fg) => text(fg, ...glass)),
-  // A gap's warning word on the selected row's fill and under a row's hover tint.
-  ...["save-text", "attention-text"].flatMap((fg) => text(fg, ["fill"], ["hover", "surface"])),
-  // The band icons (C3): beside a list row on the page, under its hover tint, on the selected row's fill, and on the
-  // job pane's card and its hover.
-  ...["band-strong", "band-worth", "band-weak"].flatMap((fg) => edge(fg, ["bg"], ["hover", "bg"], ["fill"], ["surface"], ["hover", "surface"])),
-  ...["border-strong", "focus"].flatMap((fg) => edge(fg, ...solids)),
-  ...edge("focus", ...glass, ...lens),
-  ...edge("accent-solid", ["bg"], ["surface"]),
-  ...STATUS.flatMap((s) => edge(`${s}-solid`, ["surface"])),
-  // The blue new dot: on the page beside a list row, under a row's hover tint, on the selected row's fill, and on
-  // the job pane's card and its hover.
-  ...edge("new", ["bg"], ["hover", "bg"], ["fill"], ["surface"], ["hover", "surface"]),
+  ...["fg", "fg-2", "muted"].flatMap((fg) => text(fg, ...SURFACES, ...TINTED)),
+  // The open row, the primary button, the toast and the tooltip: ink with the page colour on it, and its dimmed
+  // second line.
+  ...text("on-primary", ["primary"], ["fill-on-primary", "primary"]),
+  { fg: "on-primary", on: ["primary"], min: 4.5, alpha: 0.72 },
+  // An error's words, and the unread count in the bar.
+  ...text("danger", ["bg"], ["card"], ["popover"]),
+  ...text("accent-text", ["bg"], ["fill", "bg"]),
+  // Marks: the unread dot, the quiet icons and fit marks, the switch's knob on its track.
+  ...mark("accent", ["card"], ["fill", "card"]),
+  ...mark("faint", ["card"], ["fill", "card"], ["popover"]),
+  ...mark("muted", ["fill", "card"]),
+  ...mark("on-primary", ["primary"]),
+  // A control's edge where it is the only cue (a field, a select, an empty checkbox, a switch that is off): against
+  // the surface around it and the fill inside it.
+  ...mark("edge", ...SURFACES, ["fill", "card"], ["fill", "bg"]),
+  // The fit marks in their band colour: on a row, a hovered row and the job pane, and on the open (ink) row, where
+  // the middle band is dimmed with its word.
+  ...["fit-strong", "fit-good", "fit-moderate"].flatMap((fg) => mark(fg, ["card"], ["fill", "card"])),
+  ...mark("fit-strong-on-primary", ["primary"]),
+  ...mark("fit-good-on-primary", ["primary"]),
+  { fg: "fit-moderate-on-primary", on: ["primary"], min: 3, alpha: 0.72 },
 ];
 
-function block(css: string, head: string): string {
-  const start = css.indexOf(`${head} {`);
-  if (start < 0) throw new Error(`tokens.css has no "${head} {" block`);
+function block(css: string, look: Look): string {
+  const [theme, mode] = look.split(" ");
+  const head = `html[data-theme="${theme}"][data-mode="${mode}"] {`;
+  const start = css.indexOf(head);
+  if (start < 0) throw new Error(`tokens.css has no "${head}" block`);
   return css.slice(start, css.indexOf("\n}", start));
 }
 
-function decls(text: string): Map<string, string> {
-  return new Map([...text.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1]!, m[2]!.trim()]));
-}
+const decode = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+const encode = (c: number) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+const clamp = (c: number) => Math.min(1, Math.max(0, c));
 
-function oklchToRgba(value: string): Rgba {
+// A colour literal as linear RGB: #rgb, #rrggbb, rgb(r g b / a) or oklch(l c h / a).
+export function parseColor(value: string): Rgba {
+  const hex = value.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i)?.[1];
+  if (hex) {
+    const full = hex.length === 3 ? [...hex].map((c) => c + c).join("") : hex;
+    const [r, g, b] = [0, 2, 4].map((i) => decode(parseInt(full.slice(i, i + 2), 16) / 255)) as [number, number, number];
+    return { r, g, b, a: 1 };
+  }
+  const rgb = value.match(/^rgb\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*(?:\/\s*([\d.]+))?\s*\)$/);
+  if (rgb) return { r: decode(Number(rgb[1]) / 255), g: decode(Number(rgb[2]) / 255), b: decode(Number(rgb[3]) / 255), a: rgb[4] === undefined ? 1 : Number(rgb[4]) };
   const m = value.match(/^oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*(?:\/\s*([\d.]+))?\s*\)$/);
-  if (!m) throw new Error(`not an oklch() literal: ${value}`);
+  if (!m) throw new Error(`not a colour this script reads: ${value}`);
   const [L, C, H, A] = [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
   const a = C * Math.cos((H * Math.PI) / 180);
   const b = C * Math.sin((H * Math.PI) / 180);
@@ -72,10 +82,6 @@ function oklchToRgba(value: string): Rgba {
   };
 }
 
-const encode = (c: number) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
-const decode = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-const clamp = (c: number) => Math.min(1, Math.max(0, c));
-
 // Browsers blend translucent layers in gamma-encoded sRGB.
 function over(top: Rgba, under: Rgba): Rgba {
   const mix = (t: number, u: number) => decode(encode(clamp(t)) * top.a + encode(clamp(u)) * (1 - top.a));
@@ -89,87 +95,44 @@ export function ratio(fg: Rgba, bg: Rgba): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-export function toHex(c: Rgba): string {
-  return "#" + [c.r, c.g, c.b].map((v) => Math.round(encode(clamp(v)) * 255).toString(16).padStart(2, "0")).join("");
+export function loadLook(css: string, look: Look): Map<string, Rgba> {
+  const colours = new Map<string, Rgba>();
+  for (const m of block(css, look).matchAll(/--([\w-]+):\s*([^;]+);/g)) {
+    const value = m[2]!.trim();
+    if (/^(?:#|rgb\(|oklch\()/.test(value) && !value.includes(",")) colours.set(m[1]!, parseColor(value));
+  }
+  return colours;
 }
 
-export function loadThemes(css: string): { primitives: Map<string, Rgba>; roles: Record<Theme, Map<string, Rgba>> } {
-  const primitives = new Map([...decls(block(css, ":root"))].filter(([, v]) => v.startsWith("oklch(")).map(([k, v]) => [k, oklchToRgba(v)]));
-  const resolve = (map: Map<string, string>) =>
-    new Map(
-      [...map]
-        .filter(([k]) => k.startsWith("--color-") && !k.endsWith("*"))
-        .map(([k, v]) => {
-          const ref = v.match(/^var\((--[\w-]+)\)$/)?.[1];
-          const rgba = ref ? primitives.get(ref) : undefined;
-          if (!rgba) throw new Error(`${k} must point at a primitive with var(), got ${v}`);
-          return [k.slice("--color-".length), rgba];
-        }),
-    );
-  const light = resolve(decls(block(css, "@theme")));
-  const dark = new Map([...light, ...resolve(decls(block(css, '[data-theme="dark"]')))]);
-  return { primitives, roles: { light, dark } };
-}
-
-export function measure(css: string): { rows: Row[]; outOfGamut: string[] } {
-  const { primitives, roles } = loadThemes(css);
-  const rows = (["light", "dark"] as const).flatMap((theme) =>
-    PAIRS.map((pair) => {
-      const get = (name: string) => {
-        const c = roles[theme].get(name);
-        if (!c) throw new Error(`no --color-${name} in the ${theme} theme`);
-        return c;
-      };
+export function measure(css: string): Row[] {
+  return LOOKS.flatMap((look) => {
+    const colours = loadLook(css, look);
+    const get = (name: string) => {
+      const c = colours.get(name);
+      if (!c) throw new Error(`no --${name} in ${look}`);
+      return c;
+    };
+    return PAIRS.map((pair) => {
       const bg = pair.on.map(get).reduceRight((under, top) => over(top, under));
-      const value = ratio(get(pair.fg), bg);
-      return { ...pair, theme, ratio: value, pass: value >= pair.min };
-    }),
-  );
-  const eps = 1e-4;
-  const outOfGamut = [...primitives]
-    .filter(([, c]) => [c.r, c.g, c.b].some((v) => v < -eps || v > 1 + eps))
-    .map(([k]) => k);
-  return { rows, outOfGamut };
-}
-
-// The accent is black and white: every accent role, in both themes, must point at a grey (OKLCH chroma under 0.01),
-// so a blue (or any hue) cannot come back as the accent.
-export const ACCENT_ROLES = ["accent-solid", "accent-text", "accent-soft", "accent-soft-hover", "on-accent", "focus"];
-const MAX_ACCENT_CHROMA = 0.01;
-
-export function chromaticAccents(css: string): string[] {
-  const chroma = new Map(
-    [...decls(block(css, ":root"))].flatMap(([k, v]) => {
-      const m = v.match(/^oklch\(\s*[\d.]+\s+([\d.]+)/);
-      return m ? [[k, Number(m[1])] as const] : [];
-    }),
-  );
-  return (["@theme", '[data-theme="dark"]'] as const).flatMap((head) =>
-    [...decls(block(css, head))]
-      .filter(([k]) => ACCENT_ROLES.includes(k.slice("--color-".length)))
-      .flatMap(([k, v]) => {
-        const c = chroma.get(v.match(/^var\((--[\w-]+)\)$/)?.[1] ?? "");
-        return c !== undefined && c < MAX_ACCENT_CHROMA ? [] : [`${head} ${k}: ${v} (chroma ${c ?? "unknown"})`];
-      }),
-  );
+      const ink = get(pair.fg);
+      const value = ratio(over({ ...ink, a: ink.a * (pair.alpha ?? 1) }, bg), bg);
+      return { ...pair, look, ratio: value, pass: value >= pair.min };
+    });
+  });
 }
 
 export function table(rows: Row[]): string {
-  const lines = ["| Theme | Foreground | Background | Ratio | Needs | |", "|---|---|---|---|---|---|"];
+  const lines = ["| Look | Foreground | Background | Ratio | Needs | |", "|---|---|---|---|---|---|"];
   for (const r of rows) {
-    lines.push(`| ${r.theme} | ${r.fg} | ${r.on.join(" over ")} | ${r.ratio.toFixed(2)} | ${r.min} | ${r.pass ? "pass" : "FAIL"} |`);
+    lines.push(`| ${r.look} | ${r.fg}${r.alpha ? ` at ${r.alpha}` : ""} | ${r.on.join(" over ")} | ${r.ratio.toFixed(2)} | ${r.min} | ${r.pass ? "pass" : "FAIL"} |`);
   }
   return lines.join("\n");
 }
 
 if (import.meta.main) {
-  const css = readFileSync(TOKENS_CSS, "utf8");
-  const { rows, outOfGamut } = measure(css);
-  const hued = chromaticAccents(css);
-  console.log(table(rows));
+  const rows = measure(readFileSync(TOKENS_CSS, "utf8"));
   const failed = rows.filter((r) => !r.pass);
-  console.log(`\ncontrast: ${rows.length} pairs, ${failed.length} below threshold, ${outOfGamut.length} primitives outside sRGB`);
-  if (outOfGamut.length) console.log(`outside sRGB: ${outOfGamut.join(", ")}`);
-  console.log(`accent: ${hued.length ? `FAIL, not achromatic: ${hued.join("; ")}` : `${ACCENT_ROLES.length} roles achromatic in both themes`}`);
-  process.exit(failed.length || outOfGamut.length || hued.length ? 1 : 0);
+  console.log(table(process.argv.includes("--all") ? rows : failed));
+  console.log(`\ncontrast: ${rows.length} pairs, ${failed.length} below threshold`);
+  process.exit(failed.length ? 1 : 0);
 }

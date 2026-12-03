@@ -2,70 +2,175 @@
 // first time and remembers that in the DB; every refresh reads it that way,
 // and a refresh that needs attention runs discovery again from the start URL.
 import type { Company } from "../companies.ts";
-import { getCompanySource, setCompanySource, type CompanySource, type JobInput, type Store } from "../db/index.ts";
-import { jobAnchors } from "../fetch/detect.ts";
-import type { Outcome, RobotsOverride } from "../fetch/ladder.ts";
+import { certainKey } from "../dedup.ts";
+import { linkedinCompanyLists } from "../linkedin.ts";
+import { getCompanySource, getJob, setCompanySource, setReadRung, type CompanySource, type JobInput, type Store } from "../db/index.ts";
+import { fillPostings, type PostingFill } from "../fetch/fill.ts";
+import type { ListRead } from "../fetch/list.ts";
+import type { Outcome, RobotsOverride, Rung } from "../fetch/ladder.ts";
+import type { ReadHow } from "../fetch/read.ts";
 import type { Source, SourceResult, Window } from "../refresh.ts";
-import type { Method, SourceMethod } from "./ats.ts";
-import { nextStep, sameMethod, type DiscoverStart, type Discovery } from "./discover.ts";
+import { chooseSource, needsFallback, type CareersState } from "../source_choice.ts";
+import type { SourceMethod } from "./ats.ts";
+import { nameDoubt, nextStep, sameMethod, type DiscoverStart, type Discovery, type TrailStep } from "./discover.ts";
+import { BLOCK_ERROR } from "./failure.ts";
 
 export type CompanyDeps = {
   // Both ladder uses get the company's robots override, null when it is off.
   discover(start: DiscoverStart, robotsOverride: RobotsOverride | null): Promise<Discovery>;
   // Runs the ats-search CLI on the reader's careers URL.
   readReader(method: Extract<SourceMethod, { kind: "reader" }>, window: Window): Promise<SourceResult>;
-  // Renders a job list page through the ladder.
-  readList(url: string, robotsOverride: RobotsOverride | null): Promise<Outcome>;
+  // Reads a job list page by page through the ladder, starting at the rung that worked last time (null: the cheapest).
+  readList(url: string, robotsOverride: RobotsOverride | null, start: Rung | null): Promise<ListRead>;
+  // The first filter on a list's postings: whether a title is worth opening the job's own page for (the title gate).
+  // Left out, no job page is opened.
+  worth?(title: string): boolean;
+  // Reads one job's own page: its text, place and date. Null when it cannot be read.
+  readPosting?(url: string, robotsOverride: RobotsOverride | null): Promise<PostingFill | null>;
+  // The user's LinkedIn places: a company's LinkedIn jobs list is read in each of them, not worldwide.
+  places?: readonly string[];
+  // The company's jobs on LinkedIn in the person's places, read when the careers page gives nothing. Left out when
+  // LinkedIn is off or not installed, and then the careers page is the only source.
+  readLinkedIn?(company: string, window: Window): Promise<SourceResult>;
 };
 
 export const sourceName = (company: string) => `company:${company}`;
 
-function listPostings(source: string, company: string, out: Outcome): SourceResult {
+// The ways a careers page turns the app away, as distinct from a page that is down: its robots.txt asks automated
+// tools to stay out, it wants a person to pass a check, or it refuses the request. The Companies screen words each.
+export type Block = "robots" | "captcha" | "refused";
+type Blocking = Extract<Outcome["kind"], "robots_disallowed" | "captcha" | "blocked">;
+const BLOCK: Record<Blocking, Block> = { robots_disallowed: "robots", captcha: "captcha", blocked: "refused" };
+
+// Why a stored run's error says the page turned the app away, or null when it failed some other way.
+export function blockOf(error: string): Block | null {
+  return (Object.keys(BLOCK_ERROR) as Block[]).find((b) => error.startsWith(BLOCK_ERROR[b])) ?? null;
+}
+
+// The same for a discovery that found no job list: the last page on its way that turned the app away, if one did.
+// A careers link that itself answered is not blocked: an address discovery tried from it (a search form's action, say)
+// that robots.txt disallows or the site refused is a guess that failed, not the careers page. A captcha always counts:
+// the page it guards exists, and a person can pass it.
+export function blockOfTrail(trail: readonly TrailStep[]): Block | null {
+  const step = trail.findLast((s) => s.result in BLOCK);
+  if (!step) return null;
+  const startAnswered = trail.some((s) => s.depth === 0 && s.result === "ok");
+  return startAnswered && step.result !== "captcha" ? null : BLOCK[step.result as Blocking];
+}
+
+function listPostings(source: string, company: string, { outcome: out, anchors, how }: ListRead): SourceResult {
   switch (out.kind) {
     case "ok":
-      return {
-        kind: "ok",
-        postings: jobAnchors(out.html, out.finalUrl).map((a): JobInput => ({ source, url: a.url, title: a.title, company })),
-      };
+      return { kind: "ok", postings: anchors.map((a): JobInput => ({ source, url: a.url, title: a.title, company })), how };
     case "captcha":
-      return { kind: "error", message: `captcha at ${out.url}; open it and solve it yourself` };
+      return { kind: "error", message: `${BLOCK_ERROR.captcha}${out.url}; open it and solve it yourself`, how };
     case "robots_disallowed":
-      return { kind: "error", message: `robots.txt disallows ${out.url}` };
+      return { kind: "error", message: `${BLOCK_ERROR.robots}${out.url}`, how };
     case "blocked":
-      return { kind: "error", message: `blocked on the ${out.rung} rung (${out.reason}${out.status ? ` ${out.status}` : ""})` };
+      return { kind: "error", message: `${BLOCK_ERROR.refused}${out.rung} rung (${out.reason}${out.status ? ` ${out.status}` : ""})`, how };
     case "error":
-      return { kind: "error", message: out.message };
+      return { kind: "error", message: out.message, how };
   }
 }
+
+// The lists of one company read in several places as one result: a place that cannot be read is a warning when another
+// can, with none read it is the first one's error, and a posting in two places is one.
+function joinLists(lists: readonly string[], results: readonly SourceResult[]): SourceResult {
+  if (results.length === 1) return results[0]!;
+  const ok = results.filter((r): r is Extract<SourceResult, { kind: "ok" }> => r.kind === "ok");
+  if (ok.length === 0) return results[0]!;
+  const postings = [...new Map(ok.flatMap((r) => r.postings).map((p) => [p.url, p])).values()];
+  const warnings = results.flatMap((r, i) => (r.kind === "error" ? [`${lists[i]}: ${r.message}`] : []));
+  const how = ok[0]!.how && { ...ok[0]!.how, pages: ok.reduce((n, r) => n + (r.how?.pages ?? 0), 0) };
+  return { kind: "ok", postings, ...(warnings.length ? { warnings } : {}), ...(how && { how }) };
+}
+
+// What an ats-search reader's read says about how it was read: no page, no rung.
+const readerHow = (vendor: string): ReadHow => ({ reader: vendor, start: "plain", remembered: false, steps: [] });
 
 export function followedSource(store: Store, company: Pick<Company, "name" | "careersUrl" | "robotsOverride">, deps: CompanyDeps): Source {
   const name = sourceName(company.name);
   // Discovery runs at most once per refresh of this company.
   let discovered = false;
 
-  // A `none` never replaces a way that worked: the site may only be down.
-  async function find(previous: Method | null): Promise<boolean> {
+  // A `none` never replaces a way that worked: the site may only be down. A doubt about whose site the link is stays
+  // with the link: looking again from it does not settle that.
+  async function find(before: CompanySource | null): Promise<boolean> {
     discovered = true;
+    const previous = before?.method ?? null;
     const d = await deps.discover({ url: company.careersUrl }, company.robotsOverride);
     if (previous && previous.kind !== "none" && d.method.kind === "none") return false;
-    setCompanySource(store, company.name, { startUrl: company.careersUrl, method: d.method, trail: d.trail });
+    const doubt = before?.startUrl === company.careersUrl && nameDoubt(before.trail) ? before.trail[0]! : null;
+    setCompanySource(store, company.name, { startUrl: company.careersUrl, method: d.method, trail: doubt ? [doubt, ...d.trail] : d.trail });
     return !previous || !sameMethod(previous, d.method);
   }
 
-  async function read({ method, trail }: CompanySource, window: Window): Promise<SourceResult> {
+  // The careers page's own jobs, as a source result.
+  async function readCareers({ method, trail, rung }: CompanySource, window: Window): Promise<SourceResult> {
     switch (method.kind) {
       case "reader": {
+        const how = readerHow(method.vendor);
         const result = await deps.readReader(method, window);
-        if (result.kind === "error") return result;
+        if (result.kind === "error") return { ...result, how };
         // One board: a board the CLI could not read is this source's error, not a warning.
-        if (result.postings.length === 0 && result.warnings?.length) return { kind: "error", message: result.warnings.join("; ") };
-        return { ...result, postings: result.postings.map((p) => ({ ...p, source: name, company: company.name })) };
+        if (result.postings.length === 0 && result.warnings?.length) return { kind: "error", message: result.warnings.join("; "), how };
+        return { ...result, how, postings: result.postings.map((p) => ({ ...p, source: name, company: company.name })) };
       }
-      case "list":
-        return listPostings(name, company.name, await deps.readList(method.url, company.robotsOverride));
+      case "list": {
+        // A LinkedIn company list is worldwide: it is read once in each of the user's places instead.
+        const lists = linkedinCompanyLists(method.url, deps.places ?? []) ?? [method.url];
+        const results: SourceResult[] = [];
+        let found = rung;
+        for (const url of lists) {
+          const listed = await deps.readList(url, company.robotsOverride, found);
+          // The rung that held the list is where the next read starts.
+          if (listed.found && listed.found !== found) {
+            found = listed.found;
+            setReadRung(store, company.name, found);
+          }
+          results.push(listPostings(name, company.name, listed));
+        }
+        const result = joinLists(lists, results);
+        return result.kind === "ok" ? fill(result) : result;
+      }
       case "none":
         return { kind: "error", message: nextStep(company.name, { method, trail }) };
     }
+  }
+
+  // A list gives a title and a link. For the postings worth a look, the job's own page gives the text, the place and
+  // the date, so the filters and the score judge the job on what it says. A job already stored with its text is left.
+  async function fill(result: Extract<SourceResult, { kind: "ok" }>): Promise<SourceResult> {
+    const { worth, readPosting } = deps;
+    if (!worth || !readPosting || result.postings.length === 0) return result;
+    const stored = (p: JobInput) => !!getJob(store, p.vendorKey ?? certainKey(p))?.description;
+    const { postings, report } = await fillPostings(result.postings, {
+      worth, known: stored, read: (url) => readPosting(url, company.robotsOverride),
+    });
+    return { ...result, postings, ...(result.how && { how: { ...result.how, filled: report } }) };
+  }
+
+  // What the read says of the careers page, for the rule that picks the source.
+  function careersState(method: CompanySource["method"], result: SourceResult): CareersState {
+    if (method.kind === "none") return "no_list";
+    if (result.kind === "error") return "failed";
+    return (result.read ?? result.postings.length) === 0 ? "empty" : "listed";
+  }
+
+  // The careers page is the first source. When it cannot be listed or lists nothing, and LinkedIn may be read, the
+  // company's LinkedIn jobs are read in its place and the run says so. `read: 0` keeps the count of what the page
+  // listed true, so the company still shows as a page that gave nothing.
+  async function read(source: CompanySource, window: Window): Promise<SourceResult> {
+    const result = await readCareers(source, window);
+    const state = careersState(source.method, result);
+    if (!deps.readLinkedIn || !chooseSource(state, true).linkedin || !needsFallback(state)) return result;
+    const careers = result.kind === "error" ? result.message : null;
+    const how: ReadHow = result.how ?? { start: "plain", remembered: false, steps: [] };
+    const instead = await deps.readLinkedIn(company.name, window).catch((err): SourceResult => ({ kind: "error", message: err instanceof Error ? err.message : String(err) }));
+    const said = (found: number, error: string | null): ReadHow => ({ ...how, linkedin: { why: state, careers, found, error } });
+    if (instead.kind === "error") return { ...result, how: said(0, instead.message) };
+    if (instead.postings.length === 0) return { ...result, how: said(0, null) };
+    return { kind: "ok", postings: instead.postings, read: 0, warnings: instead.warnings, how: said(instead.postings.length, null) };
   }
 
   return {
@@ -81,7 +186,7 @@ export function followedSource(store: Store, company: Pick<Company, "name" | "ca
     },
     async rediscover() {
       if (discovered) return false;
-      return find(getCompanySource(store, company.name)?.method ?? null);
+      return find(getCompanySource(store, company.name));
     },
   };
 }

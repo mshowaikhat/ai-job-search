@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { candidates, discover, nextStep, siteOf, type DiscoverOptions } from "../server/discover/discover.ts";
+import { boardOfLinks, candidates, discover, nameDoubt, nextStep, siteOf, type DiscoverOptions } from "../server/discover/discover.ts";
+import { nameVerdict } from "../server/discover/name.ts";
 import { CAPTCHA, fakeWeb, html, SHELL, type FakePage } from "./fake_web.ts";
 
 const ORACLE_CX = "https://fa-epph-saasfaprod1.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/jobs";
@@ -40,6 +41,34 @@ describe("discover", () => {
     const payload = `<a href="#" role="button">Apply Today</a><script>self.__next_f.push([1,"{\\"ButtonLink\\":\\"${ORACLE_CX.replace(/\//g, "\\/")}\\"}"])</script>`;
     const { result } = run({ "https://www.roshn.sa/en/careers": { plain: html(payload) } }, "https://www.roshn.sa/en/careers");
     expect((await result).method).toMatchObject({ kind: "reader", vendor: "oracle", url: ORACLE_CX });
+  });
+
+  test("a careers page that lists its jobs as links to one Ashby board is read through that board", async () => {
+    const post = (id: string, text: string) => `<a href="https://jobs.ashbyhq.com/LeanTech/${id}">${text}</a>`;
+    const { counted, result } = run(
+      {
+        "https://www.lean.sa/careers": {
+          plain: html(post("8fbf1c2e-1111-4a2b-9c3d-123456789abc", "IT Support Engineer Riyadh, Saudi Arabia · Full-time")
+            + post("8fbf1c2e-2222-4a2b-9c3d-123456789abc", "Backend Engineer Riyadh, Saudi Arabia · Full-time")
+            + `<a href="/about">About</a>`),
+        },
+      },
+      "https://www.lean.sa/careers",
+    );
+    const d = await result;
+    expect(d.method).toEqual({ kind: "reader", vendor: "ashby", board: "LeanTech", url: "https://jobs.ashbyhq.com/LeanTech" });
+    expect(counted).toEqual(["LeanTech"]);
+  });
+
+  test("a careers page whose board link reads empty stays the list it is", async () => {
+    const post = (id: string) => `<a href="https://jobs.ashbyhq.com/LeanTech/${id}">Engineer</a>`;
+    const { result } = run(
+      { "https://www.lean.sa/careers": { plain: html(post("8fbf1c2e-1111-4a2b-9c3d-123456789abc") + post("8fbf1c2e-2222-4a2b-9c3d-123456789abc")) } },
+      "https://www.lean.sa/careers",
+      {},
+      0,
+    );
+    expect((await result).method).toMatchObject({ kind: "list", url: "https://www.lean.sa/careers" });
   });
 
   test("landing, then Search jobs, then a list: the list URL is the source", async () => {
@@ -175,6 +204,68 @@ describe("discover", () => {
     expect(d.method).toMatchObject({ kind: "reader", vendor: "oracle" });
     expect(d.trail[0]).toMatchObject({ result: "search", url: "Acme careers" });
   });
+
+  describe("a site found by name is checked against the name", () => {
+    const LIST = (title: string) => html(JOBS).replace("<html>", `<html><head><title>${title}</title></head>`);
+    const byName = (name: string, site: Record<string, FakePage>, results: string[]) =>
+      discover({ name }, { runner: fakeWeb(site).runner, maxRung: "plain", search: async () => results });
+
+    test("a site that carries the name is found with no doubt", async () => {
+      const d = await byName("Acme Sample", { "https://careers.acmesample.sa/jobs/": { plain: LIST("Careers | Acme Sample Co.") } }, ["https://careers.acmesample.sa/jobs/"]);
+      expect(d.method).toMatchObject({ kind: "list", url: "https://careers.acmesample.sa/jobs/" });
+      expect(nameDoubt(d.trail)).toBeNull();
+    });
+
+    test("a near name is followed as not sure, with what the site calls itself", async () => {
+      const d = await byName("Acme Sample", { "https://www.acmesamples.com/jobs/": { plain: LIST("Open roles") } }, ["https://www.acmesamples.com/jobs/"]);
+      expect(d.method).toMatchObject({ kind: "list", url: "https://www.acmesamples.com/jobs/" });
+      expect(nameDoubt(d.trail)).toEqual(["Open roles", "acmesamples.com"]);
+    });
+
+    test("an unrelated site is not found, and the next result that carries the name wins", async () => {
+      const unrelated = { "https://www.bloomgarten.de/karriere/jobs/": { plain: LIST("Bloomgarten GmbH – Karriere") } };
+      const d = await byName("Qamar Lighting", unrelated, ["https://www.bloomgarten.de/karriere/jobs/"]);
+      expect(d.method).toEqual({ kind: "none" });
+      expect(d.trail.at(-1)).toMatchObject({ result: "name_unlike", names: ["Bloomgarten GmbH – Karriere", "bloomgarten.de"] });
+      expect(nextStep("Qamar Lighting", d)).toContain("www.bloomgarten.de (it calls itself Bloomgarten GmbH – Karriere, bloomgarten.de), which does not look like Qamar Lighting");
+
+      const second = await byName("Qamar Lighting", { ...unrelated, "https://qamar.sa/careers/jobs/": { plain: LIST("قمر للإضاءة | Qamar Lighting") } },
+        ["https://www.bloomgarten.de/karriere/jobs/", "https://qamar.sa/careers/jobs/"]);
+      expect(second.method).toMatchObject({ kind: "list", url: "https://qamar.sa/careers/jobs/" });
+      expect(nameDoubt(second.trail)).toBeNull();
+    });
+
+    test("initials, a shared word and a name in another script are not sure; only kind-of-company words are no match", () => {
+      const seen = (names: string[], labels: string[]) => ({ names, labels });
+      expect(nameVerdict("Saudi Telecom Company", seen([], ["stc"]))).toBe("unsure");
+      expect(nameVerdict("Acme Sample", seen(["Acme Logistics"], ["acmelogistics"]))).toBe("unsure");
+      expect(nameVerdict("شركة قمر", seen(["Qamar Careers"], ["qamar"]))).toBe("unsure");
+      expect(nameVerdict("Qamar Holding Company", seen(["Sun Holding Company"], ["sunholding"]))).toBe("no");
+      expect(nameVerdict("Zarqa Sunrise Logistics", seen(["Careers | Sunrise Logistics PLC"], ["sunrise"]))).toBe("unsure");
+      expect(nameVerdict("Zarqa Sunrise Logistics", seen(["Careers – Sunstar Logistics"], ["sunstarlogistics"]))).toBe("no");
+      expect(nameVerdict("Qamar", seen(["Careers – Qamar"], []))).toBe("yes");
+    });
+
+    test("the organisation a board names counts, and a link the person gave is never doubted", async () => {
+      const web = fakeWeb({});
+      const count = async () => ({ kind: "ok" as const, count: 3, company: "Acme Sample" });
+      const viaBoard = await discover({ name: "Acme Sample" }, { runner: web.runner, maxRung: "plain", count, search: async () => ["https://apply.workable.com/acme-ksa/"] });
+      expect(viaBoard.method).toMatchObject({ kind: "reader", vendor: "workable" });
+      expect(nameDoubt(viaBoard.trail)).toBeNull();
+      const given = await discover({ url: "https://www.bloomgarten.de/karriere/jobs/" }, { runner: fakeWeb({ "https://www.bloomgarten.de/karriere/jobs/": { plain: LIST("Bloomgarten") } }).runner, maxRung: "plain" });
+      expect(given.method.kind).toBe("list");
+      expect(given.trail.some((s) => s.result.startsWith("name_"))).toBe(false);
+    });
+  });
+
+  test("a search result that is one posting on Ashby or Lever names the company's board, read by its reader", async () => {
+    const found = async (result: string) =>
+      (await discover({ name: "Acme" }, { runner: fakeWeb({}).runner, maxRung: "plain", search: async () => [result], count: async () => ({ kind: "ok", count: 4 }) })).method;
+    expect(await found("https://jobs.ashbyhq.com/Acme/c91018c7-8c82-4c05-83e3-821ae9ade49c"))
+      .toMatchObject({ kind: "reader", vendor: "ashby", board: "Acme" });
+    expect(await found("https://jobs.lever.co/acme/0f3c2a1e-5b6d-4c7e-8f90-1a2b3c4d5e6f/apply"))
+      .toMatchObject({ kind: "reader", vendor: "lever", board: "acme" });
+  });
 });
 
 describe("candidates", () => {
@@ -188,5 +279,17 @@ describe("candidates", () => {
   test("siteOf keeps the registrable name", () => {
     expect([siteOf("careers.saudia.com"), siteOf("www.stcbank.com.sa"), siteOf("career.elm.sa"), siteOf("myzain.sa.zain.com")])
       .toEqual(["saudia.com", "stcbank.com.sa", "elm.sa", "zain.com"]);
+  });
+});
+
+describe("boardOfLinks", () => {
+  test("the board most links go to, at the board's own address", () => {
+    const a = "https://jobs.ashbyhq.com/LeanTech/8fbf1c2e-1111-4a2b-9c3d-123456789abc";
+    expect(boardOfLinks([a, a.replace("1111", "2222"), "https://lean.sa/about"])).toEqual({ kind: "reader", vendor: "ashby", board: "LeanTech", url: "https://jobs.ashbyhq.com/LeanTech" });
+  });
+
+  test("no board when the links are split or mostly the company's own", () => {
+    expect(boardOfLinks(["https://jobs.ashbyhq.com/LeanTech/1", "https://jobs.lever.co/acme/2", "https://x.sa/job/3"])).toBeNull();
+    expect(boardOfLinks(["https://x.sa/job/1", "https://x.sa/job/2"])).toBeNull();
   });
 });

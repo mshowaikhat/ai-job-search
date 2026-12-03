@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { answerDuplicate, answeredPairs, getJob, open, PairRefused, upsertJob } from "../server/db/index.ts";
-import { certainKey, cleanUrl, likelyDuplicates, type CompanyAlias, type DedupJob } from "../server/dedup.ts";
+import { getJob, open, upsertJob } from "../server/db/index.ts";
+import { certainKey, cleanUrl, likelyDuplicates, silentMerges, uncertain, type CompanyAlias, type DedupJob, type MergeJob } from "../server/dedup.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -51,14 +51,84 @@ test("an Arabic and an English posting at Tamara surface as likely, not certain,
 });
 
 test("likely pairs across the fixture: similar titles, aliases, locations and certain keys", () => {
-  // Not paired: Data Analyst vs Data Engineer (titles differ), the two copies
-  // of careers/42 (certain duplicates), Globex (another company), and the
-  // Arabic Riyadh post vs the Jeddah backend role (locations differ).
-  expect(likelyDuplicates(jobs, aliases)).toEqual([
-    ["acme-riyadh_data-analyst", "acme-riyadh_senior-data-analyst"],
-    ["acme-riyadh_data-analyst-li", "acme-riyadh_senior-data-analyst"],
-    ["company-1a2b3c_910233", "tamara_data-analyst"],
+  // Not paired: Data Analyst vs Data Engineer (titles differ), Senior Data Analyst vs Data Analyst (they differ by a
+  // career stage), the two copies of careers/42 (one title: merged silently, never asked), Globex (another company),
+  // and the Arabic Riyadh post vs the Jeddah backend role (locations differ).
+  expect(likelyDuplicates(jobs, aliases)).toEqual([["company-1a2b3c_910233", "tamara_data-analyst"]]);
+});
+
+test("titles that differ by a stage, a place or a number are different jobs, never a question", () => {
+  const at = (title: string, location = "Riyadh") => ({ title, location });
+  expect(uncertain(at("Lead QA Engineer"), at("QA Engineer"))).toBe(false);
+  expect(uncertain(at("Linguist Arabic Najran Region"), at("Linguist Arabic Riyadh Region"))).toBe(false);
+  // A place on one side only may be the same job.
+  expect(uncertain(at("Senior Data Analyst"), at("Senior Data Analyst Riyadh"))).toBe(true);
+  expect(uncertain(at("Software Engineer II"), at("Software Engineer"))).toBe(false);
+  // One title: silentMerges settles it.
+  expect(uncertain(at("Cloud Engineer"), at("cloud engineer", "Riyadh, KSA"))).toBe(false);
+  // A word that may only be noise stays a question.
+  expect(uncertain(at("Cloud Platform Engineer"), at("Cloud Platform Engineer Saudization"))).toBe(true);
+});
+
+const merging = (id: string, over: Partial<MergeJob> = {}): MergeJob => ({
+  id, url: `https://example.com/${encodeURIComponent(id)}`, company: "Tabby", title: "Senior Analyst, Vendor Management",
+  location: "Riyadh, Riyadh, Saudi Arabia", hidden: false, textLength: 0, firstSeen: "2026-12-01T00:00:00Z", ...over,
+});
+
+test("the same title at the same company in a compatible place merges silently into the board's copy", () => {
+  // The owner's example: one Tabby job as two LinkedIn ids and one Pinpoint id, with three spellings of Riyadh.
+  const jobs = [
+    merging("linkedin:4101"),
+    merging("linkedin:4102", { location: "Riyadh, Saudi Arabia" }),
+    merging("pinpoint:tabby/9f1", { location: "Riyadh, KSA", textLength: 900 }),
+    // stc on LinkedIn names Riyadh, its own board only the country: one place.
+    merging("linkedin:5001", { company: "stc", title: "Cloud Engineer" }),
+    merging("successfactors:stc/77", { company: "stc", title: "Cloud Engineer", location: "Saudi Arabia" }),
+  ];
+  expect(silentMerges(jobs, [])).toEqual([
+    { job: "linkedin:4101", into: "pinpoint:tabby/9f1", kind: "identical" },
+    { job: "linkedin:4102", into: "pinpoint:tabby/9f1", kind: "identical" },
+    { job: "linkedin:5001", into: "successfactors:stc/77", kind: "identical" },
   ]);
+  // Answered "different" once: never merged again.
+  expect(silentMerges(jobs.slice(0, 3), [], [["linkedin:4101", "pinpoint:tabby/9f1"]]).map((m) => m.job)).toEqual(["linkedin:4102"]);
+});
+
+test("two ids from one board are two openings; other cities make one job with several places", () => {
+  const boards = [merging("greenhouse:1001"), merging("greenhouse:1002"), merging("pinpoint:tabby/aa11"), merging("pinpoint:tabby/bb22")];
+  // Each board copy finds a partner from the other board; the two openings of one board stay apart.
+  expect(silentMerges(boards, [])).toEqual([
+    { job: "pinpoint:tabby/aa11", into: "greenhouse:1001", kind: "identical" },
+    { job: "pinpoint:tabby/bb22", into: "greenhouse:1002", kind: "identical" },
+  ]);
+  const cities = [
+    merging("linkedin:1", { company: "Datamatics", title: "Platform Engineer", location: "Riyadh, Saudi Arabia" }),
+    merging("linkedin:2", { company: "Datamatics", title: "Platform Engineer", location: "Dammam, Eastern, Saudi Arabia" }),
+    merging("linkedin:3", { company: "Datamatics", title: "Platform Engineer", location: "Jubail, Eastern, Saudi Arabia" }),
+    // A city the filters hide never hides behind one they show.
+    merging("linkedin:4", { company: "Datamatics", title: "Platform Engineer", location: "Jeddah, Saudi Arabia", hidden: true }),
+  ];
+  expect(silentMerges(cities, [])).toEqual([
+    { job: "linkedin:2", into: "linkedin:1", kind: "places" },
+    { job: "linkedin:3", into: "linkedin:1", kind: "places" },
+  ]);
+});
+
+// The owner's Set aside listed one remote job six times, once per country, each from the same board.
+test("one job the filters hide in several countries folds into one, apart from the copies they show", () => {
+  const remote = (id: string, location: string, hidden = true) => merging(`pinpoint:tabby/${id}`, { title: "Risk Analyst", location, hidden });
+  const jobs = [
+    remote("a1", "Portugal, Remote/Portugal"), remote("b2", "Spain, Remote/Spain"), remote("c3", "Belgrade, Remote/Serbia"), remote("d4", "Belgrade, Remote/Serbia"),
+    remote("e5", "Riyadh, Saudi Arabia", false), remote("f6", "Dammam, Saudi Arabia", false),
+  ];
+  expect(silentMerges(jobs, [])).toEqual([
+    { job: "pinpoint:tabby/f6", into: "pinpoint:tabby/e5", kind: "places" },
+    { job: "pinpoint:tabby/b2", into: "pinpoint:tabby/a1", kind: "places" },
+    { job: "pinpoint:tabby/c3", into: "pinpoint:tabby/a1", kind: "places" },
+    { job: "pinpoint:tabby/d4", into: "pinpoint:tabby/a1", kind: "places" },
+  ]);
+  // Two openings of one board in one place stay two jobs, hidden or not.
+  expect(silentMerges([remote("c3", "Belgrade, Remote/Serbia"), remote("d4", "Belgrade, Remote/Serbia")], [])).toEqual([]);
 });
 
 test("an Arabic and an English posting in different cities are not paired", () => {
@@ -66,7 +136,7 @@ test("an Arabic and an English posting in different cities are not paired", () =
   expect(likelyDuplicates([jobs[0]!, ar], aliases)).toEqual([]);
 });
 
-test("an answered pair is recorded and not resurfaced", () => {
+test("an answered pair is not proposed again", () => {
   const store = open(":memory:");
   const en = { source: "lever", url: jobs[0]!.url, company: "Tamara", title: "Data Analyst", location: "Riyadh, Saudi Arabia" };
   const ar = { source: "bayt", url: jobs[1]!.url, company: "تمارا", title: "محلل بيانات", location: "الرياض" };
@@ -75,25 +145,12 @@ test("an answered pair is recorded and not resurfaced", () => {
   expect(pairs).toHaveLength(1);
   const [a, b] = pairs[0]!;
 
-  expect(answerDuplicate(store, [b, a], "different")).toEqual({ answer: "different" });
-  expect(answeredPairs(store)).toEqual([[a, b]]);
-  expect(likelyDuplicates(loaded, aliases, answeredPairs(store))).toEqual([]);
-
-  expect(answerDuplicate(store, [a, b], "different")).toEqual({ answer: "different" });
-  expect(() => answerDuplicate(store, [a, b], "same")).toThrow(PairRefused);
-  expect(answeredPairs(store)).toEqual([[a, b]]);
+  expect(likelyDuplicates(loaded, aliases, [[a, b]])).toEqual([]);
   store.db.close();
 });
 
-test("two IDs from one employer board are two postings, while LinkedIn and URL keys can still pair", () => {
-  const job = (id: string): DedupJob => ({ id, url: `https://example.com/${encodeURIComponent(id)}`, company: "Tabby", title: "Risk Analyst", location: "Remote" });
-  const boards = [job("pinpoint:tabby/aa11"), job("pinpoint:tabby/bb22"), job("greenhouse:1001"), job("greenhouse:1002")];
-  expect(likelyDuplicates(boards, [])).toEqual([
-    ["greenhouse:1001", "pinpoint:tabby/aa11"],
-    ["greenhouse:1001", "pinpoint:tabby/bb22"],
-    ["greenhouse:1002", "pinpoint:tabby/aa11"],
-    ["greenhouse:1002", "pinpoint:tabby/bb22"],
-  ]);
-  const elsewhere = [job("linkedin:1"), job("linkedin:2"), job("url:https://a.sa/1"), job("url:https://a.sa/2")];
-  expect(likelyDuplicates(elsewhere, [])).toHaveLength(6);
+test("two IDs from one employer board are never asked about, while LinkedIn and URL keys can still pair", () => {
+  const job = (id: string, title: string): DedupJob => ({ id, url: `https://example.com/${encodeURIComponent(id)}`, company: "Tabby", title, location: "Remote" });
+  expect(likelyDuplicates([job("pinpoint:tabby/aa11", "Risk Analyst"), job("pinpoint:tabby/bb22", "Risk Analyst KSA")], [])).toEqual([]);
+  expect(likelyDuplicates([job("linkedin:1", "Risk Analyst"), job("linkedin:2", "Risk Analyst KSA")], [])).toEqual([["linkedin:1", "linkedin:2"]]);
 });

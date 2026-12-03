@@ -1,5 +1,6 @@
 // One failing fixture per PR-14 gate rule that ESLint, stylelint or lint_ui enforces, plus a clean run over src/.
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ESLint } from "eslint";
 import stylelint from "stylelint";
@@ -9,7 +10,7 @@ const UI = join(import.meta.dir, "..");
 
 describe("eslint", () => {
   const eslint = new ESLint({ cwd: UI });
-  const messages = async (code: string, file = "src/components/Fixture.tsx") =>
+  const messages = async (code: string, file = "src/ui/Fixture.tsx") =>
     (await eslint.lintText(code, { filePath: join(UI, file) }))[0]!.messages.map((m) => m.message);
 
   const bad: [string, string, RegExp][] = [
@@ -63,7 +64,6 @@ describe("stylelint", () => {
     ["text-align: right", "a { text-align: right; }", "liberty/use-logical-spec"],
     ["hex colour", "a { color: #fff; }", "color-no-hex"],
     ["oklch literal", "a { color: oklch(0.5 0.1 250); }", "function-disallowed-list"],
-    ["primitive token", "a { color: var(--stone-9); }", "declaration-property-value-disallowed-list"],
     ["ease-in", "a { transition: opacity var(--dur-fast) ease-in; }", "declaration-property-value-disallowed-list"],
     ["literal duration", "a { transition-duration: 200ms; }", "declaration-property-value-disallowed-list"],
     ["transition: all", "a { transition: all var(--dur-fast) var(--ease-out); }", "declaration-property-value-disallowed-list"],
@@ -95,7 +95,6 @@ describe("lint_ui", () => {
     ["rounded-tl", `<div className="rounded-tl-lg" />`, "physical-class"],
     ["hex in class", `<div className="bg-[#fff]" />`, "color-literal"],
     ["oklch in style", `<div style={{ color: "oklch(0.5 0.1 250)" }} />`, "color-literal"],
-    ["primitive token", `<div className="bg-(--stone-3)" />`, "color-literal"],
     ["palette class", `<div className="text-gray-500" />`, "palette-class"],
     ["ease-in class", `<div className="transition ease-in" />`, "motion-class"],
     ["transition-all", `<div className="transition-all" />`, "motion-class"],
@@ -103,18 +102,37 @@ describe("lint_ui", () => {
     ["scale-0", `<div className="scale-0" />`, "motion-class"],
     ["font-mono", `<code className="font-mono" />`, "monospace"],
     ["kbd", `<kbd>K</kbd>`, "keycap"],
+    ["unnamed date picker button", `<DatePickerTrigger className="link">{t("x")}</DatePickerTrigger>`, "english-name"],
   ];
   for (const [name, code, rule] of bad) {
     test(`flags ${name}`, () => {
-      expect(lintSource("components/Fixture.tsx", code).map((f) => f.rule)).toContain(rule);
+      expect(lintSource("ui/Fixture.tsx", code).map((f) => f.rule)).toContain(rule);
     });
   }
 
   test("logical and token classes pass", () => {
-    expect(lintSource("components/Fixture.tsx", `<a className="ms-2 pe-4 start-0 border-s rounded-s-md text-start ease-out duration-(--dur-fast) bg-surface text-text-muted" />`)).toEqual([]);
+    expect(lintSource("ui/Fixture.tsx", `<a className="ms-2 pe-4 start-0 border-s rounded-s-md text-start ease-out duration-(--dur-fast) bg-surface text-text-muted" />`)).toEqual([]);
   });
 
   test("src/ is clean", () => {
     expect(lintTree()).toEqual([]);
+  });
+});
+
+// WCAG 1.4.11: where a control's edge is its only cue, the edge is --edge, the token scripts/contrast.ts holds at 3:1.
+// A rest-state rule that lightens a field's border again (to --line or --line-strong) brings back the faint outline.
+describe("control edges", () => {
+  const css = ["ui.css", "sheet.css", "inbox.css", "companies.css"].map((f) => readFileSync(join(UI, "src", "styles", f), "utf8")).join("\n");
+  const rule = (selector: string) => css.match(new RegExp(`\\n\\s*${selector.replace(/\./g, "\\.")} \\{([^}]*)\\}`))?.[1] ?? "";
+
+  for (const selector of [".input", ".select", ".choice-box", ".switch"]) {
+    test(`${selector} is drawn with --edge`, () => {
+      expect(rule(selector)).toMatch(/border: 1px solid var\(--edge\)/);
+    });
+  }
+
+  test("no rest-state field rule lightens the edge", () => {
+    const lighter = [...css.matchAll(/\n\s*([^{}\n]*\.(?:input|select)) \{([^}]*)\}/g)].filter(([, , body]) => /border(?:-color)?:[^;]*var\(--line(?:-strong)?\)/.test(body!));
+    expect(lighter.map(([, selector]) => selector)).toEqual([]);
   });
 });

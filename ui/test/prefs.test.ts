@@ -7,13 +7,12 @@ import { loadPreferences, parsePreferences, type BrowserSettings, type Schedule 
 const LINKEDIN_OFF = {
   enabled: false,
   followedCompanies: true,
-  keywords: [],
   locations: ["Riyadh, Saudi Arabia", "Jeddah, Saudi Arabia", "Dammam, Saudi Arabia"],
 };
 const NO_SCORING_CHOICE = null;
 
 const SCHEDULE_DEFAULT = { cadence: "weekdays", time: "18:00", notify: true } as Schedule;
-const BROWSER_DEFAULT: BrowserSettings = { maxRung: "headless", browseExtension: false };
+const BROWSER_DEFAULT: BrowserSettings = { maxRung: "headless", browseExtension: false, readDespiteRobots: false };
 
 const FIXTURES = join(import.meta.dir, "fixtures", "preferences");
 const dirs: string[] = [];
@@ -32,7 +31,11 @@ test("a valid file parses into typed preferences", () => {
     ok: true,
     prefs: {
       salaryMin: { amount: 180000, currency: "SAR", period: "year" },
-      locations: { allowed: ["Riyadh", "Eastern Province"], remote: false },
+      roles: [],
+      experience: [],
+      locations: { allowed: ["Riyadh", "Eastern Province"] },
+      // The file's older `remote: false` reads as on-site and hybrid.
+      workModes: ["onsite", "hybrid"],
       employmentTypes: ["full_time", "contract"],
       excludeTitleTerms: ["Intern", "متدرب", "Sales Executive"],
       linkedin: LINKEDIN_OFF,
@@ -46,7 +49,30 @@ test("a valid file parses into typed preferences", () => {
 test("a missing file gives the defaults, which filter nothing", () => {
   expect(loadPreferences(join(FIXTURES, "absent.json"))).toEqual({
     ok: true,
-    prefs: { locations: { allowed: [], remote: true }, employmentTypes: [], excludeTitleTerms: [], linkedin: LINKEDIN_OFF, schedule: SCHEDULE_DEFAULT, browser: BROWSER_DEFAULT, scoring: NO_SCORING_CHOICE },
+    prefs: {
+      roles: [], experience: [], locations: { allowed: [] }, workModes: [], employmentTypes: [], excludeTitleTerms: [], linkedin: LINKEDIN_OFF,
+      schedule: SCHEDULE_DEFAULT, browser: BROWSER_DEFAULT, scoring: NO_SCORING_CHOICE,
+    },
+  });
+});
+
+test("roles, career stages, work modes and the new job types parse; an older file's keywords and remote switch migrate", () => {
+  expect(parsePreferences({
+    roles: ["Cloud Engineer", "مهندس سحابة", "Cloud Engineer"], experience: ["intern", "entry"], workModes: ["onsite", "hybrid"],
+    employmentTypes: ["full_time", "internship", "coop"],
+  })).toMatchObject({
+    ok: true,
+    prefs: { roles: ["Cloud Engineer", "مهندس سحابة"], experience: ["intern", "entry"], workModes: ["onsite", "hybrid"], employmentTypes: ["full_time", "internship", "coop"] },
+  });
+  // Written before roles and workModes: LinkedIn's keywords are the roles, and remote true is every mode.
+  expect(parsePreferences({ linkedin: { keywords: ["Data Analyst"] }, locations: { allowed: ["Riyadh"], remote: true } }))
+    .toMatchObject({ ok: true, prefs: { roles: ["Data Analyst"], workModes: ["onsite", "hybrid", "remote"], locations: { allowed: ["Riyadh"] } } });
+  // A file with both keeps its roles and workModes.
+  expect(parsePreferences({ roles: ["SRE"], linkedin: { keywords: ["Data Analyst"] }, locations: { remote: false }, workModes: ["remote"] }))
+    .toMatchObject({ ok: true, prefs: { roles: ["SRE"], workModes: ["remote"] } });
+  expect(parsePreferences({ experience: ["guru"], workModes: ["moon"] })).toEqual({
+    ok: false,
+    errors: ['workModes has "moon"; use onsite, hybrid, remote', 'experience has "guru"; use intern, entry, mid, senior'],
   });
 });
 
@@ -61,7 +87,7 @@ test("bad values give one readable error per problem, and never throw", () => {
     "salaryMin.period must be \"month\" or \"year\"",
     "locations.allowed[1] must be a non-empty string",
     "locations.remote must be true or false",
-    "employmentTypes has \"internship\"",
+    "employmentTypes has \"gig\"",
     "excludeTitleTerms must be a list of strings",
   ];
   for (const field of fields) expect(result.errors.some((e) => e.startsWith(field))).toBe(true);
@@ -90,7 +116,7 @@ test("LinkedIn is off until opted in, and following companies there is on by def
     prefs: { linkedin: { ...LINKEDIN_OFF, enabled: true } },
   });
   expect(parsePreferences({ linkedin: { enabled: true, followedCompanies: false, keywords: ["data analyst"], locations: ["Khobar, Saudi Arabia"] } }))
-    .toMatchObject({ ok: true, prefs: { linkedin: { enabled: true, followedCompanies: false, keywords: ["data analyst"], locations: ["Khobar, Saudi Arabia"] } } });
+    .toMatchObject({ ok: true, prefs: { roles: ["data analyst"], linkedin: { enabled: true, followedCompanies: false, locations: ["Khobar, Saudi Arabia"] } } });
 });
 
 test("bad LinkedIn settings are errors", () => {
@@ -121,7 +147,7 @@ test("bad schedule settings are errors", () => {
   expect(parsePreferences({ schedule: { cadence: "hourly", time: "6pm", notify: "yes", day: "sun" } })).toEqual({
     ok: false,
     errors: [
-      "schedule.day is not a preference (allowed: cadence, time, notify)",
+      "schedule.day is not a preference (allowed: cadence, time, notify, pausedUntil, enabled)",
       'schedule.cadence must be one of weekdays, daily, every_3_days, weekly, got "hourly"',
       'schedule.time must be a 24-hour time such as "18:00", got "6pm"',
       'schedule.notify must be true or false, got "yes"',
@@ -146,11 +172,11 @@ test("the browser stays in the background and the browse extension is off until 
 });
 
 test("bad browser settings are errors", () => {
-  expect(parsePreferences({ browser: "visible" })).toEqual({ ok: false, errors: ["browser must be an object with maxRung and browseExtension"] });
+  expect(parsePreferences({ browser: "visible" })).toEqual({ ok: false, errors: ["browser must be an object with maxRung, browseExtension and readDespiteRobots"] });
   expect(parsePreferences({ browser: { maxRung: "plain", browseExtension: "on", profile: "C:/p" } })).toEqual({
     ok: false,
     errors: [
-      "browser.profile is not a preference (allowed: maxRung, browseExtension)",
+      "browser.profile is not a preference (allowed: maxRung, browseExtension, readDespiteRobots)",
       'browser.maxRung must be "headless" or "visible", got "plain"',
       'browser.browseExtension must be true or false, got "on"',
     ],
@@ -168,7 +194,7 @@ test("the AI for scoring is the user's choice of runtime, model and effort, and 
   expect(parsePreferences({ scoring: { runtime: "gpt", model: "", effort: 3, extra: 1 } })).toEqual({
     ok: false,
     errors: [
-      "scoring.extra is not a preference (allowed: runtime, model, effort)",
+      "scoring.extra is not a preference (allowed: runtime, model, effort, auto, perCheck)",
       'scoring.runtime must be claude or opencode, got "gpt"',
       'scoring.model must be a model name, got ""',
       'scoring.effort must be an effort level such as "high", or null, got 3',
@@ -178,4 +204,14 @@ test("the AI for scoring is the user's choice of runtime, model and effort, and 
     ok: false, errors: ["scoring.model must be a model name, got undefined"],
   });
   expect(parsePreferences({ scoring: "claude" })).toEqual({ ok: false, errors: ["scoring must be an object with runtime, model and effort"] });
+});
+
+test("student is a yes or no the user gave, absent until they answer, and the places keep their order", () => {
+  const prefs = (raw: unknown) => (parsePreferences(raw) as { prefs: { student?: boolean; locations: { allowed: string[] } } }).prefs;
+  expect(prefs({}).student).toBeUndefined();
+  expect(prefs({ student: false }).student).toBe(false);
+  expect(prefs({ student: true }).student).toBe(true);
+  expect(parsePreferences({ student: "yes" })).toEqual({ ok: false, errors: ['student must be true or false, got "yes"'] });
+  // The first place listed is the first choice: the parser keeps the order it was given.
+  expect(prefs({ locations: { allowed: ["Eastern Province", "Riyadh"] } }).locations.allowed).toEqual(["Eastern Province", "Riyadh"]);
 });

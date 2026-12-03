@@ -34,7 +34,7 @@ test("a scheduled run whose fixture source has one new job raises exactly one no
   const first = await scheduledRun(store, [posting(1)]);
   expect(first.sent).toHaveLength(1);
   expect(first.sent[0]).toContain("1 new job passed your filters");
-  expect(first.sent[0]).toContain(`launch="http://localhost:5180/?since=${encodeURIComponent(SINCE)}"`);
+  expect(first.sent[0]).toContain(`launch="http://localhost:5180/?since=${encodeURIComponent(SINCE)}&#38;lang=en"`);
   expect(first.line).toBe("notification: sent (1 new, opens http://localhost:5180)");
 
   // The same posting again merges: nothing new.
@@ -70,11 +70,21 @@ test("with the UI not running, the notification only says how many are new", asy
 test("only stored, unhidden jobs from sources that worked count as new", () => {
   const ok = (n: number, hidden: number): RunReport => ({
     source: "s", window: { days: 2 }, needsAttention: false, rediscovered: false,
-    outcome: "ok", fetched: n, new: n, merged: 0, hidden, likelyPairs: 0, warnings: [],
+    outcome: "ok", fetched: n, new: n, merged: 0, hidden, likelyPairs: 0, silentMerges: 0, warnings: [],
   });
   const error: RunReport = { source: "e", window: { days: 2 }, needsAttention: true, rediscovered: false, outcome: "error", error: "x" };
   expect(newPassed([ok(3, 1), error, ok(2, 2)])).toBe(2);
   expect(decide(0, WEEKDAYS)).toEqual({ kind: "none", why: "nothing new" });
+});
+
+test("the toast speaks the user's language, with Arabic's own counted forms", () => {
+  const ar = (count: number, digest = false) => toastXml({ kind: "notify", count, digest }, "http://localhost:5180/", "ar");
+  expect(ar(1)).toContain("<text>وظيفة جديدة تطابق شروطك</text><text>اختر لعرضها.</text>");
+  expect(ar(2)).toContain("وظيفتان جديدتان تطابقان شروطك");
+  expect(ar(3)).toContain("3 وظائف جديدة تطابق شروطك");
+  expect(ar(11)).toContain("11 وظيفة جديدة تطابق شروطك");
+  expect(ar(4, true)).toContain("هذا الأسبوع: 4 وظائف جديدة تطابق شروطك");
+  expect(toastXml({ kind: "notify", count: 2, digest: false }, null)).toContain("2 new jobs passed your filters");
 });
 
 test("text that reaches the toast XML is escaped", () => {
@@ -84,13 +94,19 @@ test("text that reaches the toast XML is escaped", () => {
 
 test.skipIf(process.platform !== "win32")("the Windows sender passes the XML as data and reports whether Windows kept the notification", async () => {
   const calls: Record<string, string>[] = [];
-  const ps = (out: string, code = 0) => async (_script: string, env: Record<string, string> = {}) => {
+  const scripts: string[] = [];
+  const ps = (out: string, code = 0) => async (script: string, env: Record<string, string> = {}) => {
+    scripts.push(script);
     calls.push(env);
     return { code, stdout: out, stderr: code ? "Exception calling Show" : "" };
   };
   const xml = "<toast/>";
   expect(await windowsToast(ps("1"))(xml)).toEqual({ delivered: true });
-  expect(calls[0]).toMatchObject({ TOAST_APP_ID: "JobSearch.Refresh", TOAST_APP_NAME: "Job search", TOAST_XML: xml });
+  expect(calls[0]).toMatchObject({ TOAST_APP_ID: "JobSearch.Refresh", TOAST_APP_NAME: "AI Job Search", TOAST_XML: xml });
+  // A sender an earlier copy registered as "Job search" is renamed by the next send: the id stays, the display name is
+  // written every time and never only when the key is new.
+  expect(scripts[0]).toMatch(/New-ItemProperty -Path \$key -Name DisplayName -Value \$env:TOAST_APP_NAME [^\n]*-Force/);
+  expect(scripts[0]).not.toMatch(/if \(-not \(Test-Path \$key\)\)/);
   expect(await windowsToast(ps("0"))(xml)).toMatchObject({ delivered: false });
   expect(await windowsToast(ps("", 1))(xml)).toEqual({ delivered: false, reason: "Exception calling Show" });
 });

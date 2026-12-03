@@ -18,3 +18,11 @@ empty paragraphs and list items, rather than hand-written parser examples.
 The CLI regression serves this saved response over loopback and redirects only
 the exact expected guest endpoint to it in a child process. It makes no LinkedIn
 requests and does not regenerate the fixture during tests.
+
+## detail-guest-2026-12.html
+
+A guest `jobPosting` response fetched once by hand on 2026-12-03 with the CLI's own request headers
+(`Accept-Language: en-US`), then edited: the company, its link and logo, the job id and the description are invented,
+and the session tokens are replaced. Everything else is the page as LinkedIn sent it: the top card with the posting
+time and the applicant count, the sign-in modal text, the AI and referral prompts, and the criteria list (seniority,
+employment type, industries). The page states no work mode, which is why `workMode` is null for it.

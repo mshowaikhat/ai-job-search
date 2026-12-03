@@ -55,7 +55,8 @@ async function main(): Promise<void> {
   const { suggestions, notSuggested, candidates } = run;
   for (const s of suggestions.slice(0, top)) console.log(`${s.evidence}\n  ${s.careersUrl ?? "no job board known yet"}`);
   if (suggestions.length > top) console.log(`${suggestions.length - top} more companies qualify; --top ${suggestions.length} lists them all.`);
-  const where = prefs.prefs.locations.remote ? "Saudi Arabia or remote" : "Saudi Arabia";
+  const { workModes } = prefs.prefs;
+  const where = workModes.length === 0 || workModes.includes("remote") ? "Saudi Arabia or remote" : "Saudi Arabia";
   if (notSuggested.length) console.log(`Not suggested, no open posting in ${where} from the last ${MAX_AGE_DAYS} days: ${notSuggested.join(", ")}`);
   if (candidates === 0) fail("No company to judge: every board read failed and neither the jobs DB nor LinkedIn had any.");
 }

@@ -25,7 +25,7 @@ const OUTPUT = {
     {
       id: "greenhouse:tamara:5047640101", title: "Data Analyst", company: "Tamara", location: "Riyadh, Saudi Arabia",
       date: "2026-11-28", url: "https://job-boards.eu.greenhouse.io/tamara/jobs/5047640101", vendor: "greenhouse",
-      job_id: "5047640101", remote: false, employment_type: null,
+      job_id: "5047640101", remote: false, employment_type: null, description: "Build dashboards for the risk team.",
     },
     {
       id: "successfactors:careers.stc.com.sa/stc:857465923", title: "محلل بيانات", company: "stc", location: "Saudi Arabia",
@@ -36,7 +36,7 @@ const OUTPUT = {
   ],
 };
 
-test("search JSON maps to jobs, carrying a certain key from the vendor's job id", () => {
+test("search JSON maps to jobs, carrying a certain key from the vendor's job id, the id detail takes and any posting text", () => {
   const result = parseSearchOutput("ats-search", JSON.stringify(OUTPUT));
   expect(result).toEqual({
     kind: "ok",
@@ -44,10 +44,12 @@ test("search JSON maps to jobs, carrying a certain key from the vendor's job id"
       {
         source: "ats-search", url: OUTPUT.results[0]!.url, title: "Data Analyst", company: "Tamara",
         location: "Riyadh, Saudi Arabia", remote: false, postedAt: "2026-11-28", employmentType: null, vendorKey: "greenhouse:5047640101",
+        portalId: "greenhouse:tamara:5047640101", description: "Build dashboards for the risk team.",
       },
       {
         source: "ats-search", url: OUTPUT.results[1]!.url, title: "محلل بيانات", company: "stc", location: "Saudi Arabia",
         remote: false, postedAt: null, employmentType: "full_time", vendorKey: "successfactors:stc/857465923",
+        portalId: "successfactors:careers.stc.com.sa/stc:857465923", description: null,
       },
     ],
     warnings: ["Foodics: fetch_error (HTTP 503)", "1 result without a title or URL dropped"],
@@ -83,6 +85,7 @@ test("every .agents/skills/*/cli/src/cli.ts is a source named after its skill", 
   }
 });
 
+// Starts a real CLI that hangs, and allows it the 10 s the assertion below allows.
 test("a source that hangs is killed at the timeout and its run recorded as an error", async () => {
   const root = mkdtempSync(join(tmpdir(), "ksa-sources-"));
   try {
@@ -98,4 +101,4 @@ test("a source that hangs is killed at the timeout and its run recorded as an er
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
+}, 20000);

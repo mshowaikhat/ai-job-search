@@ -1,12 +1,16 @@
-// The Settings routes over a made-up user: what they read, what they write into preferences.json, and the update run
-// streamed to open pages. Every model list, schedule and `git pull` here is a fake.
+// The Settings routes over a made-up user: what they read, what they write into preferences.json, and and the
+// check for updates. Every model list and schedule here is a fake, and so is the check, but for the tests that run it
+// for real between git folders made on the spot.
 import { afterEach, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { fakeDeps, fixtureWorkspace, FIXTURE_MODELS } from "../scripts/fixture_workspace.ts";
-import { createApi, type ApiDeps, type LiveEvent, type ModelList, type SettingsView, type UpdateRun } from "../server/api.ts";
+import { createApi, type ApiDeps, type ModelList, type SettingsView, type UpdateCheck } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import { loadPreferences } from "../server/prefs.ts";
-import { alreadyCurrent } from "../server/settings.ts";
+import { checkForUpdate } from "../server/settings.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -32,7 +36,7 @@ test("settings read the scoring choice, schedule, browser and filters, with noth
   expect(body.scoring).toBeNull();
   expect(body.schedule).toEqual({ cadence: "weekdays", time: "18:00", notify: true } as SettingsView["schedule"]);
   expect(body.browser).toBe("headless");
-  expect(body.filters).toEqual({ salaryMin: null, places: [], remote: true, employmentTypes: [], excludeTitleTerms: [] });
+  expect(body.filters).toEqual({ salaryMin: null, places: [], remote: true, workModes: [], employmentTypes: [], excludeTitleTerms: [], roles: [], experience: [], graduatePrograms: null, tamheer: null });
   expect(body.installed).toEqual({ claude: true, opencode: true });
 });
 
@@ -48,7 +52,7 @@ test("a change is merged into preferences.json, keeping what Settings does not s
   const { status, body } = await call<SettingsView>("/settings", "PUT", change);
   expect(status).toBe(200);
   expect(body.scoring).toEqual(change.scoring as SettingsView["scoring"]);
-  expect(body.filters).toEqual({ salaryMin: 15000, places: ["Riyadh", "Jeddah"], remote: true, employmentTypes: ["full_time"], excludeTitleTerms: ["intern"] });
+  expect(body.filters).toEqual({ salaryMin: 15000, places: ["Riyadh", "Jeddah"], remote: true, workModes: [], employmentTypes: ["full_time"], excludeTitleTerms: ["intern"], roles: [], experience: [], graduatePrograms: null, tamheer: null });
   const file = raw();
   expect(file.beginner).toBe(true);
   expect(file.linkedin).toEqual({ enabled: true });
@@ -73,17 +77,78 @@ test("a change that is not a setting, or would not parse, is refused and nothing
   expect(readFileSync(ws.prefs, "utf8")).toBe(before);
 });
 
-test("a new schedule moves the installed task and asks for the next run afresh", async () => {
+test("a schedule change saves at once, Task Scheduler follows in the background, and the last choice wins", async () => {
   const moved: unknown[] = [];
-  const asked: (boolean | undefined)[] = [];
-  const { call, raw } = setup({}, { reschedule: async (_ws, s) => void moved.push(s), nextRun: async (fresh) => (asked.push(fresh), null) });
-  const schedule = { cadence: "daily", time: "07:30", notify: false };
-  expect((await call("/settings", "PUT", { schedule })).status).toBe(200);
-  expect(moved).toEqual([schedule]);
-  expect(asked).toContain(true);
-  expect(raw().schedule).toEqual(schedule);
+  let release = () => {};
+  const { call, raw } = setup({}, {
+    // Task Scheduler is slow: the first change is still being applied when the next two arrive.
+    reschedule: (_ws, s) => new Promise<void>((resolve) => {
+      moved.push(s);
+      release = resolve;
+    }),
+  });
+  const daily = { cadence: "daily", time: "07:30", notify: false, enabled: true };
+  const weekly = { cadence: "weekly", time: "09:00", notify: true, enabled: true };
+  const off = { ...weekly, enabled: false };
+  for (const schedule of [daily, weekly, off]) expect((await call("/settings", "PUT", { schedule })).status).toBe(200);
+  // Every save is in the file before Task Scheduler has answered once; off is a saved choice like any other.
+  expect(raw().schedule).toEqual(off);
+  expect(moved).toEqual([daily]);
+  expect((await call<{ schedule: { saving: boolean } }>("/status")).body.schedule.saving).toBe(true);
+  release();
+  await Bun.sleep(10);
+  // The two changes made while the first applied are applied once, as the file has them now.
+  expect(moved).toEqual([daily, off]);
+  release();
+  await Bun.sleep(10);
+  expect((await call<{ schedule: { saving: boolean } }>("/status")).body.schedule.saving).toBe(false);
   await call("/settings", "PUT", { browser: "visible" });
-  expect(moved).toHaveLength(1);
+  expect(moved).toHaveLength(2);
+});
+
+test("a schedule change made while the task is read back after the last one is still applied", async () => {
+  const moved: unknown[] = [];
+  const reads: (() => void)[] = [];
+  const { call } = setup({}, {
+    reschedule: async (_ws, s) => void moved.push(s),
+    // Reading the task back is slow; the user changes the time again meanwhile.
+    taskState: () => new Promise((resolve) => reads.push(() => resolve({ installed: true, nextRun: null, otherCopies: [] }))),
+  });
+  const first = { cadence: "daily", time: "20:30", notify: true, enabled: true };
+  const second = { ...first, time: "18:00" };
+  await call("/settings", "PUT", { schedule: first });
+  await Bun.sleep(10);
+  expect(moved).toEqual([first]);
+  await call("/settings", "PUT", { schedule: second });
+  for (const read of reads.splice(0)) read();
+  await Bun.sleep(10);
+  expect(moved).toEqual([first, second]);
+  for (const read of reads.splice(0)) read();
+  await Bun.sleep(10);
+  expect((await call<{ schedule: { saving: boolean } }>("/status")).body.schedule.saving).toBe(false);
+});
+
+test("the language chosen in Settings is saved where setup keeps it, for the launcher and the scheduled check", async () => {
+  const { ws, call } = setup();
+  const marker = join(dirname(ws.prefs), "setup.json");
+  const before = JSON.parse(readFileSync(marker, "utf8"));
+  expect((await call<{ saved: boolean }>("/language", "PUT", { lang: "ar" })).body).toEqual({ saved: true });
+  expect(JSON.parse(readFileSync(marker, "utf8"))).toEqual({ ...before, language: "ar" });
+  expect((await call("/language", "PUT", { lang: "fr" })).status).toBe(400);
+  expect((await call("/language", "PUT")).status).toBe(400);
+
+  // Before setup has finished there is no marker to hold it, and none is made.
+  const fresh = setup({ setup: "needed" });
+  expect((await fresh.call<{ saved: boolean }>("/language", "PUT", { lang: "ar" })).body).toEqual({ saved: false });
+  expect(existsSync(join(dirname(fresh.ws.prefs), "setup.json"))).toBe(false);
+});
+
+test("status never waits on Task Scheduler", async () => {
+  const { call } = setup({}, { taskState: () => new Promise(() => {}) });
+  const started = Date.now();
+  const status = await call<{ nextRun: string | null; schedule: { installed: boolean | null } }>("/status");
+  expect(Date.now() - started).toBeLessThan(1000);
+  expect(status.body).toMatchObject({ nextRun: null, schedule: { installed: null } });
 });
 
 test("models are listed live from the runtime's CLI, free ones marked, and a missing runtime says so", async () => {
@@ -96,56 +161,93 @@ test("models are listed live from the runtime's CLI, free ones marked, and a mis
   expect(FIXTURE_MODELS.opencode.filter((m) => m.free).map((m) => m.id)).toEqual(["opencode/beam-free", "opencode/big-pickle"]);
 });
 
-async function updateEvents(app: ReturnType<typeof createApp>, act: () => unknown): Promise<UpdateRun[]> {
-  const controller = new AbortController();
-  const res = await app.request("/api/events", { signal: controller.signal });
-  const reader = res.body!.getReader();
-  const runs: UpdateRun[] = [];
-  const deadline = setTimeout(() => controller.abort(), 3000);
-  void act();
-  let text = "";
-  try {
-    while (!runs.at(-1)?.finished) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      text += new TextDecoder().decode(value);
-      const parts = text.split("\n\n");
-      text = parts.pop()!;
-      for (const p of parts) {
-        const data = p.split("\n").find((l) => l.startsWith("data:"));
-        if (!data) continue;
-        const e = JSON.parse(data.slice(5)) as LiveEvent;
-        if (e.type === "update") runs.push(e.run);
-      }
-    }
-  } catch {}
-  clearTimeout(deadline);
-  controller.abort();
-  return runs;
+test("Check for updates answers with what the check found, and a check that throws is an offline answer", async () => {
+  const newer: UpdateCheck = { state: "newer", behind: 3, tag: "v1.1", title: "Clearer reasons", changes: ["Say why a job was set aside"], localChanges: true };
+  expect((await setup({}, { checkUpdate: async () => newer }).call<UpdateCheck>("/update/check", "POST")).body).toEqual(newer);
+  expect((await setup().call<UpdateCheck>("/update/check", "POST")).body).toEqual({ state: "current" });
+  const broken = setup({}, { checkUpdate: async () => Promise.reject(new Error("spawn git ENOENT")) });
+  expect((await broken.call<UpdateCheck>("/update/check", "POST")).body).toEqual({ state: "unknown", why: "offline" });
+});
+
+test("the app no longer has a way to merge an update itself", async () => {
+  const { call } = setup();
+  expect((await call("/update", "POST")).status).toBe(404);
+  expect((await call("/update")).status).toBe(404);
+});
+
+// A folder as install.ps1 and /setup leave it: a clone that follows its remote, its profile files filled in and
+// marked for git to leave alone. `publish` puts a new version on the remote.
+function installedApp() {
+  const dir = mkdtempSync(join(tmpdir(), "ksa-update-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (cwd: string, ...args: string[]) => {
+    const r = spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true });
+    if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+    return r.stdout;
+  };
+  const scripts = join(import.meta.dir, "..", "scripts");
+  const paths = (JSON.parse(readFileSync(join(scripts, "profile_paths.json"), "utf8")) as { paths: string[] }).paths;
+  const [source, remote, app] = ["source", "remote.git", "app"].map((name) => join(dir, name)) as [string, string, string];
+  const put = (root: string, path: string, text: string) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  };
+  for (const p of paths) put(source, p, "# Template\n\nYour name: [YOUR_NAME]\n\nHow to use it.\n");
+  mkdirSync(join(source, "ui", "scripts"), { recursive: true });
+  for (const f of ["privacy.py", "profile_paths.json"]) copyFileSync(join(scripts, f), join(source, "ui", "scripts", f));
+  git(dir, "init", "-q", "--bare", "-b", "main", "remote.git");
+  git(dir, "init", "-q", "-b", "main", "source");
+  for (const [key, value] of [["user.email", "t@example.com"], ["user.name", "t"], ["core.autocrlf", "false"]] as const) git(source, "config", key, value);
+  const publish = (message: string) => {
+    git(source, "add", ".");
+    git(source, "commit", "-qm", message);
+    git(source, "push", "-q", remote, "main");
+  };
+  publish("template");
+  git(dir, "clone", "-q", "-c", "core.autocrlf=false", remote, "app");
+  const protect = spawnSync(process.platform === "win32" ? "python" : "python3", ["ui/scripts/privacy.py", "protect"], { cwd: app, encoding: "utf8", windowsHide: true });
+  if (protect.status !== 0) throw new Error(`privacy.py protect: ${protect.stderr}`);
+  put(app, "CLAUDE.md", "# Template\n\nYour name: A Made-up Person\n\nHow to use it.\n");
+  return { source, app, put, publish, git };
 }
 
-test("Update runs git pull and streams each line to open pages, then says whether anything changed", async () => {
-  const pulled: string[] = [];
-  const { ws, app, call } = setup({}, {
-    update: async (repo, onLine) => {
-      pulled.push(repo);
-      onLine("Updating 1111111..2222222");
-      onLine("Fast-forward");
-      return 0;
-    },
-  });
-  const runs = await updateEvents(app, () => call<UpdateRun>("/update", "POST"));
-  expect(pulled).toEqual([ws.repo]);
-  expect(runs.map((r) => r.lines.length)).toEqual([0, 1, 2, 2]);
-  expect(runs.at(-1)!.finished).toMatchObject({ ok: true, changed: true });
-  expect((await call<UpdateRun>("/update")).body.lines).toEqual(["Updating 1111111..2222222", "Fast-forward"]);
-});
+test("Check for updates finds a newer version and says how far behind, what changed and whether there are local changes, and changes nothing", async () => {
+  const { source, app, put, publish, git } = installedApp();
+  put(source, "CLAUDE.md", "# Template\n\nYour name: [YOUR_NAME]\n\nHow to use it, said better.\n");
+  put(source, "ui/new_screen.txt", "new\n");
+  publish("feat(inbox): say why a job was set aside");
+  put(source, "ui/other.txt", "more\n");
+  publish("fix(scoring): hold student-only postings below Good");
+  const head = git(app, "rev-parse", "HEAD");
 
-test("an update that fails keeps git's words and is not ok; an up-to-date folder has nothing changed", async () => {
-  const { app, call } = setup({}, { update: async (_r, onLine) => (onLine("fatal: unable to access the remote"), 128) });
-  const runs = await updateEvents(app, () => call("/update", "POST"));
-  expect(runs.at(-1)!.finished).toMatchObject({ ok: false, changed: false });
-  expect(runs.at(-1)!.lines).toEqual(["fatal: unable to access the remote"]);
-  expect(alreadyCurrent(["Already up to date."])).toBe(true);
-  expect(alreadyCurrent(["Fast-forward"])).toBe(false);
-});
+  const found = await checkForUpdate(app);
+  expect(found).toEqual({
+    state: "newer", behind: 2, tag: null, title: "Hold student-only postings below Good",
+    changes: ["Hold student-only postings below Good", "Say why a job was set aside"], localChanges: false,
+  });
+  // Only fetched: no merge, no new file, the person's profile file as they left it.
+  expect(git(app, "rev-parse", "HEAD")).toBe(head);
+  expect(existsSync(join(app, "ui", "new_screen.txt"))).toBe(false);
+  expect(readFileSync(join(app, "CLAUDE.md"), "utf8")).toContain("A Made-up Person");
+}, 60_000);
+
+test("a release tag and its title are what the newer version is called, and a change to a tracked file is a local change", async () => {
+  const { source, app, put, publish, git } = installedApp();
+  put(source, "ui/new_screen.txt", "new\n");
+  publish("feat: a new screen");
+  git(source, "tag", "-a", "v1.1", "-m", "Fewer wrong matches");
+  git(source, "push", "-q", join(dirname(source), "remote.git"), "v1.1");
+  const tracked = join(app, "ui", "scripts", "profile_paths.json");
+  writeFileSync(tracked, readFileSync(tracked, "utf8") + "\n");
+  // The profile files /setup filled in are marked for git to leave alone, so they are never a local change.
+  expect(await checkForUpdate(app)).toMatchObject({ state: "newer", behind: 1, tag: "v1.1", title: "Fewer wrong matches", localChanges: true });
+}, 60_000);
+
+test("a copy that is up to date, and one that follows no branch or cannot reach its remote, say so", async () => {
+  const { app, git } = installedApp();
+  expect(await checkForUpdate(app)).toEqual({ state: "current" });
+  git(app, "remote", "set-url", "origin", join(app, "no-such-remote.git"));
+  expect(await checkForUpdate(app)).toEqual({ state: "unknown", why: "offline" });
+  git(app, "branch", "--unset-upstream");
+  expect(await checkForUpdate(app)).toEqual({ state: "unknown", why: "no_branch" });
+}, 60_000);

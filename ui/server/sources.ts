@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Company } from "./companies.ts";
 import type { JobInput } from "./db/index.ts";
 import { portalKey } from "./dedup.ts";
-import { LINKEDIN, linkedinSource } from "./linkedin.ts";
+import { LINKEDIN, linkedinSource, type Gate } from "./linkedin.ts";
 import { EMPLOYMENT_TYPES, type EmploymentType, type LinkedInSettings } from "./prefs.ts";
 import type { Source, SourceResult } from "./refresh.ts";
 
@@ -46,10 +46,17 @@ function toJob(source: string, r: unknown): JobInput | null {
     location: text(r.location),
     remote: typeof r.remote === "boolean" ? r.remote : null,
     postedAt: date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null,
-    employmentType: EMPLOYMENT_TYPES.includes(type as EmploymentType) ? (type as EmploymentType) : null,
+    employmentType: SOURCE_TYPES.includes(type as EmploymentType) ? (type as EmploymentType) : null,
     vendorKey: vendorKey(url, r),
+    // ats-search's `<vendor>:<board>:<job_id>`, or LinkedIn's job number: what each CLI's `detail` takes.
+    portalId: text(r.id),
+    // Present when the reader's list carries it and the search asked for it (--with-description).
+    description: text(r.description),
   };
 }
+
+// The types a source reports and jobs.employment_type stores; internship and co-op are read from the title instead.
+const SOURCE_TYPES: readonly EmploymentType[] = EMPLOYMENT_TYPES.filter((t) => ["full_time", "part_time", "contract", "freelance"].includes(t));
 
 // Parses `search --format json` output: `{ meta: { companies: [{ company, status, error? }] }, results: [...] }`.
 // A result without a title or a web URL is dropped and named in a warning.
@@ -93,6 +100,7 @@ export const DEFAULT_TIMEOUT_S = 120;
 export async function runSearch(name: string, cli: string, args: string[], root: string, timeoutS: number): Promise<SourceResult> {
   const proc = Bun.spawn([process.execPath, "run", cli, "search", ...args, "--format", "json"], {
     cwd: root,
+    windowsHide: true,
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -109,21 +117,27 @@ export async function runSearch(name: string, cli: string, args: string[], root:
 
 // `-q ""` lists every posting and `--jobage` bounds it to the window. The
 // portal's own default location filter (Saudi Arabia, remote, or no location)
-// stays on.
+// stays on. The posting text comes along where the reader's list carries it.
 function portalSource(name: string, cli: string, root: string, timeoutS: number): Source {
-  return { name, run: ({ days }) => runSearch(name, cli, ["-q", "", "--jobage", String(days)], root, timeoutS) };
+  return { name, run: ({ days }) => runSearch(name, cli, ["-q", "", "--jobage", String(days), "--with-description"], root, timeoutS) };
 }
 
 export interface SourceOptions {
   linkedin: LinkedInSettings;
-  // The followed companies LinkedIn is searched for.
+  // The roles LinkedIn searches for.
+  roles?: readonly string[];
+  // Every followed company: a LinkedIn card of one takes its name.
   followed: readonly Company[];
+  gate?: Gate;
   timeoutS?: number;
 }
 
 // One source per `.agents/skills/<name>/cli/src/cli.ts` under `root`, named
 // after its skill, in name order. linkedin-search is left out unless enabled.
-export function discoverSources(root: string, { linkedin, followed, timeoutS = DEFAULT_TIMEOUT_S }: SourceOptions): Source[] {
+export function discoverSources(
+  root: string,
+  { linkedin, roles = [], followed, gate, timeoutS = DEFAULT_TIMEOUT_S }: SourceOptions,
+): Source[] {
   const skills = join(root, ".agents", "skills");
   if (!existsSync(skills)) return [];
   return readdirSync(skills, { withFileTypes: true })
@@ -133,6 +147,8 @@ export function discoverSources(root: string, { linkedin, followed, timeoutS = D
     .sort()
     .map((name) => {
       const cli = join(skills, name, "cli", "src", "cli.ts");
-      return name === LINKEDIN ? linkedinSource(cli, root, timeoutS, linkedin, followed) : portalSource(name, cli, root, timeoutS);
+      return name === LINKEDIN
+        ? linkedinSource(cli, root, timeoutS, { settings: linkedin, roles, followed, gate })
+        : portalSource(name, cli, root, timeoutS);
     });
 }

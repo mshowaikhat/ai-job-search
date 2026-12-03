@@ -3,8 +3,14 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RUNTIMES, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
-import { BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, type BrowserWindow, type Cadence, type EmploymentType } from "./choices.ts";
-export { BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, type BrowserWindow, type Cadence, type EmploymentType };
+import {
+  BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, isDay, localDay, pausedOn, WORK_MODES, type BrowserWindow, type Cadence,
+  type EmploymentType, type ExperienceLevel, type WorkMode,
+} from "./choices.ts";
+export {
+  BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, isDay, localDay, pausedOn, WORK_MODES, type BrowserWindow, type Cadence,
+  type EmploymentType, type ExperienceLevel, type WorkMode,
+};
 export const PERIODS = ["month", "year"] as const;
 export type Period = (typeof PERIODS)[number];
 
@@ -19,9 +25,7 @@ export interface LinkedInSettings {
   enabled: boolean;
   // Also search LinkedIn for each followed company. Read only while `enabled`.
   followedCompanies: boolean;
-  // Each keyword is searched in each location. With none, each location's newest postings are read.
-  keywords: string[];
-  // LinkedIn place strings.
+  // LinkedIn place strings. Each of the user's roles is searched in each; with no roles, each place's newest postings.
   locations: string[];
 }
 
@@ -38,7 +42,16 @@ export interface Schedule {
   time: TimeOfDay;
   // False is "silent": runs raise no notification. The UI badge still counts new jobs.
   notify: boolean;
+  // A local day, "YYYY-MM-DD": scheduled checks stop until that day and run again from it. Absent when not paused.
+  // A check the user starts runs whatever this says.
+  pausedUntil?: string;
+  // Whether the scheduled task should exist: true installs it, false removes it. Absent in a file written before the
+  // app could install it, where whatever Task Scheduler has stands.
+  enabled?: boolean;
 }
+
+// isDay, localDay and pausedOn live in choices.ts, which the page can import.
+
 
 // How far the blocked-page ladder may climb when a careers page blocks the
 // plain fetch: a browser in the background, or also a window the user can see
@@ -49,6 +62,9 @@ export interface BrowserSettings {
   // The user set up the optional browse extension for AI chats. Nothing reads
   // it to fetch; it records the choice so Settings can show it.
   browseExtension: boolean;
+  // Off until the user turns it on in Settings: read a company's pages even where its robots.txt asks tools to stay
+  // out. The reading then starts at the hidden browser, and a captcha is still never passed (fetch/ladder.ts).
+  readDespiteRobots: boolean;
 }
 
 export interface Preferences {
@@ -56,8 +72,25 @@ export interface Preferences {
   // how the AI talks to them (.claude/rules/beginner-users.md), never the app's screens.
   beginner?: true;
   salaryMin?: Salary;
-  // An empty `allowed` list allows every place; `remote` says whether remote jobs pass.
-  locations: { allowed: string[]; remote: boolean };
+  // The roles the user looks for, in English and Arabic ("Cloud Engineer", "مهندس سحابة"). The one list every source
+  // searches and the title gate tiers against. An older file's linkedin.keywords is read as this list.
+  roles: string[];
+  // The career stages the user looks for. Empty allows every stage.
+  experience: ExperienceLevel[];
+  // Each kind of programme (relevance.ts PROGRAM_KINDS): a company's graduate programme, and HRDF's Tamheer. True keeps
+  // that kind and adds it to the searches, false sets it aside. Absent until the user answers, when it meets the same
+  // rules as every title.
+  graduatePrograms?: boolean;
+  tamheer?: boolean;
+  // Whether the user is still a student, from /setup's "Are you still a student?". True means internships, co-op and
+  // Tamheer that ask for a current student are open to them; false means they are not. Absent until the user answers.
+  student?: boolean;
+  // An empty `allowed` list allows every place. Places apply to on-site and hybrid jobs; a remote job ignores them.
+  // The list is in order of preference, first choice first: the Inbox puts a job in an earlier place above one in a
+  // later place when both fit equally well (inboxOrder).
+  locations: { allowed: string[] };
+  // Empty allows every mode. An older file's locations.remote reads as all three (true) or on-site and hybrid (false).
+  workModes: WorkMode[];
   // Empty allows every type.
   employmentTypes: EmploymentType[];
   excludeTitleTerms: string[];
@@ -73,17 +106,19 @@ export type ParsedPreferences = { ok: true; prefs: Preferences } | { ok: false; 
 export const PREFERENCES_PATH = join(import.meta.dir, "..", "..", "profile", "preferences.json");
 
 const defaults = (): Preferences => ({
-  locations: { allowed: [], remote: true },
+  roles: [],
+  experience: [],
+  locations: { allowed: [] },
+  workModes: [],
   employmentTypes: [],
   excludeTitleTerms: [],
   linkedin: {
     enabled: false,
     followedCompanies: true,
-    keywords: [],
     locations: ["Riyadh, Saudi Arabia", "Jeddah, Saudi Arabia", "Dammam, Saudi Arabia"],
   },
   schedule: { cadence: "weekdays", time: "18:00" as TimeOfDay, notify: true },
-  browser: { maxRung: "headless", browseExtension: false },
+  browser: { maxRung: "headless", browseExtension: false, readDespiteRobots: false },
   scoring: null,
 });
 
@@ -134,7 +169,12 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
   if (!isObject(raw)) return { ok: false, errors: ["preferences must be a JSON object"] };
   const errors: string[] = [];
   const prefs = defaults();
-  rejectUnknown(raw, ["beginner", "salaryMin", "locations", "employmentTypes", "excludeTitleTerms", "linkedin", "schedule", "browser", "scoring"], "", errors);
+  rejectUnknown(
+    raw,
+    ["beginner", "salaryMin", "roles", "experience", "graduatePrograms", "tamheer", "student", "locations", "workModes", "employmentTypes", "excludeTitleTerms", "linkedin", "schedule", "browser", "scoring"],
+    "",
+    errors,
+  );
 
   if (raw.beginner !== undefined) {
     if (raw.beginner === true) prefs.beginner = true;
@@ -146,36 +186,56 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
   }
   if (raw.locations !== undefined) {
     const loc = raw.locations;
-    if (!isObject(loc)) errors.push("locations must be an object with allowed and remote");
+    if (!isObject(loc)) errors.push("locations must be an object with allowed");
     else {
       rejectUnknown(loc, ["allowed", "remote"], "locations.", errors);
       if (loc.allowed !== undefined) prefs.locations.allowed = strings(loc.allowed, "locations.allowed", errors);
+      // The older switch, still read: workModes wins when the file has both.
       if (loc.remote !== undefined) {
-        if (typeof loc.remote === "boolean") prefs.locations.remote = loc.remote;
+        if (typeof loc.remote === "boolean") prefs.workModes = loc.remote ? [...WORK_MODES] : ["onsite", "hybrid"];
         else errors.push(`locations.remote must be true or false, got ${JSON.stringify(loc.remote)}`);
       }
     }
   }
-  if (raw.employmentTypes !== undefined) {
-    for (const type of strings(raw.employmentTypes, "employmentTypes", errors)) {
-      if (EMPLOYMENT_TYPES.includes(type as EmploymentType)) prefs.employmentTypes.push(type as EmploymentType);
-      else errors.push(`employmentTypes has "${type}"; use ${EMPLOYMENT_TYPES.join(", ")}`);
-    }
+  if (raw.workModes !== undefined) prefs.workModes = choices(raw.workModes, "workModes", WORK_MODES, errors);
+  if (raw.employmentTypes !== undefined) prefs.employmentTypes = choices(raw.employmentTypes, "employmentTypes", EMPLOYMENT_TYPES, errors);
+  if (raw.experience !== undefined) prefs.experience = choices(raw.experience, "experience", EXPERIENCE_LEVELS, errors);
+  if (raw.roles !== undefined) prefs.roles = unique(strings(raw.roles, "roles", errors));
+  for (const key of ["graduatePrograms", "tamheer", "student"] as const) {
+    if (raw[key] === undefined) continue;
+    if (typeof raw[key] === "boolean") prefs[key] = raw[key];
+    else errors.push(`${key} must be true or false, got ${JSON.stringify(raw[key])}`);
   }
   if (raw.excludeTitleTerms !== undefined) {
     prefs.excludeTitleTerms = strings(raw.excludeTitleTerms, "excludeTitleTerms", errors);
   }
-  if (raw.linkedin !== undefined) linkedin(raw.linkedin, prefs.linkedin, errors);
+  if (raw.linkedin !== undefined) {
+    const keywords = linkedin(raw.linkedin, prefs.linkedin, errors);
+    if (raw.roles === undefined) prefs.roles = unique(keywords);
+  }
   if (raw.schedule !== undefined) schedule(raw.schedule, prefs.schedule, errors);
   if (raw.browser !== undefined) browser(raw.browser, prefs.browser, errors);
   if (raw.scoring != null) prefs.scoring = scoringChoice(raw.scoring, "scoring.", errors);
   return errors.length ? { ok: false, errors } : { ok: true, prefs };
 }
 
-function linkedin(v: unknown, into: LinkedInSettings, errors: string[]): void {
+// A list drawn from `allowed`, each value once.
+function choices<T extends string>(v: unknown, at: string, allowed: readonly T[], errors: string[]): T[] {
+  const out: T[] = [];
+  for (const item of strings(v, at, errors)) {
+    if (!allowed.includes(item as T)) errors.push(`${at} has "${item}"; use ${allowed.join(", ")}`);
+    else if (!out.includes(item as T)) out.push(item as T);
+  }
+  return out;
+}
+
+const unique = (list: string[]): string[] => [...new Set(list)];
+
+// Returns the older linkedin.keywords, which stand in for `roles` in a file written before roles existed.
+function linkedin(v: unknown, into: LinkedInSettings, errors: string[]): string[] {
   if (!isObject(v)) {
     errors.push("linkedin must be an object with enabled, followedCompanies, keywords and locations");
-    return;
+    return [];
   }
   rejectUnknown(v, ["enabled", "followedCompanies", "keywords", "locations"], "linkedin.", errors);
   for (const key of ["enabled", "followedCompanies"] as const) {
@@ -183,12 +243,12 @@ function linkedin(v: unknown, into: LinkedInSettings, errors: string[]): void {
     if (typeof v[key] === "boolean") into[key] = v[key];
     else errors.push(`linkedin.${key} must be true or false, got ${JSON.stringify(v[key])}`);
   }
-  if (v.keywords !== undefined) into.keywords = strings(v.keywords, "linkedin.keywords", errors);
   if (v.locations !== undefined) {
     const locations = strings(v.locations, "linkedin.locations", errors);
     if (Array.isArray(v.locations) && v.locations.length === 0) errors.push("linkedin.locations must name at least one place");
     else into.locations = locations;
   }
+  return v.keywords === undefined ? [] : strings(v.keywords, "linkedin.keywords", errors);
 }
 
 function schedule(v: unknown, into: Schedule, errors: string[]): void {
@@ -196,7 +256,15 @@ function schedule(v: unknown, into: Schedule, errors: string[]): void {
     errors.push("schedule must be an object with cadence, time and notify");
     return;
   }
-  rejectUnknown(v, ["cadence", "time", "notify"], "schedule.", errors);
+  rejectUnknown(v, ["cadence", "time", "notify", "pausedUntil", "enabled"], "schedule.", errors);
+  if (v.enabled !== undefined) {
+    if (typeof v.enabled === "boolean") into.enabled = v.enabled;
+    else errors.push(`schedule.enabled must be true or false, got ${JSON.stringify(v.enabled)}`);
+  }
+  if (v.pausedUntil !== undefined) {
+    if (isDay(v.pausedUntil)) into.pausedUntil = v.pausedUntil;
+    else errors.push(`schedule.pausedUntil must be a day such as "2026-12-24", got ${JSON.stringify(v.pausedUntil)}`);
+  }
   if (v.cadence !== undefined) {
     if (CADENCES.includes(v.cadence as Cadence)) into.cadence = v.cadence as Cadence;
     else errors.push(`schedule.cadence must be one of ${CADENCES.join(", ")}, got ${JSON.stringify(v.cadence)}`);
@@ -213,17 +281,18 @@ function schedule(v: unknown, into: Schedule, errors: string[]): void {
 
 function browser(v: unknown, into: BrowserSettings, errors: string[]): void {
   if (!isObject(v)) {
-    errors.push("browser must be an object with maxRung and browseExtension");
+    errors.push("browser must be an object with maxRung, browseExtension and readDespiteRobots");
     return;
   }
-  rejectUnknown(v, ["maxRung", "browseExtension"], "browser.", errors);
+  rejectUnknown(v, ["maxRung", "browseExtension", "readDespiteRobots"], "browser.", errors);
   if (v.maxRung !== undefined) {
     if (BROWSER_WINDOWS.includes(v.maxRung as BrowserWindow)) into.maxRung = v.maxRung as BrowserWindow;
     else errors.push(`browser.maxRung must be "headless" or "visible", got ${JSON.stringify(v.maxRung)}`);
   }
-  if (v.browseExtension !== undefined) {
-    if (typeof v.browseExtension === "boolean") into.browseExtension = v.browseExtension;
-    else errors.push(`browser.browseExtension must be true or false, got ${JSON.stringify(v.browseExtension)}`);
+  for (const key of ["browseExtension", "readDespiteRobots"] as const) {
+    if (v[key] === undefined) continue;
+    if (typeof v[key] === "boolean") into[key] = v[key];
+    else errors.push(`browser.${key} must be true or false, got ${JSON.stringify(v[key])}`);
   }
 }
 
@@ -234,16 +303,23 @@ export function scoringChoice(v: unknown, at: string, errors: string[]): Scoring
     errors.push("scoring must be an object with runtime, model and effort");
     return null;
   }
-  rejectUnknown(v, ["runtime", "model", "effort"], at, errors);
+  rejectUnknown(v, ["runtime", "model", "effort", "auto", "perCheck"], at, errors);
   const before = errors.length;
-  const { runtime, model, effort = null } = v;
+  const { runtime, model, effort = null, auto, perCheck } = v;
   if (!RUNTIMES.includes(runtime as Runtime)) errors.push(`${at}runtime must be ${RUNTIMES.join(" or ")}, got ${JSON.stringify(runtime)}`);
   if (typeof model !== "string" || !model.trim()) errors.push(`${at}model must be a model name, got ${JSON.stringify(model)}`);
   if (effort !== null && (typeof effort !== "string" || !effort.trim())) {
     errors.push(`${at}effort must be an effort level such as "high", or null, got ${JSON.stringify(effort)}`);
   }
+  if (auto !== undefined && typeof auto !== "boolean") errors.push(`${at}auto must be true or false, got ${JSON.stringify(auto)}`);
+  if (perCheck !== undefined && !(Number.isInteger(perCheck) && (perCheck as number) > 0)) {
+    errors.push(`${at}perCheck must be a whole number of jobs above 0, got ${JSON.stringify(perCheck)}`);
+  }
   if (errors.length > before) return null;
-  return { runtime: runtime as Runtime, model: (model as string).trim(), effort: effort === null ? null : (effort as string).trim() };
+  return {
+    runtime: runtime as Runtime, model: (model as string).trim(), effort: effort === null ? null : (effort as string).trim(),
+    ...(auto !== undefined && { auto: auto as boolean }), ...(perCheck !== undefined && { perCheck: perCheck as number }),
+  };
 }
 
 // A missing file means no filtering.

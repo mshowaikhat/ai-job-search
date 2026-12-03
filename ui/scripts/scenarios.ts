@@ -1,11 +1,14 @@
-// The made-up users behind each `?scenario=` that shots.ts and impeccable.ts shoot. Every scenario is a real server
-// state, never a switch inside the UI: the page under test is the page a user gets.
-import type { Scenario } from "../src/screens.ts";
+// The made-up users behind the screenshots (scripts/shots.ts). Every scenario is a real server state, never a switch
+// inside the UI: the page under test is the page a user gets.
 import type { Source } from "../server/refresh.ts";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
 import {
   FIXTURE_COMPANY, FIXTURE_SUGGESTIONS, serveFixture, type FixtureApplication, type FixtureJob, type FixtureOptions, type FixtureRule, type FixtureSkip, type FixtureSuggestion, type Said,
 } from "./fixture_workspace.ts";
+import { SHOWCASE } from "./showcase_data.ts";
+
+export const SCENARIOS = ["normal", "empty", "loading", "error", "large"] as const;
+export type Scenario = (typeof SCENARIOS)[number];
 
 const company = (name: string, host: string) => ({ name, careers_url: `https://${host}/careers` });
 
@@ -46,7 +49,7 @@ const LONG = [
 ];
 // Most read well; a long name in each script needs a look or cannot be reached, so long names meet long facts.
 const LONG_HISTORY = Object.fromEntries(
-  LONG.map((c, i): [string, (number | "error")[]] => [c.name, i === 0 ? [9, 0] : i === 1 ? [3, "error"] : i === 8 ? ["error"] : [i + 2, i * 3 + 1]]),
+  LONG.map((c, i): [string, (number | "error")[]] => [c.name, i === 0 ? [9, 0] : i === 1 ? [3, "error"] : i === 8 ? [5, "error"] : [i + 2, i * 3 + 1]]),
 );
 const LONG_SUGGESTIONS: FixtureSuggestion[] = [
   { name: "Kingdom Advanced Manufacturing and Industrial Automation Company", careersUrl: "https://careers.example-mfg.com", open: 128, matches: 37, sector: "automotive", city: "riyadh" },
@@ -122,24 +125,91 @@ What we look for
 - Fluent Arabic and English.`,
 };
 
-const INBOX_NORMAL: FixtureJob[] = [
-  { title: "Senior Data Analyst", company: "Example Co", location: "Riyadh", salary: sar(18_000, 24_000), postedDaysAgo: 0, foundDaysAgo: 0,
+// Two weak matches ("Lower matches") and three the AI scored poor ("Set aside") join the six above, so every group of the
+// Inbox has jobs in it, in both scripts.
+const INBOX_NORMAL_BASE: FixtureJob[] = [
+  { title: "Senior Data Analyst", company: "Example Co", location: "Riyadh", salary: sar(18_000, 24_000), employmentType: "full_time", postedDaysAgo: 0, foundDaysAgo: 0,
     score: fits(86, [said("Matches your SQL and dashboard experience", "يطابق خبرتك في SQL ولوحات المعلومات"), said("In Riyadh, inside your commute", "في الرياض، ضمن مسافة تنقلك")],
       [said("Asks for insurance experience you have not listed", "يطلب خبرة في التأمين لم تذكرها")]), description: POSTING },
-  { title: "محلل بيانات أول", company: "مثال للتقنية", location: "الرياض", postedDaysAgo: 1, foundDaysAgo: 0,
+  { title: "محلل بيانات أول", company: "مثال للتقنية", location: "الرياض", employmentType: "full_time", postedDaysAgo: 1, foundDaysAgo: 0,
     score: fits(78, [said("Uses the SQL and dashboards you work with", "يستخدم SQL ولوحات المعلومات التي تعمل بها"), said("Based in Riyadh", "مقر العمل في الرياض")], [],
       said("A data analysis role close to what you do now.", "دور في تحليل البيانات قريب مما تعمل عليه.")), description: POSTING_AR },
   { title: "Business Intelligence Developer", company: "Riyadh Digital Payments", location: "Riyadh", remote: true, postedDaysAgo: 2, foundDaysAgo: 0,
     score: fits(64, [said("Power BI, which you know, is listed first", "يضع Power BI الذي تعرفه أولًا")], [said("Wants five years; you have four", "يطلب خمس سنوات ولديك أربع")]) },
   { title: "Product Analyst", company: "Sample Health", location: "Jeddah", postedDaysAgo: null, foundDaysAgo: 0 },
-  { title: "Data Engineer", company: "Example Co", location: "Riyadh", salary: sar(20_000), postedDaysAgo: 5, foundDaysAgo: 4, seen: true,
+  { title: "Data Engineer", company: "Example Co", location: "Riyadh", salary: sar(20_000), employmentType: "contract", postedDaysAgo: 5, foundDaysAgo: 4, seen: true,
     score: fits(71, [said("Asks for the Python and SQL you use daily", "يطلب Python وSQL اللذين تستخدمهما يوميًا")], [said("Spark is required and new to you", "يشترط Spark وهو جديد عليك")]) },
   { title: "أخصائي تقارير مالية", company: "مثال للتقنية", location: "الخبر", postedDaysAgo: 6, foundDaysAgo: 5, seen: true,
     score: fits(58, [said("Builds on your financial reporting work", "يبني على خبرتك في التقارير المالية")], [said("An accounting degree is required", "يشترط شهادة في المحاسبة")]) },
   { title: "Marketing Data Specialist", company: "Sample Health", location: "Riyadh", postedDaysAgo: 8, foundDaysAgo: 7,
     score: fits(41, [said("You would build dashboards, as you do now", "ستبني لوحات معلومات كما تفعل الآن")], [said("Mostly campaign work", "معظمه عمل على الحملات"), said("Needs a marketing degree", "يتطلب شهادة في التسويق")]) },
   { title: "Operations Analyst", company: "Riyadh Digital Payments", location: "Dammam", postedDaysAgo: 9, foundDaysAgo: 8, seen: true },
+  { title: "Sales Data Coordinator", company: "Sample Retail Group", location: "Jeddah", postedDaysAgo: 10, foundDaysAgo: 9, seen: true,
+    score: fits(36, [said("Uses spreadsheets and basic SQL", "يستخدم جداول البيانات وSQL الأساسي")], [said("Mostly sales support, not analysis", "معظمه دعم للمبيعات لا تحليل")]) },
+  { title: "مساعد بيانات", company: "مجموعة مثال الطبية", location: "جدة", postedDaysAgo: 11, foundDaysAgo: 9, seen: true,
+    score: fits(33, [said("Some data entry and reporting", "بعض إدخال البيانات وإعداد التقارير")], [said("Entry level, below your experience", "مستوى مبتدئ دون خبرتك")]) },
+  { title: "Data Entry Clerk", company: "Sample Retail Group", location: "Riyadh", postedDaysAgo: 12, foundDaysAgo: 10, seen: true,
+    score: fits(22, [said("Uses spreadsheets, as you do", "يستخدم جداول البيانات كما تفعل")], [said("Typing work with no analysis", "عمل كتابي بلا تحليل"), said("Well below your seniority", "أقل بكثير من مستواك الوظيفي")]) },
+  { title: "محلل بيانات مبتدئ", company: "مثال القابضة", location: "الدمام", postedDaysAgo: 12, foundDaysAgo: 10, seen: true,
+    score: fits(18, [said("Based in Dammam, near you", "مقره في الدمام قريبًا منك")], [said("Junior role, below your seniority", "وظيفة مبتدئة دون مستواك الوظيفي")]) },
+  { title: "Customer Support Agent", company: "Example Logistics", location: "Dammam", postedDaysAgo: 13, foundDaysAgo: 11, seen: true,
+    score: fits(12, [said("A full-time, permanent post", "وظيفة دائمة بدوام كامل")], [said("Not a data role", "ليست وظيفة في البيانات")]) },
 ];
+// Every job has its posting text but Product Analyst's (waiting for it), so unscored jobs can be scored.
+const hasArabic = (text: string) => /[؀-ۿ]/.test(text);
+const INBOX_NORMAL: FixtureJob[] = INBOX_NORMAL_BASE.map((j) =>
+  j.description || j.title === "Product Analyst" ? j : { ...j, description: hasArabic(j.title) ? POSTING_AR : POSTING },
+);
+
+// Three jobs the app sets aside, each for its own reason: a title that is none of the person's roles, one in another
+// field, and a posting for a current student (the person said they are not one).
+const STUDENT_POSTING = `${POSTING}
+
+Who can apply
+- You are currently pursuing a Bachelor's degree at a university in the Kingdom.`;
+export const ASIDE_REASONS: FixtureJob[] = [
+  { title: "Event Planner", company: "Sample Retail Group", location: "Riyadh", postedDaysAgo: 2, foundDaysAgo: 0, description: POSTING },
+  { title: "Registered Nurse", company: "Sample Health", location: "Jeddah", postedDaysAgo: 2, foundDaysAgo: 0, description: POSTING },
+  { title: "Data Analyst", company: "Sample Bank", location: "Riyadh", postedDaysAgo: 2, foundDaysAgo: 0, description: STUDENT_POSTING },
+];
+
+// A new graduate who asked for graduate programs: programs found today beside the usual list, three stating when they
+// close (in two days, in nine, and one that has closed), an ordinary job that closes in five days, and a saved program
+// whose closing date the Tracker shows as Apply by.
+const closesIn = (days: number) => new Date(Date.now() + days * 86_400_000);
+const enDay = (days: number) => closesIn(days).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+const isoDay = (days: number) => closesIn(days).toISOString().slice(0, 10).replace(/-/g, "/");
+const PROGRAM_POSTING = (closing: string) => `About the program
+A two-year graduate development program for new graduates in computer science, information systems and statistics. You rotate through data, cloud and cyber security teams, with a mentor and a training plan.
+
+Who can apply
+- Saudi nationals who graduated in the last two years.
+- A bachelor's degree with a GPA of 3.5 out of 5 or above.
+
+What you will learn
+- Build dashboards and reports for the business teams you rotate through.
+- Write SQL and Python to answer questions from data, with a mentor who reviews your work.
+- Present what you found to managers, in Arabic and English.
+
+${closing}`;
+const PROGRAMS_EXTRA: FixtureJob[] = [
+  { title: "Graduate Development Program 2027", company: "Example Energy Co", location: "Dhahran", postedDaysAgo: 1, foundDaysAgo: 0, employmentType: "full_time",
+    score: fits(78, [said("Rotations in data and cloud, the work you studied", "تنقّل بين فرق البيانات والسحابة، وهو ما درسته")], [said("Asks for a GPA you have not listed", "يطلب معدلًا لم تذكره")]),
+    description: PROGRAM_POSTING(`Closing date: ${enDay(2)}`) },
+  { title: "برنامج تطوير الخريجين", company: "مثال للتقنية", location: "الرياض", postedDaysAgo: 2, foundDaysAgo: 0,
+    description: `${POSTING_AR}
+
+آخر موعد للتقديم: ${isoDay(9)}م` },
+  { title: "Tamheer Program - Data and Analytics", company: "Sample Health", location: "Riyadh", postedDaysAgo: 3, foundDaysAgo: 0, description: PROGRAM_POSTING("Apply through the Tamheer portal.") },
+  { title: "Co-op Training Program (Summer 2027)", company: "Riyadh Digital Payments", location: "Riyadh", postedDaysAgo: 20, foundDaysAgo: 0,
+    description: PROGRAM_POSTING(`Applications close on ${enDay(-3)}`) },
+  { title: "Junior Data Analyst", company: "Sample Retail Group", location: "Riyadh", postedDaysAgo: 4, foundDaysAgo: 0,
+    description: `${POSTING}
+
+Apply by ${enDay(5)}` },
+];
+const PROGRAMS_SAVED: FixtureJob = { title: "Leadership Development Program", company: "Sample Bank", location: "Riyadh", postedDaysAgo: 6, foundDaysAgo: 5, seen: true, savedDaysAgo: 1,
+  description: PROGRAM_POSTING(`Deadline: ${enDay(12)}`) };
 
 // About 480 jobs, a few with very long titles in each script, so the list scrolls far under the bars.
 const LONG_TITLES = [
@@ -158,8 +228,19 @@ const INBOX_LARGE: FixtureJob[] = Array.from({ length: 480 }, (_, i) => ({
   score: i % 5 === 4 ? undefined : fits(40 + ((i * 7) % 55), [said("Asks for the SQL you use daily", "يطلب SQL الذي تستخدمه يوميًا")], []),
 }));
 
-// Applications in every stage but Offer, in both scripts: a draft with a deadline, two waiting past the 30-day nudge
-// (one sent 41 days ago, one interview last heard of 33 days ago), and two that ended.
+// Jobs saved from the Inbox and not yet applied to, the Tracker's "To review": one a strong match with its posting,
+// one in Arabic, one saved before it was scored or its posting read.
+const SAVED: FixtureJob[] = [
+  { title: "Data Analyst, Finance", company: "Sample Bank", location: "Riyadh", salary: sar(17_000, 21_000), employmentType: "full_time", postedDaysAgo: 3, foundDaysAgo: 2, seen: true, savedDaysAgo: 0,
+    score: fits(82, [said("Finance reporting, which you do now", "تقارير مالية كالتي تعدّها الآن"), said("Asks for the SQL and Power BI you use", "يطلب SQL وPower BI اللذين تستخدمهما")],
+      [said("Wants banking experience you have not listed", "يطلب خبرة مصرفية لم تذكرها")]), description: POSTING },
+  { title: "محلل ذكاء الأعمال", company: "مثال القابضة", location: "الرياض", postedDaysAgo: 5, foundDaysAgo: 4, seen: true, savedDaysAgo: 2,
+    score: fits(74, [said("Builds the dashboards you build now", "يبني لوحات المعلومات التي تبنيها الآن")], [said("Asks for telecom experience", "يطلب خبرة في الاتصالات")]), description: POSTING_AR },
+  { title: "Reporting Analyst", company: "Example Logistics", location: "Dammam", postedDaysAgo: 6, foundDaysAgo: 5, seen: true, savedDaysAgo: 4 },
+];
+
+// Applications in every stage, in both scripts: a draft with a deadline, two waiting past the 30-day nudge (one sent
+// 41 days ago, one interview last heard of 33 days ago), an interview with its day set, an offer, and two that ended.
 export const NORMAL_TRACKER: FixtureApplication[] = [
   { company: "Example Co", role: "Senior Data Analyst", status: "drafted", daysAgo: 1, deadlineIn: 6 },
   { company: "مثال للتقنية", role: "محلل بيانات", status: "drafted", daysAgo: 3 },
@@ -168,6 +249,8 @@ export const NORMAL_TRACKER: FixtureApplication[] = [
   { company: "Riyadh Digital Payments", role: "Accountant", status: "applied", daysAgo: 41 },
   { company: "Sample Retail Group", role: "Project Coordinator", status: "interview", daysAgo: 25, noteDaysAgo: 4 },
   { company: "Example Co", role: "Business Analyst", status: "interview", daysAgo: 60, noteDaysAgo: 33 },
+  { company: "Example Logistics", role: "Operations Data Lead", status: "interview", daysAgo: 18, interviewIn: 3 },
+  { company: "Sample Pay", role: "Senior BI Analyst", status: "offer", daysAgo: 45, noteDaysAgo: 2 },
   { company: "Sample Bank", role: "Customer Success Lead", status: "rejected", daysAgo: 50, noteDaysAgo: 30 },
   { company: "مثال القابضة", role: "مهندس بيانات", status: "no_response", daysAgo: 90 },
 ];
@@ -204,13 +287,24 @@ const SKIPS: FixtureSkip[] = [
   passed("Customer Data Specialist", "Sample Health", "Riyadh", ["other"], false),
   passed("Data Entry Clerk", "Sample Retail Group", "Riyadh", ["seniority"], false),
 ];
+// Four Presales jobs removed without a reason, and two still listed: enough for the app to propose setting them aside.
+const PRESALES_REMOVED: FixtureSkip[] = [
+  { ...passed("Presales Engineer", "Sample Health", "Riyadh", ["other"], false), note: "Presales means travel every week" },
+  passed("Presales Consultant", "Example Co", "Riyadh", ["other"], false),
+  passed("Senior Presales Specialist", "Riyadh Digital Payments", "Riyadh", ["other"], false),
+  passed("Presales Solutions Architect", "Sample Retail Group", "Jeddah", ["other"], false),
+];
+const PRESALES_LISTED: FixtureJob[] = [
+  { title: "Presales Data Analyst", company: "Riyadh Digital Payments", location: "Riyadh", employmentType: "full_time", postedDaysAgo: 1, foundDaysAgo: 0, description: POSTING },
+  { title: "Data Analyst, Presales", company: "Sample Health", location: "Jeddah", employmentType: "full_time", postedDaysAgo: 2, foundDaysAgo: 1, description: POSTING },
+];
 // Six skips the AI has not seen: enough for the nudge.
 const UNREVIEWED = SKIPS.slice(0, 6).map((s) => ({ ...s, reviewed: false }));
 // Two to review, two in use (one switched off), one turned down.
 const RULES: FixtureRule[] = [
   { phrase: said("Fewer jobs at Example Co", "وظائف أقل لدى Example Co"), match: { company: ["Example Co"] }, state: "rejected" },
-  { phrase: said("Fewer marketing roles", "وظائف تسويق أقل"), match: { title: ["marketing", "تسويق"] }, state: "approved", enabled: false, strength: "low" },
-  { phrase: said("Fewer senior manager roles", "مناصب إدارية عليا أقل"), match: { title: ["manager", "head of", "مدير"] }, state: "approved", strength: "medium" },
+  { phrase: said("Fewer marketing roles", "وظائف تسويق أقل"), match: { title: ["marketing", "تسويق"] }, state: "approved", enabled: false },
+  { phrase: said("Fewer senior manager roles", "مناصب إدارية عليا أقل"), match: { title: ["manager", "head of", "مدير"] }, state: "approved" },
   { phrase: said("Fewer sales roles", "وظائف مبيعات أقل"), match: { title: ["sales", "مبيعات"] }, state: "proposed" },
   { phrase: said("Fewer roles in Jeddah", "وظائف أقل في جدة"), match: { location: ["Jeddah", "جدة"] }, state: "proposed" },
 ];
@@ -225,11 +319,12 @@ const RULES_LARGE: FixtureRule[] = Array.from({ length: 18 }, (_, i): FixtureRul
   match: [{ title: ["manager", "head of"] }, { location: ["Jeddah", "جدة"] }, { title: ["sales", "analyst"] }][i % 3]!,
   state: i < 6 ? "rejected" : i < 12 ? "approved" : "proposed",
   enabled: i % 4 !== 0,
-  strength: (["low", "medium", "high"] as const)[i % 3],
 }));
 
 export const SCENARIO_FIXTURES: Record<Scenario, FixtureOptions> = {
-  normal: { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: INBOX_NORMAL, scoring: CHOICE, tracker: NORMAL_TRACKER, skips: SKIPS, rules: RULES },
+  // Marked all seen yesterday, so the New group is the four found since ("4 new since yesterday"); the large user never
+  // marked, so theirs is the last check's.
+  normal: { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: [...INBOX_NORMAL, ...SAVED], scoring: CHOICE, tracker: NORMAL_TRACKER, skips: SKIPS, rules: RULES},
   empty: { followed: [] },
   large: { ranHoursAgo: 2, followed: LONG, suggestions: LONG_SUGGESTIONS, history: LONG_HISTORY, inbox: INBOX_LARGE, scoring: CHOICE, tracker: LONG_TRACKER, skips: SKIPS, rules: RULES_LARGE },
   loading: { ranHoursAgo: 2, api: "hang" },
@@ -239,7 +334,7 @@ export const SCENARIO_FIXTURES: Record<Scenario, FixtureOptions> = {
 // The Refresh list under stress (DESIGN: the list is stress-tested): one company, sixty with long names in both
 // scripts, every read failing for a different reason, no network at all, and a second check started from the list
 // while it is open. Each is a real server whose reads answer the way the name says.
-export type RefreshBreak = "one" | "sixty" | "failed" | "offline";
+export type RefreshBreak = "one" | "sixty" | "failed" | "failed-jobs" | "offline";
 const LONG_PARTS = [
   "International Industrial Investment and Development Holding Company",
   "الشركة السعودية المتحدة للخدمات اللوجستية والتخزين المتكامل",
@@ -265,15 +360,20 @@ function refreshBreak(kind: RefreshBreak, hung: Set<() => void>) {
   // Every read fails; a check started again from the list reads the first company forever, so it is caught running.
   let rounds = 0;
   const message = (i: number) => (kind === "offline" ? "fetch failed: getaddrinfo ENOTFOUND jobs.example.com" : FAILURES[i % FAILURES.length]!);
-  // Checked well two hours ago, so the button is at rest and pressing it starts the check.
-  return serveFixture({ ranHoursAgo: 2, followed: NORMAL }, () => {
+  // Checked well two hours ago, so the button is at rest and pressing it starts the check. "failed-jobs" has jobs in
+  // the Inbox from before, which must stay listed when the check fails.
+  return serveFixture({ ranHoursAgo: 2, followed: NORMAL, ...(kind === "failed-jobs" ? { inbox: INBOX_NORMAL } : {}) }, () => {
     rounds++;
     return NORMAL.map((c, i) => ({ name: `company:${c.name}`, run: rounds > 1 && i === 0 ? hang : fail(message(i)) }));
   });
 }
 
-// Settings while a save is under way, after a save failed, while an update runs, and after an update failed.
-const SETTINGS_STATES = { saving: { save: "hang" }, saveFailed: { save: "fail" }, updating: { update: "hang" }, updateFailed: { update: "fail" } } as const;
+// Settings while a save is under way, after a save failed, while the check for updates runs, when it could not reach the
+// remote, and when it finds a newer version (with local changes, and without).
+const SETTINGS_STATES = {
+  saving: { save: "hang" }, saveFailed: { save: "fail" }, updating: { update: "hang" }, updateFailed: { update: "fail" },
+  updateNewer: { update: "newer" }, updateNewerClean: { update: "newerClean" },
+} as const;
 
 // One server per scenario and language (the user scored in the language they read in), plus one whose refresh is
 // still running: one company read, one that never answers.
@@ -298,6 +398,8 @@ export function serveScenarios() {
     saveFailed: serveFixture({ ...settingsBase, ...SETTINGS_STATES.saveFailed }),
     updating: serveFixture({ ...settingsBase, ...SETTINGS_STATES.updating }),
     updateFailed: serveFixture({ ...settingsBase, ...SETTINGS_STATES.updateFailed }),
+    updateNewer: serveFixture({ ...settingsBase, ...SETTINGS_STATES.updateNewer }),
+    updateNewerClean: serveFixture({ ...settingsBase, ...SETTINGS_STATES.updateNewerClean }),
   };
   // "Less of this" before any rule: six skips waiting, the nudge due (in the Inbox beside its jobs), with an AI chosen
   // or not, and an AI that never answers or answers with something that is not rules.
@@ -338,18 +440,19 @@ export function serveScenarios() {
     },
     less,
     translate: (kind: keyof typeof translateKinds, lang: Lang) => translating[`${kind}-${lang}`].base,
-    // The Inbox with the first job found twice, the pair waiting for "Same job?". A fresh server per call, since an
-    // answer changes the list.
-    sameJob(lang: Lang) {
-      const twice: FixtureJob = { title: "Senior Data Analyst", company: "Example Co", location: "Riyadh", postedDaysAgo: 1, foundDaysAgo: 0 };
-      const s = serveFixture({ ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, inbox: [...INBOX_NORMAL, twice], scoring: CHOICE, lang, duplicates: [[0, INBOX_NORMAL.length]] });
-      own.push(s);
-      return s.base;
-    },
-    own(scenario: Scenario) {
-      const s = serveFixture(SCENARIO_FIXTURES[scenario]);
+    own(scenario: Scenario, lang: Lang = "en") {
+      const s = serveFixture({ ...SCENARIO_FIXTURES[scenario], lang });
       own.push(s);
       return s;
+    },
+    // Settings with scheduled checks paused for nine days, and a check that, once started, reads its one company
+    // forever, so a look further back is caught running. A fresh server per call, since Resume and a check change it.
+    paused(lang: Lang) {
+      const s = serveFixture({ ...settingsBase, lang, pausedForDays: 9 }, () => [
+        { name: "company:Example Co", run: () => new Promise((resolve) => hung.add(() => resolve({ kind: "ok", postings: [] }))) },
+      ]);
+      own.push(s);
+      return s.base;
     },
     // The hung read ends first, and its run closes its database before the folders are removed.
     // A check reads its sources one after another, so ending one hung read lets the next one hang: end them until none
@@ -363,6 +466,225 @@ export function serveScenarios() {
       }
       await Bun.sleep(300);
       for (const s of [...Object.values(servers), refreshing, notChosen, scoring, ...Object.values(settings), ...Object.values(lessReady), lessNotChosen, lessHang, lessFail, ...Object.values(translating), ...own]) s.stop();
+    },
+  };
+}
+
+// The servers behind shots.ts: one made-up user per kind, started on demand (a shot that writes, such as Save, gets a
+// fresh one), serving the page built into `dist`. Each kind is a real server state, never a switch inside the UI.
+export const SHOT_KINDS = [
+  "normal", "lastFailed", "lastFailedKinds", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
+  "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed", "settingsUpdateNewer", "settingsUpdateNewerClean", "settingsCost", "asideReasons",
+  "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
+  "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesEmpty", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
+  "companiesNotFound", "companiesFailed", "companiesLarge",
+  "trackerEmpty", "trackerFailed", "programs",
+  // A scoring run that ends once asked to stop; one whose AI program is not signed in; a check that finds three jobs.
+  "scoringStops", "scoringSignedOut", "found",
+  // The believable job search behind the README pictures (scripts/showcase_data.ts).
+  "showcase",
+] as const;
+export type ShotKind = (typeof SHOT_KINDS)[number];
+
+// The Companies screen. Its usual user follows the normal six with LinkedIn on: four read well, one has no list of jobs
+// at its careers link, one was followed since the last look; a search three hours ago suggested four more.
+const WATCHING: FixtureOptions = {
+  ...SCENARIO_FIXTURES.normal,
+  linkedin: true,
+  history: {
+    ...NORMAL_HISTORY.history,
+    "Example Co": [4, { fetched: 6, how: { reader: "greenhouse", start: "plain", remembered: false, steps: [] } }],
+    // A list that fills in with JavaScript, and says it holds more than the ten that were read.
+    "مثال للتقنية": [10, {
+      fetched: 10,
+      how: { start: "plain", remembered: false, steps: [{ rung: "plain", code: "empty" }, { rung: "headless", code: "found" }], pages: 1, claimed: 25, capped: "partial" },
+    }],
+    "Sample Health": [5, 4],
+    "Riyadh Digital Payments": [7, 3],
+  },
+  suggestedHoursAgo: 3,
+};
+// Every way a careers page can fail: one that listed no jobs this time, one with no list of jobs, one read through its
+// ATS that has not answered for two looks (LinkedIn does not search that one by name), and one whose robots.txt keeps
+// the app out.
+const AIRLINE = company("Example Airlines", "careers.example-air.sa");
+const PROBLEMS: FixtureOptions = {
+  ...SCENARIO_FIXTURES.normal,
+  linkedin: true,
+  followed: [...NORMAL, AIRLINE],
+  found: {
+    ...NORMAL_HISTORY.found,
+    "Example Airlines": { kind: "none" },
+    "Riyadh Digital Payments": { kind: "reader", vendor: "workable", board: "riyadh-digital-payments", url: "https://apply.workable.com/riyadh-digital-payments" },
+  },
+  trails: { "Example Airlines": [{ url: AIRLINE.careers_url, depth: 0, result: "robots_disallowed" }] },
+  suggestedHoursAgo: 3,
+};
+// The same, with one company the person allowed to be read although its robots.txt asks apps to stay out, and read so.
+const ROBOTS: FixtureOptions = {
+  ...PROBLEMS,
+  followed: PROBLEMS.followed!.map((c) => ((c as { name: string }).name === "Sample Health" ? { ...(c as object), robots_override: { on_since: "2026-12-02T09:00:00Z" } } : c)),
+  history: {
+    ...PROBLEMS.history,
+    "Sample Health": [{ fetched: 5, how: { start: "headless", remembered: false, steps: [{ rung: "headless", code: "found" }], pages: 1, claimed: null, capped: null, robots: { by: "company", reason: "DISALLOWED for * - do not retry" } } }],
+  },
+};
+// The same as the usual user, with one company whose careers page says it lists no jobs right now.
+const EMPTY_LIST: FixtureOptions = {
+  ...WATCHING,
+  found: { ...WATCHING.found, "Sample Retail Group": { kind: "list", url: "https://careers.sample-retail.example/careers", vendor: null } },
+  history: {
+    ...WATCHING.history,
+    "Sample Retail Group": [{ fetched: 0, how: { start: "plain", remembered: false, steps: [{ rung: "plain", code: "found" }], pages: 1, claimed: null, capped: null, empty: true } }],
+  },
+};
+const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
+  companies: WATCHING,
+  // Never searched for suggestions: the panel offers the search.
+  companiesNew: { ...WATCHING, suggestedHoursAgo: undefined },
+  companiesProblems: PROBLEMS,
+  companiesRobots: ROBOTS,
+  companiesEmpty: EMPTY_LIST,
+  companiesLooking: WATCHING,
+  companiesSearching: { ...WATCHING, suggestedHoursAgo: undefined, suggester: "hang" },
+  companiesSearchFailed: { ...WATCHING, suggester: "fail" },
+  companiesNoneFound: { ...WATCHING, suggestions: [] },
+  companiesFollowing: { ...WATCHING, discoverer: "hang" },
+  companiesNotFound: { ...WATCHING, discoverer: "lost" },
+  companiesFailed: { ...WATCHING, failRoutes: ["/api/companies"] },
+  companiesLarge: { ...SCENARIO_FIXTURES.large, linkedin: true, suggestedHoursAgo: 26 },
+};
+
+// A look under way from the Companies screen: the first two companies have answered, the third never does, and the
+// rest wait their turn (and answer at once when the third is let go, so the look can end).
+function companiesLooking(hung: Set<() => void>): Source[] {
+  return NORMAL.map((c, i): Source => ({
+    name: `company:${c.name}`,
+    run: i === 2 ? () => new Promise((resolve) => hung.add(() => resolve({ kind: "ok", postings: [] }))) : async () => ({ kind: "ok", postings: [] }),
+  }));
+}
+
+// A check under way: the companies answer at once, then a LinkedIn sweep of twelve searches stops after four of them.
+function lookingSources(hung: Set<() => void>): Source[] {
+  const linkedin: Source = {
+    name: "linkedin-search",
+    searches: 12,
+    run: (_window, onSearch) =>
+      new Promise((resolve) => {
+        for (let i = 0; i < 4; i++) onSearch?.();
+        hung.add(() => resolve({ kind: "ok", postings: [] }));
+      }),
+  };
+  const companies = NORMAL.map((c): Source => ({ name: `company:${c.name}`, run: async () => ({ kind: "ok", postings: [] }) }));
+  return [...companies, linkedin];
+}
+
+// Four jobs wait for a score and a scorer that reads two of them and never finishes: a scoring run under way once
+// POST /api/score has been sent.
+const SCORING_INBOX = INBOX_NORMAL.map((j) =>
+  ["Business Intelligence Developer", "Data Engineer", "أخصائي تقارير مالية"].includes(j.title) ? { ...j, score: undefined } : j,
+);
+
+// What one check finds: two jobs for the person and one their preferences leave out.
+const FOUND: Source[] = [{
+  name: "company:Example Co",
+  run: async () => ({
+    kind: "ok",
+    postings: [
+      { source: "company:Example Co", url: "https://jobs.example.com/careers/201", company: "Example Co", title: "Data Analyst, Customer Insights", location: "Riyadh" },
+      { source: "company:Example Co", url: "https://jobs.example.com/careers/202", company: "Example Co", title: "محلل بيانات", location: "الرياض" },
+      { source: "company:Example Co", url: "https://jobs.example.com/careers/203", company: "Example Co", title: "Sales Data Analyst", location: "Riyadh" },
+    ],
+  }),
+}];
+
+// What the made-up person told setup they want, for the Preferences and Settings screens: enough that every group of
+// the Inbox has jobs in it for a reason a preference can change (a remote job, a place outside the list, a junior
+// title, a left-out word) beside the ones only the AI's reading decides. The "normal" user of the Inbox shots has none.
+export const WANTS = {
+  roles: ["Data Analyst", "Business Intelligence Developer", "محلل بيانات"],
+  experience: ["mid", "senior"],
+  workModes: ["onsite", "hybrid"],
+  employmentTypes: ["full_time", "contract"],
+  locations: { allowed: ["Riyadh", "Jeddah"] },
+  salaryMin: { amount: 12_000, currency: "SAR", period: "month" },
+  excludeTitleTerms: ["sales", "مبيعات"],
+};
+const SCHEDULE = { cadence: "weekdays", time: "18:00", notify: true };
+
+// The Preferences and Settings states: the person above, then the same person with one thing different.
+function prefsShots(normal: FixtureOptions): Partial<Record<ShotKind, FixtureOptions>> {
+  const wants: FixtureOptions = { ...normal, prefs: WANTS };
+  return {
+    prefs: wants,
+    // Before any preference, rule or removed job: every choice on, nothing to list.
+    prefsBare: { ...normal, skips: [], rules: [] },
+    prefsLearned: { ...wants, skips: [...SKIPS, ...PRESALES_REMOVED], inbox: [...INBOX_NORMAL, ...PRESALES_LISTED, ...SAVED] },
+    prefsSuggesting: { ...wants, skips: UNREVIEWED, rules: [], proposer: "hang" },
+    prefsSuggestFailed: { ...wants, skips: UNREVIEWED, rules: [], proposer: "fail" },
+    settingsFailed: { ...wants, failRoutes: ["/api/settings"] },
+    settingsSaving: { ...wants, ...SETTINGS_STATES.saving },
+    settingsSaveFailed: { ...wants, ...SETTINGS_STATES.saveFailed },
+    settingsUpdating: { ...wants, ...SETTINGS_STATES.updating },
+    settingsUpdateFailed: { ...wants, ...SETTINGS_STATES.updateFailed },
+    settingsUpdateNewer: { ...wants, ...SETTINGS_STATES.updateNewer },
+    settingsUpdateNewerClean: { ...wants, ...SETTINGS_STATES.updateNewerClean },
+    // The Inbox jobs were scored in a run the AI reported a cost for: the line beside "Score after each look".
+    settingsCost: { ...wants, inbox: INBOX_NORMAL, costUsd: 0.42 },
+    // A title that is none of the person's roles and one in another field: Set aside says why, job by job.
+    asideReasons: { ...wants, prefs: { ...WANTS, student: false }, inbox: [...INBOX_NORMAL, ...ASIDE_REASONS] },
+    settingsNoAi: { ...wants, scoring: undefined },
+    settingsOff: { ...wants, task: "absent", prefs: { ...WANTS, schedule: { ...SCHEDULE, enabled: false } } },
+    settingsPaused: { ...wants, pausedForDays: 9 },
+    // A pause whose day has come: the file still holds it, and the scheduled checks run again.
+    settingsPauseEnded: { ...wants, pausedForDays: -1 },
+    settingsTaskFailing: { ...wants, task: "failing" },
+    // The AI the person chose has since been removed from this computer.
+    settingsNotInstalled: { ...wants, missing: "claude" },
+    settingsOpencode: { ...wants, scoring: { runtime: "opencode", model: "opencode/beam-free", effort: null }, prefs: { ...WANTS, linkedin: { enabled: true }, browser: { maxRung: "visible" } } },
+  };
+}
+
+export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
+  const hung = new Set<() => void>();
+  // The normal user's checks all worked, so the bar says "Last looked 2 hours ago"; "lastFailed" is the one whose last check
+  // had a company that failed (Riyadh Digital Payments), so the bar says it failed.
+  const failing = SCENARIO_FIXTURES.normal;
+  const normal: FixtureOptions = { ...failing, history: { ...NORMAL_HISTORY.history, "Riyadh Digital Payments": [7, 3] } };
+  const options: FixtureOptions =
+    prefsShots(normal)[kind]
+    ?? COMPANY_SHOTS[kind]
+    ?? (kind === "showcase" ? SHOWCASE
+    : kind === "normal" || kind === "looking" ? normal
+    : kind === "lastFailed" ? failing
+    : kind === "lastFailedKinds" ? { ...failing, found: { ...normal.found, "Sample Health": { kind: "none" } }, history: { ...normal.history, "Example Co": [4, { error: "HTTP 503" }], "Sample Health": [5, { error: "no job list found for Sample Health after 3 pages; run /add-ats for Sample Health" }] } }
+    : kind === "firstRun" ? { followed: NORMAL, scoring: CHOICE }
+    : kind === "done" ? { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, scoring: CHOICE }
+    : kind === "noSources" ? SCENARIO_FIXTURES.empty
+    : kind === "loading" ? SCENARIO_FIXTURES.loading
+    : kind === "loadFailed" ? SCENARIO_FIXTURES.error
+    : kind === "large" ? SCENARIO_FIXTURES.large
+    : kind === "inboxFailed" ? { ...normal, failRoutes: ["/api/inbox"] }
+    : kind === "scoring" ? { ...normal, inbox: SCORING_INBOX, scorer: "hang" }
+    : kind === "scoringStops" ? { ...normal, inbox: SCORING_INBOX, scorer: "stops" }
+    : kind === "scoringSignedOut" ? { ...normal, inbox: SCORING_INBOX, scorer: "signedOut" }
+    : kind === "found" ? { ...normal, prefs: WANTS }
+    : kind === "translate" ? { ...normal, translator: TRANSLATED }
+    // Jobs in the Inbox and nothing tracked yet; and a tracker file the app cannot read.
+    : kind === "trackerEmpty" ? { ...normal, inbox: INBOX_NORMAL, tracker: undefined }
+    : kind === "trackerFailed" ? { ...normal, failRoutes: ["/api/tracker"] }
+    : kind === "programs" ? { ...normal, inbox: [...PROGRAMS_EXTRA, ...(normal.inbox ?? []), PROGRAMS_SAVED], prefs: { graduatePrograms: true, tamheer: true } }
+    : { ...normal, setup: "needed" });
+  const sources = kind === "looking" ? () => lookingSources(hung) : kind === "companiesLooking" ? () => companiesLooking(hung) : kind === "found" ? () => FOUND : undefined;
+  const server = serveFixture({ ...options, lang, dist }, sources);
+  return {
+    base: server.base,
+    // A source that never answers ends first, so its run closes its database before the folders are removed.
+    async stop() {
+      for (const end of hung) end();
+      hung.clear();
+      await Bun.sleep(150);
+      server.stop();
     },
   };
 }

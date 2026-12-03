@@ -4,17 +4,19 @@
 // user switched on a robots override for the company, and a captcha ends the
 // climb with the URL handed back to the user.
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { judgePage, type BlockReason, type Page } from "./detect.ts";
 
 export type Rung = "plain" | "headless" | "visible";
 
-// A followed company's robots override: when it was switched on, and the URL
-// prefixes it covers (its careers_url first). Parsed in companies.ts.
-export type RobotsOverride = { since: string; covers: readonly string[] };
+// The user's allowance to read pages whose robots.txt asks tools to stay out. A followed company's own (parsed in
+// companies.ts): when it was switched on, and the URL prefixes it covers (its careers_url first). The Settings switch
+// covers "all" pages and has no date. Either way a captcha is still never passed.
+export type RobotsOverride = { since?: string; covers: readonly string[] | "all" };
 
 // Set on a browser rung's outcome when robots.txt disallowed the page and the override let the rung open it.
-export type RobotsOverridden = { reason: string; since: string };
+export type RobotsOverridden = { reason: string; since?: string };
 
 type Overridable = { robotsOverridden?: RobotsOverridden };
 
@@ -30,6 +32,8 @@ export type Proc = { code: number; stdout: string; stderr: string };
 export interface Runner {
   exec(cmd: string[], timeoutMs: number): Promise<Proc>;
   http(url: string, init: { headers: Record<string, string>; timeoutMs: number }): Promise<Page>;
+  // The agent-browser daemon the session's pid file names now, or null when there is none.
+  daemonPid(session: string): number | null;
 }
 
 export type RobotsVerdict = { kind: "allowed" } | { kind: "disallowed"; reason: string } | { kind: "error"; message: string };
@@ -53,6 +57,9 @@ const PLAIN_TIMEOUT_MS = 20_000;
 const BROWSER_TIMEOUT_MS = 60_000;
 // Careers pages are mostly SPAs; this is how long a rendered page gets to fill in.
 const SETTLE_MS = 4_000;
+// A daemon ends itself and its browser after this long without a command, so a run killed mid-page leaves nothing
+// running past it. Longer than BROWSER_TIMEOUT_MS, though a command in flight never counts as idle.
+const IDLE_TIMEOUT = "2m";
 const ROBOTS_SCRIPT = join(import.meta.dir, "..", "..", "..", "tools", "robots_check.py");
 const PYTHON = process.platform === "win32" ? "python" : "python3";
 const TERMINAL: ReadonlySet<Outcome["kind"]> = new Set(["ok", "captcha", "robots_disallowed"]);
@@ -87,10 +94,40 @@ function parseAgentJson(proc: Proc): AgentData {
   return out.data ?? {};
 }
 
-async function browse(url: string, { runner, sessionPrefix }: RungContext, launchFlags: string[]): Promise<Page> {
+// Ends a daemon and the browser under it, and only while the pid still names an agent-browser process, so a pid the
+// system has given to another program is left alone.
+const endDaemon = (pid: number) => ["taskkill", "/F", "/T", "/FI", "IMAGENAME eq agent-browser*", "/PID", String(pid)];
+
+// One browser at a time per thing a browser cannot share. The visible rung's persistent profile is one Chrome user
+// directory: a second window on it is handed to the first Chrome process, and agent-browser then finds no page of its
+// own ("No active page", or a browser that restarted). A session name is one daemon, and a finished page ends it, so a
+// second page of the same host read meanwhile loses its browser the same way. Pages on other hosts run side by side.
+const queues = new Map<string, Promise<unknown>>();
+function exclusive<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const run = (queues.get(key) ?? Promise.resolve()).then(work, work);
+  const tail = run.catch(() => {});
+  queues.set(key, tail);
+  void tail.then(() => queues.get(key) === tail && queues.delete(key));
+  return run;
+}
+
+function browse(url: string, ctx: RungContext, launchFlags: string[]): Promise<Page> {
+  const profile = launchFlags.includes("--profile") ? launchFlags[launchFlags.indexOf("--profile") + 1] : undefined;
+  return exclusive(profile ? `profile:${profile}` : `session:${sessionName(url, ctx.sessionPrefix)}`, () => browseNow(url, ctx, launchFlags));
+}
+
+async function browseNow(url: string, { runner, sessionPrefix }: RungContext, launchFlags: string[]): Promise<Page> {
   const session = sessionName(url, sessionPrefix);
-  const ab = async (...args: string[]) =>
-    parseAgentJson(await runner.exec(["agent-browser", "--session", session, "--json", ...args], BROWSER_TIMEOUT_MS));
+  // Every daemon this page started. When a command cannot reach the session's daemon, agent-browser launches a new
+  // daemon and browser and forgets the old pair. `close` reaches only the newest, and when it cannot connect it
+  // reports closed and forgets that one too.
+  const daemons = new Set<number>();
+  const ab = async (...args: string[]) => {
+    const proc = await runner.exec(["agent-browser", "--session", session, "--json", "--idle-timeout", IDLE_TIMEOUT, ...args], BROWSER_TIMEOUT_MS);
+    const pid = runner.daemonPid(session);
+    if (pid !== null) daemons.add(pid);
+    return parseAgentJson(proc);
+  };
   // agent-browser quietly relaunches a browser that died, and a relaunch on a persistent
   // profile restores the last saved tabs, which can be the previous site's page.
   const abSameBrowser = async (...args: string[]) => {
@@ -108,6 +145,7 @@ async function browse(url: string, { runner, sessionPrefix }: RungContext, launc
     return { status: page.status, finalUrl: page.url, html: page.html };
   } finally {
     await runner.exec(["agent-browser", "--session", session, "close"], BROWSER_TIMEOUT_MS);
+    for (const pid of daemons) await runner.exec(endDaemon(pid), BROWSER_TIMEOUT_MS);
   }
 }
 
@@ -143,6 +181,7 @@ export async function checkRobots(url: string, runner: Runner): Promise<RobotsVe
 // A prefix covers the URL itself and what lies under it: careers_url
 // https://x.io/acme covers https://x.io/acme/jobs/1, not https://x.io/acmecorp.
 function overrideCovers(override: RobotsOverride, url: string): boolean {
+  if (override.covers === "all") return true;
   const href = new URL(url).href;
   return override.covers.some((raw) => {
     const prefix = new URL(raw).href;
@@ -156,6 +195,13 @@ export function robotsOnce(url: string, runner: Runner): () => Promise<RobotsVer
   return () => (verdict ??= checkRobots(url, runner));
 }
 
+// Whether the person's allowance applies to this page: its robots.txt asks tools to stay out and the override covers
+// it. The read then starts at the hidden browser, the rung a person's own browser stands for, not at the plain request.
+export async function allowedDespiteRobots(url: string, ctx: Pick<RungContext, "robots" | "robotsOverride">): Promise<boolean> {
+  const override = ctx.robotsOverride;
+  return !!override && overrideCovers(override, url) && (await ctx.robots()).kind === "disallowed";
+}
+
 export async function attempt(rung: Rung, url: string, ctx: RungContext): Promise<Outcome> {
   const entry = RUNGS.find((r) => r.rung === rung)!;
   let overridden: RobotsOverridden | undefined;
@@ -164,7 +210,7 @@ export async function attempt(rung: Rung, url: string, ctx: RungContext): Promis
     if (robots.kind === "disallowed") {
       const override = ctx.robotsOverride;
       if (!override || !overrideCovers(override, url)) return { kind: "robots_disallowed", url, reason: robots.reason };
-      overridden = { reason: robots.reason, since: override.since };
+      overridden = { reason: robots.reason, ...(override.since && { since: override.since }) };
     }
     if (robots.kind === "error") return { kind: "error", rung, message: robots.message };
   }
@@ -219,13 +265,16 @@ function resolveExecutable(name: string): string {
 }
 
 const executables = new Map<string, string>();
+// Where agent-browser keeps each session's <session>.pid on Windows. Elsewhere daemonPid reports none, and the idle
+// timeout alone ends a daemon `close` missed.
+const SESSION_DIR = process.env.AGENT_BROWSER_SOCKET_DIR ?? join(homedir(), ".agent-browser");
 
 export const systemRunner: Runner = {
   async exec([name = "", ...args], timeoutMs) {
     try {
       const exe = executables.get(name) ?? resolveExecutable(name);
       executables.set(name, exe);
-      const proc = Bun.spawn([exe, ...args], { stdout: "pipe", stderr: "pipe", timeout: timeoutMs });
+      const proc = Bun.spawn([exe, ...args], { stdout: "pipe", stderr: "pipe", timeout: timeoutMs, windowsHide: true });
       const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
       return { code, stdout, stderr };
     } catch (e) {
@@ -235,5 +284,14 @@ export const systemRunner: Runner = {
   async http(url, { headers, timeoutMs }) {
     const res = await fetch(url, { headers, redirect: "follow", signal: AbortSignal.timeout(timeoutMs) });
     return { status: res.status, finalUrl: res.url, html: await res.text() };
+  },
+  daemonPid(session) {
+    if (process.platform !== "win32") return null;
+    try {
+      const pid = Number(readFileSync(join(SESSION_DIR, `${session}.pid`), "utf8").trim());
+      return Number.isInteger(pid) && pid > 0 ? pid : null;
+    } catch {
+      return null;
+    }
   },
 };

@@ -16,6 +16,10 @@ test("health route answers", async () => {
   expect(await (await app.request("/api/health")).json()).toEqual({ ok: true });
 });
 
+test("health names the copy that is serving, so another copy's launcher can tell them apart", async () => {
+  expect(await (await createApp({ distDir: dist, copy: "C:/jobs/one" }).request("/api/health")).json()).toEqual({ ok: true, copy: "C:/jobs/one" });
+});
+
 test("assets are served as files", async () => {
   expect(await (await app.request("/assets/app.js")).text()).toBe("console.log(1)");
 });

@@ -1,18 +1,71 @@
 # Changelog
 
-**This file is frozen at 1.7.4.** Later releases are published weekly and documented in
-[GitHub Releases](https://github.com/ai-job-search-dev/ai-job-search/releases), with notes
-generated from the titles of the PRs each release contains. Don't add entries here.
+This is the changelog of AI Job Search, Saudi edition. Its own releases come first, newest on top, and
+are tagged `ksa-v<version>`. Below them are the entries of the original
+[AI Job Search](https://github.com/ai-job-search-dev/ai-job-search) by Mads Lorentzen, which this edition
+is built on. They stop at 1.7.4, the version this edition started from, and the original now documents
+its releases on its own [GitHub Releases](https://github.com/ai-job-search-dev/ai-job-search/releases)
+page. They are kept as they were written and describe the original, not this edition.
 
-The entries below follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
+The entries follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-Releases are weekly checkpoints of `master` that passed CI. If you maintain a personalized
-fork, prefer updating to a tagged release over pulling raw `master` (see
-[SETUP.md, section 8](SETUP.md#8-pulling-upstream-updates-into-your-fork)). The
-`framework_version` markers on methodology files tell you which of your customized
-files a release touched; `python3 tools/check_upstream_updates.py` lists them with
-per-file diff commands.
+To update, use "Update the app" in the app's Settings, or see
+[SETUP.md, section 8](SETUP.md#8-updates-and-keeping-your-data-private). The `framework_version` markers
+on methodology files tell you which of your customized files a release touched, and
+`python3 tools/check_upstream_updates.py` lists them with per-file diff commands.
+
+## [Unreleased]
+
+### Changed
+
+- **The README and SETUP.md describe this edition.** They are no longer the original's text in its
+  author's voice. The README says what the edition is and credits the original project and its author
+  under the MIT license. SETUP.md follows the Windows install and the clone from this repo. The README
+  also now says where the LinkedIn reader comes from, why it ships here and what the risk is.
+- **Prose says "Saudi edition"** where it said "KSA edition".
+- **SECURITY.md, CONTRIBUTING.md and the issue templates** name this repository, say where to report a
+  bug in this edition and where to report one in the original, and say what the app does with your data.
+
+### Fixed
+
+- **CI runs the Python tests with pytest.** Three test files are written for pytest, so the unittest
+  runner failed to import them and every Python test job was red on master.
+
+### Removed
+
+- **The weekly release workflow** (`.github/workflows/release.yml`), which only ever ran on the original
+  repository and was skipped here, and the original author's funding links (`.github/FUNDING.yml`).
+
+## [v1] - Saudi edition
+
+This edition's first release, tag `ksa-v1.0.0`, on top of the original's 1.7.4. The original's entries below are unchanged.
+
+### Added
+
+- **A desktop app in English and Arabic** (`ui/`) - an Inbox of new jobs from the companies you follow,
+  with the posting date on every row, the AI's score as a band word and its reasons in the job's detail,
+  Save and Not for me, and Translate for postings in the other language;
+  a Tracker board for applications that reads and writes the tracker CSV; Companies with each company's
+  health and suggested Saudi employers; "Less of this" rules the AI proposes from the jobs you pass on;
+  and Settings for language, text size, the schedule and which AI scores jobs. Arabic pages are right to
+  left with Latin digits and Gregorian dates.
+- **Company job sites read directly** (`.agents/skills/ats-search`) - Greenhouse, Workable,
+  SmartRecruiters, Pinpoint, SuccessFactors and Oracle readers, a plain fetch first and a headless
+  browser when a site needs one, and LinkedIn as an opt-in source.
+- **Scheduled checks with one notification** (`ui/server/schedule.ts`, `ui/server/notify.ts`) - a
+  Windows scheduled task, weekdays at 18:00 by default, raises one notification only when something new
+  passed your filters; it can be paused until a day and removed with `bun run schedule remove`.
+- **One-script install on Windows** (`install.ps1`) - installs Git, Python (through uv), Bun and
+  agent-browser with winget for the current user, clones the repo, adds a desktop shortcut and opens
+  the app, in about a minute and a half on a clean PC; a second run changes nothing.
+- **Scoring with Claude Code or OpenCode** - Setup asks which runtime, model and effort score jobs and
+  picks nothing for you; OpenCode reads the same commands through `opencode.json`.
+
+### Changed
+
+- **Personal data stays out of commits** (`ui/scripts/privacy.py`) - profile files are kept local and a
+  pre-commit scan refuses the tracker, the job database and the user's own name.
 
 ## [1.7.4]
 

@@ -129,8 +129,10 @@ test("a filtered-out job is stored, hidden by the filters it failed, with its la
   expect(await refreshSource(store, source, prefs)).toMatchObject({ new: 2, hidden: 1 });
   const [hidden, shown] = ["greenhouse:1001", "greenhouse:1002"];
   expect(getJob(store, hidden)).not.toBeNull();
-  expect(getFilterResult(store, hidden)).toEqual({ failed: ["location", "title_terms"], labels: ["employment_type_not_stated"] });
-  expect(getFilterResult(store, shown)).toEqual({ failed: [], labels: [] });
+  // "Intern" in the title makes it an internship, which full time only leaves out; remote off picks on-site and
+  // hybrid, which neither posting states.
+  expect(getFilterResult(store, hidden)).toEqual({ failed: ["employment_type", "location", "title_terms"], labels: ["work_mode_not_stated"] });
+  expect(getFilterResult(store, shown)).toEqual({ failed: [], labels: ["work_mode_not_stated"] });
 });
 
 test("an Arabic and an English posting of one company, via an alias, come out as a likely pair", async () => {

@@ -2,11 +2,11 @@
 // No AI: hard filters and dedup are code, and a broken source is flagged
 // rather than failing silently.
 import {
-  addLikelyPairs, answeredPairs, companyAliases, dedupJobs, finishRun, getJob, setFilterResult, sourceRuns, startRun, upsertJob,
-  type JobInput, type RunCounts, type SourceRun, type Store,
+  addLikelyPairs, answeredPairs, companyAliases, dedupJobs, differentPairs, evaluateJobs, finishRun, getFilterResult, inboxJobs, mergeCopies,
+  sourceRuns, startRun, syncVerdicts, upsertJob, type JobInput, type RunCounts, type SourceRun, type Store,
 } from "./db/index.ts";
 import { likelyDuplicates } from "./dedup.ts";
-import { applyFilters } from "./filters.ts";
+import type { ReadHow } from "./fetch/read.ts";
 import type { Preferences } from "./prefs.ts";
 
 // How far back a source is asked to look.
@@ -15,12 +15,19 @@ export interface Window {
 }
 
 // `warnings` name parts of the source that failed while the rest worked,
-// such as one company's board.
-export type SourceResult = { kind: "ok"; postings: JobInput[]; warnings?: string[] } | { kind: "error"; message: string };
+// such as one company's board. `read` counts every posting the source read when it stored only some of them; left
+// out, it is the postings' count. `how` says how the source was read and why, for the run's record.
+export type SourceResult =
+  | { kind: "ok"; postings: JobInput[]; warnings?: string[]; read?: number; how?: ReadHow }
+  | { kind: "error"; message: string; how?: ReadHow };
 
 export interface Source {
   name: string;
-  run(window: Window): Promise<SourceResult>;
+  // How many searches one run makes (LinkedIn: one per role and place, and per company by name); 1 when left out.
+  // A getter may answer later than the plan does: it is read again as the run starts, after the sources before it ran.
+  readonly searches?: number;
+  // `onSearch` hears each search the run finishes, so a check's progress moves while one source runs long.
+  run(window: Window, onSearch?: () => void): Promise<SourceResult>;
   // Looks for the source again after a run that needs attention. True when it
   // found a different way to read it, and the run is then tried once more.
   rediscover?(): Promise<boolean>;
@@ -54,56 +61,68 @@ export function needsAttention(runs: readonly SourceRun[]): boolean {
   const last = finished.at(-1);
   if (!last) return false;
   if (last.outcome === "error") return true;
+  // A careers page that says it lists no jobs is an empty list, not a source gone wrong: looking for it again would
+  // crawl the site for nothing.
+  if (last.how?.empty) return false;
   const previous = finished.slice(0, -1).findLast(isOk);
+  // A read that took LinkedIn in the careers page's place is a careers page that gave nothing.
+  if (isOk(last) && last.how?.linkedin) return true;
   return isOk(last) && last.fetched === 0 && previous !== undefined && previous.fetched > 0;
 }
 
-// `likelyPairs` counts the pairs this run queued for the user.
-type Outcome = ({ outcome: "ok"; likelyPairs: number; warnings: string[] } & RunCounts) | { outcome: "error"; error: string };
+// `likelyPairs` counts the pairs this run queued for the user; `silentMerges` the jobs it merged without asking.
+type Outcome =
+  | ({ outcome: "ok"; likelyPairs: number; silentMerges: number; warnings: string[]; how?: ReadHow } & RunCounts)
+  | { outcome: "error"; error: string; how?: ReadHow };
 export type RunReport = { source: string; window: Window; needsAttention: boolean; rediscovered: boolean } & Outcome;
 
-function storePostings(store: Store, postings: readonly JobInput[], prefs: Preferences): RunCounts & { likelyPairs: number } {
+// Stores a source's postings, judges the new ones, merges the copies no one needs to be asked about, and queues the
+// pairs that stay uncertain. `fetched` counts what the source read, before it left out postings the gate sets aside.
+function storePostings(store: Store, postings: readonly JobInput[], fetched: number, prefs: Preferences): RunCounts & { likelyPairs: number; silentMerges: number } {
+  // A Settings change since the last run applies to the stored jobs first.
+  syncVerdicts(store, prefs);
   const seen = new Set<string>();
-  const counts = { fetched: postings.length, new: 0, merged: 0, hidden: 0 };
+  const added: string[] = [];
+  const counts = { fetched, new: 0, merged: 0, hidden: 0 };
   for (const posting of postings) {
     const { id, created } = upsertJob(store, posting);
     seen.add(id);
-    if (!created) {
-      counts.merged++;
-      continue;
-    }
-    counts.new++;
-    const verdict = applyFilters(getJob(store, id)!, prefs);
-    setFilterResult(store, id, verdict);
-    if (!verdict.passed) counts.hidden++;
+    if (created) added.push(id);
+    else counts.merged++;
   }
-  // Likely pairs form only within one company, so pairing every stored job
-  // and keeping the pairs that touch this run covers the company's older jobs.
-  const pairs = likelyDuplicates(dedupJobs(store), companyAliases(store), answeredPairs(store))
+  evaluateJobs(store, prefs, added);
+  counts.new = added.length;
+  counts.hidden = added.filter((id) => getFilterResult(store, id).failed.length > 0).length;
+  const silent = mergeCopies(store);
+  // Likely pairs form only within one company, so pairing every stored job and keeping the pairs that touch this run
+  // covers the company's older jobs. Only jobs the Inbox lists are paired: a set-aside job never asks.
+  const listed = new Set(inboxJobs(store).map((j) => j.id));
+  const pairs = likelyDuplicates(dedupJobs(store).filter((j) => listed.has(j.id)), companyAliases(store), answeredPairs(store))
     .filter(([a, b]) => seen.has(a) || seen.has(b));
-  return { ...counts, likelyPairs: addLikelyPairs(store, pairs) };
+  return { ...counts, likelyPairs: addLikelyPairs(store, pairs), silentMerges: silent };
 }
 
-async function fetchAndStore(store: Store, source: Source, window: Window, prefs: Preferences): Promise<Outcome> {
+async function fetchAndStore(store: Store, source: Source, window: Window, prefs: Preferences, onSearch?: () => void): Promise<Outcome> {
   try {
-    const result = await source.run(window);
-    if (result.kind === "error") return { outcome: "error", error: result.message };
+    const result = await source.run(window, onSearch);
+    if (result.kind === "error") return { outcome: "error", error: result.message, ...(result.how ? { how: result.how } : {}) };
     // One transaction: a posting that fails to store leaves no half-run behind.
-    const stored = store.db.transaction(() => storePostings(store, result.postings, prefs))();
-    return { outcome: "ok", warnings: result.warnings ?? [], ...stored };
+    const stored = store.db.transaction(() => storePostings(store, result.postings, result.read ?? result.postings.length, prefs))();
+    return { outcome: "ok", warnings: result.warnings ?? [], ...stored, ...(result.how ? { how: result.how } : {}) };
   } catch (err) {
     return { outcome: "error", error: err instanceof Error ? err.message : String(err) };
   }
 }
 
 export async function refreshSource(
-  store: Store, source: Source, prefs: Preferences, { days, now = new Date() }: { days?: DaysOverride; now?: Date } = {},
+  store: Store, source: Source, prefs: Preferences,
+  { days, now = new Date(), onSearch }: { days?: DaysOverride; now?: Date; onSearch?: () => void } = {},
 ): Promise<RunReport> {
   const earlier = sourceRuns(store, source.name);
   const lastSuccess = earlier.findLast(isOk);
   const window = windowFor(lastSuccess ? new Date(lastSuccess.startedAt) : null, now, days);
   const runId = startRun(store, source.name);
-  let outcome = await fetchAndStore(store, source, window, prefs);
+  let outcome = await fetchAndStore(store, source, window, prefs, onSearch);
   let rediscovered = false;
   // A broken source gets one more look before it is flagged: neither attempt
   // stored anything, since an error or an empty run stores no postings.

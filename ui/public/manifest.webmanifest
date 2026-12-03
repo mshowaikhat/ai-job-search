@@ -1,13 +1,12 @@
 {
-  "name": "Jobs",
-  "short_name": "Jobs",
+  "name": "AI Job Search",
+  "short_name": "AI Job Search",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#faf7f3",
-  "theme_color": "#faf7f3",
+  "background_color": "#fcfcfc",
+  "theme_color": "#fcfcfc",
   "icons": [
-    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
-    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ]
 }

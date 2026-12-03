@@ -17,6 +17,19 @@ phone-number scan before saving).
 | `smartrecruiters-deliveryhero-job.json` | `GET https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings/744000163825005` | whole response (its `creator` is already blank) |
 | `pinpoint-tabby.json` | `GET https://tabby.pinpointhq.com/postings.json` | 3 of 57 postings: Riyadh, remote from Belgrade, Dubai; `reporting_to` (the hiring manager's name) blanked |
 
+## Lever and Ashby (JSON, hand-made)
+
+Written by hand on 2026-12-02 in the shape of live responses from both APIs, for a made-up
+company (`acme`, "Acme Sample"). No real company's postings are kept. Each carries one
+Saudi on-site posting, one remote and one outside Saudi Arabia, plus hidden markup the
+reader must drop; the Ashby board adds an unlisted job the reader must skip.
+
+| File | Served for | What it covers |
+|------|------------|----------------|
+| `lever-acme.json` | `GET https://api.lever.co/v0/postings/acme?mode=json` (and the EU host) | 3 postings: Riyadh on-site, remote from Amman, Dubai + Jeddah hybrid |
+| `lever-acme-job.json` | `GET https://api.lever.co/v0/postings/acme/<id>?mode=json` | the Riyadh posting alone |
+| `ashby-acme.json` | `GET https://api.ashbyhq.com/posting-api/job-board/acme` | 4 jobs: Riyadh + Jeddah on-site, remote Middle East, Dubai hybrid intern, one unlisted |
+
 ## SuccessFactors career sites (HTML)
 
 Captured on 2026-11-30 at 02:53 UTC with `curl` and this CLI's User-Agent, then trimmed
@@ -76,3 +89,9 @@ SHA-256 of the untrimmed Oracle Recruiting Cloud captures:
 `tests/helpers.ts` serves these files over loopback. Its child-process fetch preload
 accepts only the endpoint URLs it lists and throws on any other request, so the tests
 make no network calls and never regenerate the fixtures.
+
+## SuccessFactors without a stated total (derived)
+
+`successfactors-nototal-page1.html`, `-page2.html` and `-page3.html` are the stc search pages above with the
+`of <b>5</b>` part of the results label removed, and a third page with no result rows. They stand for a site whose label
+the reader cannot read, served from `careers.nototal.example` in the tests.

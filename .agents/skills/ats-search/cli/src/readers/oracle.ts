@@ -1,6 +1,6 @@
 // Oracle Recruiting Cloud (ORC) candidate experience sites, read through the public REST
 // resources their pages call. No authentication; see url-reference.md.
-import { htmlToText, jsonFetch, saysRemote, text } from "../helpers.js"
+import { MAX_PAGES, htmlToText, jsonFetch, morePages, saysRemote, text } from "../helpers.js"
 import { postingId, type EmploymentType, type Posting, type Reader } from "../posting.js"
 
 // A board is `<host>/<site number>`: the host is the site's own (`<pod>.fa.<region>.oraclecloud.com`
@@ -107,7 +107,9 @@ export const oracle: Reader = {
   async list(board) {
     const { host, site } = splitBoard(board)
     const postings: Posting[] = []
-    for (let offset = 0; ; ) {
+    const seen = new Set<string>()
+    let offset = 0
+    for (let n = 0; n < MAX_PAGES; n++) {
       const body = await jsonFetch(
         `https://${host}${RESOURCES}/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations` +
           `&finder=findReqs;siteNumber=${site},limit=${PAGE_SIZE},offset=${offset},sortBy=POSTING_DATES_DESC`,
@@ -117,10 +119,13 @@ export const oracle: Reader = {
         throw new Error(`Oracle site "${board}" page at offset ${offset} returned 404`)
       }
       const page = parseOraclePage(body, board)
-      postings.push(...page.postings)
+      const fresh = page.postings.filter((p) => !seen.has(p.id))
+      for (const p of fresh) seen.add(p.id)
+      postings.push(...fresh)
       offset += page.size
-      if (page.size === 0 || offset >= page.total) return postings
+      if (!morePages(page, offset, fresh.length)) break
     }
+    return postings
   },
   async detail(board, jobId) {
     const { host, site } = splitBoard(board)

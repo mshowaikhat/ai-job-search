@@ -1,0 +1,21 @@
+{
+  "id": "0f3c2a1e-5b6d-4c7e-8f90-1a2b3c4d5e6f",
+  "text": "Business Developer, Commercial",
+  "categories": {
+    "commitment": "Full-time",
+    "department": "Commercial",
+    "location": "Riyadh",
+    "team": "Partnerships",
+    "allLocations": ["Riyadh"]
+  },
+  "country": "SA",
+  "workplaceType": "onsite",
+  "createdAt": 1795996800000,
+  "description": "<div><p>Acme Sample builds payment tools for shops.</p></div>",
+  "lists": [
+    { "text": "What you will do", "content": "<li>Grow accounts across the region</li>" }
+  ],
+  "additional": "",
+  "hostedUrl": "https://jobs.lever.co/acme/0f3c2a1e-5b6d-4c7e-8f90-1a2b3c4d5e6f",
+  "applyUrl": "https://jobs.lever.co/acme/0f3c2a1e-5b6d-4c7e-8f90-1a2b3c4d5e6f/apply"
+}

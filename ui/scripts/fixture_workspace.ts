@@ -1,5 +1,4 @@
-// A made-up user in a temp folder, for tests, shots.ts, impeccable.ts and
-// live_check.ts: the real profile is never read or written. Its sources and
+// A made-up user in a temp folder, for tests and shots.ts: the real profile is never read or written. Its sources and
 // discovery are fakes, so nothing reaches the network.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { parseClaudeHelp, parseOpencodeModels } from "./models.ts";
@@ -8,17 +7,21 @@ import { join } from "node:path";
 import { createApi, type ApiDeps, type CompanySuggestion } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import {
-  addLikelyPairs, addProposals, finishRun, finishScoreRun, markSeen, open, saveScores, setCompanySource, skip, startRun, startScoreRun, updateRule, upsertJob, type JobInput,
-  type NewScore, type SkipReason, type Store,
+  addProposals, finishRun, finishScoreRun, markRulesSeen, markSeen, open, putStatus, saveScores, scoringQueue, setCompanySource, skip, startRun, startScoreRun,
+  updateRule, upsertJob, type JobInput, type NewScore, type SkipReason, type Store,
 } from "../server/db/index.ts";
-import { matches, type RuleMatch, type RuleState, type Strength } from "../server/less.ts";
+import { matches, type RuleMatch, type RuleState } from "../server/less.ts";
 import type { ScoringChoice } from "../server/scoring/runtimes.ts";
-import type { Lang } from "../server/scoring/score.ts";
+import { tallyOf, type Lang } from "../server/scoring/score.ts";
 import type { Method } from "../server/discover/ats.ts";
 import { sourceName } from "../server/discover/company.ts";
-import type { Discovery } from "../server/discover/discover.ts";
+import type { Discovery, TrailStep } from "../server/discover/discover.ts";
+import type { ReadHow } from "../server/fetch/read.ts";
+import { saveSuggestions } from "../server/suggestions.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import type { Source } from "../server/refresh.ts";
+import type { EmploymentType } from "../server/choices.ts";
+import { markerPath, type SetupMarker } from "../server/setup_marker.ts";
 import { workspace, type Workspace } from "../server/workspace.ts";
 import { csvSafe, TRACKER_HEADER } from "./tracker_write.ts";
 
@@ -42,21 +45,46 @@ export type FixtureOptions = {
   suggestions?: FixtureSuggestion[];
   // A server that never answers /api (the UI's loading state) or answers it with a failure (its error state).
   api?: "hang" | "fail";
+  // Only these API paths (a prefix each, as "/api/inbox") answer with a failure; the rest of the app works.
+  failRoutes?: string[];
+  // "needed" leaves out the finished-setup marker (profile/setup.json), so the app shows only its "Set up first" panel.
+  // Absent, setup is finished, as it is for every user past the first run.
+  setup?: "needed";
+  // The folder of the built page to serve; the app's own dist when absent.
+  dist?: string;
   // Each named company's reads, oldest first, a day apart, the last one `ranHoursAgo` (default 1) hours ago: a number
   // is a read that listed that many jobs, "error" one that failed. Given, it replaces the one Example Co run.
-  history?: Record<string, (number | "error")[]>;
-  // How discovery found each named company, as the Companies screen names its source.
+  // A read may also say how it got its list: `{ fetched, how }`.
+  history?: Record<string, (number | "error" | { error: string } | { fetched: number; how: ReadHow })[]>;
+  // How discovery found each named company, and the pages it opened on the way (none when absent): a company with no
+  // job list and a page that turned the app away reads as blocked.
   found?: Record<string, Method>;
+  trails?: Record<string, TrailStep[]>;
+  // LinkedIn switched on in the preferences; off when absent.
+  linkedin?: boolean;
+  // A search for companies to follow that finished this many hours ago and found `suggestions`; never run when absent.
+  suggestedHoursAgo?: number;
+  // A search for companies that never answers (a search under way) or fails.
+  suggester?: "hang" | "fail";
+  // Discovery that never answers (a follow under way), or finds no careers page for any name.
+  discoverer?: "hang" | "lost";
   // Inbox jobs, each with what the made-up user has seen of it and its score.
   inbox?: FixtureJob[];
+  // What the made-up AI reported for the run that scored the Inbox jobs, in dollars; nothing reported when absent.
+  costUsd?: number;
   // The AI the user chose for scoring; none chosen when absent.
   scoring?: ScoringChoice;
-  // A scorer that opens two postings and then never finishes, for a scoring run in progress.
-  scorer?: "hang";
+  // A scorer that is reading the first two queued jobs, with the rest queued, and never finishes: a scoring run in progress
+  // (asked to stop, it keeps stopping). "stops" is the same run that ends once asked to stop, the two it read saved.
+  // "signedOut" is a run whose AI program ends at once, saying it is not signed in.
+  // Given a table of scores by job title, a scorer that reads each queued job in the table in turn (`delayMs` each) and
+  // scores it as the table says: the walkthrough's check that finds jobs and then scores them.
+  scorer?: "hang" | "stops" | "signedOut" | ScriptedScores;
   // Settings saves that never answer, or fail (the Settings screen's saving and save-failed states).
   save?: "hang" | "fail";
-  // An update (`git pull`) that prints its first lines and never ends, or one that cannot reach the remote.
-  update?: "hang" | "fail";
+  // The check for updates: one that never answers, one that cannot reach the remote, one that finds a newer version (with
+  // or without local changes to tracked files). Absent is a copy that is up to date.
+  update?: "hang" | "fail" | "newer" | "newerClean";
   // The language the user scored in: scoring writes the summary, reasons and gaps in it, as a real run does.
   lang?: Lang;
   // Rows of job_search_tracker.csv, dated relative to today so a 30-day-quiet row stays quiet; none when absent.
@@ -66,19 +94,33 @@ export type FixtureOptions = {
   rules?: FixtureRule[];
   // A proposer that never answers (proposing in progress) or answers with something that is not rules.
   proposer?: "hang" | "fail";
-  // Likely duplicates waiting for the "Same job?" answer, as pairs of indexes into `inbox`.
-  duplicates?: [number, number][];
   // What Translate gets: a made-up translation per language (never a model), or an AI that never answers or fails.
   translator?: Partial<Record<Lang, string>> | "hang" | "fail";
+  // Scheduled checks paused until this many days from today; not paused when absent.
+  pausedForDays?: number;
+  // More of profile/preferences.json, as /setup writes it (roles, experience, workModes, linkedin and so on), merged
+  // over the made-up user's schedule and scoring choice.
+  prefs?: Record<string, unknown>;
+  // What Task Scheduler says of the scheduled task; installed, running next at FIXTURE_NEXT_RUN, when absent.
+  task?: "absent" | "failing";
+  // An AI tool that is not on this computer; both are, when absent.
+  missing?: "claude" | "opencode";
 };
 
-// A job the user skipped, with why. `reviewed` skips were already turned into proposals; the rest count toward the nudge.
-export type FixtureSkip = { title: string; company: string; location: string; reasons: [SkipReason, ...SkipReason[]]; reviewed?: boolean };
+// A job the user skipped, with why (and `note`, the reason typed in their own words). `reviewed` skips were already
+// turned into proposals; the rest count toward the nudge.
+export type FixtureSkip = { title: string; company: string; location: string; reasons: [SkipReason, ...SkipReason[]]; note?: string; reviewed?: boolean };
 // A rule in the language the user reads. Its source line is every fixture skip its match covers, as a real proposal's is.
-export type FixtureRule = { phrase: Said; match: RuleMatch; state: RuleState; enabled?: boolean; strength?: Strength };
+export type FixtureRule = { phrase: Said; match: RuleMatch; state: RuleState; enabled?: boolean };
 
 // Words scoring writes, in each language a run can ask for.
 export type Said = Record<Lang, string>;
+export type FixtureScore = { score: number; reasons: Said[]; gaps: Said[]; summary: Said };
+// A score's reasons as the scorer stores them: English, with the Arabic beside them.
+const bothLangs = (reasons: readonly Said[], gaps: readonly Said[]) => ({
+  reasons: reasons.map((r) => r.en), gaps: gaps.map((g) => g.en), ar: { reasons: reasons.map((r) => r.ar), gaps: gaps.map((g) => g.ar) },
+});
+export type ScriptedScores = { delayMs: number; scores: Record<string, FixtureScore> };
 
 // One Inbox job. `foundDaysAgo` 0 is a job the latest check found; `postedDaysAgo` null is a posting with no date.
 // `salary` is the pay as a source reads it: the posting's own words and, when it states them, the numbers.
@@ -91,45 +133,57 @@ export type FixtureJob = {
   postedDaysAgo: number | null;
   foundDaysAgo: number;
   seen?: boolean;
-  score?: { score: number; reasons: Said[]; gaps: Said[]; summary: Said };
+  // Saved to the Tracker this many days ago, so it has left the Inbox; still in the Inbox when absent.
+  savedDaysAgo?: number;
+  employmentType?: EmploymentType;
+  score?: FixtureScore;
   description?: string;
+  // Found on LinkedIn, not on the company's own careers page.
+  linkedin?: boolean;
 };
 
 const DAY_MS = 86_400_000;
 
 // Stores the jobs and returns their ids, in order.
-function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang): string[] {
+function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang, costUsd?: number): string[] {
   const ago = (days: number, hours = 0) => new Date(Date.now() - days * DAY_MS - hours * 3_600_000).toISOString();
   const scored: NewScore[] = [];
   const ids = jobs.map((j, n) => {
     const { id } = upsertJob(store, {
-      source: sourceName(j.company),
-      url: `https://jobs.example.com/postings/${n + 1}`,
+      source: j.linkedin ? "linkedin-search" : sourceName(j.company),
+      url: j.linkedin ? `https://www.linkedin.com/jobs/view/${3_800_000_000 + n + 1}` : `https://jobs.example.com/postings/${n + 1}`,
       company: j.company,
       title: j.title,
       location: j.location ?? null,
       remote: j.remote ?? null,
-      postedAt: j.postedDaysAgo === null ? null : ago(j.postedDaysAgo),
+      // A source gives a posting date as a day (YYYY-MM-DD), never a time.
+      postedAt: j.postedDaysAgo === null ? null : ago(j.postedDaysAgo).slice(0, 10),
       salaryText: j.salary?.text ?? null,
       salaryMin: j.salary?.min ?? null,
       salaryMax: j.salary?.max ?? null,
       salaryCurrency: j.salary?.currency ?? null,
       salaryPeriod: j.salary?.period ?? null,
+      employmentType: j.employmentType ?? null,
       description: j.description ?? null,
     });
     // Found in the latest check: after its source's last run started. Earlier: days before it.
     store.db.query("UPDATE jobs SET first_seen = ?, last_seen = ? WHERE id = ?").run(ago(j.foundDaysAgo, j.foundDaysAgo ? 0 : 1), ago(0, 1), id);
     if (j.seen) markSeen(store, id);
+    if (j.savedDaysAgo !== undefined) {
+      putStatus(store, id, "saved");
+      store.db.query("UPDATE job_status SET updated_at = ? WHERE job_id = ?").run(ago(j.savedDaysAgo), id);
+    }
     if (j.score) {
       const { score, reasons, gaps, summary } = j.score;
-      scored.push({ jobId: id, aiScore: score, reasons: reasons.map((r) => r[lang]), gaps: gaps.map((g) => g[lang]), summary: summary[lang], lang, guard: "clean" });
+      scored.push({ jobId: id, aiScore: score, ...bothLangs(reasons, gaps), summary: summary[lang], lang, guard: "clean" });
     }
     return id;
   });
   if (scored.length) {
     const run = startScoreRun(store, { runtime: "claude", model: "fixture", effort: null, lang, jobs: scored.length });
     saveScores(store, run, scored);
-    finishScoreRun(store, run, { outcome: "ok", scored: scored.length, durationMs: 1, usage: null });
+    const usage = costUsd === undefined ? null : { model: "fixture", costUsd, tokensIn: null, tokensOut: null };
+    finishScoreRun(store, run, { outcome: "ok", scored: scored.length, durationMs: 1, usage });
   }
   return ids;
 }
@@ -137,7 +191,7 @@ function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang): string
 function addRules(store: Store, skips: readonly FixtureSkip[], rules: readonly FixtureRule[], lang: Lang) {
   const skipped = skips.map((j, n) => {
     const { id } = upsertJob(store, { source: sourceName(j.company), url: `https://jobs.example.com/passed/${n + 1}`, company: j.company, title: j.title, location: j.location });
-    skip(store, id, j.reasons);
+    skip(store, id, j.reasons, j.note);
     return { ...j, id };
   });
   for (const r of rules) {
@@ -145,14 +199,16 @@ function addRules(store: Store, skips: readonly FixtureSkip[], rules: readonly F
     const reasons = [...new Set(sources.flatMap((j) => j.reasons))].sort();
     const [rule] = addProposals(store, [{ phrase: r.phrase[lang], match: r.match, reasons, jobIds: sources.map((j) => j.id) }], []);
     const state = r.state === "proposed" ? {} : { state: r.state };
-    updateRule(store, rule!.id, { ...state, enabled: r.enabled ?? true, strength: r.strength ?? "medium" });
+    updateRule(store, rule!.id, { ...state, enabled: r.enabled ?? true });
   }
   addProposals(store, [], skipped.filter((j) => j.reviewed).map((j) => j.id));
+  // The made-up user has seen the suggestions they were given; what the app learns while a shot runs is new.
+  markRulesSeen(store);
 }
 
 // One tracker row. `daysAgo` is its date column; `noteDaysAgo` adds a dated note that many days back; `deadlineIn` sets
-// its deadline that many days ahead (negative for a passed one).
-export type FixtureApplication = { company: string; role: string; status: string; daysAgo: number; noteDaysAgo?: number; deadlineIn?: number };
+// its deadline that many days ahead (negative for a passed one); `interviewIn` notes an interview that many days ahead.
+export type FixtureApplication = { company: string; role: string; status: string; daysAgo: number; noteDaysAgo?: number; deadlineIn?: number; interviewIn?: number };
 
 const isoDaysFrom = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 
@@ -163,7 +219,10 @@ export function trackerCsv(rows: FixtureApplication[]): string {
       company: r.company,
       role: r.role,
       status: r.status,
-      notes: r.noteDaysAgo === undefined ? "" : `${isoDaysFrom(-r.noteDaysAgo)} recruiter replied`,
+      notes: [
+        r.noteDaysAgo === undefined ? null : `${isoDaysFrom(-r.noteDaysAgo)} recruiter replied`,
+        r.interviewIn === undefined ? null : `${isoDaysFrom(-1)} interview on ${isoDaysFrom(r.interviewIn)}`,
+      ].filter(Boolean).join("; "),
       deadline: r.deadlineIn === undefined ? "" : isoDaysFrom(r.deadlineIn),
     };
     return TRACKER_HEADER.map((h) => csvSafe(values[h] ?? "")).join(",");
@@ -178,35 +237,59 @@ function backdate(store: Store, id: number, hoursAgo: number) {
   store.db.query("UPDATE source_runs SET started_at = ?, finished_at = ? WHERE id = ?").run(at, at, id);
 }
 
-export function fixtureWorkspace({ jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, inbox = [], scoring, lang = "en", tracker, skips = [], rules = [], duplicates = [] }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
+export function fixtureWorkspace({
+  jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, trails = {}, linkedin, suggestions = FIXTURE_SUGGESTIONS, suggestedHoursAgo, inbox = [], costUsd, scoring,
+  lang = "en", tracker, skips = [], rules = [], pausedForDays, setup, prefs: more = {},
+}: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
   const repo = mkdtempSync(join(tmpdir(), "ksa-fixture-"));
   const ws = workspace(repo);
   mkdirSync(join(repo, "profile"), { recursive: true });
   if (tracker) writeFileSync(join(repo, "job_search_tracker.csv"), trackerCsv(tracker));
+  if (setup !== "needed") {
+    const marker: SetupMarker = { version: 1, answered: [], language: lang, completedAt: new Date().toISOString() };
+    writeFileSync(markerPath(ws), JSON.stringify(marker, null, 2) + "\n");
+  }
   writeFileSync(ws.companies, JSON.stringify(followed, null, 2) + "\n");
-  writeFileSync(ws.prefs, JSON.stringify({ schedule: { cadence: "weekdays", time: "18:00", notify: true }, ...(scoring ? { scoring } : {}) }, null, 2) + "\n");
+  const pausedUntil = pausedForDays === undefined ? {} : { pausedUntil: isoDaysFrom(pausedForDays) };
+  const prefs = {
+    schedule: { cadence: "weekdays", time: "18:00", notify: true, ...pausedUntil },
+    ...(scoring ? { scoring } : {}),
+    ...(linkedin ? { linkedin: { enabled: true } } : {}),
+    ...more,
+  };
+  writeFileSync(ws.prefs, JSON.stringify(prefs, null, 2) + "\n");
+  if (suggestedHoursAgo !== undefined) {
+    const at = new Date(Date.now() - suggestedHoursAgo * HOUR_MS).toISOString();
+    saveSuggestions(ws.suggestions, { foundAt: at, suggestions: suggestions.map((s) => ({ ...s, checkedAt: at })) });
+  }
   const store = open(ws.db, repo);
-  for (let n = 1; n <= jobs; n++) upsertJob(store, fixtureJob(n));
-  if (history) {
-    for (const [company, reads] of Object.entries(history)) {
-      reads.forEach((read, i) => {
-        const id = startRun(store, sourceName(company));
-        finishRun(store, id, read === "error" ? { outcome: "error", error: "timed out after 120s" } : { outcome: "ok", fetched: read, new: 0, merged: read, hidden: 0 });
-        backdate(store, id, (ranHoursAgo ?? 1) + (reads.length - 1 - i) * 24);
-      });
+  // One transaction for the whole fill: the file is written once, not once per row.
+  store.db.transaction(() => {
+    for (let n = 1; n <= jobs; n++) upsertJob(store, fixtureJob(n));
+    if (history) {
+      for (const [company, reads] of Object.entries(history)) {
+        reads.forEach((read, i) => {
+          const id = startRun(store, sourceName(company));
+          if (read === "error" || (typeof read === "object" && "error" in read)) finishRun(store, id, { outcome: "error", error: read === "error" ? "timed out after 120s" : read.error });
+          else {
+            const { fetched, how } = typeof read === "object" ? (read as { fetched: number; how?: ReadHow }) : { fetched: read, how: undefined };
+            finishRun(store, id, { outcome: "ok", fetched, new: 0, merged: fetched, hidden: 0, ...(how && { how }) });
+          }
+          backdate(store, id, (ranHoursAgo ?? 1) + (reads.length - 1 - i) * 24);
+        });
+      }
+    } else if (ranHoursAgo !== undefined) {
+      const id = startRun(store, "company:Example Co");
+      finishRun(store, id, { outcome: "ok", fetched: jobs, new: jobs, merged: 0, hidden: 0 });
+      backdate(store, id, ranHoursAgo);
     }
-  } else if (ranHoursAgo !== undefined) {
-    const id = startRun(store, "company:Example Co");
-    finishRun(store, id, { outcome: "ok", fetched: jobs, new: jobs, merged: 0, hidden: 0 });
-    backdate(store, id, ranHoursAgo);
-  }
-  for (const [company, method] of Object.entries(found)) {
-    const url = (followed as { name?: string; careers_url: string }[]).find((c) => c.name === company)!.careers_url;
-    setCompanySource(store, company, { startUrl: url, method, trail: [] });
-  }
-  const ids = addInbox(store, inbox, lang);
-  addLikelyPairs(store, duplicates.map(([a, b]) => [ids[a]!, ids[b]!] as const));
-  addRules(store, skips, rules, lang);
+    for (const [company, method] of Object.entries(found)) {
+      const url = (followed as { name?: string; careers_url: string }[]).find((c) => c.name === company)!.careers_url;
+      setCompanySource(store, company, { startUrl: url, method, trail: trails[company] ?? [] });
+    }
+    addInbox(store, inbox, lang, costUsd);
+    addRules(store, skips, rules, lang);
+  })();
   store.db.close();
   return { ws, cleanup: () => rmSync(repo, { recursive: true, force: true }) };
 }
@@ -222,19 +305,64 @@ export const fakeDiscover: ApiDeps["discover"] = async (start): Promise<Discover
         trail: [{ url: `${start.name} careers`, depth: 0, result: "search", note: "1 results" }],
       };
 
+// Scores the queued jobs the table knows, one after another, as a real run does, each as the table says.
+function scriptedScorer({ delayMs, scores }: ScriptedScores): ApiDeps["score"] {
+  return async (store, _choice, { lang, onJob }) => {
+    const queue = scoringQueue(store).filter((j) => scores[j.title]);
+    const run = startScoreRun(store, { runtime: "claude", model: "fixture", effort: null, lang, jobs: queue.length });
+    for (const job of queue) onJob?.(job.id, "queued");
+    for (const job of queue) {
+      onJob?.(job.id, "scoring");
+      await Bun.sleep(delayMs);
+      const { score, reasons, gaps, summary } = scores[job.title]!;
+      saveScores(store, run, [{ jobId: job.id, aiScore: score, ...bothLangs(reasons, gaps), summary: summary[lang], lang, guard: "clean" }]);
+      onJob?.(job.id, "scored");
+    }
+    finishScoreRun(store, run, { outcome: "ok", scored: queue.length, durationMs: 1, usage: null });
+    return { runtime: "claude", report: { outcome: "done", ...tallyOf({ scored: queue.length }) } };
+  };
+}
+
 // The built UI and the API over a fixture workspace, on a free port.
 export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Workspace) => Source[]) {
   const fixture = fixtureWorkspace(options);
   const deps = fakeDeps(sources, options.suggestions);
   const hangs = new Set<() => void>();
-  if (options.scorer === "hang") {
-    deps.score = (_store, _choice, { onEvent }) =>
+  if (options.scorer === "hang" || options.scorer === "stops") {
+    const stops = options.scorer === "stops";
+    deps.score = (store, _choice, { onJob, stopped }) =>
       new Promise((resolve) => {
-        for (const n of [1, 2]) onEvent?.(JSON.stringify({ type: "tool_use", part: { tool: "read", state: { input: { filePath: `/tmp/ksa-score-fixture/${n}.txt` } } } }));
-        hangs.add(() => resolve({ runtime: null, report: { outcome: "error", error: "stopped" } }));
+        const queue = scoringQueue(store);
+        queue.forEach((job, i) => onJob?.(job.id, i < 2 ? "scoring" : "queued"));
+        const end = () => resolve({ runtime: null, report: { outcome: "stopped", problem: "failed", error: "stopped", ...tallyOf() } });
+        hangs.add(end);
+        if (!stops) return;
+        const timer = setInterval(() => {
+          if (!stopped?.()) return;
+          clearInterval(timer);
+          hangs.delete(end);
+          // The batch in flight is saved as scored in the run; the fixture's DB keeps them unscored.
+          queue.slice(0, 2).forEach((job) => onJob?.(job.id, "scored"));
+          resolve({ runtime: null, report: { outcome: "cancelled", ...tallyOf({ scored: 2, batches: 1, remaining: queue.length - 2 }) } });
+        }, 50);
+        hangs.add(() => clearInterval(timer));
       });
-  }
+  } else if (options.scorer === "signedOut") {
+    deps.score = async (store, _choice, { onJob }) => {
+      const queue = scoringQueue(store);
+      for (const job of queue) onJob?.(job.id, "queued");
+      return {
+        runtime: "claude",
+        report: { outcome: "stopped", problem: "failed", error: "claude exited with code 1\nInvalid API key \u00b7 Please run /login", ...tallyOf({ remaining: queue.length }) },
+      };
+    };
+  } else if (options.scorer) deps.score = scriptedScorer(options.scorer);
   if (options.proposer === "hang") deps.propose = () => new Promise((resolve) => hangs.add(() => resolve([])));
+  // Ended by a failure, so a search stopped with its server writes nothing into the folder being removed.
+  if (options.suggester === "hang") deps.suggest = () => new Promise((_, reject) => hangs.add(() => reject(new Error("stopped"))));
+  else if (options.suggester === "fail") deps.suggest = async () => Promise.reject(new Error("getaddrinfo ENOTFOUND www.example.com"));
+  if (options.discoverer === "hang") deps.discover = () => new Promise((resolve) => hangs.add(() => resolve({ method: { kind: "none" }, trail: [] })));
+  else if (options.discoverer === "lost") deps.discover = async (start, browser) => ("url" in start ? fakeDiscover(start, browser) : { method: { kind: "none" }, trail: [] });
   const translator = options.translator;
   if (translator === "hang") deps.translate = () => new Promise((_, reject) => hangs.add(() => reject(new Error("stopped"))));
   else if (translator === "fail") deps.translate = async () => Promise.reject(new Error("the AI stopped before it answered: fixture"));
@@ -246,26 +374,25 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
     };
   }
   if (options.proposer === "fail") deps.propose = async () => Promise.reject(new Error("the answer is not JSON: fixture"));
+  if (options.task === "absent") deps.taskState = async () => ({ installed: false, nextRun: null, otherCopies: [] });
+  if (options.task === "failing") deps.reschedule = async () => Promise.reject(new Error("Register-ScheduledTask: Access is denied."));
+  if (options.missing) deps.installed = () => ({ claude: options.missing !== "claude", opencode: options.missing !== "opencode" });
   const api = createApi(fixture.ws, deps);
-  const app = createApp({ api: api.routes });
+  const app = createApp({ api: api.routes, distDir: options.dist });
   const hung = new Set<() => void>();
-  if (options.update === "hang") {
-    deps.update = (_repo, onLine) =>
-      new Promise((resolve) => {
-        for (const line of UPDATE_START) onLine(line);
-        hangs.add(() => resolve(1));
-      });
-  } else if (options.update === "fail") {
-    deps.update = async (_repo, onLine) => {
-      for (const line of UPDATE_FAIL) onLine(line);
-      return 1;
-    };
+  if (options.update === "hang") deps.checkUpdate = () => new Promise((resolve) => hangs.add(() => resolve({ state: "current" })));
+  else if (options.update === "fail") deps.checkUpdate = async () => ({ state: "unknown", why: "offline" });
+  else if (options.update === "newer" || options.update === "newerClean") {
+    deps.checkUpdate = async () => ({ ...UPDATE_NEWER, changes: [...UPDATE_NEWER.changes], localChanges: options.update === "newer" });
   }
   const fetch = (req: Request) => {
     const url = new URL(req.url);
     if (options.save && req.method === "PUT" && url.pathname === "/api/settings") {
       if (options.save === "fail") return new Response(JSON.stringify({ error: "disk full", code: "bad_request" }), { status: 500, headers: { "Content-Type": "application/json" } });
       return new Promise<Response>((resolve) => hung.add(() => resolve(new Response(null, { status: 503 }))));
+    }
+    if (options.failRoutes?.some((route) => url.pathname === route || url.pathname.startsWith(`${route}/`))) {
+      return new Response(JSON.stringify({ error: "unavailable", code: "bad_files" }), { status: 503, headers: { "Content-Type": "application/json" } });
     }
     if (!options.api || !url.pathname.startsWith("/api/")) return app.fetch(req);
     if (options.api === "fail") return new Response("unavailable", { status: 503 });
@@ -292,17 +419,23 @@ export const FIXTURE_SUGGESTIONS: FixtureSuggestion[] = [
   { name: "Sample Pay", careersUrl: "https://careers.example.com", open: 6, matches: 3, sector: "fintech", city: "riyadh" },
 ];
 
-// The made-up schedule's next run: fixed once per process, on the minute.
-const FIXTURE_NEXT_RUN = new Date(Math.floor((Date.now() + 5 * 3_600_000) / 60_000) * 60_000).toISOString();
+// The made-up schedule's next run, as Task Scheduler would give it for the made-up preferences (weekdays, Sunday to
+// Thursday, at 18:00): the next such day and time after now, fixed once per process. Settings shows it above the
+// schedule's own time, so the two must agree (release review: "today 11:21 pm" over a 6:00 PM schedule).
+export const FIXTURE_NEXT_RUN = (() => {
+  const at = new Date();
+  at.setHours(18, 0, 0, 0);
+  while (at.getTime() <= Date.now() || at.getDay() === 5 || at.getDay() === 6) at.setDate(at.getDate() + 1);
+  return at.toISOString();
+})();
 
 const MODEL_FIXTURES = join(import.meta.dir, "..", "test", "fixtures", "models");
 export const FIXTURE_MODELS = {
   claude: parseClaudeHelp(readFileSync(join(MODEL_FIXTURES, "claude-help.txt"), "utf8")),
   opencode: parseOpencodeModels(readFileSync(join(MODEL_FIXTURES, "opencode-models-verbose.txt"), "utf8")),
 };
-// What `git pull` prints on its way, and when the remote cannot be reached; the host is a made-up one.
-const UPDATE_START = ["From https://git.example.com/ai-job-search", "   3943bdf..82e0b43  master     -> origin/master", "Updating 3943bdf..82e0b43"];
-const UPDATE_FAIL = ["fatal: unable to access 'https://git.example.com/ai-job-search/': Could not resolve host: git.example.com"];
+// A newer version, as the check for updates reports it.
+const UPDATE_NEWER = { state: "newer", behind: 7, tag: "v1.1", title: "Fewer wrong matches, clearer reasons", changes: ["Say why a job was set aside", "Hold student-only postings below Good"] } as const;
 
 export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], suggestions = FIXTURE_SUGGESTIONS): ApiDeps {
   return {
@@ -314,9 +447,9 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     discover: fakeDiscover,
     suggest: async () => suggestions.map((s) => ({ ...s, checkedAt: new Date().toISOString() })),
     // An installed task that runs in five hours, on one clock for every server, so each language names the same minute.
-    nextRun: async () => FIXTURE_NEXT_RUN,
+    taskState: async () => ({ installed: true, nextRun: FIXTURE_NEXT_RUN, otherCopies: [] }),
     // Never a paid runtime: every waiting job is reported unscored.
-    score: async () => ({ runtime: null, report: { outcome: "error", error: "no scoring in fixtures" } }),
+    score: async () => ({ runtime: null, report: { outcome: "stopped", problem: "failed", error: "no scoring in fixtures", ...tallyOf() } }),
     // Never a model: no skip pattern is found.
     propose: async () => [],
     // Never a model: no translation is made.
@@ -329,9 +462,8 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     models: async (runtime) => (runtime === "claude" ? FIXTURE_MODELS.claude : FIXTURE_MODELS.opencode),
     installed: () => ({ claude: true, opencode: true }),
     // Never a git remote: the folder is already current.
-    update: async (_repo, onLine) => {
-      onLine("Already up to date.");
-      return 0;
-    },
+    checkUpdate: async () => ({ state: "current" }),
+    // Never a site: every posting text fetch fails, and the job keeps waiting for the next try.
+    texts: () => async () => ({ kind: "failed", error: "no posting texts in fixtures" }),
   };
 }

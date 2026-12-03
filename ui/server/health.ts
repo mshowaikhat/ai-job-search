@@ -1,45 +1,150 @@
 // How well each followed company is being read, from what the store already records: how discovery last found it
 // (company_sources) and the company's refresh runs (source_runs). Read-only.
-import type { Company } from "./companies.ts";
-import { getCompanySource, sourceRuns, type CompanySource, type SourceRun, type Store } from "./db/index.ts";
-import { sourceName } from "./discover/company.ts";
-import { needsAttention } from "./refresh.ts";
+import { companyMatcher, type Company } from "./companies.ts";
+import { getCompanySource, matchingJobs, sourceRuns, type CompanySource, type SourceRun, type Store } from "./db/index.ts";
+import { blockOf, blockOfTrail, sourceName, type Block } from "./discover/company.ts";
+import { nameDoubt } from "./discover/discover.ts";
+import { howOf, type Via, type ViaWhy } from "./fetch/read.ts";
+import { chooseSource, type CareersState, type SourceChoice } from "./source_choice.ts";
 
-// `unchecked`: followed, not read yet. `working`: the last read listed its jobs. `needs_look`: the site answers but
-// the way we read it no longer finds jobs, and a better careers link fixes it. `cant_reach`: the last read failed;
-// trying again may be enough. Times are ISO strings: when that read started.
+// `unchecked`: followed, not read yet. `working`: the last read listed jobs. `empty`: the page loaded and says it lists no
+// jobs right now, which is no problem, only a list with nothing on it. `needs_look`: the page answers but lists
+// no jobs, or no list of jobs was found at it, and a better careers link fixes it. `blocked`: the careers page turned
+// the app away (`why`), which trying again does not fix. `cant_reach`: the last read failed some other way; trying
+// again may be enough. Times are ISO strings: when that read started. `error` is what the last read said when it
+// failed, so the page can show it.
+//
+// A read is counted three ways. `onBoard` is every posting it read, and is what health is judged on: boards are read
+// whole, with no date window, so a zero means the page listed nothing, which on the first read or the tenth is a page
+// the app cannot use. `openJobs` is the ones that pass the user's hard filters and the title gate: what the user would
+// see. `setAside` is the rest, which are stored and listed in the Inbox's set-aside list with their reason.
 export type CompanyHealth =
   | { state: "unchecked" }
-  | { state: "working"; openJobs: number; checkedAt: string }
-  | { state: "needs_look"; reason: "no_jobs_page" | "found_none"; checkedAt: string | null }
-  | { state: "cant_reach"; checkedAt: string; lastReachedAt: string | null };
-
-// Where the jobs are read from: an ATS reader by vendor, or the careers page itself.
-export type ReadFrom = { vendor: string } | { page: string } | null;
+  | { state: "working"; openJobs: number; onBoard: number; setAside: number; checkedAt: string }
+  | { state: "empty"; checkedAt: string }
+  | { state: "needs_look"; reason: "no_jobs_page" | "found_none"; checkedAt: string | null; error: string | null }
+  | { state: "blocked"; why: Block; checkedAt: string | null; lastReachedAt: string | null; error: string | null }
+  | { state: "cant_reach"; checkedAt: string; lastReachedAt: string | null; error: string };
 
 type Finished = Extract<SourceRun, { outcome: "ok" | "error" }>;
 
-// `runs` oldest first, as sourceRuns returns them.
-export function healthOf(source: CompanySource | null, runs: readonly SourceRun[]): CompanyHealth {
+// An error is shown to the person, so it is cut to what fits a line or two.
+const ERROR_CHARS = 240;
+const shown = (error: string) => (error.length > ERROR_CHARS ? `${error.slice(0, ERROR_CHARS - 1)}…` : error);
+
+// `runs` oldest first, as sourceRuns returns them. `matching` counts the jobs a read starting at `since` listed that
+// the user would see; without it, every posting read counts.
+export function healthOf(source: CompanySource | null, runs: readonly SourceRun[], matching?: (since: string) => number): CompanyHealth {
   const finished = runs.filter((r): r is Finished => r.outcome !== null);
   const last = finished.at(-1);
-  if (source?.method.kind === "none") return { state: "needs_look", reason: "no_jobs_page", checkedAt: last ? last.startedAt : null };
-  if (!last) return { state: "unchecked" };
-  if (last.outcome === "error") {
-    const reached = finished.findLast((r) => r.outcome === "ok");
-    return { state: "cant_reach", checkedAt: last.startedAt, lastReachedAt: reached ? reached.startedAt : null };
+  // A read that took LinkedIn in the careers page's place is a read of the page that failed, when the page said so.
+  const pageError = (r: Finished): string | null => (r.outcome === "error" ? r.error : (r.how?.linkedin?.careers ?? null));
+  const lastReachedAt = finished.findLast((r) => !pageError(r))?.startedAt ?? null;
+  if (source?.method.kind === "none") {
+    const why = blockOfTrail(source.trail);
+    const checkedAt = last ? last.startedAt : null;
+    const error = last?.outcome === "error" ? shown(last.error) : null;
+    return why ? { state: "blocked", why, checkedAt, lastReachedAt, error } : { state: "needs_look", reason: "no_jobs_page", checkedAt, error };
   }
-  if (needsAttention(finished)) return { state: "needs_look", reason: "found_none", checkedAt: last.startedAt };
-  return { state: "working", openJobs: last.fetched, checkedAt: last.startedAt };
+  if (!last) return { state: "unchecked" };
+  const failure = pageError(last);
+  if (last.outcome === "error" || failure !== null) {
+    const why = blockOf(failure ?? "");
+    const error = shown(failure ?? "");
+    return why
+      ? { state: "blocked", why, checkedAt: last.startedAt, lastReachedAt, error }
+      : { state: "cant_reach", checkedAt: last.startedAt, lastReachedAt, error };
+  }
+  // A page the app was pointed at that lists nothing is not a company with nothing for you: it is a page the app cannot
+  // use (a vendor's front page, a list that fills in some way the app cannot follow). Nothing on the board is a problem
+  // on the first read as much as on the tenth.
+  // The page itself says it lists no jobs (a "no posted jobs yet" line): an empty list, which is not a page the app
+  // cannot use.
+  if (last.fetched === 0 && last.how?.empty) return { state: "empty", checkedAt: last.startedAt };
+  if (last.fetched === 0) {
+    const said = last.how?.linkedin?.error;
+    return { state: "needs_look", reason: "found_none", checkedAt: last.startedAt, error: said ? shown(said) : null };
+  }
+  const openJobs = Math.min(last.fetched, matching ? matching(last.startedAt) : last.fetched);
+  return { state: "working", openJobs, onBoard: last.fetched, setAside: last.fetched - openJobs, checkedAt: last.startedAt };
 }
 
-function readFrom(source: CompanySource | null): ReadFrom {
-  if (!source || source.method.kind === "none") return null;
-  if (source.method.vendor) return { vendor: source.method.vendor };
-  return { page: source.method.url };
+export function companyHealth(store: Store, company: Pick<Company, "name">): CompanyHealth {
+  const name = sourceName(company.name);
+  return healthOf(getCompanySource(store, company.name), sourceRuns(store, name), (since) => matchingJobs(store, name, since));
 }
 
-export function companyHealth(store: Store, company: Pick<Company, "name">): { health: CompanyHealth; readFrom: ReadFrom } {
-  const source = getCompanySource(store, company.name);
-  return { health: healthOf(source, sourceRuns(store, sourceName(company.name))), readFrom: readFrom(source) };
+// What is known of the careers page, for the rule that picks the source (source_choice.ts).
+export function careersStateOf(health: CompanyHealth): CareersState {
+  switch (health.state) {
+    case "unchecked":
+      return "unread";
+    case "working":
+      return "listed";
+    case "empty":
+      return "empty";
+    case "needs_look":
+      return health.reason === "no_jobs_page" ? "no_list" : "empty";
+    case "blocked":
+    case "cant_reach":
+      return "failed";
+  }
+}
+
+// How the last read got its list, for the row: through which kind of rung and why, and whether the list may be longer
+// than what was read. Null when the last read left no record (a reader, or a read from before the record).
+export type ReadView = {
+  via: Via; why: ViaWhy; pages: number | null; claimed: number | null; capped: "partial" | "round" | null;
+  // Set when robots.txt asked tools to stay out and the page was read anyway, as the person allowed (where).
+  robots: "settings" | "company" | null;
+};
+
+function readOf(runs: readonly SourceRun[]): ReadView | null {
+  const how = runs.findLast((r) => r.outcome !== null)?.how;
+  const found = how && howOf(how);
+  return how && found ? { ...found, pages: how.pages ?? null, claimed: how.claimed ?? null, capped: how.capped ?? null, robots: how.robots?.by ?? null } : null;
+}
+
+// A followed company as the Companies screen lists it. `inbox` counts the Inbox jobs that name it, whichever source
+// found them: what a search for the company in the Inbox lists. `source` is which source is read for it and why
+// (source_choice.ts): the careers page, and LinkedIn too when the page cannot be listed. `read` is how the last read
+// got the list. `doubt` holds what the careers site called itself when it was found by the company's name and
+// discovery was not sure it is that company's.
+export type FollowedView = {
+  name: string;
+  careersUrl: string;
+  health: CompanyHealth;
+  inbox: number;
+  source: SourceChoice;
+  read: ReadView | null;
+  doubt: string[] | null;
+  // True when the person allowed reading this company despite its robots.txt (its own allowance, not the Settings switch).
+  robotsAllowed: boolean;
+};
+
+export function followedViews(
+  store: Store,
+  followed: readonly Company[],
+  { inbox, linkedinOn }: { inbox: readonly { company: string | null }[]; linkedinOn: boolean },
+): FollowedView[] {
+  const match = companyMatcher(followed);
+  const counts = new Map<string, number>();
+  for (const job of inbox) {
+    const company = match(job.company);
+    if (company) counts.set(company.name, (counts.get(company.name) ?? 0) + 1);
+  }
+  return followed.map(({ name, careersUrl, robotsOverride }) => {
+    const source = getCompanySource(store, name);
+    const health = companyHealth(store, { name });
+    return {
+      name,
+      careersUrl,
+      health,
+      inbox: counts.get(name) ?? 0,
+      source: chooseSource(careersStateOf(health), linkedinOn),
+      read: readOf(sourceRuns(store, sourceName(name))),
+      doubt: source ? nameDoubt(source.trail) : null,
+      robotsAllowed: robotsOverride !== null,
+    };
+  });
 }

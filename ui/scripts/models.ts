@@ -31,6 +31,8 @@ export function parseOpencodeModels(text: string): ModelOption[] {
   return models;
 }
 
+const DOCUMENTED_ALIASES = ["haiku"];
+
 // The aliases quoted in --model's description, and the levels in --effort's.
 export function parseClaudeHelp(text: string): ModelOption[] {
   const option = (flag: string) => {
@@ -40,14 +42,17 @@ export function parseClaudeHelp(text: string): ModelOption[] {
     const next = rest.search(/\n {2}-/);
     return (next < 0 ? rest : rest.slice(0, next)).replace(/\s+/g, " ");
   };
-  const aliases = [...option("--model").matchAll(/'([a-z][\w.-]*)'/g)].map((m) => m[1]!);
+  // The help quotes its aliases as examples only ("e.g. 'fable', 'opus', or 'sonnet'"); "haiku" is an alias Claude
+  // Code also accepts (its model-config docs list it), and the cheapest for scoring, so it is offered beside them.
+  const quoted = [...option("--model").matchAll(/'([a-z][\w.-]*)'/g)].map((m) => m[1]!);
+  const aliases = quoted.length ? [...new Set([...quoted, ...DOCUMENTED_ALIASES])] : [];
   const efforts = option("--effort").match(/\(([a-z, ]+)\)/)?.[1]!.split(",").map((e) => e.trim()).filter(Boolean) ?? [];
   return aliases.map((id) => ({ id, name: `Claude ${id.charAt(0).toUpperCase()}${id.slice(1)}`, free: false, efforts }));
 }
 
 // Bun.spawnSync, not node's: node refuses to start the .cmd shim npm installs opencode as on Windows.
 function cli(cmd: string[]): string {
-  const out = Bun.spawnSync([Bun.which(cmd[0]!) ?? cmd[0]!, ...cmd.slice(1)], { timeout: 120_000 });
+  const out = Bun.spawnSync([Bun.which(cmd[0]!) ?? cmd[0]!, ...cmd.slice(1)], { timeout: 120_000, windowsHide: true });
   if (out.exitCode !== 0) throw new Error(`${cmd.join(" ")} failed: ${(out.stderr.toString() || `exit ${out.exitCode}`).trim().slice(0, 300)}`);
   return out.stdout.toString();
 }
@@ -61,7 +66,7 @@ export function listModels(runtime: Runtime): ModelOption[] {
 export async function listModelsLive(runtime: Runtime): Promise<ModelOption[] | null> {
   if (!isInstalled(runtime)) return null;
   const cmd = runtime === "claude" ? ["claude", "--help"] : ["opencode", "models", "--verbose"];
-  const proc = Bun.spawn([Bun.which(cmd[0]!) ?? cmd[0]!, ...cmd.slice(1)], { stdout: "pipe", stderr: "pipe", timeout: 120_000 });
+  const proc = Bun.spawn([Bun.which(cmd[0]!) ?? cmd[0]!, ...cmd.slice(1)], { stdout: "pipe", stderr: "pipe", timeout: 120_000, windowsHide: true });
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   if (code !== 0) throw new Error(`${cmd.join(" ")} failed: ${(err || `exit ${code}`).trim().slice(0, 300)}`);
   return runtime === "claude" ? parseClaudeHelp(out) : parseOpencodeModels(out);

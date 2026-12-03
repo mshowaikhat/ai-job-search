@@ -4,6 +4,9 @@ export type Lang = "en" | "ar";
 
 const LOCALE: Record<Lang, string> = { en: "en-GB", ar: "ar-SA-u-nu-latn-ca-gregory" };
 
+// The locale to hand a component that formats dates itself (the calendar): Western digits, Gregorian, as above.
+export const localeOf = (lang: Lang) => LOCALE[lang];
+
 export function formatNumber(value: number, lang: Lang): string {
   return new Intl.NumberFormat(LOCALE[lang], { numberingSystem: "latn" }).format(value);
 }
@@ -30,9 +33,42 @@ export function formatDate(date: Date, lang: Lang, now: Date = new Date()): stri
   }).format(date);
 }
 
+// "LinkedIn and Bayt", "LinkedIn, Bayt and Tanqeeb": a list as the language joins it.
+export function formatList(items: readonly string[], lang: Lang): string {
+  return new Intl.ListFormat(LOCALE[lang], { type: "conjunction", style: "long" }).format(items);
+}
+
+// "sales or marketing", "sales, marketing or media": any one of a list, as the language joins it.
+export function formatChoices(items: readonly string[], lang: Lang): string {
+  return new Intl.ListFormat(LOCALE[lang], { type: "disjunction", style: "long" }).format(items);
+}
+
+// "1 December": a day with its month in full, for a fact read on its own line.
+export function formatLongDate(date: Date, lang: Lang, now: Date = new Date()): string {
+  return new Intl.DateTimeFormat(LOCALE[lang], {
+    calendar: "gregory",
+    numberingSystem: "latn",
+    day: "numeric",
+    month: "long",
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  }).format(date);
+}
+
+// A posting's date as a local day. Sources give "YYYY-MM-DD"; a full timestamp is read as it is. Null when it is
+// neither, so a bad date is left out and never breaks a row.
+export function postedDay(postedAt: string | null): Date | null {
+  if (!postedAt) return null;
+  const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(postedAt) ? `${postedAt}T12:00:00` : postedAt);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+// A name put into a sentence that is a plain string (a toast, an accessible name, an announcement), where no <bdi>
+// can go: first-strong isolates, so a Latin name keeps its own direction inside an Arabic sentence and the
+// punctuation around it stays put (DESIGN §7). Screen readers skip the two marks.
+export const isolate = (text: string) => `\u2068${text}\u2069`;
+
 // The plural form a count takes in the language. Arabic has six; every counted message carries a key for each.
 export type PluralForm = Intl.LDMLPluralRule;
-export const PLURAL_FORMS: readonly PluralForm[] = ["zero", "one", "two", "few", "many", "other"];
 
 export function pluralForm(count: number, lang: Lang): PluralForm {
   return new Intl.PluralRules(LOCALE[lang]).select(count);
@@ -68,6 +104,20 @@ export function formatDayAgo(date: Date, now: Date, lang: Lang): string {
   const days = Math.max(0, Math.round((dayStart(now) - dayStart(date)) / 86_400_000));
   if (days > RELATIVE_DAYS) return formatDate(date, lang, now);
   return new Intl.RelativeTimeFormat(LOCALE[lang], { numeric: "auto" }).format(-days, "day");
+}
+
+// A "YYYY-MM-DD" day as a date with its weekday, "Thursday 10 Dec", for a day ahead a person plans around.
+export function formatDay(day: string, lang: Lang, now: Date = new Date()): string {
+  const [y, m, d] = day.split("-").map(Number) as [number, number, number];
+  const date = new Date(y, m - 1, d);
+  return new Intl.DateTimeFormat(LOCALE[lang], {
+    calendar: "gregory",
+    numberingSystem: "latn",
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  }).format(date);
 }
 
 // Which day a time ahead falls on: today, tomorrow, or later (when the caller names the date).

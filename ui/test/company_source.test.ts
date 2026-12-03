@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
-import { getCompanySource, open, sourceRuns, type JobInput } from "../server/db/index.ts";
+import { getCompanySource, open, setCompanySource, sourceRuns, type JobInput } from "../server/db/index.ts";
 import type { Method } from "../server/discover/ats.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
 import type { Discovery } from "../server/discover/discover.ts";
-import type { Outcome, RobotsOverride } from "../server/fetch/ladder.ts";
+import type { Outcome, RobotsOverride, Rung } from "../server/fetch/ladder.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
 import { refreshSource, type SourceResult } from "../server/refresh.ts";
-import { html } from "./fake_web.ts";
+import { html, listRead } from "./fake_web.ts";
 
 const NO_FILTERS = (parsePreferences({}) as { ok: true; prefs: Preferences }).prefs;
 const ACME = { name: "Acme", careersUrl: "https://www.acme.sa/careers", robotsOverride: null };
@@ -20,6 +20,7 @@ const posting = (n: number): JobInput => ({ source: "ats-search", url: `https://
 function deps(found: Method[], reads: SourceResult[], pages: Record<string, Outcome> = {}) {
   const starts: string[] = [];
   const overrides: (RobotsOverride | null)[] = [];
+  const listStarts: (Rung | null)[] = [];
   const d: CompanyDeps = {
     async discover(start, robotsOverride) {
       starts.push("url" in start ? start.url : start.name);
@@ -28,12 +29,13 @@ function deps(found: Method[], reads: SourceResult[], pages: Record<string, Outc
       return { method, trail: [{ url: ACME.careersUrl, depth: 0, result: "ok", jobLinks: 0 }] } satisfies Discovery;
     },
     readReader: async () => reads.shift() ?? { kind: "error", message: "script ran out" },
-    readList: async (url, robotsOverride) => {
+    readList: async (url, robotsOverride, start) => {
       overrides.push(robotsOverride);
-      return pages[url] ?? { kind: "error", rung: "plain", message: "HTTP 404" };
+      listStarts.push(start);
+      return listRead(pages[url] ?? { kind: "error", rung: "plain", message: "HTTP 404" });
     },
   };
-  return { d, starts, overrides };
+  return { d, starts, overrides, listStarts };
 }
 
 test("the first refresh discovers the source, stores it, and reads through it", async () => {
@@ -68,6 +70,16 @@ test("a broken source is found again from the start URL, and the run reads the n
   expect(starts).toEqual([ACME.careersUrl, ACME.careersUrl]);
   expect(getCompanySource(store, "Acme")!.method).toEqual(LIST);
   expect(sourceRuns(store, "company:Acme").map((r) => r.outcome === "ok" && r.fetched)).toEqual([1, 2]);
+});
+
+test("a doubt about whose site the link is survives a rediscovery from the same link", async () => {
+  const store = open(":memory:");
+  const doubt = { url: READER.url, depth: 0, result: "name_unsure" as const, names: ["Other Co"] };
+  setCompanySource(store, "Acme", { startUrl: ACME.careersUrl, method: READER, trail: [doubt] });
+  const { d } = deps([LIST], [{ kind: "error", message: "fetch_error" }], { [LIST.url]: { kind: "ok", rung: "plain", html: LIST_PAGE, finalUrl: LIST.url } });
+  const source = followedSource(store, ACME, d);
+  await refreshSource(store, source, NO_FILTERS);
+  expect(getCompanySource(store, "Acme")).toMatchObject({ method: LIST, trail: [doubt, { result: "ok" }] });
 });
 
 test("rediscovery that finds nothing keeps the old method and leaves the company flagged", async () => {

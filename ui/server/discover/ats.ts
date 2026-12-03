@@ -13,7 +13,7 @@ export type SourceMethod =
 
 export type Method = SourceMethod | { kind: "none" };
 
-type Reader = { vendor: string; list(board: string): Promise<unknown[] | null> };
+type Reader = { vendor: string; list(board: string): Promise<{ company?: string | null }[] | null> };
 type Detect = (url: string) => { reader: Reader; board: string } | null;
 
 const READERS = join(import.meta.dir, "..", "..", "..", ".agents", "skills", "ats-search", "cli", "src", "readers", "index.ts");
@@ -31,8 +31,6 @@ const NO_READER: readonly { vendor: string; host: RegExp }[] = [
   { vendor: "taleo", host: /\.taleo\.net$/ },
   { vendor: "eightfold", host: /\.eightfold\.ai$/ },
   { vendor: "talentera", host: /(?:^|\.)talentera\.com$/ },
-  { vendor: "lever", host: /^jobs\.lever\.co$/ },
-  { vendor: "ashby", host: /^jobs\.ashbyhq\.com$/ },
   { vendor: "icims", host: /\.icims\.com$/ },
 ];
 
@@ -45,6 +43,8 @@ const ATS_HOSTS = [
   /(?:^|\.)smartrecruiters\.com$/,
   /(?:^|\.)pinpointhq\.com$/,
   /\.oraclecloud\.com$/,
+  /(?:^|\.)lever\.co$/,
+  /(?:^|\.)ashbyhq\.com$/,
 ];
 
 export const isAtsHost = (host: string): boolean => ATS_HOSTS.some((re) => re.test(host.toLowerCase()));
@@ -57,7 +57,22 @@ function parse(url: string): URL | null {
   }
 }
 
+const TRACKING = /^(?:utm_\w+|ref|source|gclid|fbclid|mc_\w+)$/i;
+
+// A recruiting vendor's own advertising, not a company's careers page: a "powered by" link a careers site carries
+// (`utm_campaign=powered_by_talentera`), or the vendor's home page, however it is tagged. A company's board or tenant
+// host (acme.talentera.com) is not.
+export function isVendorMarketing(url: string): boolean {
+  const u = parse(url);
+  if (!u) return false;
+  if ([...u.searchParams].some(([k, v]) => /^utm_campaign$/i.test(k) && /^powered[\s_-]*by/i.test(v))) return true;
+  const host = u.hostname.toLowerCase().replace(/^www\./, "");
+  const home = (u.pathname === "/" || u.pathname === "") && [...u.searchParams.keys()].every((k) => TRACKING.test(k));
+  return home && isAtsHost(host) && host.split(".").length <= 2;
+}
+
 export function matchUrl(url: string): SourceMethod | null {
+  if (isVendorMarketing(url)) return null;
   const found = detectReader(url);
   if (found) return { kind: "reader", vendor: found.reader.vendor, board: found.board, url };
   // A bare ATS host is its sign-in or landing page, never a company's list.
@@ -65,6 +80,25 @@ export function matchUrl(url: string): SourceMethod | null {
   if (!u || (u.pathname === "/" && !u.search)) return null;
   const ats = NO_READER.find((n) => n.host.test(u.hostname.toLowerCase()));
   return ats ? { kind: "list", url, vendor: ats.vendor } : null;
+}
+
+// Parts of a careers host that name no company.
+const GENERIC = /^(?:www|careers?\d*|jobs?|job-boards|boards|apply|join|work|hire|recruit(?:ing|ment)?)$/i;
+const SLUG = /^[a-z][a-z_-]*$/i;
+const asWords = (slug: string) =>
+  slug.replace(/([a-z])([A-Z])/g, "$1 $2").split(/[-_\s]+/).filter(Boolean).map((w) => w[0]!.toUpperCase() + w.slice(1)).join(" ");
+
+// A name for a company the user gave only a careers link for, so its row never reads as a jobs site's host: the
+// board's name where a reader knows it ("DeliveryHero" reads Delivery Hero), on another shared jobs site the
+// company's part of the address, and on the company's own site that site's name ("careers.sample.sa" reads Sample).
+// The host itself when none of those is a word.
+export function nameFromLink(url: string, method: Method): string {
+  const u = new URL(url), labels = u.hostname.split(".");
+  if (method.kind === "reader" && SLUG.test(method.board)) return asWords(method.board);
+  const own = isAtsHost(u.hostname)
+    ? labels.length > 2 && !GENERIC.test(labels[0]!) ? labels[0]! : u.pathname.split("/").find(Boolean) ?? ""
+    : labels.find((l) => !GENERIC.test(l)) ?? "";
+  return SLUG.test(own) ? asWords(own) : u.hostname;
 }
 
 // A SuccessFactors career site names its tenant in every page's `j2w.init`
@@ -85,15 +119,17 @@ export function listPage(method: Extract<SourceMethod, { kind: "reader" }>): str
   return method.vendor === "successfactors" ? `${new URL(method.url).origin}/search/?q=&locationsearch=` : null;
 }
 
-// How many postings the reader lists on the board, or the error it met.
-export type ReaderCount = { kind: "ok"; count: number } | { kind: "error"; message: string };
+// How many postings the reader lists on the board, and the company the board names where it names one, or the error
+// it met.
+export type ReaderCount = { kind: "ok"; count: number; company?: string | null } | { kind: "error"; message: string };
 
 export async function countReader(method: Extract<SourceMethod, { kind: "reader" }>): Promise<ReaderCount> {
   const found = detectReader(method.url);
   if (!found) return { kind: "error", message: `no reader detects ${method.url}` };
   try {
     const postings = await found.reader.list(found.board);
-    return postings === null ? { kind: "error", message: "board not found" } : { kind: "ok", count: postings.length };
+    if (postings === null) return { kind: "error", message: "board not found" };
+    return { kind: "ok", count: postings.length, company: postings.find((p) => p.company)?.company ?? null };
   } catch (e) {
     return { kind: "error", message: e instanceof Error ? e.message : String(e) };
   }

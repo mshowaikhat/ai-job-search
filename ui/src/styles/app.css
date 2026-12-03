@@ -1,17 +1,39 @@
 @layer ui-sdk;
 @import "tailwindcss" source("..");
 @import "./tokens.css";
-@import "@fontsource/ibm-plex-sans/400.css";
-@import "@fontsource/ibm-plex-sans/500.css";
-@import "@fontsource/ibm-plex-sans/600.css";
+@import "./art.css";
+@import "./ui.css";
+@import "./shell.css";
+@import "./inbox.css";
+@import "./companies.css";
+@import "./tracker.css";
+@import "./sheet.css";
+@import "./prefs.css";
 
-/* IBM Plex Sans Arabic, the same faces in both themes. Its Arabic letters come unhinted (scripts/unhint_fonts.py):
-   the shipped hinting snaps their baseline strokes to whole pixels, so at 16 to 17px Medium drew nearly as heavy as
-   SemiBold. Its Latin letters and digits keep the package's own files. */
+/* Geist draws Latin letters and every digit; IBM Plex Sans Arabic draws Arabic letters only (unhinted, see
+   scripts/unhint_fonts.py). Both are self-hosted; their licences sit beside the files in src/fonts. */
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-display: block;
+  font-weight: 100 900;
+  src: url("../fonts/geist-latin-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-display: block;
+  font-weight: 100 900;
+  src: url("../fonts/geist-latin-ext-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
 @font-face {
   font-family: "IBM Plex Sans Arabic";
   font-style: normal;
-  font-display: swap;
+  font-display: block;
   font-weight: 400;
   src: url("../fonts/ibm-plex-sans-arabic-arabic-400-unhinted.woff2") format("woff2");
   unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC;
@@ -20,7 +42,7 @@
 @font-face {
   font-family: "IBM Plex Sans Arabic";
   font-style: normal;
-  font-display: swap;
+  font-display: block;
   font-weight: 500;
   src: url("../fonts/ibm-plex-sans-arabic-arabic-500-unhinted.woff2") format("woff2");
   unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC;
@@ -29,487 +51,104 @@
 @font-face {
   font-family: "IBM Plex Sans Arabic";
   font-style: normal;
-  font-display: swap;
+  font-display: block;
   font-weight: 600;
   src: url("../fonts/ibm-plex-sans-arabic-arabic-600-unhinted.woff2") format("woff2");
   unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC;
 }
 
-@font-face {
-  font-family: "IBM Plex Sans Arabic";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 400;
-  src: url("../../node_modules/@fontsource/ibm-plex-sans-arabic/files/ibm-plex-sans-arabic-latin-400-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-
-@font-face {
-  font-family: "IBM Plex Sans Arabic";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 500;
-  src: url("../../node_modules/@fontsource/ibm-plex-sans-arabic/files/ibm-plex-sans-arabic-latin-500-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-
-@font-face {
-  font-family: "IBM Plex Sans Arabic";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 600;
-  src: url("../../node_modules/@fontsource/ibm-plex-sans-arabic/files/ibm-plex-sans-arabic-latin-600-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-
-html {
-  background: var(--color-bg);
-  min-block-size: 100%;
-  color: var(--color-text);
-  font-family: var(--font-sans);
-  font-size: 100%;
-  -webkit-text-size-adjust: 100%;
-  /* Keeps a focused or anchored element clear of the floating top bar. */
-  scroll-padding-block: 6.5rem 0;
-}
-
-/* Text size from Settings: every size is in rem, so the root size scales the whole page together. */
-html[data-text-size="large"] {
-  font-size: 112.5%;
-}
-
-html[data-text-size="larger"] {
-  font-size: 125%;
-}
-
-body {
-  margin: 0;
-  font-size: var(--text-body);
-  line-height: var(--lh-body);
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-}
-
-/* Unlayered, so it beats any tracked or uppercased utility: tracking breaks the joins between Arabic letters. */
-:lang(ar) {
-  font-family: var(--font-arabic);
-  letter-spacing: 0;
-  text-transform: none;
-}
-
-:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 2px;
-}
-
-[dir="rtl"] [data-mirror] {
-  transform: scaleX(-1);
-}
-
-/* Anything pressed answers at once: it shrinks a little under the pointer, and its fill follows hover more slowly. */
-@utility pressable {
-  transition:
-    scale var(--dur-press) var(--ease-out),
-    background-color var(--dur-fast) var(--ease-hover),
-    opacity var(--dur-fast) var(--ease-hover);
-
-  /* A key press (Space on a focused button) stays instant, and an unavailable button does not answer at all. */
-  &:active:not(:focus-visible, [data-disabled], [aria-disabled="true"]) {
-    scale: var(--press-scale);
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    &:active:not(:focus-visible, [data-disabled], [aria-disabled="true"]) {
-      scale: 1;
-    }
-  }
-}
-
-/* A scrolling list fades out at an end with more to scroll to (useScrollEdges marks the ends), so the row the edge
-   cuts reads as more to come. Only the mask's alpha counts, so any opaque colour does. */
-.scroll-fade {
-  --fade: 2.5rem;
-}
-
-.scroll-fade[data-more-end] {
-  mask-image: linear-gradient(to bottom, currentcolor calc(100% - var(--fade)), transparent);
-}
-
-.scroll-fade[data-more-start] {
-  mask-image: linear-gradient(to bottom, transparent, currentcolor var(--fade));
-}
-
-[data-slot="refresh-sources"][data-more-end] + [data-slot="scroll-edge"] {
-  opacity: 1;
-}
-
-.scroll-fade[data-more-start][data-more-end] {
-  mask-image: linear-gradient(to bottom, transparent, currentcolor var(--fade), currentcolor calc(100% - var(--fade)), transparent);
-}
-
-/* A sideways Tracker board fades into the page at an edge with more columns past it. */
-[data-slot="board"][data-more-start] ~ [data-slot="board-edge"][data-edge="start"],
-[data-slot="board"][data-more-end] ~ [data-slot="board-edge"][data-edge="end"] {
-  opacity: 1;
-}
-
-/* Shown only when a wait outlasts a blink, so a fast answer never flashes "Loading". Opacity only. */
-@utility late-appear {
-  animation: appear var(--dur-fast) var(--ease-out) var(--delay-late) both;
-}
-
-@keyframes appear {
-  from {
-    opacity: 0;
-  }
-}
-
-@keyframes spin {
-  to {
-    rotate: -360deg;
-  }
-}
-
-/* Glass goes only on elements marked data-surface (bar, sheet, popover, menu); scripts/shots_scan.ts checks it.
-   A light inner edge on top, a hairline rim outside, and one soft shadow that lifts the surface off the page. */
-@utility glass {
-  background: var(--color-glass);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  backdrop-filter: blur(24px) saturate(180%);
-  border: 1px solid var(--color-glass-rim);
-  box-shadow:
-    inset 0 1px 0 var(--color-glass-edge),
-    var(--shadow-float);
-
-  @supports not (backdrop-filter: blur(1px)) {
-    background: var(--color-surface-raised);
-  }
-
-  @media (prefers-reduced-transparency: reduce) {
-    background: var(--color-surface-raised);
-    border-color: var(--color-border);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-
-  @media (forced-colors: active) {
-    background: Canvas;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    border-color: CanvasText;
-  }
-}
-
-/* Progressive blur: content sliding under a floating bar blurs in through a mask, with no hard edge. The tint is thin
-   and fades out early, so rows stay visible through the blur instead of behind a band of page colour. */
-@utility progressive-top {
-  background: linear-gradient(to bottom, var(--color-veil), transparent 70%);
-  -webkit-backdrop-filter: blur(12px) saturate(140%);
-  backdrop-filter: blur(12px) saturate(140%);
-  -webkit-mask-image: linear-gradient(to bottom, var(--color-text) 40%, transparent);
-  mask-image: linear-gradient(to bottom, var(--color-text) 40%, transparent);
-
-  @supports not (backdrop-filter: blur(1px)) {
-    background: linear-gradient(to bottom, var(--color-bg) 45%, transparent);
-  }
-
-  @media (prefers-reduced-transparency: reduce) {
-    background: linear-gradient(to bottom, var(--color-bg) 45%, transparent);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-
-  @media (forced-colors: active) {
-    display: none;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-}
-
-/* The sheet's own scroll edge. The sheet is the backdrop root, so this blurs only the sheet's content and needs no
-   tint of its own; where the sheet turns solid, there is no edge to soften. */
-@utility progressive-sheet {
-  -webkit-backdrop-filter: blur(10px) saturate(150%);
-  backdrop-filter: blur(10px) saturate(150%);
-  -webkit-mask-image: linear-gradient(to bottom, var(--color-text) 30%, transparent);
-  mask-image: linear-gradient(to bottom, var(--color-text) 30%, transparent);
-
-  @supports not (backdrop-filter: blur(1px)) {
-    display: none;
-  }
-
-  @media (prefers-reduced-transparency: reduce) {
-    display: none;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-
-  @media (forced-colors: active) {
-    display: none;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-}
-
-@layer components {
-  /* A check at work turns its refresh icon at an even speed; with reduced motion the words alone say so. */
-  [data-pending] [data-spin],
-  [data-working] [data-spin],
-  [data-state="working"] [data-spin] {
-    animation: spin var(--dur-spin) var(--ease-spin) infinite;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    [data-spin] {
-      animation: none !important;
-    }
-  }
-
-  /* The source list grows from the status line it opens from, and leaves the same way, faster. */
-  .popover {
-    transform-origin: var(--transform-origin);
-    transition:
-      opacity var(--dur-base) var(--ease-out),
-      scale var(--dur-base) var(--ease-out);
-  }
-
-  .popover:is([data-starting-style], [data-ending-style]) {
-    opacity: 0;
-    scale: 0.96;
-  }
-
-  .popover[data-instant] {
-    transition: none;
-  }
-
-  .popover[data-ending-style] {
-    transition-duration: var(--dur-fast);
-  }
-
-  /* The dialog scales; its glass panel fades. Opacity on the dialog itself would make it the backdrop root, and
-     the panel's blur would only appear once the fade ended. */
-  .dialog-sheet {
-    transition: scale var(--dur-slow) var(--ease-out);
-  }
-
-  .dialog-sheet > [data-surface="sheet"] {
-    transition: opacity var(--dur-slow) var(--ease-out);
-  }
-
-  .dialog-sheet[data-presentation="dialog"]:is([data-starting-style], [data-ending-style]) > [data-surface="sheet"] {
-    opacity: 0;
-  }
-
-  .dialog-sheet[data-ending-style] > [data-surface="sheet"] {
-    transition-duration: var(--dur-fast);
-  }
-
-  .dialog-sheet[data-presentation="dialog"] {
-    position: fixed;
-    inset: 0;
-    z-index: 50;
-    margin: auto;
-    block-size: fit-content;
-  }
-
-  .dialog-sheet[data-presentation="dialog"]:is([data-starting-style], [data-ending-style]) {
-    scale: 0.96;
-  }
-
-  .dialog-sheet[data-ending-style] {
-    transition-duration: var(--dur-fast);
-  }
-
-  /* The scrim dims the page and blurs it, so a dialog owns the window and the cards behind it cannot be read (taste
-     review: they could, through the dim alone). Without the blur it dims further instead. */
-  .dialog-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 40;
-    background: var(--color-scrim);
-    -webkit-backdrop-filter: blur(6px);
-    backdrop-filter: blur(6px);
-    transition: opacity var(--dur-slow) var(--ease-out);
-
-    @supports not (backdrop-filter: blur(1px)) {
-      background: var(--color-scrim-solid);
-    }
-
-    @media (prefers-reduced-transparency: reduce) {
-      background: var(--color-scrim-solid);
-      -webkit-backdrop-filter: none;
-      backdrop-filter: none;
-    }
-
-    @media (forced-colors: active) {
-      -webkit-backdrop-filter: none;
-      backdrop-filter: none;
-    }
-  }
-
-  .dialog-backdrop:is([data-starting-style], [data-ending-style]) {
-    opacity: 0;
-  }
-
-  .dialog-backdrop[data-ending-style] {
-    transition-duration: var(--dur-fast);
-  }
-
-  .toast-region {
-    position: fixed;
-    z-index: 50;
-    inset-block-end: 16px;
-    inset-inline-end: 16px;
-    inline-size: min(360px, calc(100vi - 32px));
-    block-size: var(--toast-front-height);
-  }
-
-  .toast-region[data-expanded] {
-    block-size: calc(var(--toast-stack-height) + (var(--toast-count) - 1) * 8px);
-  }
-
-  .toast {
-    --y: calc(var(--toast-index) * -8px);
-    position: absolute;
-    inset-inline: 0;
-    inset-block-end: 0;
-    z-index: calc(100 - var(--toast-index));
+@layer base {
+  /* The page colour sits on <html> alone: the art canvas is behind everything (z-index -1), so a background on
+     <body> or on a wrapper would hide it. The window never scrolls; each panel scrolls inside the frame. Below the
+     app's floor (.app in ui.css), say at 200% zoom on a laptop, the window scrolls instead, so nothing is cut off. */
+  html {
+    block-size: 100%;
     overflow: hidden;
-    block-size: var(--toast-height);
-    translate: var(--toast-swipe-x, 0px) calc(var(--y) + var(--toast-swipe-y, 0px));
-    scale: calc(1 - var(--toast-index) * 0.05);
-    transition-property: translate, scale, opacity;
-    transition-duration: var(--dur-slow);
-    transition-timing-function: var(--ease-out);
-    user-select: none;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    -webkit-text-size-adjust: 100%;
   }
 
-  .toast:not([data-front], [data-expanded]) {
-    block-size: var(--toast-front-height);
+  body {
+    block-size: 100%;
+    margin: 0;
+    overflow: hidden;
+    font-size: var(--text-body);
+    line-height: var(--leading);
+    font-weight: 400;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
 
-  .toast[data-expanded] {
-    --y: calc(-1 * (var(--toast-offset) + var(--toast-index) * 8px));
-    scale: 1;
+  #root {
+    block-size: 100%;
   }
 
-  .toast[data-starting-style][data-front] {
-    --y: 100%;
-    opacity: 0;
-  }
+  @media (width < 960px), (height < 360px) {
+    html {
+      overflow: auto;
+    }
 
-  .toast:is([data-starting-style]:not([data-front]), [data-ending-style]) {
-    opacity: 0;
-  }
-
-  .toast[data-swiping] {
-    transition-property: none;
-  }
-
-  /* Tracker board (desktop only): a card under the pointer grabs, and a drag owns the pointer, not the page scroll. */
-  .board-card {
-    cursor: grab;
-    touch-action: none;
-    transition:
-      border-color var(--dur-fast) var(--ease-hover),
-      box-shadow var(--dur-fast) var(--ease-hover);
-  }
-
-  @media (hover: hover) and (pointer: fine) {
-    .board-card:hover {
-      border-color: var(--color-border-strong);
+    body {
+      overflow: visible;
     }
   }
 
-  /* A drag selects no text on its way; at rest a name can still be selected and copied. */
-  [data-slot="board"]:has([data-dragging]) {
-    user-select: none;
-    -webkit-user-select: none;
+  /* Arabic takes no tracking, wherever it appears. */
+  :lang(ar) {
+    letter-spacing: 0 !important;
   }
 
-  /* Picked up from the keyboard: a ring that stays while the arrows carry it from column to column. */
-  .board-card[data-moving]:not([data-dragging]) {
-    transition: none;
-    outline: 2px solid var(--color-focus);
-    outline-offset: 3px;
-    box-shadow: var(--shadow-float);
+  button,
+  a {
+    color: inherit;
+    font: inherit;
   }
 
-  /* The copy under the pointer, lifted off the board: a little larger, a deeper shadow, the hairline edge and the raised
-     fill (on dark a shadow alone barely shows), rising from the card's resting look as it is picked up. ui-sdk copies
-     the card's own fill and edge onto the copy as inline styles, so only !important lifts them. */
-  .board-card[data-drag-preview] {
-    cursor: grabbing;
-    scale: 1.03;
-    border-color: var(--color-border) !important;
-    background-color: var(--color-surface-raised) !important;
-    box-shadow: var(--shadow-lift);
-    transition:
-      scale var(--dur-fast) var(--ease-out),
-      box-shadow var(--dur-fast) var(--ease-out);
-
-    @starting-style {
-      scale: 1;
-      box-shadow: none;
-    }
+  button {
+    cursor: pointer;
+    text-align: start;
   }
 
-  /* The fill under a pointer drag fades; carried by keyboard, a column marks itself at once (DESIGN §2). */
-  [data-slot="board"]:has([data-dragging]) .board-column {
-    transition: background-color var(--dur-fast) var(--ease-hover);
+  button:disabled,
+  [aria-disabled="true"] {
+    cursor: default;
   }
 
-  /* A dashed edge means "drop here", so an empty column wears it only while a card is being carried; at rest it is
-     its muted words alone (taste review: an empty column read as a drop target). */
-  [data-slot="board"]:has([data-dragging]) .board-column:empty {
-    border: 1px dashed var(--color-border-strong);
+  a {
+    text-decoration: none;
   }
 
-  .board-column[data-over] {
-    background: var(--color-fill);
+  :focus-visible {
+    outline: 2px solid var(--fg);
+    outline-offset: 2px;
+    border-radius: var(--radius-small);
+  }
+
+  /* A panel, or the card a person arrived for, takes focus only to hand it on: the next Tab starts inside it. */
+  .panel:focus,
+  .for:focus {
+    outline: none;
+  }
+
+  ::selection {
+    background: var(--fg);
+    color: var(--bg);
+  }
+
+  /* A change of theme or mode lands in one frame (src/lib/theme.ts). */
+  [data-switching] *,
+  [data-switching] *::before,
+  [data-switching] *::after {
+    transition: none !important;
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .dialog-sheet > [data-surface="sheet"],
-    .dialog-backdrop,
-    .toast {
-      transition-property: opacity;
-      transition-duration: var(--dur-fast);
-    }
-
-    .dialog-sheet {
-      transition-property: none;
-    }
-
-    .popover {
-      transition-property: opacity;
-      transition-duration: var(--dur-fast);
-    }
-
-    .popover:is([data-starting-style], [data-ending-style]) {
-      scale: 1;
-    }
-
-    .dialog-sheet[data-presentation="dialog"]:is([data-starting-style], [data-ending-style]) {
-      scale: 1;
-    }
-
-    .toast[data-starting-style][data-front] {
-      --y: 0px;
-      opacity: 0;
-    }
-
-    .board-card[data-drag-preview] {
-      scale: 1;
+    *,
+    *::before,
+    *::after {
+      scroll-behavior: auto !important;
     }
   }
-}
-
-/* The Companies backdrop: faint enough to sit under text, a little stronger on dark, where grey reads weaker. */
-.noise-art {
-  opacity: 0.24;
-}
-
-[data-theme="dark"] .noise-art {
-  opacity: 0.3;
 }

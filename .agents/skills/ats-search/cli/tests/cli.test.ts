@@ -7,7 +7,7 @@ import { parseJSON, runCLI, runWithBoards } from "./helpers";
 const EXAMPLE = join(import.meta.dir, "../followed_companies.example.json");
 const TAMARA = "https://job-boards.eu.greenhouse.io/tamara";
 const FOODICS = "https://apply.workable.com/foodics/";
-const LEVER = "https://jobs.lever.co/acme";
+const WORKDAY = "https://acme.wd3.myworkdayjobs.com/careers";
 const DELIVERY_HERO = "https://jobs.smartrecruiters.com/DeliveryHero";
 const TABBY = "https://tabby.pinpointhq.com/";
 
@@ -93,10 +93,20 @@ describe("search end to end over saved board responses", () => {
     expect(limited.results.map((r) => r.job_id)).toEqual(["4997585101", "4969403101"]);
   });
 
+  test("--with-description keeps the text a board's list carries; without it search leaves it out", async () => {
+    type WithText = { results: { title: string; description?: string | null }[] }
+    const args = ["search", "-q", "accountant", "--location", "any", "--company", TAMARA, "--company", FOODICS]
+    const plain = parseJSON<WithText>((await runWithBoards(args)).result)
+    expect(plain.results.every((r) => !("description" in r))).toBe(true)
+    const full = parseJSON<WithText>((await runWithBoards([...args, "--with-description"])).result)
+    expect(full.results.map((r) => r.title)).toEqual(["Accountant-ERP", "Accountant"])
+    for (const r of full.results) expect(r.description?.length ?? 0).toBeGreaterThan(50)
+  });
+
   test("a company no reader detects is reported as no_reader, not dropped", async () => {
-    const { result, requests } = await runWithBoards(["search", "--company", LEVER, "--company", FOODICS]);
+    const { result, requests } = await runWithBoards(["search", "--company", WORKDAY, "--company", FOODICS]);
     const out = parseJSON<Output>(result);
-    expect(out.meta.companies[0]).toEqual({ company: LEVER, status: "no_reader" });
+    expect(out.meta.companies[0]).toEqual({ company: WORKDAY, status: "no_reader" });
     expect(out.meta.companies[1]).toMatchObject({ vendor: "workable", status: "ok" });
     expect(requests).toEqual(["https://apply.workable.com/api/v1/widget/accounts/foodics?details=true"]);
   });
@@ -116,10 +126,10 @@ describe("search end to end over saved board responses", () => {
   });
 
   test("table output lists postings and flags problem companies", async () => {
-    const { result } = await runWithBoards(["search", "--company", TAMARA, "--company", LEVER, "--format", "table"]);
+    const { result } = await runWithBoards(["search", "--company", TAMARA, "--company", WORKDAY, "--format", "table"]);
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("Collections Team Lead");
-    expect(result.stdout).toContain(`! ${LEVER}: no_reader`);
+    expect(result.stdout).toContain(`! ${WORKDAY}: no_reader`);
   });
 
   test("the default companies file is read from the current directory", async () => {
@@ -173,6 +183,57 @@ describe("SmartRecruiters and Pinpoint boards end to end", () => {
   });
 });
 
+describe("Lever and Ashby boards end to end", () => {
+  const LEVER = "https://jobs.lever.co/acme";
+  const ASHBY = "https://jobs.ashbyhq.com/acme";
+
+  test("both read with one request each, and the default filter keeps the Saudi and remote postings", async () => {
+    const { result, requests } = await runWithBoards(["search", "--company", LEVER, "--company", ASHBY]);
+    const out = parseJSON<Output>(result);
+    expect(requests.sort()).toEqual(["https://api.ashbyhq.com/posting-api/job-board/acme", "https://api.lever.co/v0/postings/acme?mode=json"]);
+    expect(out.meta.companies).toEqual([
+      { company: LEVER, vendor: "lever", board: "acme", status: "ok", count: 3 },
+      { company: ASHBY, vendor: "ashby", board: "acme", status: "ok", count: 3 },
+    ] as never);
+    expect(out.results.map((r) => `${r.vendor} ${r.title} | ${r.location}`)).toEqual([
+      "lever Business Developer, Commercial | Riyadh, Saudi Arabia (on-site)",
+      "ashby Business Developer Commercial | Riyadh, Saudi Arabia; Jeddah, Saudi Arabia (on-site)",
+      "lever Data Analyst | Amman, Jordan (remote)",
+      "lever Product Designer | Dubai; Jeddah (hybrid)",
+      "ashby Backend Engineer | Middle East, Jordan (remote)",
+    ]);
+  });
+
+  test("an EU Lever account reads from the EU host, and a 404 from either vendor is board_not_found", async () => {
+    const eu = await runWithBoards(["search", "--company", "https://jobs.eu.lever.co/acme", "--location", "any"]);
+    expect(eu.requests).toEqual(["https://api.eu.lever.co/v0/postings/acme?mode=json"]);
+    expect(parseJSON<Output>(eu.result).results[0].id).toBe("lever:eu/acme:0f3c2a1e-5b6d-4c7e-8f90-1a2b3c4d5e6f");
+
+    const leverGone = "https://api.lever.co/v0/postings/gone?mode=json";
+    const ashbyGone = "https://api.ashbyhq.com/posting-api/job-board/gone";
+    const { result } = await runWithBoards(
+      ["search", "--company", "https://jobs.lever.co/gone", "--company", "https://jobs.ashbyhq.com/gone", "--company", LEVER],
+      { status: { [leverGone]: 404, [ashbyGone]: 404 } },
+    );
+    expect(parseJSON<Output>(result).meta.companies.slice(0, 2)).toEqual([
+      { company: "https://jobs.lever.co/gone", vendor: "lever", board: "gone", status: "board_not_found" },
+      { company: "https://jobs.ashbyhq.com/gone", vendor: "ashby", board: "gone", status: "board_not_found" },
+    ] as never);
+  });
+
+  test("Lever detail calls the single-posting endpoint; Ashby detail finds the job on the board", async () => {
+    const lever = await runWithBoards(["detail", "lever:acme:0f3c2a1e-5b6d-4c7e-8f90-1a2b3c4d5e6f", "--format", "plain"]);
+    expect(lever.requests).toEqual(["https://api.lever.co/v0/postings/acme/0f3c2a1e-5b6d-4c7e-8f90-1a2b3c4d5e6f?mode=json"]);
+    expect(lever.result.stdout).toStartWith("Business Developer, Commercial\nRiyadh, Saudi Arabia (on-site), posted 2026-11-30\nEmployment: full_time");
+
+    const ashby = await runWithBoards(["detail", "ashby:acme:d3bc1ced-3ce4-4086-a050-555055dbb1ff"]);
+    expect(parseJSON<{ title: string; description: string }>(ashby.result)).toMatchObject({ title: "Backend Engineer", description: "Build the payments API." });
+
+    const unlisted = await runWithBoards(["detail", "ashby:acme:f0e1d2c3-b4a5-4968-8776-655443322110"]);
+    expect(errorOf(unlisted.result.stderr).code).toBe("NOT_FOUND");
+  });
+});
+
 describe("SuccessFactors career sites end to end", () => {
   const STC = "https://careers.stc.com.sa/?company=stc";
   const STC_PAGE1 = "https://careers.stc.com.sa/search/?q=&locationsearch=&locale=en_US&startrow=0";
@@ -185,6 +246,14 @@ describe("SuccessFactors career sites end to end", () => {
     expect(result.stdout).toContain("Saudi Arabia");
     expect(result.stdout).toContain("successfactors:careers.stc.com.sa/stc:857466323");
     expect(result.stdout).not.toContain("Pre-Sales and Bidding Expert");
+  });
+
+  test("a results label with no total does not cut the list at its first page", async () => {
+    const { result, requests } = await runWithBoards(["search", "--company", "https://careers.nototal.example/?company=stc", "-q", "", "--location", "any", "--format", "json"]);
+    expect(result.exitCode).toBe(0);
+    const out = parseJSON<Output>(result);
+    expect(out.meta.companies[0]).toMatchObject({ status: "ok", count: 5 });
+    expect(requests.map((u) => u.slice(-10))).toEqual(["startrow=0", "startrow=3", "startrow=5"]);
   });
 
   test("a 404 search page is board_not_found and a company id the site does not serve is fetch_error", async () => {

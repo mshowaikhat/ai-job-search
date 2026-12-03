@@ -1,12 +1,10 @@
-// The Tracker board's data: what it reads from job_search_tracker.csv, what a move writes back, and the routes over both.
+// The tracker CSV as the Tracker reads and writes it: its rows, a move, a note, a row removed, and each one taken back.
+// The routes over it are in tracked.test.ts.
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeDeps, fixtureWorkspace } from "../scripts/fixture_workspace.ts";
-import { moveTracked, MoveRefused, TRACKER_HEADER } from "../scripts/tracker_write.ts";
-import { createApi, type Application, type ApiErrorBody } from "../server/api.ts";
-import { createApp } from "../server/app.ts";
+import { moveTracked, MoveRefused, noteTracked, removeDrafted, restoreRow, TRACKER_HEADER } from "../scripts/tracker_write.ts";
 import { readApplications } from "../server/tracker.ts";
 
 const cleanups: (() => void)[] = [];
@@ -93,33 +91,54 @@ describe("moving", () => {
   });
 });
 
-describe("routes", () => {
-  function setup() {
-    const { ws, cleanup } = fixtureWorkspace({ tracker: [{ company: "Example Co", role: "Data Analyst", status: "drafted", daysAgo: 3 }] });
-    const api = createApi(ws, fakeDeps());
-    cleanups.push(cleanup, () => api.close());
-    const app = createApp({ api: api.routes });
-    const put = async (key: string, body: unknown) => {
-      const res = await app.request(`/api/tracker/${key}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      return { status: res.status, body: (await res.json()) as Application & ApiErrorBody };
-    };
-    return { ws, app, put };
-  }
+describe("notes, removing and undo", () => {
+  const rows = [HEADER, "2026-11-20,Example Co,Tech,Data Analyst,,email,drafted,,,,cv.tex,cover.tex,https://jobs.example.com/1,2026-12-10", "2026-10-01,Sample Bank,,Engineer,,,applied,,,a note,,,,"];
+  const bank = { key: "row-2", company: "Sample Bank", role: "Engineer", from: "applied" };
+  const draft = { key: "row-1", company: "Example Co", role: "Data Analyst", from: "drafted" };
 
-  test("lists the board and writes a move to the CSV", async () => {
-    const { ws, app, put } = setup();
-    const listed = (await (await app.request("/api/tracker")).json()) as Application[];
-    expect(listed.map((a) => [a.key, a.stage])).toEqual([["row-1", "drafted"]]);
-    const moved = await put("row-1", { company: "Example Co", role: "Data Analyst", from: "drafted", to: "applied" });
-    expect(moved.status).toBe(200);
-    expect(moved.body).toMatchObject({ key: "row-1", stage: "applied", status: "applied" });
-    expect(readFileSync(join(ws.repo, "job_search_tracker.csv"), "utf8")).toContain(",Data Analyst,,,applied,");
+  test("a follow-up is written as /outcome counts it, an interview day is read back, and a note keeps its commas without splitting the row", () => {
+    const repo = repoWith(rows.join("\n") + "\n");
+    noteTracked(repo, bank, { kind: "followed_up" }, "2026-12-01");
+    noteTracked(repo, bank, { kind: "interview", on: "2026-12-10" }, "2026-12-02");
+    noteTracked(repo, bank, { kind: "note", text: 'Called, no answer; "try Sunday"' }, "2026-12-03");
+    const line = csvOf(repo).split("\n")[2]!;
+    expect(line).toBe(
+      "2026-10-01,Sample Bank,,Engineer,,,applied,,,a note; followed up 2026-12-01; 2026-12-02 interview on 2026-12-10; 2026-12-03 Called\u201A no answer. 'try Sunday',,,,",
+    );
+    // The row still has every cell, for a reader that splits on commas as much as for a CSV parser.
+    expect(line.split(",")).toHaveLength(HEADER.split(",").length);
+    const app = readApplications(repo)[1]!;
+    // The interview's own day is a plan, so it does not count as the last sign of life.
+    expect(app).toMatchObject({ followUps: 1, interviewOn: "2026-12-10", lastActivity: "2026-12-03" });
+    expect(app.history).toEqual([
+      { date: null, kind: "note", text: "a note" },
+      { date: "2026-12-01", kind: "followed_up" },
+      { date: "2026-12-02", kind: "interview", on: "2026-12-10" },
+      { date: "2026-12-03", kind: "note", text: "Called, no answer. 'try Sunday'" },
+    ]);
   });
 
-  test("refuses an unknown status, a gone row and a changed one", async () => {
-    const { put } = setup();
-    expect((await put("row-1", { company: "Example Co", role: "Data Analyst", from: "drafted", to: "ended" })).status).toBe(400);
-    expect((await put("row-2", { company: "Example Co", role: "Data Analyst", from: "drafted", to: "applied" })).body.code).toBe("not_found");
-    expect((await put("row-1", { company: "Example Co", role: "Data Analyst", from: "offer", to: "hired" })).body.code).toBe("changed");
+  test("only an application that was never sent can be removed, and Undo puts its line back where it was", () => {
+    const text = rows.join("\r\n") + "\r\n";
+    const repo = repoWith(text);
+    expect(() => removeDrafted(repo, bank)).toThrow(MoveRefused);
+    const change = removeDrafted(repo, draft);
+    expect(csvOf(repo)).toBe([HEADER, rows[2]].join("\r\n") + "\r\n");
+    restoreRow(repo, change);
+    expect(csvOf(repo)).toBe(text);
+  });
+
+  test("Undo of a move restores the date and the notes exactly, and refuses a row that changed since", () => {
+    const text = rows.join("\n") + "\n";
+    const repo = repoWith(text);
+    const moved = moveTracked(repo, { ...draft, to: "applied" }, "2026-12-01")!;
+    restoreRow(repo, moved);
+    expect(csvOf(repo)).toBe(text);
+
+    const again = moveTracked(repo, { ...draft, to: "applied" }, "2026-12-01")!;
+    noteTracked(repo, { ...draft, from: "applied" }, { kind: "note", text: "sent by email" }, "2026-12-01");
+    const after = csvOf(repo);
+    expect(() => restoreRow(repo, again)).toThrow(MoveRefused);
+    expect(csvOf(repo)).toBe(after);
   });
 });

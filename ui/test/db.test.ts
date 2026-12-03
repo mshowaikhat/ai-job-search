@@ -195,6 +195,7 @@ test("a failed tracker write rolls the status back", () => {
   expect(getStatus(store, id)).toBe("saved");
 });
 
+// Starts Python, whose start-up alone can take seconds on a loaded Windows machine.
 test("upstream's Python readers accept what the writer produced", () => {
   const { store, repo } = setup();
   setStatus(store, upsertJob(store, { ...JOB, company: "أرامكو السعودية", title: "مهندس بيانات" }).id, "drafted");
@@ -213,10 +214,10 @@ test("upstream's Python readers accept what the writer produced", () => {
     "assert len(tracker_pairs(repo / 'job_search_tracker.csv')) == 1",
     "print('ok')",
   ].join("\n");
-  const run = Bun.spawnSync(["python", "-I", "-c", code, repo]);
+  const run = Bun.spawnSync(["python", "-I", "-c", code, repo], { windowsHide: true });
   expect(run.stderr.toString()).toBe("");
   expect(run.stdout.toString().trim()).toBe("ok");
-});
+}, 30000);
 
 test("a stored job round-trips the source's remote flag", () => {
   const { store } = setup();

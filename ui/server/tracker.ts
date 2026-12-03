@@ -1,29 +1,38 @@
-// Upstream's job_search_tracker.csv as the Tracker board reads it. The CSV is the source of truth; nothing here is
+// Upstream's job_search_tracker.csv as the Tracker reads it. The CSV is the source of truth; nothing here is
 // cached. Its one writer is scripts/tracker_write.ts.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-// The board's columns, in pipeline order from the inline-start edge.
-export const STAGES = ["drafted", "applied", "interview", "offer", "ended"] as const;
+// The Tracker's stages, in the order a job goes through them. `saved` is a job kept from the Inbox with no application
+// started (it lives in the jobs DB); the rest are the tracker CSV's statuses, `ended` standing for every way one ends.
+export const STAGES = ["saved", "drafted", "applied", "interview", "offer", "ended"] as const;
 export type Stage = (typeof STAGES)[number];
 // /outcome's final statuses, the ways an application ends.
 export const ENDINGS = ["rejected", "no_response", "withdrawn", "offer_declined", "hired"] as const;
 export type Ending = (typeof ENDINGS)[number];
-// Every status the board writes: each open stage by its own name, and the ended column by how it ended.
-export type TrackerStatus = Exclude<Stage, "ended"> | Ending;
-export const TRACKER_STATUSES: readonly TrackerStatus[] = ["drafted", "applied", "interview", "offer", ...ENDINGS];
+// Every status the Tracker writes to the CSV: each open stage by its own name, and an ended one by how it ended.
+export type TrackerStatus = Exclude<Stage, "saved" | "ended"> | Ending;
+const OPEN_STATUSES = ["drafted", "applied", "interview", "offer"] as const;
+export const TRACKER_STATUSES: readonly TrackerStatus[] = [...OPEN_STATUSES, ...ENDINGS];
 
-// SPEC §9b: an application with no reply for this long gets a nudge.
-export const NUDGE_DAYS = 30;
+// One entry of a row's `notes`, as the Tracker shows its history. `date` is the day the entry was written, when it
+// says one.
+export type HistoryEntry = { date: string | null } & (
+  | { kind: "moved"; to: string }
+  // /outcome Step 2b's marker, `followed up YYYY-MM-DD`.
+  | { kind: "followed_up" }
+  | { kind: "interview"; on: string }
+  | { kind: "note"; text: string }
+);
 
 export type Application = {
   // "row-<n>", n counting data rows from 1 under the header. Rows are only ever appended (/outcome never reorders
-  // them), so a key keeps naming its row; a move also sends company and role, so a stale key is refused.
+  // them), so a key keeps naming its row; a change also sends company and role, so a stale key is refused.
   key: string;
   company: string;
   role: string;
   // The row's status in its canonical spelling (legacy spaces read as underscores); a status outside /outcome's
-  // vocabulary is kept as written and shown in the ended column, as /html-report buckets it.
+  // vocabulary is kept as written and shown as ended, as /html-report buckets it.
   status: string;
   stage: Stage;
   // YYYY-MM-DD, or null when the cell is empty or unreadable.
@@ -31,6 +40,12 @@ export type Application = {
   deadline: string | null;
   // The last sign of life: the later of `date` and the newest dated note. /outcome's days-quiet clock.
   lastActivity: string | null;
+  // The posting's link, when the row has one.
+  source: string | null;
+  // How many follow-ups /outcome would count, the interview day last written, and every note, oldest first.
+  followUps: number;
+  interviewOn: string | null;
+  history: HistoryEntry[];
 };
 
 export type TrackerTable = { bom: string; eol: string; header: string[]; rows: string[][] };
@@ -56,12 +71,16 @@ export function columnIndex(table: TrackerTable, name: string): number {
   return i;
 }
 
-const canonical = (status: string) => status.trim().toLowerCase().replace(/\s+/g, "_");
+export const canonicalStatus = (status: string) => status.trim().toLowerCase().replace(/\s+/g, "_");
 
 export function stageOf(status: string): Stage {
-  const s = canonical(status);
-  return (STAGES as readonly string[]).includes(s) && s !== "ended" ? (s as Stage) : "ended";
+  const s = canonicalStatus(status);
+  return (OPEN_STATUSES as readonly string[]).includes(s) ? (s as Stage) : "ended";
 }
+
+// The comma of a note the user typed, as the file holds it: the low quotation mark, which looks like one and splits
+// no row. Read back as a comma.
+export const NOTE_COMMA = "\u201A";
 
 const DAY = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/;
 function isoDay(text: string | undefined): string | null {
@@ -72,6 +91,29 @@ function isoDay(text: string | undefined): string | null {
 }
 
 const latest = (days: (string | null)[]) => days.filter((d): d is string => d !== null).sort().at(-1) ?? null;
+
+const ISO = "(\\d{4}-\\d{2}-\\d{2})";
+const MOVED = new RegExp(`^${ISO} moved to (\\w+)$`);
+const FOLLOWED_UP = new RegExp(`^followed up ${ISO}$`);
+const INTERVIEW = new RegExp(`^${ISO} interview on ${ISO}$`);
+const DATED = new RegExp(`^${ISO} (.+)$`);
+
+// The notes cell as entries. Every writer appends, so they read oldest first; this app's own are split by ";".
+export function historyOf(notes: string): HistoryEntry[] {
+  return notes
+    .split(";")
+    .map((n) => n.trim())
+    .filter(Boolean)
+    .map((n): HistoryEntry => {
+      let m: RegExpExecArray | null;
+      if ((m = MOVED.exec(n))) return { date: m[1]!, kind: "moved", to: m[2]! };
+      if ((m = FOLLOWED_UP.exec(n))) return { date: m[1]!, kind: "followed_up" };
+      if ((m = INTERVIEW.exec(n))) return { date: m[1]!, kind: "interview", on: m[2]! };
+      const typed = (text: string) => text.replaceAll(NOTE_COMMA, ",");
+      if ((m = DATED.exec(n))) return { date: m[1]!, kind: "note", text: typed(m[2]!) };
+      return { date: null, kind: "note", text: typed(n) };
+    });
+}
 
 export function readApplications(repo: string): Application[] {
   const path = trackerPath(repo);
@@ -88,16 +130,24 @@ export function readApplications(repo: string): Application[] {
     // A row of bare commas is not an application.
     if (row.every((c) => !c.trim())) return;
     const date = isoDay(cell(row, "date"));
-    const noted = [...cell(row, "notes").matchAll(/\b(\d{4}-\d{2}-\d{2})\b/g)].map((m) => isoDay(m[1]));
+    const notes = cell(row, "notes");
+    const history = historyOf(notes);
+    // The day an interview is on is a plan, not a sign of life.
+    const noted = [...notes.replace(/interview on \d{4}-\d{2}-\d{2}/g, "").matchAll(/\b(\d{4}-\d{2}-\d{2})\b/g)].map((m) => isoDay(m[1]));
+    const source = cell(row, "source");
     out.push({
       key: `row-${i + 1}`,
       company: (row[company] ?? "").trim(),
       role: (row[role] ?? "").trim(),
-      status: canonical(row[status] ?? ""),
+      status: canonicalStatus(row[status] ?? ""),
       stage: stageOf(row[status] ?? ""),
       date,
       deadline: isoDay(cell(row, "deadline")),
       lastActivity: latest([date, ...noted]),
+      source: /^https?:\/\//i.test(source) ? source : null,
+      followUps: history.filter((h) => h.kind === "followed_up").length,
+      interviewOn: history.findLast((h) => h.kind === "interview")?.on ?? null,
+      history,
     });
   });
   return out;

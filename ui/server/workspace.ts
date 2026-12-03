@@ -8,6 +8,8 @@ export interface Workspace {
   db: string;
   prefs: string;
   companies: string;
+  // What the last "suggest companies" search found (suggestions.ts).
+  suggestions: string;
   seed: string;
 }
 
@@ -19,6 +21,7 @@ export function workspace(repo = REPO_ROOT): Workspace {
     db: join(repo, "profile", "jobs.db"),
     prefs: join(repo, "profile", "preferences.json"),
     companies: join(repo, "profile", "followed_companies.json"),
+    suggestions: join(repo, "profile", "suggestions.json"),
     // The seed ships with this code, whichever repo holds the user's files.
     seed: join(import.meta.dir, "..", "scripts", "suggest_seed.json"),
   };

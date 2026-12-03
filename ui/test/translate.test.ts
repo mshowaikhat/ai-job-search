@@ -1,14 +1,15 @@
 // On-demand Translate for Job detail: the posting in the UI language, cached per job and language until the posting
 // text changes. Every translator and runner here is a fake; no test calls a model.
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { fakeDeps, fixtureJob, fixtureWorkspace } from "../scripts/fixture_workspace.ts";
 import { createApi } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
-import { open, upsertJob } from "../server/db/index.ts";
+import { open, scoreRuns, upsertJob } from "../server/db/index.ts";
 import type { ScoringChoice } from "../server/scoring/runtimes.ts";
-import type { Lang, RunRequest } from "../server/scoring/score.ts";
+import type { BatchCall, Lang } from "../server/scoring/score.ts";
 import { liveTranslator, postingLang, type TranslateOutcome, type Translator } from "../server/translate.ts";
+import { runTask } from "./task_helper.ts";
 
 const CHOICE: ScoringChoice = { runtime: "opencode", model: "opencode/free-model", effort: null };
 const ENGLISH = "We are hiring a data analyst in Riyadh. You will build dashboards in SQL and Power BI.";
@@ -38,12 +39,7 @@ function setup(translate: Translator, { description = ENGLISH, choice = CHOICE }
   const server = createApi(ws, { ...fakeDeps(), translate });
   cleanups.push(cleanup, () => store.db.close(), () => server.close());
   const app = createApp({ api: server.routes });
-  const translateJob = async (lang: unknown, jobId = id) => {
-    const res = await app.request(`/api/jobs/${encodeURIComponent(jobId)}/translate`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang }),
-    });
-    return { status: res.status, body: (await res.json()) as TranslateOutcome & { code?: string } };
-  };
+  const translateJob = (lang: unknown, jobId = id) => runTask<TranslateOutcome & { code?: string }>(app, { kind: "translate", id: jobId, lang });
   return { id, store, translateJob };
 }
 
@@ -55,6 +51,19 @@ test("a posting is translated into the UI language once, then served from the ca
   const again = await translateJob("ar");
   expect(again.body).toEqual({ outcome: "ok", lang: "ar", text: `[ar] ${ENGLISH}`, from: "cache" });
   expect(calls).toEqual([{ text: ENGLISH, to: "ar" }]);
+});
+
+test("a translation's tokens and cost are recorded with scoring's, under its own purpose; a cached one costs nothing", async () => {
+  const usage = { model: "opencode/free-model-2", costUsd: 0.0042, tokensIn: 900, tokensOut: 700 };
+  const translate: Translator = async ({ text, to }, _choice, spent) => (spent?.(usage), `[${to}] ${text}`);
+  const { store, translateJob } = setup(translate);
+  await translateJob("ar");
+  await translateJob("ar");
+  expect(scoreRuns(store)).toMatchObject([{ purpose: "translate", outcome: "ok", lang: "ar", jobs: 1, scored: null, model: usage.model, costUsd: 0.0042, tokensIn: 900, tokensOut: 700 }]);
+
+  const failing = setup(async () => Promise.reject(new Error("429: usage limit reached")));
+  await failing.translateJob("ar");
+  expect(scoreRuns(failing.store)).toMatchObject([{ purpose: "translate", outcome: "error", error: "limit: 429: usage limit reached" }]);
 });
 
 test("a posting already in the UI language comes back unchanged, with no model call and no AI chosen", async () => {
@@ -145,26 +154,22 @@ test("the posting's language is read from its script", () => {
   expect(postingLang("Stellenangebot in Riad")).toBe("en");
 });
 
-test("the live translator refuses a runtime that is not installed, and hands the posting to the runner as a file", async () => {
+test("the live translator refuses a runtime that is not installed, and sends the posting inline with the language asked for", async () => {
   const notInstalled = liveTranslator(() => {
     throw new Error("no runner should start");
   }, () => false);
   await expect(notInstalled({ text: ENGLISH, to: "ar" }, CHOICE)).rejects.toThrow("opencode is not installed");
 
-  let seen: RunRequest | undefined;
-  let file = "";
-  let posting = "";
-  const live = liveTranslator(() => async (req) => {
-    seen = req;
-    file = req.args;
-    posting = await Bun.file(req.args).text();
-    return { text: `  [ar] ${posting}\n`, usage: { model: null, costUsd: null, tokensIn: null, tokensOut: null } };
+  let seen: BatchCall | undefined;
+  const live = liveTranslator(() => async (call) => {
+    seen = call;
+    return { answer: { translation: `[ar] ${(JSON.parse(call.input) as { text: string }).text}` }, usage: { model: null, costUsd: null, tokensIn: null, tokensOut: null } };
   }, () => true);
-  expect(await live({ text: ENGLISH, to: "ar" }, CHOICE)).toBe(`  [ar] ${ENGLISH}\n`);
-  expect(posting).toBe(ENGLISH);
-  expect(seen!.template).toContain("into Arabic");
-  expect(seen!.template).not.toContain("$LANGUAGE");
+  expect(await live({ text: ENGLISH, to: "ar" }, CHOICE)).toBe(`[ar] ${ENGLISH}`);
+  expect(seen!.system).toContain("into Arabic");
+  expect(seen!.system).not.toContain("$LANGUAGE");
   expect(seen!.model).toBe(CHOICE.model);
-  // The posting file is gone once the run ends.
-  expect(existsSync(file)).toBe(false);
+  // An answer with no translation is an answer that could not be read.
+  const broken = liveTranslator(() => async () => ({ answer: "I cannot", usage: { model: null, costUsd: null, tokensIn: null, tokensOut: null } }), () => true);
+  await expect(broken({ text: ENGLISH, to: "ar" }, CHOICE)).rejects.toMatchObject({ problem: "parse" });
 });

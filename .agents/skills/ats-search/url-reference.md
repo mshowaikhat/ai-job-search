@@ -145,6 +145,64 @@ appears once per location).
 There is no publish date or company name in the feed: `date` and `company` are `null`.
 `reporting_to` names the hiring manager and is not read.
 
+## Lever (`readers/lever.ts`)
+
+```
+GET https://api.lever.co/v0/postings/<site>?mode=json
+GET https://api.lever.co/v0/postings/<site>/<posting id>?mode=json
+```
+
+- Lever's documented public Postings API. An EU account answers on `api.eu.lever.co`
+  instead; the reader's board for it is `eu/<site>`.
+- `robots.txt` on `api.lever.co` and `api.eu.lever.co` allows everything with a crawl
+  delay of 1 second (checked 2026-12-02). One request reads the whole site.
+- An unknown site returns 404 (`{"ok":false,"error":"Document not found"}`).
+
+Careers URLs `detect` accepts: `jobs.lever.co/<site>[/...]`, `jobs.eu.lever.co/<site>[/...]`
+and the API URLs above.
+
+Response: an array of postings.
+
+| Field | Used as |
+|-------|---------|
+| `id` | `job_id` |
+| `text` | `title` (already clean; the hosted page adds team and place around it) |
+| `categories.allLocations`, `categories.location`, `country` | `location`: the places joined with `; `, and with one place the country code's English name added when the place lacks it (`Riyadh, Saudi Arabia`) |
+| `workplaceType` | ` (on-site)`, ` (hybrid)` or ` (remote)` appended; `remote` when `remote`; `unspecified` adds nothing |
+| `categories.commitment` | `employment_type` from free text: full-time or permanent, part-time, contract, temporary, fixed or short term, freelance; anything else `null` |
+| `createdAt` (ms) | `date` |
+| `hostedUrl` | `url` |
+| `description`, `lists[].text` + `lists[].content`, `additional` | `description`, in that order |
+
+## Ashby (`readers/ashby.ts`)
+
+```
+GET https://api.ashbyhq.com/posting-api/job-board/<board>
+```
+
+- Ashby's documented public job posting API. `api.ashbyhq.com` serves no `robots.txt`
+  (it answers `Unauthorized`); `jobs.ashbyhq.com`'s disallows `/api/`, `/b/` and
+  `/meeting/`, none of which the reader calls (checked 2026-12-02).
+- One request reads the whole board, descriptions included; there is no single-job
+  endpoint, so `detail` finds the job in the board.
+- An unknown board returns 404.
+
+Careers URLs `detect` accepts: `jobs.ashbyhq.com/<board>[/...]` and the API URL above.
+
+Response: `{ "jobs": [...] }`.
+
+| Field | Used as |
+|-------|---------|
+| `id` | `job_id` |
+| `title` | `title` |
+| `location` + `address.postalAddress.addressCountry`, and each of `secondaryLocations` | `location`: each place with its country added when the name lacks it, joined with `; ` |
+| `workplaceType` (`OnSite`, `Hybrid`, `Remote`), else `isRemote` | ` (on-site)`, ` (hybrid)` or ` (remote)` appended; `remote` when remote |
+| `employmentType` | `FullTime`, `PartTime`, `Contract`, `Temporary` (→ `contract`); `Intern` is `null`, read from the title instead |
+| `publishedAt` | `date` |
+| `jobUrl` | `url` |
+| `descriptionHtml`, else `descriptionPlain` | `description` |
+| `isListed: false` | skipped |
+
 ## SAP SuccessFactors (`readers/successfactors.ts`)
 
 ```

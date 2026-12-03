@@ -4,19 +4,31 @@ import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { companyMatcher, isFollowed, loadCompanies, type Company, type CompanyList } from "./companies.ts";
-import { addProposals, companyJobs, listRules, open, unreviewedSkips, unscoredJobs, type Store } from "./db/index.ts";
+import {
+  addProposals, companyJobs, finishScoreRun, leftOutCompanies, listRules, open, scoringQueue, startScoreRun, syncVerdicts, unreviewedSkips, type Store,
+} from "./db/index.ts";
 import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
 import { discover, type DiscoverStart, type Discovery } from "./discover/discover.ts";
-import { climb, systemRunner, type ClimbOptions, type Runner } from "./fetch/ladder.ts";
+import { guard } from "./enrich.ts";
+import { climb, systemRunner, type ClimbOptions, type RobotsOverride, type Rung, type Runner } from "./fetch/ladder.ts";
+import { readList } from "./fetch/list.ts";
+import type { PostingFill } from "./fetch/fill.ts";
+import { mainContent } from "./fetch/main_content.ts";
+import { postingFacts } from "./fetch/posting_page.ts";
+import { sameRuleKey } from "./learn.ts";
 import { checkProposals, type Proposer, type Rule } from "./less.ts";
-import { LINKEDIN, linkedinSource } from "./linkedin.ts";
+import { LINKEDIN, linkedinSource, readCompanyOnLinkedIn } from "./linkedin.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
-import type { Source } from "./refresh.ts";
-import { isInstalled, postingGuard, runnerFor, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
-import { scoreJobs, trigger, type Lang, type ScoreReport } from "./scoring/score.ts";
+import type { Source, Window } from "./refresh.ts";
+import { kept, searchRoles, studentOf, titleGate } from "./relevance.ts";
+import { buildRubric } from "./scoring/rubric.ts";
+import { batchRunnerFor, isInstalled, postingGuard, scoringProblem, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
+import { autoScoring, scoreJobs, Stop, tallyOf, type Lang, type ScoreOptions, type ScoreReport, type Usage } from "./scoring/score.ts";
+import { rankedEntries, shareWithRank, type RankResult } from "./scoring/shared.ts";
 import { DEFAULT_TIMEOUT_S, discoverSources, runSearch } from "./sources.ts";
-import { MAX_AGE_DAYS, seenCandidates, suggest, type Candidate, type SeenPosting, type Suggestion } from "./suggest.ts";
+import { linkedinFor } from "./source_choice.ts";
+import { MAX_AGE_DAYS, seenCandidates, suggest, worthSuggesting, type Candidate, type SeenPosting, type Suggestion } from "./suggest.ts";
 import type { Workspace } from "./workspace.ts";
 
 // The visible rung's dedicated persistent profile: one per user, outside the
@@ -24,31 +36,71 @@ import type { Workspace } from "./workspace.ts";
 export const BROWSER_PROFILE = join(process.env.LOCALAPPDATA ?? join(homedir(), ".local", "share"), "ksa-jobs", "browser-profile");
 
 // How far the ladder climbs: the user's answer to "may I open a window you can see?".
+// The Settings switch "read despite robots.txt" rides on it, so every read and every discovery obeys it.
 export function ladderFor(browser: BrowserSettings, runner: Runner = systemRunner): ClimbOptions {
-  return browser.maxRung === "visible" ? { runner, maxRung: "visible", profileDir: BROWSER_PROFILE } : { runner, maxRung: "headless" };
+  const allow = browser.readDespiteRobots ? { robotsOverride: { covers: "all" } as const } : {};
+  return browser.maxRung === "visible" ? { runner, maxRung: "visible", profileDir: BROWSER_PROFILE, ...allow } : { runner, maxRung: "headless", ...allow };
 }
 
 const atsCli = (repo: string) => join(repo, ".agents", "skills", "ats-search", "cli", "src", "cli.ts");
 
-export function discoverCompany(start: DiscoverStart, browser: BrowserSettings): Promise<Discovery> {
-  return discover(start, { ...ladderFor(browser), sessionPrefix: "discover" });
+export function discoverCompany(start: DiscoverStart, browser: BrowserSettings, minRung?: Rung): Promise<Discovery> {
+  return discover(start, { ...ladderFor(browser), sessionPrefix: "discover", minRung });
 }
 
 // Every installed source, with each followed company as its own source
 // `company:<name>`, read the way discovery found. These replace the ats-search
 // portal's own pass over the follow list.
+//
+// How a followed company's board is read by ats-search: all of it. The CLI's own place filter (its default keeps only
+// Saudi Arabia, remote and unplaced jobs) is turned off with `--location any`, because the app's place filter judges
+// every stored job by the user's places and shows a job set aside for its place with that reason. Left on, a job in
+// another country vanished before it was counted: it was not in the Companies row's numbers, nor in the set-aside list,
+// and a user who allows any place never saw it.
+export const readerArgs = (boardUrl: string): string[] => ["--company", boardUrl, "-q", "", "--location", "any", "--with-description"];
+
+// A board is read whole, with no date window: "new" is decided by when a job was first seen, and the count of what
+// the board lists stays a true count. Every posting is stored; the title gate sets the ones it does not keep aside,
+// with its reason, where the person can look at them. The jobs the gate keeps get their own page read, for their text,
+// place and date. LinkedIn is searched for a followed company only when its careers page lists nothing and the person
+// allows it (source_choice.ts), in the person's places.
 export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, followed: readonly Company[], timeoutS = DEFAULT_TIMEOUT_S): Source[] {
   const ladder = ladderFor(prefs.browser);
+  const gate = titleGate(prefs);
+  const linkedinCli = join(ws.repo, ".agents", "skills", LINKEDIN, "cli", "src", "cli.ts");
+  const fallback = linkedinFor(prefs.linkedin) && existsSync(linkedinCli);
+  // The Settings switch covers every page; without it, the company's own allowance does.
+  const allowance = (company: RobotsOverride | null) => ladder.robotsOverride ?? company ?? undefined;
   const deps: CompanyDeps = {
-    discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: "discover", robotsOverride: robotsOverride ?? undefined }),
-    readReader: (method, window) =>
-      runSearch("ats-search", atsCli(ws.repo), ["--company", method.url, "-q", "", "--jobage", String(window.days)], ws.repo, timeoutS),
-    readList: (url, robotsOverride) => climb(url, { ...ladder, robotsOverride: robotsOverride ?? undefined }),
+    discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: "discover", robotsOverride: allowance(robotsOverride) }),
+    readReader: (method) => runSearch("ats-search", atsCli(ws.repo), readerArgs(method.url), ws.repo, timeoutS),
+    readList: (url, robotsOverride, start) => readList(url, { ...ladder, robotsOverride: allowance(robotsOverride), start }),
+    places: prefs.linkedin.locations,
+    worth: (title) => kept(gate(title)),
+    readPosting: (url, robotsOverride) => readJobPage(url, { ...ladder, robotsOverride: allowance(robotsOverride) }),
+    ...(fallback && {
+      readLinkedIn: (name: string, window: Window) => {
+        const company = followed.find((c) => c.name === name)!;
+        return readCompanyOnLinkedIn(linkedinCli, ws.repo, timeoutS, { settings: prefs.linkedin, company, followed }, window);
+      },
+    }),
   };
+  // The followed companies' boards first: each takes seconds, while LinkedIn's sweep takes a minute or two, so a
+  // check's progress moves from the start.
   return [
-    ...discoverSources(ws.repo, { linkedin: prefs.linkedin, followed, timeoutS }).filter((s) => !(followed.length && s.name === "ats-search")),
     ...followed.map((c) => followedSource(store, c, deps)),
+    ...discoverSources(ws.repo, { linkedin: prefs.linkedin, roles: searchRoles(prefs), followed, gate, timeoutS })
+      .filter((s) => !(followed.length && s.name === "ats-search")),
   ];
+}
+
+// A job's own page through the ladder: its text after the integrity gate, and the place and date it states. Null when
+// the page cannot be read, which leaves the job as its list gave it.
+export async function readJobPage(url: string, ladder: ClimbOptions): Promise<PostingFill | null> {
+  const page = await climb(url, ladder);
+  if (page.kind !== "ok") return null;
+  const text = guard(mainContent(page.html), "html");
+  return { text, ...postingFacts(page.html, text) };
 }
 
 // Why LinkedIn is left out of a refresh, when it is installed but off.
@@ -75,6 +127,7 @@ export function planRefresh(ws: Workspace, { only, timeoutS = DEFAULT_TIMEOUT_S 
 
   mkdirSync(dirname(ws.db), { recursive: true });
   const store = open(ws.db, ws.repo);
+  syncVerdicts(store, prefs.prefs);
   const all = refreshSources(ws, store, prefs.prefs, loaded.companies, timeoutS);
   const sources = only ? all.filter((s) => s.name === only) : all;
   if (sources.length === 0) {
@@ -85,44 +138,41 @@ export function planRefresh(ws: Workspace, { only, timeoutS = DEFAULT_TIMEOUT_S 
   return { store, prefs: prefs.prefs, sources };
 }
 
-export type ScoreOutcome = {
-  runtime: Runtime | null;
-  report: ScoreReport | { outcome: "error"; error: string } | { outcome: "not_chosen" };
-};
+export type ScoreOutcome = { runtime: Runtime | null; report: ScoreReport | { outcome: "not_chosen" } };
 
-// Scores the stored jobs that wait for a score (or `ids`) with the AI the user
-// chose. With no choice it does nothing; no CLI is ever picked for the user.
-export async function score(
-  store: Store,
-  choice: ScoringChoice | null,
-  { installed = isInstalled, ...opts }: { lang: Lang; ids?: string[]; onEvent?: (line: string) => void; installed?: (r: Runtime) => boolean },
-): Promise<ScoreOutcome> {
+export type ScoreRequest = Pick<ScoreOptions, "lang" | "ids" | "asked" | "onJob" | "limit" | "stopped" | "student"> & { installed?: (r: Runtime) => boolean };
+
+// Scores the queued jobs (or `ids`) with the AI the user chose, against the rubric built from the store's repo, and
+// shares the results with /rank's record in that repo. With no choice it does nothing; no CLI is ever picked for the
+// user.
+export async function score(store: Store, choice: ScoringChoice | null, { installed = isInstalled, ...opts }: ScoreRequest): Promise<ScoreOutcome> {
   if (choice === null) return { runtime: null, report: { outcome: "not_chosen" } };
   const { runtime } = choice;
-  if (!installed(runtime)) return { runtime, report: { outcome: "error", error: `${runtime} is not installed` } };
-  return { runtime, report: await scoreJobs(store, { choice, runner: runnerFor(runtime), gate: postingGuard, ...opts }) };
+  if (!installed(runtime)) {
+    const report = { outcome: "stopped", problem: "not_installed", error: `${runtime} is not installed`, ...tallyOf({ remaining: scoringQueue(store).length }) } as const;
+    return { runtime, report };
+  }
+  const { text: rubric } = buildRubric(store.repo);
+  const shared = { ranked: () => rankedEntries(store.repo), write: (results: RankResult[]) => shareWithRank(store.repo, results) };
+  return { runtime, report: await scoreJobs(store, { choice, runner: batchRunnerFor(runtime), gate: postingGuard, rubric, shared, ...opts }) };
 }
 
 export function describeScoring(runtime: Runtime | null, r: ScoreOutcome["report"]): string[] {
   if (r.outcome === "not_chosen") return ["scoring: no AI is chosen for scoring yet. Choose one in Settings, or run /setup."];
-  if (r.outcome === "nothing") return ["scoring: no jobs wait for a score"];
-  const head = `scoring with ${runtime ?? "no runtime"}`;
-  if (r.outcome === "error") return [`${head}: error: ${r.error}${"runId" in r ? ` (run ${r.runId})` : ""}`];
+  const waiting = r.waitingText.length ? [`  ${r.waitingText.length} waiting for posting text`] : [];
+  if (r.outcome === "nothing") return ["scoring: no jobs wait for a score", ...waiting];
+  const head = `scoring with ${runtime ?? "no runtime"}: ${r.scored} scored in ${r.batches} call(s)`;
   return [
-    `${head}: ${r.scored} of ${r.jobs} scored (run ${r.runId})`,
-    ...r.unscored.map((u) => `  ${u.id}: ${u.status}${u.reason ? `: ${u.reason}` : ""}`),
+    r.outcome === "stopped" ? `${head}, then stopped (${r.problem}): ${r.error}` : r.outcome === "cancelled" ? `${head}, then stopped as asked` : head,
+    ...(r.fromRank ? [`  ${r.fromRank} taken from /rank's scores`] : []),
+    ...r.failed.map((f) => `  ${f.id}: failed (${f.reason})${f.detail ? `: ${f.detail}` : ""}`),
+    ...waiting,
+    ...(r.remaining ? [`  ${r.remaining} still queued: bun run score`] : []),
+    ...(r.notShared ? [`  not written to seen_jobs.json: ${r.notShared}`] : []),
   ];
 }
 
-// What a failed scoring run's error means for the user, so the UI can name a next step: the provider refused for
-// its usage limit, the run outlived its time limit, the CLI is missing, or anything else.
-export type ScoringProblem = "limit" | "timeout" | "not_installed" | "failed";
-export function scoringProblem(error: string): ScoringProblem {
-  if (/did not finish within/.test(error)) return "timeout";
-  if (/is not installed/.test(error)) return "not_installed";
-  if (/to retry the model provider|\b429\b|rate.?limit|quota|usage limit|free usage|insufficient|credit balance|max.?budget/i.test(error)) return "limit";
-  return "failed";
-}
+export { scoringProblem };
 
 export type ProposeOutcome =
   | { outcome: "not_chosen" }
@@ -134,33 +184,60 @@ export type ProposeOutcome =
 // Turns the skips the AI has not reviewed yet into proposed "Less of this" rules, with the AI the user chose for
 // scoring. With no choice it does nothing; no AI is ever picked for the user. The skips count as reviewed only when
 // the proposals are stored, so a failed run leaves the nudge in place.
-export async function proposeRules(store: Store, choice: ScoringChoice | null, propose: Proposer): Promise<ProposeOutcome> {
+export async function proposeRules(store: Store, choice: ScoringChoice | null, propose: Proposer, roles: readonly string[] = []): Promise<ProposeOutcome> {
   if (choice === null) return { outcome: "not_chosen" };
   const skips = unreviewedSkips(store);
   if (skips.length === 0) return { outcome: "nothing" };
-  const existing = listRules(store).map(({ phrase, state }) => ({ phrase, state }));
+  const rules = listRules(store);
+  const existing = rules.map(({ phrase, state }) => ({ phrase, state }));
+  // Recorded as scoring records its calls, so the spend is in one place.
+  const runId = startScoreRun(store, { purpose: "propose", runtime: choice.runtime, model: choice.model, effort: choice.effort, lang: "en", jobs: skips.length });
+  const started = performance.now();
+  let usage: Usage | null = null;
+  let answered = false;
   try {
-    const { proposals, dropped } = checkProposals(await propose({ skips, existing }, choice), skips);
-    return { outcome: "ok", proposed: addProposals(store, proposals, skips.map((s) => s.jobId)), reviewed: skips.length, dropped };
+    const checked = checkProposals(await propose({ skips, roles: [...roles], existing }, choice, (u) => (usage = u)), skips, roles);
+    finishScoreRun(store, runId, { outcome: "ok", durationMs: Math.round(performance.now() - started), usage });
+    answered = true;
+    // One list: a proposal for a pattern the user already has a rule or a proposal for (the app's own included), or
+    // dismissed, is not added again.
+    const had = new Set(rules.map((r) => sameRuleKey(r.match)));
+    const proposals = checked.proposals.filter((p) => !had.has(sameRuleKey(p.match)));
+    const repeats = checked.proposals.filter((p) => had.has(sameRuleKey(p.match))).map((p) => `"${p.phrase}": the same as a rule you have`);
+    return { outcome: "ok", proposed: addProposals(store, proposals, skips.map((s) => s.jobId)), reviewed: skips.length, dropped: [...checked.dropped, ...repeats] };
   } catch (err) {
-    return { outcome: "error", error: err instanceof Error ? err.message : String(err) };
+    const error = err instanceof Error ? err.message : String(err);
+    const problem = err instanceof Stop ? err.problem : scoringProblem(error);
+    if (!answered) finishScoreRun(store, runId, { outcome: "error", error: `${problem}: ${error}`, durationMs: Math.round(performance.now() - started), usage });
+    return { outcome: "error", error };
   }
 }
 
-// After a refresh, by the same rule for the CLI and the UI: the AI scores the
-// waiting jobs when fewer than 15 wait; with more, the user starts the run.
-// `score` is injected so tests never call a paid runtime.
+// After a check, by the same rule for the CLI and the UI: with `scoring.auto` on, the AI scores up to
+// `scoring.perCheck` jobs from the head of the queue; the rest stay queued. `score` is injected so tests never call a
+// paid runtime.
 export async function scoreAfterRefresh(
   store: Store,
   prefs: Preferences,
   { lang, skip = false, run = score }: { lang: Lang; skip?: boolean; run?: typeof score },
 ): Promise<string[]> {
-  const next = trigger(unscoredJobs(store).length);
-  if (next.kind === "none") return [];
+  const queued = scoringQueue(store).length;
+  if (queued === 0) return [];
   // With no choice, the run below says so; "bun run score" would only say the same.
-  if (prefs.scoring !== null && (next.kind === "button" || skip)) return [`Score ${next.pending} jobs pending: bun run score`];
-  const { runtime, report } = await run(store, prefs.scoring, { lang });
+  const auto = autoScoring(prefs.scoring);
+  if (prefs.scoring !== null && (!auto.on || skip)) return [`${queued} jobs queued for scoring: bun run score`];
+  const { runtime, report } = await run(store, prefs.scoring, { lang, limit: auto.perCheck, student: studentOf(prefs) });
   return describeScoring(runtime, report);
+}
+
+// The companies the person left out (db leftOutCompanies), each with every name `known` gives it, so a company left
+// out under one of its names is not suggested under another.
+export function leftOutNames(store: Store, known: readonly Company[]): string[] {
+  const match = companyMatcher(known);
+  return leftOutCompanies(store).flatMap((name) => {
+    const company = match(name);
+    return company ? [name, company.name, ...company.aliases] : [name];
+  });
 }
 
 function companies(path: string, list: CompanyList): Company[] {
@@ -212,16 +289,18 @@ export async function findSuggestions(
   else warn(`ats-search is not installed (no ${ats}): seed companies are judged only by what LinkedIn and the jobs DB saw.`);
 
   const seen: SeenPosting[] = [];
+  let leftOut: string[] = [];
   if (existsSync(ws.db)) {
     const store = open(ws.db, ws.repo);
     seen.push(...companyJobs(store));
+    leftOut = leftOutNames(store, seed);
     store.db.close();
   }
   if (prefs.linkedin.enabled) {
     const cli = join(ws.repo, ".agents", "skills", LINKEDIN, "cli", "src", "cli.ts");
     if (!existsSync(cli)) throw new RunError(`LinkedIn is on in preferences but ${LINKEDIN} is not installed: no ${cli}.`);
     // Location searches only: followed companies are not suggestions.
-    const result = await linkedinSource(cli, ws.repo, timeoutS, { ...prefs.linkedin, followedCompanies: false }, []).run({ days: MAX_AGE_DAYS });
+    const result = await linkedinSource(cli, ws.repo, timeoutS, { settings: prefs.linkedin, roles: prefs.roles, followed: [] }).run({ days: MAX_AGE_DAYS });
     if (result.kind === "error") warn(`${LINKEDIN}: error: ${result.message}`);
     else {
       for (const w of result.warnings ?? []) warn(`${LINKEDIN}: ! ${w}`);
@@ -236,7 +315,9 @@ export async function findSuggestions(
   let candidates = [...boards, ...seenCandidates(seen, [...seed, ...followed], boards)];
   if (excludeFollowed) candidates = candidates.filter((c) => !isFollowed(c, followed));
   const profile = companyMatcher(seed);
-  const suggestions = suggest(candidates, { targetRoles: roles, remoteAllowed: prefs.locations.remote, now: new Date() }).map((s) => {
+  const remoteAllowed = prefs.workModes.length === 0 || prefs.workModes.includes("remote");
+  const found = suggest(candidates, { targetRoles: roles, remoteAllowed, now: new Date() });
+  const suggestions = worthSuggesting(found, leftOut).map((s) => {
     const known = profile(s.name);
     return { ...s, ...(known?.sector && { sector: known.sector }), ...(known?.city && { city: known.city }) };
   });

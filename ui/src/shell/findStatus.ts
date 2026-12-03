@@ -1,0 +1,109 @@
+// What the bar says about looking for jobs, from the server's one progression (Status.activity): the sources by name
+// with a moving count, reading postings, scoring k of n, then how it ended. Pure, so tests hold every line.
+import { causeOf, lastLine } from "../../server/scoring/cause.ts";
+import type { ScoringProblem, Status } from "../lib/api.ts";
+import { formatList, formatRelative, type Lang } from "../lib/format.ts";
+import type { Vars } from "../lib/i18n.tsx";
+import type { MessageKey } from "../messages/index.ts";
+
+export type Words = { lang: Lang; t: (key: MessageKey, vars?: Vars) => string; count: (key: MessageKey, n: number, vars?: Vars) => string };
+// `text` is the line, `detail` a count that follows it, `busy` whether work is going on. `cause` is the AI program's
+// last line when it failed by itself, for whoever wants the detail (the tooltip); the line already says why in plain words. `stop` is set while scoring
+// runs: it can be stopped, or is stopping after the batch in flight. `more` is a quiet fact for whoever asks (the
+// tooltip): where the new jobs that did not reach the person's list went. `problems` is set when the line is a failure
+// that can be opened to see what failed (Status.failures).
+export type FindView = {
+  text: string; detail?: string; cause?: string; more?: string; tone: "plain" | "error"; busy: boolean; stop?: "ready" | "stopping"; problems?: true;
+};
+
+// How long the bar keeps saying how the last look ended before it goes back to "Last looked ...".
+export const ENDED_SHOWN_MS = 2 * 60_000;
+
+const PORTALS: Record<string, string> = { "linkedin-search": "LinkedIn" };
+// A job board's name as people know it; an unknown one keeps its own name without the "-search" ending.
+export const portalName = (source: string) => PORTALS[source] ?? source.replace(/-search$/, "").replace(/^./, (c) => c.toUpperCase());
+
+const STOPS: Record<Exclude<ScoringProblem, "failed">, MessageKey> = {
+  limit: "find.stop.limit", timeout: "find.stop.timeout", not_installed: "find.stop.notInstalled", parse: "find.stop.parse",
+};
+
+// Why a scoring run stopped, in plain words, and for a failure of the AI program itself its last line as the detail.
+export function stopWords(problem: ScoringProblem, error: string | null, { t }: Pick<Words, "t">): { text: string; detail?: string } {
+  if (problem !== "failed") return { text: t(STOPS[problem]) };
+  const said = error ? lastLine(error) : "";
+  return { text: t("find.stop.cause", { cause: t(`cause.${causeOf(error ?? "")}`) }), ...(said && { detail: said }) };
+}
+
+function lastLooked(status: Status, now: Date, { lang, t }: Words): FindView {
+  const last = status.lastRun;
+  if (!last) return { text: t("find.never"), tone: "plain", busy: false };
+  const at = new Date(last.at);
+  if (!last.ok) return { text: t("find.lastFailed", { when: formatRelative(at, now, lang) }), tone: "error", busy: false };
+  // The look worked, but scoring after it, or since, has not.
+  const scoring = (status.failures ?? []).find((f) => f.kind === "scoring");
+  if (scoring) return { text: t("find.scoringFailed", { when: formatRelative(new Date(scoring.at), now, lang) }), tone: "error", busy: false };
+  if (now.getTime() - at.getTime() < 60_000) return { text: t("find.lastNow"), tone: "plain", busy: false };
+  return { text: t("find.last", { when: formatRelative(at, now, lang) }), tone: "plain", busy: false };
+}
+
+// `reachable` is false once the app has stopped answering: whatever it was doing when the page last heard from it,
+// nothing is going on now. An error line opens what failed whenever something is still failing.
+export function findView(status: Status, now: Date, words: Words, reachable = true): FindView {
+  const view = findViewOf(status, now, words, reachable);
+  return reachable && view.tone === "error" && (status.failures?.length ?? 0) > 0 ? { ...view, problems: true } : view;
+}
+
+function findViewOf(status: Status, now: Date, words: Words, reachable: boolean): FindView {
+  const { lang, t, count } = words;
+  if (!reachable) return { text: t("find.unreachable"), tone: "error", busy: false };
+  const a = status.activity;
+  switch (a.phase) {
+    case "idle":
+      return lastLooked(status, now, words);
+    case "checking": {
+      const portals = a.portals.length ? formatList(a.portals.map(portalName), lang) : null;
+      const companies = a.companies.of > 0 ? count("find.companies", a.companies.of) : null;
+      const text =
+        portals && companies ? t("find.on.both", { portals, companies })
+        : portals ? t("find.on.portals", { portals })
+        : companies ? t("find.on.companies", { companies })
+        : t("find.looking");
+      // The search under way is the one after those finished.
+      const detail = a.of > 1 ? t("find.search", { done: Math.min(a.done + 1, a.of), of: a.of }) : undefined;
+      return { text, detail, tone: "plain", busy: true };
+    }
+    case "reading":
+      return { text: a.of > 0 ? t("find.reading", { done: a.done, of: a.of }) : t("find.readingStart"), tone: "plain", busy: true };
+    case "scoring":
+      return {
+        text: a.of > 0 ? t("find.scoring", { done: Math.min(a.done + 1, a.of), of: a.of }) : t("find.scoringStart"), tone: "plain", busy: true,
+        stop: a.stopping ? "stopping" : "ready",
+      };
+    case "done": {
+      if (now.getTime() - new Date(a.at).getTime() > ENDED_SHOWN_MS) return lastLooked(status, now, words);
+      if (!a.ok) {
+        if (a.problem) {
+          const why = stopWords(a.problem, a.error, words);
+          return {
+            text: why.text, ...(a.remaining > 0 && { detail: count("find.left", a.remaining) }), ...(why.detail && { cause: why.detail }), tone: "error", busy: false,
+          };
+        }
+        return { text: t(a.error === "every source failed" ? "find.stop.sources" : "find.stop.start"), tone: "error", busy: false };
+      }
+      if (a.stopped) return { text: count("find.done.stopped", a.scored), detail: a.remaining > 0 ? count("find.left", a.remaining) : undefined, tone: "plain", busy: false };
+      if (a.found > 0) {
+        // Only the jobs that reached the person's list are news; the rest are a quiet fact.
+        const { main, lower, setAside, notListed } = a.landed;
+        const rest = [count("find.others.lower", lower), count("find.others.aside", setAside), count("find.others.unlisted", notListed)].filter((_, i) => [lower, setAside, notListed][i]! > 0);
+        return {
+          text: main > 0 ? count("find.done.forYou", main) : t("find.done.noneForYou"),
+          ...(a.scored > 0 && { detail: count("find.done.scored", a.scored) }),
+          ...(rest.length > 0 && { more: t("find.others", { list: formatList(rest, lang) }) }),
+          tone: "plain", busy: false,
+        };
+      }
+      if (a.scored > 0) return { text: count("find.done.scoredOnly", a.scored), tone: "plain", busy: false };
+      return { text: t("find.done.none"), tone: "plain", busy: false };
+    }
+  }
+}

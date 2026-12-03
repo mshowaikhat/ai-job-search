@@ -51,8 +51,7 @@ export const RESTRICTED = [
 ];
 
 export default [
-  // src/components/liquid-glass/ is a verbatim copy of Liquid Glass UI (MIT); its rules say never edit it.
-  { ignores: ["dist/**", "node_modules/**", ".shots/**", "test/fixtures/**", "src/components/liquid-glass/**"] },
+  { ignores: ["dist/**", "node_modules/**", ".shots/**", "test/fixtures/**"] },
   {
     files: ["src/**/*.{ts,tsx}"],
     languageOptions: { parser: tseslint.parser, parserOptions: { ecmaFeatures: { jsx: true } } },

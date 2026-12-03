@@ -13,11 +13,12 @@ function isFile(path: string): boolean {
 }
 
 // Serves the API under /api and the built UI: real files as they are, every
-// other path as index.html so client routes reload.
-export function createApp({ distDir = DIST_DIR, api }: { distDir?: string; api?: Hono } = {}) {
+// other path as index.html so client routes reload. `copy` is the folder of the copy of the app that is serving:
+// health reports it, so the launcher of another copy does not open this one as its own.
+export function createApp({ distDir = DIST_DIR, api, copy }: { distDir?: string; api?: Hono; copy?: string } = {}) {
   const root = resolve(distDir);
   const app = new Hono();
-  app.get("/api/health", (c) => c.json({ ok: true }));
+  app.get("/api/health", (c) => c.json({ ok: true, ...(copy && { copy }) }));
   if (api) app.route("/api", api);
   app.all("/api/*", (c) => c.json({ error: "no such API route", code: "bad_request" }, 404));
   app.get("*", (c) => {

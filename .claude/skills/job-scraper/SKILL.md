@@ -69,7 +69,7 @@ Discover all installed portal CLI skills by reading every `SKILL.md` found under
 
 **No portal installed.** If no `.agents/skills/*/SKILL.md` exists (or the directory itself is missing), that is not an error: skip the rest of 1b, run every query through **1c** for the whole run, and print the `no portals installed:` line in Step 5.
 
-**Honor the `enabled` toggle.** A portal is enabled unless its `SKILL.md` frontmatter sets `enabled: false` (a missing key means enabled — the default). Skip each disabled portal and record it for the Step 5 summary. A fork can thus keep a portal installed but sit out a run without deleting its directory.
+**Honor the `enabled` toggle.** A portal is enabled unless its `SKILL.md` frontmatter sets `enabled: false` (a missing key means enabled — the default). Skip each disabled portal and record it for the Step 5 summary. A fork can thus keep a portal installed but sit out a run without deleting its directory. **`linkedin-search` is the exception:** its switch is `linkedin.enabled` in `profile/preferences.json`, the same one the app reads (`/setup` asks it; `cd ui && bun run prefs` prints it, false when unset). Run it only when that is true, whatever its frontmatter says, and never edit its `SKILL.md` to switch it.
 
 For each **enabled** portal skill:
 
@@ -279,7 +279,7 @@ skipped (disabled): <portal-name>, <portal-name>
 
 fallback (websearch): <portal-name>, <portal-name>
 
-no portals installed: every result came from WebSearch. Portal CLIs for your market may exist at https://github.com/ai-job-search-dev/community-portals - run /setup --section search for the copy prompt, or build one with /add-portal.
+no portals installed: every result came from WebSearch. Portal CLIs for your market may exist at https://github.com/ai-job-search-dev/community-portals - copy one into .agents/skills/ yourself, or build one with /add-portal.
 
 health: <portal-name> - degraded (company null on all 12 results); parsing anchors in .agents/skills/<portal-name>/url-reference.md
 health: <portal-name> - broken (0 results for the SKILL.md test query and a broader retry); parsing anchors in .agents/skills/<portal-name>/url-reference.md
