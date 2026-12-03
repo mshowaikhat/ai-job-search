@@ -8,7 +8,7 @@ export const tracker: Record<keyof typeof en, string> = {
   "tracker.head.total": "لا وظائف متابَعة|وظيفة متابَعة|وظيفتان متابَعتان|{n} وظائف متابَعة|{n} وظيفة متابَعة|{n} وظيفة متابَعة",
 
   "tracker.stage.saved": "للمراجعة",
-  "tracker.stage.drafted": "قيد التقديم",
+  "tracker.stage.drafted": "قيد التحضير",
   "tracker.stage.applied": "قدّمت",
   "tracker.stage.interview": "مقابلة",
   "tracker.stage.offer": "عرض",

@@ -43,7 +43,7 @@
   <img src="assets/showcase/hero.webp" alt="The Job Search app showing the Inbox in English, with a 91 point strong match for an AI engineer role open beside the list, and the same Inbox in Arabic behind it, laid out right to left." width="100%">
 </p>
 
-This edition adds a small app that runs on your own Windows computer, for people looking for work in Saudi Arabia. It finds jobs on the careers pages of the companies you follow and, if you turn it on, on LinkedIn. It reads each posting, and the AI agent you already use, Claude Code or OpenCode, scores it against your profile and says why it fits and what is missing, in English or Arabic as you read. You save the ones you like to a Tracker that follows each application through To review, Applying, Applied, Interview and Offer. Everything works in English and in Arabic, right to left, in two themes with light and dark.
+This edition adds a small app that runs on your own Windows computer, for people looking for work in Saudi Arabia. It finds jobs on the careers pages of the companies you follow and, if you turn it on, on LinkedIn. It reads each posting, and the AI agent you already use, Claude Code or OpenCode, scores it against your profile and says why it fits and what is missing, in English or Arabic as you read. You save the ones you like to a Tracker that follows each application through To review, Preparing, Applied, Interview and Offer. Everything works in English and in Arabic, right to left, in two themes with light and dark.
 
 - **Graduate programs and Tamheer** are their own kinds of job. A row carries the kind as a mark and, when the posting states a closing day, says when it closes. Preferences lets you keep or set aside each kind.
 - **The app learns from what you remove.** On the toast after you remove a job you can say why. When several removals share something, Preferences proposes a rule under "Learned from you". Nothing is set aside until you accept it.
@@ -62,7 +62,7 @@ Your profile, jobs and tracker are files on your computer. There is no account a
   </tr>
   <tr>
     <td width="50%" valign="top"><a href="assets/showcase/programs.webp"><img src="assets/showcase/programs.webp" alt="The Inbox with the Programs filter on, showing a graduate program and a Tamheer placement, each with its kind and closing day." width="420"></a><br><sub>Programs. Graduate programs and Tamheer, with the day each closes.</sub></td>
-    <td width="50%" valign="top"><a href="assets/showcase/tracker.webp"><img src="assets/showcase/tracker.webp" alt="The Tracker in dark mode, with jobs grouped from To review to Interview and a job at the interview stage open, its interview day shown." width="420"></a><br><sub>Tracker, in dark mode. To review, applying, applied, interview, offer.</sub></td>
+    <td width="50%" valign="top"><a href="assets/showcase/tracker.webp"><img src="assets/showcase/tracker.webp" alt="The Tracker in dark mode, with jobs grouped from To review to Interview and a job at the interview stage open, its interview day shown." width="420"></a><br><sub>Tracker, in dark mode. To review, preparing, applied, interview, offer.</sub></td>
   </tr>
   <tr>
     <td width="50%" valign="top"><a href="assets/showcase/companies.webp"><img src="assets/showcase/companies.webp" alt="The Companies screen in the Linen theme: six followed companies, one with no list of jobs found at its careers link, and four suggestions of companies to follow." width="420"></a><br><sub>Companies, in the Linen theme. Followed companies and suggestions.</sub></td>

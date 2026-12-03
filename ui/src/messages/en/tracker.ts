@@ -7,7 +7,7 @@ export const tracker = {
   "tracker.head.total": "{n} tracked|{n} tracked",
 
   "tracker.stage.saved": "To review",
-  "tracker.stage.drafted": "Applying",
+  "tracker.stage.drafted": "Preparing",
   "tracker.stage.applied": "Applied",
   "tracker.stage.interview": "Interview",
   "tracker.stage.offer": "Offer",
