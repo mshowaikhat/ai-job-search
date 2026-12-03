@@ -7,7 +7,10 @@
 //
 //   preferences  profile/preferences.json, checked with the app's own parser before it is written
 //   companies    profile/followed_companies.json; every company the user named is followed or reported by name
-//   profile      the private profile copies under profile/ (the overlay's copies), from drafts the agent wrote
+//   profile      the private profile copies under profile/ (the overlay's copies): the placeholders that hold facts (name,
+//                contact, education, experience, skills) filled from the structured fields in the answer, prose from
+//                drafts the agent wrote, the template's instruction comments stripped, and a check that every name and
+//                number in the result is in the CV text (profile_facts.ts)
 //   schedule     the Windows scheduled task, installed or removed
 //   shortcut     the desktop shortcut, created or removed (shortcut.ps1)
 //   marker       profile/setup.json: what was answered, and with --finish, that setup is complete
@@ -26,6 +29,8 @@ import { parsePreferences, PERIODS, type Period } from "../server/prefs.ts";
 import { BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, WORK_MODES } from "../server/choices.ts";
 import { markerPath, readMarker, type SetupMarker } from "../server/setup_marker.ts";
 import { workspace } from "../server/workspace.ts";
+import { fillProfile, unsupported, type Facts } from "./profile_facts.ts";
+import { claudeSignIn } from "./setup_checks.ts";
 import { QUESTION_IDS, type QuestionId } from "./setup_questions.ts";
 
 const UI_DIR = join(import.meta.dir, "..");
@@ -46,11 +51,20 @@ export type Companies = {
 export type Answers = Partial<{
   language: "en" | "ar";
   beginner: boolean;
-  profile: { files: Record<string, string> };
+  // `files` are drafts the agent wrote (prose), `facts` are the fields that fill placeholders (profile_facts.ts), and
+  // `sources` are text files holding what the profile was built from (the CV text, the user's own words): every name and
+  // number in the written profile is checked against them.
+  profile: { files?: Record<string, string>; facts?: Facts; sources?: string[] };
+  // The place line of the CV and the profile ("Riyadh, Saudi Arabia"), or null to leave it off.
+  cvLocation: string | null;
+  // Up to three goals in the user's words; [] when they gave none.
+  careerGoals: string[];
   roles: string[];
   experience: string[];
+  student: boolean;
   graduatePrograms: boolean;
   tamheer: boolean;
+  // Cities and regions in order of preference, first choice first.
   places: string[];
   workModes: string[];
   employmentTypes: string[];
@@ -77,15 +91,54 @@ const isDiscovery = (v: unknown): v is Discovery => {
   return method && v.trail.every((s) => isObject(s) && typeof s.url === "string" && typeof s.depth === "number" && typeof s.result === "string");
 };
 
+// What is wrong with the facts in a profile answer, in the words of the first problem; null when they are fine.
+export function factsProblem(f: unknown): string | null {
+  if (!isObject(f)) return "facts must be an object";
+  const text = (k: string) => f[k] === undefined || typeof f[k] === "string" || (f[k] === null && ["email", "phone", "linkedin", "github", "headline", "constraints"].includes(k));
+  for (const k of ["name", "firstName", "lastName", "email", "phone", "linkedin", "github", "headline", "status", "constraints", "cvLanguage", "workAuthorization", "permitLimits"]) {
+    if (!text(k)) return `facts.${k} must be text${["email", "phone", "linkedin", "github", "headline", "constraints"].includes(k) ? " or null to leave it out" : ""}`;
+  }
+  const list = (k: string, fields: Record<string, boolean>) => {
+    const items = f[k];
+    if (items === undefined) return null;
+    if (!Array.isArray(items)) return `facts.${k} must be a list`;
+    for (const [i, item] of items.entries()) {
+      if (!isObject(item)) return `facts.${k}[${i}] must be an object`;
+      for (const [field, required] of Object.entries(fields)) {
+        if (field === "bullets" ? !(strings(item[field]) || (!required && item[field] === undefined)) : typeof item[field] !== "string" && (required || item[field] !== undefined)) {
+          return `facts.${k}[${i}].${field} must be ${field === "bullets" ? "a list of text" : "text"}`;
+        }
+      }
+    }
+    return null;
+  };
+  const bad = list("languages", { language: true, level: true, notes: false }) ?? list("education", { degree: true, years: true, institution: true, topics: false, thesis: false })
+    ?? list("experience", { title: true, company: true, start: true, end: true, location: false, bullets: true });
+  if (bad) return bad;
+  if (f.skills !== undefined && !(isObject(f.skills) && Object.entries(f.skills).every(([k, v]) => ["primary", "secondary", "domain", "tools", "lacking"].includes(k) && Array.isArray(v) && v.every((s) => typeof s === "string")))) {
+    return "facts.skills must be { primary, secondary, domain, tools, lacking }, each a list of text";
+  }
+  if (f.sections !== undefined && !(isObject(f.sections) && Object.values(f.sections).every((v) => Array.isArray(v) && v.every((s) => typeof s === "string")))) {
+    return "facts.sections must map a heading to a list of text (an empty list leaves the section out)";
+  }
+  if (f.tokens !== undefined && !(isObject(f.tokens) && Object.values(f.tokens).every((v) => v === null || typeof v === "string"))) return "facts.tokens must map a placeholder name to text or null";
+  for (const k of ["skipped", "confirmed"]) if (f[k] !== undefined && !(Array.isArray(f[k]) && (f[k] as unknown[]).every((s) => typeof s === "string"))) return `facts.${k} must be a list of text`;
+  return null;
+}
+
 // Each answer's shape, with what to write when it is wrong. The values themselves are checked again by the app's
 // parser when they become preferences.
 const CHECKS: Record<QuestionId, [(v: unknown) => boolean, string]> = {
   language: [(v) => v === "en" || v === "ar", '"en" or "ar"'],
   beginner: [(v) => typeof v === "boolean", "true or false"],
-  profile: [(v) => isObject(v) && isObject(v.files) && Object.values(v.files).every((p) => typeof p === "string"),
-    '{ "files": { "<profile file>": "<draft path>" } }, with {} when nothing changed'],
+  profile: [(v) => isObject(v) && (v.files === undefined || (isObject(v.files) && Object.values(v.files).every((p) => typeof p === "string")))
+    && (v.facts === undefined || factsProblem(v.facts) === null) && (v.sources === undefined || strings(v.sources)),
+    '{ "files": { "<profile file>": "<draft path>" }, "facts": { ... }, "sources": ["<text file>"] }, with { "files": {} } when nothing changed'],
+  cvLocation: [(v) => v === null || (typeof v === "string" && v.trim() !== ""), 'text such as "Riyadh, Saudi Arabia", or null to leave the place off the CV'],
+  careerGoals: [(v) => strings(v) && v.length <= 3, "a list of up to three goals, [] for none"],
   roles: [strings, "a list of job titles"],
   experience: [listOf(EXPERIENCE_LEVELS), `a list of ${EXPERIENCE_LEVELS.join(", ")}`],
+  student: [(v) => typeof v === "boolean", "true or false"],
   graduatePrograms: [(v) => typeof v === "boolean", "true or false"],
   tamheer: [(v) => typeof v === "boolean", "true or false"],
   places: [(v) => Array.isArray(v) && v.every((s) => typeof s === "string" && s.trim() !== ""), "a list of cities or regions, [] for anywhere"],
@@ -117,7 +170,11 @@ export function parseAnswers(raw: unknown): { ok: true; answers: Answers } | { o
   for (const [id, value] of Object.entries(raw)) {
     const check = CHECKS[id as QuestionId];
     if (!check) errors.push(`${id} is not a setup question (questions: ${QUESTION_IDS.join(", ")})`);
-    else if (!check[0](value)) errors.push(`${id} must be ${check[1]}, got ${JSON.stringify(value)}`);
+    else if (!check[0](value)) {
+      const facts = id === "profile" && isObject(value) && value.facts !== undefined ? factsProblem(value.facts) : null;
+      // The profile holds the user's own details, so a wrong one is named by its field and never printed back.
+      errors.push(facts ? `profile: ${facts}` : id === "profile" ? `profile must be ${check[1]}` : `${id} must be ${check[1]}, got ${JSON.stringify(value)}`);
+    }
   }
   const companies = raw.companies as Companies | undefined;
   if (!errors.length && companies) {
@@ -126,6 +183,10 @@ export function parseAnswers(raw: unknown): { ok: true; answers: Answers } | { o
     if (lost.length) errors.push(`companies: ${lost.join(", ")} ${lost.length === 1 ? "was" : "were"} named but is neither followed nor reported in notFollowed with a reason`);
   }
   return errors.length ? { ok: false, errors } : { ok: true, answers: raw as Answers };
+}
+
+export function storedPlace(text: string): string {
+  return text.trim();
 }
 
 // The preferences file after the answers, from the file as it is. Keys no answer names stay as they are.
@@ -143,9 +204,13 @@ export function preferencesFrom(current: Obj, a: Answers): { raw: Obj; pending: 
     if (isObject(raw.linkedin)) delete (raw.linkedin as Obj).keywords;
   }
   if (a.experience) raw.experience = a.experience;
+  if (a.student !== undefined) raw.student = a.student;
   if (a.graduatePrograms !== undefined) raw.graduatePrograms = a.graduatePrograms;
   if (a.tamheer !== undefined) raw.tamheer = a.tamheer;
-  if (a.places) sub("locations").allowed = a.places;
+  if (a.places) {
+    const stored = a.places.map(storedPlace);
+    sub("locations").allowed = stored.filter((p, i) => stored.findIndex((q) => sameName(q, p)) === i);
+  }
   if (a.workModes) {
     raw.workModes = a.workModes;
     if (isObject(raw.locations)) delete (raw.locations as Obj).remote;
@@ -216,17 +281,22 @@ export function placeholdersIn(text: string): string[] {
   return [...new Set(text.replace(/`[^`\n]*`/g, "").match(/(?<!\\[A-Za-z]+)\[[A-Z][A-Z0-9_]+\](?![A-Za-z0-9=])/g) ?? [])];
 }
 
+// The files whose placeholders hold facts the structured fields fill, so they are written without a draft. The others
+// (the behavioral profile, writing style, interview stories, search queries) are prose and come from drafts.
+const FILLED_FROM_FACTS = ["CLAUDE.md", ".claude/skills/job-application-assistant/01-candidate-profile.md", ".claude/skills/job-application-assistant/04-job-evaluation.md",
+  ".claude/skills/job-application-assistant/05-cv-templates.md", ".claude/skills/job-application-assistant/06-cover-letter-templates.md", "cv/main_example.tex"];
+
+const lf = (text: string) => text.replace(/^﻿/, "").replace(/\r\n/g, "\n");
+
 // The private copy of one overlay file, made the way the overlay hook makes it on first read (so its update base is
-// recorded), then the draft written over it with the template's line endings.
-function writeProfileFile(repo: string, path: string, draft: string): { changed: boolean; placeholders: string[] } {
+// recorded). Returns its path.
+function privateCopy(repo: string, path: string): string {
+  const copy = join(repo, OVERLAY.root, path);
+  if (existsSync(copy)) return copy;
   const event = JSON.stringify({ tool_name: "Read", tool_input: { file_path: join(repo, path) }, cwd: repo });
   const made = run([PYTHON, join(import.meta.dir, "profile_overlay.py"), "pretooluse"], repo, event, { CLAUDE_PROJECT_DIR: repo });
-  const copy = join(repo, OVERLAY.root, path);
   if (!existsSync(copy)) throw new Error(`could not make the private copy of ${path}: ${made.out}`);
-  const template = readFileSync(join(repo, path), "utf8");
-  const eol = template.includes("\r\n") ? "\r\n" : "\n";
-  const text = readFileSync(draft, "utf8").replace(/^﻿/, "").replace(/\r?\n/g, eol);
-  return { changed: writeIfChanged(copy, text), placeholders: placeholdersIn(text) };
+  return copy;
 }
 
 const CADENCE_WORDS: Record<string, string> = {
@@ -238,15 +308,32 @@ export interface Report {
   problems: string[];
 }
 
-export async function apply(
-  repo: string,
-  answers: Answers,
-  { finish = false, open = false, system = true }: { finish?: boolean; open?: boolean; system?: boolean } = {},
-): Promise<Report> {
+export interface Options {
+  finish?: boolean;
+  open?: boolean;
+  system?: boolean;
+  // Whether Claude Code is signed in; the real check is `claude auth status`. Only asked when the answers choose Claude
+  // Code for scoring, and by default only when system steps are on.
+  signIn?: () => { ok: boolean; message: string };
+}
+
+export async function apply(repo: string, given: Answers, { finish = false, open = false, system = true, signIn }: Options = {}): Promise<Report> {
   const ws = workspace(repo);
   const done: string[] = [];
   const problems: string[] = [];
   const rel = (p: string) => relative(repo, p).replace(/\\/g, "/");
+
+  // Scoring with Claude Code is saved only when Claude Code is signed in: otherwise every score would fail with "Not
+  // logged in" and the user would not know why. The choice stays unanswered, so setup says it is still to ask.
+  let answers = given;
+  if (answers.scoring?.runtime === "claude") {
+    const check = (signIn ?? (system ? claudeSignIn : () => ({ ok: true, message: "" })))();
+    if (!check.ok) {
+      const { scoring: _unsaved, ...rest } = answers;
+      answers = rest;
+      problems.push(`scoring was not saved. ${check.message}`);
+    }
+  }
 
   // Preferences first: the schedule installs from them.
   let current: Obj = {};
@@ -302,29 +389,73 @@ export async function apply(
   if (answers.profile) {
     const written: string[] = [];
     const same: string[] = [];
-    for (const [path, draft] of Object.entries(answers.profile.files)) {
+    const { files = {}, facts, sources = [] } = answers.profile;
+    const fromAnswers = { cvLocation: answers.cvLocation, careerGoals: answers.careerGoals };
+    const texts = new Map<string, string>();
+    // Every file the profile touches: the drafts listed, and, when facts are given, the files whose placeholders hold facts.
+    const targets = new Map<string, string | null>();
+    for (const [path, draft] of Object.entries(files)) {
       const listed = OVERLAY.paths.find((p) => p.toLowerCase() === path.replace(/\\/g, "/").toLowerCase());
-      const from = resolve(repo, draft);
       if (!listed) problems.push(`${path} is not a profile file (profile files: ${OVERLAY.paths.join(", ")})`);
+      else targets.set(listed, draft);
+    }
+    if (facts) for (const path of FILLED_FROM_FACTS) if (!targets.has(path)) targets.set(path, null);
+
+    for (const [listed, draft] of targets) {
+      const from = draft === null ? null : resolve(repo, draft);
+      const copy = join(repo, OVERLAY.root, listed);
+      const template = readFileSync(join(repo, listed), "utf8");
+      const eol = template.includes("\r\n") ? "\r\n" : "\n";
       // A finished setup removed its drafts once they were written: the private copy is the file now.
-      else if (!existsSync(from) && before.completedAt && existsSync(join(repo, OVERLAY.root, listed))) same.push(listed);
-      else if (!existsSync(from)) problems.push(`the draft for ${listed} is missing: ${rel(from)}`);
-      else {
-        try {
-          const r = writeProfileFile(repo, listed, from);
-          (r.changed ? written : same).push(listed);
-          if (r.placeholders.length) {
-            const shown = r.placeholders.slice(0, 6).join(", ");
-            const more = r.placeholders.length > 6 ? ` and ${r.placeholders.length - 6} more` : "";
-            done.push(`${listed} still has placeholders: ${shown}${more}.`);
-          }
-        } catch (err) {
-          problems.push((err as Error).message);
+      if (from && !existsSync(from) && before.completedAt && existsSync(copy)) {
+        same.push(listed);
+        texts.set(listed, readFileSync(copy, "utf8"));
+        continue;
+      }
+      if (from && !existsSync(from)) {
+        problems.push(`the draft for ${listed} is missing: ${rel(from)}`);
+        continue;
+      }
+      try {
+        // The text the fields are filled into: the draft, else the private copy as it is, else the template.
+        const base = from ? lf(readFileSync(from, "utf8")).replace(/\n/g, eol) : existsSync(copy) ? readFileSync(copy, "utf8") : template;
+        const text = fillProfile(listed, base, facts ?? {}, fromAnswers);
+        texts.set(listed, text);
+        // With nothing to fill and no private copy there is nothing to keep private: the template is the file.
+        if (!from && !existsSync(copy) && text === template) continue;
+        (writeIfChanged(privateCopy(repo, listed), text) ? written : same).push(listed);
+        const left = placeholdersIn(text);
+        if (left.length) {
+          const shown = left.slice(0, 6).join(", ");
+          const more = left.length > 6 ? ` and ${left.length - 6} more` : "";
+          done.push(`${listed} still has placeholders: ${shown}${more}.`);
         }
+      } catch (err) {
+        problems.push((err as Error).message);
       }
     }
     if (written.length) done.push(`Wrote your private profile files under ${OVERLAY.root}/: ${written.join(", ")}.`);
     if (same.length) done.push(`Unchanged profile files: ${same.join(", ")}.`);
+
+    // Every name and number in the written profile must be in the text the profile was built from.
+    if (texts.size) {
+      const read = sources.flatMap((s) => {
+        const at = resolve(repo, s);
+        if (existsSync(at)) return [readFileSync(at, "utf8")];
+        problems.push(`the source text ${s} is missing, so the profile could not be checked against it`);
+        return [];
+      });
+      if (!sources.length) done.push("No source text was listed in profile.sources, so nothing was checked against your CV. List the CV text and your own words there.");
+      else if (read.length) {
+        const flagged = [...texts].flatMap(([path, text]) => unsupported(text, read, facts?.confirmed).map((f) => ({ path, ...f })));
+        if (!flagged.length) done.push("Checked the profile against your CV text: every name and number in it is there.");
+        else {
+          done.push(`Not found in your CV text (${flagged.length}). Fix the line or say it is true by adding the word to facts.confirmed:`);
+          for (const f of flagged.slice(0, 12)) done.push(`  ${f.path} line ${f.line}: ${f.term} in "${f.text.slice(0, 100)}"`);
+          if (flagged.length > 12) done.push(`  and ${flagged.length - 12} more.`);
+        }
+      }
+    }
     // Converges: marks the tracked templates so git never commits personal data, and installs the commit hook.
     if (written.length || same.length) {
       const protect = run([PYTHON, join(import.meta.dir, "privacy.py"), "protect"], repo);
