@@ -433,6 +433,11 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     if (!p.ok) throw new Refused("bad_files", p.errors.join("\n"), 409);
     return p.prefs;
   };
+  // The user's places, first choice first, for the Inbox order. A broken preferences file leaves the order by score alone.
+  const rankedPlaces = () => {
+    const p = loadPreferences(ws.prefs);
+    return p.ok ? p.prefs.locations.allowed : [];
+  };
   const followed = () => {
     const c = loadCompanies(ws.companies, "followed");
     if (!c.ok) throw new Refused("bad_files", c.errors.join("\n"), 409);
@@ -856,10 +861,10 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   });
 
   // The main and lower groups as one list, for the screens that read one list.
-  app.get("/inbox", (c) => c.json<InboxJob[]>(inboxJobs(judged())));
+  app.get("/inbox", (c) => c.json<InboxJob[]>(inboxJobs(judged(), rankedPlaces())));
 
   // The Inbox read model: main, lower matches and set aside, each set-aside job with its reason.
-  app.get("/inbox/groups", (c) => c.json<InboxGroups>(inboxGroups(judged())));
+  app.get("/inbox/groups", (c) => c.json<InboxGroups>(inboxGroups(judged(), new Date(), rankedPlaces())));
 
   // Undoes a silent merge (a copy merged as identical, or a city grouped into one job): the job is listed on its own
   // again and is not merged with that job again.

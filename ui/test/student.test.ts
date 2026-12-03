@@ -43,11 +43,17 @@ describe("requiresEnrolment reads what a posting asks", () => {
     expect(whyText({ code: "student_only", term: "x" })).toBe("Asks for a current student; you are not one");
   });
 
-  test("the answer is read from any preferences, and a missing one is unknown", () => {
-    expect(studentOf({})).toBeNull();
-    expect(studentOf({ student: false })).toBe(false);
-    expect(studentOf({ student: true })).toBe(true);
-    expect(studentOf({ student: "no" })).toBeNull();
+  test("the answer is the preference the file holds, and a missing one is unknown", () => {
+    const prefs = (raw: object) => {
+      const parsed = parsePreferences(raw);
+      if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+      return parsed.prefs;
+    };
+    expect(studentOf(prefs({}))).toBeNull();
+    expect(studentOf(prefs({ student: false }))).toBe(false);
+    expect(studentOf(prefs({ student: true }))).toBe(true);
+    // The file cannot hold anything else: a wrong kind of answer is refused when it is read.
+    expect(parsePreferences({ student: "no" })).toMatchObject({ ok: false });
   });
 });
 

@@ -14,14 +14,14 @@ import type { EmploymentType, Period, Preferences } from "../prefs.ts";
 import { isAgency } from "../agency.ts";
 import { closingDate } from "../closing.ts";
 import { programOf, requiresEnrolment, studentGate, studentOf, titleGate, type ProgramKind, type Tier, type Why, type WhyCode } from "../relevance.ts";
-import { normalizeLocation, workModeOf } from "../text.ts";
+import { normalizeLocation, placeFit, workModeOf } from "../text.ts";
 import type { Method } from "../discover/ats.ts";
 import type { Rung } from "../fetch/ladder.ts";
 import type { ReadHow } from "../fetch/read.ts";
 import type { TrailStep } from "../discover/discover.ts";
 import type { SeenPosting } from "../suggest.ts";
 import type { Runtime } from "../scoring/runtimes.ts";
-import { fitOf, type Band, type FailReason, type Fit, type Lang, type ScoringProblem, type Usage, type Verdict, type Verdicts } from "../scoring/score.ts";
+import { FITS, fitOf, type Band, type FailReason, type Fit, type Lang, type ScoringProblem, type Usage, type Verdict, type Verdicts } from "../scoring/score.ts";
 import {
   setAsideBy, type MatchField, type Proposal, type Rule, type RuleHit, type RuleMatch, type RuleState,
   type SkipEvidence,
@@ -832,12 +832,32 @@ const TIER_RANK: Record<Tier, number> = { on_target: 0, maybe: 1, off_target: 2 
 type Ordered = Pick<InboxEntry, "id" | "tier" | "fresh" | "score" | "postedAt" | "firstSeen"> & Partial<Pick<InboxEntry, "agency">>;
 const dated = (e: Ordered) => e.postedAt ?? e.firstSeen;
 
+// How early the user ranked the place a job is in: 0 for the first place they listed (`locations.allowed` is in order
+// of preference), and so on. A listed place that holds the job's city counts in full; one that holds only its region
+// or country, half a step behind. A job in no listed place, or with none named, comes after every listed place.
+export function placeRank(job: Pick<InboxEntry, "location" | "places">, ranked: readonly string[]): number {
+  let best = ranked.length;
+  for (const where of [job.location, ...job.places]) {
+    if (!where) continue;
+    ranked.forEach((place, i) => {
+      const fit = placeFit(where, [place]);
+      if (fit !== "no") best = Math.min(best, fit === "yes" ? i : i + 0.5);
+    });
+  }
+  return best;
+}
+
 // Within a group: postings of a named employer above an agency's, whatever their fit (an agency's posting does not say
-// who the user would work for); then scored jobs first, a better fit above a worse one whatever their tier or age;
-// then the jobs not yet scored, on target before maybe, the latest check's first, then the most recently posted.
-export function inboxOrder(a: Ordered, b: Ordered): number {
+// who the user would work for); then scored jobs first, a better fit band above a worse one whatever their tier or age;
+// then the jobs not yet scored, on target before maybe, the latest check's first, then the most recently posted. With
+// `rankOf` (the user's ranked places) a job in an earlier place goes above one in a later place when both are in the same
+// fit band, which is how /setup's "place order" works. Without it, or with one place, the order within a band is by score.
+export function inboxOrder(a: Ordered, b: Ordered, rankOf: (e: Ordered) => number = () => 0): number {
+  const band = (e: Ordered) => (e.score ? FITS.indexOf(fitOf(e.score.score)) : FITS.length);
   return (
     Number(a.agency ?? false) - Number(b.agency ?? false) ||
+    band(a) - band(b) ||
+    rankOf(a) - rankOf(b) ||
     (b.score?.score ?? -1) - (a.score?.score ?? -1) ||
     TIER_RANK[a.tier] - TIER_RANK[b.tier] ||
     Number(b.fresh) - Number(a.fresh) ||
@@ -847,9 +867,11 @@ export function inboxOrder(a: Ordered, b: Ordered): number {
 }
 
 // Every new job not merged into another, grouped and in list order, without its posting text.
-export function inboxEntries(store: Store): InboxEntry[] {
+export function inboxEntries(store: Store, ranked: readonly string[] = []): InboxEntry[] {
   const entries = listed(store, "s.status = 'new'").map((l) => l.entry);
-  return INBOX_GROUPS.flatMap((g) => entries.filter((e) => e.group === g).sort(inboxOrder));
+  const ranks = new Map(entries.map((e) => [e.id, ranked.length > 1 ? placeRank(e, ranked) : 0]));
+  const rankOf = (e: Ordered) => ranks.get(e.id) ?? 0;
+  return INBOX_GROUPS.flatMap((g) => entries.filter((e) => e.group === g).sort((a, b) => inboxOrder(a, b, rankOf)));
 }
 
 // The jobs `where` picks, without their posting text, each with when its status was last set.
@@ -877,8 +899,8 @@ export const TIDY_DAYS = 60;
 // first, then the ones the app set aside. It is tidied as it is read: a job whose posting has closed, or that was
 // removed (for one the app set aside, found) more than TIDY_DAYS ago, leaves the view. Its row stays in the DB, so a
 // later check knows the posting and never lists it as new again.
-export function inboxGroups(store: Store, today = new Date()): InboxGroups {
-  const entries = inboxEntries(store);
+export function inboxGroups(store: Store, today = new Date(), ranked: readonly string[] = []): InboxGroups {
+  const entries = inboxEntries(store, ranked);
   const cutoff = new Date(today.getTime() - TIDY_DAYS * 86_400_000).toISOString();
   const inView = (e: InboxEntry, since: string) => e.text.state !== "gone" && since >= cutoff;
   const removed = listed(store, "s.status = 'skipped'")
@@ -894,8 +916,8 @@ export function inboxGroups(store: Store, today = new Date()): InboxGroups {
 
 // The Inbox as one list, as the screens before the groups read it: the main group, then the lower matches. Set-aside
 // jobs are left out, as hidden jobs always were.
-export function inboxJobs(store: Store): InboxEntry[] {
-  return inboxEntries(store).filter((e) => e.group !== "set_aside");
+export function inboxJobs(store: Store, ranked: readonly string[] = []): InboxEntry[] {
+  return inboxEntries(store, ranked).filter((e) => e.group !== "set_aside");
 }
 
 // One job the Inbox lists (new, or removed by the user) with its posting text, or null when there is none or it was

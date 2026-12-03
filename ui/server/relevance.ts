@@ -11,6 +11,7 @@
 //   off_target  a left-out word, a programme of a kind the user set aside, a career stage the user does not look for,
 //               a field far from the roles (sales, marketing, media), or nothing of the roles at all.
 import type { ExperienceLevel } from "./choices.ts";
+import type { Preferences } from "./prefs.ts";
 import { containsPhrase, normalize, tokens } from "./text.ts";
 
 export const TIERS = ["on_target", "maybe", "off_target"] as const;
@@ -59,12 +60,9 @@ export function notAJob(title: string): string | null {
   return roundup ? roundup[0].trim().toLowerCase() : null;
 }
 
-// Whether the user said they are a current student (the preference `student`): true, false, or null when they have not
-// said. Read from any preferences, so it holds whether or not the file has the answer.
-export const studentOf = (prefs: object): boolean | null => {
-  const answer = (prefs as { student?: unknown }).student;
-  return typeof answer === "boolean" ? answer : null;
-};
+// Whether the user said they are a current student (the preference `student`, from /setup): true, false, or null when they
+// have not said.
+export const studentOf = (prefs: Pick<Preferences, "student">): boolean | null => prefs.student ?? null;
 
 // Kinds of role. A role names its field with the rest of its words: "Site Reliability Engineer" is the field
 // "site reliability" and the kind "engineer".

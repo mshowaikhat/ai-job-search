@@ -4,8 +4,9 @@ Installs Job Search on Windows, ready for /setup.
 
 .DESCRIPTION
 Installs whatever is missing among Git, Python, Bun and agent-browser (with winget, for this user
-only, no admin rights), clones the repo, installs its privacy git hook and builds the app. It ends by
-saying how to run /setup, which asks what jobs you want, offers a desktop shortcut and opens the app.
+only, no admin rights) and the pypdf package, clones the repo, installs its privacy git hook and builds
+the app. It says whether LaTeX is here, which /apply needs for PDFs, and ends by saying how to run
+/setup, which asks what jobs you want, offers a desktop shortcut and opens the app.
 Running it again changes nothing that is already set up.
 
 .EXAMPLE
@@ -21,6 +22,8 @@ $ErrorActionPreference = 'Stop'
 # A slow step says it is still working this often, and is stopped after this long.
 $HeartbeatSeconds = 60
 $StepTimeoutMinutes = 30
+# A download that fails is tried again after each of these waits, in seconds (a dropped connection often works the next time).
+$RetryDelaysSeconds = @(5, 15, 45)
 
 # One line per step: a slow step prints "Git: installing... " first, and its result ends that line.
 $script:lineOpen = $false
@@ -77,6 +80,21 @@ function Invoke-Slow([string]$step, [string]$doing, [string]$exe, [string[]]$arg
   $process.WaitForExit()
   $out = @("$($stdout.Result)`n$($stderr.Result)" -split '\r?\n|\r' | Where-Object { $_.Trim() })
   [pscustomobject]@{ Code = $process.ExitCode; Output = $out; Last = ($out | Select-Object -Last 1) }
+}
+
+# Invoke-Slow, tried again after each wait in $RetryDelaysSeconds while it fails. Returns the last result.
+# A refusal a second try cannot change (pip on a Python another tool manages) is returned at once.
+function Invoke-SlowWithRetry([string]$step, [string]$doing, [string]$exe, [string[]]$arguments, [string]$whenStuck) {
+  $tries = $RetryDelaysSeconds.Count + 1
+  for ($try = 1; ; $try++) {
+    $result = Invoke-Slow $step $doing $exe $arguments $whenStuck
+    if ($result.Code -eq 0 -or $try -ge $tries -or ($result.Output -join ' ') -match 'externally-managed') { return $result }
+    $wait = $RetryDelaysSeconds[$try - 1]
+    if ($script:lineOpen) { Write-Host ''; $script:lineOpen = $false }
+    Write-Host ("{0}: failed ({1}). Trying again in {2} s, try {3} of {4}." -f $step, $result.Last, $wait, ($try + 1), $tries)
+    Start-Sleep -Milliseconds ([int]($wait * 1000))
+    Start-Step $step $doing
+  }
 }
 
 # A winget install updates PATH in the registry, not in this window, so read it back.
@@ -229,6 +247,40 @@ function Install-Tool($tool) {
   Stop-Install "winget could not install $($tool.Name) ($($result.Last)). Install it from $($tool.Page), then run this script again."
 }
 
+# /apply reads the text of a compiled CV with pypdf first (tools/verify_pdf.py), so it goes into the Python the app runs.
+# A failure here is not fatal: verify_pdf.py falls back to pdftotext, and /apply to a visual check. Returns $true when it installed it.
+function Install-Pypdf([string]$python) {
+  if ((Invoke-Tool $python @('-c', 'import pypdf')).Code -eq 0) { Say 'pypdf' 'already installed'; return $false }
+  Start-Step 'pypdf' 'installing'
+  $pip = @('-m', 'pip', 'install', '--disable-pip-version-check', '--quiet', 'pypdf')
+  $stuck = 'Check your internet connection, then run this script again.'
+  $result = Invoke-SlowWithRetry 'pypdf' 'installing' $python $pip $stuck
+  # A Python marked as managed by another tool refuses pip; this one belongs to the user running the script.
+  if ($result.Code -ne 0 -and ($result.Output -join ' ') -match 'externally-managed') {
+    $result = Invoke-SlowWithRetry 'pypdf' 'installing' $python ($pip + '--break-system-packages') $stuck
+  }
+  if ($result.Code -eq 0) { Say 'pypdf' 'done'; return $true }
+  Say 'pypdf' "not installed ($($result.Last)). /apply checks a CV's text with pdftotext instead when it can, or by eye. To add it later, run: python -m pip install pypdf"
+  $false
+}
+
+# LaTeX makes /apply's PDFs: the CV with lualatex, the cover letter with xelatex. Looked for on PATH and in the folders
+# TinyTeX and MiKTeX use. ui/scripts/setup_checks.ts looks in the same places (a test holds the two to each other).
+function Find-Latex([string]$engine) {
+  Find-Exe $engine (Get-Places @($env:APPDATA, "TinyTeX\bin\windows\$engine.exe", $env:ProgramData, "TinyTeX\bin\windows\$engine.exe",
+    $env:LOCALAPPDATA, "Programs\MiKTeX\miktex\bin\x64\$engine.exe", $env:ProgramFiles, "MiKTeX\miktex\bin\x64\$engine.exe"))
+}
+
+# Says whether /apply can make PDFs here. Not an install: a TeX system is hundreds of MB, and /apply offers TinyTeX when it first needs one.
+function Show-Latex {
+  $missing = @('lualatex', 'xelatex' | Where-Object { -not (Find-Latex $_) })
+  if (-not $missing) { Say 'LaTeX' 'found (lualatex and xelatex)'; return }
+  Say 'LaTeX' "not found (missing: $($missing -join ', '))"
+  Write-Host '  /apply needs lualatex (for the CV) and xelatex (for the cover letter) to make PDFs. Everything else works without them.'
+  Write-Host '  To add them, install TinyTeX (https://yihui.org/tinytex/) or Basic MiKTeX (https://miktex.org/download), then run: lualatex --version'
+  Write-Host '  /apply also offers to install TinyTeX the first time it needs LaTeX.'
+}
+
 function Invoke-Install {
   $started = Get-Date
   $changed = 0
@@ -263,14 +315,17 @@ function Invoke-Install {
       Say 'Browser for agent-browser' 'already downloaded'
     } else {
       Start-Step 'Browser for agent-browser' 'downloading'
-      $result = Invoke-Slow 'Browser for agent-browser' 'downloading' (Find-Command agent-browser) @('install') (
+      # The download server drops connections now and then; a plain second try usually works, so the script makes it.
+      $result = Invoke-SlowWithRetry 'Browser for agent-browser' 'downloading' (Find-Command agent-browser) @('install') (
         'Check your internet connection, then run this script again.')
       if ($result.Code -ne 0) {
-        Stop-Install "agent-browser could not download its browser ($($result.Last)). Check your internet connection, then run this script again."
+        Stop-Install "agent-browser could not download its browser after $($RetryDelaysSeconds.Count + 1) tries ($($result.Last)). Check your internet connection, then run this script again."
       }
       Say 'Browser for agent-browser' 'done'
       $changed++
     }
+
+    if (Install-Pypdf $python) { $changed++ }
 
     if (-not $Path) {
       $here = $PSScriptRoot
@@ -321,6 +376,7 @@ function Invoke-Install {
     # /setup and scoring run in an AI agent this script does not install, so say which one is here, or that none is.
     $agents = @(@{ Name = 'Claude Code'; Command = 'claude' }, @{ Name = 'OpenCode'; Command = 'opencode' } |
       Where-Object { Find-Command $_.Command } | ForEach-Object { $_.Name })
+    Show-Latex
     Write-Host ''
     if ($agents) {
       Write-Host 'Next: set up Job Search with your AI. It asks what jobs you want, then opens the app.'

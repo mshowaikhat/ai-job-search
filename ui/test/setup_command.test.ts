@@ -88,13 +88,139 @@ test("setup never tells the agent to write the app's files or a skill file by ha
   expect(SETUP).toContain("never edit a tracked file");
 });
 
-test("every bun script setup runs exists", () => {
-  const runs = [...SETUP.matchAll(/bun run ([\w:-]+)/g)].map((m) => m[1]!);
+const BUNRUN = "./ui/scripts/bunrun.cmd";
+
+test("every bun script setup runs exists, and every one runs through the wrapper that finds Bun", () => {
+  const runs = [...SETUP.matchAll(/bunrun\.cmd run ([\w:-]+)/g)].map((m) => m[1]!);
   expect(runs.length).toBeGreaterThan(0);
   for (const name of runs) expect(SCRIPTS).toContain(name);
-  const files = [...SETUP.matchAll(/bun (scripts\/[\w-]+\.ts)/g)].map((m) => m[1]!);
+  const files = [...SETUP.matchAll(/bunrun\.cmd (scripts\/[\w-]+\.ts)/g)].map((m) => m[1]!);
   expect(files).toContain("scripts/setup_apply.ts");
   for (const file of files) expect(existsSync(join(UI, file))).toBe(true);
+  expect(existsSync(join(UI, "scripts", "bunrun.cmd"))).toBe(true);
+  // No command names plain bun or changes into ui first: a chat opened before Bun was installed has no bun on its PATH.
+  expect(SETUP).not.toMatch(/(^|[\s`&;|(])bun (run|scripts)\b/m);
+  expect(SETUP).not.toMatch(/cd ui\b(?!` first)/);
+});
+
+test("setup's first step finds Bun with the wrapper and says what to do when it is missing", () => {
+  const first = SETUP.slice(SETUP.indexOf("## First: find Bun"), SETUP.indexOf("## How to ask"));
+  expect(first).toContain(`${BUNRUN} --version`);
+  expect(first).toContain("Git Bash");
+  expect(first).toContain("exit code 9");
+  expect(first).toContain("install.ps1");
+  // The wrapper searches where install.ps1 puts Bun.
+  const wrapper = readFileSync(join(UI, "scripts", "bunrun.cmd"), "utf8");
+  expect(wrapper).toContain("Run install.ps1 again");
+  expect(wrapper).toMatch(/exit \/b 9/);
+});
+
+test("setup offers batch mode, with the explanations that carry a risk or a cost kept in full", () => {
+  const batch = SETUP.slice(SETUP.indexOf("### All at once or one at a time"), SETUP.indexOf("## How answers are saved"));
+  expect(batch).toContain("All at once");
+  expect(batch).toContain("One at a time");
+  expect(batch).toContain('"defaults"');
+  expect(batch).toMatch(/LinkedIn[^.]*may block/);
+  expect(batch).toMatch(/uses part of the user's AI plan/);
+  // Both languages hold the choice.
+  expect(batch).toContain("دفعة واحدة");
+  expect(batch).toContain("سؤالًا سؤالًا");
+});
+
+test("each question this setup added is held in English and in Arabic, and says what it saves", () => {
+  const section = (id: string) => {
+    const start = SETUP.search(new RegExp(`^### \\d+\\. [^\\n]*\\(\`${id}\`\\)$`, "m"));
+    return SETUP.slice(start, SETUP.indexOf("\n### ", start + 1));
+  };
+  const arabic = /[؀-ۿ]{3}/;
+  for (const id of ["cvLocation", "careerGoals", "student", "places", "leaveOut"]) {
+    const q = section(id);
+    expect(q).toMatch(/^> \*\*[A-Za-z]/m);
+    expect(arabic.test(q)).toBe(true);
+    expect(q).not.toMatch(/—|–/);
+  }
+  expect(section("cvLocation")).toContain('"cvLocation": "Riyadh, Saudi Arabia"');
+  expect(section("careerGoals")).toContain('"careerGoals"');
+  expect(section("student")).toContain('"student": true');
+  expect(section("student")).toContain("`student` preference");
+});
+
+test("places are saved once, by their English name, first choice first, and a region is said to cover its cities", () => {
+  const places = SETUP.slice(SETUP.indexOf("### 11. Places"), SETUP.indexOf("### 12."));
+  expect(places).toContain("first choice first");
+  expect(places).toContain('["Dammam", "Eastern Province"]');
+  expect(places).toContain("A region covers its cities");
+  expect(places).toMatch(/Never save the Arabic spelling/);
+  expect(places).toContain('"<Name> Region"');
+});
+
+test("a topic the user drops becomes concrete title words that are saved to leaveOut", () => {
+  const leave = SETUP.slice(SETUP.indexOf("### 15. Titles to leave out"), SETUP.indexOf("### 16."));
+  expect(leave).toContain("A topic is not a word");
+  for (const word of ["machine learning", "ML", "deep learning"]) expect(leave).toContain(word);
+  expect(leave).toContain("Save every word they agreed to in `leaveOut`");
+});
+
+test("the companies step handles a captcha as its own outcome, never as a missing page", () => {
+  const companies = SETUP.slice(SETUP.indexOf("### 17. Companies"), SETUP.indexOf("### 18."));
+  expect(companies).toContain("outcome `captcha`");
+  expect(companies).toContain("`url` field");
+  // The page is opened and read again with the script's own commands, through the wrapper, never with agent-browser by hand.
+  expect(companies).not.toContain("agent-browser");
+  expect(companies).toContain(`${BUNRUN} scripts/setup_companies.ts --open-captcha "<url>"`);
+  expect(companies).toContain(`${BUNRUN} scripts/setup_companies.ts --json --visible "<name>"`);
+  expect(companies).toContain("complete the check themselves");
+  expect(companies).toContain("its careers page is behind a captcha and you chose not to open it");
+  expect(companies).toContain("no careers page was found and you chose to skip it");
+  expect(companies).toMatch(/never use it for a captcha/);
+  expect(/[؀-ۿ]{3}/.test(companies.slice(companies.indexOf("A captcha is not")))).toBe(true);
+});
+
+test("a doubtful find is followed only on the user's yes, and the commands the script prints are the ones setup runs", () => {
+  const companies = SETUP.slice(SETUP.indexOf("### 17. Companies"), SETUP.indexOf("### 18."));
+  expect(companies).toContain("`confirm`");
+  expect(companies).toContain("its `doubt`");
+  expect(companies).toContain("only on the user's yes");
+  expect(companies).toContain("the page found did not look like the company's");
+  // The script prints `open` and `retry` ready to run, and they are the wrapper's, as every command in setup is.
+  const script = readFileSync(join(UI, "scripts", "setup_companies.ts"), "utf8");
+  expect(script).toContain(`${BUNRUN} scripts/setup_companies.ts --open-captcha`);
+  expect(script).toContain(`${BUNRUN} scripts/setup_companies.ts --json --visible`);
+  expect(script).not.toContain("cd ui && bun");
+});
+
+test("setup tells the user to check for updates, in the words the app's button uses", () => {
+  const closing = SETUP.slice(SETUP.indexOf("**Privacy note:**"));
+  expect(closing).toContain("**Check for updates** in Settings");
+  expect(closing).toContain("«تحقق من التحديثات»");
+  expect(closing).not.toContain("Update the app");
+  expect(closing).not.toContain("حدّث التطبيق");
+});
+
+test("the scoring question checks Claude Code is signed in before saving it", () => {
+  const scoring = SETUP.slice(SETUP.indexOf("### 18. Scoring"), SETUP.indexOf("### 19."));
+  expect(scoring).toContain(`${BUNRUN} scripts/setup_checks.ts claude`);
+  expect(scoring).toContain("claude auth login");
+  expect(scoring).toContain('"Not logged in"');
+});
+
+test("setup checks origin on every run without gh, and the closing message says whether LaTeX is here", () => {
+  expect(SETUP).toContain("On every `/setup` run");
+  expect(SETUP).toContain(`${BUNRUN} scripts/setup_checks.ts origin`);
+  expect(SETUP).not.toContain("gh repo view");
+  expect(SETUP).toContain(`${BUNRUN} scripts/setup_checks.ts latex`);
+  expect(SETUP).toContain("lualatex");
+  expect(SETUP).toContain("xelatex");
+});
+
+test("Step 3 fills facts from fields, leaves out what was skipped, and names the writing-style file", () => {
+  const step3 = SETUP.slice(SETUP.indexOf("## Step 3: Generate Profile Files"), SETUP.indexOf("## Step 4:"));
+  expect(step3).toContain("profile.facts");
+  expect(step3).toContain("Never write a guess");
+  expect(step3).toContain("leave out what they did not answer");
+  expect(step3).toContain("facts.confirmed");
+  expect(step3).toContain("03-writing-style.md");
+  expect(step3).toContain("`none`");
 });
 
 test("setup calls the app's screens and buttons what the app calls them", () => {

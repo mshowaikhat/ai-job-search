@@ -68,8 +68,9 @@ export async function findCompany(name: string, lists: Lists, search: (name: str
 
 // What the person does about a captcha: open the page, pass it, search again. Printed with the entry so a caller needs
 // no wording of its own for the commands.
-const OPEN = "cd ui && bun scripts/setup_companies.ts --open-captcha";
-const RETRY = "cd ui && bun scripts/setup_companies.ts --json --visible";
+// Ready to run from the repo root as /setup does: through the wrapper that finds Bun (setup.md), never plain bun.
+const OPEN = "./ui/scripts/bunrun.cmd scripts/setup_companies.ts --open-captcha";
+const RETRY = "./ui/scripts/bunrun.cmd scripts/setup_companies.ts --json --visible";
 
 // The trail without its page-by-page detail: the search, the doubt, a captcha, and the page that ended the search.
 export function compactTrail(d: Discovery): Discovery {

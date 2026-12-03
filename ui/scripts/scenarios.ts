@@ -161,10 +161,16 @@ const INBOX_NORMAL: FixtureJob[] = INBOX_NORMAL_BASE.map((j) =>
   j.description || j.title === "Product Analyst" ? j : { ...j, description: hasArabic(j.title) ? POSTING_AR : POSTING },
 );
 
-// Two jobs the app sets aside, each for its own reason: a title that is none of the person's roles, and one in another field.
-const ASIDE_REASONS: FixtureJob[] = [
-  { title: "Procurement Officer", company: "Sample Retail Group", location: "Riyadh", postedDaysAgo: 2, foundDaysAgo: 0, description: POSTING },
+// Three jobs the app sets aside, each for its own reason: a title that is none of the person's roles, one in another
+// field, and a posting for a current student (the person said they are not one).
+const STUDENT_POSTING = `${POSTING}
+
+Who can apply
+- You are currently pursuing a Bachelor's degree at a university in the Kingdom.`;
+export const ASIDE_REASONS: FixtureJob[] = [
+  { title: "Event Planner", company: "Sample Retail Group", location: "Riyadh", postedDaysAgo: 2, foundDaysAgo: 0, description: POSTING },
   { title: "Registered Nurse", company: "Sample Health", location: "Jeddah", postedDaysAgo: 2, foundDaysAgo: 0, description: POSTING },
+  { title: "Data Analyst", company: "Sample Bank", location: "Riyadh", postedDaysAgo: 2, foundDaysAgo: 0, description: STUDENT_POSTING },
 ];
 
 // A new graduate who asked for graduate programs: programs found today beside the usual list, three stating when they
@@ -575,7 +581,7 @@ const FOUND: Source[] = [{
 // What the made-up person told setup they want, for the Preferences and Settings screens: enough that every group of
 // the Inbox has jobs in it for a reason a preference can change (a remote job, a place outside the list, a junior
 // title, a left-out word) beside the ones only the AI's reading decides. The "normal" user of the Inbox shots has none.
-const WANTS = {
+export const WANTS = {
   roles: ["Data Analyst", "Business Intelligence Developer", "محلل بيانات"],
   experience: ["mid", "senior"],
   workModes: ["onsite", "hybrid"],
@@ -606,7 +612,7 @@ function prefsShots(normal: FixtureOptions): Partial<Record<ShotKind, FixtureOpt
     // The Inbox jobs were scored in a run the AI reported a cost for: the line beside "Score after each look".
     settingsCost: { ...wants, inbox: INBOX_NORMAL, costUsd: 0.42 },
     // A title that is none of the person's roles and one in another field: Set aside says why, job by job.
-    asideReasons: { ...wants, inbox: [...INBOX_NORMAL, ...ASIDE_REASONS] },
+    asideReasons: { ...wants, prefs: { ...WANTS, student: false }, inbox: [...INBOX_NORMAL, ...ASIDE_REASONS] },
     settingsNoAi: { ...wants, scoring: undefined },
     settingsOff: { ...wants, task: "absent", prefs: { ...WANTS, schedule: { ...SCHEDULE, enabled: false } } },
     settingsPaused: { ...wants, pausedForDays: 9 },

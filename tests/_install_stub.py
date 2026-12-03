@@ -69,6 +69,20 @@ def main(name: str, args: list[str]) -> int:
         print(os.environ["STUB_PYTHON_TARGET"])
         return 0
     if name == "python":
+        if args[:1] == ["-c"] and "pypdf" in args[1]:
+            return 0 if (STATE / "pypdf-installed").exists() else 1
+        if args[:2] == ["-m", "pip"]:
+            fails = int(os.environ.get("STUB_PIP_FAILS", "0"))
+            done = len(list(STATE.glob("pip-try-*")))
+            (STATE / f"pip-try-{done}").touch()
+            if os.environ.get("STUB_PIP_MANAGED") and "--break-system-packages" not in args:
+                print("error: externally-managed-environment")
+                return 1
+            if done < fails:
+                print("ERROR: Could not connect to pypi.org")
+                return 1
+            (STATE / "pypdf-installed").touch()
+            return 0
         if args[:1] == ["-c"]:
             # A shim (pyenv-win, scoop) reports the python it runs, as sys.executable.
             print(os.environ.get("STUB_SHIM_TARGET", ""))
@@ -108,6 +122,12 @@ def main(name: str, args: list[str]) -> int:
             serve_health_once(int(os.environ["PORT"]))
             return 0
     if name == "agent-browser" and args == ["install"]:
+        # STUB_BROWSER_FAILS=2 drops the connection on the first two tries, as the real download server sometimes does.
+        tries = len(list(STATE.glob("browser-try-*")))
+        (STATE / f"browser-try-{tries}").touch()
+        if tries < int(os.environ.get("STUB_BROWSER_FAILS", "0")):
+            print("Error: error sending request for url (https://googlechromelabs.github.io/): os error 10054")
+            return 1
         chrome = Path(os.environ["USERPROFILE"], ".agent-browser", "browsers", "chrome-1", "chrome.exe")
         chrome.parent.mkdir(parents=True, exist_ok=True)
         chrome.touch()

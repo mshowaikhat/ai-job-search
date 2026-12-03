@@ -41,8 +41,8 @@ describe("findCompany", () => {
     const out = answerOf(["Acme Sample"], [await findCompany("Acme Sample", lists, search(d))]);
     expect(out.captcha).toEqual([{
       name: "Acme Sample", url: "https://careers.acme.sa/jobs", reason: "its careers page is behind a captcha",
-      open: 'cd ui && bun scripts/setup_companies.ts --open-captcha "https://careers.acme.sa/jobs"',
-      retry: 'cd ui && bun scripts/setup_companies.ts --json --visible "Acme Sample"',
+      open: './ui/scripts/bunrun.cmd scripts/setup_companies.ts --open-captcha "https://careers.acme.sa/jobs"',
+      retry: './ui/scripts/bunrun.cmd scripts/setup_companies.ts --json --visible "Acme Sample"',
     }]);
     expect(out.notFollowed).toEqual([]);
     expect(out.follow).toEqual([]);

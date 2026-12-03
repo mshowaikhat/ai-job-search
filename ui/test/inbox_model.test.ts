@@ -2,7 +2,7 @@
 // its score, why a job was set aside, and which job opens next.
 import { describe, expect, test } from "bun:test";
 import type { InboxEntry, InboxGroups, ScoringQueue, ScoringRun } from "../src/lib/api.ts";
-import { inboxOrder } from "../server/db/index.ts";
+import { inboxOrder, placeRank } from "../server/db/index.ts";
 import { asideLabel, asideReason, closing, foundOn, holdOf, holdOrder, matches, nextAfter, programsOnly, scoreState, search, sections, without, withSeen } from "../src/inbox/model.ts";
 
 const job = (over: Partial<InboxEntry> = {}): InboxEntry => ({
@@ -79,6 +79,60 @@ describe("the list's order", () => {
       job({ id: "on-fresh-newer", tier: "on_target", fresh: true, postedAt: "2026-11-29" }),
     ];
     expect(ids([...list].sort(inboxOrder))).toEqual(["on-fresh-newer", "on-fresh-older", "on-old", "maybe-new"]);
+  });
+
+  describe("with the places ranked", () => {
+    const ranked = ["Eastern Province", "Riyadh"];
+    const sort = (list: InboxEntry[], places: readonly string[] = ranked) => {
+      const ranks = new Map(list.map((j) => [j.id, places.length > 1 ? placeRank(j, places) : 0]));
+      return ids([...list].sort((a, b) => inboxOrder(a, b, (e) => ranks.get(e.id) ?? 0)));
+    };
+
+    test("a job in the first place goes above one in the second when both are in the same fit band", () => {
+      const list = [scoredAt("riyadh90", 90, { location: "Riyadh, Saudi Arabia" }), scoredAt("dammam80", 80, { location: "Dammam, Saudi Arabia" })];
+      expect(ids([...list].sort(inboxOrder))).toEqual(["riyadh90", "dammam80"]);
+      expect(sort(list)).toEqual(["dammam80", "riyadh90"]);
+    });
+
+    test("a better fit band still goes above a better place, and the score orders jobs in one place", () => {
+      const list = [
+        scoredAt("dammam70", 70, { location: "Dammam" }),
+        scoredAt("riyadh90", 90, { location: "Riyadh" }),
+        scoredAt("dammam85", 85, { location: "Al Khobar" }),
+      ];
+      expect(sort(list)).toEqual(["dammam85", "riyadh90", "dammam70"]);
+    });
+
+    test("an agency's posting stays below a named employer's, whatever its fit band or its place", () => {
+      const list = [
+        scoredAt("agency-dammam95", 95, { location: "Dammam", agency: true }),
+        scoredAt("bank-riyadh60", 60, { location: "Riyadh" }),
+        scoredAt("bank-dammam90", 90, { location: "Dammam" }),
+      ];
+      expect(sort(list)).toEqual(["bank-dammam90", "bank-riyadh60", "agency-dammam95"]);
+    });
+
+    test("a region the user ranks holds its cities, and a job with another place or none comes after every ranked place", () => {
+      expect(placeRank(job({ location: "Dhahran, Saudi Arabia" }), ranked)).toBe(0);
+      expect(placeRank(job({ location: "Riyadh" }), ranked)).toBe(1);
+      expect(placeRank(job({ location: "Jeddah" }), ranked)).toBe(2);
+      expect(placeRank(job({ location: null }), ranked)).toBe(2);
+      // Only the country: it could be in either place, so it ranks behind the first and is not hidden.
+      expect(placeRank(job({ location: "Saudi Arabia" }), ranked)).toBe(0.5);
+    });
+
+    test("a city listed before its region ranks the rest of the region behind it, and a merged job's other places count", () => {
+      const both = ["Dammam", "Eastern Province", "Riyadh"];
+      expect(placeRank(job({ location: "Dammam" }), both)).toBe(0);
+      expect(placeRank(job({ location: "Al Khobar" }), both)).toBe(1);
+      expect(placeRank(job({ location: "Riyadh", places: ["Dammam"] }), both)).toBe(0);
+    });
+
+    test("one place, or none, leaves the order by score alone", () => {
+      const list = [scoredAt("riyadh90", 90, { location: "Riyadh" }), scoredAt("dammam80", 80, { location: "Dammam" })];
+      expect(sort(list, ["Dammam"])).toEqual(["riyadh90", "dammam80"]);
+      expect(sort(list, [])).toEqual(["riyadh90", "dammam80"]);
+    });
   });
 
   test("while the person reads, a score arriving moves no row", () => {

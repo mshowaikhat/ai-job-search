@@ -122,9 +122,25 @@ class OverlayRepo(unittest.TestCase):
         self.profile.mkdir()
         (self.profile / "CLAUDE.md").write_text("Name: Real Person\n", encoding="utf-8")
         out = self.run_hook("session-start", "{}")
-        first, rest = out.split("\n", 1)
-        self.assertIn("placeholder template", first)
-        self.assertIn("Name: Real Person", rest)
+        self.assertIn("placeholder template", out)
+        self.assertIn("Read profile/CLAUDE.md", out)
+
+    def test_session_start_injects_a_short_summary_not_the_file(self):
+        self.profile.mkdir()
+        body = (
+            "# Job Application Assistant for Layla Al Example\n\n## Candidate Profile\n\n"
+            "- **Location:** Riyadh, Saudi Arabia\n- **Status:** New graduate\n"
+            "- **Work authorization:** Saudi Arabia: citizen\n"
+            + "- Filler line that stands for the rest of a 14 KB profile.\n" * 400
+        )
+        (self.profile / "CLAUDE.md").write_text(body, encoding="utf-8")
+        out = self.run_hook("session-start", "{}")
+        self.assertLess(len(out), 2500)
+        self.assertGreater(len(body), 14000)
+        self.assertIn("Layla Al Example", out)
+        self.assertIn("- **Location:** Riyadh, Saudi Arabia", out)
+        self.assertIn("- **Work authorization:** Saudi Arabia: citizen", out)
+        self.assertNotIn("Filler line", out)
 
 
 class TestRegistry(unittest.TestCase):
