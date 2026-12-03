@@ -759,6 +759,12 @@ Save `{ "cadence": "weekdays" | "daily" | "every_3_days" | "weekly", "time": "<H
 
 Save `"browser": "headless"` for "No" or `"browser": "visible"` for "Yes".
 
+Then say this in one line, asking nothing, and save nothing for it:
+
+> Some company sites also ask apps to stay out of their job pages. That stays off. If you ever want the app to read them anyway, it is the **Pages closed to apps** switch in **Settings**. It is your choice, and the site may block you for a while.
+
+> بعض مواقع الشركات تطلب أيضًا من التطبيقات ألا تدخل صفحات وظائفها. هذا مغلق. إن أردت يومًا أن يقرأها التطبيق رغم ذلك فهو مفتاح «صفحات مغلقة أمام التطبيقات» في الإعدادات. القرار لك، وقد يحجبك الموقع لفترة.
+
 ### 22. Browse extension (`browseExtension`)
 
 > **Do you want the AI to use your own browser when you chat with it?**
@@ -906,7 +912,7 @@ Then tell the user, in their language. Lead with the app and what to do next, ke
 >
 > **What I saved:** [their choices read back in two or three lines: roles, places, way of working, job types, minimum pay, LinkedIn on or off, the AI that scores, the schedule]. You follow [names]. Not followed: [each name with why, and that they can add it on the Companies screen once they have its careers link].
 >
-> **To change something:** the roles, places, pay and words to leave out are on the app's **Preferences** screen; the schedule, LinkedIn and scoring are in **Settings**; companies are on **Companies**. You can also tell me, or run `/setup --section <name>` (for example `--section companies`).
+> **To change something:** the roles, places, pay and words to leave out are on the app's **Preferences** screen; the schedule, LinkedIn, **Pages closed to apps** and scoring are in **Settings**; companies are on **Companies**. You can also tell me, or run `/setup --section <name>` (for example `--section companies`).
 >
 > **To open the app again:** [use the AI Job Search shortcut on your desktop. / ask me to open AI Job Search.] While it runs, a small "AI Job Search is running" window sits on your taskbar; closing it stops the app.
 >
@@ -916,7 +922,7 @@ Then tell the user, in their language. Lead with the app and what to do next, ke
 >
 > **Next:** send me a job link with `/apply` for a tailored CV and cover letter. [`/apply` makes PDFs with LaTeX, and it is here. / `/apply` makes PDFs with LaTeX, and it is not installed yet: the missing part is [lualatex for the CV / xelatex for the cover letter]. Install TinyTeX (https://yihui.org/tinytex/) or Basic MiKTeX (https://miktex.org/download), then restart this chat.]
 
-In Arabic the screens are الوارد، المتابعة، الشركات، التفضيلات، الإعدادات, the button is «ابحث عن وظائف جديدة» and the update-check button is «تحقق من التحديثات».
+In Arabic the screens are الوارد، المتابعة، الشركات، التفضيلات، الإعدادات, the button is «ابحث عن وظائف جديدة», the update-check button is «تحقق من التحديثات» and the switch for pages that ask apps to stay out is «صفحات مغلقة أمام التطبيقات».
 
 Leave out the files that were not written. Add a line only for what needs the user's attention: a placeholder setup_apply.ts named that should have been filled, the pay line question 14 asks for when the user gave two amounts, or, if `07-interview-prep.md` has STAR stubs, "There are [N] interview stories to finish in `07-interview-prep.md` before you rely on them." Notes about how setup itself works are not for the user.
 

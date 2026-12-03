@@ -35,4 +35,5 @@ export const NOT_ASKED: Readonly<Record<string, string>> = {
   "linkedin.keywords": "the older name for roles, read from files written before roles existed",
   "locations.remote": "the older remote switch, which workModes replaces",
   "schedule.pausedUntil": "a pause the user sets from the app",
+  "browser.readDespiteRobots": "off until the user turns on Settings' Pages closed to apps switch; question 21 only says it exists, and no answer is saved",
 };

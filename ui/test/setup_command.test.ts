@@ -286,3 +286,16 @@ test("a chat after setup knows the app, how to open it and where the real profil
   expect(opencode.instructions).toContain(RULE);
   expect(opencode.instructions).toContain(`${overlay.root}/CLAUDE.md`);
 });
+
+test("setup says where the switch for pages that ask apps to stay out is, in the app's words, and saves nothing for it", () => {
+  const { en, ar } = MESSAGES;
+  const browser = SETUP.slice(SETUP.indexOf("### 21. Browser window"), SETUP.indexOf("### 22."));
+  expect(browser).toContain(`**${en["settings.robots.label"]}**`);
+  expect(browser).toContain(ar["settings.robots.label"]);
+  expect(browser).toContain("the site may block you for a while");
+  expect(browser).toContain("save nothing for it");
+  // A mention, not a question: no new heading, and no key in the answers file.
+  expect(QUESTION_IDS).not.toContain("readDespiteRobots" as never);
+  expect(SETUP).toContain("**Pages closed to apps** and scoring are in **Settings**");
+  expect(NOT_ASKED).toHaveProperty(["browser.readDespiteRobots"]);
+});
