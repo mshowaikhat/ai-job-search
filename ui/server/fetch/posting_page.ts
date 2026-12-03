@@ -40,7 +40,7 @@ const asText = (v: unknown): string | null => {
 };
 
 // Every JobPosting object in the page's JSON-LD blocks, whether alone, in a list or in a @graph.
-function jobPostings(html: string): Record<string, unknown>[] {
+export function jobPostings(html: string): Record<string, unknown>[] {
   const found: Record<string, unknown>[] = [];
   const visit = (node: unknown): void => {
     if (Array.isArray(node)) return node.forEach(visit);

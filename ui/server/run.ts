@@ -14,6 +14,7 @@ import { guard } from "./enrich.ts";
 import { climb, systemRunner, type ClimbOptions, type RobotsOverride, type Rung, type Runner } from "./fetch/ladder.ts";
 import { readList } from "./fetch/list.ts";
 import type { PostingFill } from "./fetch/fill.ts";
+import { mainContent } from "./fetch/main_content.ts";
 import { postingFacts } from "./fetch/posting_page.ts";
 import { sameRuleKey } from "./learn.ts";
 import { checkProposals, type Proposer, type Rule } from "./less.ts";
@@ -91,7 +92,7 @@ export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, 
 export async function readJobPage(url: string, ladder: ClimbOptions): Promise<PostingFill | null> {
   const page = await climb(url, ladder);
   if (page.kind !== "ok") return null;
-  const text = guard(page.html, "html");
+  const text = guard(mainContent(page.html), "html");
   return { text, ...postingFacts(page.html, text) };
 }
 

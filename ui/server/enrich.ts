@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { evaluateJobs, mergeCopies, MIN_POSTING_CHARS, saveFacts, saveText, textMissing, textQueue, type Facts, type Job, type Store } from "./db/index.ts";
 import { climb, type ClimbOptions } from "./fetch/ladder.ts";
+import { mainContent } from "./fetch/main_content.ts";
 import { LINKEDIN, isLinkedInPosting } from "./linkedin.ts";
 import type { EmploymentType } from "./choices.ts";
 import type { Preferences } from "./prefs.ts";
@@ -170,7 +171,7 @@ export function liveFetcher(root: string, ladder: ClimbOptions, run: Cli = cliRu
     const page = await climb(job.url, ladder);
     switch (page.kind) {
       case "ok": {
-        const text = guard(page.html, "html");
+        const text = guard(mainContent(page.html), "html");
         return text ? { kind: "ok", text, via: "page" } : { kind: "empty", error: "posting_guard found no posting text" };
       }
       case "blocked":
