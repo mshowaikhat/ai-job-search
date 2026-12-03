@@ -83,6 +83,7 @@ class OverlayRepo(unittest.TestCase):
         self.assertEqual(Path(write["file_path"]), (self.profile / path).resolve())
         self.assertEqual(write["content"], "x")
 
+    @unittest.skipUnless(sys.platform == "win32", "backslashes and case folding are Windows path rules")
     def test_windows_separators_and_case_match(self):
         path = str(self.tmp / ".claude" / "skills" / "job-application-assistant"
                    / "01-candidate-profile.md").replace("/", "\\")
