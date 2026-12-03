@@ -2,7 +2,7 @@
 // link, a page number or a button; read once, it looks like a company with exactly 10 jobs. Here the list is followed:
 // the page's own next links first, then the page number in the address when the page says it lists more than it showed.
 // A page that adds no new job ends the climb, so a site that ignores the number costs one extra read.
-import { jobAnchors, jobLinks, visibleText, type JobAnchor } from "./detect.ts";
+import { emptyStatement, jobAnchors, jobLinks, visibleText, type JobAnchor } from "./detect.ts";
 import { readPage, type PageRead, type ReadHow, type ReadOptions } from "./read.ts";
 import type { Outcome, Rung } from "./ladder.ts";
 
@@ -105,14 +105,17 @@ export type ListRead = {
   how: ReadHow;
 };
 
+// A page is a complete answer when it lists jobs, or says it lists none: a plain page that states it is empty is not
+// opened again in a browser on every look.
 const hasJobs = (page: { html: string; finalUrl: string }) => jobLinks(page.html, page.finalUrl).size > 0;
+const answers = (page: { html: string; finalUrl: string }) => hasJobs(page) || emptyStatement(page.html) !== null;
 
 export type ListOptions = Omit<ReadOptions, "worth"> & { maxPages?: number; budgetMs?: number; now?: () => number };
 
 // Reads a job list: the first page through the ladder, then every next page at the rung that worked for the first.
 export async function readList(url: string, opts: ListOptions): Promise<ListRead> {
   const { maxPages = MAX_PAGES, budgetMs = PAGES_BUDGET_MS, now = Date.now, ...read } = opts;
-  const first = await readPage(url, { ...read, worth: hasJobs });
+  const first = await readPage(url, { ...read, worth: answers });
   const how: ReadHow = { ...first.how, pages: 1, claimed: null, capped: null };
   if (first.outcome.kind !== "ok") return { outcome: first.outcome, anchors: [], found: first.found, how };
 
@@ -127,6 +130,8 @@ export async function readList(url: string, opts: ListOptions): Promise<ListRead
     return fresh;
   };
   take(first.outcome);
+  // A page that lists no job and says so is an empty list, with nothing after it to read.
+  if (all.size === 0 && emptyStatement(first.outcome.html) !== null) return { outcome: first.outcome, anchors: [], found: first.found, how: { ...how, empty: true } };
   how.claimed = claimedTotal(first.outcome.html);
   const started = now();
   const seenPages = new Set([first.outcome.finalUrl]);

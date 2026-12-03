@@ -61,6 +61,9 @@ export function needsAttention(runs: readonly SourceRun[]): boolean {
   const last = finished.at(-1);
   if (!last) return false;
   if (last.outcome === "error") return true;
+  // A careers page that says it lists no jobs is an empty list, not a source gone wrong: looking for it again would
+  // crawl the site for nothing.
+  if (last.how?.empty) return false;
   const previous = finished.slice(0, -1).findLast(isOk);
   // A read that took LinkedIn in the careers page's place is a careers page that gave nothing.
   if (isOk(last) && last.how?.linkedin) return true;

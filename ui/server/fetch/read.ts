@@ -34,6 +34,9 @@ export type ReadHow = {
   // What the job pages added to the list (fill.ts): pages opened, postings that gained their text, postings that
   // gained a place, and worth-a-look postings left for later.
   filled?: { tried: number; text: number; place: number; skipped: number };
+  // Set when the page lists no jobs and says so ("Sorry, no posted jobs yet"): an empty list right now, not a page whose
+  // list was not found.
+  empty?: true;
   // Set when robots.txt asked tools to stay out of the page and it was read anyway, because the person allowed it:
   // `by` says where (the Settings switch, or this company), `reason` is what robots.txt said.
   robots?: { by: "settings" | "company"; reason: string };

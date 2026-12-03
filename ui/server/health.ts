@@ -7,7 +7,8 @@ import { nameDoubt } from "./discover/discover.ts";
 import { howOf, type Via, type ViaWhy } from "./fetch/read.ts";
 import { chooseSource, type CareersState, type SourceChoice } from "./source_choice.ts";
 
-// `unchecked`: followed, not read yet. `working`: the last read listed jobs. `needs_look`: the page answers but lists
+// `unchecked`: followed, not read yet. `working`: the last read listed jobs. `empty`: the page loaded and says it lists no
+// jobs right now, which is no problem, only a list with nothing on it. `needs_look`: the page answers but lists
 // no jobs, or no list of jobs was found at it, and a better careers link fixes it. `blocked`: the careers page turned
 // the app away (`why`), which trying again does not fix. `cant_reach`: the last read failed some other way; trying
 // again may be enough. Times are ISO strings: when that read started. `error` is what the last read said when it
@@ -20,6 +21,7 @@ import { chooseSource, type CareersState, type SourceChoice } from "./source_cho
 export type CompanyHealth =
   | { state: "unchecked" }
   | { state: "working"; openJobs: number; onBoard: number; setAside: number; checkedAt: string }
+  | { state: "empty"; checkedAt: string }
   | { state: "needs_look"; reason: "no_jobs_page" | "found_none"; checkedAt: string | null; error: string | null }
   | { state: "blocked"; why: Block; checkedAt: string | null; lastReachedAt: string | null; error: string | null }
   | { state: "cant_reach"; checkedAt: string; lastReachedAt: string | null; error: string };
@@ -56,6 +58,9 @@ export function healthOf(source: CompanySource | null, runs: readonly SourceRun[
   // A page the app was pointed at that lists nothing is not a company with nothing for you: it is a page the app cannot
   // use (a vendor's front page, a list that fills in some way the app cannot follow). Nothing on the board is a problem
   // on the first read as much as on the tenth.
+  // The page itself says it lists no jobs (a "no posted jobs yet" line): an empty list, which is not a page the app
+  // cannot use.
+  if (last.fetched === 0 && last.how?.empty) return { state: "empty", checkedAt: last.startedAt };
   if (last.fetched === 0) {
     const said = last.how?.linkedin?.error;
     return { state: "needs_look", reason: "found_none", checkedAt: last.startedAt, error: said ? shown(said) : null };
@@ -76,6 +81,8 @@ export function careersStateOf(health: CompanyHealth): CareersState {
       return "unread";
     case "working":
       return "listed";
+    case "empty":
+      return "empty";
     case "needs_look":
       return health.reason === "no_jobs_page" ? "no_list" : "empty";
     case "blocked":

@@ -4,7 +4,7 @@
 // first, within a small depth and page budget, on the company's own site and
 // known ATS hosts only. robots.txt gates the browser rungs, and a captcha ends
 // the search with the page handed back to the user.
-import { jobLinks, visibleText } from "../fetch/detect.ts";
+import { emptyStatement, jobLinks, visibleText } from "../fetch/detect.ts";
 import { allowedDespiteRobots, attempt, checkRobots, robotsOnce, RUNG_ORDER, USER_AGENT, type Outcome, type RobotsOverride, type Rung, type Runner } from "../fetch/ladder.ts";
 import { countReader, isAtsHost, isVendorMarketing, listPage, matchPage, matchUrl, nameFromLink, type Method, type ReaderCount, type SourceMethod } from "./ats.ts";
 import { nameVerdict, pageNames, sawLine } from "./name.ts";
@@ -23,6 +23,8 @@ export type TrailStep = {
   jobLinks?: number;
   note?: string;
   names?: string[];
+  // The page lists no jobs and says so: the careers list, empty right now. The line it said is in `note`.
+  empty?: true;
 };
 
 // `captcha`: the address of a page of this company that asked for a person to pass a check, when that is why no job
@@ -169,6 +171,12 @@ async function render(url: string, opts: DiscoverOptions, worthFollowing: (page:
 
 type Queued = { url: string; depth: number; score: number };
 
+// An address that names careers or jobs, in its path or at the start of its host (careers.acme.sa, jobs.acme.com).
+const careersLike = (url: string): boolean => {
+  const u = new URL(url);
+  return PATH_TERMS.test(decodeURIComponent(u.pathname)) || /^(?:careers?|jobs?|talent|recruit\w*)\./i.test(u.hostname.replace(/^www\./, ""));
+};
+
 export async function discover(start: DiscoverStart, opts: DiscoverOptions): Promise<Discovery> {
   if ("url" in start) return crawl(start.url, opts);
   const query = `${start.name} careers`;
@@ -261,8 +269,10 @@ async function crawl(seed: string, opts: DiscoverOptions): Promise<Discovery> {
     pages++;
     // A page whose URL promises a list but shows no postings may fill them in
     // with JavaScript, so it climbs on too.
+    // A page that says it lists no jobs is an answer as it is, and is not opened again in a browser.
     const out = await render(url, opts, (p) =>
-      jobLinks(p.html, p.finalUrl).size > 0 || (!LIST_URL.test(new URL(p.finalUrl).pathname) && candidates(p.html, p.finalUrl, sites).length > 0));
+      jobLinks(p.html, p.finalUrl).size > 0 || emptyStatement(p.html) !== null
+      || (!LIST_URL.test(new URL(p.finalUrl).pathname) && candidates(p.html, p.finalUrl, sites).length > 0));
     if (out.kind !== "ok") {
       trail.push({ url, depth, result: out.kind, ...("rung" in out ? { rung: out.rung } : {}), note: note(out) });
       if (out.kind === "captcha") return { method: { kind: "none" }, trail, captcha: out.url };
@@ -292,6 +302,15 @@ async function crawl(seed: string, opts: DiscoverOptions): Promise<Discovery> {
         if (await settle(board, boardStep)) return { method: board, trail };
       }
       return { method: { kind: "list", url: finalUrl, vendor: here?.kind === "list" ? here.vendor : null }, trail };
+    }
+    // A page with no job on it that says it has none is the careers list, empty right now: it is kept as the list, so
+    // every look reads this one page (and finds the jobs when they come) instead of crawling the site again. The home
+    // page of a company says it only by chance, so there it counts only when the address or the host is a careers one.
+    const said = links === 0 && !here ? emptyStatement(out.html) : null;
+    if (said && (depth > 0 || careersLike(finalUrl) || candidates(out.html, finalUrl, sites).length === 0)) {
+      step.empty = true;
+      step.note = [step.note, `the page says: ${said}`].filter(Boolean).join("; ");
+      return { method: { kind: "list", url: finalUrl, vendor: null }, trail };
     }
     if (depth >= maxDepth) continue;
 
