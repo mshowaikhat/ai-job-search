@@ -11,7 +11,7 @@ import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
 import { discover, type DiscoverStart, type Discovery } from "./discover/discover.ts";
 import { guard } from "./enrich.ts";
-import { climb, systemRunner, type ClimbOptions, type Runner } from "./fetch/ladder.ts";
+import { climb, systemRunner, type ClimbOptions, type Rung, type Runner } from "./fetch/ladder.ts";
 import { readList } from "./fetch/list.ts";
 import type { PostingFill } from "./fetch/fill.ts";
 import { postingFacts } from "./fetch/posting_page.ts";
@@ -41,8 +41,8 @@ export function ladderFor(browser: BrowserSettings, runner: Runner = systemRunne
 
 const atsCli = (repo: string) => join(repo, ".agents", "skills", "ats-search", "cli", "src", "cli.ts");
 
-export function discoverCompany(start: DiscoverStart, browser: BrowserSettings): Promise<Discovery> {
-  return discover(start, { ...ladderFor(browser), sessionPrefix: "discover" });
+export function discoverCompany(start: DiscoverStart, browser: BrowserSettings, minRung?: Rung): Promise<Discovery> {
+  return discover(start, { ...ladderFor(browser), sessionPrefix: "discover", minRung });
 }
 
 // Every installed source, with each followed company as its own source

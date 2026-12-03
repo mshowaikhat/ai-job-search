@@ -57,7 +57,22 @@ function parse(url: string): URL | null {
   }
 }
 
+const TRACKING = /^(?:utm_\w+|ref|source|gclid|fbclid|mc_\w+)$/i;
+
+// A recruiting vendor's own advertising, not a company's careers page: a "powered by" link a careers site carries
+// (`utm_campaign=powered_by_talentera`), or the vendor's home page, however it is tagged. A company's board or tenant
+// host (acme.talentera.com) is not.
+export function isVendorMarketing(url: string): boolean {
+  const u = parse(url);
+  if (!u) return false;
+  if ([...u.searchParams].some(([k, v]) => /^utm_campaign$/i.test(k) && /^powered[\s_-]*by/i.test(v))) return true;
+  const host = u.hostname.toLowerCase().replace(/^www\./, "");
+  const home = (u.pathname === "/" || u.pathname === "") && [...u.searchParams.keys()].every((k) => TRACKING.test(k));
+  return home && isAtsHost(host) && host.split(".").length <= 2;
+}
+
 export function matchUrl(url: string): SourceMethod | null {
+  if (isVendorMarketing(url)) return null;
   const found = detectReader(url);
   if (found) return { kind: "reader", vendor: found.reader.vendor, board: found.board, url };
   // A bare ATS host is its sign-in or landing page, never a company's list.
