@@ -58,6 +58,10 @@ export const companies: Record<keyof typeof en, string> = {
   "companies.fix.retry": "حاول مرة أخرى",
   "companies.fix.relink": "استخدم رابطًا آخر",
   "companies.fix.open": "افتح صفحة الوظائف لديها",
+  "companies.fix.allow": "اقرأها على أي حال",
+  "companies.robots.ask": "يطلب الموقع من التطبيقات ألا تدخل هذه الصفحة. قراءتها رغم ذلك قرارك، وقد يحجبك الموقع لفترة.",
+  "companies.robots.read.company": "قُرئت رغم أن الموقع يطلب من التطبيقات ألا تدخلها، كما سمحت لهذه الشركة.",
+  "companies.robots.read.settings": "قُرئت رغم أن الموقع يطلب من التطبيقات ألا تدخلها، كما سمحت في الإعدادات.",
   "companies.doubt.line": "وُجدت هذه الصفحة بالبحث عن الاسم، وقد لا تكون صفحة {name}. تسمّي نفسها {saw}.",
   "companies.doubt.right": "هذه هي الصفحة الصحيحة",
 
@@ -67,6 +71,7 @@ export const companies: Record<keyof typeof en, string> = {
   "companies.menu.relink": "غيّر رابط الوظائف",
   "companies.menu.rename": "غيّر الاسم",
   "companies.menu.unfollow": "أوقف المتابعة",
+  "companies.menu.robotsOff": "أوقف قراءتها رغم الطلب",
 
   "companies.relink.title": "رابط الوظائف لدى {name}",
   "companies.relink.label": "رابط الصفحة التي تعرض وظائفها",
@@ -99,6 +104,9 @@ export const companies: Record<keyof typeof en, string> = {
   "companies.toast.open": "افتح الشركات",
   "companies.toast.why": "اعرف السبب",
   "companies.toast.lookFailed": "تعذّر بدء البحث. حاول مرة أخرى",
+  "companies.toast.robotsOff": "لن تُقرأ بعد الآن رغم طلب الموقع",
+  "companies.toast.robotsBusy": "التطبيق يبحث عن وظائف الآن. حاول بعد أن ينتهي.",
+  "companies.toast.robotsFailed": "تعذّر التغيير. حاول مرة أخرى",
 
   "companies.sug.title": "اقتراحات",
   "companies.sug.intro": "يستطيع التطبيق أن يبحث عن شركات توظّف في السعودية للأدوار التي تريدها. يستغرق ذلك نحو دقيقتين، ويمكنك متابعة استخدام التطبيق في أثنائه.",

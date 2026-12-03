@@ -8,7 +8,7 @@ import {
 
 const AT = "2026-12-02T08:00:00.000Z";
 const company = (name: string, health: Followed["health"] = { state: "working", openJobs: 3, onBoard: 9, setAside: 6, checkedAt: AT }): Followed => ({
-  name, careersUrl: `https://jobs.example.com/${name}`, health, inbox: 0, source: { why: "listed", linkedin: false }, read: null, doubt: null,
+  name, careersUrl: `https://jobs.example.com/${name}`, health, inbox: 0, source: { why: "listed", linkedin: false }, read: null, doubt: null, robotsAllowed: false,
 });
 const suggestion = (name: string, over: Partial<CompanySuggestion> = {}): CompanySuggestion => ({ name, careersUrl: null, open: 4, matches: 2, checkedAt: AT, ...over });
 const followed = { name: "Example Co", careersUrl: "https://jobs.example.com", added: true, found: "reader", doubt: null } as const;
@@ -48,8 +48,8 @@ describe("a company's row", () => {
     expect(rowState(company("A"), { refresh: null, tasks: [{ ...relink, finished: failedWith(null) }] }).kind).toBe("ok");
   });
 
-  test("a page that keeps the app out offers another link and the page itself, never a retry that cannot work", () => {
-    expect(PROBLEMS.robots.fixes).toEqual(["relink", "open"]);
+  test("a page that keeps the app out offers to read it anyway first, then another link and the page itself, never a retry that cannot work", () => {
+    expect(PROBLEMS.robots.fixes).toEqual(["allow", "relink", "open"]);
     expect(PROBLEMS.captcha.fixes).toEqual(["relink", "open"]);
     expect(PROBLEMS.no_answer.fixes[0]).toBe("retry");
     expect(PROBLEMS.no_page.fixes).toEqual(["relink"]);
@@ -63,7 +63,7 @@ describe("a company's row", () => {
 describe("what a row says of its last read", () => {
   const read = (over: Partial<NonNullable<Followed["read"]>> = {}): Followed => ({
     ...company("A", { state: "working", openJobs: 0, onBoard: 12, setAside: 12, checkedAt: AT }),
-    read: { via: "plain", why: "first", pages: 1, claimed: null, capped: null, ...over },
+    read: { via: "plain", why: "first", pages: 1, claimed: null, capped: null, robots: null, ...over },
   });
 
   test("a read says how many jobs it listed, how many are for the person and how many were set aside", () => {
@@ -81,6 +81,13 @@ describe("what a row says of its last read", () => {
     expect(readNotes(company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: null, error: "HTTP 500" }))).toEqual([]);
     expect(errorOf(company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: null, error: "HTTP 500" }))).toBe("HTTP 500");
     expect(errorOf(company("A"))).toBeNull();
+  });
+
+  test("a company read although its robots file asks apps to stay out says so, and whose allowance it was", () => {
+    const keys = (over: Partial<NonNullable<Followed["read"]>>) => readNotes(read(over)).map((n) => n.key);
+    expect(keys({ via: "browser", why: "first", robots: "company" })).toContain("companies.robots.read.company");
+    expect(keys({ via: "browser", why: "first", robots: "settings" })).toContain("companies.robots.read.settings");
+    expect(keys({ via: "browser", why: "first" })).not.toContain("companies.robots.read.company");
   });
 
   test("a read that needed a browser says why, and a plain one says nothing more", () => {

@@ -56,6 +56,10 @@ export const companies = {
   "companies.fix.retry": "Try again",
   "companies.fix.relink": "Use another link",
   "companies.fix.open": "Open its careers page",
+  "companies.fix.allow": "Read anyway",
+  "companies.robots.ask": "The site asks apps to stay out of this page. Reading it anyway is your choice, and the site may block you for a while.",
+  "companies.robots.read.company": "Read although the site asks apps to stay out, as you allowed for this company.",
+  "companies.robots.read.settings": "Read although the site asks apps to stay out, as you allowed in Settings.",
   "companies.doubt.line": "This page was found by searching for the name, and it may not be {name}'s. It calls itself {saw}.",
   "companies.doubt.right": "This is the right page",
 
@@ -65,6 +69,7 @@ export const companies = {
   "companies.menu.relink": "Change careers link",
   "companies.menu.rename": "Rename",
   "companies.menu.unfollow": "Stop following",
+  "companies.menu.robotsOff": "Stop reading it anyway",
 
   "companies.relink.title": "Careers link for {name}",
   "companies.relink.label": "Link to the page that lists its jobs",
@@ -98,6 +103,9 @@ export const companies = {
   "companies.toast.open": "Open Companies",
   "companies.toast.why": "See why",
   "companies.toast.lookFailed": "Could not start looking. Try again",
+  "companies.toast.robotsOff": "No longer read against the site's request",
+  "companies.toast.robotsBusy": "The app is looking for jobs right now. Try again when that is done.",
+  "companies.toast.robotsFailed": "Could not change that. Try again",
 
   "companies.sug.title": "Suggestions",
   "companies.sug.intro": "The app can look for companies hiring in Saudi Arabia for the roles you want. It takes about two minutes, and you can keep using the app meanwhile.",

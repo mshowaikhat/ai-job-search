@@ -217,6 +217,7 @@ const PREFERENCES_STATES: Record<string, Def> = {
 const SETTINGS_STATES: Record<string, Def> = {
   settings: { kind: "prefs", path: "/settings", ready: SETTINGS },
   "settings-saved": { kind: "prefs", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="browser"] [data-value="visible"]'), mark("browser", "saved")] },
+  "settings-robots": { kind: "prefs", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="robots"] [role="switch"]'), mark("robots", "saved"), ...show("robots")] },
   "settings-time": { kind: "prefs", path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="schedule"] .select'), waitFor("document.querySelector('.select-item')")] },
   "settings-saving": { kind: "settingsSaving", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="browser"] [data-value="visible"]'), mark("browser", "saving")] },
   "settings-save-failed": { kind: "settingsSaveFailed", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="browser"] [data-value="visible"]'), mark("browser", "failed")] },
@@ -285,6 +286,8 @@ const COMPANIES: Record<string, Def> = {
   companies: co({ kind: "companies", ready: `${CO}&&${has(".sug-row")}` }),
   "companies-new": co({ kind: "companiesNew", ready: `${CO}&&${has(".sug-intro")}` }),
   "companies-problems": co({ kind: "companiesProblems", ready: has(".co-row[data-state=problem]") }),
+  "companies-robots": co({ kind: "companiesRobots", ready: `${has(".co-row[data-state=problem]")}&&${has("[data-robots-ask]")}` }),
+  "companies-robots-read": co({ kind: "companiesRobots", ready: has("[data-company=\"Sample Health\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Sample Health"]').scrollIntoView({block:'center'})`), pause(250)] }),
   "companies-looking": co({ kind: "companiesLooking", before: (base, lang) => post(base, "/api/refresh", { lang }), ready: has(".co-row[data-state=looking]") }),
   "companies-menu": co({ kind: "companies", ready: CO, steps: () => coMenu() }),
   "companies-relink": co({ kind: "companies", ready: CO, steps: () => [...coMenu("relink"), waitFor(has(".dialog"))] }),

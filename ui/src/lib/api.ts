@@ -80,6 +80,12 @@ export function renameCompany(name: string, to: string): Promise<Followed> {
   return call<Followed>(`/companies/${encodeURIComponent(name)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: to }) });
 }
 
+// Allows (or stops allowing) reading one company's pages although its robots.txt asks tools to stay out. Refused as
+// `busy` while a check is running.
+export function allowRobots(name: string, allow: boolean): Promise<Followed> {
+  return post<Followed>(`/companies/${encodeURIComponent(name)}/robots`, { allow });
+}
+
 export function refollowCompany({ entry, at }: Unfollowed): Promise<Followed> {
   return post<Followed>("/companies/restore", { entry, at });
 }

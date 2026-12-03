@@ -39,6 +39,8 @@ export const settings: Record<keyof typeof en, string> = {
   "settings.schedule.next.later": "القادم يوم {day} الساعة {time}.",
 
   "settings.linkedin.hint": "وظائف أكثر بكثير. لا يسمح LinkedIn للتطبيقات بقراءة صفحات وظائفه، وقد يحجب هذا الاتصال عنها لفترة. لا يُستخدم حسابك أبدًا.",
+  "settings.robots.label": "صفحات مغلقة أمام التطبيقات",
+  "settings.robots.hint": "تطلب بعض مواقع الشركات من التطبيقات ألا تدخل صفحات وظائفها. عند التشغيل يقرؤها التطبيق رغم ذلك عبر متصفح لا تراه. هذا قرارك، وقد يحجب الموقع هذا الاتصال لفترة. وإذا طلبت صفحة التحقق من أنك إنسان فتبقى لك أنت.",
   "settings.browser.label": "نافذة المتصفح",
   "settings.browser.headless": "لا تفتح نافذة",
   "settings.browser.visible": "افتح نافذة عند الحاجة",

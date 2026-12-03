@@ -476,7 +476,7 @@ export const SHOT_KINDS = [
   "normal", "lastFailed", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
   "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed", "settingsUpdateNewer", "settingsUpdateNewerClean", "settingsCost", "asideReasons",
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
-  "companies", "companiesNew", "companiesProblems", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
+  "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
   "companiesNotFound", "companiesFailed", "companiesLarge",
   "trackerEmpty", "trackerFailed", "programs",
   // A scoring run that ends once asked to stop; one whose AI program is not signed in; a check that finds three jobs.
@@ -520,11 +520,21 @@ const PROBLEMS: FixtureOptions = {
   trails: { "Example Airlines": [{ url: AIRLINE.careers_url, depth: 0, result: "robots_disallowed" }] },
   suggestedHoursAgo: 3,
 };
+// The same, with one company the person allowed to be read although its robots.txt asks apps to stay out, and read so.
+const ROBOTS: FixtureOptions = {
+  ...PROBLEMS,
+  followed: PROBLEMS.followed!.map((c) => ((c as { name: string }).name === "Sample Health" ? { ...(c as object), robots_override: { on_since: "2026-12-02T09:00:00Z" } } : c)),
+  history: {
+    ...PROBLEMS.history,
+    "Sample Health": [{ fetched: 5, how: { start: "headless", remembered: false, steps: [{ rung: "headless", code: "found" }], pages: 1, claimed: null, capped: null, robots: { by: "company", reason: "DISALLOWED for * - do not retry" } } }],
+  },
+};
 const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companies: WATCHING,
   // Never searched for suggestions: the panel offers the search.
   companiesNew: { ...WATCHING, suggestedHoursAgo: undefined },
   companiesProblems: PROBLEMS,
+  companiesRobots: ROBOTS,
   companiesLooking: WATCHING,
   companiesSearching: { ...WATCHING, suggestedHoursAgo: undefined, suggester: "hang" },
   companiesSearchFailed: { ...WATCHING, suggester: "fail" },

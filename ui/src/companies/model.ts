@@ -11,7 +11,7 @@ export type RelinkTask = Extract<Task, { kind: "relink" }>;
 // jobs was found at the link, the list came back empty after it had jobs, or the page did not answer.
 export type Problem = "robots" | "captcha" | "refused" | "no_page" | "found_none" | "no_answer";
 // The ways out of a problem: read it again, give the app another link, or open the page and look by hand.
-export type Fix = "retry" | "relink" | "open";
+export type Fix = "retry" | "relink" | "open" | "allow";
 
 // One row's state. A row is being read (`looking`: a look under way, or its new link), reads well, has not been
 // looked at yet, or has a problem.
@@ -24,7 +24,7 @@ export type RowState =
 // What each problem offers, the first as the main way out, and whether "no jobs are found from it" is true of it:
 // a page that listed no jobs was still read.
 export const PROBLEMS: Record<Problem, { fixes: readonly [Fix, ...Fix[]]; unread: boolean }> = {
-  robots: { fixes: ["relink", "open"], unread: true },
+  robots: { fixes: ["allow", "relink", "open"], unread: true },
   captcha: { fixes: ["relink", "open"], unread: true },
   refused: { fixes: ["retry", "relink"], unread: true },
   no_page: { fixes: ["relink"], unread: true },
@@ -76,6 +76,7 @@ export function readNotes(company: Followed): Note[] {
   ];
   const how = read && howNote(read);
   if (how) notes.push(how);
+  if (read?.robots) notes.push({ key: read.robots === "company" ? "companies.robots.read.company" : "companies.robots.read.settings" });
   if (read?.capped === "partial") {
     notes.push(read.claimed != null ? { key: "companies.cap.claimed", n: read.claimed, vars: { read: health.onBoard } } : { key: "companies.cap.more" });
   } else if (read?.capped === "round") {

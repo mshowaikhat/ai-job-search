@@ -58,9 +58,10 @@ export function Settings({ status }: { status: Status | null }) {
                 <ScheduleRow settings={settings} status={status} change={change} />
                 <LinkedInRow settings={settings} change={change} />
                 <BrowserRow settings={settings} change={change} />
+                <RobotsRow settings={settings} change={change} />
               </>
             ) : (
-              <RowsSkeleton rows={3} />
+              <RowsSkeleton rows={4} />
             )}
           </Section>
           <Section title={t("settings.score.title")}>
@@ -273,6 +274,24 @@ function BrowserRow({ settings, change }: { settings: SettingsView; change: Chan
         ]}
       />
       <Note shown={settings.browser} options={{ headless: t("settings.browser.means.headless"), visible: t("settings.browser.means.visible") }} />
+    </Row>
+  );
+}
+
+// Off until the person chooses: read a company's pages although the site's robots.txt asks tools to stay out. A
+// single company can be allowed from its row on Companies instead.
+function RobotsRow({ settings, change }: { settings: SettingsView; change: Change }) {
+  const { t } = useLang();
+  const [save, run] = useSave();
+  const id = useId();
+  const on = settings.readDespiteRobots;
+  return (
+    <Row label={t("settings.robots.label")} labelFor={id} save={save} data-row="robots">
+      <span className="sheet-switch">
+        <Switch id={id} checked={on} onChange={(readDespiteRobots) => void run(change((s) => ({ ...s, readDespiteRobots }), { readDespiteRobots })).catch(() => {})} />
+        <OnOff on={on} />
+      </span>
+      <p className="sheet-note">{t("settings.robots.hint")}</p>
     </Row>
   );
 }

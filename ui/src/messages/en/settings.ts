@@ -38,6 +38,8 @@ export const settings = {
   "settings.schedule.next.later": "Next on {day} at {time}.",
 
   "settings.linkedin.hint": "Many more jobs. LinkedIn does not allow apps to read its job pages, and may block this connection from them for a while. Your account is never used.",
+  "settings.robots.label": "Pages closed to apps",
+  "settings.robots.hint": "Some company sites ask apps to stay out of their job pages. With this on, the app reads them anyway, through a hidden browser. That is your choice, and the site may block this connection for a while. A page that asks for a human check is still left to you.",
   "settings.browser.label": "Browser window",
   "settings.browser.headless": "Never open one",
   "settings.browser.visible": "Open one when needed",
