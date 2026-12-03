@@ -50,6 +50,22 @@ describe("each kind of programme: yes or no", () => {
     expect(gate({})("برنامج تمهير")).toEqual({ tier: "off_target", why: { code: "stage", term: "تمهير" } });
   });
 
+  // Seen on a real check, for a new graduate who asked for graduate programmes: Tamara's "Builders Program" (for "a recent
+  // graduate or early in your career") and Mobily's "Elite Program" were set aside as "Not one of your target roles".
+  test("yes keeps a company's own named programme, and not a role that merely has the word", () => {
+    const software: RelevancePrefs = { roles: ["Junior Software Engineer", "Backend Developer"], experience: ["entry"], excludeTitleTerms: [] };
+    const gateOf = (answers: Pick<RelevancePrefs, "graduatePrograms">) => titleGate({ ...software, ...answers });
+    const yes = gateOf({ graduatePrograms: true });
+    for (const title of ["Tamara Builders Program", "Tamara Builders Program - Data", "Elite Program"]) {
+      expect(yes(title)).toEqual({ tier: "maybe", why: { code: "programme", term: "program" } });
+      expect(gateOf({})(title).tier).toBe("off_target");
+      expect(gateOf({ graduatePrograms: false })(title).tier).toBe("off_target");
+    }
+    for (const title of ["Loyalty Program Analyst", "Senior Program Lead", "Program Coordinator", "Builders Program - Buyer", "Talent Acquisition for the Builders Program", "Co-op Training Program"]) {
+      expect(yes(title).tier).toBe("off_target");
+    }
+  });
+
   test("the two answers are separate: graduate programmes yes and Tamheer no, and the reverse", () => {
     const gdpOnly = gate({ graduatePrograms: true, tamheer: false });
     expect(gdpOnly("Graduate Development Program").tier).toBe("maybe");

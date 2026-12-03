@@ -823,8 +823,13 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
 
   // What is failing now (db lastFailures). A scoring run that stopped for want of the AI program made no call, so it left no
   // row: the run this server holds says so until a later run replaces it.
+  // A company the user no longer follows is no part of either answer: its failed read is nothing left to fix.
+  const stillRead = () => {
+    const names = new Set(followed().map((c) => sourceName(c.name)));
+    return (source: string) => !source.startsWith("company:") || names.has(source);
+  };
   const failures = (): Failure[] => {
-    const list = lastFailures(db(), refresh && !refresh.finished ? refresh.startedAt : undefined);
+    const list = lastFailures(db(), refresh && !refresh.finished ? refresh.startedAt : undefined, stillRead());
     const ended = scoring?.finished;
     if (ended?.outcome === "error" && ended.problem === "not_installed" && !list.some((f) => f.kind === "scoring")) {
       list.push({ kind: "scoring", at: ended.at, problem: ended.problem, error: ended.error });
@@ -844,7 +849,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       newJobs: listed.length,
       freshJobs: listed.filter((j) => j.fresh).length,
       lessOfThis: lessOfThis(),
-      lastRun: lastCheck(db(), refresh && !refresh.finished ? refresh.startedAt : undefined),
+      lastRun: lastCheck(db(), refresh && !refresh.finished ? refresh.startedAt : undefined, stillRead()),
       failures: failures(),
       nextRun: schedule.nextRun,
       schedule,

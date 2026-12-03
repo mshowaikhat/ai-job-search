@@ -795,7 +795,8 @@ test("a failed read is listed with its source and what it said, and a later read
   let down = true;
   const flaky: Source = { name: "company:Bank AlJazira", run: async () => (down ? { kind: "error", message: "no job list found after 1 page" } : { kind: "ok", postings: [] }) };
   const fine: Source = { name: "company:Example Co", run: async () => ({ kind: "ok", postings: [] }) };
-  const { app, json, post } = setup({ ranHoursAgo: 2 }, () => [flaky, fine]);
+  const followed = [{ name: "Example Co", careers_url: "https://jobs.example.com/careers" }, { name: "Bank AlJazira", careers_url: "https://careers.example-bank.sa/" }];
+  const { app, json, post } = setup({ ranHoursAgo: 2, followed }, () => [flaky, fine]);
   await events(app, (e) => e.type === "refresh" && e.run.finished !== null, () => post("/refresh"));
   const first = (await json<Status>("/status")).body;
   expect(first.lastRun!.ok).toBe(false);
@@ -805,6 +806,23 @@ test("a failed read is listed with its source and what it said, and a later read
   const second = (await json<Status>("/status")).body;
   expect(second.lastRun!.ok).toBe(true);
   expect(second.failures).toEqual([]);
+});
+
+// Seen on a real check: Alinma Bank's read failed, the person stopped following it, and "What went wrong" still listed it
+// (and the top bar still said the look failed) with no company left to open.
+test("a failed read of a company the person no longer follows is neither listed nor counted as a failed look", async () => {
+  const flaky: Source = { name: "company:Bank AlJazira", run: async () => ({ kind: "error", message: "no job list found after 1 page" }) };
+  const fine: Source = { name: "company:Example Co", run: async () => ({ kind: "ok", postings: [] }) };
+  const followed = [{ name: "Example Co", careers_url: "https://jobs.example.com/careers" }, { name: "Bank AlJazira", careers_url: "https://careers.example-bank.sa/" }];
+  const { app, json, post } = setup({ ranHoursAgo: 2, followed }, () => [flaky, fine]);
+  await events(app, (e) => e.type === "refresh" && e.run.finished !== null, () => post("/refresh"));
+  const before = (await json<Status>("/status")).body;
+  expect(before.lastRun!.ok).toBe(false);
+  expect(before.failures).toHaveLength(1);
+  await json("/companies/Bank%20AlJazira", { method: "DELETE" });
+  const after = (await json<Status>("/status")).body;
+  expect(after.failures).toEqual([]);
+  expect(after.lastRun!.ok).toBe(true);
 });
 
 test("a scoring run that failed is listed with what the AI program said until a later run works", async () => {

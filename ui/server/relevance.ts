@@ -222,6 +222,19 @@ export function roleKinds(phrases: readonly string[]): string[] {
   return [...new Set(isTech(fieldsOf(roles)) && own.some((k) => SOFTWARE_KINDS.includes(k)) ? [...own, ...SOFTWARE_KINDS] : own)];
 }
 
+// Whether a title is "<brand> Program", with nothing after the word, or only words near the user's fields ("Tamara Builders
+// Program - Data"). Not one that has staff or a role after it ("Program Manager", "Loyalty Program Analyst"), a senior or
+// hiring title, or co-op training.
+function namesOwnProgram(title: string, near: (title: string) => boolean): boolean {
+  if (firstIn(title, HIRING) || firstIn(title, CO_OP) || stageOf(title)?.stage === "senior") return false;
+  const words = tokens(title);
+  const at = words.findIndex((w) => w === "program" || w === "programme");
+  if (at < 1) return false;
+  const after = words.slice(at + 1);
+  if (after.some((w) => STAFF_AFTER.has(w) || KINDS.includes(w))) return false;
+  return after.length === 0 || near(after.join(" "));
+}
+
 // Builds the gate once per preferences; the returned function tiers one title.
 export function titleGate(prefs: RelevancePrefs): (title: string) => Relevance {
   const roles = rolesOf(prefs.roles);
@@ -254,6 +267,9 @@ export function titleGate(prefs: RelevancePrefs): (title: string) => Relevance {
     const other = firstIn(title, OTHER_FIELDS);
     if (other) return off("other_field", other);
     if (field) return maybe("field_only", field);
+    // A company's own name for its entry scheme ("Builders Program", "Elite Program") is no term of ours and names no
+    // track. For a user who asked for graduate programmes it is kept when nothing after the word names another job.
+    if (prefs.graduatePrograms === true && namesOwnProgram(title, near)) return maybe("programme", "program");
     // An entry programme is kept when it names no track ("Graduate Development Program") or a track near the user's
     // fields, or, for a user who asked for programmes, a broad one; one for another track ("Graphic Designer
     // Internship") is not.
