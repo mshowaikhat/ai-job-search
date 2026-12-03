@@ -1,13 +1,13 @@
 """Guards for the onboarding privacy warnings (issue #345).
 
-The README's quick start walks a new user into creating a public fork
-(forks of public repos cannot be private) and then has /setup write
-personal data into tracked files, with the only complete warning sitting
-in SETUP.md section 8 - a section about pulling updates, downstream of
-the decision it should inform. A real user hit exactly this. These tests
-pin that the warning lives at the point of decision (adjacent to both
-fork commands) and that /setup checks the origin's visibility BEFORE
-writing anything, not in its closing notes.
+/setup writes personal data, and the warning about where it may go must sit
+at the point of decision: next to the commands that get the repo, not in a
+section about updates downstream of them. A real user hit exactly this in
+the original project. In this edition install.ps1 clones the repo and
+/setup keeps the profile under profile/, so the README and SETUP.md say
+where the data goes, that a fork is public, and point at SETUP.md section 8,
+and /setup checks the origin's visibility BEFORE writing anything, not in
+its closing notes.
 """
 import re
 import unittest
@@ -29,33 +29,26 @@ def section(text: str, heading: str) -> str:
     return match.group(1) if match else ""
 
 
-class TestForkWarningsAtTheDecisionPoint(unittest.TestCase):
-    def assert_warns(self, body: str, where: str):
-        self.assertRegex(
-            body,
-            re.compile(r"public", re.IGNORECASE),
-            f"{where}'s fork section must say the fork will be public",
-        )
-        self.assertIn(
-            "personal data",
-            body,
-            f"{where}'s fork section must say /setup writes personal data into tracked files",
-        )
-        self.assertRegex(
-            body,
-            re.compile(r"section 8|§8|#8-pulling", re.IGNORECASE),
-            f"{where}'s fork section must point at SETUP.md section 8's private-remote recipe",
-        )
+class TestPrivacyWarningsAtTheDecisionPoint(unittest.TestCase):
+    def test_readme_install_section_says_where_the_profile_goes(self):
+        body = section(README.read_text(encoding="utf-8"), "## Install and set up")
+        self.assertIn("install.ps1", body, "sanity: the install command lives in this section")
+        self.assertIn("profile/", body, "the README must say /setup writes the profile under profile/")
+        self.assertRegex(body, re.compile(r"\bfork\b.*\bpublic\b", re.IGNORECASE | re.DOTALL),
+                         "the README must say a fork would be public")
+        self.assertRegex(body, re.compile(r"section 8|#8-", re.IGNORECASE),
+                         "the README must point at SETUP.md section 8")
 
-    def test_readme_quick_start_warns_next_to_the_fork_command(self):
-        body = section(README.read_text(encoding="utf-8"), "### 1. Fork and clone")
-        self.assertIn("gh repo fork", body, "sanity: the fork command lives in this section")
-        self.assert_warns(body, "README")
+    def test_setup_guide_warns_next_to_the_clone_command(self):
+        body = section(SETUP_GUIDE.read_text(encoding="utf-8"), "## 2. Get the repo")
+        self.assertIn("git clone", body, "sanity: the clone command lives in this section")
+        self.assertRegex(body, re.compile(r"public", re.IGNORECASE), "SETUP.md must say a fork is public")
+        self.assertIn("personal data", body, "SETUP.md must say /setup writes personal data")
+        self.assertRegex(body, re.compile(r"section 8|#8-", re.IGNORECASE), "SETUP.md must point at section 8")
 
-    def test_setup_guide_warns_next_to_the_fork_command(self):
-        body = section(SETUP_GUIDE.read_text(encoding="utf-8"), "## 2. Fork and clone")
-        self.assertIn("gh repo fork", body, "sanity: the fork command lives in this section")
-        self.assert_warns(body, "SETUP.md")
+    def test_setup_guide_section_8_exists_where_setup_command_sends_users(self):
+        self.assertIn("## 8. Updates, and keeping your data private", SETUP_GUIDE.read_text(encoding="utf-8"))
+        self.assertIn("SETUP.md section 8", SETUP_COMMAND.read_text(encoding="utf-8"))
 
 
 class TestSetupChecksOriginBeforeWriting(unittest.TestCase):

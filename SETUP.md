@@ -1,22 +1,22 @@
 # Setup Guide
 
-Step-by-step instructions for getting the AI Job Search framework running.
+Step-by-step instructions for getting AI Job Search, Saudi edition running.
+
+**On Windows, you do not need this guide to get started.** Run `install.ps1` and then `/setup`, as the [README](README.md#install-and-set-up) says. The script installs Git, Python, Bun and agent-browser for you, clones this repo, installs the privacy check and builds the app. Use this guide for the manual route on any system, for LaTeX, and for the details behind each step.
 
 ## 1. Prerequisites
 
-### Claude Code
+### An AI agent: Claude Code or OpenCode
 
-Install Claude Code (Anthropic's CLI for Claude):
+The chat commands run in [Claude Code](https://claude.com/claude-code) or [OpenCode](https://opencode.ai), and the app asks one of them to score jobs. `install.ps1` does not install either. Claude Code needs a Claude subscription or Anthropic API credits. See the [Claude Code docs](https://docs.anthropic.com/en/docs/claude-code) for how to install and sign in.
 
-```bash
-npm install -g @anthropic-ai/claude-code
-```
+### Git
 
-You'll need an Anthropic API key or a Claude Pro/Team subscription. See the [Claude Code docs](https://docs.anthropic.com/en/docs/claude-code) for details.
+Any recent Git. On Windows, `winget install Git.Git` works.
 
 ### Python
 
-Python 3.10+ is required for the salary lookup tool. Check with:
+Python 3.10 or newer runs the tools in `tools/`, the privacy check and the salary lookup. Check with:
 
 ```bash
 python3 --version
@@ -24,9 +24,9 @@ python3 --version
 
 On Windows, `py --version` is often the most reliable check. If your system exposes Python as `python` instead of `python3`, use `python` in the commands below.
 
-### Bun (for job search tools)
+### Bun
 
-The job portal CLIs you copy in from [community-portals](https://github.com/ai-job-search-dev/community-portals) are written in TypeScript and run with Bun. Without any, `/scrape` uses WebSearch and Bun is not needed.
+Bun is required. It runs the app and the two job readers this edition ships, `ats-search` and `linkedin-search`.
 
 - macOS/Linux:
 
@@ -41,6 +41,17 @@ powershell -ExecutionPolicy Bypass -c "irm https://bun.sh/install.ps1 | iex"
 ```
 
 If you prefer a package manager, `winget install Oven-sh.Bun` also works on Windows.
+
+### agent-browser (recommended)
+
+Some company career pages show their jobs only to a real browser. The app reads those with agent-browser, a headless browser you never see. Without it those pages are skipped. `install.ps1` installs it. To install it yourself:
+
+```bash
+bun add -g agent-browser --ignore-scripts
+agent-browser install
+```
+
+The second line downloads the browser it drives.
 
 ### LaTeX (for compiling CVs and cover letters)
 
@@ -117,14 +128,14 @@ EOF
 
 Use the [Basic MiKTeX](https://miktex.org/download) installer (`basic-miktex-*.exe`). It ships a minimal package set and needs a couple of one-time settings before the stock templates compile.
 
-By default, MiKTeX installs missing packages on demand but pops up a GUI prompt for each one — which blocks non-interactive terminals (including Claude Code's Bash tool). Turn that into a silent auto-install instead:
+By default, MiKTeX installs missing packages on demand but pops up a GUI prompt for each one. That blocks non-interactive terminals, including Claude Code's Bash tool. Turn it into a silent auto-install instead:
 
 ```powershell
 initexmf --admin --set-config-value=[MPM]AutoInstall=1
 initexmf --set-config-value=[MPM]AutoInstall=1
 ```
 
-(Run the first line from an elevated/Admin PowerShell if you installed MiKTeX for all users; the second line covers a per-user install. Only one will apply depending on how you installed it — running both is harmless.)
+(Run the first line from an elevated/Admin PowerShell if you installed MiKTeX for all users; the second line covers a per-user install. Only one will apply, depending on how you installed it. Running both is harmless.)
 
 If you'd rather not rely on on-the-fly installs at all (for example, for a fully offline compile later), pre-install the same package set the TinyTeX section above lists, using MiKTeX's package manager:
 
@@ -167,36 +178,33 @@ The default extractor is **pypdf** (BSD, `pip install pypdf`). Poppler `pdftotex
 - **Debian/Ubuntu:** `sudo apt install poppler-utils`
 - **Windows:** `choco install poppler`
 
-If a command still uses `pdftotext -layout`, it must pass `-enc UTF-8` as well. If **neither** extractor is available, `/apply` skips the mechanical check with a warning and falls back to a visual keyword review — everything else works normally.
+If a command still uses `pdftotext -layout`, it must pass `-enc UTF-8` as well. If **neither** extractor is available, `/apply` skips the mechanical check with a warning and falls back to a visual keyword review. Everything else works normally.
 
-## 2. Fork and clone
+## 2. Get the repo
+
+You do not need a fork. Clone this repository:
 
 ```bash
-gh repo fork ai-job-search-dev/ai-job-search --clone
+git clone https://github.com/mshowaikhat/ai-job-search.git
 cd ai-job-search
-gh repo set-default <your-github-username>/ai-job-search
+python ui/scripts/privacy.py protect
+cd ui
+bun install --frozen-lockfile --ignore-scripts
+bun run build
+cd ..
 ```
 
-Or manually: fork on GitHub, then clone your fork.
+`privacy.py protect` marks your profile files so git leaves them alone and installs a pre-commit check that refuses to commit them. `bun run build` builds the app. On Windows, `install.ps1` does all of this.
 
-> **The `set-default` line is not optional.** `gh repo fork --clone` sets the
-> **upstream** repo as gh's default repository ("The `upstream` remote will be set as
-> the default remote repository" — `gh repo fork --help`), and gh uses the default for
-> **creating issues and PRs**. Without it, any later `gh issue create` run from this
-> clone — by you or by an agent you have asked to track your applications — silently
-> files on the upstream **public** tracker, publishing whatever the issue contains
-> under your GitHub identity, on a repo where you cannot delete it (#389).
+> **Keep your personal data out of public places.** `/setup` writes your name, contact details, employment history and salary expectations. It writes them to a private copy under `profile/`, which git ignores, and to files that the privacy check keeps out of every commit. You cannot push to this repository, so a plain clone cannot publish them. A GitHub fork of this repository is always **public**, because GitHub does not allow private forks of public repositories. If you fork to contribute a change, never commit or push your profile files, and read section 8 first.
 
-> **Before you go further: forks are public.** GitHub cannot make a fork of a public
-> repository private, and `/setup` (section 6) writes your personal data into **tracked**
-> files — pushing those commits to a fork publishes them. If this copy is for your own
-> job search rather than for contributing, prefer a **private repository** with this repo
-> as `upstream`: see section 8, step 1 for the exact commands and why committing your
-> personalization there is still the right move. Everything else in this guide works
-> identically either way.
+To start the app by hand on any system, run `bun run serve` in `ui/` and open the address it prints (port 5180 unless `PORT` is set). On Windows, `powershell -NoProfile -ExecutionPolicy Bypass -File ui/scripts/start.ps1` starts it and opens it in your browser. Scheduled checks, notifications and the desktop shortcut are Windows only. The app is made and tested for Windows, and this edition does not test it on other systems.
 
 ## 3. Add job portals and install their CLI dependencies
-This edition ships two portal CLIs under `.agents/skills/`, `ats-search` and `linkedin-search`, and no others. More portal skills live in [community-portals](https://github.com/ai-job-search-dev/community-portals), one folder per board under `portals/<country>/` (LinkedIn and multi-market boards under `portals/global/`). For each board you want, ask your agent, swapping in its folder:
+
+This edition ships two portal CLIs under `.agents/skills/`, `ats-search` and `linkedin-search`, and no others. `ats-search` reads the careers pages of the companies you follow. `linkedin-search` is a copy of the community portal of the same name and is off until you turn it on. Where it comes from, why it is here and its risk are in the [README](README.md#linkedin).
+
+More portal skills live in [community-portals](https://github.com/ai-job-search-dev/community-portals), one folder per board under `portals/<country>/` (LinkedIn and multi-market boards under `portals/global/`). For each board you want, ask your agent, swapping in its folder:
 
 > Copy https://github.com/ai-job-search-dev/community-portals/tree/main/portals/dk/jobindex-search into `.agents/skills/` and show me its code and what it does. Once I confirm, run `python3 tools/install_portal_clis.py` (Windows: `python tools\install_portal_clis.py`).
 
@@ -206,37 +214,33 @@ This edition ships two portal CLIs under `.agents/skills/`, `ats-search` and `li
 python3 tools/install_portal_clis.py   # Windows: python tools\install_portal_clis.py
 ```
 
-It runs `bun install` in every portal CLI under `.agents/skills/*/cli/` - discovered, not listed, so a portal you copy from community-portals or add with `/add-portal` is included on a fresh clone. With no portal installed it does nothing. Every install runs with `--ignore-scripts`, and a CLI whose `package.json` declares an install-time lifecycle script, `trustedDependencies` or `workspaces`, or that has a `bunfig.toml` or `.npmrc` beside it, is skipped and reported rather than run. `--dry-run` shows what it would install.
+It runs `bun install` in every portal CLI under `.agents/skills/*/cli/`. The CLIs are discovered, not listed, so a portal you copy from community-portals or add with `/add-portal` is included on a fresh clone. Every install runs with `--ignore-scripts`, and a CLI whose `package.json` declares an install-time lifecycle script, `trustedDependencies` or `workspaces`, or that has a `bunfig.toml` or `.npmrc` beside it, is skipped and reported rather than run. `--dry-run` shows what it would install.
 
-For zero-dependency portals such as `linkedin-search` and `freehire-search` the install is optional: they run with plain `bun`; `bun install` only pulls TypeScript dev types.
+For zero-dependency portals such as `linkedin-search` the install is optional. They run with plain `bun`, and `bun install` only pulls TypeScript dev types.
 
-If your job board has no portal yet, generate one with `/add-portal` — it scaffolds the same CLI structure for any public portal and test-runs a live query before registering — then contribute it to community-portals. See the "Job search tools" section in the README.
+If your job board has no portal yet, generate one with `/add-portal`. It scaffolds the same CLI structure for any public portal and test-runs a live query before registering it. Then consider contributing it to community-portals.
 
 ## 4. Run the setup interview
 
-**On Windows with the Job Search app** (installed by `install.ps1`, see the README): `/setup` asks one question at a time, in English or Arabic, about your profile and everything the app reads (roles, stage, places, work mode, job types, pay, companies to follow, LinkedIn, the AI that scores jobs, the schedule, the browser and a desktop shortcut). It saves your answers in `profile/setup-answers.json` and writes the app's files with `ui/scripts/setup_apply.ts`, then opens the app on your Inbox. Stop at any point and run `/setup` again to carry on. `/setup --section <name>` changes one answer later; the names are listed under "The questions, in order" in `.claude/commands/setup.md`.
-
-Start Claude Code in the repository:
-
-```bash
-claude
-```
-
-Then run the onboarding:
+Start your agent in the repository (`claude` for Claude Code, `opencode` for OpenCode), then run:
 
 ```
 /setup
 ```
 
-Claude will offer three paths:
+`/setup` asks one question at a time, in English or Arabic, about your profile and everything the app reads: roles, stage, places, work mode, job types, pay, companies to follow, LinkedIn, the AI that scores jobs, the schedule, the browser and a desktop shortcut. It saves your answers in `profile/setup-answers.json`, writes the app's files with `ui/scripts/setup_apply.ts`, and opens the app on your Inbox. Stop at any point and run `/setup` again to carry on. The questions are listed under "The questions, in order" in `.claude/commands/setup.md`.
 
-- **Path A (documents folder):** Add your CV, LinkedIn export, diplomas, references, or past applications under `documents/`. Claude reads and cross-references them before proposing profile updates. This is best when you have several source files.
-- **Path B (single CV import):** Share one CV/resume by mentioning the file with `@` or pasting the text. Claude extracts it and asks follow-up questions for anything missing.
-- **Path C (interview mode):** Answer structured interview questions section by section.
+For your profile it offers three ways in:
 
-All three paths produce the same result: fully populated profile files.
+- **Send me your CV** (path B): share one CV by mentioning the file with `@` or pasting the text. It extracts it and asks for anything missing.
+- **Read my `documents/` folder** (path A): add your CV, LinkedIn export, diplomas, references or past applications under `documents/`. It reads and cross-references them before proposing profile updates. This is best when you have several source files.
+- **Questions** (path C): answer structured interview questions section by section.
+
+All three produce the same result, fully populated profile files.
 
 ### What gets populated
+
+Each file below is written to its copy under `profile/` (for example `profile/CLAUDE.md`), never to the tracked template. Claude Code redirects its reads and edits of the template to the copy. OpenCode reads `profile/` directly.
 
 | File | Content |
 |------|---------|
@@ -259,11 +263,11 @@ You can update specific sections later:
 /setup --section schedule
 ```
 
-`--section roles` is especially useful as your priorities evolve: it reads your titles back and suggests related ones your skills fit.
+`--section roles` is especially useful as your priorities evolve. It reads your titles back and suggests related ones your skills fit.
 
 ## 5. Optional: Set up salary benchmarking
 
-If you have salary data (from a union, salary survey, Glassdoor, or personal research):
+If you have salary data (from a survey, Glassdoor, or personal research):
 
 1. **Option A:** Create `salary_data.json` manually in the repo root (see `tools/README_SALARY_TOOL.md` for the format)
 2. **Option B:** Convert from Excel:
@@ -272,7 +276,7 @@ If you have salary data (from a union, salary survey, Glassdoor, or personal res
    python3 tools/convert_salary_excel.py path/to/salary-data.xlsx --source "My Salary Data 2025"
    ```
 
-This creates `salary_data.json` which the `/apply` workflow uses for salary benchmarking. If you skip this step, salary lookup is simply omitted.
+This creates `salary_data.json`, which the `/apply` workflow uses for salary benchmarking. If you skip this step, salary lookup is simply omitted.
 
 ## 6. Test the workflow
 
@@ -311,60 +315,50 @@ Set-Location cv; lualatex main_<company>_<role>.tex; Set-Location ..
 Set-Location cover_letters; xelatex cover_<company>_<role>.tex; Set-Location ..
 ```
 
-These commands apply to the stock templates (moderncv CV, `cover.cls` cover letter). If you'd rather use your own LaTeX template, run `/add-template` — it captures the template's compile engine, fonts, style rules, and page limit, test-compiles it, and wires it into `/apply`. See the "LaTeX templates" section in the README.
+These commands apply to the stock templates (moderncv CV, `cover.cls` cover letter). If you'd rather use your own template, run `/add-template`. It captures the template's compile engine, fonts, style rules and page limit, test-compiles it, and wires it into `/apply`. See "Customization" in the README.
 
-## 8. Pulling upstream updates into your fork
+## 8. Updates, and keeping your data private
 
-Upstream keeps improving the methodology files your fork has personalized, so plan for updates from day one:
+**Update the app.** In the app, Settings has "Update the app". It brings the folder up to date and keeps your jobs and settings. From a terminal, run this in the repository, in place of `git pull`:
 
-**Prefer releases over raw `master`.** Tagged [releases](../../releases) are weekly checkpoints of `master` that passed CI, each listing the PRs it contains on its release page ([CHANGELOG.md](CHANGELOG.md) covers releases up to 1.7.4). Updating to a tag pulls a stable, documented state instead of whatever `master` happens to be mid-review. Fetch tags with `git fetch upstream --tags` and merge a release (for example `git merge v1.0.0`) when you want stability; pull `master` directly only when you specifically want the latest unreleased changes. The steps below apply either way - substitute the release tag for `upstream/master` where you see it.
-
-1. **Commit your personalization - but know where those commits land.** `/setup` edits CLAUDE.md and the profile skill files in place; those edits are *yours*, and committing them is what lets updates merge cleanly. But a GitHub **fork of this repo is public** - forks of public repositories cannot be made private - so anything you commit *and push to a fork* is visible to anyone. If you want your profile in a remote at all, don't push it to a fork: use a **private** repository with this repo as the `upstream` remote, so you keep receiving updates (commands below). Committing locally without pushing is also fine. The genuinely sensitive files (tracker, salary data, `documents/`, application archives) are gitignored and never enter git either way. An uncommitted working tree is the most common reason `git pull` refuses to merge at all (`Your local changes ... would be overwritten`).
-
-   To create the private repository from a clone whose `origin` is still this repo:
-   ```bash
-   git remote rename origin upstream
-   gh repo create ai-job-search --private --source=. --remote=origin --push
-   gh repo set-default <your-github-username>/ai-job-search
-   ```
-   If you already forked, your clone has an `upstream` remote and `origin` is the public fork: replace the first line with `git remote remove origin`, and pick a different repository name, because the fork already uses `ai-job-search`.
-2. **Preview what changed before pulling:**
-   ```bash
-   git remote add upstream https://github.com/ai-job-search-dev/ai-job-search.git   # first time only, if you cloned your own fork
-   git fetch upstream    # or origin, if you cloned the template directly
-   python3 tools/check_upstream_updates.py
-   ```
-   It compares the `framework_version` markers in your framework files against upstream and lists exactly which methodology files changed, with the diff command for each.
-
-   Two tools answer two different questions, and it's worth running both:
-   - **`check_upstream_updates.py`** — *which of my personalized files changed?* It reads the `framework_version` stamp on each methodology file, so it flags exactly the customized files a release touched.
-   - **`upstream_triage.py`** — *which upstream commits deserve my attention?* It walks the commits you're behind and sorts them into "worth reviewing" vs "probably skip", dropping anything you've already cherry-picked (matched by `git patch-id`, so ported work falls off with no bookkeeping), commits that only touch files your fork removed, and SHAs you've listed in `.github/upstream-wontport.txt`. It's report-only — it prints ready-to-run `git cherry-pick` lines but never merges, pushes, or opens a PR, because on a fork "applies cleanly" isn't "correct".
-
-     ```bash
-     python3 tools/upstream_triage.py --remote upstream
-     ```
-
-     Forks also inherit a `.github/workflows/upstream-watch.yml` that runs this weekly and writes the result into a single rolling issue (it no-ops on the upstream template itself, and stays disabled on a fork until you enable Actions).
-3. **Merge normally.** `git merge upstream/master` (or `git pull`) three-way-merges upstream's edits around your personalization; because methodology edits rarely touch the lines `/setup` filled in, most updates land cleanly. A conflict in a personalized file is a *feature*, not a failure — it means upstream changed methodology in a section you customized, and the version marker plus its changelog commit tell you why. Resolve by keeping your data and adopting the methodology change around it.
-
-### Tracking your own directory without editing `security_guards.py`
-
-If your fork keeps a tracked placeholder under a personal-data ignore rule (for example a `leads/` folder with a `.gitkeep`), `tools/security_guards.py` rejects the `!leads/.gitkeep` negation because it is not in `ALLOWED_IGNORE_NEGATIONS`. Editing that set works, but every upstream change near it then conflicts on merge. Instead, list the negation in `.github/security-guards-local.txt`:
-
-```text
-# fork-only tracked placeholders
-!leads/.gitkeep
+```bash
+python ui/scripts/privacy.py update --remote origin --branch master
 ```
 
-One negation per line; blank lines and `#` comments are ignored. The file can only *extend* the allowlist: any other line (a plain ignore rule, say) fails the guard, and a negation not listed here or in `ALLOWED_IGNORE_NEGATIONS` still fails. A negation that can re-include files a required personal-data rule ignores fails too, however it is spelled (`!job_search_tracker.csv`, `!**/job_search_tracker.csv`, `!*.png`, `!*`): the guard compares each line with the required rules as patterns. It reads `*`, `**` and `?`; a line with a backslash, a `[class]` or `***`, over 200 characters, or with more than three `**` segments fails unread. Matching ignores case, as a Windows or macOS checkout does. Some reasonable-looking lines fail because a required rule could match them somewhere: a name with no slash matches at any depth (`!fork-notes.md`, `!leads/`), and `!leads/*.md` also matches `leads/.env.md`. So name your own files by their path from the repo root (`!/fork-notes.md`, `!/leads/.gitkeep`). A named file inside an ignored personal-data folder, such as `!documents/applications/notes.md`, is allowed; a file a required rule names itself, such as `!cv/main_acme.tex` or `!/.env.example` (covered by `.env.*`), is not. If the file is absent nothing changes. The upstream template never ships it, and the guard fails if it appears there (CI decides which side it is on from `GITHUB_REPOSITORY`).
+`git pull` stops on your profile files. `update` backs up and hash-checks each one under `profile/backup/`, merges the new template into your file, protects it again, and records what it is doing in `profile/update-journal.json`, so a run that stopped halfway picks up where it left off. If `git pull`, `git merge` or a branch switch already stopped with "commit your changes or stash them" and names a profile file, run the same command. Do not stash, commit or `git checkout` a profile file by hand.
+
+**Keep your personal data private.**
+
+- Your real profile lives under `profile/` and in the profile files that `ui/scripts/profile_paths.json` lists. Git skips them, and a pre-commit check refuses any commit that holds them, `profile/`, the job tracker, `seen_jobs.json`, database files, generated CVs and cover letters, or a line with your name from `CLAUDE.md`. `python ui/scripts/privacy.py check` reports a problem and `python ui/scripts/privacy.py protect` fixes it.
+- Tracked files are public. This repository is public, and a fork of it is always public. Commit only your own changes to the code. Never commit anything from your profile.
+- You need no remote copy of your profile. If you want a backup, keep it somewhere private, such as a private repository that is not the one the app updates from. The app's update follows the remote that the checked-out branch tracks, so leave `origin` pointing at this repository.
+
+**Compare with the original project (optional).** This edition began as a copy of [AI Job Search](https://github.com/ai-job-search-dev/ai-job-search) at 1.7.4 and does not merge from it automatically. To see what the original has changed, add it as a remote and run the two report-only tools. They never merge or push.
+
+```bash
+git remote add upstream https://github.com/ai-job-search-dev/ai-job-search.git
+git fetch upstream
+python3 tools/check_upstream_updates.py
+python3 tools/upstream_triage.py --remote upstream
+```
+
+`check_upstream_updates.py` lists which framework files carry a newer `framework_version` upstream. `upstream_triage.py` sorts the commits you lack into "worth reviewing" and "probably skip". A scheduled workflow, `.github/workflows/upstream-watch.yml`, runs the second one every Monday and keeps the result in one open issue titled "Upstream sync watch". Port a change by hand and review it first, because a change can apply cleanly and still be wrong for this edition.
+
+**Tracked placeholders under a personal-data ignore rule.** If you keep a tracked placeholder in a folder that `.gitignore` covers for personal data, `tools/security_guards.py` refuses it unless it is listed in `.github/security-guards-local.txt` as a `!path` line. The original's [SETUP.md](https://github.com/ai-job-search-dev/ai-job-search/blob/master/SETUP.md) has the full rules for that file.
 
 ## Troubleshooting
 
 ### "salary_data.json not found"
 This is expected if you haven't set up salary benchmarking. The `/apply` workflow skips this step automatically.
 
+### The app does not open, or says another copy is running
+Run `powershell -NoProfile -ExecutionPolicy Bypass -File ui/scripts/start.ps1` in the repository. It says what is wrong. If another program uses port 5180, close it or set the `PORT` environment variable to a free number. If another copy of the app is running from another folder, close its window (it shows on the taskbar) and try again.
+
 ### Job search CLI tools not working
-Make sure Bun is installed and you ran `python3 tools/install_portal_clis.py` after copying the portal into `.agents/skills/`. The tools require network access to fetch job listings.
+Make sure Bun is installed and you ran `python3 tools/install_portal_clis.py` after copying a portal into `.agents/skills/`. The tools need network access to fetch job listings. If LinkedIn gives no jobs, see [LinkedIn](README.md#linkedin): it is off until you turn it on, and LinkedIn can block your connection from its job pages for a while.
+
+### Company pages that show no jobs
+Some career sites show their jobs only to a real browser. Make sure agent-browser is installed (section 1). A few sites refuse a headless browser too. The Companies screen says which companies it could not read, and `/add-ats` adds a reader for a company whose site runs on a system `ats-search` cannot read yet.
 
 ### LaTeX compilation errors
 - CV: uses `lualatex` (pdflatex often fails on modern MiKTeX with `fontawesome5` font-expansion errors; lualatex handles the same sources cleanly)
@@ -374,9 +368,5 @@ Make sure Bun is installed and you ran `python3 tools/install_portal_clis.py` af
 ### Fonts not found in cover letter
 The cover letter template expects fonts in `cover_letters/OpenFonts/fonts/`. Make sure this directory exists and contains the Lato and Raleway font files.
 
-### Stale `.claude/settings.local.json` from an older clone
-Shared Claude Code permissions now live in `.claude/settings.json`: an `allow` list scoped to the exact commands the workflow runs (the `tools/` scripts and `salary_lookup.py`; a portal CLI you copy in is pre-approved only inside its own skill, so `/scrape`, `/apply` and `/rank` prompt for it until you add its entry here by path, as `/add-portal` describes), an `ask` list that always prompts before the permission-defining files are edited or `git push` runs, and a `deny` list that blocks upload-shaped shell and reads of credential files in every mode. `SECURITY.md` has the full table. Earlier versions of this repo committed a broader `.claude/settings.local.json` that pre-approved `Bash(curl:*)`, `Bash(python:*)` and `Bash(bun:*)`. If you cloned before that change, git leaves the old file behind in your working copy, and its permissions still apply on top of `settings.json`. Delete it (or trim it to your own personal overrides):
-
-```bash
-rm .claude/settings.local.json
-```
+### Permissions
+Claude Code's shared permissions live in `.claude/settings.json`: an `allow` list scoped to the exact commands the workflow runs, an `ask` list that always prompts before the permission-defining files are edited or `git push` runs, and a `deny` list that blocks upload-shaped shell and reads of credential files. [SECURITY.md](SECURITY.md) has the full table. If you have an older `.claude/settings.local.json` that pre-approves broad commands such as `Bash(curl:*)`, delete it or trim it to your own overrides. It applies on top of `settings.json`.

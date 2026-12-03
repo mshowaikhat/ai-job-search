@@ -27,6 +27,9 @@ forker in any market out of the box.
 > LinkedIn's `jobs-guest` endpoints are global and the HTML parsing is country-independent;
 > only the `--location` you pass changes per market.
 
+> This folder is a copy of [`portals/global/linkedin-search` in community-portals](https://github.com/ai-job-search-dev/community-portals/tree/main/portals/global/linkedin-search),
+> kept in this repo so that the app can run it. The README's LinkedIn section says why and what differs.
+
 ## ⚠️ Personal use only
 
 This uses LinkedIn's public job pages; automated access is against LinkedIn's Terms of

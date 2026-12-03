@@ -1,9 +1,19 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Filing from a personalized fork? Read this first
-    url: https://github.com/ai-job-search-dev/ai-job-search/blob/master/SETUP.md#2-fork-and-clone
+  - name: Security problem
+    url: https://github.com/mshowaikhat/ai-job-search/security/advisories/new
     about: >-
-      The gh CLI in a fork clone targets THIS public repo by default. Personal
-      application tracking, evaluations, and incident logs belong in your own
-      fork or private repo — run `gh repo set-default <you>/ai-job-search`
-      there to keep your automation pointed home.
+      Report it privately here, not in an issue. SECURITY.md says what is
+      covered and where your data goes.
+  - name: Bug in a chat command that is the same in the original project
+    url: https://github.com/ai-job-search-dev/ai-job-search/issues
+    about: >-
+      Commands such as /apply, /rank and /interview, the LaTeX templates and the
+      posting guard come from the original AI Job Search. If the bug is there too,
+      report it there. Bugs in the app, install.ps1, /setup and the Saudi and
+      Arabic parts belong in this repository.
+  - name: Job board portal for another market
+    url: https://github.com/ai-job-search-dev/community-portals/issues
+    about: >-
+      Portals for job boards live in community-portals, one folder per board,
+      owned by the people who use it.
