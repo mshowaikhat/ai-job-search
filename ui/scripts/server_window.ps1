@@ -1,10 +1,10 @@
 ﻿<#
 .SYNOPSIS
-Runs the Job Search server with no console and shows a small window that says it is running.
+Runs the AI Job Search server with no console and shows a small window that says it is running.
 
 .DESCRIPTION
 start.ps1 starts this hidden. It starts the server with its log in profile/server.log, then shows a window with the
-app's icon: whether Job Search is running, its address, Open and Stop. The window starts minimized, so a taskbar
+app's icon: whether AI Job Search is running, its address, Open and Stop. The window starts minimized, so a taskbar
 button with the icon says the app is on. Closing the window or pressing Stop stops the server. When the server stops
 by itself, the window says so and offers the log.
 #>
@@ -26,16 +26,16 @@ New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
 
 $text = @{
   en = @{
-    starting = 'Job Search is starting...'; running = 'Job Search is running'; stopped = 'Job Search has stopped'
-    address = "Open it in your browser at localhost:$Port"; hint = 'Closing this window stops Job Search.'
+    starting = 'AI Job Search is starting...'; running = 'AI Job Search is running'; stopped = 'AI Job Search has stopped'
+    address = "Open it in your browser at localhost:$Port"; hint = 'Closing this window stops AI Job Search.'
     stoppedHint = 'It stopped by itself. The log may say why.'
-    open = 'Open Job Search'; stop = 'Stop'; close = 'Close'; showLog = 'Show log'
+    open = 'Open AI Job Search'; stop = 'Stop'; close = 'Close'; showLog = 'Show log'
   }
   ar = @{
-    starting = 'جارٍ تشغيل Job Search...'; running = 'Job Search يعمل الآن'; stopped = 'توقف Job Search'
-    address = "افتحه في المتصفح على localhost:$Port"; hint = 'إغلاق هذه النافذة يوقف Job Search.'
+    starting = 'جارٍ تشغيل AI Job Search...'; running = 'AI Job Search يعمل الآن'; stopped = 'توقف AI Job Search'
+    address = "افتحه في المتصفح على localhost:$Port"; hint = 'إغلاق هذه النافذة يوقف AI Job Search.'
     stoppedHint = 'توقف من تلقاء نفسه. قد يوضح السجل السبب.'
-    open = 'افتح Job Search'; stop = 'إيقاف'; close = 'إغلاق'; showLog = 'عرض السجل'
+    open = 'افتح AI Job Search'; stop = 'إيقاف'; close = 'إغلاق'; showLog = 'عرض السجل'
   }
 }[$Lang]
 
@@ -54,7 +54,7 @@ function Stop-Server {
 
 $font = New-Object Drawing.Font 'Segoe UI', 10
 $form = New-Object Windows.Forms.Form
-$form.Text = 'Job Search'
+$form.Text = 'AI Job Search'
 $form.Icon = New-Object Drawing.Icon (Join-Path $ui 'public\icon.ico')
 $form.FormBorderStyle = 'FixedSingle'
 $form.MaximizeBox = $false

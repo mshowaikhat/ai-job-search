@@ -22,7 +22,7 @@ export const settings = {
   "settings.schedule.failed": "This computer did not accept the schedule, so nothing runs by itself yet.",
   "settings.schedule.paused": "Paused. Looks again by itself on {day}.",
   "settings.schedule.resume": "Resume",
-  "settings.schedule.otherCopy": "Another copy of Job Search on this computer has its own schedule, which this one leaves alone:",
+  "settings.schedule.otherCopy": "Another copy of AI Job Search on this computer has its own schedule, which this one leaves alone:",
   "settings.pause.action": "Pause",
   "settings.pause.title": "Pause scheduled checks for",
   "settings.pause.week": "1 week",
@@ -86,6 +86,6 @@ export const settings = {
   "settings.update.noBranch": "This copy does not follow a version to compare with. Open your AI agent in the app's folder and ask it to check.",
   "settings.update.newer": "A newer version is out.",
   "settings.update.say": "To update, open your AI agent (Claude Code or OpenCode) in this app's folder and say:",
-  "settings.update.sentence": "Update Job Search to the newest version and keep my changes.",
+  "settings.update.sentence": "Update AI Job Search to the newest version and keep my changes.",
   "settings.update.local": "You changed some of the app's files. Your agent will keep your changes.",
 } as const;

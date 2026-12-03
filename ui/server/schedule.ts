@@ -15,6 +15,9 @@ import { APP_ID } from "./notify.ts";
 import type { Cadence, Schedule, TimeOfDay } from "./prefs.ts";
 import type { RunPowerShell } from "./powershell.ts";
 
+// An identifier, not a name shown as the product: every copy since the first looks its tasks up by this prefix, so it stays
+// "Job search refresh" through the rename to AI Job Search. install re-registers this copy's task with -Force, which
+// gives an already installed one the new description. Renaming it would need a second migration for no visible gain.
 export const TASK_NAME = "Job search refresh";
 
 export type Weekday = "Sunday" | "Monday" | "Tuesday" | "Wednesday" | "Thursday" | "Friday" | "Saturday";
@@ -57,7 +60,7 @@ export function taskSpec(schedule: Schedule, { bun, uiDir, root }: { bun: string
   const args = ["--headless", bun, "run", "refresh", "--notify", ...(root ? ["--root", root] : [])];
   return {
     name: taskNameFor(uiDir),
-    description: `Checks job sources and notifies about new jobs that pass your filters. Job Search in ${dirname(resolve(uiDir))}.`,
+    description: `Checks job sources and notifies about new jobs that pass your filters. AI Job Search in ${dirname(resolve(uiDir))}.`,
     execute: "conhost.exe",
     arguments: args.map(quote).join(" "),
     workingDirectory: uiDir,
@@ -167,7 +170,7 @@ export async function install(ps: RunPowerShell, spec: TaskSpec): Promise<{ othe
   // Task Scheduler's names ignore case.
   const same = (t: ScheduledTask) => t.name.toLowerCase() === spec.name.toLowerCase();
   if (tasks.some((t) => same(t) && !mine.includes(t))) {
-    throw new Error(`a task named "${spec.name}" belongs to another copy of Job Search; it was left alone`);
+    throw new Error(`a task named "${spec.name}" belongs to another copy of AI Job Search; it was left alone`);
   }
   await run(ps, REGISTER_PS, { TASK_SPEC: JSON.stringify(spec) });
   for (const t of mine) if (!same(t)) await run(ps, UNREGISTER_PS, { TASK_NAME: t.name, TASK_PATH: t.path });
@@ -208,7 +211,7 @@ const minutes = (iso: string) => iso.slice(0, 16).replace("T", " ");
 
 // The plain line about other copies' tasks, which this copy never touches.
 export function othersLine(others: readonly OtherCopy[]): string[] {
-  return others.map((o) => `Another copy of Job Search${o.folder ? ` (${o.folder})` : ""} has its own scheduled task, "${o.name}". It was left alone.`);
+  return others.map((o) => `Another copy of AI Job Search${o.folder ? ` (${o.folder})` : ""} has its own scheduled task, "${o.name}". It was left alone.`);
 }
 
 export function describe(s: TaskStatus): string[] {

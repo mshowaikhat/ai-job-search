@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-Starts Job Search and opens it in the browser. The desktop shortcut and /setup run this.
+Starts AI Job Search and opens it in the browser. The desktop shortcut and /setup run this.
 
 .DESCRIPTION
 Rebuilds the app first when the code changed since the last build (after an update), starts the
-server behind a small "Job Search is running" window (server_window.ps1: close it or press Stop to
+server behind a small "AI Job Search is running" window (server_window.ps1: close it or press Stop to
 stop the app), waits until it answers, then opens the Inbox in the language setup saved. When the
 app is already running it only opens the browser.
 #>
@@ -69,7 +69,7 @@ try {
     $same = $running.copy -and ([IO.Path]::GetFullPath("$($running.copy)").TrimEnd('\') -eq [IO.Path]::GetFullPath($repo).TrimEnd('\'))
     if (-not $same) {
       $where = if ($running.copy) { " from $($running.copy)" } else { '' }
-      throw "Another copy of Job Search is already running$where. Close its window (it says Job Search on the taskbar), then try again."
+      throw "Another copy of AI Job Search is already running$where. Close its window (it says AI Job Search on the taskbar), then try again."
     }
     Write-Host 'App: already running'
   } else {
@@ -125,7 +125,7 @@ try {
   Write-Host "Stopped: $($_.Exception.Message)"
   if ($PauseOnError) {
     Add-Type -AssemblyName System.Windows.Forms
-    [Windows.Forms.MessageBox]::Show("Job Search could not start.`n`n$($_.Exception.Message)", 'Job Search', 'OK', 'Warning') | Out-Null
+    [Windows.Forms.MessageBox]::Show("AI Job Search could not start.`n`n$($_.Exception.Message)", 'AI Job Search', 'OK', 'Warning') | Out-Null
   }
   exit 1
 }

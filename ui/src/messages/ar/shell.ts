@@ -2,7 +2,7 @@ import type { shell as en } from "../en/shell.ts";
 
 // A counted message lists its forms split by "|" (Arabic: zero|one|two|few|many|other).
 export const shell: Record<keyof typeof en, string> = {
-  "app.title": "البحث عن وظيفة",
+  "app.title": "AI Job Search",
   "nav.label": "الأقسام",
   "nav.inbox": "الوارد",
   "nav.tracker": "المتابعة",

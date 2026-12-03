@@ -1,4 +1,4 @@
--- Everything the KSA edition records before the user applies. From `drafted`
+-- Everything the Saudi edition records before the user applies. From `drafted`
 -- on, a job's status lives in upstream's job_search_tracker.csv, written only
 -- by ui/scripts/tracker_write.ts. Every statement is idempotent.
 

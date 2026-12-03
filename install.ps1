@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Installs Job Search on Windows, ready for /setup.
+Installs AI Job Search on Windows, ready for /setup.
 
 .DESCRIPTION
 Installs whatever is missing among Git, Python, Bun and agent-browser (with winget, for this user
@@ -379,10 +379,10 @@ function Invoke-Install {
     Show-Latex
     Write-Host ''
     if ($agents) {
-      Write-Host 'Next: set up Job Search with your AI. It asks what jobs you want, then opens the app.'
+      Write-Host 'Next: set up AI Job Search with your AI agent. It asks what jobs you want, then opens the app.'
       Write-Host "  1. Open $($agents -join ' or ') in this folder: $Path"
     } else {
-      Write-Host 'Next: Job Search is set up, and its jobs are scored, by an AI agent. None was found on this computer.'
+      Write-Host 'Next: AI Job Search is set up, and its jobs are scored, by an AI agent. None was found on this computer.'
       Write-Host "  1. Install Claude Code (https://claude.com/claude-code) or OpenCode (https://opencode.ai), then open it in this folder: $Path"
     }
     Write-Host '  2. Type /setup and press Enter.'
