@@ -4,7 +4,11 @@ import { describe, expect, test } from "bun:test";
 import { closeForPerson, openForPerson } from "../server/discover/captcha.ts";
 import { captchaOf, discover, type Discovery, type TrailStep } from "../server/discover/discover.ts";
 import type { Proc, Runner } from "../server/fetch/ladder.ts";
-import { answerOf, compactTrail, findCompany } from "../scripts/setup_companies.ts";
+import { join } from "node:path";
+import { loadCompanies } from "../server/companies.ts";
+import { isVendorMarketing } from "../server/discover/ats.ts";
+import { nameKey } from "../server/text.ts";
+import { answerOf, compactTrail, findCompany, known } from "../scripts/setup_companies.ts";
 import { parseAnswers } from "../scripts/setup_apply.ts";
 import { CAPTCHA, fakeWeb, html } from "./fake_web.ts";
 
@@ -113,5 +117,27 @@ describe("the captcha hand-off", () => {
     expect(again.method).toMatchObject({ kind: "list" });
     expect(retry.fetched).toEqual([]);
     expect(retry.opened).toEqual(["https://qamar.sa/"]);
+  });
+});
+
+describe("the known-company list", () => {
+  const seed = loadCompanies(join(import.meta.dir, "..", "scripts", "suggest_seed.json"), "seed");
+  const companies = seed.ok ? seed.companies : [];
+
+  test("every name and alias is one company's, and every link is https and not a vendor's ad", () => {
+    const keys = companies.flatMap((c) => [c.name, ...c.aliases].map(nameKey));
+    expect(keys.filter((k, i) => keys.indexOf(k) !== i)).toEqual([]);
+    for (const c of companies) {
+      expect(c.careersUrl.startsWith("https://")).toBe(true);
+      expect(isVendorMarketing(c.careersUrl)).toBe(false);
+    }
+  });
+
+  test("the banks and telecoms a person names are found at once, by any of their usual names", () => {
+    for (const name of ["Saudi National Bank", "SNB", "Al Rajhi Bank", "Riyad Bank", "Banque Saudi Fransi", "Saudi Investment Bank", "Arab National Bank", "Alinma Bank", "Bank AlBilad", "Bank AlJazira", "Mobily", "Zain KSA"]) {
+      expect(known(name, [{ label: "known careers page", companies }]), name).not.toBeNull();
+    }
+    expect(companies.filter((c) => c.sector === "banking").length).toBeGreaterThanOrEqual(10);
+    expect(companies.filter((c) => c.sector === "telecom").length).toBeGreaterThanOrEqual(3);
   });
 });
