@@ -8,6 +8,7 @@ import { useReachable } from "../lib/reachable.ts";
 import { setMode, useLook } from "../lib/theme.ts";
 import { SCREENS, type Screen, type ScreenId } from "../screens.ts";
 import { Button, IconButton } from "../ui/Button.tsx";
+import { FIND_ICON } from "../ui/Icon.tsx";
 import { toast } from "../ui/Toast.tsx";
 import { findView } from "./findStatus.ts";
 import { Problems } from "./Problems.tsx";
@@ -120,7 +121,7 @@ function FindJobs({ status }: { status: Status | null }) {
           {words.t("find.stopScoring")}
         </Button>
       )}
-      <Button size="sm" icon="arrows-clockwise" busy={busy} busyLabel={words.t("find.working")} onClick={() => void find()} disabled={!status} data-action="find">
+      <Button size="sm" icon={FIND_ICON} busy={busy} busyLabel={words.t("find.working")} onClick={() => void find()} disabled={!status} data-action="find">
         {words.t("find.action")}
       </Button>
     </>

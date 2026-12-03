@@ -11,6 +11,7 @@ import { navigate, setParam, useParam } from "../lib/nav.ts";
 import { useScoring } from "../lib/scoring.ts";
 import { useSettings } from "../lib/settings.ts";
 import { Button } from "../ui/Button.tsx";
+import { FIND_ICON } from "../ui/Icon.tsx";
 import { Frame, OpenSpace, Panel } from "../ui/Frame.tsx";
 import type { MenuAction } from "../ui/Menu.tsx";
 import { State } from "../ui/State.tsx";
@@ -334,7 +335,7 @@ export function Inbox({ status }: { status: Status | null }) {
             </State>
           ) : (
             <State title={t(status?.lastRun ? "empty.done.title" : "empty.first.title")} body={t(status?.lastRun ? "empty.done.body" : `empty.first.body.${looksAt}`)}>
-              <Button variant="primary" icon="arrows-clockwise" onClick={() => void find()}>
+              <Button variant="primary" icon={FIND_ICON} onClick={() => void find()}>
                 {t("find.action")}
               </Button>
             </State>
@@ -400,7 +401,7 @@ export function Inbox({ status }: { status: Status | null }) {
     ) : !searching && all.main.length === 0 ? (
       <div className="list-empty">
         <State title={t("empty.mainOnly.title")} body={t("empty.mainOnly.body")}>
-          <Button icon="arrows-clockwise" onClick={() => void find()}>
+          <Button icon={FIND_ICON} onClick={() => void find()}>
             {t("find.action")}
           </Button>
         </State>
