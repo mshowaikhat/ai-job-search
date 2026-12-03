@@ -10,12 +10,13 @@ import { judgePage, type BlockReason, type Page } from "./detect.ts";
 
 export type Rung = "plain" | "headless" | "visible";
 
-// A followed company's robots override: when it was switched on, and the URL
-// prefixes it covers (its careers_url first). Parsed in companies.ts.
-export type RobotsOverride = { since: string; covers: readonly string[] };
+// The user's allowance to read pages whose robots.txt asks tools to stay out. A followed company's own (parsed in
+// companies.ts): when it was switched on, and the URL prefixes it covers (its careers_url first). The Settings switch
+// covers "all" pages and has no date. Either way a captcha is still never passed.
+export type RobotsOverride = { since?: string; covers: readonly string[] | "all" };
 
 // Set on a browser rung's outcome when robots.txt disallowed the page and the override let the rung open it.
-export type RobotsOverridden = { reason: string; since: string };
+export type RobotsOverridden = { reason: string; since?: string };
 
 type Overridable = { robotsOverridden?: RobotsOverridden };
 
@@ -180,6 +181,7 @@ export async function checkRobots(url: string, runner: Runner): Promise<RobotsVe
 // A prefix covers the URL itself and what lies under it: careers_url
 // https://x.io/acme covers https://x.io/acme/jobs/1, not https://x.io/acmecorp.
 function overrideCovers(override: RobotsOverride, url: string): boolean {
+  if (override.covers === "all") return true;
   const href = new URL(url).href;
   return override.covers.some((raw) => {
     const prefix = new URL(raw).href;
@@ -193,6 +195,13 @@ export function robotsOnce(url: string, runner: Runner): () => Promise<RobotsVer
   return () => (verdict ??= checkRobots(url, runner));
 }
 
+// Whether the person's allowance applies to this page: its robots.txt asks tools to stay out and the override covers
+// it. The read then starts at the hidden browser, the rung a person's own browser stands for, not at the plain request.
+export async function allowedDespiteRobots(url: string, ctx: Pick<RungContext, "robots" | "robotsOverride">): Promise<boolean> {
+  const override = ctx.robotsOverride;
+  return !!override && overrideCovers(override, url) && (await ctx.robots()).kind === "disallowed";
+}
+
 export async function attempt(rung: Rung, url: string, ctx: RungContext): Promise<Outcome> {
   const entry = RUNGS.find((r) => r.rung === rung)!;
   let overridden: RobotsOverridden | undefined;
@@ -201,7 +210,7 @@ export async function attempt(rung: Rung, url: string, ctx: RungContext): Promis
     if (robots.kind === "disallowed") {
       const override = ctx.robotsOverride;
       if (!override || !overrideCovers(override, url)) return { kind: "robots_disallowed", url, reason: robots.reason };
-      overridden = { reason: robots.reason, since: override.since };
+      overridden = { reason: robots.reason, ...(override.since && { since: override.since }) };
     }
     if (robots.kind === "error") return { kind: "error", rung, message: robots.message };
   }

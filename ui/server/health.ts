@@ -86,12 +86,16 @@ export function careersStateOf(health: CompanyHealth): CareersState {
 
 // How the last read got its list, for the row: through which kind of rung and why, and whether the list may be longer
 // than what was read. Null when the last read left no record (a reader, or a read from before the record).
-export type ReadView = { via: Via; why: ViaWhy; pages: number | null; claimed: number | null; capped: "partial" | "round" | null };
+export type ReadView = {
+  via: Via; why: ViaWhy; pages: number | null; claimed: number | null; capped: "partial" | "round" | null;
+  // Set when robots.txt asked tools to stay out and the page was read anyway, as the person allowed (where).
+  robots: "settings" | "company" | null;
+};
 
 function readOf(runs: readonly SourceRun[]): ReadView | null {
   const how = runs.findLast((r) => r.outcome !== null)?.how;
   const found = how && howOf(how);
-  return how && found ? { ...found, pages: how.pages ?? null, claimed: how.claimed ?? null, capped: how.capped ?? null } : null;
+  return how && found ? { ...found, pages: how.pages ?? null, claimed: how.claimed ?? null, capped: how.capped ?? null, robots: how.robots?.by ?? null } : null;
 }
 
 // A followed company as the Companies screen lists it. `inbox` counts the Inbox jobs that name it, whichever source
@@ -107,6 +111,8 @@ export type FollowedView = {
   source: SourceChoice;
   read: ReadView | null;
   doubt: string[] | null;
+  // True when the person allowed reading this company despite its robots.txt (its own allowance, not the Settings switch).
+  robotsAllowed: boolean;
 };
 
 export function followedViews(
@@ -120,7 +126,7 @@ export function followedViews(
     const company = match(job.company);
     if (company) counts.set(company.name, (counts.get(company.name) ?? 0) + 1);
   }
-  return followed.map(({ name, careersUrl }) => {
+  return followed.map(({ name, careersUrl, robotsOverride }) => {
     const source = getCompanySource(store, name);
     const health = companyHealth(store, { name });
     return {
@@ -131,6 +137,7 @@ export function followedViews(
       source: chooseSource(careersStateOf(health), linkedinOn),
       read: readOf(sourceRuns(store, sourceName(name))),
       doubt: source ? nameDoubt(source.trail) : null,
+      robotsAllowed: robotsOverride !== null,
     };
   });
 }

@@ -146,7 +146,7 @@ async function main(): Promise<void> {
   }
 
   const prefs = loadPreferences(ws.prefs);
-  const browser = prefs.ok ? prefs.prefs.browser : { maxRung: "headless" as const, browseExtension: false };
+  const browser = prefs.ok ? prefs.prefs.browser : { maxRung: "headless" as const, browseExtension: false, readDespiteRobots: false };
   // The retry after a person passed a check: its window is closed first (one browser to a profile), and every page is
   // read in the visible rung, the only one that has the pass.
   if (values.visible) await closeForPerson(systemRunner);

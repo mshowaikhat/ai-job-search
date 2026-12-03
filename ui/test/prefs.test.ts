@@ -12,7 +12,7 @@ const LINKEDIN_OFF = {
 const NO_SCORING_CHOICE = null;
 
 const SCHEDULE_DEFAULT = { cadence: "weekdays", time: "18:00", notify: true } as Schedule;
-const BROWSER_DEFAULT: BrowserSettings = { maxRung: "headless", browseExtension: false };
+const BROWSER_DEFAULT: BrowserSettings = { maxRung: "headless", browseExtension: false, readDespiteRobots: false };
 
 const FIXTURES = join(import.meta.dir, "fixtures", "preferences");
 const dirs: string[] = [];
@@ -172,11 +172,11 @@ test("the browser stays in the background and the browse extension is off until 
 });
 
 test("bad browser settings are errors", () => {
-  expect(parsePreferences({ browser: "visible" })).toEqual({ ok: false, errors: ["browser must be an object with maxRung and browseExtension"] });
+  expect(parsePreferences({ browser: "visible" })).toEqual({ ok: false, errors: ["browser must be an object with maxRung, browseExtension and readDespiteRobots"] });
   expect(parsePreferences({ browser: { maxRung: "plain", browseExtension: "on", profile: "C:/p" } })).toEqual({
     ok: false,
     errors: [
-      "browser.profile is not a preference (allowed: maxRung, browseExtension)",
+      "browser.profile is not a preference (allowed: maxRung, browseExtension, readDespiteRobots)",
       'browser.maxRung must be "headless" or "visible", got "plain"',
       'browser.browseExtension must be true or false, got "on"',
     ],

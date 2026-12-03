@@ -11,7 +11,7 @@ import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
 import { discover, type DiscoverStart, type Discovery } from "./discover/discover.ts";
 import { guard } from "./enrich.ts";
-import { climb, systemRunner, type ClimbOptions, type Rung, type Runner } from "./fetch/ladder.ts";
+import { climb, systemRunner, type ClimbOptions, type RobotsOverride, type Rung, type Runner } from "./fetch/ladder.ts";
 import { readList } from "./fetch/list.ts";
 import type { PostingFill } from "./fetch/fill.ts";
 import { postingFacts } from "./fetch/posting_page.ts";
@@ -35,8 +35,10 @@ import type { Workspace } from "./workspace.ts";
 export const BROWSER_PROFILE = join(process.env.LOCALAPPDATA ?? join(homedir(), ".local", "share"), "ksa-jobs", "browser-profile");
 
 // How far the ladder climbs: the user's answer to "may I open a window you can see?".
+// The Settings switch "read despite robots.txt" rides on it, so every read and every discovery obeys it.
 export function ladderFor(browser: BrowserSettings, runner: Runner = systemRunner): ClimbOptions {
-  return browser.maxRung === "visible" ? { runner, maxRung: "visible", profileDir: BROWSER_PROFILE } : { runner, maxRung: "headless" };
+  const allow = browser.readDespiteRobots ? { robotsOverride: { covers: "all" } as const } : {};
+  return browser.maxRung === "visible" ? { runner, maxRung: "visible", profileDir: BROWSER_PROFILE, ...allow } : { runner, maxRung: "headless", ...allow };
 }
 
 const atsCli = (repo: string) => join(repo, ".agents", "skills", "ats-search", "cli", "src", "cli.ts");
@@ -59,13 +61,15 @@ export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, 
   const gate = titleGate(prefs);
   const linkedinCli = join(ws.repo, ".agents", "skills", LINKEDIN, "cli", "src", "cli.ts");
   const fallback = linkedinFor(prefs.linkedin) && existsSync(linkedinCli);
+  // The Settings switch covers every page; without it, the company's own allowance does.
+  const allowance = (company: RobotsOverride | null) => ladder.robotsOverride ?? company ?? undefined;
   const deps: CompanyDeps = {
-    discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: "discover", robotsOverride: robotsOverride ?? undefined }),
+    discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: "discover", robotsOverride: allowance(robotsOverride) }),
     readReader: (method) => runSearch("ats-search", atsCli(ws.repo), ["--company", method.url, "-q", "", "--with-description"], ws.repo, timeoutS),
-    readList: (url, robotsOverride, start) => readList(url, { ...ladder, robotsOverride: robotsOverride ?? undefined, start }),
+    readList: (url, robotsOverride, start) => readList(url, { ...ladder, robotsOverride: allowance(robotsOverride), start }),
     places: prefs.linkedin.locations,
     worth: (title) => kept(gate(title)),
-    readPosting: (url, robotsOverride) => readJobPage(url, { ...ladder, robotsOverride: robotsOverride ?? undefined }),
+    readPosting: (url, robotsOverride) => readJobPage(url, { ...ladder, robotsOverride: allowance(robotsOverride) }),
     ...(fallback && {
       readLinkedIn: (name: string, window: Window) => {
         const company = followed.find((c) => c.name === name)!;

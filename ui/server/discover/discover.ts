@@ -5,7 +5,7 @@
 // known ATS hosts only. robots.txt gates the browser rungs, and a captcha ends
 // the search with the page handed back to the user.
 import { jobLinks, visibleText } from "../fetch/detect.ts";
-import { attempt, checkRobots, robotsOnce, RUNG_ORDER, USER_AGENT, type Outcome, type RobotsOverride, type Rung, type Runner } from "../fetch/ladder.ts";
+import { allowedDespiteRobots, attempt, checkRobots, robotsOnce, RUNG_ORDER, USER_AGENT, type Outcome, type RobotsOverride, type Rung, type Runner } from "../fetch/ladder.ts";
 import { countReader, isAtsHost, isVendorMarketing, listPage, matchPage, matchUrl, nameFromLink, type Method, type ReaderCount, type SourceMethod } from "./ats.ts";
 import { nameVerdict, pageNames, sawLine } from "./name.ts";
 
@@ -52,7 +52,7 @@ export type DiscoverOptions = {
   minRung?: Rung;
   profileDir?: string;
   sessionPrefix?: string;
-  // The followed company's robots override, for the browser rungs.
+  // The person's allowance to read despite robots.txt (the Settings switch, or this company's), for the browser rungs.
   robotsOverride?: RobotsOverride;
   maxDepth?: number;
   maxPages?: number;
@@ -155,7 +155,10 @@ async function render(url: string, opts: DiscoverOptions, worthFollowing: (page:
     robotsOverride: opts.robotsOverride,
   };
   let best: Outcome | undefined;
-  for (const rung of RUNG_ORDER.slice(RUNG_ORDER.indexOf(opts.minRung ?? "plain"), RUNG_ORDER.indexOf(opts.maxRung) + 1)) {
+  // A page the person allowed reading despite its robots.txt starts at the hidden browser.
+  const min = opts.minRung ?? "plain";
+  const from = min === "plain" && (await allowedDespiteRobots(url, ctx)) ? "headless" : min;
+  for (const rung of RUNG_ORDER.slice(RUNG_ORDER.indexOf(from), RUNG_ORDER.indexOf(opts.maxRung) + 1)) {
     const out = await attempt(rung, url, ctx);
     if (out.kind === "ok" && worthFollowing(out)) return out;
     if (best?.kind !== "ok") best = out;

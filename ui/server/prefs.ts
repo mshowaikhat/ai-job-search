@@ -62,6 +62,9 @@ export interface BrowserSettings {
   // The user set up the optional browse extension for AI chats. Nothing reads
   // it to fetch; it records the choice so Settings can show it.
   browseExtension: boolean;
+  // Off until the user turns it on in Settings: read a company's pages even where its robots.txt asks tools to stay
+  // out. The reading then starts at the hidden browser, and a captcha is still never passed (fetch/ladder.ts).
+  readDespiteRobots: boolean;
 }
 
 export interface Preferences {
@@ -115,7 +118,7 @@ const defaults = (): Preferences => ({
     locations: ["Riyadh, Saudi Arabia", "Jeddah, Saudi Arabia", "Dammam, Saudi Arabia"],
   },
   schedule: { cadence: "weekdays", time: "18:00" as TimeOfDay, notify: true },
-  browser: { maxRung: "headless", browseExtension: false },
+  browser: { maxRung: "headless", browseExtension: false, readDespiteRobots: false },
   scoring: null,
 });
 
@@ -278,17 +281,18 @@ function schedule(v: unknown, into: Schedule, errors: string[]): void {
 
 function browser(v: unknown, into: BrowserSettings, errors: string[]): void {
   if (!isObject(v)) {
-    errors.push("browser must be an object with maxRung and browseExtension");
+    errors.push("browser must be an object with maxRung, browseExtension and readDespiteRobots");
     return;
   }
-  rejectUnknown(v, ["maxRung", "browseExtension"], "browser.", errors);
+  rejectUnknown(v, ["maxRung", "browseExtension", "readDespiteRobots"], "browser.", errors);
   if (v.maxRung !== undefined) {
     if (BROWSER_WINDOWS.includes(v.maxRung as BrowserWindow)) into.maxRung = v.maxRung as BrowserWindow;
     else errors.push(`browser.maxRung must be "headless" or "visible", got ${JSON.stringify(v.maxRung)}`);
   }
-  if (v.browseExtension !== undefined) {
-    if (typeof v.browseExtension === "boolean") into.browseExtension = v.browseExtension;
-    else errors.push(`browser.browseExtension must be true or false, got ${JSON.stringify(v.browseExtension)}`);
+  for (const key of ["browseExtension", "readDespiteRobots"] as const) {
+    if (v[key] === undefined) continue;
+    if (typeof v[key] === "boolean") into[key] = v[key];
+    else errors.push(`browser.${key} must be true or false, got ${JSON.stringify(v[key])}`);
   }
 }
 

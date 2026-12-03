@@ -205,7 +205,7 @@ test("adding a company discovers it with the browser the user allowed", async ()
   const api = createApi(ws, { ...fakeDeps(), discover: async (start, browser) => (seen.push(browser), fakeDiscover(start, browser)) });
   cleanups.push(() => api.close());
   await runTask(createApp({ api: api.routes }), { kind: "follow", query: "https://careers.sample.sa/jobs" });
-  expect(seen).toEqual([{ maxRung: "visible", browseExtension: false }]);
+  expect(seen).toEqual([{ maxRung: "visible", browseExtension: false, readDespiteRobots: false }]);
 });
 
 test("a careers link sent with a name is followed under that name", async () => {
@@ -387,7 +387,7 @@ test("a careers page that turns the app away is blocked, with why, and a page th
     discover: async (start) =>
       "url" in start && start.url.includes("hidden")
         ? { method: { kind: "none" }, trail: [{ url: start.url, depth: 0, result: "robots_disallowed" }] }
-        : fakeDiscover(start, { maxRung: "headless", browseExtension: false }),
+        : fakeDiscover(start, { maxRung: "headless", browseExtension: false, readDespiteRobots: false }),
     readReader: async () => ({ kind: "ok", postings: [] }),
     readList: async (url) => listRead(answers[url]!),
   };

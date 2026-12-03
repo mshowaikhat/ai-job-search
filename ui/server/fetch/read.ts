@@ -3,7 +3,7 @@
 // opens it in the headless browser. Every rung's outcome is recorded as a reason, so the source run
 // can say what was tried and why it climbed. The rung that worked is handed back, for the caller to remember: the
 // next read of the same company starts there.
-import { attempt, robotsOnce, RUNG_ORDER, type Outcome, type RobotsOverride, type Rung, type Runner } from "./ladder.ts";
+import { allowedDespiteRobots, attempt, robotsOnce, RUNG_ORDER, type Outcome, type RobotsOverride, type Rung, type Runner } from "./ladder.ts";
 
 // What happened on one rung.
 //   found       the page held what the reader came for.
@@ -34,6 +34,9 @@ export type ReadHow = {
   // What the job pages added to the list (fill.ts): pages opened, postings that gained their text, postings that
   // gained a place, and worth-a-look postings left for later.
   filled?: { tried: number; text: number; place: number; skipped: number };
+  // Set when robots.txt asked tools to stay out of the page and it was read anyway, because the person allowed it:
+  // `by` says where (the Settings switch, or this company), `reason` is what robots.txt said.
+  robots?: { by: "settings" | "company"; reason: string };
   // Set when the careers page gave nothing and LinkedIn was read in its place (source_choice.ts): why, what the page
   // said when it failed (null when it loaded and listed nothing), how many postings LinkedIn gave, and what LinkedIn
   // said when it failed.
@@ -77,17 +80,23 @@ export async function readPage(url: string, opts: ReadOptions): Promise<PageRead
     robots: robotsOnce(url, opts.runner),
     robotsOverride: opts.robotsOverride,
   };
-  const order = rungOrder(opts.maxRung, opts.start);
+  // A page the person allowed reading despite its robots.txt starts at the hidden browser, unless the rung that worked
+  // last time was already a browser.
+  const allowed = await allowedDespiteRobots(url, ctx);
+  const start = allowed && (!opts.start || opts.start === "plain") ? "headless" : opts.start;
+  const order = rungOrder(opts.maxRung, start);
   const how: ReadHow = { start: order[0]!, remembered: !!opts.start && order[0] === opts.start, steps: [] };
+  const by = opts.robotsOverride?.covers === "all" ? "settings" : "company";
   // The page that loaded but held nothing wanted: kept, so a list that is empty reads as empty, not as an error.
   let loaded: Ok | undefined;
   let last: Outcome | undefined;
   for (const rung of order) {
     const out = await attempt(rung, url, ctx);
     last = out;
+    if ("robotsOverridden" in out && out.robotsOverridden) how.robots = { by, reason: out.robotsOverridden.reason };
     if (out.kind === "ok") {
       if (opts.worth(out)) {
-        how.steps.push({ rung, code: "found" });
+        how.steps.push({ rung, code: "found", ...(how.robots && { detail: "read although robots.txt asks tools to stay out, as the user allowed" }) });
         return { outcome: out, found: rung, how };
       }
       how.steps.push({ rung, code: "empty" });

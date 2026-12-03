@@ -5,11 +5,11 @@ import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
-import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompany, setCareersUrl, unfollowCompany, type ListChange } from "./companies.ts";
+import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompany, setCareersUrl, setRobotsAllowed, unfollowCompany, type ListChange } from "./companies.ts";
 import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
   addRule, getJob, IllegalTransition, inboxDetailOf, inboxGroups, inboxJobs, lastCheck, lastFailures, listRules, markSeen,
-  markRulesSeen, markUnseen, open, redoMerge, renameCompanyData, savedCount, scoreAttempts, scoreCost, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
+  markRulesSeen, markUnseen, open, redoMerge, getCompanySource, renameCompanyData, savedCount, scoreAttempts, scoreCost, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
   textQueue, undoMerge,
   unreviewedSkips, updateRule, waitingForText, type Failure, type InboxDetail, type InboxEntry, type InboxGroups,
   type InboxJob, type RuleChange, type SkipReason, type Store,
@@ -1017,6 +1017,23 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const view = views().find((v) => v.name === to);
     if (!view) throw new Refused("not_found", `${name} is not followed`, 404);
     return c.json<Followed>(view);
+  });
+
+  // Body: { allow: true | false }. Allows (or stops allowing) reading this one company's pages although its robots.txt
+  // asks tools to stay out; the allowance is kept on the company in the follow list, and covers its careers site, and
+  // the site its list was found on. The page then looks again, which is a check of its own. Refused while a check runs,
+  // since that check has read the list already. A captcha is never passed either way.
+  app.post("/companies/:name/robots", async (c) => {
+    const name = c.req.param("name");
+    const allow = (await body(c) as { allow?: unknown } | null)?.allow;
+    if (typeof allow !== "boolean") throw new Refused("bad_request", 'send { "allow": true | false }', 400);
+    if (refresh && !refresh.finished) throw new Refused("busy", "a check is running; change this when it is done", 409);
+    const company = followed().find((f) => f.name === name);
+    if (!company) throw new Refused("not_found", `${name} is not followed`, 404);
+    const found = getCompanySource(db(), name);
+    const origins = [company.careersUrl, ...(found && found.method.kind !== "none" ? [found.method.url] : [])].map((u) => `${new URL(u).origin}/`);
+    changed(setRobotsAllowed(ws.companies, name, allow ? { now: new Date(), also: origins } : false), name);
+    return c.json<Followed>(views().find((v) => v.name === name)!);
   });
 
   // Body: { entry, at }, as DELETE /companies/:name answered. The company is followed again where it was, as it was
