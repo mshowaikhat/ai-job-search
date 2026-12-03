@@ -93,7 +93,7 @@ jobs:
         # pytest runs the whole suite: three files (test_hidden_windows.py, test_install_ps1.py,
         # test_shortcut_ps1.py) are written as pytest tests, which unittest cannot collect. The
         # unittest-style tests run under it unchanged. openpyxl serves the Excel integration test.
-        run: python -m pip install pytest==8.4.2 openpyxl==3.1.5
+        run: python -m pip install pytest==8.4.2 openpyxl==3.1.5 "tomli==2.2.1; python_version < '3.11'"
       - run: python -m pytest tests -v
 
   python-tests-windows:
