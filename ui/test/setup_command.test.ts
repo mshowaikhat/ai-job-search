@@ -115,16 +115,45 @@ test("setup's first step finds Bun with the wrapper and says what to do when it 
   expect(wrapper).toMatch(/exit \/b 9/);
 });
 
-test("setup offers batch mode, with the explanations that carry a risk or a cost kept in full", () => {
-  const batch = SETUP.slice(SETUP.indexOf("### All at once or one at a time"), SETUP.indexOf("## How answers are saved"));
-  expect(batch).toContain("All at once");
-  expect(batch).toContain("One at a time");
-  expect(batch).toContain('"defaults"');
-  expect(batch).toMatch(/LinkedIn[^.]*may block/);
-  expect(batch).toMatch(/uses part of the user's AI plan/);
-  // Both languages hold the choice.
-  expect(batch).toContain("دفعة واحدة");
-  expect(batch).toContain("سؤالًا سؤالًا");
+// The section on how the questions are grouped, from its heading to the next "## " one.
+const grouping = () => SETUP.slice(SETUP.indexOf("### In groups, all at once or one at a time"), SETUP.indexOf("## How answers are saved"));
+
+test("setup asks in a few groups by default, with the explanations that carry a risk or a cost kept in full", () => {
+  const section = grouping();
+  expect(section.length).toBeGreaterThan(100);
+  expect(section).toContain('"defaults"');
+  expect(section).toMatch(/LinkedIn[^.]*may block/);
+  expect(section).toMatch(/uses part of the user's AI plan/);
+  // Tamheer has no recommendation, so "defaults" does not answer it.
+  expect(section).toMatch(/Question 10 \(Tamheer\) never has one/);
+  // Roles, companies and scoring keep their own back-and-forth.
+  for (const id of ["roles", "companies", "scoring"]) expect(section).toMatch(new RegExp(`\`${id}\` \\(own turn\\)`));
+});
+
+test("the groups cover every question from 4 to 23 exactly once, in the registry's order, in four to six groups", () => {
+  const lines = grouping().split("\n").filter((l) => /^- \*\*Group \d+, /.test(l));
+  expect(lines.length).toBeGreaterThanOrEqual(4);
+  expect(lines.length).toBeLessThanOrEqual(6);
+  // Each group is named in English and in Arabic.
+  for (const line of lines) expect(/\(([^)]*[؀-ۿ]{3}[^)]*)\):/.test(line)).toBe(true);
+  const asked = lines.flatMap((l) => [...l.slice(l.indexOf("):")).matchAll(/`(\w+)`/g)].map((m) => m[1]!));
+  // Language, level and profile are asked before the groups start.
+  expect(asked).toEqual(QUESTION_IDS.slice(3));
+  expect(new Set(asked).size).toBe(asked.length);
+});
+
+test("setup says groups are the default and offers the other two ways in one line, in both languages", () => {
+  const section = grouping();
+  const offer = section.split("\n").filter((l) => l.startsWith("> "));
+  expect(offer.length).toBe(2);
+  expect(offer[0]).toContain("six short groups");
+  expect(offer[0]).toContain('"all at once"');
+  expect(offer[0]).toContain('"one at a time"');
+  expect(offer[1]).toContain("دفعة واحدة");
+  expect(offer[1]).toContain("سؤالًا سؤالًا");
+  // The old default, a choice between two modes, is gone, and "one topic per message" names its exception.
+  expect(section).not.toContain("How would you like to answer the next questions?");
+  expect(SETUP).toContain("except in a group of related questions");
 });
 
 test("each question this setup added is held in English and in Arabic, and says what it saves", () => {

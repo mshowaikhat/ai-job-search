@@ -20,7 +20,7 @@ A version number means go on. If it says "Bun was not found" (exit code 9), tell
 
 Many people running setup are not technical. Every question follows this shape:
 
-1. **One topic per message.** Never put two questions in one message. A follow-up on the same topic (such as the time for the schedule) is its own short message.
+1. **One topic per message.** Never put two questions in one message, except in a group of related questions (see "In groups, all at once or one at a time"). A follow-up on the same topic (such as the time for the schedule) is its own short message.
 2. The question in plain words. Explain any technical word in the same sentence, or drop it.
 3. One line that starts **What this means for you:** and says what changes for them, including any cost or risk.
 4. Numbered choices, the recommended one in bold and marked *(recommended)*, so a reply of "1" is enough. Where a question says it has no recommendation, say that instead.
@@ -30,23 +30,28 @@ Ask in the language the user picked in question 1. Where this file gives Arabic 
 
 **Never ask the same thing twice.** Before each question, check the answers file and the conversation. If the user already said it (for example their cities while describing their CV), read it back in one line ("You said Riyadh or the Eastern Province. Right?") instead of asking again.
 
-### All at once or one at a time
+### In groups, all at once or one at a time
 
-Right after question 2, when five or more of questions 7 to 16 and 19 to 23 are still open, offer a choice. It is about the session only, so it is not saved.
+From question 4 on, the questions come in six small groups of related questions. Groups are the default. Before the first group, say this in one line (it is about the session only, so it is not saved), and go on with the first group unless the user asks for another way:
 
-> **How would you like to answer the next questions?**
-> What this means for you: they are about the jobs you want and how the app runs. Answering all at once is faster. One at a time explains each one in full.
-> 1. **All at once** *(recommended)*: I list the questions with my recommended answer for each. You reply once, or say "defaults".
-> 2. One at a time
+> I'll ask the next questions in six short groups, each with my recommended answer for every question. Say "all at once" for every question in one message, or "one at a time" for each one explained in full.
 
-> **كيف تريد الإجابة عن الأسئلة التالية؟**
-> ماذا يعني هذا لك: هي أسئلة عن الوظائف التي تريدها وعن طريقة عمل التطبيق. الإجابة دفعة واحدة أسرع. سؤالًا سؤالًا يشرح كل سؤال كاملًا.
-> 1. **دفعة واحدة** *(موصى به)*: أعرض الأسئلة مع إجابتي الموصى بها لكل سؤال. ترد مرة واحدة، أو تقول «الافتراضي».
-> 2. سؤالًا سؤالًا
+> سأطرح الأسئلة التالية في ست مجموعات قصيرة، ومعها إجابتي الموصى بها لكل سؤال. قل «دفعة واحدة» لأعرض كل الأسئلة في رسالة واحدة، أو «سؤالًا سؤالًا» لأشرح كل سؤال كاملًا.
 
-**All at once** prints one numbered message with questions 7 to 16, then (after scoring is settled) one with questions 19 to 23, each as: its number and title, a one-line question, the choices in one line with the recommended one in bold, and the recommended answer you read from the CV and the conversation (your cities, your stage). Keep these two explanations in full, never shortened, because they hide a risk or a cost: LinkedIn (question 16: its terms forbid reading the pages, and it may block the user's connection) and scoring after each check (question 19: every scoring run uses part of the user's AI plan). Keep the one line that says what is hidden for questions 11 to 15. Questions 6 (roles), 17 (companies) and 18 (scoring) are never in a batch: they need a read-back, a search or a list of models, so they stay one at a time. Question 8 (student) is shown with the answer read from the CV. Question 10 (Tamheer) has no recommendation: show it as "no recommendation", and "defaults" skips it, so ask it on its own afterwards.
+Skip that line, and the groups, when fewer than five of questions 4 to 23 are still open, or on a `--section` run. The groups, in the order of the registry in `ui/scripts/setup_questions.ts`, every id once:
 
-The user may reply with numbers and choices ("11: Riyadh and Jeddah, 14: 9000"), in words, or "defaults" (every recommended answer). Read the final values back in one message, wait for a yes or corrections, then save every answer in one write of the answers file and run `setup_apply.ts` once. **One at a time** is the shape described above, one question per message.
+- **Group 1, About you (عنك):** `cvLocation`, `careerGoals`, `roles` (own turn)
+- **Group 2, Your stage and the kinds of job (مرحلتك ونوع الوظيفة):** `experience`, `student`, `graduatePrograms`, `tamheer`
+- **Group 3, Where and how (أين وكيف):** `places`, `workModes`, `employmentTypes`, `pay`, `leaveOut`
+- **Group 4, Sources (المصادر):** `linkedin`, `companies` (own turn)
+- **Group 5, Scoring (التقييم):** `scoring` (own turn), `scheduledScoring`
+- **Group 6, The app (التطبيق):** `schedule`, `browser`, `browseExtension`, `shortcut`
+
+Each group is one message. It starts with the group's name in the user's language, then lists its questions, each as: its number and title, a one-line question, the choices in one line with the recommended one in bold, and the recommended answer you read from the CV and the conversation (your cities, your stage). The user answers the group in one reply, or says "defaults" for that group, which takes every recommended answer in it. A question marked "own turn" is not in the group's message: it needs a read-back, a search or a list of models, so it keeps its own back-and-forth (roles, then companies, then scoring, each as its section says) and is asked in its place in the group's order: `roles` right after the group 1 message, `companies` right after the group 4 message, `scoring` before the group 5 message, which then holds `scheduledScoring` alone.
+
+Keep these two explanations in full, never shortened, because they hide a risk or a cost: LinkedIn (question 16: its terms forbid reading the pages, and it may block the user's connection) and scoring after each check (question 19: every scoring run uses part of the user's AI plan). Keep the one line that says what is hidden for questions 11 to 15. Question 8 (student) is shown with the answer read from the CV. A question that has no recommendation is shown as "no recommendation", and "defaults" does not answer it, so ask it on its own right after the group's reply. Question 10 (Tamheer) never has one. Questions 5, 8 and 9 have none when the user and the CV have not said it.
+
+The user may reply with numbers and choices ("11: Riyadh and Jeddah, 14: 9000"), in words, or "defaults". **All at once** is one message with every question of groups 1 to 6 except the three marked "own turn" and question 19, the same way: the user replies once, with numbers, in words or "defaults"; then ask roles, companies and scoring one at a time, and question 19 after scoring is settled. **One at a time** is the shape described above, one question per message. In every mode, read the final values back in one message when the last question is answered, wait for a yes or corrections, then save every answer in one write of the answers file and run `setup_apply.ts` once.
 
 ## How answers are saved
 
@@ -433,7 +438,7 @@ Whether they are still studying: a degree not yet finished, or a final year. A n
 >
 > لا توجد إجابة موصى بها هنا. هذه معلومة عنك.
 
-When the CV already shows it (a degree with an end year still ahead), read it back for a yes instead of asking. In a batch, show the answer you read from the CV as the recommended one.
+When the CV already shows it (a degree with an end year still ahead), read it back for a yes instead of asking. In a group, show the answer you read from the CV as the recommended one.
 
 Save `"student": true` or `false`. It is stored as the `student` preference in `profile/preferences.json`.
 
