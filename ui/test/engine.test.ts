@@ -116,7 +116,7 @@ test("identical copies merge silently, other cities group as one job, and only u
   expect(tabby.id).toBe("pinpoint:tabby/9f1");
   expect(tabby.copies).toHaveLength(2);
   expect(tabby.text.state).toBe("ready");
-  expect(listed.find((j) => j.company === "Datamatics")!.places).toEqual(["Dammam, Eastern, Saudi Arabia"]);
+  expect(listed.find((j) => j.company === "Datamatics")!.places).toEqual(["Dammam, Saudi Arabia"]);
   expect(pendingPairs(store).map((p) => p.map((id) => getJob(store, id)!.title).sort())).toEqual([["Cloud Engineer", "Cloud Engineer Saudization"]]);
 
   // A silent merge comes undone, and the pair is not merged again on the next check.

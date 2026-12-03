@@ -135,6 +135,7 @@ export function asideReason(job: Pick<InboxEntry, "setAside">): { key: MessageKe
       if (aside.why.code === "left_out" && aside.why.term) return { key: "aside.leftOut", vars: { term: aside.why.term } };
       if (aside.why.code === "stage" && aside.why.term) return { key: "aside.stage", vars: { term: aside.why.term } };
       if (aside.why.code === "other_field") return { key: "aside.otherField" };
+      if (aside.why.code === "not_a_job") return { key: "aside.notJob" };
       if (aside.why.code === "program_off") return { key: "aside.program" };
       if (aside.why.code === "tamheer_off") return { key: "aside.tamheer" };
       return { key: "aside.noMatch" };
@@ -164,6 +165,7 @@ export function asideLabel(job: InboxEntry): { key: MessageKey; vars?: Vars } | 
     case "off_target":
       if (aside.why.code === "left_out" && aside.why.term) return { key: "aside.row.leftOut", vars: { term: aside.why.term } };
       if (aside.why.code === "stage" && aside.why.term) return { key: "aside.row.stage", vars: { term: aside.why.term } };
+      if (aside.why.code === "not_a_job") return { key: "aside.row.notJob" };
       if (aside.why.code === "program_off") return { key: "aside.row.program" };
       if (aside.why.code === "tamheer_off") return { key: "aside.row.tamheer" };
       return { key: aside.why.code === "other_field" ? "aside.row.otherField" : "aside.row.noMatch" };

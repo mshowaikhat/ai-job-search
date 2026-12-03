@@ -9,7 +9,7 @@ const job = (over: Partial<InboxEntry> = {}): InboxEntry => ({
   id: "a", title: "Data Engineer", company: "Example Co", location: "Riyadh", remote: null, postedAt: "2026-11-30", firstSeen: "2026-12-02T08:00:00.000Z",
   url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: false, score: null, labels: [],
   group: "main", tier: "on_target", why: { code: "role", term: "Data Engineer" }, setAside: null, workMode: null,
-  text: { state: "ready", source: "list", at: null }, places: [], copies: [], merged: [], program: null, closesOn: null, ...over,
+  text: { state: "ready", source: "list", at: null }, places: [], copies: [], merged: [], program: null, agency: false, closesOn: null, ...over,
 });
 const groups = (main: InboxEntry[], lower: InboxEntry[] = [], setAside: InboxEntry[] = []): InboxGroups => ({ main, lower, setAside });
 const queue = (over: Partial<ScoringQueue> = {}): ScoringQueue => ({ queued: [], waitingText: [], failed: [], auto: { on: false, perCheck: 24 }, run: null, ...over });

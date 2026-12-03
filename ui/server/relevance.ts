@@ -24,6 +24,7 @@ export type WhyCode =
   | "field_only" // maybe: the field (term) without the kind of role
   | "programme" // maybe: an entry programme (term)
   | "no_roles" // maybe: the user named no roles, so nothing is judged
+  | "not_a_job" // off_target: the title is an event or a list of jobs, not one job (term)
   | "left_out" // off_target: the title holds a left-out word (term)
   | "program_off" // off_target: a graduate programme (term), and the user set graduate programmes aside
   | "tamheer_off" // off_target: a Tamheer placement (term), and the user set Tamheer aside
@@ -38,6 +39,24 @@ export type Relevance = { tier: Tier; why: Why };
 export type RelevancePrefs = {
   roles: readonly string[]; experience: readonly ExperienceLevel[]; excludeTitleTerms: readonly string[]; graduatePrograms?: boolean; tamheer?: boolean;
 };
+
+// Titles that are not one job: an event to attend, or a post that announces several jobs. A recruiter posts these on
+// LinkedIn beside its real postings.
+const NOT_A_JOB = [
+  "career expo", "careers expo", "career fair", "careers fair", "job fair", "jobs fair", "recruitment fair", "career day", "careers day",
+  "career event", "recruitment event", "recruitment day", "recruitment drive", "hiring event", "hiring day", "open day", "open house",
+  "walk in interview", "walk in interviews", "webinar", "معرض الوظائف", "معرض التوظيف", "ملتقى التوظيف", "يوم التوظيف", "يوم مفتوح",
+];
+// "WE ARE HIRING | ..." and "11 CAREER OPPORTUNITIES IN ...": a list of jobs under one title.
+const ROUNDUP = /^\s*we are hiring\b|\b\d+\s+(?:career|job)\s+(?:opportunities|openings|vacancies)\b/i;
+
+// The words that make a title an event or a list of jobs, or null when it is one job.
+export function notAJob(title: string): string | null {
+  const event = firstIn(title, NOT_A_JOB);
+  if (event) return event;
+  const roundup = ROUNDUP.exec(title.normalize("NFKC"));
+  return roundup ? roundup[0].trim().toLowerCase() : null;
+}
 
 // Kinds of role. A role names its field with the rest of its words: "Site Reliability Engineer" is the field
 // "site reliability" and the kind "engineer".
@@ -209,6 +228,8 @@ export function titleGate(prefs: RelevancePrefs): (title: string) => Relevance {
   const off = (code: WhyCode, term: string | null): Relevance => ({ tier: "off_target", why: { code, term } });
   const maybe = (code: WhyCode, term: string | null): Relevance => ({ tier: "maybe", why: { code, term } });
   return (title) => {
+    const event = notAJob(title);
+    if (event) return off("not_a_job", event);
     const left = firstIn(title, prefs.excludeTitleTerms);
     if (left) return off("left_out", left);
     const program = programOf(title);
@@ -249,6 +270,7 @@ export function whyText({ code, term }: Why): string {
     case "field_only": return `${term} work, not a role you named`;
     case "programme": return `Entry programme (${term}); check the track`;
     case "no_roles": return "No target roles set";
+    case "not_a_job": return `An event or a list of jobs ("${term}"), not one job`;
     case "left_out": return `Title has "${term}", which you leave out`;
     case "program_off": return `A graduate programme (${term}); you set graduate programmes aside`;
     case "tamheer_off": return `A Tamheer placement (${term}); you set Tamheer aside`;

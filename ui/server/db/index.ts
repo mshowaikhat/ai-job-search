@@ -11,9 +11,10 @@ import {
 import { applyFilters, type FilterName, type Label } from "../filters.ts";
 import { makeKey } from "./job_key.ts";
 import type { EmploymentType, Period, Preferences } from "../prefs.ts";
+import { isAgency } from "../agency.ts";
 import { closingDate } from "../closing.ts";
 import { programOf, titleGate, type ProgramKind, type Tier, type Why, type WhyCode } from "../relevance.ts";
-import { workModeOf } from "../text.ts";
+import { normalizeLocation, workModeOf } from "../text.ts";
 import type { Method } from "../discover/ats.ts";
 import type { TrailStep } from "../discover/discover.ts";
 import type { SeenPosting } from "../suggest.ts";
@@ -73,8 +74,32 @@ export function open(path: string, repo = REPO_ROOT): Store {
     widenSkipReasons(db);
     addColumns(db);
     dropRuleStrength(db);
+    dropPageChrome(db);
+    normalizeLocations(db);
   })();
   return { db, repo };
+}
+
+// A LinkedIn posting read as a whole page, which is what the ladder gives a job a company's list linked to, holds the
+// page's sign-in text, menus and a list of other jobs along with the description. That text is not kept: the job's
+// text is fetched again, through linkedin-search's detail, in the next enrich step (`description_source = 'page'` is
+// only ever written for a page read through the ladder, and the enrich step no longer reads a LinkedIn page that way).
+// A scored job keeps its score; "Score again" reads the new text.
+function dropPageChrome(db: Database): void {
+  const chrome = "description_source = 'page' AND url_clean LIKE '%linkedin.com/jobs/view/%'";
+  db.exec(`DELETE FROM job_enrich WHERE job_id IN (SELECT id FROM jobs WHERE ${chrome})`);
+  db.exec(`UPDATE jobs SET description = NULL, description_source = NULL, description_at = NULL, closes_on = NULL WHERE ${chrome}`);
+}
+
+// A place text that repeats itself ("Riyadh, Riyadh, Saudi Arabia") reads once ("Riyadh, Saudi Arabia"), for every job
+// stored before upsertJob did it.
+function normalizeLocations(db: Database): void {
+  const rows = db.query<{ id: string; location: string }, []>("SELECT id, location FROM jobs WHERE location LIKE '%,%' OR location LIKE '%،%'").all();
+  const set = db.query("UPDATE jobs SET location = ? WHERE id = ?");
+  for (const { id, location } of rows) {
+    const clean = normalizeLocation(location);
+    if (clean && clean !== location) set.run(clean, id);
+  }
 }
 
 // Columns schema.sql declares that a file made before them lacks. Adding them is safe for older code, which never
@@ -203,11 +228,11 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
       )
       .run(
         id, makeKey(job.company, job.title, job.url), job.source, job.url, cleanUrl(job.url),
-        job.company ? companyId(store, job.company) : null, job.title, job.location ?? null,
+        job.company ? companyId(store, job.company) : null, job.title, normalizeLocation(job.location),
         job.remote == null ? null : job.remote ? 1 : 0, job.postedAt ?? null,
         job.salaryText ?? null, job.salaryMin ?? null, job.salaryMax ?? null, job.salaryCurrency ?? null,
         job.salaryPeriod ?? null, job.employmentType ?? null, text, text ? "list" : null, text ? at : null,
-        job.portalId ?? null, workModeOf({ remote: job.remote, location: job.location ?? null, title: job.title }), at, at,
+        job.portalId ?? null, workModeOf({ remote: job.remote, location: job.location ?? null, title: job.title, description: text }), at, at,
       );
     if (inserted.changes === 0) {
       db.query(
@@ -654,6 +679,8 @@ export type PostingText = { state: TextState; source: DescriptionSource | null; 
 export interface InboxEntry extends InboxJob {
   // The kind of programme the title names (relevance.ts programOf), or null for any other job.
   program: ProgramKind | null;
+  // The company is a recruiting agency, or hides its name (agency.ts): the posting does not say who the employer is.
+  agency: boolean;
   // The last day to apply, YYYY-MM-DD: the date the posting text states (closing.ts), else the one the AI read from
   // it; null when neither says.
   closesOn: string | null;
@@ -764,6 +791,7 @@ function inboxEntry(row: InboxRow, merged: readonly Merged[], rules: readonly Ru
     },
     labels: JSON.parse(labels) as Label[],
     program: programOf(row.title)?.kind ?? null,
+    agency: isAgency(row.company),
     closesOn: closesOn ?? (deadline && /^\d{4}-\d{2}-\d{2}$/.test(deadline) ? deadline : null),
     group,
     tier,
@@ -785,13 +813,15 @@ function mergedInto({ db }: Store): Merged[] {
 }
 
 const TIER_RANK: Record<Tier, number> = { on_target: 0, maybe: 1, off_target: 2 };
-type Ordered = Pick<InboxEntry, "id" | "tier" | "fresh" | "score" | "postedAt" | "firstSeen">;
+type Ordered = Pick<InboxEntry, "id" | "tier" | "fresh" | "score" | "postedAt" | "firstSeen"> & Partial<Pick<InboxEntry, "agency">>;
 const dated = (e: Ordered) => e.postedAt ?? e.firstSeen;
 
-// Within a group: scored jobs first, a better fit above a worse one whatever their tier or age; then the jobs not yet
-// scored, on target before maybe, the latest check's first, then the most recently posted.
+// Within a group: postings of a named employer above an agency's, whatever their fit (an agency's posting does not say
+// who the user would work for); then scored jobs first, a better fit above a worse one whatever their tier or age;
+// then the jobs not yet scored, on target before maybe, the latest check's first, then the most recently posted.
 export function inboxOrder(a: Ordered, b: Ordered): number {
   return (
+    Number(a.agency ?? false) - Number(b.agency ?? false) ||
     (b.score?.score ?? -1) - (a.score?.score ?? -1) ||
     TIER_RANK[a.tier] - TIER_RANK[b.tier] ||
     Number(b.fresh) - Number(a.fresh) ||
@@ -998,6 +1028,17 @@ export function saveText({ db }: Store, id: string, text: string, source: Exclud
     db.query("UPDATE jobs SET closes_on = ?1 WHERE id = ?2 AND description = ?3").run(closingDate(text, postedOn(db, id)), id, text);
     db.query("DELETE FROM job_enrich WHERE job_id = ?").run(id);
   })();
+}
+
+// What a fetched posting states of the job itself, kept where the job has none: its place, the kind of employment and
+// the day it was posted. The source's own value is never replaced. The work mode is read from the text by
+// evaluateJobs, so it is not stored here.
+export type Facts = { location?: string | null; employmentType?: EmploymentType | null; postedAt?: string | null };
+export function saveFacts({ db }: Store, id: string, { location, employmentType, postedAt }: Facts): void {
+  db.query(
+    `UPDATE jobs SET location = coalesce(location, ?1), employment_type = coalesce(employment_type, ?2), posted_at = coalesce(posted_at, ?3)
+     WHERE id = ?4`,
+  ).run(normalizeLocation(location), employmentType ?? null, postedAt ?? null, id);
 }
 
 // Records a fetch that brought no text, counting the tries.

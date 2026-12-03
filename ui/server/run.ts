@@ -54,6 +54,7 @@ export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, 
     discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: "discover", robotsOverride: robotsOverride ?? undefined }),
     readReader: (method) => runSearch("ats-search", atsCli(ws.repo), ["--company", method.url, "-q", "", "--with-description"], ws.repo, timeoutS),
     readList: (url, robotsOverride) => climb(url, { ...ladder, robotsOverride: robotsOverride ?? undefined }),
+    places: prefs.linkedin.locations,
   };
   const byName = followed.filter((c) => getCompanySource(store, c.name)?.method.kind !== "reader");
   // The followed companies' boards first: each takes seconds, while LinkedIn's sweep takes a minute or two, so a

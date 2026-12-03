@@ -1,0 +1,18 @@
+{
+  "id": "4400000001",
+  "title": "DevOps Engineer",
+  "company": "Northwind Cloud",
+  "companyUrl": "https://sa.linkedin.com/company/northwindcloud",
+  "location": "Riyadh, Saudi Arabia",
+  "date": null,
+  "url": "https://www.linkedin.com/jobs/view/4400000001",
+  "description": "Role Summary:\nWe are looking for a Cloud DevOps Engineer to run our cloud and hybrid infrastructure.\n\nKey Responsibilities:\nBuild and maintain CI/CD pipelines with GitHub Actions.\nAutomate provisioning with Terraform and Ansible.\nRun Kubernetes clusters and keep them secure.\nSet up monitoring, logging and alerting.\n\nQualifications:\nBachelor's degree in Computer Science or a related field.\nThree years of DevOps or cloud engineering experience.\nArabic and English.",
+  "seniority": "Mid-Senior level",
+  "employmentType": "Full-time",
+  "jobFunction": null,
+  "industries": "Financial Services",
+  "workMode": null,
+  "posted": "3 days ago",
+  "applicants": "Over 200 applicants",
+  "isActive": true
+}

@@ -34,6 +34,37 @@ export interface LinkedInSearch {
 
 export type Gate = (title: string) => Relevance;
 
+// A link to one LinkedIn job's page, on any of its country hosts.
+export function isLinkedInPosting(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return /(^|\.)linkedin\.com$/i.test(u.hostname) && /^\/jobs\/view\//.test(u.pathname);
+  } catch {
+    return false;
+  }
+}
+
+// A company's LinkedIn jobs list as one list address per place. LinkedIn's "see all jobs" link for a company is
+// worldwide ("<name>-jobs-worldwide?f_C=<company id>"); reading it lists the company's postings in every country. The
+// same company in each of `places` (the user's LinkedIn places, else Saudi Arabia) is what the user follows. Null for an
+// address that is not a company's LinkedIn jobs list.
+export function linkedinCompanyLists(listUrl: string, places: readonly string[]): string[] | null {
+  let url: URL;
+  try {
+    url = new URL(listUrl);
+  } catch {
+    return null;
+  }
+  const company = url.searchParams.get("f_C");
+  if (!/(^|\.)linkedin\.com$/i.test(url.hostname) || !url.pathname.startsWith("/jobs/") || !company) return null;
+  return (places.length ? searchPlaces(places) : [FOLLOWED_LOCATION]).map((place) => {
+    const list = new URL("https://www.linkedin.com/jobs/search/");
+    list.searchParams.set("f_C", company);
+    list.searchParams.set("location", place);
+    return list.href;
+  });
+}
+
 // The places worth searching: a place another listed place covers is left out.
 export function searchPlaces(locations: readonly string[]): string[] {
   return locations.filter((place) => !locations.some((other) => other !== place && coveredBy(place, other)));
