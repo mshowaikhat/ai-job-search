@@ -118,3 +118,19 @@ describe("a captcha on a site found by name", () => {
     expect(captchaOf(d)).toBe("https://www.bloomgarten.de/apply");
   });
 });
+
+describe("a word that only says what kind of company it is does not make a site the company's", () => {
+  const sees = (names: string[], labels: string[] = []) => ({ names, labels });
+
+  test("another bank is not this bank for being a bank, a national one, or an investment one", () => {
+    expect(nameVerdict("Saudi National Bank", sees(["Careers | About SAB | SAB", "Saudi Awwal Bank Jobs"], ["sab"]))).toBe("no");
+    expect(nameVerdict("Saudi Investment Bank", sees(["Careers", "Public Investment Fund"], ["pif"]))).toBe("no");
+    expect(nameVerdict("Arab National Bank", sees(["Saudi National Bank"], ["alahli"]))).toBe("no");
+  });
+
+  test("a name's own words, its initials and a near spelling still make it not sure", () => {
+    expect(nameVerdict("Acme Sample Bank", sees(["Acme Sample Co."]))).toBe("unsure");
+    expect(nameVerdict("Saudi National Bank", sees([], ["snb"]))).toBe("unsure");
+    expect(nameVerdict("Saudi National Bank", sees(["Careers - AlAhli Jobs | Saudi National Bank"]))).toBe("yes");
+  });
+});
