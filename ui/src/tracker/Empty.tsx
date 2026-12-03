@@ -5,6 +5,7 @@ import { navigate } from "../lib/nav.ts";
 import { placeName } from "../lib/places.ts";
 import { langOf } from "../inbox/List.tsx";
 import { Button } from "../ui/Button.tsx";
+import { FIND_ICON } from "../ui/Icon.tsx";
 import { FitMark } from "../ui/FitMark.tsx";
 import { Panel } from "../ui/Frame.tsx";
 import { State } from "../ui/State.tsx";
@@ -50,7 +51,7 @@ export function Empty({ status }: { status: Status | null }) {
         </State>
       ) : (
         <State title={t("tracker.empty.title")} body={t("tracker.empty.noJobs")}>
-          <Button variant="primary" icon="arrows-clockwise" onClick={() => void startRefresh().catch(failed)}>
+          <Button variant="primary" icon={FIND_ICON} onClick={() => void startRefresh().catch(failed)}>
             {t("find.action")}
           </Button>
         </State>

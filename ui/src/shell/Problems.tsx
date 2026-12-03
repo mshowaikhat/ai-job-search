@@ -2,6 +2,7 @@ import { causeOf, lastLine } from "../../server/scoring/cause.ts";
 import type { Failure } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { Button } from "../ui/Button.tsx";
+import { FIND_ICON } from "../ui/Icon.tsx";
 import { Modal } from "../ui/Controls.tsx";
 import { portalName, stopWords } from "./findStatus.ts";
 
@@ -52,7 +53,7 @@ export function Problems({ failures, open, onOpenChange, onLook, onScore }: {
       </ul>
       <div className="dialog-foot">
         {sources.length > 0 && (
-          <Button icon="arrows-clockwise" onClick={onLook} data-action="look-again">
+          <Button icon={FIND_ICON} onClick={onLook} data-action="look-again">
             {t("problems.lookAgain")}
           </Button>
         )}

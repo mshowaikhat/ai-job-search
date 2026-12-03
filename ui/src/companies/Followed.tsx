@@ -7,7 +7,7 @@ import { useLang } from "../lib/i18n.tsx";
 import { hrefFor, onLinkClick } from "../lib/nav.ts";
 import { useNow } from "../lib/now.ts";
 import { Button, TextLink } from "../ui/Button.tsx";
-import { Icon } from "../ui/Icon.tsx";
+import { FIND_ICON, Icon } from "../ui/Icon.tsx";
 import { ActionMenu, type MenuAction } from "../ui/Menu.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
@@ -177,7 +177,7 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
   const inbox = `/?q=${encodeURIComponent(company.name)}`;
   const busy = state.kind === "looking";
   const menu: MenuAction[] = [
-    ...(busy ? [] : [{ id: "look", label: t("companies.menu.look"), icon: "arrows-clockwise" as const, onSelect: () => handlers.onLook(company) }]),
+    ...(busy ? [] : [{ id: "look", label: t("companies.menu.look"), icon: FIND_ICON, onSelect: () => handlers.onLook(company) }]),
     { id: "open", label: t("companies.menu.open"), icon: "arrow-square-out", onSelect: () => window.open(company.careersUrl, "_blank", "noopener,noreferrer") },
     ...(busy ? [] : [{ id: "relink", label: t("companies.menu.relink"), icon: "link-simple" as const, onSelect: () => handlers.onRelink(company) }]),
     ...(busy ? [] : [{ id: "rename", label: t("companies.menu.rename"), icon: "pencil-simple" as const, onSelect: () => handlers.onRename(company) }]),
