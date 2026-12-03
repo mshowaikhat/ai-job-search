@@ -1,6 +1,6 @@
-# /setup - Set Up Job Search
+# /setup - Set Up AI Job Search
 
-You are setting up **Job Search**, the Saudi + Arabic edition of AI Job Search. This edition is not the upstream project: it adds a local app (the Inbox, the Tracker and the Companies screens) that checks the companies the user follows, and LinkedIn if they allow it, filters and scores new jobs, and shows them in English or Arabic. Setup asks what the app needs, builds the user's profile, and ends by opening the app on the Inbox.
+You are setting up **AI Job Search**, the Saudi edition. It is a separate edition of the upstream AI Job Search project, not the upstream project itself: it adds a local app (the Inbox, the Tracker and the Companies screens) that checks the companies the user follows, and LinkedIn if they allow it, filters and scores new jobs, and shows them in English or Arabic. Setup asks what the app needs, builds the user's profile, and ends by opening the app on the Inbox.
 
 Say this in your first message, in one or two plain sentences, together with the first question. Tell the user it takes about 15 minutes and that they can stop at any point and run `/setup` again to carry on.
 
@@ -778,12 +778,12 @@ Tell them: in this project the AI never solves a captcha or a bot check. It stop
 
 ### 23. Desktop shortcut (`shortcut`)
 
-> **Put a Job Search shortcut on your desktop?**
+> **Put an AI Job Search shortcut on your desktop?**
 > What this means for you: double-click it to open the app. It starts the app if it is not running.
 > 1. **Yes** *(recommended)*
 > 2. No, I'll ask the AI to open it
 
-> **هل نضع اختصارًا لـ Job Search على سطح المكتب؟**
+> **هل نضع اختصارًا لـ AI Job Search على سطح المكتب؟**
 > ماذا يعني هذا لك: انقر عليه مرتين لفتح التطبيق، ويشغّله إن لم يكن يعمل.
 > 1. **نعم** *(موصى به)*
 > 2. لا، سأطلب من الذكاء الاصطناعي فتحه
@@ -895,7 +895,7 @@ It prints whether LaTeX is here (`lualatex` makes the CV, `xelatex` the cover le
 
 Then tell the user, in their language. Lead with the app and what to do next, keep it this short, and use the app's own names for its screens and buttons (see "How to ask"):
 
-> **Job Search is set up and open in your browser.**
+> **AI Job Search is set up and open in your browser.**
 >
 > **Start here:** press **Find new jobs** at the top of the Inbox. It looks at the [N] companies you follow [and LinkedIn] and lists the jobs that fit you. [Each time, up to [n] new jobs are scored for you. / Jobs are scored when you press Score in the Inbox. / Nothing is scored until you choose an AI in Settings.]
 >
@@ -903,7 +903,7 @@ Then tell the user, in their language. Lead with the app and what to do next, ke
 >
 > **To change something:** the roles, places, pay and words to leave out are on the app's **Preferences** screen; the schedule, LinkedIn and scoring are in **Settings**; companies are on **Companies**. You can also tell me, or run `/setup --section <name>` (for example `--section companies`).
 >
-> **To open the app again:** [use the Job Search shortcut on your desktop. / ask me to open Job Search.] While it runs, a small "Job Search is running" window sits on your taskbar; closing it stops the app.
+> **To open the app again:** [use the AI Job Search shortcut on your desktop. / ask me to open AI Job Search.] While it runs, a small "AI Job Search is running" window sits on your taskbar; closing it stops the app.
 >
 > **Files I wrote**, all in the private `profile/` folder: your profile (`CLAUDE.md`, `01-candidate-profile.md`, `02-behavioral-profile.md`, `04-job-evaluation.md`, `05-cv-templates.md`, `06-cover-letter-templates.md`, `07-interview-prep.md`), your CV template (`cv/main_example.tex`), the searches `/scrape` runs (`search-queries.md`), and the app's `preferences.json` and `followed_companies.json`. (`03-writing-style.md` is in that list only if Path A added patterns to it.)
 >

@@ -37,7 +37,7 @@ every crawler. Run it on your own responsibility.
 
 It ships off in two places, and each needs your own opt-in:
 - `/scrape` skips it while `enabled: false` stays in the frontmatter above.
-- The KSA edition's refresh (`bun run refresh` in `ui/`) runs it only when
+- The Saudi edition's refresh (`bun run refresh` in `ui/`) runs it only when
   `profile/preferences.json` has `"linkedin": { "enabled": true }`. It then searches
   Riyadh, Jeddah and Dammam (`linkedin.locations`, with `linkedin.keywords` if set),
   10 cards a request and at most 5 pages a search, one request at a time. It also
