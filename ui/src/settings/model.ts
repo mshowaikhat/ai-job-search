@@ -1,6 +1,6 @@
 // The Settings screen's rules, free of React so tests can hold them.
 import { localDay, PER_CHECK, type Cadence } from "../../server/choices.ts";
-import type { SettingsView } from "../lib/api.ts";
+import type { SettingsView, Status, UpdateCheck } from "../lib/api.ts";
 
 type Schedule = SettingsView["schedule"];
 export type ScheduleChoice = Cadence | "off";
@@ -38,6 +38,23 @@ export const firstPauseEnd = (now: Date) => localDay(new Date(now.getFullYear(),
 
 // The most jobs one look scores.
 export const perCheckOf = (scoring: SettingsView["scoring"]): number => scoring?.perCheck ?? PER_CHECK;
+
+// What the cost line beside "Score after each look" says: the dollars over the days, and a job's share when jobs were
+// scored. Small amounts keep a third decimal, so a job that costs a cent still shows.
+type Cost = NonNullable<Status["scoring"]["cost"]>;
+export function costWords(cost: Cost | null): { key: "settings.auto.cost" | "settings.auto.costTotal" | "settings.auto.costNone"; vars?: Record<string, string | number> } {
+  if (cost === null) return { key: "settings.auto.costNone" };
+  const total = `$${cost.usd.toFixed(2)}`;
+  if (cost.scored === 0) return { key: "settings.auto.costTotal", vars: { total, days: cost.days } };
+  const each = cost.usd / cost.scored;
+  return { key: "settings.auto.cost", vars: { total, days: cost.days, each: `$${each.toFixed(each < 0.1 ? 3 : 2)}` } };
+}
+
+// What a newer version says about itself, in at most two short lines: a release's tag and title, or when the project has
+// no tag, what changed last.
+export function updateLines(found: Extract<UpdateCheck, { state: "newer" }>): string[] {
+  return found.tag ? [`${found.tag} ${found.title}`] : found.changes.slice(0, 2);
+}
 
 // The times of day "At" offers: every half hour, and the stored time when a hand-edited file holds another.
 export function timeChoices(stored: string): string[] {

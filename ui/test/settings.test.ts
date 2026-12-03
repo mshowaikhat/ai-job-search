@@ -1,16 +1,16 @@
-// The Settings routes over a made-up user: what they read, what they write into preferences.json, and the update run
-// streamed to open pages. Every model list and schedule here is a fake, and so is the update, but for the tests that
-// run it for real between git folders made on the spot.
+// The Settings routes over a made-up user: what they read, what they write into preferences.json, and and the
+// check for updates. Every model list and schedule here is a fake, and so is the check, but for the tests that run it
+// for real between git folders made on the spot.
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fakeDeps, fixtureWorkspace, FIXTURE_MODELS } from "../scripts/fixture_workspace.ts";
-import { createApi, type ApiDeps, type LiveEvent, type ModelList, type SettingsView, type UpdateRun } from "../server/api.ts";
+import { createApi, type ApiDeps, type ModelList, type SettingsView, type UpdateCheck } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import { loadPreferences } from "../server/prefs.ts";
-import { updateApp } from "../server/settings.ts";
+import { checkForUpdate } from "../server/settings.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -161,53 +161,18 @@ test("models are listed live from the runtime's CLI, free ones marked, and a mis
   expect(FIXTURE_MODELS.opencode.filter((m) => m.free).map((m) => m.id)).toEqual(["opencode/beam-free", "opencode/big-pickle"]);
 });
 
-async function updateEvents(app: ReturnType<typeof createApp>, act: () => unknown): Promise<UpdateRun[]> {
-  const controller = new AbortController();
-  const res = await app.request("/api/events", { signal: controller.signal });
-  const reader = res.body!.getReader();
-  const runs: UpdateRun[] = [];
-  const deadline = setTimeout(() => controller.abort(), 3000);
-  void act();
-  let text = "";
-  try {
-    while (!runs.at(-1)?.finished) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      text += new TextDecoder().decode(value);
-      const parts = text.split("\n\n");
-      text = parts.pop()!;
-      for (const p of parts) {
-        const data = p.split("\n").find((l) => l.startsWith("data:"));
-        if (!data) continue;
-        const e = JSON.parse(data.slice(5)) as LiveEvent;
-        if (e.type === "update") runs.push(e.run);
-      }
-    }
-  } catch {}
-  clearTimeout(deadline);
-  controller.abort();
-  return runs;
-}
-
-test("Update streams each line to open pages, then says whether anything changed", async () => {
-  const { app, call } = setup({}, {
-    update: async (onLine) => {
-      onLine("Updating 1111111..2222222");
-      onLine("Fast-forward");
-      return { ok: true, changed: true };
-    },
-  });
-  const runs = await updateEvents(app, () => call<UpdateRun>("/update", "POST"));
-  expect(runs.map((r) => r.lines.length)).toEqual([0, 1, 2, 2]);
-  expect(runs.at(-1)!.finished).toMatchObject({ ok: true, changed: true });
-  expect((await call<UpdateRun>("/update")).body.lines).toEqual(["Updating 1111111..2222222", "Fast-forward"]);
+test("Check for updates answers with what the check found, and a check that throws is an offline answer", async () => {
+  const newer: UpdateCheck = { state: "newer", behind: 3, tag: "v1.1", title: "Clearer reasons", changes: ["Say why a job was set aside"], localChanges: true };
+  expect((await setup({}, { checkUpdate: async () => newer }).call<UpdateCheck>("/update/check", "POST")).body).toEqual(newer);
+  expect((await setup().call<UpdateCheck>("/update/check", "POST")).body).toEqual({ state: "current" });
+  const broken = setup({}, { checkUpdate: async () => Promise.reject(new Error("spawn git ENOENT")) });
+  expect((await broken.call<UpdateCheck>("/update/check", "POST")).body).toEqual({ state: "unknown", why: "offline" });
 });
 
-test("an update that fails keeps the words it failed with and is not ok", async () => {
-  const { app, call } = setup({}, { update: async (onLine) => (onLine("fatal: unable to access the remote"), { ok: false, changed: false }) });
-  const runs = await updateEvents(app, () => call("/update", "POST"));
-  expect(runs.at(-1)!.finished).toMatchObject({ ok: false, changed: false });
-  expect(runs.at(-1)!.lines).toEqual(["fatal: unable to access the remote"]);
+test("the app no longer has a way to merge an update itself", async () => {
+  const { call } = setup();
+  expect((await call("/update", "POST")).status).toBe(404);
+  expect((await call("/update")).status).toBe(404);
 });
 
 // A folder as install.ps1 and /setup leave it: a clone that follows its remote, its profile files filled in and
@@ -246,38 +211,43 @@ function installedApp() {
   return { source, app, put, publish, git };
 }
 
-test("Update takes a new version that changes a profile file /setup filled in, and keeps what the person wrote", async () => {
+test("Check for updates finds a newer version and says how far behind, what changed and whether there are local changes, and changes nothing", async () => {
   const { source, app, put, publish, git } = installedApp();
   put(source, "CLAUDE.md", "# Template\n\nYour name: [YOUR_NAME]\n\nHow to use it, said better.\n");
   put(source, "ui/new_screen.txt", "new\n");
-  publish("a new version");
+  publish("feat(inbox): say why a job was set aside");
+  put(source, "ui/other.txt", "more\n");
+  publish("fix(scoring): hold student-only postings below Good");
+  const head = git(app, "rev-parse", "HEAD");
 
-  const lines: string[] = [];
-  expect(await updateApp((l) => lines.push(l), app)).toEqual({ ok: true, changed: true });
-  expect(existsSync(join(app, "ui", "new_screen.txt"))).toBe(true);
-  expect(readFileSync(join(app, "CLAUDE.md"), "utf8")).toBe("# Template\n\nYour name: A Made-up Person\n\nHow to use it, said better.\n");
-  // Still marked for git to leave alone, so the person's text can never be committed.
-  expect(git(app, "ls-files", "-v", "--", "CLAUDE.md")).toStartWith("S ");
-
-  expect(await updateApp((l) => lines.push(l), app)).toEqual({ ok: true, changed: false });
-  expect(lines.at(-1)).toContain("Already up to date");
-}, 60_000);
-
-test("an update whose template change lands on the person's own lines is taken, and says which files to look at", async () => {
-  const { source, app, put, publish } = installedApp();
-  put(source, "CLAUDE.md", "# Template\n\nYour full name: [YOUR_NAME]\n\nHow to use it.\n");
-  publish("the name line changed");
-
-  const lines: string[] = [];
-  expect(await updateApp((l) => lines.push(l), app)).toEqual({ ok: false, changed: true });
-  expect(lines.at(-1)).toContain("CLAUDE.md");
+  const found = await checkForUpdate(app);
+  expect(found).toEqual({
+    state: "newer", behind: 2, tag: null, title: "Hold student-only postings below Good",
+    changes: ["Hold student-only postings below Good", "Say why a job was set aside"], localChanges: false,
+  });
+  // Only fetched: no merge, no new file, the person's profile file as they left it.
+  expect(git(app, "rev-parse", "HEAD")).toBe(head);
+  expect(existsSync(join(app, "ui", "new_screen.txt"))).toBe(false);
   expect(readFileSync(join(app, "CLAUDE.md"), "utf8")).toContain("A Made-up Person");
 }, 60_000);
 
-test("a folder that follows no branch says so and changes nothing", async () => {
+test("a release tag and its title are what the newer version is called, and a change to a tracked file is a local change", async () => {
+  const { source, app, put, publish, git } = installedApp();
+  put(source, "ui/new_screen.txt", "new\n");
+  publish("feat: a new screen");
+  git(source, "tag", "-a", "v1.1", "-m", "Fewer wrong matches");
+  git(source, "push", "-q", join(dirname(source), "remote.git"), "v1.1");
+  const tracked = join(app, "ui", "scripts", "profile_paths.json");
+  writeFileSync(tracked, readFileSync(tracked, "utf8") + "\n");
+  // The profile files /setup filled in are marked for git to leave alone, so they are never a local change.
+  expect(await checkForUpdate(app)).toMatchObject({ state: "newer", behind: 1, tag: "v1.1", title: "Fewer wrong matches", localChanges: true });
+}, 60_000);
+
+test("a copy that is up to date, and one that follows no branch or cannot reach its remote, say so", async () => {
   const { app, git } = installedApp();
+  expect(await checkForUpdate(app)).toEqual({ state: "current" });
+  git(app, "remote", "set-url", "origin", join(app, "no-such-remote.git"));
+  expect(await checkForUpdate(app)).toEqual({ state: "unknown", why: "offline" });
   git(app, "branch", "--unset-upstream");
-  const lines: string[] = [];
-  expect(await updateApp((l) => lines.push(l), app)).toEqual({ ok: false, changed: false });
-  expect(lines).toEqual(["This folder does not follow a branch to update from."]);
+  expect(await checkForUpdate(app)).toEqual({ state: "unknown", why: "no_branch" });
 }, 60_000);

@@ -13,7 +13,7 @@ import { createApp } from "../server/app.ts";
 import { nameFromLink, type Method } from "../server/discover/ats.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
 import type { Outcome } from "../server/fetch/ladder.ts";
-import { getCompanySource, getJob, open, saveScores, scoringQueue, setFilterResult, startScoreRun, unscoredJobs, upsertJob } from "../server/db/index.ts";
+import { finishScoreRun, getCompanySource, getJob, open, saveScores, scoringQueue, setFilterResult, startScoreRun, unscoredJobs, upsertJob } from "../server/db/index.ts";
 import { tallyOf } from "../server/scoring/score.ts";
 import type { Source } from "../server/refresh.ts";
 import { score } from "../server/run.ts";
@@ -783,6 +783,55 @@ test("after a check whose every read failed, okAt is still the check before it",
   expect(lastRun!.ok).toBe(false);
   expect(Date.now() - Date.parse(lastRun!.at)).toBeLessThan(60_000);
   expect(Date.now() - Date.parse(lastRun!.okAt!)).toBeGreaterThan(3_500_000);
+});
+
+test("a failed read is listed with its source and what it said, and a later read that works takes it away", async () => {
+  let down = true;
+  const flaky: Source = { name: "company:Bank AlJazira", run: async () => (down ? { kind: "error", message: "no job list found after 1 page" } : { kind: "ok", postings: [] }) };
+  const fine: Source = { name: "company:Example Co", run: async () => ({ kind: "ok", postings: [] }) };
+  const { app, json, post } = setup({ ranHoursAgo: 2 }, () => [flaky, fine]);
+  await events(app, (e) => e.type === "refresh" && e.run.finished !== null, () => post("/refresh"));
+  const first = (await json<Status>("/status")).body;
+  expect(first.lastRun!.ok).toBe(false);
+  expect(first.failures).toMatchObject([{ kind: "source", source: "company:Bank AlJazira", error: "no job list found after 1 page" }]);
+  down = false;
+  await events(app, (e) => e.type === "refresh" && e.run.finished !== null && e.run.id > 1, () => post("/refresh"));
+  const second = (await json<Status>("/status")).body;
+  expect(second.lastRun!.ok).toBe(true);
+  expect(second.failures).toEqual([]);
+});
+
+test("a scoring run that failed is listed with what the AI program said until a later run works", async () => {
+  const { ws, json } = setup();
+  const store = open(ws.db, ws.repo);
+  const failed = startScoreRun(store, { runtime: "claude", model: "haiku", effort: null, lang: "en", jobs: 8 });
+  finishScoreRun(store, failed, { outcome: "error", error: "failed: Not logged in · Please run /login", durationMs: 3000, usage: null });
+  expect((await json<Status>("/status")).body.failures).toMatchObject([{ kind: "scoring", problem: "failed", error: "Not logged in · Please run /login" }]);
+  const worked = startScoreRun(store, { runtime: "claude", model: "haiku", effort: null, lang: "en", jobs: 8 });
+  finishScoreRun(store, worked, { outcome: "ok", scored: 8, durationMs: 9000, usage: { model: null, costUsd: 0.09, tokensIn: 1, tokensOut: 1 } });
+  store.db.close();
+  expect((await json<Status>("/status")).body.failures).toEqual([]);
+});
+
+test("what scoring cost over the last 7 days is in the status, and only for runs that reported a price", async () => {
+  const { ws, json } = setup();
+  expect((await json<Status>("/status")).body.scoring.cost).toBeNull();
+  const store = open(ws.db, ws.repo);
+  for (const cost of [0.1, 0.2]) {
+    const id = startScoreRun(store, { runtime: "claude", model: "haiku", effort: null, lang: "en", jobs: 8 });
+    finishScoreRun(store, id, { outcome: "ok", scored: 8, durationMs: 1000, usage: { model: null, costUsd: cost, tokensIn: 1, tokensOut: 1 } });
+  }
+  // A run with no price, a run for another purpose, and one from long ago are left out.
+  finishScoreRun(store, startScoreRun(store, { runtime: "claude", model: "haiku", effort: null, lang: "en", jobs: 8 }), { outcome: "ok", scored: 8, durationMs: 1, usage: null });
+  finishScoreRun(store, startScoreRun(store, { purpose: "translate", runtime: "claude", model: "haiku", effort: null, lang: "en", jobs: 1 }), { outcome: "ok", durationMs: 1, usage: { model: null, costUsd: 5, tokensIn: 1, tokensOut: 1 } });
+  const old = startScoreRun(store, { runtime: "claude", model: "haiku", effort: null, lang: "en", jobs: 8 });
+  finishScoreRun(store, old, { outcome: "ok", scored: 8, durationMs: 1, usage: { model: null, costUsd: 9, tokensIn: 1, tokensOut: 1 } });
+  store.db.query("UPDATE score_runs SET started_at = ? WHERE id = ?").run(new Date(Date.now() - 10 * 86_400_000).toISOString(), old);
+  store.db.close();
+  const cost = (await json<Status>("/status")).body.scoring.cost!;
+  expect(cost.days).toBe(7);
+  expect(cost.usd).toBeCloseTo(0.3, 5);
+  expect(cost.scored).toBe(24);
 });
 
 test("a refresh asked for while one runs joins it, and one with every source failing ends not ok", async () => {

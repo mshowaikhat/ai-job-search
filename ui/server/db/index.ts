@@ -18,7 +18,7 @@ import type { Method } from "../discover/ats.ts";
 import type { TrailStep } from "../discover/discover.ts";
 import type { SeenPosting } from "../suggest.ts";
 import type { Runtime } from "../scoring/runtimes.ts";
-import { fitOf, type Band, type FailReason, type Fit, type Lang, type Usage, type Verdict, type Verdicts } from "../scoring/score.ts";
+import { fitOf, type Band, type FailReason, type Fit, type Lang, type ScoringProblem, type Usage, type Verdict, type Verdicts } from "../scoring/score.ts";
 import {
   setAsideBy, type MatchField, type Proposal, type Rule, type RuleHit, type RuleMatch, type RuleState,
   type SkipEvidence,
@@ -1051,6 +1051,50 @@ export function lastCheck({ db }: Store, before = "9999"): { at: string; ok: boo
     )
     .get(before, before)!;
   return row.at === null ? null : { at: row.at, ok: row.errors === 0, okAt };
+}
+
+// What is failing now: each source whose latest finished read failed, and the AI's scoring when its latest finished run
+// failed. A later read of a source that works, or a later scoring run that works, takes its entry away, so the list is
+// empty once everything last tried has worked. `before` leaves out reads started at or after it, as lastCheck does.
+export type Failure =
+  | { kind: "source"; source: string; at: string; error: string }
+  | { kind: "scoring"; at: string; problem: ScoringProblem; error: string };
+
+const PROBLEMS: readonly ScoringProblem[] = ["limit", "timeout", "not_installed", "parse", "failed"];
+
+export function lastFailures({ db }: Store, before = "9999"): Failure[] {
+  const sources = db
+    .query<{ source: string; at: string; error: string | null }, [string, string]>(
+      `SELECT source, finished_at AS at, error FROM source_runs r
+       WHERE outcome = 'error' AND finished_at IS NOT NULL AND started_at < ?
+         AND id = (SELECT max(id) FROM source_runs WHERE source = r.source AND finished_at IS NOT NULL AND started_at < ?)
+       ORDER BY source`,
+    )
+    .all(before, before)
+    .map((r): Failure => ({ kind: "source", source: r.source, at: r.at, error: r.error ?? "" }));
+  const run = db
+    .query<{ outcome: string; at: string; error: string | null }, []>(
+      "SELECT outcome, finished_at AS at, error FROM score_runs WHERE purpose = 'score' AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 1",
+    )
+    .get();
+  if (run?.outcome !== "error") return sources;
+  // finishScoreRun stored it as "<problem>: <what the AI program said>".
+  const [, problem, said] = /^(\w+): ([\s\S]*)$/.exec(run.error ?? "") ?? [];
+  const known = PROBLEMS.find((p) => p === problem);
+  return [...sources, { kind: "scoring", at: run.at, problem: known ?? "failed", error: known ? said! : (run.error ?? "") }];
+}
+
+// What scoring cost over the last `days` days, from the runs the AI program reported a price for: the dollars, and how many
+// jobs those runs scored. Null when no run in that time reported a price.
+export function scoreCost({ db }: Store, days = 7, today = new Date()): { days: number; usd: number; scored: number } | null {
+  const since = new Date(today.getTime() - days * 86_400_000).toISOString();
+  const row = db
+    .query<{ usd: number | null; scored: number | null; known: number }, [string]>(
+      `SELECT sum(cost_usd) AS usd, sum(scored) AS scored, count(cost_usd) AS known FROM score_runs
+       WHERE purpose = 'score' AND outcome = 'ok' AND started_at >= ?`,
+    )
+    .get(since)!;
+  return row.known === 0 ? null : { days, usd: row.usd ?? 0, scored: row.scored ?? 0 };
 }
 
 // Oldest first.

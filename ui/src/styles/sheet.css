@@ -199,6 +199,26 @@
     color: var(--fg);
   }
 
+  /* A newer version: what it is, the sentence to say to the AI agent, and a note on local changes (UpdateRow). */
+  .sheet-update {
+    display: grid;
+    gap: 8px;
+  }
+
+  .sheet-say {
+    max-inline-size: 62ch;
+    margin: 0;
+    padding-block: 8px;
+    padding-inline: 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
+    background: var(--fill);
+    color: var(--fg);
+    font-size: var(--text-label);
+    user-select: all;
+    text-wrap: pretty;
+  }
+
   /* Pause: the lengths at one press over the month (PauseUntil in Settings.tsx). */
   .pause-lead {
     margin-block: 0 8px;

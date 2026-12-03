@@ -134,6 +134,7 @@ export const inbox: Record<keyof typeof en, string> = {
   "score.failed.parse": "تعذّر التقييم: تعذّرت قراءة ردّ الذكاء الاصطناعي.",
   "score.failed.cause": "تعذّر التقييم: {cause}.",
   "score.failed.failed": "تعذّر التقييم: أخفق الذكاء الاصطناعي.",
+  "score.tryAgain": "حاول التقييم مرة أخرى",
   "score.notChosen": "لم تختر ذكاءً اصطناعيًا للتقييم بعد.",
   "score.choose": "اختر واحدًا من الإعدادات",
 

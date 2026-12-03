@@ -68,6 +68,8 @@ export type FixtureOptions = {
   discoverer?: "hang" | "lost";
   // Inbox jobs, each with what the made-up user has seen of it and its score.
   inbox?: FixtureJob[];
+  // What the made-up AI reported for the run that scored the Inbox jobs, in dollars; nothing reported when absent.
+  costUsd?: number;
   // The AI the user chose for scoring; none chosen when absent.
   scoring?: ScoringChoice;
   // A scorer that is reading the first two queued jobs, with the rest queued, and never finishes: a scoring run in progress
@@ -78,8 +80,9 @@ export type FixtureOptions = {
   scorer?: "hang" | "stops" | "signedOut" | ScriptedScores;
   // Settings saves that never answer, or fail (the Settings screen's saving and save-failed states).
   save?: "hang" | "fail";
-  // An update that prints its first lines and never ends, or one that cannot reach the remote.
-  update?: "hang" | "fail";
+  // The check for updates: one that never answers, one that cannot reach the remote, one that finds a newer version (with
+  // or without local changes to tracked files). Absent is a copy that is up to date.
+  update?: "hang" | "fail" | "newer" | "newerClean";
   // The language the user scored in: scoring writes the summary, reasons and gaps in it, as a real run does.
   lang?: Lang;
   // Rows of job_search_tracker.csv, dated relative to today so a 30-day-quiet row stays quiet; none when absent.
@@ -140,7 +143,7 @@ export type FixtureJob = {
 const DAY_MS = 86_400_000;
 
 // Stores the jobs and returns their ids, in order.
-function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang): string[] {
+function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang, costUsd?: number): string[] {
   const ago = (days: number, hours = 0) => new Date(Date.now() - days * DAY_MS - hours * 3_600_000).toISOString();
   const scored: NewScore[] = [];
   const ids = jobs.map((j, n) => {
@@ -177,7 +180,8 @@ function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang): string
   if (scored.length) {
     const run = startScoreRun(store, { runtime: "claude", model: "fixture", effort: null, lang, jobs: scored.length });
     saveScores(store, run, scored);
-    finishScoreRun(store, run, { outcome: "ok", scored: scored.length, durationMs: 1, usage: null });
+    const usage = costUsd === undefined ? null : { model: "fixture", costUsd, tokensIn: null, tokensOut: null };
+    finishScoreRun(store, run, { outcome: "ok", scored: scored.length, durationMs: 1, usage });
   }
   return ids;
 }
@@ -232,7 +236,7 @@ function backdate(store: Store, id: number, hoursAgo: number) {
 }
 
 export function fixtureWorkspace({
-  jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, trails = {}, linkedin, suggestions = FIXTURE_SUGGESTIONS, suggestedHoursAgo, inbox = [], scoring,
+  jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, trails = {}, linkedin, suggestions = FIXTURE_SUGGESTIONS, suggestedHoursAgo, inbox = [], costUsd, scoring,
   lang = "en", tracker, skips = [], rules = [], pausedForDays, setup, prefs: more = {},
 }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
   const repo = mkdtempSync(join(tmpdir(), "ksa-fixture-"));
@@ -277,7 +281,7 @@ export function fixtureWorkspace({
       const url = (followed as { name?: string; careers_url: string }[]).find((c) => c.name === company)!.careers_url;
       setCompanySource(store, company, { startUrl: url, method, trail: trails[company] ?? [] });
     }
-    addInbox(store, inbox, lang);
+    addInbox(store, inbox, lang, costUsd);
     addRules(store, skips, rules, lang);
   })();
   store.db.close();
@@ -370,17 +374,10 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
   const api = createApi(fixture.ws, deps);
   const app = createApp({ api: api.routes, distDir: options.dist });
   const hung = new Set<() => void>();
-  if (options.update === "hang") {
-    deps.update = (onLine) =>
-      new Promise((resolve) => {
-        for (const line of UPDATE_START) onLine(line);
-        hangs.add(() => resolve({ ok: false, changed: false }));
-      });
-  } else if (options.update === "fail") {
-    deps.update = async (onLine) => {
-      for (const line of UPDATE_FAIL) onLine(line);
-      return { ok: false, changed: false };
-    };
+  if (options.update === "hang") deps.checkUpdate = () => new Promise((resolve) => hangs.add(() => resolve({ state: "current" })));
+  else if (options.update === "fail") deps.checkUpdate = async () => ({ state: "unknown", why: "offline" });
+  else if (options.update === "newer" || options.update === "newerClean") {
+    deps.checkUpdate = async () => ({ ...UPDATE_NEWER, changes: [...UPDATE_NEWER.changes], localChanges: options.update === "newer" });
   }
   const fetch = (req: Request) => {
     const url = new URL(req.url);
@@ -431,9 +428,8 @@ export const FIXTURE_MODELS = {
   claude: parseClaudeHelp(readFileSync(join(MODEL_FIXTURES, "claude-help.txt"), "utf8")),
   opencode: parseOpencodeModels(readFileSync(join(MODEL_FIXTURES, "opencode-models-verbose.txt"), "utf8")),
 };
-// What an update prints on its way, and when the remote cannot be reached; the host is a made-up one.
-const UPDATE_START = ["From https://git.example.com/ai-job-search", "   3943bdf..82e0b43  master     -> origin/master", "Updating 3943bdf..82e0b43"];
-const UPDATE_FAIL = ["fatal: unable to access 'https://git.example.com/ai-job-search/': Could not resolve host: git.example.com"];
+// A newer version, as the check for updates reports it.
+const UPDATE_NEWER = { state: "newer", behind: 7, tag: "v1.1", title: "Fewer wrong matches, clearer reasons", changes: ["Say why a job was set aside", "Hold student-only postings below Good"] } as const;
 
 export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], suggestions = FIXTURE_SUGGESTIONS): ApiDeps {
   return {
@@ -460,10 +456,7 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     models: async (runtime) => (runtime === "claude" ? FIXTURE_MODELS.claude : FIXTURE_MODELS.opencode),
     installed: () => ({ claude: true, opencode: true }),
     // Never a git remote: the folder is already current.
-    update: async (onLine) => {
-      onLine("Already up to date.");
-      return { ok: true, changed: false };
-    },
+    checkUpdate: async () => ({ state: "current" }),
     // Never a site: every posting text fetch fails, and the job keeps waiting for the next try.
     texts: () => async () => ({ kind: "failed", error: "no posting texts in fixtures" }),
   };

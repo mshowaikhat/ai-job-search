@@ -5,10 +5,10 @@ import type { QueryClient } from "@tanstack/react-query";
 import type {
   Activity, ApiErrorBody, ApiErrorCode, CompanySuggestion, FailReason, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, JobState, LiveEvent,
   ModelList, ModelOption, RefreshRun, ScoringProblem, ScoringQueue, ScoringRun, SettingsSaved, SettingsView, SkipReason, Status, StatusChange, SuggestionsFound, Task,
-  TaskStart, TrackChange, Tracked, TrackedDetail, TrackerNote, TranslateOutcome, Unfollowed, UpdateRun,
+  TaskStart, TrackChange, Tracked, TrackedDetail, TrackerNote, TranslateOutcome, Unfollowed, UpdateCheck,
 } from "../../server/api.ts";
 import type { Apply, Effect, GroupCounts, JobOptions, Offer, Option, PreferencesView, RuleView, What } from "../../server/changes.ts";
-import type { SetAside, SilentMerge, TextState } from "../../server/db/index.ts";
+import type { Failure, SetAside, SilentMerge, TextState } from "../../server/db/index.ts";
 import type { Ending, HistoryEntry, Stage, TrackerStatus } from "../../server/tracker.ts";
 import type { Filters, SettingsChange } from "../../server/settings.ts";
 import type { Runtime } from "../../server/scoring/runtimes.ts";
@@ -17,10 +17,10 @@ import type { ProposeOutcome } from "../../server/run.ts";
 import type { Lang } from "./format.ts";
 
 export type {
-  Activity, CompanySuggestion, FailReason, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, JobState, RefreshRun, ScoringProblem, ScoringQueue,
+  Activity, CompanySuggestion, FailReason, Failure, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, JobState, RefreshRun, ScoringProblem, ScoringQueue,
   ScoringRun, SetAside, SilentMerge, SkipReason, Status, StatusChange, SuggestionsFound, Task, TaskStart, TextState, TranslateOutcome, Unfollowed,
 };
-export type { Filters, ModelList, ModelOption, Runtime, SettingsChange, SettingsSaved, SettingsView, UpdateRun };
+export type { Filters, ModelList, ModelOption, Runtime, SettingsChange, SettingsSaved, SettingsView, UpdateCheck };
 export type { Apply, Effect, GroupCounts, JobOptions, MatchField, Offer, Option, PreferencesView, RuleMatch, RuleView, What };
 export type { Ending, HistoryEntry, Stage, TrackChange, Tracked, TrackedDetail, TrackerNote, TrackerStatus };
 export type { ProposeOutcome, Rule };
@@ -239,15 +239,9 @@ export function getModels(runtime: Runtime): Promise<ModelList> {
   return call<ModelList>(`/models/${runtime}`);
 }
 
-export const UPDATE_KEY = ["update"] as const;
-
-export function getUpdate(): Promise<UpdateRun | null> {
-  return call<UpdateRun | null>("/update");
-}
-
-// Starts `git pull`, or joins the one running; its output arrives as "update" events.
-export function startUpdate(): Promise<UpdateRun> {
-  return post<UpdateRun>("/update");
+// Fetches and compares only: whether a newer version is out. The update itself is the person's AI agent's.
+export function checkUpdate(): Promise<UpdateCheck> {
+  return post<UpdateCheck>("/update/check");
 }
 
 export const RULES_KEY = ["rules"] as const;
@@ -359,7 +353,6 @@ export function connectLive(client: QueryClient): () => void {
       if (e.run.finished) void client.invalidateQueries();
       return;
     }
-    if (e.type === "update") return void client.setQueryData<UpdateRun | null>(UPDATE_KEY, e.run);
     if (e.type === "activity") return void client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, activity: e.activity });
     if (e.type === "texts") return void client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, texts: e.run });
     if (e.type === "schedule") return void client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, schedule: e.schedule, nextRun: e.schedule.nextRun });
