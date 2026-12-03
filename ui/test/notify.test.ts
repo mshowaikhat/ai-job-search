@@ -94,13 +94,19 @@ test("text that reaches the toast XML is escaped", () => {
 
 test.skipIf(process.platform !== "win32")("the Windows sender passes the XML as data and reports whether Windows kept the notification", async () => {
   const calls: Record<string, string>[] = [];
-  const ps = (out: string, code = 0) => async (_script: string, env: Record<string, string> = {}) => {
+  const scripts: string[] = [];
+  const ps = (out: string, code = 0) => async (script: string, env: Record<string, string> = {}) => {
+    scripts.push(script);
     calls.push(env);
     return { code, stdout: out, stderr: code ? "Exception calling Show" : "" };
   };
   const xml = "<toast/>";
   expect(await windowsToast(ps("1"))(xml)).toEqual({ delivered: true });
-  expect(calls[0]).toMatchObject({ TOAST_APP_ID: "JobSearch.Refresh", TOAST_APP_NAME: "Job search", TOAST_XML: xml });
+  expect(calls[0]).toMatchObject({ TOAST_APP_ID: "JobSearch.Refresh", TOAST_APP_NAME: "AI Job Search", TOAST_XML: xml });
+  // A sender an earlier copy registered as "Job search" is renamed by the next send: the id stays, the display name is
+  // written every time and never only when the key is new.
+  expect(scripts[0]).toMatch(/New-ItemProperty -Path \$key -Name DisplayName -Value \$env:TOAST_APP_NAME [^\n]*-Force/);
+  expect(scripts[0]).not.toMatch(/if \(-not \(Test-Path \$key\)\)/);
   expect(await windowsToast(ps("0"))(xml)).toMatchObject({ delivered: false });
   expect(await windowsToast(ps("", 1))(xml)).toEqual({ delivered: false, reason: "Exception calling Show" });
 });

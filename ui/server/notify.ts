@@ -6,9 +6,11 @@ import { runPowerShell, type RunPowerShell } from "./powershell.ts";
 import type { RunReport } from "./refresh.ts";
 import type { Lang } from "./scoring/score.ts";
 
-// The sender Windows shows on the notification, registered per user.
+// The sender Windows shows on the notification, registered per user. The id is an identifier, not a name: it stays
+// "JobSearch.Refresh" so a sender registered by an earlier copy is the same one. Only the display name changes, and
+// TOAST_PS writes it on every send, so an old registration is renamed by the next notification.
 export const APP_ID = "JobSearch.Refresh";
-export const APP_NAME = "Job search";
+export const APP_NAME = "AI Job Search";
 const UI_PORT = 5180;
 
 // New jobs the run stored that the hard filters did not hide.
