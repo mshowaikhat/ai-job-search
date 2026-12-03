@@ -1,9 +1,8 @@
-// Postings that should not be taken as they come: old ones, events and lists of jobs, and agencies' (items 37, 48 and 49
-// of the owner's second-device notes). The titles and company names are the kinds the owner's list held.
+// Postings that should not be taken as they come: events and lists of jobs, and agencies' (items 48 and 49 of the
+// owner's second-device notes), and one that must be: an old one that is still listed. The titles and company names are the kinds the owner's list held.
 import { expect, test } from "bun:test";
 import { isAgency } from "../server/agency.ts";
 import { inboxEntries, inboxOrder, open, saveScores, startScoreRun, syncVerdicts, upsertJob, type JobInput } from "../server/db/index.ts";
-import { applyFilters, FRESH_DAYS } from "../server/filters.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
 import { notAJob, titleGate } from "../server/relevance.ts";
 
@@ -12,28 +11,16 @@ const prefs = (raw: object = {}): Preferences => {
   if (!parsed.ok) throw new Error(parsed.errors.join("; "));
   return parsed.prefs;
 };
-const job = (postedAt: string | null) => ({ title: "Cloud Engineer", location: "Riyadh, Saudi Arabia", salaryMin: null, salaryMax: null, salaryCurrency: null, postedAt });
-const TODAY = new Date(2026, 11, 3, 10, 0);
 
-test("a posting dated more than 14 days ago is set aside as old; an undated one and a recent one are not", () => {
-  expect(FRESH_DAYS).toBe(14);
-  expect(applyFilters(job("2026-11-19"), prefs(), TODAY).failed).toEqual([]);
-  expect(applyFilters(job("2026-11-18"), prefs(), TODAY).failed).toEqual(["age"]);
-  expect(applyFilters(job("2026-04-16"), prefs(), TODAY).failed).toEqual(["age"]);
-  expect(applyFilters(job(null), prefs(), TODAY).failed).toEqual([]);
-  expect(applyFilters(job("2026-12-03"), prefs(), TODAY).failed).toEqual([]);
-});
-
-test("a job that ages past the rule is set aside by the next day's verdicts without any other change", () => {
+test("a posting that is still listed stays in the Inbox however old its stated day is", () => {
   const store = open(":memory:");
   const p = prefs({ roles: ["Cloud Engineer"] });
   const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
-  upsertJob(store, { source: "company:Acme", url: "https://careers.acme.sa/jobs/101", company: "Acme", title: "Cloud Engineer", postedAt: day(13) });
-  upsertJob(store, { source: "company:Acme", url: "https://careers.acme.sa/jobs/102", company: "Acme", title: "Cloud Engineer II", postedAt: day(20) });
+  upsertJob(store, { source: "company:Acme", url: "https://careers.acme.sa/jobs/101", company: "Acme", title: "Cloud Engineer", location: "Riyadh, Saudi Arabia", postedAt: day(3) });
+  upsertJob(store, { source: "company:Acme", url: "https://careers.acme.sa/jobs/102", company: "Acme", title: "Cloud Engineer II", location: "Riyadh, Saudi Arabia", postedAt: day(60) });
   syncVerdicts(store, p);
   const rows = Object.fromEntries(inboxEntries(store).map((e) => [e.title, e.setAside]));
-  expect(rows["Cloud Engineer"]).toBeNull();
-  expect(rows["Cloud Engineer II"]).toEqual({ kind: "filter", filters: ["age"] });
+  expect(rows).toEqual({ "Cloud Engineer": null, "Cloud Engineer II": null });
 });
 
 test("an event or a list of jobs is not a job, whatever the user's roles", () => {

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeDrafted, type TrackerFields } from "../../scripts/tracker_write.ts";
-import { localDay, type WorkMode } from "../choices.ts";
+import type { WorkMode } from "../choices.ts";
 import {
   certainKey, cleanUrl, silentMerges, type CompanyAlias, type DedupJob, type MergeJob, type MergeKind, type Pair,
 } from "../dedup.ts";
@@ -539,11 +539,10 @@ const DERIVED_CODE = (() => {
 })();
 
 // The preferences the stored verdicts depend on, as a hash.
-// The day is part of it: a posting ages past the freshness rule (filters.ts FRESH_DAYS) without anything else changing.
-export function prefsHash(prefs: Preferences, today = new Date()): string {
+export function prefsHash(prefs: Preferences): string {
   const { roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin, graduatePrograms, tamheer } = prefs;
   const basis = {
-    v: DERIVED_VERSION, code: DERIVED_CODE, day: localDay(today), roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin: salaryMin ?? null, graduatePrograms: graduatePrograms ?? null,
+    v: DERIVED_VERSION, code: DERIVED_CODE, roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin: salaryMin ?? null, graduatePrograms: graduatePrograms ?? null,
     tamheer: tamheer ?? null,
   };
   return createHash("sha256").update(JSON.stringify(basis)).digest("hex");

@@ -23,7 +23,7 @@ import type { Period, Preferences } from "./prefs.ts";
 import { containsPhrase, placeFit, workModeOf } from "./text.ts";
 
 export type FilterJob = Pick<Job, "title" | "location" | "salaryMin" | "salaryMax" | "salaryCurrency"> &
-  Partial<Pick<Job, "salaryPeriod" | "employmentType" | "remote" | "description" | "postedAt">>;
+  Partial<Pick<Job, "salaryPeriod" | "employmentType" | "remote" | "description">>;
 
 export type Label =
   | "salary_not_stated" | "salary_not_comparable" | "location_not_stated" | "location_not_specific" | "employment_type_not_stated"
@@ -81,19 +81,6 @@ function employmentType(job: FilterJob, { employmentTypes }: Preferences): Outco
   return employmentTypes.includes(type) ? PASS : FAIL;
 }
 
-// How old a posting may be, by the day it states it was posted: the scraper's 14-day window, which a long-open board
-// posting or a LinkedIn card from a wide look-back does not keep on its own. A posting that states no day passes: the
-// Inbox says when it was found instead.
-export const FRESH_DAYS = 14;
-
-function age(job: FilterJob, _prefs: Preferences, today: Date): Outcome {
-  const day = job.postedAt;
-  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return PASS;
-  const [y, m, d] = day.split("-").map(Number) as [number, number, number];
-  const days = Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime() - new Date(y, m - 1, d).getTime()) / 86_400_000);
-  return days > FRESH_DAYS ? FAIL : PASS;
-}
-
 function titleTerms(job: FilterJob, { excludeTitleTerms }: Preferences): Outcome {
   return excludeTitleTerms.some((term) => containsPhrase(job.title, term)) ? FAIL : PASS;
 }
@@ -104,16 +91,15 @@ const FILTERS = [
   { name: "location", test: location },
   { name: "employment_type", test: employmentType },
   { name: "title_terms", test: titleTerms },
-  { name: "age", test: age },
-] as const satisfies readonly { name: string; test: (job: FilterJob, prefs: Preferences, today: Date) => Outcome }[];
+] as const satisfies readonly { name: string; test: (job: FilterJob, prefs: Preferences) => Outcome }[];
 
 export type FilterName = (typeof FILTERS)[number]["name"];
 
-export function applyFilters(job: FilterJob, prefs: Preferences, today = new Date()): { passed: boolean; failed: FilterName[]; labels: Label[] } {
+export function applyFilters(job: FilterJob, prefs: Preferences): { passed: boolean; failed: FilterName[]; labels: Label[] } {
   const failed: FilterName[] = [];
   const labels: Label[] = [];
   for (const { name, test } of FILTERS) {
-    const outcome = test(job, prefs, today);
+    const outcome = test(job, prefs);
     if (!outcome.pass) failed.push(name);
     else if (outcome.label) labels.push(outcome.label);
   }
