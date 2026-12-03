@@ -708,11 +708,11 @@ Then tell the user, in their language. Lead with the app and what to do next, ke
 >
 > **Files I wrote**, all in the private `profile/` folder: your profile (`CLAUDE.md`, `01-candidate-profile.md`, `02-behavioral-profile.md`, `04-job-evaluation.md`, `05-cv-templates.md`, `06-cover-letter-templates.md`, `07-interview-prep.md`), your CV template (`cv/main_example.tex`), the searches `/scrape` runs (`search-queries.md`), and the app's `preferences.json` and `followed_companies.json`.
 >
-> **Privacy note:** your personal data stays on this computer in `profile/`. The tracked files stay templates, and a check stops git from committing your data. To get a new version, use **Update the app** in Settings.
+> **Privacy note:** your personal data stays on this computer in `profile/`. The tracked files stay templates, and a check stops git from committing your data. To check for a new version, use **Check for updates** in Settings. Your AI agent does the update.
 >
 > **Next:** send me a job link with `/apply` for a tailored CV and cover letter.
 
-In Arabic the screens are الوارد، المتابعة، الشركات، التفضيلات، الإعدادات, the button is «ابحث عن وظائف جديدة» and the update button is «حدّث التطبيق».
+In Arabic the screens are الوارد، المتابعة، الشركات، التفضيلات، الإعدادات, the button is «ابحث عن وظائف جديدة» and the update-check button is «تحقق من التحديثات».
 
 Leave out the files that were not written. Add a line only for what needs the user's attention: a placeholder setup_apply.ts named that should have been filled, the pay line question 9 asks for when the user gave two amounts, or, if `07-interview-prep.md` has STAR stubs, "There are [N] interview stories to finish in `07-interview-prep.md` before you rely on them." Notes about how setup itself works are not for the user.
 
