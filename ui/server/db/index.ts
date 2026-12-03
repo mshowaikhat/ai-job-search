@@ -1108,31 +1108,35 @@ export function matchingJobs({ db }: Store, source: string, since: string): numb
 
 // When the last run finished, and whether every source's latest finished run is ok. `before` leaves out runs started
 // at or after it, so a check still under way does not stand in for the last one that ended. `okAt` is when a read last
-// worked, which is what "Checked 2 hours ago" means after a check whose every read failed.
-export function lastCheck({ db }: Store, before = "9999"): { at: string; ok: boolean; okAt: string | null } | null {
+// worked, which is what "Checked 2 hours ago" means after a check whose every read failed. `live` leaves out the sources
+// the user no longer follows: a company taken off the list is no part of the last check.
+export function lastCheck({ db }: Store, before = "9999", live: (source: string) => boolean = () => true): { at: string; ok: boolean; okAt: string | null } | null {
   const okAt = db
     .query<{ at: string | null }, [string]>(`SELECT max(finished_at) AS at FROM source_runs WHERE outcome = 'ok' AND finished_at IS NOT NULL AND started_at < ?`)
     .get(before)!.at;
-  const row = db
-    .query<{ at: string | null; errors: number }, [string, string]>(
-      `SELECT max(finished_at) AS at, count(*) FILTER (WHERE outcome = 'error') AS errors FROM source_runs r
+  const latest = db
+    .query<{ source: string; at: string; outcome: string | null }, [string, string]>(
+      `SELECT source, finished_at AS at, outcome FROM source_runs r
        WHERE finished_at IS NOT NULL AND started_at < ?
          AND id = (SELECT max(id) FROM source_runs WHERE source = r.source AND finished_at IS NOT NULL AND started_at < ?)`,
     )
-    .get(before, before)!;
-  return row.at === null ? null : { at: row.at, ok: row.errors === 0, okAt };
+    .all(before, before)
+    .filter((r) => live(r.source));
+  if (latest.length === 0) return null;
+  return { at: latest.reduce((a, r) => (r.at > a ? r.at : a), ""), ok: latest.every((r) => r.outcome !== "error"), okAt };
 }
 
 // What is failing now: each source whose latest finished read failed, and the AI's scoring when its latest finished run
 // failed. A later read of a source that works, or a later scoring run that works, takes its entry away, so the list is
-// empty once everything last tried has worked. `before` leaves out reads started at or after it, as lastCheck does.
+// empty once everything last tried has worked. `before` leaves out reads started at or after it, as lastCheck does, and
+// `live` the sources the user no longer follows: a company taken off the list is no longer something to fix.
 export type Failure =
   | { kind: "source"; source: string; at: string; error: string }
   | { kind: "scoring"; at: string; problem: ScoringProblem; error: string };
 
 const PROBLEMS: readonly ScoringProblem[] = ["limit", "timeout", "not_installed", "parse", "failed"];
 
-export function lastFailures({ db }: Store, before = "9999"): Failure[] {
+export function lastFailures({ db }: Store, before = "9999", live: (source: string) => boolean = () => true): Failure[] {
   const sources = db
     .query<{ source: string; at: string; error: string | null }, [string, string]>(
       `SELECT source, finished_at AS at, error FROM source_runs r
@@ -1141,6 +1145,7 @@ export function lastFailures({ db }: Store, before = "9999"): Failure[] {
        ORDER BY source`,
     )
     .all(before, before)
+    .filter((r) => live(r.source))
     .map((r): Failure => ({ kind: "source", source: r.source, at: r.at, error: r.error ?? "" }));
   const run = db
     .query<{ outcome: string; at: string; error: string | null }, []>(
