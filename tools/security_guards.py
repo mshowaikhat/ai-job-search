@@ -69,8 +69,15 @@ import os
 import re
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10: the tomli package is the same parser
+    try:
+        import tomli as tomllib
+    except ModuleNotFoundError:
+        tomllib = None
 
 ROOT = Path(__file__).resolve().parent.parent
 errors: list[str] = []
@@ -1049,6 +1056,8 @@ HARDENING_SCANNER = "@socketsecurity/bun-security-scanner"
 
 
 def _only_install_hardening(path: Path) -> bool:
+    if tomllib is None:  # cannot read the file, so it is not accepted
+        return False
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):

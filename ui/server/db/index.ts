@@ -1,4 +1,4 @@
-// The KSA edition's local store. All SQL lives in this module and schema.sql.
+// The Saudi edition's local store. All SQL lives in this module and schema.sql.
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";

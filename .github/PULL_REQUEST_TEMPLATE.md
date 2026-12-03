@@ -1,19 +1,12 @@
-<!-- Heads-up before you publish: if you built this in a personalized fork
-     (your profile data, your market's job portals, another AI runtime),
-     note that GitHub points new PRs at the UPSTREAM repo by default.
-     Those adaptations live in forks - see CONTRIBUTING.md - and get
-     discovered via the pinned "Community forks & adaptations" discussion (#78).
-     Check the "base repository" dropdown above before you continue. -->
-<!-- The PR title becomes this change's line in the weekly release notes and
-     its type sets the version: feat = minor, type!: = major,
-     fix/refactor/perf = patch, docs/chore/ci alone = no release.
-     Don't edit CHANGELOG.md; it is frozen. -->
+<!-- Open this PR against mshowaikhat/ai-job-search. If you forked, check the "base repository"
+     dropdown above: GitHub may point a new PR at the original project instead.
+     The title follows Conventional Commits: type(scope): subject. CI checks it.
+     Never include your own profile, CV, tracker or job data. Use made-up data. -->
 
-## What changed and why
+## Why
 
-## Failing case / reproduction (for fixes)
+## What changed
 
 ## Verification
-<!-- What you ran, per CONTRIBUTING: python3 tools/lint_skills.py,
-     python3 tools/check_framework_version.py, bun test / bun run typecheck
-     in touched CLIs, python3 -m unittest discover -s tests -->
+<!-- What you ran. For Python and docs: python -m pytest tests -q, python tools/lint_skills.py,
+     python tools/security_guards.py. For the app: cd ui && bun run lint && bun test. -->

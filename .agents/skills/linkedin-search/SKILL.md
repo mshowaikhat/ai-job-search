@@ -27,6 +27,9 @@ forker in any market out of the box.
 > LinkedIn's `jobs-guest` endpoints are global and the HTML parsing is country-independent;
 > only the `--location` you pass changes per market.
 
+> This folder is a copy of [`portals/global/linkedin-search` in community-portals](https://github.com/ai-job-search-dev/community-portals/tree/main/portals/global/linkedin-search),
+> kept in this repo so that the app can run it. The README's LinkedIn section says why and what differs.
+
 ## ⚠️ Personal use only
 
 This uses LinkedIn's public job pages; automated access is against LinkedIn's Terms of
@@ -37,7 +40,7 @@ every crawler. Run it on your own responsibility.
 
 It ships off in two places, and each needs your own opt-in:
 - `/scrape` skips it while `enabled: false` stays in the frontmatter above.
-- The KSA edition's refresh (`bun run refresh` in `ui/`) runs it only when
+- The Saudi edition's refresh (`bun run refresh` in `ui/`) runs it only when
   `profile/preferences.json` has `"linkedin": { "enabled": true }`. It then searches
   Riyadh, Jeddah and Dammam (`linkedin.locations`, with `linkedin.keywords` if set),
   10 cards a request and at most 5 pages a search, one request at a time. It also
