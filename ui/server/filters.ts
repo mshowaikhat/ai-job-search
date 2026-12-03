@@ -20,7 +20,7 @@
 import { WORK_MODES, type EmploymentType } from "./choices.ts";
 import type { Job } from "./db/index.ts";
 import type { Period, Preferences } from "./prefs.ts";
-import { containsPhrase, placeFit, workModeOf } from "./text.ts";
+import { containsPhrase, containsTerm, placeFit, workModeOf } from "./text.ts";
 
 export type FilterJob = Pick<Job, "title" | "location" | "salaryMin" | "salaryMax" | "salaryCurrency"> &
   Partial<Pick<Job, "salaryPeriod" | "employmentType" | "remote" | "description">>;
@@ -82,7 +82,7 @@ function employmentType(job: FilterJob, { employmentTypes }: Preferences): Outco
 }
 
 function titleTerms(job: FilterJob, { excludeTitleTerms }: Preferences): Outcome {
-  return excludeTitleTerms.some((term) => containsPhrase(job.title, term)) ? FAIL : PASS;
+  return excludeTitleTerms.some((term) => containsTerm(job.title, term)) ? FAIL : PASS;
 }
 
 const FILTERS = [

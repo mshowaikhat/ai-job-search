@@ -9,7 +9,7 @@ import { inUse, type MatchField, type Rule, type RuleMatch } from "./less.ts";
 import type { Preferences } from "./prefs.ts";
 import { roleKinds, stageOf } from "./relevance.ts";
 import type { Filters } from "./settings.ts";
-import { containsPhrase, nameKey, placeOf, samePlaceName, tokens, workModeOf } from "./text.ts";
+import { containsPhrase, containsTerm, nameKey, placeOf, samePlaceName, tokens, workModeOf } from "./text.ts";
 
 export type GroupCounts = { main: number; lower: number; setAside: number };
 // `aside` jobs leave the list (main or lower), `back` jobs come into it, and `after` is the three groups once the
@@ -153,7 +153,7 @@ export function titleTerms(title: string, prefs: Pick<Preferences, "roles" | "ex
   for (const raw of title.split(/[^\p{L}\p{N}]+/u).filter(Boolean)) {
     const [word] = tokens(raw);
     if (!word || word.length < 3 || /^\d+$/.test(word) || PLAIN.has(word) || own.has(word) || stageWords.has(word) || seen.has(word)) continue;
-    if (prefs.excludeTitleTerms.some((t) => containsPhrase(raw, t))) continue;
+    if (prefs.excludeTitleTerms.some((t) => containsTerm(raw, t))) continue;
     seen.add(word);
     out.push(raw);
   }
@@ -219,7 +219,7 @@ function backChanges(job: InboxEntry, aside: SetAside, prefs: Preferences, rules
         out.push({ what: { kind: "type", type, on: true }, apply: { filters: { employmentTypes: withValue(prefs.employmentTypes, EMPLOYMENT_TYPES, type) } } });
       }
       if (filter === "location" && place) out.push({ what: { kind: "addPlace", place }, apply: { filters: { places: [...prefs.locations.allowed, place] } } });
-      if (filter === "title_terms") for (const term of prefs.excludeTitleTerms.filter((t) => containsPhrase(job.title, t))) keepWord(term);
+      if (filter === "title_terms") for (const term of prefs.excludeTitleTerms.filter((t) => containsTerm(job.title, t))) keepWord(term);
     }
   } else if (aside.kind === "off_target") {
     const { code, term } = aside.why;

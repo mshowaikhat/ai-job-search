@@ -39,6 +39,16 @@ export function containsPhrase(text: string, phrase: string): boolean {
   return false;
 }
 
+// A leave-out word in a title: `containsPhrase`, and for a short word of two or three Latin letters ("AI", "ML") its
+// dotted and spaced spellings too, which `tokens` reads as separate letters: "Backend Developer (A.I.)", "A I Engineer".
+export function containsTerm(text: string, term: string): boolean {
+  if (containsPhrase(text, term)) return true;
+  const letters = nameKey(term);
+  if (!/^[a-z]{2,3}$/.test(letters)) return false;
+  const hay = tokens(text);
+  return hay.some((_, i) => [...letters].every((l, j) => hay[i + j] === l));
+}
+
 // Mostly Arabic letters, so "محلل بيانات SQL" counts as Arabic.
 export function isArabic(text: string): boolean {
   const letters = text.match(/\p{L}/gu)?.length ?? 0;
@@ -254,20 +264,137 @@ export function workModeOf(job: { remote?: boolean | null; location: string | nu
 }
 
 // The day a posting's own "3 weeks ago" names, as YYYY-MM-DD in `now`'s local days; null when the words give no
-// count of days or longer. A month is 30 days and a year 365: the page only says "about".
-const UNIT_DAYS: Record<string, number> = { day: 1, week: 7, month: 30, year: 365 };
+// count of days or longer. A page says "about": a month is a calendar month back and a year a calendar year, kept
+// inside the month it lands in ("1 month ago" on 31 March is 28 February, not 3 March). Read as a page writes it:
+// "3 years ago", "a year ago", "1 yr ago", "3mo ago", "last month", "over 2 years ago", "Reposted 2 weeks ago", and the
+// Arabic "قبل 3 سنوات", "منذ شهر". Hours and minutes are today.
+const AGO_UNITS: [RegExp, "hour" | "day" | "week" | "month" | "year"][] = [
+  [/^(?:minutes?|mins?|hours?|hrs?|h)$/, "hour"],
+  [/^(?:days?|d)$/, "day"],
+  [/^(?:weeks?|wks?|w)$/, "week"],
+  [/^(?:months?|mos?)$/, "month"],
+  [/^(?:years?|yrs?|y)$/, "year"],
+];
+const unitOf = (word: string) => AGO_UNITS.find(([re]) => re.test(word.toLowerCase()))?.[1] ?? null;
+
+// Arabic: a count word or digits, then a unit (normalised: ة as ه, hamza dropped). The singular and the dual say their own count.
+const AR_UNITS: Record<string, [number, "hour" | "day" | "week" | "month" | "year"]> = {
+  دقيقه: [1, "hour"], دقيقتين: [1, "hour"], دقائق: [1, "hour"], ساعه: [1, "hour"], ساعتين: [1, "hour"], ساعات: [1, "hour"],
+  يوم: [1, "day"], يومين: [2, "day"], ايام: [1, "day"],
+  اسبوع: [1, "week"], اسبوعين: [2, "week"], اسابيع: [1, "week"],
+  شهر: [1, "month"], شهرين: [2, "month"], اشهر: [1, "month"], شهور: [1, "month"],
+  سنه: [1, "year"], سنتين: [2, "year"], سنوات: [1, "year"], عام: [1, "year"], عامين: [2, "year"], اعوام: [1, "year"],
+};
+
+function agoCount(text: string): { n: number; unit: "hour" | "day" | "week" | "month" | "year" } | null {
+  const english = /\b(?:(\d{1,3})\s*|(an?|one)\s+)(minutes?|mins?|hours?|hrs?|h|days?|d|weeks?|wks?|w|months?|mos?|years?|yrs?|y)\b\.?\s+ago\b/i.exec(text);
+  if (english) {
+    const unit = unitOf(english[3]!);
+    if (unit) return { n: english[1] ? Number(english[1]) : 1, unit };
+  }
+  const last = /\blast\s+(week|month|year)\b/i.exec(text);
+  if (last) return { n: 1, unit: unitOf(last[1]!)! };
+  const arabic = /(?:قبل|منذ)\s+(?:(\d{1,3})\s*)?(\p{Script=Arabic}+)/u.exec(normalize(text).replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)));
+  const unit = arabic && AR_UNITS[arabic[2]!];
+  return unit ? { n: arabic[1] ? Number(arabic[1]) : unit[0], unit: unit[1] } : null;
+}
+
+// The date `months` calendar months before `from`: the same day of the month, or the last day of a shorter one.
+function monthsBack(from: Date, months: number): Date {
+  const first = new Date(from.getFullYear(), from.getMonth() - months, 1);
+  const last = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  return new Date(first.getFullYear(), first.getMonth(), Math.min(from.getDate(), last));
+}
+
 export function agoDay(words: string | null | undefined, now: Date): string | null {
-  const m = /\b(\d{1,3})\s*(day|week|month|year)s?\s+ago\b/i.exec(words ?? "");
-  if (!m) return /\b(?:\d+\s*(?:minute|hour)s?\s+ago|just now|today)\b/i.test(words ?? "") ? localDay(now) : null;
-  const then = new Date(now.getFullYear(), now.getMonth(), now.getDate() - Number(m[1]) * UNIT_DAYS[m[2]!.toLowerCase()]!);
-  return localDay(then);
+  const ago = agoCount(words ?? "");
+  if (!ago) return /\b(?:just now|today)\b/i.test(words ?? "") ? localDay(now) : null;
+  switch (ago.unit) {
+    case "hour":
+      return localDay(now);
+    case "day":
+    case "week":
+      return localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - ago.n * (ago.unit === "week" ? 7 : 1)));
+    case "month":
+      return localDay(monthsBack(now, ago.n));
+    case "year":
+      return localDay(monthsBack(now, ago.n * 12));
+  }
+}
+
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+const monthOf = (word: string): number | null => {
+  const w = word.toLowerCase().replace(/\.$/, "");
+  const at = MONTHS.findIndex((m) => m === w || m.slice(0, 3) === w || (w === "sept" && m === "september"));
+  return at < 0 ? null : at;
+};
+const pad = (n: number) => String(n).padStart(2, "0");
+const validDay = (y: number, m: number, d: number) => {
+  const date = new Date(y, m, d);
+  return date.getFullYear() === y && date.getMonth() === m && date.getDate() === d ? `${y}-${pad(m + 1)}-${pad(d)}` : null;
+};
+
+// The day a posting's own date words name: "2026-11-20", "20 Nov 2026", "November 20, 2026", "3 weeks ago", "3 years
+// ago", and "Nov 2026" with no day, which is the first of that month. Null when the words name no day. A date after
+// `now` is not a posting date.
+export function postedDay(words: string | null | undefined, now: Date): string | null {
+  const text = (words ?? "").trim();
+  const iso = /\b(\d{4})-(\d{2})-(\d{2})\b/.exec(text);
+  const dmy = /\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([A-Za-z]{3,9})\.?,?\s+(\d{4})\b/.exec(text);
+  const mdy = /\b([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/.exec(text);
+  const my = /\b([A-Za-z]{3,9})\.?,?\s+(\d{4})\b/.exec(text);
+  // The first form the words are written in; a day that form names but the calendar does not have (31 Feb) is no day,
+  // and is not read again as the month alone.
+  const dayMonth = dmy && monthOf(dmy[2]!) !== null ? validDay(Number(dmy[3]), monthOf(dmy[2]!)!, Number(dmy[1])) : undefined;
+  const monthDay = mdy && monthOf(mdy[1]!) !== null ? validDay(Number(mdy[3]), monthOf(mdy[1]!)!, Number(mdy[2])) : undefined;
+  const found =
+    iso ? validDay(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])) :
+    dayMonth !== undefined ? dayMonth :
+    monthDay !== undefined ? monthDay :
+    my && monthOf(my[1]!) !== null ? validDay(Number(my[2]), monthOf(my[1]!)!, 1) :
+    agoDay(text, now);
+  return found && found <= localDay(now) ? found : null;
+}
+
+// Countries a place text ends with when a reader left out the comma ("Riyadh Saudi Arabia", "Dubai United Arab Emirates").
+// The Saudi names, the Gulf countries and a few that postings name beside them.
+const COUNTRY_NAMES = [
+  "saudi arabia", "kingdom of saudi arabia", "ksa", "السعودية", "المملكة العربية السعودية", "united arab emirates", "uae", "الإمارات", "qatar", "قطر",
+  "kuwait", "الكويت", "bahrain", "البحرين", "oman", "عمان", "egypt", "مصر", "jordan", "الأردن", "lebanon", "iraq", "turkey", "india", "pakistan",
+  "germany", "france", "united kingdom", "united states", "uk", "usa",
+].map(nameKey);
+
+// "Riyadh Saudi Arabia" as "Riyadh" and "Saudi Arabia", and "Riyadh Riyadh Saudi Arabia" as one "Riyadh": a part that
+// is a place followed by its country, with no comma between. A part of the country alone, or with no country, is as it was.
+function splitCountry(part: string): string[] {
+  const words = part.split(/\s+/);
+  for (let from = 1; from < words.length; from++) {
+    if (!COUNTRY_NAMES.includes(nameKey(words.slice(from).join(" ")))) continue;
+    const before = words.slice(0, from);
+    const half = before.length / 2;
+    const repeats = Number.isInteger(half) && nameKey(before.slice(0, half).join(" ")) === nameKey(before.slice(half).join(" "));
+    const place = (repeats ? before.slice(0, half) : before).join(" ");
+    return [...splitRegion(place), words.slice(from).join(" ")];
+  }
+  return [part];
+}
+
+// "Dammam Eastern Province" as "Dammam" and "Eastern Province": a known city, then a known region, with no comma.
+function splitRegion(place: string): string[] {
+  const words = place.split(/\s+/);
+  for (let from = 1; from < words.length; from++) {
+    const [head, tail] = [words.slice(0, from).join(" "), words.slice(from).join(" ")];
+    const regions = [...places(tail)].filter(isRegion);
+    if (regions.length > 0 && nameKey(tail) !== "" && [...places(head)].some(isCity) && ![...places(head)].some(isRegion)) return [head, tail];
+  }
+  return [place];
 }
 
 // A place text with its repeats taken out, so one place reads one way: "Riyadh, Riyadh, Saudi Arabia" and "Riyadh,
 // Riyadh Region, Saudi Arabia" both read "Riyadh, Saudi Arabia". A part that repeats the one before it, or names the
 // region of a city already named ("Dammam, Eastern Province"), says nothing more.
 export function normalizeLocation(text: string | null | undefined): string | null {
-  const parts = (text ?? "").split(/\s*[,،]\s*/).map((p) => p.trim()).filter(Boolean);
+  const parts = (text ?? "").split(/\s*[,،]\s*/).map((p) => p.trim()).filter(Boolean).flatMap(splitCountry);
   if (parts.length === 0) return null;
   const out: string[] = [];
   for (const part of parts) {

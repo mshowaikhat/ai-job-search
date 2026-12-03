@@ -12,7 +12,7 @@
 //               a field far from the roles (sales, marketing, media), or nothing of the roles at all.
 import type { ExperienceLevel } from "./choices.ts";
 import type { Preferences } from "./prefs.ts";
-import { containsPhrase, normalize, tokens } from "./text.ts";
+import { containsPhrase, containsTerm, normalize, tokens } from "./text.ts";
 
 export const TIERS = ["on_target", "maybe", "off_target"] as const;
 export type Tier = (typeof TIERS)[number];
@@ -207,7 +207,12 @@ const PROGRAMME_WORDS = new Set([
 ]);
 
 // A programme role ("Graduate Development Program") names no role of its own: the programme rule covers it.
-const isProgrammeOnly = (r: Role) => r.kinds.length === 0 && tokens(r.phrase).every((w) => PROGRAMME_WORDS.has(w) || FILLER.has(w));
+// A phrase with a person who runs or staffs it ("Program Manager", "Graduate Programs Coordinator") is a role: a job at a
+// programme, not the programme. ("manager" is also a stage word, which the programme words include.)
+const isProgrammeOnly = (r: Role) => {
+  const words = tokens(r.phrase);
+  return r.kinds.length === 0 && !words.some((w) => STAFF_AFTER.has(w) || STAFF_BEFORE.has(w)) && words.every((w) => PROGRAMME_WORDS.has(w) || FILLER.has(w));
+};
 
 const rolesOf = (phrases: readonly string[]) => phrases.map(parseRole).filter((r) => !isProgrammeOnly(r));
 const fieldsOf = (roles: readonly Role[]) => [...new Set(roles.flatMap((r) => (r.field ? [r.field] : [])))];
@@ -249,7 +254,7 @@ export function titleGate(prefs: RelevancePrefs): (title: string) => Relevance {
   return (title) => {
     const event = notAJob(title);
     if (event) return off("not_a_job", event);
-    const left = firstIn(title, prefs.excludeTitleTerms);
+    const left = prefs.excludeTitleTerms.find((t) => containsTerm(title, t)) ?? null;
     if (left) return off("left_out", left);
     const program = programOf(title);
     const answer = program && askedFor(prefs, program.kind);

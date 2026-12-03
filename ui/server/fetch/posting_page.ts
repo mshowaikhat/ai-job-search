@@ -7,7 +7,7 @@
 //   labelled:   a line the page labels "Location:" (or its Arabic), when the value names a place the app knows.
 //   sole_city:  the posting's text names exactly one known city and no other, so that city is where it is. Weakest, and
 //               used only when nothing above answered.
-import { cityLabel, inSaudiArabia, places } from "../text.ts";
+import { cityLabel, inSaudiArabia, places, postedDay } from "../text.ts";
 
 export type PlaceFrom = "structured" | "labelled" | "sole_city";
 
@@ -82,7 +82,9 @@ function isoDate(value: unknown): string | null {
 }
 
 const LABEL = /^(?:job location|work location|locations?|الموقع|مكان العمل|موقع العمل)\s*[:：\-–]\s*(.{2,100})$/i;
-const POSTED = /^(?:date posted|posted(?: on| date)?|published(?: on)?|تاريخ النشر|تاريخ الإعلان)\s*[:：]\s*(\d{4}-\d{2}-\d{2})\b/i;
+// A line the page labels as its posting date, in what it writes after the label: a date ("2026-10-02", "2 Oct 2026",
+// "October 2026") or how long ago ("Posted 3 years ago"; the label may then have no colon). Read by `postedDay`.
+const POSTED = /^(?:date posted|(?:re)?posted(?: on| date)?|published(?: on)?|تاريخ النشر|تاريخ الإعلان)\s*[:：]?\s*(.{3,40})$/i;
 
 const namesAPlace = (text: string) => inSaudiArabia(text) || places(text).has("remote");
 
@@ -104,13 +106,13 @@ function soleCity(text: string): string | null {
 
 // `text` is the posting's cleaned text when the caller has it: the weakest answer reads it, never the whole page,
 // whose menus and footer name the company's other offices.
-export function postingFacts(html: string, text: string | null = null): PostingFacts {
+export function postingFacts(html: string, text: string | null = null, now = new Date()): PostingFacts {
   const rows = lines(html);
   const posting = jobPostings(html)[0];
   const structured = posting ? structuredPlace(posting) : null;
   const labelled = structured ? null : labelledPlace(rows);
   const sole = structured || labelled || !text ? null : soleCity(text);
   const location = structured ?? labelled ?? sole;
-  const postedAt = (posting && isoDate(posting.datePosted)) ?? rows.map((r) => r.match(POSTED)?.[1] ?? null).find(Boolean) ?? null;
+  const postedAt = (posting && isoDate(posting.datePosted)) ?? rows.map((r) => postedDay(r.match(POSTED)?.[1], now)).find(Boolean) ?? null;
   return { location, locationFrom: structured ? "structured" : labelled ? "labelled" : sole ? "sole_city" : null, postedAt };
 }
