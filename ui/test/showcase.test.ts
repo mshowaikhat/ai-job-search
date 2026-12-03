@@ -59,6 +59,26 @@ test("the walkthrough's month in holds many applications in every stage, the fir
   }
 });
 
+test("the walkthrough's Preferences: places in the order the person ranks them, and a proposal the app itself learned from their removals", async () => {
+  const server = serveFixture({ ...showcaseManyJobs(), lang: "en" });
+  try {
+    const settings = await get<{ filters: { places: string[] } }>(server.base, "/api/settings");
+    expect(settings.filters.places).toEqual(["Dammam", "Eastern Province", "Riyadh"]);
+    const view = await get<{ rules: { state: string; origin: string; match: { title?: string[] }; jobs: number; evidence: { title: string }[] }[] }>(server.base, "/api/preferences");
+    const proposal = view.rules.filter((r) => r.state === "proposed");
+    // The app's own proposal (learn.ts: three removals, one with a tapped reason), not one written into the fixture.
+    expect(proposal).toHaveLength(1);
+    expect(proposal[0]!.origin).toBe("app");
+    expect(proposal[0]!.match).toEqual({ title: ["Frontend"] });
+    expect(proposal[0]!.evidence).toHaveLength(3);
+    expect(proposal[0]!.jobs).toBeGreaterThanOrEqual(2);
+    // The removal the first run shows is the third of them, so the film's cause and effect is one story.
+    expect(proposal[0]!.evidence.filter((e) => e.title.startsWith("Frontend"))).toHaveLength(3);
+  } finally {
+    server.stop();
+  }
+});
+
 test("a graduate program and a Tamheer placement, each with a closing day within two weeks", async () => {
   const groups = await get<{ main: { program: string | null; closesOn: string | null }[]; lower: { program: string | null; closesOn: string | null }[] }>(servers[0]!.base, "/api/inbox/groups");
   const programs = [...groups.main, ...groups.lower].filter((j) => j.program);

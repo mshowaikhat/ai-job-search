@@ -127,6 +127,18 @@ const ML_ENGINEER_POSTING = english({
   offer: ["Hybrid work from our Riyadh office.", "Health insurance for you and your family."],
 });
 
+// A frontend role the walkthrough's person removes (never part of the pictures' Inbox): the third removal of its kind.
+const FRONTEND = "Frontend Developer";
+const FRONTEND_FIT = fit(62, said("A frontend role where React is the main tool, the lighter side of what you do.", "دور في الواجهات الأمامية تُعد React فيه الأداة الرئيسية وهو الجانب الأخف مما تعمله."), [
+  said("TypeScript and Node, which you use", "TypeScript وNode اللذان تستخدمهما"),
+  said("A growing team, so you would own real features", "فريق ينمو، لذلك ستملك ميزات حقيقية"),
+], [said("React is the main tool, and you have used it on one project", "React هو الأداة الرئيسية وقد استخدمته في مشروع واحد"), said("Mostly screens, with little backend work", "معظمه شاشات مع قليل من العمل الخلفي")]);
+const FRONTEND_POSTING = english({
+  about: "Barq Mobility runs a ride and delivery app for cities across the Kingdom. We need a frontend developer to build the screens drivers and customers use every day.",
+  doing: ["Build screens and flows in React and TypeScript.", "Work with designers on a shared component library.", "Fix bugs reported by drivers and support, with tests."],
+  want: ["Two or more years of experience with React and TypeScript.", "An eye for details on small screens.", "Good judgment about what to build first."],
+});
+
 const FULL_STACK = "Full Stack Developer";
 const FULL_STACK_FIT = fit(66, said("A full stack role where the frontend side is the lighter match.", "دور شامل للواجهتين والجانب الأمامي فيه هو الأخف تطابقًا."), [
   said("TypeScript and Node, which you use", "TypeScript وNode اللذان تستخدمهما"),
@@ -443,8 +455,10 @@ export const SHOWCASE: FixtureOptions = {
 
 // The jobs the first run's check finds: five of the Inbox's, left out of the Inbox beforehand and handed to the check by
 // the companies' own sources. The AI scores them one after another as the check ends.
-const ARRIVING = new Set([AI_ENGINEER, JUNIOR_BACKEND, SOFTWARE_AR, ML_ENGINEER, FULL_STACK]);
-const ARRIVALS = INBOX.filter((j) => ARRIVING.has(j.title));
+const ARRIVING = new Set([AI_ENGINEER, JUNIOR_BACKEND, SOFTWARE_AR, ML_ENGINEER]);
+const FRONTEND_JOB: FixtureJob = { title: FRONTEND, company: BARQ, location: "Riyadh", linkedin: true, employmentType: "full_time", ...postedAgo(1), foundDaysAgo: 0, score: FRONTEND_FIT, description: FRONTEND_POSTING };
+// The Frontend Developer is the fifth: the one the person removes, and the app learns from.
+const ARRIVALS = [...INBOX.filter((j) => ARRIVING.has(j.title)), FRONTEND_JOB];
 const ARRIVAL_SCORES = Object.fromEntries(ARRIVALS.map((j) => [j.title, j.score!]));
 
 // A check that reads each company in turn, `delayMs` each, and gives the arrivals to the company they belong to.
@@ -479,7 +493,7 @@ export function showcaseFirstRun(delayMs = 800, scoreMs = 800): { options: Fixtu
   return {
     options: {
       ...SHOWCASE, ranHoursAgo: undefined, history: undefined, suggestedHoursAgo: undefined, inbox: [], tracker: undefined, skips: [], rules: [],
-      scorer: { delayMs: scoreMs, scores: ARRIVAL_SCORES },
+      prefs: FILM_WANTS, scorer: { delayMs: scoreMs, scores: ARRIVAL_SCORES },
     },
     sources: () => arrivalSources(delayMs),
   };
@@ -495,11 +509,45 @@ const MANY_ROWS: FixtureApplication[] = [
   { company: "Rimal Works", role: "Software Engineer", status: "applied", daysAgo: 11 },
   { company: "Najm Mobility", role: "Python Developer", status: "drafted", daysAgo: 2, deadlineIn: 4 },
 ];
+
+// What the walkthrough's person chose in Preferences, as a junior developer would: places in the order they would take them
+// (a city, its region, then home), and jobs that are a job or an internship.
+const FILM_WANTS = {
+  ...WANTS,
+  employmentTypes: ["full_time", "internship"],
+  locations: { allowed: ["Dammam", "Eastern Province", "Riyadh"] },
+};
+
+// What the app learned from what they removed: three frontend jobs. The first two they removed without saying why, the third
+// with "Not this kind of role" (the one the first run shows), so server/learn.ts weighs them 1 + 1 + 2, the four it needs, and
+// proposes a rule for the title word they share. Nothing here says so: the app's own code makes the proposal when Preferences opens.
+const FILM_SKIPS: FixtureSkip[] = [
+  ...SKIPS.filter((s) => s.location !== "Dammam").map((s) => ({ ...s, reviewed: true })),
+  passed("Frontend Developer", "Sahab Digital", "Riyadh", ["other"]),
+  passed("Frontend Engineer, React", "Noor Retail", "Riyadh", ["other"]),
+  passed(FRONTEND, BARQ, "Riyadh", ["role_type"]),
+];
+// The person's own rules only: the proposals of the pictures' search are the AI's, and this film is about the app's.
+const FILM_RULES = RULES.filter((r) => r.state === "approved");
+
+// Two more frontend jobs still in the Inbox, so the rule the person accepts has jobs to set aside.
+const FRONTEND_MORE: FixtureJob[] = [
+  { title: "Frontend Developer, Web", company: JADWAL, location: "Riyadh", salary: sar(11_000, 14_000), employmentType: "full_time", ...postedAgo(3), foundDaysAgo: 3, seen: true,
+    score: fit(58, said("A web frontend role with the tools you know.", "دور في واجهات الويب بأدوات تعرفها."), [said("React and TypeScript, which you know", "React وTypeScript اللذان تعرفهما")], [said("Mostly screens, little backend", "معظمه شاشات وقليل من الخلفية")]),
+    description: english({ about: "Jadwal Logistics is hiring a frontend developer for its planning tools.", doing: ["Build planning screens in React.", "Test what you build."], want: ["Two years of frontend work.", "React and TypeScript."] }) },
+  { title: "Frontend Engineer, Checkout", company: MIZAN, location: "Riyadh", salary: sar(12_000, 15_000), employmentType: "full_time", ...postedAgo(4), foundDaysAgo: 4, seen: true,
+    score: fit(56, said("A frontend role for the checkout of a payments app.", "دور في الواجهات الأمامية لصفحة الدفع في تطبيق مدفوعات."), [said("TypeScript, which you use", "TypeScript الذي تستخدمه")], [said("React is the main tool, and you have little of it", "React هو الأداة الرئيسية وخبرتك فيه قليلة")]),
+    description: english({ about: "Mizan Pay is hiring a frontend engineer to own its merchant checkout.", doing: ["Build checkout screens in React.", "Work with the payments team."], want: ["Two years of frontend work.", "React and TypeScript."] }) },
+];
+
 export function showcaseManyJobs(): FixtureOptions {
   const strongest: FixtureJob = { ...INBOX.find((j) => j.title === AI_ENGINEER)!, foundDaysAgo: 12, seen: true, savedDaysAgo: 12 };
   return {
     ...SHOWCASE,
-    inbox: [...SHOWCASE_JOBS.filter((j) => j.title !== AI_ENGINEER), strongest],
+    inbox: [...SHOWCASE_JOBS.filter((j) => j.title !== AI_ENGINEER), ...FRONTEND_MORE, strongest],
     tracker: [...MANY_ROWS, ...TRACKER],
+    skips: FILM_SKIPS,
+    rules: FILM_RULES,
+    prefs: FILM_WANTS,
   };
 }
