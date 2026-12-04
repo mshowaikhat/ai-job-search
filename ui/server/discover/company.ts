@@ -12,7 +12,7 @@ import type { ReadHow } from "../fetch/read.ts";
 import type { Source, SourceResult, Window } from "../refresh.ts";
 import { chooseSource, needsFallback, type CareersState } from "../source_choice.ts";
 import { matchUrl, type SourceMethod } from "./ats.ts";
-import { isInterest, programTitle, type Program } from "./doors.ts";
+import { doorOf, isInterest, type Program } from "./doors.ts";
 import { nameDoubt, nextStep, sameMethod, type DiscoverStart, type Discovery, type TrailStep } from "./discover.ts";
 import { BLOCK_ERROR } from "./failure.ts";
 
@@ -25,7 +25,7 @@ export type CompanyDeps = {
   readList(url: string, robotsOverride: RobotsOverride | null, start: Rung | null): Promise<ListRead>;
   // The first filter on a list's postings: whether a title is worth opening the job's own page for (the title gate).
   // Left out, no job page is opened.
-  worth?(title: string): boolean;
+  worth?(title: string, door?: JobInput["door"]): boolean;
   // Reads one job's own page: its text, place and date. Null when it cannot be read.
   readPosting?(url: string, robotsOverride: RobotsOverride | null): Promise<PostingFill | null>;
   // The user's LinkedIn places: a company's LinkedIn jobs list is read in each of them, not worldwide.
@@ -145,8 +145,9 @@ export function followedSource(store: Store, company: Pick<Company, "name" | "ca
   }
 
   // The jobs behind the other doors with a list, an internship or a graduate programme among them, join the main list.
-  // A job from such a door is titled for the programme it is (programTitle), so the Programs filter and the person's
-  // yes or no for that kind read it. A door the person said no to is not read. One that cannot be read is a warning.
+  // A job from such a door carries the door (`door`), so the Programs filter, the person's yes or no for that kind and
+  // the internship judgement read it; its title stays as the posting wrote it. A door the person said no to is not
+  // read. One that cannot be read is a warning.
   async function readDoors({ method, doors = [] }: CompanySource, result: SourceResult, window: Window): Promise<SourceResult> {
     if (result.kind !== "ok") return result;
     const main = method.kind === "none" ? null : method.url;
@@ -158,7 +159,7 @@ export function followedSource(store: Store, company: Pick<Company, "name" | "ca
       const reader = matchUrl(door.url);
       const read = reader?.kind === "reader" ? await deps.readReader(reader, window) : listPostings(name, company.name, await deps.readList(door.url, company.robotsOverride, null));
       if (read.kind === "error") warnings.push(`${door.label}: ${read.message}`);
-      else more.push(...read.postings.map((p) => ({ ...p, source: name, company: company.name, title: programTitle(p.title, door.program) })));
+      else more.push(...read.postings.map((p) => ({ ...p, source: name, company: company.name, door: doorOf(door.program) })));
     }
     const filled = more.length ? await fill({ kind: "ok", postings: more }) : null;
     const postings = [...new Map([...result.postings, ...(filled?.kind === "ok" ? filled.postings : more)].map((p) => [p.url, p])).values()];

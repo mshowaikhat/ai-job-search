@@ -78,7 +78,7 @@ export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, 
     readReader: (method) => runSearch("ats-search", atsCli(ws.repo), readerArgs(method.url), ws.repo, timeoutS),
     readList: (url, robotsOverride, start) => readList(url, { ...ladder, robotsOverride: allowance(robotsOverride), start }),
     places: prefs.linkedin.locations,
-    worth: (title) => kept(gate(title)),
+    worth: (title, door) => kept(gate(title, door)),
     readPosting: (url, robotsOverride) => readJobPage(url, { ...ladder, robotsOverride: allowance(robotsOverride) }),
     ...(fallback && {
       readLinkedIn: (name: string, window: Window) => {

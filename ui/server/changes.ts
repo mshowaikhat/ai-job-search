@@ -185,7 +185,7 @@ function asideChanges(job: InboxEntry, prefs: Preferences, followed: readonly Co
     // Their only place cannot be taken off: an empty list means anywhere.
     else if (mine.length < allowed.length) out.push({ what: { kind: "place", place }, apply: { filters: { places: allowed.filter((want) => !mine.includes(want)) } } });
   }
-  const stage = stageOf(job.title)?.stage;
+  const stage = stageOf(job.title)?.stage ?? (job.door === "internship" ? "intern" : undefined);
   if (stage && chosen(prefs.experience, EXPERIENCE_LEVELS).length > 1) {
     out.push({ what: { kind: "stage", stage, on: false }, apply: { filters: { experience: without(prefs.experience, EXPERIENCE_LEVELS, stage) } } });
   }

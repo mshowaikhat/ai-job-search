@@ -3,7 +3,7 @@
 // a form or a mailbox where a person registers interest (a task for the person, done once by hand), or a door the person
 // said no to (noted, never opened). No AI: the words are the ones seen on careers pages in English and Arabic.
 import { emptyStatement, jobLinks, visibleText } from "../fetch/detect.ts";
-import { programOf } from "../relevance.ts";
+import type { DoorKind } from "../relevance.ts";
 import { normalize } from "../text.ts";
 import { matchPage, matchUrl, type Method } from "./ats.ts";
 
@@ -189,21 +189,7 @@ export async function findDoors({ pages, method, allowed, open, skip, budget = D
 
 // ---- Jobs from a door ----
 
-const ARABIC = /[؀-ۿ]/;
-const MARKS: Record<Exclude<Program, "jobs">, { en: string; ar: string }> = {
-  internship: { en: "Internship", ar: "تدريب" },
-  graduate: { en: "Graduate Program", ar: "برنامج الخريجين" },
-  tamheer: { en: "Tamheer", ar: "تمهير" },
-};
-
-// A job read from an internship, graduate or Tamheer door, titled so the app knows what it is: the Programs filter and the
-// person's yes or no for that kind of programme read the title. A title that already says it is left as it is.
-export function programTitle(title: string, program: Program): string {
-  if (program === "jobs") return title;
-  const kind = programOf(title)?.kind;
-  if (program === "graduate" && kind) return title;
-  if (program === "tamheer" && kind === "tamheer") return title;
-  if (program === "internship" && (kind || /\binterns?(?:hip)?s?\b|\bco-?op\b|تدريب|متدرب/i.test(title))) return title;
-  const mark = MARKS[program];
-  return `${title} (${ARABIC.test(title) ? mark.ar : mark.en})`;
-}
+// A job read from an internship, graduate or Tamheer door carries that door as data (the job's `door`), never as words
+// added to its title: the title stays as the company wrote it, so the same job read from LinkedIn still matches it.
+// A door for the company's own jobs sets nothing.
+export const doorOf = (program: Program): DoorKind | null => (program === "jobs" ? null : program);

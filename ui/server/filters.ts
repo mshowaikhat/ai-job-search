@@ -12,7 +12,8 @@
 // Location: a remote job ignores places. Any other job must name an allowed place (text.ts placeFit): a city, a
 // region holding one, or, labelled, only a region or only the country around an allowed place.
 //
-// Employment type: the source's type, else the title's ("Intern" is an internship, "Co-op" a co-op).
+// Employment type: the source's type, else the title's ("Intern" is an internship, "Co-op" a co-op), else the door the job
+// was read from (an internship door's jobs are internships).
 //
 // A filter the user left empty passes every job with no label. An active
 // filter that cannot judge a job (no salary, location or type stated) passes
@@ -23,7 +24,7 @@ import type { Period, Preferences } from "./prefs.ts";
 import { containsPhrase, containsTerm, placeFit, workModeOf } from "./text.ts";
 
 export type FilterJob = Pick<Job, "title" | "location" | "salaryMin" | "salaryMax" | "salaryCurrency"> &
-  Partial<Pick<Job, "salaryPeriod" | "employmentType" | "remote" | "description">>;
+  Partial<Pick<Job, "salaryPeriod" | "employmentType" | "remote" | "description" | "door">>;
 
 export type Label =
   | "salary_not_stated" | "salary_not_comparable" | "location_not_stated" | "location_not_specific" | "employment_type_not_stated"
@@ -67,9 +68,11 @@ const INTERNSHIP = ["intern", "internship", "summer internship", "trainee", "Ù…Ø
 const INTERNSHIP_LINE = /^[ \t]*job type[ \t]*:[ \t]*internship[ \t]*$/im;
 
 // The source's employment type, else the one the title states, else the one the posting's own line states.
-export function employmentTypeOf(job: Pick<FilterJob, "title" | "employmentType" | "description">): EmploymentType | null {
+export function employmentTypeOf(job: Pick<FilterJob, "title" | "employmentType" | "description" | "door">): EmploymentType | null {
   if (job.employmentType) return job.employmentType;
   if (COOP.some((w) => containsPhrase(job.title, w))) return "coop";
+  // A job from a company's internship door (discover/doors.ts) is an internship, whatever its title says.
+  if (job.door === "internship") return "internship";
   if (INTERNSHIP.some((w) => containsPhrase(job.title, w)) || (job.description && INTERNSHIP_LINE.test(job.description))) return "internship";
   return null;
 }

@@ -9,7 +9,7 @@ import { SKIP_REASONS, type SkipReason } from "./db/index.ts";
 import { employmentTypeOf } from "./filters.ts";
 import { batchRunnerFor, type ScoringChoice } from "./scoring/runtimes.ts";
 import { answerObject, Stop, type BatchRunner, type Usage } from "./scoring/score.ts";
-import { roleKinds } from "./relevance.ts";
+import { roleKinds, type DoorKind } from "./relevance.ts";
 import { containsPhrase, places, tokens } from "./text.ts";
 
 export const RULE_STATES = ["proposed", "approved", "rejected"] as const;
@@ -46,14 +46,14 @@ export interface Rule {
 }
 
 // What a rule is matched against.
-export type Matchable = { title: string; company: string | null; location: string | null; employmentType?: EmploymentType | null };
+export type Matchable = { title: string; company: string | null; location: string | null; employmentType?: EmploymentType | null; door?: DoorKind | null };
 
 const samePlace = (value: string, term: string) => {
   const named = places(term);
   return named.size > 0 && [...places(value)].some((p) => named.has(p));
 };
 function holds(field: MatchField, job: Matchable, term: string): boolean {
-  if (field === "type") return employmentTypeOf({ title: job.title, employmentType: job.employmentType ?? null }) === term;
+  if (field === "type") return employmentTypeOf({ title: job.title, employmentType: job.employmentType ?? null, door: job.door ?? null }) === term;
   const value = job[field] ?? "";
   return containsPhrase(value, term) || (field === "location" && samePlace(value, term));
 }

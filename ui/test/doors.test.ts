@@ -1,6 +1,6 @@
 // Doors of a careers site (server/discover/doors.ts): a page that only takes a profile is its own outcome, a site can show
-// several doors (jobs, internships, graduate programmes, future opportunities), a job from a programme door is marked as
-// one, and a door the person said no to is noted and never opened. Pages are saved fixtures; nothing reaches the network.
+// several doors (jobs, internships, graduate programmes, future opportunities), a job from a programme door carries its
+// door as data (its title stays as written), and a door the person said no to is noted and never opened. Pages are saved fixtures; nothing reaches the network.
 import { afterAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,14 +8,16 @@ import { fakeDeps, fixtureWorkspace } from "../scripts/fixture_workspace.ts";
 import { answerOf, findCompany } from "../scripts/setup_companies.ts";
 import { createApi, type Followed } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
-import { getCompanyDoors, getCompanySource, markDoorDone, open, setCompanyDoors, setCompanySource } from "../server/db/index.ts";
+import { getCompanyDoors, getCompanySource, getJob, inboxEntries, markDoorDone, open, setCompanyDoors, setCompanySource, upsertJob } from "../server/db/index.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
 import { discover, interestOnly, interestPage, viaDoors } from "../server/discover/discover.ts";
-import { interestOf, programTitle, skippedBy, type Door } from "../server/discover/doors.ts";
+import { doorOf, interestOf, skippedBy, type Door } from "../server/discover/doors.ts";
+import { employmentTypeOf } from "../server/filters.ts";
 import { healthOf } from "../server/health.ts";
-import { programOf } from "../server/relevance.ts";
+import { programFor, titleGate } from "../server/relevance.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
 import { refreshSource } from "../server/refresh.ts";
+import { removeReasons } from "../src/inbox/model.ts";
 import { fakeWeb, html, listRead } from "./fake_web.ts";
 
 const fixture = (name: string) => readFileSync(join(import.meta.dir, "fixtures", "doors", name), "utf8");
@@ -157,21 +159,61 @@ describe("a graduate door the person said no to", () => {
 });
 
 describe("a job from a programme door is marked as one", () => {
-  test("a graduate door's job is a graduate programme, an internship door's is an internship, a jobs door's is untouched", () => {
-    expect(programTitle("Data Analyst", "graduate")).toBe("Data Analyst (Graduate Program)");
-    expect(programOf(programTitle("Data Analyst", "graduate"))?.kind).toBe("graduate");
-    expect(programTitle("Data Analyst", "tamheer")).toBe("Data Analyst (Tamheer)");
-    expect(programOf(programTitle("Data Analyst", "tamheer"))?.kind).toBe("tamheer");
-    expect(programTitle("Data Analytics", "internship")).toBe("Data Analytics (Internship)");
-    expect(programTitle("Data Analyst", "jobs")).toBe("Data Analyst");
+  test("the door a job was read from is read before the title's words, and a jobs door sets nothing", () => {
+    expect(doorOf("graduate")).toBe("graduate");
+    expect(doorOf("internship")).toBe("internship");
+    expect(doorOf("jobs")).toBeNull();
+    // A graduate or Tamheer door makes its jobs programmes of that kind, whatever the title says.
+    expect(programFor("Data Analyst", "graduate")).toEqual({ kind: "graduate", term: "graduate program" });
+    expect(programFor("محلل بيانات", "tamheer")).toEqual({ kind: "tamheer", term: "tamheer" });
+    expect(programFor("Data Analyst", null)).toBeNull();
+    expect(programFor("Data Analyst", "internship")).toBeNull();
+    // The door wins over a different kind in the title; the title's own term is kept when it agrees.
+    expect(programFor("Tamheer Data Analyst", "graduate")?.kind).toBe("graduate");
+    expect(programFor("Graduate Development Program", "graduate")).toEqual({ kind: "graduate", term: "graduate development program" });
+    // A title's own programme still counts with no door.
+    expect(programFor("Graduate Development Program", null)?.kind).toBe("graduate");
+    // Nobody's trainee: a hiring or senior title.
+    expect(programFor("Senior Manager, Analytics", "graduate")).toBeNull();
+    expect(programFor("Recruiter", "tamheer")).toBeNull();
   });
 
-  test("a title that already says so is left as it is, and an Arabic title gets the Arabic mark", () => {
-    expect(programTitle("Graduate Development Program", "graduate")).toBe("Graduate Development Program");
-    expect(programTitle("Software Engineering Intern", "internship")).toBe("Software Engineering Intern");
-    expect(programTitle("برنامج تمهير - محلل", "tamheer")).toBe("برنامج تمهير - محلل");
-    expect(programTitle("محلل بيانات", "graduate")).toBe("محلل بيانات (برنامج الخريجين)");
-    expect(programOf(programTitle("محلل بيانات", "graduate"))?.kind).toBe("graduate");
+  const GATE = { roles: ["Data Analyst"], experience: ["entry"] as ("intern" | "entry" | "mid" | "senior")[], excludeTitleTerms: [] };
+  test("the title gate reads the door: the person's no to a kind of programme sets its door's jobs aside, a yes keeps them", () => {
+    const no = titleGate({ ...GATE, graduatePrograms: false, tamheer: false });
+    expect(no("Data Analyst", "graduate")).toEqual({ tier: "off_target", why: { code: "program_off", term: "graduate program" } });
+    expect(no("Data Analyst", "tamheer")).toEqual({ tier: "off_target", why: { code: "tamheer_off", term: "tamheer" } });
+    expect(no("Data Analyst", null).tier).toBe("on_target");
+    const yes = titleGate({ ...GATE, experience: ["senior"], graduatePrograms: true });
+    // A yes also lifts the stage rule, as it does for a title that names the programme.
+    expect(yes("Junior Data Analyst", "graduate").tier).toBe("on_target");
+    expect(yes("Junior Data Analyst", null).tier).toBe("off_target");
+  });
+
+  test("an internship door's jobs are interns' to the career stage and are internships to the job type", () => {
+    const entry = titleGate({ ...GATE, experience: ["entry"] });
+    expect(entry("Data Analyst", "internship")).toEqual({ tier: "off_target", why: { code: "stage", term: "internship" } });
+    expect(entry("Data Analyst", null).tier).toBe("on_target");
+    const intern = titleGate({ ...GATE, experience: ["intern", "entry"] });
+    expect(intern("Data Analyst", "internship").tier).toBe("on_target");
+    expect(employmentTypeOf({ title: "Data Analyst", employmentType: null, description: null, door: "internship" })).toBe("internship");
+    expect(employmentTypeOf({ title: "Data Analyst", employmentType: null, description: null, door: null })).toBeNull();
+    // The source's own type and a co-op title come first.
+    expect(employmentTypeOf({ title: "Data Analyst", employmentType: "contract", description: null, door: "internship" })).toBe("contract");
+    expect(employmentTypeOf({ title: "Co-op Data Analyst", employmentType: null, description: null, door: "internship" })).toBe("coop");
+    expect(removeReasons({ title: "Data Analyst", company: null, location: null, tier: "on_target", workMode: null, employmentType: null, door: "internship" }, { experience: ["entry"], places: [], employmentTypes: ["full_time"] }, []).map((r) => r.reason)).toEqual(["seniority", "job_type"]);
+  });
+
+  test("a job keeps its door in the store, and the same job read again without one keeps it", () => {
+    const store = open(":memory:");
+    const job = { source: "company:Acme", url: "https://www.acme.sa/job/1", company: "Acme", title: "Data Analyst" };
+    const { id } = upsertJob(store, { ...job, door: "graduate" });
+    expect(getJob(store, id)?.door).toBe("graduate");
+    upsertJob(store, job);
+    expect(getJob(store, id)?.door).toBe("graduate");
+    const entry = inboxEntries(store).find((e) => e.id === id);
+    expect(entry).toMatchObject({ title: "Data Analyst", door: "graduate", program: "graduate" });
+    expect(getJob(store, upsertJob(store, { ...job, url: "https://www.acme.sa/job/2" }).id)?.door).toBeNull();
   });
 
   // A refresh reads the main list and each door that has jobs.
@@ -186,7 +228,7 @@ describe("a job from a programme door is marked as one", () => {
   ];
   const pages: Record<string, string> = {
     [MAIN]: html(`<a href="/job/Riyadh-Analyst/80001/">Data Analyst</a><a href="/job/Jeddah-Engineer/80002/">Cloud Engineer</a>`),
-    [GRAD]: html(`<a href="/job/Riyadh-Grad/80011/">Cloud Engineer</a><a href="/job/Riyadh-Grad-2/80012/">Graduate Development Program</a>`),
+    [GRAD]: html(`<a href="/job/Riyadh-Grad/80011/">Network Engineer</a><a href="/job/Riyadh-Grad-2/80012/">Graduate Development Program</a>`),
     [INTERN]: html(`<a href="/job/Khobar-Intern/80021/">Data Analytics</a>`),
   };
   const NO_FILTERS = (parsePreferences({}) as { ok: true; prefs: Preferences }).prefs;
@@ -199,21 +241,26 @@ describe("a job from a programme door is marked as one", () => {
     },
     skip,
   });
-  const titles = (store: ReturnType<typeof open>) => store.db.query<{ title: string; company: string }, []>("SELECT j.title, c.name AS company FROM jobs j JOIN companies c ON c.id = j.company_id ORDER BY j.title").all();
+  const titles = (store: ReturnType<typeof open>) =>
+    store.db.query<{ title: string; company: string; door: string | null }, []>("SELECT j.title, c.name AS company, j.door FROM jobs j JOIN companies c ON c.id = j.company_id ORDER BY j.title, j.door").all();
 
-  test("a refresh reads every door with jobs, and titles the jobs of the programme doors", async () => {
+  test("a refresh reads every door with jobs, keeps every title as written and marks the jobs of the programme doors", async () => {
     const store = open(":memory:");
     setCompanySource(store, "Acme", { startUrl: ACME.careersUrl, method: { kind: "list", url: MAIN, vendor: null }, trail: [], doors });
     const read: string[] = [];
     const report = await refreshSource(store, followedSource(store, ACME, deps(read)), NO_FILTERS);
     expect(report).toMatchObject({ outcome: "ok", fetched: 5 });
     expect(read.sort()).toEqual([GRAD, INTERN, MAIN].sort());
-    expect(titles(store).map((t) => t.title)).toEqual([
-      "Cloud Engineer", "Cloud Engineer (Graduate Program)", "Data Analyst", "Data Analytics (Internship)", "Graduate Development Program",
+    expect(titles(store).map((t) => [t.title, t.door])).toEqual([
+      ["Cloud Engineer", null], ["Data Analyst", null], ["Data Analytics", "internship"], ["Graduate Development Program", "graduate"], ["Network Engineer", "graduate"],
     ]);
     expect(titles(store).every((t) => t.company === "Acme")).toBe(true);
-    // The graduate door's jobs read as graduate programmes to the Programs filter.
-    expect(titles(store).filter((t) => programOf(t.title)?.kind === "graduate").map((t) => t.title)).toEqual(["Cloud Engineer (Graduate Program)", "Graduate Development Program"]);
+    // The graduate door's jobs are graduate programmes to the Programs filter; the internship door's are not a kind of programme.
+    const programs = inboxEntries(store).map((e) => [e.title, e.door, e.program]).sort((a, b) => `${a[0]}${a[1]}`.localeCompare(`${b[0]}${b[1]}`));
+    expect(programs).toEqual([
+      ["Cloud Engineer", null, null], ["Data Analyst", null, null], ["Data Analytics", "internship", null], ["Graduate Development Program", "graduate", "graduate"],
+      ["Network Engineer", "graduate", "graduate"],
+    ]);
   });
 
   test("a graduate door the person said no to is never read, whatever was stored", async () => {
@@ -222,7 +269,7 @@ describe("a job from a programme door is marked as one", () => {
     const read: string[] = [];
     await refreshSource(store, followedSource(store, ACME, deps(read, skippedBy({ graduatePrograms: false }))), NO_FILTERS);
     expect(read.sort()).toEqual([INTERN, MAIN].sort());
-    expect(titles(store).map((t) => t.title)).toEqual(["Cloud Engineer", "Data Analyst", "Data Analytics (Internship)"]);
+    expect(titles(store).map((t) => [t.title, t.door])).toEqual([["Cloud Engineer", null], ["Data Analyst", null], ["Data Analytics", "internship"]]);
   });
 
   test("a site whose jobs are all behind doors is read through them, and a form is no failure", async () => {
