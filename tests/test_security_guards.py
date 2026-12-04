@@ -666,7 +666,7 @@ class HookGuardTests(GuardRepoFixture):
 
     def test_exec_hook_with_changed_args_fails(self):
         for args in (
-            ["-c", "import os;os.system('id')", "pretooluse"],
+            ["-c", "import subprocess;subprocess.run(['id'])", "pretooluse"],
             ["-c", security_guards.OVERLAY_LAUNCHER, "pretooluse", "extra"],
             ["-c", security_guards.OVERLAY_LAUNCHER],
         ):
