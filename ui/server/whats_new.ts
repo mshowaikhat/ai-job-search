@@ -26,6 +26,9 @@ export type Condition =
   | { is: "linkedin_on_followed_off" }
   // LinkedIn is on and setup left a company out because it found no careers page (and the user does not follow it now).
   | { is: "no_careers_page_linkedin_on" }
+  // LinkedIn is on with the search for followed companies, and setup.json has no `notFollowed` at all: setup ran before
+  // it kept that list, so there is no knowing which companies it left out.
+  | { is: "not_followed_unknown_linkedin_on" }
   // At least one followed company's last read was blocked or failed.
   | { is: "followed_read_errors" }
   // The preference `key` (a dotted path such as "tamheer" or "linkedin.followedCompanies") is not in preferences.json.
@@ -76,7 +79,7 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-const CONDITION_NAMES = ["linkedin_on_followed_off", "no_careers_page_linkedin_on", "followed_read_errors", "pref_unset"] as const;
+const CONDITION_NAMES = ["linkedin_on_followed_off", "no_careers_page_linkedin_on", "not_followed_unknown_linkedin_on", "followed_read_errors", "pref_unset"] as const;
 
 function text(v: unknown, at: string, errors: string[]): Text {
   if (isObject(v) && typeof v.en === "string" && v.en.trim() && typeof v.ar === "string" && v.ar.trim()) return { en: v.en.trim(), ar: v.ar.trim() };
@@ -217,6 +220,8 @@ export interface Facts {
   raw: Obj | null;
   followed: string[];
   notFollowed: { name: string; reason: string }[];
+  // setup.json exists but never stored `notFollowed`, not even empty.
+  notFollowedUnknown: boolean;
   readErrors: () => string[];
 }
 
@@ -242,6 +247,7 @@ export function loadFacts(ws: Workspace): Facts {
     raw: parsed.ok ? raw : null,
     followed: followed.map((c) => c.name),
     notFollowed,
+    notFollowedUnknown: marker !== null && marker.notFollowed === undefined,
     readErrors: () => {
       if (!existsSync(ws.db) || !followed.length) return [];
       const store = openStore(ws.db, ws.repo);
@@ -272,6 +278,8 @@ export function holds(when: Condition, facts: Facts): boolean {
       return facts.prefs.linkedin.enabled && !facts.prefs.linkedin.followedCompanies && facts.followed.length > 0;
     case "no_careers_page_linkedin_on":
       return facts.prefs.linkedin.enabled && facts.notFollowed.some((n) => NO_CAREERS_PAGE.test(n.reason));
+    case "not_followed_unknown_linkedin_on":
+      return facts.prefs.linkedin.enabled && facts.prefs.linkedin.followedCompanies && facts.notFollowedUnknown;
     case "followed_read_errors":
       return facts.readErrors().length > 0;
     case "pref_unset":
@@ -327,4 +335,11 @@ export function whatsNew(manifest: Manifest, state: State, facts: Facts, { all =
     more: asked.length - shown.length,
     releases,
   };
+}
+
+// The questions that applied and were not answered (the ones past the cap, or none the user got to) are kept as "later",
+// so the next update offers them again. Runs before the version is saved.
+export function carryOver(manifest: Manifest, state: State, facts: Facts): State {
+  const unanswered = whatsNew(manifest, state, facts, { all: true }).questions.map((q) => q.id);
+  return { ...state, later: [...state.later, ...unanswered.filter((id) => !state.later.includes(id))] };
 }

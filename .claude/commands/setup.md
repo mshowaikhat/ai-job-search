@@ -896,7 +896,7 @@ When every question is answered, run:
 
 It refuses while a question is open and names it: ask that question, then run it again. Once it says "Setup is complete", it starts the app and opens the Inbox in the user's language. If it prints "Could not do everything", say what failed in plain words and do not say the app is open unless an `App: opened` line says so.
 
-When it says "Setup is complete", run `./ui/scripts/bunrun.cmd scripts/whats_new.ts --seen current`, so a fresh install is never asked about older features.
+When it says "Setup is complete", run `./ui/scripts/bunrun.cmd scripts/whats_new.ts --seen current --fresh`, so a fresh install is never asked about older features.
 
 Then check what `/apply` needs and setup cannot install:
 

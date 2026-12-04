@@ -509,7 +509,7 @@ export async function apply(repo: string, given: Answers, { finish = false, open
     answered,
     ...((answers.language ?? before.language) && { language: answers.language ?? before.language }),
     ...(Object.keys(pending).length && { pending }),
-    ...(notFollowed?.length && { notFollowed }),
+    ...(notFollowed && { notFollowed }),
     ...((before.completedAt || (finish && !missing.length && !problems.length)) && { completedAt: before.completedAt ?? new Date().toISOString() }),
   };
   writeIfChanged(path, json(marker));
