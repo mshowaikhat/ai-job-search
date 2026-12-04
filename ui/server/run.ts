@@ -247,8 +247,9 @@ function companies(path: string, list: CompanyList): Company[] {
 }
 
 async function readBoards(cli: string, seed: readonly Company[], root: string, timeout: number, checkedAt: string, warn: (line: string) => void): Promise<Candidate[]> {
+  // Every seed company has a careers link: parseCompanies refuses linkedin_only in the seed.
   const results = await Promise.all(
-    seed.map((c) => runSearch("ats-search", cli, ["-q", "", "--company", c.careersUrl, "--location", "any"], root, timeout)),
+    seed.map((c) => runSearch("ats-search", cli, ["-q", "", "--company", c.careersUrl!, "--location", "any"], root, timeout)),
   );
   const boards: Candidate[] = [];
   results.forEach((result, i) => {

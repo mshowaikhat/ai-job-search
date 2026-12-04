@@ -11,6 +11,7 @@ import {
 } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import { nameFromLink, type Method } from "../server/discover/ats.ts";
+import type { Discovery } from "../server/discover/discover.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
 import type { Outcome } from "../server/fetch/ladder.ts";
 import { finishScoreRun, getCompanySource, getJob, open, saveScores, scoringQueue, setFilterResult, startScoreRun, unscoredJobs, upsertJob } from "../server/db/index.ts";
@@ -244,6 +245,76 @@ test("a name discovery cannot place ends the task as not found, and nothing is w
   expect(task).toMatchObject({ kind: "follow", subject: "Nowhere Ltd", finished: { ok: false, code: "not_found" } });
   expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toEqual([FIXTURE_COMPANY]);
   expect((await runTask(app, { kind: "follow" })).status).toBe(400);
+});
+
+// An app over a workspace whose discovery finds `found` (nothing, by default) and never runs for a link.
+function lostApp(ws: Workspace, found: Discovery = { method: { kind: "none" }, trail: [] }) {
+  const api = createApi(ws, { ...fakeDeps(), discover: async () => found });
+  cleanups.push(() => api.close());
+  return createApp({ api: api.routes });
+}
+
+test("a name with no careers page is refused with the way to follow it on LinkedIn when LinkedIn is on, and plainly when it is not", async () => {
+  const on = setup({ linkedin: true });
+  const found = await runTask(lostApp(on.ws), { kind: "follow", query: "Barq" });
+  expect(found.task?.finished).toMatchObject({ ok: false, code: "not_found_linkedin" });
+  expect(JSON.parse(readFileSync(on.ws.companies, "utf8"))).toEqual([FIXTURE_COMPANY]);
+
+  // A page that wants a person to pass a check exists: that is no case for LinkedIn.
+  const captcha = await runTask(lostApp(on.ws, { method: { kind: "none" }, trail: [], captcha: "https://barq.example/careers" }), { kind: "follow", query: "Barq" });
+  expect(captcha.task?.finished).toMatchObject({ ok: false, code: "not_found" });
+
+  const off = setup();
+  expect((await runTask(lostApp(off.ws), { kind: "follow", query: "Barq" })).task?.finished).toMatchObject({ ok: false, code: "not_found" });
+  addPrefs(on.ws, { linkedin: { enabled: true, followedCompanies: false } });
+  expect((await runTask(lostApp(on.ws), { kind: "follow", query: "Thmanyah" })).task?.finished).toMatchObject({ ok: false, code: "not_found" });
+});
+
+test("a company is followed on LinkedIn alone by name, with no careers discovery, once LinkedIn is on", async () => {
+  const { ws } = setup({ linkedin: true });
+  const api = createApi(ws, { ...fakeDeps(), discover: async () => { throw new Error("discovery must not run for a company with no careers page"); } });
+  cleanups.push(() => api.close());
+  const app = createApp({ api: api.routes });
+
+  const first = await runTask(app, { kind: "follow", query: " Barq ", linkedinOnly: true });
+  expect(first.task?.subject).toBe("Barq");
+  expect(resultOf(first.task, "follow").result).toEqual({ name: "Barq", careersUrl: null, added: true, found: "none", doubt: null });
+  expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toEqual([FIXTURE_COMPANY, { name: "Barq", linkedin_only: true }]);
+
+  const list = (await (await app.request("/api/companies")).json()) as Followed[];
+  expect(list.find((c) => c.name === "Barq")).toMatchObject({ careersUrl: null, source: { why: "no_list", linkedin: true }, health: { state: "unchecked" } });
+
+  const again = await runTask(app, { kind: "follow", query: "barq", linkedinOnly: true });
+  expect(resultOf(again.task, "follow").result.added).toBe(false);
+  expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toHaveLength(2);
+});
+
+test("following on LinkedIn alone is refused while LinkedIn, or its search of followed companies, is off, and a link is never sent that way", async () => {
+  const { ws, app } = setup();
+  const off = await runTask(app, { kind: "follow", query: "Barq", linkedinOnly: true });
+  expect([off.status, off.refused?.code]).toEqual([409, "bad_request"]);
+  addPrefs(ws, { linkedin: { enabled: true, followedCompanies: false } });
+  expect((await runTask(app, { kind: "follow", query: "Barq", linkedinOnly: true })).status).toBe(409);
+  addPrefs(ws, { linkedin: { enabled: true } });
+  expect((await runTask(app, { kind: "follow", query: "https://barq.example/jobs", linkedinOnly: true })).status).toBe(400);
+  expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toEqual([FIXTURE_COMPANY]);
+});
+
+test("a company with no careers page shows as not read while LinkedIn is off, has nothing to allow against robots.txt, and takes a careers link later", async () => {
+  const { ws, app, json } = setup({ linkedin: true, followed: [FIXTURE_COMPANY, { name: "Barq", linkedin_only: true }] });
+  const barq = async () => (await json<Followed[]>("/companies")).body.find((c) => c.name === "Barq")!;
+  expect(await barq()).toMatchObject({ careersUrl: null, source: { why: "no_list", linkedin: true } });
+
+  addPrefs(ws, { linkedin: { enabled: false } });
+  expect(await barq()).toMatchObject({ careersUrl: null, health: { state: "needs_look", reason: "linkedin_off" }, source: { why: "no_list", linkedin: false } });
+  const robots = await json<{ code: string }>("/companies/Barq/robots", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ allow: true }) });
+  expect([robots.status, robots.body.code]).toEqual([400, "bad_request"]);
+
+  // Adding the page makes it the first source again: the entry holds the link and no longer says LinkedIn alone.
+  const { task } = await runTask(app, { kind: "relink", name: "Barq", careersUrl: "https://barq.example/jobs" });
+  expect(resultOf(task, "relink").result).toMatchObject({ name: "Barq", careersUrl: "https://barq.example/jobs" });
+  expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toEqual([FIXTURE_COMPANY, { name: "Barq", careers_url: "https://barq.example/jobs" }]);
+  expect(await barq()).toMatchObject({ careersUrl: "https://barq.example/jobs", health: expect.not.objectContaining({ reason: "linkedin_off" }) });
 });
 
 test("suggestions come back without the English evidence line", async () => {

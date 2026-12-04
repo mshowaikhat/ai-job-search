@@ -17,7 +17,7 @@ export function Relink({ company, onClose, onSave }: { company: Followed | null;
   useEffect(() => {
     if (!company) return;
     setShown(company);
-    setText(company.careersUrl);
+    setText(company.careersUrl ?? "");
     setError(null);
   }, [company]);
 
@@ -45,7 +45,7 @@ export function Relink({ company, onClose, onSave }: { company: Followed | null;
           void save();
         }}
       >
-        <Field label={t("companies.relink.label")} htmlFor="co-relink-url" hint={t("companies.relink.hint")} error={error ?? undefined}>
+        <Field label={t("companies.relink.label")} htmlFor="co-relink-url" hint={t(shown?.careersUrl === null ? "companies.relink.hintLinkedin" : "companies.relink.hint")} error={error ?? undefined}>
           <input
             id="co-relink-url"
             className="input"

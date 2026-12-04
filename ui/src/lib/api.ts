@@ -372,7 +372,7 @@ export function connectLive(client: QueryClient): () => void {
       if (e.task.kind === "follow" && e.task.finished?.ok) {
         // The company just followed leaves the suggestions at once, ahead of the server's own list.
         const { name, careersUrl } = e.task.finished.result;
-        client.setQueryData<SuggestionsFound | null>(SUGGESTIONS_KEY, (found) => found && { ...found, suggestions: found.suggestions.filter((s) => s.name !== name && s.careersUrl !== careersUrl) });
+        client.setQueryData<SuggestionsFound | null>(SUGGESTIONS_KEY, (found) => found && { ...found, suggestions: found.suggestions.filter((s) => s.name !== name && (careersUrl === null || s.careersUrl !== careersUrl)) });
       }
       if ((e.task.kind === "follow" || e.task.kind === "relink") && e.task.finished) {
         void client.invalidateQueries({ queryKey: COMPANIES_KEY });

@@ -40,8 +40,9 @@ export type Found = (
 export function known(name: string, lists: { label: string; companies: Company[] }[]): Found | null {
   const key = nameKey(name);
   for (const { label, companies } of lists) {
-    const c = companies.find((c) => [c.name, ...c.aliases].some((n) => nameKey(n) === key));
-    if (c) return { name: c.name, careersUrl: c.careersUrl, how: label };
+    // A company followed on LinkedIn alone has no careers link to offer, so it is searched for like any other name.
+    const c = companies.find((c) => c.careersUrl !== null && [c.name, ...c.aliases].some((n) => nameKey(n) === key));
+    if (c?.careersUrl) return { name: c.name, careersUrl: c.careersUrl, how: label };
   }
   return null;
 }

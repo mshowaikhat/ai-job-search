@@ -88,7 +88,30 @@ function joinLists(lists: readonly string[], results: readonly SourceResult[]): 
 // What an ats-search reader's read says about how it was read: no page, no rung.
 const readerHow = (vendor: string): ReadHow => ({ reader: vendor, start: "plain", remembered: false, steps: [] });
 
+// A company with no careers page is followed on LinkedIn alone: no discovery, no careers read. Its jobs are its LinkedIn
+// jobs in the person's places, found by its name. Without LinkedIn (off in Settings, or not installed) it is not read,
+// and the run says so, so the Companies row can say what to do.
+export const LINKEDIN_ONLY_OFF = "has no careers page and is read on LinkedIn only; LinkedIn is off or not installed";
+
+function linkedinOnlySource(company: Pick<Company, "name">, deps: CompanyDeps): Source {
+  const how: ReadHow = { start: "plain", remembered: false, steps: [] };
+  return {
+    name: sourceName(company.name),
+    async run(window) {
+      if (!deps.readLinkedIn) return { kind: "error", message: `${company.name} ${LINKEDIN_ONLY_OFF}`, how };
+      const result = await deps.readLinkedIn(company.name, window).catch((err): SourceResult => ({ kind: "error", message: err instanceof Error ? err.message : String(err) }));
+      if (result.kind === "error") return { ...result, how };
+      // LinkedIn listing nothing for the company is a list with nothing on it, not a source gone wrong.
+      return { ...result, how: result.postings.length === 0 ? { ...how, empty: true } : how };
+    },
+  };
+}
+
 export function followedSource(store: Store, company: Pick<Company, "name" | "careersUrl" | "robotsOverride">, deps: CompanyDeps): Source {
+  return company.careersUrl === null ? linkedinOnlySource(company, deps) : pageSource(store, { ...company, careersUrl: company.careersUrl }, deps);
+}
+
+function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverride"> & { careersUrl: string }, deps: CompanyDeps): Source {
   const name = sourceName(company.name);
   // Discovery runs at most once per refresh of this company.
   let discovered = false;

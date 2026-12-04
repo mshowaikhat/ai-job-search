@@ -128,8 +128,8 @@ describe("the known-company list", () => {
     const keys = companies.flatMap((c) => [c.name, ...c.aliases].map(nameKey));
     expect(keys.filter((k, i) => keys.indexOf(k) !== i)).toEqual([]);
     for (const c of companies) {
-      expect(c.careersUrl.startsWith("https://")).toBe(true);
-      expect(isVendorMarketing(c.careersUrl)).toBe(false);
+      expect(c.careersUrl?.startsWith("https://")).toBe(true);
+      expect(isVendorMarketing(c.careersUrl!)).toBe(false);
     }
   });
 

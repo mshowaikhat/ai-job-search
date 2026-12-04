@@ -26,6 +26,7 @@ import { followCompany, loadCompanies } from "../server/companies.ts";
 import { getCompanySource, open as openStore, setCompanySource } from "../server/db/index.ts";
 import { nameDoubt, type Discovery } from "../server/discover/discover.ts";
 import { parsePreferences, PERIODS, type Period } from "../server/prefs.ts";
+import { linkedinFor } from "../server/source_choice.ts";
 import { BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, WORK_MODES } from "../server/choices.ts";
 import { markerPath, readMarker, type SetupMarker } from "../server/setup_marker.ts";
 import { canonicalPlace } from "../server/text.ts";
@@ -44,9 +45,11 @@ export type Schedule = { cadence: string; time: string; notify: boolean };
 // `named` is every company the user named; each follow or notFollowed entry may say which of those names it answers
 // (`named`) when its own name differs, as "Saudi Telecom" is followed as stc.
 // `found` is what setup_companies.ts's discovery found for a company it searched for, kept as it printed it.
+// A company with no careers page, which the user chose to follow on LinkedIn alone, is `{ name, linkedinOnly: true }`:
+// it has no link, and it needs LinkedIn on with the search of followed companies.
 export type Companies = {
   named: string[];
-  follow: { name: string; careersUrl: string; named?: string; found?: Discovery }[];
+  follow: ({ name: string; careersUrl: string; named?: string; found?: Discovery } | { name: string; linkedinOnly: true; named?: string })[];
   notFollowed: { name: string; reason: string; named?: string }[];
 };
 export type Answers = Partial<{
@@ -151,9 +154,10 @@ const CHECKS: Record<QuestionId, [(v: unknown) => boolean, string]> = {
   linkedin: [(v) => isObject(v) && typeof v.enabled === "boolean" && (v.followedCompanies === undefined || typeof v.followedCompanies === "boolean")
     && (v.locations === undefined || strings(v.locations)), '{ "enabled": true, "followedCompanies": true, "locations": ["Riyadh, Saudi Arabia"] }'],
   companies: [(v) => isObject(v) && Array.isArray(v.named) && v.named.every((s) => typeof s === "string")
-    && Array.isArray(v.follow) && v.follow.every((c) => isObject(c) && typeof c.name === "string" && typeof c.careersUrl === "string" && (c.found === undefined || isDiscovery(c.found)))
+    && Array.isArray(v.follow) && v.follow.every((c) => isObject(c) && typeof c.name === "string"
+      && (c.linkedinOnly === true ? c.careersUrl === undefined && c.found === undefined : typeof c.careersUrl === "string" && c.linkedinOnly === undefined && (c.found === undefined || isDiscovery(c.found))))
     && Array.isArray(v.notFollowed) && v.notFollowed.every((c) => isObject(c) && typeof c.name === "string" && typeof c.reason === "string"),
-    '{ "named": [...], "follow": [{ "name", "careersUrl" }], "notFollowed": [{ "name", "reason" }] }'],
+    '{ "named": [...], "follow": [{ "name", "careersUrl" } or { "name", "linkedinOnly": true }], "notFollowed": [{ "name", "reason" }] }'],
   scoring: [(v) => v === null || (isObject(v) && typeof v.runtime === "string" && typeof v.model === "string"),
     '{ "runtime": "claude", "model": "<as listed>", "effort": "<level>" | null }, or null for decide later'],
   scheduledScoring: [(v) => isObject(v) && typeof v.auto === "boolean" && (v.perCheck === undefined || Number.isInteger(v.perCheck)),
@@ -360,13 +364,28 @@ export async function apply(repo: string, given: Answers, { finish = false, open
   if (answers.companies) {
     const { follow, notFollowed } = answers.companies;
     const added: string[] = [];
+    const addedOnLinkedIn: string[] = [];
     const already: string[] = [];
+    // A company with no careers page is read on LinkedIn alone, so it is followed only when the preferences these
+    // answers leave have LinkedIn on with the search of followed companies.
+    const settings = parsePreferences(prefs.raw);
+    const linkedinOn = settings.ok && linkedinFor(settings.prefs.linkedin);
     // What discovery found is stored as the app's own follow stores it, so the first check reads the company the way
     // it was found and a doubt about whose site it is shows on the Companies screen. A link the user gave instead of
     // the one found has nothing found to store.
-    const store = follow.some((c) => c.found) ? openStore(ws.db, repo) : null;
+    const store = follow.some((c) => "found" in c && c.found) ? openStore(ws.db, repo) : null;
     try {
       for (const c of follow) {
+        if ("linkedinOnly" in c) {
+          if (!linkedinOn) {
+            problems.push(`${c.name} was not followed: with no careers page it can only be followed on LinkedIn, and LinkedIn is not on with the search of followed companies. Turn that on (/setup --section linkedin), or give a careers link, or skip ${c.name}.`);
+            continue;
+          }
+          const r = followCompany(ws.companies, { name: c.name, careersUrl: null });
+          if (!r.ok) problems.push(`could not follow ${c.name}: ${r.errors.join("; ")}`);
+          else (r.added ? addedOnLinkedIn : already).push(c.name);
+          continue;
+        }
         const r = followCompany(ws.companies, { name: c.name, careersUrl: c.careersUrl });
         if (!r.ok) problems.push(`could not follow ${c.name}: ${r.errors.join("; ")}`);
         else {
@@ -383,6 +402,7 @@ export async function apply(repo: string, given: Answers, { finish = false, open
       store?.db.close();
     }
     if (added.length) done.push(`Now following: ${added.join(", ")}.`);
+    if (addedOnLinkedIn.length) done.push(`Now following on LinkedIn only, since they have no careers page: ${addedOnLinkedIn.join(", ")}.`);
     if (already.length) done.push(`Already following: ${already.join(", ")}.`);
     for (const c of notFollowed) done.push(`Not followed: ${c.name}, because ${c.reason}.`);
     const loaded = loadCompanies(ws.companies, "followed");

@@ -224,6 +224,8 @@ Boards for other markets live in [community-portals](https://github.com/ai-job-s
 
 **The risk, and why it is off.** LinkedIn's User Agreement does not allow automated access, and its `robots.txt` disallows `/jobs-guest/`, the pages this reads, for every crawler. LinkedIn may block your connection from those pages for a while. The tool never uses your LinkedIn account, but it is for your own personal use at low volume. Do not use it commercially or to collect data in bulk. It is off in two places. `/scrape` skips it while `enabled: false` is set in its `SKILL.md`. The app's refresh runs it only when `/setup` or Settings has set `"linkedin": { "enabled": true }` in `profile/preferences.json`. `/setup` recommends leaving it off and explains the risk before you choose. If you turn it on, you accept that risk.
 
+**Companies with no careers page.** A followed company's careers page is read first, and LinkedIn is read for it only when the page lists nothing and you allow it; a company with no careers page at all can be followed on LinkedIn alone, in `/setup` or on the Companies screen, and is not read while LinkedIn is off.
+
 ## Where things live
 
 <details>

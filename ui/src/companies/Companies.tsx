@@ -11,7 +11,7 @@ import { Frame, OpenSpace, Panel } from "../ui/Frame.tsx";
 import { State } from "../ui/State.tsx";
 import { toast, ToastSlot } from "../ui/Toast.tsx";
 import { FollowedList, FollowedSkeleton, rowOf } from "./Followed.tsx";
-import { suggestionQuery } from "./model.ts";
+import { linkedinOnlyName, suggestionQuery, type FollowTask } from "./model.ts";
 import { Relink } from "./Relink.tsx";
 import { Rename } from "./Rename.tsx";
 import { Suggestions } from "./Suggestions.tsx";
@@ -98,8 +98,14 @@ export function Companies({ status }: { status: Status | null }) {
     [client, look, t],
   );
 
-  const follow = useCallback((query: string, name?: string) => begin(client, { kind: "follow", query, ...(name ? { name } : {}) }), [client]);
+  const follow = useCallback(
+    (query: string, name?: string, linkedinOnly?: true) => begin(client, { kind: "follow", query, ...(name ? { name } : {}), ...(linkedinOnly ? { linkedinOnly } : {}) }),
+    [client],
+  );
   const followSuggestion = useCallback((s: CompanySuggestion) => follow(suggestionQuery(s), s.name).catch(failed), [failed, follow]);
+  // No careers page was found for the name, and LinkedIn is on: follow it there, by the name that was typed.
+  const followOnLinkedIn = useCallback((task: FollowTask) => follow(linkedinOnlyName(task), undefined, true).catch(failed), [failed, follow]);
+  const followSuggestionOnLinkedIn = useCallback((s: CompanySuggestion) => follow(s.name, s.name, true).catch(failed), [failed, follow]);
   const search = useCallback(() => begin(client, { kind: "suggest" }).catch(failed), [client, failed]);
   const retry = useCallback(
     (task: Task) => {
@@ -129,7 +135,7 @@ export function Companies({ status }: { status: Status | null }) {
         tasks={tasks}
         suggestions={suggestions}
         dismissed={dismissed}
-        handlers={{ onFollow: follow, onUnfollow: (c) => void unfollow(c), onLook: (c) => void look(c), onRelink: setRelinking, onConfirm: (c) => begin(client, { kind: "relink", name: c.name, careersUrl: c.careersUrl }), onRename: setRenaming, onAllowRobots: (c, allow) => void robots(c, allow), onRetry: retry, onDismiss: dismiss }}
+        handlers={{ onFollow: follow, onUnfollow: (c) => void unfollow(c), onLook: (c) => void look(c), onRelink: setRelinking, onConfirm: (c) => c.careersUrl && begin(client, { kind: "relink", name: c.name, careersUrl: c.careersUrl }), onRename: setRenaming, onAllowRobots: (c, allow) => void robots(c, allow), onRetry: retry, onFollowLinkedIn: (task) => void followOnLinkedIn(task), onDismiss: dismiss }}
       />
       <ToastSlot />
     </Panel>
@@ -139,7 +145,7 @@ export function Companies({ status }: { status: Status | null }) {
     <Frame scene="companies" className="companies">
       {list}
       <Panel className="co-suggest" aria-label={t("companies.sug.title")} aria-busy={found.isPending || undefined}>
-        <Suggestions found={found.data} loading={found.isPending} tasks={tasks} dismissed={dismissed} onSearch={() => void search()} onFollow={(s) => void followSuggestion(s)} onDismiss={dismiss} />
+        <Suggestions found={found.data} loading={found.isPending} tasks={tasks} dismissed={dismissed} onSearch={() => void search()} onFollow={(s) => void followSuggestion(s)} onFollowLinkedIn={(s) => void followSuggestionOnLinkedIn(s)} onDismiss={dismiss} />
       </Panel>
       <OpenSpace />
       <Relink company={relinking} onClose={() => setRelinking(null)} onSave={(company, careersUrl) => begin(client, { kind: "relink", name: company.name, careersUrl })} />

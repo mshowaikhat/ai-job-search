@@ -477,7 +477,7 @@ export const SHOT_KINDS = [
   "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed", "settingsUpdateNewer", "settingsUpdateNewerClean", "settingsCost", "asideReasons",
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
   "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesEmpty", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
-  "companiesNotFound", "companiesFailed", "companiesLarge",
+  "companiesNotFound", "companiesFailed", "companiesLarge", "companiesLinkedinOnly", "companiesLinkedinOff",
   "trackerEmpty", "trackerFailed", "programs",
   // A scoring run that ends once asked to stop; one whose AI program is not signed in; a check that finds three jobs.
   "scoringStops", "scoringSignedOut", "found",
@@ -538,6 +538,17 @@ const EMPTY_LIST: FixtureOptions = {
     "Sample Retail Group": [{ fetched: 0, how: { start: "plain", remembered: false, steps: [{ rung: "plain", code: "found" }], pages: 1, claimed: null, capped: null, empty: true } }],
   },
 };
+// The same as the usual user, with three companies that have no careers page and are followed on LinkedIn alone: one read
+// there (five jobs), one LinkedIn lists nothing for, and one not read yet. With LinkedIn off, none of the three is read.
+const LINKEDIN_ONLY: FixtureOptions = {
+  ...WATCHING,
+  followed: [...NORMAL, { name: "Example Studio", linkedin_only: true }, { name: "استوديو مثال", linkedin_only: true }, { name: "Sample Launch", linkedin_only: true }],
+  history: {
+    ...WATCHING.history,
+    "Example Studio": [3, 5],
+    "استوديو مثال": [{ fetched: 0, how: { start: "plain", remembered: false, steps: [], empty: true } }],
+  },
+};
 const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companies: WATCHING,
   // Never searched for suggestions: the panel offers the search.
@@ -553,6 +564,8 @@ const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companiesNotFound: { ...WATCHING, discoverer: "lost" },
   companiesFailed: { ...WATCHING, failRoutes: ["/api/companies"] },
   companiesLarge: { ...SCENARIO_FIXTURES.large, linkedin: true, suggestedHoursAgo: 26 },
+  companiesLinkedinOnly: LINKEDIN_ONLY,
+  companiesLinkedinOff: { ...LINKEDIN_ONLY, linkedin: false },
 };
 
 // A look under way from the Companies screen: the first two companies have answered, the third never does, and the

@@ -13,6 +13,8 @@ import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
 import { asQuery, detailOf, failureOf, inOrder, isLink, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, summary, type Fix, type FollowTask, type RowState } from "./model.ts";
 
+const SETTINGS = "/settings";
+
 export const rowOf = (name: string) => document.querySelector<HTMLElement>(`[data-company="${CSS.escape(name)}"]`);
 
 export type FollowedHandlers = {
@@ -26,6 +28,8 @@ export type FollowedHandlers = {
   // Allows (or stops allowing) reading this company despite its robots.txt; allowing also looks again.
   onAllowRobots: (company: Followed, allow: boolean) => void;
   onRetry: (task: Task) => void;
+  // Follows a company no careers page was found for on LinkedIn alone, by the name that was typed.
+  onFollowLinkedIn: (task: FollowTask) => void;
   onDismiss: (task: Task) => void;
 };
 
@@ -133,7 +137,12 @@ function Pending({ task, handlers, onUseLink }: { task: FollowTask; handlers: Fo
                 {t("companies.failed.retry")}
               </Button>
             )}
-            {failure === "not_found" && (
+            {failure === "not_found_linkedin" && (
+              <Button size="sm" onClick={() => handlers.onFollowLinkedIn(task)} data-action="follow-linkedin">
+                {t("companies.failed.followLinkedin")}
+              </Button>
+            )}
+            {(failure === "not_found" || failure === "not_found_linkedin") && (
               <Button
                 size="sm"
                 onClick={() => {
@@ -156,7 +165,7 @@ function Pending({ task, handlers, onUseLink }: { task: FollowTask; handlers: Fo
 }
 
 // What a row says under the company's name.
-function Fact({ state }: { state: RowState }) {
+function Fact({ state, linkedinOnly }: { state: RowState; linkedinOnly: boolean }) {
   const { t, lang } = useLang();
   const now = useNow();
   switch (state.kind) {
@@ -167,7 +176,8 @@ function Fact({ state }: { state: RowState }) {
     case "new":
       return <p className="co-fact">{t("companies.row.new")}</p>;
     case "problem":
-      return <Trouble>{t(`companies.problem.${state.problem}`)}</Trouble>;
+      // Without a careers page, "did not answer" is LinkedIn's doing.
+      return <Trouble>{t(linkedinOnly && state.problem === "no_answer" ? "companies.problem.no_answer.linkedin" : `companies.problem.${state.problem}`)}</Trouble>;
   }
 }
 
@@ -178,10 +188,13 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
   const now = useNow();
   const inbox = `/?q=${encodeURIComponent(company.name)}`;
   const busy = state.kind === "looking";
+  // A company with no careers page is read on LinkedIn alone: it has no page to open, and a link can be added.
+  const { careersUrl } = company;
+  const linkedinOnly = careersUrl === null;
   const menu: MenuAction[] = [
     ...(busy ? [] : [{ id: "look", label: t("companies.menu.look"), icon: FIND_ICON, onSelect: () => handlers.onLook(company) }]),
-    { id: "open", label: t("companies.menu.open"), icon: "arrow-square-out", onSelect: () => window.open(company.careersUrl, "_blank", "noopener,noreferrer") },
-    ...(busy ? [] : [{ id: "relink", label: t("companies.menu.relink"), icon: "link-simple" as const, onSelect: () => handlers.onRelink(company) }]),
+    ...(careersUrl === null ? [] : [{ id: "open", label: t("companies.menu.open"), icon: "arrow-square-out" as const, onSelect: () => window.open(careersUrl, "_blank", "noopener,noreferrer") }]),
+    ...(busy ? [] : [{ id: "relink", label: t(linkedinOnly ? "companies.menu.addLink" : "companies.menu.relink"), icon: "link-simple" as const, onSelect: () => handlers.onRelink(company) }]),
     ...(busy ? [] : [{ id: "rename", label: t("companies.menu.rename"), icon: "pencil-simple" as const, onSelect: () => handlers.onRename(company) }]),
     ...(busy || !company.robotsAllowed ? [] : [{ id: "robots-off", label: t("companies.menu.robotsOff"), icon: "eye-slash" as const, onSelect: () => handlers.onAllowRobots(company, false) }]),
     "separator",
@@ -195,25 +208,31 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
     ),
     relink: (
       <Button key="relink" size="sm" icon="link-simple" onClick={() => handlers.onRelink(company)} data-action="relink">
-        {t("companies.fix.relink")}
+        {t(linkedinOnly ? "companies.fix.addLink" : "companies.fix.relink")}
       </Button>
+    ),
+    settings: (
+      <TextLink key="settings" href={hrefFor(SETTINGS)} onClick={onLinkClick(SETTINGS)} icon="arrow-right" data-action="open-settings">
+        {t("companies.fix.settings")}
+      </TextLink>
     ),
     allow: (
       <Button key="allow" size="sm" icon="eye" onClick={() => handlers.onAllowRobots(company, true)} data-action="allow-robots">
         {t("companies.fix.allow")}
       </Button>
     ),
-    open: (
-      <TextLink key="open" href={company.careersUrl} target="_blank" rel="noopener noreferrer" icon="arrow-square-out" data-action="open">
+    open: careersUrl && (
+      <TextLink key="open" href={careersUrl} target="_blank" rel="noopener noreferrer" icon="arrow-square-out" data-action="open">
         {t("companies.fix.open")}
       </TextLink>
     ),
   };
-  // What the problem means for the person: whether the company's jobs still arrive, and when it last worked.
+  // What the problem means for the person: whether the company's jobs still arrive, and when it last worked. With no
+  // careers page there is no other source: LinkedIn is the only place its jobs come from.
   const cover =
     state.kind === "problem" && (PROBLEMS[state.problem].unread || company.source.linkedin)
       ? [
-          t(company.source.linkedin ? "companies.cover.linkedin" : "companies.cover.none"),
+          t(linkedinOnly ? (state.problem === "linkedin_off" ? "companies.cover.linkedinOff" : "companies.cover.none") : company.source.linkedin ? "companies.cover.linkedin" : "companies.cover.none"),
           ...(state.lastReachedAt ? [t("companies.cover.lastRead", { when: formatRelative(new Date(state.lastReachedAt), now, lang) })] : []),
         ].join(" ")
       : null;
@@ -225,7 +244,7 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
         <bdi className="co-name" lang={langOf(company.name, lang)}>
           {company.name}
         </bdi>
-        <Fact state={state} />
+        <Fact state={state} linkedinOnly={linkedinOnly} />
       </div>
       <div className="co-end">
         {company.inbox > 0 ? (

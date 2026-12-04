@@ -53,7 +53,9 @@ test("the answers become preferences and follows the app accepts, and a second r
     scoring: { runtime: "claude", model: "sonnet", effort: "medium", auto: true, perCheck: 24 },
   });
   const companies = loadCompanies(ws.companies, "followed");
-  expect(companies.ok && companies.companies.map((c) => c.name)).toEqual(["stc", "Tabby"]);
+  expect(companies.ok && companies.companies.map((c) => c.name)).toEqual(["stc", "Tabby", "Example Startup"]);
+  expect(companies.ok && companies.companies.map((c) => c.careersUrl)).toEqual(["https://careers.stc.com.sa/?company=stc", "https://tabby.pinpointhq.com/", null]);
+  expect(first.done).toContain("Now following on LinkedIn only, since they have no careers page: Example Startup.");
   expect(first.done).toContain("Not followed: Example Holding, because no careers page was found and you chose to skip it.");
   expect(first.done.some((l) => l.startsWith("Would install automatic checks, Sunday to Thursday at 18:00"))).toBe(true);
   expect(setupState(ws)).toBe("needed");
@@ -62,7 +64,7 @@ test("the answers become preferences and follows the app accepts, and a second r
   const second = await apply(repo, persona(), { system: false });
   expect(second.problems).toEqual([]);
   expect(snapshot()).toEqual(before);
-  expect(second.done).toContain("Already following: stc, Tabby.");
+  expect(second.done).toContain("Already following: stc, Tabby, Example Startup.");
 });
 
 test("finishing refuses while a question is open and names it, then marks setup done once", async () => {
@@ -90,6 +92,49 @@ test("a company the user named is never dropped without a reason", () => {
   expect(parsed).toEqual({ ok: false, errors: ["companies: Aramco was named but is neither followed nor reported in notFollowed with a reason"] });
   const byAlias = parseAnswers({ companies: { named: ["Saudi Telecom"], follow: [{ name: "stc", careersUrl: "https://careers.stc.com.sa/", named: "Saudi Telecom" }], notFollowed: [] } });
   expect(byAlias.ok).toBe(true);
+});
+
+const barq = { named: ["Barq", "Thmanyah"], follow: [{ name: "Barq", linkedinOnly: true as const }, { name: "Thmanyah", careersUrl: "https://thmanyah.example/careers" }], notFollowed: [] };
+const followedNames = () => {
+  const list = loadCompanies(workspace(repo).companies, "followed");
+  return list.ok ? list.companies.map((c) => [c.name, c.careersUrl]) : list.errors;
+};
+
+test("a company with no careers page is followed on LinkedIn alone when the same answers turn LinkedIn on with followed companies", async () => {
+  const r = await apply(repo, { linkedin: { enabled: true, followedCompanies: true }, companies: barq }, { system: false });
+  expect(r.problems).toEqual([]);
+  expect(r.done).toContain("Now following on LinkedIn only, since they have no careers page: Barq.");
+  expect(followedNames()).toEqual([["Barq", null], ["Thmanyah", "https://thmanyah.example/careers"]]);
+  expect(JSON.parse(readFileSync(workspace(repo).companies, "utf8"))[0]).toEqual({ name: "Barq", linkedin_only: true });
+});
+
+test("it is refused with the way to fix it when the same answers leave LinkedIn off, and the companies with links are still followed", async () => {
+  const r = await apply(repo, { linkedin: { enabled: false }, companies: barq }, { system: false });
+  expect(r.problems).toEqual([expect.stringContaining("Barq was not followed: with no careers page it can only be followed on LinkedIn")]);
+  expect(r.problems[0]).toContain("/setup --section linkedin");
+  expect(followedNames()).toEqual([["Thmanyah", "https://thmanyah.example/careers"]]);
+
+  // On, but with the search of followed companies off, it is just as unread.
+  const noSearch = await apply(repo, { linkedin: { enabled: true, followedCompanies: false }, companies: barq }, { system: false });
+  expect(noSearch.problems).toHaveLength(1);
+  expect(followedNames()).toEqual([["Thmanyah", "https://thmanyah.example/careers"]]);
+});
+
+test("the Settings LinkedIn already holds count when the answers do not give LinkedIn again", async () => {
+  expect((await apply(repo, { companies: barq }, { system: false })).problems).toHaveLength(1);
+  await apply(repo, { linkedin: { enabled: true } }, { system: false });
+  const r = await apply(repo, { companies: barq }, { system: false });
+  expect(r.problems).toEqual([]);
+  expect(followedNames()).toEqual([["Thmanyah", "https://thmanyah.example/careers"], ["Barq", null]]);
+});
+
+test("a follow entry is a link or linkedinOnly, never both and never neither", () => {
+  const entry = (follow: unknown) => parseAnswers({ companies: { named: ["Barq"], follow: [follow], notFollowed: [] } });
+  expect(entry({ name: "Barq", linkedinOnly: true }).ok).toBe(true);
+  expect(entry({ name: "Barq", linkedinOnly: true, careersUrl: "https://barq.example/jobs" }).ok).toBe(false);
+  expect(entry({ name: "Barq", linkedinOnly: false }).ok).toBe(false);
+  expect(entry({ name: "Barq" }).ok).toBe(false);
+  expect(entry({ name: "Barq", careersUrl: "https://barq.example/jobs", linkedinOnly: true }).ok).toBe(false);
 });
 
 test("an answer the app would reject writes nothing, and a key no answer names is kept", async () => {

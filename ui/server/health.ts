@@ -11,7 +11,8 @@ import { chooseSource, type CareersState, type SourceChoice } from "./source_cho
 // jobs right now, which is no problem, only a list with nothing on it. `needs_look`: the page answers but lists
 // no jobs, or no list of jobs was found at it, and a better careers link fixes it. `blocked`: the careers page turned
 // the app away (`why`), which trying again does not fix. `cant_reach`: the last read failed some other way; trying
-// again may be enough. Times are ISO strings: when that read started. `error` is what the last read said when it
+// again may be enough. A company followed on LinkedIn alone (no careers page) that is not read because LinkedIn, or its
+// search of followed companies, is off is `needs_look` with the reason `linkedin_off`. Times are ISO strings: when that read started. `error` is what the last read said when it
 // failed, so the page can show it.
 //
 // A read is counted three ways. `onBoard` is every posting it read, and is what health is judged on: boards are read
@@ -22,7 +23,7 @@ export type CompanyHealth =
   | { state: "unchecked" }
   | { state: "working"; openJobs: number; onBoard: number; setAside: number; checkedAt: string }
   | { state: "empty"; checkedAt: string }
-  | { state: "needs_look"; reason: "no_jobs_page" | "found_none"; checkedAt: string | null; error: string | null }
+  | { state: "needs_look"; reason: "no_jobs_page" | "found_none" | "linkedin_off"; checkedAt: string | null; error: string | null }
   | { state: "blocked"; why: Block; checkedAt: string | null; lastReachedAt: string | null; error: string | null }
   | { state: "cant_reach"; checkedAt: string; lastReachedAt: string | null; error: string };
 
@@ -69,9 +70,12 @@ export function healthOf(source: CompanySource | null, runs: readonly SourceRun[
   return { state: "working", openJobs, onBoard: last.fetched, setAside: last.fetched - openJobs, checkedAt: last.startedAt };
 }
 
-export function companyHealth(store: Store, company: Pick<Company, "name">): CompanyHealth {
+// A company with no careers page has no discovery to speak of: whatever the store holds under its name is from an
+// earlier follow of it, so its health comes from its runs alone.
+export function companyHealth(store: Store, company: Pick<Company, "name"> & { careersUrl?: string | null }): CompanyHealth {
   const name = sourceName(company.name);
-  return healthOf(getCompanySource(store, company.name), sourceRuns(store, name), (since) => matchingJobs(store, name, since));
+  const source = company.careersUrl === null ? null : getCompanySource(store, company.name);
+  return healthOf(source, sourceRuns(store, name), (since) => matchingJobs(store, name, since));
 }
 
 // What is known of the careers page, for the rule that picks the source (source_choice.ts).
@@ -112,7 +116,8 @@ function readOf(runs: readonly SourceRun[]): ReadView | null {
 // discovery was not sure it is that company's.
 export type FollowedView = {
   name: string;
-  careersUrl: string;
+  // Null for a company followed on LinkedIn alone: it has no careers page, and is read on LinkedIn by name.
+  careersUrl: string | null;
   health: CompanyHealth;
   inbox: number;
   source: SourceChoice;
@@ -134,14 +139,17 @@ export function followedViews(
     if (company) counts.set(company.name, (counts.get(company.name) ?? 0) + 1);
   }
   return followed.map(({ name, careersUrl, robotsOverride }) => {
-    const source = getCompanySource(store, name);
-    const health = companyHealth(store, { name });
+    const source = careersUrl === null ? null : getCompanySource(store, name);
+    // A company with no careers page is read on LinkedIn or not at all: with LinkedIn off, that is the row's problem.
+    const health: CompanyHealth = careersUrl === null && !linkedinOn
+      ? { state: "needs_look", reason: "linkedin_off", checkedAt: null, error: null }
+      : companyHealth(store, { name, careersUrl });
     return {
       name,
       careersUrl,
       health,
       inbox: counts.get(name) ?? 0,
-      source: chooseSource(careersStateOf(health), linkedinOn),
+      source: chooseSource(careersUrl === null ? "no_list" : careersStateOf(health), linkedinOn),
       read: readOf(sourceRuns(store, sourceName(name))),
       doubt: source ? nameDoubt(source.trail) : null,
       robotsAllowed: robotsOverride !== null,
