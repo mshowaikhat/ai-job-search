@@ -13,9 +13,10 @@ import { makeKey } from "./job_key.ts";
 import type { EmploymentType, Period, Preferences } from "../prefs.ts";
 import { isAgency } from "../agency.ts";
 import { closingDate } from "../closing.ts";
-import { programOf, requiresEnrolment, studentGate, studentOf, titleGate, type ProgramKind, type Tier, type Why, type WhyCode } from "../relevance.ts";
+import { programFor, requiresEnrolment, studentGate, studentOf, titleGate, type DoorKind, type ProgramKind, type Tier, type Why, type WhyCode } from "../relevance.ts";
 import { normalizeLocation, placeFit, workModeOf } from "../text.ts";
 import type { Method } from "../discover/ats.ts";
+import type { Door } from "../discover/doors.ts";
 import type { Rung } from "../fetch/ladder.ts";
 import type { ReadHow } from "../fetch/read.ts";
 import type { TrailStep } from "../discover/discover.ts";
@@ -112,6 +113,7 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["jobs", "description_at", "TEXT"],
   ["jobs", "work_mode", "TEXT CHECK (work_mode IN ('onsite', 'hybrid', 'remote'))"],
   ["jobs", "closes_on", "TEXT"],
+  ["jobs", "door", "TEXT CHECK (door IN ('internship', 'graduate', 'tamheer'))"],
   ["merged_jobs", "kind", "TEXT NOT NULL DEFAULT 'user' CHECK (kind IN ('user', 'identical', 'places'))"],
   ["less_rules", "origin", "TEXT NOT NULL DEFAULT 'you' CHECK (origin IN ('you', 'ai', 'app'))"],
   ["less_rules", "seen_at", "TEXT"],
@@ -179,6 +181,9 @@ export interface JobInput {
   vendorKey?: string | null;
   // The id the source's `detail` command takes, for a source that has one.
   portalId?: string | null;
+  // The internship, graduate or Tamheer door of the company's careers site the job was read from (doors.ts). The title
+  // is left as the posting wrote it.
+  door?: DoorKind | null;
 }
 
 export type DescriptionSource = "list" | "detail" | "page";
@@ -205,6 +210,7 @@ export interface Job {
   descriptionAt: string | null;
   portalId: string | null;
   workMode: WorkMode | null;
+  door: DoorKind | null;
   summary: string | null;
   firstSeen: string;
   lastSeen: string;
@@ -230,8 +236,8 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
       .query(
         `INSERT INTO jobs (id, upstream_key, source, url, url_clean, company_id, title, location, remote, posted_at, salary_text,
            salary_min, salary_max, salary_currency, salary_period, employment_type, description, description_source, description_at,
-           portal_id, work_mode, first_seen, last_seen)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+           portal_id, work_mode, door, first_seen, last_seen)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
       )
       .run(
         id, makeKey(job.company, job.title, job.url), job.source, job.url, cleanUrl(job.url),
@@ -239,16 +245,16 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
         job.remote == null ? null : job.remote ? 1 : 0, job.postedAt ?? null,
         job.salaryText ?? null, job.salaryMin ?? null, job.salaryMax ?? null, job.salaryCurrency ?? null,
         job.salaryPeriod ?? null, job.employmentType ?? null, text, text ? (job.descriptionSource ?? "list") : null, text ? at : null,
-        job.portalId ?? null, workModeOf({ remote: job.remote, location: job.location ?? null, title: job.title, description: text }), at, at,
+        job.portalId ?? null, workModeOf({ remote: job.remote, location: job.location ?? null, title: job.title, description: text }), job.door ?? null, at, at,
       );
     if (inserted.changes === 0) {
       db.query(
-        `UPDATE jobs SET last_seen = ?1, portal_id = coalesce(portal_id, ?2),
+        `UPDATE jobs SET last_seen = ?1, portal_id = coalesce(portal_id, ?2), door = coalesce(door, ?5),
            description_source = CASE WHEN description IS NULL AND ?3 IS NOT NULL THEN 'list' ELSE description_source END,
            description_at = CASE WHEN description IS NULL AND ?3 IS NOT NULL THEN ?1 ELSE description_at END,
            description = coalesce(description, ?3)
          WHERE id = ?4`,
-      ).run(at, job.portalId ?? null, text, id);
+      ).run(at, job.portalId ?? null, text, id, job.door ?? null);
       return { id, created: false };
     }
     db.query("INSERT INTO job_status (job_id, status, updated_at) VALUES (?, 'new', ?)").run(id, at);
@@ -264,7 +270,7 @@ export function getJob({ db }: Store, id: string): Job | null {
          j.posted_at AS postedAt, j.salary_text AS salaryText, j.salary_min AS salaryMin, j.salary_max AS salaryMax,
          j.salary_currency AS salaryCurrency, j.salary_period AS salaryPeriod,
          j.employment_type AS employmentType, j.description, j.description_source AS descriptionSource,
-         j.description_at AS descriptionAt, j.portal_id AS portalId, j.work_mode AS workMode, j.summary,
+         j.description_at AS descriptionAt, j.portal_id AS portalId, j.work_mode AS workMode, j.door, j.summary,
          j.first_seen AS firstSeen, j.last_seen AS lastSeen
        FROM jobs j LEFT JOIN companies c ON c.id = j.company_id WHERE j.id = ?`,
     )
@@ -573,7 +579,7 @@ export function evaluateJobs(store: Store, prefs: Preferences, ids?: readonly st
       const job = getJob(store, id);
       if (!job) continue;
       setFilterResult(store, id, applyFilters(job, prefs));
-      const titled = gate(job.title);
+      const titled = gate(job.title, job.door);
       // A title already off target keeps its own reason; otherwise a posting that asks for a current student, for a user
       // who is not one, sets the job aside.
       const { tier, why } = titled.tier === "off_target" ? titled : (postingGate(job.description) ?? titled);
@@ -691,8 +697,11 @@ export type TextState = "ready" | "waiting" | "not_fetched" | "gone" | "blocked"
 export type PostingText = { state: TextState; source: DescriptionSource | null; at: string | null };
 
 export interface InboxEntry extends InboxJob {
-  // The kind of programme the title names (relevance.ts programOf), or null for any other job.
+  // The kind of programme the job is (relevance.ts programFor: its door's, else the one its title names), or null for any
+  // other job.
   program: ProgramKind | null;
+  // The internship, graduate or Tamheer door of the company's careers site the job was read from, or null (doors.ts).
+  door: DoorKind | null;
   // The company is a recruiting agency, or hides its name (agency.ts): the posting does not say who the employer is.
   agency: boolean;
   // The last day to apply, YYYY-MM-DD: the date the posting text states (closing.ts), else the one the AI read from
@@ -745,7 +754,7 @@ const entrySql = (description: "j.description" | "NULL", where: string, unfolded
   SELECT j.id, j.title, c.name AS company, j.location, j.remote, j.posted_at AS postedAt, j.first_seen AS firstSeen, j.url,
     j.salary_text AS salaryText, j.salary_min AS salaryMin, j.salary_max AS salaryMax, j.salary_currency AS salaryCurrency,
     j.salary_period AS salaryPeriod, j.employment_type AS employmentType, j.summary, ${description} AS description,
-    j.work_mode AS workMode, length(trim(coalesce(j.description, ''))) >= ${MIN_POSTING_CHARS} AS hasText, j.description_source AS textSource, j.description_at AS textAt,
+    j.work_mode AS workMode, j.door, length(trim(coalesce(j.description, ''))) >= ${MIN_POSTING_CHARS} AS hasText, j.description_source AS textSource, j.description_at AS textAt,
     length(coalesce(j.description, '')) AS textLength, e.state AS fetchState,
     j.first_seen >= coalesce((SELECT max(r.started_at) FROM source_runs r WHERE r.source = j.source AND r.finished_at IS NOT NULL), '') AS fresh,
     EXISTS (SELECT 1 FROM job_seen v WHERE v.job_id = j.id) AS seen,
@@ -766,7 +775,7 @@ const entrySql = (description: "j.description" | "NULL", where: string, unfolded
     AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id${unfolded ? ` AND NOT (${PLACES_FOLD})` : ""})`;
 
 type InboxRow = Omit<InboxJob, "remote" | "fresh" | "seen" | "score" | "labels" | "salary"> & {
-  description: string | null; workMode: WorkMode | null; hasText: number; textLength: number; textSource: DescriptionSource | null; textAt: string | null;
+  description: string | null; workMode: WorkMode | null; door: DoorKind | null; hasText: number; textLength: number; textSource: DescriptionSource | null; textAt: string | null;
   fetchState: Exclude<TextState, "ready" | "waiting" | "not_fetched"> | null;
   remote: number | null; fresh: number; seen: number; score: number | null; aiScore: number | null; band: Band | null; reasons: string | null; gaps: string | null;
   reasonsAr: string | null; gapsAr: string | null; tier: Tier; whyCode: WhyCode; whyTerm: string | null; labels: string; failed: string;
@@ -806,7 +815,7 @@ function inboxEntry(row: InboxRow, merged: readonly Merged[], rules: readonly Ru
       ar: reasonsAr && gapsAr ? { reasons: JSON.parse(reasonsAr) as string[], gaps: JSON.parse(gapsAr) as string[] } : null, verdicts,
     },
     labels: JSON.parse(labels) as Label[],
-    program: programOf(row.title)?.kind ?? null,
+    program: programFor(row.title, row.door)?.kind ?? null,
     agency: isAgency(row.company),
     closesOn: closesOn ?? (deadline && /^\d{4}-\d{2}-\d{2}$/.test(deadline) ? deadline : null),
     group,
@@ -971,7 +980,7 @@ export function grouper(store: Store, today = new Date()): Grouper {
     if (!gates) {
       const gate = titleGate(prefs);
       // A posting set aside for asking for a current student stays so under any roles: the text decided it.
-      gated.set(reads, (gates = jobs.map((job): { tier: Tier; why: Why } => (job.whyCode === "student_only" ? { tier: "off_target", why: { code: "student_only", term: job.whyTerm } } : gate(job.title)))));
+      gated.set(reads, (gates = jobs.map((job): { tier: Tier; why: Why } => (job.whyCode === "student_only" ? { tier: "off_target", why: { code: "student_only", term: job.whyTerm } } : gate(job.title, job.door)))));
     }
     return new Map(
       jobs.flatMap((job, i) =>
@@ -1201,6 +1210,7 @@ export function renameCompanyData({ db }: Store, company: { from: string; to: st
     else if (old !== undefined && taken !== undefined && old !== taken) {
       db.query("UPDATE jobs SET company_id = ? WHERE company_id = ?").run(taken, old);
       db.query("UPDATE OR REPLACE company_sources SET company_id = ? WHERE company_id = ?").run(taken, old);
+      db.query("UPDATE OR REPLACE company_doors SET company_id = ? WHERE company_id = ?").run(taken, old);
       db.query("DELETE FROM company_aliases WHERE company_id = ?").run(old);
       db.query("DELETE FROM companies WHERE id = ?").run(old);
     }
@@ -1210,9 +1220,46 @@ export function renameCompanyData({ db }: Store, company: { from: string; to: st
 }
 
 // `rung` is the rung of the ladder that last held the company's job list: the next read starts there.
-export type CompanySource = { startUrl: string; method: Method; foundAt: string; trail: TrailStep[]; rung: Rung | null };
+// `doors`: every door careers discovery found on the site (doors.ts), with the time the person marked a register-interest
+// task done. Left out when discovery has not looked for doors.
+export type StoredDoor = Door & { doneAt: string | null };
+export type CompanySource = { startUrl: string; method: Method; foundAt: string; trail: TrailStep[]; rung: Rung | null; doors?: StoredDoor[] };
 
-export function getCompanySource({ db }: Store, company: string): CompanySource | null {
+export function getCompanyDoors({ db }: Store, company: string): StoredDoor[] {
+  return db
+    .query<StoredDoor, [string]>(
+      `SELECT d.program, d.how, d.url, d.label, d.done_at AS doneAt FROM company_doors d JOIN companies c ON c.id = d.company_id
+       WHERE c.name = ? ORDER BY d.rowid`,
+    )
+    .all(company);
+}
+
+// The doors discovery found now replace the ones before it; a door found again keeps its done mark.
+export function setCompanyDoors(store: Store, company: string, doors: readonly Door[]): void {
+  const id = companyId(store, company);
+  const { db } = store;
+  const when = now();
+  db.transaction(() => {
+    const kept = new Map(db.query<{ url: string; doneAt: string | null }, [number]>("SELECT url, done_at AS doneAt FROM company_doors WHERE company_id = ?").all(id).map((r) => [r.url, r.doneAt]));
+    db.query("DELETE FROM company_doors WHERE company_id = ?").run(id);
+    const add = db.query("INSERT OR IGNORE INTO company_doors (company_id, url, program, how, label, found_at, done_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    for (const d of doors) add.run(id, d.url, d.program, d.how, d.label, when, d.how === "form" || d.how === "mailbox" ? (kept.get(d.url) ?? null) : null);
+  })();
+}
+
+// Marks a register-interest task done, or takes the mark back. False when the company has no such task.
+export function markDoorDone({ db }: Store, company: string, url: string, done: boolean): boolean {
+  const r = db
+    .query(
+      `UPDATE company_doors SET done_at = ? WHERE url = ? AND how IN ('form', 'mailbox')
+       AND company_id = (SELECT id FROM companies WHERE name = ?)`,
+    )
+    .run(done ? now() : null, url, company);
+  return r.changes > 0;
+}
+
+export function getCompanySource(store: Store, company: string): CompanySource | null {
+  const { db } = store;
   type Row = { startUrl: string; kind: Method["kind"]; vendor: string | null; board: string | null; url: string | null; foundAt: string; trail: string; rung: Rung | null };
   const row = db
     .query<Row, [string]>(
@@ -1226,7 +1273,7 @@ export function getCompanySource({ db }: Store, company: string): CompanySource 
     row.kind === "reader" ? { kind: "reader", vendor: row.vendor!, board: row.board!, url: row.url! }
     : row.kind === "list" ? { kind: "list", url: row.url!, vendor: row.vendor }
     : { kind: "none" };
-  return { startUrl: row.startUrl, method, foundAt: row.foundAt, trail: JSON.parse(row.trail) as TrailStep[], rung: row.rung };
+  return { startUrl: row.startUrl, method, foundAt: row.foundAt, trail: JSON.parse(row.trail) as TrailStep[], rung: row.rung, doors: getCompanyDoors(store, company) };
 }
 
 // Remembers the rung that held a company's job list. Does nothing for a company discovery has not stored yet.
@@ -1234,7 +1281,7 @@ export function setReadRung({ db }: Store, company: string, rung: Rung): void {
   db.query("UPDATE company_sources SET read_rung = ? WHERE company_id = (SELECT id FROM companies WHERE name = ?)").run(rung, company);
 }
 
-export function setCompanySource(store: Store, company: string, { startUrl, method, trail }: Omit<CompanySource, "foundAt" | "rung">): void {
+export function setCompanySource(store: Store, company: string, { startUrl, method, trail, doors }: Omit<CompanySource, "foundAt" | "rung" | "doors"> & { doors?: readonly Door[] }): void {
   const vendor = method.kind === "none" ? null : method.vendor;
   const board = method.kind === "reader" ? method.board : null;
   const url = method.kind === "none" ? null : method.url;
@@ -1245,6 +1292,7 @@ export function setCompanySource(store: Store, company: string, { startUrl, meth
          board = excluded.board, url = excluded.url, found_at = excluded.found_at, trail = excluded.trail`,
     )
     .run(companyId(store, company), startUrl, method.kind, vendor, board, url, now(), JSON.stringify(trail));
+  if (doors) setCompanyDoors(store, company, doors);
 }
 
 // AI scoring (ui/server/scoring/score.ts). A run row is written before the AI

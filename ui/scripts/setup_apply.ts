@@ -25,6 +25,7 @@ import { parseArgs } from "node:util";
 import { followCompany, loadCompanies } from "../server/companies.ts";
 import { getCompanySource, open as openStore, setCompanySource } from "../server/db/index.ts";
 import { nameDoubt, type Discovery } from "../server/discover/discover.ts";
+import { isInterest } from "../server/discover/doors.ts";
 import { parsePreferences, PERIODS, type Period } from "../server/prefs.ts";
 import { BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, WORK_MODES } from "../server/choices.ts";
 import { markerPath, readMarker, type SetupMarker } from "../server/setup_marker.ts";
@@ -44,9 +45,12 @@ export type Schedule = { cadence: string; time: string; notify: boolean };
 // `named` is every company the user named; each follow or notFollowed entry may say which of those names it answers
 // (`named`) when its own name differs, as "Saudi Telecom" is followed as stc.
 // `found` is what setup_companies.ts's discovery found for a company it searched for, kept as it printed it.
+// `interest`: companies with no job list, only a form or a mailbox to register interest (setup_companies.ts). They are
+// listed on the Companies screen, and the person is told to register by hand, once.
 export type Companies = {
   named: string[];
   follow: { name: string; careersUrl: string; named?: string; found?: Discovery }[];
+  interest?: { name: string; careersUrl: string; named?: string; found?: Discovery }[];
   notFollowed: { name: string; reason: string; named?: string }[];
 };
 export type Answers = Partial<{
@@ -89,7 +93,8 @@ const isDiscovery = (v: unknown): v is Discovery => {
   if (!isObject(v) || !isObject(v.method) || !Array.isArray(v.trail)) return false;
   const m = v.method;
   const method = m.kind === "none" || (m.kind === "list" && typeof m.url === "string") || (m.kind === "reader" && [m.url, m.vendor, m.board].every((s) => typeof s === "string"));
-  return method && v.trail.every((s) => isObject(s) && typeof s.url === "string" && typeof s.depth === "number" && typeof s.result === "string");
+  const doors = v.doors === undefined || (Array.isArray(v.doors) && v.doors.every((d) => isObject(d) && [d.program, d.how, d.url, d.label].every((s) => typeof s === "string")));
+  return method && doors && v.trail.every((s) => isObject(s) && typeof s.url === "string" && typeof s.depth === "number" && typeof s.result === "string");
 };
 
 // What is wrong with the facts in a profile answer, in the words of the first problem; null when they are fine.
@@ -151,9 +156,9 @@ const CHECKS: Record<QuestionId, [(v: unknown) => boolean, string]> = {
   linkedin: [(v) => isObject(v) && typeof v.enabled === "boolean" && (v.followedCompanies === undefined || typeof v.followedCompanies === "boolean")
     && (v.locations === undefined || strings(v.locations)), '{ "enabled": true, "followedCompanies": true, "locations": ["Riyadh, Saudi Arabia"] }'],
   companies: [(v) => isObject(v) && Array.isArray(v.named) && v.named.every((s) => typeof s === "string")
-    && Array.isArray(v.follow) && v.follow.every((c) => isObject(c) && typeof c.name === "string" && typeof c.careersUrl === "string" && (c.found === undefined || isDiscovery(c.found)))
+    && [v.follow, v.interest ?? []].every((list) => Array.isArray(list) && list.every((c) => isObject(c) && typeof c.name === "string" && typeof c.careersUrl === "string" && (c.found === undefined || isDiscovery(c.found))))
     && Array.isArray(v.notFollowed) && v.notFollowed.every((c) => isObject(c) && typeof c.name === "string" && typeof c.reason === "string"),
-    '{ "named": [...], "follow": [{ "name", "careersUrl" }], "notFollowed": [{ "name", "reason" }] }'],
+    '{ "named": [...], "follow": [{ "name", "careersUrl" }], "interest": [{ "name", "careersUrl" }], "notFollowed": [{ "name", "reason" }] }'],
   scoring: [(v) => v === null || (isObject(v) && typeof v.runtime === "string" && typeof v.model === "string"),
     '{ "runtime": "claude", "model": "<as listed>", "effort": "<level>" | null }, or null for decide later'],
   scheduledScoring: [(v) => isObject(v) && typeof v.auto === "boolean" && (v.perCheck === undefined || Number.isInteger(v.perCheck)),
@@ -179,7 +184,7 @@ export function parseAnswers(raw: unknown): { ok: true; answers: Answers } | { o
   }
   const companies = raw.companies as Companies | undefined;
   if (!errors.length && companies) {
-    const accounted = [...companies.follow, ...companies.notFollowed].flatMap((c) => [c.name, ...(c.named ? [c.named] : [])]);
+    const accounted = [...companies.follow, ...(companies.interest ?? []), ...companies.notFollowed].flatMap((c) => [c.name, ...(c.named ? [c.named] : [])]);
     const lost = companies.named.filter((n) => !accounted.some((a) => sameName(a, n)));
     if (lost.length) errors.push(`companies: ${lost.join(", ")} ${lost.length === 1 ? "was" : "were"} named but is neither followed nor reported in notFollowed with a reason`);
   }
@@ -358,24 +363,31 @@ export async function apply(repo: string, given: Answers, { finish = false, open
   if (prefs.pending.scheduledScoring) done.push("Your answer on scoring after each check applies once you choose an AI for scoring.");
 
   if (answers.companies) {
-    const { follow, notFollowed } = answers.companies;
+    const { follow, notFollowed, interest = [] } = answers.companies;
     const added: string[] = [];
     const already: string[] = [];
+    // The forms and mailboxes the person registers interest at by hand, once: company, then each link.
+    const register: string[] = [];
     // What discovery found is stored as the app's own follow stores it, so the first check reads the company the way
     // it was found and a doubt about whose site it is shows on the Companies screen. A link the user gave instead of
     // the one found has nothing found to store.
-    const store = follow.some((c) => c.found) ? openStore(ws.db, repo) : null;
+    const store = [...follow, ...interest].some((c) => c.found) ? openStore(ws.db, repo) : null;
     try {
-      for (const c of follow) {
+      for (const c of [...follow, ...interest]) {
         const r = followCompany(ws.companies, { name: c.name, careersUrl: c.careersUrl });
         if (!r.ok) problems.push(`could not follow ${c.name}: ${r.errors.join("; ")}`);
         else {
           (r.added ? added : already).push(c.name);
           const method = c.found?.method;
-          const found = c.found && method && method.kind !== "none" && method.url === c.careersUrl ? c.found : null;
+          // What was found is stored when it is the page being followed, or, with no job list, the doors it showed.
+          const usable = method && (method.kind !== "none" ? method.url === c.careersUrl : !!c.found?.doors?.some((d) => d.how === "list" || isInterest(d)));
+          const found = usable ? c.found! : null;
           if (store && found && (r.added || !getCompanySource(store, r.company.name))) {
-            setCompanySource(store, r.company.name, { startUrl: c.careersUrl, method: found.method, trail: found.trail });
+            setCompanySource(store, r.company.name, { startUrl: c.careersUrl, method: found.method, trail: found.trail, doors: found.doors ?? [] });
           }
+          const tasks = (found?.doors ?? []).filter(isInterest).map((d) => d.url);
+          if (tasks.length) register.push(`${c.name}: ${tasks.join(", ")}`);
+          else if (interest.includes(c as (typeof interest)[number])) register.push(`${c.name}: ${c.careersUrl}`);
           if (found && nameDoubt(found.trail)) done.push(`Not sure ${c.careersUrl} is ${c.name}'s careers page: the Companies screen says so until it is checked there.`);
         }
       }
@@ -384,6 +396,11 @@ export async function apply(repo: string, given: Answers, { finish = false, open
     }
     if (added.length) done.push(`Now following: ${added.join(", ")}.`);
     if (already.length) done.push(`Already following: ${already.join(", ")}.`);
+    if (interest.length) done.push(`No job list to follow at: ${interest.map((c) => c.name).join(", ")}. They only take a profile, so they are listed with that task.`);
+    if (register.length) {
+      done.push("Register your interest by hand, once, at these links. The Companies screen lists them and remembers which you did:");
+      for (const line of register) done.push(`  ${line}`);
+    }
     for (const c of notFollowed) done.push(`Not followed: ${c.name}, because ${c.reason}.`);
     const loaded = loadCompanies(ws.companies, "followed");
     if (loaded.ok) done.push(`You follow ${loaded.companies.length} ${loaded.companies.length === 1 ? "company" : "companies"} in all.`);

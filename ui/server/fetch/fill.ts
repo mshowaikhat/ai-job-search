@@ -16,7 +16,7 @@ export const FILL_CONCURRENCY = 4;
 export const FILL_BUDGET_MS = 120_000;
 
 export type FillOptions = {
-  worth(title: string): boolean;
+  worth(title: string, door?: JobInput["door"]): boolean;
   // Whether the job is already stored with its text.
   known(posting: JobInput): boolean;
   // The job's own page. Null when it cannot be read, which leaves the job as the list gave it.
@@ -34,7 +34,7 @@ export async function fillPostings(
 ): Promise<{ postings: JobInput[]; report: FillReport }> {
   const out = [...postings];
   // A LinkedIn job is never opened as a whole page: its text comes through linkedin-search, in the text step.
-  const wanted = out.flatMap((p, i) => (!p.description && !isLinkedInPosting(p.url) && worth(p.title) && !known(p) ? [i] : []));
+  const wanted = out.flatMap((p, i) => (!p.description && !isLinkedInPosting(p.url) && worth(p.title, p.door) &&!known(p) ? [i] : []));
   const report: FillReport = { tried: 0, text: 0, place: 0, skipped: Math.max(0, wanted.length - FILL_MAX) };
   const queue = wanted.slice(0, FILL_MAX);
   const deadline = now() + FILL_BUDGET_MS;

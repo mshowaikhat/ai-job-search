@@ -476,7 +476,7 @@ export const SHOT_KINDS = [
   "normal", "lastFailed", "lastFailedKinds", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
   "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed", "settingsUpdateNewer", "settingsUpdateNewerClean", "settingsCost", "asideReasons",
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
-  "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesWindow", "companiesEmpty", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
+  "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesWindow", "companiesEmpty", "companiesInterest", "companiesInterestMany", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
   "companiesNotFound", "companiesFailed", "companiesLarge",
   "trackerEmpty", "trackerFailed", "programs",
   // A scoring run that ends once asked to stop; one whose AI program is not signed in; a check that finds three jobs.
@@ -543,6 +543,48 @@ const EMPTY_LIST: FixtureOptions = {
     "Sample Retail Group": [{ fetched: 0, how: { start: "plain", remembered: false, steps: [{ rung: "plain", code: "found" }], pages: 1, claimed: null, capped: null, empty: true } }],
   },
 };
+// Register-interest doors (doors.ts): one company has no job list at all and only takes a profile through a form, one
+// reads well and also has a careers mailbox, one reads well and its form was already filled in by hand. They are listed
+// in one folded section above the rows.
+const INTEREST: FixtureOptions = {
+  ...WATCHING,
+  found: {
+    ...WATCHING.found,
+    "Sample Retail Group": { kind: "list", url: "https://careers.sample-retail.example/careers", vendor: null },
+    "Sample Health": { kind: "list", url: "https://careers.example-health.org/careers", vendor: null },
+  },
+  history: { ...WATCHING.history, "Sample Retail Group": [3, 3] },
+  doors: {
+    "مجموعة مثال الطبية": [{ program: "jobs", how: "form", url: "https://careers.example-medical.sa/careers", label: "Join our talent network" }],
+    "Sample Retail Group": [
+      { program: "jobs", how: "list", url: "https://careers.sample-retail.example/careers", label: "Open roles" },
+      { program: "jobs", how: "mailbox", url: "mailto:careers@sample-retail.example", label: "careers@sample-retail.example" },
+    ],
+    "Sample Health": [
+      { program: "jobs", how: "list", url: "https://careers.example-health.org/careers", label: "Open roles" },
+      { program: "graduate", how: "form", url: "https://careers.example-health.org/graduates", label: "Graduate programme", done: true },
+    ],
+  },
+};
+// Eight companies, three of them with a register-interest task: the section stays one folded line above them.
+const INTEREST_MANY: FixtureOptions = {
+  ...INTEREST,
+  followed: [...NORMAL, company("Sample Bank", "careers.sample-bank.example"), company("Example Logistics", "jobs.example-logistics.com")],
+  found: {
+    ...INTEREST.found,
+    "Sample Bank": { kind: "list", url: "https://careers.sample-bank.example/careers", vendor: null },
+    "Example Logistics": { kind: "list", url: "https://jobs.example-logistics.com/careers", vendor: null },
+  },
+  history: { ...INTEREST.history, "Sample Bank": [6, 6], "Example Logistics": [2, 2] },
+  doors: {
+    "مجموعة مثال الطبية": INTEREST.doors!["مجموعة مثال الطبية"]!,
+    "Sample Retail Group": INTEREST.doors!["Sample Retail Group"]!,
+    "Example Logistics": [
+      { program: "jobs", how: "list", url: "https://jobs.example-logistics.com/careers", label: "Open roles" },
+      { program: "jobs", how: "form", url: "https://jobs.example-logistics.com/register", label: "Register your CV" },
+    ],
+  },
+};
 const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companies: WATCHING,
   // Never searched for suggestions: the panel offers the search.
@@ -551,6 +593,8 @@ const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companiesRobots: ROBOTS,
   companiesWindow: WINDOW,
   companiesEmpty: EMPTY_LIST,
+  companiesInterest: INTEREST,
+  companiesInterestMany: INTEREST_MANY,
   companiesLooking: WATCHING,
   companiesSearching: { ...WATCHING, suggestedHoursAgo: undefined, suggester: "hang" },
   companiesSearchFailed: { ...WATCHING, suggester: "fail" },

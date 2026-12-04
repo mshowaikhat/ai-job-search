@@ -21,6 +21,8 @@ export type Fix = "retry" | "relink" | "open" | "allow" | "settings";
 export type RowState =
   | { kind: "looking"; what: "look" | "relink" }
   | { kind: "ok"; checkedAt: string }
+  // No job list, only a way to register interest by hand: calm, not a problem.
+  | { kind: "interest" }
   | { kind: "new" }
   | { kind: "problem"; problem: Problem; lastReachedAt: string | null };
 
@@ -73,6 +75,7 @@ function howNote(read: NonNullable<Followed["read"]>): Note | null {
 export function readNotes(company: Followed): Note[] {
   const { health, read } = company;
   if (health.state === "unchecked") return [{ key: "companies.source.careersNew" }];
+  if (health.state === "interest") return company.source.linkedin ? [{ key: "companies.cover.linkedin" }] : [];
   // A careers page that says it lists no jobs is calm: the row says so, and says where LinkedIn comes in.
   if (health.state === "empty") return [{ key: "companies.read.empty" }, { key: company.source.linkedin ? "companies.cover.linkedin" : "companies.source.careers" }];
   if (health.state !== "working") return [];
@@ -117,11 +120,12 @@ export function rowState(company: Followed, { refresh, tasks }: { refresh: Refre
   if (source && source.state !== "done") return { kind: "looking", what: "look" };
   const { health } = company;
   if (health.state === "working" || health.state === "empty") return { kind: "ok", checkedAt: health.checkedAt };
+  if (health.state === "interest") return { kind: "interest" };
   return problemOf(health) ?? { kind: "new" };
 }
 
 // Companies that need the person first, then the ones not looked at yet, then the rest; each in the list's own order.
-const RANK: Record<Health["state"], number> = { blocked: 0, needs_look: 0, cant_reach: 0, unchecked: 1, working: 2, empty: 2 };
+const RANK: Record<Health["state"], number> = { blocked: 0, needs_look: 0, cant_reach: 0, unchecked: 1, working: 2, empty: 2, interest: 2 };
 
 export function inOrder(companies: readonly Followed[]): Followed[] {
   return companies.map((c, i) => ({ c, i })).sort((a, b) => RANK[a.c.health.state] - RANK[b.c.health.state] || a.i - b.i).map(({ c }) => c);

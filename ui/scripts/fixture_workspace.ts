@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createApi, type ApiDeps, type CompanySuggestion } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import {
-  addProposals, finishRun, finishScoreRun, markRulesSeen, markSeen, open, putStatus, saveScores, scoringQueue, setCompanySource, skip, startRun, startScoreRun,
+  addProposals, finishRun, finishScoreRun, markDoorDone, markRulesSeen, markSeen, open, putStatus, saveScores, scoringQueue, setCompanySource, skip, startRun, startScoreRun,
   updateRule, upsertJob, type JobInput, type NewScore, type SkipReason, type Store,
 } from "../server/db/index.ts";
 import { matches, type RuleMatch, type RuleState } from "../server/less.ts";
@@ -15,6 +15,7 @@ import type { ScoringChoice } from "../server/scoring/runtimes.ts";
 import { tallyOf, type Lang } from "../server/scoring/score.ts";
 import type { Method } from "../server/discover/ats.ts";
 import { sourceName } from "../server/discover/company.ts";
+import type { Door } from "../server/discover/doors.ts";
 import type { Discovery, TrailStep } from "../server/discover/discover.ts";
 import type { ReadHow } from "../server/fetch/read.ts";
 import { saveSuggestions } from "../server/suggestions.ts";
@@ -60,6 +61,8 @@ export type FixtureOptions = {
   // job list and a page that turned the app away reads as blocked.
   found?: Record<string, Method>;
   trails?: Record<string, TrailStep[]>;
+  // The doors discovery found on each named company's site (doors.ts); `done` marks a register-interest task done.
+  doors?: Record<string, (Door & { done?: boolean })[]>;
   // LinkedIn switched on in the preferences; off when absent.
   linkedin?: boolean;
   // A search for companies to follow that finished this many hours ago and found `suggestions`; never run when absent.
@@ -238,7 +241,7 @@ function backdate(store: Store, id: number, hoursAgo: number) {
 }
 
 export function fixtureWorkspace({
-  jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, trails = {}, linkedin, suggestions = FIXTURE_SUGGESTIONS, suggestedHoursAgo, inbox = [], costUsd, scoring,
+  jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, trails = {}, doors = {}, linkedin, suggestions = FIXTURE_SUGGESTIONS, suggestedHoursAgo, inbox = [], costUsd, scoring,
   lang = "en", tracker, skips = [], rules = [], pausedForDays, setup, prefs: more = {},
 }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
   const repo = mkdtempSync(join(tmpdir(), "ksa-fixture-"));
@@ -285,7 +288,8 @@ export function fixtureWorkspace({
     }
     for (const [company, method] of Object.entries(found)) {
       const url = (followed as { name?: string; careers_url: string }[]).find((c) => c.name === company)!.careers_url;
-      setCompanySource(store, company, { startUrl: url, method, trail: trails[company] ?? [] });
+      setCompanySource(store, company, { startUrl: url, method, trail: trails[company] ?? [], doors: doors[company] ?? [] });
+      for (const d of doors[company] ?? []) if (d.done) markDoorDone(store, company, d.url, true);
     }
     addInbox(store, inbox, lang, costUsd);
     addRules(store, skips, rules, lang);

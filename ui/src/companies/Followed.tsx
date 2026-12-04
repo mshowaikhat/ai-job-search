@@ -11,6 +11,7 @@ import { FIND_ICON, Icon } from "../ui/Icon.tsx";
 import { ActionMenu, type MenuAction } from "../ui/Menu.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
+import { InterestSection } from "./Interest.tsx";
 import { asQuery, detailOf, failureOf, inOrder, isLink, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, summary, type Fix, type FollowTask, type RowState } from "./model.ts";
 
 export const rowOf = (name: string) => document.querySelector<HTMLElement>(`[data-company="${CSS.escape(name)}"]`);
@@ -25,6 +26,8 @@ export type FollowedHandlers = {
   onRename: (company: Followed) => void;
   // Allows (or stops allowing) reading this company despite its robots.txt; allowing also looks again.
   onAllowRobots: (company: Followed, allow: boolean) => void;
+  // Marks a register-interest task done, or takes the mark back.
+  onInterest: (company: Followed, task: Followed["interest"][number], done: boolean) => void;
   onRetry: (task: Task) => void;
   onDismiss: (task: Task) => void;
 };
@@ -156,16 +159,20 @@ function Pending({ task, handlers, onUseLink }: { task: FollowTask; handlers: Fo
 }
 
 // What a row says under the company's name.
-function Fact({ state }: { state: RowState }) {
+function Fact({ state, todo }: { state: RowState; todo: boolean }) {
   const { t, lang } = useLang();
   const now = useNow();
+  // A register-interest task still to do is said once, at the end of the muted line; the task itself is in the section above the list.
+  const more = todo ? <span>{t("companies.row.interestTodo")}</span> : null;
   switch (state.kind) {
     case "looking":
       return <Working>{t(state.what === "relink" ? "companies.row.relinking" : "companies.row.looking")}</Working>;
     case "ok":
-      return <p className="co-fact">{t("companies.row.looked", { when: formatRelative(new Date(state.checkedAt), now, lang) })}</p>;
+      return <p className="co-fact">{t("companies.row.looked", { when: formatRelative(new Date(state.checkedAt), now, lang) })}{more}</p>;
     case "new":
-      return <p className="co-fact">{t("companies.row.new")}</p>;
+      return <p className="co-fact">{t("companies.row.new")}{more}</p>;
+    case "interest":
+      return <p className="co-fact">{t("companies.row.interest")}{more}</p>;
     case "problem":
       return <Trouble>{t(`companies.problem.${state.problem}`)}</Trouble>;
   }
@@ -230,7 +237,7 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
         <bdi className="co-name" lang={langOf(company.name, lang)}>
           {company.name}
         </bdi>
-        <Fact state={state} />
+        <Fact state={state} todo={company.interest.some((task) => !task.done)} />
       </div>
       <div className="co-end">
         {company.inbox > 0 ? (
@@ -340,22 +347,25 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
             <State title={t("companies.empty.title")} body={t("companies.empty.body")} />
           </div>
         ) : (
-          <ul className="co-rows" aria-label={t("companies.list.label")}>
-            {pending.map((task) => (
-              <Pending key={`task-${task.id}`} task={task} handlers={handlers} onUseLink={() => field.current?.focus()} />
-            ))}
-            {rows.map(({ company, state }, i) => (
-              <Row
-                key={company.name}
-                company={company}
-                state={state}
-                relinkFailed={relinkFailed(company.name)}
-                isNew={isNew(company.name)}
-                index={i}
-                handlers={handlers}
-              />
-            ))}
-          </ul>
+          <>
+            <InterestSection companies={rows.map((r) => r.company)} onDone={handlers.onInterest} />
+            <ul className="co-rows" aria-label={t("companies.list.label")}>
+              {pending.map((task) => (
+                <Pending key={`task-${task.id}`} task={task} handlers={handlers} onUseLink={() => field.current?.focus()} />
+              ))}
+              {rows.map(({ company, state }, i) => (
+                <Row
+                  key={company.name}
+                  company={company}
+                  state={state}
+                  relinkFailed={relinkFailed(company.name)}
+                  isNew={isNew(company.name)}
+                  index={i}
+                  handlers={handlers}
+                />
+              ))}
+            </ul>
+          </>
         )}
       </Scroll>
     </>

@@ -226,13 +226,13 @@ export type RemoveReason = { reason: Exclude<SkipReason, "other" | "salary">; ke
 export const MAX_REASONS = 3;
 
 export function removeReasons(
-  job: Pick<InboxEntry, "title" | "company" | "location" | "tier" | "workMode" | "employmentType">,
+  job: Pick<InboxEntry, "title" | "company" | "location" | "tier" | "workMode" | "employmentType"> & Partial<Pick<InboxEntry, "door">>,
   filters: Pick<Filters, "experience" | "places" | "employmentTypes"> | null,
   followed: readonly string[],
 ): RemoveReason[] {
   const out: RemoveReason[] = [];
   if (job.tier !== "on_target") out.push({ reason: "role_type", key: "reason.role_type" });
-  const stage = stageOf(job.title)?.stage;
+  const stage = stageOf(job.title)?.stage ?? (job.door === "internship" ? "intern" : undefined);
   if (stage && stage !== "mid" && !(filters?.experience ?? []).includes(stage)) out.push({ reason: "seniority", key: stage === "senior" ? "reason.senior" : "reason.junior" });
   const company = job.company;
   if (company && !followed.some((name) => nameKey(name) === nameKey(company))) out.push({ reason: "company", key: "reason.company" });

@@ -125,6 +125,21 @@ export function programOf(title: string): { kind: ProgramKind; term: string } | 
   return null;
 }
 
+// The door of a company's careers site a job was read from, when it is one for an entry programme (discover/doors.ts).
+// A job from such a door carries it as data, and it is read before the title's words: the title stays as the company
+// wrote it. Graduate and Tamheer are kinds of programme (the Programs filter and the person's answers). Internship is
+// not one: the Programs filter and its labels have no such kind, so it stays a job type (filters.ts) and a career stage.
+export const DOORS = ["internship", "graduate", "tamheer"] as const;
+export type DoorKind = (typeof DOORS)[number];
+
+// The programme of a job: its door's, when the door is a graduate or Tamheer one, else the one its title names. A
+// hiring, senior or co-op title is nobody's trainee, whatever door it sits behind.
+export function programFor(title: string, door?: DoorKind | null): { kind: ProgramKind; term: string } | null {
+  const own = programOf(title);
+  if ((door !== "graduate" && door !== "tamheer") || firstIn(title, HIRING) || firstIn(title, CO_OP) || stageOf(title)?.stage === "senior") return own;
+  return { kind: door, term: own?.kind === door ? own.term : door === "tamheer" ? "tamheer" : "graduate program" };
+}
+
 // The user's answer for one kind of programme.
 const askedFor = (prefs: Pick<RelevancePrefs, "graduatePrograms" | "tamheer">, kind: ProgramKind) => (kind === "graduate" ? prefs.graduatePrograms : prefs.tamheer);
 
@@ -241,7 +256,7 @@ function namesOwnProgram(title: string, near: (title: string) => boolean): boole
 }
 
 // Builds the gate once per preferences; the returned function tiers one title.
-export function titleGate(prefs: RelevancePrefs): (title: string) => Relevance {
+export function titleGate(prefs: RelevancePrefs): (title: string, door?: DoorKind | null) => Relevance {
   const roles = rolesOf(prefs.roles);
   const fields = fieldsOf(roles);
   const fieldWords = new Set(fields.flatMap((f) => f.split(" ")));
@@ -251,16 +266,17 @@ export function titleGate(prefs: RelevancePrefs): (title: string) => Relevance {
   const near = (title: string) => tokens(title).some((w) => fieldWords.has(w) || (tech && TECH.has(w))) || (tech && !!firstIn(title, TECH_KINDS));
   const off = (code: WhyCode, term: string | null): Relevance => ({ tier: "off_target", why: { code, term } });
   const maybe = (code: WhyCode, term: string | null): Relevance => ({ tier: "maybe", why: { code, term } });
-  return (title) => {
+  return (title, door) => {
     const event = notAJob(title);
     if (event) return off("not_a_job", event);
     const left = prefs.excludeTitleTerms.find((t) => containsTerm(title, t)) ?? null;
     if (left) return off("left_out", left);
-    const program = programOf(title);
+    const program = programFor(title, door);
     const answer = program && askedFor(prefs, program.kind);
     if (program && answer === false) return off(program.kind === "tamheer" ? "tamheer_off" : "program_off", program.term);
     const wanted = answer === true;
-    const stage = stageOf(title);
+    // A job from an internship door is an intern's, whatever its title says.
+    const stage = stageOf(title) ?? (door === "internship" ? { stage: "intern" as const, word: "internship" } : null);
     if (stage && !wanted && prefs.experience.length && !prefs.experience.includes(stage.stage)) return off("stage", stage.word);
     if (roles.length === 0) return maybe("no_roles", null);
     const role = roles.find((r) => containsPhrase(title, r.phrase));
@@ -278,7 +294,7 @@ export function titleGate(prefs: RelevancePrefs): (title: string) => Relevance {
     // An entry programme is kept when it names no track ("Graduate Development Program") or a track near the user's
     // fields, or, for a user who asked for programmes, a broad one; one for another track ("Graphic Designer
     // Internship") is not.
-    const programme = firstIn(title, PROGRAMMES);
+    const programme = firstIn(title, PROGRAMMES) ?? (door ? (door === "graduate" ? "graduate program" : door) : null);
     const track = tokens(title).filter((w) => !PROGRAMME_WORDS.has(w) && !FILLER.has(w) && !/^\d+$/.test(w));
     if (programme && (track.length === 0 || near(title) || (wanted && track.every((w) => BROAD_TRACKS.has(w))))) return maybe("programme", programme);
     // The user's kind of role in another field is worth a look only near their fields ("Network Engineer", not

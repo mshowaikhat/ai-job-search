@@ -20,7 +20,7 @@ const job = (over: Partial<InboxEntry> = {}): InboxEntry => ({
   id: "a", title: "Data Analyst, Finance", company: "Example Co", location: "Riyadh", remote: null, postedAt: "2026-11-30", firstSeen: "2026-12-01T08:00:00.000Z",
   url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: true, score: null, labels: [],
   group: "main", tier: "on_target", why: { code: "role", term: "Data Analyst" }, setAside: null, workMode: null,
-  text: { state: "ready", source: "list", at: null }, places: [], copies: [], merged: [], program: null, agency: false, closesOn: null, ...over,
+  text: { state: "ready", source: "list", at: null }, places: [], copies: [], merged: [], program: null, door: null, agency: false, closesOn: null, ...over,
 });
 const item = (over: Partial<Tracked> = {}): Tracked => ({
   key: "row-1", company: "Example Co", role: "Data Analyst Finance", status: "applied", stage: "applied", date: day(-5), deadline: null, lastActivity: day(-5), source: null,
