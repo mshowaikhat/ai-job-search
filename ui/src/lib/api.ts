@@ -5,7 +5,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type {
   Activity, ApiErrorBody, ApiErrorCode, CompanySuggestion, FailReason, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, JobState, LiveEvent,
   ModelList, ModelOption, RefreshRun, ScoringProblem, ScoringQueue, ScoringRun, SettingsSaved, SettingsView, SkipReason, Status, StatusChange, SuggestionsFound, Task,
-  TaskStart, TrackChange, Tracked, TrackedDetail, TrackerNote, TranslateOutcome, Unfollowed, UpdateCheck,
+  TaskStart, TrackChange, Tracked, TrackedDetail, TrackerNote, TranslateOutcome, Unfollowed, UpdateCheck, UpdateNotice,
 } from "../../server/api.ts";
 import type { Apply, Effect, GroupCounts, JobOptions, Offer, Option, PreferencesView, RuleView, What } from "../../server/changes.ts";
 import type { Failure, SetAside, SilentMerge, TextState } from "../../server/db/index.ts";
@@ -20,7 +20,7 @@ export type {
   Activity, CompanySuggestion, FailReason, Failure, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, JobState, RefreshRun, ScoringProblem, ScoringQueue,
   ScoringRun, SetAside, SilentMerge, SkipReason, Status, StatusChange, SuggestionsFound, Task, TaskStart, TextState, TranslateOutcome, Unfollowed,
 };
-export type { Filters, ModelList, ModelOption, Runtime, SettingsChange, SettingsSaved, SettingsView, UpdateCheck };
+export type { Filters, ModelList, ModelOption, Runtime, SettingsChange, SettingsSaved, SettingsView, UpdateCheck, UpdateNotice };
 export type { Apply, Effect, GroupCounts, JobOptions, MatchField, Offer, Option, PreferencesView, RuleMatch, RuleView, What };
 export type { Ending, HistoryEntry, Stage, TrackChange, Tracked, TrackedDetail, TrackerNote, TrackerStatus };
 export type { ProposeOutcome, Rule };
@@ -258,6 +258,14 @@ export function getModels(runtime: Runtime): Promise<ModelList> {
 // Fetches and compares only: whether a newer version is out. The update itself is the person's AI agent's.
 export function checkUpdate(): Promise<UpdateCheck> {
   return post<UpdateCheck>("/update/check");
+}
+
+// The newer release to tell the person about once, or null. The server looks at most once a day, keeps the answer, and
+// answers with a release only the first time it is asked after the release is found.
+export const UPDATE_NOTICE_KEY = ["update-notice"] as const;
+
+export async function getUpdateNotice(): Promise<UpdateNotice> {
+  return (await call<{ notice: UpdateNotice }>("/update/notice")).notice;
 }
 
 export const RULES_KEY = ["rules"] as const;

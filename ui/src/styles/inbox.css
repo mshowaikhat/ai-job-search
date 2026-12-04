@@ -7,6 +7,14 @@
     --pinned-h: 44px;
   }
 
+  /* A narrow window: no scenery column, the list a little narrower, the open job takes the rest. */
+  @media (width < 1100px) {
+    .inbox,
+    .tracker {
+      --frame-cols-narrow: clamp(330px, 38vi, 400px) minmax(0, 1fr);
+    }
+  }
+
   /* With one panel (loading failed, nothing to list) the message takes the list's place. */
   .inbox-solo {
     grid-column: 1 / 3;

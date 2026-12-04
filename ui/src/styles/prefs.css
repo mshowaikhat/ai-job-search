@@ -26,8 +26,9 @@
       --frame-cols: minmax(0, 1.6fr) minmax(0, 1fr) clamp(80px, 7vi, 120px);
     }
 
+    /* The right sheet needs about 340px; the left takes the rest, so "How often" keeps its five choices on one line. */
     .settings {
-      --frame-cols: minmax(0, 1.5fr) minmax(0, 1fr);
+      --frame-cols: minmax(0, 1fr) clamp(340px, 30vi, 440px);
     }
 
     .sheet {
@@ -36,6 +37,39 @@
 
     .settings .sheet:last-child {
       --label-w: 120px;
+    }
+  }
+
+  /* A narrow window: the sheets stack and the frame scrolls as one, each sheet as tall as its rows. Settings stacks first,
+     because its left sheet needs the most room for one row of choices. Down to 900px nothing scrolls sideways. */
+  @media (width < 1180px) {
+    .settings {
+      --frame-cols: minmax(0, 1fr);
+
+      grid-auto-rows: max-content;
+      /* stylelint-disable-next-line liberty/use-logical-spec -- the app is never set in a vertical script */
+      overflow-y: auto;
+      scrollbar-color: var(--scroll-thumb) transparent;
+      scrollbar-width: thin;
+    }
+  }
+
+  @media (width < 1100px) {
+    .prefs {
+      --frame-cols-narrow: minmax(0, 1fr);
+
+      grid-auto-rows: max-content;
+      /* stylelint-disable-next-line liberty/use-logical-spec -- the app is never set in a vertical script */
+      overflow-y: auto;
+      scrollbar-color: var(--scroll-thumb) transparent;
+      scrollbar-width: thin;
+    }
+
+    /* The toast belongs at the window's foot, not at the foot of a sheet that is now taller than the window. */
+    .prefs .toast-slot {
+      position: fixed;
+      inset-block-end: calc(var(--frame-pad) + 16px);
+      inset-inline: calc(var(--frame-pad) + 24px);
     }
   }
 

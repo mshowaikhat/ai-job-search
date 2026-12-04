@@ -85,7 +85,7 @@
     block-size: 100%;
   }
 
-  @media (width < 960px), (height < 360px) {
+  @media (height < 360px) {
     html {
       overflow: auto;
     }

@@ -1,0 +1,41 @@
+import { useEffect, useRef } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { getUpdateNotice, UPDATE_NOTICE_KEY } from "../lib/api.ts";
+import { useLang } from "../lib/i18n.tsx";
+import { navigate } from "../lib/nav.ts";
+import { toast } from "../ui/Toast.tsx";
+
+const WAIT_MS = 3000;
+
+// Settings opened at its Updates row, where "Check for updates" and the sentence to say to the AI agent are. The row is
+// in the page once Settings has loaded, so this waits for it a moment.
+function showUpdatesRow() {
+  navigate("/settings");
+  const began = performance.now();
+  const look = () => {
+    const row = document.querySelector<HTMLElement>('[data-row="update"]');
+    if (!row) {
+      if (performance.now() - began < WAIT_MS) requestAnimationFrame(look);
+      return;
+    }
+    row.scrollIntoView({ block: "center" });
+    row.querySelector<HTMLElement>("[data-action=update]")?.focus({ preventScroll: true });
+  };
+  requestAnimationFrame(look);
+}
+
+// Once the app has answered, asks the server whether a newer version is out that the person has not been told about,
+// and says so in a toast. The server answers with a release only once, so the toast is never shown twice for one
+// version, and says nothing when the check found nothing, could not reach GitHub, or the copy is current. Nothing updates:
+// the AI agent does that.
+export function useUpdateToast(ready: boolean) {
+  const { t } = useLang();
+  const query = useQuery({ queryKey: UPDATE_NOTICE_KEY, queryFn: getUpdateNotice, enabled: ready });
+  const notice = query.data ?? null;
+  const told = useRef<string | null>(null);
+  useEffect(() => {
+    if (!notice || told.current === notice.tag) return;
+    told.current = notice.tag;
+    toast({ title: t("update.toast"), icon: "info", actions: [{ label: t("update.how"), onAction: showUpdatesRow }] });
+  }, [notice, t]);
+}

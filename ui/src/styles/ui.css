@@ -7,12 +7,11 @@
     display: flex;
     flex-direction: column;
     block-size: 100dvb;
-    min-inline-size: 960px;
   }
 
-  /* The floor: the bar's controls need 960px across, and the Inbox list shows two rows at 360px tall. Below it the
-     window scrolls (app.css); 100% leaves out the window's own scrollbar, where 100dvb would run under it. */
-  @media (width < 960px), (height < 360px) {
+  /* The floor: the Inbox list shows two rows at 360px tall. Below it the window scrolls (app.css); 100% leaves out the
+     window's own scrollbar, where 100dvb would run under it. Width has no floor: every screen adapts down to 900px. */
+  @media (height < 360px) {
     .app {
       block-size: 100%;
       min-block-size: 360px;
@@ -29,6 +28,18 @@
     min-block-size: 0;
     padding-block: var(--frame-top) var(--frame-pad);
     padding-inline: var(--frame-pad);
+  }
+
+  /* A narrow window: the scenery column goes (the art still shows around the panels) and the panels share the width.
+     A screen says how in --frame-cols-narrow; the panels split it 6 to 5 when it does not. */
+  @media (width < 1100px) {
+    .frame:has(> [data-art-open]) {
+      grid-template-columns: var(--frame-cols-narrow, minmax(0, 1.2fr) minmax(0, 1fr));
+    }
+
+    .frame > [data-art-open] {
+      display: none;
+    }
   }
 
   .panel {
@@ -400,10 +411,13 @@
     animation: toast-out var(--dur-fast) var(--ease-out) both;
   }
 
+  /* A long title (a sentence, in a narrow pane) wraps and the toast grows taller; a short one stays on one line. */
   .toast-title {
-    flex: none;
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    padding-block: 8px;
     font-weight: 500;
-    white-space: nowrap;
+    text-wrap: pretty;
   }
 
   .toast-what {
@@ -664,6 +678,8 @@
   .segmented {
     position: relative;
     display: inline-flex;
+    flex-wrap: wrap;
+    max-inline-size: 100%;
     gap: 2px;
     padding: 2px;
     border: 1px solid var(--line);

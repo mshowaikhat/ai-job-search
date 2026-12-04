@@ -328,6 +328,26 @@
     font-size: var(--text-ui);
   }
 
+  /* A narrow window (down to 900px): the bar spends less on gaps and padding, so the status keeps room to say what the
+     last look found. The status is still cut short before it can push a control. */
+  @media (width < 1100px) {
+    .bar {
+      gap: 16px;
+    }
+
+    .bar-end {
+      gap: 8px;
+    }
+
+    .nav-item {
+      padding-inline: 10px;
+    }
+
+    .nav-item::after {
+      inset-inline: 10px;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .nav-item[data-flash]::after {
       animation: none;

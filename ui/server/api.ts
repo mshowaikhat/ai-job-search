@@ -45,6 +45,7 @@ import { loadSuggestions, saveSuggestions, type CompanySuggestion, type Suggesti
 import { BadTracker, TRACKER_STATUSES, type Application, type TrackerStatus } from "./tracker.ts";
 import { trackedDetail, trackedList, trackerActions, TrackRefused, type RowRef, type TrackChange, type Tracked, type TrackedDetail, type TrackerNote } from "./tracked.ts";
 import { liveTranslator, translatePosting, type TranslateOutcome, type Translator } from "./translate.ts";
+import { liveLookup, updateNotice, type Lookup, type UpdateNotice } from "./update_notice.ts";
 import { watchWorkspace, type Changed } from "./watch.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -138,7 +139,7 @@ export type ScheduleState = {
   installed: boolean | null; nextRun: string | null; checkedAt: string | null; saving: boolean; error: string | null; otherCopies: string[];
 };
 
-export type { Effect, JobOptions, ModelOption, PreferencesView, SettingsView, UpdateCheck };
+export type { Effect, JobOptions, ModelOption, PreferencesView, SettingsView, UpdateCheck, UpdateNotice };
 // What a save answers: the settings now in effect and, when it changed what jobs the user wants, what that did to the
 // jobs listed now.
 export type SettingsSaved = SettingsView & { effect: Effect | null };
@@ -233,6 +234,9 @@ export interface ApiDeps {
   // Whether a newer version of the app is out, by fetching and comparing only (settings.ts checkForUpdate). A fake in tests,
   // which must never reach a git remote.
   checkUpdate(): Promise<UpdateCheck>;
+  // The two facts behind the toast "A newer version is ready": the newest public release and the newest one this copy has.
+  // Fakes in tests, which must never reach GitHub or a git folder.
+  updates: Lookup;
   // The AI scoring run after a refresh; a fake in tests, which must never pay for one.
   score: typeof score;
   // Proposes "Less of this" rules from skips; a fake in tests, which must never call a model.
@@ -287,6 +291,7 @@ export const liveDeps: ApiDeps = {
   models: listModelsLive,
   installed: () => Object.fromEntries(RUNTIMES.map((r) => [r, isInstalled(r)])) as Record<Runtime, boolean>,
   checkUpdate: () => checkForUpdate(),
+  updates: liveLookup(join(UI_DIR, "..")),
   score,
   propose: liveProposer(),
   translate: liveTranslator(),
@@ -1257,6 +1262,16 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   app.post("/update/check", async (c) => {
     const found = await deps.checkUpdate().catch((): UpdateCheck => ({ state: "unknown", why: "offline" }));
     return c.json<UpdateCheck>(found);
+  });
+
+  // The newer release to tell the person about, once: one look a day at most, kept in profile/update_notice.json with the
+  // release it was told for. A look that fails shows nothing. Requests wait for each other, so one look is made and only
+  // the first is told.
+  let noticeQueue: Promise<unknown> = Promise.resolve();
+  app.get("/update/notice", async (c) => {
+    const mine = noticeQueue.then(() => updateNotice(ws.updateNotice, deps.updates));
+    noticeQueue = mine.catch(() => {});
+    return c.json<{ notice: UpdateNotice }>({ notice: await mine.catch(() => null) });
   });
 
   app.get("/events", (c) =>

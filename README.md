@@ -123,7 +123,7 @@ bun run schedule remove
 
 This removes the scheduled task and the app's notifications from Windows.
 
-**Updates.** In Settings, "Check for updates" looks for a newer version and changes nothing. If there is one, it gives you a sentence to say to your AI agent in the app's folder, and the agent updates the app and keeps your jobs, settings and changes. To update from a terminal, run `python ui/scripts/privacy.py update --remote origin --branch master` in the folder. Use it in place of `git pull`, which stops on your profile files.
+**Updates.** In Settings, "Check for updates" looks for a newer version and changes nothing. If there is one, it gives you a sentence to say to your AI agent in the app's folder, and the agent updates the app and keeps your jobs, settings and changes. The app also looks once a day, when you open it, for a newer release. If there is one, a toast says so once for that version, and "How" opens Settings at the Updates row. The look is one request to this project's public releases page. It sends nothing about you, and the app never updates itself. To update from a terminal, run `python ui/scripts/privacy.py update --remote origin --branch master` in the folder. Use it in place of `git pull`, which stops on your profile files.
 
 **Other systems.** The app is made and tested for Windows. On macOS or Linux the chat commands work, and [SETUP.md](SETUP.md) has the manual steps, including how to start the app with `bun run serve`. Scheduled checks, notifications and the desktop shortcut are Windows only.
 

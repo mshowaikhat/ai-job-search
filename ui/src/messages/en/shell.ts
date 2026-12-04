@@ -109,4 +109,6 @@ export const shell = {
   "error.generic.title": "This screen could not load",
   "error.generic.body": "Nothing was lost. Try again.",
   "error.action": "That did not work. Try again",
+  "update.toast": "A newer version of AI Job Search is ready. Ask your agent to update it.",
+  "update.how": "How",
 } as const;
