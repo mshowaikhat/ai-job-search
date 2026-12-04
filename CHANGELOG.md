@@ -17,6 +17,14 @@ on methodology files tell you which of your customized files a release touched, 
 
 ## [Unreleased]
 
+### Added
+
+- **After an update, your agent asks about new features that fit your settings.** `ui/scripts/whats_new.json`
+  lists each feature with the release that brought it and a condition on your own settings. The script
+  `ui/scripts/whats_new.ts` picks up to five questions across every release you skipped, with one line and a
+  link for each release. Your agent asks in one message, runs only what you say yes to, and remembers not now
+  and never in `profile/whats_new.json`. `/setup` saves the current version, so a fresh install asks about nothing old.
+
 ### Changed
 
 - **The README and SETUP.md describe this edition.** They are no longer the original's text in its

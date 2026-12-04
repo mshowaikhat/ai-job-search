@@ -1,0 +1,38 @@
+{
+  "current": "1.2.0",
+  "releaseUrl": "https://github.com/mshowaikhat/ai-job-search/releases/tag/ksa-v{version}",
+  "releases": {
+    "1.2.0": {
+      "draft": true,
+      "summary": {
+        "en": "DRAFT: the one-line summary of 1.2.0 goes here.",
+        "ar": "مسودة: ملخص إصدار 1.2.0 في سطر واحد يوضع هنا."
+      }
+    }
+  },
+  "entries": [
+    {
+      "id": "linkedin-for-followed",
+      "version": "1.2.0",
+      "ask": {
+        "en": "Also check LinkedIn for the companies you follow? Recommended: yes. It finds postings a careers page does not list.",
+        "ar": "هل نبحث في لينكدإن أيضًا عن الشركات التي تتابعها؟ الموصى به: نعم. فهو يجد وظائف لا تعرضها صفحة التوظيف."
+      },
+      "when": { "is": "linkedin_on_followed_off" },
+      "apply": "/setup --section linkedin",
+      "rank": 10
+    },
+    {
+      "id": "draft-1-2-0-a",
+      "version": "1.2.0",
+      "draft": true,
+      "ask": {
+        "en": "DRAFT: a question for a 1.2.0 feature goes here, with a recommended answer.",
+        "ar": "مسودة: سؤال عن ميزة في 1.2.0 يوضع هنا مع الإجابة الموصى بها."
+      },
+      "when": { "is": "pref_unset", "key": "student" },
+      "apply": "/setup --section student",
+      "rank": 50
+    }
+  ]
+}

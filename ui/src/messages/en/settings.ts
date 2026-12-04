@@ -88,6 +88,6 @@ export const settings = {
   "settings.update.noBranch": "This copy does not follow a version to compare with. Open your AI agent in the app's folder and ask it to check.",
   "settings.update.newer": "A newer version is out.",
   "settings.update.say": "To update, open your AI agent (Claude Code or OpenCode) in this app's folder and say:",
-  "settings.update.sentence": "Update AI Job Search to the newest version and keep my changes.",
+  "settings.update.sentence": "Update AI Job Search to the newest version, keep my changes, and tell me about new features that fit my settings.",
   "settings.update.local": "You changed some of the app's files. Your agent will keep your changes.",
 } as const;
