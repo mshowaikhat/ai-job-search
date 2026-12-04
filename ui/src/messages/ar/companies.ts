@@ -38,6 +38,10 @@ export const companies: Record<keyof typeof en, string> = {
   "companies.interest.openForm": "افتح النموذج",
   "companies.interest.writeTo": "راسل {address}",
   "companies.interest.done": "تم",
+  "companies.interest.todo": "لا مهام متبقية|مهمة واحدة متبقية|مهمتان متبقيتان|{n} مهام متبقية|{n} مهمة متبقية|{n} مهمة متبقية",
+  "companies.interest.showDone": "إظهار المنجز ({n})",
+  "companies.interest.hideDone": "إخفاء المنجز ({n})",
+  "companies.row.interestTodo": "سجّل اهتمامك",
 
   "companies.problem.robots": "صفحة الوظائف لديها تطلب من التطبيقات ألا تقرأها",
   "companies.problem.captcha": "صفحة الوظائف لديها تطلب تحققًا بشريًا لا يستطيع التطبيق اجتيازه",

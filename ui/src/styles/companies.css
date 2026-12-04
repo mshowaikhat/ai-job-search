@@ -215,6 +215,110 @@
     color: var(--fg);
   }
 
+  /* ---------- Register interest: one folded line above the rows, with a compact line for each thing to do by hand ---------- */
+  .co-interest {
+    margin-inline: var(--co-pad) calc(var(--co-pad) - 8px);
+    border-block-start: 1px solid var(--line);
+  }
+
+  .co-fold {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    inline-size: 100%;
+    padding-block: 14px;
+    padding-inline: 0;
+    border: 0;
+    background: transparent;
+    color: var(--fg-2);
+    font-size: var(--text-small);
+    font-weight: 500;
+    text-align: start;
+    transition: color var(--dur-fast) var(--ease-hover);
+  }
+
+  .co-fold:hover {
+    color: var(--fg);
+  }
+
+  .co-fold .count {
+    color: var(--muted);
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .co-fold .caret {
+    color: var(--muted);
+    transform: rotate(calc(-90deg * var(--dir)));
+    transition: transform var(--dur-base) var(--ease-out);
+  }
+
+  .co-fold[aria-expanded="true"] .caret {
+    transform: none;
+  }
+
+  .co-fold-body {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows var(--dur-slide) var(--ease-out);
+  }
+
+  .co-fold-body[data-open] {
+    grid-template-rows: 1fr;
+  }
+
+  .co-tasks {
+    min-block-size: 0;
+    overflow: hidden;
+    opacity: 0;
+    transition: opacity var(--dur-base) var(--ease-hover);
+  }
+
+  .co-fold-body[data-open] > .co-tasks {
+    padding-block-end: 10px;
+    opacity: 1;
+  }
+
+  .co-tasks ul {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .co-task {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 12px;
+    padding-block: 3px;
+  }
+
+  .co-task-name {
+    font-size: var(--text-ui);
+    font-weight: 500;
+    letter-spacing: var(--track-ui);
+    overflow-wrap: anywhere;
+  }
+
+  .co-task[data-done] .co-task-name {
+    color: var(--muted);
+    font-weight: 400;
+  }
+
+  .co-task .text-btn {
+    block-size: var(--control-h-small);
+    margin-inline-start: -10px;
+  }
+
+  .co-task .co-task-end {
+    margin-inline: auto -10px;
+  }
+
+  .co-show-done {
+    margin-inline-start: -10px;
+  }
+
   /* Rows rise in once on the first paint; after that only a company new to the list does. */
   .co-list [data-first] .co-row {
     animation: rise var(--dur-slow) var(--ease-out) both;

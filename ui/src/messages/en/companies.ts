@@ -36,6 +36,10 @@ export const companies = {
   "companies.interest.openForm": "Open the form",
   "companies.interest.writeTo": "Write to {address}",
   "companies.interest.done": "Done",
+  "companies.interest.todo": "{n} to do",
+  "companies.interest.showDone": "Show done ({n})",
+  "companies.interest.hideDone": "Hide done ({n})",
+  "companies.row.interestTodo": "Register interest",
 
   "companies.problem.robots": "Its careers page asks apps not to read it",
   "companies.problem.captcha": "Its careers page asks for a human check the app cannot pass",
