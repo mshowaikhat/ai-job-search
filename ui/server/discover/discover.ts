@@ -78,7 +78,7 @@ const MAX_SEEDS = 3;
 // Link wording a person follows to reach the jobs, strongest first. Scored on
 // the link's text and on its URL path.
 const TERMS: readonly [RegExp, number][] = [
-  [/search jobs|job search|find (?:a )?jobs?|(?:view|see|browse) (?:all )?(?:jobs|openings|opportunities|vacancies|positions)|open (?:positions|roles)|current (?:openings|opportunities|vacancies)|all jobs|job openings|البحث عن وظ|الوظائف المتاحة|الوظائف الشاغرة|الفرص الوظيفية|ابحث عن وظيفة/i, 4],
+  [/search jobs|job search|find (?:a )?jobs?|(?:view|see|browse) (?:all )?(?:jobs|job listings?|openings|opportunities|vacancies|positions)|open (?:positions|roles)|current (?:openings|opportunities|vacancies)|all jobs|job openings|البحث عن وظ|الوظائف المتاحة|الوظائف الشاغرة|الفرص الوظيفية|ابحث عن وظيفة/i, 4],
   [/\bjobs?\b|vacanc|openings?\b|opportunit|\bapply\b|positions|وظائف|وظيفة|التوظيف|قدم الآن|قدم الان|تقدم/i, 2],
   [/career|join us|join our team|work with us|انضم|المهن|الوظائف/i, 1],
 ];
@@ -86,6 +86,12 @@ const PATH_TERMS = /search|jobs?\b|vacanc|opening|opportunit|career|apply|recrui
 const LIST_URL = /search|jobs|vacanc|opening|opportunit|results/i;
 const SKIP = /^(?:mailto|tel|javascript):|\.(?:pdf|jpe?g|png|gif|svg|webp|mp4|zip|docx?)(?:[?#]|$)/i;
 const ATS_BONUS = 5;
+
+// A regional site of the company ("yokogawa.com/mea/...") is the company's own. Of several, the one that covers Saudi
+// Arabia is the one to follow: a region named for the Middle East or the Kingdom, not "sa-es" (South America) or another. "/ar/" is a language, not a region.
+const SAUDI_REGION = /^(?:mea|me|middle-?east|gcc|saudi(?:-arabia)?|ksa|sa)$/i;
+const REGION_BONUS = 2;
+const regionBonus = (url: URL) => (SAUDI_REGION.test(url.pathname.split("/").filter(Boolean)[0] ?? "") ? REGION_BONUS : 0);
 
 export type Candidate = { url: string; score: number };
 
@@ -131,7 +137,8 @@ export function candidates(html: string, pageUrl: string, sites: ReadonlySet<str
     const u = href ? absolute(href, pageUrl) : null;
     if (!u || !(sites.has(siteOf(u.hostname)) || isAtsHost(u.hostname)) || isVendorMarketing(u.href)) return;
     const s = score(text, u);
-    if (s > 0 && s > (best.get(u.href) ?? 0)) best.set(u.href, s);
+    const total = s > 0 ? s + regionBonus(u) : 0;
+    if (total > 0 && total > (best.get(u.href) ?? 0)) best.set(u.href, total);
   };
   for (const [, tag, inner] of html.matchAll(/<(a\b[^>]*)>([\s\S]*?)<\/a\s*>/gi)) {
     add(attr(tag!, "href"), `${visibleText(inner!)} ${attr(tag!, "aria-label") ?? ""} ${attr(tag!, "title") ?? ""}`);

@@ -8,6 +8,7 @@ import { aggregatorOf } from "../server/discover/aggregators.ts";
 import { candidates, discover, nameDoubt, nextStep, ownSiteFirst, type Discovery } from "../server/discover/discover.ts";
 import { answerOf, findCompany, known, NAME_ONLY, SETUP_SECTORS } from "../scripts/setup_companies.ts";
 import { loadCompanies } from "../server/companies.ts";
+import { nextPages, readList } from "../server/fetch/list.ts";
 import { fakeWeb, html, type FakePage } from "./fake_web.ts";
 
 const fx = (name: string) => readFileSync(join(import.meta.dir, "fixtures", "discover", name), "utf8");
@@ -186,5 +187,47 @@ describe("the sector lists", () => {
     const seed = loadCompanies(join(import.meta.dir, "..", "scripts", "suggest_seed.json"), "seed");
     const lists = [{ label: "known careers page", companies: seed.ok ? seed.companies : [] }];
     for (const name of ["D360 Bank", "stc solutions", "Solutions by stc"]) expect(known(name, lists), name).not.toBeNull();
+  });
+});
+
+describe("a regional careers page and the portal behind its \"View Job Listings\" button", () => {
+  const MEA = "https://www.yokogawa.com/mea/about/careers/";
+  const GLOBAL = "https://www.yokogawa.com/about/careers/";
+  const WORKDAY = "https://wd3.myworkdaysite.com/recruiting/yokogawa/yokogawa-career-site?locationCountry=50423b5190ad49bb89e94cd58dfaad69";
+  const SITE = { [MEA]: { plain: fx("yokogawa_mea_careers.html") }, [GLOBAL]: { plain: fx("yokogawa_global_careers.html") } };
+
+  test("Yokogawa: the regional page's button leads to the Workday portal, which is followed, not the aggregator", async () => {
+    const { d, web } = await find("Yokogawa", SITE, ["https://careercorner.ai/companies/yokogawa", MEA]);
+    expect(d.method).toEqual({ kind: "list", url: WORKDAY, vendor: "workday" });
+    expect(nameDoubt(d.trail)).toBeNull();
+    expect(web.fetched).toEqual([MEA]);
+    const out = answerOf(["Yokogawa"], [await findCompany("Yokogawa", [], async () => d)]);
+    expect(out.follow).toEqual([expect.objectContaining({ name: "Yokogawa", careersUrl: WORKDAY })]);
+    expect(out.notFollowed).toEqual([]);
+  });
+
+  test("the region that covers Saudi Arabia is followed first from a global page, and \"sa-es\" is South America", async () => {
+    const urls = candidates(fx("yokogawa_global_careers.html"), GLOBAL, new Set(["yokogawa.com"])).map((c) => c.url);
+    expect(urls[0]).toBe(MEA);
+    expect(urls.indexOf("https://www.yokogawa.com/sa-es/about/careers/")).toBeGreaterThan(0);
+    const { d } = await find("Yokogawa", SITE, [GLOBAL]);
+    expect(d.method).toMatchObject({ kind: "list", url: WORKDAY });
+  });
+
+  test("a registration link is not preferred over the one that lists the jobs", () => {
+    const page = `<a href="/mea/register-your-interest">Register your interest</a><a href="https://wd3.myworkdaysite.com/recruiting/yokogawa/yokogawa-career-site">View all jobs</a>`;
+    expect(candidates(page, MEA, new Set(["yokogawa.com"]))[0]!.url).toBe("https://wd3.myworkdaysite.com/recruiting/yokogawa/yokogawa-career-site");
+  });
+
+  test("the country filter in the link is kept in the stored address and in every request the reader makes", async () => {
+    const { d } = await find("Yokogawa", SITE, [MEA]);
+    const stored = d.method.kind === "none" ? "" : d.method.url;
+    expect(new URL(stored).searchParams.get("locationCountry")).toBe("50423b5190ad49bb89e94cd58dfaad69");
+    const web = fakeWeb({ [stored]: { plain: fx("workday_portal.html") } });
+    const read = await readList(stored, { runner: web.runner, maxRung: "headless" });
+    expect(read.anchors.map((a) => a.title)).toEqual(["Application Engineer", "Service Engineer"]);
+    expect(web.fetched).toEqual([stored]);
+    // A next page keeps the filter and adds its page number.
+    expect(nextPages(fx("workday_portal.html"), stored, true).map((u) => new URL(u).searchParams.get("locationCountry"))).toEqual(["50423b5190ad49bb89e94cd58dfaad69"]);
   });
 });
