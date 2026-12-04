@@ -154,16 +154,17 @@ class TestRegistry(unittest.TestCase):
         hooks = json.loads((REPO / ".claude" / "settings.json").read_text(encoding="utf-8"))["hooks"]
         pre = hooks["PreToolUse"][0]
         self.assertEqual(pre["matcher"], "Read|Edit|Write")
-        pre_command = pre["hooks"][0]["command"]
-        start_command = hooks["SessionStart"][0]["hooks"][0]["command"]
-        self.assertTrue(pre_command.endswith('" pretooluse'))
-        self.assertTrue(start_command.endswith('" session-start'))
-        for command in (pre_command, start_command):
-            # The launcher reads the variable itself: "$VAR" is bash only and PowerShell
-            # would expand it to nothing, so the command must not carry a shell variable.
-            self.assertTrue(command.startswith('python -c "'))
-            self.assertIn("ui/scripts/profile_overlay.py", command)
-            self.assertNotIn("$", command)
+        for hook, mode in ((pre["hooks"][0], "pretooluse"), (hooks["SessionStart"][0]["hooks"][0], "session-start")):
+            # Exec form: no shell parses the launcher, so bash, cmd and PowerShell (which
+            # strips double quotes from a raw -Command string) all run the same argv.
+            self.assertEqual(set(hook), {"type", "command", "args"})
+            self.assertEqual(hook["command"], "python")
+            self.assertEqual(hook["args"][0], "-c")
+            self.assertEqual(hook["args"][2:], [mode])
+            self.assertIn("ui/scripts/profile_overlay.py", hook["args"][1])
+            # The launcher reads the variable itself; a shell variable would expand to
+            # nothing in PowerShell.
+            self.assertNotIn("$", hook["args"][1])
 
 
 class TestLauncher(unittest.TestCase):
@@ -186,9 +187,10 @@ class TestLauncher(unittest.TestCase):
         if shutil.which("python", path=self.path) is None:
             self.skipTest("no `python` on PATH, which is what the hook command calls")
 
-    def command(self, event):
+    def argv(self, event):
         hooks = json.loads((REPO / ".claude" / "settings.json").read_text(encoding="utf-8"))["hooks"]
-        return hooks[event][0]["hooks"][0]["command"]
+        hook = hooks[event][0]["hooks"][0]
+        return [hook["command"], *hook["args"]]
 
     def run_command(self, event, project_dir, cwd, stdin):
         env = {**os.environ, "PATH": self.path}
@@ -197,7 +199,7 @@ class TestLauncher(unittest.TestCase):
         else:
             env["CLAUDE_PROJECT_DIR"] = str(project_dir)
         return subprocess.run(
-            self.command(event), shell=True, cwd=cwd, input=stdin,
+            self.argv(event), cwd=cwd, input=stdin,
             capture_output=True, text=True, encoding="utf-8", env=env,
         )
 

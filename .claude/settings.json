@@ -73,7 +73,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python -c \"import os,runpy,pathlib as P;p='ui/scripts/profile_overlay.py';c=[P.Path(os.environ.get('CLAUDE_PROJECT_DIR') or '.'),P.Path.cwd(),*P.Path.cwd().parents];d=next((x for x in c if (x/p).is_file()),None);d and (os.environ.update(CLAUDE_PROJECT_DIR=str(d)),runpy.run_path(str(d/p),run_name='__main__'))\" pretooluse"
+            "command": "python",
+            "args": [
+              "-c",
+              "import os,runpy,pathlib as P;p='ui/scripts/profile_overlay.py';c=[P.Path(os.environ.get('CLAUDE_PROJECT_DIR') or '.'),P.Path.cwd(),*P.Path.cwd().parents];d=next((x for x in c if (x/p).is_file()),None);d and (os.environ.update(CLAUDE_PROJECT_DIR=str(d)),runpy.run_path(str(d/p),run_name='__main__'))",
+              "pretooluse"
+            ]
           }
         ]
       }
@@ -83,7 +88,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python -c \"import os,runpy,pathlib as P;p='ui/scripts/profile_overlay.py';c=[P.Path(os.environ.get('CLAUDE_PROJECT_DIR') or '.'),P.Path.cwd(),*P.Path.cwd().parents];d=next((x for x in c if (x/p).is_file()),None);d and (os.environ.update(CLAUDE_PROJECT_DIR=str(d)),runpy.run_path(str(d/p),run_name='__main__'))\" session-start"
+            "command": "python",
+            "args": [
+              "-c",
+              "import os,runpy,pathlib as P;p='ui/scripts/profile_overlay.py';c=[P.Path(os.environ.get('CLAUDE_PROJECT_DIR') or '.'),P.Path.cwd(),*P.Path.cwd().parents];d=next((x for x in c if (x/p).is_file()),None);d and (os.environ.update(CLAUDE_PROJECT_DIR=str(d)),runpy.run_path(str(d/p),run_name='__main__'))",
+              "session-start"
+            ]
           }
         ]
       }
