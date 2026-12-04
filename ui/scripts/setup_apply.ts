@@ -542,11 +542,17 @@ export async function apply(repo: string, given: Answers, { finish = false, open
   if (isObject(prefs.raw.scoring) && "auto" in (prefs.raw.scoring as Obj)) delete pending.scheduledScoring;
   const missing = QUESTION_IDS.filter((id) => !answered.includes(id));
   if (finish && missing.length) problems.push(`setup is not complete: still to ask ${missing.join(", ")}`);
+  // The companies left out stay on record for "What's new", minus any this answer follows or reports again.
+  const said = answers.companies && new Set([...answers.companies.follow, ...answers.companies.notFollowed].map((c) => c.name));
+  const notFollowed = answers.companies
+    ? [...(before.notFollowed ?? []).filter((n) => !said!.has(n.name)), ...answers.companies.notFollowed.map(({ name, reason }) => ({ name, reason }))]
+    : before.notFollowed;
   const marker: SetupMarker = {
     version: 1,
     answered,
     ...((answers.language ?? before.language) && { language: answers.language ?? before.language }),
     ...(Object.keys(pending).length && { pending }),
+    ...(notFollowed && { notFollowed }),
     ...((before.completedAt || (finish && !missing.length && !problems.length)) && { completedAt: before.completedAt ?? new Date().toISOString() }),
   };
   writeIfChanged(path, json(marker));

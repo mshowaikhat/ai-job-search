@@ -14,6 +14,8 @@ export interface SetupMarker {
   language?: "en" | "ar";
   // Answers the app's preferences cannot hold yet, kept so a later setup run can write them.
   pending?: Record<string, unknown>;
+  // The companies the user named that setup did not follow, each with the reason. "What's new" (whats_new.ts) reads it.
+  notFollowed?: { name: string; reason: string }[];
   // When setup finished (ISO 8601). Absent while setup is under way.
   completedAt?: string;
 }
@@ -36,6 +38,7 @@ export function readMarker(path: string): SetupMarker | null {
     answered: m.answered,
     ...(m.language === "en" || m.language === "ar" ? { language: m.language } : {}),
     ...(typeof m.pending === "object" && m.pending !== null ? { pending: m.pending } : {}),
+    ...(Array.isArray(m.notFollowed) ? { notFollowed: m.notFollowed.filter((n): n is { name: string; reason: string } => typeof n?.name === "string" && typeof n.reason === "string").map(({ name, reason }) => ({ name, reason })) } : {}),
     ...(typeof m.completedAt === "string" ? { completedAt: m.completedAt } : {}),
   };
 }
