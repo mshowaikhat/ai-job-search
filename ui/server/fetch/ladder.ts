@@ -2,7 +2,8 @@
 // reader: plain fetch, then headless agent-browser, then a visible window on a
 // dedicated persistent profile. robots.txt gates the browser rungs, unless the
 // user switched on a robots override for the company, and a captcha ends the
-// climb with the URL handed back to the user.
+// climb with the URL handed back to the user. A check that runs in the background is not a captcha: the climb goes on
+// to the visible rung for it, and ends there only when the person's settings do not allow a window they can see.
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -23,6 +24,9 @@ type Overridable = { robotsOverridden?: RobotsOverridden };
 export type Outcome =
   | ({ kind: "ok"; rung: Rung; html: string; finalUrl: string } & Overridable)
   | ({ kind: "captcha"; rung: Rung; url: string } & Overridable)
+  // The page checks for a real browser in the background (Cloudflare's "Just a moment", Turnstile in explicit mode). It
+  // passes in a window a person can see, with nothing for them to solve, so the climb goes on to that rung when it may.
+  | ({ kind: "needs_visible"; rung: Rung; url: string } & Overridable)
   | { kind: "robots_disallowed"; url: string; reason: string }
   | ({ kind: "blocked"; rung: Rung; reason: BlockReason; status?: number } & Overridable)
   | ({ kind: "error"; rung: Rung; message: string } & Overridable);
@@ -232,6 +236,10 @@ async function runRung(entry: (typeof RUNGS)[number], url: string, ctx: RungCont
       return { kind: "ok", rung, html: page.html, finalUrl: page.finalUrl };
     case "captcha":
       return { kind: "captcha", rung, url: page.finalUrl || url };
+    // The visible window is the rung that passes a background check. A check still standing there is one a person has
+    // to act on, so it ends as a captcha, never as a reason to try the same window again.
+    case "needs_visible":
+      return { kind: rung === "visible" ? "captcha" : "needs_visible", rung, url: page.finalUrl || url };
     case "blocked":
       return { kind: "blocked", rung, reason: verdict.reason, ...(verdict.status === undefined ? {} : { status: verdict.status }) };
     case "error":

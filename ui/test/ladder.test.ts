@@ -3,13 +3,14 @@ import { hasCaptcha, jobLinks, judgePage, type Page } from "../server/fetch/dete
 import { climb, USER_AGENT, type Proc, type Runner } from "../server/fetch/ladder.ts";
 import { parsePreferences } from "../server/prefs.ts";
 import { BROWSER_PROFILE, ladderFor } from "../server/run.ts";
+import { CAPTCHA, CF_CHALLENGE, RECAPTCHA, TURNSTILE_SHELL } from "./fake_web.ts";
 
 const URL_ = "https://careers.example.sa/jobs";
 const LISTING = `<html><body><h1>Open roles</h1><p>${"We are hiring across Riyadh and Jeddah. ".repeat(10)}</p>
 <a href="/job/Riyadh-Data-Analyst/10012345/">Data Analyst</a>
 <a href="/job/Jeddah-Engineer/10012346/">Engineer</a>
 <a href="/careers/students">Students</a></body></html>`;
-const CF_CHALLENGE = `<html><head><title>Just a moment...</title></head><body><script>window._cf_chl_opt={}</script></body></html>`;
+// The saved pages: a real captcha, Cloudflare's managed challenge (sipchem.com, HTTP 403) and an app shell that loads Turnstile on demand (career.channels.com.sa).
 const SHELL = `<html><body><div id="root"></div><script src="/app.js"></script></body></html>`;
 
 // landed: the URL `open` reports it navigated to (default: the URL it was given).
@@ -103,15 +104,41 @@ describe("climb", () => {
   });
 
   test("a captcha on rung 1 does not escalate", async () => {
-    const f = fakeRunner({ plain: page(CF_CHALLENGE, 403), browser: { headless: page(LISTING) } });
+    const f = fakeRunner({ plain: page(CAPTCHA), browser: { headless: page(LISTING) } });
     expect(await climb(URL_, { maxRung: "visible", runner: f.runner, profileDir: "C:/p" })).toEqual({ kind: "captcha", rung: "plain", url: URL_ });
     expect(f.calls).toEqual([]);
   });
 
   test("a captcha on headless stops before the visible window", async () => {
-    const f = fakeRunner({ plain: page(SHELL), browser: { headless: page(CF_CHALLENGE), visible: page(LISTING) } });
+    const f = fakeRunner({ plain: page(SHELL), browser: { headless: page(CAPTCHA), visible: page(LISTING) } });
     expect(await climb(URL_, { maxRung: "visible", runner: f.runner, profileDir: "C:/p" })).toMatchObject({ kind: "captcha", rung: "headless" });
     expect(f.browserOpens()).toHaveLength(1);
+  });
+
+  describe("a check run in the background", () => {
+    test("is not a captcha on any rung but the visible one: the climb goes on to the visible window and reads the page there", async () => {
+      const f = fakeRunner({ plain: page(CF_CHALLENGE, 403), browser: { headless: page(CF_CHALLENGE), visible: page(LISTING) } });
+      const out = await climb(URL_, { maxRung: "visible", runner: f.runner, profileDir: "C:/p" });
+      expect(out).toMatchObject({ kind: "ok", rung: "visible" });
+      expect(f.browserOpens().map((c) => c.includes("--headed"))).toEqual([false, true]);
+    });
+
+    test("with no visible window allowed, the climb ends as needs_visible, not as a captcha, and opens no window", async () => {
+      const f = fakeRunner({ plain: page(CF_CHALLENGE, 403), browser: { headless: page(CF_CHALLENGE), visible: page(LISTING) } });
+      const out = await climb(URL_, { maxRung: "headless", runner: f.runner });
+      expect(out).toEqual({ kind: "needs_visible", rung: "headless", url: URL_ });
+      expect(f.browserOpens().some((c) => c.includes("--headed"))).toBe(false);
+    });
+
+    test("an app shell that loads Turnstile on demand is the same: nothing to solve", async () => {
+      const f = fakeRunner({ plain: page(TURNSTILE_SHELL), browser: { headless: page(TURNSTILE_SHELL) } });
+      expect(await climb(URL_, { maxRung: "headless", runner: f.runner })).toMatchObject({ kind: "needs_visible" });
+    });
+
+    test("that is still standing in the visible window is a captcha, handed to the person", async () => {
+      const f = fakeRunner({ plain: page(CF_CHALLENGE, 403), browser: { headless: page(CF_CHALLENGE), visible: page(CF_CHALLENGE) } });
+      expect(await climb(URL_, { maxRung: "visible", runner: f.runner, profileDir: "C:/p" })).toEqual({ kind: "captcha", rung: "visible", url: URL_ });
+    });
   });
 
   test("a robots disallow skips rungs 2 and 3", async () => {
@@ -250,7 +277,7 @@ describe("climb with a robots override", () => {
   });
 
   test("on: a captcha still ends the climb before the visible window", async () => {
-    const f = fakeRunner({ plain: page(SHELL), robots: 1, browser: { headless: page(CF_CHALLENGE), visible: page(LISTING) } });
+    const f = fakeRunner({ plain: page(SHELL), robots: 1, browser: { headless: page(CAPTCHA), visible: page(LISTING) } });
     const out = await climb(URL_, { maxRung: "visible", runner: f.runner, profileDir: "C:/p", robotsOverride: overrideFor(URL_) });
     expect(out).toEqual({ kind: "captcha", rung: "headless", url: URL_, robotsOverridden: { reason: REASON, since: SINCE } });
     expect(f.browserOpens()).toHaveLength(1);

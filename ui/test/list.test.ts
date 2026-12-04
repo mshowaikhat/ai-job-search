@@ -3,7 +3,7 @@
 import { expect, test } from "bun:test";
 import { claimedTotal, nextPages, readList } from "../server/fetch/list.ts";
 import { howOf, readPage, rungOrder } from "../server/fetch/read.ts";
-import { fakeWeb, html } from "./fake_web.ts";
+import { CAPTCHA, fakeWeb, html } from "./fake_web.ts";
 
 const LIST = "https://careers.sample-bank.example/en/job-search-results/";
 
@@ -145,7 +145,7 @@ test("a list nothing shows is a loaded page with no jobs, not an error, and note
 });
 
 test("a captcha ends the climb and hands the page back", async () => {
-  const web = fakeWeb({ [LIST]: { plain: `<html><head><title>Just a moment...</title></head><body><script>window._cf_chl_opt={}</script></body></html>` } });
+  const web = fakeWeb({ [LIST]: { plain: CAPTCHA } });
   const read = await readPage(LIST, { runner: web.runner, ...ALLOW, worth: () => true });
   expect(read.outcome).toMatchObject({ kind: "captcha", rung: "plain" });
   expect(read.how.steps).toEqual([{ rung: "plain", code: "captcha", detail: LIST }]);

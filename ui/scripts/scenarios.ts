@@ -476,7 +476,7 @@ export const SHOT_KINDS = [
   "normal", "lastFailed", "lastFailedKinds", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
   "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed", "settingsUpdateNewer", "settingsUpdateNewerClean", "settingsCost", "asideReasons",
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
-  "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesEmpty", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
+  "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesWindow", "companiesEmpty", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
   "companiesNotFound", "companiesFailed", "companiesLarge",
   "trackerEmpty", "trackerFailed", "programs",
   // A scoring run that ends once asked to stop; one whose AI program is not signed in; a check that finds three jobs.
@@ -520,6 +520,11 @@ const PROBLEMS: FixtureOptions = {
   trails: { "Example Airlines": [{ url: AIRLINE.careers_url, depth: 0, result: "robots_disallowed" }] },
   suggestedHoursAgo: 3,
 };
+// The same, with the airline's careers page one that checks for a real browser, and Browser window set to never open one.
+const WINDOW: FixtureOptions = {
+  ...PROBLEMS,
+  trails: { "Example Airlines": [{ url: AIRLINE.careers_url, depth: 0, result: "needs_visible" }] },
+};
 // The same, with one company the person allowed to be read although its robots.txt asks apps to stay out, and read so.
 const ROBOTS: FixtureOptions = {
   ...PROBLEMS,
@@ -544,6 +549,7 @@ const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companiesNew: { ...WATCHING, suggestedHoursAgo: undefined },
   companiesProblems: PROBLEMS,
   companiesRobots: ROBOTS,
+  companiesWindow: WINDOW,
   companiesEmpty: EMPTY_LIST,
   companiesLooking: WATCHING,
   companiesSearching: { ...WATCHING, suggestedHoursAgo: undefined, suggester: "hang" },

@@ -1,7 +1,8 @@
 // The hand-off for a careers page behind a captcha. Discovery never passes one. A person does, in the app's own visible
 // browser window (the profile the ladder's visible rung uses, so the page remembers the pass), and discovery is then
 // run again from that rung. The window stays open while the person works, so it is closed before the retry: a profile
-// opens in one browser at a time.
+// opens in one browser at a time. A page that only checks for a real browser in the background is not handed over here:
+// it needs nothing from a person, and is read in the same window with no hand-off (setup_companies.ts --visible-url).
 import type { Runner } from "../fetch/ladder.ts";
 
 export const CAPTCHA_SESSION = "captcha-open";

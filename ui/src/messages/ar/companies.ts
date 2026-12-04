@@ -36,6 +36,7 @@ export const companies: Record<keyof typeof en, string> = {
 
   "companies.problem.robots": "صفحة الوظائف لديها تطلب من التطبيقات ألا تقرأها",
   "companies.problem.captcha": "صفحة الوظائف لديها تطلب تحققًا بشريًا لا يستطيع التطبيق اجتيازه",
+  "companies.problem.needs_visible": "لا تعرض صفحة الوظائف لديها وظائفها إلا في نافذة تراها. في الإعدادات، اضبط «نافذة المتصفح» على «افتح نافذة عند الحاجة».",
   "companies.problem.refused": "صفحة الوظائف لديها رفضت التطبيق",
   "companies.problem.no_page": "لم يُعثر على قائمة وظائف في رابط الوظائف لديها",
   "companies.problem.found_none": "لم تعرض صفحة الوظائف لديها أي وظيفة في آخر مرة، فربما انتقلت",
@@ -60,6 +61,7 @@ export const companies: Record<keyof typeof en, string> = {
   "companies.fix.retry": "حاول مرة أخرى",
   "companies.fix.relink": "استخدم رابطًا آخر",
   "companies.fix.open": "افتح صفحة الوظائف لديها",
+  "companies.fix.settings": "افتح الإعدادات",
   "companies.fix.allow": "اقرأها على أي حال",
   "companies.robots.ask": "يطلب الموقع من التطبيقات ألا تدخل هذه الصفحة. قراءتها رغم ذلك قرارك، وقد يحجبك الموقع لفترة.",
   "companies.robots.read.company": "قُرئت رغم أن الموقع يطلب من التطبيقات ألا تدخلها، كما سمحت لهذه الشركة.",

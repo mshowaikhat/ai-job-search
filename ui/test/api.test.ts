@@ -373,13 +373,14 @@ test("a failing company never read before was never reached", async () => {
 });
 
 test("a careers page that turns the app away is blocked, with why, and a page that is only down is not", async () => {
-  const followed = ["Robots", "Captcha", "Refused", "Down", "Hidden"].map((name) => careers(name, `${name.toLowerCase()}.example`));
+  const followed = ["Robots", "Captcha", "Window", "Refused", "Down", "Hidden"].map((name) => careers(name, `${name.toLowerCase()}.example`));
   const page = (name: string) => ({ kind: "list" as const, url: `https://${name.toLowerCase()}.example/careers`, vendor: null });
   // How each company's careers page answers the app's reader. Hidden has no page on record: discovery ends on a page
   // whose robots.txt keeps the app out.
   const answers: Record<string, Outcome> = {
     "https://robots.example/careers": { kind: "robots_disallowed", url: "https://robots.example/careers", reason: "Disallow: /careers" },
     "https://captcha.example/careers": { kind: "captcha", rung: "headless", url: "https://captcha.example/careers" },
+    "https://window.example/careers": { kind: "needs_visible", rung: "headless", url: "https://window.example/careers" },
     "https://refused.example/careers": { kind: "blocked", rung: "headless", reason: "status", status: 403 },
     "https://down.example/careers": { kind: "error", rung: "plain", message: "timed out after 30s" },
   };
@@ -393,7 +394,7 @@ test("a careers page that turns the app away is blocked, with why, and a page th
   };
   // The real reader of a followed company, as a check runs it.
   const { app, json } = setup(
-    { followed, history: { Robots: [4] }, found: { Robots: page("Robots"), Captcha: page("Captcha"), Refused: page("Refused"), Down: page("Down") } },
+    { followed, history: { Robots: [4] }, found: { Robots: page("Robots"), Captcha: page("Captcha"), Window: page("Window"), Refused: page("Refused"), Down: page("Down") } },
     (ws) => {
       const store = open(ws.db, ws.repo);
       cleanups.push(() => store.db.close());
@@ -405,6 +406,7 @@ test("a careers page that turns the app away is blocked, with why, and a page th
   expect(by.Robots).toMatchObject({ state: "blocked", why: "robots" });
   expect(by.Robots!.state === "blocked" && by.Robots!.lastReachedAt).not.toBeNull();
   expect(by.Captcha).toMatchObject({ state: "blocked", why: "captcha", lastReachedAt: null });
+  expect(by.Window).toMatchObject({ state: "blocked", why: "needs_visible", lastReachedAt: null, error: expect.stringContaining("Open one when needed") });
   expect(by.Refused).toMatchObject({ state: "blocked", why: "refused" });
   expect(by.Hidden).toMatchObject({ state: "blocked", why: "robots" });
   expect(by.Down).toMatchObject({ state: "cant_reach" });

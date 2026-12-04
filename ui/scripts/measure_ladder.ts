@@ -58,7 +58,7 @@ function cellLabel(cell: Cell | undefined): string {
   return cell.kind === "skipped" ? `skipped (${cell.why})` : outcomeLabel(cell.outcome);
 }
 
-const SUMMARY_KINDS = ["ok", "blocked", "captcha", "robots_disallowed", "error"] as const;
+const SUMMARY_KINDS = ["ok", "blocked", "captcha", "needs_visible", "robots_disallowed", "error"] as const;
 
 export function formatReport(rows: Row[], measured: Rung[]): string {
   const jobRungs = RUNG_ORDER.filter((r) => measured.includes(r));

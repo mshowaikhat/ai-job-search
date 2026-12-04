@@ -34,6 +34,7 @@ export const companies = {
 
   "companies.problem.robots": "Its careers page asks apps not to read it",
   "companies.problem.captcha": "Its careers page asks for a human check the app cannot pass",
+  "companies.problem.needs_visible": "Its careers page shows its jobs only in a window you can see. In Settings, set Browser window to \"Open one when needed\".",
   "companies.problem.refused": "Its careers page turned the app away",
   "companies.problem.no_page": "No list of jobs was found at its careers link",
   "companies.problem.found_none": "Its careers page listed no jobs the last time, so it may have moved",
@@ -58,6 +59,7 @@ export const companies = {
   "companies.fix.retry": "Try again",
   "companies.fix.relink": "Use another link",
   "companies.fix.open": "Open its careers page",
+  "companies.fix.settings": "Open Settings",
   "companies.fix.allow": "Read anyway",
   "companies.robots.ask": "The site asks apps to stay out of this page. Reading it anyway is your choice, and the site may block you for a while.",
   "companies.robots.read.company": "Read although the site asks apps to stay out, as you allowed for this company.",

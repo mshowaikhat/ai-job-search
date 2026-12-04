@@ -13,7 +13,7 @@ import type { Source, SourceResult, Window } from "../refresh.ts";
 import { chooseSource, needsFallback, type CareersState } from "../source_choice.ts";
 import type { SourceMethod } from "./ats.ts";
 import { nameDoubt, nextStep, sameMethod, type DiscoverStart, type Discovery, type TrailStep } from "./discover.ts";
-import { BLOCK_ERROR } from "./failure.ts";
+import { BLOCK_ERROR, needsVisibleError } from "./failure.ts";
 
 export type CompanyDeps = {
   // Both ladder uses get the company's robots override, null when it is off.
@@ -38,10 +38,9 @@ export const sourceName = (company: string) => `company:${company}`;
 
 // The ways a careers page turns the app away, as distinct from a page that is down: its robots.txt asks automated
 // tools to stay out, it wants a person to pass a check, or it refuses the request. The Companies screen words each.
-export type Block = "robots" | "captcha" | "refused";
-type Blocking = Extract<Outcome["kind"], "robots_disallowed" | "captcha" | "blocked">;
-const BLOCK: Record<Blocking, Block> = { robots_disallowed: "robots", captcha: "captcha", blocked: "refused" };
-
+export type Block = "robots" | "captcha" | "needs_visible" | "refused";
+type Blocking = Extract<Outcome["kind"], "robots_disallowed" | "captcha" | "needs_visible" | "blocked">;
+const BLOCK: Record<Blocking, Block> = { robots_disallowed: "robots", captcha: "captcha", needs_visible: "needs_visible", blocked: "refused" };
 // Why a stored run's error says the page turned the app away, or null when it failed some other way.
 export function blockOf(error: string): Block | null {
   return (Object.keys(BLOCK_ERROR) as Block[]).find((b) => error.startsWith(BLOCK_ERROR[b])) ?? null;
@@ -50,12 +49,12 @@ export function blockOf(error: string): Block | null {
 // The same for a discovery that found no job list: the last page on its way that turned the app away, if one did.
 // A careers link that itself answered is not blocked: an address discovery tried from it (a search form's action, say)
 // that robots.txt disallows or the site refused is a guess that failed, not the careers page. A captcha always counts:
-// the page it guards exists, and a person can pass it.
+// the page it guards exists, and a person can pass it. So does a page that needs a window the person can see.
 export function blockOfTrail(trail: readonly TrailStep[]): Block | null {
   const step = trail.findLast((s) => s.result in BLOCK);
   if (!step) return null;
   const startAnswered = trail.some((s) => s.depth === 0 && s.result === "ok");
-  return startAnswered && step.result !== "captcha" ? null : BLOCK[step.result as Blocking];
+  return startAnswered && step.result !== "captcha" && step.result !== "needs_visible" ? null : BLOCK[step.result as Blocking];
 }
 
 function listPostings(source: string, company: string, { outcome: out, anchors, how }: ListRead): SourceResult {
@@ -64,6 +63,8 @@ function listPostings(source: string, company: string, { outcome: out, anchors, 
       return { kind: "ok", postings: anchors.map((a): JobInput => ({ source, url: a.url, title: a.title, company })), how };
     case "captcha":
       return { kind: "error", message: `${BLOCK_ERROR.captcha}${out.url}; open it and solve it yourself`, how };
+    case "needs_visible":
+      return { kind: "error", message: needsVisibleError(out.url), how };
     case "robots_disallowed":
       return { kind: "error", message: `${BLOCK_ERROR.robots}${out.url}`, how };
     case "blocked":

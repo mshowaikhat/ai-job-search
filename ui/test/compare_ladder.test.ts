@@ -7,7 +7,7 @@ const SITE = { name: "Example", url: "https://careers.example.sa/jobs" };
 const filler = `<p>${"We are hiring across Riyadh and Jeddah. ".repeat(10)}</p>`;
 const listing = (...ids: number[]) =>
   `<html><body>${filler}${ids.map((id) => `<a href="/job/Role/${id}/">Role ${id}</a>`).join("")}</body></html>`;
-const CAPTCHA = `<html><head><title>Just a moment...</title></head><body><script>window._cf_chl_opt={}</script></body></html>`;
+import { CAPTCHA } from "./fake_web.ts";
 const page = (html: string): Page => ({ status: 200, finalUrl: SITE.url, html });
 
 // plain answers http(); headless and visible answer agent-browser eval, told apart by --headed on open.
