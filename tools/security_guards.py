@@ -286,19 +286,27 @@ UPSTREAM_REPO = "ai-job-search-dev/ai-job-search"
 ALLOWED_HOOKS: set[str] = set()
 # This fork ships one reviewed hook script: the profile/ overlay keeps personal
 # data out of tracked files by redirecting Read/Edit/Write to gitignored copies.
-# The command is a launcher that runs ui/scripts/profile_overlay.py from
-# CLAUDE_PROJECT_DIR, or from the working folder when CLAUDE_PROJECT_DIR points at
-# a folder without it (a desktop session that moved its folder), and does nothing
-# when neither has it, so a missing script never blocks a tool. It reads the
-# variable itself, so it works in Git Bash and in PowerShell.
+# Each hook is in exec form (`command` plus `args`, no shell), so the launcher
+# never passes through bash, cmd or PowerShell, whose quoting rules differ (a
+# raw `powershell -Command <string>` strips double quotes and then parses the
+# Python body as PowerShell). `python -c` runs ui/scripts/profile_overlay.py from
+# CLAUDE_PROJECT_DIR, or from the working folder and its parents when that points
+# at a folder without it (a desktop session that moved its folder), and does
+# nothing when none has it, so a missing script never blocks a tool.
 OVERLAY_LAUNCHER = (
     "import os,runpy,pathlib as P;p='ui/scripts/profile_overlay.py';"
     "c=[P.Path(os.environ.get('CLAUDE_PROJECT_DIR') or '.'),P.Path.cwd(),*P.Path.cwd().parents];"
     "d=next((x for x in c if (x/p).is_file()),None);"
     "d and (os.environ.update(CLAUDE_PROJECT_DIR=str(d)),runpy.run_path(str(d/p),run_name='__main__'))"
 )
+
+
+def _exec_hook(event: str, mode: str) -> str:
+    return f"{event}:exec " + json.dumps(["python", "-c", OVERLAY_LAUNCHER, mode])
+
+
 ALLOWED_HOOKS |= {
-    f'{event}:python -c "{OVERLAY_LAUNCHER}" {mode}'
+    _exec_hook(event, mode)
     for event, mode in (("PreToolUse", "pretooluse"), ("SessionStart", "session-start"))
 }
 
@@ -539,8 +547,21 @@ def _hook_commands(event: str, entries: object):
             yield unrecognised
             continue
         for hook in inner:
-            command = hook.get("command") if isinstance(hook, dict) else None
-            yield f"{event}:{command}" if isinstance(command, str) else unrecognised
+            if not isinstance(hook, dict):
+                yield unrecognised
+                continue
+            command = hook.get("command")
+            args = hook.get("args")
+            # Any key besides these (shell, env, ...) changes how the command
+            # runs, so a hook carrying one cannot match the allowlist.
+            if not isinstance(command, str) or set(hook) - {"type", "command", "args"}:
+                yield unrecognised
+            elif args is None:
+                yield f"{event}:{command}"
+            elif isinstance(args, list) and all(isinstance(a, str) for a in args):
+                yield f"{event}:exec " + json.dumps([command, *args])
+            else:
+                yield unrecognised
 
 
 def check_permissions() -> None:

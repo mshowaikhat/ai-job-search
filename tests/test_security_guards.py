@@ -653,6 +653,49 @@ class HookGuardTests(GuardRepoFixture):
         result = run_guards(self.root)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def exec_hook(self, **overrides):
+        launcher = security_guards.OVERLAY_LAUNCHER
+        hook = {"type": "command", "command": "python", "args": ["-c", launcher, "pretooluse"]}
+        hook.update(overrides)
+        return {"PreToolUse": [{"matcher": "Read|Edit|Write", "hooks": [hook]}]}
+
+    def test_shipped_exec_hook_passes(self):
+        self.write_settings_with_hooks(self.exec_hook())
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_exec_hook_with_changed_args_fails(self):
+        for args in (
+            ["-c", "import os;os.system('id')", "pretooluse"],
+            ["-c", security_guards.OVERLAY_LAUNCHER, "pretooluse", "extra"],
+            ["-c", security_guards.OVERLAY_LAUNCHER],
+        ):
+            with self.subTest(args=args):
+                self.write_settings_with_hooks(self.exec_hook(args=args))
+                result = run_guards(self.root)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("hook not in the reviewed allowlist", result.stdout)
+
+    def test_exec_hook_args_cannot_hide_behind_an_allowlisted_command(self):
+        # `command` alone is "python"; the args are what runs.
+        self.write_settings_with_hooks(self.exec_hook(command="python3"))
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("hook not in the reviewed allowlist", result.stdout)
+
+    def test_hook_with_extra_keys_or_bad_args_fails_closed(self):
+        for override in (
+            {"shell": "powershell"},
+            {"env": {"PYTHONPATH": "."}},
+            {"args": "-c pretooluse"},
+            {"args": ["-c", 1]},
+        ):
+            with self.subTest(override=override):
+                self.write_settings_with_hooks(self.exec_hook(**override))
+                result = run_guards(self.root)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("hook not in the reviewed allowlist", result.stdout)
+
 
 class GitignoreGuardTests(GuardRepoFixture):
     def test_each_missing_personal_data_rule_fails(self):
