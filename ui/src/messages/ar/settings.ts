@@ -89,6 +89,6 @@ export const settings: Record<keyof typeof en, string> = {
   "settings.update.noBranch": "هذه النسخة لا تتبع إصدارًا للمقارنة. افتح مساعدك الذكي في مجلد التطبيق واطلب منه أن يتحقق.",
   "settings.update.newer": "يوجد إصدار أحدث.",
   "settings.update.say": "للتحديث، افتح مساعدك الذكي (Claude Code أو OpenCode) في مجلد هذا التطبيق وقل له:",
-  "settings.update.sentence": "حدّث AI Job Search إلى أحدث إصدار، واحتفظ بتغييراتي، وأخبرني بالميزات الجديدة التي تناسب إعداداتي.",
+  "settings.update.sentence": "حدّث AI Job Search إلى أحدث إصدار واحتفظ بتغييراتي.",
   "settings.update.local": "غيّرت بعض ملفات التطبيق. سيحتفظ مساعدك الذكي بتغييراتك.",
 };

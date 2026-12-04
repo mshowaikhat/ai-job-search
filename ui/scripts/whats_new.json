@@ -31,18 +31,6 @@
       },
       "when": { "is": "no_careers_page_linkedin_on" },
       "apply": "/setup --section companies, for only the companies listed under notFollowed in profile/setup.json whose reason says no careers page",
-      "replaces": ["linkedin-for-skipped-companies-unknown"],
-      "rank": 11
-    },
-    {
-      "id": "linkedin-for-skipped-companies-unknown",
-      "version": "1.2.0",
-      "ask": {
-        "en": "Setup may have skipped companies with no careers page. Name any you want followed on LinkedIn? Recommended: name them, or say no.",
-        "ar": "ربما تخطّت الإعدادات شركات ليس لها صفحة توظيف. هل تريد متابعة بعضها عبر لينكدإن؟ الموصى به: اذكر أسماءها، أو قل لا."
-      },
-      "when": { "is": "not_followed_unknown_linkedin_on" },
-      "apply": "/setup --section companies, for only the companies the user names",
       "rank": 11
     },
     {

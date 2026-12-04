@@ -32,7 +32,7 @@ const prefs = (raw: object = {}): Preferences => {
 };
 // Facts for a user who finished setup with no preference set beyond `raw`.
 const facts = (raw: Record<string, unknown> = {}, more: Partial<Facts> = {}): Facts => ({
-  prefs: prefs(raw), raw, followed: ["stc"], notFollowed: [], notFollowedUnknown: false, readErrors: () => [], ...more,
+  prefs: prefs(raw), raw, followed: ["stc"], notFollowed: [], readErrors: () => [], ...more,
 });
 const state = (over: Partial<State> = {}): State => ({ seen: null, later: [], never: [], yes: [], ...over });
 const ids = (found: ReturnType<typeof whatsNew>) => found.questions.map((q) => q.id);
@@ -142,37 +142,6 @@ test("no_careers_page_linkedin_on needs LinkedIn on and a company set aside for 
   expect(ctx(when, facts({ linkedin: { enabled: false } }, { notFollowed: left }))).toBe(false);
   expect(ctx(when, facts(on, { notFollowed: [{ name: "Qamar", reason: "its careers page is behind a captcha and you chose not to open it" }] }))).toBe(false);
   expect(ctx(when, facts(on))).toBe(false);
-});
-
-test("not_followed_unknown_linkedin_on needs LinkedIn on with the followed-companies search and no stored notFollowed", () => {
-  const when: Condition = { is: "not_followed_unknown_linkedin_on" };
-  const on = { linkedin: { enabled: true, followedCompanies: true } };
-  expect(ctx(when, facts(on, { notFollowedUnknown: true }))).toBe(true);
-  expect(ctx(when, facts(on, { notFollowedUnknown: false }))).toBe(false);
-  expect(ctx(when, facts({ linkedin: { enabled: false } }, { notFollowedUnknown: true }))).toBe(false);
-  expect(ctx(when, facts({ linkedin: { enabled: true, followedCompanies: false } }, { notFollowedUnknown: true }))).toBe(false);
-});
-
-test("the shipped no-careers-page entry replaces the one for a setup that never stored the list", () => {
-  const loaded = loadManifest(MANIFEST_PATH);
-  if (!loaded.ok) throw new Error(loaded.errors.join("\n"));
-  const { entries } = loaded.manifest;
-  const known = entries.find((e) => e.when.is === "no_careers_page_linkedin_on")!;
-  const unknown = entries.find((e) => e.when.is === "not_followed_unknown_linkedin_on")!;
-  const first = entries.find((e) => e.id === "linkedin-for-followed")!;
-  expect([known.version, unknown.version]).toEqual(["1.2.0", "1.2.0"]);
-  expect(unknown.rank).toBeGreaterThan(first.rank);
-  expect(known.replaces).toEqual([unknown.id]);
-  const on = { linkedin: { enabled: true, followedCompanies: true } };
-  const noPage = [{ name: "Barq", reason: "no careers page was found and you chose to skip it" }];
-  // Both apply at once only in a made-up case; the known list wins.
-  const both = facts(on, { notFollowedUnknown: true, notFollowed: noPage });
-  expect(ids(whatsNew(loaded.manifest, state({ seen: "1.1.0" }), both))).toEqual(["linkedin-for-skipped-companies"]);
-  // A setup that never stored the list is asked to name them.
-  const old = facts(on, { notFollowedUnknown: true });
-  expect(ids(whatsNew(loaded.manifest, state({ seen: "1.1.0" }), old))).toEqual(["linkedin-for-skipped-companies-unknown"]);
-  // Once the list is stored, even empty, the question does not come back.
-  expect(ids(whatsNew(loaded.manifest, state({ seen: "1.1.0" }), facts(on)))).toEqual([]);
 });
 
 test("followed_read_errors holds when any followed company's last read failed", () => {
@@ -306,7 +275,6 @@ test("the facts come from the user's files: preferences, followed companies, set
     companies: { named: ["Acme", "Qamar"], follow: [], notFollowed: [{ name: "Qamar", reason: "no careers page was found and you chose to skip it" }] },
   }, { system: false });
   expect(report.problems).toEqual([]);
-  expect(loadFacts(ws).notFollowedUnknown).toBe(false);
   expect(readMarker(markerPath(ws))?.notFollowed).toEqual([{ name: "Qamar", reason: "no careers page was found and you chose to skip it" }]);
   const store = open(ws.db, repo);
   const id = startRun(store, sourceName("Acme"));
@@ -321,13 +289,10 @@ test("the facts come from the user's files: preferences, followed companies, set
   expect(holds({ is: "followed_read_errors" }, f)).toBe(true);
 });
 
-test("a setup that stored no notFollowed is unknown, one that stored an empty list is not, and no setup.json is neither", async () => {
+test("setup stores notFollowed even when the list is empty, so a later setup run does not lose the record", async () => {
   const ws = workspace(repo);
-  expect(loadFacts(ws).notFollowedUnknown).toBe(false);
-  writeFileSync(markerPath(ws), JSON.stringify({ version: 1, answered: ["language"], completedAt: "2026-11-01T00:00:00Z" }));
-  expect(loadFacts(ws).notFollowedUnknown).toBe(true);
   const report = await apply(repo, { companies: { named: [], follow: [], notFollowed: [] } }, { system: false });
   expect(report.problems).toEqual([]);
   expect(readMarker(markerPath(ws))?.notFollowed).toEqual([]);
-  expect(loadFacts(ws).notFollowedUnknown).toBe(false);
+  expect(loadFacts(ws).notFollowed).toEqual([]);
 });
