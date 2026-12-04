@@ -10,7 +10,6 @@ import type { ListRead } from "../fetch/list.ts";
 import type { Outcome, RobotsOverride, Rung } from "../fetch/ladder.ts";
 import type { ReadHow } from "../fetch/read.ts";
 import type { Source, SourceResult, Window } from "../refresh.ts";
-import { chooseSource, needsFallback, type CareersState } from "../source_choice.ts";
 import { matchUrl, type SourceMethod } from "./ats.ts";
 import { doorOf, isInterest, type Program } from "./doors.ts";
 import { nameDoubt, nextStep, sameMethod, type DiscoverStart, type Discovery, type TrailStep } from "./discover.ts";
@@ -32,8 +31,9 @@ export type CompanyDeps = {
   places?: readonly string[];
   // A kind of programme the person said no to: a door for it is never read.
   skip?(program: Program): boolean;
-  // The company's jobs on LinkedIn in the person's places, read when the careers page gives nothing. Left out when
-  // LinkedIn is off or not installed, and then the careers page is the only source.
+  // The company's jobs on LinkedIn in the person's places, read on every check beside its careers page (or alone, with
+  // none): source_choice.ts. Left out when LinkedIn is off or not installed, and then the careers page is the only
+  // source. It spaces its own requests from the check's others (linkedin.ts paced).
   readLinkedIn?(company: string, window: Window): Promise<SourceResult>;
 };
 
@@ -92,7 +92,35 @@ function joinLists(lists: readonly string[], results: readonly SourceResult[]): 
 // What an ats-search reader's read says about how it was read: no page, no rung.
 const readerHow = (vendor: string): ReadHow => ({ reader: vendor, start: "plain", remembered: false, steps: [] });
 
-export function followedSource(store: Store, company: Pick<Company, "name" | "careersUrl" | "robotsOverride">, deps: CompanyDeps): Source {
+// A company with no careers page is followed on LinkedIn alone: no discovery, no careers read. Its jobs are its LinkedIn
+// jobs in the person's places, found by its LinkedIn page when that is stored, else by its name. Without LinkedIn (off
+// in Settings, or not installed) it is not read, and the run says so, so the Companies row can say what to do.
+export const LINKEDIN_ONLY_OFF = "has no careers page and is read on LinkedIn only; LinkedIn is off or not installed";
+
+const failed = (err: unknown): SourceResult => ({ kind: "error", message: err instanceof Error ? err.message : String(err) });
+
+function linkedinOnlySource(company: Pick<Company, "name">, deps: CompanyDeps): Source {
+  const name = sourceName(company.name);
+  const how: ReadHow = { start: "plain", remembered: false, steps: [] };
+  return {
+    name,
+    async run(window) {
+      if (!deps.readLinkedIn) return { kind: "error", message: `${company.name} ${LINKEDIN_ONLY_OFF}`, how };
+      const result = await deps.readLinkedIn(company.name, window).catch(failed);
+      if (result.kind === "error") return { ...result, how };
+      // Its jobs are the company's own, so they count under it on the Companies screen (matchingJobs reads the source).
+      const postings = result.postings.map((p) => ({ ...p, source: name }));
+      // LinkedIn listing nothing for the company is a list with nothing on it, not a source gone wrong.
+      return { ...result, postings, how: postings.length === 0 ? { ...how, empty: true } : how };
+    },
+  };
+}
+
+export function followedSource(store: Store, company: Pick<Company, "name" | "careersUrl" | "robotsOverride" | "linkedinOff">, deps: CompanyDeps): Source {
+  return company.careersUrl === null ? linkedinOnlySource(company, deps) : pageSource(store, { ...company, careersUrl: company.careersUrl }, deps);
+}
+
+function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverride" | "linkedinOff"> & { careersUrl: string }, deps: CompanyDeps): Source {
   const name = sourceName(company.name);
   // Discovery runs at most once per refresh of this company.
   let discovered = false;
@@ -180,27 +208,26 @@ export function followedSource(store: Store, company: Pick<Company, "name" | "ca
     return { ...result, postings, ...(result.how && { how: { ...result.how, filled: report } }) };
   }
 
-  // What the read says of the careers page, for the rule that picks the source.
-  function careersState({ method, doors = [] }: CompanySource, result: SourceResult): CareersState {
-    if (method.kind === "none" && !doors.some((d) => d.how === "list" || isInterest(d))) return "no_list";
-    if (result.kind === "error") return "failed";
-    return (result.read ?? result.postings.length) === 0 ? "empty" : "listed";
-  }
-
-  // The careers page is the first source. When it cannot be listed or lists nothing, and LinkedIn may be read, the
-  // company's LinkedIn jobs are read in its place and the run says so. `read: 0` keeps the count of what the page
-  // listed true, so the company still shows as a page that gave nothing.
+  // Both sources are read on every check (source_choice.ts): the careers page first, then, when LinkedIn may be read
+  // for this company, its jobs there. The results are joined. A LinkedIn failure or block never hides what the careers
+  // page listed: it is said on the run (`how.linkedin.error`), and the row reports it. The other way round, a careers
+  // page that failed or listed nothing leaves the LinkedIn jobs, and the run says what the page said. `read` is the
+  // careers page's own count, so the company still shows as a page that gave nothing when it did.
   async function read(source: CompanySource, window: Window): Promise<SourceResult> {
-    const result = await readDoors(source, await readCareers(source, window), window);
-    const state = careersState(source, result);
-    if (!deps.readLinkedIn || !chooseSource(state, true).linkedin || !needsFallback(state)) return result;
-    const careers = result.kind === "error" ? result.message : null;
-    const how: ReadHow = result.how ?? { start: "plain", remembered: false, steps: [] };
-    const instead = await deps.readLinkedIn(company.name, window).catch((err): SourceResult => ({ kind: "error", message: err instanceof Error ? err.message : String(err) }));
-    const said = (found: number, error: string | null): ReadHow => ({ ...how, linkedin: { why: state, careers, found, error } });
-    if (instead.kind === "error") return { ...result, how: said(0, instead.message) };
-    if (instead.postings.length === 0) return { ...result, how: said(0, null) };
-    return { kind: "ok", postings: instead.postings, read: 0, warnings: instead.warnings, how: said(instead.postings.length, null) };
+    const careers = await readDoors(source, await readCareers(source, window), window);
+    if (!deps.readLinkedIn || company.linkedinOff) return careers;
+    const how: ReadHow = careers.how ?? { start: "plain", remembered: false, steps: [] };
+    const linkedin = await deps.readLinkedIn(company.name, window).catch(failed);
+    const said = (found: number, error: string | null): ReadHow => ({ ...how, linkedin: { careers: careers.kind === "error" ? careers.message : null, found, error } });
+    if (linkedin.kind === "error") return { ...careers, how: said(0, linkedin.message) };
+    if (careers.kind === "error") {
+      // A page that failed, with nothing from LinkedIn either, is still the page's failure.
+      if (linkedin.postings.length === 0) return { ...careers, how: said(0, null) };
+      return { kind: "ok", postings: linkedin.postings, read: 0, warnings: linkedin.warnings, how: said(linkedin.postings.length, null) };
+    }
+    const postings = [...new Map([...careers.postings, ...linkedin.postings].map((p) => [p.url, p])).values()];
+    const warnings = [...(careers.warnings ?? []), ...(linkedin.warnings ?? [])];
+    return { kind: "ok", postings, read: careers.read ?? careers.postings.length, ...(warnings.length ? { warnings } : {}), how: said(linkedin.postings.length, null) };
   }
 
   return {

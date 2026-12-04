@@ -65,8 +65,8 @@ export function needsAttention(runs: readonly SourceRun[]): boolean {
   // crawl the site for nothing.
   if (last.how?.empty) return false;
   const previous = finished.slice(0, -1).findLast(isOk);
-  // A read that took LinkedIn in the careers page's place is a careers page that gave nothing.
-  if (isOk(last) && last.how?.linkedin) return true;
+  // A read where LinkedIn gave the jobs and the careers page none is a careers page that gave nothing.
+  if (isOk(last) && last.how?.linkedin && last.fetched === 0) return true;
   return isOk(last) && last.fetched === 0 && previous !== undefined && previous.fetched > 0;
 }
 

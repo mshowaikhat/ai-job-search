@@ -274,9 +274,9 @@ const CO = "document.querySelector('.co-row[data-company]')";
 const has = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`;
 const task = (body: unknown) => (base: string) => post(base, "/api/tasks", body);
 // The rows rise into place on the first paint; a click aimed at one that is still moving can miss it.
-const coMenu = (action?: string): Item[] => [
+const coMenu = (action?: string, name = "Example Co"): Item[] => [
   waitFor(SETTLED),
-  click('.co-row[data-company="Example Co"] [data-menu-trigger]'),
+  click(`.co-row[data-company="${name}"] [data-menu-trigger]`),
   waitFor(has(".menu-item")),
   ...(action ? [click(`.menu-item[data-action="${action}"]`)] : []),
 ];
@@ -287,7 +287,7 @@ const COMPANIES: Record<string, Def> = {
   "companies-new": co({ kind: "companiesNew", ready: `${CO}&&${has(".sug-intro")}` }),
   "companies-problems": co({ kind: "companiesProblems", ready: has(".co-row[data-state=problem]") }),
   "companies-kinds": co({ kind: "lastFailedKinds", ready: `${has(".co-row[data-state=problem]")}&&${has("[data-detail]")}` }),
-  "companies-window": co({ kind: "companiesWindow", ready: `${has("[data-company=\"Example Airlines\"][data-state=problem]")}&&${has("[data-company=\"Example Airlines\"] [data-action=settings]")}`, steps: () => [run(`document.querySelector('[data-company="Example Airlines"]').scrollIntoView({block:'center'})`), pause(250)] }),
+  "companies-window": co({ kind: "companiesWindow", ready: `${has("[data-company=\"Example Airlines\"][data-state=problem]")}&&${has("[data-company=\"Example Airlines\"] [data-action=open-settings]")}`, steps: () => [run(`document.querySelector('[data-company="Example Airlines"]').scrollIntoView({block:'center'})`), pause(250)] }),
   "companies-robots": co({ kind: "companiesRobots", ready: `${has(".co-row[data-state=problem]")}&&${has("[data-robots-ask]")}` }),
   "companies-empty-list": co({ kind: "companiesEmpty", ready: has("[data-company=\"Sample Retail Group\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Sample Retail Group"]').scrollIntoView({block:'center'})`), pause(250)] }),
   // The register-interest section: folded (the way it starts), opened, with one task marked done and the done ones shown,
@@ -309,9 +309,21 @@ const COMPANIES: Record<string, Def> = {
     ],
   }),
   "companies-interest-many": co({ kind: "companiesInterestMany", ready: has("[data-interest]"), steps: () => [click('[data-action="interest-fold"]'), waitFor(has(".co-fold-body[data-open]")), pause(450)] }),
+  // Companies with no careers page, read on LinkedIn alone: with LinkedIn on, and with it off.
+  "companies-linkedin-only": co({ kind: "companiesLinkedinOnly", ready: has("[data-company=\"Example Studio\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Example Studio"]').scrollIntoView({block:'center'})`), pause(250)] }),
+  "companies-linkedin-off": co({ kind: "companiesLinkedinOff", ready: has("[data-company=\"Example Studio\"][data-state=problem]"), steps: () => [run(`document.querySelector('[data-company="Example Studio"]').scrollIntoView({block:'center'})`), pause(250)] }),
   "companies-robots-read": co({ kind: "companiesRobots", ready: has("[data-company=\"Sample Health\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Sample Health"]').scrollIntoView({block:'center'})`), pause(250)] }),
   "companies-looking": co({ kind: "companiesLooking", before: (base, lang) => post(base, "/api/refresh", { lang }), ready: has(".co-row[data-state=looking]") }),
   "companies-menu": co({ kind: "companies", ready: CO, steps: () => coMenu() }),
+  // The row menu of a company read on LinkedIn too ("Don't read on LinkedIn", above) and of one the person turned it off for
+  // ("Read on LinkedIn too").
+  "companies-menu-optout": co({ kind: "companiesLinkedinOnly", ready: CO, steps: () => coMenu(undefined, "Sample Health") }),
+  "companies-linkedin-switched": co({
+    kind: "companies",
+    fresh: true,
+    ready: CO,
+    steps: () => [...coMenu("linkedin-off"), waitFor(has('.co-row[data-company="Example Co"][data-state]')), pause(300)],
+  }),
   "companies-relink": co({ kind: "companies", ready: CO, steps: () => [...coMenu("relink"), waitFor(has(".dialog"))] }),
   "companies-rename": co({ kind: "companies", ready: CO, steps: () => [...coMenu("rename"), waitFor(has(".dialog"))] }),
   "companies-unfollowed": co({ kind: "companies", fresh: true, ready: CO, steps: () => [...coMenu("unfollow"), waitFor(has(".toast"))] }),
@@ -323,6 +335,10 @@ const COMPANIES: Record<string, Def> = {
   }),
   "companies-following": co({ kind: "companiesFollowing", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=working]") }),
   "companies-follow-failed": co({ kind: "companiesNotFound", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=failed]") }),
+  // A name whose careers page only links to LinkedIn: the follow offers LinkedIn.
+  "companies-follow-only-linkedin": co({ kind: "companiesOnlyLinkedin", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=failed]") }),
+  // Every source line at once: careers page and LinkedIn, careers page only, LinkedIn only, and a LinkedIn that did not answer.
+  "companies-sources": co({ kind: "companiesLinkedinOnly", ready: has("[data-company=\"Example Studio\"] [data-read]"), steps: () => [waitFor(SETTLED), pause(250)] }),
   "companies-searching": co({ kind: "companiesSearching", before: task({ kind: "suggest" }), ready: has(".sug-working") }),
   "companies-search-failed": co({ kind: "companiesSearchFailed", before: task({ kind: "suggest" }), ready: has(".sug-problem") }),
   "companies-none-found": co({ kind: "companiesNoneFound", ready: has(".sug-none") }),

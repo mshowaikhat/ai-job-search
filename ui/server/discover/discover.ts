@@ -11,6 +11,7 @@ import { countReader, isAtsHost, isVendorMarketing, listPage, matchPage, matchUr
 import { boardVerdict, longerSite, nameVerdict, pageNames, relatedSite, sawLine, type NameVerdict } from "./name.ts";
 import { BLOCK_ERROR, needsVisibleError, NO_LIST_ERROR, WRONG_SITE_ERROR } from "./failure.ts";
 import { findDoors, isInterest, type Door, type Program, type SeenPage } from "./doors.ts";
+import { LinkedInLinks } from "./linkedin_page.ts";
 
 // One page or link discovery looked at. `matched`: a link recognised as an ATS
 // without being opened. `jobLinks` counts links to single postings on the page.
@@ -42,7 +43,11 @@ export type TrailStep = {
 //
 // `doors`: every way in the careers site showed (doors.ts): its job lists, and the forms and mailboxes where a person
 // registers interest by hand. A site with no list and an interest door is a register-interest company, not an unfound one.
-export type Discovery = { method: Method; trail: TrailStep[]; captcha?: string; needsVisible?: string; site?: string; doors?: Door[] };
+//
+// `linkedin`: the company's LinkedIn page (https://www.linkedin.com/company/<slug>), when the pages read link to it.
+// With `method: none` it says the company's site links to LinkedIn and to no job list of its own: the company posts on
+// LinkedIn alone (Sirar by stc, center3), and it can be followed there.
+export type Discovery = { method: Method; trail: TrailStep[]; captcha?: string; needsVisible?: string; site?: string; doors?: Door[]; linkedin?: string };
 
 // A discovery that found no main list but a door: a list behind an internship door, or a form or a mailbox.
 export const viaDoors = (d: Pick<Discovery, "method" | "doors">): boolean => d.method.kind === "none" && !!d.doors?.some((x) => x.how === "list" || isInterest(x));
@@ -238,11 +243,14 @@ export async function discover(start: DiscoverStart, opts: DiscoverOptions): Pro
   // the name wins, else the first that may, else none, with what each one called itself. A site that ends at a captcha
   // is checked the same way: only a captcha on a page of this company is this company's.
   let unsure: { d: Discovery; step: TrailStep } | undefined;
+  // The LinkedIn page of a site that has no job list, when it carries the name: the company links to LinkedIn only.
+  let linkedinOnly: string | undefined;
   for (const seed of seeds) {
-    const d = await crawl(seed, opts);
+    const d = await crawl(seed, opts, start.name);
     const found = d.method.kind !== "none" ? d.method.url : (d.captcha ?? d.needsVisible ?? (viaDoors(d) ? interestPage(d) : null));
     if (!found) {
       trail.push(...d.trail);
+      linkedinOnly ??= d.linkedin;
       continue;
     }
     const { verdict, seen } = judge(start.name, seed, found, d.method, d.trail);
@@ -258,7 +266,7 @@ export async function discover(start: DiscoverStart, opts: DiscoverOptions): Pro
     if (verdict === "unsure") unsure ??= { d, step };
   }
   // The doubt leads the trail, so whoever keeps it can tell the find was not sure.
-  if (!unsure) return { method: { kind: "none" }, trail };
+  if (!unsure) return { method: { kind: "none" }, trail, ...(linkedinOnly && { linkedin: linkedinOnly }) };
   return withSite({ ...unsure.d, trail: [unsure.step, ...trail.filter((s) => s !== unsure!.step)] }, opts.runner);
 }
 
@@ -313,11 +321,20 @@ async function withSite(d: Discovery, runner: Runner): Promise<Discovery> {
   }
 }
 
+// Follows the links a person would from one page, noting the company's LinkedIn page on the way. `name` is the company's,
+// for a search by name: a LinkedIn page that does not carry it is not noted.
+async function crawl(seed: string, opts: DiscoverOptions, name?: string): Promise<Discovery> {
+  const onLinkedIn = new LinkedInLinks();
+  const d = await crawlDoors(seed, opts, onLinkedIn);
+  const linkedin = onLinkedIn.best(name);
+  return linkedin ? { ...d, linkedin } : d;
+}
+
 // The search for a job list, then the doors the pages it read show (doors.ts): a list found nowhere else may be behind
 // an internship door, and a site with no list at all may only take a profile.
-async function crawl(seed: string, opts: DiscoverOptions): Promise<Discovery> {
+async function crawlDoors(seed: string, opts: DiscoverOptions, onLinkedIn: LinkedInLinks): Promise<Discovery> {
   const pages: SeenPage[] = [];
-  const found = await crawlJobs(seed, opts, pages);
+  const found = await crawlJobs(seed, opts, pages, onLinkedIn);
   if (pages.length === 0) return found;
   const sites = new Set(pages.map((p) => siteOf(new URL(p.finalUrl).hostname)));
   const doors = await findDoors({
@@ -335,7 +352,7 @@ async function crawl(seed: string, opts: DiscoverOptions): Promise<Discovery> {
 }
 
 // Follows the links a person would from one page until a job list or a reader turns up.
-async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPage[]): Promise<Discovery> {
+async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPage[], onLinkedIn: LinkedInLinks): Promise<Discovery> {
   const maxDepth = opts.maxDepth ?? MAX_DEPTH;
   const maxPages = opts.maxPages ?? MAX_PAGES;
   const count = opts.count ?? countReader;
@@ -405,6 +422,7 @@ async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPag
     };
     trail.push(step);
     seenPages.push({ finalUrl, html: out.html });
+    onLinkedIn.add(out.html);
 
     const here = matchUrl(finalUrl) ?? matchPage(out.html, finalUrl);
     if (here && !(emptyReader && sameMethod(here, emptyReader)) && (await settle(here, step))) return { method: here, trail };
@@ -518,7 +536,8 @@ export function nextStep(company: string, d: Discovery): string {
     return `${WRONG_SITE_ERROR}${company} found: the search led to ${sites}, which does not look like ${company}${seen}; give the careers link if you have it`;
   }
   const tried = d.trail.filter((s) => s.result !== "search" && s.result !== "aggregator").length;
-  return `${NO_LIST_ERROR}${company} after ${tried} page${tried === 1 ? "" : "s"}${seen}; run /add-ats for ${company}`;
+  const only = d.linkedin ? `; its site links only to LinkedIn (${d.linkedin}), so it can be followed there` : "";
+  return `${NO_LIST_ERROR}${company} after ${tried} page${tried === 1 ? "" : "s"}${seen}${only}; run /add-ats for ${company}`;
 }
 
 const SEARCH_URL = "https://html.duckduckgo.com/html/?q=";

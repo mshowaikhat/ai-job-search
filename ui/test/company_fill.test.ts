@@ -75,42 +75,76 @@ test("a page that cannot be read leaves the job as its list gave it, and a job a
   expect(third.opened).toEqual([]);
 });
 
-// The rule that picks the source, case by case (source_choice.test.ts holds the table): what the careers page did, and
-// whether LinkedIn was read.
+// The rule that picks the sources, case by case (source_choice.test.ts holds the table): with LinkedIn on for the
+// company, both are read on every check and the results are joined.
 
-test("a careers page that lists jobs is the only source: LinkedIn is not read beside it", async () => {
+const careersJobs = (store: Store) => store.db.query<{ url: string }, []>("SELECT url FROM jobs WHERE url NOT LIKE '%linkedin.com%' ORDER BY url").all().map((r) => r.url);
+
+test("a careers page that lists jobs is read, and LinkedIn is read beside it: the results are joined", async () => {
   const store = open(":memory:");
   const { d, asked } = setup(listed(PAGE), { linkedin: { kind: "ok", postings: [card(1)] } });
   const report = await refreshSource(store, followedSource(store, ACME, d), NO_FILTERS);
-  expect(asked).toEqual([]);
-  expect(report).toMatchObject({ outcome: "ok", fetched: 2 });
-  expect(howOf(store)?.linkedin).toBeUndefined();
+  expect(asked).toEqual(["Acme"]);
+  // The page's count stays the page's own; the LinkedIn card is stored beside its jobs.
+  expect(report).toMatchObject({ outcome: "ok", fetched: 2, new: 3, needsAttention: false, how: { linkedin: { careers: null, found: 1, error: null } } });
+  expect(careersJobs(store)).toEqual([ANALYST, ENGINEER]);
+  expect(getJob(store, "linkedin:1")).toMatchObject({ company: "Acme" });
+  expect(companyHealth(store, ACME)).toMatchObject({ state: "working", onBoard: 2 });
 });
 
-test("a careers page that loads and lists nothing brings LinkedIn in, and the run says so", async () => {
+test("a LinkedIn that fails or is blocked never hides the careers page's jobs, and the run says what LinkedIn said", async () => {
+  const store = open(":memory:");
+  const { d, asked } = setup(listed(PAGE), { linkedin: { kind: "error", message: "429 Too Many Requests" } });
+  const report = await refreshSource(store, followedSource(store, ACME, d), NO_FILTERS);
+  expect(asked).toEqual(["Acme"]);
+  expect(report).toMatchObject({ outcome: "ok", fetched: 2, new: 2, needsAttention: false, how: { linkedin: { careers: null, found: 0, error: "429 Too Many Requests" } } });
+  expect(careersJobs(store)).toEqual([ANALYST, ENGINEER]);
+  // The company still reads as working: the careers page answered.
+  expect(companyHealth(store, ACME)).toMatchObject({ state: "working", onBoard: 2 });
+
+  // A LinkedIn that throws is the same as one that says it failed.
+  const thrown = open(":memory:");
+  const second = setup(listed(PAGE), { linkedin: { kind: "ok", postings: [] } });
+  second.d.readLinkedIn = async () => {
+    throw new Error("spawn failed");
+  };
+  await refreshSource(thrown, followedSource(thrown, ACME, second.d), NO_FILTERS);
+  expect(careersJobs(thrown)).toEqual([ANALYST, ENGINEER]);
+  expect(howOf(thrown)?.linkedin).toEqual({ careers: null, found: 0, error: "spawn failed" });
+});
+
+test("the same job on both sources is joined by link before it is stored: a link given twice is one posting", async () => {
+  const store = open(":memory:");
+  const twice: JobInput = { source: "linkedin-search", url: ANALYST, title: "Data Analyst", company: "Acme" };
+  const { d } = setup(listed(PAGE), { linkedin: { kind: "ok", postings: [twice] } });
+  const report = await refreshSource(store, followedSource(store, ACME, d), NO_FILTERS);
+  expect(report).toMatchObject({ outcome: "ok", fetched: 2, new: 2 });
+});
+
+test("a careers page that loads and lists nothing still has LinkedIn read, and the run says the page gave nothing", async () => {
   const store = open(":memory:");
   const { d, asked } = setup(listed(NO_JOBS), { linkedin: { kind: "ok", postings: [card(1), card(2)] } });
   const report = await refreshSource(store, followedSource(store, ACME, d), NO_FILTERS);
 
   expect(asked).toEqual(["Acme"]);
   // The page still counts as having listed nothing; the LinkedIn jobs are stored beside that count.
-  expect(report).toMatchObject({ outcome: "ok", fetched: 0, new: 2, needsAttention: true, how: { linkedin: { why: "empty", careers: null, found: 2, error: null } } });
+  expect(report).toMatchObject({ outcome: "ok", fetched: 0, new: 2, needsAttention: true, how: { linkedin: { careers: null, found: 2, error: null } } });
   expect(getJob(store, "linkedin:1")).toMatchObject({ company: "Acme", source: "linkedin-search" });
   expect(companyHealth(store, ACME)).toMatchObject({ state: "needs_look", reason: "found_none", error: null });
 });
 
-test("a careers page that did not answer brings LinkedIn in, and keeps what the page said", async () => {
+test("a careers page that did not answer still has LinkedIn read, and keeps what the page said", async () => {
   const store = open(":memory:");
   const { d, asked } = setup({ kind: "error", rung: "plain", message: "HTTP 500" }, { linkedin: { kind: "ok", postings: [card(1)] } });
   const report = await refreshSource(store, followedSource(store, ACME, d), NO_FILTERS);
 
   expect(asked).toEqual(["Acme"]);
-  expect(report).toMatchObject({ outcome: "ok", fetched: 0, new: 1, how: { linkedin: { why: "failed", careers: "HTTP 500", found: 1 } } });
+  expect(report).toMatchObject({ outcome: "ok", fetched: 0, new: 1, how: { linkedin: { careers: "HTTP 500", found: 1 } } });
   // The page's failure is still what the company shows, with its error, so the person can fix the link.
   expect(companyHealth(store, ACME)).toMatchObject({ state: "cant_reach", error: "HTTP 500" });
 });
 
-test("a link with no list of jobs brings LinkedIn in", async () => {
+test("a link with no list of jobs still has LinkedIn read", async () => {
   const store = open(":memory:");
   const { d, asked } = setup(listed(PAGE), { linkedin: { kind: "ok", postings: [card(1)] } });
   d.discover = async () => ({ method: { kind: "none" }, trail: [{ url: ACME.careersUrl, depth: 0, result: "ok", jobLinks: 0 }] });
@@ -118,10 +152,10 @@ test("a link with no list of jobs brings LinkedIn in", async () => {
 
   expect(asked).toEqual(["Acme"]);
   expect(getCompanySource(store, "Acme")?.method.kind).toBe("none");
-  expect(report).toMatchObject({ outcome: "ok", how: { linkedin: { why: "no_list", found: 1 } } });
+  expect(report).toMatchObject({ outcome: "ok", how: { linkedin: { found: 1 } } });
 });
 
-test("with LinkedIn off, a page that lists nothing is the only source and stays a page that needs a look", async () => {
+test("with LinkedIn off, the careers page is the only source, and a page that lists nothing stays a page that needs a look", async () => {
   const store = open(":memory:");
   const { d } = setup(listed(NO_JOBS));
   const report = await refreshSource(store, followedSource(store, ACME, d), NO_FILTERS);
@@ -130,11 +164,21 @@ test("with LinkedIn off, a page that lists nothing is the only source and stays 
   expect(companyHealth(store, ACME)).toMatchObject({ state: "needs_look", reason: "found_none" });
 });
 
-test("when LinkedIn gives nothing either, the page's own result stands and says what LinkedIn said", async () => {
+test("a company the person turned LinkedIn off for is read on its careers page only, whatever Settings say", async () => {
+  const store = open(":memory:");
+  const { d, asked } = setup(listed(PAGE), { linkedin: { kind: "ok", postings: [card(1)] } });
+  const report = await refreshSource(store, followedSource(store, { ...ACME, linkedinOff: true }, d), NO_FILTERS);
+  expect(asked).toEqual([]);
+  expect(report).toMatchObject({ outcome: "ok", fetched: 2, new: 2 });
+  expect(howOf(store)?.linkedin).toBeUndefined();
+  expect(getJob(store, "linkedin:1")).toBeNull();
+});
+
+test("when the page and LinkedIn both fail, the page's own result stands and says what LinkedIn said", async () => {
   const store = open(":memory:");
   const { d } = setup({ kind: "error", rung: "plain", message: "HTTP 500" }, { linkedin: { kind: "error", message: "429 Too Many Requests" } });
   const report = await refreshSource(store, followedSource(store, ACME, d), NO_FILTERS);
-  expect(report).toMatchObject({ outcome: "error", error: "HTTP 500", how: { linkedin: { why: "failed", careers: "HTTP 500", found: 0, error: "429 Too Many Requests" } } });
+  expect(report).toMatchObject({ outcome: "error", error: "HTTP 500", how: { linkedin: { careers: "HTTP 500", found: 0, error: "429 Too Many Requests" } } });
 
   const empty = open(":memory:");
   const quiet = setup(listed(NO_JOBS), { linkedin: { kind: "error", message: "429 Too Many Requests" } });

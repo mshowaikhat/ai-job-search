@@ -3,8 +3,13 @@
 // disallow the /jobs-guest/ pages the CLI reads.
 //
 // The CLI reads one page of 10 cards per call and has no company filter. Each of the user's roles is searched in
-// each place. A followed company is searched by name only as the fallback for its careers page (source_choice.ts),
-// in the user's places, keeping the cards that name that company.
+// each place. Every followed company is searched by name beside its careers page (source_choice.ts), in the user's
+// places, keeping the cards that are that company's: when its LinkedIn page is stored (`linkedin_url`), the cards whose
+// own company link is that page, so "Barq" is not mixed with "Barq Systems"; else the cards that name it.
+//
+// Requests are spaced (`paced`): the CLI makes one request per call and backs off on 429, and the check runs its
+// searches one after another, never two at once. A company's searches add up to a few dozen requests in a check, so
+// each waits until PACE_MS have passed since the one before it, whichever company or role it is for.
 //
 // Measured 2026-11-30 over 30 days: each of Riyadh, Jeddah and Dammam still had cards on page 20, so a page cap, not
 // LinkedIn, bounds a search. Measured on the first real check: 76% of the cards were ones the same check had already
@@ -12,7 +17,7 @@
 // place covers is not searched, and a search stops at the first page that brings no card new to the check, or, for a
 // role search, no card the title gate keeps. MAX_PAGES only stops a search that keeps finding new relevant cards.
 import type { JobInput } from "./db/index.ts";
-import { companyMatcher, type Company } from "./companies.ts";
+import { companyMatcher, linkedinCompanySlug, type Company } from "./companies.ts";
 import type { LinkedInSettings } from "./prefs.ts";
 import type { Source, SourceResult } from "./refresh.ts";
 import { kept, type Relevance } from "./relevance.ts";
@@ -23,6 +28,22 @@ export const LINKEDIN = "linkedin-search";
 export const PAGE_SIZE = 10;
 export const MAX_PAGES = 10;
 const FOLLOWED_LOCATION = "Saudi Arabia";
+// The least time between two LinkedIn requests of one check.
+export const PACE_MS = 2000;
+
+// Waits until `gap` ms have passed since the last request that waited here. One of these is made per check and shared
+// by every LinkedIn search in it, so the spacing holds across companies, not only within one.
+export type Pace = () => Promise<void>;
+export function paced(gap: number, clock: () => number = Date.now, sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))): Pace {
+  let last: number | null = null;
+  return async () => {
+    if (last !== null) {
+      const wait = last + gap - clock();
+      if (wait > 0) await sleep(wait);
+    }
+    last = clock();
+  };
+}
 
 // One search the CLI runs: keywords in a place. `company` is set for a company's fallback search, whose cards are kept
 // only when they match it.
@@ -92,15 +113,19 @@ function label({ location, keywords }: LinkedInSearch): string {
   return keywords ? `"${keywords}" in ${location}` : location;
 }
 
-// A card's company becomes the followed company's own name when it matches one
-// through the alias list, so its postings group with that company's board.
+// A card's company becomes the followed company's own name when it is one of them, so its postings group with that
+// company's board. A card is a followed company's by its own company link when that company's LinkedIn page is stored
+// (the same page, whatever the card calls the company), else by name through the alias list: whole names only.
 // A company's search drops every card for another company. Cards the title gate sets aside are kept: they are stored
 // and shown as set aside, with the reason.
 export function keepMatching(postings: readonly JobInput[], search: LinkedInSearch, followed: readonly Company[]): JobInput[] {
-  const match = companyMatcher(followed);
+  const byName = companyMatcher(followed);
+  const bySlug = new Map(followed.flatMap((c) => (c.linkedinUrl ? [[linkedinCompanySlug(c.linkedinUrl)!, c] as const] : [])));
   const out: JobInput[] = [];
-  for (const p of postings) {
-    const company = match(p.company);
+  for (const { companyUrl, ...p } of postings) {
+    const slug = companyUrl ? linkedinCompanySlug(companyUrl) : null;
+    // A card with a company link other than the stored page is another company's, whatever its name says.
+    const company = slug && bySlug.has(slug) ? bySlug.get(slug) : slug && search.company?.linkedinUrl ? undefined : byName(p.company);
     if (search.company && company !== search.company) continue;
     out.push(company ? { ...p, company: company.name } : p);
   }
@@ -120,6 +145,8 @@ export interface SearchCount {
 export type SearchOptions = {
   firstPage?: number;
   maxPages?: number;
+  // Called before each request; one per check (`paced`).
+  pace?: Pace;
   // The cards the check has read so far, by link; shared across its searches.
   seen?: Set<string>;
   gate?: Gate;
@@ -129,11 +156,12 @@ export type SearchOptions = {
 // the earlier pages found.
 export async function runLinkedInSearch(
   cli: string, root: string, timeoutS: number, days: number, search: LinkedInSearch, followed: readonly Company[],
-  { firstPage = 1, maxPages = MAX_PAGES, seen = new Set(), gate }: SearchOptions = {},
+  { firstPage = 1, maxPages = MAX_PAGES, seen = new Set(), gate, pace }: SearchOptions = {},
 ): Promise<SearchCount> {
   const count: SearchCount = { search, pages: 0, fetched: 0, kept: [], keptPerPage: [], error: null };
   const args = ["-l", search.location, ...(search.keywords ? ["-q", search.keywords] : []), "--jobage", String(days)];
   for (let page = firstPage; page < firstPage + maxPages; page++) {
+    await pace?.();
     const result = await runSearch(LINKEDIN, cli, [...args, "--page", String(page)], root, timeoutS);
     if (result.kind === "error") {
       count.error = result.message;
@@ -164,11 +192,12 @@ export type LinkedInPlan = {
   roles: readonly string[];
   followed: readonly Company[];
   gate?: Gate;
+  pace?: Pace;
 };
 
 // One source for every search, run one after another to keep the volume low.
 // It errors only when every search failed; a failed search is a warning.
-export function linkedinSource(cli: string, root: string, timeoutS: number, { settings, roles, followed, gate }: LinkedInPlan): Source {
+export function linkedinSource(cli: string, root: string, timeoutS: number, { settings, roles, followed, gate, pace }: LinkedInPlan): Source {
   const searches = linkedinSearches(settings, roles);
   return {
     name: LINKEDIN,
@@ -179,7 +208,7 @@ export function linkedinSource(cli: string, root: string, timeoutS: number, { se
       const seen = new Set<string>();
       let failed = 0;
       for (const search of searches) {
-        const count = await runLinkedInSearch(cli, root, timeoutS, days, search, followed, { seen, gate });
+        const count = await runLinkedInSearch(cli, root, timeoutS, days, search, followed, { seen, gate, pace });
         onSearch();
         postings.push(...count.kept);
         if (count.error === null) continue;
@@ -192,11 +221,11 @@ export function linkedinSource(cli: string, root: string, timeoutS: number, { se
   };
 }
 
-// One followed company's jobs on LinkedIn, in the user's places: the fallback for a careers page that lists nothing.
-// Every card for the company is returned, whatever its title; the title gate sets aside what it does not keep. It
-// errors only when every search failed.
+// One followed company's jobs on LinkedIn, in the user's places: read beside its careers page on every check, or alone
+// when it has none. Every card for the company is returned, whatever its title; the title gate sets aside what it does
+// not keep. It errors only when every search failed. `pace` spaces its requests from the check's others.
 export async function readCompanyOnLinkedIn(
-  cli: string, root: string, timeoutS: number, { settings, company, followed }: { settings: LinkedInSettings; company: Company; followed: readonly Company[] }, { days }: { days: number },
+  cli: string, root: string, timeoutS: number, { settings, company, followed, pace }: { settings: LinkedInSettings; company: Company; followed: readonly Company[]; pace?: Pace }, { days }: { days: number },
 ): Promise<SourceResult> {
   const postings: JobInput[] = [];
   const warnings: string[] = [];
@@ -204,7 +233,7 @@ export async function readCompanyOnLinkedIn(
   const searches = companySearches(settings, company);
   let failed = 0;
   for (const search of searches) {
-    const count = await runLinkedInSearch(cli, root, timeoutS, days, search, followed, { seen });
+    const count = await runLinkedInSearch(cli, root, timeoutS, days, search, followed, { seen, pace });
     // Places that overlap return the same card: a posting is kept once.
     for (const p of count.kept) if (!postings.some((q) => q.url === p.url)) postings.push(p);
     if (count.error === null) continue;

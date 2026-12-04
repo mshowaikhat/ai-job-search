@@ -184,6 +184,9 @@ export interface JobInput {
   // The internship, graduate or Tamheer door of the company's careers site the job was read from (doors.ts). The title
   // is left as the posting wrote it.
   door?: DoorKind | null;
+  // A LinkedIn card's own link to its company's page. Read by the LinkedIn searches to tell companies of one name
+  // apart (linkedin.ts keepMatching), then dropped: it is never stored.
+  companyUrl?: string;
 }
 
 export type DescriptionSource = "list" | "detail" | "page";

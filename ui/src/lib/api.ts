@@ -91,6 +91,11 @@ export function markInterest(name: string, url: string, done: boolean): Promise<
   return post<Followed>(`/companies/${encodeURIComponent(name)}/interest`, { url, done });
 }
 
+// Reads one company on LinkedIn too (true) or on its careers page only (false), from the next check on.
+export function setLinkedInRead(name: string, read: boolean): Promise<Followed> {
+  return post<Followed>(`/companies/${encodeURIComponent(name)}/linkedin`, { read });
+}
+
 export function refollowCompany({ entry, at }: Unfollowed): Promise<Followed> {
   return post<Followed>("/companies/restore", { entry, at });
 }
@@ -377,7 +382,7 @@ export function connectLive(client: QueryClient): () => void {
       if (e.task.kind === "follow" && e.task.finished?.ok) {
         // The company just followed leaves the suggestions at once, ahead of the server's own list.
         const { name, careersUrl } = e.task.finished.result;
-        client.setQueryData<SuggestionsFound | null>(SUGGESTIONS_KEY, (found) => found && { ...found, suggestions: found.suggestions.filter((s) => s.name !== name && s.careersUrl !== careersUrl) });
+        client.setQueryData<SuggestionsFound | null>(SUGGESTIONS_KEY, (found) => found && { ...found, suggestions: found.suggestions.filter((s) => s.name !== name && (careersUrl === null || s.careersUrl !== careersUrl)) });
       }
       if ((e.task.kind === "follow" || e.task.kind === "relink") && e.task.finished) {
         void client.invalidateQueries({ queryKey: COMPANIES_KEY });

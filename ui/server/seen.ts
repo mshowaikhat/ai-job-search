@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Store } from "./db/index.ts";
-import { LINKEDIN } from "./linkedin.ts";
+import { isLinkedInPosting, LINKEDIN } from "./linkedin.ts";
 
 const PYTHON = process.platform === "win32" ? "python" : "python3";
 const UPSTREAM_TYPES = ["full_time", "part_time", "contract", "freelance"];
@@ -43,7 +43,7 @@ export function scrapeEntries({ db }: Store): ScrapeEntry[] {
         deadline: null, employment_type: r.employmentType && UPSTREAM_TYPES.includes(r.employmentType) ? r.employmentType : null,
         fit: aside ? "low" : r.tier === "on_target" ? "high" : "medium", status: aside ? "skipped" : "new",
         // A followed company's own board is read through ats-search or its careers page.
-        portal: r.source === LINKEDIN || !r.source.startsWith("company:") ? r.source : "ats-search", source: "cli",
+        portal: r.source === LINKEDIN || !r.source.startsWith("company:") ? r.source : isLinkedInPosting(r.url) ? LINKEDIN : "ats-search", source: "cli",
       };
     });
 }

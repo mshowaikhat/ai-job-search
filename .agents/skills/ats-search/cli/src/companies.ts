@@ -36,7 +36,10 @@ function readFile(file: string): FollowedCompany[] {
   if (!Array.isArray(body)) {
     throw new CliError(`${file} must hold a JSON list of { "name", "careers_url" } objects`, "BAD_COMPANIES")
   }
-  return body.map((entry, i) => parseEntry(entry, file, i))
+  // A company followed on LinkedIn alone has no careers page ({ "name", "linkedin_only": true }), so it has no board to read.
+  const linkedinOnly = (entry: unknown) =>
+    typeof entry === "object" && entry !== null && !("careers_url" in entry) && (entry as Record<string, unknown>).linkedin_only === true
+  return body.flatMap((entry, i) => (linkedinOnly(entry) ? [] : [parseEntry(entry, file, i)]))
 }
 
 /**

@@ -413,6 +413,19 @@ describe("argument errors exit 1 with a JSON error on stderr", () => {
     expect(err.error).toContain("--company");
   });
 
+  test("a company followed on LinkedIn alone (linkedin_only, no careers_url) is left out, not rejected", async () => {
+    const dir = tempDir();
+    mkdirSync(join(dir, "profile"));
+    writeFileSync(
+      join(dir, "profile/followed_companies.json"),
+      JSON.stringify([{ name: "Barq", linkedin_only: true }, { name: "Foodics", careers_url: FOODICS }]),
+    );
+    const { result } = await runWithBoards(["search"], { cwd: dir });
+    expect(parseJSON<Output>(result).meta.companies).toEqual([
+      { company: "Foodics", vendor: "workable", board: "foodics", status: "ok", count: 3 },
+    ] as never);
+  });
+
   test("a companies file entry without careers_url is rejected", async () => {
     const file = join(tempDir(), "c.json");
     writeFileSync(file, JSON.stringify([{ name: "X" }]));

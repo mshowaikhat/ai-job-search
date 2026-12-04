@@ -18,8 +18,11 @@
 //                that same page in such a window, and never searches again from the name.
 //   interest     no job list, but a form or a mailbox where a person registers interest (`tasks`: each one's link). It is
 //                listed as a company, and the person does that once by hand: /setup tells them which, with the link.
-//   notFollowed  not found, with the reason.
+//   notFollowed  not found, with the reason. A company whose site links to LinkedIn and to no job list of its own
+//                (Sirar by stc, center3) also has `linkedinUrl` (its LinkedIn page) and `onlyLinkedin: true`: /setup offers
+//                to follow it on LinkedIn, like a company with no careers page.
 // A follow whose page also has such a door carries it as `register`.
+// A follow entry carries `linkedinUrl` when the company's LinkedIn page was seen on its site; setup_apply.ts stores it.
 // A search's trail is cut to the steps that matter (the doubt, the search, the page found); --full-trail keeps all of it.
 // --sector lists the seed companies in that sector, and companies of it that are known by name only, whose careers page is
 // searched for (for turning "banks in general" into names the user confirms). `dtv` is the Dhahran Techno Valley.
@@ -49,20 +52,21 @@ export const SETUP_SECTORS: readonly string[] = [...SECTORS, "dtv"];
 // found for a company it searched for: setup_apply.ts stores it as the app's own follow does, so a doubt about whose
 // site it is shows on the Companies screen as it does for a company followed there.
 export type Found = (
-  | { name: string; careersUrl: string; how: string; found?: Discovery }
-  | { name: string; careersUrl: string; how: string; found: Discovery; doubt: string[] }
-  | { name: string; careersUrl: string; how: string; found: Discovery; interest: Door[] }
+  | { name: string; careersUrl: string; how: string; found?: Discovery; linkedinUrl?: string }
+  | { name: string; careersUrl: string; how: string; found: Discovery; doubt: string[]; linkedinUrl?: string }
+  | { name: string; careersUrl: string; how: string; found: Discovery; interest: Door[]; linkedinUrl?: string }
   | { name: string; captcha: string; reason: string; doubt?: string[] }
   | { name: string; needsVisible: string; reason: string; doubt?: string[] }
-  | { name: string; reason: string }
+  | { name: string; reason: string; linkedinUrl?: string }
 ) & { named?: string };
 
 // A company the lists already know, by name or alias, ignoring case, spacing and punctuation.
 export function known(name: string, lists: { label: string; companies: Company[] }[]): Found | null {
   const key = nameKey(name);
   for (const { label, companies } of lists) {
-    const c = companies.find((c) => [c.name, ...c.aliases].some((n) => nameKey(n) === key));
-    if (c) return { name: c.name, careersUrl: c.careersUrl, how: label };
+    // A company followed on LinkedIn alone has no careers link to offer, so it is searched for like any other name.
+    const c = companies.find((c) => c.careersUrl !== null && [c.name, ...c.aliases].some((n) => nameKey(n) === key));
+    if (c?.careersUrl) return { name: c.name, careersUrl: c.careersUrl, how: label, ...(c.linkedinUrl && { linkedinUrl: c.linkedinUrl }) };
   }
   return null;
 }
@@ -88,21 +92,23 @@ function foundOf(name: string, d: Discovery, how: string, doubt: string[] | null
   if (captcha) return { name, captcha, reason: "its careers page is behind a captcha", ...(doubt && { doubt }) };
   const needsVisible = needsVisibleOf(d);
   if (needsVisible) return { name, needsVisible, reason: "its careers page checks for a real browser", ...(doubt && { doubt }) };
+  // The company's LinkedIn page, when its site links to it.
+  const li = d.linkedin ? { linkedinUrl: d.linkedin } : {};
   if (d.method.kind === "none") {
     // No main list, but a door (doors.ts): jobs behind an internship door are followed, and a site with only a form
     // or a mailbox is a company to list with a task for the person.
     const page = viaDoors(d) ? interestPage(d) : null;
-    if (!page) return { name, reason: nextStep(name, d) };
+    if (!page) return { name, reason: nextStep(name, d), ...li };
     const only = interestOnly(d);
     const via = only ? "no job list, only a way to register interest" : "no main job list; its jobs are behind its internship or programme page";
-    if (doubt) return { name, careersUrl: page, how: `found by searching, not sure it is ${name}: the site calls itself ${doubt.join(", ")}; ${via}`, found: withDoubt(d, doubt), doubt };
+    if (doubt) return { name, careersUrl: page, how: `found by searching, not sure it is ${name}: the site calls itself ${doubt.join(", ")}; ${via}`, found: withDoubt(d, doubt), doubt, ...li };
     return only
-      ? { name, careersUrl: page, how: `found by searching; ${via}`, found: d, interest: d.doors!.filter(isInterest) }
-      : { name, careersUrl: page, how: `found by searching; ${via}`, found: d };
+      ? { name, careersUrl: page, how: `found by searching; ${via}`, found: d, interest: d.doors!.filter(isInterest), ...li }
+      : { name, careersUrl: page, how: `found by searching; ${via}`, found: d, ...li };
   }
   const stated = d.site ? `; the board states its website: ${d.site}` : "";
-  if (doubt) return { name, careersUrl: d.method.url, how: `found by searching, not sure it is ${name}: the site calls itself ${doubt.join(", ")}${stated}`, found: withDoubt(d, doubt), doubt };
-  return { name, careersUrl: d.method.url, how: `${how}${stated}`, found: d };
+  if (doubt) return { name, careersUrl: d.method.url, how: `found by searching, not sure it is ${name}: the site calls itself ${doubt.join(", ")}${stated}`, found: withDoubt(d, doubt), doubt, ...li };
+  return { name, careersUrl: d.method.url, how: `${how}${stated}`, found: d, ...li };
 }
 
 // The doubt leads the trail, as discovery by name leaves it (discover.ts), so the Companies screen can show it.
@@ -143,6 +149,7 @@ export function answerOf(named: string[], results: Found[], fullTrail = false) {
   const shown = (d: Discovery) => (fullTrail ? d : compactTrail(d));
   const base = (r: Extract<Found, { careersUrl: string }>) => ({
     name: r.name, careersUrl: r.careersUrl, how: r.how, ...(r.found?.site && { site: r.found.site }), ...(r.named && { named: r.named }),
+    ...("linkedinUrl" in r && r.linkedinUrl && { linkedinUrl: r.linkedinUrl }),
   });
   // The forms and mailboxes of a found site, for the person to do once by hand.
   const register = (d: Discovery | undefined) => {
@@ -164,7 +171,8 @@ export function answerOf(named: string[], results: Found[], fullTrail = false) {
         ? [{ name: r.name, url: r.needsVisible, reason: r.reason, ...(r.doubt && { doubt: r.doubt }), ...(r.named && { named: r.named }),
             retry: retryFor(r.name, r.needsVisible, r.doubt) }]
         : []),
-    notFollowed: results.flatMap((r) => ("reason" in r && !("captcha" in r) && !("needsVisible" in r) ? [{ name: r.name, reason: r.reason }] : [])),
+    notFollowed: results.flatMap((r) =>
+      "reason" in r && !("captcha" in r) && !("needsVisible" in r) ? [{ name: r.name, reason: r.reason, ...(r.linkedinUrl && { linkedinUrl: r.linkedinUrl, onlyLinkedin: true as const }) }] : []),
   };
 }
 
@@ -256,7 +264,7 @@ async function main(): Promise<void> {
       const tasks = ("found" in r && r.found ? r.found.doors ?? [] : []).filter(isInterest);
       console.log(`${"doubt" in r ? "not sure" : "found"}: ${r.name} (${r.how})\n  ${r.careersUrl}${tasks.length ? `\n  also register interest by hand: ${tasks.map((d) => d.url).join(", ")}` : ""}`);
     }
-    else console.log(`not found: ${r.name}: ${r.reason}`);
+    else console.log(`not found: ${r.name}: ${r.reason}${r.linkedinUrl ? `\n  only on LinkedIn: ${r.linkedinUrl}` : ""}`);
   }
 }
 

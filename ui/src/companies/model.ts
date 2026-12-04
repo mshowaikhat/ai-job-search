@@ -9,11 +9,12 @@ export type FollowTask = Extract<Task, { kind: "follow" }>;
 export type RelinkTask = Extract<Task, { kind: "relink" }>;
 
 // Why a company's careers page gives the app no jobs: it keeps the app out (robots, captcha, refused), it checks for a
-// real browser and the Browser window setting does not allow one the person can see (needs_visible), no list of
-// jobs was found at the link, the list came back empty after it had jobs, or the page did not answer.
-export type Problem = "robots" | "captcha" | "needs_visible" | "refused" | "no_page" | "found_none" | "no_answer";
-// The ways out of a problem: read it again, give the app another link, open the page and look by hand, or change the
-// Browser window setting.
+// real browser and the Browser window setting does not allow one the person can see (needs_visible), no list of jobs
+// was found at the link, the list came back empty after it had jobs, or the page did not answer. A company with no
+// careers page has one problem of its own: LinkedIn, the only place it is read, is off.
+export type Problem = "robots" | "captcha" | "needs_visible" | "refused" | "no_page" | "found_none" | "no_answer" | "linkedin_off";
+// The ways out of a problem: read it again, give the app another link, open the page and look by hand, or change a
+// setting (the Browser window, or LinkedIn on in Settings).
 export type Fix = "retry" | "relink" | "open" | "allow" | "settings";
 
 // One row's state. A row is being read (`looking`: a look under way, or its new link), reads well, has not been
@@ -36,6 +37,7 @@ export const PROBLEMS: Record<Problem, { fixes: readonly [Fix, ...Fix[]]; unread
   no_page: { fixes: ["relink"], unread: true },
   found_none: { fixes: ["relink", "retry"], unread: false },
   no_answer: { fixes: ["retry", "relink"], unread: true },
+  linkedin_off: { fixes: ["settings", "relink"], unread: true },
 };
 
 function problemOf(health: Health): Extract<RowState, { kind: "problem" }> | null {
@@ -43,7 +45,7 @@ function problemOf(health: Health): Extract<RowState, { kind: "problem" }> | nul
     case "blocked":
       return { kind: "problem", problem: health.why, lastReachedAt: health.lastReachedAt };
     case "needs_look":
-      return { kind: "problem", problem: health.reason === "no_jobs_page" ? "no_page" : "found_none", lastReachedAt: null };
+      return { kind: "problem", problem: health.reason === "no_jobs_page" ? "no_page" : health.reason === "linkedin_off" ? "linkedin_off" : "found_none", lastReachedAt: null };
     case "cant_reach":
       return { kind: "problem", problem: "no_answer", lastReachedAt: health.lastReachedAt };
     default:
@@ -69,20 +71,33 @@ function howNote(read: NonNullable<Followed["read"]>): Note | null {
   }
 }
 
+// The one line that says which sources a row is read from: the careers page and LinkedIn, the careers page only (LinkedIn
+// is off, or the person turned it off for this company), or LinkedIn only (the company has no careers page).
+export function sourceLine(company: Followed): MessageKey {
+  if (company.careersUrl === null) return "companies.source.linkedin";
+  return company.source.linkedin ? "companies.source.both" : "companies.source.careers";
+}
+
 // What a row says of its last read, beyond the line under the name: how many jobs it listed and what became of them,
-// which source it came from, how it was read, and whether the list may be longer than what was read. Problem rows say
-// theirs in their own words, so they have none here.
+// how it was read, whether the list may be longer than what was read, and that LinkedIn did not answer. Which sources are
+// read is the source line's (sourceLine), not said again here. Problem rows say theirs in their own words, so they have
+// none here.
 export function readNotes(company: Followed): Note[] {
   const { health, read } = company;
-  if (health.state === "unchecked") return [{ key: "companies.source.careersNew" }];
-  if (health.state === "interest") return company.source.linkedin ? [{ key: "companies.cover.linkedin" }] : [];
-  // A careers page that says it lists no jobs is calm: the row says so, and says where LinkedIn comes in.
-  if (health.state === "empty") return [{ key: "companies.read.empty" }, { key: company.source.linkedin ? "companies.cover.linkedin" : "companies.source.careers" }];
+  // A LinkedIn that failed while the careers page was read never hides the careers page's jobs; the row says so.
+  const linkedin: Note[] = company.source.linkedin && company.linkedin?.error ? [{ key: "companies.read.linkedinFailed" }] : [];
+  // A site that only takes a profile has no list to read: LinkedIn, when it is read, is where its jobs come from.
+  if (health.state === "interest") return company.source.linkedin ? [{ key: "companies.cover.linkedin" }, ...linkedin] : [];
+  // A company with no careers page is read on LinkedIn alone. When LinkedIn is off the problem line says it already.
+  if (company.careersUrl === null) {
+    if (health.state === "empty") return [{ key: "companies.read.empty.linkedin" }];
+    if (health.state !== "working") return [];
+    return [{ key: "companies.read.counts", n: health.onBoard, vars: { kept: health.openJobs, aside: health.setAside } }];
+  }
+  // A careers page that says it lists no jobs is calm: the row says so.
+  if (health.state === "empty") return [{ key: "companies.read.empty" }, ...linkedin];
   if (health.state !== "working") return [];
-  const notes: Note[] = [
-    { key: "companies.read.counts", n: health.onBoard, vars: { kept: health.openJobs, aside: health.setAside } },
-    { key: "companies.source.careers" },
-  ];
+  const notes: Note[] = [{ key: "companies.read.counts", n: health.onBoard, vars: { kept: health.openJobs, aside: health.setAside } }];
   const how = read && howNote(read);
   if (how) notes.push(how);
   if (read?.robots) notes.push({ key: read.robots === "company" ? "companies.robots.read.company" : "companies.robots.read.settings" });
@@ -91,7 +106,7 @@ export function readNotes(company: Followed): Note[] {
   } else if (read?.capped === "round") {
     notes.push({ key: "companies.cap.round", n: health.onBoard });
   }
-  return notes;
+  return [...notes, ...linkedin];
 }
 
 // What the last failed read adds to the row's own words for the problem, or null when those words are all there is. The
@@ -156,11 +171,18 @@ export const isLink = (task: FollowTask) => /^follow:https?:\/\//.test(task.key)
 export const suggestionQuery = (s: CompanySuggestion) => s.careersUrl ?? s.name;
 
 // Why a task ended badly, as the page words it. `files`: the companies file is broken. `not_found`: no careers page
-// was found for the name. Anything else is `stopped`.
-export type Failure = "not_found" | "files" | "stopped";
+// was found for the name. `not_found_linkedin`: the same, and LinkedIn is on, so the company can be followed there
+// instead. `only_linkedin`: the same, and its site links only to LinkedIn. Anything else is `stopped`.
+export type Failure = "not_found" | "not_found_linkedin" | "only_linkedin" | "files" | "stopped";
 export function failureOf(code: string | null): Failure {
-  return code === "not_found" ? "not_found" : code === "bad_files" ? "files" : "stopped";
+  return code === "not_found" || code === "not_found_linkedin" || code === "only_linkedin" ? code : code === "bad_files" ? "files" : "stopped";
 }
+
+// Whether a failed follow offers to follow the company on LinkedIn instead.
+export const offersLinkedIn = (failure: Failure): boolean => failure === "not_found_linkedin" || failure === "only_linkedin";
+
+// The name a follow on LinkedIn alone is started with: what the person typed (a name, never a link).
+export const linkedinOnlyName = (task: FollowTask) => task.subject ?? task.key.slice("follow:".length);
 
 // The follows shown as rows of their own at the top of the list: under way, or failed and not dismissed. A follow
 // started from a suggestion is shown on that suggestion instead, and one that worked is the company's own row.

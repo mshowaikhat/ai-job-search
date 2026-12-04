@@ -157,7 +157,11 @@ describe("discover", () => {
     const { result } = run({ "https://www.acme.sa/": { plain: html(`<a href="/about">About</a><a href="https://www.linkedin.com/company/acme/jobs">Jobs on LinkedIn</a>`) } }, "https://www.acme.sa/");
     const d = await result;
     expect(d.method).toEqual({ kind: "none" });
-    expect(nextStep("Acme", d)).toBe("no job list found for Acme after 1 page; run /add-ats for Acme");
+    // The site links to LinkedIn and to no job list of its own: it is reported as that, with the company's LinkedIn page.
+    expect(d.linkedin).toBe("https://www.linkedin.com/company/acme");
+    expect(nextStep("Acme", d)).toBe(
+      "no job list found for Acme after 1 page; its site links only to LinkedIn (https://www.linkedin.com/company/acme), so it can be followed there; run /add-ats for Acme",
+    );
   });
 
   test("robots.txt keeps the browser off a page the plain fetch cannot read", async () => {

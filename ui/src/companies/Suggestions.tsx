@@ -8,12 +8,13 @@ import { Button, IconButton } from "../ui/Button.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton } from "../ui/State.tsx";
-import { searchState, suggestionGroups, suggestionState, type SearchState } from "./model.ts";
+import { offersLinkedIn, searchState, suggestionGroups, suggestionState, type SearchState } from "./model.ts";
 
 // One suggested company: its name, why it is suggested, and Follow. A follow under way keeps the button busy; one
 // that failed says why in the row's own place.
-function Suggestion({ s, tasks, dismissed, isNew, onFollow, onDismiss }: {
-  s: CompanySuggestion; tasks: readonly Task[]; dismissed: ReadonlySet<string>; isNew: boolean; onFollow: (s: CompanySuggestion) => void; onDismiss: (task: Task) => void;
+function Suggestion({ s, tasks, dismissed, isNew, onFollow, onFollowLinkedIn, onDismiss }: {
+  s: CompanySuggestion; tasks: readonly Task[]; dismissed: ReadonlySet<string>; isNew: boolean;
+  onFollow: (s: CompanySuggestion) => void; onFollowLinkedIn: (s: CompanySuggestion) => void; onDismiss: (task: Task) => void;
 }) {
   const { t, lang, count } = useLang();
   const state = suggestionState(s, tasks, dismissed);
@@ -45,6 +46,11 @@ function Suggestion({ s, tasks, dismissed, isNew, onFollow, onDismiss }: {
             <Icon name="warning-circle" size={16} />
             <span>{t(`companies.failed.${state.failure}`)}</span>
           </p>
+          {offersLinkedIn(state.failure) && (
+            <Button size="sm" onClick={() => onFollowLinkedIn(s)} data-action="follow-linkedin">
+              {t("companies.failed.followLinkedin")}
+            </Button>
+          )}
           <button type="button" className="text-btn co-quiet" onClick={() => onDismiss(state.task)} data-action="dismiss">
             {t("companies.failed.dismiss")}
           </button>
@@ -105,10 +111,12 @@ type Props = {
   dismissed: ReadonlySet<string>;
   onSearch: () => void;
   onFollow: (s: CompanySuggestion) => void;
+  // Follows a suggestion no careers page was found for on LinkedIn alone, when LinkedIn is on.
+  onFollowLinkedIn: (s: CompanySuggestion) => void;
   onDismiss: (task: Task) => void;
 };
 
-export function Suggestions({ found, loading, tasks, dismissed, onSearch, onFollow, onDismiss }: Props) {
+export function Suggestions({ found, loading, tasks, dismissed, onSearch, onFollow, onFollowLinkedIn, onDismiss }: Props) {
   const { t, lang } = useLang();
   const now = useNow();
   const state = searchState(tasks, dismissed);
@@ -120,7 +128,7 @@ export function Suggestions({ found, loading, tasks, dismissed, onSearch, onFoll
   const isNew = useArrivals(list.map((s) => s.name), found !== undefined);
 
   const rows = (items: CompanySuggestion[]) =>
-    items.map((s) => <Suggestion key={s.name} s={s} tasks={tasks} dismissed={dismissed} isNew={isNew(s.name)} onFollow={onFollow} onDismiss={onDismiss} />);
+    items.map((s) => <Suggestion key={s.name} s={s} tasks={tasks} dismissed={dismissed} isNew={isNew(s.name)} onFollow={onFollow} onFollowLinkedIn={onFollowLinkedIn} onDismiss={onDismiss} />);
 
   return (
     <>

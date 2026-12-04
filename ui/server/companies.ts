@@ -1,9 +1,15 @@
 // Company lists: profile/followed_companies.json (the companies the user follows,
 // the file ats-search also reads) and the suggestion seed, both
 // `[{ name?, aliases?, careers_url, robots_override? }]`. A company with no name
-// is named after its careers host, as ats-search does. A seed company may also say
+// is named after its careers host, as ats-search does. A followed company with no careers page at all is written
+// `{ name, linkedin_only: true }` with no careers_url: it is read on LinkedIn, by name, and nowhere else. A seed company may also say
 // its `sector` and `city`, from a fixed list, only where they are certain; the
 // Companies screen shows them on its suggestion card.
+//
+// Two optional LinkedIn fields. `linkedin_url` is the company's LinkedIn page (https://www.linkedin.com/company/<slug>),
+// stored when it is known: LinkedIn is then searched for that company, and a card of another company with the same
+// name is not its job. `linkedin: false` on a followed company with a careers page is the person's choice not to read it
+// on LinkedIn, even with LinkedIn on (source_choice.ts); absent, it is read there like every followed company.
 //
 // robots_override is off unless present, and only a followed company may carry it:
 // `{ "on_since": "<ISO date-time>", "also_covers"?: ["<URL prefix>", ...] }`.
@@ -24,11 +30,33 @@ export type City = (typeof CITIES)[number];
 export interface Company {
   name: string;
   aliases: string[];
-  careersUrl: string;
+  // Null for a company followed on LinkedIn alone: it has no careers page, so discovery never runs for it.
+  careersUrl: string | null;
   robotsOverride: RobotsOverride | null;
   sector?: Sector;
   city?: City;
+  // The company's LinkedIn page, as https://www.linkedin.com/company/<slug>, when it is known.
+  linkedinUrl?: string;
+  // True when the person turned off reading this company on LinkedIn (`linkedin: false` in the file).
+  linkedinOff?: true;
 }
+
+// The slug of a LinkedIn company page address ("sirarbystc" for linkedin.com/company/sirarbystc/jobs/), lower case, or
+// null for any other address. A country host (sa.linkedin.com) is a LinkedIn host too.
+export function linkedinCompanySlug(url: string): string | null {
+  if (!URL.canParse(url)) return null;
+  const u = new URL(url);
+  if (!/^https?:$/.test(u.protocol) || !/(^|\.)linkedin\.com$/i.test(u.hostname)) return null;
+  const slug = /^\/company\/([^/?#]+)/i.exec(u.pathname)?.[1];
+  if (!slug) return null;
+  try {
+    return decodeURIComponent(slug).toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+export const linkedinPage = (slug: string): string => `https://www.linkedin.com/company/${encodeURIComponent(slug)}`;
 
 const oneOf = <T extends string>(list: readonly T[], value: unknown): T | undefined =>
   typeof value === "string" && (list as readonly string[]).includes(value) ? (value as T) : undefined;
@@ -59,14 +87,15 @@ function robotsOverride(v: unknown, careersUrl: string, at: string, errors: stri
   return { since: new Date(since as string).toISOString(), covers: [careersUrl, ...(also as string[])] };
 }
 
-// A seed company is not followed, so a robots_override on it is an error.
+// A seed company is not followed, so a robots_override on it is an error, and so is linkedin_only.
 export function parseCompanies(raw: unknown, list: CompanyList): ParsedCompanies {
   if (!Array.isArray(raw)) return { ok: false, errors: ["must be a list of companies"] };
   const errors: string[] = [];
   const companies: Company[] = [];
   raw.forEach((c, i) => {
     const url = isObject(c) && typeof c.careers_url === "string" ? c.careers_url.trim() : undefined;
-    if (!isObject(c) || !httpUrl(url)) {
+    const linkedinOnly = isObject(c) && c.careers_url === undefined && c.linkedin_only === true;
+    if (!isObject(c) || (!linkedinOnly && !httpUrl(url))) {
       errors.push(`[${i}] needs an http(s) careers_url`);
       return;
     }
@@ -74,19 +103,47 @@ export function parseCompanies(raw: unknown, list: CompanyList): ParsedCompanies
       errors.push(`[${i}] name must be a non-empty string when given`);
       return;
     }
-    const name = typeof c.name === "string" ? c.name.trim() : new URL(url).hostname;
+    if (c.linkedin_only !== undefined && (c.linkedin_only !== true || c.careers_url !== undefined)) {
+      errors.push(`[${i}] linkedin_only is only for a company with no careers_url, and is true`);
+      return;
+    }
+    if (linkedinOnly && (list === "seed" || typeof c.name !== "string")) {
+      errors.push(`[${i}] ${list === "seed" ? "linkedin_only is only for a company you follow" : "a linkedin_only company needs a name"}`);
+      return;
+    }
+    const name = typeof c.name === "string" ? c.name.trim() : new URL(url!).hostname;
     if (list === "seed" && c.robots_override !== undefined) {
       errors.push(`[${i}] ${name}: robots_override is only for a company you follow`);
       return;
     }
+    if (linkedinOnly && c.robots_override !== undefined) {
+      errors.push(`[${i}] ${name}: robots_override needs a careers_url`);
+      return;
+    }
+    if (c.linkedin !== undefined && (typeof c.linkedin !== "boolean" || list === "seed")) {
+      errors.push(`[${i}] ${name}: ${list === "seed" ? "linkedin is only for a company you follow" : "linkedin must be true or false"}`);
+      return;
+    }
+    if (linkedinOnly && c.linkedin === false) {
+      errors.push(`[${i}] ${name}: a company with no careers_url is read on LinkedIn only, so linkedin: false leaves nothing to read`);
+      return;
+    }
+    const linkedinSlug = c.linkedin_url === undefined ? null : typeof c.linkedin_url === "string" ? linkedinCompanySlug(c.linkedin_url) : null;
+    if (c.linkedin_url !== undefined && !linkedinSlug) {
+      errors.push(`[${i}] ${name}: linkedin_url must be a LinkedIn company page such as https://www.linkedin.com/company/acme`);
+      return;
+    }
     const aliases = Array.isArray(c.aliases) ? c.aliases.filter((a): a is string => typeof a === "string" && !!a.trim()) : [];
-    const override = robotsOverride(c.robots_override, url, `[${i}] ${name}: robots_override`, errors);
+    const override = linkedinOnly ? null : robotsOverride(c.robots_override, url!, `[${i}] ${name}: robots_override`, errors);
     for (const [field, list] of [["sector", SECTORS], ["city", CITIES]] as const) {
       if (c[field] !== undefined && !oneOf(list, c[field])) errors.push(`[${i}] ${name}: ${field} must be one of ${list.join(", ")}`);
     }
     const sector = oneOf(SECTORS, c.sector);
     const city = oneOf(CITIES, c.city);
-    companies.push({ name, aliases, careersUrl: url, robotsOverride: override, ...(sector && { sector }), ...(city && { city }) });
+    companies.push({
+      name, aliases, careersUrl: linkedinOnly ? null : url!, robotsOverride: override, ...(sector && { sector }), ...(city && { city }),
+      ...(linkedinSlug && { linkedinUrl: linkedinPage(linkedinSlug) }), ...(c.linkedin === false && { linkedinOff: true as const }),
+    });
   });
   return errors.length ? { ok: false, errors } : { ok: true, companies };
 }
@@ -121,20 +178,23 @@ export function loadCompanies(path: string, list: CompanyList): ParsedCompanies 
 
 export type Followed = { ok: true; company: Company; added: boolean } | { ok: false; errors: string[] };
 
-const sameUrl = (a: string, b: string) => a.toLowerCase().replace(/\/+$/, "") === b.toLowerCase().replace(/\/+$/, "");
+const sameUrl = (a: string | null, b: string | null) => a !== null && b !== null && a.toLowerCase().replace(/\/+$/, "") === b.toLowerCase().replace(/\/+$/, "");
 
 // One company is followed when its board URL or any of its names matches.
 export function isFollowed(c: { name: string; aliases?: readonly string[]; careersUrl: string | null }, followed: readonly Company[]): boolean {
   const mine = [c.name, ...(c.aliases ?? [])].map(nameKey);
   return followed.some(
-    (f) => (c.careersUrl !== null && sameUrl(f.careersUrl, c.careersUrl)) || [f.name, ...f.aliases].some((n) => mine.includes(nameKey(n))),
+    (f) => sameUrl(f.careersUrl, c.careersUrl) || [f.name, ...f.aliases].some((n) => mine.includes(nameKey(n))),
   );
 }
 
 // Adds a company to the follow list, keeping every entry already there as it is
 // written. A company already followed, by careers URL or by name, is returned
-// unchanged. With no name, the company is named after its careers host.
-export function followCompany(path: string, entry: { name?: string; careersUrl: string }): Followed {
+// unchanged. With no name, the company is named after its careers host. A company with
+// no careers page (`careersUrl: null`) needs a name and is followed on LinkedIn alone.
+// `linkedinUrl` is the company's LinkedIn page, when it is known.
+export type FollowEntry = ({ name?: string; careersUrl: string } | { name: string; careersUrl: null }) & { linkedinUrl?: string };
+export function followCompany(path: string, entry: FollowEntry): Followed {
   const read = readList(path, "followed");
   if (!read.ok) return read;
   const before = parseCompanies(read.raw, "followed");
@@ -144,7 +204,9 @@ export function followCompany(path: string, entry: { name?: string; careersUrl: 
     (c) => sameUrl(c.careersUrl, entry.careersUrl) || (name && [c.name, ...c.aliases].some((n) => nameKey(n) === nameKey(name))),
   );
   if (known) return { ok: true, company: known, added: false };
-  const raw = [...(read.raw as unknown[]), { ...(name ? { name } : {}), careers_url: entry.careersUrl }];
+  const page = entry.linkedinUrl ? { linkedin_url: entry.linkedinUrl } : {};
+  const written = entry.careersUrl === null ? { name, linkedin_only: true, ...page } : { ...(name ? { name } : {}), careers_url: entry.careersUrl, ...page };
+  const raw = [...(read.raw as unknown[]), written];
   const after = parseCompanies(raw, "followed");
   if (!after.ok) return { ok: false, errors: located(path, after.errors) };
   writeList(path, raw);
@@ -204,9 +266,10 @@ export function refollowCompany(path: string, entry: unknown, at: number): Follo
 }
 
 // Points a followed company at a new careers link, keeping its name (a nameless entry keeps the name it was shown
-// under, so it does not turn into another company) and everything else it carries.
+// under, so it does not turn into another company) and everything else it carries. A company followed on LinkedIn
+// alone gets its page this way: the link replaces `linkedin_only`, and the page is the first source from then on.
 export function setCareersUrl(path: string, name: string, careersUrl: string): ListChange {
-  const changed = rewriteEntry(path, name, (raw) => ({ ...raw, name, careers_url: careersUrl }));
+  const changed = rewriteEntry(path, name, ({ linkedin_only: _alone, ...raw }) => ({ ...raw, name, careers_url: careersUrl }));
   return changed.ok ? { ...changed, company: { ...changed.company, careersUrl } } : changed;
 }
 
@@ -220,6 +283,15 @@ export function setRobotsAllowed(path: string, name: string, allow: false | { no
     const since = isObject(had) && typeof had.on_since === "string" ? had.on_since : allow.now.toISOString();
     const covered = [...new Set(allow.also.filter((u) => httpUrl(u)))];
     return { ...raw, name: typeof raw.name === "string" ? raw.name : name, robots_override: { on_since: since, ...(covered.length ? { also_covers: covered } : {}) } };
+  });
+}
+
+// Turns reading a followed company on LinkedIn off (`linkedin: false`) or back on (the key goes). It only means
+// something for a company with a careers page: the caller refuses it for one followed on LinkedIn alone.
+export function setLinkedIn(path: string, name: string, read: boolean): ListChange {
+  return rewriteEntry(path, name, (raw) => {
+    const { linkedin: _had, ...rest } = raw;
+    return { ...rest, name: typeof raw.name === "string" ? raw.name : name, ...(read ? {} : { linkedin: false }) };
   });
 }
 

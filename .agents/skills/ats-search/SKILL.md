@@ -62,7 +62,9 @@ site number, `/hcmUI/CandidateExperience/en/sites/CX_<n>` (the `sitenumber` in t
 source). `name` labels the company's postings; without it the vendor's own company
 name is used. `aliases` is accepted and not used by the CLI yet. Copy
 `cli/followed_companies.example.json` to start. `--companies <file>` reads another
-file, and a repeated `--company <careers_url>` reads just those boards.
+file, and a repeated `--company <careers_url>` reads just those boards. An entry
+`{ "name", "linkedin_only": true }` with no `careers_url` is a company the app follows on
+LinkedIn alone; this CLI has no board for it and skips it.
 
 ## Commands
 
