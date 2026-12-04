@@ -14,6 +14,7 @@
 import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
+import { OVERFLOW_JS } from "./overflow.ts";
 import { serveShot, type ShotKind } from "./scenarios.ts";
 
 const UI = resolve(import.meta.dir, "..");
@@ -25,7 +26,7 @@ const SESSION = `ksa-shots-${Bun.hash(UI).toString(36).slice(0, 6)}`;
 // A step that never comes (a wait for a state the page never reaches) ends in this long, not the CLI's default 25 s.
 const STEP_TIMEOUT_MS = 10_000;
 
-const VIEWPORTS = { 1366: 768, 1536: 864, 1707: 960, 1920: 1080 } as const;
+const VIEWPORTS = { 900: 700, 1024: 768, 1280: 720, 1366: 768, 1536: 864, 1707: 960, 1920: 1080 } as const;
 const THEMES = ["neutral", "linen"] as const;
 const MODES = ["light", "dark"] as const;
 
@@ -138,7 +139,8 @@ const whySetAside = (title: string, ready: string): Item[] => [
   // the app set aside.
   run(`[...document.querySelectorAll('li.row')].filter(r=>r.textContent.includes(${JSON.stringify(title)})).at(-1).querySelector('.row-btn').click()`),
   waitFor("document.querySelector('.score-status .link')"),
-  click(".score-status .link"),
+  // A link that wraps over two lines (a narrow pane) has its centre between them, so a click aimed there misses it.
+  run("document.querySelector('.score-status .link').click()"),
   waitFor(`document.querySelector('${ready}')`),
 ];
 // A job in the made-up person's list, one set aside by a preference, and one only the AI's reading set aside.
@@ -524,10 +526,11 @@ async function build() {
 
 // ---------------------------------------------------------------- browser
 
-type Outcome = { ok: true; errors: string[] } | { ok: false; why: string };
+type Outcome = { ok: true; errors: string[]; overflow: string[] } | { ok: false; why: string };
 
-// One batch = one shot: size the window, open the page, wait for it, act, wait for it to settle, shoot, read its errors.
-async function batch(session: string, items: Item[]): Promise<{ outcome: Outcome; errors: string[] }> {
+// One batch = one shot: size the window, open the page, wait for it, act, wait for it to settle, check that nothing sticks
+// out sideways (scripts/overflow.ts), shoot, read its errors.
+async function batch(session: string, items: Item[]): Promise<{ outcome: Outcome }> {
   const proc = Bun.spawn(["agent-browser", "--session", session, "batch", "--bail", "--json"], {
     stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true, env: { ...process.env, AGENT_BROWSER_DEFAULT_TIMEOUT: String(STEP_TIMEOUT_MS) },
   });
@@ -535,28 +538,30 @@ async function batch(session: string, items: Item[]): Promise<{ outcome: Outcome
   await proc.stdin.end();
   const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
   await proc.exited;
-  let results: { command: string[]; success: boolean; error: string | null; result: { errors?: unknown[] } | null }[];
+  let results: { command: string[]; success: boolean; error: string | null; result: { errors?: unknown[]; result?: unknown } | null }[];
   try {
     results = JSON.parse(out);
   } catch {
-    return { outcome: { ok: false, why: `agent-browser gave no JSON: ${(out + err).trim().slice(0, 200)}` }, errors: [] };
+    return { outcome: { ok: false, why: `agent-browser gave no JSON: ${(out + err).trim().slice(0, 200)}` } };
   }
   // A browser that could not start answers with one error object, not a list of steps.
-  if (!Array.isArray(results)) return { outcome: { ok: false, why: `agent-browser: ${JSON.stringify(results).slice(0, 200)}` }, errors: [] };
+  if (!Array.isArray(results)) return { outcome: { ok: false, why: `agent-browser: ${JSON.stringify(results).slice(0, 200)}` } };
   const bad = results.find((r) => !r.success);
-  if (bad) return { outcome: { ok: false, why: `${bad.command.slice(0, 3).join(" ").slice(0, 90)}: ${bad.error ?? "failed"}`.slice(0, 260) }, errors: [] };
+  if (bad) return { outcome: { ok: false, why: `${bad.command.slice(0, 3).join(" ").slice(0, 90)}: ${bad.error ?? "failed"}`.slice(0, 260) } };
   const read = results.at(-1)?.result?.errors ?? [];
   const errors = read.map((e) => (typeof e === "string" ? e : JSON.stringify(e)).split("\n")[0]!.slice(0, 160));
-  return { outcome: { ok: true, errors }, errors };
+  const sideways = results.find((r) => r.command[0] === "eval" && r.command[1] === OVERFLOW_JS)?.result;
+  const overflow = Array.isArray(sideways?.result) ? sideways.result.map(String) : ["the sideways check gave no answer"];
+  return { outcome: { ok: true, errors, overflow } };
 }
 
 // ---------------------------------------------------------------- run
 
-type Tally = { shots: number; failed: number; errors: number; notes: string[] };
+type Tally = { shots: number; failed: number; errors: number; sideways: number; notes: string[] };
 
 async function shootState(name: string, session: string, opts: ReturnType<typeof flags>): Promise<Tally> {
   const def = STATES[name]!;
-  const tally: Tally = { shots: 0, failed: 0, errors: 0, notes: [] };
+  const tally: Tally = { shots: 0, failed: 0, errors: 0, sideways: 0, notes: [] };
   const dir = join(OUT, name);
   mkdirSync(dir, { recursive: true });
   const servers = new Map<Lang, ReturnType<typeof serveShot>>();
@@ -592,6 +597,7 @@ async function shootState(name: string, session: string, opts: ReturnType<typeof
                 ...(def.steps?.(lang) ?? []),
                 pause(120),
                 waitFor(def.hangs ? SETTLED_NO_ART : SETTLED),
+                run(OVERFLOW_JS),
                 ["screenshot", png.replaceAll("\\", "/")],
                 ["errors"],
               ];
@@ -603,9 +609,17 @@ async function shootState(name: string, session: string, opts: ReturnType<typeof
             if (!outcome.ok || !saved) {
               tally.failed++;
               tally.notes.push(`FAILED ${name}/${file}: ${outcome.ok ? "no PNG was written" : outcome.why}`);
-            } else if (outcome.errors.length) {
-              tally.errors += outcome.errors.length;
-              for (const e of outcome.errors) tally.notes.push(`PAGE ERROR ${name}/${file}: ${e}`);
+            } else {
+              // A page that scrolls sideways, or has something past its edge, fails the shot: the layout does not fit the window.
+              if (outcome.overflow.length) {
+                tally.failed++;
+                tally.sideways++;
+                tally.notes.push(`SIDEWAYS ${name}/${file}: ${outcome.overflow.join("; ")}`);
+              }
+              if (outcome.errors.length) {
+                tally.errors += outcome.errors.length;
+                for (const e of outcome.errors) tally.notes.push(`PAGE ERROR ${name}/${file}: ${e}`);
+              }
             }
           }
         }
@@ -642,14 +656,14 @@ async function main() {
     for (let name = queue.shift(); name; name = queue.shift()) {
       const tally = await shootState(name, sessions(n), opts);
       tallies.set(name, tally);
-      say(`done ${name}: ${tally.shots} shots, ${tally.failed} failed, ${tally.errors} page errors`);
+      say(`done ${name}: ${tally.shots} shots, ${tally.failed} failed (${tally.sideways} sideways), ${tally.errors} page errors`);
     }
   };
   const motionStates = async () => {
     for (const name of opts.states.filter((s) => STATES[s]!.motion)) {
       const tally = await shootState(name, motion, opts);
       tallies.set(name, tally);
-      say(`done ${name}: ${tally.shots} shots, ${tally.failed} failed, ${tally.errors} page errors`);
+      say(`done ${name}: ${tally.shots} shots, ${tally.failed} failed (${tally.sideways} sideways), ${tally.errors} page errors`);
     }
   };
   await Promise.all([...Array.from({ length: opts.jobs }, (_, i) => worker(i + 1)), motionStates()]);
@@ -659,7 +673,7 @@ async function main() {
   say("");
   for (const name of opts.states) {
     const t = tallies.get(name)!;
-    say(`${name.padEnd(20)} ${String(t.shots).padStart(4)} shots  ${t.failed} failed  ${t.errors} page errors`);
+    say(`${name.padEnd(20)} ${String(t.shots).padStart(4)} shots  ${t.failed} failed (${t.sideways} sideways)  ${t.errors} page errors`);
     for (const note of t.notes) say(`  ${note}`);
     if (t.failed || t.errors) bad = true;
   }

@@ -19,6 +19,11 @@ on methodology files tell you which of your customized files a release touched, 
 
 ### Changed
 
+- **Every screen fits a window down to 900 px wide.** Settings and Preferences stack their two sheets when
+  there is no room, the Inbox, the Tracker and Companies give the scenery column back to their panels, the
+  top bar tightens, and a row of choices wraps rather than run under the edge. Nothing scrolls sideways.
+  The screenshot run now has 900, 1024 and 1280 px viewports and fails a shot that scrolls sideways.
+
 - **The README and SETUP.md describe this edition.** They are no longer the original's text in its
   author's voice. The README says what the edition is and credits the original project and its author
   under the MIT license. SETUP.md follows the Windows install and the clone from this repo. The README
