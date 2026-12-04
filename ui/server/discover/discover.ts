@@ -9,7 +9,7 @@ import { allowedDespiteRobots, attempt, checkRobots, robotsOnce, RUNG_ORDER, USE
 import { aggregatorOf } from "./aggregators.ts";
 import { countReader, isAtsHost, isVendorMarketing, listPage, matchPage, matchUrl, nameFromLink, statedWebsite, type Method, type ReaderCount, type SourceMethod } from "./ats.ts";
 import { boardVerdict, longerSite, nameVerdict, pageNames, relatedSite, sawLine, type NameVerdict } from "./name.ts";
-import { BLOCK_ERROR, NO_LIST_ERROR, WRONG_SITE_ERROR } from "./failure.ts";
+import { BLOCK_ERROR, needsVisibleError, NO_LIST_ERROR, WRONG_SITE_ERROR } from "./failure.ts";
 
 // One page or link discovery looked at. `matched`: a link recognised as an ATS
 // without being opened. `jobLinks` counts links to single postings on the page.
@@ -36,12 +36,19 @@ export type TrailStep = {
 // never passes one itself.
 // `site`: the company website the ATS board states (Fathom's Ashby board says fathomhealth.com), shown next to the link so
 // a person can tell whose board it is.
-export type Discovery = { method: Method; trail: TrailStep[]; captcha?: string; site?: string };
+// `needsVisible`: the same for a page that checks for a real browser in the background. It passes in a window the person
+// can see and asks them to do nothing, so it is not a captcha and its page is read again as it is, not found again.
+export type Discovery = { method: Method; trail: TrailStep[]; captcha?: string; needsVisible?: string; site?: string };
 
 // A discovery read back from the database has no `captcha`, but its trail still ends at the page.
 export function captchaOf(d: Pick<Discovery, "method" | "trail" | "captcha">): string | null {
   const last = d.trail.at(-1);
   return d.captcha ?? (d.method.kind === "none" && last?.result === "captcha" ? last.url : null);
+}
+
+export function needsVisibleOf(d: Pick<Discovery, "method" | "trail" | "needsVisible">): string | null {
+  const last = d.trail.at(-1);
+  return d.needsVisible ?? (d.method.kind === "none" && last?.result === "needs_visible" ? last.url : null);
 }
 
 // What a site found by name called itself, when discovery was not sure it is the company's: the doubt then leads the
@@ -217,7 +224,7 @@ export async function discover(start: DiscoverStart, opts: DiscoverOptions): Pro
   let unsure: { d: Discovery; step: TrailStep } | undefined;
   for (const seed of seeds) {
     const d = await crawl(seed, opts);
-    const found = d.method.kind !== "none" ? d.method.url : d.captcha;
+    const found = d.method.kind !== "none" ? d.method.url : (d.captcha ?? d.needsVisible);
     if (!found) {
       trail.push(...d.trail);
       continue;
@@ -225,11 +232,11 @@ export async function discover(start: DiscoverStart, opts: DiscoverOptions): Pro
     const { verdict, seen } = judge(start.name, seed, found, d.method, d.trail);
     if (verdict === "yes") return withSite({ ...d, trail: [...trail, ...d.trail] }, opts.runner);
     // Another company's captcha is not this company's blocked page: the step that met it is kept as a name mismatch.
-    const mine = verdict === "unsure" ? d.trail : d.trail.filter((s) => s.result !== "captcha");
+    const mine = verdict === "unsure" ? d.trail : d.trail.filter((s) => s.result !== "captcha" && s.result !== "needs_visible");
     trail.push(...mine);
     const step: TrailStep = {
       url: found, depth: 0, result: verdict === "unsure" ? "name_unsure" : "name_unlike", names: sawLine(seen),
-      ...(d.captcha && verdict !== "unsure" ? { note: "behind a captcha" } : {}),
+      ...((d.captcha || d.needsVisible) && verdict !== "unsure" ? { note: d.captcha ? "behind a captcha" : "needs a window you can see" } : {}),
     };
     trail.push(step);
     if (verdict === "unsure") unsure ??= { d, step };
@@ -348,6 +355,7 @@ async function crawl(seed: string, opts: DiscoverOptions): Promise<Discovery> {
     if (out.kind !== "ok") {
       trail.push({ url, depth, result: out.kind, ...("rung" in out ? { rung: out.rung } : {}), note: note(out) });
       if (out.kind === "captcha") return { method: { kind: "none" }, trail, captcha: out.url };
+      if (out.kind === "needs_visible") return { method: { kind: "none" }, trail, needsVisible: out.url };
       continue;
     }
     const finalUrl = out.finalUrl || url;
@@ -440,6 +448,8 @@ function note(out: Exclude<Outcome, { kind: "ok" }>): string {
   switch (out.kind) {
     case "captcha":
       return `${BLOCK_ERROR.captcha}${out.url}; open it and solve it yourself`;
+    case "needs_visible":
+      return needsVisibleError(out.url);
     case "robots_disallowed":
       return out.reason;
     case "blocked":
@@ -459,6 +469,8 @@ export function sameMethod(a: Method, b: Method): boolean {
 export function nextStep(company: string, d: Discovery): string {
   const captcha = captchaOf(d);
   if (captcha) return `${BLOCK_ERROR.captcha}${captcha}; open it and solve it yourself`;
+  const visible = needsVisibleOf(d);
+  if (visible) return needsVisibleError(visible);
   // An aggregator that lists the company's jobs shows it hires, though its page is no careers page.
   const aggregators = [...new Set(d.trail.filter((s) => s.result === "aggregator").map((s) => s.url))];
   const seen = aggregators.length ? `; jobs seen on ${aggregators.join(", ")}` : "";

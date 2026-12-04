@@ -8,11 +8,13 @@ type Health = Followed["health"];
 export type FollowTask = Extract<Task, { kind: "follow" }>;
 export type RelinkTask = Extract<Task, { kind: "relink" }>;
 
-// Why a company's careers page gives the app no jobs: it keeps the app out (robots, captcha, refused), no list of
+// Why a company's careers page gives the app no jobs: it keeps the app out (robots, captcha, refused), it checks for a
+// real browser and the Browser window setting does not allow one the person can see (needs_visible), no list of
 // jobs was found at the link, the list came back empty after it had jobs, or the page did not answer.
-export type Problem = "robots" | "captcha" | "refused" | "no_page" | "found_none" | "no_answer";
-// The ways out of a problem: read it again, give the app another link, or open the page and look by hand.
-export type Fix = "retry" | "relink" | "open" | "allow";
+export type Problem = "robots" | "captcha" | "needs_visible" | "refused" | "no_page" | "found_none" | "no_answer";
+// The ways out of a problem: read it again, give the app another link, open the page and look by hand, or change the
+// Browser window setting.
+export type Fix = "retry" | "relink" | "open" | "allow" | "settings";
 
 // One row's state. A row is being read (`looking`: a look under way, or its new link), reads well, has not been
 // looked at yet, or has a problem.
@@ -27,6 +29,7 @@ export type RowState =
 export const PROBLEMS: Record<Problem, { fixes: readonly [Fix, ...Fix[]]; unread: boolean }> = {
   robots: { fixes: ["allow", "relink", "open"], unread: true },
   captcha: { fixes: ["relink", "open"], unread: true },
+  needs_visible: { fixes: ["settings", "retry", "open"], unread: true },
   refused: { fixes: ["retry", "relink"], unread: true },
   no_page: { fixes: ["relink"], unread: true },
   found_none: { fixes: ["relink", "retry"], unread: false },

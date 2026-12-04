@@ -42,7 +42,7 @@ describe("findCompany", () => {
     expect(out.captcha).toEqual([{
       name: "Acme Sample", url: "https://careers.acme.sa/jobs", reason: "its careers page is behind a captcha",
       open: './ui/scripts/bunrun.cmd scripts/setup_companies.ts --open-captcha "https://careers.acme.sa/jobs"',
-      retry: './ui/scripts/bunrun.cmd scripts/setup_companies.ts --json --visible "Acme Sample"',
+      retry: './ui/scripts/bunrun.cmd scripts/setup_companies.ts --json --visible-url "https://careers.acme.sa/jobs" "Acme Sample"',
     }]);
     expect(out.notFollowed).toEqual([]);
     expect(out.follow).toEqual([]);

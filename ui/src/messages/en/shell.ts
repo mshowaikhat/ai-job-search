@@ -32,6 +32,7 @@ export const shell = {
   "problems.why.no_list": "No list of jobs was found at its careers link. Open Companies and check the link, or use another link. Then look again.",
   "problems.why.wrong_site": "Its link led to a site that does not look like this company's. Open Companies and give its careers link.",
   "problems.why.captcha": "Its careers page asks for a human check the app cannot pass. Open the page yourself to see its jobs, or use another link.",
+  "problems.why.needs_visible": "Its careers page shows its jobs only in a window you can see. Open Settings and set Browser window to \"Open one when needed\". Then look again.",
   "problems.why.robots": "Its site asks programs like this app to stay out. If you are happy for the app to read it anyway, press Read anyway on its row in Companies.",
   "problems.why.refused": "Its site turned the app away. Look again later, or use another link in Companies.",
   "problems.why.http": "Its careers page answered with an error (HTTP {status}). Look again in a few minutes. If it keeps failing, check its link in Companies.",

@@ -1,4 +1,5 @@
 // bun scripts/setup_companies.ts [--root <dir>] [--sector <sector>] [--json [--full-trail]] [--visible] "<company>" ["<company>" ...]
+// bun scripts/setup_companies.ts [--root <dir>] --json --visible-url <url> [--doubt <name>]... "<company>"
 // bun scripts/setup_companies.ts --open-captcha <url>
 //
 // Finds the careers page of each company the user named, for /setup to follow. A company already followed, or in
@@ -12,6 +13,9 @@
 //                only after the user says yes.
 //   captcha      the company's page exists and asks a person to pass a check (`url`). Never passed here: the person
 //                opens it with `--open-captcha <url>`, passes it, and the company is searched again with `--visible`.
+//   needsVisible the company's page exists and checks for a real browser in the background (`url`). Nothing to pass:
+//                it opens in a window the person can see. With their yes, `--visible-url <url> "<company>"` reads
+//                that same page in such a window, and never searches again from the name.
 //   notFollowed  not found, with the reason.
 // A search's trail is cut to the steps that matter (the doubt, the search, the page found); --full-trail keeps all of it.
 // --sector lists the seed companies in that sector, and companies of it that are known by name only, whose careers page is
@@ -21,7 +25,7 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { loadCompanies, SECTORS, type Company } from "../server/companies.ts";
 import { closeForPerson, openForPerson } from "../server/discover/captcha.ts";
-import { captchaOf, nameDoubt, nextStep, type Discovery } from "../server/discover/discover.ts";
+import { captchaOf, nameDoubt, needsVisibleOf, nextStep, type Discovery } from "../server/discover/discover.ts";
 import { systemRunner } from "../server/fetch/ladder.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import { BROWSER_PROFILE, discoverCompany } from "../server/run.ts";
@@ -44,6 +48,7 @@ export type Found = (
   | { name: string; careersUrl: string; how: string; found?: Discovery }
   | { name: string; careersUrl: string; how: string; found: Discovery; doubt: string[] }
   | { name: string; captcha: string; reason: string; doubt?: string[] }
+  | { name: string; needsVisible: string; reason: string; doubt?: string[] }
   | { name: string; reason: string }
 ) & { named?: string };
 
@@ -65,29 +70,56 @@ export async function findCompany(name: string, lists: Lists, search: (name: str
   const hit = known(name, lists);
   if (hit) return hit.name === name ? hit : { ...hit, named: name };
   try {
-    const d = await search(name);
-    const doubt = nameDoubt(d.trail);
-    const captcha = captchaOf(d);
-    if (captcha) return { name, captcha, reason: "its careers page is behind a captcha", ...(doubt && { doubt }) };
-    if (d.method.kind === "none") return { name, reason: nextStep(name, d) };
-    const stated = d.site ? `; the board states its website: ${d.site}` : "";
-    if (doubt) return { name, careersUrl: d.method.url, how: `found by searching, not sure it is ${name}: the site calls itself ${doubt.join(", ")}${stated}`, found: d, doubt };
-    return { name, careersUrl: d.method.url, how: `found by searching${stated}`, found: d };
+    return foundOf(name, await search(name), "found by searching");
   } catch (err) {
     return { name, reason: `the search failed (${(err as Error).message})` };
   }
 }
 
-// What the person does about a captcha: open the page, pass it, search again. Printed with the entry so a caller needs
+// What a discovery came to for one company. A page behind a captcha, or one that checks for a real browser, is its own
+// outcome with its address, never "no page"; a site the name may not match is `doubt`.
+function foundOf(name: string, d: Discovery, how: string, doubt: string[] | null = nameDoubt(d.trail)): Found {
+  const captcha = captchaOf(d);
+  if (captcha) return { name, captcha, reason: "its careers page is behind a captcha", ...(doubt && { doubt }) };
+  const needsVisible = needsVisibleOf(d);
+  if (needsVisible) return { name, needsVisible, reason: "its careers page checks for a real browser", ...(doubt && { doubt }) };
+  if (d.method.kind === "none") return { name, reason: nextStep(name, d) };
+  const stated = d.site ? `; the board states its website: ${d.site}` : "";
+  if (doubt) return { name, careersUrl: d.method.url, how: `found by searching, not sure it is ${name}: the site calls itself ${doubt.join(", ")}${stated}`, found: withDoubt(d, doubt), doubt };
+  return { name, careersUrl: d.method.url, how: `${how}${stated}`, found: d };
+}
+
+// The doubt leads the trail, as discovery by name leaves it (discover.ts), so the Companies screen can show it.
+const withDoubt = (d: Discovery, doubt: string[]): Discovery =>
+  nameDoubt(d.trail) ? d : { ...d, trail: [{ url: d.method.kind === "none" ? "" : d.method.url, depth: 0, result: "name_unsure", names: doubt }, ...d.trail] };
+
+// The retry after a page that checks for a real browser: the page that was flagged is read again, in the window the
+// person allowed, and discovery goes on from there. It never searches again from the name, which can end on another
+// company's site (stc Channels came back as its parent group). `doubt` carries over what the first find was unsure of.
+export async function readFlagged(name: string, url: string, doubt: string[], visibleDiscover: (url: string) => Promise<Discovery>): Promise<Found> {
+  try {
+    return foundOf(name, await visibleDiscover(url), "read in a window you can see, from the page that was flagged", doubt.length ? doubt : null);
+  } catch (err) {
+    return { name, reason: `reading ${url} failed (${(err as Error).message})` };
+  }
+}
+
+// What the person does about a captcha: open the page, pass it, read that page again. Printed with the entry so a caller needs
 // no wording of its own for the commands.
 // Ready to run from the repo root as /setup does: through the wrapper that finds Bun (setup.md), never plain bun.
 const OPEN = "./ui/scripts/bunrun.cmd scripts/setup_companies.ts --open-captcha";
-const RETRY = "./ui/scripts/bunrun.cmd scripts/setup_companies.ts --json --visible";
+// The retry, for a captcha the person passed and for a page that only checks for a real browser: the page that was
+// flagged is read again in the visible window, and never found again from the name. (`--visible "<name>"` still works
+// for a caller that has it, and searches from the name; nothing in setup.md uses it.)
+const READ_VISIBLE = "./ui/scripts/bunrun.cmd scripts/setup_companies.ts --json --visible-url";
+const retryFor = (name: string, url: string, doubt: string[] = []) =>
+  `${READ_VISIBLE} "${url}"${doubt.map((d) => ` --doubt "${d}"`).join("")} "${name}"`;
 
-// The trail without its page-by-page detail: the search, the doubt, a captcha, and the page that ended the search.
+// The trail without its page-by-page detail: the search, the doubt, a captcha or background check, and the page that
+// ended the search.
 export function compactTrail(d: Discovery): Discovery {
   const last = d.trail.length - 1;
-  const trail = d.trail.filter((s, i) => i === last || s.result === "search" || s.result.startsWith("name_") || s.result === "captcha");
+  const trail = d.trail.filter((s, i) => i === last || s.result === "search" || s.result.startsWith("name_") || s.result === "captcha" || s.result === "needs_visible");
   return trail.length === d.trail.length ? d : { ...d, trail };
 }
 
@@ -103,9 +135,14 @@ export function answerOf(named: string[], results: Found[], fullTrail = false) {
     captcha: results.flatMap((r) =>
       "captcha" in r
         ? [{ name: r.name, url: r.captcha, reason: r.reason, ...(r.doubt && { doubt: r.doubt }), ...(r.named && { named: r.named }),
-            open: `${OPEN} "${r.captcha}"`, retry: `${RETRY} "${r.name}"` }]
+            open: `${OPEN} "${r.captcha}"`, retry: retryFor(r.name, r.captcha, r.doubt) }]
         : []),
-    notFollowed: results.flatMap((r) => ("reason" in r && !("captcha" in r) ? [{ name: r.name, reason: r.reason }] : [])),
+    needsVisible: results.flatMap((r) =>
+      "needsVisible" in r
+        ? [{ name: r.name, url: r.needsVisible, reason: r.reason, ...(r.doubt && { doubt: r.doubt }), ...(r.named && { named: r.named }),
+            retry: retryFor(r.name, r.needsVisible, r.doubt) }]
+        : []),
+    notFollowed: results.flatMap((r) => ("reason" in r && !("captcha" in r) && !("needsVisible" in r) ? [{ name: r.name, reason: r.reason }] : [])),
   };
 }
 
@@ -118,6 +155,8 @@ async function main(): Promise<void> {
       json: { type: "boolean", default: false },
       "full-trail": { type: "boolean", default: false },
       visible: { type: "boolean", default: false },
+      "visible-url": { type: "string" },
+      doubt: { type: "string", multiple: true },
       "open-captcha": { type: "string" },
     },
   });
@@ -157,7 +196,7 @@ async function main(): Promise<void> {
     if (!positionals.length) return;
   }
   if (!positionals.length) {
-    console.error('usage: bun scripts/setup_companies.ts [--sector <sector>] [--json [--full-trail]] [--visible] "<company>" ...');
+    console.error('usage: bun scripts/setup_companies.ts [--sector <sector>] [--json [--full-trail]] [--visible | --visible-url <url> [--doubt <name>]...] "<company>" ...');
     process.exit(1);
   }
 
@@ -165,12 +204,22 @@ async function main(): Promise<void> {
   const browser = prefs.ok ? prefs.prefs.browser : { maxRung: "headless" as const, browseExtension: false, readDespiteRobots: false };
   // The retry after a person passed a check: its window is closed first (one browser to a profile), and every page is
   // read in the visible rung, the only one that has the pass.
-  if (values.visible) await closeForPerson(systemRunner);
+  // A retry of a page that was flagged also starts with the window closed: it may be the one a person just passed a check in.
+  if (values.visible || values["visible-url"]) await closeForPerson(systemRunner);
   const search = (name: string) => discoverCompany({ name }, values.visible ? { ...browser, maxRung: "visible" } : browser, values.visible ? "visible" : undefined);
   // Three at a time: each discovery opens a few pages, some in a browser. Pages that need one browser profile or one
   // host are read one at a time by the ladder, so this never opens two windows at once.
   const results: Found[] = [];
-  for (let i = 0; i < positionals.length; i += 3) results.push(...(await Promise.all(positionals.slice(i, i + 3).map((n) => findCompany(n, lists, search)))));
+  const flagged = values["visible-url"];
+  if (flagged) {
+    if (!URL.canParse(flagged) || !/^https?:/.test(flagged) || positionals.length !== 1) {
+      console.error("--visible-url needs the flagged page's http(s) address and the one company it belongs to");
+      process.exit(1);
+    }
+    results.push(await readFlagged(positionals[0]!, flagged, values.doubt ?? [], (url) => discoverCompany({ url }, { ...browser, maxRung: "visible" }, "visible")));
+  } else {
+    for (let i = 0; i < positionals.length; i += 3) results.push(...(await Promise.all(positionals.slice(i, i + 3).map((n) => findCompany(n, lists, search)))));
+  }
 
   const answer = answerOf(positionals, results, values["full-trail"]);
   if (values.json) {
@@ -179,6 +228,7 @@ async function main(): Promise<void> {
   }
   for (const r of results) {
     if ("captcha" in r) console.log(`captcha: ${r.name}: ${r.reason}\n  ${r.captcha}`);
+    else if ("needsVisible" in r) console.log(`needs a window you can see: ${r.name}: ${r.reason}\n  ${r.needsVisible}`);
     else if ("careersUrl" in r) console.log(`${"doubt" in r ? "not sure" : "found"}: ${r.name} (${r.how})\n  ${r.careersUrl}`);
     else console.log(`not found: ${r.name}: ${r.reason}`);
   }

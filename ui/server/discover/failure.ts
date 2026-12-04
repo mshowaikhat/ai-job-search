@@ -2,21 +2,28 @@
 // words with the next step instead of printing the engine's own English. The engine writes each of these errors itself
 // (company.ts, discover.ts), from the prefixes below, so one table writes them and reads them back. Pure, so the page
 // can import it.
-export const BLOCK_ERROR = { robots: "robots.txt disallows ", captcha: "captcha at ", refused: "blocked on the " } as const;
+export const BLOCK_ERROR = {
+  robots: "robots.txt disallows ", captcha: "captcha at ", needs_visible: "needs a window you can see at ", refused: "blocked on the ",
+} as const;
+// The engine's words for a page that passes only in a window the person can see; the Companies screen words it itself,
+// from the prefix.
+export const needsVisibleError = (url: string) =>
+  `${BLOCK_ERROR.needs_visible}${url}; set Browser window to "Open one when needed" in Settings`;
 export const NO_LIST_ERROR = "no job list found for ";
 export const WRONG_SITE_ERROR = "no careers page for ";
 
 // `no_list`: discovery found no job list. `wrong_site`: the link led to a site that does not look like the company.
-// `captcha`, `robots`, `refused`: the page turned the app away. `http`: the page answered with an error status.
+// `captcha`, `robots`, `refused`: the page turned the app away. `needs_visible`: the page checks for a real browser in
+// the background and passes only in a window a person can see, which the Browser window setting does not allow. `http`: the page answered with an error status.
 // `board`: the job system it uses did not give the company's board. `other`: anything else, which the page shows as
 // technical detail because no plain sentence is true of it.
-export type FailureKind = "no_list" | "wrong_site" | "captcha" | "robots" | "refused" | "http" | "board" | "other";
+export type FailureKind = "no_list" | "wrong_site" | "captcha" | "needs_visible" | "robots" | "refused" | "http" | "board" | "other";
 
 export type FailureWhat = { kind: FailureKind; status: number | null };
 
 export function failureWhat(error: string): FailureWhat {
   const text = error.trim();
-  for (const [kind, prefix] of [["captcha", BLOCK_ERROR.captcha], ["robots", BLOCK_ERROR.robots], ["refused", BLOCK_ERROR.refused]] as const) {
+  for (const [kind, prefix] of [["captcha", BLOCK_ERROR.captcha], ["needs_visible", BLOCK_ERROR.needs_visible], ["robots", BLOCK_ERROR.robots], ["refused", BLOCK_ERROR.refused]] as const) {
     if (text.startsWith(prefix)) return { kind, status: null };
   }
   if (text.startsWith(NO_LIST_ERROR)) return { kind: "no_list", status: null };

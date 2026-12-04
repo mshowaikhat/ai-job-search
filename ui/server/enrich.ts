@@ -11,6 +11,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { evaluateJobs, mergeCopies, MIN_POSTING_CHARS, saveFacts, saveText, textMissing, textQueue, type Facts, type Job, type Store } from "./db/index.ts";
+import { needsVisibleError } from "./discover/failure.ts";
 import { climb, type ClimbOptions } from "./fetch/ladder.ts";
 import { mainContent } from "./fetch/main_content.ts";
 import { LINKEDIN, isLinkedInPosting } from "./linkedin.ts";
@@ -178,6 +179,8 @@ export function liveFetcher(root: string, ladder: ClimbOptions, run: Cli = cliRu
         return { kind: "blocked", error: `${page.rung}: ${page.reason}${page.status ? ` ${String(page.status)}` : ""}` };
       case "captcha":
         return { kind: "blocked", error: `captcha at ${page.url}` };
+      case "needs_visible":
+        return { kind: "blocked", error: needsVisibleError(page.url) };
       case "robots_disallowed":
         return { kind: "blocked", error: `robots.txt disallows ${page.url}` };
       case "error":

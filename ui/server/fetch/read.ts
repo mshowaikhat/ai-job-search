@@ -11,9 +11,11 @@ import { allowedDespiteRobots, attempt, robotsOnce, RUNG_ORDER, type Outcome, ty
 //   blocked     the site refused this rung (a status, a firewall page, an empty shell).
 //   failed      this rung could not load the page.
 //   captcha     a human check: the climb ends and the page goes to the person.
+//   needs_visible the page checks for a real browser in the background and nothing asks a person to act: it passes
+//               in a window they can see, so the climb goes on to that rung when it is allowed.
 //   robots      robots.txt asks tools to stay out of a browser rung: the climb ends.
 //   not_allowed the climb would go on to the visible window, and the person has not allowed one.
-export const STEP_CODES = ["found", "empty", "blocked", "failed", "captcha", "robots", "not_allowed"] as const;
+export const STEP_CODES = ["found", "empty", "blocked", "failed", "captcha", "needs_visible", "robots", "not_allowed"] as const;
 export type StepCode = (typeof STEP_CODES)[number];
 export type RungStep = { rung: Rung; code: StepCode; detail?: string };
 
@@ -109,6 +111,11 @@ export async function readPage(url: string, opts: ReadOptions): Promise<PageRead
     if (out.kind === "captcha") {
       how.steps.push({ rung, code: "captcha", detail: out.url });
       return { outcome: out, found: null, how };
+    }
+    // A check run in the background passes in the visible window, so the climb goes on to it when it is allowed.
+    if (out.kind === "needs_visible") {
+      how.steps.push({ rung, code: "needs_visible", detail: out.url });
+      continue;
     }
     if (out.kind === "robots_disallowed") {
       how.steps.push({ rung, code: "robots", detail: out.reason });

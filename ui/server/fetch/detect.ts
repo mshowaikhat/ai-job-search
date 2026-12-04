@@ -7,6 +7,8 @@ export type BlockReason = "status" | "waf" | "thin";
 export type Verdict =
   | { kind: "ok" }
   | { kind: "captcha" }
+  // A check the page runs in the background, which a real browser passes with nothing for a person to do.
+  | { kind: "needs_visible" }
   | { kind: "blocked"; reason: BlockReason; status?: number }
   | { kind: "error"; message: string };
 
@@ -26,20 +28,31 @@ const WAF_PAGES: readonly RegExp[] = [
   /Web Page Blocked!?/i, // FortiWeb / FortiGuard
 ];
 
-// Always a challenge the user must solve. Cloudflare's challenge-platform
+// A widget or page that asks a person to act: press and hold, a checkbox, an image grid. Cloudflare's challenge-platform
 // script alone is not here: it rides along on ordinary Cloudflare pages.
-const CHALLENGE_PAGES: readonly RegExp[] = [
-  /cf_chl_opt/,
-  /<title>\s*Just a moment\.\.\.\s*<\/title>/i,
+const INTERACTIVE_PAGES: readonly RegExp[] = [
   /\bpx-captcha\b/, // PerimeterX "press and hold"
   /captcha-delivery\.com/, // DataDome
 ];
 
-const HUMAN_CHECK_TEXT = /verify(?:ing)? (?:that )?you are (?:a )?human/i;
+// A check the site runs while the page loads. A real browser passes it by itself, and a request that is not one is
+// turned away, so the page reads as blocked in the background and loads at once in a window a person can see. The app
+// never solves a check, and this kind has nothing to solve.
+const BACKGROUND_PAGES: readonly RegExp[] = [
+  /cf_chl_opt/, // Cloudflare's managed and non-interactive challenge page
+  /<title>\s*Just a moment\.\.\.\s*<\/title>/i,
+];
+const BACKGROUND_TEXT = /checking (?:your browser|if the site connection is secure)|verifying you are human/i;
+// Asks the person: "Verify you are human" with a box to tick.
+const HUMAN_CHECK_TEXT = /verify (?:that )?you are (?:a )?human/i;
 // Whole class tokens only: invisible reCAPTCHA adds a hidden `g-recaptcha-response` textarea.
 const WIDGET_CLASS = /<[a-z]+\b[^>]*\bclass=["'](?:[^"']*\s)?(?:g-recaptcha|h-captcha|cf-turnstile)(?=[\s"'])[^>]*>/gi;
+// A Turnstile widget that shows nothing until Cloudflare decides a person has to act.
+const QUIET_TURNSTILE = /\bcf-turnstile\b[^>]*\bdata-(?:size=["']invisible["']|appearance=["'](?:interaction-only|execute)["'])/i;
 const IFRAME_SRC = /<iframe\b[^>]*\bsrc=["']([^"']+)["']/gi;
 const SCRIPT_SRC = /<script\b[^>]*\bsrc=["']([^"']*(?:recaptcha|hcaptcha|turnstile)[^"']*)["']/i;
+// Turnstile loaded for the page's own code to start: nothing shows until that code asks for it.
+const EXPLICIT_TURNSTILE = /turnstile[^"']*[?&]render=explicit/i;
 
 export function visibleText(html: string): string {
   return html
@@ -65,29 +78,42 @@ function visibleChallengeFrame(src: string): boolean {
 // is a gate whatever else the page says.
 const GATE_TEXT = 1500;
 
-export function hasCaptcha(html: string): boolean {
-  if (CHALLENGE_PAGES.some((re) => re.test(html))) return true;
+// `background`: the page runs a check by itself. `interactive`: the page asks a person to act, which only a person
+// does. Null when the page runs no check.
+export type Challenge = "background" | "interactive";
+
+export function challengeOf(html: string): Challenge | null {
+  if (INTERACTIVE_PAGES.some((re) => re.test(html))) return "interactive";
   const text = visibleText(html);
-  if (HUMAN_CHECK_TEXT.test(text)) return true;
+  if (BACKGROUND_PAGES.some((re) => re.test(html)) || BACKGROUND_TEXT.test(text)) return "background";
+  if (HUMAN_CHECK_TEXT.test(text)) return "interactive";
   if (text.length < GATE_TEXT) {
     for (const [tag] of html.matchAll(WIDGET_CLASS)) {
-      if (!/data-size=["']invisible["']/i.test(tag)) return true;
+      if (QUIET_TURNSTILE.test(tag)) return "background";
+      if (!/data-size=["']invisible["']/i.test(tag)) return "interactive";
     }
     for (const [, src] of html.matchAll(IFRAME_SRC)) {
-      if (src && visibleChallengeFrame(src)) return true;
+      if (src && visibleChallengeFrame(src)) return "interactive";
     }
   }
-  // A captcha script on a page with nothing else on it is the challenge itself.
-  return SCRIPT_SRC.test(html) && text.length < MIN_TEXT;
+  // A captcha script on a page with nothing else on it is the challenge itself, unless it is Turnstile in explicit
+  // mode: the page's code starts that when it needs it, so on an app shell it asks nothing yet.
+  const script = SCRIPT_SRC.exec(html)?.[1];
+  if (!script || text.length >= MIN_TEXT) return null;
+  return EXPLICIT_TURNSTILE.test(script) ? "background" : "interactive";
 }
+
+export const hasCaptcha = (html: string): boolean => challengeOf(html) !== null;
 
 export function isWafPage(html: string): boolean {
   return WAF_PAGES.some((re) => re.test(html));
 }
 
-// Captcha first: Cloudflare and DataDome serve their challenges with a 403.
+// A check first: Cloudflare and DataDome serve their challenges with a 403.
 export function judgePage(page: Page): Verdict {
-  if (hasCaptcha(page.html)) return { kind: "captcha" };
+  const challenge = challengeOf(page.html);
+  if (challenge === "interactive") return { kind: "captcha" };
+  if (challenge === "background") return { kind: "needs_visible" };
   if (page.status !== null && BLOCK_STATUSES.has(page.status)) return { kind: "blocked", reason: "status", status: page.status };
   if (page.status !== null && (page.status < 200 || page.status > 299)) return { kind: "error", message: `HTTP ${page.status}` };
   if (isWafPage(page.html)) return { kind: "blocked", reason: "waf" };

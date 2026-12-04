@@ -1,5 +1,7 @@
 // An offline web for the ladder: each URL answers with scripted pages for the
 // plain rung and for the browser, and robots.txt answers per URL.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { jobAnchors, type Page } from "../server/fetch/detect.ts";
 import type { Outcome, Proc, Runner } from "../server/fetch/ladder.ts";
 import type { ListRead } from "../server/fetch/list.ts";
@@ -17,12 +19,21 @@ export function listRead(outcome: Outcome): ListRead {
   };
 }
 
-export type FakePage = { plain?: string; browser?: string; status?: number; disallowed?: boolean };
+// `browser` is what either browser shows; `visible` is what only the window a person can see shows (a check that
+// passes there and nowhere else).
+export type FakePage = { plain?: string; browser?: string; visible?: string; status?: number; disallowed?: boolean };
 
 const FILLER = `<p>${"We build the future of the Kingdom with people who care. ".repeat(6)}</p>`;
 export const html = (body: string) => `<html><body>${FILLER}${body}</body></html>`;
 export const SHELL = `<html><body><div id="root"></div><script src="/app.js"></script></body></html>`;
-export const CAPTCHA = `<html><head><title>Just a moment...</title></head><body><script>window._cf_chl_opt={}</script></body></html>`;
+const saved = (name: string) => readFileSync(join(import.meta.dir, "fixtures", "challenge", name), "utf8");
+// A real captcha: a widget that asks a person to act. Saved pages of the other kinds of check follow.
+export const CAPTCHA = saved("hcaptcha-gate.html");
+export const RECAPTCHA = saved("recaptcha-gate.html");
+// Cloudflare's managed challenge, as sipchem.com/en/careers/ served it (HTTP 403) to a request that is not a browser.
+export const CF_CHALLENGE = saved("sipchem-careers-403.html");
+// The app shell career.channels.com.sa served (HTTP 200): it loads Turnstile with render=explicit and shows nothing.
+export const TURNSTILE_SHELL = saved("stc-channels-shell.html");
 
 export function fakeWeb(site: Record<string, FakePage>) {
   const fetched: string[] = [];
@@ -30,6 +41,7 @@ export function fakeWeb(site: Record<string, FakePage>) {
   const sessions = new Set<string>();
   const ok = (data: object): Proc => ({ code: 0, stdout: JSON.stringify({ success: true, data, error: null }), stderr: "" });
   let current = "";
+  let headed = false;
   const runner: Runner = {
     async exec(cmd) {
       if (cmd[0] === "python" || cmd[0] === "python3") {
@@ -39,10 +51,11 @@ export function fakeWeb(site: Record<string, FakePage>) {
       sessions.add(cmd[cmd.indexOf("--session") + 1]!);
       if (cmd.includes("open")) {
         current = cmd.at(-1)!;
+        headed = cmd.includes("--headed");
         opened.push(current);
       }
       if (cmd.includes("eval")) {
-        const body = site[current]?.browser ?? site[current]?.plain;
+        const body = (headed ? site[current]?.visible : undefined) ?? site[current]?.browser ?? site[current]?.plain;
         if (body === undefined) return { code: 1, stdout: JSON.stringify({ success: false, error: "net::ERR_NAME_NOT_RESOLVED" }), stderr: "" };
         return ok({ result: JSON.stringify({ url: current, status: 200, html: body }) });
       }

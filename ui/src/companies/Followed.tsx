@@ -203,6 +203,11 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
         {t("companies.fix.allow")}
       </Button>
     ),
+    settings: (
+      <TextLink key="settings" href={hrefFor("/settings")} onClick={onLinkClick("/settings")} icon="arrow-right" data-action="settings">
+        {t("companies.fix.settings")}
+      </TextLink>
+    ),
     open: (
       <TextLink key="open" href={company.careersUrl} target="_blank" rel="noopener noreferrer" icon="arrow-square-out" data-action="open">
         {t("companies.fix.open")}
