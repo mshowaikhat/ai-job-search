@@ -8,7 +8,7 @@ import {
 
 const AT = "2026-12-02T08:00:00.000Z";
 const company = (name: string, health: Followed["health"] = { state: "working", openJobs: 3, onBoard: 9, setAside: 6, checkedAt: AT }): Followed => ({
-  name, careersUrl: `https://jobs.example.com/${name}`, health, inbox: 0, source: { why: "listed", linkedin: false }, read: null, doubt: null, robotsAllowed: false,
+  name, careersUrl: `https://jobs.example.com/${name}`, health, inbox: 0, source: { why: "listed", linkedin: false }, read: null, doubt: null, robotsAllowed: false, interest: [],
 });
 const suggestion = (name: string, over: Partial<CompanySuggestion> = {}): CompanySuggestion => ({ name, careersUrl: null, open: 4, matches: 2, checkedAt: AT, ...over });
 const followed = { name: "Example Co", careersUrl: "https://jobs.example.com", added: true, found: "reader", doubt: null } as const;
@@ -19,6 +19,25 @@ const follow = (query: string, finished: Extract<Task, { kind: "follow" }>["fini
 const failedWith = (code: string | null) => ({ at: AT, ok: false, error: "it stopped", code }) as const;
 const look = (sources: RefreshRun["sources"], finished: RefreshRun["finished"] = null): RefreshRun => ({ id: 1, startedAt: AT, sources, finished });
 const none = { refresh: null, tasks: [] };
+
+describe("a company that only takes a profile", () => {
+  const only = company("A", { state: "interest" });
+
+  test("is a calm row, not a problem, and the summary stays 'all read well'", () => {
+    expect(rowState(only, none)).toEqual({ kind: "interest" });
+    expect(summary([rowState(only, none), rowState(company("B"), none)])).toEqual({ key: "companies.summary.ok" });
+  });
+
+  test("comes with the rows that read well, after the ones that need the person", () => {
+    const blocked = company("C", { state: "blocked", why: "captcha", checkedAt: AT, lastReachedAt: null, error: null });
+    expect(inOrder([only, blocked, company("B")]).map((c) => c.name)).toEqual(["C", "A", "B"]);
+  });
+
+  test("says where LinkedIn comes in when it is read for it", () => {
+    expect(readNotes(only)).toEqual([]);
+    expect(readNotes({ ...only, source: { why: "no_list", linkedin: true } })).toEqual([{ key: "companies.cover.linkedin" }]);
+  });
+});
 
 describe("a company's row", () => {
   test("says when it was last read, that it was never read, or what is wrong with its careers page", () => {

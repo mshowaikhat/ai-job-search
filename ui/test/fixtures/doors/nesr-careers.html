@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<!-- Trimmed from https://www.nesr.com/careers.html, read once headless on 2026-12-04. Layout kept, copy shortened. -->
+<html lang="en">
+<head><meta charset="utf-8"><title>NESR - Careers</title></head>
+<body>
+<header>
+  <nav>
+    <a href="investors.html">INVESTORS</a>
+    <a href="news.html">NEWS &amp; MEDIA</a>
+    <a href="careers.html">CAREERS</a>
+    <a href="contact.html">CONTACT US</a>
+    <form action="search.html"><input class="form-control" name="query" placeholder="Search nesr.com" type="search"></form>
+  </nav>
+</header>
+<main>
+  <h1>Careers</h1>
+  <div class="carrer_content gray">
+    <div class="container">
+      <h2>Join Us!</h2>
+      <p>Our people are the foundation of our success. Our well-structured career paths, diverse work environment, training and mentorship programs will help you grow personally and professionally. Joining NESR means being part of a winning team, where collective and individual contributions are encouraged and valued.</p>
+      <a href="#apply_form_box" class="know_more fancybox">Apply Now</a>
+      <h2>Notice on Recruitment Fraud</h2>
+      <p>NESR never asks candidates for payment. <a href="recruitment-fraud.html">Click here</a> to read the notice.</p>
+      <h2>Careers at NESR</h2>
+      <div class="accordion">
+        <h2>Engineer</h2><button type="button" aria-expanded="false">Engineer</button>
+        <h2>Lab Technician</h2><button type="button" aria-expanded="false">Lab Technician</button>
+        <h2>Supervisor</h2><button type="button" aria-expanded="false">Supervisor</button>
+        <h2>Mechanic Technician</h2><button type="button" aria-expanded="false">Mechanic Technician</button>
+      </div>
+    </div>
+  </div>
+</main>
+<!-- Start apply form popup -->
+<div id="apply_form_box">
+  <h3>Send Your Application To NESR</h3>
+  <form id="myResumeForm" action="https://resumesub.nesr.com/" method="POST" enctype="multipart/form-data" accept-charset="UTF-8">
+    <div class="f_row"><label>Full Name</label><input id="name" name="fullname" placeholder="Enter your name here" type="text" required /></div>
+    <div class="f_row"><label>Email</label><input id="email" name="email" placeholder="Enter your E-mail here" type="email" required /></div>
+    <div class="f_row"><label>Country of Residency</label>
+      <select name="country" id="country" required><option value="">Please Choose</option><option value="Egypt">Egypt</option><option value="Saudi Arabia">Saudi Arabia</option><option value="UAE">UAE</option><option value="Other">Other</option></select></div>
+    <div class="f_row"><label>Job Area</label>
+      <select name="jobarea" id="jobarea" required><option value="">Please Choose</option><option value="Field Engineer">Field Engineer</option><option value="Finance">Finance</option><option value="HR">HR</option><option value="Other">Other</option></select></div>
+    <div class="f_row"><label>Resume</label><input id="resumefile" name="filename" type="file" accept=".docx, .pdf" required /></div>
+    <input type="submit" value="Send Now" id="submitInput">
+  </form>
+</div>
+<footer><p>Contact <a href="mailto:info@nesr.com">info@nesr.com</a></p></footer>
+</body>
+</html>

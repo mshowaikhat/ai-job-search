@@ -10,6 +10,7 @@ import {
 import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
 import { discover, type DiscoverStart, type Discovery } from "./discover/discover.ts";
+import { skippedBy } from "./discover/doors.ts";
 import { guard } from "./enrich.ts";
 import { climb, systemRunner, type ClimbOptions, type RobotsOverride, type Rung, type Runner } from "./fetch/ladder.ts";
 import { readList } from "./fetch/list.ts";
@@ -44,8 +45,8 @@ export function ladderFor(browser: BrowserSettings, runner: Runner = systemRunne
 
 const atsCli = (repo: string) => join(repo, ".agents", "skills", "ats-search", "cli", "src", "cli.ts");
 
-export function discoverCompany(start: DiscoverStart, browser: BrowserSettings, minRung?: Rung): Promise<Discovery> {
-  return discover(start, { ...ladderFor(browser), sessionPrefix: "discover", minRung });
+export function discoverCompany(start: DiscoverStart, browser: BrowserSettings, minRung?: Rung, answers?: Pick<Preferences, "graduatePrograms" | "tamheer">): Promise<Discovery> {
+  return discover(start, { ...ladderFor(browser), sessionPrefix: "discover", minRung, ...(answers && { skip: skippedBy(answers) }) });
 }
 
 // Every installed source, with each followed company as its own source
@@ -72,7 +73,8 @@ export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, 
   // The Settings switch covers every page; without it, the company's own allowance does.
   const allowance = (company: RobotsOverride | null) => ladder.robotsOverride ?? company ?? undefined;
   const deps: CompanyDeps = {
-    discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: "discover", robotsOverride: allowance(robotsOverride) }),
+    discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: "discover", robotsOverride: allowance(robotsOverride), skip: skippedBy(prefs) }),
+    skip: skippedBy(prefs),
     readReader: (method) => runSearch("ats-search", atsCli(ws.repo), readerArgs(method.url), ws.repo, timeoutS),
     readList: (url, robotsOverride, start) => readList(url, { ...ladder, robotsOverride: allowance(robotsOverride), start }),
     places: prefs.linkedin.locations,

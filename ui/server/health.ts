@@ -4,6 +4,7 @@ import { companyMatcher, type Company } from "./companies.ts";
 import { getCompanySource, matchingJobs, sourceRuns, type CompanySource, type SourceRun, type Store } from "./db/index.ts";
 import { blockOf, blockOfTrail, sourceName, type Block } from "./discover/company.ts";
 import { nameDoubt } from "./discover/discover.ts";
+import { isInterest, type Program } from "./discover/doors.ts";
 import { howOf, type Via, type ViaWhy } from "./fetch/read.ts";
 import { chooseSource, type CareersState, type SourceChoice } from "./source_choice.ts";
 
@@ -22,6 +23,8 @@ export type CompanyHealth =
   | { state: "unchecked" }
   | { state: "working"; openJobs: number; onBoard: number; setAside: number; checkedAt: string }
   | { state: "empty"; checkedAt: string }
+  // The site has no job list, only a form or a mailbox to register interest: no problem, a task for the person (`interest`).
+  | { state: "interest" }
   | { state: "needs_look"; reason: "no_jobs_page" | "found_none"; checkedAt: string | null; error: string | null }
   | { state: "blocked"; why: Block; checkedAt: string | null; lastReachedAt: string | null; error: string | null }
   | { state: "cant_reach"; checkedAt: string; lastReachedAt: string | null; error: string };
@@ -40,11 +43,13 @@ export function healthOf(source: CompanySource | null, runs: readonly SourceRun[
   // A read that took LinkedIn in the careers page's place is a read of the page that failed, when the page said so.
   const pageError = (r: Finished): string | null => (r.outcome === "error" ? r.error : (r.how?.linkedin?.careers ?? null));
   const lastReachedAt = finished.findLast((r) => !pageError(r))?.startedAt ?? null;
-  if (source?.method.kind === "none") {
+  // A site with no main list but a door with jobs is read like any other, through that door (company.ts).
+  if (source?.method.kind === "none" && !source.doors?.some((d) => d.how === "list")) {
     const why = blockOfTrail(source.trail);
     const checkedAt = last ? last.startedAt : null;
     const error = last?.outcome === "error" ? shown(last.error) : null;
-    return why ? { state: "blocked", why, checkedAt, lastReachedAt, error } : { state: "needs_look", reason: "no_jobs_page", checkedAt, error };
+    if (why) return { state: "blocked", why, checkedAt, lastReachedAt, error };
+    return source.doors?.some(isInterest) ? { state: "interest" } : { state: "needs_look", reason: "no_jobs_page", checkedAt, error };
   }
   if (!last) return { state: "unchecked" };
   const failure = pageError(last);
@@ -83,6 +88,8 @@ export function careersStateOf(health: CompanyHealth): CareersState {
       return "listed";
     case "empty":
       return "empty";
+    case "interest":
+      return "no_list";
     case "needs_look":
       return health.reason === "no_jobs_page" ? "no_list" : "empty";
     case "blocked":
@@ -120,7 +127,15 @@ export type FollowedView = {
   doubt: string[] | null;
   // True when the person allowed reading this company despite its robots.txt (its own allowance, not the Settings switch).
   robotsAllowed: boolean;
+  // The ways to register interest by hand that its careers site showed (a form or a mailbox), each done once.
+  interest: InterestTask[];
 };
+
+// `url` is the form's page, or `mailto:<address>` for a mailbox. `done`: the person marked it done.
+export type InterestTask = { url: string; how: "form" | "mailbox"; label: string; program: Program; done: boolean };
+
+const interestTasks = (source: CompanySource | null): InterestTask[] =>
+  (source?.doors ?? []).flatMap((d) => (d.how === "form" || d.how === "mailbox" ? [{ url: d.url, how: d.how, label: d.label, program: d.program, done: d.doneAt !== null }] : []));
 
 export function followedViews(
   store: Store,
@@ -145,6 +160,7 @@ export function followedViews(
       read: readOf(sourceRuns(store, sourceName(name))),
       doubt: source ? nameDoubt(source.trail) : null,
       robotsAllowed: robotsOverride !== null,
+      interest: interestTasks(source),
     };
   });
 }

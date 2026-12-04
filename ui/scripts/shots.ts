@@ -289,6 +289,13 @@ const COMPANIES: Record<string, Def> = {
   "companies-kinds": co({ kind: "lastFailedKinds", ready: `${has(".co-row[data-state=problem]")}&&${has("[data-detail]")}` }),
   "companies-robots": co({ kind: "companiesRobots", ready: `${has(".co-row[data-state=problem]")}&&${has("[data-robots-ask]")}` }),
   "companies-empty-list": co({ kind: "companiesEmpty", ready: has("[data-company=\"Sample Retail Group\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Sample Retail Group"]').scrollIntoView({block:'center'})`), pause(250)] }),
+  "companies-interest": co({ kind: "companiesInterest", ready: has("[data-interest]"), steps: () => [run(`document.querySelector('[data-interest]').scrollIntoView({block:'center'})`), pause(250)] }),
+  "companies-interest-done": co({
+    kind: "companiesInterest",
+    fresh: true,
+    ready: has("[data-interest]"),
+    steps: () => [click('[data-company="Sample Retail Group"] [data-action=interest-done]'), waitFor(has('[data-company="Sample Retail Group"] .co-nothing')), run(`document.querySelector('[data-company="Sample Retail Group"]').scrollIntoView({block:'center'})`), pause(250)],
+  }),
   "companies-robots-read": co({ kind: "companiesRobots", ready: has("[data-company=\"Sample Health\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Sample Health"]').scrollIntoView({block:'center'})`), pause(250)] }),
   "companies-looking": co({ kind: "companiesLooking", before: (base, lang) => post(base, "/api/refresh", { lang }), ready: has(".co-row[data-state=looking]") }),
   "companies-menu": co({ kind: "companies", ready: CO, steps: () => coMenu() }),

@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { leaveRow } from "../inbox/motion.ts";
 import {
-  allowRobots, ApiError, COMPANIES_KEY, getCompanies, getSuggestions, refollowCompany, renameCompany, startRefresh, STATUS_KEY, SUGGESTIONS_KEY, unfollowCompany, type CompanySuggestion,
+  allowRobots, ApiError, COMPANIES_KEY, getCompanies, getSuggestions, markInterest, refollowCompany, renameCompany, startRefresh, STATUS_KEY, SUGGESTIONS_KEY, unfollowCompany, type CompanySuggestion,
   type Followed, type Status, type Task,
 } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
@@ -98,6 +98,20 @@ export function Companies({ status }: { status: Status | null }) {
     [client, look, t],
   );
 
+  // The task shows its new state at once; a mark that could not be saved is put back by reading the list again.
+  const interest = useCallback(
+    async (company: Followed, task: Followed["interest"][number], done: boolean) => {
+      client.setQueryData<Followed[]>(COMPANIES_KEY, (list) =>
+        list?.map((c) => (c.name === company.name ? { ...c, interest: c.interest.map((x) => (x.url === task.url ? { ...x, done } : x)) } : c)));
+      try {
+        await markInterest(company.name, task.url, done);
+      } catch {
+        failed();
+      }
+    },
+    [client, failed],
+  );
+
   const follow = useCallback((query: string, name?: string) => begin(client, { kind: "follow", query, ...(name ? { name } : {}) }), [client]);
   const followSuggestion = useCallback((s: CompanySuggestion) => follow(suggestionQuery(s), s.name).catch(failed), [failed, follow]);
   const search = useCallback(() => begin(client, { kind: "suggest" }).catch(failed), [client, failed]);
@@ -129,7 +143,7 @@ export function Companies({ status }: { status: Status | null }) {
         tasks={tasks}
         suggestions={suggestions}
         dismissed={dismissed}
-        handlers={{ onFollow: follow, onUnfollow: (c) => void unfollow(c), onLook: (c) => void look(c), onRelink: setRelinking, onConfirm: (c) => begin(client, { kind: "relink", name: c.name, careersUrl: c.careersUrl }), onRename: setRenaming, onAllowRobots: (c, allow) => void robots(c, allow), onRetry: retry, onDismiss: dismiss }}
+        handlers={{ onFollow: follow, onUnfollow: (c) => void unfollow(c), onLook: (c) => void look(c), onRelink: setRelinking, onConfirm: (c) => begin(client, { kind: "relink", name: c.name, careersUrl: c.careersUrl }), onRename: setRenaming, onAllowRobots: (c, allow) => void robots(c, allow), onInterest: (c, task, done) => void interest(c, task, done), onRetry: retry, onDismiss: dismiss }}
       />
       <ToastSlot />
     </Panel>

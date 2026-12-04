@@ -86,6 +86,11 @@ export function allowRobots(name: string, allow: boolean): Promise<Followed> {
   return post<Followed>(`/companies/${encodeURIComponent(name)}/robots`, { allow });
 }
 
+// Marks one of a company's register-interest tasks (a form or a mailbox, by its link) done, or takes the mark back.
+export function markInterest(name: string, url: string, done: boolean): Promise<Followed> {
+  return post<Followed>(`/companies/${encodeURIComponent(name)}/interest`, { url, done });
+}
+
 export function refollowCompany({ entry, at }: Unfollowed): Promise<Followed> {
   return post<Followed>("/companies/restore", { entry, at });
 }

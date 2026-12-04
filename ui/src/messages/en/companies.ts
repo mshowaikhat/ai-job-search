@@ -31,6 +31,11 @@ export const companies = {
   "companies.row.relinking": "Reading the new link",
   "companies.row.new": "Not looked at yet",
   "companies.row.lookNow": "Look now",
+  "companies.row.interest": "No list of jobs. It only takes a profile.",
+  "companies.interest.title": "Register interest manually",
+  "companies.interest.openForm": "Open the form",
+  "companies.interest.writeTo": "Write to {address}",
+  "companies.interest.done": "Done",
 
   "companies.problem.robots": "Its careers page asks apps not to read it",
   "companies.problem.captcha": "Its careers page asks for a human check the app cannot pass",

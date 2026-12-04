@@ -209,6 +209,21 @@ CREATE TABLE IF NOT EXISTS company_sources (
   CHECK ((kind = 'none') = (url IS NULL))
 );
 
+-- The doors of a company's careers site, as careers discovery last found them (ui/server/discover/doors.ts): a list of
+-- jobs, a form or a mailbox where a person registers interest by hand (`url` is the form's page, or mailto:<address>),
+-- or a door the person said no to (skipped, never opened). program is what the door is for. done_at is when the person
+-- marked a register-interest task done; it stays through a new discovery of the same door.
+CREATE TABLE IF NOT EXISTS company_doors (
+  company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  url TEXT NOT NULL,
+  program TEXT NOT NULL CHECK (program IN ('jobs', 'internship', 'graduate', 'tamheer')),
+  how TEXT NOT NULL CHECK (how IN ('list', 'form', 'mailbox', 'skipped')),
+  label TEXT NOT NULL,
+  found_at TEXT NOT NULL,
+  done_at TEXT,
+  PRIMARY KEY (company_id, url)
+);
+
 -- The posting translated on demand into one UI language. source_hash is the
 -- SHA-256 of the description it was made from: a row whose hash is not the
 -- current description's is stale and never served, so a changed posting is

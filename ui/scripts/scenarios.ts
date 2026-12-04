@@ -476,7 +476,7 @@ export const SHOT_KINDS = [
   "normal", "lastFailed", "lastFailedKinds", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
   "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed", "settingsUpdateNewer", "settingsUpdateNewerClean", "settingsCost", "asideReasons",
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
-  "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesEmpty", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
+  "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesEmpty", "companiesInterest", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
   "companiesNotFound", "companiesFailed", "companiesLarge",
   "trackerEmpty", "trackerFailed", "programs",
   // A scoring run that ends once asked to stop; one whose AI program is not signed in; a check that finds three jobs.
@@ -538,6 +538,28 @@ const EMPTY_LIST: FixtureOptions = {
     "Sample Retail Group": [{ fetched: 0, how: { start: "plain", remembered: false, steps: [{ rung: "plain", code: "found" }], pages: 1, claimed: null, capped: null, empty: true } }],
   },
 };
+// Register-interest doors (doors.ts): one company has no job list at all and only takes a profile through a form, one
+// reads well and also has a careers mailbox, one reads well and its form was already filled in by hand.
+const INTEREST: FixtureOptions = {
+  ...WATCHING,
+  found: {
+    ...WATCHING.found,
+    "Sample Retail Group": { kind: "list", url: "https://careers.sample-retail.example/careers", vendor: null },
+    "Sample Health": { kind: "list", url: "https://careers.example-health.org/careers", vendor: null },
+  },
+  history: { ...WATCHING.history, "Sample Retail Group": [3, 3] },
+  doors: {
+    "مجموعة مثال الطبية": [{ program: "jobs", how: "form", url: "https://careers.example-medical.sa/careers", label: "Join our talent network" }],
+    "Sample Retail Group": [
+      { program: "jobs", how: "list", url: "https://careers.sample-retail.example/careers", label: "Open roles" },
+      { program: "jobs", how: "mailbox", url: "mailto:careers@sample-retail.example", label: "careers@sample-retail.example" },
+    ],
+    "Sample Health": [
+      { program: "jobs", how: "list", url: "https://careers.example-health.org/careers", label: "Open roles" },
+      { program: "graduate", how: "form", url: "https://careers.example-health.org/graduates", label: "Graduate programme", done: true },
+    ],
+  },
+};
 const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companies: WATCHING,
   // Never searched for suggestions: the panel offers the search.
@@ -545,6 +567,7 @@ const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companiesProblems: PROBLEMS,
   companiesRobots: ROBOTS,
   companiesEmpty: EMPTY_LIST,
+  companiesInterest: INTEREST,
   companiesLooking: WATCHING,
   companiesSearching: { ...WATCHING, suggestedHoursAgo: undefined, suggester: "hang" },
   companiesSearchFailed: { ...WATCHING, suggester: "fail" },

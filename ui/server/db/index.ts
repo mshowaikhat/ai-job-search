@@ -16,6 +16,7 @@ import { closingDate } from "../closing.ts";
 import { programOf, requiresEnrolment, studentGate, studentOf, titleGate, type ProgramKind, type Tier, type Why, type WhyCode } from "../relevance.ts";
 import { normalizeLocation, placeFit, workModeOf } from "../text.ts";
 import type { Method } from "../discover/ats.ts";
+import type { Door } from "../discover/doors.ts";
 import type { Rung } from "../fetch/ladder.ts";
 import type { ReadHow } from "../fetch/read.ts";
 import type { TrailStep } from "../discover/discover.ts";
@@ -1201,6 +1202,7 @@ export function renameCompanyData({ db }: Store, company: { from: string; to: st
     else if (old !== undefined && taken !== undefined && old !== taken) {
       db.query("UPDATE jobs SET company_id = ? WHERE company_id = ?").run(taken, old);
       db.query("UPDATE OR REPLACE company_sources SET company_id = ? WHERE company_id = ?").run(taken, old);
+      db.query("UPDATE OR REPLACE company_doors SET company_id = ? WHERE company_id = ?").run(taken, old);
       db.query("DELETE FROM company_aliases WHERE company_id = ?").run(old);
       db.query("DELETE FROM companies WHERE id = ?").run(old);
     }
@@ -1210,9 +1212,46 @@ export function renameCompanyData({ db }: Store, company: { from: string; to: st
 }
 
 // `rung` is the rung of the ladder that last held the company's job list: the next read starts there.
-export type CompanySource = { startUrl: string; method: Method; foundAt: string; trail: TrailStep[]; rung: Rung | null };
+// `doors`: every door careers discovery found on the site (doors.ts), with the time the person marked a register-interest
+// task done. Left out when discovery has not looked for doors.
+export type StoredDoor = Door & { doneAt: string | null };
+export type CompanySource = { startUrl: string; method: Method; foundAt: string; trail: TrailStep[]; rung: Rung | null; doors?: StoredDoor[] };
 
-export function getCompanySource({ db }: Store, company: string): CompanySource | null {
+export function getCompanyDoors({ db }: Store, company: string): StoredDoor[] {
+  return db
+    .query<StoredDoor, [string]>(
+      `SELECT d.program, d.how, d.url, d.label, d.done_at AS doneAt FROM company_doors d JOIN companies c ON c.id = d.company_id
+       WHERE c.name = ? ORDER BY d.rowid`,
+    )
+    .all(company);
+}
+
+// The doors discovery found now replace the ones before it; a door found again keeps its done mark.
+export function setCompanyDoors(store: Store, company: string, doors: readonly Door[]): void {
+  const id = companyId(store, company);
+  const { db } = store;
+  const when = now();
+  db.transaction(() => {
+    const kept = new Map(db.query<{ url: string; doneAt: string | null }, [number]>("SELECT url, done_at AS doneAt FROM company_doors WHERE company_id = ?").all(id).map((r) => [r.url, r.doneAt]));
+    db.query("DELETE FROM company_doors WHERE company_id = ?").run(id);
+    const add = db.query("INSERT OR IGNORE INTO company_doors (company_id, url, program, how, label, found_at, done_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    for (const d of doors) add.run(id, d.url, d.program, d.how, d.label, when, d.how === "form" || d.how === "mailbox" ? (kept.get(d.url) ?? null) : null);
+  })();
+}
+
+// Marks a register-interest task done, or takes the mark back. False when the company has no such task.
+export function markDoorDone({ db }: Store, company: string, url: string, done: boolean): boolean {
+  const r = db
+    .query(
+      `UPDATE company_doors SET done_at = ? WHERE url = ? AND how IN ('form', 'mailbox')
+       AND company_id = (SELECT id FROM companies WHERE name = ?)`,
+    )
+    .run(done ? now() : null, url, company);
+  return r.changes > 0;
+}
+
+export function getCompanySource(store: Store, company: string): CompanySource | null {
+  const { db } = store;
   type Row = { startUrl: string; kind: Method["kind"]; vendor: string | null; board: string | null; url: string | null; foundAt: string; trail: string; rung: Rung | null };
   const row = db
     .query<Row, [string]>(
@@ -1226,7 +1265,7 @@ export function getCompanySource({ db }: Store, company: string): CompanySource 
     row.kind === "reader" ? { kind: "reader", vendor: row.vendor!, board: row.board!, url: row.url! }
     : row.kind === "list" ? { kind: "list", url: row.url!, vendor: row.vendor }
     : { kind: "none" };
-  return { startUrl: row.startUrl, method, foundAt: row.foundAt, trail: JSON.parse(row.trail) as TrailStep[], rung: row.rung };
+  return { startUrl: row.startUrl, method, foundAt: row.foundAt, trail: JSON.parse(row.trail) as TrailStep[], rung: row.rung, doors: getCompanyDoors(store, company) };
 }
 
 // Remembers the rung that held a company's job list. Does nothing for a company discovery has not stored yet.
@@ -1234,7 +1273,7 @@ export function setReadRung({ db }: Store, company: string, rung: Rung): void {
   db.query("UPDATE company_sources SET read_rung = ? WHERE company_id = (SELECT id FROM companies WHERE name = ?)").run(rung, company);
 }
 
-export function setCompanySource(store: Store, company: string, { startUrl, method, trail }: Omit<CompanySource, "foundAt" | "rung">): void {
+export function setCompanySource(store: Store, company: string, { startUrl, method, trail, doors }: Omit<CompanySource, "foundAt" | "rung" | "doors"> & { doors?: readonly Door[] }): void {
   const vendor = method.kind === "none" ? null : method.vendor;
   const board = method.kind === "reader" ? method.board : null;
   const url = method.kind === "none" ? null : method.url;
@@ -1245,6 +1284,7 @@ export function setCompanySource(store: Store, company: string, { startUrl, meth
          board = excluded.board, url = excluded.url, found_at = excluded.found_at, trail = excluded.trail`,
     )
     .run(companyId(store, company), startUrl, method.kind, vendor, board, url, now(), JSON.stringify(trail));
+  if (doors) setCompanyDoors(store, company, doors);
 }
 
 // AI scoring (ui/server/scoring/score.ts). A run row is written before the AI

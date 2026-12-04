@@ -9,6 +9,7 @@ import { allowedDespiteRobots, attempt, checkRobots, robotsOnce, RUNG_ORDER, USE
 import { countReader, isAtsHost, isVendorMarketing, listPage, matchPage, matchUrl, nameFromLink, type Method, type ReaderCount, type SourceMethod } from "./ats.ts";
 import { nameVerdict, pageNames, sawLine } from "./name.ts";
 import { BLOCK_ERROR, NO_LIST_ERROR, WRONG_SITE_ERROR } from "./failure.ts";
+import { findDoors, isInterest, type Door, type Program, type SeenPage } from "./doors.ts";
 
 // One page or link discovery looked at. `matched`: a link recognised as an ATS
 // without being opened. `jobLinks` counts links to single postings on the page.
@@ -31,7 +32,20 @@ export type TrailStep = {
 // `captcha`: the address of a page of this company that asked for a person to pass a check, when that is why no job
 // list was found. It is not "no careers page": the page exists, and a person can open it and pass the check. Discovery
 // never passes one itself.
-export type Discovery = { method: Method; trail: TrailStep[]; captcha?: string };
+//
+// `doors`: every way in the careers site showed (doors.ts): its job lists, and the forms and mailboxes where a person
+// registers interest by hand. A site with no list and an interest door is a register-interest company, not an unfound one.
+export type Discovery = { method: Method; trail: TrailStep[]; captcha?: string; doors?: Door[] };
+
+// A discovery that found no main list but a door: a list behind an internship door, or a form or a mailbox.
+export const viaDoors = (d: Pick<Discovery, "method" | "doors">): boolean => d.method.kind === "none" && !!d.doors?.some((x) => x.how === "list" || isInterest(x));
+
+// A discovery that found no job list at all, only a form or a mailbox to register interest.
+export const interestOnly = (d: Pick<Discovery, "method" | "doors">): boolean => viaDoors(d) && !d.doors!.some((x) => x.how === "list");
+
+// The page to follow such a company at: where the search began, else the first way in it found.
+export const interestPage = (d: Pick<Discovery, "trail" | "doors">): string | null =>
+  d.trail.find((s) => s.result === "ok" && s.depth === 0)?.url ?? d.doors?.find((x) => isInterest(x) && /^https?:/.test(x.url))?.url ?? null;
 
 // A discovery read back from the database has no `captcha`, but its trail still ends at the page.
 export function captchaOf(d: Pick<Discovery, "method" | "trail" | "captcha">): string | null {
@@ -64,6 +78,8 @@ export type DiscoverOptions = {
   // How many postings a reader lists; a reader that lists none is kept only
   // when no job list turns up.
   count?: (method: Extract<SourceMethod, { kind: "reader" }>) => Promise<ReaderCount>;
+  // A kind of programme the person said no to: its door is noted, and never opened.
+  skip?: (program: Program) => boolean;
 };
 
 export const MAX_DEPTH = 3;
@@ -189,7 +205,7 @@ export async function discover(start: DiscoverStart, opts: DiscoverOptions): Pro
   let unsure: { d: Discovery; step: TrailStep } | undefined;
   for (const seed of seeds) {
     const d = await crawl(seed, opts);
-    const found = d.method.kind !== "none" ? d.method.url : d.captcha;
+    const found = d.method.kind !== "none" ? d.method.url : d.captcha ?? (viaDoors(d) ? interestPage(d) : null);
     if (!found) {
       trail.push(...d.trail);
       continue;
@@ -219,8 +235,29 @@ function seenOn(seed: string, found: string, method: Method, trail: readonly Tra
   return { names: [...new Set(trail.flatMap((s) => s.names ?? []))], labels, hosts };
 }
 
-// Follows the links a person would from one page until a job list or a reader turns up.
+// The search for a job list, then the doors the pages it read show (doors.ts): a list found nowhere else may be behind
+// an internship door, and a site with no list at all may only take a profile.
 async function crawl(seed: string, opts: DiscoverOptions): Promise<Discovery> {
+  const pages: SeenPage[] = [];
+  const found = await crawlJobs(seed, opts, pages);
+  if (pages.length === 0) return found;
+  const sites = new Set(pages.map((p) => siteOf(new URL(p.finalUrl).hostname)));
+  const doors = await findDoors({
+    pages, method: found.method, skip: opts.skip,
+    allowed: (u) => sites.has(siteOf(u.hostname)) || isAtsHost(u.hostname),
+    open: async (url) => {
+      const out = await render(url, opts, () => true);
+      return out.kind === "ok" ? { finalUrl: out.finalUrl || url, html: out.html } : null;
+    },
+  });
+  // A list behind a door of the company's jobs stands in for the main list when the search found none.
+  const list = found.method.kind === "none" ? doors.find((d) => d.how === "list" && d.program === "jobs") : undefined;
+  const method: Method = list ? (matchUrl(list.url) ?? { kind: "list", url: list.url, vendor: null }) : found.method;
+  return { ...found, method, doors };
+}
+
+// Follows the links a person would from one page until a job list or a reader turns up.
+async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPage[]): Promise<Discovery> {
   const maxDepth = opts.maxDepth ?? MAX_DEPTH;
   const maxPages = opts.maxPages ?? MAX_PAGES;
   const count = opts.count ?? countReader;
@@ -288,6 +325,7 @@ async function crawl(seed: string, opts: DiscoverOptions): Promise<Discovery> {
       ...(finalUrl !== url ? { note: `landed on ${finalUrl}` } : {}), ...(names.length ? { names } : {}),
     };
     trail.push(step);
+    seenPages.push({ finalUrl, html: out.html });
 
     const here = matchUrl(finalUrl) ?? matchPage(out.html, finalUrl);
     if (here && !(emptyReader && sameMethod(here, emptyReader)) && (await settle(here, step))) return { method: here, trail };

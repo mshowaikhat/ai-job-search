@@ -11,6 +11,7 @@ import { FIND_ICON, Icon } from "../ui/Icon.tsx";
 import { ActionMenu, type MenuAction } from "../ui/Menu.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
+import { Interest } from "./Interest.tsx";
 import { asQuery, detailOf, failureOf, inOrder, isLink, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, summary, type Fix, type FollowTask, type RowState } from "./model.ts";
 
 export const rowOf = (name: string) => document.querySelector<HTMLElement>(`[data-company="${CSS.escape(name)}"]`);
@@ -25,6 +26,8 @@ export type FollowedHandlers = {
   onRename: (company: Followed) => void;
   // Allows (or stops allowing) reading this company despite its robots.txt; allowing also looks again.
   onAllowRobots: (company: Followed, allow: boolean) => void;
+  // Marks a register-interest task done, or takes the mark back.
+  onInterest: (company: Followed, task: Followed["interest"][number], done: boolean) => void;
   onRetry: (task: Task) => void;
   onDismiss: (task: Task) => void;
 };
@@ -166,6 +169,8 @@ function Fact({ state }: { state: RowState }) {
       return <p className="co-fact">{t("companies.row.looked", { when: formatRelative(new Date(state.checkedAt), now, lang) })}</p>;
     case "new":
       return <p className="co-fact">{t("companies.row.new")}</p>;
+    case "interest":
+      return <p className="co-fact">{t("companies.row.interest")}</p>;
     case "problem":
       return <Trouble>{t(`companies.problem.${state.problem}`)}</Trouble>;
   }
@@ -264,6 +269,7 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
           <div className="co-fixes">{PROBLEMS[state.problem].fixes.filter((f) => f !== "allow" || !company.robotsAllowed).map((f) => fix[f])}</div>
         </div>
       )}
+      {company.interest.length > 0 && state.kind !== "looking" && <Interest company={company} onDone={handlers.onInterest} />}
       {company.doubt && state.kind !== "looking" && (
         <div className="co-more" data-doubt="">
           <Trouble>{t("companies.doubt.line", { name: company.name, saw: company.doubt.join(", ") })}</Trouble>

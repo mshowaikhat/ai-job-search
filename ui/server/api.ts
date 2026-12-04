@@ -9,14 +9,14 @@ import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompan
 import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
   addRule, getJob, IllegalTransition, inboxDetailOf, inboxGroups, inboxJobs, lastCheck, lastFailures, listRules, markSeen,
-  markRulesSeen, markUnseen, open, redoMerge, getCompanySource, renameCompanyData, savedCount, scoreAttempts, scoreCost, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
+  markDoorDone, markRulesSeen, markUnseen, open, redoMerge, getCompanySource, renameCompanyData, savedCount, scoreAttempts, scoreCost, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
   textQueue, undoMerge,
   unreviewedSkips, updateRule, waitingForText, type Failure, type InboxDetail, type InboxEntry, type InboxGroups,
   type InboxJob, type RuleChange, type SkipReason, type Store,
 } from "./db/index.ts";
 import { nameFromLink, type Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
-import { nameDoubt, nextStep, type DiscoverStart, type Discovery } from "./discover/discover.ts";
+import { interestPage, nameDoubt, nextStep, viaDoors, type DiscoverStart, type Discovery } from "./discover/discover.ts";
 import { activityOf, foundBy, type Activity, type Ending, type Landed, type Stage } from "./activity.ts";
 import { followedViews, type FollowedView } from "./health.ts";
 import { learn } from "./learn.ts";
@@ -216,7 +216,8 @@ export type ApiErrorBody = { error: string; code: ApiErrorCode };
 export interface ApiDeps {
   // `only` names the one source to run; every source when absent.
   plan(ws: Workspace, only?: string): Planned;
-  discover(start: DiscoverStart, browser: BrowserSettings): Promise<Discovery>;
+  // `answers`: the person's yes or no to each kind of programme; a door for one they said no to is noted, not opened.
+  discover(start: DiscoverStart, browser: BrowserSettings, answers?: Pick<Preferences, "graduatePrograms" | "tamheer">): Promise<Discovery>;
   suggest(ws: Workspace, prefs: Preferences): Promise<CompanySuggestion[]>;
   // Whether the scheduled task exists and when it runs next, as Windows has it. Slow (PowerShell): never on a request.
   taskState(): Promise<{ installed: boolean; nextRun: string | null; otherCopies: string[] }>;
@@ -257,7 +258,7 @@ const UI_DIR = join(import.meta.dir, "..");
 
 export const liveDeps: ApiDeps = {
   plan: (ws, only) => planRefresh(ws, { only }),
-  discover: discoverCompany,
+  discover: (start, browser, answers) => discoverCompany(start, browser, undefined, answers),
   suggest: async (ws, prefs) =>
     (await findSuggestions(ws, prefs, { roles: prefs.roles, excludeFollowed: true })).suggestions
       .slice(0, SUGGESTIONS_SHOWN)
@@ -745,20 +746,21 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // either way.
   const followWork = (query: string, name: string) => async (): Promise<FollowedCompany> => {
     const start: DiscoverStart = isHttpUrl(query) ? { url: query } : { name: query };
-    const found = await deps.discover(start, prefs().browser);
-    const careersUrl = "url" in start ? start.url : found.method.kind === "none" ? null : found.method.url;
+    const found = await deps.discover(start, prefs().browser, prefs());
+    // A site with no job list but a way to register interest is followed too, at its careers page (Companies shows the task).
+    const careersUrl = "url" in start ? start.url : found.method.kind === "none" ? (viaDoors(found) ? interestPage(found) : null) : found.method.url;
     if (!careersUrl) throw new Refused("not_found", nextStep(query, found), 422);
     const result = followCompany(ws.companies, { name: "name" in start ? start.name : name || nameFromLink(careersUrl, found.method), careersUrl });
     if (!result.ok) throw new Refused("bad_files", result.errors.join("\n"), 409);
-    if (result.added) setCompanySource(db(), result.company.name, { startUrl: careersUrl, method: found.method, trail: found.trail });
+    if (result.added) setCompanySource(db(), result.company.name, { startUrl: careersUrl, method: found.method, trail: found.trail, doors: found.doors ?? [] });
     return { name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: found.method.kind, doubt: nameDoubt(found.trail) };
   };
 
   // The company is read from the new link from the next check on, the way discovery finds it there.
   const relinkWork = (name: string, careersUrl: string) => async (): Promise<Followed> => {
-    const found = await deps.discover({ url: careersUrl }, prefs().browser);
+    const found = await deps.discover({ url: careersUrl }, prefs().browser, prefs());
     const company = changed(setCareersUrl(ws.companies, name, careersUrl), name);
-    setCompanySource(db(), company.name, { startUrl: careersUrl, method: found.method, trail: found.trail });
+    setCompanySource(db(), company.name, { startUrl: careersUrl, method: found.method, trail: found.trail, doors: found.doors ?? [] });
     return views().find((v) => v.name === company.name)!;
   };
 
@@ -1033,6 +1035,17 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const found = getCompanySource(db(), name);
     const origins = [company.careersUrl, ...(found && found.method.kind !== "none" ? [found.method.url] : [])].map((u) => `${new URL(u).origin}/`);
     changed(setRobotsAllowed(ws.companies, name, allow ? { now: new Date(), also: origins } : false), name);
+    return c.json<Followed>(views().find((v) => v.name === name)!);
+  });
+
+  // Body: { url, done: true | false }. Marks one of the company's register-interest tasks (a form or a mailbox its careers
+  // site showed, as the company's `interest` lists it) done, or takes the mark back. The mark is kept.
+  app.post("/companies/:name/interest", async (c) => {
+    const name = c.req.param("name");
+    const sent = await body(c) as { url?: unknown; done?: unknown } | null;
+    if (typeof sent?.url !== "string" || typeof sent.done !== "boolean") throw new Refused("bad_request", 'send { "url": "<the task\'s link>", "done": true | false }', 400);
+    if (!followed().some((f) => f.name === name)) throw new Refused("not_found", `${name} is not followed`, 404);
+    if (!markDoorDone(db(), name, sent.url, sent.done)) throw new Refused("not_found", `${name} has no such task`, 404);
     return c.json<Followed>(views().find((v) => v.name === name)!);
   });
 

@@ -1,0 +1,298 @@
+// Doors of a careers site (server/discover/doors.ts): a page that only takes a profile is its own outcome, a site can show
+// several doors (jobs, internships, graduate programmes, future opportunities), a job from a programme door is marked as
+// one, and a door the person said no to is noted and never opened. Pages are saved fixtures; nothing reaches the network.
+import { afterAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fakeDeps, fixtureWorkspace } from "../scripts/fixture_workspace.ts";
+import { answerOf, findCompany } from "../scripts/setup_companies.ts";
+import { createApi, type Followed } from "../server/api.ts";
+import { createApp } from "../server/app.ts";
+import { getCompanyDoors, getCompanySource, markDoorDone, open, setCompanyDoors, setCompanySource } from "../server/db/index.ts";
+import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
+import { discover, interestOnly, interestPage, viaDoors } from "../server/discover/discover.ts";
+import { interestOf, programTitle, skippedBy, type Door } from "../server/discover/doors.ts";
+import { healthOf } from "../server/health.ts";
+import { programOf } from "../server/relevance.ts";
+import { parsePreferences, type Preferences } from "../server/prefs.ts";
+import { refreshSource } from "../server/refresh.ts";
+import { fakeWeb, html, listRead } from "./fake_web.ts";
+
+const fixture = (name: string) => readFileSync(join(import.meta.dir, "fixtures", "doors", name), "utf8");
+const run = (url: string, site: Record<string, { plain: string }>, skip?: Parameters<typeof discover>[1]["skip"]) => {
+  const web = fakeWeb(site);
+  return discover({ url }, { runner: web.runner, maxRung: "plain", skip, count: async () => ({ kind: "ok", count: 0 }) }).then((d) => ({ d, web }));
+};
+
+const NESR = "https://www.nesr.com/careers.html";
+const SIP = "https://career.sipchem.com/";
+const IOT = "https://iotsquared.com.sa/careers.php?lng=en";
+
+describe("a page that only takes a profile", () => {
+  test("NESR: no job list, a CV form on the page: register interest only, not 'no careers page'", async () => {
+    const { d } = await run(NESR, { [NESR]: { plain: fixture("nesr-careers.html") } });
+    expect(d.method).toEqual({ kind: "none" });
+    expect(d.doors).toEqual([{ program: "jobs", how: "form", url: NESR, label: "NESR - Careers" }]);
+    expect(interestOnly(d)).toBe(true);
+    expect(interestPage(d)).toBe(NESR);
+  });
+
+  test("a site search box and a newsletter sign-up are not a way to register interest", () => {
+    expect(interestOf(`<form action="search.html"><input name="query" type="search"></form><footer><form id="newsletterForm"><input type="email"></form></footer>`, NESR)).toBeNull();
+    expect(interestOf(html(`<form method="get" action="/search"><input type="text" name="q"></form>`), NESR)).toBeNull();
+  });
+
+  test("a mailbox for CVs counts, another mailbox does not", async () => {
+    expect(interestOf(`<a href="mailto:careers@acme.sa?subject=CV">Send</a>`, "https://acme.sa/")).toEqual({ how: "mailbox", url: "mailto:careers@acme.sa", label: "careers@acme.sa" });
+    expect(interestOf(`<a href="mailto:info@acme.sa">Contact</a><a href="mailto:sales@acme.sa">Sales</a>`, "https://acme.sa/")).toBeNull();
+  });
+
+  test("an address written for Cloudflare's protection is read", () => {
+    // careers@acme.sa, xor 0x41
+    const hex = "41" + [..."careers@acme.sa"].map((c) => (c.charCodeAt(0) ^ 0x41).toString(16).padStart(2, "0")).join("");
+    expect(interestOf(`<a class="__cf_email__" data-cfemail="${hex}">[email protected]</a>`, "https://acme.sa/")?.url).toBe("mailto:careers@acme.sa");
+  });
+
+  test("the Arabic invitation to register interest turns a plain form into one", () => {
+    const form = `<h2>سجّل اهتمامك</h2><form method="post"><input type="text" name="n"><input type="email" name="e"></form>`;
+    expect(interestOf(form, "https://acme.sa/ar")?.how).toBe("form");
+    expect(interestOf(`<h2>اتصل بنا</h2><form method="post"><input type="text" name="n"><input type="email" name="e"></form>`, "https://acme.sa/ar")).toBeNull();
+  });
+
+  test("iot squared: an empty openings list and a careers@ mailbox is a mailbox to write to, and the footer mailboxes are not", async () => {
+    const { d } = await run(IOT, { [IOT]: { plain: fixture("iotsquared-careers.html") } });
+    expect(d.method).toEqual({ kind: "none" });
+    expect(d.doors).toEqual([{ program: "jobs", how: "mailbox", url: "mailto:careers@iotsquared.com.sa", label: "careers@iotsquared.com.sa" }]);
+    expect(interestOnly(d)).toBe(true);
+  });
+});
+
+describe("a list and a way to register interest on one site", () => {
+  test("iot squared with openings listed: followed for its jobs, and the mailbox is still a task", async () => {
+    const { d } = await run(IOT, { [IOT]: { plain: fixture("iotsquared-openings.html") } });
+    expect(d.method).toMatchObject({ kind: "list", url: IOT });
+    expect(d.doors).toEqual([
+      { program: "jobs", how: "list", url: IOT, label: "Careers - iot squared" },
+      { program: "jobs", how: "mailbox", url: "mailto:careers@iotsquared.com.sa", label: "careers@iotsquared.com.sa" },
+    ]);
+    expect(interestOnly(d)).toBe(false);
+  });
+
+  test("Sipchem's talent network sign-up beside View All Jobs: the list is followed, the sign-up is a task", async () => {
+    const all = `${SIP}viewalljobs/`;
+    const { d } = await run(SIP, {
+      [SIP]: { plain: fixture("sipchem-talent.html") },
+      [all]: { plain: html(`<h1>All jobs</h1><a href="/job/Jubail-Engineer/30001/">Engineer</a><a href="/job/Khobar-Analyst/30002/">Analyst</a>`) },
+    });
+    expect(d.method).toMatchObject({ kind: "list", url: all });
+    expect(d.doors?.map((x) => [x.program, x.how, x.url])).toEqual([["jobs", "list", all], ["jobs", "form", SIP]]);
+  });
+});
+
+describe("a site with several doors", () => {
+  const site = {
+    [SIP]: { plain: fixture("sipchem-home.html") },
+    [`${SIP}internships/`]: { plain: fixture("sipchem-internships.html") },
+    [`${SIP}future-opportunities/`]: { plain: fixture("sipchem-future.html") },
+  };
+
+  test("Sipchem: an internship door with jobs and a future-opportunities form are both recorded", async () => {
+    const { d } = await run(SIP, site);
+    expect(d.doors).toEqual([
+      { program: "jobs", how: "form", url: `${SIP}future-opportunities/`, label: "Future opportunities - SIPCHEM Careers" },
+      { program: "internship", how: "list", url: `${SIP}internships/`, label: "Internships" },
+    ]);
+    // The internship list is not the company's main list, so the company is followed through its door and the form is its task.
+    expect(d.method).toEqual({ kind: "none" });
+    expect(viaDoors(d)).toBe(true);
+    expect(interestOnly(d)).toBe(false);
+  });
+
+  test("setup lists such a company as a follow, with its register-interest link", async () => {
+    const found = await findCompany("Sipchem Sample", [], async () => (await run(SIP, site)).d);
+    expect(found).toMatchObject({ name: "Sipchem Sample", careersUrl: SIP });
+    const out = answerOf(["Sipchem Sample"], [found]);
+    expect(out.follow).toHaveLength(1);
+    expect(out.follow[0]!.register).toEqual([{ url: `${SIP}future-opportunities/`, how: "form", label: "Future opportunities - SIPCHEM Careers" }]);
+    expect(out.interest).toEqual([]);
+  });
+
+  test("setup reports a company with no list at all as `interest`, with each link, and still lists it to follow", async () => {
+    const found = await findCompany("NESR Sample", [], async () => (await run(NESR, { [NESR]: { plain: fixture("nesr-careers.html") } })).d);
+    const out = answerOf(["NESR Sample"], [found]);
+    expect(out.follow).toEqual([]);
+    expect(out.notFollowed).toEqual([]);
+    expect(out.interest).toMatchObject([{ name: "NESR Sample", careersUrl: NESR, tasks: [{ url: NESR, how: "form" }] }]);
+  });
+});
+
+describe("a graduate door the person said no to", () => {
+  const HOME = "https://www.acme.sa/careers";
+  const page = html(`<a href="/careers/jobs/">Search jobs</a><a href="/careers/graduate-program/">Graduate Program</a><a href="/careers/internships/">Internship Program</a>`);
+  const list = (what: string) => html(`<h1>${what}</h1><a href="/job/Riyadh-${what}-Analyst/70001/">Analyst</a><a href="/job/Jeddah-${what}-Engineer/70002/">Engineer</a>`);
+  const site = {
+    [HOME]: { plain: page },
+    "https://www.acme.sa/careers/jobs/": { plain: list("Jobs") },
+    "https://www.acme.sa/careers/graduate-program/": { plain: list("Graduate") },
+    "https://www.acme.sa/careers/internships/": { plain: list("Intern") },
+  };
+
+  test("with no answer, every door is read", async () => {
+    const { d } = await run(HOME, site);
+    expect(d.doors?.map((x) => [x.program, x.how])).toEqual([["jobs", "list"], ["graduate", "list"], ["internship", "list"]]);
+  });
+
+  test("with graduatePrograms false, its door is noted as skipped and its page is never fetched", async () => {
+    const { d, web } = await run(HOME, site, skippedBy({ graduatePrograms: false }));
+    expect(d.doors?.map((x) => [x.program, x.how])).toEqual([["jobs", "list"], ["graduate", "skipped"], ["internship", "list"]]);
+    expect(web.fetched).not.toContain("https://www.acme.sa/careers/graduate-program/");
+  });
+
+  test("only a no skips: not answering does not, and an internship door is never skipped", () => {
+    expect(skippedBy({})("graduate")).toBe(false);
+    expect(skippedBy({ graduatePrograms: true })("graduate")).toBe(false);
+    expect(skippedBy({ tamheer: false })("tamheer")).toBe(true);
+    expect(skippedBy({ graduatePrograms: false, tamheer: false })("internship")).toBe(false);
+  });
+});
+
+describe("a job from a programme door is marked as one", () => {
+  test("a graduate door's job is a graduate programme, an internship door's is an internship, a jobs door's is untouched", () => {
+    expect(programTitle("Data Analyst", "graduate")).toBe("Data Analyst (Graduate Program)");
+    expect(programOf(programTitle("Data Analyst", "graduate"))?.kind).toBe("graduate");
+    expect(programTitle("Data Analyst", "tamheer")).toBe("Data Analyst (Tamheer)");
+    expect(programOf(programTitle("Data Analyst", "tamheer"))?.kind).toBe("tamheer");
+    expect(programTitle("Data Analytics", "internship")).toBe("Data Analytics (Internship)");
+    expect(programTitle("Data Analyst", "jobs")).toBe("Data Analyst");
+  });
+
+  test("a title that already says so is left as it is, and an Arabic title gets the Arabic mark", () => {
+    expect(programTitle("Graduate Development Program", "graduate")).toBe("Graduate Development Program");
+    expect(programTitle("Software Engineering Intern", "internship")).toBe("Software Engineering Intern");
+    expect(programTitle("برنامج تمهير - محلل", "tamheer")).toBe("برنامج تمهير - محلل");
+    expect(programTitle("محلل بيانات", "graduate")).toBe("محلل بيانات (برنامج الخريجين)");
+    expect(programOf(programTitle("محلل بيانات", "graduate"))?.kind).toBe("graduate");
+  });
+
+  // A refresh reads the main list and each door that has jobs.
+  const ACME = { name: "Acme", careersUrl: "https://www.acme.sa/careers", robotsOverride: null };
+  const MAIN = "https://www.acme.sa/careers/jobs/";
+  const GRAD = "https://www.acme.sa/careers/graduate-program/";
+  const INTERN = "https://www.acme.sa/careers/internships/";
+  const doors: Door[] = [
+    { program: "jobs", how: "list", url: MAIN, label: "Jobs" },
+    { program: "graduate", how: "list", url: GRAD, label: "Graduate Program" },
+    { program: "internship", how: "list", url: INTERN, label: "Internship Program" },
+  ];
+  const pages: Record<string, string> = {
+    [MAIN]: html(`<a href="/job/Riyadh-Analyst/80001/">Data Analyst</a><a href="/job/Jeddah-Engineer/80002/">Cloud Engineer</a>`),
+    [GRAD]: html(`<a href="/job/Riyadh-Grad/80011/">Cloud Engineer</a><a href="/job/Riyadh-Grad-2/80012/">Graduate Development Program</a>`),
+    [INTERN]: html(`<a href="/job/Khobar-Intern/80021/">Data Analytics</a>`),
+  };
+  const NO_FILTERS = (parsePreferences({}) as { ok: true; prefs: Preferences }).prefs;
+  const deps = (read: string[], skip?: CompanyDeps["skip"]): CompanyDeps => ({
+    discover: async () => ({ method: { kind: "none" }, trail: [] }),
+    readReader: async () => ({ kind: "error", message: "no reader" }),
+    readList: async (url) => {
+      read.push(url);
+      return listRead({ kind: "ok", rung: "plain", html: pages[url]!, finalUrl: url });
+    },
+    skip,
+  });
+  const titles = (store: ReturnType<typeof open>) => store.db.query<{ title: string; company: string }, []>("SELECT j.title, c.name AS company FROM jobs j JOIN companies c ON c.id = j.company_id ORDER BY j.title").all();
+
+  test("a refresh reads every door with jobs, and titles the jobs of the programme doors", async () => {
+    const store = open(":memory:");
+    setCompanySource(store, "Acme", { startUrl: ACME.careersUrl, method: { kind: "list", url: MAIN, vendor: null }, trail: [], doors });
+    const read: string[] = [];
+    const report = await refreshSource(store, followedSource(store, ACME, deps(read)), NO_FILTERS);
+    expect(report).toMatchObject({ outcome: "ok", fetched: 5 });
+    expect(read.sort()).toEqual([GRAD, INTERN, MAIN].sort());
+    expect(titles(store).map((t) => t.title)).toEqual([
+      "Cloud Engineer", "Cloud Engineer (Graduate Program)", "Data Analyst", "Data Analytics (Internship)", "Graduate Development Program",
+    ]);
+    expect(titles(store).every((t) => t.company === "Acme")).toBe(true);
+    // The graduate door's jobs read as graduate programmes to the Programs filter.
+    expect(titles(store).filter((t) => programOf(t.title)?.kind === "graduate").map((t) => t.title)).toEqual(["Cloud Engineer (Graduate Program)", "Graduate Development Program"]);
+  });
+
+  test("a graduate door the person said no to is never read, whatever was stored", async () => {
+    const store = open(":memory:");
+    setCompanySource(store, "Acme", { startUrl: ACME.careersUrl, method: { kind: "list", url: MAIN, vendor: null }, trail: [], doors });
+    const read: string[] = [];
+    await refreshSource(store, followedSource(store, ACME, deps(read, skippedBy({ graduatePrograms: false }))), NO_FILTERS);
+    expect(read.sort()).toEqual([INTERN, MAIN].sort());
+    expect(titles(store).map((t) => t.title)).toEqual(["Cloud Engineer", "Data Analyst", "Data Analytics (Internship)"]);
+  });
+
+  test("a site whose jobs are all behind doors is read through them, and a form is no failure", async () => {
+    const store = open(":memory:");
+    const form: Door = { program: "jobs", how: "form", url: "https://www.acme.sa/careers/future/", label: "Future opportunities" };
+    setCompanySource(store, "Acme", { startUrl: ACME.careersUrl, method: { kind: "none" }, trail: [], doors: [form, doors[2]!] });
+    const read: string[] = [];
+    const report = await refreshSource(store, followedSource(store, ACME, deps(read)), NO_FILTERS);
+    expect(report).toMatchObject({ outcome: "ok", fetched: 1 });
+    expect(read).toEqual([INTERN]);
+  });
+});
+
+describe("the task on the Companies screen", () => {
+  const form: Door = { program: "jobs", how: "form", url: NESR, label: "NESR - Careers" };
+  const box: Door = { program: "jobs", how: "mailbox", url: "mailto:careers@nesr.com", label: "careers@nesr.com" };
+
+  test("is stored with the company, and a done mark is remembered, also through a new discovery of the same door", () => {
+    const store = open(":memory:");
+    setCompanySource(store, "NESR", { startUrl: NESR, method: { kind: "none" }, trail: [], doors: [form, box, { program: "graduate", how: "skipped", url: "https://nesr.com/grad", label: "Graduates" }] });
+    expect(getCompanyDoors(store, "NESR").map((d) => [d.how, d.doneAt])).toEqual([["form", null], ["mailbox", null], ["skipped", null]]);
+    expect(markDoorDone(store, "NESR", NESR, true)).toBe(true);
+    expect(markDoorDone(store, "NESR", "https://nesr.com/grad", true)).toBe(false);
+    setCompanyDoors(store, "NESR", [form, box]);
+    const after = getCompanyDoors(store, "NESR");
+    expect(after.find((d) => d.url === NESR)!.doneAt).not.toBeNull();
+    expect(after.find((d) => d.url === box.url)!.doneAt).toBeNull();
+    expect(markDoorDone(store, "NESR", NESR, false)).toBe(true);
+    expect(getCompanyDoors(store, "NESR").find((d) => d.url === NESR)!.doneAt).toBeNull();
+  });
+
+  test("a company with only an interest door is listed with its own state, one with a list keeps the list's", () => {
+    const store = open(":memory:");
+    setCompanySource(store, "NESR", { startUrl: NESR, method: { kind: "none" }, trail: [], doors: [form] });
+    expect(healthOf(getCompanySource(store, "NESR"), [])).toEqual({ state: "interest" });
+    setCompanySource(store, "NESR", { startUrl: NESR, method: { kind: "list", url: NESR, vendor: null }, trail: [], doors: [{ ...form, how: "list" }, box] });
+    expect(healthOf(getCompanySource(store, "NESR"), [])).toEqual({ state: "unchecked" });
+  });
+
+  test("a blocked page is still a problem, whatever else the site showed", () => {
+    const store = open(":memory:");
+    setCompanySource(store, "NESR", { startUrl: NESR, method: { kind: "none" }, trail: [{ url: NESR, depth: 0, result: "captcha" }], doors: [form] });
+    expect(healthOf(getCompanySource(store, "NESR"), [])).toMatchObject({ state: "blocked", why: "captcha" });
+  });
+});
+
+describe("the route behind the Done button", () => {
+  const form: Door = { program: "jobs", how: "form", url: NESR, label: "NESR - Careers" };
+  const { ws, cleanup } = fixtureWorkspace({ followed: [{ name: "NESR", careers_url: NESR }], found: { NESR: { kind: "none" } }, doors: { NESR: [form] } });
+  const api = createApi(ws, fakeDeps());
+  const app = createApp({ api: api.routes });
+  afterAll(() => {
+    api.close();
+    cleanup();
+  });
+  const mark = async (body: unknown) => {
+    const res = await app.request("/api/companies/NESR/interest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return { status: res.status, body: (await res.json()) as Followed };
+  };
+  const listed = async () => ((await (await app.request("/api/companies")).json()) as Followed[])[0]!;
+
+  test("lists the task with the company, marks it done, and takes the mark back", async () => {
+    expect(await listed()).toMatchObject({ name: "NESR", health: { state: "interest" }, interest: [{ url: NESR, how: "form", done: false }] });
+    expect((await mark({ url: NESR, done: true })).body.interest[0]!.done).toBe(true);
+    expect((await listed()).interest[0]!.done).toBe(true);
+    expect((await mark({ url: NESR, done: false })).body.interest[0]!.done).toBe(false);
+  });
+
+  test("refuses a task the company does not have, and a request without a link", async () => {
+    expect((await mark({ url: "https://nesr.com/other", done: true })).status).toBe(404);
+    expect((await mark({ url: NESR })).status).toBe(400);
+  });
+});

@@ -188,6 +188,31 @@ test("a careers page setup was not sure of is followed with that doubt, as the C
   expect(parseAnswers({ companies: { ...answers.companies, follow: [{ name: "Acme Sample", careersUrl: url, found: { method: "list" } }] } }).ok).toBe(false);
 });
 
+test("a company with no job list, only a form, is listed with its task and the person is told where to register", async () => {
+  const url = "https://www.nesr-samples.com/careers.html";
+  const found = {
+    method: { kind: "none" },
+    trail: [{ url, depth: 0, result: "ok", jobLinks: 0 }],
+    doors: [{ program: "jobs", how: "form", url, label: "NESR - Careers" }, { program: "graduate", how: "skipped", url: `${url}#grad`, label: "Graduates" }],
+  };
+  const answers = { companies: { named: ["NESR Sample", "Tabby"], follow: [{ name: "Tabby", careersUrl: "https://careers.tabby.example/jobs" }], interest: [{ name: "NESR Sample", careersUrl: url, found }], notFollowed: [] } };
+  const parsed = parseAnswers(answers);
+  if (!parsed.ok) throw new Error(parsed.errors.join("\n"));
+  const r = await apply(repo, parsed.answers, { system: false });
+  expect(r.problems).toEqual([]);
+  expect(r.done).toContain("No job list to follow at: NESR Sample. They only take a profile, so they are listed with that task.");
+  expect(r.done).toContain(`  NESR Sample: ${url}`);
+  const list = loadCompanies(workspace(repo).companies, "followed");
+  expect(list.ok && list.companies.map((c) => c.name)).toEqual(["Tabby", "NESR Sample"]);
+  const store = open(workspace(repo).db, repo);
+  const views = followedViews(store, list.ok ? list.companies : [], { inbox: [], linkedinOn: false });
+  store.db.close();
+  expect(views.find((v) => v.name === "NESR Sample")).toMatchObject({ health: { state: "interest" }, interest: [{ url, how: "form", done: false }] });
+  // A company the person named is accounted for in `interest` as it is in `follow`.
+  const lost = parseAnswers({ companies: { ...answers.companies, interest: [] } });
+  expect(lost).toEqual({ ok: false, errors: ["companies: NESR Sample was named but is neither followed nor reported in notFollowed with a reason"] });
+});
+
 test("Claude Code is chosen for scoring only when it is signed in, and the fix is in the message", async () => {
   const claude = { scoring: { runtime: "claude", model: "sonnet", effort: null } };
   const refused = await apply(repo, claude, { system: false, signIn: () => ({ ok: false, message: "Claude Code is not signed in. Fix: run claude auth login." }) });

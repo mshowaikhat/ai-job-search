@@ -12,14 +12,18 @@
 //                only after the user says yes.
 //   captcha      the company's page exists and asks a person to pass a check (`url`). Never passed here: the person
 //                opens it with `--open-captcha <url>`, passes it, and the company is searched again with `--visible`.
+//   interest     no job list, but a form or a mailbox where a person registers interest (`tasks`: each one's link). It is
+//                listed as a company, and the person does that once by hand: /setup tells them which, with the link.
 //   notFollowed  not found, with the reason.
+// A follow whose page also has such a door carries it as `register`.
 // A search's trail is cut to the steps that matter (the doubt, the search, the page found); --full-trail keeps all of it.
 // --sector lists the seed companies in that sector (for turning "banks in general" into names the user confirms).
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { loadCompanies, SECTORS, type Company } from "../server/companies.ts";
 import { closeForPerson, openForPerson } from "../server/discover/captcha.ts";
-import { captchaOf, nameDoubt, nextStep, type Discovery } from "../server/discover/discover.ts";
+import { captchaOf, interestOnly, interestPage, nameDoubt, nextStep, viaDoors, type Discovery } from "../server/discover/discover.ts";
+import { isInterest, type Door } from "../server/discover/doors.ts";
 import { systemRunner } from "../server/fetch/ladder.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import { BROWSER_PROFILE, discoverCompany } from "../server/run.ts";
@@ -32,6 +36,7 @@ import { workspace } from "../server/workspace.ts";
 export type Found = (
   | { name: string; careersUrl: string; how: string; found?: Discovery }
   | { name: string; careersUrl: string; how: string; found: Discovery; doubt: string[] }
+  | { name: string; careersUrl: string; how: string; found: Discovery; interest: Door[] }
   | { name: string; captcha: string; reason: string; doubt?: string[] }
   | { name: string; reason: string }
 ) & { named?: string };
@@ -58,7 +63,16 @@ export async function findCompany(name: string, lists: Lists, search: (name: str
     const doubt = nameDoubt(d.trail);
     const captcha = captchaOf(d);
     if (captcha) return { name, captcha, reason: "its careers page is behind a captcha", ...(doubt && { doubt }) };
-    if (d.method.kind === "none") return { name, reason: nextStep(name, d) };
+    if (d.method.kind === "none") {
+      // No main list, but a door (doors.ts): jobs behind an internship door are followed, and a site with only a form
+      // or a mailbox is a company to list with a task for the person.
+      const page = viaDoors(d) ? interestPage(d) : null;
+      if (!page) return { name, reason: nextStep(name, d) };
+      const only = interestOnly(d);
+      const how = only ? "no job list, only a way to register interest" : "no main job list; its jobs are behind its internship or programme page";
+      if (doubt) return { name, careersUrl: page, how: `found by searching, not sure it is ${name}: the site calls itself ${doubt.join(", ")}; ${how}`, found: d, doubt };
+      return only ? { name, careersUrl: page, how: `found by searching; ${how}`, found: d, interest: d.doors!.filter(isInterest) } : { name, careersUrl: page, how: `found by searching; ${how}`, found: d };
+    }
     if (doubt) return { name, careersUrl: d.method.url, how: `found by searching, not sure it is ${name}: the site calls itself ${doubt.join(", ")}`, found: d, doubt };
     return { name, careersUrl: d.method.url, how: "found by searching", found: d };
   } catch (err) {
@@ -82,10 +96,16 @@ export function compactTrail(d: Discovery): Discovery {
 export function answerOf(named: string[], results: Found[], fullTrail = false) {
   const shown = (d: Discovery) => (fullTrail ? d : compactTrail(d));
   const base = (r: Found & { careersUrl: string; how: string }) => ({ name: r.name, careersUrl: r.careersUrl, how: r.how, ...(r.named && { named: r.named }) });
+  // The forms and mailboxes of a found site, for the person to do once by hand.
+  const register = (d: Discovery | undefined) => {
+    const tasks = (d?.doors ?? []).filter(isInterest).map(({ url, how, label }) => ({ url, how, label }));
+    return tasks.length ? { register: tasks } : {};
+  };
   return {
     named,
-    follow: results.flatMap((r) => ("careersUrl" in r && !("doubt" in r) ? [{ ...base(r), ...(r.found && { found: shown(r.found) }) }] : [])),
-    confirm: results.flatMap((r) => ("careersUrl" in r && "doubt" in r ? [{ ...base(r), doubt: r.doubt, found: shown(r.found) }] : [])),
+    follow: results.flatMap((r) => ("careersUrl" in r && !("doubt" in r) && !("interest" in r) ? [{ ...base(r), ...(r.found && { found: shown(r.found) }), ...register(r.found) }] : [])),
+    interest: results.flatMap((r) => ("interest" in r ? [{ ...base(r), tasks: r.interest.map(({ url, how, label }) => ({ url, how, label })), found: shown(r.found) }] : [])),
+    confirm: results.flatMap((r) => ("careersUrl" in r && "doubt" in r ? [{ ...base(r), doubt: r.doubt, found: shown(r.found), ...register(r.found) }] : [])),
     captcha: results.flatMap((r) =>
       "captcha" in r
         ? [{ name: r.name, url: r.captcha, reason: r.reason, ...(r.doubt && { doubt: r.doubt }), ...(r.named && { named: r.named }),
@@ -150,7 +170,7 @@ async function main(): Promise<void> {
   // The retry after a person passed a check: its window is closed first (one browser to a profile), and every page is
   // read in the visible rung, the only one that has the pass.
   if (values.visible) await closeForPerson(systemRunner);
-  const search = (name: string) => discoverCompany({ name }, values.visible ? { ...browser, maxRung: "visible" } : browser, values.visible ? "visible" : undefined);
+  const search = (name: string) => discoverCompany({ name }, values.visible ? { ...browser, maxRung: "visible" } : browser, values.visible ? "visible" : undefined, prefs.ok ? prefs.prefs : undefined);
   // Three at a time: each discovery opens a few pages, some in a browser. Pages that need one browser profile or one
   // host are read one at a time by the ladder, so this never opens two windows at once.
   const results: Found[] = [];
@@ -163,7 +183,11 @@ async function main(): Promise<void> {
   }
   for (const r of results) {
     if ("captcha" in r) console.log(`captcha: ${r.name}: ${r.reason}\n  ${r.captcha}`);
-    else if ("careersUrl" in r) console.log(`${"doubt" in r ? "not sure" : "found"}: ${r.name} (${r.how})\n  ${r.careersUrl}`);
+    else if ("interest" in r) console.log(`register interest by hand: ${r.name} (${r.how})\n  ${r.interest.map((d) => d.url).join("\n  ")}`);
+    else if ("careersUrl" in r) {
+      const tasks = ("found" in r && r.found ? r.found.doors ?? [] : []).filter(isInterest);
+      console.log(`${"doubt" in r ? "not sure" : "found"}: ${r.name} (${r.how})\n  ${r.careersUrl}${tasks.length ? `\n  also register interest by hand: ${tasks.map((d) => d.url).join(", ")}` : ""}`);
+    }
     else console.log(`not found: ${r.name}: ${r.reason}`);
   }
 }
