@@ -286,8 +286,19 @@ UPSTREAM_REPO = "ai-job-search-dev/ai-job-search"
 ALLOWED_HOOKS: set[str] = set()
 # This fork ships one reviewed hook script: the profile/ overlay keeps personal
 # data out of tracked files by redirecting Read/Edit/Write to gitignored copies.
+# The command is a launcher that runs ui/scripts/profile_overlay.py from
+# CLAUDE_PROJECT_DIR, or from the working folder when CLAUDE_PROJECT_DIR points at
+# a folder without it (a desktop session that moved its folder), and does nothing
+# when neither has it, so a missing script never blocks a tool. It reads the
+# variable itself, so it works in Git Bash and in PowerShell.
+OVERLAY_LAUNCHER = (
+    "import os,runpy,pathlib as P;p='ui/scripts/profile_overlay.py';"
+    "c=[P.Path(os.environ.get('CLAUDE_PROJECT_DIR') or '.'),P.Path.cwd(),*P.Path.cwd().parents];"
+    "d=next((x for x in c if (x/p).is_file()),None);"
+    "d and (os.environ.update(CLAUDE_PROJECT_DIR=str(d)),runpy.run_path(str(d/p),run_name='__main__'))"
+)
 ALLOWED_HOOKS |= {
-    f'{event}:python "$CLAUDE_PROJECT_DIR/ui/scripts/profile_overlay.py" {mode}'
+    f'{event}:python -c "{OVERLAY_LAUNCHER}" {mode}'
     for event, mode in (("PreToolUse", "pretooluse"), ("SessionStart", "session-start"))
 }
 
