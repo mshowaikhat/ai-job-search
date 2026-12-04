@@ -85,6 +85,8 @@ export type FixtureOptions = {
   // The check for updates: one that never answers, one that cannot reach the remote, one that finds a newer version (with
   // or without local changes to tracked files). Absent is a copy that is up to date.
   update?: "hang" | "fail" | "newer" | "newerClean";
+  // A newer release of the app is out, so the bar says so (update_notice.ts). Absent is a copy with nothing newer.
+  notice?: boolean;
   // The language the user scored in: scoring writes the summary, reasons and gaps in it, as a real run does.
   lang?: Lang;
   // Rows of job_search_tracker.csv, dated relative to today so a 30-day-quiet row stays quiet; none when absent.
@@ -385,6 +387,7 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
   else if (options.update === "newer" || options.update === "newerClean") {
     deps.checkUpdate = async () => ({ ...UPDATE_NEWER, changes: [...UPDATE_NEWER.changes], localChanges: options.update === "newer" });
   }
+  if (options.notice) deps.updates = { latest: async () => NOTICE_RELEASE, current: async () => NOTICE_HAVE };
   const fetch = (req: Request) => {
     const url = new URL(req.url);
     if (options.save && req.method === "PUT" && url.pathname === "/api/settings") {
@@ -434,6 +437,9 @@ export const FIXTURE_MODELS = {
   claude: parseClaudeHelp(readFileSync(join(MODEL_FIXTURES, "claude-help.txt"), "utf8")),
   opencode: parseOpencodeModels(readFileSync(join(MODEL_FIXTURES, "opencode-models-verbose.txt"), "utf8")),
 };
+// A newer release than this copy has, as the bar's line reports it.
+const NOTICE_RELEASE = { tag: "saudi-v1.2.0", title: "AI Job Search, Saudi edition 1.2" };
+const NOTICE_HAVE = "saudi-v1.1.2";
 // A newer version, as the check for updates reports it.
 const UPDATE_NEWER = { state: "newer", behind: 7, tag: "v1.1", title: "Fewer wrong matches, clearer reasons", changes: ["Say why a job was set aside", "Hold student-only postings below Good"] } as const;
 
@@ -463,6 +469,8 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     installed: () => ({ claude: true, opencode: true }),
     // Never a git remote: the folder is already current.
     checkUpdate: async () => ({ state: "current" }),
+    // Never GitHub or a git folder: no release is out.
+    updates: { latest: async () => null, current: async () => null },
     // Never a site: every posting text fetch fails, and the job keeps waiting for the next try.
     texts: () => async () => ({ kind: "failed", error: "no posting texts in fixtures" }),
   };

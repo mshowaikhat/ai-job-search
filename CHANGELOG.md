@@ -17,6 +17,14 @@ on methodology files tell you which of your customized files a release touched, 
 
 ## [Unreleased]
 
+### Added
+
+- **A toast when a newer version is out.** When the app opens it looks once a day, at most, for a newer
+  release and says so in a toast: "A newer version of AI Job Search is ready. Ask your agent to update it."
+  "How" opens Settings at the Updates row. The toast shows once for each version. The look is one request
+  to the project's public releases page and sends nothing about you. Offline, or when GitHub does not
+  answer, nothing shows. The app never updates itself.
+
 ### Changed
 
 - **Every screen fits a window down to 900 px wide.** Settings and Preferences stack their two sheets when

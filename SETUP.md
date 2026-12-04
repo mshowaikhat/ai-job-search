@@ -319,7 +319,7 @@ These commands apply to the stock templates (moderncv CV, `cover.cls` cover lett
 
 ## 8. Updates, and keeping your data private
 
-**Update the app.** In the app, Settings has "Check for updates". It looks for a newer version and changes nothing. If there is one, it gives you a sentence to say to your AI agent in the app's folder, and the agent does the update and keeps your jobs, settings and changes. From a terminal, run this in the repository, in place of `git pull`:
+**Update the app.** In the app, Settings has "Check for updates". It looks for a newer version and changes nothing. If there is one, it gives you a sentence to say to your AI agent in the app's folder, and the agent does the update and keeps your jobs, settings and changes. The app also looks once a day, when you open it, for a newer release and says so in a toast, once for each version, with "How" to open the Updates row. That look is one request to this project's public releases page and sends nothing about you. From a terminal, run this in the repository, in place of `git pull`:
 
 ```bash
 python ui/scripts/privacy.py update --remote origin --branch master

@@ -473,7 +473,7 @@ export function serveScenarios() {
 // The servers behind shots.ts: one made-up user per kind, started on demand (a shot that writes, such as Save, gets a
 // fresh one), serving the page built into `dist`. Each kind is a real server state, never a switch inside the UI.
 export const SHOT_KINDS = [
-  "normal", "lastFailed", "lastFailedKinds", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
+  "normal", "updateNotice", "lastFailed", "lastFailedKinds", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
   "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed", "settingsUpdateNewer", "settingsUpdateNewerClean", "settingsCost", "asideReasons",
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
   "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesEmpty", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
@@ -656,6 +656,7 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     ?? COMPANY_SHOTS[kind]
     ?? (kind === "showcase" ? SHOWCASE
     : kind === "normal" || kind === "looking" ? normal
+    : kind === "updateNotice" ? { ...normal, notice: true }
     : kind === "lastFailed" ? failing
     : kind === "lastFailedKinds" ? { ...failing, found: { ...normal.found, "Sample Health": { kind: "none" } }, history: { ...normal.history, "Example Co": [4, { error: "HTTP 503" }], "Sample Health": [5, { error: "no job list found for Sample Health after 3 pages; run /add-ats for Sample Health" }] } }
     : kind === "firstRun" ? { followed: NORMAL, scoring: CHOICE }

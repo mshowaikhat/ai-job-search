@@ -10,6 +10,8 @@ export interface Workspace {
   companies: string;
   // What the last "suggest companies" search found (suggestions.ts).
   suggestions: string;
+  // When the app last looked for a newer version and what it found (update_notice.ts).
+  updateNotice: string;
   seed: string;
 }
 
@@ -22,6 +24,7 @@ export function workspace(repo = REPO_ROOT): Workspace {
     prefs: join(repo, "profile", "preferences.json"),
     companies: join(repo, "profile", "followed_companies.json"),
     suggestions: join(repo, "profile", "suggestions.json"),
+    updateNotice: join(repo, "profile", "update_notice.json"),
     // The seed ships with this code, whichever repo holds the user's files.
     seed: join(import.meta.dir, "..", "scripts", "suggest_seed.json"),
   };

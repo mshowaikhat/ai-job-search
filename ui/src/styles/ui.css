@@ -411,10 +411,13 @@
     animation: toast-out var(--dur-fast) var(--ease-out) both;
   }
 
+  /* A long title (a sentence, in a narrow pane) wraps and the toast grows taller; a short one stays on one line. */
   .toast-title {
-    flex: none;
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    padding-block: 8px;
     font-weight: 500;
-    white-space: nowrap;
+    text-wrap: pretty;
   }
 
   .toast-what {

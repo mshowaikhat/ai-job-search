@@ -108,4 +108,6 @@ export const shell: Record<keyof typeof en, string> = {
   "error.generic.title": "تعذّر تحميل هذه الشاشة",
   "error.generic.body": "لم يُفقد شيء. حاول مرة أخرى.",
   "error.action": "لم ينجح ذلك. حاول مرة أخرى",
+  "update.toast": "يوجد إصدار أحدث من AI Job Search جاهز. اطلب من مساعدك الذكي أن يحدّثه.",
+  "update.how": "كيف",
 };

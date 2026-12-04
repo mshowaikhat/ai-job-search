@@ -11,6 +11,7 @@ import { screenForPath } from "./screens.ts";
 import { Settings } from "./settings/Settings.tsx";
 import { Bar } from "./shell/Bar.tsx";
 import { LoadFailed, SetupNeeded } from "./shell/Solo.tsx";
+import { useUpdateToast } from "./shell/useUpdateToast.ts";
 import { Tracker } from "./tracker/Tracker.tsx";
 import { Toasts } from "./ui/Toast.tsx";
 
@@ -34,6 +35,9 @@ export function App() {
     void client.prefetchQuery({ queryKey: SETTINGS_KEY, queryFn: getSettings });
     void client.prefetchQuery({ queryKey: PREFERENCES_KEY, queryFn: getPreferences });
   }, [client, answered]);
+
+  // A newer version, said once in a toast.
+  useUpdateToast(answered);
 
   // Nothing works before /setup has run, and nothing can be shown when the app itself does not answer.
   if (status?.setup === "needed") return <SetupNeeded />;

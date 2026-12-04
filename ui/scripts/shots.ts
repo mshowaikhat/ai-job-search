@@ -381,6 +381,8 @@ const STATES: Record<string, Def> = {
   "inbox-empty": { kind: "firstRun", ready: "document.querySelector('[data-empty=first]')" },
   "inbox-done": { kind: "done", ready: "document.querySelector('[data-empty=done]')" },
   "inbox-no-sources": { kind: "noSources", ready: "document.querySelector('[data-empty=no-sources]')" },
+  // A newer release is out: the app's toast says so once per server, so each shot gets a fresh one, with "How" to open the Updates row.
+  "update-toast": { kind: "updateNotice", fresh: true, ready: `${ROWS}&&${has(".toast")}` },
   "inbox-loading": { kind: "loading", hangs: true, ready: "document.querySelector('.list-skeleton')" },
   "inbox-error": { kind: "inboxFailed", ready: SOLO },
   "load-failed": { kind: "loadFailed", ready: "document.querySelector('main.solo')" },
