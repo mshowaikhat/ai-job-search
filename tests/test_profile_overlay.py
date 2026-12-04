@@ -154,9 +154,84 @@ class TestRegistry(unittest.TestCase):
         hooks = json.loads((REPO / ".claude" / "settings.json").read_text(encoding="utf-8"))["hooks"]
         pre = hooks["PreToolUse"][0]
         self.assertEqual(pre["matcher"], "Read|Edit|Write")
-        self.assertTrue(pre["hooks"][0]["command"].endswith("profile_overlay.py\" pretooluse"))
-        self.assertTrue(hooks["SessionStart"][0]["hooks"][0]["command"]
-                        .endswith("profile_overlay.py\" session-start"))
+        pre_command = pre["hooks"][0]["command"]
+        start_command = hooks["SessionStart"][0]["hooks"][0]["command"]
+        self.assertTrue(pre_command.endswith('" pretooluse'))
+        self.assertTrue(start_command.endswith('" session-start'))
+        for command in (pre_command, start_command):
+            # The launcher reads the variable itself: "$VAR" is bash only and PowerShell
+            # would expand it to nothing, so the command must not carry a shell variable.
+            self.assertTrue(command.startswith('python -c "'))
+            self.assertIn("ui/scripts/profile_overlay.py", command)
+            self.assertNotIn("$", command)
+
+
+class TestLauncher(unittest.TestCase):
+    """The hook command from settings.json, run as written, never blocks a tool."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.empty = self.tmp / "empty"
+        self.empty.mkdir()
+        self.project = self.tmp / "project"
+        for rel in [*REGISTRY["paths"], ".gitignore"]:
+            (self.project / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO / rel, self.project / rel)
+        shutil.copytree(SCRIPT_DIR, self.project / "ui" / "scripts")
+        git(self.project, "init", "-q")
+        git(self.project, "add", "-A")
+        git(self.project, "commit", "-q", "-m", "init")
+        self.path = os.pathsep.join([str(Path(sys.executable).parent), os.environ.get("PATH", "")])
+        if shutil.which("python", path=self.path) is None:
+            self.skipTest("no `python` on PATH, which is what the hook command calls")
+
+    def command(self, event):
+        hooks = json.loads((REPO / ".claude" / "settings.json").read_text(encoding="utf-8"))["hooks"]
+        return hooks[event][0]["hooks"][0]["command"]
+
+    def run_command(self, event, project_dir, cwd, stdin):
+        env = {**os.environ, "PATH": self.path}
+        if project_dir is None:
+            env.pop("CLAUDE_PROJECT_DIR", None)
+        else:
+            env["CLAUDE_PROJECT_DIR"] = str(project_dir)
+        return subprocess.run(
+            self.command(event), shell=True, cwd=cwd, input=stdin,
+            capture_output=True, text=True, encoding="utf-8", env=env,
+        )
+
+    def read_event(self):
+        return json.dumps({"tool_name": "Read", "tool_input": {"file_path": CV}})
+
+    def test_project_dir_without_the_script_lets_the_tool_through(self):
+        result = self.run_command("PreToolUse", self.empty, self.empty, self.read_event())
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, ""), result.stderr)
+
+    def test_session_start_without_the_script_prints_nothing(self):
+        result = self.run_command("SessionStart", self.empty, self.empty, "{}")
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, ""), result.stderr)
+
+    def test_project_dir_that_does_not_exist_lets_the_tool_through(self):
+        result = self.run_command("PreToolUse", self.tmp / "gone", self.empty, self.read_event())
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, ""), result.stderr)
+
+    def test_stale_project_dir_falls_back_to_the_working_folder(self):
+        result = self.run_command("PreToolUse", self.empty, self.project, self.read_event())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        updated = json.loads(result.stdout)["hookSpecificOutput"]["updatedInput"]["file_path"]
+        self.assertEqual(Path(updated), (self.project / REGISTRY["root"] / CV).resolve())
+
+    def test_working_subfolder_finds_the_project_above_it(self):
+        result = self.run_command("PreToolUse", None, self.project / "ui" / "scripts", self.read_event())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("updatedInput", result.stdout)
+
+    def test_project_dir_with_the_script_still_redirects(self):
+        result = self.run_command("PreToolUse", self.project, self.empty, self.read_event())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        updated = json.loads(result.stdout)["hookSpecificOutput"]["updatedInput"]["file_path"]
+        self.assertEqual(Path(updated), (self.project / REGISTRY["root"] / CV).resolve())
 
 
 if __name__ == "__main__":
