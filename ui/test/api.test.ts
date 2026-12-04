@@ -270,6 +270,23 @@ test("a name with no careers page is refused with the way to follow it on Linked
   expect((await runTask(lostApp(on.ws), { kind: "follow", query: "Thmanyah" })).task?.finished).toMatchObject({ ok: false, code: "not_found" });
 });
 
+test("across the branches: a page that checks for a real browser is no case for LinkedIn alone, and a site with only a register-interest form is followed at its page, with its LinkedIn page kept", async () => {
+  const { ws } = setup({ linkedin: true });
+  const visible = await runTask(lostApp(ws, { method: { kind: "none" }, trail: [], needsVisible: "https://barq.example/careers" }), { kind: "follow", query: "Barq" });
+  expect(visible.task?.finished).toMatchObject({ ok: false, code: "not_found" });
+  expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toEqual([FIXTURE_COMPANY]);
+
+  const form = "https://nesr.example/careers";
+  const page = "https://www.linkedin.com/company/nesr-sample";
+  const door = { program: "jobs" as const, how: "form" as const, url: form, label: "Share your CV" };
+  const app = lostApp(ws, { method: { kind: "none" }, trail: [{ url: form, depth: 0, result: "ok", jobLinks: 0 }], doors: [door], linkedin: page });
+  const followed = await runTask(app, { kind: "follow", query: "NESR Sample" });
+  expect(resultOf(followed.task, "follow").result).toMatchObject({ name: "NESR Sample", careersUrl: form, added: true });
+  expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toContainEqual({ name: "NESR Sample", careers_url: form, linkedin_url: page });
+  const list = (await (await app.request("/api/companies")).json()) as Followed[];
+  expect(list.find((c) => c.name === "NESR Sample")).toMatchObject({ health: { state: "interest" }, interest: [{ url: form, how: "form", done: false }], linkedinUrl: page, source: { careers: true, linkedin: true } });
+});
+
 test("a name whose site only links to LinkedIn is refused as such, and following it on LinkedIn next keeps its LinkedIn page", async () => {
   const { ws } = setup({ linkedin: true });
   const page = "https://www.linkedin.com/company/sirarbystc";
