@@ -1,8 +1,8 @@
 # ats-search-cli
 
 Reads the public job boards of the companies you follow, one reader per applicant
-tracking system: Greenhouse, Workable, SmartRecruiters, Pinpoint, Lever, Ashby, SAP SuccessFactors and Oracle Recruiting
-Cloud. Zero runtime
+tracking system: Greenhouse, Workable, SmartRecruiters, Pinpoint, Lever, Ashby, SAP SuccessFactors, Oracle Recruiting
+Cloud and Workday. Zero runtime
 dependencies; `bun install` only pulls dev types for `typecheck`.
 
 ```bash

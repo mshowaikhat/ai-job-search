@@ -4,7 +4,7 @@ version: 1.0.0
 description: >
   Use this skill to read the careers pages of the companies the user follows, in
   Saudi Arabia (KSA) and the GCC, straight from their applicant tracking system
-  (Greenhouse, Workable, SmartRecruiters, Pinpoint, Lever, Ashby, SAP SuccessFactors, Oracle Recruiting Cloud). Invoke for open roles at a
+  (Greenhouse, Workable, SmartRecruiters, Pinpoint, Lever, Ashby, SAP SuccessFactors, Oracle Recruiting Cloud, Workday). Invoke for open roles at a
   followed company, new postings on a company's own job board, or the full text
   of one of those postings. Trigger phrases: jobs at <company>, is <company> hiring, open roles
   at the companies I follow, company careers page, followed companies, Saudi
@@ -19,14 +19,15 @@ allowed-tools: Bash(bun run .agents/skills/ats-search/cli/src/cli.ts *)
 Reads the public job boards of the companies you follow, through each company's
 applicant tracking system (ATS). One reader per ATS vendor lives in
 `cli/src/readers/`; this version ships **Greenhouse**, **Workable**,
-**SmartRecruiters**, **Pinpoint**, **Lever**, **Ashby**, **SAP SuccessFactors** and **Oracle Recruiting Cloud**
+**SmartRecruiters**, **Pinpoint**, **Lever**, **Ashby**, **SAP SuccessFactors**, **Oracle Recruiting Cloud** and **Workday**
 career sites. No
 authentication, no API key and **zero runtime dependencies**: it runs with `bun`.
 
 Unlike a job-board search, this reads every posting a followed company publishes and
 filters client-side, so a run costs one request per company, whatever the query
 (SmartRecruiters: one per 100 postings; SuccessFactors: one per search results page;
-Oracle: one per 200 postings).
+Oracle: one per 200 postings; Workday: one per 20 postings, of the Saudi Arabia ones when the portal
+has a country facet).
 
 ## ⚠️ SmartRecruiters: personal use only
 
@@ -49,7 +50,8 @@ from (the repo root, when `/scrape` runs it):
   { "name": "Delivery Hero", "aliases": ["HungerStation", "هنقرستيشن"], "careers_url": "https://jobs.smartrecruiters.com/DeliveryHero" },
   { "name": "Tabby", "aliases": ["تابي"], "careers_url": "https://tabby.pinpointhq.com/" },
   { "name": "stc", "aliases": ["Saudi Telecom Company", "الاتصالات السعودية"], "careers_url": "https://careers.stc.com.sa/?company=stc" },
-  { "name": "Mobily", "aliases": ["موبايلي"], "careers_url": "https://careers.mobily.com.sa/hcmUI/CandidateExperience/en/sites/CX_4002" }
+  { "name": "Mobily", "aliases": ["موبايلي"], "careers_url": "https://careers.mobily.com.sa/hcmUI/CandidateExperience/en/sites/CX_4002" },
+  { "name": "Yokogawa", "careers_url": "https://wd3.myworkdaysite.com/recruiting/yokogawa/yokogawa-career-site" }
 ]
 ```
 
@@ -59,7 +61,9 @@ says which tenant it is with `?company=<id>`: the `ssoCompanyId` in the site's p
 source (`stc` for stc, `saudibriti` for SAB). The CLI checks the id on every read and
 names the right one when it is wrong. An Oracle Recruiting Cloud site's URL carries its
 site number, `/hcmUI/CandidateExperience/en/sites/CX_<n>` (the `sitenumber` in the page
-source). `name` labels the company's postings; without it the vendor's own company
+source). A Workday portal's URL is the page the company links, as it is: `<tenant>.wd<N>.myworkdayjobs.com/<site>`
+or `wd<N>.myworkdaysite.com/recruiting/<tenant>/<site>`, with or without a language segment (`en-US`)
+and a job path. Filters on the link (`?locationCountry=<id>`) are kept. `name` labels the company's postings; without it the vendor's own company
 name is used. `aliases` is accepted and not used by the CLI yet. Copy
 `cli/followed_companies.example.json` to start. `--companies <file>` reads another
 file, and a repeated `--company <careers_url>` reads just those boards. An entry
@@ -94,7 +98,8 @@ bun run .agents/skills/ats-search/cli/src/cli.ts detail <id> [--format json|plai
 `id` is the `id` field from `search` results, `<vendor>:<board>:<job_id>`, e.g.
 `greenhouse:tamara:5047640101`; a SuccessFactors board is `<host>/<company id>`, as in
 `successfactors:careers.stc.com.sa/stc:857465923`, and an Oracle board is `<host>/CX_<n>`, as in
-`oracle:careers.mobily.com.sa/CX_4002:2105`. A URL is not accepted: a Workable job URL does not
+`oracle:careers.mobily.com.sa/CX_4002:2105`; a Workday board is `<host>/<tenant>/<site>`, as in
+`workday:wd3.myworkdaysite.com/yokogawa/yokogawa-career-site:R-100234`. A URL is not accepted: a Workable job URL does not
 always name its board.
 
 ## Usage examples
@@ -123,6 +128,9 @@ bun run .agents/skills/ats-search/cli/src/cli.ts search --company "https://caree
 
 # Mobily's Oracle Recruiting Cloud site
 bun run .agents/skills/ats-search/cli/src/cli.ts search --company "https://careers.mobily.com.sa/hcmUI/CandidateExperience/en/sites/CX_4002" --format table
+
+# A Workday portal: its Saudi Arabia postings only, when the portal has a country facet
+bun run .agents/skills/ats-search/cli/src/cli.ts search --company https://wd3.myworkdaysite.com/recruiting/yokogawa/yokogawa-career-site --format table
 
 # Full text of one posting
 bun run .agents/skills/ats-search/cli/src/cli.ts detail greenhouse:tamara:5047640101 --format plain
@@ -153,7 +161,8 @@ failed to load.
 - Data comes from Greenhouse's public Job Board API, Workable's public careers widget,
   SmartRecruiters' public Posting API, Pinpoint's careers-site `postings.json` feed,
   Lever's public Postings API, Ashby's public job posting API, the
-  REST resources behind Oracle Recruiting Cloud sites and the HTML search and posting
+  REST resources behind Oracle Recruiting Cloud sites, the JSON search and job endpoints Workday's career
+  pages call, and the HTML search and posting
   pages of SuccessFactors career sites (only paths their
   `robots.txt` allows); none needs credentials. See `url-reference.md`, and the
   SmartRecruiters warning above.
@@ -161,7 +170,8 @@ failed to load.
   pages 100 postings per request (Delivery Hero: 9 requests for ~800 postings), and
   SuccessFactors, which pages its search results (stc: one request for 10 postings), and
   Oracle, which pages 200 postings per request (Oracle's own site: 15 requests and about a
-  minute for ~2,900 postings, one of them in Saudi Arabia on 2026-11-30). Up
+  minute for ~2,900 postings, one of them in Saudi Arabia on 2026-11-30), and Workday, which pages
+  20 postings per request with a quarter-second pause between requests. Up
   to 4 boards are read at once. The CLI retries 429/5xx with exponential backoff.
 - SuccessFactors search pages carry no description, company name or employment type:
   `detail` reads the posting page, `company` is the followed entry's `name`, and
@@ -174,6 +184,21 @@ failed to load.
   number, and is not detected. Oracle's own site lives on `careers.oracle.com`, but its
   REST resources answer only on `eeho.fa.us2.oraclecloud.com`, which its careers URL must
   name. List pages carry no description or employment type; `detail` reads both.
+- Workday: a portal is read for its Saudi Arabia postings only. The first page is read as the portal
+  lists it, its country facet is searched for a Saudi Arabia value (an Arabic descriptor too), and the
+  read starts again with that value applied. A link that already picks a country
+  (`?locationCountry=<id>`) is read as it is, so a followed Workday company outside Saudi Arabia can be
+  followed through its own filtered link. A portal with no country facet is read whole, and the default
+  location filter keeps the Saudi ones. A portal whose country facet has no Saudi Arabia value reads as
+  `ok` with `count: 0`. Other filters on the link (`?jobFamilyGroup=<id>`, 32 hex digits) are kept;
+  other query parameters are dropped. The list states each posting's age as text ("Posted 3 Days Ago"),
+  which the reader turns into a date counted back from today ("Posted 30+ Days Ago" is read as 30 days);
+  `detail` has the real date. A role in several places lists only "2 Locations" and `detail` names
+  them. The list carries no description, company name or employment type: `detail` finds the job on the
+  board by searching for its id (the requisition id, the part of the job's path after its last `_`),
+  then reads the job's own endpoint, so it costs two requests, and more when the id search misses.
+  This reader's tests run on hand-made responses in Workday's public shape, not on a live capture
+  (see `url-reference.md`): read one real portal and check the count before relying on it.
 - SmartRecruiters company identifiers are case-insensitive. An identifier that does not
   exist answers with an empty board, not a 404, so a typo shows as `ok` with `count: 0`.
   HungerStation has no SmartRecruiters company of its own: its Saudi postings are on

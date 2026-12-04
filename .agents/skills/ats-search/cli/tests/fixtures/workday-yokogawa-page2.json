@@ -1,0 +1,25 @@
+{
+  "total": 0,
+  "jobPostings": [
+    {
+      "title": "Control Systems Specialist",
+      "externalPath": "/job/Tokyo/Control-Systems-Specialist_R-099871",
+      "locationsText": "Tokyo, Japan",
+      "postedOn": "Posted Yesterday",
+      "bulletFields": [
+        "R-099871"
+      ]
+    },
+    {
+      "title": "Field Service Technician",
+      "externalPath": "/job/Jubail/Field-Service-Technician_R-100045",
+      "locationsText": "Jubail, Saudi Arabia",
+      "postedOn": "Posted 3 Days Ago",
+      "bulletFields": [
+        "R-100045"
+      ]
+    }
+  ],
+  "facets": [],
+  "userAuthenticated": false
+}

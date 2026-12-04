@@ -1,0 +1,48 @@
+{
+  "total": 2,
+  "jobPostings": [
+    {
+      "title": "Planner",
+      "externalPath": "/job/Tokyo/Planner_G-1",
+      "locationsText": "Tokyo, Japan",
+      "postedOn": "Posted Today",
+      "bulletFields": [
+        "G-1"
+      ]
+    },
+    {
+      "title": "Buyer",
+      "externalPath": "/job/Singapore/Buyer_G-2",
+      "locationsText": "Singapore",
+      "postedOn": "Posted Yesterday",
+      "bulletFields": [
+        "G-2"
+      ]
+    }
+  ],
+  "facets": [
+    {
+      "facetParameter": "locationMainGroup",
+      "descriptor": "Locations",
+      "values": [
+        {
+          "facetParameter": "locationCountry",
+          "descriptor": "Country",
+          "values": [
+            {
+              "descriptor": "Japan",
+              "id": "a0a1b2c3d4e5f60718293a4b5c6d7e8f",
+              "count": 1
+            },
+            {
+              "descriptor": "Singapore",
+              "id": "b1b2c3d4e5f60718293a4b5c6d7e8f90",
+              "count": 1
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "userAuthenticated": false
+}

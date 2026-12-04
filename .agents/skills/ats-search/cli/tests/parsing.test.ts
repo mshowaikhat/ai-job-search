@@ -9,6 +9,7 @@ import { parseAshbyJobs } from "../src/readers/ashby";
 import { morePages } from "../src/helpers";
 import { parseSuccessFactorsJob, parseSuccessFactorsPage } from "../src/readers/successfactors";
 import { parseOraclePage, parseOraclePosting } from "../src/readers/oracle";
+import { parseWorkdayDetail, parseWorkdayPage, parseWorkdayPosting, postedDate, saudiCountry } from "../src/readers/workday";
 import { template } from "../src/readers/_template";
 import { detect, READERS } from "../src/readers/index";
 import { isFresh, locationMatches, titleMatches } from "../src/commands/search";
@@ -355,6 +356,14 @@ describe("reader registry", () => {
     ["https://jobs.ashbyhq.com/acme", "ashby", "acme"],
     ["https://jobs.ashbyhq.com/Acme/c91018c7-8c82-4c05-83e3-821ae9ade49c", "ashby", "Acme"],
     ["https://api.ashbyhq.com/posting-api/job-board/acme", "ashby", "acme"],
+    // Workday: the jobs domain carries the tenant in its host, the site domain in its path.
+    ["https://acme.wd3.myworkdayjobs.com/careers", "workday", "acme.wd3.myworkdayjobs.com/acme/careers"],
+    ["https://Acme.WD5.myworkdayjobs.com/en-US/Careers/job/Riyadh/Engineer_R-1?source=LinkedIn", "workday", "acme.wd5.myworkdayjobs.com/acme/Careers"],
+    ["https://wd3.myworkdaysite.com/recruiting/yokogawa/yokogawa-career-site", "workday", "wd3.myworkdaysite.com/yokogawa/yokogawa-career-site"],
+    ["https://wd3.myworkdaysite.com/en-US/recruiting/yokogawa/yokogawa-career-site/job/Riyadh/X_R-1", "workday", "wd3.myworkdaysite.com/yokogawa/yokogawa-career-site"],
+    // The URL's filters stay in the board, in the URL's order; a query parameter that is not a 32-digit hex id is not one.
+    ["https://acme.wd3.myworkdayjobs.com/careers?locationCountry=c1b6a6e0f4d34d3a9a1f0b7d2e5c8a41&q=engineer&jobFamilyGroup=f4e9d9b327a670adcc4c3eaa5b8fbd74",
+      "workday", "acme.wd3.myworkdayjobs.com/acme/careers?locationCountry=c1b6a6e0f4d34d3a9a1f0b7d2e5c8a41&jobFamilyGroup=f4e9d9b327a670adcc4c3eaa5b8fbd74"],
   ];
   for (const [url, vendor, board] of cases) {
     test(`${url} -> ${vendor}/${board}`, () => {
@@ -365,7 +374,7 @@ describe("reader registry", () => {
   }
 
   for (const url of ["https://jobs.lever.co/", "https://jobs.lever.co.evil.example/acme", "https://api.lever.co/v1/other/acme",
-    "https://jobs.ashbyhq.com/", "https://ashbyhq.com/acme", "https://api.ashbyhq.com/other/acme", "https://acme.wd3.myworkdayjobs.com/careers",
+    "https://jobs.ashbyhq.com/", "https://ashbyhq.com/acme", "https://api.ashbyhq.com/other/acme",
     "https://apply.workable.com/j/FB74E1BE9C", "https://greenhouse.io.evil.example/acme", "https://jobs.smartrecruiters.com/", "https://api.smartrecruiters.com/v1/other/x", "https://www.pinpointhq.com/", "https://tabby.pinpointhq.com.evil.example/", "not a url",
     // SuccessFactors: no company id, a bad one, a port, a single-label host, and the robots-disallowed classic site.
     "https://careers.stc.com.sa/", "https://careers.stc.com.sa/?company=a/b", "https://careers.stc.com.sa:8443/?company=stc",
@@ -374,7 +383,12 @@ describe("reader registry", () => {
     // Oracle: a site code instead of the site number, the public vanity path, a port, and a site path elsewhere in the URL.
     "https://careers.mobily.com.sa/hcmUI/CandidateExperience/en/sites/opportunities", "https://careers.mobily.com.sa/en/sites/opportunities",
     "https://eeho.fa.us2.oraclecloud.com:8443/hcmUI/CandidateExperience/en/sites/CX_45001", "https://evil.example/x/hcmUI/CandidateExperience/en/sites/CX_1",
-    "https://careers.oracle.com/en/sites/jobsearch/"]) {
+    "https://careers.oracle.com/en/sites/jobsearch/",
+    // Workday: no site, a language only, no wd<N> in the host, a look-alike or port, the site domain without /recruiting/, and Workday's own site.
+    "https://acme.wd3.myworkdayjobs.com/", "https://acme.wd3.myworkdayjobs.com/en-US", "https://acme.myworkdayjobs.com/careers",
+    "https://acme.wd3.myworkdayjobs.com.evil.example/careers", "https://evil.example/acme.wd3.myworkdayjobs.com/careers",
+    "https://acme.wd3.myworkdayjobs.com:8443/careers", "https://wd3.myworkdaysite.com/", "https://wd3.myworkdaysite.com/yokogawa/site",
+    "https://wd3.myworkdaysite.com/recruiting/yokogawa", "https://www.myworkdaysite.com/recruiting/yokogawa/site", "https://www.workday.com/en-us/company/careers.html"]) {
     test(`${url} has no reader`, () => expect(detect(url)).toBeNull());
   }
 
@@ -436,5 +450,154 @@ describe("when a paged list has another page", () => {
     expect(morePages(page(10, 0), 10, 10)).toBe(true);
     expect(morePages(page(10, 0), 20, 0)).toBe(false);
     expect(morePages(page(0, 0), 20, 0)).toBe(false);
+  });
+});
+
+describe("Workday reader on hand-made responses in the shape of the public search", () => {
+  const BOARD = "wd3.myworkdaysite.com/yokogawa/yokogawa-career-site";
+  const NOW = new Date("2026-12-04T10:00:00Z");
+
+  test("relative posting dates become absolute dates counted back from now", () => {
+    const cases: [string | null, string | null][] = [
+      ["Posted Today", "2026-12-04"],
+      ["Posted Yesterday", "2026-12-03"],
+      ["Posted 3 Days Ago", "2026-12-01"],
+      ["Posted 30+ Days Ago", "2026-11-04"],
+      ["Posted 2 Weeks Ago", "2026-11-20"],
+      ["Posted 5 Hours Ago", "2026-12-04"],
+      ["Posted 1 Day Ago", "2026-12-03"],
+      ["منذ 3 أيام", null],
+      ["", null],
+      [null, null],
+    ];
+    for (const [posted, date] of cases) expect([posted, postedDate(posted, NOW)]).toEqual([posted, date]);
+  });
+
+  test("a search page parses to the contract fields, with the public page URL of the site domain", async () => {
+    const page = parseWorkdayPage(await fixture("workday-yokogawa-page1.json"), BOARD, NOW);
+    expect([page.size, page.total]).toEqual([3, 5]);
+    expect(page.entries.map((e) => e.path)).toEqual([
+      "/job/Riyadh/Instrumentation-Engineer_R-100234",
+      "/job/Singapore/Sales-Manager_R-100311",
+      "/job/Al-Khobar/Project-Coordinator_R-100198",
+    ]);
+    expect(page.entries[0].posting).toEqual({
+      id: `workday:${BOARD}:R-100234`,
+      title: "Instrumentation Engineer",
+      company: null,
+      location: "Riyadh, Saudi Arabia",
+      date: "2026-12-04",
+      url: "https://wd3.myworkdaysite.com/recruiting/yokogawa/yokogawa-career-site/job/Riyadh/Instrumentation-Engineer_R-100234",
+      vendor: "workday",
+      job_id: "R-100234",
+      remote: false,
+      employment_type: null,
+      description: null,
+    });
+    // A role in several places shows only a count in the list.
+    expect(page.entries[2].posting).toMatchObject({ location: "2 Locations", date: "2026-11-04" });
+  });
+
+  test("the jobs domain keeps the site in the path of the public page, and a board's filters stay out of ids", () => {
+    const board = "acme.wd3.myworkdayjobs.com/acme/careers?locationCountry=c1b6a6e0f4d34d3a9a1f0b7d2e5c8a41";
+    const job = parseWorkdayPosting({ title: "Data Analyst", externalPath: "/job/Dubai/Data-Analyst_JR-2001", locationsText: "Dubai", postedOn: "Posted Today" }, board, NOW);
+    expect(job?.posting).toMatchObject({
+      id: "workday:acme.wd3.myworkdayjobs.com/acme/careers:JR-2001",
+      url: "https://acme.wd3.myworkdayjobs.com/careers/job/Dubai/Data-Analyst_JR-2001",
+    });
+  });
+
+  test("the id is the part after the last underscore, or the whole segment when there is none", () => {
+    const id = (externalPath: string) => parseWorkdayPosting({ title: "T", externalPath }, BOARD, NOW)?.posting.job_id ?? null;
+    expect(id("/job/Riyadh/Title-Words_R-100234")).toBe("R-100234");
+    expect(id("/job/Riyadh/Title-Words_R-100234-1")).toBe("R-100234-1");
+    expect(id("/job/Riyadh/R-100234")).toBe("R-100234");
+  });
+
+  test("a malformed entry is skipped, never fatal: no title, no path, a path that climbs, an id with a stray character", () => {
+    const good = { title: "Ok", externalPath: "/job/Riyadh/Ok_R-1" };
+    const page = parseWorkdayPage(
+      {
+        total: 7,
+        jobPostings: [
+          good,
+          { externalPath: "/job/Riyadh/NoTitle_R-2" },
+          { title: "No path" },
+          { title: "Climbs", externalPath: "/job/../../x_R-3" },
+          { title: "Backslash", externalPath: "/job\\Riyadh/X_R-4" },
+          { title: "Query", externalPath: "/job/Riyadh/X_R-5?x=1" },
+          { title: "Stray", externalPath: "/job/Riyadh/X_R%205" },
+          null,
+          "text",
+        ],
+      },
+      BOARD,
+      NOW,
+    );
+    expect(page.entries.map((e) => e.posting.job_id)).toEqual(["R-1"]);
+    expect(page.size).toBe(9);
+  });
+
+  test("a response without a jobPostings array is an error, and an empty one is an empty board", () => {
+    expect(() => parseWorkdayPage({ errorCode: "HTTP_422" }, BOARD, NOW)).toThrow("returned no jobPostings array");
+    expect(parseWorkdayPage({ total: 0, jobPostings: [] }, BOARD, NOW)).toMatchObject({ entries: [], size: 0, total: 0 });
+  });
+
+  const leaf = (descriptor: string, id: string) => ({ descriptor, id, count: 1 });
+
+  test("the Saudi Arabia value is found in the country facet wherever it sits, with its Arabic twin", async () => {
+    const page = parseWorkdayPage(await fixture("workday-yokogawa-page1.json"), BOARD, NOW);
+    expect(saudiCountry(page.facets)).toEqual({
+      kind: "found",
+      name: "locationCountry",
+      ids: ["c1b6a6e0f4d34d3a9a1f0b7d2e5c8a41", "d2c7b7f105e45e4baa2a1c8e3f6d9b52"],
+    });
+    // At the top level, under another facet name that holds "country", and by an Arabic or abbreviated descriptor.
+    expect(saudiCountry([{ facetParameter: "Location_Country", values: [leaf("Kingdom of Saudi Arabia", "aa11")] }])).toEqual({ kind: "found", name: "Location_Country", ids: ["aa11"] });
+    expect(saudiCountry([{ facetParameter: "locationCountry", values: [leaf("المملكة العربية السعودية", "bb22")] }])).toMatchObject({ kind: "found", ids: ["bb22"] });
+    expect(saudiCountry([{ facetParameter: "locationCountry", values: [leaf("KSA", "cc33")] }])).toMatchObject({ kind: "found", ids: ["cc33"] });
+  });
+
+  test("no Saudi value, no country facet, or a Saudi city in another facet are told apart", async () => {
+    expect(saudiCountry([{ facetParameter: "locationCountry", values: [leaf("Japan", "aa11"), leaf("Singapore", "bb22")] }])).toEqual({ kind: "none" });
+    // A facet of cities is not the country facet, even when it names Riyadh.
+    expect(saudiCountry([{ facetParameter: "locations", values: [leaf("Riyadh, Saudi Arabia", "aa11")] }])).toEqual({ kind: "absent" });
+    const acme = parseWorkdayPage(await fixture("workday-acme-page1.json"), "acme.wd3.myworkdayjobs.com/acme/careers", NOW);
+    expect(saudiCountry(acme.facets)).toEqual({ kind: "absent" });
+    for (const facets of [undefined, null, [], "x", [null, 3, { facetParameter: "locationCountry" }]]) expect(saudiCountry(facets)).toEqual({ kind: "absent" });
+  });
+
+  test("a job's detail parses to the contract fields: real date, every place, text without hidden markup", async () => {
+    const job = parseWorkdayDetail(await fixture("workday-yokogawa-job.json"), BOARD, "/job/Riyadh/Instrumentation-Engineer_R-100234");
+    expect(job).toMatchObject({
+      id: `workday:${BOARD}:R-100234`,
+      title: "Instrumentation Engineer",
+      company: "Sample Employer",
+      location: "Riyadh, Saudi Arabia; Jubail, Saudi Arabia",
+      date: "2026-12-04",
+      url: "https://wd3.myworkdaysite.com/recruiting/yokogawa/yokogawa-career-site/job/Riyadh/Instrumentation-Engineer_R-100234",
+      vendor: "workday",
+      job_id: "R-100234",
+      remote: false,
+      employment_type: "full_time",
+    });
+    expect(job?.description).toBe(
+      "About the role\nCommission and maintain process instrumentation at customer sites.\nCalibrate field devices\nWrite handover reports\n\nYou hold an engineering degree.",
+    );
+  });
+
+  test("detail: remote work is written after the place, a page URL on another host is not trusted, and a part time job is typed", async () => {
+    const raw = (await fixture("workday-yokogawa-job.json")) as { jobPostingInfo: Record<string, unknown> };
+    const path = "/job/Riyadh/Instrumentation-Engineer_R-100234";
+    const changed = (info: Record<string, unknown>) => parseWorkdayDetail({ ...raw, jobPostingInfo: { ...raw.jobPostingInfo, ...info } }, BOARD, path);
+    expect(changed({ remoteType: "Remote", additionalLocations: [] })).toMatchObject({ remote: true, location: "Riyadh, Saudi Arabia (remote)" });
+    expect(changed({ remoteType: "Remote", location: null, additionalLocations: [] })).toMatchObject({ remote: true, location: "Remote" });
+    expect(changed({ externalUrl: "https://evil.example/recruiting/yokogawa/yokogawa-career-site/job/x" })?.url).toBe(
+      "https://wd3.myworkdaysite.com/recruiting/yokogawa/yokogawa-career-site/job/Riyadh/Instrumentation-Engineer_R-100234",
+    );
+    expect(changed({ timeType: "Part time", startDate: null, jobDescription: null })).toMatchObject({ employment_type: "part_time", date: null, description: null });
+    expect(changed({ title: "" })).toBeNull();
+    expect(parseWorkdayDetail({}, BOARD, path)).toBeNull();
+    expect(parseWorkdayDetail(raw, BOARD, "/job/../x")).toBeNull();
   });
 });

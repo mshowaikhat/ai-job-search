@@ -15,9 +15,19 @@ export class CliError extends Error {
 
 const UA = "Mozilla/5.0 (compatible; ats-search-cli/1.0)"
 
-/** Fetch JSON with exponential backoff and jitter on 429/5xx. Returns null on a 404. */
-export async function jsonFetch(url: string): Promise<unknown> {
-  const response = await fetchWithBackoff(url, "application/json")
+/** What a request adds to the default GET: a JSON body (which makes it a POST) and extra headers. */
+export interface RequestOptions {
+  body?: unknown
+  headers?: Record<string, string>
+}
+
+/**
+ * Fetch JSON with exponential backoff and jitter on 429/5xx. Returns null on a 404. A `body`
+ * is sent as JSON in a POST, for vendors whose search is a POST (the retries stay safe: a
+ * search changes nothing).
+ */
+export async function jsonFetch(url: string, options: RequestOptions = {}): Promise<unknown> {
+  const response = await fetchWithBackoff(url, "application/json", "follow", options)
   return response === null ? null : response.json()
 }
 
@@ -32,12 +42,19 @@ export async function htmlFetch(url: string): Promise<string | null> {
 }
 
 /** null on a 404, and on a redirect when `redirect` is "manual". */
-async function fetchWithBackoff(url: string, accept: string, redirect: RequestRedirect = "follow"): Promise<Response | null> {
+async function fetchWithBackoff(
+  url: string,
+  accept: string,
+  redirect: RequestRedirect = "follow",
+  { body, headers }: RequestOptions = {},
+): Promise<Response | null> {
   const maxRetries = 6
   let delay = 500
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     const response = await fetch(url, {
-      headers: { "User-Agent": UA, Accept: accept },
+      method: body === undefined ? "GET" : "POST",
+      headers: { "User-Agent": UA, Accept: accept, ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...headers },
+      body: body === undefined ? undefined : JSON.stringify(body),
       redirect,
       signal: AbortSignal.timeout(15000),
     })

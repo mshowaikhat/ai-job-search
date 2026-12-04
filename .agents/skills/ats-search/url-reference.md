@@ -333,9 +333,73 @@ which served the posting page on both hosts. The resources carry no company name
 `company` is `null` unless the followed entry has a `name`. `ExternalContactName`,
 `ExternalContactEmail` and `HiringManager` are never read.
 
+## Workday (`readers/workday.ts`)
+
+```
+POST https://<host>/wday/cxs/<tenant>/<site>/jobs
+     {"appliedFacets":{"<facet>":["<id>"]},"limit":20,"offset":<n>,"searchText":""}
+GET  https://<host>/wday/cxs/<tenant>/<site><externalPath>
+```
+
+- These are the endpoints a Workday career site's own page calls. The search is a POST with a JSON body;
+  `limit` is 20 per page (the page size the sites use). **Status of these notes: the `robots.txt` findings
+  below were measured on 2026-12-04 with two plain GET requests; the response shapes (search and detail)
+  and the facet layout are written from the public search's known shape and the task's description, and
+  were not captured live, because the sandbox refused the POST to the search endpoint. The fixtures are
+  hand-made in that shape. Run `/add-ats`'s live check on a real portal before trusting a field.**
+- **`robots.txt`**: `wd3.myworkdaysite.com/robots.txt` answers 422 with a JSON error, so the site domain
+  publishes none. On a tenant host (`nvidia.wd5.myworkdayjobs.com`, one tenant sampled) it names the
+  tenant's own site with `Allow`, and disallows other sites, `/talentcommunity/` and `/refreshFacet/`;
+  `/wday/` is not listed. A tenant may differ, so `/add-ats` Step 2.4 applies to a new tenant host.
+- Hosts: `<tenant>.wd<N>.myworkdayjobs.com` carries the tenant in its first label and the site as the first
+  path segment after an optional language (`en-US`). `wd<N>.myworkdaysite.com` carries
+  `/recruiting/<tenant>/<site>`. The API is on the same host, under `/wday/cxs/<tenant>/<site>`.
+- Facets: the search response's `facets` is a tree. The country facet's `facetParameter` holds "country"
+  (`locationCountry` is what a tenant is expected to use); it may sit at the top or under a group such as
+  `locationMainGroup`, so the reader searches every level. Its values are `{descriptor, id, count}`. The
+  reader applies the ids whose descriptor says Saudi Arabia (English, `KSA` or Arabic) as
+  `appliedFacets.<facet> = [ids]`. A career link's filters (`?<facet>=<id>`) are the same parameters, and a
+  value is kept only as 32 hex digits.
+- Paging: the first page states `total`; later pages are expected to state 0, so the reader keeps the first
+  page's total and steps `offset` by the number of postings each page held, to the total or an empty page.
+  `MAX_PAGES` (200 pages, 4,000 postings) caps a board. A pause of 250 ms goes before every request after
+  the first of a read.
+- A 404 on the first page is `board_not_found`. How a mistyped tenant or site answers (404 or 422) is not
+  measured; any other failure is `fetch_error`.
+
+Careers URLs `detect` accepts: `<tenant>.wd<N>.myworkdayjobs.com/[<lang>/]<site>[/job/...]` and
+`wd<N>.myworkdaysite.com/[<lang>/]recruiting/<tenant>/<site>[/job/...]`, with no port. A bare host, a host
+with no `wd<N>`, a language segment alone and a tenant host with no site are not detected. The board is
+`<host>/<tenant>/<site>` (`wd3.myworkdaysite.com/yokogawa/yokogawa-career-site`), followed by `?<facet>=<id>&...`
+for the link's filters. The ids `search` prints leave the filters out, and `detail` accepts only a board on a
+Workday host.
+
+Search response: `{ "total", "jobPostings": [...], "facets": [...] }`. Detail response:
+`{ "jobPostingInfo": {...}, "hiringOrganization": {...} }`.
+
+| Field | Used as |
+|-------|---------|
+| `externalPath` | the job's path; the part of its last segment after the last `_` is `job_id` (the requisition id, e.g. `R-100234`); a segment with no `_` is the id whole |
+| `title` | `title` |
+| `locationsText` | `location`; a role in several places shows only a count, "2 Locations" |
+| `postedOn` | `date`: "Posted Today", "Posted Yesterday", "Posted N Days Ago" and "Posted 30+ Days Ago" counted back from the day of the read (UTC); null for any other text |
+| `jobPostingInfo.startDate` (detail) | `date`, the real posting date |
+| `jobPostingInfo.location`, `additionalLocations` (detail) | `location`, joined with `; ` |
+| `jobPostingInfo.remoteType` (detail) | `remote` when it says remote; `(remote)` is added to the place |
+| `jobPostingInfo.timeType` (detail) | `employment_type` (`Full time` becomes `full_time`, `Part time` becomes `part_time`) |
+| `jobPostingInfo.jobDescription` (detail) | `description`, cleaned HTML |
+| `jobPostingInfo.externalUrl` (detail) | `url` when it is on the portal's own host |
+| `hiringOrganization.name` (detail) | `company` |
+
+`url` on a search result is built: `https://<host>/<site><externalPath>` on a tenant host and
+`https://<host>/recruiting/<tenant>/<site><externalPath>` on the site domain (inferred: the portal redirects
+the path without a language segment). The detail endpoint needs the `externalPath`, which carries a place the
+id does not: `detail` searches for the id (`searchText`), then reads the whole board if that finds nothing,
+before it calls the job's endpoint.
+
 ## Notes
 
 - Greenhouse, Workable and Pinpoint return the whole board in one request;
-  SmartRecruiters, SuccessFactors and Oracle page it. No server-side search, location or date parameter is in
+  SmartRecruiters, SuccessFactors, Oracle and Workday page it. No server-side search, location or date parameter is in
   use. All filtering is client-side.
 - 429 and 5xx are retried with exponential backoff and jitter, up to 6 times.

@@ -95,3 +95,27 @@ make no network calls and never regenerate the fixtures.
 `successfactors-nototal-page1.html`, `-page2.html` and `-page3.html` are the stc search pages above with the
 `of <b>5</b>` part of the results label removed, and a third page with no result rows. They stand for a site whose label
 the reader cannot read, served from `careers.nototal.example` in the tests.
+
+## Workday career sites (JSON, hand-made)
+
+Written by hand on 2026-12-04 in the shape of the public search and job responses (`jobPostings`,
+`total`, a `facets` tree with a country facet under a group, `jobPostingInfo`). They were not captured
+live: the sandbox refused a POST to the search endpoint. Every title, place, id and employer name is
+made up, including under the Yokogawa tenant name, which only gives the URLs a realistic shape. The ids
+in `facets` are invented 32-digit hex values. Replace these with captures once a live read is possible.
+
+The Yokogawa board has 5 jobs, 3 of them in Saudi Arabia (Riyadh, Al Khobar plus another place, Jubail).
+Its unfiltered read is 3 + 2 postings and the Saudi one 2 + 1. A later page states `total: 0`, as Workday
+is expected to.
+
+| File | Served for (`POST .../wday/cxs/<tenant>/<site>/jobs`, body `appliedFacets` / `offset` / `searchText`) | What it covers |
+|------|---------|------|
+| `workday-yokogawa-page1.json` | `{}` / 0 / `""`, and `{jobFamilyGroup}` / 0 | 3 of 5 jobs, total 5; facets with the country facet (Japan, Saudi Arabia, the Arabic Saudi Arabia value, Singapore) under `locationMainGroup` |
+| `workday-yokogawa-page2.json` | `{}` / 3 | the other 2 jobs (Tokyo, Jubail), `total: 0` |
+| `workday-yokogawa-saudi-page1.json` | the two Saudi ids / 0, and with `jobFamilyGroup` | 2 Saudi jobs, total 3; one of them lists "2 Locations" |
+| `workday-yokogawa-saudi-page2.json` | the Saudi ids / 2 | the third Saudi job, `total: 0` |
+| `workday-yokogawa-id-search.json`, `workday-yokogawa-id-search-none.json` | `searchText` `R-100234`, `R-999999` | the search `detail` makes for an id: one hit, none |
+| `workday-yokogawa-job.json` | `GET .../wday/cxs/yokogawa/yokogawa-career-site/job/Riyadh/Instrumentation-Engineer_R-100234` | a job's detail: two places, `startDate`, `timeType`, an `externalUrl`, and a hidden paragraph the reader must drop |
+| `workday-acme-page1.json` | tenant `acme`, no filter | 3 jobs (Dubai, Riyadh, Cairo) and a facet tree with no country facet |
+| `workday-acme-uae-page1.json` | tenant `acme`, a UAE country id | 1 job (Dubai) |
+| `workday-globex-page1.json` | tenant `globex`, no filter | 2 jobs (Tokyo, Singapore) and a country facet with no Saudi Arabia value |

@@ -28,8 +28,42 @@ export async function runCLI(args: string[], preload = NO_NETWORK, cwd?: string)
   return { stdout: stdout.trim(), stderr: stderr.trim(), exitCode };
 }
 
+/** The key of a POST in BOARD_FIXTURES and in the request log: the method, the URL and the exact JSON body. */
+export const post = (url: string, body: unknown) => `POST ${url} ${JSON.stringify(body)}`;
+
+const WD = (host: string, tenant: string, site: string) => `https://${host}/wday/cxs/${tenant}/${site}`;
+/** A Workday search request: the body the reader sends for one page. */
+export const workdaySearch = (host: string, tenant: string, site: string, appliedFacets: Record<string, string[]>, offset: number, searchText = "") =>
+  post(`${WD(host, tenant, site)}/jobs`, { appliedFacets, limit: 20, offset, searchText });
+
+// Ids Workday would give the Saudi Arabia (English and Arabic), Japan and UAE values of a country facet.
+export const WD_SA = "c1b6a6e0f4d34d3a9a1f0b7d2e5c8a41";
+export const WD_SA_AR = "d2c7b7f105e45e4baa2a1c8e3f6d9b52";
+export const WD_UAE = "e3d8c8a216f56f5cbb3b2d9f4a7eac63";
+export const WD_FAMILY = "f4e9d9b327a670adcc4c3eaa5b8fbd74";
+const YOKO = ["wd3.myworkdaysite.com", "yokogawa", "yokogawa-career-site"] as const;
+const SAUDI = { locationCountry: [WD_SA, WD_SA_AR] };
+
 /** The vendor endpoints the CLI may call in tests, each served from a saved response. */
 export const BOARD_FIXTURES: Record<string, string> = {
+  // Workday: a POST search per page. Yokogawa's board has 5 jobs, 3 of them in Saudi Arabia; the
+  // unfiltered read is 3 + 2 and the Saudi one 2 + 1 (the later page states no total, as Workday does).
+  [workdaySearch(...YOKO, {}, 0)]: "workday-yokogawa-page1.json",
+  [workdaySearch(...YOKO, {}, 3)]: "workday-yokogawa-page2.json",
+  [workdaySearch(...YOKO, SAUDI, 0)]: "workday-yokogawa-saudi-page1.json",
+  [workdaySearch(...YOKO, SAUDI, 2)]: "workday-yokogawa-saudi-page2.json",
+  // A portal link that already filters on another facet: read with it, then with Saudi Arabia added.
+  [workdaySearch(...YOKO, { jobFamilyGroup: [WD_FAMILY] }, 0)]: "workday-yokogawa-page1.json",
+  [workdaySearch(...YOKO, { jobFamilyGroup: [WD_FAMILY], ...SAUDI }, 0)]: "workday-yokogawa-saudi-page1.json",
+  [workdaySearch(...YOKO, { jobFamilyGroup: [WD_FAMILY], ...SAUDI }, 2)]: "workday-yokogawa-saudi-page2.json",
+  // The id search `detail` makes first, and the job's own endpoint.
+  [workdaySearch(...YOKO, {}, 0, "R-100234")]: "workday-yokogawa-id-search.json",
+  [workdaySearch(...YOKO, {}, 0, "R-999999")]: "workday-yokogawa-id-search-none.json",
+  [`${WD(...YOKO)}/job/Riyadh/Instrumentation-Engineer_R-100234`]: "workday-yokogawa-job.json",
+  // A portal with no country facet, one already filtered to the UAE, and one with no Saudi value.
+  [workdaySearch("acme.wd3.myworkdayjobs.com", "acme", "careers", {}, 0)]: "workday-acme-page1.json",
+  [workdaySearch("acme.wd3.myworkdayjobs.com", "acme", "careers", { locationCountry: [WD_UAE] }, 0)]: "workday-acme-uae-page1.json",
+  [workdaySearch("globex.wd1.myworkdayjobs.com", "globex", "External", {}, 0)]: "workday-globex-page1.json",
   "https://boards-api.greenhouse.io/v1/boards/tamara/jobs?content=true": "greenhouse-tamara-jobs.json",
   "https://boards-api.greenhouse.io/v1/boards/tamara/jobs/5047640101": "greenhouse-tamara-job.json",
   "https://apply.workable.com/api/v1/widget/accounts/foodics?details=true": "workable-foodics.json",
@@ -66,16 +100,20 @@ export async function runWithBoards(
 ): Promise<{ result: CLIResult; requests: string[] }> {
   const requests: string[] = [];
   const allowed = [...Object.keys(BOARD_FIXTURES), ...Object.keys(status)];
+  // A key is a URL, or `POST <url> <json body>`; several POST keys may share one URL.
+  const urlOf = (key: string) => (key.startsWith("POST ") ? key.slice(5, key.indexOf(" ", 5)) : key);
   // The vendor host leads the loopback path, so two boards that serve the same path stay apart.
   const localPath = (url: string) => "/" + new URL(url).host + new URL(url).pathname + new URL(url).search;
-  const byLocalPath = new Map(allowed.map((url) => [localPath(url), url]));
+  const byLocalPath = new Map(allowed.map((key) => [localPath(urlOf(key)), urlOf(key)]));
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch(request) {
+    async fetch(request) {
       const { pathname, search } = new URL(request.url);
-      const original = byLocalPath.get(pathname + search);
-      if (!original) return new Response("unexpected", { status: 500 });
+      const url = byLocalPath.get(pathname + search);
+      if (!url) return new Response("unexpected", { status: 500 });
+      const original = request.method === "POST" ? post(url, JSON.parse(await request.text())) : url;
+      if (!allowed.includes(original)) return new Response("unexpected", { status: 500 });
       requests.push(original);
       if (status[original]) return new Response("{}", { status: status[original] });
       return new Response(Bun.file(join(FIXTURES, BOARD_FIXTURES[original])), {
@@ -90,7 +128,8 @@ export async function runWithBoards(
     const allowed = new Set(${JSON.stringify(allowed)});
     globalThis.fetch = (input, init) => {
       const url = input instanceof Request ? input.url : String(input);
-      if (!allowed.has(url)) throw new Error("Unexpected request in test: " + url);
+      const key = init?.method === "POST" ? "POST " + url + " " + init.body : url;
+      if (!allowed.has(key)) throw new Error("Unexpected request in test: " + key);
       const u = new URL(url);
       return originalFetch(${JSON.stringify(server.url.origin)} + "/" + u.host + u.pathname + u.search, init);
     };

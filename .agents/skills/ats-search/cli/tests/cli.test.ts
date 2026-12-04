@@ -2,12 +2,13 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseJSON, runCLI, runWithBoards } from "./helpers";
+import { WD_FAMILY, WD_SA, WD_SA_AR, WD_UAE, parseJSON, runCLI, runWithBoards, workdaySearch } from "./helpers";
 
 const EXAMPLE = join(import.meta.dir, "../followed_companies.example.json");
 const TAMARA = "https://job-boards.eu.greenhouse.io/tamara";
 const FOODICS = "https://apply.workable.com/foodics/";
-const WORKDAY = "https://acme.wd3.myworkdayjobs.com/careers";
+// A vendor with no reader yet.
+const ICIMS = "https://careers-acme.icims.com/jobs";
 const DELIVERY_HERO = "https://jobs.smartrecruiters.com/DeliveryHero";
 const TABBY = "https://tabby.pinpointhq.com/";
 
@@ -104,9 +105,9 @@ describe("search end to end over saved board responses", () => {
   });
 
   test("a company no reader detects is reported as no_reader, not dropped", async () => {
-    const { result, requests } = await runWithBoards(["search", "--company", WORKDAY, "--company", FOODICS]);
+    const { result, requests } = await runWithBoards(["search", "--company", ICIMS, "--company", FOODICS]);
     const out = parseJSON<Output>(result);
-    expect(out.meta.companies[0]).toEqual({ company: WORKDAY, status: "no_reader" });
+    expect(out.meta.companies[0]).toEqual({ company: ICIMS, status: "no_reader" });
     expect(out.meta.companies[1]).toMatchObject({ vendor: "workable", status: "ok" });
     expect(requests).toEqual(["https://apply.workable.com/api/v1/widget/accounts/foodics?details=true"]);
   });
@@ -126,10 +127,10 @@ describe("search end to end over saved board responses", () => {
   });
 
   test("table output lists postings and flags problem companies", async () => {
-    const { result } = await runWithBoards(["search", "--company", TAMARA, "--company", WORKDAY, "--format", "table"]);
+    const { result } = await runWithBoards(["search", "--company", TAMARA, "--company", ICIMS, "--format", "table"]);
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("Collections Team Lead");
-    expect(result.stdout).toContain(`! ${WORKDAY}: no_reader`);
+    expect(result.stdout).toContain(`! ${ICIMS}: no_reader`);
   });
 
   test("the default companies file is read from the current directory", async () => {
@@ -338,6 +339,117 @@ describe("Oracle Recruiting Cloud sites end to end", () => {
     expect(unknown.result.exitCode).toBe(1);
     expect(errorOf(unknown.result.stderr).code).toBe("NOT_FOUND");
     for (const id of ["oracle:careers.mobily.com.sa/../x:1", "oracle:careers.mobily.com.sa/opportunities:1"]) {
+      expect(errorOf((await runCLI(["detail", id])).stderr).code).toBe("BAD_ID");
+    }
+  });
+});
+
+describe("Workday career sites end to end", () => {
+  const HOST = "wd3.myworkdaysite.com";
+  const YOKOGAWA = `https://${HOST}/recruiting/yokogawa/yokogawa-career-site`;
+  const YOKOGAWA_BOARD = `${HOST}/yokogawa/yokogawa-career-site`;
+  const SAUDI = { locationCountry: [WD_SA, WD_SA_AR] };
+  const yoko = (facets: Record<string, string[]>, offset: number) => workdaySearch(HOST, "yokogawa", "yokogawa-career-site", facets, offset);
+  const acme = (facets: Record<string, string[]>) => workdaySearch("acme.wd3.myworkdayjobs.com", "acme", "careers", facets, 0);
+  type Row = Output["results"][number];
+
+  const utcDay = (daysAgo: number, from = new Date()) => new Date(from.getTime() - daysAgo * 86400000).toISOString().slice(0, 10);
+  /** The date a relative `postedOn` resolves to, allowing for the run crossing UTC midnight. */
+  const expectDate = (actual: string, daysAgo: number, before: Date) => expect([utcDay(daysAgo, before), utcDay(daysAgo)]).toContain(actual);
+
+  test("a site-domain portal is read for its Saudi Arabia value, page by page, and the app's whole-board arguments keep the rest of the Saudi list", async () => {
+    const before = new Date();
+    const { result, requests } = await runWithBoards(["search", "--company", YOKOGAWA, "-q", "", "--location", "any", "--with-description"]);
+    const out = parseJSON<Output & { results: (Row & { description: string | null })[] }>(result);
+    // The first page is read unfiltered for its facets, then the Saudi Arabia ids (English and Arabic) are applied.
+    expect(requests).toEqual([yoko({}, 0), yoko(SAUDI, 0), yoko(SAUDI, 2)]);
+    expect(out.meta.companies).toEqual([{ company: YOKOGAWA, vendor: "workday", board: YOKOGAWA_BOARD, status: "ok", count: 3 }] as never);
+    const byId = new Map(out.results.map((r) => [r.job_id, r]));
+    expect([...byId.keys()].sort()).toEqual(["R-100045", "R-100198", "R-100234"]);
+    expect(byId.get("R-100234")).toMatchObject({
+      id: `workday:${YOKOGAWA_BOARD}:R-100234`,
+      title: "Instrumentation Engineer",
+      location: "Riyadh, Saudi Arabia",
+      url: `${YOKOGAWA}/job/Riyadh/Instrumentation-Engineer_R-100234`,
+      vendor: "workday",
+      description: null,
+    });
+    expectDate(byId.get("R-100234")!.date, 0, before);
+    expectDate(byId.get("R-100045")!.date, 3, before);
+    expectDate(byId.get("R-100198")!.date, 30, before);
+  });
+
+  test("a portal link that filters on another facet keeps it and adds Saudi Arabia, and tracking parameters are not filters", async () => {
+    const link = `${YOKOGAWA}?jobFamilyGroup=${WD_FAMILY}&utm_source=newsletter&source=LinkedIn`;
+    const { result, requests } = await runWithBoards(["search", "--company", link, "--location", "any"]);
+    const family = { jobFamilyGroup: [WD_FAMILY] };
+    expect(requests).toEqual([yoko(family, 0), yoko({ ...family, ...SAUDI }, 0), yoko({ ...family, ...SAUDI }, 2)]);
+    expect(parseJSON<Output>(result).meta.companies[0]).toMatchObject({ board: `${YOKOGAWA_BOARD}?jobFamilyGroup=${WD_FAMILY}`, status: "ok", count: 3 });
+  });
+
+  test("a jobs-domain portal link that already picks a country is read with it and nothing is added", async () => {
+    const link = `https://acme.wd3.myworkdayjobs.com/en-US/careers?locationCountry=${WD_UAE}`;
+    const { result, requests } = await runWithBoards(["search", "--company", link, "--location", "any"]);
+    expect(requests).toEqual([acme({ locationCountry: [WD_UAE] })]);
+    const out = parseJSON<Output>(result);
+    expect(out.meta.companies[0]).toMatchObject({ board: `acme.wd3.myworkdayjobs.com/acme/careers?locationCountry=${WD_UAE}`, status: "ok", count: 1 });
+    expect(out.results.map((r) => [r.id, r.location, r.url])).toEqual([
+      ["workday:acme.wd3.myworkdayjobs.com/acme/careers:JR-2001", "Dubai, United Arab Emirates", "https://acme.wd3.myworkdayjobs.com/careers/job/Dubai/Data-Analyst_JR-2001"],
+    ]);
+  });
+
+  test("a portal with no country facet is read whole, and the CLI's default place filter keeps the Saudi job", async () => {
+    const link = "https://acme.wd3.myworkdayjobs.com/careers";
+    const all = await runWithBoards(["search", "--company", link, "--location", "any"]);
+    expect(all.requests).toEqual([acme({})]);
+    expect(parseJSON<Output>(all.result).results.map((r) => r.job_id).sort()).toEqual(["JR-2001", "JR-2002", "JR-2003"]);
+    const saudi = await runWithBoards(["search", "--company", link]);
+    expect(parseJSON<Output>(saudi.result).results.map((r) => r.job_id)).toEqual(["JR-2002"]);
+  });
+
+  test("a portal whose country facet has no Saudi value reads as an empty board after one request", async () => {
+    const { result, requests } = await runWithBoards(["search", "--company", "https://globex.wd1.myworkdayjobs.com/External", "--location", "any"]);
+    expect(requests).toEqual([workdaySearch("globex.wd1.myworkdayjobs.com", "globex", "External", {}, 0)]);
+    expect(parseJSON<Output>(result).meta.companies[0]).toMatchObject({ vendor: "workday", status: "ok", count: 0 });
+  });
+
+  test("a 404 on the first page is board_not_found", async () => {
+    const gone = workdaySearch(HOST, "gone", "site", {}, 0);
+    const { result } = await runWithBoards(["search", "--company", `https://${HOST}/recruiting/gone/site`], { status: { [gone]: 404 } });
+    expect(parseJSON<Output>(result).meta.companies[0]).toMatchObject({ vendor: "workday", status: "board_not_found" });
+  });
+
+  test("detail finds the job's path by searching for its id, then reads the job endpoint", async () => {
+    const { result, requests } = await runWithBoards(["detail", `workday:${YOKOGAWA_BOARD}:R-100234`, "--format", "plain"]);
+    expect(result.exitCode).toBe(0);
+    expect(requests).toEqual([
+      workdaySearch(HOST, "yokogawa", "yokogawa-career-site", {}, 0, "R-100234"),
+      `https://${HOST}/wday/cxs/yokogawa/yokogawa-career-site/job/Riyadh/Instrumentation-Engineer_R-100234`,
+    ]);
+    expect(result.stdout).toStartWith("Instrumentation Engineer\nSample Employer in Riyadh, Saudi Arabia; Jubail, Saudi Arabia, posted 2026-12-04\nEmployment: full_time\n\nAbout the role\n");
+    expect(result.stdout).toContain("Calibrate field devices");
+    expect(result.stdout).not.toContain("Hidden line");
+    expect(result.stdout).toContain(`URL: ${YOKOGAWA}/job/Riyadh/Instrumentation-Engineer_R-100234`);
+  });
+
+  test("an id the board does not hold is NOT_FOUND, after the id search and a read of the whole board", async () => {
+    const { result, requests } = await runWithBoards(["detail", `workday:${YOKOGAWA_BOARD}:R-999999`]);
+    expect(requests).toEqual([
+      workdaySearch(HOST, "yokogawa", "yokogawa-career-site", {}, 0, "R-999999"),
+      yoko({}, 0),
+      yoko({}, 3),
+    ]);
+    expect(result.exitCode).toBe(1);
+    expect(errorOf(result.stderr).code).toBe("NOT_FOUND");
+  });
+
+  test("a detail id whose board is not a Workday host is BAD_ID, so an id cannot aim the CLI elsewhere", async () => {
+    for (const id of [
+      "workday:evil.example/yokogawa/site:R-1",
+      `workday:${HOST}/../x/y:R-1`,
+      `workday:${HOST}/yokogawa:R-1`,
+      `workday:${YOKOGAWA_BOARD}?locationCountry=${WD_SA}:R-1`,
+    ]) {
       expect(errorOf((await runCLI(["detail", id])).stderr).code).toBe("BAD_ID");
     }
   });

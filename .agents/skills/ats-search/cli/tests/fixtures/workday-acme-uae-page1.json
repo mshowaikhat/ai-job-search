@@ -1,0 +1,28 @@
+{
+  "total": 1,
+  "jobPostings": [
+    {
+      "title": "Data Analyst",
+      "externalPath": "/job/Dubai/Data-Analyst_JR-2001",
+      "locationsText": "Dubai, United Arab Emirates",
+      "postedOn": "Posted 2 Days Ago",
+      "bulletFields": [
+        "JR-2001"
+      ]
+    }
+  ],
+  "facets": [
+    {
+      "facetParameter": "locationCountry",
+      "descriptor": "Country",
+      "values": [
+        {
+          "descriptor": "United Arab Emirates",
+          "id": "e3d8c8a216f56f5cbb3b2d9f4a7eac63",
+          "count": 1
+        }
+      ]
+    }
+  ],
+  "userAuthenticated": false
+}
