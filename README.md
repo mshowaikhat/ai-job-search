@@ -209,7 +209,7 @@ The numbered files and `search-queries.md` live under `.claude/skills/`, and eac
 
 This edition ships two portal readers under `.agents/skills/`. Each is a command line tool that the app and `/scrape` run.
 
-- **`ats-search`** reads the careers pages of the companies you follow, straight from their applicant tracking system (Greenhouse, Workable, SmartRecruiters, Pinpoint, SuccessFactors, Oracle and others). It was written for this edition. A plain fetch comes first, and a headless browser is used when a site needs one.
+- **`ats-search`** reads the careers pages of the companies you follow, straight from their applicant tracking system (Greenhouse, Workable, SmartRecruiters, Pinpoint, SuccessFactors, Oracle, Workday and others). It was written for this edition. A plain fetch comes first, and a headless browser is used when a site needs one.
 - **`linkedin-search`** reads LinkedIn's public job listings. It is off until you turn it on. See below.
 
 A company site whose `robots.txt` asks apps to stay out of its job pages is not read unless you allow it. You can allow one company (Read anyway, on its row in Companies) or all of them (Settings, Pages closed to apps). The app then reads the page through a hidden browser, and the site may block your connection for a while. A page that asks for a human check is still left to you.

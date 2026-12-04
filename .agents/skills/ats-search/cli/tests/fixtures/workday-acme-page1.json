@@ -1,0 +1,46 @@
+{
+  "total": 3,
+  "jobPostings": [
+    {
+      "title": "Data Analyst",
+      "externalPath": "/job/Dubai/Data-Analyst_JR-2001",
+      "locationsText": "Dubai, United Arab Emirates",
+      "postedOn": "Posted 2 Days Ago",
+      "bulletFields": [
+        "JR-2001"
+      ]
+    },
+    {
+      "title": "Account Executive",
+      "externalPath": "/job/Riyadh/Account-Executive_JR-2002",
+      "locationsText": "Riyadh, Saudi Arabia",
+      "postedOn": "Posted Today",
+      "bulletFields": [
+        "JR-2002"
+      ]
+    },
+    {
+      "title": "Office Assistant",
+      "externalPath": "/job/Cairo/Office-Assistant_JR-2003",
+      "locationsText": "Cairo, Egypt",
+      "postedOn": "Posted 4 Weeks Ago",
+      "bulletFields": [
+        "JR-2003"
+      ]
+    }
+  ],
+  "facets": [
+    {
+      "facetParameter": "jobFamilyGroup",
+      "descriptor": "Job Family Group",
+      "values": [
+        {
+          "descriptor": "Finance",
+          "id": "f4e9d9b327a670adcc4c3eaa5b8fbd74",
+          "count": 2
+        }
+      ]
+    }
+  ],
+  "userAuthenticated": false
+}
