@@ -27,8 +27,6 @@ const NO_READER: readonly { vendor: string; host: RegExp }[] = [
   { vendor: "brassring", host: /(?:^|\.)brassring\.com$/ },
   // SuccessFactors' own hosts; robots.txt disallows them, so the reader skips them.
   { vendor: "successfactors", host: /^career[\w-]*\.(?:successfactors\.(?:com|eu)|sapsf\.(?:com|eu|cn)|hr\.cloud\.sap)$/ },
-  // myworkdaysite.com hosts the portals of companies with no tenant host of their own (wd3.myworkdaysite.com/recruiting/<company>/<site>).
-  { vendor: "workday", host: /\.myworkday(?:jobs|site)\.com$/ },
   { vendor: "taleo", host: /\.taleo\.net$/ },
   { vendor: "eightfold", host: /\.eightfold\.ai$/ },
   { vendor: "talentera", host: /(?:^|\.)talentera\.com$/ },
@@ -46,6 +44,9 @@ const ATS_HOSTS = [
   /\.oraclecloud\.com$/,
   /(?:^|\.)lever\.co$/,
   /(?:^|\.)ashbyhq\.com$/,
+  // Workday has a reader (ats-search): tenant hosts, and myworkdaysite.com, which hosts the portals of companies with no
+  // tenant host of their own (wd3.myworkdaysite.com/recruiting/<company>/<site>).
+  /\.myworkday(?:jobs|site)\.com$/,
 ];
 
 export const isAtsHost = (host: string): boolean => ATS_HOSTS.some((re) => re.test(host.toLowerCase()));

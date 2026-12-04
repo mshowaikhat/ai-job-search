@@ -198,7 +198,7 @@ describe("a regional careers page and the portal behind its \"View Job Listings\
 
   test("Yokogawa: the regional page's button leads to the Workday portal, which is followed, not the aggregator", async () => {
     const { d, web } = await find("Yokogawa", SITE, ["https://careercorner.ai/companies/yokogawa", MEA]);
-    expect(d.method).toEqual({ kind: "list", url: WORKDAY, vendor: "workday" });
+    expect(d.method).toEqual({ kind: "reader", url: WORKDAY, vendor: "workday", board: "wd3.myworkdaysite.com/yokogawa/yokogawa-career-site?locationCountry=50423b5190ad49bb89e94cd58dfaad69" });
     expect(nameDoubt(d.trail)).toBeNull();
     expect(web.fetched).toEqual([MEA]);
     const out = answerOf(["Yokogawa"], [await findCompany("Yokogawa", [], async () => d)]);
@@ -211,7 +211,7 @@ describe("a regional careers page and the portal behind its \"View Job Listings\
     expect(urls[0]).toBe(MEA);
     expect(urls.indexOf("https://www.yokogawa.com/sa-es/about/careers/")).toBeGreaterThan(0);
     const { d } = await find("Yokogawa", SITE, [GLOBAL]);
-    expect(d.method).toMatchObject({ kind: "list", url: WORKDAY });
+    expect(d.method).toMatchObject({ kind: "reader", url: WORKDAY, vendor: "workday" });
   });
 
   test("a registration link is not preferred over the one that lists the jobs", () => {

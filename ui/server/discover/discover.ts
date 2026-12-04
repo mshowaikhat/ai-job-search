@@ -310,7 +310,8 @@ function judge(name: string, seed: string, found: string, method: Method, trail:
 
 // A board that states the company's website says so next to the link, so a person can tell whose board it is.
 async function withSite(d: Discovery, runner: Runner): Promise<Discovery> {
-  if (d.method.kind !== "reader" || !isAtsHost(new URL(d.method.url).hostname)) return d;
+  // Workday portals are rendered by script, so the page itself states no website: no request is spent on it.
+  if (d.method.kind !== "reader" || d.method.vendor === "workday" || !isAtsHost(new URL(d.method.url).hostname)) return d;
   const url = d.method.url;
   try {
     if ((await checkRobots(url, runner)).kind !== "allowed") return d;
