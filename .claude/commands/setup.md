@@ -909,6 +909,8 @@ It prints whether LaTeX is here (`lualatex` makes the CV, `xelatex` the cover le
 Then tell the user, in their language. Lead with the app and what to do next, keep it this short, and use the app's own names for its screens and buttons (see "How to ask"):
 
 > **AI Job Search is set up and open in your browser.**
+> [Open it again from the AI Job Search shortcut on your desktop. / To open it again, ask me (or any agent in this folder) to open AI Job Search.]
+> For changes (companies, preferences, updates) or help with an application, come back here: I can do more than the page.
 >
 > **Start here:** press **Find new jobs** at the top of the Inbox. It looks at the [N] companies you follow [and LinkedIn] and lists the jobs that fit you. [Each time, up to [n] new jobs are scored for you. / Jobs are scored when you press Score in the Inbox. / Nothing is scored until you choose an AI in Settings.]
 >
@@ -916,13 +918,16 @@ Then tell the user, in their language. Lead with the app and what to do next, ke
 >
 > **To change something:** the roles, places, pay and words to leave out are on the app's **Preferences** screen; the schedule, LinkedIn, **Pages closed to apps** and scoring are in **Settings**; companies are on **Companies**. You can also tell me, or run `/setup --section <name>` (for example `--section companies`).
 >
-> **To open the app again:** [use the AI Job Search shortcut on your desktop. / ask me to open AI Job Search.] While it runs, a small "AI Job Search is running" window sits on your taskbar; closing it stops the app.
->
 > **Files I wrote**, all in the private `profile/` folder: your profile (`CLAUDE.md`, `01-candidate-profile.md`, `02-behavioral-profile.md`, `04-job-evaluation.md`, `05-cv-templates.md`, `06-cover-letter-templates.md`, `07-interview-prep.md`), your CV template (`cv/main_example.tex`), the searches `/scrape` runs (`search-queries.md`), and the app's `preferences.json` and `followed_companies.json`. (`03-writing-style.md` is in that list only if Path A added patterns to it.)
 >
 > **Privacy note:** your personal data stays on this computer in `profile/`. The tracked files stay templates, and a check stops git from committing your data. To check for a new version, use **Check for updates** in Settings. Your AI agent does the update.
 >
 > **Next:** send me a job link with `/apply` for a tailored CV and cover letter. [`/apply` makes PDFs with LaTeX, and it is here. / `/apply` makes PDFs with LaTeX, and it is not installed yet: the missing part is [lualatex for the CV / xelatex for the cover letter]. Install TinyTeX (https://yihui.org/tinytex/) or Basic MiKTeX (https://miktex.org/download), then restart this chat.]
+
+The two lines under the first sentence are the whole answer to "how do I come back", so add nothing to them. Pick the first by the user's `shortcut` answer in this run (Settings holds it if they changed it later): `true` gets the shortcut line, `false` gets the "ask me" line. In Arabic they read:
+
+> افتحه مجددًا من اختصار AI Job Search على سطح المكتب. / لفتحه مجددًا، اطلب مني (أو من أي وكيل في هذا المجلد) فتح AI Job Search.
+> للتغييرات (الشركات، التفضيلات، التحديثات) أو للمساعدة في تقديم طلب، عد إلى هنا: يمكنني فعل أكثر مما تفعله الصفحة.
 
 In Arabic the screens are الوارد، المتابعة، الشركات، التفضيلات، الإعدادات, the button is «ابحث عن وظائف جديدة», the update-check button is «تحقق من التحديثات» and the switch for pages that ask apps to stay out is «صفحات مغلقة أمام التطبيقات».
 
