@@ -27,7 +27,8 @@ const NO_READER: readonly { vendor: string; host: RegExp }[] = [
   { vendor: "brassring", host: /(?:^|\.)brassring\.com$/ },
   // SuccessFactors' own hosts; robots.txt disallows them, so the reader skips them.
   { vendor: "successfactors", host: /^career[\w-]*\.(?:successfactors\.(?:com|eu)|sapsf\.(?:com|eu|cn)|hr\.cloud\.sap)$/ },
-  { vendor: "workday", host: /\.myworkdayjobs\.com$/ },
+  // myworkdaysite.com hosts the portals of companies with no tenant host of their own (wd3.myworkdaysite.com/recruiting/<company>/<site>).
+  { vendor: "workday", host: /\.myworkday(?:jobs|site)\.com$/ },
   { vendor: "taleo", host: /\.taleo\.net$/ },
   { vendor: "eightfold", host: /\.eightfold\.ai$/ },
   { vendor: "talentera", host: /(?:^|\.)talentera\.com$/ },
@@ -99,6 +100,13 @@ export function nameFromLink(url: string, method: Method): string {
     ? labels.length > 2 && !GENERIC.test(labels[0]!) ? labels[0]! : u.pathname.split("/").find(Boolean) ?? ""
     : labels.find((l) => !GENERIC.test(l)) ?? "";
   return SLUG.test(own) ? asWords(own) : u.hostname;
+}
+
+// The company website a board's page states for its company, as a host ("fathomhealth.com"): Ashby embeds it as
+// `publicWebsite` in the page's data. Null when the page states none.
+export function statedWebsite(html: string): string | null {
+  const url = /publicWebsite\\?"\s*:\s*\\?"(https?:[^"\\]+)/.exec(html)?.[1];
+  return url && URL.canParse(url) ? new URL(url).hostname.replace(/^www\./, "") : null;
 }
 
 // A SuccessFactors career site names its tenant in every page's `j2w.init`

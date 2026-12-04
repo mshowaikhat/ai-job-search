@@ -14,7 +14,9 @@
 //                opens it with `--open-captcha <url>`, passes it, and the company is searched again with `--visible`.
 //   notFollowed  not found, with the reason.
 // A search's trail is cut to the steps that matter (the doubt, the search, the page found); --full-trail keeps all of it.
-// --sector lists the seed companies in that sector (for turning "banks in general" into names the user confirms).
+// --sector lists the seed companies in that sector, and companies of it that are known by name only, whose careers page is
+// searched for (for turning "banks in general" into names the user confirms). `dtv` is the Dhahran Techno Valley.
+// A company found with an ATS board that states its website has `site` beside its link, so the user can tell whose board it is.
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { loadCompanies, SECTORS, type Company } from "../server/companies.ts";
@@ -25,6 +27,15 @@ import { loadPreferences } from "../server/prefs.ts";
 import { BROWSER_PROFILE, discoverCompany } from "../server/run.ts";
 import { nameKey } from "../server/text.ts";
 import { workspace } from "../server/workspace.ts";
+
+// Companies by sector that the seed has no careers link for. Only names, so each is searched for like any other name the user
+// gives. `dtv` is a grouping of companies with a centre in the Dhahran Techno Valley, which is not a sector of the seed.
+export const NAME_ONLY: Record<string, string[]> = {
+  banking: ["STC Bank", "Vision Bank"],
+  telecom: ["stc solutions", "stc Channels", "Sirar by stc", "center3", "Tawal"],
+  dtv: ["Dhahran Techno Valley Company", "Saudi Aramco", "SLB", "Baker Hughes", "Halliburton"],
+};
+export const SETUP_SECTORS: readonly string[] = [...SECTORS, "dtv"];
 
 // `named` is the name the user typed, kept when the lists know the company by another name. `found` is what discovery
 // found for a company it searched for: setup_apply.ts stores it as the app's own follow does, so a doubt about whose
@@ -59,8 +70,9 @@ export async function findCompany(name: string, lists: Lists, search: (name: str
     const captcha = captchaOf(d);
     if (captcha) return { name, captcha, reason: "its careers page is behind a captcha", ...(doubt && { doubt }) };
     if (d.method.kind === "none") return { name, reason: nextStep(name, d) };
-    if (doubt) return { name, careersUrl: d.method.url, how: `found by searching, not sure it is ${name}: the site calls itself ${doubt.join(", ")}`, found: d, doubt };
-    return { name, careersUrl: d.method.url, how: "found by searching", found: d };
+    const stated = d.site ? `; the board states its website: ${d.site}` : "";
+    if (doubt) return { name, careersUrl: d.method.url, how: `found by searching, not sure it is ${name}: the site calls itself ${doubt.join(", ")}${stated}`, found: d, doubt };
+    return { name, careersUrl: d.method.url, how: `found by searching${stated}`, found: d };
   } catch (err) {
     return { name, reason: `the search failed (${(err as Error).message})` };
   }
@@ -81,7 +93,9 @@ export function compactTrail(d: Discovery): Discovery {
 
 export function answerOf(named: string[], results: Found[], fullTrail = false) {
   const shown = (d: Discovery) => (fullTrail ? d : compactTrail(d));
-  const base = (r: Found & { careersUrl: string; how: string }) => ({ name: r.name, careersUrl: r.careersUrl, how: r.how, ...(r.named && { named: r.named }) });
+  const base = (r: Extract<Found, { careersUrl: string }>) => ({
+    name: r.name, careersUrl: r.careersUrl, how: r.how, ...(r.found?.site && { site: r.found.site }), ...(r.named && { named: r.named }),
+  });
   return {
     named,
     follow: results.flatMap((r) => ("careersUrl" in r && !("doubt" in r) ? [{ ...base(r), ...(r.found && { found: shown(r.found) }) }] : [])),
@@ -132,12 +146,14 @@ async function main(): Promise<void> {
   ];
 
   if (values.sector) {
-    if (!(SECTORS as readonly string[]).includes(values.sector)) {
-      console.error(`--sector must be one of ${SECTORS.join(", ")}`);
+    if (!SETUP_SECTORS.includes(values.sector)) {
+      console.error(`--sector must be one of ${SETUP_SECTORS.join(", ")}`);
       process.exit(1);
     }
     const inSector = lists[1]!.companies.filter((c) => c.sector === values.sector).map((c) => c.name);
     console.log(inSector.length ? `Known ${values.sector} companies: ${inSector.join(", ")}` : `No known ${values.sector} companies.`);
+    const byName = NAME_ONLY[values.sector] ?? [];
+    if (byName.length) console.log(`Also in ${values.sector}, by name (their careers page is found like any name you give): ${byName.join(", ")}`);
     if (!positionals.length) return;
   }
   if (!positionals.length) {

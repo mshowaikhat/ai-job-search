@@ -22,7 +22,7 @@
   { "name": "Saudi Central Bank", "aliases": ["SAMA", "Saudi Arabian Monetary Authority", "البنك المركزي السعودي"], "careers_url": "https://careers.sama.gov.sa/?company=saudiara03" },
   { "name": "Mobily", "aliases": ["Etihad Etisalat", "موبايلي"], "careers_url": "https://careers.mobily.com.sa/en/sites/opportunities/jobs?sortBy=POSTING_DATES_DESC", "sector": "telecom", "city": "riyadh" },
   { "name": "Zain KSA", "aliases": ["Zain Saudi Arabia", "زين السعودية"], "careers_url": "https://krb-sjobs.brassring.com/TGnewUI/Search/Home/Home?partnerid=30195&siteid=5160", "sector": "telecom", "city": "riyadh" },
-  { "name": "Solutions by stc", "aliases": ["سلوشنز"], "careers_url": "https://career23.sapsf.com/career?company=stcsstcsol" },
+  { "name": "Solutions by stc", "aliases": ["stc solutions", "سلوشنز"], "careers_url": "https://career23.sapsf.com/career?company=stcsstcsol" },
   { "name": "Saudi Electricity Company", "aliases": ["Saudi Energy", "الشركة السعودية للكهرباء"], "careers_url": "https://jobs.se.com.sa/?company=1210296P" },
   { "name": "National Water Company", "aliases": ["NWC", "الشركة الوطنية للمياه"], "careers_url": "https://fa-esst-saasfaprod1.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1" },
   { "name": "Marafiq", "aliases": ["مرافق"], "careers_url": "https://career.marafiq.com.sa/?company=marafiqpow" },

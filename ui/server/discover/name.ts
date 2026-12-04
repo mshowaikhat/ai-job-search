@@ -2,6 +2,7 @@
 // that matches nothing still returns pages, and one of them may hold a job list, so discovery compares the name with
 // what the site says about itself: its address, its pages' titles and site names, and the organisation a job board
 // names. No AI.
+import { visibleText } from "../fetch/detect.ts";
 import { normalize, tokens } from "../text.ts";
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'", ndash: "–", mdash: "—" };
@@ -41,7 +42,14 @@ const NO_EVIDENCE = new Set([
 const compact = (text: string) => normalize(text).replace(/[^\p{L}\p{N}]/gu, "");
 const hasLatin = (text: string) => /[a-z]/i.test(text);
 
-// The names a page gives itself: its title, its site name, and the organisation its structured data names.
+// Who the page's footer says it is ("© 2026 solutions by stc"), for a site whose title never names the company.
+function copyrightHolder(html: string): string | undefined {
+  const line = /©\s*(?:\d{4}\s*(?:[-–]\s*\d{4}\s*)?)?([^.|©<]{2,60})/.exec(visibleText(html))?.[1];
+  return line?.replace(/\s+(?:all rights|privacy|terms|cookie).*$/i, "").trim();
+}
+
+// The names a page gives itself: its title, its site name, the organisation its structured data names, and its
+// copyright holder.
 export function pageNames(html: string): string[] {
   const found = [
     /<title[^>]*>([\s\S]*?)<\/title\s*>/i.exec(html)?.[1],
@@ -50,6 +58,7 @@ export function pageNames(html: string): string[] {
     /<meta[^>]+name\s*=\s*["']application-name["'][^>]*content\s*=\s*["']([^"']+)["']/i.exec(html)?.[1],
     /"@type"\s*:\s*"Organization"[^{}]*?"name"\s*:\s*"([^"]{1,120})"/.exec(html)?.[1],
     /"name"\s*:\s*"([^"]{1,120})"[^{}]*?"@type"\s*:\s*"Organization"/.exec(html)?.[1],
+    copyrightHolder(html),
   ];
   return unique(found.map((n) => (n ? decodeHtml(n).replace(/\s+/g, " ").trim().slice(0, 120) : "")));
 }
@@ -80,9 +89,11 @@ export function nameVerdict(name: string, seen: { names: readonly string[]; labe
   const labels = seen.labels.map(compact).filter(Boolean);
 
   // The name's words in order in what a page calls itself, or the whole name as an address.
+  // "solutions by stc" is "stc solutions": a name of several words may also be said the other way round with "by".
+  const forms = [words, ...words.slice(1).map((_, k) => [...words.slice(k + 1), "by", ...words.slice(0, k + 1)])];
   const phrase = (text: string) => {
     const hay = tokens(text);
-    return hay.some((_, i) => words.every((w, j) => hay[i + j] === w));
+    return forms.some((f) => hay.some((_, i) => f.every((w, j) => hay[i + j] === w)));
   };
   if (seen.names.some(phrase)) return "yes";
   // An address is the name itself, or the name with a word that names no company ("acmesamplecareers").
@@ -112,4 +123,51 @@ export function nameVerdict(name: string, seen: { names: readonly string[]; labe
 // What a person is told the site calls itself: its pages' names, then its address.
 export function sawLine(seen: { names: readonly string[]; hosts: readonly string[] }): string[] {
   return unique([...seen.names, ...seen.hosts]).slice(0, 4);
+}
+
+const TAIL = new Set(
+  [...GENERIC, ...KIND, "tech", "tec", "app", "apps", "online", "hq", "team", "talent", "hr", "recruit", "recruitment", "jobs", "career", "careers"].map(compact),
+);
+
+// Whether `rest` is only words that say what kind of company it is ("careers", "group", "sa"), not another name.
+function onlyTail(rest: string): boolean {
+  const ok = [true, ...Array<boolean>(rest.length).fill(false)];
+  for (let end = 1; end <= rest.length; end++) ok[end] = [...TAIL].some((w) => rest.slice(0, end).endsWith(w) && ok[end - w.length]!);
+  return ok[rest.length]!;
+}
+
+const keyWords = (name: string) => {
+  const all = tokens(name);
+  const key = all.filter((t) => !GENERIC.has(t));
+  return key.length ? key : all;
+};
+
+// A site whose own name is the company's name and one more word (barqsystems.com for Barq, nesregistry.com for NESR) is
+// that other company's site, whatever its pages are titled. `label` is the site's name without its suffix.
+export function longerSite(name: string, label: string): boolean {
+  const whole = compact(keyWords(name).join(""));
+  const site = compact(label);
+  return whole.length >= 3 && site.length >= whole.length + 3 && site.startsWith(whole) && !onlyTail(site.slice(whole.length));
+}
+
+// Whether a site's name could be the company's: the name or one of its words is in it, or it is in the name.
+export function relatedSite(name: string, label: string): boolean {
+  const whole = compact(keyWords(name).join(""));
+  const site = compact(label);
+  if (!site || !whole) return false;
+  return site.includes(whole) || (site.length >= 4 && whole.includes(site)) || keyWords(name).some((w) => w.length >= 3 && site.includes(compact(w)));
+}
+
+// What an ATS board's own name (its slug) says about whose board it is. `no` when it names something else, so a page
+// elsewhere that mentions the company does not make another company's board its own ("tamara" is not Thmanyah's). Null
+// when the slug is no name (a tenant code, "careers"): the pages then decide.
+export function boardVerdict(name: string, slug: string): NameVerdict | null {
+  const board = compact(slug);
+  const whole = compact(keyWords(name).join(""));
+  if (!board || !whole || /\d/.test(slug) || TAIL.has(board) || NO_EVIDENCE.has(board)) return null;
+  if (board === whole || (board.includes(whole) && onlyTail(board.replace(whole, "")))) return "yes";
+  const initials = tokens(name).map((t) => t[0]).join("");
+  const near = (board.length >= 3 && whole.includes(board)) || (whole.length >= 3 && board.includes(whole)) || (initials.length >= 2 && board === initials)
+    || distance(board, whole) <= Math.max(1, Math.floor(whole.length / 6));
+  return near ? "unsure" : "no";
 }
