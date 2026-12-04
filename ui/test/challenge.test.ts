@@ -95,12 +95,35 @@ describe("a page that needs a window the person can see", () => {
     expect(r).toMatchObject({ captcha: STC });
   });
 
+  test("the retry after a passed captcha opens only the flagged page in the window, with no search and no other site", async () => {
+    const GATE = "https://careers.qamarlighting.sa/jobs";
+    const pages = { [GATE]: { plain: CAPTCHA, browser: CAPTCHA, visible: html(`<title>Qamar Lighting</title>${JOBS}`) } };
+    const first = fakeWeb(pages);
+    const flagged = await findCompany("Qamar Lighting", [], async () => discover({ url: GATE }, { runner: first.runner, maxRung: "headless" }));
+    const entry = answerOf(["Qamar Lighting"], [flagged]).captcha[0]!;
+    expect(entry.retry).toBe(`./ui/scripts/bunrun.cmd scripts/setup_companies.ts --json --visible-url "${GATE}" "Qamar Lighting"`);
+    // The retry command's own read, as main() runs it.
+    const again = fakeWeb(pages);
+    const search = (): never => { throw new Error("the retry must not search from the name"); };
+    const r = await readFlagged("Qamar Lighting", entry.url, [], (url) =>
+      discover({ url }, { runner: again.runner, maxRung: "visible", minRung: "visible", profileDir: "p", search }));
+    expect(r).toMatchObject({ careersUrl: GATE });
+    expect(again.fetched).toEqual([]);
+    expect(again.opened).toEqual([GATE]);
+  });
+
+  test("a captcha with a doubt carries it into its retry", async () => {
+    const found = { name: "Qamar", captcha: "https://qamar.sa/", reason: "x", doubt: ["Qamar Group"] };
+    expect(answerOf(["Qamar"], [found]).captcha[0]!.retry).toBe(
+      './ui/scripts/bunrun.cmd scripts/setup_companies.ts --json --visible-url "https://qamar.sa/" --doubt "Qamar Group" "Qamar"');
+  });
+
   test("a real captcha keeps its own outcome and commands", async () => {
     const web = fakeWeb({ "https://qamar.sa/": { plain: CAPTCHA } });
     const found = await findCompany("Qamar", [], async () => discover({ url: "https://qamar.sa/" }, { runner: web.runner, maxRung: "headless" }));
     const out = answerOf(["Qamar"], [found]);
     expect(out.needsVisible).toEqual([]);
-    expect(out.captcha).toEqual([expect.objectContaining({ url: "https://qamar.sa/", retry: './ui/scripts/bunrun.cmd scripts/setup_companies.ts --json --visible "Qamar"' })]);
+    expect(out.captcha).toEqual([expect.objectContaining({ url: "https://qamar.sa/", retry: './ui/scripts/bunrun.cmd scripts/setup_companies.ts --json --visible-url "https://qamar.sa/" "Qamar"' })]);
   });
 });
 

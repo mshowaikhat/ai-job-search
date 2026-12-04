@@ -92,14 +92,16 @@ export async function readFlagged(name: string, url: string, doubt: string[], vi
   }
 }
 
-// What the person does about a captcha: open the page, pass it, search again. Printed with the entry so a caller needs
+// What the person does about a captcha: open the page, pass it, read that page again. Printed with the entry so a caller needs
 // no wording of its own for the commands.
 // Ready to run from the repo root as /setup does: through the wrapper that finds Bun (setup.md), never plain bun.
 const OPEN = "./ui/scripts/bunrun.cmd scripts/setup_companies.ts --open-captcha";
-const RETRY = "./ui/scripts/bunrun.cmd scripts/setup_companies.ts --json --visible";
-// What the person does about a page that checks for a real browser: nothing to open or pass. The page that was flagged
-// is read in a window they can see, once they agree.
+// The retry, for a captcha the person passed and for a page that only checks for a real browser: the page that was
+// flagged is read again in the visible window, and never found again from the name. (`--visible "<name>"` still works
+// for a caller that has it, and searches from the name; nothing in setup.md uses it.)
 const READ_VISIBLE = "./ui/scripts/bunrun.cmd scripts/setup_companies.ts --json --visible-url";
+const retryFor = (name: string, url: string, doubt: string[] = []) =>
+  `${READ_VISIBLE} "${url}"${doubt.map((d) => ` --doubt "${d}"`).join("")} "${name}"`;
 
 // The trail without its page-by-page detail: the search, the doubt, a captcha or background check, and the page that
 // ended the search.
@@ -119,12 +121,12 @@ export function answerOf(named: string[], results: Found[], fullTrail = false) {
     captcha: results.flatMap((r) =>
       "captcha" in r
         ? [{ name: r.name, url: r.captcha, reason: r.reason, ...(r.doubt && { doubt: r.doubt }), ...(r.named && { named: r.named }),
-            open: `${OPEN} "${r.captcha}"`, retry: `${RETRY} "${r.name}"` }]
+            open: `${OPEN} "${r.captcha}"`, retry: retryFor(r.name, r.captcha, r.doubt) }]
         : []),
     needsVisible: results.flatMap((r) =>
       "needsVisible" in r
         ? [{ name: r.name, url: r.needsVisible, reason: r.reason, ...(r.doubt && { doubt: r.doubt }), ...(r.named && { named: r.named }),
-            retry: `${READ_VISIBLE} "${r.needsVisible}"${(r.doubt ?? []).map((d) => ` --doubt "${d}"`).join("")} "${r.name}"` }]
+            retry: retryFor(r.name, r.needsVisible, r.doubt) }]
         : []),
     notFollowed: results.flatMap((r) => ("reason" in r && !("captcha" in r) && !("needsVisible" in r) ? [{ name: r.name, reason: r.reason }] : [])),
   };
@@ -186,7 +188,8 @@ async function main(): Promise<void> {
   const browser = prefs.ok ? prefs.prefs.browser : { maxRung: "headless" as const, browseExtension: false, readDespiteRobots: false };
   // The retry after a person passed a check: its window is closed first (one browser to a profile), and every page is
   // read in the visible rung, the only one that has the pass.
-  if (values.visible) await closeForPerson(systemRunner);
+  // A retry of a page that was flagged also starts with the window closed: it may be the one a person just passed a check in.
+  if (values.visible || values["visible-url"]) await closeForPerson(systemRunner);
   const search = (name: string) => discoverCompany({ name }, values.visible ? { ...browser, maxRung: "visible" } : browser, values.visible ? "visible" : undefined);
   // Three at a time: each discovery opens a few pages, some in a browser. Pages that need one browser profile or one
   // host are read one at a time by the ladder, so this never opens two windows at once.

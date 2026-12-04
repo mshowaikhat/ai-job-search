@@ -197,7 +197,9 @@ test("the companies step handles a captcha as its own outcome, never as a missin
   // The page is opened and read again with the script's own commands, through the wrapper, never with agent-browser by hand.
   expect(companies).not.toContain("agent-browser");
   expect(companies).toContain(`${BUNRUN} scripts/setup_companies.ts --open-captcha "<url>"`);
-  expect(companies).toContain(`${BUNRUN} scripts/setup_companies.ts --json --visible "<name>"`);
+  expect(companies).toContain(`${BUNRUN} scripts/setup_companies.ts --json --visible-url "<url>" "<name>"`);
+  // The retry re-reads the flagged page; the old name search stays only for old callers.
+  expect(companies).not.toContain(`scripts/setup_companies.ts --json --visible "<name>"`);
   expect(companies).toContain("complete the check themselves");
   expect(companies).toContain("its careers page is behind a captcha and you chose not to open it");
   expect(companies).toContain("no careers page was found and you chose to skip it");
