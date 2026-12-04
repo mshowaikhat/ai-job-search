@@ -6,8 +6,9 @@
 // the search with the page handed back to the user.
 import { emptyStatement, jobLinks, visibleText } from "../fetch/detect.ts";
 import { allowedDespiteRobots, attempt, checkRobots, robotsOnce, RUNG_ORDER, USER_AGENT, type Outcome, type RobotsOverride, type Rung, type Runner } from "../fetch/ladder.ts";
-import { countReader, isAtsHost, isVendorMarketing, listPage, matchPage, matchUrl, nameFromLink, type Method, type ReaderCount, type SourceMethod } from "./ats.ts";
-import { nameVerdict, pageNames, sawLine } from "./name.ts";
+import { aggregatorOf } from "./aggregators.ts";
+import { countReader, isAtsHost, isVendorMarketing, listPage, matchPage, matchUrl, nameFromLink, statedWebsite, type Method, type ReaderCount, type SourceMethod } from "./ats.ts";
+import { boardVerdict, longerSite, nameVerdict, pageNames, relatedSite, sawLine, type NameVerdict } from "./name.ts";
 import { BLOCK_ERROR, NO_LIST_ERROR, WRONG_SITE_ERROR } from "./failure.ts";
 
 // One page or link discovery looked at. `matched`: a link recognised as an ATS
@@ -19,7 +20,9 @@ import { BLOCK_ERROR, NO_LIST_ERROR, WRONG_SITE_ERROR } from "./failure.ts";
 export type TrailStep = {
   url: string;
   depth: number;
-  result: Outcome["kind"] | "matched" | "search" | "name_unsure" | "name_unlike";
+  // `aggregator`: a job aggregator's page for this company (`url` is its host). It is never a careers page, only a sign
+  // that the company hires.
+  result: Outcome["kind"] | "matched" | "search" | "name_unsure" | "name_unlike" | "aggregator";
   rung?: Rung;
   jobLinks?: number;
   note?: string;
@@ -31,7 +34,9 @@ export type TrailStep = {
 // `captcha`: the address of a page of this company that asked for a person to pass a check, when that is why no job
 // list was found. It is not "no careers page": the page exists, and a person can open it and pass the check. Discovery
 // never passes one itself.
-export type Discovery = { method: Method; trail: TrailStep[]; captcha?: string };
+// `site`: the company website the ATS board states (Fathom's Ashby board says fathomhealth.com), shown next to the link so
+// a person can tell whose board it is.
+export type Discovery = { method: Method; trail: TrailStep[]; captcha?: string; site?: string };
 
 // A discovery read back from the database has no `captcha`, but its trail still ends at the page.
 export function captchaOf(d: Pick<Discovery, "method" | "trail" | "captcha">): string | null {
@@ -74,7 +79,7 @@ const MAX_SEEDS = 3;
 // the link's text and on its URL path.
 const TERMS: readonly [RegExp, number][] = [
   [/search jobs|job search|find (?:a )?jobs?|(?:view|see|browse) (?:all )?(?:jobs|openings|opportunities|vacancies|positions)|open (?:positions|roles)|current (?:openings|opportunities|vacancies)|all jobs|job openings|البحث عن وظ|الوظائف المتاحة|الوظائف الشاغرة|الفرص الوظيفية|ابحث عن وظيفة/i, 4],
-  [/\bjobs?\b|vacanc|openings?\b|opportunit|\bapply\b|positions|وظائف|وظيفة|التوظيف|قدم الآن|تقدم/i, 2],
+  [/\bjobs?\b|vacanc|openings?\b|opportunit|\bapply\b|positions|وظائف|وظيفة|التوظيف|قدم الآن|قدم الان|تقدم/i, 2],
   [/career|join us|join our team|work with us|انضم|المهن|الوظائف/i, 1],
 ];
 const PATH_TERMS = /search|jobs?\b|vacanc|opening|opportunit|career|apply|recruit/i;
@@ -103,8 +108,15 @@ function absolute(href: string, base: string): URL | null {
   }
 }
 
+// Arabic vowel marks and tatweel: «قدّم الآن» and «قدم الآن» are one phrase.
+const ARABIC_MARKS = /[ً-ٰٟـ]/g;
+
+// A sign-in or sign-up page of an ATS is the way in to the job list, not the list.
+const ACCOUNT_PAGE = /login_ns=register|\b(?:log-?in|sign-?in|register|sign-?up|create-?account)\b/i;
+const accountPage = (url: string) => ACCOUNT_PAGE.test(decodeURIComponent(new URL(url).pathname + new URL(url).search));
+
 function score(text: string, url: URL): number {
-  const byText = TERMS.find(([re]) => re.test(text))?.[1] ?? 0;
+  const byText = TERMS.find(([re]) => re.test(text.replace(ARABIC_MARKS, "")))?.[1] ?? 0;
   const byPath = PATH_TERMS.test(decodeURIComponent(url.pathname + url.search)) ? 1 : 0;
   return byText + byPath + (isAtsHost(url.hostname) ? ATS_BONUS : 0);
 }
@@ -181,8 +193,17 @@ const careersLike = (url: string): boolean => {
 export async function discover(start: DiscoverStart, opts: DiscoverOptions): Promise<Discovery> {
   if ("url" in start) return crawl(start.url, opts);
   const query = `${start.name} careers`;
-  const seeds = (await (opts.search ?? ((q) => webSearch(q, opts.runner)))(query)).filter((u) => !isVendorMarketing(u)).slice(0, MAX_SEEDS);
+  const search = opts.search ?? ((q) => webSearch(q, opts.runner));
+  let results = await search(query);
+  // The plain name finds the company's own site when "careers" brings up only job boards and aggregators.
+  if (!results.some((u) => !aggregatorOf(u) && !isAtsHost(new URL(u).hostname))) results = [...new Set([...results, ...(await search(start.name))])];
+  results = results.filter((u) => !isVendorMarketing(u));
+  const seeds = ownSiteFirst(start.name, results.filter((u) => !aggregatorOf(u))).slice(0, MAX_SEEDS);
   const trail: TrailStep[] = [{ url: query, depth: 0, result: "search", note: seeds.length ? `${seeds.length} results` : "no results; give the careers URL" }];
+  // An aggregator is never a careers page. A page of it that is about this company only shows the company hires.
+  for (const host of new Set(results.flatMap((u) => (aggregatorOf(u) && relatedSite(start.name, decodeURIComponent(new URL(u).pathname)) ? [aggregatorOf(u)!] : [])))) {
+    trail.push({ url: host, depth: 0, result: "aggregator", note: `jobs seen on ${host}` });
+  }
   // Each result is followed on its own, and the site it leads to is checked against the name: the first that carries
   // the name wins, else the first that may, else none, with what each one called itself. A site that ends at a captcha
   // is checked the same way: only a captcha on a page of this company is this company's.
@@ -194,9 +215,8 @@ export async function discover(start: DiscoverStart, opts: DiscoverOptions): Pro
       trail.push(...d.trail);
       continue;
     }
-    const seen = seenOn(seed, found, d.method, d.trail);
-    const verdict = nameVerdict(start.name, seen);
-    if (verdict === "yes") return { ...d, trail: [...trail, ...d.trail] };
+    const { verdict, seen } = judge(start.name, seed, found, d.method, d.trail);
+    if (verdict === "yes") return withSite({ ...d, trail: [...trail, ...d.trail] }, opts.runner);
     // Another company's captcha is not this company's blocked page: the step that met it is kept as a name mismatch.
     const mine = verdict === "unsure" ? d.trail : d.trail.filter((s) => s.result !== "captcha");
     trail.push(...mine);
@@ -209,14 +229,58 @@ export async function discover(start: DiscoverStart, opts: DiscoverOptions): Pro
   }
   // The doubt leads the trail, so whoever keeps it can tell the find was not sure.
   if (!unsure) return { method: { kind: "none" }, trail };
-  return { ...unsure.d, trail: [unsure.step, ...trail.filter((s) => s !== unsure!.step)] };
+  return withSite({ ...unsure.d, trail: [unsure.step, ...trail.filter((s) => s !== unsure!.step)] }, opts.runner);
+}
+
+const hostOf = (url: string) => new URL(url).hostname.replace(/^www\./, "");
+const siteName = (host: string) => siteOf(host).split(".")[0]!;
+
+// The company's own site first: a result whose address is the name, then the job boards (the ATS a company may use), then
+// any other site. The company's own careers link, and one more hop from it, are tried before a board is guessed.
+export function ownSiteFirst(name: string, urls: readonly string[]): string[] {
+  const rank = (u: string) => (isAtsHost(new URL(u).hostname) ? 1 : relatedSite(name, siteName(hostOf(u))) ? 0 : 2);
+  return urls.map((u, i) => ({ u, i })).sort((a, b) => rank(a.u) - rank(b.u) || a.i - b.i).map((x) => x.u);
 }
 
 // What a site found from `seed` says it is: the names its pages and board gave, and the names its addresses carry.
 function seenOn(seed: string, found: string, method: Method, trail: readonly TrailStep[]) {
-  const hosts = [...new Set([seed, found].map((u) => new URL(u).hostname.replace(/^www\./, "")))];
+  const hosts = [...new Set([seed, found].map(hostOf))];
   const labels = [nameFromLink(seed, { kind: "none" }), nameFromLink(found, method)];
   return { names: [...new Set(trail.flatMap((s) => s.names ?? []))], labels, hosts };
+}
+
+// Whether what a search led to is the company's. Two sites are refused whatever their pages are titled: one whose own
+// name is the company's name and one more word (barqsystems.com for Barq), and an ATS board named for another company
+// (the "tamara" board for Thmanyah, "MSquared" for iot squared) unless the company's own site links to it. A board is
+// judged on its own pages, not on the page of the site that led to it.
+function judge(name: string, seed: string, found: string, method: Method, trail: readonly TrailStep[]): { verdict: NameVerdict; seen: ReturnType<typeof seenOn> } {
+  const seen = seenOn(seed, found, method, trail);
+  const [seedHost, foundHost] = [hostOf(seed), hostOf(found)];
+  if ([seedHost, foundHost].some((h) => !isAtsHost(h) && longerSite(name, siteName(h)))) return { verdict: "no", seen };
+  if (!isAtsHost(foundHost)) return { verdict: nameVerdict(name, seen), seen };
+  const ownSeed = !isAtsHost(seedHost) && nameVerdict(name, { names: [], labels: [nameFromLink(seed, { kind: "none" })] }) === "yes";
+  if (ownSeed) return { verdict: nameVerdict(name, seen), seen };
+  const slug = nameFromLink(found, method);
+  const board = {
+    names: [...new Set(trail.filter((s) => hostOf(s.url) === foundHost || siteOf(hostOf(s.url)) === siteOf(foundHost)).flatMap((s) => s.names ?? []))],
+    labels: [slug], hosts: [foundHost],
+  };
+  // The organisation the board names counts first; then its slug; then its pages.
+  const bySlug = nameVerdict(name, { names: board.names, labels: [] }) === "yes" ? "yes" : slug.includes(".") ? null : boardVerdict(name, slug);
+  return { verdict: bySlug === "no" || bySlug === "yes" ? bySlug : nameVerdict(name, board), seen: board };
+}
+
+// A board that states the company's website says so next to the link, so a person can tell whose board it is.
+async function withSite(d: Discovery, runner: Runner): Promise<Discovery> {
+  if (d.method.kind !== "reader" || !isAtsHost(new URL(d.method.url).hostname)) return d;
+  const url = d.method.url;
+  try {
+    if ((await checkRobots(url, runner)).kind !== "allowed") return d;
+    const site = statedWebsite((await runner.http(url, { headers: { "User-Agent": USER_AGENT, Accept: "text/html" }, timeoutMs: 15_000 })).html);
+    return site ? { ...d, site } : d;
+  } catch {
+    return d;
+  }
 }
 
 // Follows the links a person would from one page until a job list or a reader turns up.
@@ -242,7 +306,7 @@ async function crawl(seed: string, opts: DiscoverOptions): Promise<Discovery> {
   // list page goes to the front of the next level.
   let emptyReader: SourceMethod | undefined;
   const settle = async (method: SourceMethod, step: TrailStep): Promise<boolean> => {
-    if (method.kind === "list") return true;
+    if (method.kind === "list") return !accountPage(method.url);
     const n = await count(method);
     step.note = [step.note, n.kind === "ok" ? `${method.vendor} reader lists ${n.count}` : `${method.vendor} reader: ${n.message}`]
       .filter(Boolean).join("; ");
@@ -326,6 +390,11 @@ async function crawl(seed: string, opts: DiscoverOptions): Promise<Discovery> {
       const linkStep: TrailStep = { url: c.url, depth: depth + 1, result: "matched", note: m.vendor ?? undefined };
       trail.push(linkStep);
       if (await settle(m, linkStep)) return { method: m, trail };
+      // A sign-up page of the company's ATS is opened: its "View all jobs" button is the next hop.
+      if (m.kind === "list") {
+        seen.delete(c.url);
+        enqueue({ url: c.url, depth: depth + 1, score: Number.MAX_SAFE_INTEGER });
+      }
     }
     for (const c of next) enqueue({ url: c.url, depth: depth + 1, score: c.score });
   }
@@ -383,17 +452,21 @@ export function sameMethod(a: Method, b: Method): boolean {
 export function nextStep(company: string, d: Discovery): string {
   const captcha = captchaOf(d);
   if (captcha) return `${BLOCK_ERROR.captcha}${captcha}; open it and solve it yourself`;
+  // An aggregator that lists the company's jobs shows it hires, though its page is no careers page.
+  const aggregators = [...new Set(d.trail.filter((s) => s.result === "aggregator").map((s) => s.url))];
+  const seen = aggregators.length ? `; jobs seen on ${aggregators.join(", ")}` : "";
   const unlike = d.trail.filter((s) => s.result === "name_unlike");
   if (unlike.length) {
     const sites = unlike.map((s) => `${new URL(s.url).hostname} (it calls itself ${(s.names ?? []).join(", ")})`).join("; ");
-    return `${WRONG_SITE_ERROR}${company} found: the search led to ${sites}, which does not look like ${company}; give the careers link if you have it`;
+    return `${WRONG_SITE_ERROR}${company} found: the search led to ${sites}, which does not look like ${company}${seen}; give the careers link if you have it`;
   }
-  const tried = d.trail.filter((s) => s.result !== "search").length;
-  return `${NO_LIST_ERROR}${company} after ${tried} page${tried === 1 ? "" : "s"}; run /add-ats for ${company}`;
+  const tried = d.trail.filter((s) => s.result !== "search" && s.result !== "aggregator").length;
+  return `${NO_LIST_ERROR}${company} after ${tried} page${tried === 1 ? "" : "s"}${seen}; run /add-ats for ${company}`;
 }
 
 const SEARCH_URL = "https://html.duckduckgo.com/html/?q=";
-const NOT_EMPLOYERS = /(?:^|\.)(?:linkedin|indeed|glassdoor|bayt|naukrigulf|gulftalent|wikipedia|facebook|x|twitter|instagram|youtube)\.com$/;
+// Aggregators are not here: discovery sees them (aggregators.ts) so it can say a company's jobs were seen on one.
+const NOT_EMPLOYERS = /(?:^|\.)(?:linkedin|wikipedia|facebook|x|twitter|instagram|youtube)\.com$/;
 
 // DuckDuckGo's HTML results, which its robots.txt allows. Result links wrap
 // the target in `uddg=`.

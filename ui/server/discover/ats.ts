@@ -101,6 +101,13 @@ export function nameFromLink(url: string, method: Method): string {
   return SLUG.test(own) ? asWords(own) : u.hostname;
 }
 
+// The company website a board's page states for its company, as a host ("fathomhealth.com"): Ashby embeds it as
+// `publicWebsite` in the page's data. Null when the page states none.
+export function statedWebsite(html: string): string | null {
+  const url = /publicWebsite\\?"\s*:\s*\\?"(https?:[^"\\]+)/.exec(html)?.[1];
+  return url && URL.canParse(url) ? new URL(url).hostname.replace(/^www\./, "") : null;
+}
+
 // A SuccessFactors career site names its tenant in every page's `j2w.init`
 // settings, though its URLs carry none. The reader takes it as `?company=`.
 export function matchPage(html: string, pageUrl: string): SourceMethod | null {
