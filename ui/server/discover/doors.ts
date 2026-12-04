@@ -43,7 +43,38 @@ const FILE_INPUT = /<input\b[^>]*\btype\s*=\s*["']?file\b/i;
 const CV_FIELD = /<(?:input|textarea|select)\b[^>]*\b(?:name|id|placeholder|aria-label)\s*=\s*["'][^"']*(?:cv|resume|curriculum|cover.?letter|السيرة)[^"']*["']/i;
 const NEWSLETTER = /subscribe|newsletter|اشترك|النشره البريديه/i;
 const SEARCH_FORM = /role\s*=\s*["']search["']|<input\b[^>]*\btype\s*=\s*["']search["']|\bname\s*=\s*["'](?:q|query|keyword|keywords|search)["']/i;
-const CAREERS_BOX = /^(?:careers?|jobs?|job|recruit(?:ment|ing|er)?s?|hr|hiring|talent|apply|employment|vacancies|cvs?|resumes?|joinus|people|work|توظيف|وظائف)$/i;
+// An address is a way to send a CV when its local part says so, or when the page does: it sits in the same sentence or
+// block as a phrase that asks for one. The local part is split on dots, dashes, underscores, plus signs and digits;
+// a token that is a careers word (or holds a long one, so "talentacquisition" and "careersksa" count) is the signal.
+// A general box (info@, contact@, sales@) says nothing by its name, so only the page's own words can make it count.
+const CAREERS_TOKENS = new Set(["job", "jobs", "cv", "cvs", "hr", "ta", "people", "work", "apply", "join", "توظيف", "وظائف", "وظيفه", "الموارد", "البشريه"]);
+const CAREERS_STEMS = ["career", "recruit", "hiring", "talent", "vacanc", "resume", "employment", "application", "humanresources", "joinus"];
+export function careersWord(local: string): boolean {
+  const tokens = normalize(local).split(/[._+\-\d\s]+/).filter(Boolean);
+  return tokens.some((t) => CAREERS_TOKENS.has(t) || t.startsWith("jobs") || t.endsWith("jobs") || CAREERS_STEMS.some((stem) => t.includes(stem)));
+}
+
+// Phrases that ask for a CV, in normalized text (text.ts).
+const ASKS_CV = new RegExp(
+  [
+    String.raw`\b(?:send|email|e-?mail|mail|submit|share|forward|upload|drop)\s+(?:us\s+)?(?:your|an?|the)?\s*(?:updated\s+|latest\s+)?(?:cv|c\.v|resume|curriculum vitae|profile|application)`,
+    String.raw`\bapply\s+(?:by|via|through|using)\s+e-?mail`,
+    String.raw`\bto apply,?\s+(?:please\s+)?(?:e-?mail|send|write|contact)`,
+    String.raw`\binterested\s+(?:candidates|applicants)\b[^.]{0,40}\b(?:send|e-?mail|forward)`,
+    String.raw`\bapplications?\s+(?:can|may|should|must)\s+be\s+(?:sent|submitted|e-?mailed)`,
+    String.raw`\bcvs?\s+(?:to|at)\b`,
+    "ارسل(?:وا)? (?:لنا )?سيرت(?:ك|كم)",
+    "ارسال (?:السيره|سيرت(?:ك|كم))",
+    "للتقديم (?:على الوظيفه )?(?:يرجي )?(?:مراسلتنا|راسلنا|ارسال|ارسل|مراسله)",
+    "للتقديم عبر البريد",
+    "للتوظيف",
+  ].join("|"),
+);
+const asksCv = (text: string): boolean => ASKS_CV.test(normalize(text));
+
+const EMAIL = /[\w.+؀-ۿ-]+@[\w-]+(?:\.[\w-]+)+/g;
+const BLOCK = /<\/(?:p|div|li|ul|ol|h[1-6]|tr|td|th|section|article|header|footer|address|blockquote|table|dd|dt)\s*>|<br\s*\/?>|<(?:p|div|li|h[1-6]|tr|section|article)\b[^>]*>/gi;
+const SENTENCE = /(?<=[.!?؟])\s+(?=\S)/;
 
 // A form where a person leaves a profile: it takes a CV file, or asks for one by name, or sits on a page that invites a
 // profile for later and is not a search box or a newsletter sign-up. A footer's forms are never one.
@@ -67,13 +98,38 @@ function unprotected(hex: string): string {
   return out;
 }
 
-// The first careers mailbox on a page: `careers@`, `jobs@`, `recruitment@`, written as a link or as text.
+// The mailbox to send a CV to, or null: an address whose local part names careers, or any address in the same sentence or
+// block as a request for a CV ("send your CV to ..."). One with the request comes first, and among those one that also
+// names careers. A link's address is read as if it were written in the text around it.
 function mailboxOn(html: string): string | null {
-  const found: string[] = [];
-  for (const [, to] of html.matchAll(/\bhref\s*=\s*["']mailto:([^"'?]+)/gi)) found.push(decodeURIComponent(to!.replace(/&amp;/g, "&")));
-  for (const [, hex] of html.matchAll(/\bdata-cfemail\s*=\s*["']([0-9a-f]+)["']/gi)) found.push(unprotected(hex!));
-  for (const m of visibleText(html).matchAll(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g)) found.push(m[0]);
-  return found.map((a) => a.trim().toLowerCase()).find((a) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a) && CAREERS_BOX.test(a.split("@")[0]!.replace(/[._-]+/g, ""))) ?? null;
+  const text = html
+    .replace(/<(a|span)\b[^>]*\bdata-cfemail\s*=\s*["']([0-9a-f]+)["'][^>]*>[\s\S]*?<\/\1\s*>/gi, (_, __, hex: string) => ` ${unprotected(hex)} `)
+    .replace(/<a\b[^>]*\bhref\s*=\s*["']mailto:([^"'?]+)[^"']*["'][^>]*>([\s\S]*?)<\/a\s*>/gi, (_, to: string, label: string) => {
+      let address = to.replace(/&amp;/g, "&");
+      try {
+        address = decodeURIComponent(address);
+      } catch {}
+      return ` ${visibleText(label)} ${address} `;
+    });
+  const found = new Map<string, number>();
+  let carried = false;
+  for (const chunk of text.split(BLOCK)) {
+    const flat = visibleText(chunk);
+    for (const sentence of flat ? flat.split(SENTENCE) : []) {
+      const asked = asksCv(sentence) || carried;
+      for (const [address] of sentence.matchAll(EMAIL)) {
+        const a = address.toLowerCase();
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a)) continue;
+        const rank = (asked ? 2 : 0) + (careersWord(a.split("@")[0]!) ? 1 : 0);
+        if (rank > (found.get(a) ?? 0)) found.set(a, rank);
+      }
+      // "Send your CV to:" in one block, the address in the next.
+      carried = asksCv(sentence) && /[:：]\s*$/.test(sentence);
+    }
+  }
+  let best: [string, number] | null = null;
+  for (const entry of found) if (!best || entry[1] > best[1]) best = entry;
+  return best ? best[0] : null;
 }
 
 const titleOf = (html: string): string =>

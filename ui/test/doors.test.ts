@@ -49,6 +49,52 @@ describe("a page that only takes a profile", () => {
     expect(interestOf(`<a href="mailto:info@acme.sa">Contact</a><a href="mailto:sales@acme.sa">Sales</a>`, "https://acme.sa/")).toBeNull();
   });
 
+  const box = (html: string) => interestOf(html, "https://acme.sa/")?.label ?? null;
+  const link = (address: string) => `<p><a href="mailto:${address}">Write to us</a></p>`;
+
+  test("a careers mailbox is known by any token of its name, and by the joined forms", () => {
+    for (const address of [
+      "talentacquisition@acme.sa", "ta.ksa@acme.sa", "recruitment.sa@acme.sa", "hr-recruitment@acme.sa", "careers_ksa@acme.sa", "jobs2024@acme.sa",
+      "saudi.careers@acme.sa", "humanresources@acme.sa", "hr+ksa@acme.sa", "careersksa@acme.sa", "توظيف@acme.sa", "joinus@acme.sa", "cv@acme.sa", "recruiter.riyadh@acme.sa",
+    ]) {
+      expect(box(link(address))).toBe(address);
+      expect(box(`<footer><p>Reach us at ${address}</p></footer>`)).toBe(address);
+    }
+  });
+
+  test("a general box says nothing by its name, and a person's address does not either", () => {
+    for (const address of ["info@acme.sa", "contact@acme.sa", "support@acme.sa", "sales@acme.sa", "press@acme.sa", "media@acme.sa", "marketing@acme.sa", "privacy@acme.sa", "noreply@acme.sa", "webmaster@acme.sa", "salma.alharbi@acme.sa", "jobin@acme.sa"]) {
+      expect(box(link(address))).toBeNull();
+      expect(box(`<p>Contact: ${address}</p>`)).toBeNull();
+    }
+  });
+
+  test("an address in the sentence that asks for a CV counts, whatever its name", () => {
+    expect(box(`<p>Interested? Send your CV to salma.alharbi@acme.sa and we will reply.</p>`)).toBe("salma.alharbi@acme.sa");
+    expect(box(`<p>Please send your CV to info@acme.sa.</p>`)).toBe("info@acme.sa");
+    expect(box(`<p>To apply, please email <a href="mailto:info@acme.sa">info@acme.sa</a></p>`)).toBe("info@acme.sa");
+    expect(box(`<p>Apply by email: <a href="mailto:sales@acme.sa">here</a></p>`)).toBe("sales@acme.sa");
+    expect(box(`<p>Share your profile at office@acme.sa</p>`)).toBe("office@acme.sa");
+    // The request in one block and the address in the next.
+    expect(box(`<p>Send your resume to:</p><p><a href="mailto:hello@acme.sa">hello@acme.sa</a></p>`)).toBe("hello@acme.sa");
+    // Only the address of that sentence: another sentence's general box stays out.
+    expect(box(`<p>Press: press@acme.sa. Send your CV to salma@acme.sa.</p>`)).toBe("salma@acme.sa");
+    expect(box(`<p>Questions? info@acme.sa</p><p>Send your CV to someone.</p>`)).toBeNull();
+  });
+
+  test("with several, the one with the request comes first, then the one with a careers word", () => {
+    expect(box(`<p>careers@acme.sa</p><p>Send your CV to salma@acme.sa</p>`)).toBe("salma@acme.sa");
+    expect(box(`<p>Send your CV to info@acme.sa or careers@acme.sa</p>`)).toBe("careers@acme.sa");
+    expect(box(`<p>info@acme.sa</p><p>talent@acme.sa</p>`)).toBe("talent@acme.sa");
+  });
+
+  test("the Arabic request for a CV counts too", () => {
+    expect(box(`<p>أرسل سيرتك الذاتية إلى info@acme.sa</p>`)).toBe("info@acme.sa");
+    expect(box(`<p>للتقديم راسلنا على <a href="mailto:hello@acme.sa">hello@acme.sa</a></p>`)).toBe("hello@acme.sa");
+    expect(box(`<p>للتوظيف: ahmed@acme.sa</p>`)).toBe("ahmed@acme.sa");
+    expect(box(`<p>للتواصل: info@acme.sa</p>`)).toBeNull();
+  });
+
   test("an address written for Cloudflare's protection is read", () => {
     // careers@acme.sa, xor 0x41
     const hex = "41" + [..."careers@acme.sa"].map((c) => (c.charCodeAt(0) ^ 0x41).toString(16).padStart(2, "0")).join("");
