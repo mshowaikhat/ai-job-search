@@ -303,8 +303,11 @@ const COMPANIES: Record<string, Def> = {
     steps: () => [
       click('[data-action="interest-fold"]'),
       waitFor(has(".co-fold-body[data-open]")),
+      // The fold is still growing here; a click on a row that moves under the pointer lands on its neighbour.
+      pause(450),
       click('[data-task="Sample Retail Group"] [data-action=interest-done]'),
       waitFor(has('[data-action="interest-show-done"]')),
+      pause(450),
       click('[data-action="interest-show-done"]'),
       waitFor(has('[data-task="Sample Retail Group"][data-done]')),
       pause(450),
