@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sourceName } from "../server/discover/company.ts";
-import { open, finishRun, startRun } from "../server/db/index.ts";
+import { open, finishRun, markDoorDone, setCompanySource, startRun } from "../server/db/index.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
 import { markerPath, readMarker } from "../server/setup_marker.ts";
 import {
@@ -32,7 +32,7 @@ const prefs = (raw: object = {}): Preferences => {
 };
 // Facts for a user who finished setup with no preference set beyond `raw`.
 const facts = (raw: Record<string, unknown> = {}, more: Partial<Facts> = {}): Facts => ({
-  prefs: prefs(raw), raw, followed: ["stc"], notFollowed: [], readErrors: () => [], ...more,
+  prefs: prefs(raw), raw, followed: ["stc"], notFollowed: [], readErrors: () => [], needsWindow: () => [], interestWaiting: () => [], ...more,
 });
 const state = (over: Partial<State> = {}): State => ({ seen: null, later: [], never: [], yes: [], ...over });
 const ids = (found: ReturnType<typeof whatsNew>) => found.questions.map((q) => q.id);
@@ -150,6 +150,22 @@ test("followed_read_errors holds when any followed company's last read failed", 
   expect(ctx(when, facts({}, { readErrors: () => [] }))).toBe(false);
 });
 
+test("needs_window_headless holds only while the Browser window is in the background and a followed page needs a window", () => {
+  const when: Condition = { is: "needs_window_headless" };
+  const needs = { needsWindow: () => ["Example Airlines"] };
+  expect(ctx(when, facts({}, needs))).toBe(true);
+  expect(ctx(when, facts({ browser: { maxRung: "headless" } }, needs))).toBe(true);
+  // Already allowed: nothing to ask. No such company: nothing to ask.
+  expect(ctx(when, facts({ browser: { maxRung: "visible" } }, needs))).toBe(false);
+  expect(ctx(when, facts({}, { needsWindow: () => [] }))).toBe(false);
+});
+
+test("interest_tasks_waiting holds while any register-interest task is still to do", () => {
+  const when: Condition = { is: "interest_tasks_waiting" };
+  expect(ctx(when, facts({}, { interestWaiting: () => ["NESR"] }))).toBe(true);
+  expect(ctx(when, facts({}, { interestWaiting: () => [] }))).toBe(false);
+});
+
 test("pref_unset holds for a key missing from preferences.json, reads dotted keys, and is false with no file", () => {
   const when: Condition = { is: "pref_unset", key: "tamheer" };
   expect(ctx(when, facts({}))).toBe(true);
@@ -159,16 +175,21 @@ test("pref_unset holds for a key missing from preferences.json, reads dotted key
   expect(ctx(when, { ...facts({}), raw: null })).toBe(false);
 });
 
-test("the shipped list parses, every entry names a release it belongs to, and only drafts carry placeholder text", () => {
+test("the shipped list parses, has no draft, and every entry names a release it belongs to", () => {
   const loaded = loadManifest(MANIFEST_PATH);
   if (!loaded.ok) throw new Error(loaded.errors.join("\n"));
   const { entries, releases, current } = loaded.manifest;
-  expect(entries.some((e) => !e.draft)).toBe(true);
+  expect(entries.length).toBeGreaterThan(0);
+  expect(entries.filter((e) => e.draft)).toEqual([]);
+  expect(releases.filter((r) => r.draft)).toEqual([]);
   for (const e of entries) {
     expect(releases.some((r) => r.version === e.version)).toBe(true);
-    if (!e.draft) expect(`${e.ask.en} ${e.ask.ar}`).not.toMatch(/DRAFT|مسودة/);
+    expect(`${e.ask.en} ${e.ask.ar}`).not.toMatch(/DRAFT|مسودة/);
   }
-  for (const r of releases) if (!r.draft) expect(`${r.summary.en} ${r.summary.ar}`).not.toMatch(/DRAFT|مسودة/);
+  for (const r of releases) expect(`${r.summary.en} ${r.summary.ar}`).not.toMatch(/DRAFT|مسودة/);
+  // The release line is one plain line in each language.
+  expect(releases.find((r) => r.version === current)!.summary.en).not.toContain("\n");
+  expect(entries.map((e) => e.id)).toEqual(["linkedin-for-followed", "linkedin-for-skipped-companies", "browser-window-for-hidden-pages", "register-interest-tasks"]);
   expect(releases.some((r) => r.version === current)).toBe(true);
   const example = entries.find((e) => e.id === "linkedin-for-followed");
   expect(example).toMatchObject({ when: { is: "linkedin_on_followed_off" }, draft: false });
@@ -287,6 +308,36 @@ test("the facts come from the user's files: preferences, followed companies, set
   expect(holds({ is: "linkedin_on_followed_off" }, f)).toBe(true);
   expect(holds({ is: "no_careers_page_linkedin_on" }, f)).toBe(true);
   expect(holds({ is: "followed_read_errors" }, f)).toBe(true);
+  expect(f.needsWindow()).toEqual([]);
+  expect(f.interestWaiting()).toEqual([]);
+});
+
+test("the facts see a followed page that needs a window and a register-interest task still to do", () => {
+  const ws = workspace(repo);
+  writeFileSync(ws.prefs, JSON.stringify({}));
+  writeFileSync(ws.companies, JSON.stringify([
+    { name: "Example Airlines", careers_url: "https://careers.example-airlines.test/" },
+    { name: "NESR", careers_url: "https://nesr.test/careers" },
+    { name: "Barq", linkedin_only: true },
+  ]));
+  const store = open(ws.db, repo);
+  const id = startRun(store, sourceName("Example Airlines"));
+  finishRun(store, id, { outcome: "error", error: 'needs a window you can see at https://careers.example-airlines.test/jobs; set Browser window to "Open one when needed" in Settings' });
+  const form = { program: "jobs" as const, how: "form" as const, url: "https://nesr.test/careers", label: "NESR - Careers" };
+  setCompanySource(store, "NESR", { startUrl: "https://nesr.test/careers", method: { kind: "none" }, trail: [], doors: [form] });
+  store.db.close();
+  const f = loadFacts(ws);
+  expect(f.needsWindow()).toEqual(["Example Airlines"]);
+  expect(f.interestWaiting()).toEqual(["NESR"]);
+  expect(holds({ is: "needs_window_headless" }, f)).toBe(true);
+  expect(holds({ is: "interest_tasks_waiting" }, f)).toBe(true);
+  // Allowing a window, or marking the task done, ends each question.
+  writeFileSync(ws.prefs, JSON.stringify({ browser: { maxRung: "visible" } }));
+  expect(holds({ is: "needs_window_headless" }, loadFacts(ws))).toBe(false);
+  const again = open(ws.db, repo);
+  markDoorDone(again, "NESR", form.url, true);
+  again.db.close();
+  expect(loadFacts(ws).interestWaiting()).toEqual([]);
 });
 
 test("setup stores notFollowed even when the list is empty, so a later setup run does not lose the record", async () => {

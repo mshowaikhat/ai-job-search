@@ -3,10 +3,9 @@
   "releaseUrl": "https://github.com/mshowaikhat/ai-job-search/releases/tag/ksa-v{version}",
   "releases": {
     "1.2.0": {
-      "draft": true,
       "summary": {
-        "en": "DRAFT: the one-line summary of 1.2.0 goes here.",
-        "ar": "مسودة: ملخص إصدار 1.2.0 في سطر واحد يوضع هنا."
+        "en": "Finds each company's own careers page, reads LinkedIn beside it, lists register-interest pages as tasks, and fits every screen down to 900 px.",
+        "ar": "يجد صفحة التوظيف الخاصة بكل شركة، ويقرأ لينكدإن إلى جانبها، ويعرض صفحات تسجيل الاهتمام كمهام، وتتسع كل الشاشات حتى عرض 900 بكسل."
       }
     }
   },
@@ -34,16 +33,26 @@
       "rank": 11
     },
     {
-      "id": "draft-1-2-0-a",
+      "id": "browser-window-for-hidden-pages",
       "version": "1.2.0",
-      "draft": true,
       "ask": {
-        "en": "DRAFT: a question for a 1.2.0 feature goes here, with a recommended answer.",
-        "ar": "مسودة: سؤال عن ميزة في 1.2.0 يوضع هنا مع الإجابة الموصى بها."
+        "en": "Some companies you follow show their jobs only in a window you can see. Let the app open one when needed? Recommended: yes. A window opens for a few seconds during a check and closes by itself.",
+        "ar": "بعض الشركات التي تتابعها لا تعرض وظائفها إلا في نافذة تراها. هل نسمح للتطبيق بفتح نافذة عند الحاجة؟ الموصى به: نعم. تُفتح نافذة لثوانٍ أثناء البحث وتُغلق وحدها."
       },
-      "when": { "is": "pref_unset", "key": "student" },
-      "apply": "/setup --section student",
-      "rank": 50
+      "when": { "is": "needs_window_headless" },
+      "apply": "/setup --section browser, with \"Yes, open a window when needed\" as the recommended choice. It saves Browser window as \"Open one when needed\".",
+      "rank": 12
+    },
+    {
+      "id": "register-interest-tasks",
+      "version": "1.2.0",
+      "ask": {
+        "en": "Some companies you follow have no job list and only take a profile through a form or an email address. Want to see where to send yours? Recommended: yes. It is one task for each, done once.",
+        "ar": "بعض الشركات التي تتابعها ليس لها قائمة وظائف وتستقبل الملفات فقط عبر نموذج أو عنوان بريد. هل تريد أن ترى أين ترسل ملفك؟ الموصى به: نعم. مهمة واحدة لكل شركة، تُنجز مرة واحدة."
+      },
+      "when": { "is": "interest_tasks_waiting" },
+      "apply": "Tell the user which followed companies only take a profile and give each link, as listed under \"Register interest manually\" on the Companies screen. They send a profile once by hand and mark it Done there. Never fill in a form or write to a mailbox yourself.",
+      "rank": 13
     }
   ]
 }

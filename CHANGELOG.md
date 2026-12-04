@@ -15,10 +15,36 @@ To update, use "Update the app" in the app's Settings, or see
 on methodology files tell you which of your customized files a release touched, and
 `python3 tools/check_upstream_updates.py` lists them with per-file diff commands.
 
-## [Unreleased]
+## [1.2.0] - Saudi edition
+
+Tag `ksa-v1.2.0`, on top of v1. It finds companies' own careers pages more reliably, reads LinkedIn beside them, and adds
+the tasks and questions that go with that.
 
 ### Added
 
+- **A company's own careers page is found first.** Discovery looks for the company's own site before job boards
+  and refuses a site that is another company's: one whose name is the company's name plus a word, and a job board named
+  for someone else. A job aggregator is never taken for a careers page. When a company is seen only on one, setup
+  says the company hires and asks for its own link. A regional page, such as Yokogawa's Middle East page, is followed
+  to the Workday portal behind it with its country filter kept. Setup knows the Dhahran Techno Valley companies as a
+  group (`dtv`).
+- **Workday career portals are read.** Both `myworkdayjobs.com` and `myworkdaysite.com` addresses are read through
+  Workday's own job search. This reader has not been run against a live portal yet.
+- **Pages that only take a profile are tasks, not failures.** A careers page with a form or an email address and no
+  job list is followed. The Companies screen has one folded section, "Register interest manually", with each form or
+  address and a Done button. Jobs behind an internship, graduate or Tamheer door are read too, and each keeps the
+  title as the posting wrote it. A CV mailbox is found by its name or by what the page says. The app never fills in a
+  form or writes to an address for you.
+- **A page that checks for a real browser is not called a captcha.** Such a page passes by itself in a window you can
+  see. Setup asks once whether it may open one, and "Browser window" in Settings can allow it for every check. The
+  retry reads that same page, not the company's name again.
+- **Each followed company is read on its careers page and on LinkedIn.** With LinkedIn on and the search of followed
+  companies on, the same job found on both shows once, at the careers link. A LinkedIn failure never hides what the
+  careers page listed. Each row says which sources it is read from, and the row menu has "Don't read on LinkedIn" for
+  one company. Requests to LinkedIn are spaced.
+- **A company with no careers page can be followed on LinkedIn alone.** Setup and the Companies screen offer it,
+  including for a site that only links to LinkedIn (Sirar by stc, center3). With LinkedIn off, the row says it is not
+  read and what to do.
 - **A toast when a newer version is out.** When the app opens it looks once a day, at most, for a newer
   release and says so in a toast: "A newer version of AI Job Search is ready. Ask your agent to update it."
   "How" opens Settings at the Updates row. The toast shows once for each version. The look is one request
@@ -29,6 +55,8 @@ on methodology files tell you which of your customized files a release touched, 
   `ui/scripts/whats_new.ts` picks up to five questions across every release you skipped, with one line and a
   link for each release. Your agent asks in one message, runs only what you say yes to, and remembers not now
   and never in `profile/whats_new.json`. `/setup` saves the current version, so a fresh install asks about nothing old.
+  This release asks about LinkedIn for followed companies, following companies that had no careers page through
+  LinkedIn, opening a browser window for pages that need one, and register-interest tasks that are waiting.
 
 ### Changed
 
@@ -36,7 +64,8 @@ on methodology files tell you which of your customized files a release touched, 
   there is no room, the Inbox, the Tracker and Companies give the scenery column back to their panels, the
   top bar tightens, and a row of choices wraps rather than run under the edge. Nothing scrolls sideways.
   The screenshot run now has 900, 1024 and 1280 px viewports and fails a shot that scrolls sideways.
-
+- **Setup follows a company whose careers page is empty.** A page that lists no jobs today has not posted yet, and
+  its new jobs reach the Inbox when it does.
 - **The README and SETUP.md describe this edition.** They are no longer the original's text in its
   author's voice. The README says what the edition is and credits the original project and its author
   under the MIT license. SETUP.md follows the Windows install and the clone from this repo. The README
@@ -47,6 +76,9 @@ on methodology files tell you which of your customized files a release touched, 
 
 ### Fixed
 
+- **A tool is let through when the privacy overlay script is missing.** When a desktop session moved its folder, the
+  hook could name a folder without that script and block every Read, Edit and Write. It now looks in the working
+  folder and its parents, and lets the tool through when none has the script.
 - **CI runs the Python tests with pytest.** Three test files are written for pytest, so the unittest
   runner failed to import them and every Python test job was red on master.
 

@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { companyMatcher, loadCompanies, type Company } from "./companies.ts";
-import { open as openStore } from "./db/index.ts";
+import { getCompanySource, open as openStore, type Store } from "./db/index.ts";
 import { companyHealth } from "./health.ts";
 import { loadPreferences, parsePreferences, type Preferences } from "./prefs.ts";
 import { readMarker, markerPath } from "./setup_marker.ts";
@@ -28,6 +28,11 @@ export type Condition =
   | { is: "no_careers_page_linkedin_on" }
   // At least one followed company's last read was blocked or failed.
   | { is: "followed_read_errors" }
+  // A followed company's careers page checks for a real browser, and the Browser window setting is still "stay in the
+  // background": the page cannot be read until a window may open.
+  | { is: "needs_window_headless" }
+  // At least one register-interest task (a form or a mailbox of a followed company) is still to do.
+  | { is: "interest_tasks_waiting" }
   // The preference `key` (a dotted path such as "tamheer" or "linkedin.followedCompanies") is not in preferences.json.
   | { is: "pref_unset"; key: string };
 
@@ -76,7 +81,7 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-const CONDITION_NAMES = ["linkedin_on_followed_off", "no_careers_page_linkedin_on", "followed_read_errors", "pref_unset"] as const;
+const CONDITION_NAMES = ["linkedin_on_followed_off", "no_careers_page_linkedin_on", "followed_read_errors", "needs_window_headless", "interest_tasks_waiting", "pref_unset"] as const;
 
 function text(v: unknown, at: string, errors: string[]): Text {
   if (isObject(v) && typeof v.en === "string" && v.en.trim() && typeof v.ar === "string" && v.ar.trim()) return { en: v.en.trim(), ar: v.ar.trim() };
@@ -210,7 +215,8 @@ export function markSeen(state: State, version: string): State {
   return state.seen && compareVersions(state.seen, version) >= 0 ? state : { ...state, seen: version };
 }
 
-// The user's settings and data a condition looks at. `readErrors` opens the database, so it runs only when asked.
+// The user's settings and data a condition looks at. `readErrors`, `needsWindow` and `interestWaiting` open the database, so
+// they run only when asked.
 export interface Facts {
   prefs: Preferences;
   // preferences.json as written, or null when there is none. A key missing here is "unset"; `prefs` has defaults.
@@ -218,6 +224,10 @@ export interface Facts {
   followed: string[];
   notFollowed: { name: string; reason: string }[];
   readErrors: () => string[];
+  // The followed companies whose careers page checks for a real browser (last read, or stored, as needing a window you can see).
+  needsWindow: () => string[];
+  // The followed companies with a register-interest form or mailbox the person has not marked done.
+  interestWaiting: () => string[];
 }
 
 export function loadFacts(ws: Workspace): Facts {
@@ -242,19 +252,32 @@ export function loadFacts(ws: Workspace): Facts {
     raw: parsed.ok ? raw : null,
     followed: followed.map((c) => c.name),
     notFollowed,
-    readErrors: () => {
-      if (!existsSync(ws.db) || !followed.length) return [];
-      const store = openStore(ws.db, ws.repo);
-      try {
-        return followed.filter((c) => {
-          const state = companyHealth(store, c).state;
-          return state === "blocked" || state === "cant_reach";
-        }).map((c) => c.name);
-      } finally {
-        store.db.close();
-      }
-    },
+    readErrors: () =>
+      withStore(ws, followed, (store) => followed.filter((c) => {
+        const state = companyHealth(store, c).state;
+        return state === "blocked" || state === "cant_reach";
+      }).map((c) => c.name)),
+    needsWindow: () =>
+      withStore(ws, followed, (store) => followed.filter((c) => {
+        const health = companyHealth(store, c);
+        return health.state === "blocked" && health.why === "needs_visible";
+      }).map((c) => c.name)),
+    // A company followed on LinkedIn alone has no page, so no door.
+    interestWaiting: () =>
+      withStore(ws, followed, (store) => followed.filter((c) => c.careersUrl !== null
+        && (getCompanySource(store, c.name)?.doors ?? []).some((d) => (d.how === "form" || d.how === "mailbox") && d.doneAt === null)).map((c) => c.name)),
   };
+}
+
+// Runs `read` on the user's database, or gives nothing when there is none yet or nobody is followed.
+function withStore(ws: Workspace, followed: readonly Company[], read: (store: Store) => string[]): string[] {
+  if (!existsSync(ws.db) || !followed.length) return [];
+  const store = openStore(ws.db, ws.repo);
+  try {
+    return read(store);
+  } finally {
+    store.db.close();
+  }
 }
 
 function defaultPrefs(): Preferences {
@@ -274,6 +297,10 @@ export function holds(when: Condition, facts: Facts): boolean {
       return facts.prefs.linkedin.enabled && facts.notFollowed.some((n) => NO_CAREERS_PAGE.test(n.reason));
     case "followed_read_errors":
       return facts.readErrors().length > 0;
+    case "needs_window_headless":
+      return facts.prefs.browser.maxRung === "headless" && facts.needsWindow().length > 0;
+    case "interest_tasks_waiting":
+      return facts.interestWaiting().length > 0;
     case "pref_unset":
       // No preferences file means setup has not run; there is nothing to judge, so nothing is unset.
       return facts.raw !== null && (lookup(facts.raw, when.key) ?? null) === null;
