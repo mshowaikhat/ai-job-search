@@ -1,7 +1,13 @@
 {
-  "current": "1.2.0",
-  "releaseUrl": "https://github.com/mshowaikhat/ai-job-search/releases/tag/ksa-v{version}",
+  "current": "1.2.1",
+  "releaseUrl": "https://github.com/mshowaikhat/ai-job-search/releases/tag/saudi-v{version}",
   "releases": {
+    "1.2.1": {
+      "summary": {
+        "en": "Fixes the release link shown after an update.",
+        "ar": "يصلح رابط الإصدار الذي يظهر بعد التحديث."
+      }
+    },
     "1.2.0": {
       "summary": {
         "en": "Finds each company's own careers page, reads LinkedIn beside it, lists register-interest pages as tasks, and fits every screen down to 900 px.",

@@ -1,7 +1,7 @@
 # Changelog
 
 This is the changelog of AI Job Search, Saudi edition. Its own releases come first, newest on top, and
-are tagged `ksa-v<version>`. Below them are the entries of the original
+are tagged `saudi-v<version>` (the first was `ksa-v1.0.0`). Below them are the entries of the original
 [AI Job Search](https://github.com/ai-job-search-dev/ai-job-search) by Mads Lorentzen, which this edition
 is built on. They stop at 1.7.4, the version this edition started from, and the original now documents
 its releases on its own [GitHub Releases](https://github.com/ai-job-search-dev/ai-job-search/releases)
@@ -15,9 +15,16 @@ To update, use "Update the app" in the app's Settings, or see
 on methodology files tell you which of your customized files a release touched, and
 `python3 tools/check_upstream_updates.py` lists them with per-file diff commands.
 
+## [1.2.1] - Saudi edition
+
+Tag `saudi-v1.2.1`.
+
+- **The release link after an update works.** It pointed at a `ksa-v` tag; this edition's releases are tagged
+  `saudi-v`.
+
 ## [1.2.0] - Saudi edition
 
-Tag `ksa-v1.2.0`, on top of v1. It finds companies' own careers pages more reliably, reads LinkedIn beside them, and adds
+Tag `saudi-v1.2.0`, on top of v1. It finds companies' own careers pages more reliably, reads LinkedIn beside them, and adds
 the tasks and questions that go with that.
 
 ### Added

@@ -195,6 +195,13 @@ test("the shipped list parses, has no draft, and every entry names a release it 
   expect(example).toMatchObject({ when: { is: "linkedin_on_followed_off" }, draft: false });
 });
 
+test("the shipped release link names a tag this edition publishes", () => {
+  const loaded = loadManifest(MANIFEST_PATH);
+  if (!loaded.ok) throw new Error(loaded.errors.join("\n"));
+  // Releases since 1.1.0 are tagged saudi-v; a ksa-v link for them is a 404.
+  expect(loaded.manifest.releaseUrl).toBe("https://github.com/mshowaikhat/ai-job-search/releases/tag/saudi-v{version}");
+});
+
 test("the list refuses a condition that is code, an unknown field and an entry newer than the release", () => {
   const base = JSON.parse(readFileSync(MANIFEST_PATH, "utf8"));
   const bad = (change: (m: typeof base) => void) => {
