@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
-import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompany, setCareersUrl, setRobotsAllowed, unfollowCompany, type ListChange } from "./companies.ts";
+import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompany, setCareersUrl, setLinkedIn, setRobotsAllowed, unfollowCompany, type ListChange } from "./companies.ts";
 import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
   addRule, getJob, IllegalTransition, inboxDetailOf, inboxGroups, inboxJobs, lastCheck, lastFailures, listRules, markSeen,
@@ -210,7 +210,8 @@ export type Unfollowed = { name: string; entry: Record<string, unknown>; at: num
 
 // `code` names an error the UI words itself; `error` is the detail for logs.
 // `not_found_linkedin`: no careers page was found for a name, and LinkedIn is on, so it can be followed there instead.
-export type ApiErrorCode = "bad_files" | "not_found" | "not_found_linkedin" | "bad_request" | "changed" | "taken" | "busy";
+// `only_linkedin`: the same, and the company's site links only to LinkedIn.
+export type ApiErrorCode = "bad_files" | "not_found" | "not_found_linkedin" | "only_linkedin" | "bad_request" | "changed" | "taken" | "busy";
 export type { Application, TrackChange, Tracked, TrackedDetail, TrackerNote };
 export type ApiErrorBody = { error: string; code: ApiErrorCode };
 
@@ -746,9 +747,15 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // Whether a company with no careers page can be read: LinkedIn is on, with the search of followed companies.
   const linkedinCompanies = () => linkedinFor(prefs().linkedin);
 
+  // The LinkedIn page a refused follow found for a name whose careers page only links to LinkedIn, by what was typed:
+  // following it on LinkedIn next keeps the page, so its jobs are searched by that company and not by its name alone.
+  // Kept in memory for this run of the app only; without it the company is followed by name.
+  const linkedinFound = new Map<string, string>();
+
   // A company with no careers page is followed by name and read on LinkedIn alone: nothing is discovered.
   const followOnLinkedIn = (name: string) => async (): Promise<FollowedCompany> => {
-    const result = followCompany(ws.companies, { name, careersUrl: null });
+    const linkedinUrl = linkedinFound.get(name.trim().toLowerCase());
+    const result = followCompany(ws.companies, { name, careersUrl: null, ...(linkedinUrl && { linkedinUrl }) });
     if (!result.ok) throw new Refused("bad_files", result.errors.join("\n"), 409);
     return { name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: "none", doubt: null };
   };
@@ -761,8 +768,14 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const start: DiscoverStart = isHttpUrl(query) ? { url: query } : { name: query };
     const found = await deps.discover(start, prefs().browser);
     const careersUrl = "url" in start ? start.url : found.method.kind === "none" ? null : found.method.url;
-    if (!careersUrl) throw new Refused(linkedinCompanies() && !captchaOf(found) ? "not_found_linkedin" : "not_found", nextStep(query, found), 422);
-    const result = followCompany(ws.companies, { name: "name" in start ? start.name : name || nameFromLink(careersUrl, found.method), careersUrl });
+    if (!careersUrl) {
+      const offer = linkedinCompanies() && !captchaOf(found);
+      if (offer && found.linkedin) linkedinFound.set(query.trim().toLowerCase(), found.linkedin);
+      throw new Refused(offer ? (found.linkedin ? "only_linkedin" : "not_found_linkedin") : "not_found", nextStep(query, found), 422);
+    }
+    const result = followCompany(ws.companies, {
+      name: "name" in start ? start.name : name || nameFromLink(careersUrl, found.method), careersUrl, ...(found.linkedin && { linkedinUrl: found.linkedin }),
+    });
     if (!result.ok) throw new Refused("bad_files", result.errors.join("\n"), 409);
     if (result.added) setCompanySource(db(), result.company.name, { startUrl: careersUrl, method: found.method, trail: found.trail });
     return { name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: found.method.kind, doubt: nameDoubt(found.trail) };
@@ -1033,6 +1046,20 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const view = views().find((v) => v.name === to);
     if (!view) throw new Refused("not_found", `${name} is not followed`, 404);
     return c.json<Followed>(view);
+  });
+
+  // Body: { read: true | false }. Reads this one company on LinkedIn too (true) or on its careers page only (false),
+  // from the next check on. It is the person's choice for that company whatever Settings say, and only means something
+  // for a company with a careers page: one followed on LinkedIn alone has nothing else to read.
+  app.post("/companies/:name/linkedin", async (c) => {
+    const name = c.req.param("name");
+    const read = (await body(c) as { read?: unknown } | null)?.read;
+    if (typeof read !== "boolean") throw new Refused("bad_request", 'send { "read": true | false }', 400);
+    const company = followed().find((f) => f.name === name);
+    if (!company) throw new Refused("not_found", `${name} is not followed`, 404);
+    if (company.careersUrl === null) throw new Refused("bad_request", `${name} has no careers page, so LinkedIn is the only place it is read`, 400);
+    changed(setLinkedIn(ws.companies, name, read), name);
+    return c.json<Followed>(views().find((v) => v.name === name)!);
   });
 
   // Body: { allow: true | false }. Allows (or stops allowing) reading this one company's pages although its robots.txt

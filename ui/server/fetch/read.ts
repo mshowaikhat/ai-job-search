@@ -40,10 +40,9 @@ export type ReadHow = {
   // Set when robots.txt asked tools to stay out of the page and it was read anyway, because the person allowed it:
   // `by` says where (the Settings switch, or this company), `reason` is what robots.txt said.
   robots?: { by: "settings" | "company"; reason: string };
-  // Set when the careers page gave nothing and LinkedIn was read in its place (source_choice.ts): why, what the page
-  // said when it failed (null when it loaded and listed nothing), how many postings LinkedIn gave, and what LinkedIn
-  // said when it failed.
-  linkedin?: { why: "empty" | "no_list" | "failed"; careers: string | null; found: number; error: string | null };
+  // Set when LinkedIn was read beside the careers page (source_choice.ts): what the page said when it failed (null
+  // when it loaded), how many postings LinkedIn gave, and what LinkedIn said when it failed (null when it answered).
+  linkedin?: { careers: string | null; found: number; error: string | null };
 };
 
 export type ReadOptions = {

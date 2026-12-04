@@ -3,12 +3,13 @@
 import { describe, expect, test } from "bun:test";
 import { tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../src/lib/api.ts";
 import {
-  asQuery, detailOf, followKey, inOrder, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, searchState, suggestionGroups, suggestionQuery, suggestionState, summary,
+  asQuery, detailOf, followKey, inOrder, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, searchState, sourceLine, suggestionGroups, suggestionQuery, suggestionState, summary,
 } from "../src/companies/model.ts";
 
 const AT = "2026-12-02T08:00:00.000Z";
 const company = (name: string, health: Followed["health"] = { state: "working", openJobs: 3, onBoard: 9, setAside: 6, checkedAt: AT }): Followed => ({
-  name, careersUrl: `https://jobs.example.com/${name}`, health, inbox: 0, source: { why: "listed", linkedin: false }, read: null, doubt: null, robotsAllowed: false,
+  name, careersUrl: `https://jobs.example.com/${name}`, health, inbox: 0, source: { why: "listed", careers: true, linkedin: false, optedOut: false }, read: null, doubt: null,
+  robotsAllowed: false, linkedinUrl: null, linkedin: null,
 });
 const suggestion = (name: string, over: Partial<CompanySuggestion> = {}): CompanySuggestion => ({ name, careersUrl: null, open: 4, matches: 2, checkedAt: AT, ...over });
 const followed = { name: "Example Co", careersUrl: "https://jobs.example.com", added: true, found: "reader", doubt: null } as const;
@@ -67,22 +68,38 @@ describe("what a row says of its last read", () => {
   });
 
   test("a read says how many jobs it listed, how many are for the person and how many were set aside", () => {
-    expect(readNotes(read())).toEqual([
-      { key: "companies.read.counts", n: 12, vars: { kept: 0, aside: 12 } },
-      { key: "companies.source.careers" },
-    ]);
+    expect(readNotes(read())).toEqual([{ key: "companies.read.counts", n: 12, vars: { kept: 0, aside: 12 } }]);
   });
 
   test("a careers page that says it lists no jobs is a calm row, not a problem, and says so in one sentence", () => {
     const empty = company("A", { state: "empty", checkedAt: AT });
     expect(rowState(empty, { refresh: null, tasks: [] })).toEqual({ kind: "ok", checkedAt: AT });
-    expect(readNotes(empty)).toEqual([{ key: "companies.read.empty" }, { key: "companies.source.careers" }]);
-    expect(readNotes({ ...empty, source: { why: "empty", linkedin: true } }).map((n) => n.key)).toEqual(["companies.read.empty", "companies.cover.linkedin"]);
+    expect(readNotes(empty)).toEqual([{ key: "companies.read.empty" }]);
     expect(summary([rowState(empty, { refresh: null, tasks: [] })])).toEqual({ key: "companies.summary.ok" });
   });
 
-  test("a company not read yet says where it will be read from", () => {
-    expect(readNotes(company("A", { state: "unchecked" }))).toEqual([{ key: "companies.source.careersNew" }]);
+  test("a company not read yet has no read to tell of; its source line says where it will be read", () => {
+    expect(readNotes(company("A", { state: "unchecked" }))).toEqual([]);
+    expect(sourceLine(company("A", { state: "unchecked" }))).toBe("companies.source.careers");
+  });
+
+  test("one source line per company: careers page and LinkedIn, careers page only, or LinkedIn only", () => {
+    const both: Followed = { ...company("A"), source: { why: "listed", careers: true, linkedin: true, optedOut: false } };
+    const optedOut: Followed = { ...company("A"), source: { why: "listed", careers: true, linkedin: false, optedOut: true } };
+    const alone: Followed = { ...company("A"), careersUrl: null, source: { why: "no_list", careers: false, linkedin: true, optedOut: false } };
+    const aloneOff: Followed = { ...alone, source: { why: "no_list", careers: false, linkedin: false, optedOut: false } };
+    expect([company("A"), both, optedOut, alone, aloneOff].map(sourceLine)).toEqual([
+      "companies.source.careers", "companies.source.both", "companies.source.careers", "companies.source.linkedin", "companies.source.linkedin",
+    ]);
+  });
+
+  test("a LinkedIn that did not answer is said on the row of a company read on its careers page, and only while LinkedIn is read for it", () => {
+    const failed: Followed = {
+      ...company("A"), source: { why: "listed", careers: true, linkedin: true, optedOut: false }, linkedin: { found: 0, error: "429 Too Many Requests" },
+    };
+    expect(readNotes(failed).map((n) => n.key)).toEqual(["companies.read.counts", "companies.read.linkedinFailed"]);
+    expect(readNotes({ ...failed, source: { why: "listed", careers: true, linkedin: false, optedOut: false } }).map((n) => n.key)).toEqual(["companies.read.counts"]);
+    expect(readNotes({ ...failed, linkedin: { found: 4, error: null } }).map((n) => n.key)).toEqual(["companies.read.counts"]);
   });
 
   test("a company with a problem says it in its own words, not here", () => {
@@ -109,7 +126,7 @@ describe("what a row says of its last read", () => {
     expect(keys({ via: "browser", why: "remembered" })).toContain("companies.how.browser.again");
     expect(keys({ via: "window", why: "refused" })).toContain("companies.how.window");
     expect(keys({ via: "reader", why: "first" })).toContain("companies.how.reader");
-    expect(keys({ via: "plain", why: "remembered" })).toEqual(["companies.read.counts", "companies.source.careers"]);
+    expect(keys({ via: "plain", why: "remembered" })).toEqual(["companies.read.counts"]);
   });
 
   test("a list that may be longer than what was read says so", () => {

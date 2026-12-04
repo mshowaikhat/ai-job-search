@@ -103,6 +103,12 @@ export type ReadView = {
   robots: "settings" | "company" | null;
 };
 
+// What the last finished read says of LinkedIn, when it read it beside the careers page.
+function linkedinOf(runs: readonly SourceRun[]): FollowedView["linkedin"] {
+  const said = runs.findLast((r) => r.outcome !== null)?.how?.linkedin;
+  return said ? { found: said.found, error: said.error } : null;
+}
+
 function readOf(runs: readonly SourceRun[]): ReadView | null {
   const how = runs.findLast((r) => r.outcome !== null)?.how;
   const found = how && howOf(how);
@@ -111,7 +117,7 @@ function readOf(runs: readonly SourceRun[]): ReadView | null {
 
 // A followed company as the Companies screen lists it. `inbox` counts the Inbox jobs that name it, whichever source
 // found them: what a search for the company in the Inbox lists. `source` is which source is read for it and why
-// (source_choice.ts): the careers page, and LinkedIn too when the page cannot be listed. `read` is how the last read
+// (source_choice.ts): the careers page, and LinkedIn too when LinkedIn is on for it. `read` is how the last read
 // got the list. `doubt` holds what the careers site called itself when it was found by the company's name and
 // discovery was not sure it is that company's.
 export type FollowedView = {
@@ -125,6 +131,11 @@ export type FollowedView = {
   doubt: string[] | null;
   // True when the person allowed reading this company despite its robots.txt (its own allowance, not the Settings switch).
   robotsAllowed: boolean;
+  // The company's LinkedIn page, when it is known.
+  linkedinUrl: string | null;
+  // What LinkedIn gave in the last read when it was read beside the careers page: how many jobs, and what it said when
+  // it failed (null when it answered). Null when that read did not include LinkedIn.
+  linkedin: { found: number; error: string | null } | null;
 };
 
 export function followedViews(
@@ -138,7 +149,7 @@ export function followedViews(
     const company = match(job.company);
     if (company) counts.set(company.name, (counts.get(company.name) ?? 0) + 1);
   }
-  return followed.map(({ name, careersUrl, robotsOverride }) => {
+  return followed.map(({ name, careersUrl, robotsOverride, linkedinUrl, linkedinOff }) => {
     const source = careersUrl === null ? null : getCompanySource(store, name);
     // A company with no careers page is read on LinkedIn or not at all: with LinkedIn off, that is the row's problem.
     const health: CompanyHealth = careersUrl === null && !linkedinOn
@@ -149,10 +160,12 @@ export function followedViews(
       careersUrl,
       health,
       inbox: counts.get(name) ?? 0,
-      source: chooseSource(careersUrl === null ? "no_list" : careersStateOf(health), linkedinOn),
+      source: chooseSource({ page: careersUrl !== null, careers: careersUrl === null ? "no_list" : careersStateOf(health), linkedinOn, linkedinOff: linkedinOff === true }),
       read: readOf(sourceRuns(store, sourceName(name))),
       doubt: source ? nameDoubt(source.trail) : null,
       robotsAllowed: robotsOverride !== null,
+      linkedinUrl: linkedinUrl ?? null,
+      linkedin: linkedinOf(sourceRuns(store, sourceName(name))),
     };
   });
 }

@@ -173,10 +173,11 @@ export type MergeKind = "user" | "identical" | "places";
 export type MergeJob = DedupJob & { hidden: boolean; textLength: number; firstSeen: string };
 export type Merge = { job: string; into: string; kind: Exclude<MergeKind, "user"> };
 
-// The job a group keeps: one the filters show, then the employer board's copy (it has the text and the real apply
-// link), then the longer posting text, the one first seen, the lower id.
+// The job a group keeps: one the filters show, then a copy that is not LinkedIn's (a followed company is read on its
+// careers page and on LinkedIn, and the careers page's link is the main one), then the employer board's copy (it has
+// the text and the real apply link), then the longer posting text, the one first seen, the lower id.
 function keepOrder(a: MergeJob, b: MergeJob): number {
-  const rank = (j: MergeJob) => [j.hidden ? 1 : 0, board(j.id) === null ? 1 : 0, -j.textLength] as const;
+  const rank = (j: MergeJob) => [j.hidden ? 1 : 0, j.id.startsWith("linkedin:") ? 1 : 0, board(j.id) === null ? 1 : 0, -j.textLength] as const;
   const [ra, rb] = [rank(a), rank(b)];
   for (let i = 0; i < ra.length; i++) if (ra[i] !== rb[i]) return ra[i]! - rb[i]!;
   if (a.firstSeen !== b.firstSeen) return a.firstSeen < b.firstSeen ? -1 : 1;

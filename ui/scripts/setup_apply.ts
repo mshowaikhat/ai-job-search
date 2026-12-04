@@ -22,7 +22,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { followCompany, loadCompanies } from "../server/companies.ts";
+import { followCompany, linkedinCompanySlug, loadCompanies } from "../server/companies.ts";
 import { getCompanySource, open as openStore, setCompanySource } from "../server/db/index.ts";
 import { nameDoubt, type Discovery } from "../server/discover/discover.ts";
 import { parsePreferences, PERIODS, type Period } from "../server/prefs.ts";
@@ -49,7 +49,9 @@ export type Schedule = { cadence: string; time: string; notify: boolean };
 // it has no link, and it needs LinkedIn on with the search of followed companies.
 export type Companies = {
   named: string[];
-  follow: ({ name: string; careersUrl: string; named?: string; found?: Discovery } | { name: string; linkedinOnly: true; named?: string })[];
+  // Either kind of entry may carry `linkedinUrl`, the company's LinkedIn page (https://www.linkedin.com/company/<slug>):
+  // it is stored with the company, and LinkedIn is then searched for that company, not for its name.
+  follow: ({ name: string; careersUrl: string; named?: string; found?: Discovery; linkedinUrl?: string } | { name: string; linkedinOnly: true; named?: string; linkedinUrl?: string })[];
   notFollowed: { name: string; reason: string; named?: string }[];
 };
 export type Answers = Partial<{
@@ -155,9 +157,10 @@ const CHECKS: Record<QuestionId, [(v: unknown) => boolean, string]> = {
     && (v.locations === undefined || strings(v.locations)), '{ "enabled": true, "followedCompanies": true, "locations": ["Riyadh, Saudi Arabia"] }'],
   companies: [(v) => isObject(v) && Array.isArray(v.named) && v.named.every((s) => typeof s === "string")
     && Array.isArray(v.follow) && v.follow.every((c) => isObject(c) && typeof c.name === "string"
+      && (c.linkedinUrl === undefined || (typeof c.linkedinUrl === "string" && linkedinCompanySlug(c.linkedinUrl) !== null))
       && (c.linkedinOnly === true ? c.careersUrl === undefined && c.found === undefined : typeof c.careersUrl === "string" && c.linkedinOnly === undefined && (c.found === undefined || isDiscovery(c.found))))
     && Array.isArray(v.notFollowed) && v.notFollowed.every((c) => isObject(c) && typeof c.name === "string" && typeof c.reason === "string"),
-    '{ "named": [...], "follow": [{ "name", "careersUrl" } or { "name", "linkedinOnly": true }], "notFollowed": [{ "name", "reason" }] }'],
+    '{ "named": [...], "follow": [{ "name", "careersUrl", "linkedinUrl"? } or { "name", "linkedinOnly": true, "linkedinUrl"? }], "notFollowed": [{ "name", "reason" }] }, where a linkedinUrl is a LinkedIn company page such as https://www.linkedin.com/company/acme'],
   scoring: [(v) => v === null || (isObject(v) && typeof v.runtime === "string" && typeof v.model === "string"),
     '{ "runtime": "claude", "model": "<as listed>", "effort": "<level>" | null }, or null for decide later'],
   scheduledScoring: [(v) => isObject(v) && typeof v.auto === "boolean" && (v.perCheck === undefined || Number.isInteger(v.perCheck)),
@@ -381,12 +384,14 @@ export async function apply(repo: string, given: Answers, { finish = false, open
             problems.push(`${c.name} was not followed: with no careers page it can only be followed on LinkedIn, and LinkedIn is not on with the search of followed companies. Turn that on (/setup --section linkedin), or give a careers link, or skip ${c.name}.`);
             continue;
           }
-          const r = followCompany(ws.companies, { name: c.name, careersUrl: null });
+          const r = followCompany(ws.companies, { name: c.name, careersUrl: null, ...(c.linkedinUrl && { linkedinUrl: c.linkedinUrl }) });
           if (!r.ok) problems.push(`could not follow ${c.name}: ${r.errors.join("; ")}`);
           else (r.added ? addedOnLinkedIn : already).push(c.name);
           continue;
         }
-        const r = followCompany(ws.companies, { name: c.name, careersUrl: c.careersUrl });
+        // The LinkedIn page discovery saw on the site is kept even when the answer left it out.
+        const page = c.linkedinUrl ?? c.found?.linkedin;
+        const r = followCompany(ws.companies, { name: c.name, careersUrl: c.careersUrl, ...(page && { linkedinUrl: page }) });
         if (!r.ok) problems.push(`could not follow ${c.name}: ${r.errors.join("; ")}`);
         else {
           (r.added ? added : already).push(c.name);

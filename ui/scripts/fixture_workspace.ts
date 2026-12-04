@@ -66,8 +66,9 @@ export type FixtureOptions = {
   suggestedHoursAgo?: number;
   // A search for companies that never answers (a search under way) or fails.
   suggester?: "hang" | "fail";
-  // Discovery that never answers (a follow under way), or finds no careers page for any name.
-  discoverer?: "hang" | "lost";
+  // Discovery that never answers (a follow under way), finds no careers page for any name, or finds none for a name but
+  // a company site that links only to LinkedIn.
+  discoverer?: "hang" | "lost" | "onlyLinkedin";
   // Inbox jobs, each with what the made-up user has seen of it and its score.
   inbox?: FixtureJob[];
   // What the made-up AI reported for the run that scored the Inbox jobs, in dollars; nothing reported when absent.
@@ -363,6 +364,10 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
   else if (options.suggester === "fail") deps.suggest = async () => Promise.reject(new Error("getaddrinfo ENOTFOUND www.example.com"));
   if (options.discoverer === "hang") deps.discover = () => new Promise((resolve) => hangs.add(() => resolve({ method: { kind: "none" }, trail: [] })));
   else if (options.discoverer === "lost") deps.discover = async (start, browser) => ("url" in start ? fakeDiscover(start, browser) : { method: { kind: "none" }, trail: [] });
+  else if (options.discoverer === "onlyLinkedin") {
+    deps.discover = async (start, browser) =>
+      "url" in start ? fakeDiscover(start, browser) : { method: { kind: "none" }, trail: [], linkedin: "https://www.linkedin.com/company/gulf-example-foods" };
+  }
   const translator = options.translator;
   if (translator === "hang") deps.translate = () => new Promise((_, reject) => hangs.add(() => reject(new Error("stopped"))));
   else if (translator === "fail") deps.translate = async () => Promise.reject(new Error("the AI stopped before it answered: fixture"));

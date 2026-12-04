@@ -11,7 +11,7 @@ import { FIND_ICON, Icon } from "../ui/Icon.tsx";
 import { ActionMenu, type MenuAction } from "../ui/Menu.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
-import { asQuery, detailOf, failureOf, inOrder, isLink, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, summary, type Fix, type FollowTask, type RowState } from "./model.ts";
+import { asQuery, detailOf, failureOf, inOrder, isLink, offersLinkedIn, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, sourceLine, summary, type Fix, type FollowTask, type RowState } from "./model.ts";
 
 const SETTINGS = "/settings";
 
@@ -27,6 +27,8 @@ export type FollowedHandlers = {
   onRename: (company: Followed) => void;
   // Allows (or stops allowing) reading this company despite its robots.txt; allowing also looks again.
   onAllowRobots: (company: Followed, allow: boolean) => void;
+  // Reads this company on LinkedIn too (true) or on its careers page only (false), from the next check on.
+  onLinkedIn: (company: Followed, read: boolean) => void;
   onRetry: (task: Task) => void;
   // Follows a company no careers page was found for on LinkedIn alone, by the name that was typed.
   onFollowLinkedIn: (task: FollowTask) => void;
@@ -137,12 +139,12 @@ function Pending({ task, handlers, onUseLink }: { task: FollowTask; handlers: Fo
                 {t("companies.failed.retry")}
               </Button>
             )}
-            {failure === "not_found_linkedin" && (
+            {offersLinkedIn(failure) && (
               <Button size="sm" onClick={() => handlers.onFollowLinkedIn(task)} data-action="follow-linkedin">
                 {t("companies.failed.followLinkedin")}
               </Button>
             )}
-            {(failure === "not_found" || failure === "not_found_linkedin") && (
+            {(failure === "not_found" || offersLinkedIn(failure)) && (
               <Button
                 size="sm"
                 onClick={() => {
@@ -194,6 +196,10 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
   const menu: MenuAction[] = [
     ...(busy ? [] : [{ id: "look", label: t("companies.menu.look"), icon: FIND_ICON, onSelect: () => handlers.onLook(company) }]),
     ...(careersUrl === null ? [] : [{ id: "open", label: t("companies.menu.open"), icon: "arrow-square-out" as const, onSelect: () => window.open(careersUrl, "_blank", "noopener,noreferrer") }]),
+    // The choice only shows while LinkedIn is on, and only for a company that has a careers page to fall back on.
+    ...(busy || careersUrl === null ? [] : company.source.linkedin
+      ? [{ id: "linkedin-off", label: t("companies.menu.linkedinOff"), icon: "eye-slash" as const, onSelect: () => handlers.onLinkedIn(company, false) }]
+      : company.source.optedOut ? [{ id: "linkedin-on", label: t("companies.menu.linkedinOn"), icon: "eye" as const, onSelect: () => handlers.onLinkedIn(company, true) }] : []),
     ...(busy ? [] : [{ id: "relink", label: t(linkedinOnly ? "companies.menu.addLink" : "companies.menu.relink"), icon: "link-simple" as const, onSelect: () => handlers.onRelink(company) }]),
     ...(busy ? [] : [{ id: "rename", label: t("companies.menu.rename"), icon: "pencil-simple" as const, onSelect: () => handlers.onRename(company) }]),
     ...(busy || !company.robotsAllowed ? [] : [{ id: "robots-off", label: t("companies.menu.robotsOff"), icon: "eye-slash" as const, onSelect: () => handlers.onAllowRobots(company, false) }]),
@@ -261,9 +267,12 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
         ) : null}
         <ActionMenu label={t("companies.menu.label", { name: company.name })} actions={menu} />
       </div>
-      {notes.length > 0 && state.kind !== "looking" && (
+      {state.kind !== "looking" && (
         <div className="co-more" data-read="">
-          <p className="co-cover">{notes.map((n) => (n.n === undefined ? t(n.key, n.vars) : count(n.key, n.n, n.vars))).join(" ")}</p>
+          <p className="co-cover" data-source="">
+            {t(sourceLine(company))}
+          </p>
+          {notes.length > 0 && <p className="co-cover">{notes.map((n) => (n.n === undefined ? t(n.key, n.vars) : count(n.key, n.n, n.vars))).join(" ")}</p>}
         </div>
       )}
       {state.kind === "problem" && (

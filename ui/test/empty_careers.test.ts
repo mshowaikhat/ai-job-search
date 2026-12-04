@@ -106,9 +106,9 @@ test("looks after the first do not discover again, and the row shows an empty li
   expect(needsAttention(runs)).toBe(false);
   const [view] = followedViews(store, [{ name: "Acme", aliases: [], careersUrl: CAREERS, robotsOverride: null }], { inbox: [], linkedinOn: false });
   expect(view!.health).toMatchObject({ state: "empty" });
-  // The zero-jobs rule still holds for LinkedIn: an empty careers page is one that gave nothing.
+  // With LinkedIn on it is read beside the page, whatever the page did.
   const [withLinkedIn] = followedViews(store, [{ name: "Acme", aliases: [], careersUrl: CAREERS, robotsOverride: null }], { inbox: [], linkedinOn: true });
-  expect(withLinkedIn!.source).toEqual({ why: "empty", linkedin: true });
+  expect(withLinkedIn!.source).toEqual({ why: "empty", careers: true, linkedin: true, optedOut: false });
 });
 
 test("a page that lists nothing and says nothing stays a page to look at", () => {

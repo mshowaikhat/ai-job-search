@@ -10,7 +10,7 @@ import { followedSource, LINKEDIN_ONLY_OFF, type CompanyDeps } from "../server/d
 import { followedViews } from "../server/health.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
 import { refreshSource, type SourceResult } from "../server/refresh.ts";
-import { failureOf, PROBLEMS, readNotes, rowState } from "../src/companies/model.ts";
+import { failureOf, PROBLEMS, readNotes, rowState, sourceLine } from "../src/companies/model.ts";
 import type { Followed } from "../src/lib/api.ts";
 import { html, listRead } from "./fake_web.ts";
 
@@ -142,7 +142,7 @@ test("with LinkedIn off, a company with no careers page is not read, and the run
   expect(calls).toEqual([]);
 });
 
-test("once it has a careers link, its page is the first source and LinkedIn is only the fallback", async () => {
+test("once it has a careers link, its page is read and LinkedIn is read beside it, on every check", async () => {
   const store = open(":memory:");
   const page = "https://barq.example/careers";
   const listed = html(`<a href="/job/Riyadh-Analyst/2001/">Analyst</a>`);
@@ -155,7 +155,7 @@ test("once it has a careers link, its page is the first source and LinkedIn is o
   };
   const report = await refreshSource(store, followedSource(store, { ...BARQ, careersUrl: page }, d), NO_FILTERS);
   expect(report.outcome).toBe("ok");
-  expect(calls).toEqual(["discover", "list"]);
+  expect(calls).toEqual(["discover", "list", "linkedin"]);
   expect(getCompanySource(store, "Barq")).toMatchObject({ startUrl: page, method: { kind: "list" } });
 });
 
@@ -164,10 +164,10 @@ const row = (store: ReturnType<typeof open>, linkedinOn: boolean) => followedVie
 test("the Companies list says a company with no careers page is not read while LinkedIn is off, and reads it on LinkedIn when it is on", () => {
   const store = open(":memory:");
   const off = row(store, false);
-  expect(off).toMatchObject({ name: "Barq", careersUrl: null, health: { state: "needs_look", reason: "linkedin_off" }, source: { why: "no_list", linkedin: false } });
+  expect(off).toMatchObject({ name: "Barq", careersUrl: null, health: { state: "needs_look", reason: "linkedin_off" }, source: { why: "no_list", careers: false, linkedin: false } });
 
   const on = row(store, true);
-  expect(on).toMatchObject({ careersUrl: null, health: { state: "unchecked" }, source: { why: "no_list", linkedin: true } });
+  expect(on).toMatchObject({ careersUrl: null, health: { state: "unchecked" }, source: { why: "no_list", careers: false, linkedin: true } });
 
   const id = startRun(store, "company:Barq");
   finishRun(store, id, { outcome: "ok", fetched: 3, new: 3, merged: 0, hidden: 0 });
@@ -184,19 +184,23 @@ test("an earlier page found for the same name is no part of a company with no ca
 });
 
 const asRow = (careersUrl: Followed["careersUrl"], health: Followed["health"], linkedin: boolean): Followed => ({
-  name: "Barq", careersUrl, health, inbox: 0, source: { why: "no_list", linkedin }, read: null, doubt: null, robotsAllowed: false,
+  name: "Barq", careersUrl, health, inbox: 0, source: { why: "no_list", careers: careersUrl !== null, linkedin, optedOut: false }, read: null, doubt: null, robotsAllowed: false,
+  linkedinUrl: null, linkedin: null,
 });
 const AT = "2026-12-02T08:00:00.000Z";
 
-test("the row of a company with no careers page says it is read on LinkedIn for that reason, in every state it is read", () => {
+test("the row of a company with no careers page has the source line that says LinkedIn is all there is, in every state it is read", () => {
   const none = { refresh: null, tasks: [] };
   const key = (c: Followed) => readNotes(c).map((n) => n.key);
-  expect(key(asRow(null, { state: "unchecked" }, true))).toEqual(["companies.source.linkedinOnly"]);
-  expect(key(asRow(null, { state: "working", openJobs: 2, onBoard: 5, setAside: 3, checkedAt: AT }, true))).toEqual(["companies.source.linkedinOnly", "companies.read.counts"]);
-  expect(key(asRow(null, { state: "empty", checkedAt: AT }, true))).toEqual(["companies.source.linkedinOnly", "companies.read.empty.linkedin"]);
+  for (const health of [{ state: "unchecked" }, { state: "working", openJobs: 2, onBoard: 5, setAside: 3, checkedAt: AT }, { state: "empty", checkedAt: AT }] as const) {
+    expect(sourceLine(asRow(null, health, true))).toBe("companies.source.linkedin");
+  }
+  expect(key(asRow(null, { state: "unchecked" }, true))).toEqual([]);
+  expect(key(asRow(null, { state: "working", openJobs: 2, onBoard: 5, setAside: 3, checkedAt: AT }, true))).toEqual(["companies.read.counts"]);
+  expect(key(asRow(null, { state: "empty", checkedAt: AT }, true))).toEqual(["companies.read.empty.linkedin"]);
   expect(rowState(asRow(null, { state: "working", openJobs: 2, onBoard: 5, setAside: 3, checkedAt: AT }, true), none)).toEqual({ kind: "ok", checkedAt: AT });
-  // A company with a careers page keeps its own words.
-  expect(key(asRow("https://barq.example/careers", { state: "unchecked" }, false))).toEqual(["companies.source.careersNew"]);
+  // A company with a careers page, with LinkedIn off, is read from its page only.
+  expect(sourceLine(asRow("https://barq.example/careers", { state: "unchecked" }, false))).toBe("companies.source.careers");
 });
 
 test("with LinkedIn off the row is a problem that offers Settings and a careers link, and does not claim it is read", () => {
@@ -209,4 +213,5 @@ test("with LinkedIn off the row is a problem that offers Settings and a careers 
 test("a follow that found no careers page offers LinkedIn only when the server said LinkedIn is on", () => {
   expect(failureOf("not_found")).toBe("not_found");
   expect(failureOf("not_found_linkedin")).toBe("not_found_linkedin");
+  expect(failureOf("only_linkedin")).toBe("only_linkedin");
 });

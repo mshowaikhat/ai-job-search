@@ -12,7 +12,10 @@
 //                only after the user says yes.
 //   captcha      the company's page exists and asks a person to pass a check (`url`). Never passed here: the person
 //                opens it with `--open-captcha <url>`, passes it, and the company is searched again with `--visible`.
-//   notFollowed  not found, with the reason.
+//   notFollowed  not found, with the reason. A company whose site links to LinkedIn and to no job list of its own
+//                (Sirar by stc, center3) also has `linkedinUrl` (its LinkedIn page) and `onlyLinkedin: true`: /setup offers
+//                to follow it on LinkedIn, like a company with no careers page.
+// A follow entry carries `linkedinUrl` when the company's LinkedIn page was seen on its site; setup_apply.ts stores it.
 // A search's trail is cut to the steps that matter (the doubt, the search, the page found); --full-trail keeps all of it.
 // --sector lists the seed companies in that sector (for turning "banks in general" into names the user confirms).
 import { resolve } from "node:path";
@@ -30,10 +33,10 @@ import { workspace } from "../server/workspace.ts";
 // found for a company it searched for: setup_apply.ts stores it as the app's own follow does, so a doubt about whose
 // site it is shows on the Companies screen as it does for a company followed there.
 export type Found = (
-  | { name: string; careersUrl: string; how: string; found?: Discovery }
-  | { name: string; careersUrl: string; how: string; found: Discovery; doubt: string[] }
+  | { name: string; careersUrl: string; how: string; found?: Discovery; linkedinUrl?: string }
+  | { name: string; careersUrl: string; how: string; found: Discovery; doubt: string[]; linkedinUrl?: string }
   | { name: string; captcha: string; reason: string; doubt?: string[] }
-  | { name: string; reason: string }
+  | { name: string; reason: string; linkedinUrl?: string }
 ) & { named?: string };
 
 // A company the lists already know, by name or alias, ignoring case, spacing and punctuation.
@@ -42,7 +45,7 @@ export function known(name: string, lists: { label: string; companies: Company[]
   for (const { label, companies } of lists) {
     // A company followed on LinkedIn alone has no careers link to offer, so it is searched for like any other name.
     const c = companies.find((c) => c.careersUrl !== null && [c.name, ...c.aliases].some((n) => nameKey(n) === key));
-    if (c?.careersUrl) return { name: c.name, careersUrl: c.careersUrl, how: label };
+    if (c?.careersUrl) return { name: c.name, careersUrl: c.careersUrl, how: label, ...(c.linkedinUrl && { linkedinUrl: c.linkedinUrl }) };
   }
   return null;
 }
@@ -59,9 +62,10 @@ export async function findCompany(name: string, lists: Lists, search: (name: str
     const doubt = nameDoubt(d.trail);
     const captcha = captchaOf(d);
     if (captcha) return { name, captcha, reason: "its careers page is behind a captcha", ...(doubt && { doubt }) };
-    if (d.method.kind === "none") return { name, reason: nextStep(name, d) };
-    if (doubt) return { name, careersUrl: d.method.url, how: `found by searching, not sure it is ${name}: the site calls itself ${doubt.join(", ")}`, found: d, doubt };
-    return { name, careersUrl: d.method.url, how: "found by searching", found: d };
+    if (d.method.kind === "none") return { name, reason: nextStep(name, d), ...(d.linkedin && { linkedinUrl: d.linkedin }) };
+    const page = d.linkedin ? { linkedinUrl: d.linkedin } : {};
+    if (doubt) return { name, careersUrl: d.method.url, how: `found by searching, not sure it is ${name}: the site calls itself ${doubt.join(", ")}`, found: d, doubt, ...page };
+    return { name, careersUrl: d.method.url, how: "found by searching", found: d, ...page };
   } catch (err) {
     return { name, reason: `the search failed (${(err as Error).message})` };
   }
@@ -82,7 +86,9 @@ export function compactTrail(d: Discovery): Discovery {
 
 export function answerOf(named: string[], results: Found[], fullTrail = false) {
   const shown = (d: Discovery) => (fullTrail ? d : compactTrail(d));
-  const base = (r: Found & { careersUrl: string; how: string }) => ({ name: r.name, careersUrl: r.careersUrl, how: r.how, ...(r.named && { named: r.named }) });
+  const base = (r: Found & { careersUrl: string; how: string }) => ({
+    name: r.name, careersUrl: r.careersUrl, how: r.how, ...(r.named && { named: r.named }), ...("linkedinUrl" in r && r.linkedinUrl && { linkedinUrl: r.linkedinUrl }),
+  });
   return {
     named,
     follow: results.flatMap((r) => ("careersUrl" in r && !("doubt" in r) ? [{ ...base(r), ...(r.found && { found: shown(r.found) }) }] : [])),
@@ -92,7 +98,8 @@ export function answerOf(named: string[], results: Found[], fullTrail = false) {
         ? [{ name: r.name, url: r.captcha, reason: r.reason, ...(r.doubt && { doubt: r.doubt }), ...(r.named && { named: r.named }),
             open: `${OPEN} "${r.captcha}"`, retry: `${RETRY} "${r.name}"` }]
         : []),
-    notFollowed: results.flatMap((r) => ("reason" in r && !("captcha" in r) ? [{ name: r.name, reason: r.reason }] : [])),
+    notFollowed: results.flatMap((r) =>
+      "reason" in r && !("captcha" in r) ? [{ name: r.name, reason: r.reason, ...(r.linkedinUrl && { linkedinUrl: r.linkedinUrl, onlyLinkedin: true as const }) }] : []),
   };
 }
 
@@ -165,7 +172,7 @@ async function main(): Promise<void> {
   for (const r of results) {
     if ("captcha" in r) console.log(`captcha: ${r.name}: ${r.reason}\n  ${r.captcha}`);
     else if ("careersUrl" in r) console.log(`${"doubt" in r ? "not sure" : "found"}: ${r.name} (${r.how})\n  ${r.careersUrl}`);
-    else console.log(`not found: ${r.name}: ${r.reason}`);
+    else console.log(`not found: ${r.name}: ${r.reason}${r.linkedinUrl ? `\n  only on LinkedIn: ${r.linkedinUrl}` : ""}`);
   }
 }
 

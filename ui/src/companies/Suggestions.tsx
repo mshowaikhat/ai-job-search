@@ -8,7 +8,7 @@ import { Button, IconButton } from "../ui/Button.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton } from "../ui/State.tsx";
-import { searchState, suggestionGroups, suggestionState, type SearchState } from "./model.ts";
+import { offersLinkedIn, searchState, suggestionGroups, suggestionState, type SearchState } from "./model.ts";
 
 // One suggested company: its name, why it is suggested, and Follow. A follow under way keeps the button busy; one
 // that failed says why in the row's own place.
@@ -46,7 +46,7 @@ function Suggestion({ s, tasks, dismissed, isNew, onFollow, onFollowLinkedIn, on
             <Icon name="warning-circle" size={16} />
             <span>{t(`companies.failed.${state.failure}`)}</span>
           </p>
-          {state.failure === "not_found_linkedin" && (
+          {offersLinkedIn(state.failure) && (
             <Button size="sm" onClick={() => onFollowLinkedIn(s)} data-action="follow-linkedin">
               {t("companies.failed.followLinkedin")}
             </Button>

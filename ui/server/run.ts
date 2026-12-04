@@ -18,7 +18,7 @@ import { mainContent } from "./fetch/main_content.ts";
 import { postingFacts } from "./fetch/posting_page.ts";
 import { sameRuleKey } from "./learn.ts";
 import { checkProposals, type Proposer, type Rule } from "./less.ts";
-import { LINKEDIN, linkedinSource, readCompanyOnLinkedIn } from "./linkedin.ts";
+import { LINKEDIN, linkedinSource, PACE_MS, paced, readCompanyOnLinkedIn } from "./linkedin.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import type { Source, Window } from "./refresh.ts";
 import { kept, searchRoles, studentOf, titleGate } from "./relevance.ts";
@@ -62,13 +62,15 @@ export const readerArgs = (boardUrl: string): string[] => ["--company", boardUrl
 // A board is read whole, with no date window: "new" is decided by when a job was first seen, and the count of what
 // the board lists stays a true count. Every posting is stored; the title gate sets the ones it does not keep aside,
 // with its reason, where the person can look at them. The jobs the gate keeps get their own page read, for their text,
-// place and date. LinkedIn is searched for a followed company only when its careers page lists nothing and the person
-// allows it (source_choice.ts), in the person's places.
+// place and date. LinkedIn is searched for every followed company beside its careers page when the person allows it
+// (source_choice.ts), in the person's places, one request after another with a pause between (linkedin.ts paced).
 export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, followed: readonly Company[], timeoutS = DEFAULT_TIMEOUT_S): Source[] {
   const ladder = ladderFor(prefs.browser);
   const gate = titleGate(prefs);
   const linkedinCli = join(ws.repo, ".agents", "skills", LINKEDIN, "cli", "src", "cli.ts");
   const fallback = linkedinFor(prefs.linkedin) && existsSync(linkedinCli);
+  // One pace for the whole check: the spacing holds across companies, and the role searches share it.
+  const pace = paced(PACE_MS);
   // The Settings switch covers every page; without it, the company's own allowance does.
   const allowance = (company: RobotsOverride | null) => ladder.robotsOverride ?? company ?? undefined;
   const deps: CompanyDeps = {
@@ -81,7 +83,7 @@ export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, 
     ...(fallback && {
       readLinkedIn: (name: string, window: Window) => {
         const company = followed.find((c) => c.name === name)!;
-        return readCompanyOnLinkedIn(linkedinCli, ws.repo, timeoutS, { settings: prefs.linkedin, company, followed }, window);
+        return readCompanyOnLinkedIn(linkedinCli, ws.repo, timeoutS, { settings: prefs.linkedin, company, followed, pace }, window);
       },
     }),
   };
@@ -89,7 +91,7 @@ export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, 
   // check's progress moves from the start.
   return [
     ...followed.map((c) => followedSource(store, c, deps)),
-    ...discoverSources(ws.repo, { linkedin: prefs.linkedin, roles: searchRoles(prefs), followed, gate, timeoutS })
+    ...discoverSources(ws.repo, { linkedin: prefs.linkedin, roles: searchRoles(prefs), followed, gate, timeoutS, pace })
       .filter((s) => !(followed.length && s.name === "ats-search")),
   ];
 }

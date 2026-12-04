@@ -179,6 +179,9 @@ export interface JobInput {
   vendorKey?: string | null;
   // The id the source's `detail` command takes, for a source that has one.
   portalId?: string | null;
+  // A LinkedIn card's own link to its company's page. Read by the LinkedIn searches to tell companies of one name
+  // apart (linkedin.ts keepMatching), then dropped: it is never stored.
+  companyUrl?: string;
 }
 
 export type DescriptionSource = "list" | "detail" | "page";

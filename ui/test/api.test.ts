@@ -270,6 +270,25 @@ test("a name with no careers page is refused with the way to follow it on Linked
   expect((await runTask(lostApp(on.ws), { kind: "follow", query: "Thmanyah" })).task?.finished).toMatchObject({ ok: false, code: "not_found" });
 });
 
+test("a name whose site only links to LinkedIn is refused as such, and following it on LinkedIn next keeps its LinkedIn page", async () => {
+  const { ws } = setup({ linkedin: true });
+  const page = "https://www.linkedin.com/company/sirarbystc";
+  const app = lostApp(ws, { method: { kind: "none" }, trail: [], linkedin: page });
+  const refused = await runTask(app, { kind: "follow", query: "Sirar by stc" });
+  expect(refused.task?.finished).toMatchObject({ ok: false, code: "only_linkedin" });
+  expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toEqual([FIXTURE_COMPANY]);
+
+  const followed = await runTask(app, { kind: "follow", query: "Sirar by stc", linkedinOnly: true });
+  expect(resultOf(followed.task, "follow").result).toMatchObject({ name: "Sirar by stc", careersUrl: null, added: true });
+  expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toEqual([FIXTURE_COMPANY, { name: "Sirar by stc", linkedin_only: true, linkedin_url: page }]);
+  const list = (await (await app.request("/api/companies")).json()) as Followed[];
+  expect(list.find((c) => c.name === "Sirar by stc")).toMatchObject({ careersUrl: null, linkedinUrl: page, source: { careers: false, linkedin: true } });
+
+  // With LinkedIn off there is nothing to offer: the refusal is the plain one.
+  const off = setup();
+  expect((await runTask(lostApp(off.ws, { method: { kind: "none" }, trail: [], linkedin: page }), { kind: "follow", query: "Sirar by stc" })).task?.finished).toMatchObject({ ok: false, code: "not_found" });
+});
+
 test("a company is followed on LinkedIn alone by name, with no careers discovery, once LinkedIn is on", async () => {
   const { ws } = setup({ linkedin: true });
   const api = createApi(ws, { ...fakeDeps(), discover: async () => { throw new Error("discovery must not run for a company with no careers page"); } });
@@ -500,15 +519,42 @@ test("each followed company counts its jobs in the Inbox, whichever source found
   addPrefs(ws, { excludeTitleTerms: ["Planner"] });
   expect((await by()).Paged!.inbox).toBe(0);
 
-  // The careers page is the first source. LinkedIn is added for a company whose page lists nothing or did not answer,
-  // and only when the user lets it: never beside a page that lists jobs.
+  // The careers page is read for every company. LinkedIn is read beside it for every company, whatever its page did, and
+  // only when the user lets it.
   const via = async () => Object.fromEntries(Object.values(await by()).map((c) => [c.name, c.source]));
-  const off: Record<string, SourceChoice> = { Works: { why: "listed", linkedin: false }, Paged: { why: "empty", linkedin: false }, Quiet: { why: "failed", linkedin: false } };
+  const off: Record<string, SourceChoice> = {
+    Works: { why: "listed", careers: true, linkedin: false, optedOut: false },
+    Paged: { why: "empty", careers: true, linkedin: false, optedOut: false },
+    Quiet: { why: "failed", careers: true, linkedin: false, optedOut: false },
+  };
   expect(await via()).toEqual(off);
   addPrefs(ws, { linkedin: { enabled: true } });
-  expect(await via()).toEqual({ ...off, Paged: { why: "empty", linkedin: true }, Quiet: { why: "failed", linkedin: true } });
+  const on = Object.fromEntries(Object.entries(off).map(([name, s]) => [name, { ...s, linkedin: true }]));
+  expect(await via()).toEqual(on);
   addPrefs(ws, { linkedin: { enabled: true, followedCompanies: false } });
   expect(await via()).toEqual(off);
+});
+
+test("a company can be told not to be read on LinkedIn and told to be read there again, and the file keeps nothing else changed", async () => {
+  const { ws, json, app } = setup({ followed: [{ ...careers("Works", "a.example"), aliases: ["Works Arabia"] }, careers("Paged", "b.example")] });
+  addPrefs(ws, { linkedin: { enabled: true } });
+  const post = (name: string, body: unknown) =>
+    app.request(`/api/companies/${encodeURIComponent(name)}/linkedin`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const source = async () => Object.fromEntries((await json<Followed[]>("/companies")).body.map((c) => [c.name, c.source]));
+  expect((await source()).Works).toMatchObject({ linkedin: true, optedOut: false });
+
+  const off = await post("Works", { read: false });
+  expect(off.status).toBe(200);
+  expect(((await off.json()) as Followed).source).toMatchObject({ careers: true, linkedin: false, optedOut: true });
+  expect(JSON.parse(readFileSync(ws.companies, "utf8"))[0]).toEqual({ ...careers("Works", "a.example"), aliases: ["Works Arabia"], linkedin: false });
+  expect(await source()).toMatchObject({ Works: { linkedin: false, optedOut: true }, Paged: { linkedin: true, optedOut: false } });
+
+  // Back on: the key goes, so the file reads as it did.
+  expect(((await (await post("Works", { read: true })).json()) as Followed).source).toMatchObject({ linkedin: true, optedOut: false });
+  expect(JSON.parse(readFileSync(ws.companies, "utf8"))[0]).toEqual({ ...careers("Works", "a.example"), aliases: ["Works Arabia"] });
+
+  expect((await post("Works", { read: "no" })).status).toBe(400);
+  expect((await post("Nobody", { read: false })).status).toBe(404);
 });
 
 test("fixing a company's link keeps its name, reads it from the new link, and leaves every other entry as written", async () => {

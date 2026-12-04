@@ -86,6 +86,11 @@ export function allowRobots(name: string, allow: boolean): Promise<Followed> {
   return post<Followed>(`/companies/${encodeURIComponent(name)}/robots`, { allow });
 }
 
+// Reads one company on LinkedIn too (true) or on its careers page only (false), from the next check on.
+export function setLinkedInRead(name: string, read: boolean): Promise<Followed> {
+  return post<Followed>(`/companies/${encodeURIComponent(name)}/linkedin`, { read });
+}
+
 export function refollowCompany({ entry, at }: Unfollowed): Promise<Followed> {
   return post<Followed>("/companies/restore", { entry, at });
 }

@@ -10,7 +10,7 @@ import { followedViews } from "../server/health.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import { readMarker, setupState } from "../server/setup_marker.ts";
 import { workspace } from "../server/workspace.ts";
-import { apply, parseAnswers, placeholdersIn, storedPlace, type Answers } from "../scripts/setup_apply.ts";
+import { apply, parseAnswers, placeholdersIn, storedPlace, type Answers, type Companies } from "../scripts/setup_apply.ts";
 import { QUESTION_IDS } from "../scripts/setup_questions.ts";
 
 const SETUP = readFileSync(join(import.meta.dir, "..", "..", ".claude", "commands", "setup.md"), "utf8").replace(/\r\n/g, "\n");
@@ -126,6 +126,27 @@ test("the Settings LinkedIn already holds count when the answers do not give Lin
   const r = await apply(repo, { companies: barq }, { system: false });
   expect(r.problems).toEqual([]);
   expect(followedNames()).toEqual([["Thmanyah", "https://thmanyah.example/careers"], ["Barq", null]]);
+});
+
+test("a follow entry may carry the company's LinkedIn page, which is stored, and a link that is not a LinkedIn company page is refused", async () => {
+  const sirar = "https://www.linkedin.com/company/sirarbystc";
+  const answers = (follow: Companies["follow"]) => ({ named: ["Sirar by stc", "Thmanyah"], follow, notFollowed: [] });
+  const r = await apply(
+    repo,
+    { linkedin: { enabled: true, followedCompanies: true }, companies: answers([{ name: "Sirar by stc", linkedinOnly: true, linkedinUrl: sirar }, { name: "Thmanyah", careersUrl: "https://thmanyah.example/careers", linkedinUrl: "https://www.linkedin.com/company/thmanyah" }]) },
+    { system: false },
+  );
+  expect(r.problems).toEqual([]);
+  expect(JSON.parse(readFileSync(workspace(repo).companies, "utf8"))).toEqual([
+    { name: "Sirar by stc", linkedin_only: true, linkedin_url: sirar },
+    { name: "Thmanyah", careers_url: "https://thmanyah.example/careers", linkedin_url: "https://www.linkedin.com/company/thmanyah" },
+  ]);
+  expect(loadCompanies(workspace(repo).companies, "followed")).toMatchObject({ ok: true, companies: [{ linkedinUrl: sirar }, { linkedinUrl: "https://www.linkedin.com/company/thmanyah" }] });
+
+  const entry = (follow: unknown) => parseAnswers({ companies: answers([follow as Companies["follow"][number], { name: "Thmanyah", careersUrl: "https://thmanyah.example/careers" }]) });
+  expect(entry({ name: "Sirar by stc", linkedinOnly: true, linkedinUrl: sirar }).ok).toBe(true);
+  expect(entry({ name: "Sirar by stc", linkedinOnly: true, linkedinUrl: "https://example.com/company/sirar" }).ok).toBe(false);
+  expect(entry({ name: "Sirar by stc", linkedinOnly: true, linkedinUrl: 7 }).ok).toBe(false);
 });
 
 test("a follow entry is a link or linkedinOnly, never both and never neither", () => {

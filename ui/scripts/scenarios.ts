@@ -477,7 +477,7 @@ export const SHOT_KINDS = [
   "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed", "settingsUpdateNewer", "settingsUpdateNewerClean", "settingsCost", "asideReasons",
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
   "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesEmpty", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
-  "companiesNotFound", "companiesFailed", "companiesLarge", "companiesLinkedinOnly", "companiesLinkedinOff",
+  "companiesNotFound", "companiesOnlyLinkedin", "companiesFailed", "companiesLarge", "companiesLinkedinOnly", "companiesLinkedinOff",
   "trackerEmpty", "trackerFailed", "programs",
   // A scoring run that ends once asked to stop; one whose AI program is not signed in; a check that finds three jobs.
   "scoringStops", "scoringSignedOut", "found",
@@ -538,15 +538,30 @@ const EMPTY_LIST: FixtureOptions = {
     "Sample Retail Group": [{ fetched: 0, how: { start: "plain", remembered: false, steps: [{ rung: "plain", code: "found" }], pages: 1, claimed: null, capped: null, empty: true } }],
   },
 };
-// The same as the usual user, with three companies that have no careers page and are followed on LinkedIn alone: one read
-// there (five jobs), one LinkedIn lists nothing for, and one not read yet. With LinkedIn off, none of the three is read.
+// The same as the usual user with every source line: most companies are read on their careers page and on LinkedIn; one
+// the person turned LinkedIn off for is read on its careers page only; one has a LinkedIn that did not answer in the last
+// read; and three have no careers page and are followed on LinkedIn alone: one read there (five jobs), one LinkedIn
+// lists nothing for, and one not read yet. With LinkedIn off, every company with a page is read on it only, and the three
+// without one are not read.
 const LINKEDIN_ONLY: FixtureOptions = {
   ...WATCHING,
-  followed: [...NORMAL, { name: "Example Studio", linkedin_only: true }, { name: "استوديو مثال", linkedin_only: true }, { name: "Sample Launch", linkedin_only: true }],
+  followed: [
+    ...NORMAL.map((c) => ((c as { name: string }).name === "Sample Health" ? { ...(c as object), linkedin: false } : c)),
+    { name: "Example Studio", linkedin_only: true, linkedin_url: "https://www.linkedin.com/company/example-studio" },
+    { name: "استوديو مثال", linkedin_only: true },
+    { name: "Sample Launch", linkedin_only: true },
+  ],
   history: {
     ...WATCHING.history,
     "Example Studio": [3, 5],
     "استوديو مثال": [{ fetched: 0, how: { start: "plain", remembered: false, steps: [], empty: true } }],
+    "مثال للتقنية": [10, {
+      fetched: 10,
+      how: {
+        start: "plain", remembered: false, steps: [{ rung: "plain", code: "empty" }, { rung: "headless", code: "found" }], pages: 1, claimed: null, capped: null,
+        linkedin: { careers: null, found: 0, error: "Request failed: 429 Too Many Requests" },
+      },
+    }],
   },
 };
 const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
@@ -562,6 +577,7 @@ const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companiesNoneFound: { ...WATCHING, suggestions: [] },
   companiesFollowing: { ...WATCHING, discoverer: "hang" },
   companiesNotFound: { ...WATCHING, discoverer: "lost" },
+  companiesOnlyLinkedin: { ...WATCHING, discoverer: "onlyLinkedin" },
   companiesFailed: { ...WATCHING, failRoutes: ["/api/companies"] },
   companiesLarge: { ...SCENARIO_FIXTURES.large, linkedin: true, suggestedHoursAgo: 26 },
   companiesLinkedinOnly: LINKEDIN_ONLY,
