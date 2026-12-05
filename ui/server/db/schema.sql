@@ -48,11 +48,15 @@ CREATE TABLE IF NOT EXISTS jobs (
   description_at TEXT,
   -- What the posting states (text.ts workModeOf); NULL when it states none.
   work_mode TEXT CHECK (work_mode IN ('onsite', 'hybrid', 'remote')),
-  -- The closing date the posting text states (closing.ts closingDate), YYYY-MM-DD; NULL when it states none.
+  -- The closing date: the one the source states (ends_on), else the one the posting text states (closing.ts
+  -- closingDate), YYYY-MM-DD; NULL when neither states one.
   closes_on TEXT,
   -- The internship, graduate or Tamheer door of the company's careers site the job was read from (discover/doors.ts);
   -- NULL for any other job. The title is kept as the posting wrote it.
   door TEXT CHECK (door IN ('internship', 'graduate', 'tamheer')),
+  -- The last day to apply the source itself states (a board's end date field, a page's JSON-LD validThrough),
+  -- YYYY-MM-DD; NULL when it states none.
+  ends_on TEXT,
   CHECK (salary_min IS NULL OR salary_max IS NULL OR salary_min <= salary_max)
 );
 CREATE INDEX IF NOT EXISTS jobs_url_clean ON jobs(url_clean);

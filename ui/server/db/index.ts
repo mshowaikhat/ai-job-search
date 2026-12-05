@@ -114,6 +114,7 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["jobs", "work_mode", "TEXT CHECK (work_mode IN ('onsite', 'hybrid', 'remote'))"],
   ["jobs", "closes_on", "TEXT"],
   ["jobs", "door", "TEXT CHECK (door IN ('internship', 'graduate', 'tamheer'))"],
+  ["jobs", "ends_on", "TEXT"],
   ["merged_jobs", "kind", "TEXT NOT NULL DEFAULT 'user' CHECK (kind IN ('user', 'identical', 'places'))"],
   ["less_rules", "origin", "TEXT NOT NULL DEFAULT 'you' CHECK (origin IN ('you', 'ai', 'app'))"],
   ["less_rules", "seen_at", "TEXT"],
@@ -173,6 +174,8 @@ export interface JobInput {
   salaryCurrency?: string | null;
   salaryPeriod?: Period | null;
   employmentType?: EmploymentType | null;
+  // The last day to apply, YYYY-MM-DD, when the source states one (a board's end date, a page's validThrough).
+  closesOn?: string | null;
   // The posting text, when the source's list carries it.
   description?: string | null;
   // Where that text came from: "list" when absent, "page" for the job's own page.
@@ -239,8 +242,8 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
       .query(
         `INSERT INTO jobs (id, upstream_key, source, url, url_clean, company_id, title, location, remote, posted_at, salary_text,
            salary_min, salary_max, salary_currency, salary_period, employment_type, description, description_source, description_at,
-           portal_id, work_mode, door, first_seen, last_seen)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+           portal_id, work_mode, door, first_seen, last_seen, ends_on, closes_on)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
       )
       .run(
         id, makeKey(job.company, job.title, job.url), job.source, job.url, cleanUrl(job.url),
@@ -249,15 +252,18 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
         job.salaryText ?? null, job.salaryMin ?? null, job.salaryMax ?? null, job.salaryCurrency ?? null,
         job.salaryPeriod ?? null, job.employmentType ?? null, text, text ? (job.descriptionSource ?? "list") : null, text ? at : null,
         job.portalId ?? null, workModeOf({ remote: job.remote, location: job.location ?? null, title: job.title, description: text }), job.door ?? null, at, at,
+        job.closesOn ?? null, job.closesOn ?? null,
       );
     if (inserted.changes === 0) {
+      // A closing date the source states again replaces the stored one: a board may extend a posting.
       db.query(
         `UPDATE jobs SET last_seen = ?1, portal_id = coalesce(portal_id, ?2), door = coalesce(door, ?5),
+           ends_on = coalesce(?6, ends_on), closes_on = coalesce(?6, closes_on),
            description_source = CASE WHEN description IS NULL AND ?3 IS NOT NULL THEN 'list' ELSE description_source END,
            description_at = CASE WHEN description IS NULL AND ?3 IS NOT NULL THEN ?1 ELSE description_at END,
            description = coalesce(description, ?3)
          WHERE id = ?4`,
-      ).run(at, job.portalId ?? null, text, id, job.door ?? null);
+      ).run(at, job.portalId ?? null, text, id, job.door ?? null, job.closesOn ?? null);
       return { id, created: false };
     }
     db.query("INSERT INTO job_status (job_id, status, updated_at) VALUES (?, 'new', ?)").run(id, at);
@@ -575,7 +581,8 @@ export function evaluateJobs(store: Store, prefs: Preferences, ids?: readonly st
      ON CONFLICT (job_id) DO UPDATE SET tier = excluded.tier, why_code = excluded.why_code, why_term = excluded.why_term`,
   );
   const setMode = db.query("UPDATE jobs SET work_mode = ? WHERE id = ?");
-  const setCloses = db.query("UPDATE jobs SET closes_on = ? WHERE id = ?");
+  // The date the source states wins over the one read from the text.
+  const setCloses = db.query("UPDATE jobs SET closes_on = coalesce(ends_on, ?) WHERE id = ?");
   const all = ids ?? db.query<{ id: string }, []>("SELECT id FROM jobs").all().map((r) => r.id);
   db.transaction(() => {
     for (const id of all) {
@@ -695,8 +702,16 @@ export type SetAside =
   | { kind: "removed" };
 
 // The state of a job's posting text. ready: stored (`source` says from where). waiting: the next enrich step fetches
-// it. not_fetched: set aside, so never fetched. gone, blocked, failed, empty: the last fetch's outcome.
-export type TextState = "ready" | "waiting" | "not_fetched" | "gone" | "blocked" | "failed" | "empty";
+// it. not_fetched: set aside, so never fetched. closed: its closing date has passed, so never fetched. gone, blocked,
+// failed, empty: the last fetch's outcome.
+export type TextState = "ready" | "waiting" | "not_fetched" | "closed" | "gone" | "blocked" | "failed" | "empty";
+
+// Today as YYYY-MM-DD where the user is: a closing date is a day on the posting's own calendar.
+const localToday = (at = new Date()) => new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+// A posting has closed once the day after its closing date begins. A future date, or none, changes nothing.
+export const closedBy = (closesOn: string | null, today = localToday()) => closesOn !== null && closesOn < today;
+// A job's closing date: the stored one, else the day the AI read from the text when it read one.
+const closingOf = (closesOn: string | null, deadline: string | null) => closesOn ?? (deadline && /^\d{4}-\d{2}-\d{2}$/.test(deadline) ? deadline : null);
 export type PostingText = { state: TextState; source: DescriptionSource | null; at: string | null };
 
 export interface InboxEntry extends InboxJob {
@@ -779,7 +794,7 @@ const entrySql = (description: "j.description" | "NULL", where: string, unfolded
 
 type InboxRow = Omit<InboxJob, "remote" | "fresh" | "seen" | "score" | "labels" | "salary"> & {
   description: string | null; workMode: WorkMode | null; door: DoorKind | null; hasText: number; textLength: number; textSource: DescriptionSource | null; textAt: string | null;
-  fetchState: Exclude<TextState, "ready" | "waiting" | "not_fetched"> | null;
+  fetchState: Exclude<TextState, "ready" | "waiting" | "not_fetched" | "closed"> | null;
   remote: number | null; fresh: number; seen: number; score: number | null; aiScore: number | null; band: Band | null; reasons: string | null; gaps: string | null;
   reasonsAr: string | null; gapsAr: string | null; tier: Tier; whyCode: WhyCode; whyTerm: string | null; labels: string; failed: string;
   salaryMin: number | null; salaryMax: number | null; salaryCurrency: string | null; salaryPeriod: Period | null;
@@ -805,7 +820,12 @@ function inboxEntry(row: InboxRow, merged: readonly Merged[], rules: readonly Ru
       : inboxGroup({ failed: JSON.parse(failed) as FilterName[], score: aiScore, tier, why, verdicts, rule: setAsideBy(rules, row) });
   // A job kept in the Tracker has its posting fetched whatever its group (textQueue).
   const kept = status === "saved" || status === null;
-  const state: TextState = hasText ? "ready" : (fetchState ?? (group === "set_aside" && !kept ? "not_fetched" : "waiting"));
+  const closes = closingOf(closesOn, deadline);
+  // A posting taken down says so; one whose closing date has passed is not fetched again, whatever an earlier try found.
+  const state: TextState = hasText ? "ready"
+    : fetchState === "gone" ? "gone"
+    : closedBy(closes) ? "closed"
+    : (fetchState ?? (group === "set_aside" && !kept ? "not_fetched" : "waiting"));
   const mine = merged.filter((m) => m.into === row.id);
   return {
     ...job,
@@ -820,7 +840,7 @@ function inboxEntry(row: InboxRow, merged: readonly Merged[], rules: readonly Ru
     labels: JSON.parse(labels) as Label[],
     program: programFor(row.title, row.door)?.kind ?? null,
     agency: isAgency(row.company),
-    closesOn: closesOn ?? (deadline && /^\d{4}-\d{2}-\d{2}$/.test(deadline) ? deadline : null),
+    closesOn: closes,
     group,
     tier,
     why,
@@ -914,7 +934,8 @@ export const TIDY_DAYS = 60;
 export function inboxGroups(store: Store, today = new Date(), ranked: readonly string[] = []): InboxGroups {
   const entries = inboxEntries(store, ranked);
   const cutoff = new Date(today.getTime() - TIDY_DAYS * 86_400_000).toISOString();
-  const inView = (e: InboxEntry, since: string) => e.text.state !== "gone" && since >= cutoff;
+  const day = localToday(today);
+  const inView = (e: InboxEntry, since: string) => e.text.state !== "gone" && !closedBy(e.closesOn, day) && since >= cutoff;
   const removed = listed(store, "s.status = 'skipped'")
     .map((l) => ({ entry: l.entry, at: l.at!, id: l.entry.id }))
     .filter((l) => inView(l.entry, l.at))
@@ -954,8 +975,11 @@ export type Grouper = ((prefs: Preferences, rules: readonly Rule[]) => Map<strin
 export function grouper(store: Store, today = new Date()): Grouper {
   const read = (where: string, unfolded = false) => store.db.query<InboxRow, []>(entrySql("NULL", where, unfolded)).all();
   const cutoff = new Date(today.getTime() - TIDY_DAYS * 86_400_000).toISOString();
-  // The tidy's rule, read off a row: the posting has closed, or `since` is longer ago than the tidy keeps.
-  const tidied = (row: Pick<InboxRow, "hasText" | "fetchState">, since: string) => (!row.hasText && row.fetchState === "gone") || since < cutoff;
+  // The tidy's rule, read off a row: the posting has closed (taken down, or its closing date has passed), or `since` is
+  // longer ago than the tidy keeps.
+  const day = localToday(today);
+  const tidied = (row: Pick<InboxRow, "hasText" | "fetchState" | "closesOn" | "deadline">, since: string) =>
+    (!row.hasText && row.fetchState === "gone") || closedBy(closingOf(row.closesOn, row.deadline), day) || since < cutoff;
   const jobs = read("s.status = 'new'", true).map((row) => ({
     ...row,
     remote: row.remote === null ? null : row.remote === 1,
@@ -1043,20 +1067,22 @@ export function inboxCount(store: Store): number {
 }
 
 // Jobs whose posting text the enrich step fetches next: kept in the Tracker, or listed in the Inbox's main or lower
-// group, with no text, and not given up on (a closed posting, or a failure tried `maxTries` times). The kept ones
-// first (the user chose them), then on target, then the newest.
+// group, with no text, and not given up on (a posting taken down or past its closing date, a refusal, or a failure tried
+// `maxTries` times). A rate limit is not an answer: it is tried once more, on a later run. The kept ones first (the user
+// chose them), then on target, then the newest.
 export const TEXT_TRIES = 3;
+const RATE_LIMITED = /\b429\b|too many requests/i;
 export function textQueue(store: Store, { maxTries = TEXT_TRIES } = {}): Pick<Job, "id" | "source" | "url" | "portalId" | "title">[] {
   const tries = new Map(
-    store.db.query<{ id: string; state: string; tries: number }, []>("SELECT job_id AS id, state, tries FROM job_enrich").all().map((r) => [r.id, r]),
+    store.db.query<{ id: string; state: string; error: string | null; tries: number }, []>("SELECT job_id AS id, state, error, tries FROM job_enrich").all().map((r) => [r.id, r]),
   );
   const kept = new Set(listed(store, KEPT).map((l) => l.entry));
   const rank = (e: InboxEntry) => (kept.has(e) ? -1 : TIER_RANK[e.tier]);
   return [...kept, ...inboxJobs(store)]
-    .filter((e) => e.text.state !== "ready")
+    .filter((e) => e.text.state !== "ready" && e.text.state !== "closed")
     .filter((e) => {
       const t = tries.get(e.id);
-      return !t || (t.state === "failed" && t.tries < maxTries);
+      return !t || (t.state === "failed" && t.tries < maxTries) || (t.state === "blocked" && t.tries < 2 && RATE_LIMITED.test(t.error ?? ""));
     })
     .sort((a, b) => rank(a) - rank(b) || (a.firstSeen < b.firstSeen ? 1 : a.firstSeen > b.firstSeen ? -1 : 0))
     .map((e) => {
@@ -1076,7 +1102,7 @@ export function saveText({ db }: Store, id: string, text: string, source: Exclud
       `UPDATE jobs SET description = ?, description_source = ?, description_at = ?
        WHERE id = ? AND length(trim(coalesce(description, ''))) < ${MIN_POSTING_CHARS}`,
     ).run(text, source, now(), id);
-    db.query("UPDATE jobs SET closes_on = ?1 WHERE id = ?2 AND description = ?3").run(closingDate(text, postedOn(db, id)), id, text);
+    db.query("UPDATE jobs SET closes_on = coalesce(ends_on, ?1) WHERE id = ?2 AND description = ?3").run(closingDate(text, postedOn(db, id)), id, text);
     // A user who is not a student does not see a posting that asks for one: the text decides it only now it is here.
     const stored = db.query<{ student: number | null }, []>("SELECT student FROM derived_state").get()?.student ?? null;
     const aside = studentGate(stored === null ? null : stored === 1)(db.query<{ d: string | null }, [string]>("SELECT description AS d FROM jobs WHERE id = ?").get(id)?.d ?? null);
@@ -1087,13 +1113,15 @@ export function saveText({ db }: Store, id: string, text: string, source: Exclud
 
 // What a fetched posting states of the job itself, kept where the job has none: its place, the kind of employment and
 // the day it was posted. The source's own value is never replaced. The work mode is read from the text by
-// evaluateJobs, so it is not stored here.
-export type Facts = { location?: string | null; employmentType?: EmploymentType | null; postedAt?: string | null };
-export function saveFacts({ db }: Store, id: string, { location, employmentType, postedAt }: Facts): void {
+// evaluateJobs, so it is not stored here. A closing date the posting states is the newest word on it, so it replaces
+// the stored one.
+export type Facts = { location?: string | null; employmentType?: EmploymentType | null; postedAt?: string | null; closesOn?: string | null };
+export function saveFacts({ db }: Store, id: string, { location, employmentType, postedAt, closesOn }: Facts): void {
   db.query(
-    `UPDATE jobs SET location = coalesce(location, ?1), employment_type = coalesce(employment_type, ?2), posted_at = coalesce(posted_at, ?3)
+    `UPDATE jobs SET location = coalesce(location, ?1), employment_type = coalesce(employment_type, ?2), posted_at = coalesce(posted_at, ?3),
+       ends_on = coalesce(?5, ends_on), closes_on = coalesce(?5, closes_on)
      WHERE id = ?4`,
-  ).run(normalizeLocation(location), employmentType ?? null, postedAt ?? null, id);
+  ).run(normalizeLocation(location), employmentType ?? null, postedAt ?? null, id, closesOn ?? null);
 }
 
 // Records a fetch that brought no text, counting the tries.

@@ -38,6 +38,7 @@ function toJob(source: string, r: unknown): JobInput | null {
   if (!title || !url) return null;
   const date = text(r.date);
   const type = text(r.employment_type);
+  const closes = text(r.closing_date);
   return {
     source,
     url,
@@ -47,6 +48,8 @@ function toJob(source: string, r: unknown): JobInput | null {
     remote: typeof r.remote === "boolean" ? r.remote : null,
     postedAt: date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null,
     employmentType: SOURCE_TYPES.includes(type as EmploymentType) ? (type as EmploymentType) : null,
+    // ats-search's `closing_date`: the last day to apply, when the board states one.
+    closesOn: closes && /^\d{4}-\d{2}-\d{2}$/.test(closes) ? closes : null,
     vendorKey: vendorKey(url, r),
     // ats-search's `<vendor>:<board>:<job_id>`, or LinkedIn's job number: what each CLI's `detail` takes.
     portalId: text(r.id),

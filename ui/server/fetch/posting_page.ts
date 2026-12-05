@@ -81,6 +81,12 @@ function isoDate(value: unknown): string | null {
   return day && !Number.isNaN(Date.parse(day)) ? day : null;
 }
 
+// The last day to apply the page's own JobPosting data states (`validThrough`), YYYY-MM-DD; null when it states none.
+export function pageClosesOn(html: string): string | null {
+  const posting = jobPostings(html)[0];
+  return posting ? isoDate(posting.validThrough) : null;
+}
+
 const LABEL = /^(?:job location|work location|locations?|الموقع|مكان العمل|موقع العمل)\s*[:：\-–]\s*(.{2,100})$/i;
 // A line the page labels as its posting date, in what it writes after the label: a date ("2026-10-02", "2 Oct 2026",
 // "October 2026") or how long ago ("Posted 3 years ago"; the label may then have no colon). Read by `postedDay`.

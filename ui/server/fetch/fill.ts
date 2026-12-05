@@ -9,7 +9,8 @@ import type { JobInput } from "../db/index.ts";
 import { isLinkedInPosting } from "../linkedin.ts";
 import type { PostingFacts } from "./posting_page.ts";
 
-export type PostingFill = PostingFacts & { text: string | null };
+// `closesOn`: the last day to apply the page states, when it states one.
+export type PostingFill = PostingFacts & { text: string | null; closesOn?: string | null };
 
 export const FILL_MAX = 60;
 export const FILL_CONCURRENCY = 4;
@@ -58,6 +59,7 @@ export async function fillPostings(
         ...(got.text && { description: got.text, descriptionSource: "page" as const }),
         ...(place && { location: got.location }),
         ...(!posting.postedAt && got.postedAt && { postedAt: got.postedAt }),
+        ...(!posting.closesOn && got.closesOn && { closesOn: got.closesOn }),
       };
     }
   }
