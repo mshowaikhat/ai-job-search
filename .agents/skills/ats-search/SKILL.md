@@ -39,6 +39,17 @@ few companies, keep runs occasional, and do not use this for bulk or commercial
 collection. You are responsible for how you use it. To stop reading SmartRecruiters
 entirely, remove its entries from `profile/followed_companies.json`.
 
+## ⚠️ Breezy HR: personal use only
+
+A Breezy career site serves its whole board as JSON at `/json`, and its `robots.txt` allows
+that path, but Breezy documents only an embed widget, not this feed. Breezy's Terms of
+Service bar scraping and access "by any means other than our publicly supported
+interfaces" for its account holders; they say nothing about visitors of a public career
+site. Read Breezy boards for your own job search only, under the same terms as
+SmartRecruiters above: a few companies, occasional runs, no bulk or commercial collection.
+You are responsible for how you use it. To stop reading Breezy entirely, remove its entries
+from `profile/followed_companies.json`.
+
 ## Setup: the companies you follow
 
 The CLI reads `profile/followed_companies.json`, relative to the directory it runs
