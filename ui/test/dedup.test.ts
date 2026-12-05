@@ -32,6 +32,11 @@ test.each([
   ["https://jobs.smartrecruiters.com/AcmeGroup/744000012345678-data-analyst", "smartrecruiters:744000012345678"],
   ["https://acme.pinpointhq.com/en/postings/5b1d7c2e-aa10-4f6b-9a3e-0c9d8e7f6a5b", "pinpoint:acme/5b1d7c2e-aa10-4f6b-9a3e-0c9d8e7f6a5b"],
   ["https://career4.successfactors.com/career?company=AcmeKSA&career_job_req_id=10234&career_ns=job_listing", "successfactors:acmeksa/10234"],
+  ["https://acme.breezy.hr/p/DA36110DDCEC-administrative-assistant?source=GoogleJobs", "breezy:acme/da36110ddcec"],
+  ["https://acme.recruitee.com/o/bd-growth-associate-2/c/new", "recruitee:acme/bd-growth-associate-2"],
+  ["https://acme.teamtailor.com/jobs/8495606-field-service-engineer", "teamtailor:8495606"],
+  ["https://acme.teamtailor.com/en-GB/jobs/8495606-field-service-engineer/applications/new", "teamtailor:8495606"],
+  ["https://ats.rippling.com/en-GB/acme/jobs/83033C4A-5BBE-4DEC-B82F-7D49A50D88F6", "rippling:83033c4a-5bbe-4dec-b82f-7d49a50d88f6"],
   ["https://acme.example.sa/careers/42?utm_source=x#top", "url:https://acme.example.sa/careers/42"],
 ])("certainKey(%s)", (url, key) => {
   expect(certainKey({ url })).toBe(key);

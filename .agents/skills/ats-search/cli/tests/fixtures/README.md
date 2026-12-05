@@ -30,6 +30,47 @@ reader must drop; the Ashby board adds an unlisted job the reader must skip.
 | `lever-acme-job.json` | `GET https://api.lever.co/v0/postings/acme/<id>?mode=json` | the Riyadh posting alone |
 | `ashby-acme.json` | `GET https://api.ashbyhq.com/posting-api/job-board/acme` | 4 jobs: Riyadh + Jeddah on-site, remote Middle East, Dubai hybrid intern, one unlisted |
 
+## Breezy HR, Recruitee, Teamtailor and Rippling
+
+Captured on 2026-12-05 between 17:47 and 17:48 UTC with `curl` and this CLI's User-Agent, then
+trimmed by a script; JSON is re-serialised as indented JSON. Postings are otherwise unmodified; only
+whole postings were left out, except where the table says so. None of the vendors puts a recruiter or
+hiring manager in these responses, and the kept text has no personal email address or phone number
+(checked with a scan before saving; the only addresses were Recruitee's per-offer reply inboxes,
+blanked).
+
+| File | Request | Kept |
+|------|---------|------|
+| `breezy-csi-global.json` | `GET https://csi-global.breezy.hr/json` | 3 of 23 postings: Riyadh, Makkah + Riyadh, Cairo |
+| `breezy-faac-group.json` | `GET https://faac-group.breezy.hr/json` | 3 of 43 postings: Riyadh, remote in Karnataka, hybrid in France |
+| `breezy-csi-global-job.html` | `GET https://csi-global.breezy.hr/p/da36110ddcec` | the page's `<title>`, both JSON-LD blocks (`WebSite`, `JobPosting`) and its `div.description`; the rest of the page dropped |
+| `recruitee-azmtalent.json` | `GET https://azmtalent.recruitee.com/api/offers/` | 3 of 23 offers: Riyadh hybrid, Riyadh on-site, Amman; in each, `mailbox_email` blanked, `open_questions` and `translations` emptied |
+| `recruitee-unifonic.json` | `GET https://unifonic.recruitee.com/api/offers/` | 2 of 12 offers: remote (Cairo + Amman), Riyadh part-time; the same fields changed |
+| `recruitee-azmtalent-job.json` | `GET https://azmtalent.recruitee.com/api/offers/2805583` | the whole offer, the same fields changed |
+| `teamtailor-supersub.rss` | `GET https://supersub.teamtailor.com/jobs.rss?offset=0` | 4 of 28 items: Jeddah + Riyadh hybrid, remote from Beirut, Riyadh, Dubai on-site |
+| `rippling-fluidai-medical-careers.json` | `GET https://api.rippling.com/platform/api/ats/v1/board/fluidai-medical-careers/jobs` | 3 of 11 entries: two in Riyadh, one in Kitchener |
+| `rippling-rippling.json` | `GET https://api.rippling.com/platform/api/ats/v1/board/rippling/jobs` | 3 of 734 entries: one job listed for two places, and one remote job |
+| `rippling-fluidai-medical-careers-job.json` | `GET https://api.rippling.com/platform/api/ats/v1/board/fluidai-medical-careers/jobs/83033c4a-5bbe-4dec-b82f-7d49a50d88f6` | the whole job; the board's signed logo URL and its legal notice blanked |
+
+SHA-256 of the untrimmed captures:
+
+- Breezy CSI Global list: `d281b2054538a8e677c286473d28d111894f0aeddbabf0be417f0598cc975f81`
+- Breezy FAAC list: `2db71dcc2492149b5f74ef7a71936bb61477444113c786637247e1c4a3dc4655`
+- Breezy CSI Global posting page: `d604e15a18bce6daeef9e05cf8f606f9e5e0778ba8b70e8559b5abbb57222452`
+- Recruitee Saudi AZM list: `4c1d703a0d72678902afdef9026736dc62137f422702af2ac86deac1551b1e61`
+- Recruitee Unifonic list: `3d87098c7f5b420375dba95b0f44e92e5e0e936082b807ff275dac2912792b1b`
+- Recruitee Saudi AZM offer: `a2adadeb5c31c758ddd10df4deff47ee851e161aef93d9c2ed4267f04f37ad9c`
+- Teamtailor Supersub feed: `86ca4b13d80928e34b25c4b678b976ad125efeac311dbd748d75213060fa4206`
+- Rippling FluidAI list: `343f9b0c92131cdd584d054bafb0f9ceea0520b596d4dd8a2732d9f7853fe48e`
+- Rippling's own list: `df6ad048d771b509fb0c5bac97d5884adeebebfab61b1e03a67b0c38b4b0f3b5`
+- Rippling FluidAI job: `e6260c826910041d7cbe8a0d6b8ee279d7a046577ea351ecc65d0ed73c728808`
+
+`teamtailor-acme-page1.rss` (100 items) and `teamtailor-acme-page2.rss` (2 items) are hand-made, for a
+made-up company (`acme`, "Acme Sample"), in the shape of the live feed. A real 100-item page is too large to
+keep, and paging needs a full one. The first item carries hidden markup and escaped markup the reader must
+handle. The tests also serve page 1 for `stuck.teamtailor.com` at both offsets, standing for a feed that
+ignores the offset.
+
 ## SuccessFactors career sites (HTML)
 
 Captured on 2026-11-30 at 02:53 UTC with `curl` and this CLI's User-Agent, then trimmed

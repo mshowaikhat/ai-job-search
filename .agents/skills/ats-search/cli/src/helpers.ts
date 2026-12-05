@@ -41,6 +41,16 @@ export async function htmlFetch(url: string): Promise<string | null> {
   return response === null ? null : response.text()
 }
 
+/**
+ * Fetch a feed or other text response (an RSS feed), with the same backoff as jsonFetch.
+ * Returns null on a 404. Redirects are followed, as jsonFetch does: a vendor's feed may move
+ * to the board's new address.
+ */
+export async function textFetch(url: string, accept: string): Promise<string | null> {
+  const response = await fetchWithBackoff(url, accept)
+  return response === null ? null : response.text()
+}
+
 /** null on a 404, and on a redirect when `redirect` is "manual". */
 async function fetchWithBackoff(
   url: string,
@@ -227,6 +237,33 @@ export function htmlToText(html: string): string | null {
 export function text(value: unknown): string | null {
   if (typeof value !== "string") return null
   return value.replace(/\s+/g, " ").trim() || null
+}
+
+const REGION_NAMES = new Intl.DisplayNames(["en"], { type: "region" })
+
+/** The English name of a two-letter country code (`SA` is Saudi Arabia), or null. */
+export function countryName(code: string | null | undefined): string | null {
+  if (!code || !/^[A-Za-z]{2}$/.test(code)) return null
+  try {
+    const name = REGION_NAMES.of(code.toUpperCase())
+    return name && name !== code.toUpperCase() ? name : null
+  } catch {
+    return null
+  }
+}
+
+export type WorkMode = "remote" | "hybrid" | "on-site"
+
+/**
+ * A place with the posting's work mode written after it (`Riyadh, Saudi Arabia (hybrid)`), as
+ * the Lever and Ashby readers do, so every consumer that reads the place text sees it. A place
+ * that already says the mode is left as it is; a remote posting with no place reads `Remote`.
+ */
+export function withWorkMode(place: string | null, mode: WorkMode | null): string | null {
+  if (!mode) return place
+  if (!place) return mode === "remote" ? "Remote" : null
+  const says = mode === "remote" ? saysRemote(place) : place.toLowerCase().includes(mode)
+  return says ? place : `${place} (${mode})`
 }
 
 /**

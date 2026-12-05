@@ -235,6 +235,103 @@ describe("Lever and Ashby boards end to end", () => {
   });
 });
 
+describe("Breezy, Recruitee, Teamtailor and Rippling boards end to end", () => {
+  const CSI = "https://csi-global.breezy.hr/";
+  const FAAC = "https://faac-group.breezy.hr/";
+  const AZM = "https://azmtalent.recruitee.com/";
+  const UNIFONIC = "https://unifonic.recruitee.com/o/senior-software-development-engineer-in-test";
+  const SUPERSUB = "https://supersub.teamtailor.com/jobs";
+  const FLUIDAI = "https://ats.rippling.com/fluidai-medical-careers/jobs";
+  const RIPPLING = "https://ats.rippling.com/en-GB/rippling/jobs";
+  const RIP_API = "https://api.rippling.com/platform/api/ats/v1/board";
+  const CS_JOB = "83033c4a-5bbe-4dec-b82f-7d49a50d88f6";
+
+  test("each board reads with one request, and the default filter keeps the Saudi and remote postings", async () => {
+    const { result, requests } = await runWithBoards(["search", "--company", CSI, "--company", FAAC, "--company", AZM, "--company", UNIFONIC,
+      "--company", SUPERSUB, "--company", FLUIDAI, "--company", RIPPLING]);
+    const out = parseJSON<Output>(result);
+    expect(requests.sort()).toEqual([
+      `${RIP_API}/fluidai-medical-careers/jobs`, `${RIP_API}/rippling/jobs`, "https://azmtalent.recruitee.com/api/offers/",
+      "https://csi-global.breezy.hr/json", "https://faac-group.breezy.hr/json", "https://supersub.teamtailor.com/jobs.rss?offset=0",
+      "https://unifonic.recruitee.com/api/offers/",
+    ]);
+    expect(out.meta.companies.map((c) => [c.vendor, c.status, c.count])).toEqual([
+      ["breezy", "ok", 3], ["breezy", "ok", 3], ["recruitee", "ok", 3], ["recruitee", "ok", 2], ["teamtailor", "ok", 4], ["rippling", "ok", 3], ["rippling", "ok", 2],
+    ]);
+    expect(out.results.map((r) => `${r.vendor} ${r.title} | ${r.location}`)).toEqual([
+      "breezy Administrative Assistant - PWD | Riyadh, Saudi Arabia",
+      "breezy Mechanical Technician | Makkah, Saudi Arabia; Riyadh, Saudi Arabia",
+      "recruitee BD Growth Associate | Riyadh, Saudi Arabia (hybrid)",
+      "breezy Business Development Executive - KSA | Riyadh, Saudi Arabia",
+      "breezy Sales Manager - Karnataka | Karnataka, India (remote)",
+      "recruitee Enterprise Project Manager | Riyadh, Saudi Arabia (on-site)",
+      "teamtailor Senior Category Manager – Sports Equipment & Accessories - Arabic Mandatory (Saudi Arabia) | Jeddah, Saudi Arabia; Riyadh, Saudi Arabia (hybrid)",
+      "teamtailor BDR Lead - Middle East & Africa - FinTech SaaS Platform (Lebanon-based) | Beirut, Lebanon (remote)",
+      "recruitee Part-Time Arabic Linguist – AI & TTS | Riyadh, Saudi Arabia (on-site)",
+      "teamtailor Senior Account Executive — FinTech - Riyadh (Saudi Arabia) - Arabic Speaker | Riyadh, Saudi Arabia",
+      "recruitee Senior Software Development Engineer in Test | Cairo, Egypt; Amman, Jordan (remote)",
+      // Rippling's list has no dates, so its postings sort last.
+      "rippling Customer Success Specialist | Riyadh, Saudi Arabia",
+      "rippling Technical Sales Specialist — Healthcare (GCC) | Riyadh, Saudi Arabia",
+      "rippling Global Payroll Operations Specialist - UAE | Remote (United Arab Emirates)",
+    ]);
+  });
+
+  test("Teamtailor reads past its 100-item feed page, and stops when a feed ignores the offset", async () => {
+    const paged = await runWithBoards(["search", "--company", "https://acme.teamtailor.com/", "--location", "any"]);
+    expect(paged.requests).toEqual(["https://acme.teamtailor.com/jobs.rss?offset=0", "https://acme.teamtailor.com/jobs.rss?offset=100"]);
+    expect(parseJSON<Output>(paged.result).meta.companies[0]).toMatchObject({ status: "ok", count: 102 });
+
+    const stuck = await runWithBoards(["search", "--company", "https://stuck.teamtailor.com/", "--location", "any"]);
+    expect(stuck.requests).toEqual(["https://stuck.teamtailor.com/jobs.rss?offset=0", "https://stuck.teamtailor.com/jobs.rss?offset=100"]);
+    expect(parseJSON<Output>(stuck.result).meta.companies[0]).toMatchObject({ status: "ok", count: 100 });
+  });
+
+  test("a 404 from any of the four is board_not_found", async () => {
+    const gone = {
+      "https://gone.breezy.hr/json": 404,
+      "https://gone.recruitee.com/api/offers/": 404,
+      "https://gone.teamtailor.com/jobs.rss?offset=0": 404,
+      [`${RIP_API}/gone/jobs`]: 404,
+    };
+    const { result } = await runWithBoards(
+      ["search", "--company", "https://gone.breezy.hr/", "--company", "https://gone.recruitee.com/", "--company", "https://gone.teamtailor.com/jobs",
+        "--company", "https://ats.rippling.com/gone/jobs", "--company", CSI],
+      { status: gone },
+    );
+    expect(parseJSON<Output>(result).meta.companies.slice(0, 4).map((c) => [c.vendor, c.status])).toEqual([
+      ["breezy", "board_not_found"], ["recruitee", "board_not_found"], ["teamtailor", "board_not_found"], ["rippling", "board_not_found"],
+    ]);
+  });
+
+  test("detail reads each posting's text: Breezy from its page, Recruitee and Rippling from their job endpoints, Teamtailor from its feed", async () => {
+    const breezy = await runWithBoards(["detail", "breezy:csi-global:da36110ddcec", "--format", "plain"]);
+    expect(breezy.requests).toEqual(["https://csi-global.breezy.hr/json", "https://csi-global.breezy.hr/p/da36110ddcec"]);
+    expect(breezy.result.stdout).toStartWith("Administrative Assistant - PWD\nCSI Global in Riyadh, Saudi Arabia, posted 2026-12-01\nEmployment: full_time\n\nPosition: Administrative Assistant (PWD)");
+
+    const recruitee = await runWithBoards(["detail", "recruitee:azmtalent:2805583", "--format", "plain"]);
+    expect(recruitee.requests).toEqual(["https://azmtalent.recruitee.com/api/offers/2805583"]);
+    expect(recruitee.result.stdout).toStartWith("BD Growth Associate\nSaudi AZM in Riyadh, Saudi Arabia (hybrid), posted 2026-11-02\nEmployment: full_time\n\n1. Primary Core Responsibilities");
+
+    const teamtailor = await runWithBoards(["detail", "teamtailor:supersub:7967446"]);
+    expect(teamtailor.requests).toEqual(["https://supersub.teamtailor.com/jobs.rss?offset=0"]);
+    expect(parseJSON<{ title: string; description: string }>(teamtailor.result).description).toContain("core early commercial hire based in Riyadh");
+
+    const rippling = await runWithBoards(["detail", `rippling:fluidai-medical-careers:${CS_JOB}`, "--format", "plain"]);
+    expect(rippling.requests).toEqual([`${RIP_API}/fluidai-medical-careers/jobs/${CS_JOB}`]);
+    expect(rippling.result.stdout).toStartWith("Customer Success Specialist\nNERv Technology Inc. D.B.A. FluidAI Medical in Riyadh, Saudi Arabia, posted 2026-05-27\nEmployment: full_time");
+  });
+
+  test("a closed posting is NOT_FOUND for each of the four", async () => {
+    const closed = { "https://azmtalent.recruitee.com/api/offers/1": 404, [`${RIP_API}/fluidai-medical-careers/jobs/00000000-0000-0000-0000-000000000000`]: 404 };
+    for (const id of ["breezy:csi-global:000000000000", "recruitee:azmtalent:1", "teamtailor:supersub:1",
+      "rippling:fluidai-medical-careers:00000000-0000-0000-0000-000000000000"]) {
+      const { result } = await runWithBoards(["detail", id], { status: closed });
+      expect(errorOf(result.stderr).code).toBe("NOT_FOUND");
+    }
+  });
+});
+
 describe("SuccessFactors career sites end to end", () => {
   const STC = "https://careers.stc.com.sa/?company=stc";
   const STC_PAGE1 = "https://careers.stc.com.sa/search/?q=&locationsearch=&locale=en_US&startrow=0";

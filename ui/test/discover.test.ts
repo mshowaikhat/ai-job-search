@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { boardOfLinks, candidates, discover, nameDoubt, nextStep, siteOf, type DiscoverOptions } from "../server/discover/discover.ts";
+import { isVendorMarketing, matchUrl } from "../server/discover/ats.ts";
 import { nameVerdict } from "../server/discover/name.ts";
 import { CAPTCHA, fakeWeb, html, SHELL, type FakePage } from "./fake_web.ts";
 
@@ -269,6 +270,23 @@ describe("discover", () => {
       .toMatchObject({ kind: "reader", vendor: "ashby", board: "Acme" });
     expect(await found("https://jobs.lever.co/acme/0f3c2a1e-5b6d-4c7e-8f90-1a2b3c4d5e6f/apply"))
       .toMatchObject({ kind: "reader", vendor: "lever", board: "acme" });
+  });
+
+  test("a search result on Breezy, Recruitee, Teamtailor or Rippling names the company's board, read by its reader", async () => {
+    const found = async (result: string) =>
+      (await discover({ name: "Acme" }, { runner: fakeWeb({}).runner, maxRung: "plain", search: async () => [result], count: async () => ({ kind: "ok", count: 4 }) })).method;
+    expect(await found("https://acme.breezy.hr/p/da36110ddcec-administrative-assistant")).toMatchObject({ kind: "reader", vendor: "breezy", board: "acme" });
+    expect(await found("https://acme.recruitee.com/o/bd-growth-associate-2")).toMatchObject({ kind: "reader", vendor: "recruitee", board: "acme" });
+    expect(await found("https://acme.teamtailor.com/jobs/8495606-field-service-engineer")).toMatchObject({ kind: "reader", vendor: "teamtailor", board: "acme" });
+    expect(await found("https://ats.rippling.com/acme-careers/jobs/83033c4a-5bbe-4dec-b82f-7d49a50d88f6"))
+      .toMatchObject({ kind: "reader", vendor: "rippling", board: "acme-careers" });
+  });
+
+  test("the four vendors' own home pages are marketing, not a company's board", () => {
+    for (const home of ["https://breezy.hr/", "https://www.recruitee.com/", "https://www.teamtailor.com/", "https://www.rippling.com/"]) {
+      expect(isVendorMarketing(home)).toBe(true);
+      expect(matchUrl(home)).toBeNull();
+    }
   });
 });
 

@@ -397,9 +397,161 @@ the path without a language segment). The detail endpoint needs the `externalPat
 id does not: `detail` searches for the id (`searchText`), then reads the whole board if that finds nothing,
 before it calls the job's endpoint.
 
+## Breezy HR (`readers/breezy.ts`)
+
+```
+GET https://<company>.breezy.hr/json
+GET https://<company>.breezy.hr/p/<posting id>
+```
+
+- The list is the JSON a Breezy career site serves at `/json`, the whole board in one request, with no
+  description. Breezy's help pages document an embed widget, not this feed, so treat it as the career
+  site's public data rather than a documented API.
+- **Access (checked 2026-12-05):** `robots.txt` on a company host (`csi-global.breezy.hr`) disallows only
+  `/css`, `/fonts`, `/stylesheets` and `/javascripts` for every agent. The career site links no terms of
+  its own. Breezy's Terms of Service (`breezy.hr/policies/terms`) bar scraping, and access "by any means
+  other than our publicly supported interfaces", for account holders and their users; they say nothing
+  about visitors of a company's public career site.
+- `detail` reads the board to find the posting (the list's fields), then its page, `/p/<id>` (the id
+  alone is enough; the slug after it is optional). The description is the `description` of the page's
+  `schema.org/JobPosting` JSON-LD block, else its `div.description`.
+- An unknown company host answers 404. An unknown posting page redirects (302) to the board, which the
+  reader reads as not found and never follows.
+
+Careers URLs `detect` accepts: `<company>.breezy.hr[/...]`, with no port. Breezy's own hosts (`www`,
+`app`, `api`, `help` and the like) and the bare domain are not detected. A company host on its own domain
+is not detected.
+
+Response: an array of postings.
+
+| Field | Used as |
+|-------|---------|
+| `id` (hex) | `job_id` |
+| `name` | `title` |
+| `locations[]` (else `location`): `city` + `country.id` | `location`: each place as `City, Country` with the country's English name, joined with `; ` |
+| `locations[].is_remote` + `remote_details.value` | ` (hybrid)` when every remote place says `hybrid`, else ` (remote)` and `remote`; `is_remote` is set for hybrid places too |
+| `type.id` | `employment_type`: `fullTime`, `partTime`, `contract`, `temporary` (becomes `contract`), `freelance`; anything else `null` |
+| `published_date` | `date` (the list's date; the page's JSON-LD `datePosted` can be older, from the first posting) |
+| `url` | `url` |
+| `company.name` | `company` |
+| JobPosting JSON-LD `description` (page) | `description` |
+
+## Recruitee (`readers/recruitee.ts`)
+
+```
+GET https://<company>.recruitee.com/api/offers/
+GET https://<company>.recruitee.com/api/offers/<offer id>
+```
+
+- Recruitee's documented public Careers Site API: the whole site in one request, descriptions included.
+- **Access (checked 2026-12-05):** `robots.txt` on a company host (`azmtalent.recruitee.com`) disallows only
+  `/v/`. The career site links no terms of its own; Recruitee's terms (`recruitee.com/terms`) bind the
+  subscribing company and say nothing about automated reading of a public career site.
+- The list keeps offers published long ago (Saudi AZM's carried 2024 dates on 2026-12-05). The reader
+  keeps `published_at` as the date, so `--jobage` drops them.
+- A renamed company host redirects (302) to the new one; JSON requests follow it. An unknown host and an
+  unknown offer answer 404 (`{"error":"Not Found"}`).
+- A site on the company's own domain (`jobs.unifonic.com`, `careers.esportsfoundation.com`) serves the same
+  API, and its offers' `careers_url` stay on that domain. The URL alone does not say it is Recruitee, so
+  such a site is not detected; follow the company with its `<company>.recruitee.com` address.
+
+Careers URLs `detect` accepts: `<company>.recruitee.com[/...]`, with no port. Recruitee's own hosts and
+the bare domain are not detected.
+
+Response: `{ "offers": [...] }`; the single offer is `{ "offer": {...} }`.
+
+| Field | Used as |
+|-------|---------|
+| `id` (number) | `job_id` |
+| `title` | `title` |
+| `locations[]`: `city` + `country_code` (else `city` + `country_code`, else `location`) | `location`: each place as `City, Country` with the country's English name, joined with `; ` |
+| `hybrid`, `remote`, `on_site` | ` (hybrid)`, ` (remote)` or ` (on-site)` appended, in that order of precedence; `remote` when remote |
+| `employment_type_code` | `employment_type`: `fulltime_*` becomes `full_time`, `parttime_*` `part_time`, `freelance`, `contract` and `temporary` `contract`; anything else (`internship`) `null` |
+| `published_at` | `date` |
+| `careers_url` | `url` |
+| `company_name` | `company` |
+| `description` + `requirements` | `description`, in that order |
+| `status` other than `published` | skipped |
+
+`mailbox_email` (the offer's reply inbox) is never read.
+
+## Teamtailor (`readers/teamtailor.ts`)
+
+```
+GET https://<company>.teamtailor.com/jobs.rss?offset=<n>
+```
+
+- The career site's public RSS feed, with each posting's text. A page holds at most **100** items. The
+  feed ignores `page` but honours `offset`, so the reader reads `offset=0`, `100`, ... until a page holds
+  fewer than 100 items, or brings none it has not seen (a feed that ignored the offset), capped at
+  `MAX_PAGES`. Chalhoub Group's site read as 100 + 82 = 182 postings on 2026-12-05. The feed also takes
+  `per_page`, and the site's `/jobs.json` (a JSON Feed with `next_url` paging and a `JobPosting` block per
+  item) carries the employment type, but it has no hybrid or on-site mode; the RSS is read.
+- **Access (checked 2026-12-05):** `robots.txt` on a company host (`samirgroup.teamtailor.com`) disallows
+  `/app/`, `/messages/`, `/messenger/`, `/facebook/tab/` and `/jobs/internal/` for every agent, and states
+  `Content-Signal: search=yes, ai-train=no, ai-input=yes`. Teamtailor's terms bind the subscribing company
+  and its users; they say nothing about visitors reading a public career site.
+- There is no single-posting feed: `detail` finds the posting in the feed.
+- An unknown company host answers 404 with an HTML page.
+- A site on the company's own domain (`careers.chalhoubgroup.com`, `jobs.qureos.com`) serves the same
+  feed. The URL alone does not say it is Teamtailor, so such a site is not detected; follow the company with
+  its `<company>.teamtailor.com` address where it has one (Chalhoub's does).
+
+Careers URLs `detect` accepts: `<company>.teamtailor.com[/...]`, with no port. Teamtailor's own hosts and
+the bare domain are not detected.
+
+Response: RSS 2.0 with a `tt:` namespace for places.
+
+| Field | Used as |
+|-------|---------|
+| `<link>`: the number in `/jobs/<number>-<slug>` | `job_id` |
+| `<title>` | `title` |
+| `<tt:location>`: `<tt:city>` + `<tt:country>` (else `<tt:name>`) | `location`, joined with `; ` |
+| `<remoteStatus>` | `fully` appends ` (remote)` and sets `remote`; `hybrid` appends ` (hybrid)`; `onsite` appends ` (on-site)`; `none` and `temporary` add nothing |
+| `<pubDate>` | `date`, the calendar date the RFC 822 value states |
+| `<link>` | `url` |
+| channel `<title>` | `company` |
+| `<description>` (escaped HTML) | `description` |
+
+There is no employment type in the feed: `employment_type` is `null`.
+
+## Rippling (`readers/rippling.ts`)
+
+```
+GET https://api.rippling.com/platform/api/ats/v1/board/<board>/jobs
+GET https://api.rippling.com/platform/api/ats/v1/board/<board>/jobs/<job uuid>
+```
+
+- The public board API behind Rippling's hosted job boards (`ats.rippling.com/<board>/jobs`). The list is
+  the whole board in one request (Rippling's own board: 734 entries, 420 jobs on 2026-12-05) with no
+  date, description, company or employment type; the job endpoint has them all.
+- **Access (checked 2026-12-05):** `api.rippling.com` serves no `robots.txt` (404). `ats.rippling.com`'s
+  disallows only `/internal/`; the reader never calls that host. The board page links Rippling's user terms
+  (`app.rippling.com/legal/user`), which did not load for a plain fetch; no restriction on reading public
+  boards was found.
+- The list has one entry per job and place: the reader merges entries with one `uuid` into one posting.
+- An unknown board answers 404 (`RESOURCE_NOT_FOUND`), and an unknown job 404.
+- Rippling postings in `search` have `date: null`: they sort after dated ones and always pass `--jobage`.
+  `detail` has the date.
+
+Careers URLs `detect` accepts: `ats.rippling.com/[<lang>/]<board>[/jobs[/<uuid>]]` (a language is
+`en-GB` and the like) and the list URL above, with no port.
+
+| Field | Used as |
+|-------|---------|
+| `uuid` | `job_id` |
+| `name` | `title` |
+| `workLocation.label` (list), `workLocations[]` (job) | `location`, joined with `; `; Rippling writes the mode into it (`Remote (United Arab Emirates)`, `Hybrid (Singapore)`) |
+| the places | `remote` when every place says remote |
+| `employmentType.label` (job) | `employment_type`: `SALARIED_FT` and `HOURLY_FT` become `full_time`, `SALARIED_PT` and `HOURLY_PT` `part_time`, `CONTRACTOR` and `TEMPORARY` `contract` |
+| `createdOn` (job) | `date` |
+| `url` | `url` |
+| `companyName` (job) | `company` |
+| `description.company` + `description.role` (job) | `description`, in that order |
+
 ## Notes
 
-- Greenhouse, Workable and Pinpoint return the whole board in one request;
-  SmartRecruiters, SuccessFactors, Oracle and Workday page it. No server-side search, location or date parameter is in
+- Greenhouse, Workable, Pinpoint, Lever, Ashby, Breezy, Recruitee and Rippling return the whole board in one
+  request; SmartRecruiters, SuccessFactors, Oracle, Workday and Teamtailor page it. No server-side search, location or date parameter is in
   use. All filtering is client-side.
 - 429 and 5xx are retried with exponential backoff and jitter, up to 6 times.
