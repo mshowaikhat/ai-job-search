@@ -47,5 +47,7 @@
   { "name": "ACWA Power", "aliases": ["ACWA", "أكوا"], "careers_url": "https://careers.acwapower.com/?company=acwapowerc" },
   { "name": "Saudia", "aliases": ["Saudi Arabian Airlines"], "careers_url": "https://careers.saudia.com/?company=C0003931957P" },
   { "name": "Qiddiya", "aliases": ["Qiddiya Investment Company", "القدية"], "careers_url": "https://apply.workable.com/qiddiya-investment-company-1/" },
-  { "name": "Diriyah Company", "aliases": ["Diriyah", "الدرعية"], "careers_url": "https://www.diriyahcompany.sa/en/careers" }
+  { "name": "Diriyah Company", "aliases": ["Diriyah", "الدرعية"], "careers_url": "https://www.diriyahcompany.sa/en/careers" },
+  { "name": "Sadara", "aliases": ["Sadara Chemical Company", "صدارة"], "careers_url": "https://careers.sadara.com/?company=SadaraProd" },
+  { "name": "SATORP", "aliases": ["Saudi Aramco Total Refining and Petrochemical Company", "Aramco Total Refining", "ساتورب"], "careers_url": "https://career-sa20.hr.cloud.sap/career?company=SATORPPROD" }
 ]

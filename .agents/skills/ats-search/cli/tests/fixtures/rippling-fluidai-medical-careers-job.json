@@ -1,0 +1,119 @@
+{
+ "uuid": "83033c4a-5bbe-4dec-b82f-7d49a50d88f6",
+ "name": "Customer Success Specialist",
+ "description": {
+  "company": "<meta><h5 style=\"font-family:&quot;Basel Grotesk&quot;,Arial,sans-serif;line-height:1.6;font-size:15pt;font-weight:600;letter-spacing:0px;margin-top:10px;margin-bottom:4px;text-align:start;padding-left:0px;\"><b><strong style=\"white-space:pre-wrap;\">Job post summary</strong></b></h5><p style=\"font-family:&quot;Basel Grotesk&quot;,Arial,sans-serif;font-size:10.5pt;font-weight:400;line-height:1.6;letter-spacing:0.25px;margin:4px 0px;padding:0px;text-align:start;\"><b><strong style=\"font-size:11pt;white-space:pre-wrap;\">Date posted</strong></b><b><strong style=\"white-space:pre-wrap;\">:</strong></b><span style=\"white-space:pre-wrap;\">&nbsp;May 27, 2026</span></p><p style=\"font-family:&quot;Basel Grotesk&quot;,Arial,sans-serif;font-size:10.5pt;font-weight:400;line-height:1.6;letter-spacing:0.25px;margin:4px 0px;padding:0px;text-align:start;\"><b><strong style=\"font-size:11pt;white-space:pre-wrap;\">Pay</strong></b><b><strong style=\"white-space:pre-wrap;\">: </strong></b><span style=\"white-space:pre-wrap;\">135,000.00 (SAR) - 150,000.00 (SAR) per year</span></p><p style=\"font-family:&quot;Basel Grotesk&quot;,Arial,sans-serif;font-size:11pt;font-weight:400;line-height:1.6;letter-spacing:0.25px;margin:4px 0px;padding:0px;text-align:start;\"><b><strong style=\"font-size:11pt;white-space:pre-wrap;\">Job description:</strong></b></p><p style=\"font-family:&quot;Basel Grotesk&quot;,Arial,sans-serif;font-size:11pt;font-weight:400;line-height:1.6;letter-spacing:0.25px;margin:4px 0px;padding:0px;text-align:start;\"><b><strong style=\"font-size:11pt;white-space:pre-wrap;\">Company Description:</strong></b></p><p style=\"font-family:&quot;Basel Grotesk&quot;,Arial,sans-serif;font-size:10.5pt;font-weight:400;line-height:1.6;letter-spacing:0.25px;margin:4px 0px;padding:0px;text-align:start;\"><span style=\"white-space:pre-wrap;\">We specialize in the development and deployment of data-driven surgical solutions, with an initial focus on general and gastrointestinal surgery. Our technologies integrate medical devices, software, and artificial intelligence into platforms that address real clinical and operational challenges across the continuum of surgical care.</span></p><p style=\"font-family:&quot;Basel Grotesk&quot;,Arial,sans-serif;font-size:10.5pt;font-weight:400;line-height:1.6;letter-spacing:0.25px;margin:4px 0px;padding:0px;text-align:start;\"><span style=\"white-space:pre-wrap;\">We combine continuous physiological monitoring from our proprietary sensors with comprehensive electronic health record data, creating intelligent systems that enable earlier identification of clinical deterioration and complications. Beyond patient monitoring, our platform extends to patient education and engagement tools, as well as automated documentation and coding modules supporting care teams and driving operational efficiency.</span></p><p style=\"font-family:&quot;Basel Grotesk&quot;,Arial,sans-serif;font-size:10.5pt;font-weight:400;line-height:1.6;letter-spacing:0.25px;margin:4px 0px;padding:0px;text-align:start;\"><span style=\"white-space:pre-wrap;\">Our team brings together expertise across clinical practice, research, engineering, data science, manufacturing, and commercialization. We build solutions designed for real-world impact, supported by full in-house capabilities, a strong intellectual property portfolio, and partnerships with leading institutions around the world.</span></p><p style=\"font-family:&quot;Basel Grotesk&quot;,Arial,sans-serif;font-size:11pt;font-weight:400;line-height:1.6;letter-spacing:0.25px;margin:4px 0px;padding:0px;text-align:start;\"><b><strong style=\"font-size:11pt;white-space:pre-wrap;\">Why Join FluidAI Medical?</strong></b></p><ul data-pattern=\"discCircleSquare\" data-depth=\"1\" style=\"font-family:&quot;Basel Grotesk&quot;,Arial,sans-serif;font-size:11pt;font-weight:400;margin:8px 0px;line-height:1.6;padding:0px 0px 0px 32px;list-style-type:disc;\"><li style=\"font-size:11pt;margin:3px 0px;letter-spacing:0.25px;line-height:1.6;\"><span style=\"white-space:pre-wrap;\">Mission to save lives and improve patient care with technology that’s already deployed on patients in real-world settings.</span></li><li style=\"font-size:11pt;margin:3px 0px;letter-spacing:0.25px;line-height:1.6;\"><span style=\"white-space:pre-wrap;\">Work with a high-performing and cross-functional team that is empowered to grow, learn, and contribute across all levels of the organization.</span></li><li style=\"font-size:11pt;margin:3px 0px;letter-spacing:0.25px;line-height:1.6;\"><span style=\"white-space:pre-wrap;\">Personal career-focused development and training with access to workshops, coursework, and experienced mentors/consultants.</span></li></ul>",
+  "role": "<meta><p style=\"font-family:&quot;Basel Grotesk&quot;,Arial,sans-serif;font-size:11pt;font-weight:400;line-height:1.6;letter-spacing:0.25px;margin:4px 0px;padding:0px;text-align:start;\"><b><strong style=\"font-size:11pt;white-space:pre-wrap;\">Position Overview:</strong></b></p><p style=\"font-family:&quot;Basel Grotesk&quot;,Arial,sans-serif;font-size:10.5pt;font-weight:400;line-height:1.6;letter-spacing:0.25px;margin:4px 0px;padding:0px;text-align:start;\"><span style=\"white-space:pre-wrap;\">We are seeking a highly motivated, proactive, and results-driven Customer Success Specialist to join our team. This role combines clinical expertise with customer success responsibilities, serving as the vital link between our clinical users (doctors and nurses) and our AI development efforts.</span></p><p style=\"font-family:&quot;Basel Grotesk&quot;,Arial,sans-serif;font-size:10.5pt;font-weight:400;line-height:1.6;letter-spacing:0.25px;margin:4px 0px;padding:0px;text-align:start;\"><span style=\"white-space:pre-wrap;\">The successful candidate will proactively engage with healthcare providers to gather and extract data, ensure complete and robust datasets for AI model development, maintain strong relationships with clinical accounts, and provide ongoing support for device implementation. This position requires someone who thrives in a fast-paced environment, can manage multiple accounts simultaneously, and possesses both clinical knowledge and technical adaptability.</span></p><p style=\"font-family:&quot;Basel Grotesk&quot;,Arial,sans-serif;font-size:11pt;font-weight:400;line-height:1.6;letter-spacing:0.25px;margin:4px 0px;padding:0px;text-align:start;\"><b><strong style=\"font-size:11pt;white-space:pre-wrap;\">Key Responsibilities:</strong></b></p><ul data-pattern=\"discCircleSquare\" data-depth=\"1\" style=\"font-family:&quot;Basel Grotesk&quot;,Arial,sans-serif;font-size:11pt;font-weight:400;margin:8px 0px;line-height:1.6;padding:0px 0px 0px 32px;list-style-type:disc;\"><li style=\"font-size:11pt;margin:3px 0px;letter-spacing:0.25px;line-height:1.6;\"><span style=\"white-space:pre-wrap;\">Build and maintain strong relationships with clinical accounts, serving as the primary point of contact for data collection used in AI model development efforts.</span></li><li style=\"font-size:11pt;margin:3px 0px;letter-spacing:0.25px;line-height:1.6;\"><span style=\"white-space:pre-wrap;\">Proactively engage with clinical users (doctors and nurses) to gather, extract, and validate data for patient’s that used the Stream Platform.</span></li><li style=\"font-size:11pt;margin:3px 0px;letter-spacing:0.25px;line-height:1.6;\"><span style=\"white-space:pre-wrap;\">Review and parse complex EHR records to extract, document, and label relevant clinical data and patient medical histories.</span></li><li style=\"font-size:11pt;margin:3px 0px;letter-spacing:0.25px;line-height:1.6;\"><span style=\"white-space:pre-wrap;\">Utilize software platforms to gather, manage, and analyze clinical data.</span></li><li style=\"font-size:11pt;margin:3px 0px;letter-spacing:0.25px;line-height:1.6;\"><span style=\"white-space:pre-wrap;\">Own and monitor user data collection and ongoing device performance, proactively following up with external users and internal teams to ensure timely data entry and issue resolution</span></li><li style=\"font-size:11pt;margin:3px 0px;letter-spacing:0.25px;line-height:1.6;\"><span style=\"white-space:pre-wrap;\">Collaborate with cross-functional teams to optimize workflows for cohort development and data labeling</span></li><li style=\"font-size:11pt;margin:3px 0px;letter-spacing:0.25px;line-height:1.6;\"><span style=\"white-space:pre-wrap;\">Develop documentation and processes to optimize data collection workflows</span></li></ul><p style=\"font-family:&quot;Basel Grotesk&quot;,Arial,sans-serif;font-size:11pt;font-weight:400;line-height:1.6;letter-spacing:0.25px;margin:4px 0px;padding:0px;text-align:start;\"><b><strong style=\"font-size:11pt;white-space:pre-wrap;\">Requirements:</strong></b></p><ul data-pattern=\"discCircleSquare\" data-depth=\"1\" style=\"font-family:&quot;Basel Grotesk&quot;,Arial,sans-serif;font-size:11pt;font-weight:400;margin:8px 0px;line-height:1.6;padding:0px 0px 0px 32px;list-style-type:disc;\"><li style=\"font-size:11pt;margin:3px 0px;letter-spacing:0.25px;line-height:1.6;\"><span style=\"white-space:pre-wrap;\">Bachelor’s degree in health sciences, or nursing qualifications</span></li><li style=\"font-size:11pt;margin:3px 0px;letter-spacing:0.25px;line-height:1.6;\"><span style=\"white-space:pre-wrap;\">Comfortable working in&nbsp;</span><b><strong style=\"white-space:pre-wrap;\">clinical environments</strong></b></li><li style=\"font-size:11pt;margin:3px 0px;letter-spacing:0.25px;line-height:1.6;\"><span style=\"white-space:pre-wrap;\">Proactive, customer- and results-driven mindset with strong follow-through and ability to drive outcomes</span></li><li style=\"font-size:11pt;margin:3px 0px;letter-spacing:0.25px;line-height:1.6;\"><span style=\"white-space:pre-wrap;\">High attention to detail, especially with complex clinical/medical data</span></li><li style=\"font-size:11pt;margin:3px 0px;letter-spacing:0.25px;line-height:1.6;\"><span style=\"white-space:pre-wrap;\">Ability to work independently while maintaining strong team collaboration</span></li><li style=\"font-size:11pt;margin:3px 0px;letter-spacing:0.25px;line-height:1.6;\"><span style=\"white-space:pre-wrap;\">Comfortable working in a fast-paced environment while managing multiple accounts and competing priorities simultaneously</span></li><li style=\"font-size:11pt;margin:3px 0px;letter-spacing:0.25px;line-height:1.6;\"><span style=\"white-space:pre-wrap;\">Strong relationship-building and communication skills both clinical and non-clinical teams</span></li><li style=\"font-size:11pt;margin:3px 0px;letter-spacing:0.25px;line-height:1.6;\"><span style=\"white-space:pre-wrap;\">Experience with remote work and able to travel extensively throughout the Kingdom of Saudi Arabia and GCC</span></li><li style=\"font-size:11pt;margin:3px 0px;letter-spacing:0.25px;line-height:1.6;\"><span style=\"white-space:pre-wrap;\">Technical adaptability and willingness to learn new software platforms</span></li><li style=\"font-size:11pt;margin:3px 0px;letter-spacing:0.25px;line-height:1.6;\"><span style=\"white-space:pre-wrap;\">Proficient in Arabic and English</span></li></ul><p style=\"font-family:&quot;Basel Grotesk&quot;,Arial,sans-serif;font-size:11pt;font-weight:400;line-height:1.6;letter-spacing:0.25px;margin:4px 0px;padding:0px;text-align:start;\"><b><strong style=\"font-size:11pt;white-space:pre-wrap;\">Nice to Have:</strong></b></p><ul data-pattern=\"discCircleSquare\" data-depth=\"1\" style=\"font-family:&quot;Basel Grotesk&quot;,Arial,sans-serif;font-size:11pt;font-weight:400;margin:8px 0px;line-height:1.6;padding:0px 0px 0px 32px;list-style-type:disc;\"><li style=\"font-size:11pt;margin:3px 0px;letter-spacing:0.25px;line-height:1.6;\"><span style=\"white-space:pre-wrap;\">Experience in medical devices, digital health, or health tech</span></li><li style=\"font-size:11pt;margin:3px 0px;letter-spacing:0.25px;line-height:1.6;\"><span style=\"white-space:pre-wrap;\">Experience working with patient data, EHR systems, and clinical chart review</span></li></ul><p style=\"font-family:&quot;Basel Grotesk&quot;,Arial,sans-serif;font-size:10.5pt;font-weight:400;line-height:1.6;letter-spacing:0.25px;margin:4px 0px;padding:0px;text-align:start;\"><b><strong style=\"font-size:11pt;white-space:pre-wrap;\">Work Location:</strong></b><span style=\"white-space:pre-wrap;\"> In person</span></p>"
+ },
+ "workLocations": [
+  "Riyadh, Saudi Arabia"
+ ],
+ "department": {
+  "name": "Customer Success & Support",
+  "base_department": "Customer Success & Support",
+  "department_tree": [
+   "Customer Success & Support"
+  ]
+ },
+ "employmentType": {
+  "label": "SALARIED_FT",
+  "id": "Salaried, full-time"
+ },
+ "createdOn": "2026-05-27T11:19:50.989000-07:00",
+ "activeJobApplication": {
+  "additionalQuestions": null,
+  "basicQuestions": [
+   {
+    "oid": "first_name",
+    "fieldType": "SHORT_ANSWER",
+    "title": "First name",
+    "required": true
+   },
+   {
+    "oid": "last_name",
+    "fieldType": "SHORT_ANSWER",
+    "title": "Last name",
+    "required": true
+   },
+   {
+    "oid": "email",
+    "fieldType": "SHORT_ANSWER",
+    "title": "Email",
+    "required": true
+   },
+   {
+    "oid": "pronouns",
+    "fieldType": "PRONOUN",
+    "title": "Pronouns",
+    "required": false
+   },
+   {
+    "oid": "current_company",
+    "fieldType": "SHORT_ANSWER",
+    "title": "Current company",
+    "required": false
+   },
+   {
+    "oid": "phone_number",
+    "fieldType": "PHONE_NUMBER",
+    "title": "Phone number",
+    "required": true
+   },
+   {
+    "oid": "location",
+    "fieldType": "SHORT_ANSWER",
+    "title": "Location (city only)",
+    "required": true
+   },
+   {
+    "oid": "resume",
+    "fieldType": "FILE",
+    "title": "Resume",
+    "required": true
+   },
+   {
+    "oid": "cover_letter",
+    "fieldType": "FILE",
+    "title": "Cover letter",
+    "required": false
+   }
+  ]
+ },
+ "eeocQuestionnaireEnabled": false,
+ "eeocQuestionnaireEnabledForJobPost": false,
+ "url": "https://ats.rippling.com/fluidai-medical-careers/jobs/83033c4a-5bbe-4dec-b82f-7d49a50d88f6",
+ "board": {
+  "boardType": "RIPPLING",
+  "slug": "fluidai-medical-careers",
+  "logo": {
+   "name": "logo_horizontal_fullcolor (2).png",
+   "url": "",
+   "type": "image/png"
+  },
+  "banner": {
+   "name": "",
+   "url": null,
+   "type": ""
+  },
+  "title": "FluidAI Medical Careers",
+  "subtitle": null,
+  "boardURL": "https://ats.rippling.com/fluidai-medical-careers/jobs",
+  "fontType": null,
+  "linkColor": "#6699ff",
+  "buttonColor": "#6699ff",
+  "buttonTextColor": null,
+  "legalNotice": "",
+  "noOpeningsMessage": null,
+  "groupJobsByLocation": true,
+  "showBoardLogoOnJobPost": false,
+  "showCompanyInfoUnderJobPost": false,
+  "companyName": "NERv Technology Inc. D.B.A. FluidAI Medical",
+  "isTest": false
+ },
+ "payRangeDetails": [],
+ "applicationConfirmationTemplate": "66b3b80c286b251acd563922",
+ "hasAIEvaluationsEnabled": false,
+ "companyName": "NERv Technology Inc. D.B.A. FluidAI Medical",
+ "unlistedFromSearch": false,
+ "jsonLd": null
+}

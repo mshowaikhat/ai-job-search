@@ -16,7 +16,7 @@ import { climb, systemRunner, type ClimbOptions, type RobotsOverride, type Rung,
 import { readList } from "./fetch/list.ts";
 import type { PostingFill } from "./fetch/fill.ts";
 import { mainContent } from "./fetch/main_content.ts";
-import { postingFacts } from "./fetch/posting_page.ts";
+import { pageClosesOn, postingFacts } from "./fetch/posting_page.ts";
 import { sameRuleKey } from "./learn.ts";
 import { checkProposals, type Proposer, type Rule } from "./less.ts";
 import { LINKEDIN, linkedinSource, PACE_MS, paced, readCompanyOnLinkedIn } from "./linkedin.ts";
@@ -104,7 +104,7 @@ export async function readJobPage(url: string, ladder: ClimbOptions): Promise<Po
   const page = await climb(url, ladder);
   if (page.kind !== "ok") return null;
   const text = guard(mainContent(page.html), "html");
-  return { text, ...postingFacts(page.html, text) };
+  return { text, ...postingFacts(page.html, text), closesOn: pageClosesOn(page.html) };
 }
 
 // Why LinkedIn is left out of a refresh, when it is installed but off.

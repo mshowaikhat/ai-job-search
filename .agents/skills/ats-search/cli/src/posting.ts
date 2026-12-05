@@ -15,6 +15,8 @@ export interface Posting {
   employment_type: EmploymentType | null
   /** Plain text; `search` drops it, `detail` prints it. */
   description: string | null
+  /** YYYY-MM-DD, the last day to apply when the board states one. Left out by a reader whose board never does. */
+  closing_date?: string | null
 }
 
 /** One ATS vendor's public job board. The CLI talks to vendors only through this. */

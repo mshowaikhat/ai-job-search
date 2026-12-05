@@ -1,5 +1,5 @@
 // Pinpoint careers-site postings feed. No authentication; see url-reference.md.
-import { htmlToText, jsonFetch, saysRemote, text } from "../helpers.js"
+import { dayOf, htmlToText, jsonFetch, saysRemote, text } from "../helpers.js"
 import { postingId, type EmploymentType, type Posting, type Reader } from "../posting.js"
 
 // The host is built from a constant, as in workable.ts, so upstream's /apply host check does
@@ -67,6 +67,7 @@ export function parsePinpointPosting(raw: unknown, board: string): Posting | nul
     remote,
     employment_type: EMPLOYMENT[text(job.employment_type) ?? ""] ?? null,
     description: description(job),
+    closing_date: dayOf(job.deadline_at),
   }
 }
 

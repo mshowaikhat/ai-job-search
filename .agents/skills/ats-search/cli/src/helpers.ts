@@ -37,11 +37,33 @@ export async function jsonFetch(url: string, options: RequestOptions = {}): Prom
  * so the redirect is never followed.
  */
 export async function htmlFetch(url: string): Promise<string | null> {
+  const page = await htmlPage(url)
+  return page.kind === "ok" ? page.html : null
+}
+
+/**
+ * Like htmlFetch, but says which of the two it was: a 404 is a page that is not there, while
+ * a redirect says nothing of whether it is (a closed job and a site that turns away a script
+ * both redirect).
+ */
+export async function htmlPage(url: string): Promise<{ kind: "ok"; html: string } | { kind: "not_found" } | { kind: "redirect" }> {
   const response = await fetchWithBackoff(url, "text/html", "manual")
+  if (response === null) return { kind: "not_found" }
+  if (response.status >= 300 && response.status < 400) return { kind: "redirect" }
+  return { kind: "ok", html: await response.text() }
+}
+
+/**
+ * Fetch a feed or other text response (an RSS feed), with the same backoff as jsonFetch.
+ * Returns null on a 404. Redirects are followed, as jsonFetch does: a vendor's feed may move
+ * to the board's new address.
+ */
+export async function textFetch(url: string, accept: string): Promise<string | null> {
+  const response = await fetchWithBackoff(url, accept)
   return response === null ? null : response.text()
 }
 
-/** null on a 404, and on a redirect when `redirect` is "manual". */
+/** null on a 404. With `redirect` "manual", a redirect is returned as it came, unread. */
 async function fetchWithBackoff(
   url: string,
   accept: string,
@@ -58,7 +80,7 @@ async function fetchWithBackoff(
       redirect,
       signal: AbortSignal.timeout(15000),
     })
-    if (redirect === "manual" && response.status >= 300 && response.status < 400) return null
+    if (redirect === "manual" && response.status >= 300 && response.status < 400) return response
     if (response.status === 429 || response.status >= 500) {
       if (attempt === maxRetries) {
         throw new Error(`Request failed: ${response.status} ${response.statusText}`)
@@ -223,10 +245,43 @@ export function htmlToText(html: string): string | null {
   return withBreaks.split("\n").map(clean).join("\n").replace(/\n{3,}/g, "\n\n").trim() || null
 }
 
+/** The day a date-time value starts with (`2026-12-15`, `2026-12-15T00:00:00Z`) as YYYY-MM-DD; null for anything else. */
+export function dayOf(value: unknown): string | null {
+  const day = typeof value === "string" ? /^\s*(\d{4}-\d{2}-\d{2})(?!\d)/.exec(value)?.[1] : undefined
+  return day && !Number.isNaN(Date.parse(`${day}T00:00:00Z`)) ? day : null
+}
+
 /** Collapse runs of whitespace; null for an empty or non-string value. */
 export function text(value: unknown): string | null {
   if (typeof value !== "string") return null
   return value.replace(/\s+/g, " ").trim() || null
+}
+
+const REGION_NAMES = new Intl.DisplayNames(["en"], { type: "region" })
+
+/** The English name of a two-letter country code (`SA` is Saudi Arabia), or null. */
+export function countryName(code: string | null | undefined): string | null {
+  if (!code || !/^[A-Za-z]{2}$/.test(code)) return null
+  try {
+    const name = REGION_NAMES.of(code.toUpperCase())
+    return name && name !== code.toUpperCase() ? name : null
+  } catch {
+    return null
+  }
+}
+
+export type WorkMode = "remote" | "hybrid" | "on-site"
+
+/**
+ * A place with the posting's work mode written after it (`Riyadh, Saudi Arabia (hybrid)`), as
+ * the Lever and Ashby readers do, so every consumer that reads the place text sees it. A place
+ * that already says the mode is left as it is; a remote posting with no place reads `Remote`.
+ */
+export function withWorkMode(place: string | null, mode: WorkMode | null): string | null {
+  if (!mode) return place
+  if (!place) return mode === "remote" ? "Remote" : null
+  const says = mode === "remote" ? saysRemote(place) : place.toLowerCase().includes(mode)
+  return says ? place : `${place} (${mode})`
 }
 
 /**

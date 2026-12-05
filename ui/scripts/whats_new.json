@@ -1,7 +1,13 @@
 {
-  "current": "1.2.1",
+  "current": "1.2.2",
   "releaseUrl": "https://github.com/mshowaikhat/ai-job-search/releases/tag/saudi-v{version}",
   "releases": {
+    "1.2.2": {
+      "summary": {
+        "en": "Reads four more careers systems, closes jobs whose closing date has passed, and suggests Sadara and SATORP.",
+        "ar": "يقرأ أربعة أنظمة توظيف إضافية، ويغلق الوظائف التي انتهى موعد التقديم عليها، ويقترح صدارة وساتورب."
+      }
+    },
     "1.2.1": {
       "summary": {
         "en": "Fixes the release link shown after an update.",

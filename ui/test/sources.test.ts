@@ -43,12 +43,12 @@ test("search JSON maps to jobs, carrying a certain key from the vendor's job id,
     postings: [
       {
         source: "ats-search", url: OUTPUT.results[0]!.url, title: "Data Analyst", company: "Tamara",
-        location: "Riyadh, Saudi Arabia", remote: false, postedAt: "2026-11-28", employmentType: null, vendorKey: "greenhouse:5047640101",
+        location: "Riyadh, Saudi Arabia", remote: false, postedAt: "2026-11-28", employmentType: null, closesOn: null, vendorKey: "greenhouse:5047640101",
         portalId: "greenhouse:tamara:5047640101", description: "Build dashboards for the risk team.",
       },
       {
         source: "ats-search", url: OUTPUT.results[1]!.url, title: "محلل بيانات", company: "stc", location: "Saudi Arabia",
-        remote: false, postedAt: null, employmentType: "full_time", vendorKey: "successfactors:stc/857465923",
+        remote: false, postedAt: null, employmentType: "full_time", closesOn: null, vendorKey: "successfactors:stc/857465923",
         portalId: "successfactors:careers.stc.com.sa/stc:857465923", description: null,
       },
     ],

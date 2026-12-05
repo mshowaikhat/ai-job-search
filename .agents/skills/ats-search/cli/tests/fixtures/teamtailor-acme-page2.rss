@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:tt="https://teamtailor.com/locations">
+  <channel>
+    <title>Acme Sample</title>
+    <description>Current job openings</description>
+    <link>https://acme.teamtailor.com/jobs</link>
+    <item>
+      <title>Field Engineer</title>
+      <description>&lt;p&gt;Acme Sample builds payment tools for shops.&lt;/p&gt;</description>
+      <pubDate>Fri, 27 Nov 2026 09:00:00 +0300</pubDate>
+      <link>https://acme.teamtailor.com/jobs/9000101-field-engineer</link>
+      <remoteStatus>onsite</remoteStatus>
+      <guid>00000000-0000-4000-8000-000009000101</guid>
+      <tt:locations>
+        <tt:location>
+          <tt:name>Jeddah Office</tt:name>
+          <tt:city>Jeddah</tt:city>
+          <tt:country>Saudi Arabia</tt:country>
+        </tt:location>
+      </tt:locations>
+      <tt:department>Sales</tt:department>
+      <tt:role/>
+    </item>
+    <item>
+      <title>Support Agent</title>
+      <description>&lt;p&gt;Acme Sample builds payment tools for shops.&lt;/p&gt;</description>
+      <pubDate>Thu, 26 Nov 2026 09:00:00 +0300</pubDate>
+      <link>https://acme.teamtailor.com/jobs/9000102-support-agent</link>
+      <remoteStatus>fully</remoteStatus>
+      <guid>00000000-0000-4000-8000-000009000102</guid>
+      <tt:locations>
+        <tt:location>
+          <tt:name>Amman Office</tt:name>
+          <tt:city>Amman</tt:city>
+          <tt:country>Jordan</tt:country>
+        </tt:location>
+      </tt:locations>
+      <tt:department>Sales</tt:department>
+      <tt:role/>
+    </item>
+  </channel>
+</rss>

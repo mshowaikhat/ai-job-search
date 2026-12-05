@@ -15,6 +15,19 @@ To update, use "Update the app" in the app's Settings, or see
 on methodology files tell you which of your customized files a release touched, and
 `python3 tools/check_upstream_updates.py` lists them with per-file diff commands.
 
+## [1.2.2] - Saudi edition
+
+Tag `saudi-v1.2.2`.
+
+- **Four more careers systems are read.** Breezy HR, Recruitee, Teamtailor and Rippling boards are read like the
+  others, so companies such as Saudi AZM, Thmanyah, Unifonic, Samir Group, Koinz and Chalhoub can be followed on
+  their own boards.
+- **A job whose closing date has passed is closed.** When a careers system states an end date (Oracle, Greenhouse,
+  Pinpoint, SuccessFactors, or a job page's own data) and it has passed, the job leaves Set aside and its pane says
+  applications have closed. A redirect, a refusal or a timeout never closes a job, and a "too many requests" answer
+  is tried again on a later check.
+- **Sadara and SATORP are suggested** in "Find companies".
+
 ## [1.2.1] - Saudi edition
 
 Tag `saudi-v1.2.1`.

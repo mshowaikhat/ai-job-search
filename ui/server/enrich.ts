@@ -14,6 +14,7 @@ import { evaluateJobs, mergeCopies, MIN_POSTING_CHARS, saveFacts, saveText, text
 import { needsVisibleError } from "./discover/failure.ts";
 import { climb, type ClimbOptions } from "./fetch/ladder.ts";
 import { mainContent } from "./fetch/main_content.ts";
+import { pageClosesOn } from "./fetch/posting_page.ts";
 import { LINKEDIN, isLinkedInPosting } from "./linkedin.ts";
 import type { EmploymentType } from "./choices.ts";
 import type { Preferences } from "./prefs.ts";
@@ -108,7 +109,9 @@ export function cliRunner(root: string, timeoutS = 60): Cli {
   };
 }
 
-// A CLI failure as an outcome: a closed posting is gone, a refusal or rate limit is blocked.
+// A CLI failure as an outcome: a closed posting is gone, a refusal or rate limit is blocked. Only NOT_FOUND is a closed
+// posting (ats-search prints it for a 404 or a job its board no longer lists); anything else, a timeout or a killed
+// read included, says nothing of whether the posting is open.
 function cliFailure(stderr: string, code: number): TextFetch {
   const last = stderr.trim().split("\n").at(-1) ?? "";
   if (/NOT_FOUND/.test(last)) return { kind: "gone", error: last.slice(0, 300) };
@@ -116,10 +119,11 @@ function cliFailure(stderr: string, code: number): TextFetch {
   return { kind: "failed", error: last.slice(0, 300) || `detail exited ${code}` };
 }
 
-// What linkedin-search's `detail` prints for a posting (db/index.ts holds what the app keeps of it).
+// What a portal CLI's `detail` prints for a posting (db/index.ts holds what the app keeps of it): linkedin-search's
+// fields, and ats-search's `closing_date`.
 type Detail = {
   description?: unknown; title?: unknown; company?: unknown; location?: unknown; employmentType?: unknown; seniority?: unknown;
-  workMode?: unknown; posted?: unknown; applicants?: unknown;
+  workMode?: unknown; posted?: unknown; applicants?: unknown; closing_date?: unknown;
 };
 const line = (v: unknown, max = 120): string | null => {
   const t = typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "";
@@ -152,9 +156,13 @@ export function fromDetail(stdout: string, now = new Date()): TextFetch {
   if (text.length < MIN_POSTING_CHARS) return { kind: "empty", error: "too short to be a posting" };
   const mode = line(body.workMode);
   const type = line(body.employmentType)?.toLowerCase();
+  const closes = line(body.closing_date);
   return {
     kind: "ok", via: "detail", text: linkedinText({ ...body, workMode: mode ? (MODE_WORDS[mode] ?? null) : null }, text),
-    facts: { location: line(body.location), employmentType: type ? (STORED_TYPES[type] ?? null) : null, postedAt: agoDay(line(body.posted), now) },
+    facts: {
+      location: line(body.location), employmentType: type ? (STORED_TYPES[type] ?? null) : null, postedAt: agoDay(line(body.posted), now),
+      ...(closes && /^\d{4}-\d{2}-\d{2}$/.test(closes) && { closesOn: closes }),
+    },
   };
 }
 
@@ -173,7 +181,8 @@ export function liveFetcher(root: string, ladder: ClimbOptions, run: Cli = cliRu
     switch (page.kind) {
       case "ok": {
         const text = guard(mainContent(page.html), "html");
-        return text ? { kind: "ok", text, via: "page" } : { kind: "empty", error: "posting_guard found no posting text" };
+        const closesOn = pageClosesOn(page.html);
+        return text ? { kind: "ok", text, via: "page", ...(closesOn && { facts: { closesOn } }) } : { kind: "empty", error: "posting_guard found no posting text" };
       }
       case "blocked":
         return { kind: "blocked", error: `${page.rung}: ${page.reason}${page.status ? ` ${String(page.status)}` : ""}` };

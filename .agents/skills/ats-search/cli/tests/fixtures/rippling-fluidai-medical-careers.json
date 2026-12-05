@@ -1,0 +1,41 @@
+[
+ {
+  "uuid": "83033c4a-5bbe-4dec-b82f-7d49a50d88f6",
+  "name": "Customer Success Specialist",
+  "department": {
+   "id": "Customer Success & Support",
+   "label": "Customer Success & Support"
+  },
+  "url": "https://ats.rippling.com/fluidai-medical-careers/jobs/83033c4a-5bbe-4dec-b82f-7d49a50d88f6",
+  "workLocation": {
+   "label": "Riyadh, Saudi Arabia",
+   "id": "Riyadh, Saudi Arabia"
+  }
+ },
+ {
+  "uuid": "6bfe3fb5-f741-406e-b8cb-cd9a80803c22",
+  "name": "Technical Sales Specialist — Healthcare (GCC)",
+  "department": {
+   "id": "Sales & Marketing",
+   "label": "Sales & Marketing"
+  },
+  "url": "https://ats.rippling.com/fluidai-medical-careers/jobs/6bfe3fb5-f741-406e-b8cb-cd9a80803c22",
+  "workLocation": {
+   "label": "Riyadh, Saudi Arabia",
+   "id": "Riyadh, Saudi Arabia"
+  }
+ },
+ {
+  "uuid": "52616d5d-2c1c-48e8-b0bf-6ee97cf59603",
+  "name": "Business Development Analyst, Technology Diligence",
+  "department": {
+   "id": "Sales & Marketing",
+   "label": "Sales & Marketing"
+  },
+  "url": "https://ats.rippling.com/fluidai-medical-careers/jobs/52616d5d-2c1c-48e8-b0bf-6ee97cf59603",
+  "workLocation": {
+   "label": "Kitchener, Canada",
+   "id": "Kitchener, Canada"
+  }
+ }
+]
