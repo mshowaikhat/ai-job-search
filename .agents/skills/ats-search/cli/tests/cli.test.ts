@@ -82,6 +82,7 @@ describe("search end to end over saved board responses", () => {
       job_id: "5047640101",
       remote: false,
       employment_type: null,
+      closing_date: null,
     } as never);
   });
 
@@ -277,12 +278,19 @@ describe("SuccessFactors career sites end to end", () => {
   });
 
   test("a job that has closed is NOT_FOUND, and a board id with a path is BAD_ID", async () => {
-    // The live site redirects a closed job to /errorpage/, which robots.txt disallows; it is not followed.
+    // The live site redirects a closed job to /errorpage/, which robots.txt disallows; it is not followed. A redirect
+    // alone proves nothing, so the board is read: a job it no longer lists has closed.
     const closedUrl = "https://careers.stc.com.sa/job/-/999999999/";
     const closed = await runWithBoards(["detail", "successfactors:careers.stc.com.sa/stc:999999999"], { status: { [closedUrl]: 302 } });
-    expect(closed.requests).toEqual([closedUrl]);
+    expect(closed.requests[0]).toBe(closedUrl);
+    expect(closed.requests.slice(1).every((url) => url.startsWith("https://careers.stc.com.sa/search/"))).toBe(true);
     expect(closed.result.exitCode).toBe(1);
     expect(errorOf(closed.result.stderr).code).toBe("NOT_FOUND");
+    // A redirected job the board still lists has not closed: the read failed.
+    const listedUrl = "https://careers.stc.com.sa/job/-/857465923/";
+    const listed = await runWithBoards(["detail", "successfactors:careers.stc.com.sa/stc:857465923"], { status: { [listedUrl]: 302 } });
+    expect(listed.result.exitCode).toBe(1);
+    expect(errorOf(listed.result.stderr).code).toBe("DETAIL_FAILED");
     for (const id of ["successfactors:careers.stc.com.sa/../x:1", "successfactors:careers.stc.com.sa/stc/x:1", "successfactors:careers.stc.com.sa:1"]) {
       const bad = await runCLI(["detail", id]);
       expect(errorOf(bad.stderr).code).toBe("BAD_ID");

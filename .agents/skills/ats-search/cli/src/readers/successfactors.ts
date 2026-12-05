@@ -1,6 +1,6 @@
 // SAP SuccessFactors Recruiting Marketing (RMK) career sites, read as plain HTML. No
 // authentication; see url-reference.md.
-import { ATTRS, MAX_PAGES, clean, closeTag, decodeHtmlEntities, htmlFetch, htmlToText, morePages, saysRemote, text, visibleHtml } from "../helpers.js"
+import { ATTRS, MAX_PAGES, clean, closeTag, decodeHtmlEntities, htmlFetch, htmlPage, htmlToText, morePages, saysRemote, text, visibleHtml } from "../helpers.js"
 import { postingId, type Posting, type Reader } from "../posting.js"
 
 // A board is `<rmk host>/<company id>`: the host is the company's own career-site domain and
@@ -79,7 +79,7 @@ function searchDate(raw: string | null): string | null {
   return m ? ymd(m[1], m[2], m[3]) : null
 }
 
-/** `Sat Nov 28 00:00:00 UTC 2026`, the posting page's `datePosted`. */
+/** `Sat Nov 28 00:00:00 UTC 2026`, the posting page's `datePosted` and `validThrough`. */
 function postedDate(raw: string | null): string | null {
   const m = /^[A-Za-z]{3} ([A-Za-z]{3}) (\d{1,2}) [\d:]+ [A-Z]+ (\d{4})$/.exec(raw ?? "")
   return m ? ymd(m[1], m[2], m[3]) : null
@@ -169,6 +169,7 @@ export function parseSuccessFactorsJob(html: string, board: string, jobId: strin
     remote: location !== null && saysRemote(location),
     employment_type: null,
     description: body ? htmlToText(body) : null,
+    closing_date: postedDate(meta("validThrough")),
   }
 }
 
@@ -202,9 +203,15 @@ export const successfactors: Reader = {
   },
   async detail(board, jobId) {
     const { host } = splitBoard(board)
-    // RMK ignores the title slug in a job URL but needs one there; `-` stands in for it. A
-    // closed or unknown job answers 302 to /errorpage/, which htmlFetch reports as null.
-    const html = await htmlFetch(`https://${host}/job/-/${jobId}/`)
-    return html === null ? null : parseSuccessFactorsJob(html, board, jobId)
+    // RMK ignores the title slug in a job URL but needs one there; `-` stands in for it.
+    const page = await htmlPage(`https://${host}/job/-/${jobId}/`)
+    if (page.kind === "ok") return parseSuccessFactorsJob(page.html, board, jobId)
+    if (page.kind === "not_found") return null
+    // A closed job answers 302 to /errorpage/, but so may a site that turns the request away, so
+    // the board decides: the job is closed only when the board no longer lists it.
+    const listed = await this.list(board)
+    if (listed === null) throw new Error(`${host} redirected job ${jobId} and its board could not be read`)
+    if (listed.some((p) => p.job_id === jobId)) throw new Error(`${host} redirected job ${jobId}, which its board still lists`)
+    return null
   },
 }

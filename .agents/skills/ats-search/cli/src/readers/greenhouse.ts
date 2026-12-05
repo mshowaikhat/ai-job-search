@@ -1,5 +1,5 @@
 // Greenhouse public Job Board API. No authentication; see url-reference.md.
-import { decodeHtmlEntities, htmlToText, jsonFetch, saysRemote, text } from "../helpers.js"
+import { dayOf, decodeHtmlEntities, htmlToText, jsonFetch, saysRemote, text } from "../helpers.js"
 import { postingId, type Posting, type Reader } from "../posting.js"
 
 const API = "https://boards-api.greenhouse.io/v1/boards"
@@ -42,6 +42,7 @@ export function parseGreenhouseJob(raw: unknown, board: string): Posting | null 
     remote: location ? saysRemote(location) : false,
     employment_type: null,
     description: content ? htmlToText(decodeHtmlEntities(content)) : null,
+    closing_date: dayOf(job.application_deadline),
   }
 }
 

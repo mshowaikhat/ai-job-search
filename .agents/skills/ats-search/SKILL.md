@@ -146,14 +146,17 @@ bun run .agents/skills/ats-search/cli/src/cli.ts detail successfactors:careers.s
 | `plain` | Reading a single posting's full text (`detail` command) |
 
 Each search result has `id`, `title`, `company`, `location`, `date` (YYYY-MM-DD),
-`url`, plus `vendor`, `job_id`, `remote` and `employment_type` (`full_time`,
-`part_time`, `contract`, `freelance` or `null`). `meta.companies` reports every
+`url`, plus `vendor`, `job_id`, `remote`, `employment_type` (`full_time`,
+`part_time`, `contract`, `freelance` or `null`) and `closing_date` (YYYY-MM-DD, the
+last day to apply when the board states one, else `null`). `meta.companies` reports every
 company read, with a `status`: `ok`, `no_reader` (no reader recognises its
 `careers_url`), `board_not_found`, or `fetch_error`. A company is never dropped
 silently; table and plain output list the non-`ok` ones as `!` lines.
 
 All errors are written to **stderr** as `{ "error": "...", "code": "..." }` and the
-process exits with code `1`. A search exits 1 only when every board with a reader
+process exits with code `1`. `detail` reports `NOT_FOUND` only when the
+posting is not there (a 404, or the board no longer lists it); a refusal, a rate
+limit or a redirect is `DETAIL_FAILED`, since the posting may still be open. A search exits 1 only when every board with a reader
 failed to load.
 
 ## Notes

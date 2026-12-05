@@ -151,6 +151,7 @@ export const inbox = {
   "posting.translate.failed": "Could not translate this posting.",
   "posting.none.waiting": "The posting text has not been read yet. It is read the next time you find new jobs.",
   "posting.none.not_fetched": "Posting text is not read for jobs that are set aside.",
+  "posting.none.closed": "Applications for this job have closed, so its text was not read.",
   "posting.none.gone": "This posting has been taken down.",
   "posting.none.blocked": "The site did not let the app read this posting.",
   "posting.none.failed": "The posting could not be read.",

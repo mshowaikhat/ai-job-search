@@ -1,6 +1,6 @@
 // Oracle Recruiting Cloud (ORC) candidate experience sites, read through the public REST
 // resources their pages call. No authentication; see url-reference.md.
-import { MAX_PAGES, htmlToText, jsonFetch, morePages, saysRemote, text } from "../helpers.js"
+import { MAX_PAGES, dayOf, htmlToText, jsonFetch, morePages, saysRemote, text } from "../helpers.js"
 import { postingId, type EmploymentType, type Posting, type Reader } from "../posting.js"
 
 // A board is `<host>/<site number>`: the host is the site's own (`<pod>.fa.<region>.oraclecloud.com`
@@ -81,6 +81,8 @@ export function parseOraclePosting(raw: unknown, board: string): Posting | null 
     remote: job.WorkplaceTypeCode === "ORA_REMOTE" || (location !== null && saysRemote(location)),
     employment_type: EMPLOYMENT[text(job.JobSchedule)?.toLowerCase() ?? ""] ?? null,
     description: description(job),
+    // The list states it as PostingEndDate, the details resource as ExternalPostedEndDate.
+    closing_date: dayOf(job.ExternalPostedEndDate) ?? dayOf(job.PostingEndDate),
   }
 }
 

@@ -152,6 +152,7 @@ export const inbox: Record<keyof typeof en, string> = {
   "posting.translate.failed": "تعذّرت ترجمة هذا الإعلان.",
   "posting.none.waiting": "لم يُقرأ نصّ الإعلان بعد. يُقرأ في المرة القادمة التي تبحث فيها عن وظائف جديدة.",
   "posting.none.not_fetched": "لا يُقرأ نصّ الإعلان للوظائف المستبعدة.",
+  "posting.none.closed": "انتهى التقديم على هذه الوظيفة، لذلك لم يُقرأ نصّ إعلانها.",
   "posting.none.gone": "أُزيل هذا الإعلان.",
   "posting.none.blocked": "لم يسمح الموقع للتطبيق بقراءة هذا الإعلان.",
   "posting.none.failed": "تعذّرت قراءة الإعلان.",

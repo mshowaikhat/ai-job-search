@@ -174,8 +174,8 @@ export const ASIDE_REASONS: FixtureJob[] = [
 ];
 
 // A new graduate who asked for graduate programs: programs found today beside the usual list, three stating when they
-// close (in two days, in nine, and one that has closed), an ordinary job that closes in five days, and a saved program
-// whose closing date the Tracker shows as Apply by.
+// close (in two days, in nine, and one that has closed), one whose board says it closed before its text was read, an
+// ordinary job that closes in five days, and a saved program whose closing date the Tracker shows as Apply by.
 const closesIn = (days: number) => new Date(Date.now() + days * 86_400_000);
 const enDay = (days: number) => closesIn(days).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
 const isoDay = (days: number) => closesIn(days).toISOString().slice(0, 10).replace(/-/g, "/");
@@ -203,6 +203,7 @@ const PROGRAMS_EXTRA: FixtureJob[] = [
   { title: "Tamheer Program - Data and Analytics", company: "Sample Health", location: "Riyadh", postedDaysAgo: 3, foundDaysAgo: 0, description: PROGRAM_POSTING("Apply through the Tamheer portal.") },
   { title: "Co-op Training Program (Summer 2027)", company: "Riyadh Digital Payments", location: "Riyadh", postedDaysAgo: 20, foundDaysAgo: 0,
     description: PROGRAM_POSTING(`Applications close on ${enDay(-3)}`) },
+  { title: "Summer Internship Program 2026", company: "Example Energy Co", location: "Dhahran", postedDaysAgo: 30, foundDaysAgo: 0, closesInDays: -4 },
   { title: "Junior Data Analyst", company: "Sample Retail Group", location: "Riyadh", postedDaysAgo: 4, foundDaysAgo: 0,
     description: `${POSTING}
 
