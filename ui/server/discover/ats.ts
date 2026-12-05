@@ -44,6 +44,10 @@ const ATS_HOSTS = [
   /\.oraclecloud\.com$/,
   /(?:^|\.)lever\.co$/,
   /(?:^|\.)ashbyhq\.com$/,
+  /(?:^|\.)breezy\.hr$/,
+  /(?:^|\.)recruitee\.com$/,
+  /(?:^|\.)teamtailor\.com$/,
+  /(?:^|\.)rippling\.com$/,
   // Workday has a reader (ats-search): tenant hosts, and myworkdaysite.com, which hosts the portals of companies with no
   // tenant host of their own (wd3.myworkdaysite.com/recruiting/<company>/<site>).
   /\.myworkday(?:jobs|site)\.com$/,

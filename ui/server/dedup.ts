@@ -34,6 +34,25 @@ const VENDORS: readonly { vendor: string; host: RegExp; id: (url: URL) => string
   { vendor: "lever", host: /(^|\.)lever\.co$/, id: (u) => /^\/[^/]+\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/i.exec(u.pathname)?.[1]?.toLowerCase() },
   { vendor: "ashby", host: /^jobs\.ashbyhq\.com$/, id: (u) => /^\/[^/]+\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/i.exec(u.pathname)?.[1]?.toLowerCase() },
   { vendor: "smartrecruiters", host: /(^|\.)smartrecruiters\.com$/, id: (u) => /^\/[^/]+\/(\d+)/.exec(u.pathname)?.[1] },
+  // Breezy and Recruitee ids are the company's own (a Recruitee one is the posting's slug), so they carry its subdomain.
+  {
+    vendor: "breezy",
+    host: /^[a-z0-9-]+\.breezy\.hr$/,
+    id: (u) => {
+      const id = /^\/p\/([0-9a-f]{6,32})(?:-|\/|$)/i.exec(u.pathname)?.[1];
+      return id && `${u.hostname.split(".")[0]}/${id.toLowerCase()}`;
+    },
+  },
+  {
+    vendor: "recruitee",
+    host: /^[a-z0-9-]+\.recruitee\.com$/,
+    id: (u) => {
+      const slug = /^\/o\/([a-z0-9-]+)/i.exec(u.pathname)?.[1];
+      return slug && `${u.hostname.split(".")[0]}/${slug.toLowerCase()}`;
+    },
+  },
+  { vendor: "teamtailor", host: /^[a-z0-9-]+\.teamtailor\.com$/, id: (u) => /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?jobs\/(\d+)/i.exec(u.pathname)?.[1] },
+  { vendor: "rippling", host: /^ats\.rippling\.com$/, id: (u) => /\/jobs\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/i.exec(u.pathname)?.[1]?.toLowerCase() },
   {
     vendor: "pinpoint",
     host: /^[a-z0-9-]+\.pinpointhq\.com$/,

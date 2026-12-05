@@ -1,0 +1,41 @@
+[
+ {
+  "uuid": "2b0bcfbe-acf6-4826-828a-74002f8e621b",
+  "name": "Account Executive, Broker Channel (Los Angeles / Ventura County) ",
+  "department": {
+   "id": "Sales",
+   "label": "Sales"
+  },
+  "url": "https://ats.rippling.com/rippling/jobs/2b0bcfbe-acf6-4826-828a-74002f8e621b",
+  "workLocation": {
+   "label": "Los Angeles, CA",
+   "id": "Los Angeles, CA"
+  }
+ },
+ {
+  "uuid": "2b0bcfbe-acf6-4826-828a-74002f8e621b",
+  "name": "Account Executive, Broker Channel (Los Angeles / Ventura County) ",
+  "department": {
+   "id": "Sales",
+   "label": "Sales"
+  },
+  "url": "https://ats.rippling.com/rippling/jobs/2b0bcfbe-acf6-4826-828a-74002f8e621b",
+  "workLocation": {
+   "label": "Ventura County, CA",
+   "id": "Ventura County, CA"
+  }
+ },
+ {
+  "uuid": "6abee20c-0f38-44f7-8728-080e08996e3d",
+  "name": "Global Payroll Operations Specialist - UAE",
+  "department": {
+   "id": "Operations",
+   "label": "Operations"
+  },
+  "url": "https://ats.rippling.com/rippling/jobs/6abee20c-0f38-44f7-8728-080e08996e3d",
+  "workLocation": {
+   "label": "Remote (United Arab Emirates)",
+   "id": "Remote (United Arab Emirates)"
+  }
+ }
+]

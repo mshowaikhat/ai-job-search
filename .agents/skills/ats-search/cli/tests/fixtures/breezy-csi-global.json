@@ -1,0 +1,423 @@
+[
+ {
+  "id": "da36110ddcec",
+  "friendly_id": "da36110ddcec-administrative-assistant-pwd",
+  "name": "Administrative Assistant - PWD",
+  "url": "https://csi-global.breezy.hr/p/da36110ddcec-administrative-assistant-pwd",
+  "published_date": "2026-12-01T07:05:06.195Z",
+  "type": {
+   "id": "fullTime",
+   "name": "Full-Time"
+  },
+  "location": {
+   "id": "c8d730260011",
+   "country": {
+    "id": "SA",
+    "name": "Saudi Arabia"
+   },
+   "state": {
+    "id": "Riyadh Province",
+    "name": "Riyadh Province"
+   },
+   "city": "Riyadh",
+   "primary": true,
+   "is_remote": false,
+   "streetAddress": {
+    "location": "King Abdulaziz Rd, Alyasmin, Riyadh 13322, Saudi Arabia",
+    "components": [
+     {
+      "long_name": "King Abdulaziz Road",
+      "short_name": "King Abdulaziz Rd",
+      "types": [
+       "route"
+      ]
+     },
+     {
+      "long_name": "Alyasmin",
+      "short_name": "Alyasmin",
+      "types": [
+       "political",
+       "sublocality",
+       "sublocality_level_1"
+      ]
+     },
+     {
+      "long_name": "Riyadh",
+      "short_name": "Riyadh",
+      "types": [
+       "locality",
+       "political"
+      ]
+     },
+     {
+      "long_name": "Riyadh Principality",
+      "short_name": "Riyadh Principality",
+      "types": [
+       "administrative_area_level_2",
+       "political"
+      ]
+     },
+     {
+      "long_name": "Riyadh Province",
+      "short_name": "Riyadh Province",
+      "types": [
+       "administrative_area_level_1",
+       "political"
+      ]
+     },
+     {
+      "long_name": "Saudi Arabia",
+      "short_name": "SA",
+      "types": [
+       "country",
+       "political"
+      ]
+     },
+     {
+      "long_name": "13322",
+      "short_name": "13322",
+      "types": [
+       "postal_code"
+      ]
+     }
+    ],
+    "lat": 24.8113661,
+    "lng": 46.6476203
+   },
+   "name": "Riyadh, Riyadh Province"
+  },
+  "department": "HR",
+  "salary": "",
+  "company": {
+   "name": "CSI Global",
+   "logo_url": null,
+   "friendly_id": "csi-global",
+   "isMultipleLocationsEnabled": true
+  },
+  "locations": [
+   {
+    "id": "c8d730260011",
+    "country": {
+     "id": "SA",
+     "name": "Saudi Arabia"
+    },
+    "state": {
+     "id": "Riyadh Province",
+     "name": "Riyadh Province"
+    },
+    "city": "Riyadh",
+    "primary": true,
+    "is_remote": false,
+    "streetAddress": {
+     "location": "King Abdulaziz Rd, Alyasmin, Riyadh 13322, Saudi Arabia",
+     "components": [
+      {
+       "long_name": "King Abdulaziz Road",
+       "short_name": "King Abdulaziz Rd",
+       "types": [
+        "route"
+       ]
+      },
+      {
+       "long_name": "Alyasmin",
+       "short_name": "Alyasmin",
+       "types": [
+        "political",
+        "sublocality",
+        "sublocality_level_1"
+       ]
+      },
+      {
+       "long_name": "Riyadh",
+       "short_name": "Riyadh",
+       "types": [
+        "locality",
+        "political"
+       ]
+      },
+      {
+       "long_name": "Riyadh Principality",
+       "short_name": "Riyadh Principality",
+       "types": [
+        "administrative_area_level_2",
+        "political"
+       ]
+      },
+      {
+       "long_name": "Riyadh Province",
+       "short_name": "Riyadh Province",
+       "types": [
+        "administrative_area_level_1",
+        "political"
+       ]
+      },
+      {
+       "long_name": "Saudi Arabia",
+       "short_name": "SA",
+       "types": [
+        "country",
+        "political"
+       ]
+      },
+      {
+       "long_name": "13322",
+       "short_name": "13322",
+       "types": [
+        "postal_code"
+       ]
+      }
+     ],
+     "lat": 24.8113661,
+     "lng": 46.6476203
+    },
+    "name": "Riyadh, Riyadh Province"
+   }
+  ]
+ },
+ {
+  "id": "e5af49fe75e8",
+  "friendly_id": "e5af49fe75e8-mechanical-technician",
+  "name": "Mechanical Technician",
+  "url": "https://csi-global.breezy.hr/p/e5af49fe75e8-mechanical-technician",
+  "published_date": "2026-11-19T08:56:46.888Z",
+  "type": {
+   "id": "fullTime",
+   "name": "Full-Time"
+  },
+  "location": {
+   "id": "2a081e313786",
+   "country": {
+    "id": "SA",
+    "name": "Saudi Arabia"
+   },
+   "state": {
+    "id": "Riyadh Province",
+    "name": "Riyadh Province"
+   },
+   "city": "Riyadh",
+   "primary": true,
+   "is_remote": false,
+   "streetAddress": {
+    "location": "King Abdulaziz Rd, Alyasmin, Riyadh 13322, Saudi Arabia",
+    "components": [
+     {
+      "long_name": "King Abdulaziz Road",
+      "short_name": "King Abdulaziz Rd",
+      "types": [
+       "route"
+      ]
+     },
+     {
+      "long_name": "Alyasmin",
+      "short_name": "Alyasmin",
+      "types": [
+       "political",
+       "sublocality",
+       "sublocality_level_1"
+      ]
+     },
+     {
+      "long_name": "Riyadh",
+      "short_name": "Riyadh",
+      "types": [
+       "locality",
+       "political"
+      ]
+     },
+     {
+      "long_name": "Riyadh Principality",
+      "short_name": "Riyadh Principality",
+      "types": [
+       "administrative_area_level_2",
+       "political"
+      ]
+     },
+     {
+      "long_name": "Riyadh Province",
+      "short_name": "Riyadh Province",
+      "types": [
+       "administrative_area_level_1",
+       "political"
+      ]
+     },
+     {
+      "long_name": "Saudi Arabia",
+      "short_name": "SA",
+      "types": [
+       "country",
+       "political"
+      ]
+     },
+     {
+      "long_name": "13322",
+      "short_name": "13322",
+      "types": [
+       "postal_code"
+      ]
+     }
+    ],
+    "lat": 24.8113661,
+    "lng": 46.6476203
+   },
+   "name": "Riyadh, Riyadh Province"
+  },
+  "department": "Mechanical",
+  "salary": "",
+  "company": {
+   "name": "CSI Global",
+   "logo_url": null,
+   "friendly_id": "csi-global",
+   "isMultipleLocationsEnabled": true
+  },
+  "locations": [
+   {
+    "id": "d65d57a75093",
+    "country": {
+     "name": "Saudi Arabia",
+     "id": "SA"
+    },
+    "city": "Makkah",
+    "primary": false,
+    "is_remote": false,
+    "streetAddress": {
+     "location": "Other",
+     "isOther": true,
+     "custom": "Makkah"
+    },
+    "name": "Makkah, SA"
+   },
+   {
+    "id": "2a081e313786",
+    "country": {
+     "id": "SA",
+     "name": "Saudi Arabia"
+    },
+    "state": {
+     "id": "Riyadh Province",
+     "name": "Riyadh Province"
+    },
+    "city": "Riyadh",
+    "primary": true,
+    "is_remote": false,
+    "streetAddress": {
+     "location": "King Abdulaziz Rd, Alyasmin, Riyadh 13322, Saudi Arabia",
+     "components": [
+      {
+       "long_name": "King Abdulaziz Road",
+       "short_name": "King Abdulaziz Rd",
+       "types": [
+        "route"
+       ]
+      },
+      {
+       "long_name": "Alyasmin",
+       "short_name": "Alyasmin",
+       "types": [
+        "political",
+        "sublocality",
+        "sublocality_level_1"
+       ]
+      },
+      {
+       "long_name": "Riyadh",
+       "short_name": "Riyadh",
+       "types": [
+        "locality",
+        "political"
+       ]
+      },
+      {
+       "long_name": "Riyadh Principality",
+       "short_name": "Riyadh Principality",
+       "types": [
+        "administrative_area_level_2",
+        "political"
+       ]
+      },
+      {
+       "long_name": "Riyadh Province",
+       "short_name": "Riyadh Province",
+       "types": [
+        "administrative_area_level_1",
+        "political"
+       ]
+      },
+      {
+       "long_name": "Saudi Arabia",
+       "short_name": "SA",
+       "types": [
+        "country",
+        "political"
+       ]
+      },
+      {
+       "long_name": "13322",
+       "short_name": "13322",
+       "types": [
+        "postal_code"
+       ]
+      }
+     ],
+     "lat": 24.8113661,
+     "lng": 46.6476203
+    },
+    "name": "Riyadh, Riyadh Province"
+   }
+  ]
+ },
+ {
+  "id": "f1b048de3da6",
+  "friendly_id": "f1b048de3da6-mep-design-manager",
+  "name": "MEP Design Manager",
+  "url": "https://csi-global.breezy.hr/p/f1b048de3da6-mep-design-manager",
+  "published_date": "2026-09-14T13:21:36.907Z",
+  "type": {
+   "id": "fullTime",
+   "name": "Full-Time"
+  },
+  "location": {
+   "country": {
+    "name": "Egypt",
+    "id": "EG"
+   },
+   "city": "Cairo",
+   "primary": true,
+   "is_remote": false,
+   "name": "Cairo, EG",
+   "id": "e7864d514057",
+   "streetAddress": {
+    "location": "Other",
+    "isOther": true,
+    "custom": "9 Al Mahrouki, Al Golf, Nasr City, Cairo Governorate 4451403, Egypt"
+   },
+   "isOtherSelected": true
+  },
+  "department": "Design",
+  "salary": "",
+  "company": {
+   "name": "CSI Global",
+   "logo_url": null,
+   "friendly_id": "csi-global",
+   "isMultipleLocationsEnabled": true
+  },
+  "locations": [
+   {
+    "country": {
+     "name": "Egypt",
+     "id": "EG"
+    },
+    "city": "Cairo",
+    "primary": true,
+    "is_remote": false,
+    "name": "Cairo, EG",
+    "id": "e7864d514057",
+    "streetAddress": {
+     "location": "Other",
+     "isOther": true,
+     "custom": "9 Al Mahrouki, Al Golf, Nasr City, Cairo Governorate 4451403, Egypt"
+    },
+    "isOtherSelected": true
+   }
+  ]
+ }
+]

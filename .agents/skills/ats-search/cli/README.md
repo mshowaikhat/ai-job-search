@@ -2,7 +2,7 @@
 
 Reads the public job boards of the companies you follow, one reader per applicant
 tracking system: Greenhouse, Workable, SmartRecruiters, Pinpoint, Lever, Ashby, SAP SuccessFactors, Oracle Recruiting
-Cloud and Workday. Zero runtime
+Cloud, Workday, Breezy HR, Recruitee, Teamtailor and Rippling. Zero runtime
 dependencies; `bun install` only pulls dev types for `typecheck`.
 
 ```bash

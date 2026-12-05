@@ -4,7 +4,8 @@ version: 1.0.0
 description: >
   Use this skill to read the careers pages of the companies the user follows, in
   Saudi Arabia (KSA) and the GCC, straight from their applicant tracking system
-  (Greenhouse, Workable, SmartRecruiters, Pinpoint, Lever, Ashby, SAP SuccessFactors, Oracle Recruiting Cloud, Workday). Invoke for open roles at a
+  (Greenhouse, Workable, SmartRecruiters, Pinpoint, Lever, Ashby, SAP SuccessFactors, Oracle Recruiting Cloud, Workday,
+  Breezy HR, Recruitee, Teamtailor, Rippling). Invoke for open roles at a
   followed company, new postings on a company's own job board, or the full text
   of one of those postings. Trigger phrases: jobs at <company>, is <company> hiring, open roles
   at the companies I follow, company careers page, followed companies, Saudi
@@ -19,15 +20,15 @@ allowed-tools: Bash(bun run .agents/skills/ats-search/cli/src/cli.ts *)
 Reads the public job boards of the companies you follow, through each company's
 applicant tracking system (ATS). One reader per ATS vendor lives in
 `cli/src/readers/`; this version ships **Greenhouse**, **Workable**,
-**SmartRecruiters**, **Pinpoint**, **Lever**, **Ashby**, **SAP SuccessFactors**, **Oracle Recruiting Cloud** and **Workday**
-career sites. No
+**SmartRecruiters**, **Pinpoint**, **Lever**, **Ashby**, **SAP SuccessFactors**, **Oracle Recruiting Cloud**, **Workday**,
+**Breezy HR**, **Recruitee**, **Teamtailor** and **Rippling** career sites. No
 authentication, no API key and **zero runtime dependencies**: it runs with `bun`.
 
 Unlike a job-board search, this reads every posting a followed company publishes and
 filters client-side, so a run costs one request per company, whatever the query
 (SmartRecruiters: one per 100 postings; SuccessFactors: one per search results page;
 Oracle: one per 200 postings; Workday: one per 20 postings, of the Saudi Arabia ones when the portal
-has a country facet).
+has a country facet; Teamtailor: one per 100 postings).
 
 ## ⚠️ SmartRecruiters: personal use only
 
@@ -37,6 +38,17 @@ except LinkedInBot. Read SmartRecruiters boards for your own job search only: fo
 few companies, keep runs occasional, and do not use this for bulk or commercial
 collection. You are responsible for how you use it. To stop reading SmartRecruiters
 entirely, remove its entries from `profile/followed_companies.json`.
+
+## ⚠️ Breezy HR: personal use only
+
+A Breezy career site serves its whole board as JSON at `/json`, and its `robots.txt` allows
+that path, but Breezy documents only an embed widget, not this feed. Breezy's Terms of
+Service bar scraping and access "by any means other than our publicly supported
+interfaces" for its account holders; they say nothing about visitors of a public career
+site. Read Breezy boards for your own job search only, under the same terms as
+SmartRecruiters above: a few companies, occasional runs, no bulk or commercial collection.
+You are responsible for how you use it. To stop reading Breezy entirely, remove its entries
+from `profile/followed_companies.json`.
 
 ## Setup: the companies you follow
 
@@ -63,7 +75,8 @@ names the right one when it is wrong. An Oracle Recruiting Cloud site's URL carr
 site number, `/hcmUI/CandidateExperience/en/sites/CX_<n>` (the `sitenumber` in the page
 source). A Workday portal's URL is the page the company links, as it is: `<tenant>.wd<N>.myworkdayjobs.com/<site>`
 or `wd<N>.myworkdaysite.com/recruiting/<tenant>/<site>`, with or without a language segment (`en-US`)
-and a job path. Filters on the link (`?locationCountry=<id>`) are kept. `name` labels the company's postings; without it the vendor's own company
+and a job path. Breezy HR, Recruitee and Teamtailor boards are the company's subdomain (`<company>.breezy.hr`,
+`<company>.recruitee.com`, `<company>.teamtailor.com`), and a Rippling board is `ats.rippling.com/<board>/jobs`. Filters on the link (`?locationCountry=<id>`) are kept. `name` labels the company's postings; without it the vendor's own company
 name is used. `aliases` is accepted and not used by the CLI yet. Copy
 `cli/followed_companies.example.json` to start. `--companies <file>` reads another
 file, and a repeated `--company <careers_url>` reads just those boards. An entry
@@ -163,7 +176,9 @@ failed to load.
 
 - Data comes from Greenhouse's public Job Board API, Workable's public careers widget,
   SmartRecruiters' public Posting API, Pinpoint's careers-site `postings.json` feed,
-  Lever's public Postings API, Ashby's public job posting API, the
+  Lever's public Postings API, Ashby's public job posting API, Breezy HR career sites' `/json` list
+  and posting pages, Recruitee's public Careers Site API, Teamtailor career sites' jobs RSS feed,
+  Rippling's public job board API, the
   REST resources behind Oracle Recruiting Cloud sites, the JSON search and job endpoints Workday's career
   pages call, and the HTML search and posting
   pages of SuccessFactors career sites (only paths their
@@ -174,7 +189,8 @@ failed to load.
   SuccessFactors, which pages its search results (stc: one request for 10 postings), and
   Oracle, which pages 200 postings per request (Oracle's own site: 15 requests and about a
   minute for ~2,900 postings, one of them in Saudi Arabia on 2026-11-30), and Workday, which pages
-  20 postings per request with a quarter-second pause between requests. Up
+  20 postings per request with a quarter-second pause between requests, and Teamtailor, which pages its
+  feed 100 postings per request (182 postings were 2 requests on 2026-12-05). Up
   to 4 boards are read at once. The CLI retries 429/5xx with exponential backoff.
 - SuccessFactors search pages carry no description, company name or employment type:
   `detail` reads the posting page, `company` is the followed entry's `name`, and
@@ -226,6 +242,20 @@ failed to load.
   followed entry has a `name`. Lever's `commitment` is free text the account writes
   ("Full-time", "Permanent", "Short Term"); only the clear ones become an `employment_type`.
   An EU Lever account (`jobs.eu.lever.co`) reads from the EU API, with `eu/<site>` as its board.
+- Breezy HR, Recruitee and Teamtailor write the work mode after the place, as Lever and Ashby do
+  (`Riyadh, Saudi Arabia (hybrid)`, `Karnataka, India (remote)`), and name the company. Breezy sets
+  `is_remote` on hybrid places too; the reader reads the hybrid ones as hybrid, not remote. Breezy's list
+  has no description, so `detail` reads the board and then the posting's page (two requests).
+- Recruitee's list keeps offers published long ago (2024 dates on a live board); `--jobage` drops them by
+  their publish date. A Recruitee or Teamtailor site on the company's own domain (`jobs.unifonic.com`,
+  `careers.chalhoubgroup.com`) is not detected from its URL: follow the company's `<company>.recruitee.com`
+  or `<company>.teamtailor.com` address instead.
+- Teamtailor's feed holds 100 postings per request, and the reader pages on with `?offset=`. It has no
+  employment type, so `employment_type` is `null`; `detail` finds the posting in the feed.
+- Rippling's list lists a job once per place; the reader merges them into one posting with the places
+  joined by `; `. The list has no date, company, employment type or description: Rippling postings in
+  `search` have `date: null` (they sort last and always pass `--jobage`), and `detail` reads all four from
+  the job endpoint.
 - Adding a vendor: run `/add-ats`. It copies `cli/src/readers/_template.ts` to
   `cli/src/readers/<vendor>.ts` (a `Reader`: `vendor`, `detect`, `list`, optional `detail`,
   and `boardPattern` when its board ids are not plain slugs) and lists it in

@@ -1,0 +1,147 @@
+[
+ {
+  "id": "d9c9de549d7801",
+  "friendly_id": "d9c9de549d7801-business-development-executive-ksa",
+  "name": "Business Development Executive - KSA",
+  "url": "https://faac-group.breezy.hr/p/d9c9de549d7801-business-development-executive-ksa",
+  "published_date": "2026-10-30T10:47:48.100Z",
+  "type": {
+   "id": "fullTime",
+   "name": "Full-Time"
+  },
+  "location": {
+   "id": "55ee89df1e99",
+   "country": {
+    "name": "Saudi Arabia",
+    "id": "SA"
+   },
+   "city": "Riyadh",
+   "primary": true,
+   "is_remote": false,
+   "name": "Riyadh, SA"
+  },
+  "department": "FAAC Middle East",
+  "salary": "",
+  "company": {
+   "name": "FAAC Technologies",
+   "logo_url": "https://gallery-cdn.breezy.hr/0cc48124-69e2-4300-b4c1-daf8a989096c/FAAC TECHNOLOGIES_positive.png",
+   "friendly_id": "faac-group",
+   "isMultipleLocationsEnabled": true
+  },
+  "locations": [
+   {
+    "id": "55ee89df1e99",
+    "country": {
+     "name": "Saudi Arabia",
+     "id": "SA"
+    },
+    "city": "Riyadh",
+    "primary": true,
+    "is_remote": false,
+    "name": "Riyadh, SA"
+   }
+  ]
+ },
+ {
+  "id": "44dfc4ff2b9f01",
+  "friendly_id": "44dfc4ff2b9f01-sales-manager-karnataka",
+  "name": "Sales Manager - Karnataka",
+  "url": "https://faac-group.breezy.hr/p/44dfc4ff2b9f01-sales-manager-karnataka",
+  "published_date": "2026-10-22T09:09:18.927Z",
+  "type": {
+   "id": "fullTime",
+   "name": "Full-Time"
+  },
+  "location": {
+   "country": {
+    "name": "India",
+    "id": "IN"
+   },
+   "city": "Karnataka",
+   "primary": true,
+   "is_remote": true,
+   "remote_details": {
+    "value": "remote-location",
+    "label": "Fully remote, within chosen location(s)"
+   },
+   "name": "Karnataka, IN",
+   "id": "313c78f7640a"
+  },
+  "department": "Magnetic FAAC India Pvt Ltd",
+  "salary": "",
+  "company": {
+   "name": "FAAC Technologies",
+   "logo_url": "https://gallery-cdn.breezy.hr/0cc48124-69e2-4300-b4c1-daf8a989096c/FAAC TECHNOLOGIES_positive.png",
+   "friendly_id": "faac-group",
+   "isMultipleLocationsEnabled": true
+  },
+  "locations": [
+   {
+    "country": {
+     "name": "India",
+     "id": "IN"
+    },
+    "city": "Karnataka",
+    "primary": true,
+    "is_remote": true,
+    "remote_details": {
+     "value": "remote-location",
+     "label": "Fully remote, within chosen location(s)"
+    },
+    "name": "Karnataka, IN",
+    "id": "313c78f7640a"
+   }
+  ]
+ },
+ {
+  "id": "2f12d88ab1f601",
+  "friendly_id": "2f12d88ab1f601-assistant-developpement-commercial-sedentaire",
+  "name": "Assistant Développement Commercial sédentaire",
+  "url": "https://faac-group.breezy.hr/p/2f12d88ab1f601-assistant-developpement-commercial-sedentaire",
+  "published_date": "2026-11-13T10:08:28.623Z",
+  "type": {
+   "id": "fullTime",
+   "name": "Tempo pieno"
+  },
+  "location": {
+   "id": "e617638c8f8b",
+   "country": {
+    "name": "France",
+    "id": "FR"
+   },
+   "city": "Saint-Laurent-de-Mure",
+   "primary": true,
+   "is_remote": true,
+   "remote_details": {
+    "value": "hybrid",
+    "label": "Ibrido (in parte da remoto, in parte in presenza)"
+   },
+   "name": "Saint-Laurent-de-Mure, FR"
+  },
+  "department": "FAAC France",
+  "salary": "€28,800 – €35,000 / Annuale",
+  "company": {
+   "name": "FAAC Technologies",
+   "logo_url": "https://gallery-cdn.breezy.hr/0cc48124-69e2-4300-b4c1-daf8a989096c/FAAC TECHNOLOGIES_positive.png",
+   "friendly_id": "faac-group",
+   "isMultipleLocationsEnabled": true
+  },
+  "locations": [
+   {
+    "id": "e617638c8f8b",
+    "country": {
+     "name": "France",
+     "id": "FR"
+    },
+    "city": "Saint-Laurent-de-Mure",
+    "primary": true,
+    "is_remote": true,
+    "remote_details": {
+     "value": "hybrid",
+     "label": "Ibrido (in parte da remoto, in parte in presenza)"
+    },
+    "name": "Saint-Laurent-de-Mure, FR"
+   }
+  ]
+ }
+]
