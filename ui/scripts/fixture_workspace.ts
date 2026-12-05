@@ -144,6 +144,8 @@ export type FixtureJob = {
   employmentType?: EmploymentType;
   score?: FixtureScore;
   description?: string;
+  // The closing date its source states, this many days ahead (negative for one that has passed).
+  closesInDays?: number;
   // Found on LinkedIn, not on the company's own careers page.
   linkedin?: boolean;
 };
@@ -171,6 +173,7 @@ function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang, costUsd
       salaryPeriod: j.salary?.period ?? null,
       employmentType: j.employmentType ?? null,
       description: j.description ?? null,
+      closesOn: j.closesInDays === undefined ? null : new Date(Date.now() + j.closesInDays * DAY_MS).toISOString().slice(0, 10),
     });
     // Found in the latest check: after its source's last run started. Earlier: days before it.
     store.db.query("UPDATE jobs SET first_seen = ?, last_seen = ? WHERE id = ?").run(ago(j.foundDaysAgo, j.foundDaysAgo ? 0 : 1), ago(0, 1), id);

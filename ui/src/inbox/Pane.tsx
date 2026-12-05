@@ -156,6 +156,8 @@ export function Score({ job, queue, run, status, onScore, kept = false }: {
     );
   }
   if (aside) return <section className="score" data-plain="">{asideNote}</section>;
+  // A posting that closed before its text was read is never read, so it is never scored: the posting says why.
+  if (state.kind === "waiting_text" && job.text.state === "closed") return null;
   if (status && !status.scoring.chosen) {
     return (
       <section className="score" data-plain="">

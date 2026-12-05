@@ -480,6 +480,8 @@ const STATES: Record<string, Def> = {
   "inbox-programs-menu": { kind: "programs", ready: ROWS, steps: () => [click('[data-action="programs"]'), waitFor("document.querySelector('.menu-item')"), pause(250)] },
   "inbox-programs-only": { kind: "programs", path: "/?only=graduate", ready: ROWS, steps: () => [openRow("Graduate Development Program 2027")] },
   "inbox-programs-tamheer": { kind: "programs", path: "/?only=tamheer", ready: ROWS, steps: () => [openRow("Tamheer")] },
+  // A program whose board's closing date has passed before its text was read: the pane says why there is no text.
+  "inbox-programs-closed": { kind: "programs", ready: ROWS, steps: () => [openRow("Summer Internship Program 2026")] },
   "inbox-programs-none": { kind: "normal", path: "/?only=tamheer", ready: "document.querySelector('.list-empty')" },
   "tracker-programs": { kind: "programs", path: "/tracker", ready: TRACKED, steps: () => [openRow("Leadership Development Program")] },
   "preferences-programs": { kind: "programs", path: "/preferences", ready: PREFS, steps: () => show("tamheer") },
