@@ -40,6 +40,7 @@ function toResult(p: Posting) {
     job_id: p.job_id,
     remote: p.remote,
     employment_type: p.employment_type,
+    closing_date: p.closing_date ?? null,
   }
 }
 

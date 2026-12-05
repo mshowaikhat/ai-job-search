@@ -37,11 +37,23 @@ export async function jsonFetch(url: string, options: RequestOptions = {}): Prom
  * so the redirect is never followed.
  */
 export async function htmlFetch(url: string): Promise<string | null> {
-  const response = await fetchWithBackoff(url, "text/html", "manual")
-  return response === null ? null : response.text()
+  const page = await htmlPage(url)
+  return page.kind === "ok" ? page.html : null
 }
 
-/** null on a 404, and on a redirect when `redirect` is "manual". */
+/**
+ * Like htmlFetch, but says which of the two it was: a 404 is a page that is not there, while
+ * a redirect says nothing of whether it is (a closed job and a site that turns away a script
+ * both redirect).
+ */
+export async function htmlPage(url: string): Promise<{ kind: "ok"; html: string } | { kind: "not_found" } | { kind: "redirect" }> {
+  const response = await fetchWithBackoff(url, "text/html", "manual")
+  if (response === null) return { kind: "not_found" }
+  if (response.status >= 300 && response.status < 400) return { kind: "redirect" }
+  return { kind: "ok", html: await response.text() }
+}
+
+/** null on a 404. With `redirect` "manual", a redirect is returned as it came, unread. */
 async function fetchWithBackoff(
   url: string,
   accept: string,
@@ -58,7 +70,7 @@ async function fetchWithBackoff(
       redirect,
       signal: AbortSignal.timeout(15000),
     })
-    if (redirect === "manual" && response.status >= 300 && response.status < 400) return null
+    if (redirect === "manual" && response.status >= 300 && response.status < 400) return response
     if (response.status === 429 || response.status >= 500) {
       if (attempt === maxRetries) {
         throw new Error(`Request failed: ${response.status} ${response.statusText}`)
@@ -221,6 +233,12 @@ export function htmlToText(html: string): string | null {
     .replace(/<\s*br\s*\/?>/gi, "\n")
     .replace(/<\/(p|li|ul|ol|div|h\d)>/gi, "\n")
   return withBreaks.split("\n").map(clean).join("\n").replace(/\n{3,}/g, "\n\n").trim() || null
+}
+
+/** The day a date-time value starts with (`2026-12-15`, `2026-12-15T00:00:00Z`) as YYYY-MM-DD; null for anything else. */
+export function dayOf(value: unknown): string | null {
+  const day = typeof value === "string" ? /^\s*(\d{4}-\d{2}-\d{2})(?!\d)/.exec(value)?.[1] : undefined
+  return day && !Number.isNaN(Date.parse(`${day}T00:00:00Z`)) ? day : null
 }
 
 /** Collapse runs of whitespace; null for an empty or non-string value. */
