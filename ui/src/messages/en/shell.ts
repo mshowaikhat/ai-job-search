@@ -37,6 +37,7 @@ export const shell = {
   "problems.why.refused": "Its site turned the app away. Look again later, or use another link in Companies.",
   "problems.why.http": "Its careers page answered with an error (HTTP {status}). Look again in a few minutes. If it keeps failing, check its link in Companies.",
   "problems.why.board": "The job system it uses did not give this company's jobs. Open Companies and check the link, or use another link. Then look again.",
+  "problems.why.slow": "Its careers page took too long to read, so the check went on without it. It is read again on the next look. If this keeps happening, check its link in Companies.",
   "problems.scoring": "Scoring",
   "problems.signedOut": "Open your AI program and sign in again. In Claude Code, type /login. Then try scoring again.",
   "problems.lookAgain": "Look again",

@@ -1,6 +1,8 @@
 // The made-up users behind the screenshots (scripts/shots.ts). Every scenario is a real server state, never a switch
 // inside the UI: the page under test is the page a user gets.
+import { slowError } from "../server/discover/failure.ts";
 import type { Source } from "../server/refresh.ts";
+import { COMPANY_CAP_MS } from "../server/run.ts";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
 import {
   FIXTURE_COMPANY, FIXTURE_SUGGESTIONS, serveFixture, type FixtureApplication, type FixtureJob, type FixtureOptions, type FixtureRule, type FixtureSkip, type FixtureSuggestion, type Said,
@@ -738,7 +740,7 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     : kind === "normal" || kind === "looking" ? normal
     : kind === "updateNotice" ? { ...normal, notice: true }
     : kind === "lastFailed" ? failing
-    : kind === "lastFailedKinds" ? { ...failing, found: { ...normal.found, "Sample Health": { kind: "none" } }, history: { ...normal.history, "Example Co": [4, { error: "HTTP 503" }], "Sample Health": [5, { error: "no job list found for Sample Health after 3 pages; run /add-ats for Sample Health" }] } }
+    : kind === "lastFailedKinds" ? { ...failing, found: { ...normal.found, "Sample Health": { kind: "none" } }, history: { ...normal.history, "Example Co": [4, { error: "HTTP 503" }], "Sample Health": [5, { error: "no job list found for Sample Health after 3 pages; run /add-ats for Sample Health" }], "Sample Retail Group": [3, { error: slowError(COMPANY_CAP_MS) }] } }
     : kind === "firstRun" ? { followed: NORMAL, scoring: CHOICE }
     : kind === "done" ? { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, scoring: CHOICE }
     : kind === "noSources" ? SCENARIO_FIXTURES.empty

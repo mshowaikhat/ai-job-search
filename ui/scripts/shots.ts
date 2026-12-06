@@ -411,8 +411,8 @@ const STATES: Record<string, Def> = {
     kind: "lastFailed", ready: `${ROWS}&&document.querySelector('[data-action=problems]')`,
     steps: () => [click('[data-action="problems"]'), waitFor("document.querySelector('.problems .problem')"), pause(350)],
   },
-  // The same with a company whose page has no job list and one that answered with an error: each in a plain sentence, and
-  // the engine's own words (the third, a timeout) shown only as technical detail.
+  // The same with a company whose page has no job list, one that answered with an error and one that took longer than a
+  // check gives a company: each in a plain sentence, never in the engine's own words.
   "inbox-problems-kinds": {
     kind: "lastFailedKinds", ready: `${ROWS}&&document.querySelector('[data-action=problems]')`,
     steps: () => [click('[data-action="problems"]'), waitFor("document.querySelectorAll('.problems .problem').length>=1"), pause(350)],

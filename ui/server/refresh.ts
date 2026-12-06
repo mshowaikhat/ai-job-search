@@ -7,8 +7,23 @@ import {
 } from "./db/index.ts";
 import { likelyDuplicates } from "./dedup.ts";
 import { COMPANY_SOURCE } from "./discover/company.ts";
+import { slowError } from "./discover/failure.ts";
 import type { ReadHow } from "./fetch/read.ts";
 import type { Preferences } from "./prefs.ts";
+
+// `work`'s answer, or `timeUp()`'s once `ms` have passed without one; `work` alone when there is no limit.
+async function within<T>(ms: number | undefined, work: Promise<T>, timeUp: () => T): Promise<T> {
+  if (ms === undefined) return work;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(timeUp()), ms);
+  });
+  try {
+    return await Promise.race([work, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 // How far back a source is asked to look.
 export interface Window {
@@ -32,6 +47,9 @@ export interface Source {
   // Looks for the source again after a run that needs attention. True when it
   // found a different way to read it, and the run is then tried once more.
   rediscover?(): Promise<boolean>;
+  // How long one read may take, its second look and second try included; no limit when left out. A read past it ends
+  // as "took too long" and stores nothing, and the check goes on without it.
+  readonly capMs?: number;
 }
 
 // Writes one line as a step of a check starts and returns the function that writes its end, each with the time, so the
@@ -118,10 +136,13 @@ function storePostings(store: Store, postings: readonly JobInput[], fetched: num
   return { ...counts, likelyPairs: addLikelyPairs(store, pairs), silentMerges: silent };
 }
 
-async function fetchAndStore(store: Store, source: Source, window: Window, prefs: Preferences, onSearch?: () => void): Promise<Outcome> {
+// `late` says the source's time ran out while it read: what it found then is not stored, since its run is already
+// recorded as one that took too long.
+async function fetchAndStore(store: Store, source: Source, window: Window, prefs: Preferences, late: () => boolean, onSearch?: () => void): Promise<Outcome> {
   try {
     const result = await source.run(window, onSearch);
     if (result.kind === "error") return { outcome: "error", error: result.message, ...(result.how ? { how: result.how } : {}) };
+    if (late()) return { outcome: "error", error: "ended after its time ran out" };
     // One transaction: a posting that fails to store leaves no half-run behind.
     const stored = store.db.transaction(() => storePostings(store, result.postings, result.read ?? result.postings.length, prefs))();
     return { outcome: "ok", warnings: result.warnings ?? [], ...stored, ...(result.how ? { how: result.how } : {}) };
@@ -138,14 +159,24 @@ export async function refreshSource(
   const lastSuccess = earlier.findLast(isOk);
   const window = windowFor(lastSuccess ? new Date(lastSuccess.startedAt) : null, now, days);
   const runId = startRun(store, source.name);
-  let outcome = await fetchAndStore(store, source, window, prefs, onSearch);
-  let rediscovered = false;
-  // A broken source gets one more look before it is flagged: neither attempt
-  // stored anything, since an error or an empty run stores no postings.
-  if (source.rediscover && needsAttention([...earlier, { id: runId, source: source.name, startedAt: "", ...outcome }])) {
-    rediscovered = await source.rediscover().catch(() => false);
-    if (rediscovered) outcome = await fetchAndStore(store, source, window, prefs);
-  }
+  let late = false;
+  const read = async (): Promise<{ outcome: Outcome; rediscovered: boolean }> => {
+    let outcome = await fetchAndStore(store, source, window, prefs, () => late, onSearch);
+    let rediscovered = false;
+    // A broken source gets one more look before it is flagged: neither attempt
+    // stored anything, since an error or an empty run stores no postings.
+    if (!late && source.rediscover && needsAttention([...earlier, { id: runId, source: source.name, startedAt: "", ...outcome }])) {
+      rediscovered = await source.rediscover().catch(() => false);
+      if (rediscovered) outcome = await fetchAndStore(store, source, window, prefs, () => late);
+    }
+    return { outcome, rediscovered };
+  };
+  // Past its time the check stops waiting. The read itself is not stopped: a browser page or a CLI already open ends
+  // within its own time limit, and whatever it finds then is dropped (`late`).
+  const { outcome, rediscovered } = await within(source.capMs, read(), () => {
+    late = true;
+    return { outcome: { outcome: "error" as const, error: slowError(source.capMs!) }, rediscovered: false };
+  });
   finishRun(store, runId, outcome);
   return { source: source.name, window, needsAttention: needsAttention(sourceRuns(store, source.name)), rediscovered, ...outcome };
 }

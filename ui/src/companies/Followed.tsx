@@ -289,6 +289,11 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
               {t("companies.read.http", { status: detail.status })}
             </p>
           )}
+          {detail?.kind === "slow" && (
+            <p className="co-cover" data-detail="slow">
+              {t("companies.read.slow")}
+            </p>
+          )}
           {detail?.kind === "raw" && (
             <p className="co-cover" data-detail="raw">
               {t("companies.read.detail")} <bdi dir="ltr" lang="en">{detail.text}</bdi>

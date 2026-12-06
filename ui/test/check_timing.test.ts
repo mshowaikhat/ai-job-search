@@ -5,9 +5,10 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { createApi, type Status } from "../server/api.ts";
 import { loadCompanies } from "../server/companies.ts";
 import { open, setCompanySource } from "../server/db/index.ts";
+import { failureWhat } from "../server/discover/failure.ts";
 import { guard } from "../server/enrich.ts";
 import { loadPreferences } from "../server/prefs.ts";
-import { refreshSources } from "../server/run.ts";
+import { COMPANY_CAP_MS, refreshSources } from "../server/run.ts";
 import { fakeWeb, html, SHELL } from "./fake_web.ts";
 import { COMPANIES_AT_ONCE, refreshAll, type Source } from "../server/refresh.ts";
 import { tallyOf } from "../server/scoring/score.ts";
@@ -166,4 +167,46 @@ test("LinkedIn's sweep runs beside the companies from the start, not after the l
   expect(seen.ended[0]).toBe("LinkedIn");
   expect(seen.ended).toHaveLength(5);
   expect(reports.at(-1)).toMatchObject({ source: "linkedin-search", outcome: "ok", new: 1 });
+});
+
+test("a company that takes longer than its time ends as too long, stores nothing it finds later, and the check goes on", async () => {
+  const { store, prefs } = storeFor();
+  const seen = { now: 0, most: 0, ended: [] as string[] };
+  let rediscovered = false;
+  const slow: Source = { ...timedCompany("Slow", 300, 4, seen), capMs: 60, rediscover: async () => (rediscovered = true) };
+  const quick: Source = { ...timedCompany("Quick", 10, 2, seen), capMs: 60 };
+  const started = performance.now();
+  const reports = await refreshAll(store, [slow, quick], prefs, quiet);
+  expect(performance.now() - started).toBeLessThan(250);
+  const [late, onTime] = reports;
+  expect(late).toMatchObject({ source: "company:Slow", outcome: "error", needsAttention: true, rediscovered: false });
+  expect(late!.outcome === "error" && failureWhat(late!.error).kind).toBe("slow");
+  expect(onTime).toMatchObject({ source: "company:Quick", outcome: "ok", new: 2 });
+  // The slow read ends later and finds its jobs: none are stored under a run already recorded as too long.
+  await Bun.sleep(300);
+  expect(seen.ended).toContain("Slow");
+  const stored = store.db.query<{ source: string; n: number }, []>("SELECT source, COUNT(*) AS n FROM jobs GROUP BY source").all();
+  expect(stored).toEqual([{ source: "company:Quick", n: 2 }]);
+  expect(rediscovered).toBe(false);
+  const run = store.db.query<{ error: string }, []>("SELECT error FROM source_runs WHERE source = 'company:Slow'").get();
+  expect(run?.error).toStartWith("took too long");
+});
+
+test("a company that ends within its time keeps everything it found", async () => {
+  const { store, prefs } = storeFor();
+  const seen = { now: 0, most: 0, ended: [] as string[] };
+  const [report] = await refreshAll(store, [{ ...timedCompany("Steady", 30, 3, seen), capMs: 200 }], prefs, quiet);
+  expect(report).toMatchObject({ outcome: "ok", new: 3 });
+});
+
+test("every followed company a check reads has a time limit", () => {
+  const { ws, cleanup } = fixtureWorkspace({ followed: [{ name: "Acme", careers_url: "https://jobs.example.com/acme" }, { name: "Beta", careers_url: "https://careers.beta.sa/" }] });
+  cleanups.push(cleanup);
+  const store = open(ws.db, ws.repo);
+  cleanups.push(() => store.db.close());
+  const prefs = loadPreferences(ws.prefs);
+  const followed = loadCompanies(ws.companies, "followed");
+  if (!prefs.ok || !followed.ok) throw new Error("the fixture's files did not load");
+  const sources = refreshSources(ws, store, prefs.prefs, followed.companies);
+  expect(sources.filter((s) => s.name.startsWith("company:")).map((s) => s.capMs)).toEqual([COMPANY_CAP_MS, COMPANY_CAP_MS]);
 });

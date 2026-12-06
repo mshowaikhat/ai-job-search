@@ -58,6 +58,7 @@ export const companies: Record<keyof typeof en, string> = {
   "companies.read.counts": "لم تُقرأ أي وظيفة.|قُرئت وظيفة واحدة. منها {kept} لك و{aside} وُضعت جانبًا.|قُرئت وظيفتان. منهما {kept} لك و{aside} وُضعت جانبًا.|قُرئت {n} وظائف. منها {kept} لك و{aside} وُضعت جانبًا.|قُرئت {n} وظيفة. منها {kept} لك و{aside} وُضعت جانبًا.|قُرئت {n} وظيفة. منها {kept} لك و{aside} وُضعت جانبًا.",
   "companies.read.detail": "تفاصيل تقنية، كما يبلغ عنها التطبيق (بالإنجليزية):",
   "companies.read.http": "ردّت الصفحة بخطأ (HTTP {status}).",
+  "companies.read.slow": "استغرقت قراءة هذه الصفحة في آخر بحث وقتًا طويلًا، فأكمل التطبيق البحث من دونها.",
   "companies.read.empty": "صفحة الوظائف لديها لا تعرض أي وظائف الآن.",
   "companies.read.empty.linkedin": "لا يعرض LinkedIn أي وظائف لها في أماكنك الآن.",
   "companies.read.linkedinFailed": "لم يستجب LinkedIn هذه المرة، لذلك قُرئت صفحة الوظائف لديها فقط.",

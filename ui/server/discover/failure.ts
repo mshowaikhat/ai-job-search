@@ -10,14 +10,17 @@ export const BLOCK_ERROR = {
 export const needsVisibleError = (url: string) =>
   `${BLOCK_ERROR.needs_visible}${url}; set Browser window to "Open one when needed" in Settings`;
 export const NO_LIST_ERROR = "no job list found for ";
+// A company whose read outlasted its time in a check (refresh.ts): the check went on without it.
+export const SLOW_ERROR = "took too long: ";
+export const slowError = (ms: number) => `${SLOW_ERROR}no answer within ${Math.round(ms / 1000)}s, so the check went on without it`;
 export const WRONG_SITE_ERROR = "no careers page for ";
 
 // `no_list`: discovery found no job list. `wrong_site`: the link led to a site that does not look like the company.
 // `captcha`, `robots`, `refused`: the page turned the app away. `needs_visible`: the page checks for a real browser in
 // the background and passes only in a window a person can see, which the Browser window setting does not allow. `http`: the page answered with an error status.
-// `board`: the job system it uses did not give the company's board. `other`: anything else, which the page shows as
-// technical detail because no plain sentence is true of it.
-export type FailureKind = "no_list" | "wrong_site" | "captcha" | "needs_visible" | "robots" | "refused" | "http" | "board" | "other";
+// `board`: the job system it uses did not give the company's board. `slow`: the read took longer than a check gives one
+// company. `other`: anything else, which the page shows as technical detail because no plain sentence is true of it.
+export type FailureKind = "no_list" | "wrong_site" | "captcha" | "needs_visible" | "robots" | "refused" | "http" | "board" | "slow" | "other";
 
 export type FailureWhat = { kind: FailureKind; status: number | null };
 
@@ -28,6 +31,7 @@ export function failureWhat(error: string): FailureWhat {
   }
   if (text.startsWith(NO_LIST_ERROR)) return { kind: "no_list", status: null };
   if (text.startsWith(WRONG_SITE_ERROR)) return { kind: "wrong_site", status: null };
+  if (text.startsWith(SLOW_ERROR)) return { kind: "slow", status: null };
   const status = /^HTTP (\d{3})$/.exec(text);
   if (status) return { kind: "http", status: Number(status[1]) };
   if (text === "board not found" || text.startsWith("no reader detects ")) return { kind: "board", status: null };

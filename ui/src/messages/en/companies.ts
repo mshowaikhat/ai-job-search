@@ -56,6 +56,7 @@ export const companies = {
   "companies.read.counts": "Read {n} job. {kept} for you, {aside} set aside.|Read {n} jobs. {kept} for you, {aside} set aside.",
   "companies.read.detail": "Technical detail, as the app reports it:",
   "companies.read.http": "The page answered with an error (HTTP {status}).",
+  "companies.read.slow": "The last look took too long to read this page, so it went on without it.",
   "companies.read.empty": "Its careers page lists no jobs right now.",
   "companies.read.empty.linkedin": "LinkedIn lists no jobs for it in your places right now.",
   "companies.read.linkedinFailed": "LinkedIn did not answer for it this time, so only its careers page was read.",

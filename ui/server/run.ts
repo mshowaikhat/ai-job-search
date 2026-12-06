@@ -66,6 +66,12 @@ export const readerArgs = (boardUrl: string): string[] => ["--company", boardUrl
 // place and date. LinkedIn is searched for every followed company beside its careers page when the person allows it
 // (source_choice.ts), in the person's places, one request after another with a pause between (linkedin.ts paced).
 //
+// A company's read in a check, its second look included, may take COMPANY_CAP_MS; past it the check goes on without it.
+// Measured on the owner's 12 companies: 10 took 8 to 34 s, Mobily 51 s (it climbs to the headless browser and lists
+// jobs) and Arab National Bank 82 s for no jobs. A minute keeps Mobily's jobs and stops waiting on a read like the
+// bank's.
+export const COMPANY_CAP_MS = 60_000;
+
 // Companies are read side by side (refresh.ts refreshAll), so each one's browser pages run under session names of its
 // own (`check-<n>-<host>`): two companies on one host (two boards on one job system) never share a browser daemon. The
 // visible window stays one page at a time whoever asks (ladder.ts exclusive): its profile is one Chrome user folder.
@@ -96,7 +102,7 @@ export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, 
   // The followed companies' boards first, then the portals; the check reads the portals beside the companies
   // (refresh.ts refreshAll), so this is the order the progress lists them in.
   return [
-    ...followed.map((c, n) => followedSource(store, c, depsFor(n))),
+    ...followed.map((c, n): Source => ({ ...followedSource(store, c, depsFor(n)), capMs: COMPANY_CAP_MS })),
     ...discoverSources(ws.repo, { linkedin: prefs.linkedin, roles: searchRoles(prefs), followed, gate, timeoutS, pace })
       .filter((s) => !(followed.length && s.name === "ats-search")),
   ];

@@ -18,6 +18,7 @@ import { createApi, type Status } from "../server/api.ts";
 import { open, type JobInput } from "../server/db/index.ts";
 import { paced, type Pace } from "../server/linkedin.ts";
 import type { Source } from "../server/refresh.ts";
+import { COMPANY_CAP_MS } from "../server/run.ts";
 import { tallyOf } from "../server/scoring/score.ts";
 import { fakeDeps, fixtureWorkspace } from "./fixture_workspace.ts";
 
@@ -33,6 +34,8 @@ const PACE_S = 2;
 const TEXT_JOBS = 9;
 const TEXT_S = 17 / 3;
 const BATCH_S = 26;
+// The per-company limit the check applies (run.ts COMPANY_CAP_MS), scaled with the rest.
+const CAP_S = COMPANY_CAP_MS / 1000;
 
 const TEXT = "A data analyst role building SQL models and dashboards for the retail team, in Riyadh. ".repeat(8);
 const job = (source: string, company: string, n: number, text = true): JobInput => ({
@@ -46,6 +49,7 @@ function sources(scale: number): Source[] {
   const linkedinRequest = () => pace(() => sleep(LINKEDIN_REQUEST_S));
   const companies = COMPANIES.map(([name, seconds, gave]): Source => ({
     name: `company:${name}`,
+    capMs: CAP_S * 1000 * scale,
     async run() {
       await sleep(seconds - LINKEDIN_REQUEST_S);
       await linkedinRequest();
