@@ -4,7 +4,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type {
   Activity, ApiErrorBody, ApiErrorCode, CompanySuggestion, FailReason, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, JobState, LiveEvent,
-  ModelList, ModelOption, RefreshRun, ScoringProblem, ScoringQueue, ScoringRun, SettingsSaved, SettingsView, SkipReason, Status, StatusChange, SuggestionsFound, Task,
+  ModelList, ModelOption, RefreshRun, ScoringProblem, ScoringQueue, ScoringRun, SettingsSaved, SettingsView, SkipReason, Status, StatusChange, SuggestionsView, Task,
   TaskStart, TrackChange, Tracked, TrackedDetail, TrackerNote, TranslateOutcome, Unfollowed, UpdateCheck, UpdateNotice,
 } from "../../server/api.ts";
 import type { Apply, Effect, GroupCounts, JobOptions, Offer, Option, PreferencesView, RuleView, What } from "../../server/changes.ts";
@@ -18,7 +18,7 @@ import type { Lang } from "./format.ts";
 
 export type {
   Activity, CompanySuggestion, FailReason, Failure, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, JobState, RefreshRun, ScoringProblem, ScoringQueue,
-  ScoringRun, SetAside, SilentMerge, SkipReason, Status, StatusChange, SuggestionsFound, Task, TaskStart, TextState, TranslateOutcome, Unfollowed,
+  ScoringRun, SetAside, SilentMerge, SkipReason, Status, StatusChange, SuggestionsView, Task, TaskStart, TextState, TranslateOutcome, Unfollowed,
 };
 export type { Filters, ModelList, ModelOption, Runtime, SettingsChange, SettingsSaved, SettingsView, UpdateCheck, UpdateNotice };
 export type { Apply, Effect, GroupCounts, JobOptions, MatchField, Offer, Option, PreferencesView, RuleMatch, RuleView, What };
@@ -64,8 +64,8 @@ export function getCompanies(): Promise<Followed[]> {
 // is the "suggest" task.
 export const SUGGESTIONS_KEY = ["suggestions"] as const;
 
-export function getSuggestions(): Promise<SuggestionsFound | null> {
-  return call<SuggestionsFound | null>("/suggestions");
+export function getSuggestions(): Promise<SuggestionsView | null> {
+  return call<SuggestionsView | null>("/suggestions");
 }
 
 // Stops following a company, which is then never suggested again. The answer is what `refollowCompany` takes to put
@@ -386,11 +386,11 @@ export function connectLive(client: QueryClient): () => void {
       if (client.getQueryData(TASKS_KEY)) client.setQueryData<Task[]>(TASKS_KEY, (list) => list && [e.task, ...list.filter((t) => t.key !== e.task.key)]);
       else void client.invalidateQueries({ queryKey: TASKS_KEY });
       // A finished search is the new list of suggestions; a follow or a new link changed the followed companies.
-      if (e.task.kind === "suggest" && e.task.finished?.ok) client.setQueryData<SuggestionsFound | null>(SUGGESTIONS_KEY, e.task.finished.result);
+      if (e.task.kind === "suggest" && e.task.finished?.ok) client.setQueryData<SuggestionsView | null>(SUGGESTIONS_KEY, e.task.finished.result);
       if (e.task.kind === "follow" && e.task.finished?.ok) {
         // The company just followed leaves the suggestions at once, ahead of the server's own list.
         const { name, careersUrl } = e.task.finished.result;
-        client.setQueryData<SuggestionsFound | null>(SUGGESTIONS_KEY, (found) => found && { ...found, suggestions: found.suggestions.filter((s) => s.name !== name && (careersUrl === null || s.careersUrl !== careersUrl)) });
+        client.setQueryData<SuggestionsView | null>(SUGGESTIONS_KEY, (found) => found && { ...found, suggestions: found.suggestions.filter((s) => s.name !== name && (careersUrl === null || s.careersUrl !== careersUrl)) });
       }
       if ((e.task.kind === "follow" || e.task.kind === "relink") && e.task.finished) {
         void client.invalidateQueries({ queryKey: COMPANIES_KEY });

@@ -1,6 +1,6 @@
 import { useArrivals } from "../lib/arrivals.ts";
 import { langOf } from "../inbox/List.tsx";
-import type { CompanySuggestion, SuggestionsFound, Task } from "../lib/api.ts";
+import type { CompanySuggestion, SuggestionsView, Task } from "../lib/api.ts";
 import { formatRelative } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useNow } from "../lib/now.ts";
@@ -105,7 +105,7 @@ function Failed({ state, onSearch, onDismiss }: { state: Extract<SearchState, { 
 
 type Props = {
   // What the last search found; null before the first search, undefined while it is being read.
-  found: SuggestionsFound | null | undefined;
+  found: SuggestionsView | null | undefined;
   loading: boolean;
   tasks: readonly Task[];
   dismissed: ReadonlySet<string>;

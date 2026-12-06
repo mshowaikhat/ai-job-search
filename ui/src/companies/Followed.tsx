@@ -257,7 +257,7 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
         <bdi className="co-name" lang={langOf(company.name, lang)}>
           {company.name}
         </bdi>
-        <Fact state={state} todo={company.interest.some((task) => !task.done)} linkedinOnly={linkedinOnly} />
+        <Fact state={state} todo={company.interest.some((task) => task.state === "todo")} linkedinOnly={linkedinOnly} />
       </div>
       <div className="co-end">
         {company.inbox > 0 ? (

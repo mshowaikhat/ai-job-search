@@ -33,14 +33,14 @@ export function InterestSection({ companies, onDone }: { companies: readonly Fol
   const [showDone, setShowDone] = useState(false);
   const all: Entry[] = companies.flatMap((company) => company.interest.map((task) => ({ company, task })));
   if (all.length === 0) return null;
-  const pending = all.filter((e) => !e.task.done);
-  const done = all.filter((e) => e.task.done);
+  const pending = all.filter((e) => e.task.state === "todo");
+  const done = all.filter((e) => e.task.state !== "todo");
   const toggle = () => {
     remember(!open);
     setOpen(!open);
   };
   const line = ({ company, task }: Entry) => (
-    <li key={`${company.name}\n${task.url}`} className="co-task" data-task={company.name} data-done={task.done ? "" : undefined}>
+    <li key={`${company.name}\n${task.url}`} className="co-task" data-task={company.name} data-done={task.state === "done" ? "" : undefined}>
       <bdi className="co-task-name" lang={langOf(company.name, lang)}>
         {company.name}
       </bdi>
@@ -55,11 +55,11 @@ export function InterestSection({ companies, onDone }: { companies: readonly Fol
       <button
         type="button"
         className="text-btn co-quiet co-task-end"
-        onClick={() => onDone(company, task, !task.done)}
-        aria-label={t("common.forItem", { action: t(task.done ? "common.undo" : "companies.interest.done"), title: company.name })}
-        data-action={task.done ? "interest-undo" : "interest-done"}
+        onClick={() => onDone(company, task, task.state !== "done")}
+        aria-label={t("common.forItem", { action: t(task.state === "done" ? "common.undo" : "companies.interest.done"), title: company.name })}
+        data-action={task.state === "done" ? "interest-undo" : "interest-done"}
       >
-        {t(task.done ? "common.undo" : "companies.interest.done")}
+        {t(task.state === "done" ? "common.undo" : "companies.interest.done")}
       </button>
     </li>
   );

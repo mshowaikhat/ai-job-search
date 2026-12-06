@@ -102,7 +102,7 @@ export function Companies({ status }: { status: Status | null }) {
   const interest = useCallback(
     async (company: Followed, task: Followed["interest"][number], done: boolean) => {
       client.setQueryData<Followed[]>(COMPANIES_KEY, (list) =>
-        list?.map((c) => (c.name === company.name ? { ...c, interest: c.interest.map((x) => (x.url === task.url ? { ...x, done } : x)) } : c)));
+        list?.map((c) => (c.name === company.name ? { ...c, interest: c.interest.map((x) => (x.url === task.url ? { ...x, state: done ? "done" : "todo" } : x)) } : c)));
       try {
         await markInterest(company.name, task.url, done);
       } catch {

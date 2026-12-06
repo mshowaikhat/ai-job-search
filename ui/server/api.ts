@@ -41,6 +41,7 @@ import { applyChange, BadChange, checkForUpdate, parseChange, settingsView, type
 import { listModelsLive, type ModelOption } from "../scripts/models.ts";
 import { autoScoring, LANGS, takeRanked, type FailReason, type JobState, type Lang, type ScoringProblem } from "./scoring/score.ts";
 import { worthSuggesting } from "./suggest.ts";
+import { isSkipped, loadSkipped, skipInterest, skipSuggestion } from "./skipped.ts";
 import { loadSuggestions, saveSuggestions, type CompanySuggestion, type SuggestionsFound } from "./suggestions.ts";
 import { BadTracker, TRACKER_STATUSES, type Application, type TrackerStatus } from "./tracker.ts";
 import { trackedDetail, trackedList, trackerActions, TrackRefused, type RowRef, type TrackChange, type Tracked, type TrackedDetail, type TrackerNote } from "./tracked.ts";
@@ -110,8 +111,8 @@ export type LiveEvent =
 // Background work the page starts and follows (tasks.ts): each kind's result. A second start of the same work while
 // it runs (the same kind, and the same job, company or query) joins it.
 export type TaskResults = {
-  // Companies worth following, best first, less the ones followed since. Kept on disk: GET /suggestions reads it back.
-  suggest: SuggestionsFound;
+  // Companies worth following, best first, less the ones followed or skipped since. Kept on disk: GET /suggestions reads it back.
+  suggest: SuggestionsView;
   // Discovery found how to read the company, and it joined the follow list.
   follow: FollowedCompany;
   // A followed company read from a new careers link.
@@ -198,7 +199,10 @@ export type {
   TranslateOutcome,
 };
 
-export type { CompanySuggestion, SuggestionsFound };
+export type { CompanySuggestion };
+// A search as the Companies screen shows it: what it found less the companies followed or skipped since, and the names of
+// every company the person skipped, which the screen offers to bring back.
+export type SuggestionsView = SuggestionsFound & { skipped: string[] };
 
 // A company on the follow list, as the Companies screen lists it: how well it is being read, and what it has for the
 // user.
@@ -729,20 +733,22 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const list = followed();
     const store = judged();
     const p = loadPreferences(ws.prefs);
-    return followedViews(store, list, { inbox: inboxJobs(store), linkedinOn: p.ok && linkedinFor(p.prefs.linkedin) });
+    return followedViews(store, list, { inbox: inboxJobs(store), linkedinOn: p.ok && linkedinFor(p.prefs.linkedin), skipped: new Set(loadSkipped(ws.skipped).interest) });
   };
 
   // A company already followed is never suggested, whatever found the suggestions and whenever it was followed; nor is
-  // one the person left out since, a placeholder employer or a recruitment agency (worthSuggesting).
-  const notFollowed = (found: SuggestionsFound): SuggestionsFound => {
+  // one the person skipped or left out since, a placeholder employer or a recruitment agency (worthSuggesting).
+  const notFollowed = (found: SuggestionsFound): SuggestionsView => {
     const following = followed();
+    const skipped = loadSkipped(ws.skipped);
     const seed = loadCompanies(ws.seed, "seed");
     const leftOut = leftOutNames(db(), seed.ok ? seed.companies : []);
-    return { ...found, suggestions: worthSuggesting(found.suggestions.filter((s) => !isFollowed(s, following)), leftOut) };
+    const kept = found.suggestions.filter((s) => !isFollowed(s, following) && !isSkipped(s, skipped));
+    return { ...found, suggestions: worthSuggesting(kept, leftOut), skipped: skipped.suggestions.map((s) => s.name) };
   };
 
   // The search is kept on disk as it was found, so the page shows it again after a reload or a restart.
-  const suggestWork = async (): Promise<SuggestionsFound> => {
+  const suggestWork = async (): Promise<SuggestionsView> => {
     followed();
     const suggestions = await deps.suggest(ws, prefs());
     const found = { foundAt: new Date().toISOString(), suggestions };
@@ -1022,7 +1028,19 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // a company (the "follow" task) and fixing its link (the "relink" task) are tasks only, with no route that waits.
   app.get("/suggestions", (c) => {
     const found = loadSuggestions(ws.suggestions);
-    return c.json<SuggestionsFound | null>(found && notFollowed(found));
+    return c.json<SuggestionsView | null>(found && notFollowed(found));
+  });
+
+  // Body: { name, skipped: true | false }. Skips a suggested company, so no later search suggests it again under that
+  // name or careers link, or takes the skip back. Answers as GET /suggestions does.
+  app.post("/suggestions/skip", async (c) => {
+    const sent = await body(c) as { name?: unknown; skipped?: unknown } | null;
+    const name = typeof sent?.name === "string" ? sent.name.trim() : "";
+    if (!name || typeof sent?.skipped !== "boolean") throw new Refused("bad_request", 'send { "name": "<the company>", "skipped": true | false }', 400);
+    const found = loadSuggestions(ws.suggestions);
+    const careersUrl = found?.suggestions.find((s) => s.name === name)?.careersUrl ?? null;
+    skipSuggestion(ws.skipped, { name, careersUrl }, sent.skipped);
+    return c.json<SuggestionsView | null>(found && notFollowed(found));
   });
 
   // The company leaves the follow list; what was found from it, and how it is read, stay in the jobs DB. The answer
@@ -1088,14 +1106,20 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.json<Followed>(views().find((v) => v.name === name)!);
   });
 
-  // Body: { url, done: true | false }. Marks one of the company's register-interest tasks (a form or a mailbox its careers
-  // site showed, as the company's `interest` lists it) done, or takes the mark back. The mark is kept.
+  // Body: { url, done: true | false } or { url, skipped: true | false }. Marks one of the company's register-interest
+  // tasks (a form or a mailbox its careers site showed, as the company's `interest` lists it) done or skipped, or takes
+  // the mark back. Both are kept: a skip by the task's link, so a new discovery of the same door stays skipped.
   app.post("/companies/:name/interest", async (c) => {
     const name = c.req.param("name");
-    const sent = await body(c) as { url?: unknown; done?: unknown } | null;
-    if (typeof sent?.url !== "string" || typeof sent.done !== "boolean") throw new Refused("bad_request", 'send { "url": "<the task\'s link>", "done": true | false }', 400);
-    if (!followed().some((f) => f.name === name)) throw new Refused("not_found", `${name} is not followed`, 404);
-    if (!markDoorDone(db(), name, sent.url, sent.done)) throw new Refused("not_found", `${name} has no such task`, 404);
+    const { url, done, skipped } = ((await body(c)) ?? {}) as { url?: unknown; done?: unknown; skipped?: unknown };
+    if (typeof url !== "string" || (typeof done === "boolean") === (typeof skipped === "boolean")) {
+      throw new Refused("bad_request", 'send { "url": "<the task\'s link>", "done": true | false } or { "url", "skipped": true | false }', 400);
+    }
+    const view = views().find((v) => v.name === name);
+    if (!view) throw new Refused("not_found", `${name} is not followed`, 404);
+    if (!view.interest.some((t) => t.url === url)) throw new Refused("not_found", `${name} has no such task`, 404);
+    if (typeof done === "boolean") markDoorDone(db(), name, url, done);
+    else if (typeof skipped === "boolean") skipInterest(ws.skipped, url, skipped);
     return c.json<Followed>(views().find((v) => v.name === name)!);
   });
 

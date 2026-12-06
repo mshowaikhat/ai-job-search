@@ -229,7 +229,7 @@ describe("suggestions", () => {
     const search = (finished: Extract<Task, { kind: "suggest" }>["finished"]): Task => ({ id: 3, kind: "suggest", key: "suggest", startedAt: AT, finished });
     expect(searchState([], new Set())).toEqual({ kind: "idle" });
     expect(searchState([search(null)], new Set())).toEqual({ kind: "working", startedAt: AT });
-    expect(searchState([search({ at: AT, ok: true, result: { foundAt: AT, suggestions: [] } })], new Set())).toEqual({ kind: "idle" });
+    expect(searchState([search({ at: AT, ok: true, result: { foundAt: AT, suggestions: [], skipped: [] } })], new Set())).toEqual({ kind: "idle" });
     const failed = search(failedWith("bad_files"));
     expect(searchState([failed], new Set())).toMatchObject({ kind: "failed", failure: "files", error: "it stopped" });
     expect(searchState([search(failedWith(null))], new Set())).toMatchObject({ kind: "failed", failure: "stopped" });
