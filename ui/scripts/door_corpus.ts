@@ -6,7 +6,7 @@
 //   bun scripts/door_corpus.ts report
 //
 // capture runs discovery on each site with the hidden browser (the rung the app reads with), records every page it read
-// and every door-like link's page, and writes them trimmed under test/fixtures/doors/corpus/<site>/. A site's `want`
+// and every door-like link's page, and writes them trimmed under the corpus folder (CORPUS below), one folder per site. A site's `want`
 // (the hand labels) is kept across captures. fill opens the links door finding now opens that a saved site lacks, and
 // adds their pages, so a change in what door finding opens is measured on the same saved sites. report prints precision
 // and recall by site.
@@ -19,7 +19,9 @@ import { doorLinks, interestOn, isInterest, isListPage, type Door, type Opened, 
 import { jobLinks, jobUrl, visibleText } from "../server/fetch/detect.ts";
 import { climb, systemRunner, type Runner } from "../server/fetch/ladder.ts";
 
-export const CORPUS = join(import.meta.dir, "..", "test", "fixtures", "doors", "corpus");
+// The corpus is copies of other companies' pages, about 11 MB, so it is kept out of the repository: DOOR_CORPUS names
+// the folder that holds it. Without it the corpus test is skipped and `capture` writes here.
+export const CORPUS = process.env.DOOR_CORPUS || join(import.meta.dir, "..", "test", "fixtures", "doors", "corpus");
 
 // A door a person would want: a form (its page) or a mailbox (mailto:<address>). `also` holds other addresses of the
 // same form (a redirect, a language copy).
