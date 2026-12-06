@@ -25,7 +25,13 @@ export function CompanyNews({ onCompanies }: { onCompanies: boolean }) {
     const say = (task: Task) => {
       if (!task.finished) return;
       if (task.kind === "follow" && task.finished.ok) {
-        const { name, added, doubt } = task.finished.result;
+        const result = task.finished.result;
+        // Companies a description found wait on the Companies screen for the person to pick from.
+        if (result.kind === "choices") {
+          if (!onCompanies) toast({ title: t("companies.toast.choices"), icon: "buildings", actions: [open] });
+          return;
+        }
+        const { name, added, doubt, fromPosting } = result;
         const undo = () => {
           unfollowCompany(name, { undo: true })
             .catch(() => toast({ title: t("error.action"), icon: "warning-circle" }))
@@ -33,7 +39,7 @@ export function CompanyNews({ onCompanies }: { onCompanies: boolean }) {
         };
         // A careers page found by name that may be another company's is said as a doubt, and its row says why.
         if (added && doubt) toast({ title: t("companies.toast.followingDoubt"), what: name, icon: "warning-circle", actions: [{ label: t("common.undo"), onAction: undo }, ...(onCompanies ? [] : [open])] });
-        else if (added) toast({ title: t("companies.toast.following"), what: name, icon: "check", actions: [{ label: t("common.undo"), onAction: undo }, ...(onCompanies ? [] : [open])] });
+        else if (added) toast({ title: t(fromPosting ? "companies.toast.followingFromPosting" : "companies.toast.following"), what: name, icon: "check", actions: [{ label: t("common.undo"), onAction: undo }, ...(onCompanies ? [] : [open])] });
         else toast({ title: t("companies.toast.already"), what: name, icon: "info" });
         return;
       }

@@ -2,7 +2,7 @@
 // plain sentence with its next step in both languages, and the engine's English is never shown as what the page said.
 import { expect, test } from "bun:test";
 import { discover, nextStep } from "../server/discover/discover.ts";
-import { failureWhat, type FailureKind } from "../server/discover/failure.ts";
+import { failureWhat, slowError, type FailureKind } from "../server/discover/failure.ts";
 import { MESSAGES } from "../src/messages/index.ts";
 import { fakeWeb, SHELL } from "./fake_web.ts";
 
@@ -14,6 +14,7 @@ test.each<[string, FailureKind, number | null]>([
   ["blocked on the plain rung (forbidden 403)", "refused", null],
   ["HTTP 503", "http", 503],
   ["board not found", "board", null],
+  [slowError(60_000), "slow", null],
   ["fetch failed", "other", null],
   ["", "other", null],
 ])("the stored error %j is read as %s", (error, kind, status) => {
@@ -31,7 +32,7 @@ const en = MESSAGES.en;
 const ar = MESSAGES.ar;
 
 test("every kind with a sentence has one in English and in Arabic, with its next step, and none says the page said it", () => {
-  const kinds = ["no_list", "wrong_site", "captcha", "robots", "refused", "http", "board"] as const;
+  const kinds = ["no_list", "wrong_site", "captcha", "robots", "refused", "http", "board", "slow"] as const;
   for (const kind of kinds) {
     const key = `problems.why.${kind}` as const;
     expect(en[key].length).toBeGreaterThan(20);

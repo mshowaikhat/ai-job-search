@@ -10,7 +10,7 @@
   }
 
   /* The floor: the Inbox list shows two rows at 360px tall. Below it the window scrolls (app.css); 100% leaves out the
-     window's own scrollbar, where 100dvb would run under it. Width has no floor: every screen adapts down to 900px. */
+     window's own scrollbar, where 100dvb would run under it. Every screen adapts down to 600px wide (scripts/narrow.ts checks it). */
   @media (height < 360px) {
     .app {
       block-size: 100%;
@@ -384,7 +384,9 @@
   .toast-slot[data-default] {
     position: fixed;
     inset-block-end: calc(var(--frame-pad) + 16px);
-    justify-content: center;
+    flex-direction: column;
+    gap: 8px;
+    align-items: center;
   }
 
   .toast {

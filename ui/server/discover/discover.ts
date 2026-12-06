@@ -10,8 +10,9 @@ import { aggregatorOf } from "./aggregators.ts";
 import { countReader, isAtsHost, isVendorMarketing, listPage, matchPage, matchUrl, nameFromLink, statedWebsite, type Method, type ReaderCount, type SourceMethod } from "./ats.ts";
 import { boardVerdict, longerSite, nameVerdict, pageNames, relatedSite, sawLine, type NameVerdict } from "./name.ts";
 import { BLOCK_ERROR, needsVisibleError, NO_LIST_ERROR, WRONG_SITE_ERROR } from "./failure.ts";
-import { findDoors, isInterest, type Door, type Program, type SeenPage } from "./doors.ts";
+import { findDoors, isInterest, type FindDoors, type FoundDoors, type Door, type Program, type SeenPage, type Undecided } from "./doors.ts";
 import { LinkedInLinks } from "./linkedin_page.ts";
+import { postingPage, underPosting, withoutApply } from "./posting.ts";
 
 // One page or link discovery looked at. `matched`: a link recognised as an ATS
 // without being opened. `jobLinks` counts links to single postings on the page.
@@ -31,6 +32,8 @@ export type TrailStep = {
   names?: string[];
   // The page lists no jobs and says so: the careers list, empty right now. The line it said is in `note`.
   empty?: true;
+  // The page is one job's posting (posting.ts): never a list or a door, only a way on to the careers page.
+  posting?: true;
 };
 
 // `captcha`: the address of a page of this company that asked for a person to pass a check, when that is why no job
@@ -43,11 +46,12 @@ export type TrailStep = {
 //
 // `doors`: every way in the careers site showed (doors.ts): its job lists, and the forms and mailboxes where a person
 // registers interest by hand. A site with no list and an interest door is a register-interest company, not an unfound one.
+// `undecided`: the addresses and links the door rules leave open, which become doors only by the AI's verdict (judge.ts).
 //
 // `linkedin`: the company's LinkedIn page (https://www.linkedin.com/company/<slug>), when the pages read link to it.
 // With `method: none` it says the company's site links to LinkedIn and to no job list of its own: the company posts on
 // LinkedIn alone (Sirar by stc, center3), and it can be followed there.
-export type Discovery = { method: Method; trail: TrailStep[]; captcha?: string; needsVisible?: string; site?: string; doors?: Door[]; linkedin?: string };
+export type Discovery = { method: Method; trail: TrailStep[]; captcha?: string; needsVisible?: string; site?: string; doors?: Door[]; undecided?: Undecided[]; linkedin?: string };
 
 // A discovery that found no main list but a door: a list behind an internship door, or a form or a mailbox.
 export const viaDoors = (d: Pick<Discovery, "method" | "doors">): boolean => d.method.kind === "none" && !!d.doors?.some((x) => x.how === "list" || isInterest(x));
@@ -57,7 +61,7 @@ export const interestOnly = (d: Pick<Discovery, "method" | "doors">): boolean =>
 
 // The page to follow such a company at: where the search began, else the first way in it found.
 export const interestPage = (d: Pick<Discovery, "trail" | "doors">): string | null =>
-  d.trail.find((s) => s.result === "ok" && s.depth === 0)?.url ?? d.doors?.find((x) => isInterest(x) && /^https?:/.test(x.url))?.url ?? null;
+  d.trail.find((s) => s.result === "ok" && s.depth === 0 && !s.posting)?.url ?? d.doors?.find((x) => isInterest(x) && /^https?:/.test(x.url))?.url ?? null;
 
 // A discovery read back from the database has no `captcha`, but its trail still ends at the page.
 export function captchaOf(d: Pick<Discovery, "method" | "trail" | "captcha">): string | null {
@@ -76,7 +80,12 @@ export function nameDoubt(trail: readonly TrailStep[]): string[] | null {
   return trail[0]?.result === "name_unsure" ? (trail[0].names ?? []) : null;
 }
 
-export type DiscoverStart = { url: string } | { name: string };
+// A link the person gave was one job's posting.
+export const fromPosting = (d: Pick<Discovery, "trail">): boolean => d.trail.some((s) => s.depth === 0 && s.posting);
+
+// `site`: the company's website as a bare host ("lendo.sa"), when it is known. It is tried before a web search, and
+// judged by the name like any result.
+export type DiscoverStart = { url: string } | { name: string; site?: string };
 
 export type DiscoverOptions = {
   runner: Runner;
@@ -227,25 +236,14 @@ const careersLike = (url: string): boolean => {
 
 export async function discover(start: DiscoverStart, opts: DiscoverOptions): Promise<Discovery> {
   if ("url" in start) return crawl(start.url, opts);
-  const query = `${start.name} careers`;
-  const search = opts.search ?? ((q) => webSearch(q, opts.runner));
-  let results = await search(query);
-  // The plain name finds the company's own site when "careers" brings up only job boards and aggregators.
-  if (!results.some((u) => !aggregatorOf(u) && !isAtsHost(new URL(u).hostname))) results = [...new Set([...results, ...(await search(start.name))])];
-  results = results.filter((u) => !isVendorMarketing(u));
-  const seeds = ownSiteFirst(start.name, results.filter((u) => !aggregatorOf(u))).slice(0, MAX_SEEDS);
-  const trail: TrailStep[] = [{ url: query, depth: 0, result: "search", note: seeds.length ? `${seeds.length} results` : "no results; give the careers URL" }];
-  // An aggregator is never a careers page. A page of it that is about this company only shows the company hires.
-  for (const host of new Set(results.flatMap((u) => (aggregatorOf(u) && relatedSite(start.name, decodeURIComponent(new URL(u).pathname)) ? [aggregatorOf(u)!] : [])))) {
-    trail.push({ url: host, depth: 0, result: "aggregator", note: `jobs seen on ${host}` });
-  }
+  const trail: TrailStep[] = [];
   // Each result is followed on its own, and the site it leads to is checked against the name: the first that carries
   // the name wins, else the first that may, else none, with what each one called itself. A site that ends at a captcha
   // is checked the same way: only a captcha on a page of this company is this company's.
   let unsure: { d: Discovery; step: TrailStep } | undefined;
   // The LinkedIn page of a site that has no job list, when it carries the name: the company links to LinkedIn only.
   let linkedinOnly: string | undefined;
-  for (const seed of seeds) {
+  for await (const seed of seedsFor(start, opts, trail)) {
     const d = await crawl(seed, opts, start.name);
     const found = d.method.kind !== "none" ? d.method.url : (d.captcha ?? d.needsVisible ?? (viaDoors(d) ? interestPage(d) : null));
     if (!found) {
@@ -268,6 +266,25 @@ export async function discover(start: DiscoverStart, opts: DiscoverOptions): Pro
   // The doubt leads the trail, so whoever keeps it can tell the find was not sure.
   if (!unsure) return { method: { kind: "none" }, trail, ...(linkedinOnly && { linkedin: linkedinOnly }) };
   return withSite({ ...unsure.d, trail: [unsure.step, ...trail.filter((s) => s !== unsure!.step)] }, opts.runner);
+}
+
+// The pages to look for a company's careers from: its own website when it is known, then the web search's results, which
+// are searched for only when the website did not settle it. The search's steps join the trail when it runs.
+async function* seedsFor(start: { name: string; site?: string }, opts: DiscoverOptions, trail: TrailStep[]): AsyncGenerator<string> {
+  if (start.site) yield `https://${start.site}/`;
+  const query = `${start.name} careers`;
+  const search = opts.search ?? ((q) => webSearch(q, opts.runner));
+  let results = await search(query);
+  // The plain name finds the company's own site when "careers" brings up only job boards and aggregators.
+  if (!results.some((u) => !aggregatorOf(u) && !isAtsHost(new URL(u).hostname))) results = [...new Set([...results, ...(await search(start.name))])];
+  results = results.filter((u) => !isVendorMarketing(u) && (!start.site || siteOf(hostOf(u)) !== siteOf(start.site)));
+  const seeds = ownSiteFirst(start.name, results.filter((u) => !aggregatorOf(u))).slice(0, MAX_SEEDS);
+  trail.push({ url: query, depth: 0, result: "search", note: seeds.length ? `${seeds.length} results` : "no results; give the careers URL" });
+  // An aggregator is never a careers page. A page of it that is about this company only shows the company hires.
+  for (const host of new Set(results.flatMap((u) => (aggregatorOf(u) && relatedSite(start.name, decodeURIComponent(new URL(u).pathname)) ? [aggregatorOf(u)!] : [])))) {
+    trail.push({ url: host, depth: 0, result: "aggregator", note: `jobs seen on ${host}` });
+  }
+  yield* seeds;
 }
 
 const hostOf = (url: string) => new URL(url).hostname.replace(/^www\./, "");
@@ -331,25 +348,28 @@ async function crawl(seed: string, opts: DiscoverOptions, name?: string): Promis
   return linkedin ? { ...d, linkedin } : d;
 }
 
+// The doors the pages the search read show, with the door links on the company's own sites and known job systems opened
+// through `open`.
+export function siteDoors(pages: readonly SeenPage[], method: Method, open: FindDoors["open"], skip?: (program: Program) => boolean): Promise<FoundDoors> {
+  const sites = new Set(pages.map((p) => siteOf(new URL(p.finalUrl).hostname)));
+  return findDoors({ pages, method, skip, open, allowed: (u) => sites.has(siteOf(u.hostname)) || isAtsHost(u.hostname) });
+}
+
 // The search for a job list, then the doors the pages it read show (doors.ts): a list found nowhere else may be behind
 // an internship door, and a site with no list at all may only take a profile.
 async function crawlDoors(seed: string, opts: DiscoverOptions, onLinkedIn: LinkedInLinks): Promise<Discovery> {
   const pages: SeenPage[] = [];
   const found = await crawlJobs(seed, opts, pages, onLinkedIn);
   if (pages.length === 0) return found;
-  const sites = new Set(pages.map((p) => siteOf(new URL(p.finalUrl).hostname)));
-  const doors = await findDoors({
-    pages, method: found.method, skip: opts.skip,
-    allowed: (u) => sites.has(siteOf(u.hostname)) || isAtsHost(u.hostname),
-    open: async (url) => {
-      const out = await render(url, opts, () => true);
-      return out.kind === "ok" ? { finalUrl: out.finalUrl || url, html: out.html } : null;
-    },
-  });
+  const { doors, undecided } = await siteDoors(pages, found.method, async (url) => {
+    const out = await render(url, opts, () => true);
+    // A door that opens on one job's posting is no door.
+    return out.kind === "ok" && !postingPage(out.html, out.finalUrl || url) ? { finalUrl: out.finalUrl || url, html: out.html } : null;
+  }, opts.skip);
   // A list behind a door of the company's jobs stands in for the main list when the search found none.
   const list = found.method.kind === "none" ? doors.find((d) => d.how === "list" && d.program === "jobs") : undefined;
   const method: Method = list ? (matchUrl(list.url) ?? { kind: "list", url: list.url, vendor: null }) : found.method;
-  return { ...found, method, doors };
+  return { ...found, method, doors, ...(undecided.length && { undecided }) };
 }
 
 // Follows the links a person would from one page until a job list or a reader turns up.
@@ -422,14 +442,18 @@ async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPag
       ...(finalUrl !== url ? { note: `landed on ${finalUrl}` } : {}), ...(names.length ? { names } : {}),
     };
     trail.push(step);
-    seenPages.push({ finalUrl, html: out.html });
     onLinkedIn.add(out.html);
+    // One job's posting is no list and no door: only its links on to the careers page are followed. A posting on a job
+    // board with a reader is that board's, which is the company's list.
+    const posting = postingPage(out.html, finalUrl);
+    if (posting) step.posting = true;
+    else seenPages.push({ finalUrl, html: out.html });
 
     const here = matchUrl(finalUrl) ?? matchPage(out.html, finalUrl);
-    if (here && !(emptyReader && sameMethod(here, emptyReader)) && (await settle(here, step))) return { method: here, trail };
+    if (here && (!posting || here.kind === "reader") && !(emptyReader && sameMethod(here, emptyReader)) && (await settle(here, step))) return { method: here, trail };
     // One posting link makes a list only on a page whose URL says it is one:
     // elsewhere a lone match is usually an Apply button or a language switch.
-    if (links >= (LIST_URL.test(new URL(finalUrl).pathname) ? 1 : 2)) {
+    if (!posting && links >= (LIST_URL.test(new URL(finalUrl).pathname) ? 1 : 2)) {
       // A company page that lists its jobs as links to one ATS board is read through that board's reader, which knows
       // each job's title and place apart; the page's link text runs them together.
       const board = boardOfLinks(jobLinks(out.html, finalUrl));
@@ -443,7 +467,7 @@ async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPag
     // A page with no job on it that says it has none is the careers list, empty right now: it is kept as the list, so
     // every look reads this one page (and finds the jobs when they come) instead of crawling the site again. The home
     // page of a company says it only by chance, so there it counts only when the address or the host is a careers one.
-    const said = links === 0 && !here ? emptyStatement(out.html) : null;
+    const said = links === 0 && !here && !posting ? emptyStatement(out.html) : null;
     if (said && (depth > 0 || careersLike(finalUrl) || candidates(out.html, finalUrl, sites).length === 0)) {
       step.empty = true;
       step.note = [step.note, `the page says: ${said}`].filter(Boolean).join("; ");
@@ -451,7 +475,9 @@ async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPag
     }
     if (depth >= maxDepth) continue;
 
-    const next = candidates(out.html, finalUrl, sites);
+    const next = posting
+      ? candidates(withoutApply(out.html), finalUrl, sites).filter((c) => !underPosting(c.url, finalUrl))
+      : candidates(out.html, finalUrl, sites);
     // A link to an ATS ends the search: a reader first, then one without.
     const matched = next.flatMap((c) => (seen.has(c.url) ? [] : [{ c, m: matchUrl(c.url) }]))
       .filter((x): x is { c: Candidate; m: SourceMethod } => x.m !== null)

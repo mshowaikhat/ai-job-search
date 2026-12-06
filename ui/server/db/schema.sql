@@ -212,6 +212,8 @@ CREATE TABLE IF NOT EXISTS company_sources (
   trail TEXT NOT NULL CHECK (json_valid(trail)),
   -- The rung of the blocked-page ladder that last held this company's job list; its next read starts there.
   read_rung TEXT CHECK (read_rung IN ('plain', 'headless', 'visible')),
+  -- The AI's yes or no for each door the rules left open, by the door's url (discover/judge.ts), asked once at follow time.
+  door_verdicts TEXT CHECK (door_verdicts IS NULL OR json_valid(door_verdicts)),
   CHECK ((kind = 'reader') = (board IS NOT NULL AND vendor IS NOT NULL)),
   CHECK ((kind = 'none') = (url IS NULL))
 );
@@ -341,6 +343,16 @@ CREATE TABLE IF NOT EXISTS score_verdicts (
 -- when the unfollow is undone. Undoing a follow is not an unfollow and writes no row.
 CREATE TABLE IF NOT EXISTS unfollowed_companies (
   name TEXT PRIMARY KEY,
+  at TEXT NOT NULL
+);
+
+-- The followed companies the last full check held back, by the source name their runs are stored under, and why
+-- (rotation.ts): 'failing', its last two checks failed, so it is checked at most once a day; 'later', the browser lane was
+-- full, so a later check takes it, the companies checked longest ago first. `at` is when that check began. Each full
+-- check writes the whole table again.
+CREATE TABLE IF NOT EXISTS held_back (
+  source TEXT PRIMARY KEY,
+  why TEXT NOT NULL CHECK (why IN ('failing', 'later')),
   at TEXT NOT NULL
 );
 

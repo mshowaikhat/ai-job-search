@@ -7,6 +7,7 @@ import { sourceName } from "../server/discover/company.ts";
 import { open, finishRun, markDoorDone, setCompanySource, startRun } from "../server/db/index.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
 import { markerPath, readMarker } from "../server/setup_marker.ts";
+import { skipInterest } from "../server/skipped.ts";
 import {
   answer, CAP, compareVersions, holds, loadFacts, loadManifest, loadState, markSeen, MANIFEST_PATH, parseManifest, statePath, whatsNew,
   type Condition, type Entry, type Facts, type Manifest, type State,
@@ -338,9 +339,13 @@ test("the facts see a followed page that needs a window and a register-interest 
   expect(f.interestWaiting()).toEqual(["NESR"]);
   expect(holds({ is: "needs_window_headless" }, f)).toBe(true);
   expect(holds({ is: "interest_tasks_waiting" }, f)).toBe(true);
-  // Allowing a window, or marking the task done, ends each question.
+  // Allowing a window, or marking the task done or skipping it, ends each question.
   writeFileSync(ws.prefs, JSON.stringify({ browser: { maxRung: "visible" } }));
   expect(holds({ is: "needs_window_headless" }, loadFacts(ws))).toBe(false);
+  skipInterest(ws.skipped, form.url, true);
+  expect(loadFacts(ws).interestWaiting()).toEqual([]);
+  skipInterest(ws.skipped, form.url, false);
+  expect(loadFacts(ws).interestWaiting()).toEqual(["NESR"]);
   const again = open(ws.db, repo);
   markDoorDone(again, "NESR", form.url, true);
   again.db.close();

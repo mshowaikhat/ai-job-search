@@ -1,6 +1,7 @@
+import { useState } from "react";
 import { useArrivals } from "../lib/arrivals.ts";
 import { langOf } from "../inbox/List.tsx";
-import type { CompanySuggestion, SuggestionsFound, Task } from "../lib/api.ts";
+import type { CompanySuggestion, SuggestionsView, Task } from "../lib/api.ts";
 import { formatRelative } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useNow } from "../lib/now.ts";
@@ -10,11 +11,11 @@ import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton } from "../ui/State.tsx";
 import { offersLinkedIn, searchState, suggestionGroups, suggestionState, type SearchState } from "./model.ts";
 
-// One suggested company: its name, why it is suggested, and Follow. A follow under way keeps the button busy; one
-// that failed says why in the row's own place.
-function Suggestion({ s, tasks, dismissed, isNew, onFollow, onFollowLinkedIn, onDismiss }: {
+// One suggested company: its name, why it is suggested, Follow, and Skip for one the person does not want. A follow
+// under way keeps the button busy; one that failed says why in the row's own place.
+function Suggestion({ s, tasks, dismissed, isNew, onFollow, onFollowLinkedIn, onSkip, onDismiss }: {
   s: CompanySuggestion; tasks: readonly Task[]; dismissed: ReadonlySet<string>; isNew: boolean;
-  onFollow: (s: CompanySuggestion) => void; onFollowLinkedIn: (s: CompanySuggestion) => void; onDismiss: (task: Task) => void;
+  onFollow: (s: CompanySuggestion) => void; onFollowLinkedIn: (s: CompanySuggestion) => void; onSkip: (name: string, skipped: boolean) => void; onDismiss: (task: Task) => void;
 }) {
   const { t, lang, count } = useLang();
   const state = suggestionState(s, tasks, dismissed);
@@ -30,16 +31,21 @@ function Suggestion({ s, tasks, dismissed, isNew, onFollow, onFollowLinkedIn, on
           {s.city && <span>{t(`companies.city.${s.city}`)}</span>}
         </p>
       </div>
-      <Button
-        size="sm"
-        busy={state.kind === "following"}
-        busyLabel={t("companies.sug.following")}
-        aria-label={t("companies.sug.followName", { name: s.name })}
-        onClick={() => onFollow(s)}
-        data-action="follow-suggestion"
-      >
-        {t("companies.sug.follow")}
-      </Button>
+      <div className="sug-actions">
+        <button type="button" className="text-btn co-quiet" aria-label={t("companies.sug.skipName", { name: s.name })} onClick={() => onSkip(s.name, true)} data-action="skip-suggestion">
+          {t("companies.sug.skip")}
+        </button>
+        <Button
+          size="sm"
+          busy={state.kind === "following"}
+          busyLabel={t("companies.sug.following")}
+          aria-label={t("companies.sug.followName", { name: s.name })}
+          onClick={() => onFollow(s)}
+          data-action="follow-suggestion"
+        >
+          {t("companies.sug.follow")}
+        </Button>
+      </div>
       {state.kind === "failed" && (
         <div className="sug-failed">
           <p className="co-trouble">
@@ -77,6 +83,31 @@ function Searching({ startedAt, quiet }: { startedAt: string; quiet: boolean }) 
   );
 }
 
+// The companies the person skipped, folded under the suggestions: how many, and Suggest again for each.
+function Skipped({ names, onSkip }: { names: readonly string[]; onSkip: (name: string, skipped: boolean) => void }) {
+  const { t, lang } = useLang();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="sug-skipped">
+      <button type="button" className="text-btn co-quiet" aria-expanded={open} onClick={() => setOpen(!open)} data-action="show-skipped">
+        {t(open ? "companies.sug.hideSkipped" : "companies.sug.showSkipped", { n: names.length })}
+      </button>
+      {open && (
+        <ul>
+          {names.map((name) => (
+            <li key={name} data-skipped={name}>
+              <bdi lang={langOf(name, lang)}>{name}</bdi>
+              <button type="button" className="text-btn co-quiet" aria-label={t("companies.sug.unskipName", { name })} onClick={() => onSkip(name, false)} data-action="unskip-suggestion">
+                {t("companies.sug.unskip")}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function Failed({ state, onSearch, onDismiss }: { state: Extract<SearchState, { kind: "failed" }>; onSearch: () => void; onDismiss: (task: Task) => void }) {
   const { t } = useLang();
   return (
@@ -105,7 +136,7 @@ function Failed({ state, onSearch, onDismiss }: { state: Extract<SearchState, { 
 
 type Props = {
   // What the last search found; null before the first search, undefined while it is being read.
-  found: SuggestionsFound | null | undefined;
+  found: SuggestionsView | null | undefined;
   loading: boolean;
   tasks: readonly Task[];
   dismissed: ReadonlySet<string>;
@@ -113,10 +144,12 @@ type Props = {
   onFollow: (s: CompanySuggestion) => void;
   // Follows a suggestion no careers page was found for on LinkedIn alone, when LinkedIn is on.
   onFollowLinkedIn: (s: CompanySuggestion) => void;
+  // Skips a suggested company for good, or takes the skip back.
+  onSkip: (name: string, skipped: boolean) => void;
   onDismiss: (task: Task) => void;
 };
 
-export function Suggestions({ found, loading, tasks, dismissed, onSearch, onFollow, onFollowLinkedIn, onDismiss }: Props) {
+export function Suggestions({ found, loading, tasks, dismissed, onSearch, onFollow, onFollowLinkedIn, onSkip, onDismiss }: Props) {
   const { t, lang } = useLang();
   const now = useNow();
   const state = searchState(tasks, dismissed);
@@ -128,7 +161,7 @@ export function Suggestions({ found, loading, tasks, dismissed, onSearch, onFoll
   const isNew = useArrivals(list.map((s) => s.name), found !== undefined);
 
   const rows = (items: CompanySuggestion[]) =>
-    items.map((s) => <Suggestion key={s.name} s={s} tasks={tasks} dismissed={dismissed} isNew={isNew(s.name)} onFollow={onFollow} onFollowLinkedIn={onFollowLinkedIn} onDismiss={onDismiss} />);
+    items.map((s) => <Suggestion key={s.name} s={s} tasks={tasks} dismissed={dismissed} isNew={isNew(s.name)} onFollow={onFollow} onFollowLinkedIn={onFollowLinkedIn} onSkip={onSkip} onDismiss={onDismiss} />);
 
   return (
     <>
@@ -184,6 +217,7 @@ export function Suggestions({ found, loading, tasks, dismissed, onSearch, onFoll
               </ul>
             </>
           )}
+          {found && found.skipped.length > 0 && <Skipped names={found.skipped} onSkip={onSkip} />}
         </Scroll>
       )}
     </>

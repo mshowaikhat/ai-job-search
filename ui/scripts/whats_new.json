@@ -1,7 +1,13 @@
 {
-  "current": "1.2.2",
+  "current": "1.2.3",
   "releaseUrl": "https://github.com/mshowaikhat/ai-job-search/releases/tag/saudi-v{version}",
   "releases": {
+    "1.2.3": {
+      "summary": {
+        "en": "Follows companies from a description, lets you skip suggestions and register-interest tasks, checks many companies faster, and fits narrow windows.",
+        "ar": "يتابع الشركات من وصفك لها، ويتيح لك تخطّي الاقتراحات ومهام تسجيل الاهتمام، ويقرأ الشركات الكثيرة أسرع، ويناسب النوافذ الضيقة."
+      }
+    },
     "1.2.2": {
       "summary": {
         "en": "Reads four more careers systems, closes jobs whose closing date has passed, and suggests Sadara and SATORP.",

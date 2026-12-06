@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DatePicker, DatePickerContent, DatePickerPreset, DatePickerTrigger } from "@ui-sdk/react/date-picker";
 import { CADENCES, pausedOn, RUNTIMES, type BrowserWindow, type Cadence, type Runtime } from "../../server/choices.ts";
-import { ApiError, checkUpdate, getModels, modelsKey, saveLanguage, type SettingsView, type Status, type UpdateCheck } from "../lib/api.ts";
+import { ApiError, checkUpdate, getModels, modelsKey, saveLanguage, UPDATE_NOTICE_KEY, type SettingsView, type Status, type UpdateCheck, type UpdateNotice } from "../lib/api.ts";
 import { dayAhead, formatDay, formatLongDate, formatTime } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useNow } from "../lib/now.ts";
@@ -16,8 +16,9 @@ import { Scroll } from "../ui/Scroll.tsx";
 import { Select } from "../ui/Select.tsx";
 import { Note, OnOff, Row, Section, useSave } from "../ui/Sheet.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
+import { useKnownUpdate } from "../shell/useUpdateToast.ts";
 import { Month, useCalendarLocale } from "../tracker/DayPicker.tsx";
-import { costWords, firstPauseEnd, pauseEnd, PAUSES, perCheckOf, scheduleChoice, timeChoices, updateLines, withSchedule, type ScheduleChoice } from "./model.ts";
+import { costWords, firstPauseEnd, pauseEnd, PAUSES, perCheckOf, scheduleChoice, timeChoices, withSchedule, type ScheduleChoice } from "./model.ts";
 
 type Change = ReturnType<typeof useSettings>["change"];
 
@@ -472,10 +473,13 @@ function LookRows() {
   );
 }
 
-// Checks whether a newer version is out. It only looks: the update is done by the person's AI agent, which can keep
-// whatever they changed, so a newer version comes with the sentence to say to it.
+// Whether a newer version is out. A release the app's own look already found shows as soon as Settings opens, and the
+// button looks again. It only looks: the update is done by the person's AI agent, which can keep whatever they changed,
+// so a newer version comes with the sentence to say to it.
 function UpdateRow() {
   const { t } = useLang();
+  const client = useQueryClient();
+  const known = useKnownUpdate();
   const [busy, setBusy] = useState(false);
   const [found, setFound] = useState<UpdateCheck | null>(null);
   const [failed, setFailed] = useState(false);
@@ -483,17 +487,27 @@ function UpdateRow() {
     setBusy(true);
     setFailed(false);
     checkUpdate()
-      .then(setFound, () => setFailed(true))
+      .then((next) => {
+        setFound(next);
+        // What the check found is what the app knows now, for this row and the dot on Settings.
+        if (next.state !== "unknown") {
+          client.setQueryData<UpdateNotice>(UPDATE_NOTICE_KEY, (was) => was && { ...was, known: next.state === "newer" ? next.release : null });
+        }
+      }, () => setFailed(true))
       .finally(() => setBusy(false));
   };
-  const newer = !busy && !failed && found?.state === "newer" ? found : null;
-  const shown = failed ? "failed" : busy ? "busy" : found === null ? "hint" : found.state === "unknown" ? found.why : found.state === "newer" ? "newer" : "current";
+  const idle = !busy && !failed;
+  const newer = idle && found?.state === "newer" ? found : null;
+  const release = newer?.release ?? (idle && found === null ? known : null);
+  const shown = failed ? "failed" : busy ? "busy" : found === null ? (known ? "newer" : "hint") : found.state === "unknown" ? found.why : found.state === "newer" ? "newer" : "current";
   return (
     <Row label={t("settings.update.label")} data-row="update">
       <Button icon="arrows-clockwise" busy={busy} busyLabel={t("settings.update.working")} onClick={check} data-action="update">
-        {t("settings.update.action")}
+        {found || known ? t("settings.update.again") : t("settings.update.action")}
       </Button>
-      <Note
+      {/* The note keeps the room its longest sentence needs; with a release listed, the release says it instead, so no
+          empty lines stand between the button and the release. */}
+      {!release && <Note
         shown={shown}
         tone={failed || found?.state === "unknown" ? "error" : undefined}
         options={{
@@ -502,22 +516,21 @@ function UpdateRow() {
           current: t("settings.update.current"),
           failed: t("settings.update.failed"),
           offline: t("settings.update.offline"),
-          no_branch: t("settings.update.noBranch"),
+          no_version: t("settings.update.noVersion"),
           newer: t("settings.update.newer"),
         }}
-      />
-      {newer && (
+      />}
+      {release && (
         <div className="sheet-update" data-update="newer">
-          {updateLines(newer).map((line) => (
-            <p key={line} className="sheet-note" dir="auto">
-              {line}
-            </p>
-          ))}
+          <p className="sheet-note">{t("settings.update.newer")}</p>
+          <p className="sheet-note" dir="auto">
+            {release.tag} {release.title}
+          </p>
           <p className="sheet-note">{t("settings.update.say")}</p>
           <blockquote className="sheet-say" data-say="">
             {t("settings.update.sentence")}
           </blockquote>
-          {newer.localChanges && <p className="sheet-note">{t("settings.update.local")}</p>}
+          {newer?.localChanges && <p className="sheet-note">{t("settings.update.local")}</p>}
         </div>
       )}
     </Row>

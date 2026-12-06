@@ -113,12 +113,13 @@ export function readNotes(company: Followed): Note[] {
 // engine writes its errors in its own English ("run /add-ats for X"), so a known one is never shown as it is: the row
 // already says what it means, and a status from the site is told in a plain sentence. Only an error no sentence is
 // true of is shown as it came, labelled as technical detail and not as what the page said.
-export type Detail = { kind: "http"; status: number } | { kind: "raw"; text: string };
+export type Detail = { kind: "http"; status: number } | { kind: "slow" } | { kind: "raw"; text: string };
 export function detailOf(company: Followed): Detail | null {
   const error = "error" in company.health ? company.health.error : null;
   if (!error) return null;
   const { kind, status } = failureWhat(error);
   if (kind === "http") return { kind, status: status! };
+  if (kind === "slow") return { kind };
   return kind === "other" ? { kind: "raw", text: error } : null;
 }
 
@@ -172,10 +173,19 @@ export const suggestionQuery = (s: CompanySuggestion) => s.careersUrl ?? s.name;
 
 // Why a task ended badly, as the page words it. `files`: the companies file is broken. `not_found`: no careers page
 // was found for the name. `not_found_linkedin`: the same, and LinkedIn is on, so the company can be followed there
-// instead. `only_linkedin`: the same, and its site links only to LinkedIn. Anything else is `stopped`.
-export type Failure = "not_found" | "not_found_linkedin" | "only_linkedin" | "files" | "stopped";
+// instead. `only_linkedin`: the same, and its site links only to LinkedIn. `posting`: the link was one job's posting
+// and led to no careers page. `no_fit`: the AI found no company for a description. `ai_failed`: the AI did not
+// answer. Anything else is `stopped`.
+const FAILURES = ["not_found", "not_found_linkedin", "only_linkedin", "posting", "no_fit", "ai_failed"] as const;
+export type Failure = (typeof FAILURES)[number] | "files" | "stopped";
 export function failureOf(code: string | null): Failure {
-  return code === "not_found" || code === "not_found_linkedin" || code === "only_linkedin" ? code : code === "bad_files" ? "files" : "stopped";
+  return (FAILURES as readonly (string | null)[]).includes(code) ? (code as Failure) : code === "bad_files" ? "files" : "stopped";
+}
+
+// The companies a description found, while the person has not picked from them yet.
+export type FollowChoices = Extract<Extract<FollowTask["finished"], { ok: true }>["result"], { kind: "choices" }>;
+export function choicesOf(task: FollowTask): FollowChoices | null {
+  return task.finished?.ok && task.finished.result.kind === "choices" ? task.finished.result : null;
 }
 
 // Whether a failed follow offers to follow the company on LinkedIn instead.
@@ -184,13 +194,14 @@ export const offersLinkedIn = (failure: Failure): boolean => failure === "not_fo
 // The name a follow on LinkedIn alone is started with: what the person typed (a name, never a link).
 export const linkedinOnlyName = (task: FollowTask) => task.subject ?? task.key.slice("follow:".length);
 
-// The follows shown as rows of their own at the top of the list: under way, or failed and not dismissed. A follow
-// started from a suggestion is shown on that suggestion instead, and one that worked is the company's own row.
+// The follows shown as rows of their own at the top of the list: under way, failed, or a description's companies to
+// pick from, until dismissed. A follow started from a suggestion is shown on that suggestion instead, and one that
+// worked is the company's own row.
 export function pendingFollows(tasks: readonly Task[], { suggestions, dismissed }: { suggestions: readonly CompanySuggestion[]; dismissed: ReadonlySet<string> }): FollowTask[] {
   const onSuggestion = new Set(suggestions.map((s) => followKey(suggestionQuery(s))));
   return tasks
     .filter((t): t is FollowTask => t.kind === "follow" && !onSuggestion.has(t.key))
-    .filter((t) => t.finished === null || (!t.finished.ok && !dismissed.has(tagOf(t))))
+    .filter((t) => t.finished === null || ((!t.finished.ok || choicesOf(t)) && !dismissed.has(tagOf(t))))
     .sort((a, b) => b.id - a.id);
 }
 
@@ -204,6 +215,25 @@ export function suggestionState(s: CompanySuggestion, tasks: readonly Task[], di
   // it can be followed again.
   if (task.finished.ok || dismissed.has(tagOf(task))) return { kind: "idle" };
   return { kind: "failed", failure: failureOf(task.finished.code), task };
+}
+
+// A register-interest task in the person's words: what kind of door it is, and where it leads (the mailbox's address,
+// or the host of the form's page). Several tasks of one followed company are told apart by these, not by its name.
+export type InterestTask = Followed["interest"][number];
+export type DoorKind = "email" | "form" | "talent" | "graduate" | "internship" | "tamheer";
+const TALENT = /talent[\s_-]*(?:network|community|pool)|مجتمع المواهب|شبكة المواهب/i;
+export function doorView(task: Pick<InterestTask, "how" | "url" | "label" | "program">): { kind: DoorKind; where: string } {
+  if (task.how === "mailbox") return { kind: "email", where: task.url.replace(/^mailto:/i, "") };
+  const where = URL.canParse(task.url) ? new URL(task.url).hostname.replace(/^www\./, "") : task.url;
+  if (task.program !== "jobs") return { kind: task.program, where };
+  return { kind: TALENT.test(`${task.label} ${task.url}`) ? "talent" : "form", where };
+}
+
+// What a change to a task sends: a task still to do is marked done or skipped, and one done or skipped is put back to do.
+export function interestChange(task: InterestTask, next: InterestTask["state"]): { done: boolean } | { skipped: boolean } {
+  if (next === "done") return { done: true };
+  if (next === "skipped") return { skipped: true };
+  return task.state === "done" ? { done: false } : { skipped: false };
 }
 
 // Suggestions in two parts: companies with open jobs in the roles the person looks for, and the rest.

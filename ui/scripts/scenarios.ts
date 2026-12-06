@@ -1,6 +1,8 @@
 // The made-up users behind the screenshots (scripts/shots.ts). Every scenario is a real server state, never a switch
 // inside the UI: the page under test is the page a user gets.
+import { slowError } from "../server/discover/failure.ts";
 import type { Source } from "../server/refresh.ts";
+import { COMPANY_CAP_MS } from "../server/run.ts";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
 import {
   FIXTURE_COMPANY, FIXTURE_SUGGESTIONS, serveFixture, type FixtureApplication, type FixtureJob, type FixtureOptions, type FixtureRule, type FixtureSkip, type FixtureSuggestion, type Said,
@@ -370,10 +372,11 @@ function refreshBreak(kind: RefreshBreak, hung: Set<() => void>) {
 }
 
 // Settings while a save is under way, after a save failed, while the check for updates runs, when it could not reach the
-// remote, and when it finds a newer version (with local changes, and without).
+// releases page, when it finds a newer version (with local changes, and without), and when the app's own look already
+// found one and the toast said so.
 const SETTINGS_STATES = {
   saving: { save: "hang" }, saveFailed: { save: "fail" }, updating: { update: "hang" }, updateFailed: { update: "fail" },
-  updateNewer: { update: "newer" }, updateNewerClean: { update: "newerClean" },
+  updateNewer: { update: "newer" }, updateNewerClean: { update: "newerClean" }, updateKnown: { notice: "told" },
 } as const;
 
 // One server per scenario and language (the user scored in the language they read in), plus one whose refresh is
@@ -401,6 +404,7 @@ export function serveScenarios() {
     updateFailed: serveFixture({ ...settingsBase, ...SETTINGS_STATES.updateFailed }),
     updateNewer: serveFixture({ ...settingsBase, ...SETTINGS_STATES.updateNewer }),
     updateNewerClean: serveFixture({ ...settingsBase, ...SETTINGS_STATES.updateNewerClean }),
+    updateKnown: serveFixture({ ...settingsBase, ...SETTINGS_STATES.updateKnown }),
   };
   // "Less of this" before any rule: six skips waiting, the nudge due (in the Inbox beside its jobs), with an AI chosen
   // or not, and an AI that never answers or answers with something that is not rules.
@@ -475,10 +479,12 @@ export function serveScenarios() {
 // fresh one), serving the page built into `dist`. Each kind is a real server state, never a switch inside the UI.
 export const SHOT_KINDS = [
   "normal", "updateNotice", "lastFailed", "lastFailedKinds", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
-  "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed", "settingsUpdateNewer", "settingsUpdateNewerClean", "settingsCost", "asideReasons",
+  "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed", "settingsUpdateNewer", "settingsUpdateNewerClean", "settingsUpdateKnown", "settingsCost", "asideReasons",
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
-  "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesWindow", "companiesEmpty", "companiesInterest", "companiesInterestMany", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
-  "companiesNotFound", "companiesOnlyLinkedin", "companiesFailed", "companiesLarge", "companiesLinkedinOnly", "companiesLinkedinOff",
+  "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesWindow", "companiesEmpty", "companiesInterest", "companiesInterestMany", "companiesInterestDoors", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
+  "companiesNotFound", "companiesOnlyLinkedin", "companiesFailed", "companiesLarge", "companiesLinkedinOnly", "companiesLinkedinOff", "companiesHeld",
+  // Following by a description: the AI reading it, the companies it found to pick from, and no AI chosen yet.
+  "companiesDescribing", "companiesChoices", "companiesNoAi",
   "trackerEmpty", "trackerFailed", "programs",
   // A scoring run that ends once asked to stop; one whose AI program is not signed in; a check that finds three jobs.
   "scoringStops", "scoringSignedOut", "found",
@@ -586,6 +592,26 @@ const INTEREST_MANY: FixtureOptions = {
     ],
   },
 };
+// The owner's case: one followed entry (a list of fintech companies, followed by its name) whose site showed six ways to
+// register interest at six companies, so every row has the same company name; the kind of door and where it leads tell
+// them apart. One of them was skipped, and one suggestion too, so both skipped lists have something to show.
+const DOORS_LIST = "https://fintech-list.example/saudi-fintech";
+const INTEREST_DOORS: FixtureOptions = {
+  ...WATCHING,
+  followed: [...NORMAL, { name: "fintech saudi companies", careers_url: DOORS_LIST }],
+  found: { ...WATCHING.found, "fintech saudi companies": { kind: "none" } },
+  doors: {
+    "fintech saudi companies": [
+      { program: "jobs", how: "mailbox", url: "mailto:careers@sample-pay.example", label: "careers@sample-pay.example" },
+      { program: "jobs", how: "form", url: "https://jobs.example-wallet.sa/talent-network", label: "Join our talent network" },
+      { program: "jobs", how: "mailbox", url: "mailto:talent.acquisition@riyadh-lending-company.example.sa", label: "talent.acquisition@riyadh-lending-company.example.sa" },
+      { program: "graduate", how: "form", url: "https://careers.sample-bank.example/graduates", label: "Graduate programme" },
+      { program: "jobs", how: "form", url: "https://www.example-insurtech.sa/careers/register", label: "Register your CV" },
+      { program: "jobs", how: "mailbox", url: "mailto:hr@example-remit.sa", label: "hr@example-remit.sa", skipped: true },
+    ],
+  },
+  skippedSuggestions: ["Example Logistics"],
+};
 // The same as the usual user with every source line: most companies are read on their careers page and on LinkedIn; one
 // the person turned LinkedIn off for is read on its careers page only; one has a LinkedIn that did not answer in the last
 // read; and three have no careers page and are followed on LinkedIn alone: one read there (five jobs), one LinkedIn
@@ -612,6 +638,14 @@ const LINKEDIN_ONLY: FixtureOptions = {
     }],
   },
 };
+// The usual user's list after a look that held three companies back (server/rotation.ts): Riyadh Digital Payments,
+// whose last two looks failed, is read once a day; مثال للتقنية, read in the hidden browser, and Sample Retail Group,
+// not looked at yet, wait for a later look because the browser lane was full.
+const HELD: FixtureOptions = {
+  ...WATCHING,
+  history: { ...WATCHING.history, "Riyadh Digital Payments": [7, "error", "error"] },
+  held: { "Riyadh Digital Payments": "failing", "مثال للتقنية": "later", "Sample Retail Group": "later" },
+};
 const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companies: WATCHING,
   // Never searched for suggestions: the panel offers the search.
@@ -622,6 +656,7 @@ const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companiesEmpty: EMPTY_LIST,
   companiesInterest: INTEREST,
   companiesInterestMany: INTEREST_MANY,
+  companiesInterestDoors: INTEREST_DOORS,
   companiesLooking: WATCHING,
   companiesSearching: { ...WATCHING, suggestedHoursAgo: undefined, suggester: "hang" },
   companiesSearchFailed: { ...WATCHING, suggester: "fail" },
@@ -629,10 +664,14 @@ const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companiesFollowing: { ...WATCHING, discoverer: "hang" },
   companiesNotFound: { ...WATCHING, discoverer: "lost" },
   companiesOnlyLinkedin: { ...WATCHING, discoverer: "onlyLinkedin" },
+  companiesDescribing: { ...WATCHING, describer: "hang" },
+  companiesChoices: { ...WATCHING, describer: "choices" },
+  companiesNoAi: { ...WATCHING, scoring: undefined },
   companiesFailed: { ...WATCHING, failRoutes: ["/api/companies"] },
   companiesLarge: { ...SCENARIO_FIXTURES.large, linkedin: true, suggestedHoursAgo: 26 },
   companiesLinkedinOnly: LINKEDIN_ONLY,
   companiesLinkedinOff: { ...LINKEDIN_ONLY, linkedin: false },
+  companiesHeld: HELD,
 };
 
 // A look under way from the Companies screen: the first two companies have answered, the third never does, and the
@@ -709,6 +748,7 @@ function prefsShots(normal: FixtureOptions): Partial<Record<ShotKind, FixtureOpt
     settingsUpdateFailed: { ...wants, ...SETTINGS_STATES.updateFailed },
     settingsUpdateNewer: { ...wants, ...SETTINGS_STATES.updateNewer },
     settingsUpdateNewerClean: { ...wants, ...SETTINGS_STATES.updateNewerClean },
+    settingsUpdateKnown: { ...wants, ...SETTINGS_STATES.updateKnown },
     // The Inbox jobs were scored in a run the AI reported a cost for: the line beside "Score after each look".
     settingsCost: { ...wants, inbox: INBOX_NORMAL, costUsd: 0.42 },
     // A title that is none of the person's roles and one in another field: Set aside says why, job by job.
@@ -738,7 +778,7 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     : kind === "normal" || kind === "looking" ? normal
     : kind === "updateNotice" ? { ...normal, notice: true }
     : kind === "lastFailed" ? failing
-    : kind === "lastFailedKinds" ? { ...failing, found: { ...normal.found, "Sample Health": { kind: "none" } }, history: { ...normal.history, "Example Co": [4, { error: "HTTP 503" }], "Sample Health": [5, { error: "no job list found for Sample Health after 3 pages; run /add-ats for Sample Health" }] } }
+    : kind === "lastFailedKinds" ? { ...failing, found: { ...normal.found, "Sample Health": { kind: "none" } }, history: { ...normal.history, "Example Co": [4, { error: "HTTP 503" }], "Sample Health": [5, { error: "no job list found for Sample Health after 3 pages; run /add-ats for Sample Health" }], "Sample Retail Group": [3, { error: slowError(COMPANY_CAP_MS) }] } }
     : kind === "firstRun" ? { followed: NORMAL, scoring: CHOICE }
     : kind === "done" ? { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, scoring: CHOICE }
     : kind === "noSources" ? SCENARIO_FIXTURES.empty

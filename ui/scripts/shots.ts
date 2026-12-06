@@ -14,7 +14,7 @@
 import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
-import { OVERFLOW_JS } from "./overflow.ts";
+import { FIT_JS, OVERFLOW_JS } from "./overflow.ts";
 import { serveShot, type ShotKind } from "./scenarios.ts";
 
 const UI = resolve(import.meta.dir, "..");
@@ -26,7 +26,7 @@ const SESSION = `ksa-shots-${Bun.hash(UI).toString(36).slice(0, 6)}`;
 // A step that never comes (a wait for a state the page never reaches) ends in this long, not the CLI's default 25 s.
 const STEP_TIMEOUT_MS = 10_000;
 
-const VIEWPORTS = { 900: 700, 1024: 768, 1280: 720, 1366: 768, 1536: 864, 1707: 960, 1920: 1080 } as const;
+const VIEWPORTS = { 600: 720, 700: 720, 800: 720, 900: 700, 1024: 768, 1280: 720, 1366: 768, 1536: 864, 1707: 960, 1920: 1080 } as const;
 const THEMES = ["neutral", "linen"] as const;
 const MODES = ["light", "dark"] as const;
 
@@ -87,7 +87,11 @@ const TRACKED = "document.querySelector('.tracker li.row')";
 const TOAST = "document.querySelector('.toast')";
 // The toast's question once answered: its "Noted" layer is the one showing.
 const NOTED = "document.querySelector('.toast-noted:not([data-off])')";
+// A narrow window shows the list alone until a job is opened (src/lib/onePane.ts): the open one is opened as a click on
+// its row does, so its pane's buttons can be pressed. A wide window has it open already.
+const SHOW_OPEN = run("matchMedia('(width < 1000px)').matches&&document.querySelector('li.row[data-selected] .row-btn').click()");
 const removeThenOther = (): Item[] => [
+  SHOW_OPEN,
   click('footer.actions [data-action="not-for-me"]'),
   waitFor("document.querySelector('.toast-choice[data-quiet]')"),
   click(".toast-choice[data-quiet]"),
@@ -264,6 +268,12 @@ const SETTINGS_STATES: Record<string, Def> = {
     kind: "settingsUpdateNewerClean", fresh: true, path: "/settings", ready: SETTINGS,
     steps: () => [click('[data-action="update"]'), waitFor("document.querySelector('[data-update=newer] [data-say]')"), ...show("update")],
   },
+  // A newer release the app's own look found and the toast already said: the Updates row shows it as Settings opens, its
+  // button checks again, and Settings carries a dot.
+  "settings-update-known": {
+    kind: "settingsUpdateKnown", path: "/settings", ready: `${SETTINGS}&&document.querySelector('[data-update=newer] [data-say]')&&document.querySelector('.nav-dot[data-on]')`,
+    steps: () => show("update"),
+  },
   // What scoring cost in the last 7 days, as one line beside "Score after each look".
   "settings-cost": { kind: "settingsCost", path: "/settings", ready: `${SETTINGS}&&document.querySelector('[data-cost]')`, steps: () => show("auto") },
   "settings-loading": { kind: "loading", path: "/settings", ready: SHEET_LOADING },
@@ -283,6 +293,10 @@ const coMenu = (action?: string, name = "Example Co"): Item[] => [
   ...(action ? [click(`.menu-item[data-action="${action}"]`)] : []),
 ];
 const NEW_COMPANY = "Gulf Example Foods";
+// Opens the register-interest section and waits for it to stop growing: a click on a row that moves under the pointer
+// lands on its neighbour.
+const openInterest = (): Item[] => [click('[data-action="interest-fold"]'), waitFor(has(".co-fold-body[data-open]")), pause(450)];
+const DESCRIPTION = "fintech companies";
 const co = (def: Omit<Def, "path">): Def => ({ ...def, path: "/companies" });
 const COMPANIES: Record<string, Def> = {
   companies: co({ kind: "companies", ready: `${CO}&&${has(".sug-row")}` }),
@@ -291,6 +305,8 @@ const COMPANIES: Record<string, Def> = {
   "companies-kinds": co({ kind: "lastFailedKinds", ready: `${has(".co-row[data-state=problem]")}&&${has("[data-detail]")}` }),
   "companies-window": co({ kind: "companiesWindow", ready: `${has("[data-company=\"Example Airlines\"][data-state=problem]")}&&${has("[data-company=\"Example Airlines\"] [data-action=open-settings]")}`, steps: () => [run(`document.querySelector('[data-company="Example Airlines"]').scrollIntoView({block:'center'})`), pause(250)] }),
   "companies-robots": co({ kind: "companiesRobots", ready: `${has(".co-row[data-state=problem]")}&&${has("[data-robots-ask]")}` }),
+  // A look that held companies back: one read once a day after failing, two left for a later look.
+  "companies-held": co({ kind: "companiesHeld", ready: `${has("[data-held=failing]")}&&${has("[data-held=later]")}` }),
   "companies-empty-list": co({ kind: "companiesEmpty", ready: has("[data-company=\"Sample Retail Group\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Sample Retail Group"]').scrollIntoView({block:'center'})`), pause(250)] }),
   // The register-interest section: folded (the way it starts), opened, with one task marked done and the done ones shown,
   // and among eight companies.
@@ -313,6 +329,22 @@ const COMPANIES: Record<string, Def> = {
       pause(450),
     ],
   }),
+  // Six doors under one followed name, told apart by their kind and where they lead; the done and skipped ones shown; one
+  // skipped with its toast; and the suggestions' own skip, with its toast and the skipped list opened.
+  "companies-interest-doors": co({ kind: "companiesInterestDoors", ready: has("[data-interest]"), steps: () => [...openInterest()] }),
+  "companies-interest-skipped": co({
+    kind: "companiesInterestDoors",
+    ready: has("[data-interest]"),
+    steps: () => [...openInterest(), click('[data-action="interest-show-done"]'), waitFor(has('.co-task[data-state="skipped"]')), pause(250)],
+  }),
+  "companies-interest-skip": co({
+    kind: "companiesInterestDoors",
+    fresh: true,
+    ready: has("[data-interest]"),
+    steps: () => [...openInterest(), click('.co-task[data-state="todo"] [data-action="interest-skip"]'), waitFor(has(".toast"))],
+  }),
+  "companies-suggest-skip": co({ kind: "companies", fresh: true, ready: has(".sug-row"), steps: () => [click(".sug-row [data-action=skip-suggestion]"), waitFor(has(".toast"))] }),
+  "companies-suggest-skipped": co({ kind: "companiesInterestDoors", ready: has(".sug-row"), steps: () => [click('[data-action="show-skipped"]'), waitFor(has("[data-skipped]"))] }),
   "companies-interest-many": co({ kind: "companiesInterestMany", ready: has("[data-interest]"), steps: () => [click('[data-action="interest-fold"]'), waitFor(has(".co-fold-body[data-open]")), pause(450)] }),
   // Companies with no careers page, read on LinkedIn alone: with LinkedIn on, and with it off.
   "companies-linkedin-only": co({ kind: "companiesLinkedinOnly", ready: has("[data-company=\"Example Studio\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Example Studio"]').scrollIntoView({block:'center'})`), pause(250)] }),
@@ -340,6 +372,18 @@ const COMPANIES: Record<string, Def> = {
   }),
   "companies-following": co({ kind: "companiesFollowing", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=working]") }),
   "companies-follow-failed": co({ kind: "companiesNotFound", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=failed]") }),
+  // A description typed to follow: the AI reading it, then the companies it found, to tick and follow; and the field's
+  // word that a description needs an AI, before one is chosen.
+  "companies-describing": co({ kind: "companiesDescribing", before: task({ kind: "follow", query: DESCRIPTION }), ready: has("[data-pending=working]") }),
+  "companies-choices": co({ kind: "companiesChoices", before: task({ kind: "follow", query: DESCRIPTION }), ready: has("[data-pending=choices]") }),
+  "companies-choices-ticked": co({
+    kind: "companiesChoices",
+    fresh: true,
+    before: task({ kind: "follow", query: DESCRIPTION }),
+    ready: has("[data-pending=choices]"),
+    steps: () => [waitFor(SETTLED), click('[data-pick="Sample Pay"]'), click('[data-pick="Example Lending"]'), pause(200)],
+  }),
+  "companies-no-ai": co({ kind: "companiesNoAi", ready: `${CO}&&${has("[data-hint=needs-ai]")}` }),
   // A name whose careers page only links to LinkedIn: the follow offers LinkedIn.
   "companies-follow-only-linkedin": co({ kind: "companiesOnlyLinkedin", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=failed]") }),
   // Every source line at once: careers page and LinkedIn, careers page only, LinkedIn only, and a LinkedIn that did not answer.
@@ -385,12 +429,12 @@ const STATES: Record<string, Def> = {
   },
   "inbox-aside-open": { kind: "normal", ready: ROWS, steps: () => group("setAside") },
   "inbox-menu": { kind: "normal", ready: ROWS, steps: () => [["hover", "li.row:nth-child(2)"], click("li.row:nth-child(2) [data-menu-trigger]"), waitFor("document.querySelector('.menu-item')")] },
-  "inbox-saved": { kind: "normal", fresh: true, ready: ROWS, steps: () => [click('footer.actions [data-action="save"]'), waitFor("document.querySelector('.toast')")] },
+  "inbox-saved": { kind: "normal", fresh: true, ready: ROWS, steps: () => [SHOW_OPEN, click('footer.actions [data-action="save"]'), waitFor("document.querySelector('.toast')")] },
   // "Not for me": the toast asks why, with reasons drawn from the job; one press answers it.
-  "inbox-removed-why": { kind: "normal", fresh: true, ready: ROWS, steps: () => [click('footer.actions [data-action="not-for-me"]'), waitFor("document.querySelector('.toast-ask')")] },
+  "inbox-removed-why": { kind: "normal", fresh: true, ready: ROWS, steps: () => [SHOW_OPEN, click('footer.actions [data-action="not-for-me"]'), waitFor("document.querySelector('.toast-ask')")] },
   "inbox-removed-noted": {
     kind: "normal", fresh: true, ready: ROWS,
-    steps: () => [click('footer.actions [data-action="not-for-me"]'), waitFor("document.querySelector('.toast-choice')"), click(".toast-choice"), waitFor(NOTED)],
+    steps: () => [SHOW_OPEN, click('footer.actions [data-action="not-for-me"]'), waitFor("document.querySelector('.toast-choice')"), click(".toast-choice"), waitFor(NOTED)],
   },
   // "Other": the reasons give way to one short field in the same place, and the toast keeps its size.
   "inbox-removed-other": {
@@ -411,8 +455,8 @@ const STATES: Record<string, Def> = {
     kind: "lastFailed", ready: `${ROWS}&&document.querySelector('[data-action=problems]')`,
     steps: () => [click('[data-action="problems"]'), waitFor("document.querySelector('.problems .problem')"), pause(350)],
   },
-  // The same with a company whose page has no job list and one that answered with an error: each in a plain sentence, and
-  // the engine's own words (the third, a timeout) shown only as technical detail.
+  // The same with a company whose page has no job list, one that answered with an error and one that took longer than a
+  // check gives a company: each in a plain sentence, never in the engine's own words.
   "inbox-problems-kinds": {
     kind: "lastFailedKinds", ready: `${ROWS}&&document.querySelector('[data-action=problems]')`,
     steps: () => [click('[data-action="problems"]'), waitFor("document.querySelectorAll('.problems .problem').length>=1"), pause(350)],
@@ -422,6 +466,12 @@ const STATES: Record<string, Def> = {
   "inbox-no-sources": { kind: "noSources", ready: "document.querySelector('[data-empty=no-sources]')" },
   // A newer release is out: the app's toast says so once per server, so each shot gets a fresh one, with "How" to open the Updates row.
   "update-toast": { kind: "updateNotice", fresh: true, ready: `${ROWS}&&${has(".toast")}` },
+  // "How" in that notice: Settings at its Updates row, lit with a fading tint and its button focused. With reduced motion the
+  // tint holds still, so the shot can catch it.
+  "update-how": {
+    kind: "updateNotice", fresh: true, motion: true, ready: `${ROWS}&&${has(".toast .toast-action")}`,
+    steps: () => [click(".toast .toast-action"), waitFor("document.querySelector('[data-row=update][data-flash]')")],
+  },
   "inbox-loading": { kind: "loading", hangs: true, ready: "document.querySelector('.list-skeleton')" },
   "inbox-error": { kind: "inboxFailed", ready: SOLO },
   "load-failed": { kind: "loadFailed", ready: "document.querySelector('main.solo')" },
@@ -495,8 +545,8 @@ const STATES: Record<string, Def> = {
   "tracker-closed": tracked(() => group("ended")),
   "tracker-close-menu": tracked(() => [openRow("Product Designer"), click('footer.actions [data-action="close"]'), waitFor("document.querySelector('.menu-item')")]),
   "tracker-menu": tracked(() => [["hover", "li.row:nth-child(2)"], click("li.row:nth-child(2) [data-menu-trigger]"), waitFor("document.querySelector('.menu-item')")]),
-  "tracker-moved": tracked(() => [click('footer.actions [data-action="main"]'), waitFor(TOAST)], true),
-  "tracker-removed": tracked(() => [click('footer.actions [data-action="remove"]'), waitFor(TOAST)], true),
+  "tracker-moved": tracked(() => [SHOW_OPEN, click('footer.actions [data-action="main"]'), waitFor(TOAST)], true),
+  "tracker-removed": tracked(() => [SHOW_OPEN, click('footer.actions [data-action="remove"]'), waitFor(TOAST)], true),
   "tracker-empty": { kind: "trackerEmpty", path: "/tracker", ready: "document.querySelector('[data-empty=picks] .picks li')" },
   "tracker-empty-none": { kind: "done", path: "/tracker", ready: "document.querySelector('[data-empty=no-jobs]')" },
   "tracker-no-sources": { kind: "noSources", path: "/tracker", ready: "document.querySelector('[data-empty=no-sources]')" },
@@ -593,8 +643,10 @@ async function batch(session: string, items: Item[]): Promise<{ outcome: Outcome
   if (bad) return { outcome: { ok: false, why: `${bad.command.slice(0, 3).join(" ").slice(0, 90)}: ${bad.error ?? "failed"}`.slice(0, 260) } };
   const read = results.at(-1)?.result?.errors ?? [];
   const errors = read.map((e) => (typeof e === "string" ? e : JSON.stringify(e)).split("\n")[0]!.slice(0, 160));
-  const sideways = results.find((r) => r.command[0] === "eval" && r.command[1] === OVERFLOW_JS)?.result;
-  const overflow = Array.isArray(sideways?.result) ? sideways.result.map(String) : ["the sideways check gave no answer"];
+  const overflow = [OVERFLOW_JS, FIT_JS].flatMap((js) => {
+    const said = results.find((r) => r.command[0] === "eval" && r.command[1] === js)?.result;
+    return Array.isArray(said?.result) ? said.result.map(String) : ["a fit check gave no answer"];
+  });
   return { outcome: { ok: true, errors, overflow } };
 }
 
@@ -641,6 +693,7 @@ async function shootState(name: string, session: string, opts: ReturnType<typeof
                 pause(120),
                 waitFor(def.hangs ? SETTLED_NO_ART : SETTLED),
                 run(OVERFLOW_JS),
+                run(FIT_JS),
                 ["screenshot", png.replaceAll("\\", "/")],
                 ["errors"],
               ];

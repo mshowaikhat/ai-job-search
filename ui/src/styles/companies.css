@@ -202,6 +202,70 @@
     gap: 8px;
   }
 
+  /* The companies a description found: a box to tick, the name with its website, and why it fits. */
+  .co-picks {
+    display: grid;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .co-pick {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding-block: 8px;
+    padding-inline: 8px;
+    margin-inline: -8px;
+    border-radius: var(--radius-control);
+    cursor: pointer;
+    transition: background-color var(--dur-fast) var(--ease-hover);
+  }
+
+  .co-pick:hover {
+    background: var(--fill);
+  }
+
+  .co-pick[data-followed] {
+    cursor: default;
+  }
+
+  .co-pick[data-followed]:hover {
+    background: none;
+  }
+
+  .co-pick input {
+    flex: none;
+    inline-size: 16px;
+    block-size: 16px;
+    margin-block-start: calc((1lh - 16px) / 2);
+    margin-inline: 0;
+    accent-color: var(--primary);
+  }
+
+  .co-pick-text {
+    display: grid;
+    gap: 2px;
+    min-inline-size: 0;
+  }
+
+  .co-pick-name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    font-size: var(--text-ui);
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+
+  .co-pick-site {
+    color: var(--muted);
+    font-size: var(--text-meta);
+    font-weight: 400;
+  }
+
   .co-quiet {
     block-size: var(--control-h-small);
     color: var(--muted);
@@ -267,9 +331,13 @@
     grid-template-rows: 1fr;
   }
 
+  /* Clipped in the block direction only, for the fold: a clip across would cut the start and end buttons, whose boxes sit
+     past the text edge. The margin keeps the first row's focus ring whole. */
   .co-tasks {
     min-block-size: 0;
-    overflow: hidden;
+    /* stylelint-disable-next-line liberty/use-logical-spec -- the app is never set in a vertical script */
+    overflow-y: clip;
+    overflow-clip-margin: 4px;
     opacity: 0;
     transition: opacity var(--dur-base) var(--ease-hover);
   }
@@ -286,33 +354,73 @@
     list-style: none;
   }
 
+  /* A task: which company and what kind of door, with the link it leads to; Done and Skip at the end. */
   .co-task {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: 0 12px;
-    padding-block: 3px;
+    padding-block: 6px;
+  }
+
+  .co-task-what {
+    display: grid;
+    justify-items: start;
+    min-inline-size: 0;
   }
 
   .co-task-name {
+    max-inline-size: 100%;
     font-size: var(--text-ui);
     font-weight: 500;
     letter-spacing: var(--track-ui);
     overflow-wrap: anywhere;
   }
 
-  .co-task[data-done] .co-task-name {
+  .co-task-door {
+    display: flex;
+    align-items: center;
+    gap: 0 6px;
+    max-inline-size: 100%;
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-small);
+  }
+
+  .co-task-door > span {
+    flex: none;
+  }
+
+  /* The address or host wraps rather than pushing Done and Skip out of the row. */
+  .co-task-door .text-btn {
+    min-inline-size: 0;
+    min-block-size: var(--control-h-small);
+    block-size: auto;
+    padding-inline: 4px;
+    font-size: var(--text-small);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .co-task:not([data-state="todo"]) :is(.co-task-name, .co-task-door .text-btn) {
     color: var(--muted);
     font-weight: 400;
   }
 
-  .co-task .text-btn {
-    block-size: var(--control-h-small);
-    margin-inline-start: -10px;
+  .co-task-end {
+    display: flex;
+    align-items: center;
+    margin-inline-end: -10px;
   }
 
-  .co-task .co-task-end {
-    margin-inline: auto -10px;
+  .co-task-end .text-btn {
+    block-size: var(--control-h-small);
+  }
+
+  .co-task-state {
+    padding-inline-end: 4px;
+    color: var(--muted);
+    font-size: var(--text-small);
   }
 
   .co-show-done {
@@ -538,6 +646,39 @@
     font-size: var(--text-body);
   }
 
+  .sug-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .sug-skipped {
+    display: grid;
+    justify-items: start;
+    margin-block-start: 18px;
+    margin-inline-start: -10px;
+  }
+
+  .sug-skipped ul {
+    display: grid;
+    justify-self: stretch;
+    margin: 0;
+    padding-block: 4px 0;
+    padding-inline: 10px 0;
+    list-style: none;
+  }
+
+  .sug-skipped li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 12px;
+    color: var(--fg-2);
+    font-size: var(--text-small);
+    overflow-wrap: anywhere;
+  }
+
   .sug-failed {
     display: flex;
     grid-column: 1 / -1;
@@ -551,6 +692,26 @@
     gap: 12px;
     padding-block: 4px var(--sug-pad);
     padding-inline: var(--sug-pad);
+  }
+
+  /* Too narrow for the companies and the suggestions side by side: the suggestions go under the list and the frame
+     scrolls as one, as Preferences does, with the toast at the window's foot. */
+  @media (width < 1000px) {
+    .companies {
+      --frame-cols-narrow: minmax(0, 1fr);
+
+      grid-auto-rows: max-content;
+      /* stylelint-disable-next-line liberty/use-logical-spec -- the app is never set in a vertical script */
+      overflow-y: auto;
+      scrollbar-color: var(--scroll-thumb) transparent;
+      scrollbar-width: thin;
+    }
+
+    .companies .toast-slot {
+      position: fixed;
+      inset-block-end: calc(var(--frame-pad) + 16px);
+      inset-inline: calc(var(--frame-pad) + 24px);
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {

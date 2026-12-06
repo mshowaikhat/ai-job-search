@@ -1,7 +1,13 @@
-// The toast that says a newer version is out. The app looks once when it opens, and at most once in 24 hours: what it
-// found and when, and the release the person was already told about, are kept in profile/update_notice.json, which git
-// never sees. It only looks, like "Check for updates" in Settings. The update itself is the person's AI agent's, and
-// nothing here changes a file of the app.
+// Whether a newer version is out, in one place: the toast that says so, the Updates row in Settings with its "Check for
+// updates", and the dot on Settings all compare the edition's latest release with the newest edition tag this copy
+// contains. The app looks once when it opens, and at most once in 24 hours; "Check for updates" looks whenever it is
+// pressed. What was found and when, and the release the person was already told about, are kept in
+// profile/update_notice.json, which git never sees. It only looks: the update is the person's AI agent's, and nothing here
+// changes a file of the app.
+//
+// The branch this copy follows can be the person's own fork, which never gets the edition's releases, so it is never what
+// decides. Only the release's tag is fetched, and only from a remote that is this edition, to say how far behind this
+// copy is and what changed.
 //
 // The look is one request to this project's public releases page. It carries no account, no token, no name and no
 // path of this computer, and no cookie. Offline, a rate limit, a page that does not answer or answers in a shape this
@@ -11,16 +17,29 @@ import { dirname } from "node:path";
 
 // One release of this edition: its tag, and the words it goes by (the release's own title).
 export type Release = { tag: string; title: string };
-// What the toast is for: the newer release, or nothing.
-export type UpdateNotice = Release | null;
+// What the app knows when it opens: the newer release to say once in a toast (`notice`), and the newer release this copy
+// has not installed yet, for as long as that is so (`known`), which Settings shows and marks with a dot.
+export type UpdateNotice = { notice: Release | null; known: Release | null };
+// How far this copy is from a release: commits it lacks and up to two of them, in words.
+export type Distance = { behind: number; changes: string[] };
+// What "Check for updates" found. `newer` is the release, how far behind this copy is (null when no remote is this
+// edition or it could not be reached), and whether this copy has local changes to tracked files. `unknown` is a check
+// that could not be made: the releases page did not answer, or this copy has no edition tag to compare with.
+export type UpdateCheck =
+  | { state: "current" }
+  | { state: "newer"; release: Release; distance: Distance | null; localChanges: boolean }
+  | { state: "unknown"; why: "offline" | "no_version" };
 
 // How a release of this edition is named: ksa-v1.0.0, saudi-v1.1.2. The original project's tags (v2.2.0) are not
 // this edition's versions, so they never count.
 const EDITION_TAG = /^(?:ksa|saudi)-v(\d+)\.(\d+)\.(\d+)$/;
 export const RELEASES_URL = "https://api.github.com/repos/mshowaikhat/ai-job-search/releases/latest";
+// A remote that is this edition, however its address is written: https, ssh or scp-like, with or without .git.
+const EDITION_REMOTE = /github\.com[:/]mshowaikhat\/ai-job-search(?:\.git)?\/?$/i;
 export const LOOK_EVERY_MS = 24 * 60 * 60 * 1000;
 const ANSWER_SECONDS = 8;
 const GIT_SECONDS = 10;
+const FETCH_SECONDS = 25;
 const TITLE_CHARS = 120;
 
 type Version = readonly [number, number, number];
@@ -32,12 +51,23 @@ export function versionOf(tag: string): Version | null {
 
 const later = (a: Version, b: Version) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 
-// The two facts the bar's line rests on. Both are fakes in tests, which must never reach GitHub or a git folder.
+// The one comparison every answer rests on: a release is newer when this copy names its version and it is lower.
+function isNewer(release: Release, have: string | null): boolean {
+  const newest = versionOf(release.tag);
+  const mine = have === null ? null : versionOf(have);
+  return newest !== null && mine !== null && later(newest, mine) > 0;
+}
+
+// What the answers rest on. All are fakes in tests, which must never reach GitHub or a git folder.
 export interface Lookup {
   // The newest public release, or null when there is none or it could not be read. Never throws.
   latest(): Promise<Release | null>;
   // The newest release tag of this edition that this copy already contains, or null when it has none.
   current(): Promise<string | null>;
+  // How far this copy is from a release tag, or null when no remote is this edition or it cannot be reached.
+  distance(tag: string): Promise<Distance | null>;
+  // Whether a file git tracks was changed in this copy.
+  localChanges(): Promise<boolean>;
 }
 
 // What the file keeps: when the app last looked, what the newest release was then, and the release the person was told about.
@@ -84,7 +114,7 @@ const due = (kept: Kept | null, now: Date) => {
 // The newer release to tell the person about, or null. Looks at the releases page only when a day has passed since the
 // last look; a look that fails is counted as a look and keeps what was known before, so a failing network is not asked again
 // and again. A release is answered once: the file then holds it as told, and only a newer release is told after it.
-export async function updateNotice(path: string, lookup: Lookup, now = new Date()): Promise<UpdateNotice> {
+export async function updateNotice(path: string, lookup: Lookup, now = new Date()): Promise<Release | null> {
   let kept = load(path);
   if (due(kept, now)) {
     const found = await lookup.latest().catch(() => null);
@@ -92,14 +122,31 @@ export async function updateNotice(path: string, lookup: Lookup, now = new Date(
     save(path, kept);
   }
   const latest = kept?.latest ?? null;
-  const newest = latest && versionOf(latest.tag);
-  if (!kept || !latest || !newest || kept.told === latest.tag) return null;
-  const have = await lookup.current().catch(() => null);
-  const mine = have && versionOf(have);
+  if (!kept || !latest || kept.told === latest.tag) return null;
   // A copy that cannot say which version it is has nothing to compare: it says nothing.
-  if (!mine || later(newest, mine) <= 0) return null;
+  if (!isNewer(latest, await lookup.current().catch(() => null))) return null;
   save(path, { ...kept, told: latest.tag });
   return latest;
+}
+
+// The newer release found by the last look that this copy has not installed, without looking again.
+export async function knownUpdate(path: string, lookup: Lookup): Promise<Release | null> {
+  const latest = load(path)?.latest ?? null;
+  return latest && isNewer(latest, await lookup.current().catch(() => null)) ? latest : null;
+}
+
+// "Check for updates": a look made now, whenever the last one was, kept as the day's look. A newer release it finds counts
+// as told, since Settings is showing it, so the toast does not say it again.
+export async function checkForUpdate(path: string, lookup: Lookup, now = new Date()): Promise<UpdateCheck> {
+  const latest = await lookup.latest().catch(() => null);
+  if (!latest) return { state: "unknown", why: "offline" };
+  const have = await lookup.current().catch(() => null);
+  const newer = isNewer(latest, have);
+  save(path, { checkedAt: now.toISOString(), latest, told: newer ? latest.tag : (load(path)?.told ?? null) });
+  if (have === null || versionOf(have) === null) return { state: "unknown", why: "no_version" };
+  if (!newer) return { state: "current" };
+  const [distance, localChanges] = await Promise.all([lookup.distance(latest.tag).catch(() => null), lookup.localChanges().catch(() => false)]);
+  return { state: "newer", release: latest, distance, localChanges };
 }
 
 // The real lookup of the live app: the public releases page, and this folder's own tags.
@@ -119,15 +166,14 @@ export async function fetchLatest(get: typeof fetch = fetch): Promise<Release | 
   }
 }
 
-export async function ownTag(root: string): Promise<string | null> {
+// A git command in this copy's folder: its output, or null when it failed or ran out of time.
+async function git(root: string, args: string[], seconds = GIT_SECONDS): Promise<string | null> {
   try {
-    const proc = Bun.spawn(["git", "tag", "--merged", "HEAD"], { cwd: root, stdout: "pipe", stderr: "ignore", windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
-    const timer = setTimeout(() => proc.kill(), GIT_SECONDS * 1000);
+    const proc = Bun.spawn(["git", ...args], { cwd: root, stdout: "pipe", stderr: "ignore", windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+    const timer = setTimeout(() => proc.kill(), seconds * 1000);
     try {
       const out = await new Response(proc.stdout).text();
-      if ((await proc.exited) !== 0) return null;
-      const tags = out.split(/\r?\n/).map((t) => t.trim()).filter((t) => versionOf(t) !== null);
-      return tags.sort((a, b) => later(versionOf(b)!, versionOf(a)!))[0] ?? null;
+      return (await proc.exited) === 0 ? out.trim() : null;
     } finally {
       clearTimeout(timer);
     }
@@ -136,4 +182,38 @@ export async function ownTag(root: string): Promise<string | null> {
   }
 }
 
-export const liveLookup = (root: string): Lookup => ({ latest: () => fetchLatest(), current: () => ownTag(root) });
+export async function ownTag(root: string): Promise<string | null> {
+  const out = await git(root, ["tag", "--merged", "HEAD"]);
+  const tags = (out ?? "").split(/\r?\n/).map((t) => t.trim()).filter((t) => versionOf(t) !== null);
+  return tags.sort((a, b) => later(versionOf(b)!, versionOf(a)!))[0] ?? null;
+}
+
+// "feat(inbox): set aside a student-only posting" as a person reads it: "Set aside a student-only posting".
+const plain = (subject: string) => subject.replace(/^\w+(?:\([^)]*\))?!?:\s*/, "").replace(/^./, (c) => c.toUpperCase());
+
+// Fetches the release's tag alone into FETCH_HEAD from the first remote whose address is this edition, and compares.
+// No branch, no other tag and no file of this copy changes.
+export async function editionDistance(root: string, tag: string): Promise<Distance | null> {
+  const urls = (await git(root, ["config", "--get-regexp", "^remote\\..*\\.url$"])) ?? "";
+  const remote = urls.split(/\r?\n/).map((line) => /^remote\.(.+)\.url\s+(.+)$/.exec(line.trim())).find((m) => m && EDITION_REMOTE.test(m[2]!))?.[1];
+  if (!remote) return null;
+  if ((await git(root, ["fetch", "--quiet", "--no-tags", remote, `refs/tags/${tag}`], FETCH_SECONDS)) === null) return null;
+  const release = await git(root, ["rev-parse", "--verify", "--quiet", "FETCH_HEAD^{commit}"]);
+  if (!release) return null;
+  const behind = Number(await git(root, ["rev-list", "--count", `HEAD..${release}`]));
+  if (!Number.isInteger(behind)) return null;
+  const subjects = (await git(root, ["log", "--no-merges", "--format=%s", "-n", "2", `HEAD..${release}`])) ?? "";
+  return { behind, changes: subjects.split(/\r?\n/).filter(Boolean).map(plain) };
+}
+
+// Tracked files only: the profile files /setup filled in are marked for git to leave alone, so they never count.
+export async function localChanges(root: string): Promise<boolean> {
+  return ((await git(root, ["status", "--porcelain", "--untracked-files=no"])) ?? "") !== "";
+}
+
+export const liveLookup = (root: string): Lookup => ({
+  latest: () => fetchLatest(),
+  current: () => ownTag(root),
+  distance: (tag) => editionDistance(root, tag),
+  localChanges: () => localChanges(root),
+});

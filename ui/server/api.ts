@@ -16,14 +16,15 @@ import {
 } from "./db/index.ts";
 import { nameFromLink, type Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
-import { captchaOf, interestPage, nameDoubt, needsVisibleOf, nextStep, viaDoors, type DiscoverStart, type Discovery } from "./discover/discover.ts";
+import { liveDescriber, siteOf, type Describer, type Fit } from "./discover/describe.ts";
+import { captchaOf, fromPosting, interestPage, nameDoubt, needsVisibleOf, nextStep, viaDoors, type DiscoverStart, type Discovery } from "./discover/discover.ts";
 import { activityOf, foundBy, type Activity, type Ending, type Landed, type Stage } from "./activity.ts";
 import { followedViews, type FollowedView } from "./health.ts";
 import { learn } from "./learn.ts";
 import { liveProposer, NUDGE_AFTER, parseMatch, parsePhrase, phraseOf, RULE_STATES, type Proposer, type Rule, type RuleState } from "./less.ts";
 import { runPowerShell } from "./powershell.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
-import { DAY_OVERRIDES, refreshSource, type DaysOverride, type RunReport } from "./refresh.ts";
+import { DAY_OVERRIDES, refreshAll, step, type DaysOverride, type RunReport } from "./refresh.ts";
 import {
   describeScoring, discoverCompany, findSuggestions, ladderFor, leftOutNames, planRefresh, proposeRules, RunError, score, scoringProblem, type Planned,
   type ProposeOutcome,
@@ -37,15 +38,17 @@ import { linkedinFor } from "./source_choice.ts";
 import { rankedEntries } from "./scoring/shared.ts";
 import { taskRunner, type AnyTask } from "./tasks.ts";
 import { markerPath, saveLanguage, setupState, type SetupState } from "./setup_marker.ts";
-import { applyChange, BadChange, checkForUpdate, parseChange, settingsView, type SettingsView, type UpdateCheck } from "./settings.ts";
+import { applyChange, BadChange, parseChange, settingsView, type SettingsView } from "./settings.ts";
 import { listModelsLive, type ModelOption } from "../scripts/models.ts";
 import { autoScoring, LANGS, takeRanked, type FailReason, type JobState, type Lang, type ScoringProblem } from "./scoring/score.ts";
 import { worthSuggesting } from "./suggest.ts";
+import { isSkipped, loadSkipped, skipInterest, skipSuggestion } from "./skipped.ts";
 import { loadSuggestions, saveSuggestions, type CompanySuggestion, type SuggestionsFound } from "./suggestions.ts";
 import { BadTracker, TRACKER_STATUSES, type Application, type TrackerStatus } from "./tracker.ts";
 import { trackedDetail, trackedList, trackerActions, TrackRefused, type RowRef, type TrackChange, type Tracked, type TrackedDetail, type TrackerNote } from "./tracked.ts";
 import { liveTranslator, translatePosting, type TranslateOutcome, type Translator } from "./translate.ts";
-import { liveLookup, updateNotice, type Lookup, type UpdateNotice } from "./update_notice.ts";
+import { judgeOnce, liveJudge, type DoorJudge } from "./discover/judge.ts";
+import { checkForUpdate, knownUpdate, liveLookup, updateNotice, type Lookup, type Release, type UpdateCheck, type UpdateNotice } from "./update_notice.ts";
 import { watchWorkspace, type Changed } from "./watch.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -110,10 +113,11 @@ export type LiveEvent =
 // Background work the page starts and follows (tasks.ts): each kind's result. A second start of the same work while
 // it runs (the same kind, and the same job, company or query) joins it.
 export type TaskResults = {
-  // Companies worth following, best first, less the ones followed since. Kept on disk: GET /suggestions reads it back.
-  suggest: SuggestionsFound;
-  // Discovery found how to read the company, and it joined the follow list.
-  follow: FollowedCompany;
+  // Companies worth following, best first, less the ones followed or skipped since. Kept on disk: GET /suggestions reads it back.
+  suggest: SuggestionsView;
+  // Discovery found how to read the company, and it joined the follow list; or the text described several companies,
+  // and the person picks the ones to follow.
+  follow: FollowedCompany | FollowChoices;
   // A followed company read from a new careers link.
   relink: Followed;
   // Rules proposed from the jobs the user removed.
@@ -126,7 +130,9 @@ export type Task = AnyTask<TaskResults>;
 // What POST /tasks takes.
 export type TaskStart =
   | { kind: "suggest" }
-  | { kind: "follow"; query: string; name?: string; linkedinOnly?: true }
+  // `pick`: one of the companies a description found (FollowChoices), with its website as the AI gave it. It is followed
+  // by name with no AI call.
+  | { kind: "follow"; query: string; name?: string; linkedinOnly?: true; pick?: { site: string | null } }
   | { kind: "relink"; name: string; careersUrl: string }
   | { kind: "propose" }
   | { kind: "translate"; id: string; lang: Lang };
@@ -139,7 +145,7 @@ export type ScheduleState = {
   installed: boolean | null; nextRun: string | null; checkedAt: string | null; saving: boolean; error: string | null; otherCopies: string[];
 };
 
-export type { Effect, JobOptions, ModelOption, PreferencesView, SettingsView, UpdateCheck, UpdateNotice };
+export type { Effect, JobOptions, ModelOption, PreferencesView, Release, SettingsView, UpdateCheck, UpdateNotice };
 // What a save answers: the settings now in effect and, when it changed what jobs the user wants, what that did to the
 // jobs listed now.
 export type SettingsSaved = SettingsView & { effect: Effect | null };
@@ -198,13 +204,20 @@ export type {
   TranslateOutcome,
 };
 
-export type { CompanySuggestion, SuggestionsFound };
+export type { CompanySuggestion };
+// A search as the Companies screen shows it: what it found less the companies followed or skipped since, and the names of
+// every company the person skipped, which the screen offers to bring back.
+export type SuggestionsView = SuggestionsFound & { skipped: string[] };
 
 // A company on the follow list, as the Companies screen lists it: how well it is being read, and what it has for the
 // user.
 export type Followed = FollowedView;
 // `doubt`: what the site found for a name called itself, when discovery was not sure it is that company's.
-export type FollowedCompany = { name: string; careersUrl: string | null; added: boolean; found: Method["kind"]; doubt: string[] | null };
+// `fromPosting`: the link given was one job's posting, and the company's careers page found from it is followed instead.
+export type FollowedCompany = { kind: "followed"; name: string; careersUrl: string | null; added: boolean; found: Method["kind"]; doubt: string[] | null; fromPosting?: true };
+// The companies in Saudi Arabia the AI found for a description, best fit first, for the person to pick from. `followed`:
+// already on the follow list.
+export type FollowChoices = { kind: "choices"; query: string; companies: (Fit & { followed: boolean })[] };
 // A company taken off the follow list: its entry as the file had it and its place, which POST /companies/restore
 // takes to put it back.
 export type Unfollowed = { name: string; entry: Record<string, unknown>; at: number };
@@ -212,7 +225,9 @@ export type Unfollowed = { name: string; entry: Record<string, unknown>; at: num
 // `code` names an error the UI words itself; `error` is the detail for logs.
 // `not_found_linkedin`: no careers page was found for a name, and LinkedIn is on, so it can be followed there instead.
 // `only_linkedin`: the same, and the company's site links only to LinkedIn.
-export type ApiErrorCode = "bad_files" | "not_found" | "not_found_linkedin" | "only_linkedin" | "bad_request" | "changed" | "taken" | "busy";
+// `posting`: the link is one job's posting, and no careers page was found from it.
+// `no_fit`: the AI found no company for a description. `ai_failed`: the AI did not answer.
+export type ApiErrorCode = "bad_files" | "not_found" | "not_found_linkedin" | "only_linkedin" | "posting" | "no_fit" | "ai_failed" | "bad_request" | "changed" | "taken" | "busy";
 export type { Application, TrackChange, Tracked, TrackedDetail, TrackerNote };
 export type ApiErrorBody = { error: string; code: ApiErrorCode };
 
@@ -231,11 +246,9 @@ export interface ApiDeps {
   models(runtime: Runtime): Promise<ModelOption[] | null>;
   // Which scoring runtimes this computer has.
   installed(): Record<Runtime, boolean>;
-  // Whether a newer version of the app is out, by fetching and comparing only (settings.ts checkForUpdate). A fake in tests,
-  // which must never reach a git remote.
-  checkUpdate(): Promise<UpdateCheck>;
-  // The two facts behind the toast "A newer version is ready": the newest public release and the newest one this copy has.
-  // Fakes in tests, which must never reach GitHub or a git folder.
+  // What the toast, the Updates row and its "Check for updates" rest on: the newest public release, the newest one this
+  // copy has, how far behind it is and whether it has local changes. Fakes in tests, which must never reach GitHub or a
+  // git folder.
   updates: Lookup;
   // The AI scoring run after a refresh; a fake in tests, which must never pay for one.
   score: typeof score;
@@ -243,6 +256,10 @@ export interface ApiDeps {
   propose: Proposer;
   // Translates a posting for Job detail; a fake in tests, which must never call a model.
   translate: Translator;
+  // Reads what was typed to follow, a name or a description; a fake in tests, which must never call a model.
+  describe: Describer;
+  // Asks the person's AI, once at follow or relink time, about the doors discovery's rules left open; a fake in tests.
+  judgeDoors: DoorJudge;
   // Fetches one job's posting text after a refresh; a fake in tests, which must never reach a site.
   texts(ws: Workspace, prefs: Preferences): Fetcher;
 }
@@ -290,11 +307,12 @@ export const liveDeps: ApiDeps = {
   },
   models: listModelsLive,
   installed: () => Object.fromEntries(RUNTIMES.map((r) => [r, isInstalled(r)])) as Record<Runtime, boolean>,
-  checkUpdate: () => checkForUpdate(),
   updates: liveLookup(join(UI_DIR, "..")),
   score,
   propose: liveProposer(),
   translate: liveTranslator(),
+  describe: liveDescriber(),
+  judgeDoors: liveJudge(),
   texts: (ws, prefs) => liveFetcher(ws.repo, ladderFor(prefs.browser)),
 };
 
@@ -390,7 +408,10 @@ function taskStart(sent: unknown): TaskStart {
       const name = field(sent, "name");
       const linkedinOnly = (sent as Record<string, unknown>).linkedinOnly === true;
       if (linkedinOnly && isHttpUrl(query)) throw new Refused("bad_request", "a company followed on LinkedIn alone is sent by name, not by link", 400);
-      return { kind, query, ...(name ? { name } : {}), ...(linkedinOnly ? { linkedinOnly: true as const } : {}) };
+      const sentPick = (sent as Record<string, unknown>).pick;
+      const pick = typeof sentPick === "object" && sentPick !== null ? { site: siteOf(field(sentPick, "site")) } : null;
+      if (pick && isHttpUrl(query)) throw new Refused("bad_request", "a picked company is sent by name, not by link", 400);
+      return { kind, query, ...(name ? { name } : {}), ...(linkedinOnly ? { linkedinOnly: true as const } : {}), ...(pick ? { pick } : {}) };
     }
     case "relink": {
       const careersUrl = field(sent, "careersUrl");
@@ -550,6 +571,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const take = () => asked.splice(0);
     void (async () => {
       const at = () => new Date().toISOString();
+      const ended = step("scoring");
       let finished: NonNullable<ScoringRun["finished"]>;
       let remaining = scoring!.remaining;
       try {
@@ -564,6 +586,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
         const error = err instanceof Error ? err.message : String(err);
         finished = { at: at(), outcome: "error", problem: scoringProblem(error), error };
       }
+      ended(`${scoring!.scored} scored, ${finished.outcome}`);
       updateScoring({ ...scoring!, remaining, stopping: false, finished });
       if (stage === "scoring") {
         const failed = finished.outcome === "error" ? finished : null;
@@ -609,31 +632,39 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     };
     let failed = 0;
     let error: string | null = null;
+    const checked = step("check");
     try {
-      for (const [i, source] of sources.entries()) {
-        const of = source.searches ?? 1;
-        let done = 0;
-        set(i, { source: source.name, state: "running", searches: { done, of } });
-        const onSearch = () => set(i, { source: source.name, state: "running", searches: { done: (done = Math.min(of, done + 1)), of } });
-        const report = await refreshSource(runStore, source, runPrefs, { days, onSearch });
-        if (report.outcome === "error") failed++;
-        set(i, { source: source.name, state: "done", report, searches: { done: of, of } });
-      }
+      // A source's count of searches is read as it starts: LinkedIn's may grow once the companies before it are known.
+      const reports = await refreshAll(runStore, sources, runPrefs, {
+        days,
+        onStart: (i) => set(i, { source: sources[i]!.name, state: "running", searches: { done: 0, of: sources[i]!.searches ?? 1 } }),
+        onSearch: (i) => {
+          const { searches } = progress[i]!;
+          set(i, { source: sources[i]!.name, state: "running", searches: { done: Math.min(searches.of, searches.done + 1), of: searches.of } });
+        },
+        onDone: (i, report) => set(i, { source: sources[i]!.name, state: "done", report, searches: { done: progress[i]!.searches.of, of: progress[i]!.searches.of } }),
+      });
+      failed = reports.filter((r) => r.outcome === "error").length;
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
     } finally {
       runStore.db.close();
     }
     const ok = error === null && failed < sources.length;
+    checked(`${sources.length} sources, ${failed} failed`);
     cycle.found = foundBy(refresh!);
     // The next step is set before the check reads as finished, so no page sees a gap between the two.
     if (ok) stage = "reading";
     update({ ...refresh!, finished: { at: new Date().toISOString(), ok, error: error ?? (ok ? null : "every source failed") } });
     if (!ok) return finishCycle({ ok: false, error: error ?? "every source failed", scored: 0, problem: null });
     // The posting texts the lists left out are fetched next, so scoring reads them.
+    const read = step("posting texts");
     await fetchTexts(runPrefs).catch((err) => console.error(`posting texts: ${err instanceof Error ? err.message : String(err)}`));
+    read(texts ? `${texts.fetched} of ${texts.jobs} fetched` : undefined);
     // What the check found is known to /scrape and /rank in the terminal too, through upstream's own writer.
+    const wrote = step("seen_jobs.json");
     const shared = await shareFound(ws.repo, scrapeEntries(db()));
+    wrote("added" in shared ? `${shared.added} added` : shared.error);
     if ("error" in shared && !shared.error.startsWith("no ")) console.error(`seen_jobs.json: ${shared.error}`);
     // The rule `bun run refresh` follows: with scoring.auto on, scoring starts on its own once per check, after the
     // posting texts are in, in the language the check was asked in, for at most scoring.perCheck jobs. A scoring run
@@ -729,24 +760,31 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const list = followed();
     const store = judged();
     const p = loadPreferences(ws.prefs);
-    return followedViews(store, list, { inbox: inboxJobs(store), linkedinOn: p.ok && linkedinFor(p.prefs.linkedin) });
+    return followedViews(store, list, { inbox: inboxJobs(store), linkedinOn: p.ok && linkedinFor(p.prefs.linkedin), skipped: new Set(loadSkipped(ws.skipped).interest) });
   };
 
   // A company already followed is never suggested, whatever found the suggestions and whenever it was followed; nor is
-  // one the person left out since, a placeholder employer or a recruitment agency (worthSuggesting).
-  const notFollowed = (found: SuggestionsFound): SuggestionsFound => {
+  // one the person skipped or left out since, a placeholder employer or a recruitment agency (worthSuggesting).
+  const notFollowed = (found: SuggestionsFound): SuggestionsView => {
     const following = followed();
+    const skipped = loadSkipped(ws.skipped);
     const seed = loadCompanies(ws.seed, "seed");
     const leftOut = leftOutNames(db(), seed.ok ? seed.companies : []);
-    return { ...found, suggestions: worthSuggesting(found.suggestions.filter((s) => !isFollowed(s, following)), leftOut) };
+    const kept = found.suggestions.filter((s) => !isFollowed(s, following) && !isSkipped(s, skipped));
+    return { ...found, suggestions: worthSuggesting(kept, leftOut), skipped: skipped.suggestions.map((s) => s.name) };
   };
 
   // The search is kept on disk as it was found, so the page shows it again after a reload or a restart.
-  const suggestWork = async (): Promise<SuggestionsFound> => {
+  const suggestWork = async (): Promise<SuggestionsView> => {
     followed();
-    const suggestions = await deps.suggest(ws, prefs());
+    const ended = step("suggestions");
+    const suggestions = await deps.suggest(ws, prefs()).catch((err: unknown) => {
+      ended(`error: ${err instanceof Error ? err.message : String(err)}`);
+      throw err;
+    });
     const found = { foundAt: new Date().toISOString(), suggestions };
     saveSuggestions(ws.suggestions, found);
+    ended(`${suggestions.length} suggested`);
     return notFollowed(found);
   };
 
@@ -763,18 +801,21 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const linkedinUrl = linkedinFound.get(name.trim().toLowerCase());
     const result = followCompany(ws.companies, { name, careersUrl: null, ...(linkedinUrl && { linkedinUrl }) });
     if (!result.ok) throw new Refused("bad_files", result.errors.join("\n"), 409);
-    return { name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: "none", doubt: null };
+    return { kind: "followed", name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: "none", doubt: null };
   };
 
   // Discovery finds how to read the company, it joins the follow list, and the first check reads it the way discovery
   // found. A name discovery cannot place is refused, since there is no careers link to follow: with LinkedIn on, the
   // refusal says it can be followed there instead (a page that wants a human check exists, so that is no such case). A
-  // link is followed either way.
-  const followWork = (query: string, name: string) => async (): Promise<FollowedCompany> => {
-    const start: DiscoverStart = isHttpUrl(query) ? { url: query } : { name: query };
+  // link is followed either way, unless it is one job's posting: then the careers page found from it is followed, and
+  // with none found it is refused.
+  const followFound = async (start: DiscoverStart, name: string): Promise<FollowedCompany> => {
+    const query = "url" in start ? start.url : start.name;
     const found = await deps.discover(start, prefs().browser, prefs());
+    const posting = "url" in start && fromPosting(found);
     // A site with no job list but a way to register interest is followed too, at its careers page (Companies shows the task).
-    const careersUrl = "url" in start ? start.url : found.method.kind === "none" ? (viaDoors(found) ? interestPage(found) : null) : found.method.url;
+    const careersUrl = "url" in start && !posting ? start.url : found.method.kind === "none" ? (viaDoors(found) ? interestPage(found) : null) : found.method.url;
+    if (!careersUrl && posting) throw new Refused("posting", `${query} is one job's posting, and no careers page was found from it; give the careers page link`, 422);
     if (!careersUrl) {
       const offer = linkedinCompanies() && !captchaOf(found) && !needsVisibleOf(found);
       if (offer && found.linkedin) linkedinFound.set(query.trim().toLowerCase(), found.linkedin);
@@ -784,15 +825,44 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       name: "name" in start ? start.name : name || nameFromLink(careersUrl, found.method), careersUrl, ...(found.linkedin && { linkedinUrl: found.linkedin }),
     });
     if (!result.ok) throw new Refused("bad_files", result.errors.join("\n"), 409);
-    if (result.added) setCompanySource(db(), result.company.name, { startUrl: careersUrl, method: found.method, trail: found.trail, doors: found.doors ?? [] });
-    return { name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: found.method.kind, doubt: nameDoubt(found.trail) };
+    if (result.added) {
+      const { doors, verdicts } = await judgeOnce(result.company.name, found, prefs().scoring, deps.judgeDoors);
+      setCompanySource(db(), result.company.name, { startUrl: careersUrl, method: found.method, trail: found.trail, doors, doorVerdicts: verdicts });
+    }
+    return {
+      kind: "followed", name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: found.method.kind, doubt: nameDoubt(found.trail),
+      ...(posting && { fromPosting: true as const }),
+    };
+  };
+
+  // Text that is not a link goes to the AI the person chose for scoring, once: it names one company, followed by name
+  // from its website, or describes several, which come back for the person to pick from and are never followed here.
+  // With no AI chosen the text is looked up as a name, as it always was. A company picked from a description is followed
+  // by name with no AI call.
+  const followWork = (query: string, name: string, pick: { site: string | null } | undefined) => async (stage: (name: string) => void): Promise<FollowedCompany | FollowChoices> => {
+    if (isHttpUrl(query)) return followFound({ url: query }, name);
+    if (pick) return followFound({ name: query, ...(pick.site && { site: pick.site }) }, name);
+    const choice = prefs().scoring;
+    if (!choice) return followFound({ name: query }, name);
+    stage("asking");
+    const reading = await deps.describe(query, choice).catch((err: unknown) => {
+      throw new Refused("ai_failed", err instanceof Error ? err.message : String(err), 422);
+    });
+    if (reading.kind === "one") {
+      stage("finding");
+      return followFound({ name: query, ...(reading.company.site && { site: reading.company.site }) }, name);
+    }
+    if (reading.companies.length === 0) throw new Refused("no_fit", `no company in Saudi Arabia was found for "${query}"`, 422);
+    const list = followed();
+    return { kind: "choices", query, companies: reading.companies.map((c) => ({ ...c, followed: isFollowed({ name: c.name, careersUrl: null }, list) })) };
   };
 
   // The company is read from the new link from the next check on, the way discovery finds it there.
   const relinkWork = (name: string, careersUrl: string) => async (): Promise<Followed> => {
     const found = await deps.discover({ url: careersUrl }, prefs().browser, prefs());
     const company = changed(setCareersUrl(ws.companies, name, careersUrl), name);
-    setCompanySource(db(), company.name, { startUrl: careersUrl, method: found.method, trail: found.trail, doors: found.doors ?? [] });
+    const { doors, verdicts } = await judgeOnce(company.name, found, prefs().scoring, deps.judgeDoors);
+    setCompanySource(db(), company.name, { startUrl: careersUrl, method: found.method, trail: found.trail, doors, doorVerdicts: verdicts });
     return views().find((v) => v.name === company.name)!;
   };
 
@@ -806,10 +876,10 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   type Start<K extends TaskKind> = Extract<TaskStart, { kind: K }>;
   const starters = {
     suggest: () => tasks.start("suggest", "suggest", suggestWork),
-    follow: ({ query, name, linkedinOnly }: Start<"follow">) => {
+    follow: ({ query, name, linkedinOnly, pick }: Start<"follow">) => {
       followed();
       if (linkedinOnly && !linkedinCompanies()) throw new Refused("bad_request", "following on LinkedIn needs LinkedIn on in Settings, with the search of followed companies", 409);
-      const work = linkedinOnly ? followOnLinkedIn(name || query) : followWork(query, name ?? "");
+      const work = linkedinOnly ? followOnLinkedIn(name || query) : followWork(query, name ?? "", pick);
       return tasks.start("follow", `follow:${query.toLowerCase()}`, work, name || query);
     },
     relink: ({ name, careersUrl }: Start<"relink">) => tasks.start("relink", `relink:${name}`, relinkWork(name, careersUrl), name),
@@ -1022,7 +1092,19 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // a company (the "follow" task) and fixing its link (the "relink" task) are tasks only, with no route that waits.
   app.get("/suggestions", (c) => {
     const found = loadSuggestions(ws.suggestions);
-    return c.json<SuggestionsFound | null>(found && notFollowed(found));
+    return c.json<SuggestionsView | null>(found && notFollowed(found));
+  });
+
+  // Body: { name, skipped: true | false }. Skips a suggested company, so no later search suggests it again under that
+  // name or careers link, or takes the skip back. Answers as GET /suggestions does.
+  app.post("/suggestions/skip", async (c) => {
+    const sent = await body(c) as { name?: unknown; skipped?: unknown } | null;
+    const name = typeof sent?.name === "string" ? sent.name.trim() : "";
+    if (!name || typeof sent?.skipped !== "boolean") throw new Refused("bad_request", 'send { "name": "<the company>", "skipped": true | false }', 400);
+    const found = loadSuggestions(ws.suggestions);
+    const careersUrl = found?.suggestions.find((s) => s.name === name)?.careersUrl ?? null;
+    skipSuggestion(ws.skipped, { name, careersUrl }, sent.skipped);
+    return c.json<SuggestionsView | null>(found && notFollowed(found));
   });
 
   // The company leaves the follow list; what was found from it, and how it is read, stay in the jobs DB. The answer
@@ -1088,14 +1170,20 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.json<Followed>(views().find((v) => v.name === name)!);
   });
 
-  // Body: { url, done: true | false }. Marks one of the company's register-interest tasks (a form or a mailbox its careers
-  // site showed, as the company's `interest` lists it) done, or takes the mark back. The mark is kept.
+  // Body: { url, done: true | false } or { url, skipped: true | false }. Marks one of the company's register-interest
+  // tasks (a form or a mailbox its careers site showed, as the company's `interest` lists it) done or skipped, or takes
+  // the mark back. Both are kept: a skip by the task's link, so a new discovery of the same door stays skipped.
   app.post("/companies/:name/interest", async (c) => {
     const name = c.req.param("name");
-    const sent = await body(c) as { url?: unknown; done?: unknown } | null;
-    if (typeof sent?.url !== "string" || typeof sent.done !== "boolean") throw new Refused("bad_request", 'send { "url": "<the task\'s link>", "done": true | false }', 400);
-    if (!followed().some((f) => f.name === name)) throw new Refused("not_found", `${name} is not followed`, 404);
-    if (!markDoorDone(db(), name, sent.url, sent.done)) throw new Refused("not_found", `${name} has no such task`, 404);
+    const { url, done, skipped } = ((await body(c)) ?? {}) as { url?: unknown; done?: unknown; skipped?: unknown };
+    if (typeof url !== "string" || (typeof done === "boolean") === (typeof skipped === "boolean")) {
+      throw new Refused("bad_request", 'send { "url": "<the task\'s link>", "done": true | false } or { "url", "skipped": true | false }', 400);
+    }
+    const view = views().find((v) => v.name === name);
+    if (!view) throw new Refused("not_found", `${name} is not followed`, 404);
+    if (!view.interest.some((t) => t.url === url)) throw new Refused("not_found", `${name} has no such task`, 404);
+    if (typeof done === "boolean") markDoorDone(db(), name, url, done);
+    else if (typeof skipped === "boolean") skipInterest(ws.skipped, url, skipped);
     return c.json<Followed>(views().find((v) => v.name === name)!);
   });
 
@@ -1258,20 +1346,30 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.json<ModelList>({ installed: models !== null, models: models ?? [] });
   });
 
-  // Check for updates: fetches and compares, and changes nothing here. The update itself is the person's AI agent's.
+  // The looks for a newer version share profile/update_notice.json, so they wait for each other: one look is made, and a
+  // release is told only once.
+  let updateQueue: Promise<unknown> = Promise.resolve();
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+    const mine = updateQueue.then(work);
+    updateQueue = mine.catch(() => {});
+    return mine;
+  };
+
+  // Check for updates: looks now and compares as the toast does, and changes nothing of the app. The update itself is the
+  // person's AI agent's.
   app.post("/update/check", async (c) => {
-    const found = await deps.checkUpdate().catch((): UpdateCheck => ({ state: "unknown", why: "offline" }));
+    const found = await inTurn(() => checkForUpdate(ws.updateNotice, deps.updates)).catch((): UpdateCheck => ({ state: "unknown", why: "offline" }));
     return c.json<UpdateCheck>(found);
   });
 
-  // The newer release to tell the person about, once: one look a day at most, kept in profile/update_notice.json with the
-  // release it was told for. A look that fails shows nothing. Requests wait for each other, so one look is made and only
-  // the first is told.
-  let noticeQueue: Promise<unknown> = Promise.resolve();
+  // The newer release to tell the person about, once (one look a day at most, a look that fails shows nothing), and the
+  // newer release this copy has not installed, for Settings and its dot.
   app.get("/update/notice", async (c) => {
-    const mine = noticeQueue.then(() => updateNotice(ws.updateNotice, deps.updates));
-    noticeQueue = mine.catch(() => {});
-    return c.json<{ notice: UpdateNotice }>({ notice: await mine.catch(() => null) });
+    const answer = await inTurn(async (): Promise<UpdateNotice> => ({
+      notice: await updateNotice(ws.updateNotice, deps.updates),
+      known: await knownUpdate(ws.updateNotice, deps.updates),
+    })).catch((): UpdateNotice => ({ notice: null, known: null }));
+    return c.json<UpdateNotice>(answer);
   });
 
   app.get("/events", (c) =>

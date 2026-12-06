@@ -6,7 +6,6 @@
 // Each job is fetched the way its source can: a portal CLI's `detail` (ats-search by its `<vendor>:<board>:<job_id>`,
 // linkedin-search by its job number), else the posting's page through the blocked-page ladder. The text then passes
 // upstream's integrity gate (tools/posting_guard.py), which removes hidden content; what is stored is its cleaned text.
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -78,16 +77,25 @@ const REPO_ROOT = join(import.meta.dir, "..", "..");
 const PYTHON = process.platform === "win32" ? "python" : "python3";
 const ATS_ID = /^[a-z]+:[^:]+:[^:]+$/;
 
-// The integrity gate's cleaned text, or null when the input holds no posting text. Throws when the gate cannot run.
-export function guard(input: string, as: "text" | "html"): string | null {
+// The integrity gate's cleaned text, or null when the input holds no posting text. Throws when the gate cannot run. The
+// gate runs beside the rest of the server, never in its way: companies read side by side each open job pages, and a
+// gate that held the server while Python started would hold all of them.
+export async function guard(input: string, as: "text" | "html"): Promise<string | null> {
   const dir = mkdtempSync(join(tmpdir(), "ksa-guard-"));
   try {
     const out = join(dir, "posting.txt");
-    const proc = spawnSync(PYTHON, ["tools/posting_guard.py", `--${as}`, "--out", out], {
-      cwd: REPO_ROOT, input, encoding: "utf8", windowsHide: true, env: { ...process.env, PYTHONIOENCODING: "utf-8" },
-    });
-    if (proc.status === 1) return null;
-    if (proc.status !== 0 || !existsSync(out)) throw new Error(`posting_guard did not run: ${(proc.stderr || String(proc.error ?? proc.status)).slice(-300)}`);
+    let status: number;
+    let stderr: string;
+    try {
+      const proc = Bun.spawn([PYTHON, "tools/posting_guard.py", `--${as}`, "--out", out], {
+        cwd: REPO_ROOT, stdin: new TextEncoder().encode(input), stdout: "ignore", stderr: "pipe", windowsHide: true, env: { ...process.env, PYTHONIOENCODING: "utf-8" },
+      });
+      [stderr, status] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+    } catch (err) {
+      throw new Error(`posting_guard did not run: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (status === 1) return null;
+    if (status !== 0 || !existsSync(out)) throw new Error(`posting_guard did not run: ${(stderr || String(status)).slice(-300)}`);
     const text = readFileSync(out, "utf8").trim();
     return text || null;
   } finally {
@@ -146,11 +154,11 @@ export function linkedinText(d: Detail, description: string): string {
   return `${facts.join("\n")}\n\n${description}`;
 }
 
-export function fromDetail(stdout: string, now = new Date()): TextFetch {
+export async function fromDetail(stdout: string, now = new Date()): Promise<TextFetch> {
   const body = JSON.parse(stdout) as Detail;
   const raw = typeof body.description === "string" ? body.description.trim() : "";
   if (!raw) return { kind: "empty", error: "the posting lists no description" };
-  const text = guard(raw, "text");
+  const text = await guard(raw, "text");
   if (!text) return { kind: "empty", error: "posting_guard found no posting text" };
   // A description too short to be a posting is not made one by the facts above it.
   if (text.length < MIN_POSTING_CHARS) return { kind: "empty", error: "too short to be a posting" };
@@ -175,12 +183,12 @@ export function liveFetcher(root: string, ladder: ClimbOptions, run: Cli = cliRu
     if (linkedin || (job.portalId && ATS_ID.test(job.portalId))) {
       const skill = linkedin ? LINKEDIN : "ats-search";
       const { code, stdout, stderr } = await run(skill, ["detail", linkedin ? job.url : job.portalId!, "--format", "json"]);
-      return code === 0 ? fromDetail(stdout) : cliFailure(stderr, code);
+      return code === 0 ? await fromDetail(stdout) : cliFailure(stderr, code);
     }
     const page = await climb(job.url, ladder);
     switch (page.kind) {
       case "ok": {
-        const text = guard(mainContent(page.html), "html");
+        const text = await guard(mainContent(page.html), "html");
         const closesOn = pageClosesOn(page.html);
         return text ? { kind: "ok", text, via: "page", ...(closesOn && { facts: { closesOn } }) } : { kind: "empty", error: "posting_guard found no posting text" };
       }

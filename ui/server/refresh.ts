@@ -6,8 +6,24 @@ import {
   sourceRuns, startRun, syncVerdicts, upsertJob, type JobInput, type RunCounts, type SourceRun, type Store,
 } from "./db/index.ts";
 import { likelyDuplicates } from "./dedup.ts";
+import { slowError } from "./discover/failure.ts";
+import { BROWSERS_AT_ONCE } from "./fetch/ladder.ts";
 import type { ReadHow } from "./fetch/read.ts";
 import type { Preferences } from "./prefs.ts";
+
+// `work`'s answer, or `timeUp()`'s once `ms` have passed without one; `work` alone when there is no limit.
+async function within<T>(ms: number | undefined, work: Promise<T>, timeUp: () => T): Promise<T> {
+  if (ms === undefined) return work;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(timeUp()), ms);
+  });
+  try {
+    return await Promise.race([work, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 // How far back a source is asked to look.
 export interface Window {
@@ -31,7 +47,42 @@ export interface Source {
   // Looks for the source again after a run that needs attention. True when it
   // found a different way to read it, and the run is then tried once more.
   rediscover?(): Promise<boolean>;
+  // How long one read may take, its second look and second try included; no limit when left out. A read past it ends
+  // as "took too long" and stores nothing, and the check goes on without it.
+  readonly capMs?: number;
+  // The lane a followed company's read waits its turn in (refreshAll). A source without one starts at once.
+  readonly lane?: Lane;
 }
+
+// A check reads followed companies in two lanes, each a few at a time, and never more than PER_HOST at once from one
+// host. `light`: a job system's reader or a plain request, which costs the computer little, so several go at once.
+// `browser`: a page the hidden browser reads, which holds a browser's memory for up to a minute, so at most three.
+// `host` is the site the read asks, null when it asks none of its own (a company read on LinkedIn alone, which keeps
+// LinkedIn's own pace).
+export type Lane = { kind: "light" | "browser"; host: string | null };
+
+// Six readers at once: a reader is one ats-search process waiting on a job system's answer (8 to 11 s on the owner's
+// press), so 120 of them, the readers of 200 followed companies, take about 120 × 10 s / 6 = 200 s. The browser lane
+// reads as many companies as there may be hidden browsers open (ladder.ts).
+export const AT_ONCE: Record<Lane["kind"], number> = { light: 6, browser: BROWSERS_AT_ONCE };
+// Two at once from one host: Greenhouse serves every company's board from one host, and a site that sees more from one
+// computer may refuse it.
+export const PER_HOST = 2;
+
+// Writes one line as a step of a check starts and returns the function that writes its end, each with the time, so the
+// server's log shows where a check's minutes went. `said` is what the step did.
+export function step(name: string, log: (line: string) => void = console.log): (said?: string) => void {
+  const started = new Date();
+  log(`${started.toISOString()} ${name}: started`);
+  return (said) => {
+    const ended = new Date();
+    log(`${ended.toISOString()} ${name}: ended after ${((ended.getTime() - started.getTime()) / 1000).toFixed(1)}s${said ? `, ${said}` : ""}`);
+  };
+}
+
+// What a source's read came to, for its step's last line.
+export const reportLine = (r: RunReport): string =>
+  r.outcome === "error" ? `error: ${r.error}` : `${r.fetched} fetched, ${r.new} new`;
 
 export const DAY_OVERRIDES = [7, 14, 30] as const;
 export type DaysOverride = (typeof DAY_OVERRIDES)[number];
@@ -102,10 +153,13 @@ function storePostings(store: Store, postings: readonly JobInput[], fetched: num
   return { ...counts, likelyPairs: addLikelyPairs(store, pairs), silentMerges: silent };
 }
 
-async function fetchAndStore(store: Store, source: Source, window: Window, prefs: Preferences, onSearch?: () => void): Promise<Outcome> {
+// `late` says the source's time ran out while it read: what it found then is not stored, since its run is already
+// recorded as one that took too long.
+async function fetchAndStore(store: Store, source: Source, window: Window, prefs: Preferences, late: () => boolean, onSearch?: () => void): Promise<Outcome> {
   try {
     const result = await source.run(window, onSearch);
     if (result.kind === "error") return { outcome: "error", error: result.message, ...(result.how ? { how: result.how } : {}) };
+    if (late()) return { outcome: "error", error: "ended after its time ran out" };
     // One transaction: a posting that fails to store leaves no half-run behind.
     const stored = store.db.transaction(() => storePostings(store, result.postings, result.read ?? result.postings.length, prefs))();
     return { outcome: "ok", warnings: result.warnings ?? [], ...stored, ...(result.how ? { how: result.how } : {}) };
@@ -122,14 +176,79 @@ export async function refreshSource(
   const lastSuccess = earlier.findLast(isOk);
   const window = windowFor(lastSuccess ? new Date(lastSuccess.startedAt) : null, now, days);
   const runId = startRun(store, source.name);
-  let outcome = await fetchAndStore(store, source, window, prefs, onSearch);
-  let rediscovered = false;
-  // A broken source gets one more look before it is flagged: neither attempt
-  // stored anything, since an error or an empty run stores no postings.
-  if (source.rediscover && needsAttention([...earlier, { id: runId, source: source.name, startedAt: "", ...outcome }])) {
-    rediscovered = await source.rediscover().catch(() => false);
-    if (rediscovered) outcome = await fetchAndStore(store, source, window, prefs);
-  }
+  let late = false;
+  const read = async (): Promise<{ outcome: Outcome; rediscovered: boolean }> => {
+    let outcome = await fetchAndStore(store, source, window, prefs, () => late, onSearch);
+    let rediscovered = false;
+    // A broken source gets one more look before it is flagged: neither attempt
+    // stored anything, since an error or an empty run stores no postings.
+    if (!late && source.rediscover && needsAttention([...earlier, { id: runId, source: source.name, startedAt: "", ...outcome }])) {
+      rediscovered = await source.rediscover().catch(() => false);
+      if (rediscovered) outcome = await fetchAndStore(store, source, window, prefs, () => late);
+    }
+    return { outcome, rediscovered };
+  };
+  // Past its time the check stops waiting. The read itself is not stopped: a browser page or a CLI already open ends
+  // within its own time limit, and whatever it finds then is dropped (`late`).
+  const { outcome, rediscovered } = await within(source.capMs, read(), () => {
+    late = true;
+    return { outcome: { outcome: "error" as const, error: slowError(source.capMs!) }, rediscovered: false };
+  });
   finishRun(store, runId, outcome);
   return { source: source.name, window, needsAttention: needsAttention(sourceRuns(store, source.name)), rediscovered, ...outcome };
+}
+
+// What a check's runner hears of each source, by its index in the check.
+export type CheckProgress = {
+  onStart?(i: number): void;
+  onSearch?(i: number): void;
+  onDone?(i: number, report: RunReport): void;
+};
+
+// Runs a check's sources and returns their reports in the sources' order. The followed companies wait their turn in
+// their lane (Lane), each taking the first in list order whose host has room; the other sources (LinkedIn's sweep, the
+// portals) start at once beside them. What they share is safe side by side: each company opens its own browser sessions
+// (run.ts), LinkedIn's requests keep one pace across them (linkedin.ts paced), and the store's writes are synchronous,
+// each source's postings in one transaction.
+export async function refreshAll(
+  store: Store, sources: readonly Source[], prefs: Preferences,
+  { days, log, onStart, onSearch, onDone }: { days?: DaysOverride; log?: (line: string) => void } & CheckProgress = {},
+): Promise<RunReport[]> {
+  const reports: RunReport[] = [];
+  const read = async (i: number) => {
+    const source = sources[i]!;
+    onStart?.(i);
+    const ended = step(source.name, log);
+    const report = await refreshSource(store, source, prefs, { days, onSearch: () => onSearch?.(i) });
+    ended(reportLine(report));
+    reports[i] = report;
+    onDone?.(i, report);
+  };
+  const waiting = sources.flatMap((s, i) => (s.lane ? [i] : []));
+  const busy: Record<Lane["kind"], number> = { light: 0, browser: 0 };
+  const onHost = new Map<string, number>();
+  const room = ({ kind, host }: Lane) => busy[kind] < AT_ONCE[kind] && (host === null || (onHost.get(host) ?? 0) < PER_HOST);
+  const take = ({ kind, host }: Lane, by: 1 | -1) => {
+    busy[kind] += by;
+    if (host !== null) onHost.set(host, (onHost.get(host) ?? 0) + by);
+  };
+  const lanes = new Promise<void>((done, fail) => {
+    const next = () => {
+      if (waiting.length === 0 && busy.light + busy.browser === 0) return done();
+      for (let at = 0; at < waiting.length; ) {
+        const i = waiting[at]!;
+        const lane = sources[i]!.lane!;
+        if (!room(lane)) {
+          at++;
+          continue;
+        }
+        waiting.splice(at, 1);
+        take(lane, 1);
+        read(i).then(() => (take(lane, -1), next()), fail);
+      }
+    };
+    next();
+  });
+  await Promise.all([...sources.flatMap((s, i) => (s.lane ? [] : [read(i)])), lanes]);
+  return reports;
 }

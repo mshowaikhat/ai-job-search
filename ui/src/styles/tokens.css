@@ -18,6 +18,8 @@ html[data-theme="neutral"][data-mode="light"] {
   --primary: #000000;
   --on-primary: #ffffff;
   --accent: oklch(0.55 0.22 264.53);
+  /* The tint a row is lit with when a link brings the eye to it. */
+  --highlight: color-mix(in oklch, var(--accent) 12%, transparent);
   --accent-text: oklch(0.55 0.22 264.53);
   --danger: oklch(0.5 0.19 23.03);
   --fit-strong: oklch(0.58 0.15 150);
@@ -51,6 +53,8 @@ html[data-theme="neutral"][data-mode="dark"] {
   --primary: #ededed;
   --on-primary: #000000;
   --accent: oklch(0.68 0.17 258);
+  /* The tint a row is lit with when a link brings the eye to it. */
+  --highlight: color-mix(in oklch, var(--accent) 24%, transparent);
   --accent-text: oklch(0.68 0.17 258);
   --danger: oklch(0.72 0.18 23.91);
   --fit-strong: oklch(0.76 0.16 152);
@@ -84,6 +88,8 @@ html[data-theme="linen"][data-mode="light"] {
   --primary: #2e2e2e;
   --on-primary: #e6e4d7;
   --accent: #c8452a;
+  /* The tint a row is lit with when a link brings the eye to it. */
+  --highlight: color-mix(in oklch, var(--accent) 12%, transparent);
   --accent-text: #a3371c;
   --danger: #b3261e;
   --fit-strong: oklch(0.53 0.12 145);
@@ -117,6 +123,8 @@ html[data-theme="linen"][data-mode="dark"] {
   --primary: #d1cfc0;
   --on-primary: #262626;
   --accent: #f26a4b;
+  /* The tint a row is lit with when a link brings the eye to it. */
+  --highlight: color-mix(in oklch, var(--accent) 24%, transparent);
   --accent-text: #f26a4b;
   --danger: #f0776b;
   --fit-strong: oklch(0.75 0.12 146);
@@ -188,6 +196,7 @@ html {
   --dur-slide: 260ms;
   --dur-slow: 280ms;
   --dur-sweep: 1500ms;
+  --dur-highlight: 2400ms;
   --dur-bump: 900ms;
   --dur-spin: 900ms;
   --dur-pulse: 1600ms;
@@ -218,6 +227,16 @@ html[lang="ar"] {
     --text-head: calc(26px * var(--fs));
     --gap-section: 28px;
     --panel-pad: 32px;
+  }
+}
+
+/* A window too narrow for the list and the job side by side: the job shows alone, and its title steps down again so a
+   short title stays on one or two lines. */
+@media (width < 1000px) {
+  html {
+    --text-title: calc(32px * var(--fs));
+    --text-title-long: calc(26px * var(--fs));
+    --panel-pad: 24px;
   }
 }
 

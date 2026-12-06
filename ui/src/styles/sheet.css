@@ -205,6 +205,26 @@
     gap: 8px;
   }
 
+  /* The Updates row as "How" in the update notice opens it: lit with a soft accent tint that holds a moment, then fades
+     away, the way a chat app lights the message a link jumps to. No outline: an outline reads as a focused field. */
+  .sheet-row[data-flash] {
+    border-radius: var(--radius-control);
+    animation: row-flash var(--dur-highlight) var(--ease-hover);
+  }
+
+  @keyframes row-flash {
+    0%,
+    35% {
+      background-color: var(--highlight);
+      box-shadow: 0 0 0 10px var(--highlight);
+    }
+
+    100% {
+      background-color: transparent;
+      box-shadow: 0 0 0 10px transparent;
+    }
+  }
+
   .sheet-say {
     max-inline-size: 62ch;
     margin: 0;
@@ -276,6 +296,11 @@
 
   .sheet-skeleton .sheet-row {
     align-items: center;
+  }
+
+  /* A placeholder is never wider than the control it stands for. */
+  .sheet-skeleton .sheet-row > .skeleton {
+    max-inline-size: 100%;
   }
 
   .sheet-time {
@@ -587,6 +612,13 @@
   @media (prefers-reduced-motion: reduce) {
     .save-mark .spin {
       animation: none;
+    }
+
+    /* Held still for as long as it would have faded. */
+    .sheet-row[data-flash] {
+      animation: none;
+      background-color: var(--highlight);
+      box-shadow: 0 0 0 10px var(--highlight);
     }
   }
 }

@@ -273,7 +273,7 @@ test("a company with no job list, only a form, is listed with its task and the p
   const store = open(workspace(repo).db, repo);
   const views = followedViews(store, list.ok ? list.companies : [], { inbox: [], linkedinOn: false });
   store.db.close();
-  expect(views.find((v) => v.name === "NESR Sample")).toMatchObject({ health: { state: "interest" }, interest: [{ url, how: "form", done: false }] });
+  expect(views.find((v) => v.name === "NESR Sample")).toMatchObject({ health: { state: "interest" }, interest: [{ url, how: "form", state: "todo" }] });
   // A company the person named is accounted for in `interest` as it is in `follow`.
   const lost = parseAnswers({ companies: { ...answers.companies, interest: [] } });
   expect(lost).toEqual({ ok: false, errors: ["companies: NESR Sample was named but is neither followed nor reported in notFollowed with a reason"] });

@@ -2,6 +2,7 @@
 // A counted message lists its forms split by "|" (English: one|other).
 export const inbox = {
   "inbox.title": "Inbox",
+  "inbox.back": "Back to Inbox",
   "inbox.head.unread": "{n} unread|{n} unread",
   "inbox.head.allRead": "All read",
   "inbox.head.matches": "{n} match|{n} matches",

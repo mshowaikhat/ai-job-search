@@ -2,7 +2,6 @@
 // file as it is on disk, so fields they do not show (LinkedIn's places, beginner) stay as /setup wrote them, and the
 // result is checked by the same parser every reader uses before anything is written.
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, isDay, parsePreferences, scoringChoice, WORK_MODES, type BrowserWindow,
   type EmploymentType, type ExperienceLevel, type Preferences, type WorkMode,
@@ -211,51 +210,4 @@ export function applyChange(path: string, change: SettingsChange): Preferences {
   if (!parsed.ok) throw new BadChange(parsed.errors.join("\n"));
   writeFileSync(path, JSON.stringify(raw, null, 2) + "\n");
   return parsed.prefs;
-}
-
-// What "Check for updates" found, as one answer. It only fetches and compares: nothing is merged and no file changes,
-// because the person's own AI agent does the update (`privacy.py update`, and .claude/rules/privacy.md), and can keep
-// whatever they changed. `newer` says how far behind this copy is, the latest release tag and its title (the tag's own
-// words, or the newest change when the project has no tag), up to two things that changed, and whether this copy has
-// local changes to tracked files. `unknown` is a check that could not be made: no branch to compare with, or no answer
-// from the remote.
-export type UpdateCheck =
-  | { state: "current" }
-  | { state: "newer"; behind: number; tag: string | null; title: string; changes: string[]; localChanges: boolean }
-  | { state: "unknown"; why: "no_branch" | "offline" };
-
-// The folder the app's code is in, whichever folder holds the user's files.
-const APP_ROOT = join(import.meta.dir, "..", "..");
-const FETCH_SECONDS = 25;
-
-// "feat(inbox): set aside a student-only posting" as a person reads it: "Set aside a student-only posting".
-const plain = (subject: string) => subject.replace(/^\w+(?:\([^)]*\))?!?:\s*/, "").replace(/^./, (c) => c.toUpperCase());
-
-export async function checkForUpdate(root = APP_ROOT): Promise<UpdateCheck> {
-  const git = async (...args: string[]): Promise<{ ok: boolean; out: string }> => {
-    const proc = Bun.spawn(["git", ...args], {
-      cwd: root, stdout: "pipe", stderr: "pipe", windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-    });
-    const timer = setTimeout(() => proc.kill(), FETCH_SECONDS * 1000);
-    try {
-      const [out] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
-      return { ok: (await proc.exited) === 0, out: out.trim() };
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-  const follows = await git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}");
-  if (!follows.ok) return { state: "unknown", why: "no_branch" };
-  const [remote, ...branch] = follows.out.split("/");
-  const fetched = await git("fetch", "--quiet", "--tags", remote!, branch.join("/"));
-  if (!fetched.ok) return { state: "unknown", why: "offline" };
-  const behind = Number((await git("rev-list", "--count", "HEAD..FETCH_HEAD")).out);
-  if (!(behind > 0)) return { state: "current" };
-  const subjects = (await git("log", "--no-merges", "--format=%s", "-n", "2", "HEAD..FETCH_HEAD")).out.split(/\r?\n/).filter(Boolean).map(plain);
-  const tag = (await git("describe", "--tags", "--abbrev=0", "FETCH_HEAD")).out || null;
-  const named = tag ? (await git("tag", "-l", "--format=%(contents:subject)", tag)).out : "";
-  const newest = (await git("log", "-1", "--format=%s", "FETCH_HEAD")).out;
-  // Tracked files only: the profile files /setup filled in are marked for git to leave alone, so they never count.
-  const localChanges = (await git("status", "--porcelain", "--untracked-files=no")).out !== "";
-  return { state: "newer", behind, tag, title: plain(named || newest), changes: subjects, localChanges };
 }

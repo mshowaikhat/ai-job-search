@@ -181,7 +181,7 @@ export type Followed = { ok: true; company: Company; added: boolean } | { ok: fa
 const sameUrl = (a: string | null, b: string | null) => a !== null && b !== null && a.toLowerCase().replace(/\/+$/, "") === b.toLowerCase().replace(/\/+$/, "");
 
 // One company is followed when its board URL or any of its names matches.
-export function isFollowed(c: { name: string; aliases?: readonly string[]; careersUrl: string | null }, followed: readonly Company[]): boolean {
+export function isFollowed(c: { name: string; aliases?: readonly string[]; careersUrl: string | null }, followed: readonly Pick<Company, "name" | "aliases" | "careersUrl">[]): boolean {
   const mine = [c.name, ...(c.aliases ?? [])].map(nameKey);
   return followed.some(
     (f) => sameUrl(f.careersUrl, c.careersUrl) || [f.name, ...f.aliases].some((n) => mine.includes(nameKey(n))),

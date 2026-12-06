@@ -7,17 +7,19 @@ import { join } from "node:path";
 import { createApi, type ApiDeps, type CompanySuggestion } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import {
-  addProposals, finishRun, finishScoreRun, markDoorDone, markRulesSeen, markSeen, open, putStatus, saveScores, scoringQueue, setCompanySource, skip, startRun, startScoreRun,
-  updateRule, upsertJob, type JobInput, type NewScore, type SkipReason, type Store,
+  addProposals, finishRun, finishScoreRun, markDoorDone, markRulesSeen, markSeen, open, putStatus, saveScores, scoringQueue, setCompanySource, setHeldBack, skip, startRun, startScoreRun,
+  updateRule, upsertJob, type Hold, type JobInput, type NewScore, type SkipReason, type Store,
 } from "../server/db/index.ts";
 import { matches, type RuleMatch, type RuleState } from "../server/less.ts";
 import type { ScoringChoice } from "../server/scoring/runtimes.ts";
 import { tallyOf, type Lang } from "../server/scoring/score.ts";
 import type { Method } from "../server/discover/ats.ts";
 import { sourceName } from "../server/discover/company.ts";
+import type { Fit } from "../server/discover/describe.ts";
 import type { Door } from "../server/discover/doors.ts";
 import type { Discovery, TrailStep } from "../server/discover/discover.ts";
 import type { ReadHow } from "../server/fetch/read.ts";
+import { skipInterest, skipSuggestion } from "../server/skipped.ts";
 import { saveSuggestions } from "../server/suggestions.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import type { Source } from "../server/refresh.ts";
@@ -60,9 +62,14 @@ export type FixtureOptions = {
   // How discovery found each named company, and the pages it opened on the way (none when absent): a company with no
   // job list and a page that turned the app away reads as blocked.
   found?: Record<string, Method>;
+  // The companies the last full check held back (server/rotation.ts), and why; that check began just now.
+  held?: Record<string, Hold>;
   trails?: Record<string, TrailStep[]>;
-  // The doors discovery found on each named company's site (doors.ts); `done` marks a register-interest task done.
-  doors?: Record<string, (Door & { done?: boolean })[]>;
+  // The doors discovery found on each named company's site (doors.ts); `done` marks a register-interest task done, and
+  // `skipped` skips it (skipped.ts).
+  doors?: Record<string, (Door & { done?: boolean; skipped?: boolean })[]>;
+  // Suggested companies the made-up user skipped, by name (skipped.ts).
+  skippedSuggestions?: string[];
   // LinkedIn switched on in the preferences; off when absent.
   linkedin?: boolean;
   // A search for companies to follow that finished this many hours ago and found `suggestions`; never run when absent.
@@ -86,11 +93,12 @@ export type FixtureOptions = {
   scorer?: "hang" | "stops" | "signedOut" | ScriptedScores;
   // Settings saves that never answer, or fail (the Settings screen's saving and save-failed states).
   save?: "hang" | "fail";
-  // The check for updates: one that never answers, one that cannot reach the remote, one that finds a newer version (with
-  // or without local changes to tracked files). Absent is a copy that is up to date.
+  // The check for updates: one that never answers, one that cannot reach the releases page, one that finds a newer version
+  // (with or without local changes to tracked files). Absent is a copy that no release is known for.
   update?: "hang" | "fail" | "newer" | "newerClean";
-  // A newer release of the app is out, so the bar says so (update_notice.ts). Absent is a copy with nothing newer.
-  notice?: boolean;
+  // A newer release of the app is out, so the bar says so (update_notice.ts); "told" is one the toast already said, which
+  // Settings and the dot on it still show. Absent is a copy with nothing newer.
+  notice?: boolean | "told";
   // The language the user scored in: scoring writes the summary, reasons and gaps in it, as a real run does.
   lang?: Lang;
   // Rows of job_search_tracker.csv, dated relative to today so a 30-day-quiet row stays quiet; none when absent.
@@ -100,6 +108,9 @@ export type FixtureOptions = {
   rules?: FixtureRule[];
   // A proposer that never answers (proposing in progress) or answers with something that is not rules.
   proposer?: "hang" | "fail";
+  // What the AI makes of text typed to follow: a description with FIXTURE_FITS for an answer, or an AI that never
+  // answers. Absent, every text names one company.
+  describer?: "choices" | "hang";
   // What Translate gets: a made-up translation per language (never a model), or an AI that never answers or fails.
   translator?: Partial<Record<Lang, string>> | "hang" | "fail";
   // Scheduled checks paused until this many days from today; not paused when absent.
@@ -247,7 +258,7 @@ function backdate(store: Store, id: number, hoursAgo: number) {
 }
 
 export function fixtureWorkspace({
-  jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, trails = {}, doors = {}, linkedin, suggestions = FIXTURE_SUGGESTIONS, suggestedHoursAgo, inbox = [], costUsd, scoring,
+  jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, held = {}, trails = {}, doors = {}, skippedSuggestions = [], linkedin, suggestions = FIXTURE_SUGGESTIONS, suggestedHoursAgo, inbox = [], costUsd, scoring,
   lang = "en", tracker, skips = [], rules = [], pausedForDays, setup, prefs: more = {},
 }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
   const repo = mkdtempSync(join(tmpdir(), "ksa-fixture-"));
@@ -271,6 +282,8 @@ export function fixtureWorkspace({
     const at = new Date(Date.now() - suggestedHoursAgo * HOUR_MS).toISOString();
     saveSuggestions(ws.suggestions, { foundAt: at, suggestions: suggestions.map((s) => ({ ...s, checkedAt: at })) });
   }
+  for (const name of skippedSuggestions) skipSuggestion(ws.skipped, { name, careersUrl: suggestions.find((s) => s.name === name)?.careersUrl ?? null }, true);
+  for (const d of Object.values(doors).flat()) if (d.skipped) skipInterest(ws.skipped, d.url, true);
   const store = open(ws.db, repo);
   // One transaction for the whole fill: the file is written once, not once per row.
   store.db.transaction(() => {
@@ -300,6 +313,7 @@ export function fixtureWorkspace({
     addInbox(store, inbox, lang, costUsd);
     addRules(store, skips, rules, lang);
   })();
+  setHeldBack(store, Object.entries(held).map(([company, why]) => ({ source: sourceName(company), why })), new Date().toISOString());
   store.db.close();
   return { ws, cleanup: () => rmSync(repo, { recursive: true, force: true }) };
 }
@@ -307,6 +321,14 @@ export function fixtureWorkspace({
 const slug = (name: string) => name.toLowerCase().replace(/\s+/g, "-");
 
 // Discovery that finds a Greenhouse board for any name and a job list at any link.
+// What a made-up AI names for "fintech companies": one company already followed, and three that are not.
+export const FIXTURE_FITS: readonly Fit[] = [
+  { name: "Riyadh Digital Payments", site: "riyadh-payments.example", why: "Runs card and wallet payments for shops across the Kingdom." },
+  { name: "Sample Pay", site: "samplepay.example", why: "A buy now, pay later app licensed by the Saudi Central Bank." },
+  { name: "Example Lending", site: "examplelending.example", why: "Lends to small businesses online from its office in Riyadh." },
+  { name: "Gulf Example Wallet", site: null, why: "A digital wallet for paying bills and sending money at home." },
+];
+
 export const fakeDiscover: ApiDeps["discover"] = async (start): Promise<Discovery> =>
   "url" in start
     ? { method: { kind: "list", url: start.url, vendor: null }, trail: [{ url: start.url, depth: 0, result: "ok", jobLinks: 3 }] }
@@ -387,6 +409,8 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
       return text;
     };
   }
+  if (options.describer === "choices") deps.describe = async () => ({ kind: "many", companies: FIXTURE_FITS.map((c) => ({ ...c })) });
+  else if (options.describer === "hang") deps.describe = () => new Promise((_, reject) => hangs.add(() => reject(new Error("stopped"))));
   if (options.proposer === "fail") deps.propose = async () => Promise.reject(new Error("the answer is not JSON: fixture"));
   if (options.task === "absent") deps.taskState = async () => ({ installed: false, nextRun: null, otherCopies: [] });
   if (options.task === "failing") deps.reschedule = async () => Promise.reject(new Error("Register-ScheduledTask: Access is denied."));
@@ -394,12 +418,13 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
   const api = createApi(fixture.ws, deps);
   const app = createApp({ api: api.routes, distDir: options.dist });
   const hung = new Set<() => void>();
-  if (options.update === "hang") deps.checkUpdate = () => new Promise((resolve) => hangs.add(() => resolve({ state: "current" })));
-  else if (options.update === "fail") deps.checkUpdate = async () => ({ state: "unknown", why: "offline" });
-  else if (options.update === "newer" || options.update === "newerClean") {
-    deps.checkUpdate = async () => ({ ...UPDATE_NEWER, changes: [...UPDATE_NEWER.changes], localChanges: options.update === "newer" });
-  }
-  if (options.notice) deps.updates = { latest: async () => NOTICE_RELEASE, current: async () => NOTICE_HAVE };
+  // The day's look already found nothing, so the app opens quiet and only "Check for updates" finds what `update` says.
+  if (options.update) writeFileSync(fixture.ws.updateNotice, JSON.stringify({ checkedAt: new Date().toISOString(), latest: null, told: null }));
+  if (options.update === "hang") deps.updates = { ...NEWER_OUT, latest: () => new Promise((resolve) => hangs.add(() => resolve(null))) };
+  else if (options.update === "fail") deps.updates = { ...NEWER_OUT, latest: async () => null };
+  else if (options.update === "newer" || options.update === "newerClean") deps.updates = { ...NEWER_OUT, localChanges: async () => options.update === "newer" };
+  if (options.notice) deps.updates = NEWER_OUT;
+  if (options.notice === "told") writeFileSync(fixture.ws.updateNotice, JSON.stringify({ checkedAt: new Date().toISOString(), latest: NEWER_RELEASE, told: NEWER_RELEASE.tag }));
   const fetch = (req: Request) => {
     const url = new URL(req.url);
     if (options.save && req.method === "PUT" && url.pathname === "/api/settings") {
@@ -449,11 +474,14 @@ export const FIXTURE_MODELS = {
   claude: parseClaudeHelp(readFileSync(join(MODEL_FIXTURES, "claude-help.txt"), "utf8")),
   opencode: parseOpencodeModels(readFileSync(join(MODEL_FIXTURES, "opencode-models-verbose.txt"), "utf8")),
 };
-// A newer release than this copy has, as the bar's line reports it.
-const NOTICE_RELEASE = { tag: "saudi-v1.2.0", title: "AI Job Search, Saudi edition 1.2" };
-const NOTICE_HAVE = "saudi-v1.1.2";
-// A newer version, as the check for updates reports it.
-const UPDATE_NEWER = { state: "newer", behind: 7, tag: "v1.1", title: "Fewer wrong matches, clearer reasons", changes: ["Say why a job was set aside", "Hold student-only postings below Good"] } as const;
+// A newer release than this copy has, seven changes ahead of it, with no local changes.
+const NEWER_RELEASE = { tag: "saudi-v1.2.0", title: "AI Job Search, Saudi edition 1.2" };
+const NEWER_OUT: ApiDeps["updates"] = {
+  latest: async () => NEWER_RELEASE,
+  current: async () => "saudi-v1.1.2",
+  distance: async () => ({ behind: 7, changes: ["Say why a job was set aside", "Hold student-only postings below Good"] }),
+  localChanges: async () => false,
+};
 
 export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], suggestions = FIXTURE_SUGGESTIONS): ApiDeps {
   return {
@@ -474,15 +502,17 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     translate: async () => {
       throw new Error("no translation in fixtures");
     },
+    // Never a model: every text names the one company it says.
+    describe: async (query) => ({ kind: "one", company: { name: query, site: null, why: "" } }),
+    // Never a model: every door the rules left open stays out.
+    judgeDoors: async () => ({}),
     // Never Task Scheduler.
     reschedule: async () => {},
     // Never a CLI: the lists the fixture CLIs print, Claude Code's aliases and OpenCode's models with its free ones.
     models: async (runtime) => (runtime === "claude" ? FIXTURE_MODELS.claude : FIXTURE_MODELS.opencode),
     installed: () => ({ claude: true, opencode: true }),
-    // Never a git remote: the folder is already current.
-    checkUpdate: async () => ({ state: "current" }),
     // Never GitHub or a git folder: no release is out.
-    updates: { latest: async () => null, current: async () => null },
+    updates: { latest: async () => null, current: async () => null, distance: async () => null, localChanges: async () => false },
     // Never a site: every posting text fetch fails, and the job keeps waiting for the next try.
     texts: () => async () => ({ kind: "failed", error: "no posting texts in fixtures" }),
   };
