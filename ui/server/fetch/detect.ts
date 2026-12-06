@@ -130,7 +130,7 @@ const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 // pages, filters and "why work here" pages have the word but no id, so they drop out.
 // A jobs host may keep the word out of the path (jobs.ashbyhq.com/<company>/<uuid>,
 // jobs.lever.co/<company>/<uuid>): there the host names the job and the path carries a full id.
-function jobUrl(href: string, baseUrl: string): string | null {
+export function jobUrl(href: string, baseUrl: string): string | null {
   let u: URL;
   try {
     u = new URL(href.replace(/&amp;/g, "&"), baseUrl);

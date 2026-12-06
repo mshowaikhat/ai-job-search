@@ -110,7 +110,7 @@ describe("a page that only takes a profile", () => {
   test("an address written for Cloudflare's protection is read", () => {
     // careers@acme.sa, xor 0x41
     const hex = "41" + [..."careers@acme.sa"].map((c) => (c.charCodeAt(0) ^ 0x41).toString(16).padStart(2, "0")).join("");
-    expect(interestOf(`<a class="__cf_email__" data-cfemail="${hex}">[email protected]</a>`, "https://acme.sa/")?.url).toBe("mailto:careers@acme.sa");
+    expect(interestOf(`<p>Send your CV to <a class="__cf_email__" data-cfemail="${hex}">[email protected]</a></p>`, "https://acme.sa/")?.url).toBe("mailto:careers@acme.sa");
   });
 
   test("the Arabic invitation to register interest turns a plain form into one", () => {
