@@ -34,6 +34,8 @@ function lookup(answer: { latest: Release | null | "throws"; current: string | n
       calls.current++;
       return answer.current;
     },
+    distance: async () => null,
+    localChanges: async () => false,
   };
   return { made, calls };
 }
@@ -196,12 +198,12 @@ function setup(deps: Partial<ApiDeps> = {}) {
   return { ws, call };
 }
 
-test("the notice route tells a newer release once, looks once, and keeps its answer under profile/", async () => {
+test("the notice route tells a newer release once and keeps knowing it, looks once, and keeps its answer under profile/", async () => {
   const { made, calls } = lookup({ latest: NEWER, current: HAVE });
   const { ws, call } = setup({ updates: made });
-  expect(await call("/update/notice")).toEqual({ status: 200, body: { notice: NEWER } });
-  expect((await call("/update/notice")).body).toEqual({ notice: null });
-  expect((await call("/update/notice")).body).toEqual({ notice: null });
+  expect(await call("/update/notice")).toEqual({ status: 200, body: { notice: NEWER, known: NEWER } });
+  expect((await call("/update/notice")).body).toEqual({ notice: null, known: NEWER });
+  expect((await call("/update/notice")).body).toEqual({ notice: null, known: NEWER });
   expect(calls.latest).toBe(1);
   expect(ws.updateNotice.replaceAll("\\", "/")).toMatch(/\/profile\/update_notice\.json$/);
   expect(JSON.parse(readFileSync(ws.updateNotice, "utf8")).told).toBe(NEWER.tag);
@@ -216,10 +218,11 @@ test("two asks at once share one look and only one is told", async () => {
 });
 
 test("the notice route says nothing for a copy with nothing newer, and for a lookup that fails", async () => {
-  expect((await setup({ updates: lookup({ latest: { tag: HAVE, title: "same" }, current: HAVE }).made }).call("/update/notice")).body).toEqual({ notice: null });
-  expect((await setup({ updates: lookup({ latest: "throws", current: HAVE }).made }).call("/update/notice")).body).toEqual({ notice: null });
+  const nothing = { notice: null, known: null };
+  expect((await setup({ updates: lookup({ latest: { tag: HAVE, title: "same" }, current: HAVE }).made }).call("/update/notice")).body).toEqual(nothing);
+  expect((await setup({ updates: lookup({ latest: "throws", current: HAVE }).made }).call("/update/notice")).body).toEqual(nothing);
   // The fakes every other test runs on look at nothing.
-  expect((await setup().call("/update/notice")).body).toEqual({ notice: null });
+  expect((await setup().call("/update/notice")).body).toEqual(nothing);
 });
 
 test("there is no route to hide the notice: the toast is told once and that is all", async () => {

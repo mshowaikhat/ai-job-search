@@ -86,11 +86,12 @@ export type FixtureOptions = {
   scorer?: "hang" | "stops" | "signedOut" | ScriptedScores;
   // Settings saves that never answer, or fail (the Settings screen's saving and save-failed states).
   save?: "hang" | "fail";
-  // The check for updates: one that never answers, one that cannot reach the remote, one that finds a newer version (with
-  // or without local changes to tracked files). Absent is a copy that is up to date.
+  // The check for updates: one that never answers, one that cannot reach the releases page, one that finds a newer version
+  // (with or without local changes to tracked files). Absent is a copy that no release is known for.
   update?: "hang" | "fail" | "newer" | "newerClean";
-  // A newer release of the app is out, so the bar says so (update_notice.ts). Absent is a copy with nothing newer.
-  notice?: boolean;
+  // A newer release of the app is out, so the bar says so (update_notice.ts); "told" is one the toast already said, which
+  // Settings and the dot on it still show. Absent is a copy with nothing newer.
+  notice?: boolean | "told";
   // The language the user scored in: scoring writes the summary, reasons and gaps in it, as a real run does.
   lang?: Lang;
   // Rows of job_search_tracker.csv, dated relative to today so a 30-day-quiet row stays quiet; none when absent.
@@ -394,12 +395,13 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
   const api = createApi(fixture.ws, deps);
   const app = createApp({ api: api.routes, distDir: options.dist });
   const hung = new Set<() => void>();
-  if (options.update === "hang") deps.checkUpdate = () => new Promise((resolve) => hangs.add(() => resolve({ state: "current" })));
-  else if (options.update === "fail") deps.checkUpdate = async () => ({ state: "unknown", why: "offline" });
-  else if (options.update === "newer" || options.update === "newerClean") {
-    deps.checkUpdate = async () => ({ ...UPDATE_NEWER, changes: [...UPDATE_NEWER.changes], localChanges: options.update === "newer" });
-  }
-  if (options.notice) deps.updates = { latest: async () => NOTICE_RELEASE, current: async () => NOTICE_HAVE };
+  // The day's look already found nothing, so the app opens quiet and only "Check for updates" finds what `update` says.
+  if (options.update) writeFileSync(fixture.ws.updateNotice, JSON.stringify({ checkedAt: new Date().toISOString(), latest: null, told: null }));
+  if (options.update === "hang") deps.updates = { ...NEWER_OUT, latest: () => new Promise((resolve) => hangs.add(() => resolve(null))) };
+  else if (options.update === "fail") deps.updates = { ...NEWER_OUT, latest: async () => null };
+  else if (options.update === "newer" || options.update === "newerClean") deps.updates = { ...NEWER_OUT, localChanges: async () => options.update === "newer" };
+  if (options.notice) deps.updates = NEWER_OUT;
+  if (options.notice === "told") writeFileSync(fixture.ws.updateNotice, JSON.stringify({ checkedAt: new Date().toISOString(), latest: NEWER_RELEASE, told: NEWER_RELEASE.tag }));
   const fetch = (req: Request) => {
     const url = new URL(req.url);
     if (options.save && req.method === "PUT" && url.pathname === "/api/settings") {
@@ -449,11 +451,14 @@ export const FIXTURE_MODELS = {
   claude: parseClaudeHelp(readFileSync(join(MODEL_FIXTURES, "claude-help.txt"), "utf8")),
   opencode: parseOpencodeModels(readFileSync(join(MODEL_FIXTURES, "opencode-models-verbose.txt"), "utf8")),
 };
-// A newer release than this copy has, as the bar's line reports it.
-const NOTICE_RELEASE = { tag: "saudi-v1.2.0", title: "AI Job Search, Saudi edition 1.2" };
-const NOTICE_HAVE = "saudi-v1.1.2";
-// A newer version, as the check for updates reports it.
-const UPDATE_NEWER = { state: "newer", behind: 7, tag: "v1.1", title: "Fewer wrong matches, clearer reasons", changes: ["Say why a job was set aside", "Hold student-only postings below Good"] } as const;
+// A newer release than this copy has, seven changes ahead of it, with no local changes.
+const NEWER_RELEASE = { tag: "saudi-v1.2.0", title: "AI Job Search, Saudi edition 1.2" };
+const NEWER_OUT: ApiDeps["updates"] = {
+  latest: async () => NEWER_RELEASE,
+  current: async () => "saudi-v1.1.2",
+  distance: async () => ({ behind: 7, changes: ["Say why a job was set aside", "Hold student-only postings below Good"] }),
+  localChanges: async () => false,
+};
 
 export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], suggestions = FIXTURE_SUGGESTIONS): ApiDeps {
   return {
@@ -479,10 +484,8 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     // Never a CLI: the lists the fixture CLIs print, Claude Code's aliases and OpenCode's models with its free ones.
     models: async (runtime) => (runtime === "claude" ? FIXTURE_MODELS.claude : FIXTURE_MODELS.opencode),
     installed: () => ({ claude: true, opencode: true }),
-    // Never a git remote: the folder is already current.
-    checkUpdate: async () => ({ state: "current" }),
     // Never GitHub or a git folder: no release is out.
-    updates: { latest: async () => null, current: async () => null },
+    updates: { latest: async () => null, current: async () => null, distance: async () => null, localChanges: async () => false },
     // Never a site: every posting text fetch fails, and the job keeps waiting for the next try.
     texts: () => async () => ({ kind: "failed", error: "no posting texts in fixtures" }),
   };

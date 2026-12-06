@@ -12,6 +12,7 @@ export const shell = {
   "nav.unread": "{n} unread job|{n} unread jobs",
   "nav.saved": "{n} saved job|{n} saved jobs",
   "nav.learned": "{n} new suggestion|{n} new suggestions",
+  "nav.update": "A newer version is out",
 
   "mode.toDark": "Switch to dark",
   "mode.toLight": "Switch to light",

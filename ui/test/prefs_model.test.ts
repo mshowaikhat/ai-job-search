@@ -8,7 +8,7 @@ import { counted, message, type Vars } from "../src/lib/i18n.tsx";
 import { withWaiting } from "../src/lib/settings.ts";
 import type { MessageKey } from "../src/messages/index.ts";
 import { before, movedWords, optionKey, ruleWords, shown, toggled, whatWords } from "../src/prefs/model.ts";
-import { costWords, firstPauseEnd, pauseEnd, PAUSES, perCheckOf, scheduleChoice, timeChoices, updateLines, withSchedule } from "../src/settings/model.ts";
+import { costWords, firstPauseEnd, pauseEnd, PAUSES, perCheckOf, scheduleChoice, timeChoices, withSchedule } from "../src/settings/model.ts";
 
 const words = (lang: Lang) => ({
   lang,
@@ -143,17 +143,5 @@ describe("the cost line", () => {
   test("says only the total when no job was scored, and that nothing was reported when there is no cost", () => {
     expect(costWords({ days: 7, usd: 0.1, scored: 0 })).toEqual({ key: "settings.auto.costTotal", vars: { total: "$0.10", days: 7 } });
     expect(costWords(null)).toEqual({ key: "settings.auto.costNone" });
-  });
-});
-
-describe("a newer version", () => {
-  const found = { state: "newer", behind: 3, tag: null, title: "Hold student-only postings", changes: ["Hold student-only postings", "Say why a job was set aside", "A third"], localChanges: false } as const;
-
-  test("is named by its release tag and title when it has one", () => {
-    expect(updateLines({ ...found, changes: [...found.changes], tag: "v1.1" })).toEqual(["v1.1 Hold student-only postings"]);
-  });
-
-  test("is told by what changed, two lines at most, when the project has no release", () => {
-    expect(updateLines({ ...found, changes: [...found.changes] })).toEqual(["Hold student-only postings", "Say why a job was set aside"]);
   });
 });

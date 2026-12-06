@@ -37,7 +37,7 @@ import { linkedinFor } from "./source_choice.ts";
 import { rankedEntries } from "./scoring/shared.ts";
 import { taskRunner, type AnyTask } from "./tasks.ts";
 import { markerPath, saveLanguage, setupState, type SetupState } from "./setup_marker.ts";
-import { applyChange, BadChange, checkForUpdate, parseChange, settingsView, type SettingsView, type UpdateCheck } from "./settings.ts";
+import { applyChange, BadChange, parseChange, settingsView, type SettingsView } from "./settings.ts";
 import { listModelsLive, type ModelOption } from "../scripts/models.ts";
 import { autoScoring, LANGS, takeRanked, type FailReason, type JobState, type Lang, type ScoringProblem } from "./scoring/score.ts";
 import { worthSuggesting } from "./suggest.ts";
@@ -45,7 +45,7 @@ import { loadSuggestions, saveSuggestions, type CompanySuggestion, type Suggesti
 import { BadTracker, TRACKER_STATUSES, type Application, type TrackerStatus } from "./tracker.ts";
 import { trackedDetail, trackedList, trackerActions, TrackRefused, type RowRef, type TrackChange, type Tracked, type TrackedDetail, type TrackerNote } from "./tracked.ts";
 import { liveTranslator, translatePosting, type TranslateOutcome, type Translator } from "./translate.ts";
-import { liveLookup, updateNotice, type Lookup, type UpdateNotice } from "./update_notice.ts";
+import { checkForUpdate, knownUpdate, liveLookup, updateNotice, type Lookup, type Release, type UpdateCheck, type UpdateNotice } from "./update_notice.ts";
 import { watchWorkspace, type Changed } from "./watch.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -139,7 +139,7 @@ export type ScheduleState = {
   installed: boolean | null; nextRun: string | null; checkedAt: string | null; saving: boolean; error: string | null; otherCopies: string[];
 };
 
-export type { Effect, JobOptions, ModelOption, PreferencesView, SettingsView, UpdateCheck, UpdateNotice };
+export type { Effect, JobOptions, ModelOption, PreferencesView, Release, SettingsView, UpdateCheck, UpdateNotice };
 // What a save answers: the settings now in effect and, when it changed what jobs the user wants, what that did to the
 // jobs listed now.
 export type SettingsSaved = SettingsView & { effect: Effect | null };
@@ -231,11 +231,9 @@ export interface ApiDeps {
   models(runtime: Runtime): Promise<ModelOption[] | null>;
   // Which scoring runtimes this computer has.
   installed(): Record<Runtime, boolean>;
-  // Whether a newer version of the app is out, by fetching and comparing only (settings.ts checkForUpdate). A fake in tests,
-  // which must never reach a git remote.
-  checkUpdate(): Promise<UpdateCheck>;
-  // The two facts behind the toast "A newer version is ready": the newest public release and the newest one this copy has.
-  // Fakes in tests, which must never reach GitHub or a git folder.
+  // What the toast, the Updates row and its "Check for updates" rest on: the newest public release, the newest one this
+  // copy has, how far behind it is and whether it has local changes. Fakes in tests, which must never reach GitHub or a
+  // git folder.
   updates: Lookup;
   // The AI scoring run after a refresh; a fake in tests, which must never pay for one.
   score: typeof score;
@@ -290,7 +288,6 @@ export const liveDeps: ApiDeps = {
   },
   models: listModelsLive,
   installed: () => Object.fromEntries(RUNTIMES.map((r) => [r, isInstalled(r)])) as Record<Runtime, boolean>,
-  checkUpdate: () => checkForUpdate(),
   updates: liveLookup(join(UI_DIR, "..")),
   score,
   propose: liveProposer(),
@@ -1258,20 +1255,30 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.json<ModelList>({ installed: models !== null, models: models ?? [] });
   });
 
-  // Check for updates: fetches and compares, and changes nothing here. The update itself is the person's AI agent's.
+  // The looks for a newer version share profile/update_notice.json, so they wait for each other: one look is made, and a
+  // release is told only once.
+  let updateQueue: Promise<unknown> = Promise.resolve();
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+    const mine = updateQueue.then(work);
+    updateQueue = mine.catch(() => {});
+    return mine;
+  };
+
+  // Check for updates: looks now and compares as the toast does, and changes nothing of the app. The update itself is the
+  // person's AI agent's.
   app.post("/update/check", async (c) => {
-    const found = await deps.checkUpdate().catch((): UpdateCheck => ({ state: "unknown", why: "offline" }));
+    const found = await inTurn(() => checkForUpdate(ws.updateNotice, deps.updates)).catch((): UpdateCheck => ({ state: "unknown", why: "offline" }));
     return c.json<UpdateCheck>(found);
   });
 
-  // The newer release to tell the person about, once: one look a day at most, kept in profile/update_notice.json with the
-  // release it was told for. A look that fails shows nothing. Requests wait for each other, so one look is made and only
-  // the first is told.
-  let noticeQueue: Promise<unknown> = Promise.resolve();
+  // The newer release to tell the person about, once (one look a day at most, a look that fails shows nothing), and the
+  // newer release this copy has not installed, for Settings and its dot.
   app.get("/update/notice", async (c) => {
-    const mine = noticeQueue.then(() => updateNotice(ws.updateNotice, deps.updates));
-    noticeQueue = mine.catch(() => {});
-    return c.json<{ notice: UpdateNotice }>({ notice: await mine.catch(() => null) });
+    const answer = await inTurn(async (): Promise<UpdateNotice> => ({
+      notice: await updateNotice(ws.updateNotice, deps.updates),
+      known: await knownUpdate(ws.updateNotice, deps.updates),
+    })).catch((): UpdateNotice => ({ notice: null, known: null }));
+    return c.json<UpdateNotice>(answer);
   });
 
   app.get("/events", (c) =>

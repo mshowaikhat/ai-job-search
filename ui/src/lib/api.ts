@@ -260,12 +260,13 @@ export function checkUpdate(): Promise<UpdateCheck> {
   return post<UpdateCheck>("/update/check");
 }
 
-// The newer release to tell the person about once, or null. The server looks at most once a day, keeps the answer, and
-// answers with a release only the first time it is asked after the release is found.
+// The newer release to tell the person about once (`notice`), and the newer release this copy has not installed (`known`).
+// The server looks at most once a day, keeps the answer, and gives `notice` only the first time it is asked after the
+// release is found.
 export const UPDATE_NOTICE_KEY = ["update-notice"] as const;
 
-export async function getUpdateNotice(): Promise<UpdateNotice> {
-  return (await call<{ notice: UpdateNotice }>("/update/notice")).notice;
+export function getUpdateNotice(): Promise<UpdateNotice> {
+  return call<UpdateNotice>("/update/notice");
 }
 
 export const RULES_KEY = ["rules"] as const;
