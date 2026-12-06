@@ -10,7 +10,7 @@ import { aggregatorOf } from "./aggregators.ts";
 import { countReader, isAtsHost, isVendorMarketing, listPage, matchPage, matchUrl, nameFromLink, statedWebsite, type Method, type ReaderCount, type SourceMethod } from "./ats.ts";
 import { boardVerdict, longerSite, nameVerdict, pageNames, relatedSite, sawLine, type NameVerdict } from "./name.ts";
 import { BLOCK_ERROR, needsVisibleError, NO_LIST_ERROR, WRONG_SITE_ERROR } from "./failure.ts";
-import { findDoors, isInterest, type Door, type Program, type SeenPage } from "./doors.ts";
+import { findDoors, isInterest, type Door, type FindDoors, type Program, type SeenPage } from "./doors.ts";
 import { LinkedInLinks } from "./linkedin_page.ts";
 
 // One page or link discovery looked at. `matched`: a link recognised as an ATS
@@ -331,21 +331,23 @@ async function crawl(seed: string, opts: DiscoverOptions, name?: string): Promis
   return linkedin ? { ...d, linkedin } : d;
 }
 
+// The doors the pages the search read show, with the door links on the company's own sites and known job systems opened
+// through `open`.
+export function siteDoors(pages: readonly SeenPage[], method: Method, open: FindDoors["open"], skip?: (program: Program) => boolean): Promise<Door[]> {
+  const sites = new Set(pages.map((p) => siteOf(new URL(p.finalUrl).hostname)));
+  return findDoors({ pages, method, skip, open, allowed: (u) => sites.has(siteOf(u.hostname)) || isAtsHost(u.hostname) });
+}
+
 // The search for a job list, then the doors the pages it read show (doors.ts): a list found nowhere else may be behind
 // an internship door, and a site with no list at all may only take a profile.
 async function crawlDoors(seed: string, opts: DiscoverOptions, onLinkedIn: LinkedInLinks): Promise<Discovery> {
   const pages: SeenPage[] = [];
   const found = await crawlJobs(seed, opts, pages, onLinkedIn);
   if (pages.length === 0) return found;
-  const sites = new Set(pages.map((p) => siteOf(new URL(p.finalUrl).hostname)));
-  const doors = await findDoors({
-    pages, method: found.method, skip: opts.skip,
-    allowed: (u) => sites.has(siteOf(u.hostname)) || isAtsHost(u.hostname),
-    open: async (url) => {
-      const out = await render(url, opts, () => true);
-      return out.kind === "ok" ? { finalUrl: out.finalUrl || url, html: out.html } : null;
-    },
-  });
+  const doors = await siteDoors(pages, found.method, async (url) => {
+    const out = await render(url, opts, () => true);
+    return out.kind === "ok" ? { finalUrl: out.finalUrl || url, html: out.html } : null;
+  }, opts.skip);
   // A list behind a door of the company's jobs stands in for the main list when the search found none.
   const list = found.method.kind === "none" ? doors.find((d) => d.how === "list" && d.program === "jobs") : undefined;
   const method: Method = list ? (matchUrl(list.url) ?? { kind: "list", url: list.url, vendor: null }) : found.method;
