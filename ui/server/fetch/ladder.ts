@@ -51,7 +51,7 @@ export type RungContext = {
   robotsOverride?: RobotsOverride;
 };
 
-export type ClimbOptions = { runner: Runner; robotsOverride?: RobotsOverride } & (
+export type ClimbOptions = { runner: Runner; robotsOverride?: RobotsOverride; sessionPrefix?: string } & (
   | { maxRung: "plain" | "headless"; profileDir?: string }
   | { maxRung: "visible"; profileDir: string }
 );
@@ -251,6 +251,7 @@ export async function climb(url: string, opts: ClimbOptions): Promise<Outcome> {
   const ctx: RungContext = {
     runner: opts.runner,
     profileDir: opts.profileDir,
+    sessionPrefix: opts.sessionPrefix,
     robots: robotsOnce(url, opts.runner),
     robotsOverride: opts.robotsOverride,
   };

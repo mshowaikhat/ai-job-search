@@ -3,7 +3,12 @@
 // rest. Every source here is a fake: nothing reaches a site or an AI.
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { createApi, type Status } from "../server/api.ts";
+import { loadCompanies } from "../server/companies.ts";
+import { open, setCompanySource } from "../server/db/index.ts";
 import { guard } from "../server/enrich.ts";
+import { loadPreferences } from "../server/prefs.ts";
+import { refreshSources } from "../server/run.ts";
+import { fakeWeb, html, SHELL } from "./fake_web.ts";
 import type { Source } from "../server/refresh.ts";
 import { tallyOf } from "../server/scoring/score.ts";
 import { fakeDeps, fixtureJob, fixtureWorkspace } from "../scripts/fixture_workspace.ts";
@@ -74,4 +79,26 @@ test("the integrity gate lets the rest of the server go on while it works, so co
   const gate = Promise.resolve(guard(TEXT, "text")).then(() => "gate");
   expect(await Promise.race([other, gate])).toBe("other work");
   expect(await guard(TEXT, "text")).toContain("data analyst role");
+});
+
+test("two companies whose boards sit on one host each open their pages in a browser session of their own", async () => {
+  const boards = { Acme: "https://jobs.example.com/acme", Beta: "https://jobs.example.com/beta" };
+  const { ws, cleanup } = fixtureWorkspace({ followed: Object.entries(boards).map(([name, url]) => ({ name, careers_url: url })) });
+  cleanups.push(cleanup);
+  const listing = (slug: string) => html(`<a href="https://jobs.example.com/${slug}/job/1">Data Analyst</a><a href="https://jobs.example.com/${slug}/job/2">BI Developer</a>`);
+  // Each list fills in with JavaScript, so each is read in the headless browser.
+  const web = fakeWeb({ [boards.Acme]: { plain: SHELL, browser: listing("acme") }, [boards.Beta]: { plain: SHELL, browser: listing("beta") } });
+  const store = open(ws.db, ws.repo);
+  cleanups.push(() => store.db.close());
+  for (const [name, url] of Object.entries(boards)) setCompanySource(store, name, { startUrl: url, method: { kind: "list", url, vendor: null }, trail: [] });
+  const prefs = loadPreferences(ws.prefs);
+  const followed = loadCompanies(ws.companies, "followed");
+  if (!prefs.ok || !followed.ok) throw new Error("the fixture's files did not load");
+  for (const source of refreshSources(ws, store, prefs.prefs, followed.companies, 5, web.runner)) {
+    const result = await source.run({ days: 14 });
+    expect(result.kind).toBe("ok");
+  }
+  const lists = [...web.sessions].filter((s) => s.endsWith("jobs-example-com"));
+  expect(lists.length).toBe(2);
+  expect(new Set(lists).size).toBe(2);
 });

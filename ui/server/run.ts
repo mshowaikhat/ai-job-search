@@ -65,8 +65,12 @@ export const readerArgs = (boardUrl: string): string[] => ["--company", boardUrl
 // with its reason, where the person can look at them. The jobs the gate keeps get their own page read, for their text,
 // place and date. LinkedIn is searched for every followed company beside its careers page when the person allows it
 // (source_choice.ts), in the person's places, one request after another with a pause between (linkedin.ts paced).
-export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, followed: readonly Company[], timeoutS = DEFAULT_TIMEOUT_S): Source[] {
-  const ladder = ladderFor(prefs.browser);
+//
+// Companies are read side by side (refresh.ts refreshAll), so each one's browser pages run under session names of its
+// own (`check-<n>-<host>`): two companies on one host (two boards on one job system) never share a browser daemon. The
+// visible window stays one page at a time whoever asks (ladder.ts exclusive): its profile is one Chrome user folder.
+export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, followed: readonly Company[], timeoutS = DEFAULT_TIMEOUT_S, runner: Runner = systemRunner): Source[] {
+  const ladder = ladderFor(prefs.browser, runner);
   const gate = titleGate(prefs);
   const linkedinCli = join(ws.repo, ".agents", "skills", LINKEDIN, "cli", "src", "cli.ts");
   const fallback = linkedinFor(prefs.linkedin) && existsSync(linkedinCli);
@@ -74,25 +78,25 @@ export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, 
   const pace = paced(PACE_MS);
   // The Settings switch covers every page; without it, the company's own allowance does.
   const allowance = (company: RobotsOverride | null) => ladder.robotsOverride ?? company ?? undefined;
-  const deps: CompanyDeps = {
-    discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: "discover", robotsOverride: allowance(robotsOverride), skip: skippedBy(prefs) }),
+  const depsFor = (n: number): CompanyDeps => ({
+    discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: `check-${n}-discover`, robotsOverride: allowance(robotsOverride), skip: skippedBy(prefs) }),
     skip: skippedBy(prefs),
     readReader: (method) => runSearch("ats-search", atsCli(ws.repo), readerArgs(method.url), ws.repo, timeoutS),
-    readList: (url, robotsOverride, start) => readList(url, { ...ladder, robotsOverride: allowance(robotsOverride), start }),
+    readList: (url, robotsOverride, start) => readList(url, { ...ladder, sessionPrefix: `check-${n}`, robotsOverride: allowance(robotsOverride), start }),
     places: prefs.linkedin.locations,
     worth: (title, door) => kept(gate(title, door)),
-    readPosting: (url, robotsOverride) => readJobPage(url, { ...ladder, robotsOverride: allowance(robotsOverride) }),
+    readPosting: (url, robotsOverride) => readJobPage(url, { ...ladder, sessionPrefix: `check-${n}`, robotsOverride: allowance(robotsOverride) }),
     ...(fallback && {
       readLinkedIn: (name: string, window: Window) => {
         const company = followed.find((c) => c.name === name)!;
         return readCompanyOnLinkedIn(linkedinCli, ws.repo, timeoutS, { settings: prefs.linkedin, company, followed, pace }, window);
       },
     }),
-  };
+  });
   // The followed companies' boards first: each takes seconds, while LinkedIn's sweep takes a minute or two, so a
   // check's progress moves from the start.
   return [
-    ...followed.map((c) => followedSource(store, c, deps)),
+    ...followed.map((c, n) => followedSource(store, c, depsFor(n))),
     ...discoverSources(ws.repo, { linkedin: prefs.linkedin, roles: searchRoles(prefs), followed, gate, timeoutS, pace })
       .filter((s) => !(followed.length && s.name === "ats-search")),
   ];
