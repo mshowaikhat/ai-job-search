@@ -31,7 +31,7 @@ function showUpdatesRow() {
 export function useUpdateToast(ready: boolean) {
   const { t } = useLang();
   const query = useQuery({ queryKey: UPDATE_NOTICE_KEY, queryFn: getUpdateNotice, enabled: ready });
-  const notice = query.data ?? null;
+  const notice = query.data?.notice ?? null;
   const told = useRef<string | null>(null);
   useEffect(() => {
     if (!notice || told.current === notice.tag) return;

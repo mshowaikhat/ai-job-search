@@ -85,7 +85,7 @@ export const settings = {
   "settings.update.current": "You already have the latest version.",
   "settings.update.failed": "The check did not work. Nothing was changed. Try again.",
   "settings.update.offline": "Could not reach the update server. Check your connection, then try again.",
-  "settings.update.noBranch": "This copy does not follow a version to compare with. Open your AI agent in the app's folder and ask it to check.",
+  "settings.update.noVersion": "This copy does not say which version it is, so there is nothing to compare. Open your AI agent in the app's folder and ask it to check.",
   "settings.update.newer": "A newer version is out.",
   "settings.update.say": "To update, open your AI agent (Claude Code or OpenCode) in this app's folder and say:",
   "settings.update.sentence": "Update AI Job Search to the newest version and keep my changes.",

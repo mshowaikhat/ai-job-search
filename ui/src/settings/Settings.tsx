@@ -17,7 +17,7 @@ import { Select } from "../ui/Select.tsx";
 import { Note, OnOff, Row, Section, useSave } from "../ui/Sheet.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
 import { Month, useCalendarLocale } from "../tracker/DayPicker.tsx";
-import { costWords, firstPauseEnd, pauseEnd, PAUSES, perCheckOf, scheduleChoice, timeChoices, updateLines, withSchedule, type ScheduleChoice } from "./model.ts";
+import { costWords, firstPauseEnd, pauseEnd, PAUSES, perCheckOf, scheduleChoice, timeChoices, withSchedule, type ScheduleChoice } from "./model.ts";
 
 type Change = ReturnType<typeof useSettings>["change"];
 
@@ -502,17 +502,15 @@ function UpdateRow() {
           current: t("settings.update.current"),
           failed: t("settings.update.failed"),
           offline: t("settings.update.offline"),
-          no_branch: t("settings.update.noBranch"),
+          no_version: t("settings.update.noVersion"),
           newer: t("settings.update.newer"),
         }}
       />
       {newer && (
         <div className="sheet-update" data-update="newer">
-          {updateLines(newer).map((line) => (
-            <p key={line} className="sheet-note" dir="auto">
-              {line}
-            </p>
-          ))}
+          <p className="sheet-note" dir="auto">
+            {newer.release.tag} {newer.release.title}
+          </p>
           <p className="sheet-note">{t("settings.update.say")}</p>
           <blockquote className="sheet-say" data-say="">
             {t("settings.update.sentence")}

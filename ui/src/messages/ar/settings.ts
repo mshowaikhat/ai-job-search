@@ -86,7 +86,7 @@ export const settings: Record<keyof typeof en, string> = {
   "settings.update.current": "لديك أحدث إصدار بالفعل.",
   "settings.update.failed": "لم ينجح التحقق. لم يتغيّر شيء. حاول مرة أخرى.",
   "settings.update.offline": "تعذّر الوصول إلى خادم التحديثات. تحقق من اتصالك ثم حاول مرة أخرى.",
-  "settings.update.noBranch": "هذه النسخة لا تتبع إصدارًا للمقارنة. افتح مساعدك الذكي في مجلد التطبيق واطلب منه أن يتحقق.",
+  "settings.update.noVersion": "لا تحمل هذه النسخة رقم إصدارها، فلا يوجد ما نقارن به. افتح مساعدك الذكي في مجلد التطبيق واطلب منه أن يتحقق.",
   "settings.update.newer": "يوجد إصدار أحدث.",
   "settings.update.say": "للتحديث، افتح مساعدك الذكي (Claude Code أو OpenCode) في مجلد هذا التطبيق وقل له:",
   "settings.update.sentence": "حدّث AI Job Search إلى أحدث إصدار واحتفظ بتغييراتي.",
