@@ -6,8 +6,8 @@ import {
   sourceRuns, startRun, syncVerdicts, upsertJob, type JobInput, type RunCounts, type SourceRun, type Store,
 } from "./db/index.ts";
 import { likelyDuplicates } from "./dedup.ts";
-import { COMPANY_SOURCE } from "./discover/company.ts";
 import { slowError } from "./discover/failure.ts";
+import { BROWSERS_AT_ONCE } from "./fetch/ladder.ts";
 import type { ReadHow } from "./fetch/read.ts";
 import type { Preferences } from "./prefs.ts";
 
@@ -50,7 +50,24 @@ export interface Source {
   // How long one read may take, its second look and second try included; no limit when left out. A read past it ends
   // as "took too long" and stores nothing, and the check goes on without it.
   readonly capMs?: number;
+  // The lane a followed company's read waits its turn in (refreshAll). A source without one starts at once.
+  readonly lane?: Lane;
 }
+
+// A check reads followed companies in two lanes, each a few at a time, and never more than PER_HOST at once from one
+// host. `light`: a job system's reader or a plain request, which costs the computer little, so several go at once.
+// `browser`: a page the hidden browser reads, which holds a browser's memory for up to a minute, so at most three.
+// `host` is the site the read asks, null when it asks none of its own (a company read on LinkedIn alone, which keeps
+// LinkedIn's own pace).
+export type Lane = { kind: "light" | "browser"; host: string | null };
+
+// Six readers at once: a reader is one ats-search process waiting on a job system's answer (8 to 11 s on the owner's
+// press), so 120 of them, the readers of 200 followed companies, take about 120 × 10 s / 6 = 200 s. The browser lane
+// reads as many companies as there may be hidden browsers open (ladder.ts).
+export const AT_ONCE: Record<Lane["kind"], number> = { light: 6, browser: BROWSERS_AT_ONCE };
+// Two at once from one host: Greenhouse serves every company's board from one host, and a site that sees more from one
+// computer may refuse it.
+export const PER_HOST = 2;
 
 // Writes one line as a step of a check starts and returns the function that writes its end, each with the time, so the
 // server's log shows where a check's minutes went. `said` is what the step did.
@@ -181,10 +198,6 @@ export async function refreshSource(
   return { source: source.name, window, needsAttention: needsAttention(sourceRuns(store, source.name)), rediscovered, ...outcome };
 }
 
-// How many followed companies a check reads at once. A company may hold a headless browser for a minute, so a few at a
-// time keeps the person's computer usable while a slow one no longer holds up the rest.
-export const COMPANIES_AT_ONCE = 3;
-
 // What a check's runner hears of each source, by its index in the check.
 export type CheckProgress = {
   onStart?(i: number): void;
@@ -192,13 +205,14 @@ export type CheckProgress = {
   onDone?(i: number, report: RunReport): void;
 };
 
-// Runs a check's sources and returns their reports in the sources' order. The followed companies are read `atOnce` at
-// a time, in list order; the other sources (LinkedIn's sweep, the portals) start at once beside them. What they share is
-// safe side by side: each company opens its own browser sessions (run.ts), LinkedIn's requests keep one pace across
-// them (linkedin.ts paced), and the store's writes are synchronous, each source's postings in one transaction.
+// Runs a check's sources and returns their reports in the sources' order. The followed companies wait their turn in
+// their lane (Lane), each taking the first in list order whose host has room; the other sources (LinkedIn's sweep, the
+// portals) start at once beside them. What they share is safe side by side: each company opens its own browser sessions
+// (run.ts), LinkedIn's requests keep one pace across them (linkedin.ts paced), and the store's writes are synchronous,
+// each source's postings in one transaction.
 export async function refreshAll(
   store: Store, sources: readonly Source[], prefs: Preferences,
-  { days, atOnce = COMPANIES_AT_ONCE, log, onStart, onSearch, onDone }: { days?: DaysOverride; atOnce?: number; log?: (line: string) => void } & CheckProgress = {},
+  { days, log, onStart, onSearch, onDone }: { days?: DaysOverride; log?: (line: string) => void } & CheckProgress = {},
 ): Promise<RunReport[]> {
   const reports: RunReport[] = [];
   const read = async (i: number) => {
@@ -210,11 +224,31 @@ export async function refreshAll(
     reports[i] = report;
     onDone?.(i, report);
   };
-  const isCompany = (s: Source) => s.name.startsWith(COMPANY_SOURCE);
-  const companies = sources.flatMap((s, i) => (isCompany(s) ? [i] : []));
-  const lane = async () => {
-    for (let i = companies.shift(); i !== undefined; i = companies.shift()) await read(i);
+  const waiting = sources.flatMap((s, i) => (s.lane ? [i] : []));
+  const busy: Record<Lane["kind"], number> = { light: 0, browser: 0 };
+  const onHost = new Map<string, number>();
+  const room = ({ kind, host }: Lane) => busy[kind] < AT_ONCE[kind] && (host === null || (onHost.get(host) ?? 0) < PER_HOST);
+  const take = ({ kind, host }: Lane, by: 1 | -1) => {
+    busy[kind] += by;
+    if (host !== null) onHost.set(host, (onHost.get(host) ?? 0) + by);
   };
-  await Promise.all([...sources.flatMap((s, i) => (isCompany(s) ? [] : [read(i)])), ...Array.from({ length: atOnce }, lane)]);
+  const lanes = new Promise<void>((done, fail) => {
+    const next = () => {
+      if (waiting.length === 0 && busy.light + busy.browser === 0) return done();
+      for (let at = 0; at < waiting.length; ) {
+        const i = waiting[at]!;
+        const lane = sources[i]!.lane!;
+        if (!room(lane)) {
+          at++;
+          continue;
+        }
+        waiting.splice(at, 1);
+        take(lane, 1);
+        read(i).then(() => (take(lane, -1), next()), fail);
+      }
+    };
+    next();
+  });
+  await Promise.all([...sources.flatMap((s, i) => (s.lane ? [] : [read(i)])), lanes]);
   return reports;
 }

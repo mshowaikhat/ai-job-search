@@ -56,3 +56,28 @@ test("a failed read keeps its record too, so the reason is there when the compan
   await refreshSource(store, followedSource(store, ACME, d), NO_FILTERS);
   expect(sourceRuns(store, "company:Acme")[0]).toMatchObject({ outcome: "error", how: { steps: [{ rung: "headless", code: "failed" }] } });
 });
+
+test("a company waits in the browser lane once its list needed the browser, and in the light lane once a plain request reads it again", async () => {
+  const store = open(":memory:");
+  const headless = deps(LIST, { kind: "ok", rung: "headless", html: LIST_PAGE, finalUrl: LIST.url });
+  // Never read: finding its list may take the browser.
+  expect(followedSource(store, ACME, headless.d).lane).toEqual({ kind: "browser", host: "www.acme.sa" });
+  await refreshSource(store, followedSource(store, ACME, headless.d), NO_FILTERS);
+  expect(followedSource(store, ACME, headless.d).lane).toEqual({ kind: "browser", host: "jobs.acme.sa" });
+  const plain = deps(LIST, { kind: "ok", rung: "plain", html: LIST_PAGE, finalUrl: LIST.url });
+  await refreshSource(store, followedSource(store, ACME, plain.d), NO_FILTERS);
+  expect(followedSource(store, ACME, plain.d).lane).toEqual({ kind: "light", host: "jobs.acme.sa" });
+});
+
+test("a company read through its job system's reader waits in the light lane, under the reader's host", async () => {
+  const store = open(":memory:");
+  const { d } = deps(READER, { kind: "error", rung: "plain", message: "unused" }, [{ kind: "ok", postings: [posting(1)] }]);
+  await refreshSource(store, followedSource(store, ACME, d), NO_FILTERS);
+  expect(followedSource(store, ACME, d).lane).toEqual({ kind: "light", host: "acme.fa.ocs.oraclecloud.com" });
+});
+
+test("a company followed on LinkedIn alone waits in the light lane, with no host of its own", () => {
+  const store = open(":memory:");
+  const { d } = deps(LIST, { kind: "error", rung: "plain", message: "unused" });
+  expect(followedSource(store, { name: "Barq", careersUrl: null, robotsOverride: null }, d).lane).toEqual({ kind: "light", host: null });
+});

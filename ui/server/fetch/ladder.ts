@@ -115,9 +115,28 @@ function exclusive<T>(key: string, work: () => Promise<T>): Promise<T> {
   return run;
 }
 
+// At most this many hidden browsers are open at once, whoever opens them: each holds a Chrome's memory. A check's
+// browser lane reads as many companies at once (refresh.ts AT_ONCE), so a company the light lane reads that turns out to
+// need the browser waits for one.
+export const BROWSERS_AT_ONCE = 3;
+let browsersOpen = 0;
+const browserTurns: (() => void)[] = [];
+async function oneOfTheBrowsers<T>(work: () => Promise<T>): Promise<T> {
+  if (browsersOpen < BROWSERS_AT_ONCE) browsersOpen++;
+  else await new Promise<void>((turn) => browserTurns.push(turn));
+  try {
+    return await work();
+  } finally {
+    const next = browserTurns.shift();
+    if (next) next();
+    else browsersOpen--;
+  }
+}
+
 function browse(url: string, ctx: RungContext, launchFlags: string[]): Promise<Page> {
   const profile = launchFlags.includes("--profile") ? launchFlags[launchFlags.indexOf("--profile") + 1] : undefined;
-  return exclusive(profile ? `profile:${profile}` : `session:${sessionName(url, ctx.sessionPrefix)}`, () => browseNow(url, ctx, launchFlags));
+  if (profile) return exclusive(`profile:${profile}`, () => browseNow(url, ctx, launchFlags));
+  return exclusive(`session:${sessionName(url, ctx.sessionPrefix)}`, () => oneOfTheBrowsers(() => browseNow(url, ctx, launchFlags)));
 }
 
 async function browseNow(url: string, { runner, sessionPrefix }: RungContext, launchFlags: string[]): Promise<Page> {

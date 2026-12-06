@@ -1,7 +1,7 @@
 // Two pages read at once must not share one browser: the visible rung's single persistent profile cannot be opened by
 // two Chrome windows, and a session name is one daemon, so a second page on the same host would end the first's.
 import { expect, test } from "bun:test";
-import { attempt, robotsOnce, type Proc, type Runner } from "../server/fetch/ladder.ts";
+import { attempt, BROWSERS_AT_ONCE, robotsOnce, type Proc, type Runner } from "../server/fetch/ladder.ts";
 import { readList } from "../server/fetch/list.ts";
 import { readPage } from "../server/fetch/read.ts";
 
@@ -80,4 +80,13 @@ test("a list read and several job pages read at once still open the visible prof
   expect(jobs.map((j) => j.outcome.kind)).toEqual(["ok", "ok", "ok", "ok"]);
   expect(web.clashes()).toBe(0);
   expect(web.most()).toBe(1);
+});
+
+test("pages on six hosts read at once open no more than three hidden browsers, and every page is read", async () => {
+  const web = slowBrowser();
+  const urls = ["a", "b", "c", "d", "e", "f"].map((h) => `https://${h}.example.sa/jobs`);
+  const out = await run("headless", urls, web.runner);
+  expect(out.map((o) => o.kind)).toEqual(["ok", "ok", "ok", "ok", "ok", "ok"]);
+  expect(BROWSERS_AT_ONCE).toBe(3);
+  expect(web.most()).toBe(3);
 });

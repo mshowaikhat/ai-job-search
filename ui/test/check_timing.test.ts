@@ -12,7 +12,7 @@ import { guard } from "../server/enrich.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import { COMPANY_CAP_MS, findSuggestions, refreshSources } from "../server/run.ts";
 import { fakeWeb, html, SHELL } from "./fake_web.ts";
-import { COMPANIES_AT_ONCE, refreshAll, type Source } from "../server/refresh.ts";
+import { refreshAll, type Lane, type Source } from "../server/refresh.ts";
 import { tallyOf } from "../server/scoring/score.ts";
 import { fakeDeps, fixtureJob, fixtureWorkspace } from "../scripts/fixture_workspace.ts";
 
@@ -108,20 +108,34 @@ test("two companies whose boards sit on one host each open their pages in a brow
   expect(new Set(lists).size).toBe(2);
 });
 
-// A company that takes `ms` and finds `jobs` postings, noting how many companies are being read while it runs.
-function timedCompany(name: string, ms: number, jobs: number, seen: { now: number; most: number; ended: string[] }): Source {
+type Seen = { now: number; most: number; ended: string[]; lanes?: Record<Lane["kind"], { now: number; most: number }>; hosts?: Map<string, { now: number; most: number }> };
+const BROWSER: Lane = { kind: "browser", host: null };
+
+// A company that takes `ms` and finds `jobs` postings in `lane`, noting how many companies are being read while it
+// runs: in all, in each lane, and on each host.
+function timedCompany(name: string, ms: number, jobs: number, seen: Seen, lane: Lane = BROWSER): Source {
   const source = `company:${name}`;
+  const up = (c: { now: number; most: number }) => (c.most = Math.max(c.most, ++c.now));
   return {
     name: source,
+    lane,
     async run() {
-      seen.most = Math.max(seen.most, ++seen.now);
+      up(seen);
+      const inLane = seen.lanes?.[lane.kind];
+      if (inLane) up(inLane);
+      const onHost = lane.host === null || !seen.hosts ? undefined : seen.hosts.get(lane.host) ?? seen.hosts.set(lane.host, { now: 0, most: 0 }).get(lane.host)!;
+      if (onHost) up(onHost);
       await Bun.sleep(ms);
       seen.now--;
+      if (inLane) inLane.now--;
+      if (onHost) onHost.now--;
       seen.ended.push(name);
       return { kind: "ok", postings: Array.from({ length: jobs }, (_, n) => posting(source, n + 1)) };
     },
   };
 }
+
+const counting = (): Seen => ({ now: 0, most: 0, ended: [], lanes: { light: { now: 0, most: 0 }, browser: { now: 0, most: 0 } }, hosts: new Map() });
 
 function storeFor() {
   const { ws, cleanup } = fixtureWorkspace({ followed: [] });
@@ -134,30 +148,43 @@ function storeFor() {
 
 const quiet = { log: () => {} };
 
-test("a check reads three followed companies at a time, never more, and every company's jobs are stored", async () => {
+test("a check reads browser companies three at a time and the rest six at a time, side by side, and stores every company's jobs", async () => {
   const { store, prefs } = storeFor();
-  const seen = { now: 0, most: 0, ended: [] as string[] };
-  const names = ["A", "B", "C", "D", "E", "F", "G"];
-  const sources = names.map((n, i) => timedCompany(n, 20 + 10 * (i % 3), i + 1, seen));
+  const seen = counting();
+  const light = Array.from({ length: 10 }, (_, i) => timedCompany(`L${i}`, 20, 1, seen, { kind: "light", host: `l${i}.example` }));
+  const browser = Array.from({ length: 5 }, (_, i) => timedCompany(`B${i}`, 30, 2, seen, { kind: "browser", host: `b${i}.example` }));
+  const sources = [...browser, ...light];
   const reports = await refreshAll(store, sources, prefs, quiet);
-  expect(COMPANIES_AT_ONCE).toBe(3);
-  expect(seen.most).toBe(3);
+  expect(seen.lanes!.light.most).toBe(6);
+  expect(seen.lanes!.browser.most).toBe(3);
+  expect(seen.most).toBe(9);
   expect(reports.map((r) => r.source)).toEqual(sources.map((s) => s.name));
-  expect(reports.map((r) => (r.outcome === "ok" ? r.new : -1))).toEqual([1, 2, 3, 4, 5, 6, 7]);
-  const stored = store.db.query<{ source: string; n: number }, []>("SELECT source, COUNT(*) AS n FROM jobs GROUP BY source ORDER BY source").all();
-  expect(stored).toEqual(names.map((n, i) => ({ source: `company:${n}`, n: i + 1 })));
+  expect(reports.map((r) => (r.outcome === "ok" ? r.new : -1))).toEqual([2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+  const stored = store.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM jobs").get();
+  expect(stored?.n).toBe(20);
+});
+
+test("a check never reads more than two companies at once from one host, and the ones behind them on other hosts go first", async () => {
+  const { store, prefs } = storeFor();
+  const seen = counting();
+  const shared = Array.from({ length: 5 }, (_, i) => timedCompany(`G${i}`, 30, 1, seen, { kind: "light", host: "boards-api.greenhouse.io" }));
+  const own = timedCompany("Own", 5, 1, seen, { kind: "light", host: "own.example" });
+  await refreshAll(store, [...shared, own], prefs, quiet);
+  expect(seen.hosts!.get("boards-api.greenhouse.io")!.most).toBe(2);
+  expect(seen.ended[0]).toBe("Own");
+  expect(seen.ended).toHaveLength(6);
 });
 
 test("one slow company does not hold up the ones after it", async () => {
   const { store, prefs } = storeFor();
-  const seen = { now: 0, most: 0, ended: [] as string[] };
+  const seen: Seen = { now: 0, most: 0, ended: [] };
   await refreshAll(store, [timedCompany("Slow", 150, 1, seen), timedCompany("B", 10, 1, seen), timedCompany("C", 10, 1, seen), timedCompany("D", 10, 1, seen)], prefs, quiet);
   expect(seen.ended.at(-1)).toBe("Slow");
 });
 
 test("LinkedIn's sweep runs beside the companies from the start, not after the last of them", async () => {
   const { store, prefs } = storeFor();
-  const seen = { now: 0, most: 0, ended: [] as string[] };
+  const seen: Seen = { now: 0, most: 0, ended: [] };
   const linkedin: Source = {
     name: "linkedin-search",
     async run() {
@@ -175,7 +202,7 @@ test("LinkedIn's sweep runs beside the companies from the start, not after the l
 
 test("a company that takes longer than its time ends as too long, stores nothing it finds later, and the check goes on", async () => {
   const { store, prefs } = storeFor();
-  const seen = { now: 0, most: 0, ended: [] as string[] };
+  const seen: Seen = { now: 0, most: 0, ended: [] };
   let rediscovered = false;
   const slow: Source = { ...timedCompany("Slow", 300, 4, seen), capMs: 60, rediscover: async () => (rediscovered = true) };
   const quick: Source = { ...timedCompany("Quick", 10, 2, seen), capMs: 60 };
@@ -198,7 +225,7 @@ test("a company that takes longer than its time ends as too long, stores nothing
 
 test("a company that ends within its time keeps everything it found", async () => {
   const { store, prefs } = storeFor();
-  const seen = { now: 0, most: 0, ended: [] as string[] };
+  const seen: Seen = { now: 0, most: 0, ended: [] };
   const [report] = await refreshAll(store, [{ ...timedCompany("Steady", 30, 3, seen), capMs: 200 }], prefs, quiet);
   expect(report).toMatchObject({ outcome: "ok", new: 3 });
 });

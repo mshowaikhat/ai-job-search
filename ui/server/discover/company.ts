@@ -9,7 +9,7 @@ import { fillPostings, type PostingFill } from "../fetch/fill.ts";
 import type { ListRead } from "../fetch/list.ts";
 import type { Outcome, RobotsOverride, Rung } from "../fetch/ladder.ts";
 import type { ReadHow } from "../fetch/read.ts";
-import type { Source, SourceResult, Window } from "../refresh.ts";
+import type { Lane, Source, SourceResult, Window } from "../refresh.ts";
 import { matchUrl, type SourceMethod } from "./ats.ts";
 import { doorOf, isInterest, type Program } from "./doors.ts";
 import { nameDoubt, nextStep, sameMethod, type DiscoverStart, type Discovery, type TrailStep } from "./discover.ts";
@@ -106,6 +106,7 @@ function linkedinOnlySource(company: Pick<Company, "name">, deps: CompanyDeps): 
   const how: ReadHow = { start: "plain", remembered: false, steps: [] };
   return {
     name,
+    lane: { kind: "light", host: null },
     async run(window) {
       if (!deps.readLinkedIn) return { kind: "error", message: `${company.name} ${LINKEDIN_ONLY_OFF}`, how };
       const result = await deps.readLinkedIn(company.name, window).catch(failed);
@@ -120,6 +121,16 @@ function linkedinOnlySource(company: Pick<Company, "name">, deps: CompanyDeps): 
 
 export function followedSource(store: Store, company: Pick<Company, "name" | "careersUrl" | "robotsOverride" | "linkedinOff">, deps: CompanyDeps): Source {
   return company.careersUrl === null ? linkedinOnlySource(company, deps) : pageSource(store, { ...company, careersUrl: company.careersUrl }, deps);
+}
+
+// The lane a company's check waits in, by what last worked for it: a job system's reader, or a list a plain request
+// read, goes in the light lane; a list the browser read, or one never read yet, in the browser lane. A careers link not
+// looked at yet is the browser's too, since finding its list may take the browser.
+export function laneOf(careersUrl: string, stored: CompanySource | null): Lane {
+  if (!stored || stored.startUrl !== careersUrl) return { kind: "browser", host: new URL(careersUrl).host };
+  const { method, rung } = stored;
+  const host = new URL(method.kind === "none" ? careersUrl : method.url).host;
+  return { kind: method.kind === "list" && rung !== "plain" ? "browser" : "light", host };
 }
 
 function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverride" | "linkedinOff"> & { careersUrl: string }, deps: CompanyDeps): Source {
@@ -234,6 +245,7 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
 
   return {
     name,
+    lane: laneOf(company.careersUrl, getCompanySource(store, company.name)),
     async run(window) {
       discovered = false;
       let stored = getCompanySource(store, company.name);
