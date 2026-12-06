@@ -155,7 +155,8 @@ test("once it has a careers link, its page is read and LinkedIn is read beside i
   };
   const report = await refreshSource(store, followedSource(store, { ...BARQ, careersUrl: page }, d), NO_FILTERS);
   expect(report.outcome).toBe("ok");
-  expect(calls).toEqual(["discover", "list", "linkedin"]);
+  expect(calls[0]).toBe("discover");
+  expect(calls.slice(1).sort()).toEqual(["linkedin", "list"]);
   expect(getCompanySource(store, "Barq")).toMatchObject({ startUrl: page, method: { kind: "list" } });
 });
 

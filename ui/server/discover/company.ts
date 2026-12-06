@@ -226,16 +226,18 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
     return { ...result, postings, ...(result.how && { how: { ...result.how, filled: report } }) };
   }
 
-  // Both sources are read on every check (source_choice.ts): the careers page first, then, when LinkedIn may be read
-  // for this company, its jobs there. The results are joined. A LinkedIn failure or block never hides what the careers
+  // Both sources are read on every check (source_choice.ts): the careers page and, when LinkedIn may be read for this
+  // company, its jobs there, side by side. The results are joined. A LinkedIn failure or block never hides what the careers
   // page listed: it is said on the run (`how.linkedin.error`), and the row reports it. The other way round, a careers
   // page that failed or listed nothing leaves the LinkedIn jobs, and the run says what the page said. `read` is the
   // careers page's own count, so the company still shows as a page that gave nothing when it did.
+  // LinkedIn is asked as the careers page starts, so its turn in LinkedIn's pace comes while the page loads.
   async function read(source: CompanySource, window: Window): Promise<SourceResult> {
+    const asked = deps.readLinkedIn && !company.linkedinOff ? deps.readLinkedIn(company.name, window).catch(failed) : null;
     const careers = await readDoors(source, await readCareers(source, window), window);
-    if (!deps.readLinkedIn || company.linkedinOff) return careers;
+    if (!asked) return careers;
     const how: ReadHow = careers.how ?? { start: "plain", remembered: false, steps: [] };
-    const linkedin = await deps.readLinkedIn(company.name, window).catch(failed);
+    const linkedin = await asked;
     const said = (found: number, error: string | null): ReadHow => ({ ...how, linkedin: { careers: careers.kind === "error" ? careers.message : null, found, error } });
     if (linkedin.kind === "error") return { ...careers, how: said(0, linkedin.message) };
     if (careers.kind === "error") {

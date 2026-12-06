@@ -285,3 +285,27 @@ test("a company found on its careers page keeps the LinkedIn page its site linke
   expect(found).toMatchObject({ name: "Acme", careersUrl: "https://www.acme.example/careers", linkedinUrl: "https://www.linkedin.com/company/acme-sa" });
   expect(answerOf(["Acme"], [found]).follow[0]).toMatchObject({ linkedinUrl: "https://www.linkedin.com/company/acme-sa" });
 });
+
+test("a company's LinkedIn search is asked as its careers page starts, so the company takes as long as the slower of the two", async () => {
+  const store = open(":memory:");
+  const page = "https://barq.example/careers";
+  const said: string[] = [];
+  const d: CompanyDeps = {
+    discover: async () => ({ method: { kind: "list", url: page, vendor: null }, trail: [{ url: page, depth: 0, result: "ok", jobLinks: 1 }] }),
+    readReader: async () => ({ kind: "error", message: "not read" }),
+    readList: async (url) => {
+      said.push("page asked");
+      await Bun.sleep(40);
+      said.push("page answered");
+      return listRead({ kind: "ok", rung: "plain", html: html(`<a href="/job/Riyadh-Analyst/2001/">Analyst</a>`), finalUrl: url });
+    },
+    readLinkedIn: async () => {
+      said.push("LinkedIn asked");
+      await Bun.sleep(40);
+      return { kind: "ok", postings: [{ source: "linkedin-search", url: "https://www.linkedin.com/jobs/view/4101", title: "Analyst", company: "Barq" }] };
+    },
+  };
+  const report = await refreshSource(store, followedSource(store, { ...company("Barq"), careersUrl: page }, d), PREFS);
+  expect(report).toMatchObject({ outcome: "ok", fetched: 1, new: 2 });
+  expect(said.indexOf("LinkedIn asked")).toBeLessThan(said.indexOf("page answered"));
+});
