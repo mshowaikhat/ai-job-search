@@ -678,7 +678,8 @@ test("a refresh streams each source's progress, then its end, and stores what it
   });
   const runs = seen.flatMap((e) => (e.type === "refresh" ? [e.run] : []));
   expect(started!.sources.map((s) => s.state)).toEqual(["waiting", "waiting"]);
-  expect(runs.map((r) => r.sources.map((s) => s.state).join(","))).toContain("running,waiting");
+  // LinkedIn is read beside the company, so both are running before either ends.
+  expect(runs.map((r) => r.sources.map((s) => s.state).join(","))).toContain("running,running");
   const last = runs.at(-1)!;
   expect(last.id).toBe(started!.id);
   expect(last.finished).toMatchObject({ ok: true, error: null });

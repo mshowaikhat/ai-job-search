@@ -9,7 +9,7 @@ import { guard } from "../server/enrich.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import { refreshSources } from "../server/run.ts";
 import { fakeWeb, html, SHELL } from "./fake_web.ts";
-import type { Source } from "../server/refresh.ts";
+import { COMPANIES_AT_ONCE, refreshAll, type Source } from "../server/refresh.ts";
 import { tallyOf } from "../server/scoring/score.ts";
 import { fakeDeps, fixtureJob, fixtureWorkspace } from "../scripts/fixture_workspace.ts";
 
@@ -101,4 +101,69 @@ test("two companies whose boards sit on one host each open their pages in a brow
   const lists = [...web.sessions].filter((s) => s.endsWith("jobs-example-com"));
   expect(lists.length).toBe(2);
   expect(new Set(lists).size).toBe(2);
+});
+
+// A company that takes `ms` and finds `jobs` postings, noting how many companies are being read while it runs.
+function timedCompany(name: string, ms: number, jobs: number, seen: { now: number; most: number; ended: string[] }): Source {
+  const source = `company:${name}`;
+  return {
+    name: source,
+    async run() {
+      seen.most = Math.max(seen.most, ++seen.now);
+      await Bun.sleep(ms);
+      seen.now--;
+      seen.ended.push(name);
+      return { kind: "ok", postings: Array.from({ length: jobs }, (_, n) => posting(source, n + 1)) };
+    },
+  };
+}
+
+function storeFor() {
+  const { ws, cleanup } = fixtureWorkspace({ followed: [] });
+  const store = open(ws.db, ws.repo);
+  cleanups.push(() => (store.db.close(), cleanup()));
+  const prefs = loadPreferences(ws.prefs);
+  if (!prefs.ok) throw new Error("the fixture's preferences did not load");
+  return { store, prefs: prefs.prefs };
+}
+
+const quiet = { log: () => {} };
+
+test("a check reads three followed companies at a time, never more, and every company's jobs are stored", async () => {
+  const { store, prefs } = storeFor();
+  const seen = { now: 0, most: 0, ended: [] as string[] };
+  const names = ["A", "B", "C", "D", "E", "F", "G"];
+  const sources = names.map((n, i) => timedCompany(n, 20 + 10 * (i % 3), i + 1, seen));
+  const reports = await refreshAll(store, sources, prefs, quiet);
+  expect(COMPANIES_AT_ONCE).toBe(3);
+  expect(seen.most).toBe(3);
+  expect(reports.map((r) => r.source)).toEqual(sources.map((s) => s.name));
+  expect(reports.map((r) => (r.outcome === "ok" ? r.new : -1))).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  const stored = store.db.query<{ source: string; n: number }, []>("SELECT source, COUNT(*) AS n FROM jobs GROUP BY source ORDER BY source").all();
+  expect(stored).toEqual(names.map((n, i) => ({ source: `company:${n}`, n: i + 1 })));
+});
+
+test("one slow company does not hold up the ones after it", async () => {
+  const { store, prefs } = storeFor();
+  const seen = { now: 0, most: 0, ended: [] as string[] };
+  await refreshAll(store, [timedCompany("Slow", 150, 1, seen), timedCompany("B", 10, 1, seen), timedCompany("C", 10, 1, seen), timedCompany("D", 10, 1, seen)], prefs, quiet);
+  expect(seen.ended.at(-1)).toBe("Slow");
+});
+
+test("LinkedIn's sweep runs beside the companies from the start, not after the last of them", async () => {
+  const { store, prefs } = storeFor();
+  const seen = { now: 0, most: 0, ended: [] as string[] };
+  const linkedin: Source = {
+    name: "linkedin-search",
+    async run() {
+      await Bun.sleep(10);
+      seen.ended.push("LinkedIn");
+      return { kind: "ok", postings: [posting("linkedin-search", 1)] };
+    },
+  };
+  const companies = ["A", "B", "C", "D"].map((n) => timedCompany(n, 40, 1, seen));
+  const reports = await refreshAll(store, [...companies, linkedin], prefs, quiet);
+  expect(seen.ended[0]).toBe("LinkedIn");
+  expect(seen.ended).toHaveLength(5);
+  expect(reports.at(-1)).toMatchObject({ source: "linkedin-search", outcome: "ok", new: 1 });
 });

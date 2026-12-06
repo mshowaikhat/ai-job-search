@@ -37,7 +37,9 @@ export type CompanyDeps = {
   readLinkedIn?(company: string, window: Window): Promise<SourceResult>;
 };
 
-export const sourceName = (company: string) => `company:${company}`;
+// A followed company's source is named for it: `company:<name>`.
+export const COMPANY_SOURCE = "company:";
+export const sourceName = (company: string) => `${COMPANY_SOURCE}${company}`;
 
 // The ways a careers page turns the app away, as distinct from a page that is down: its robots.txt asks automated
 // tools to stay out, it wants a person to pass a check, or it refuses the request. The Companies screen words each.

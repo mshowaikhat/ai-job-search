@@ -23,7 +23,7 @@ import { learn } from "./learn.ts";
 import { liveProposer, NUDGE_AFTER, parseMatch, parsePhrase, phraseOf, RULE_STATES, type Proposer, type Rule, type RuleState } from "./less.ts";
 import { runPowerShell } from "./powershell.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
-import { DAY_OVERRIDES, refreshSource, reportLine, step, type DaysOverride, type RunReport } from "./refresh.ts";
+import { DAY_OVERRIDES, refreshAll, step, type DaysOverride, type RunReport } from "./refresh.ts";
 import {
   describeScoring, discoverCompany, findSuggestions, ladderFor, leftOutNames, planRefresh, proposeRules, RunError, score, scoringProblem, type Planned,
   type ProposeOutcome,
@@ -613,17 +613,17 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     let error: string | null = null;
     const checked = step("check");
     try {
-      for (const [i, source] of sources.entries()) {
-        const of = source.searches ?? 1;
-        let done = 0;
-        set(i, { source: source.name, state: "running", searches: { done, of } });
-        const onSearch = () => set(i, { source: source.name, state: "running", searches: { done: (done = Math.min(of, done + 1)), of } });
-        const ended = step(source.name);
-        const report = await refreshSource(runStore, source, runPrefs, { days, onSearch });
-        ended(reportLine(report));
-        if (report.outcome === "error") failed++;
-        set(i, { source: source.name, state: "done", report, searches: { done: of, of } });
-      }
+      // A source's count of searches is read as it starts: LinkedIn's may grow once the companies before it are known.
+      const reports = await refreshAll(runStore, sources, runPrefs, {
+        days,
+        onStart: (i) => set(i, { source: sources[i]!.name, state: "running", searches: { done: 0, of: sources[i]!.searches ?? 1 } }),
+        onSearch: (i) => {
+          const { searches } = progress[i]!;
+          set(i, { source: sources[i]!.name, state: "running", searches: { done: Math.min(searches.of, searches.done + 1), of: searches.of } });
+        },
+        onDone: (i, report) => set(i, { source: sources[i]!.name, state: "done", report, searches: { done: progress[i]!.searches.of, of: progress[i]!.searches.of } }),
+      });
+      failed = reports.filter((r) => r.outcome === "error").length;
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
     } finally {

@@ -5,8 +5,8 @@
 // and /rank know them, and the posting texts the lists left out are fetched (server/enrich.ts) for up to --text-minutes
 // (10 by default); jobs left over wait for the next check. --no-text skips it.
 //
-// Runs every installed job source in turn, stores what each found, and prints
-// one summary line per source. Each company in the follow list (--companies,
+// Runs every installed job source, the followed companies three at a time with the portals beside them, stores what
+// each found, and prints one summary line per source as it ends. Each company in the follow list (--companies,
 // profile/followed_companies.json by default) is its own source,
 // `company:<name>`, read the way careers discovery found, through its robots
 // override when it has one; they replace the ats-search portal's own pass over
@@ -25,7 +25,7 @@ import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { findUi, newPassed, notifyRun, windowsToast } from "../server/notify.ts";
 import { loadPreferences, pausedOn } from "../server/prefs.ts";
-import { DAY_OVERRIDES, refreshSource, reportLine, step, type DaysOverride, type RunReport } from "../server/refresh.ts";
+import { DAY_OVERRIDES, refreshAll, type DaysOverride, type RunReport } from "../server/refresh.ts";
 import { enrichTexts, liveFetcher } from "../server/enrich.ts";
 import { scrapeEntries, shareFound } from "../server/seen.ts";
 import { ladderFor, planRefresh, RunError, scoreAfterRefresh, type Planned } from "../server/run.ts";
@@ -110,18 +110,11 @@ async function main(): Promise<void> {
     throw err;
   }
   const { store, prefs, sources } = plan;
-  const reports: RunReport[] = [];
   const log = (line: string) => {
     console.log(line);
     if (logFile) appendFileSync(logFile, `${line}\n`);
   };
-  for (const source of sources) {
-    const ended = step(source.name, log);
-    const report = await refreshSource(store, source, prefs, { days });
-    ended(reportLine(report));
-    reports.push(report);
-    for (const line of summary(report)) log(line);
-  }
+  const reports: RunReport[] = await refreshAll(store, sources, prefs, { days, log, onDone: (_i, report) => summary(report).forEach((line) => log(line)) });
   // What the check found is known to /scrape and /rank too, through upstream's own writer.
   const shared = await shareFound(ws.repo, scrapeEntries(store));
   if ("added" in shared) log(`seen_jobs.json: ${shared.added} added`);

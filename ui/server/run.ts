@@ -93,8 +93,8 @@ export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, 
       },
     }),
   });
-  // The followed companies' boards first: each takes seconds, while LinkedIn's sweep takes a minute or two, so a
-  // check's progress moves from the start.
+  // The followed companies' boards first, then the portals; the check reads the portals beside the companies
+  // (refresh.ts refreshAll), so this is the order the progress lists them in.
   return [
     ...followed.map((c, n) => followedSource(store, c, depsFor(n))),
     ...discoverSources(ws.repo, { linkedin: prefs.linkedin, roles: searchRoles(prefs), followed, gate, timeoutS, pace })

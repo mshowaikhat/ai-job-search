@@ -6,6 +6,7 @@ import {
   sourceRuns, startRun, syncVerdicts, upsertJob, type JobInput, type RunCounts, type SourceRun, type Store,
 } from "./db/index.ts";
 import { likelyDuplicates } from "./dedup.ts";
+import { COMPANY_SOURCE } from "./discover/company.ts";
 import type { ReadHow } from "./fetch/read.ts";
 import type { Preferences } from "./prefs.ts";
 
@@ -147,4 +148,42 @@ export async function refreshSource(
   }
   finishRun(store, runId, outcome);
   return { source: source.name, window, needsAttention: needsAttention(sourceRuns(store, source.name)), rediscovered, ...outcome };
+}
+
+// How many followed companies a check reads at once. A company may hold a headless browser for a minute, so a few at a
+// time keeps the person's computer usable while a slow one no longer holds up the rest.
+export const COMPANIES_AT_ONCE = 3;
+
+// What a check's runner hears of each source, by its index in the check.
+export type CheckProgress = {
+  onStart?(i: number): void;
+  onSearch?(i: number): void;
+  onDone?(i: number, report: RunReport): void;
+};
+
+// Runs a check's sources and returns their reports in the sources' order. The followed companies are read `atOnce` at
+// a time, in list order; the other sources (LinkedIn's sweep, the portals) start at once beside them. What they share is
+// safe side by side: each company opens its own browser sessions (run.ts), LinkedIn's requests keep one pace across
+// them (linkedin.ts paced), and the store's writes are synchronous, each source's postings in one transaction.
+export async function refreshAll(
+  store: Store, sources: readonly Source[], prefs: Preferences,
+  { days, atOnce = COMPANIES_AT_ONCE, log, onStart, onSearch, onDone }: { days?: DaysOverride; atOnce?: number; log?: (line: string) => void } & CheckProgress = {},
+): Promise<RunReport[]> {
+  const reports: RunReport[] = [];
+  const read = async (i: number) => {
+    const source = sources[i]!;
+    onStart?.(i);
+    const ended = step(source.name, log);
+    const report = await refreshSource(store, source, prefs, { days, onSearch: () => onSearch?.(i) });
+    ended(reportLine(report));
+    reports[i] = report;
+    onDone?.(i, report);
+  };
+  const isCompany = (s: Source) => s.name.startsWith(COMPANY_SOURCE);
+  const companies = sources.flatMap((s, i) => (isCompany(s) ? [i] : []));
+  const lane = async () => {
+    for (let i = companies.shift(); i !== undefined; i = companies.shift()) await read(i);
+  };
+  await Promise.all([...sources.flatMap((s, i) => (isCompany(s) ? [] : [read(i)])), ...Array.from({ length: atOnce }, lane)]);
+  return reports;
 }
