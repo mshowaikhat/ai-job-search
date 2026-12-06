@@ -79,6 +79,8 @@ export function Tracker({ status }: { status: Status | null }) {
     if (!order.includes(key)) setEndedOpen(true);
     setSel((s) => (s.key === key ? s : { key, view: s.view + 1, from: 0 }));
     reveal(key);
+    // In a narrow window the saved job opens in its own view, as a press on its row would.
+    pane.open();
   }, [wanted, tracker.data, tracker.isFetching, order]);
 
   // Saving a first job from the empty Tracker swaps the whole screen for the list and its pane. Focus, lost with the
