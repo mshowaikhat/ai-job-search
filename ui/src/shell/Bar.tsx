@@ -12,6 +12,7 @@ import { FIND_ICON } from "../ui/Icon.tsx";
 import { toast } from "../ui/Toast.tsx";
 import { findView } from "./findStatus.ts";
 import { Problems } from "./Problems.tsx";
+import { useKnownUpdate } from "./useUpdateToast.ts";
 
 const SETTINGS = SCREENS.at(-1)!;
 const SECTIONS = SCREENS.filter((s) => s !== SETTINGS);
@@ -137,6 +138,7 @@ export function Bar({ current, status }: { current: ScreenId; status: Status | n
   // Proposals learned from what the person removed that they have not seen yet. Not on Preferences itself: there they
   // are being seen.
   const unseen = current === "preferences" ? 0 : (status?.lessOfThis.unseen ?? 0);
+  const known = useKnownUpdate();
   const dots: Partial<Record<ScreenId, string | null>> = { preferences: unseen ? count("nav.learned", unseen) : null };
   const counts: Partial<Record<ScreenId, { n: number | null; label: string }>> = {
     inbox: { n: unread, label: count("nav.unread", unread ?? 0) },
@@ -158,7 +160,8 @@ export function Bar({ current, status }: { current: ScreenId; status: Status | n
           onClick={() => setMode(mode === "dark" ? "light" : "dark")}
           data-action="mode"
         />
-        <NavItem screen={SETTINGS} current={current === "settings"} />
+        {/* A newer version is out and not installed yet: the Updates row in Settings says what to do. */}
+        <NavItem screen={SETTINGS} current={current === "settings"} dot={known ? t("nav.update") : null} />
       </div>
     </header>
   );
