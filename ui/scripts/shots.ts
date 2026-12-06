@@ -283,6 +283,7 @@ const coMenu = (action?: string, name = "Example Co"): Item[] => [
   ...(action ? [click(`.menu-item[data-action="${action}"]`)] : []),
 ];
 const NEW_COMPANY = "Gulf Example Foods";
+const DESCRIPTION = "fintech companies";
 const co = (def: Omit<Def, "path">): Def => ({ ...def, path: "/companies" });
 const COMPANIES: Record<string, Def> = {
   companies: co({ kind: "companies", ready: `${CO}&&${has(".sug-row")}` }),
@@ -340,6 +341,18 @@ const COMPANIES: Record<string, Def> = {
   }),
   "companies-following": co({ kind: "companiesFollowing", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=working]") }),
   "companies-follow-failed": co({ kind: "companiesNotFound", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=failed]") }),
+  // A description typed to follow: the AI reading it, then the companies it found, to tick and follow; and the field's
+  // word that a description needs an AI, before one is chosen.
+  "companies-describing": co({ kind: "companiesDescribing", before: task({ kind: "follow", query: DESCRIPTION }), ready: has("[data-pending=working]") }),
+  "companies-choices": co({ kind: "companiesChoices", before: task({ kind: "follow", query: DESCRIPTION }), ready: has("[data-pending=choices]") }),
+  "companies-choices-ticked": co({
+    kind: "companiesChoices",
+    fresh: true,
+    before: task({ kind: "follow", query: DESCRIPTION }),
+    ready: has("[data-pending=choices]"),
+    steps: () => [waitFor(SETTLED), click('[data-pick="Sample Pay"]'), click('[data-pick="Example Lending"]'), pause(200)],
+  }),
+  "companies-no-ai": co({ kind: "companiesNoAi", ready: `${CO}&&${has("[data-hint=needs-ai]")}` }),
   // A name whose careers page only links to LinkedIn: the follow offers LinkedIn.
   "companies-follow-only-linkedin": co({ kind: "companiesOnlyLinkedin", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=failed]") }),
   // Every source line at once: careers page and LinkedIn, careers page only, LinkedIn only, and a LinkedIn that did not answer.
