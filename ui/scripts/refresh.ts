@@ -25,7 +25,7 @@ import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { findUi, newPassed, notifyRun, windowsToast } from "../server/notify.ts";
 import { loadPreferences, pausedOn } from "../server/prefs.ts";
-import { DAY_OVERRIDES, refreshSource, type DaysOverride, type RunReport } from "../server/refresh.ts";
+import { DAY_OVERRIDES, refreshSource, reportLine, step, type DaysOverride, type RunReport } from "../server/refresh.ts";
 import { enrichTexts, liveFetcher } from "../server/enrich.ts";
 import { scrapeEntries, shareFound } from "../server/seen.ts";
 import { ladderFor, planRefresh, RunError, scoreAfterRefresh, type Planned } from "../server/run.ts";
@@ -116,7 +116,9 @@ async function main(): Promise<void> {
     if (logFile) appendFileSync(logFile, `${line}\n`);
   };
   for (const source of sources) {
+    const ended = step(source.name, log);
     const report = await refreshSource(store, source, prefs, { days });
+    ended(reportLine(report));
     reports.push(report);
     for (const line of summary(report)) log(line);
   }

@@ -21,7 +21,7 @@ import { sameRuleKey } from "./learn.ts";
 import { checkProposals, type Proposer, type Rule } from "./less.ts";
 import { LINKEDIN, linkedinSource, PACE_MS, paced, readCompanyOnLinkedIn } from "./linkedin.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
-import type { Source, Window } from "./refresh.ts";
+import { step, type Source, type Window } from "./refresh.ts";
 import { kept, searchRoles, studentOf, titleGate } from "./relevance.ts";
 import { buildRubric } from "./scoring/rubric.ts";
 import { batchRunnerFor, isInstalled, postingGuard, scoringProblem, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
@@ -290,8 +290,11 @@ export async function findSuggestions(
   const ats = atsCli(ws.repo);
   const toRead = excludeFollowed ? seed.filter((c) => !isFollowed(c, followed)) : seed;
   let boards: Candidate[] = [];
-  if (existsSync(ats)) boards = await readBoards(ats, toRead, ws.repo, timeoutS, checkedAt, warn);
-  else warn(`ats-search is not installed (no ${ats}): seed companies are judged only by what LinkedIn and the jobs DB saw.`);
+  if (existsSync(ats)) {
+    const read = step("suggestions: seed boards");
+    boards = await readBoards(ats, toRead, ws.repo, timeoutS, checkedAt, warn);
+    read(`${boards.length} of ${toRead.length} read`);
+  } else warn(`ats-search is not installed (no ${ats}): seed companies are judged only by what LinkedIn and the jobs DB saw.`);
 
   const seen: SeenPosting[] = [];
   let leftOut: string[] = [];
@@ -305,7 +308,9 @@ export async function findSuggestions(
     const cli = join(ws.repo, ".agents", "skills", LINKEDIN, "cli", "src", "cli.ts");
     if (!existsSync(cli)) throw new RunError(`LinkedIn is on in preferences but ${LINKEDIN} is not installed: no ${cli}.`);
     // Location searches only: followed companies are not suggestions.
+    const searched = step("suggestions: LinkedIn");
     const result = await linkedinSource(cli, ws.repo, timeoutS, { settings: prefs.linkedin, roles: prefs.roles, followed: [] }).run({ days: MAX_AGE_DAYS });
+    searched(result.kind === "error" ? `error: ${result.message}` : `${result.postings.length} cards`);
     if (result.kind === "error") warn(`${LINKEDIN}: error: ${result.message}`);
     else {
       for (const w of result.warnings ?? []) warn(`${LINKEDIN}: ! ${w}`);

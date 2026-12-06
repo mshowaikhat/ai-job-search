@@ -23,7 +23,7 @@ import { learn } from "./learn.ts";
 import { liveProposer, NUDGE_AFTER, parseMatch, parsePhrase, phraseOf, RULE_STATES, type Proposer, type Rule, type RuleState } from "./less.ts";
 import { runPowerShell } from "./powershell.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
-import { DAY_OVERRIDES, refreshSource, type DaysOverride, type RunReport } from "./refresh.ts";
+import { DAY_OVERRIDES, refreshSource, reportLine, step, type DaysOverride, type RunReport } from "./refresh.ts";
 import {
   describeScoring, discoverCompany, findSuggestions, ladderFor, leftOutNames, planRefresh, proposeRules, RunError, score, scoringProblem, type Planned,
   type ProposeOutcome,
@@ -550,6 +550,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const take = () => asked.splice(0);
     void (async () => {
       const at = () => new Date().toISOString();
+      const ended = step("scoring");
       let finished: NonNullable<ScoringRun["finished"]>;
       let remaining = scoring!.remaining;
       try {
@@ -564,6 +565,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
         const error = err instanceof Error ? err.message : String(err);
         finished = { at: at(), outcome: "error", problem: scoringProblem(error), error };
       }
+      ended(`${scoring!.scored} scored, ${finished.outcome}`);
       updateScoring({ ...scoring!, remaining, stopping: false, finished });
       if (stage === "scoring") {
         const failed = finished.outcome === "error" ? finished : null;
@@ -609,13 +611,16 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     };
     let failed = 0;
     let error: string | null = null;
+    const checked = step("check");
     try {
       for (const [i, source] of sources.entries()) {
         const of = source.searches ?? 1;
         let done = 0;
         set(i, { source: source.name, state: "running", searches: { done, of } });
         const onSearch = () => set(i, { source: source.name, state: "running", searches: { done: (done = Math.min(of, done + 1)), of } });
+        const ended = step(source.name);
         const report = await refreshSource(runStore, source, runPrefs, { days, onSearch });
+        ended(reportLine(report));
         if (report.outcome === "error") failed++;
         set(i, { source: source.name, state: "done", report, searches: { done: of, of } });
       }
@@ -625,15 +630,20 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       runStore.db.close();
     }
     const ok = error === null && failed < sources.length;
+    checked(`${sources.length} sources, ${failed} failed`);
     cycle.found = foundBy(refresh!);
     // The next step is set before the check reads as finished, so no page sees a gap between the two.
     if (ok) stage = "reading";
     update({ ...refresh!, finished: { at: new Date().toISOString(), ok, error: error ?? (ok ? null : "every source failed") } });
     if (!ok) return finishCycle({ ok: false, error: error ?? "every source failed", scored: 0, problem: null });
     // The posting texts the lists left out are fetched next, so scoring reads them.
+    const read = step("posting texts");
     await fetchTexts(runPrefs).catch((err) => console.error(`posting texts: ${err instanceof Error ? err.message : String(err)}`));
+    read(texts ? `${texts.fetched} of ${texts.jobs} fetched` : undefined);
     // What the check found is known to /scrape and /rank in the terminal too, through upstream's own writer.
+    const wrote = step("seen_jobs.json");
     const shared = await shareFound(ws.repo, scrapeEntries(db()));
+    wrote("added" in shared ? `${shared.added} added` : shared.error);
     if ("error" in shared && !shared.error.startsWith("no ")) console.error(`seen_jobs.json: ${shared.error}`);
     // The rule `bun run refresh` follows: with scoring.auto on, scoring starts on its own once per check, after the
     // posting texts are in, in the language the check was asked in, for at most scoring.perCheck jobs. A scoring run
@@ -744,9 +754,14 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // The search is kept on disk as it was found, so the page shows it again after a reload or a restart.
   const suggestWork = async (): Promise<SuggestionsFound> => {
     followed();
-    const suggestions = await deps.suggest(ws, prefs());
+    const ended = step("suggestions");
+    const suggestions = await deps.suggest(ws, prefs()).catch((err: unknown) => {
+      ended(`error: ${err instanceof Error ? err.message : String(err)}`);
+      throw err;
+    });
     const found = { foundAt: new Date().toISOString(), suggestions };
     saveSuggestions(ws.suggestions, found);
+    ended(`${suggestions.length} suggested`);
     return notFollowed(found);
   };
 

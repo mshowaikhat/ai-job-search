@@ -33,6 +33,21 @@ export interface Source {
   rediscover?(): Promise<boolean>;
 }
 
+// Writes one line as a step of a check starts and returns the function that writes its end, each with the time, so the
+// server's log shows where a check's minutes went. `said` is what the step did.
+export function step(name: string, log: (line: string) => void = console.log): (said?: string) => void {
+  const started = new Date();
+  log(`${started.toISOString()} ${name}: started`);
+  return (said) => {
+    const ended = new Date();
+    log(`${ended.toISOString()} ${name}: ended after ${((ended.getTime() - started.getTime()) / 1000).toFixed(1)}s${said ? `, ${said}` : ""}`);
+  };
+}
+
+// What a source's read came to, for its step's last line.
+export const reportLine = (r: RunReport): string =>
+  r.outcome === "error" ? `error: ${r.error}` : `${r.fetched} fetched, ${r.new} new`;
+
 export const DAY_OVERRIDES = [7, 14, 30] as const;
 export type DaysOverride = (typeof DAY_OVERRIDES)[number];
 
