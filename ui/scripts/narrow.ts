@@ -47,7 +47,7 @@ const SCREENS: { name: string; kind: ShotKind; path: string; ready: string; step
 ];
 
 async function build() {
-  const proc = Bun.spawn([process.execPath, join(UI, "node_modules", "vite", "bin", "vite.js"), "build", "--outDir", DIST, "--logLevel", "warn"], { cwd: UI, stdout: "inherit", stderr: "inherit" });
+  const proc = Bun.spawn([process.execPath, join(UI, "node_modules", "vite", "bin", "vite.js"), "build", "--outDir", DIST, "--logLevel", "warn"], { cwd: UI, stdout: "inherit", stderr: "inherit", windowsHide: true });
   if ((await proc.exited) !== 0) throw new Error("building the page failed");
 }
 
@@ -63,7 +63,7 @@ async function check(url: string, width: number, ready: string, steps: Item[], e
     waitFor(STILL),
     ...checks.map((js) => ["eval", js]),
   ];
-  const proc = Bun.spawn(["agent-browser", "--session", SESSION, "batch", "--bail", "--json"], { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: { ...process.env, AGENT_BROWSER_DEFAULT_TIMEOUT: "10000" } });
+  const proc = Bun.spawn(["agent-browser", "--session", SESSION, "batch", "--bail", "--json"], { windowsHide: true, stdin: "pipe", stdout: "pipe", stderr: "pipe", env: { ...process.env, AGENT_BROWSER_DEFAULT_TIMEOUT: "10000" } });
   proc.stdin.write(JSON.stringify(items));
   await proc.stdin.end();
   const out = await new Response(proc.stdout).text();
@@ -100,6 +100,6 @@ for (const screen of SCREENS) {
     }
   }
 }
-await Bun.spawn(["agent-browser", "--session", SESSION, "close"], { stdout: "ignore", stderr: "ignore" }).exited;
+await Bun.spawn(["agent-browser", "--session", SESSION, "close"], { stdout: "ignore", stderr: "ignore", windowsHide: true }).exited;
 say(`\n${pages} pages, ${failed} failed`);
 process.exit(failed ? 1 : 0);
