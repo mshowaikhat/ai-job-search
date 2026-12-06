@@ -11,7 +11,7 @@ import { createApp } from "../server/app.ts";
 import { getCompanyDoors, getCompanySource, getJob, inboxEntries, markDoorDone, open, setCompanyDoors, setCompanySource, upsertJob } from "../server/db/index.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
 import { discover, interestOnly, interestPage, viaDoors } from "../server/discover/discover.ts";
-import { doorOf, interestOf, skippedBy, type Door } from "../server/discover/doors.ts";
+import { doorLinks, doorOf, interestOf, skippedBy, type Door } from "../server/discover/doors.ts";
 import { employmentTypeOf } from "../server/filters.ts";
 import { healthOf } from "../server/health.ts";
 import { programFor, titleGate } from "../server/relevance.ts";
@@ -52,14 +52,26 @@ describe("a page that only takes a profile", () => {
   const box = (html: string) => interestOf(html, "https://acme.sa/")?.label ?? null;
   const link = (address: string) => `<p><a href="mailto:${address}">Write to us</a></p>`;
 
-  test("a careers mailbox is known by any token of its name, and by the joined forms", () => {
+  test("a careers name alone is no mailbox: the words around it must name careers, and then the name wins a tie", () => {
     for (const address of [
       "talentacquisition@acme.sa", "ta.ksa@acme.sa", "recruitment.sa@acme.sa", "hr-recruitment@acme.sa", "careers_ksa@acme.sa", "jobs2024@acme.sa",
       "saudi.careers@acme.sa", "humanresources@acme.sa", "hr+ksa@acme.sa", "careersksa@acme.sa", "توظيف@acme.sa", "joinus@acme.sa", "cv@acme.sa", "recruiter.riyadh@acme.sa",
     ]) {
-      expect(box(link(address))).toBe(address);
-      expect(box(`<footer><p>Reach us at ${address}</p></footer>`)).toBe(address);
+      expect(box(link(address))).toBeNull();
+      expect(box(`<footer><p>Reach us at ${address}</p></footer>`)).toBeNull();
+      expect(box(`<p>Careers: info@acme.sa or <a href="mailto:${address}">${address}</a></p>`)).toBe(address);
     }
+  });
+
+  test("an address counts when its sentence is about jobs, and not when it is about unsubscribing, privacy, fraud or an accommodation", () => {
+    expect(box(`<p>For vacancies, write to hello@acme.sa</p>`)).toBe("hello@acme.sa");
+    expect(box(`<p>Join our talent community: people@acme.sa</p>`)).toBe("people@acme.sa");
+    expect(box(`<p>الوظائف: hello@acme.sa</p>`)).toBe("hello@acme.sa");
+    expect(box(`<p>If you need assistance or to request an accommodation due to a disability, please contact Acme at hr.direct@acme.sa.</p>`)).toBeNull();
+    expect(box(`<p>To request an accommodation during the recruitment process, contact hr@acme.sa.</p>`)).toBeNull();
+    expect(box(`<p>You may unsubscribe from the Talent Network at any time by contacting talent@acme.sa.</p>`)).toBeNull();
+    expect(box(`<p>Recruitment fraud: report suspicious job offers to careers@acme.sa</p>`)).toBeNull();
+    expect(box(`<p>Questions about how we use your personal data in recruitment? privacy@acme.sa</p>`)).toBeNull();
   });
 
   test("a general box says nothing by its name, and a person's address does not either", () => {
@@ -85,7 +97,7 @@ describe("a page that only takes a profile", () => {
   test("with several, the one with the request comes first, then the one with a careers word", () => {
     expect(box(`<p>careers@acme.sa</p><p>Send your CV to salma@acme.sa</p>`)).toBe("salma@acme.sa");
     expect(box(`<p>Send your CV to info@acme.sa or careers@acme.sa</p>`)).toBe("careers@acme.sa");
-    expect(box(`<p>info@acme.sa</p><p>talent@acme.sa</p>`)).toBe("talent@acme.sa");
+    expect(box(`<p>Jobs: info@acme.sa</p><p>Jobs: talent@acme.sa</p>`)).toBe("talent@acme.sa");
   });
 
   test("the Arabic request for a CV counts too", () => {
@@ -134,6 +146,44 @@ describe("a list and a way to register interest on one site", () => {
     });
     expect(d.method).toMatchObject({ kind: "list", url: all });
     expect(d.doors?.map((x) => [x.program, x.how, x.url])).toEqual([["jobs", "list", all], ["jobs", "form", SIP]]);
+  });
+});
+
+describe("a talent network beside the jobs", () => {
+  const ERIC = "https://jobs.ericsson.com/careers";
+  const JOIN = "https://jobs.ericsson.com/careers/join?domain=ericsson.com";
+
+  test("Ericsson: the Join Talent Network link is a task even though its form is drawn by script, and the posting's accommodation address is not", async () => {
+    const { d, web } = await run(ERIC, { [ERIC]: { plain: fixture("ericsson-careers.html") }, [JOIN]: { plain: fixture("ericsson-join.html") } });
+    expect(d.method).toMatchObject({ kind: "list", url: ERIC });
+    expect(d.doors).toEqual([
+      { program: "jobs", how: "list", url: ERIC, label: "Careers at Ericsson | Ericsson" },
+      { program: "jobs", how: "form", url: JOIN, label: "Join Talent Network" },
+    ]);
+    // A job card that says "Early Career Program" is a posting, not a graduate door.
+    expect(web.fetched).not.toContain("https://jobs.ericsson.com/careers/job/563121777275133");
+  });
+
+  const PAGE = "https://www.acme.sa/careers";
+  const doors = (body: string) => doorLinks(body, PAGE, () => true).map((l) => [l.label, l.url, l.program]);
+
+  test("talent network wording names a door, in English and Arabic, on a link or a button", () => {
+    const labels = [
+      "Join Talent Network", "Join our talent community", "Talent Pool", "Join our network", "Register your interest", "General application",
+      "سجّل اهتمامك", "انضم إلى شبكة المواهب", "قاعدة المواهب", "طلب توظيف عام",
+    ];
+    for (const [i, label] of labels.entries()) {
+      expect(doors(`<a href="/careers/door-${i}">${label}</a>`)).toEqual([[label, `https://www.acme.sa/careers/door-${i}`, "jobs"]]);
+    }
+    expect(doors(`<button type="button" data-href="/talent/join">Join our talent community</button>`)).toEqual([["Join our talent community", "https://www.acme.sa/talent/join", "jobs"]]);
+    expect(doors(`<button onclick="location.href='/ar/interest'">سجل اهتمامك</button>`)).toEqual([["سجل اهتمامك", "https://www.acme.sa/ar/interest", "jobs"]]);
+    expect(doors(`<a href="/about">About us</a><button type="submit">Search</button>`)).toEqual([]);
+  });
+
+  test("a single job posting is never a door, whatever its title says", () => {
+    expect(doors(`<a href="/careers/job/563121777275133">Talent Pool - General Application</a>`)).toEqual([]);
+    expect(doors(`<a href="/careers/job/563121777275133">AI Lead Engineer | Early Career Program</a>`)).toEqual([]);
+    expect(doors(`<a href="/jobs/30001/graduate-program">Graduate Program 2027</a>`)).toEqual([]);
   });
 });
 
