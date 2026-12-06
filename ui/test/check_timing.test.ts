@@ -1,6 +1,8 @@
 // How one "Find new jobs" press spends its time: each step says when it started and ended, the followed companies are
 // read a few at a time with LinkedIn beside them, and a company that takes too long ends as such without holding up the
 // rest. Every source here is a fake: nothing reaches a site or an AI.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { createApi, type Status } from "../server/api.ts";
 import { loadCompanies } from "../server/companies.ts";
@@ -8,7 +10,7 @@ import { open, setCompanySource } from "../server/db/index.ts";
 import { failureWhat } from "../server/discover/failure.ts";
 import { guard } from "../server/enrich.ts";
 import { loadPreferences } from "../server/prefs.ts";
-import { COMPANY_CAP_MS, refreshSources } from "../server/run.ts";
+import { COMPANY_CAP_MS, findSuggestions, refreshSources } from "../server/run.ts";
 import { fakeWeb, html, SHELL } from "./fake_web.ts";
 import { COMPANIES_AT_ONCE, refreshAll, type Source } from "../server/refresh.ts";
 import { tallyOf } from "../server/scoring/score.ts";
@@ -209,4 +211,37 @@ test("every followed company a check reads has a time limit", () => {
   if (!prefs.ok || !followed.ok) throw new Error("the fixture's files did not load");
   const sources = refreshSources(ws, store, prefs.prefs, followed.companies);
   expect(sources.filter((s) => s.name.startsWith("company:")).map((s) => s.capMs)).toEqual([COMPANY_CAP_MS, COMPANY_CAP_MS]);
+});
+
+// A portal CLI that answers after `ms` with `results`, as `search --format json` prints them.
+function fakeCli(repo: string, skill: string, ms: number, results: unknown[]) {
+  const dir = join(repo, ".agents", "skills", skill, "cli", "src");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "cli.ts"), `await Bun.sleep(${ms});\nconsole.log(${JSON.stringify(JSON.stringify({ meta: { companies: [] }, results }))});\n`);
+}
+
+test("a search for companies reads the seed boards and LinkedIn side by side, not one after the other", async () => {
+  const { ws, cleanup } = fixtureWorkspace({ followed: [], linkedin: true });
+  cleanups.push(cleanup);
+  const seed = join(ws.repo, "profile", "seed.json");
+  writeFileSync(seed, JSON.stringify([{ name: "Seed Co", careers_url: "https://job-boards.greenhouse.io/seedco" }]));
+  fakeCli(ws.repo, "ats-search", 300, [{ title: "Data Analyst", url: "https://job-boards.greenhouse.io/seedco/jobs/1", location: "Riyadh" }]);
+  fakeCli(ws.repo, "linkedin-search", 300, [{ title: "Data Analyst", url: "https://www.linkedin.com/jobs/view/1", company: "Card Co", location: "Riyadh" }]);
+  const loaded = loadPreferences(ws.prefs);
+  if (!loaded.ok) throw new Error("the fixture's preferences did not load");
+  const prefs = { ...loaded.prefs, roles: ["Data Analyst"], linkedin: { ...loaded.prefs.linkedin, enabled: true, locations: ["Riyadh"] } };
+  const lines: string[] = [];
+  const log = spyOn(console, "log").mockImplementation((line: unknown) => void lines.push(String(line)));
+  let run: Awaited<ReturnType<typeof findSuggestions>>;
+  try {
+    run = await findSuggestions({ ...ws, seed }, prefs, { roles: prefs.roles, excludeFollowed: true, timeoutS: 30 });
+  } finally {
+    log.mockRestore();
+  }
+  const at = (what: string) => lines.findIndex((l) => l.includes(what));
+  expect(at("suggestions: LinkedIn: started")).toBeGreaterThanOrEqual(0);
+  expect(at("suggestions: LinkedIn: started")).toBeLessThan(at("suggestions: seed boards: ended"));
+  expect(at("suggestions: seed boards: started")).toBeLessThan(at("suggestions: LinkedIn: ended"));
+  // Both were read: the seed company's board and LinkedIn's company are candidates.
+  expect(run.candidates).toBe(2);
 });
