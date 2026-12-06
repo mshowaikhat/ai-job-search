@@ -11,7 +11,7 @@ import { createApp } from "../server/app.ts";
 import { getCompanyDoors, getCompanySource, getJob, inboxEntries, markDoorDone, open, setCompanyDoors, setCompanySource, upsertJob } from "../server/db/index.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
 import { discover, interestOnly, interestPage, viaDoors } from "../server/discover/discover.ts";
-import { doorLinks, doorOf, interestOf, skippedBy, type Door } from "../server/discover/doors.ts";
+import { doorLinks, doorOf, interestOn, skippedBy, type Door } from "../server/discover/doors.ts";
 import { employmentTypeOf } from "../server/filters.ts";
 import { healthOf } from "../server/health.ts";
 import { programFor, titleGate } from "../server/relevance.ts";
@@ -40,38 +40,61 @@ describe("a page that only takes a profile", () => {
   });
 
   test("a site search box and a newsletter sign-up are not a way to register interest", () => {
-    expect(interestOf(`<form action="search.html"><input name="query" type="search"></form><footer><form id="newsletterForm"><input type="email"></form></footer>`, NESR)).toBeNull();
-    expect(interestOf(html(`<form method="get" action="/search"><input type="text" name="q"></form>`), NESR)).toBeNull();
+    expect(interestOn(`<form action="search.html"><input name="query" type="search"></form><footer><form id="newsletterForm"><input type="email"></form></footer>`, NESR).doors).toEqual([]);
+    expect(interestOn(html(`<form method="get" action="/search"><input type="text" name="q"></form>`), NESR).doors).toEqual([]);
   });
 
   test("a mailbox for CVs counts, another mailbox does not", async () => {
-    expect(interestOf(`<a href="mailto:careers@acme.sa?subject=CV">Send</a>`, "https://acme.sa/")).toEqual({ how: "mailbox", url: "mailto:careers@acme.sa", label: "careers@acme.sa" });
-    expect(interestOf(`<a href="mailto:info@acme.sa">Contact</a><a href="mailto:sales@acme.sa">Sales</a>`, "https://acme.sa/")).toBeNull();
+    expect(interestOn(`<a href="mailto:careers@acme.sa?subject=CV">Send</a>`, "https://acme.sa/").doors).toEqual([{ how: "mailbox", url: "mailto:careers@acme.sa", label: "careers@acme.sa" }]);
+    expect(interestOn(`<a href="mailto:info@acme.sa">Contact</a><a href="mailto:sales@acme.sa">Sales</a>`, "https://acme.sa/").doors).toEqual([]);
   });
 
-  const box = (html: string) => interestOf(html, "https://acme.sa/")?.label ?? null;
+  const boxes = (html: string) => interestOn(html, "https://acme.sa/").doors.map((d) => d.label);
+  const box = (html: string) => boxes(html)[0] ?? null;
+  const left = (html: string) => interestOn(html, "https://acme.sa/").undecided.map((d) => d.label);
   const link = (address: string) => `<p><a href="mailto:${address}">Write to us</a></p>`;
 
-  test("a careers name alone is no mailbox: the words around it must name careers, and then the name wins a tie", () => {
+  test("an address counts on its own words: a local part that names careers, talent, recruiting, CVs or jobs", () => {
     for (const address of [
-      "talentacquisition@acme.sa", "ta.ksa@acme.sa", "recruitment.sa@acme.sa", "hr-recruitment@acme.sa", "careers_ksa@acme.sa", "jobs2024@acme.sa",
-      "saudi.careers@acme.sa", "humanresources@acme.sa", "hr+ksa@acme.sa", "careersksa@acme.sa", "توظيف@acme.sa", "joinus@acme.sa", "cv@acme.sa", "recruiter.riyadh@acme.sa",
+      "talentacquisition@acme.sa", "recruitment.sa@acme.sa", "hr-recruitment@acme.sa", "careers_ksa@acme.sa", "jobs2024@acme.sa", "saudi.careers@acme.sa",
+      "careersksa@acme.sa", "توظيف@acme.sa", "tawzeef@acme.sa", "cv@acme.sa", "recruiter.riyadh@acme.sa", "future.talent@acme.sa",
     ]) {
-      expect(box(link(address))).toBeNull();
-      expect(box(`<footer><p>Reach us at ${address}</p></footer>`)).toBeNull();
-      expect(box(`<p>Careers: info@acme.sa or <a href="mailto:${address}">${address}</a></p>`)).toBe(address);
+      expect(boxes(link(address))).toEqual([address]);
+      expect(boxes(`<footer><p>Reach us at ${address}</p></footer>`)).toEqual([address]);
     }
   });
 
-  test("an address counts when its sentence is about jobs, and not when it is about unsubscribing, privacy, fraud or an accommodation", () => {
-    expect(box(`<p>For vacancies, write to hello@acme.sa</p>`)).toBe("hello@acme.sa");
-    expect(box(`<p>Join our talent community: people@acme.sa</p>`)).toBe("people@acme.sa");
-    expect(box(`<p>الوظائف: hello@acme.sa</p>`)).toBe("hello@acme.sa");
-    expect(box(`<p>If you need assistance or to request an accommodation due to a disability, please contact Acme at hr.direct@acme.sa.</p>`)).toBeNull();
-    expect(box(`<p>To request an accommodation during the recruitment process, contact hr@acme.sa.</p>`)).toBeNull();
-    expect(box(`<p>You may unsubscribe from the Talent Network at any time by contacting talent@acme.sa.</p>`)).toBeNull();
-    expect(box(`<p>Recruitment fraud: report suspicious job offers to careers@acme.sa</p>`)).toBeNull();
-    expect(box(`<p>Questions about how we use your personal data in recruitment? privacy@acme.sa</p>`)).toBeNull();
+  test("a name that only might mean jobs, or a sentence merely about jobs, leaves an address to the AI, and no rule makes it a door", () => {
+    for (const address of ["ta.ksa@acme.sa", "humanresources@acme.sa", "hr+ksa@acme.sa", "joinus@acme.sa", "people@acme.sa"]) {
+      expect(boxes(link(address))).toEqual([]);
+      expect(left(link(address))).toEqual([address]);
+    }
+    expect(boxes(`<p>For vacancies, write to hello@acme.sa</p>`)).toEqual([]);
+    expect(left(`<p>For vacancies, write to hello@acme.sa</p>`)).toEqual(["hello@acme.sa"]);
+    expect(left(`<p>الوظائف: hello@acme.sa</p>`)).toEqual(["hello@acme.sa"]);
+    expect(interestOn(`<p>For vacancies, write to hello@acme.sa</p>`, "https://acme.sa/").undecided[0]!.context).toBe("For vacancies, write to hello@acme.sa");
+  });
+
+  test("an address in a sentence about unsubscribing, privacy, fraud or an accommodation is never a door, nor left open", () => {
+    for (const page of [
+      `<p>If you need assistance or to request an accommodation due to a disability, please contact Acme at hr.direct@acme.sa.</p>`,
+      `<p>To request an accommodation during the recruitment process, contact hr@acme.sa.</p>`,
+      `<p>You may unsubscribe from the Talent Network at any time by contacting talent@acme.sa.</p>`,
+      `<p>Recruitment fraud: report suspicious job offers to careers@acme.sa</p>`,
+      `<p>Questions about how we use your personal data in recruitment? privacy@acme.sa</p>`,
+    ]) {
+      expect(boxes(page)).toEqual([]);
+      expect(left(page)).toEqual([]);
+    }
+  });
+
+  test("an address in data the page carries as text, or a placeholder's, is never a door, whatever the sentence around it", () => {
+    // Eightfold prints its signed-in user in JSON; PepsiCo's page carries its message strings.
+    const json = `<div>{"user_name": "Import acme.sa", "user_email": "import@acme.sa", "jobs": [], "careers_email": "careers@acme.sa"}</div>`;
+    expect(interestOn(json, "https://acme.sa/")).toEqual({ doors: [], undecided: [] });
+    const escaped = `<div>Apply now. For help with your job application &lt;a href=\&#34;mailto:jobs@acme.sa\&#34;&gt;contact us&lt;/a&gt;</div>`;
+    expect(interestOn(escaped, "https://acme.sa/")).toEqual({ doors: [], undecided: [] });
+    expect(interestOn(`<p>Send your CV to serviceomp@test957.com or noreply@acme.sa</p>`, "https://acme.sa/")).toEqual({ doors: [], undecided: [] });
   });
 
   test("a general box says nothing by its name, and a person's address does not either", () => {
@@ -94,10 +117,11 @@ describe("a page that only takes a profile", () => {
     expect(box(`<p>Questions? info@acme.sa</p><p>Send your CV to someone.</p>`)).toBeNull();
   });
 
-  test("with several, the one with the request comes first, then the one with a careers word", () => {
-    expect(box(`<p>careers@acme.sa</p><p>Send your CV to salma@acme.sa</p>`)).toBe("salma@acme.sa");
-    expect(box(`<p>Send your CV to info@acme.sa or careers@acme.sa</p>`)).toBe("careers@acme.sa");
-    expect(box(`<p>Jobs: info@acme.sa</p><p>Jobs: talent@acme.sa</p>`)).toBe("talent@acme.sa");
+  test("every address that counts on a page is a door of its own", () => {
+    expect(boxes(`<p>careers@acme.sa</p><p>Send your CV to salma@acme.sa</p>`)).toEqual(["careers@acme.sa", "salma@acme.sa"]);
+    expect(boxes(`<p>Send your CV to info@acme.sa or careers@acme.sa</p>`)).toEqual(["info@acme.sa", "careers@acme.sa"]);
+    expect(boxes(`<p>Jobs: info@acme.sa</p><p>Jobs: talent@acme.sa</p>`)).toEqual(["talent@acme.sa"]);
+    expect(left(`<p>Jobs: info@acme.sa</p><p>Jobs: talent@acme.sa</p>`)).toEqual(["info@acme.sa"]);
   });
 
   test("the Arabic request for a CV counts too", () => {
@@ -110,13 +134,19 @@ describe("a page that only takes a profile", () => {
   test("an address written for Cloudflare's protection is read", () => {
     // careers@acme.sa, xor 0x41
     const hex = "41" + [..."careers@acme.sa"].map((c) => (c.charCodeAt(0) ^ 0x41).toString(16).padStart(2, "0")).join("");
-    expect(interestOf(`<p>Send your CV to <a class="__cf_email__" data-cfemail="${hex}">[email protected]</a></p>`, "https://acme.sa/")?.url).toBe("mailto:careers@acme.sa");
+    expect(interestOn(`<p>Send your CV to <a class="__cf_email__" data-cfemail="${hex}">[email protected]</a></p>`, "https://acme.sa/").doors[0]?.url).toBe("mailto:careers@acme.sa");
   });
 
-  test("the Arabic invitation to register interest turns a plain form into one", () => {
-    const form = `<h2>سجّل اهتمامك</h2><form method="post"><input type="text" name="n"><input type="email" name="e"></form>`;
-    expect(interestOf(form, "https://acme.sa/ar")?.how).toBe("form");
-    expect(interestOf(`<h2>اتصل بنا</h2><form method="post"><input type="text" name="n"><input type="email" name="e"></form>`, "https://acme.sa/ar")).toBeNull();
+  test("an invitation to register interest makes a plain form a door only beside words about jobs", () => {
+    const form = (heading: string) => interestOn(`<h2>${heading}</h2><form method="post"><input type="text" name="n"><input type="email" name="e"></form>`, "https://acme.sa/ar").doors.map((d) => d.how);
+    expect(form("سجّل اهتمامك بالوظائف المستقبلية")).toEqual(["form"]);
+    expect(form("Join our talent network")).toEqual(["form"]);
+    // The same words sign people up for homes or for supplying the company.
+    expect(form("سجّل اهتمامك")).toEqual([]);
+    expect(form("Register your interest as a supplier")).toEqual([]);
+    expect(form("اتصل بنا")).toEqual([]);
+    // A sales enquiry that asks for a job title is still a sales enquiry.
+    expect(interestOn(`<form method="post"><input name="name"><input name="Job-Title"><input type="email"><input name="Company-Name"></form>`, "https://acme.sa/").doors).toEqual([]);
   });
 
   test("iot squared: an empty openings list and a careers@ mailbox is a mailbox to write to, and the footer mailboxes are not", async () => {
@@ -138,14 +168,14 @@ describe("a list and a way to register interest on one site", () => {
     expect(interestOnly(d)).toBe(false);
   });
 
-  test("Sipchem's talent network sign-up beside View All Jobs: the list is followed, the sign-up is a task", async () => {
+  test("Sipchem's talent network sign-up beside View All Jobs: the list is followed, and the job site's own sign-up is part of it", async () => {
     const all = `${SIP}viewalljobs/`;
     const { d } = await run(SIP, {
       [SIP]: { plain: fixture("sipchem-talent.html") },
       [all]: { plain: html(`<h1>All jobs</h1><a href="/job/Jubail-Engineer/30001/">Engineer</a><a href="/job/Khobar-Analyst/30002/">Analyst</a>`) },
     });
     expect(d.method).toMatchObject({ kind: "list", url: all });
-    expect(d.doors?.map((x) => [x.program, x.how, x.url])).toEqual([["jobs", "list", all], ["jobs", "form", SIP]]);
+    expect(d.doors?.map((x) => [x.program, x.how, x.url])).toEqual([["jobs", "list", all]]);
   });
 });
 
@@ -169,15 +199,17 @@ describe("a talent network beside the jobs", () => {
 
   test("talent network wording names a door, in English and Arabic, on a link or a button", () => {
     const labels = [
-      "Join Talent Network", "Join our talent community", "Talent Pool", "Join our network", "Register your interest", "General application",
-      "سجّل اهتمامك", "انضم إلى شبكة المواهب", "قاعدة المواهب", "طلب توظيف عام",
+      "Join Talent Network", "Join our talent community", "Talent Pool", "Join our network", "Register your interest in future roles", "General application",
+      "Employment application form", "سجّل اهتمامك بالوظائف", "انضم إلى شبكة المواهب", "قاعدة المواهب", "طلب توظيف عام", "نموذج التوظيف",
     ];
     for (const [i, label] of labels.entries()) {
       expect(doors(`<a href="/careers/door-${i}">${label}</a>`)).toEqual([[label, `https://www.acme.sa/careers/door-${i}`, "jobs"]]);
     }
     expect(doors(`<button type="button" data-href="/talent/join">Join our talent community</button>`)).toEqual([["Join our talent community", "https://www.acme.sa/talent/join", "jobs"]]);
-    expect(doors(`<button onclick="location.href='/ar/interest'">سجل اهتمامك</button>`)).toEqual([["سجل اهتمامك", "https://www.acme.sa/ar/interest", "jobs"]]);
+    expect(doors(`<button onclick="location.href='/ar/interest'">سجل اهتمامك للتوظيف</button>`)).toEqual([["سجل اهتمامك للتوظيف", "https://www.acme.sa/ar/interest", "jobs"]]);
     expect(doors(`<a href="/about">About us</a><button type="submit">Search</button>`)).toEqual([]);
+    // "Register interest" alone is ROSHN's for homes and NUPCO's for suppliers.
+    expect(doors(`<a href="/interest">Register Interest</a><a href="/ar/interest">سجّل اهتمامك</a><a href="/suppliers/register-your-interest/">Register Your Interest</a>`)).toEqual([]);
   });
 
   test("a single job posting is never a door, whatever its title says", () => {

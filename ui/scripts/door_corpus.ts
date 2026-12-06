@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { isAtsHost, type Method } from "../server/discover/ats.ts";
 import { discover, siteDoors, siteOf } from "../server/discover/discover.ts";
-import { doorLinks, interestOf, isInterest, isListPage, type Door, type Opened, type Program, type SeenPage } from "../server/discover/doors.ts";
+import { doorLinks, interestOn, isInterest, isListPage, type Door, type Opened, type Program, type SeenPage } from "../server/discover/doors.ts";
 import { jobLinks, jobUrl, visibleText } from "../server/fetch/detect.ts";
 import { climb, systemRunner, type Runner } from "../server/fetch/ladder.ts";
 
@@ -86,7 +86,7 @@ export function score(l: Loaded, found: readonly Door[]): Scored {
   };
 }
 
-export const measureSite = async (l: Loaded, find = (x: Loaded) => siteDoors(x.pages, x.site.method, x.open)): Promise<Scored> => score(l, await find(l));
+export const measureSite = async (l: Loaded, find = async (x: Loaded) => (await siteDoors(x.pages, x.site.method, x.open)).doors): Promise<Scored> => score(l, await find(l));
 
 // Precision counts doors (two copies of one form in two languages are two right doors); recall counts the wanted doors
 // found at least once.
@@ -138,7 +138,7 @@ export function trim(html: string, keepScripts = false): string {
 
 // What door finding reads of a page, to check that trimming kept it.
 const reading = (html: string, url: string) =>
-  JSON.stringify([interestOf(html, url), doorLinks(html, url, () => true), isListPage(html, url), jobLinks(html, url).size, visibleText(/<title[^>]*>([\s\S]*?)<\/title\s*>/i.exec(html)?.[1] ?? "")]);
+  JSON.stringify([interestOn(html, url), doorLinks(html, url, () => true), isListPage(html, url), jobLinks(html, url).size, visibleText(/<title[^>]*>([\s\S]*?)<\/title\s*>/i.exec(html)?.[1] ?? "")]);
 
 // The page as saved: trimmed, or trimmed with its scripts kept when door finding reads markup inside them (the app's
 // patterns read the page's source, scripts and all), or whole when neither trim keeps what door finding reads. Line ends
