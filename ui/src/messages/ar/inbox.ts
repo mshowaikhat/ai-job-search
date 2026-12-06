@@ -3,6 +3,7 @@ import type { inbox as en } from "../en/inbox.ts";
 // A counted message lists its forms split by "|" (Arabic: zero|one|two|few|many|other).
 export const inbox: Record<keyof typeof en, string> = {
   "inbox.title": "الوارد",
+  "inbox.back": "العودة إلى الوارد",
   "inbox.head.unread": "لا شيء غير مقروء|وظيفة غير مقروءة|وظيفتان غير مقروءتين|{n} غير مقروءة|{n} غير مقروءة|{n} غير مقروءة",
   "inbox.head.allRead": "كل الوظائف مقروءة",
   "inbox.head.matches": "لا وظائف مناسبة|وظيفة مناسبة|وظيفتان مناسبتان|{n} وظائف مناسبة|{n} وظيفة مناسبة|{n} وظيفة مناسبة",

@@ -41,7 +41,7 @@
   }
 
   /* A narrow window: the sheets stack and the frame scrolls as one, each sheet as tall as its rows. Settings stacks first,
-     because its left sheet needs the most room for one row of choices. Down to 900px nothing scrolls sideways. */
+     because its left sheet needs the most room for one row of choices. */
   @media (width < 1180px) {
     .settings {
       --frame-cols: minmax(0, 1fr);

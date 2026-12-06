@@ -221,6 +221,16 @@ html[lang="ar"] {
   }
 }
 
+/* A window too narrow for the list and the job side by side: the job shows alone, and its title steps down again so a
+   short title stays on one or two lines. */
+@media (width < 1000px) {
+  html {
+    --text-title: calc(32px * var(--fs));
+    --text-title-long: calc(26px * var(--fs));
+    --panel-pad: 24px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     --shift: 0px;

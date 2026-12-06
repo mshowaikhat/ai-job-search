@@ -6,6 +6,7 @@ import {
 } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useListKeys } from "../lib/listKeys.ts";
+import { useOnePane } from "../lib/onePane.ts";
 import { useNow } from "../lib/now.ts";
 import { useScoring } from "../lib/scoring.ts";
 import { ListSkeleton } from "../inbox/List.tsx";
@@ -13,7 +14,7 @@ import { leaveRow, rowOf } from "../inbox/motion.ts";
 import { PaneSkeleton } from "../inbox/Pane.tsx";
 import { Button } from "../ui/Button.tsx";
 import { Frame, OpenSpace, Panel } from "../ui/Frame.tsx";
-import type { IconName } from "../ui/Icon.tsx";
+import { Icon, type IconName } from "../ui/Icon.tsx";
 import type { MenuAction } from "../ui/Menu.tsx";
 import { State } from "../ui/State.tsx";
 import { toast } from "../ui/Toast.tsx";
@@ -49,6 +50,7 @@ export function Tracker({ status }: { status: Status | null }) {
   const [sel, setSel] = useState<Selection>({ key: null, view: 0, from: 0 });
   const item = list.find((i) => i.key === sel.key) ?? null;
   const scroller = useRef<HTMLDivElement>(null);
+  const pane = useOnePane();
   const reveal = (key: string) => requestAnimationFrame(() => rowOf(key)?.scrollIntoView({ block: "nearest" }));
 
   const open = useCallback(
@@ -258,11 +260,24 @@ export function Tracker({ status }: { status: Status | null }) {
   }
 
   return (
-    <Frame scene="tracker" className="tracker">
+    <Frame scene="tracker" className="tracker" view={pane.view}>
       <Panel className="list" aria-label={t("tracker.list.label")}>
-        <List list={list} selected={sel.key} endedOpen={endedShown} onToggleEnded={() => setEndedOpen(!endedShown)} handlers={{ onOpen: (it) => pick(it.key), onRemove: remove, menuFor }} scroller={scroller} />
+        <List list={list} selected={sel.key} endedOpen={endedShown} onToggleEnded={() => setEndedOpen(!endedShown)} handlers={{
+            onOpen: (it) => {
+              pick(it.key);
+              pane.open();
+            },
+            onRemove: remove,
+            menuFor,
+          }} scroller={scroller} />
       </Panel>
       <Panel className="pane" aria-label={item ? titleOf(item) : undefined}>
+        {pane.view === "job" && (
+          <button type="button" className="text-btn pane-back" onClick={pane.back}>
+            <Icon name="arrow-left" size={16} />
+            {t("tracker.back")}
+          </button>
+        )}
         {item && (
           <Pane
             key={sel.view}

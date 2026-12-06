@@ -8,10 +8,11 @@ import { MAX_SKIP_NOTE } from "../../server/choices.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useListKeys } from "../lib/listKeys.ts";
 import { navigate, setParam, useParam } from "../lib/nav.ts";
+import { useOnePane } from "../lib/onePane.ts";
 import { useScoring } from "../lib/scoring.ts";
 import { useSettings } from "../lib/settings.ts";
 import { Button } from "../ui/Button.tsx";
-import { FIND_ICON } from "../ui/Icon.tsx";
+import { FIND_ICON, Icon } from "../ui/Icon.tsx";
 import { Frame, OpenSpace, Panel } from "../ui/Frame.tsx";
 import type { MenuAction } from "../ui/Menu.tsx";
 import { State } from "../ui/State.tsx";
@@ -83,6 +84,7 @@ export function Inbox({ status }: { status: Status | null }) {
   const [from, setFrom] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
   const job = useMemo(() => allJobs(all).find((j) => j.id === selected) ?? null, [all, selected]);
+  const pane = useOnePane();
 
   const patchInbox = useCallback((change: (groups: InboxGroups) => InboxGroups) => client.setQueryData<InboxGroups>(INBOX_KEY, (g) => g && change(g)), [client]);
   const failed = useCallback(() => {
@@ -409,7 +411,7 @@ export function Inbox({ status }: { status: Status | null }) {
     ) : null;
 
   return (
-    <Frame scene="inbox" className="inbox">
+    <Frame scene="inbox" className="inbox" view={pane.view}>
       <Panel className="list" aria-label={t("inbox.title")}>
         <List
           groups={groups}
@@ -422,13 +424,22 @@ export function Inbox({ status }: { status: Status | null }) {
           onToggle={(key) => setOpen((o) => ({ ...o, [key]: !o[key] }))}
           queue={queue}
           run={run}
-          handlers={{ onOpen: (j) => select(j.id), onRemove: (j) => void moveOut(j, "removed"), onBringBack: (j) => void bringBack(j), menuFor }}
+          handlers={{ onOpen: (j) => {
+              select(j.id);
+              pane.open();
+            }, onRemove: (j) => void moveOut(j, "removed"), onBringBack: (j) => void bringBack(j), menuFor }}
           note={note}
           empty={empty}
           scroller={scroller}
         />
       </Panel>
       <Panel className="pane" aria-label={job?.title}>
+        {pane.view === "job" && (
+          <button type="button" className="text-btn pane-back" onClick={pane.back}>
+            <Icon name="arrow-left" size={16} />
+            {t("inbox.back")}
+          </button>
+        )}
         <Pane
           job={job}
           from={from}

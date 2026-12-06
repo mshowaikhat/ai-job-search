@@ -278,6 +278,11 @@
     align-items: center;
   }
 
+  /* A placeholder is never wider than the control it stands for. */
+  .sheet-skeleton .sheet-row > .skeleton {
+    max-inline-size: 100%;
+  }
+
   .sheet-time {
     inline-size: 128px;
     font-variant-numeric: tabular-nums;

@@ -59,6 +59,15 @@ export function setParam(name: string, value: string) {
   changed();
 }
 
+// Sets one value of the address's query as a new step in the history, so the browser's Back takes it out again. The
+// step remembers what it set (history.state), so the page can tell a step of its own from one it was loaded at.
+export function pushParam(name: string, value: string) {
+  const url = new URL(location.href);
+  url.searchParams.set(name, value);
+  history.pushState({ [name]: value }, "", `${url.pathname}${url.search}${url.hash}`);
+  changed();
+}
+
 // For an <a href>: a plain left click moves inside the app; anything else (a new tab, a middle click) is the browser's.
 export function onLinkClick(to: string) {
   return (event: MouseEvent<HTMLAnchorElement>) => {
