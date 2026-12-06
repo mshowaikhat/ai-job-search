@@ -43,10 +43,7 @@ const job = (source: string, company: string, n: number, text = true): JobInput 
 function sources(scale: number): Source[] {
   const sleep = (s: number) => Bun.sleep(s * 1000 * scale);
   const pace: Pace = paced(PACE_S * 1000 * scale);
-  const linkedinRequest = async () => {
-    await pace();
-    await sleep(LINKEDIN_REQUEST_S);
-  };
+  const linkedinRequest = () => pace(() => sleep(LINKEDIN_REQUEST_S));
   const companies = COMPANIES.map(([name, seconds, gave]): Source => ({
     name: `company:${name}`,
     async run() {

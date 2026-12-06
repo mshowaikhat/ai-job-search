@@ -67,13 +67,41 @@ test("every LinkedIn request waits until the gap has passed since the one before
     waited.push(ms);
     now += ms;
   });
-  await pace(); // the first request of the check goes at once
-  await pace(); // the next one waits the whole gap
+  const request = async () => {};
+  await pace(request); // the first request of the check goes at once
+  await pace(request); // the next one waits the whole gap
   now += 500;
-  await pace(); // 500 ms already passed doing something else
+  await pace(request); // 500 ms already passed doing something else
   now += 5_000;
-  await pace(); // long enough ago: no wait
+  await pace(request); // long enough ago: no wait
   expect(waited).toEqual([2_000, 1_500]);
+});
+
+test("requests asked for at the same moment, by companies read side by side, go one at a time and one gap apart", async () => {
+  const pace = paced(40);
+  const went: number[] = [];
+  let inFlight = 0;
+  let most = 0;
+  const answers = await Promise.all(Array.from({ length: 4 }, (_, i) => pace(async () => {
+    went.push(performance.now());
+    most = Math.max(most, ++inFlight);
+    await Bun.sleep(i === 0 ? 60 : 5);
+    inFlight--;
+    return i;
+  })));
+  expect(answers).toEqual([0, 1, 2, 3]);
+  expect(most).toBe(1);
+  const gaps = went.slice(1).map((t, i) => t - went[i]!);
+  expect(gaps).toHaveLength(3);
+  // The first request outlasts the gap, so the second waits for its end.
+  expect(gaps[0]).toBeGreaterThanOrEqual(55);
+  for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(35);
+});
+
+test("a request that fails ends its turn, and the next one still runs", async () => {
+  const pace = paced(1);
+  await expect(pace(async () => Promise.reject(new Error("429")))).rejects.toThrow("429");
+  expect(await pace(async () => "next")).toBe("next");
 });
 
 // ---- a company is searched by its LinkedIn page when that is stored ----
@@ -155,7 +183,7 @@ test("a company with its page stored is read on LinkedIn through the CLI by its 
   const paces: number[] = [];
   let n = 0;
   const barq = company("Barq", { linkedinUrl: "https://www.linkedin.com/company/barq-sa" });
-  const result = await readCompanyOnLinkedIn(cli(), root, 30, { settings: ON, company: barq, followed: [barq], pace: async () => void paces.push(n++) }, { days: 7 });
+  const result = await readCompanyOnLinkedIn(cli(), root, 30, { settings: ON, company: barq, followed: [barq], pace: (request) => (paces.push(n++), request()) }, { days: 7 });
   expect(result.kind === "ok" && result.postings.map((p) => p.url.split("/").at(-1))).toEqual(["1"]);
   // One request was made, and it was paced.
   const made = readFileSync(calls, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[]);

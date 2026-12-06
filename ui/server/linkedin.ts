@@ -31,17 +31,24 @@ const FOLLOWED_LOCATION = "Saudi Arabia";
 // The least time between two LinkedIn requests of one check.
 export const PACE_MS = 2000;
 
-// Waits until `gap` ms have passed since the last request that waited here. One of these is made per check and shared
-// by every LinkedIn search in it, so the spacing holds across companies, not only within one.
-export type Pace = () => Promise<void>;
+// Runs one LinkedIn request once the one before it has ended and `gap` ms have passed since it started. One of these is
+// made per check and shared by every LinkedIn search in it, so the spacing holds across companies, not only within one,
+// and companies read side by side still send LinkedIn one request at a time.
+export type Pace = <T>(request: () => Promise<T>) => Promise<T>;
 export function paced(gap: number, clock: () => number = Date.now, sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))): Pace {
   let last: number | null = null;
-  return async () => {
-    if (last !== null) {
-      const wait = last + gap - clock();
-      if (wait > 0) await sleep(wait);
-    }
-    last = clock();
+  let queue: Promise<unknown> = Promise.resolve();
+  return (request) => {
+    const turn = queue.then(async () => {
+      if (last !== null) {
+        const wait = last + gap - clock();
+        if (wait > 0) await sleep(wait);
+      }
+      last = clock();
+      return request();
+    });
+    queue = turn.catch(() => {});
+    return turn;
   };
 }
 
@@ -145,7 +152,7 @@ export interface SearchCount {
 export type SearchOptions = {
   firstPage?: number;
   maxPages?: number;
-  // Called before each request; one per check (`paced`).
+  // Runs each request; one per check (`paced`).
   pace?: Pace;
   // The cards the check has read so far, by link; shared across its searches.
   seen?: Set<string>;
@@ -161,8 +168,8 @@ export async function runLinkedInSearch(
   const count: SearchCount = { search, pages: 0, fetched: 0, kept: [], keptPerPage: [], error: null };
   const args = ["-l", search.location, ...(search.keywords ? ["-q", search.keywords] : []), "--jobage", String(days)];
   for (let page = firstPage; page < firstPage + maxPages; page++) {
-    await pace?.();
-    const result = await runSearch(LINKEDIN, cli, [...args, "--page", String(page)], root, timeoutS);
+    const request = () => runSearch(LINKEDIN, cli, [...args, "--page", String(page)], root, timeoutS);
+    const result = await (pace ? pace(request) : request());
     if (result.kind === "error") {
       count.error = result.message;
       break;
