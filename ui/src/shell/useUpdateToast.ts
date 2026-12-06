@@ -24,6 +24,12 @@ function showUpdatesRow() {
   requestAnimationFrame(look);
 }
 
+// The newer release this copy has not installed, as the app's last look found it, or null. It only reads what
+// useUpdateToast fetched, so it never asks before the app has answered.
+export function useKnownUpdate() {
+  return useQuery({ queryKey: UPDATE_NOTICE_KEY, queryFn: getUpdateNotice, enabled: false }).data?.known ?? null;
+}
+
 // Once the app has answered, asks the server whether a newer version is out that the person has not been told about,
 // and says so in a toast. The server answers with a release only once, so the toast is never shown twice for one
 // version, and says nothing when the check found nothing, could not reach GitHub, or the copy is current. Nothing updates:
