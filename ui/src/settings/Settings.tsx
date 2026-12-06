@@ -505,7 +505,9 @@ function UpdateRow() {
       <Button icon="arrows-clockwise" busy={busy} busyLabel={t("settings.update.working")} onClick={check} data-action="update">
         {found || known ? t("settings.update.again") : t("settings.update.action")}
       </Button>
-      <Note
+      {/* The note keeps the room its longest sentence needs; with a release listed, the release says it instead, so no
+          empty lines stand between the button and the release. */}
+      {!release && <Note
         shown={shown}
         tone={failed || found?.state === "unknown" ? "error" : undefined}
         options={{
@@ -517,9 +519,10 @@ function UpdateRow() {
           no_version: t("settings.update.noVersion"),
           newer: t("settings.update.newer"),
         }}
-      />
+      />}
       {release && (
         <div className="sheet-update" data-update="newer">
+          <p className="sheet-note">{t("settings.update.newer")}</p>
           <p className="sheet-note" dir="auto">
             {release.tag} {release.title}
           </p>
