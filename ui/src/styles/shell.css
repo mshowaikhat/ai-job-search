@@ -1,12 +1,17 @@
 /* The bar every screen sits under, the setup page, and the screens still being rebuilt. */
 @layer components {
+  /* The sections, then the end of the bar. When both do not fit on one line the end moves to a second line under them,
+     so nothing in the bar ever covers something else. */
   .bar {
     display: flex;
     flex: none;
+    flex-wrap: wrap;
+    align-content: center;
     align-items: center;
     justify-content: space-between;
-    gap: 32px;
-    block-size: var(--bar-h);
+    gap: 4px 32px;
+    min-block-size: var(--bar-h);
+    padding-block: 11px;
     padding-inline: var(--frame-pad);
   }
 
@@ -159,16 +164,18 @@
   /* ---------- The end of the bar: status, the main action, light or dark, Settings ---------- */
   .bar-end {
     display: flex;
-    flex: 1;
+    flex: 1 1 auto;
     align-items: center;
     justify-content: flex-end;
     gap: 12px;
     min-inline-size: 0;
   }
 
-  /* The status takes the room that is left and is cut short before it can push a control. */
+  /* The status takes the room that is left and is cut short before it can push a control. It asks for 12em of the line,
+     so a long status never sends the end of the bar to a second line, and a short one is not squeezed out of it. */
   .status {
-    flex: 0 1 auto;
+    flex: 1 1 auto;
+    inline-size: 12em;
     min-inline-size: 0;
     margin: 0;
     overflow: hidden;
@@ -328,7 +335,7 @@
     font-size: var(--text-ui);
   }
 
-  /* A narrow window (down to 900px): the bar spends less on gaps and padding, so the status keeps room to say what the
+  /* A narrow window: the bar spends less on gaps and padding, so the status keeps room to say what the
      last look found. The status is still cut short before it can push a control. */
   @media (width < 1100px) {
     .bar {

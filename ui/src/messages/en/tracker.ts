@@ -2,6 +2,7 @@
 // Keys start with "tracker."; a counted message lists its forms split by "|" (one|other).
 export const tracker = {
   "tracker.list.label": "Tracked jobs",
+  "tracker.back": "Back to Tracker",
   "tracker.head.review": "{n} to review|{n} to review",
   "tracker.head.none": "Nothing to review",
   "tracker.head.total": "{n} tracked|{n} tracked",

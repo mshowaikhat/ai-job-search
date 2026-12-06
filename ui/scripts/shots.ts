@@ -14,7 +14,7 @@
 import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
-import { OVERFLOW_JS } from "./overflow.ts";
+import { FIT_JS, OVERFLOW_JS } from "./overflow.ts";
 import { serveShot, type ShotKind } from "./scenarios.ts";
 
 const UI = resolve(import.meta.dir, "..");
@@ -26,7 +26,7 @@ const SESSION = `ksa-shots-${Bun.hash(UI).toString(36).slice(0, 6)}`;
 // A step that never comes (a wait for a state the page never reaches) ends in this long, not the CLI's default 25 s.
 const STEP_TIMEOUT_MS = 10_000;
 
-const VIEWPORTS = { 900: 700, 1024: 768, 1280: 720, 1366: 768, 1536: 864, 1707: 960, 1920: 1080 } as const;
+const VIEWPORTS = { 600: 720, 700: 720, 800: 720, 900: 700, 1024: 768, 1280: 720, 1366: 768, 1536: 864, 1707: 960, 1920: 1080 } as const;
 const THEMES = ["neutral", "linen"] as const;
 const MODES = ["light", "dark"] as const;
 
@@ -87,7 +87,11 @@ const TRACKED = "document.querySelector('.tracker li.row')";
 const TOAST = "document.querySelector('.toast')";
 // The toast's question once answered: its "Noted" layer is the one showing.
 const NOTED = "document.querySelector('.toast-noted:not([data-off])')";
+// A narrow window shows the list alone until a job is opened (src/lib/onePane.ts): the open one is opened as a click on
+// its row does, so its pane's buttons can be pressed. A wide window has it open already.
+const SHOW_OPEN = run("matchMedia('(width < 1000px)').matches&&document.querySelector('li.row[data-selected] .row-btn').click()");
 const removeThenOther = (): Item[] => [
+  SHOW_OPEN,
   click('footer.actions [data-action="not-for-me"]'),
   waitFor("document.querySelector('.toast-choice[data-quiet]')"),
   click(".toast-choice[data-quiet]"),
@@ -423,12 +427,12 @@ const STATES: Record<string, Def> = {
   },
   "inbox-aside-open": { kind: "normal", ready: ROWS, steps: () => group("setAside") },
   "inbox-menu": { kind: "normal", ready: ROWS, steps: () => [["hover", "li.row:nth-child(2)"], click("li.row:nth-child(2) [data-menu-trigger]"), waitFor("document.querySelector('.menu-item')")] },
-  "inbox-saved": { kind: "normal", fresh: true, ready: ROWS, steps: () => [click('footer.actions [data-action="save"]'), waitFor("document.querySelector('.toast')")] },
+  "inbox-saved": { kind: "normal", fresh: true, ready: ROWS, steps: () => [SHOW_OPEN, click('footer.actions [data-action="save"]'), waitFor("document.querySelector('.toast')")] },
   // "Not for me": the toast asks why, with reasons drawn from the job; one press answers it.
-  "inbox-removed-why": { kind: "normal", fresh: true, ready: ROWS, steps: () => [click('footer.actions [data-action="not-for-me"]'), waitFor("document.querySelector('.toast-ask')")] },
+  "inbox-removed-why": { kind: "normal", fresh: true, ready: ROWS, steps: () => [SHOW_OPEN, click('footer.actions [data-action="not-for-me"]'), waitFor("document.querySelector('.toast-ask')")] },
   "inbox-removed-noted": {
     kind: "normal", fresh: true, ready: ROWS,
-    steps: () => [click('footer.actions [data-action="not-for-me"]'), waitFor("document.querySelector('.toast-choice')"), click(".toast-choice"), waitFor(NOTED)],
+    steps: () => [SHOW_OPEN, click('footer.actions [data-action="not-for-me"]'), waitFor("document.querySelector('.toast-choice')"), click(".toast-choice"), waitFor(NOTED)],
   },
   // "Other": the reasons give way to one short field in the same place, and the toast keeps its size.
   "inbox-removed-other": {
@@ -539,8 +543,8 @@ const STATES: Record<string, Def> = {
   "tracker-closed": tracked(() => group("ended")),
   "tracker-close-menu": tracked(() => [openRow("Product Designer"), click('footer.actions [data-action="close"]'), waitFor("document.querySelector('.menu-item')")]),
   "tracker-menu": tracked(() => [["hover", "li.row:nth-child(2)"], click("li.row:nth-child(2) [data-menu-trigger]"), waitFor("document.querySelector('.menu-item')")]),
-  "tracker-moved": tracked(() => [click('footer.actions [data-action="main"]'), waitFor(TOAST)], true),
-  "tracker-removed": tracked(() => [click('footer.actions [data-action="remove"]'), waitFor(TOAST)], true),
+  "tracker-moved": tracked(() => [SHOW_OPEN, click('footer.actions [data-action="main"]'), waitFor(TOAST)], true),
+  "tracker-removed": tracked(() => [SHOW_OPEN, click('footer.actions [data-action="remove"]'), waitFor(TOAST)], true),
   "tracker-empty": { kind: "trackerEmpty", path: "/tracker", ready: "document.querySelector('[data-empty=picks] .picks li')" },
   "tracker-empty-none": { kind: "done", path: "/tracker", ready: "document.querySelector('[data-empty=no-jobs]')" },
   "tracker-no-sources": { kind: "noSources", path: "/tracker", ready: "document.querySelector('[data-empty=no-sources]')" },
@@ -637,8 +641,10 @@ async function batch(session: string, items: Item[]): Promise<{ outcome: Outcome
   if (bad) return { outcome: { ok: false, why: `${bad.command.slice(0, 3).join(" ").slice(0, 90)}: ${bad.error ?? "failed"}`.slice(0, 260) } };
   const read = results.at(-1)?.result?.errors ?? [];
   const errors = read.map((e) => (typeof e === "string" ? e : JSON.stringify(e)).split("\n")[0]!.slice(0, 160));
-  const sideways = results.find((r) => r.command[0] === "eval" && r.command[1] === OVERFLOW_JS)?.result;
-  const overflow = Array.isArray(sideways?.result) ? sideways.result.map(String) : ["the sideways check gave no answer"];
+  const overflow = [OVERFLOW_JS, FIT_JS].flatMap((js) => {
+    const said = results.find((r) => r.command[0] === "eval" && r.command[1] === js)?.result;
+    return Array.isArray(said?.result) ? said.result.map(String) : ["a fit check gave no answer"];
+  });
   return { outcome: { ok: true, errors, overflow } };
 }
 
@@ -685,6 +691,7 @@ async function shootState(name: string, session: string, opts: ReturnType<typeof
                 pause(120),
                 waitFor(def.hangs ? SETTLED_NO_ART : SETTLED),
                 run(OVERFLOW_JS),
+                run(FIT_JS),
                 ["screenshot", png.replaceAll("\\", "/")],
                 ["errors"],
               ];

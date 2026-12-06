@@ -3,6 +3,7 @@ import type { tracker as en } from "../en/tracker.ts";
 // A counted message lists its forms split by "|" (Arabic: zero|one|two|few|many|other).
 export const tracker: Record<keyof typeof en, string> = {
   "tracker.list.label": "الوظائف المتابَعة",
+  "tracker.back": "العودة إلى المتابعة",
   "tracker.head.review": "لا شيء للمراجعة|وظيفة للمراجعة|وظيفتان للمراجعة|{n} وظائف للمراجعة|{n} وظيفة للمراجعة|{n} وظيفة للمراجعة",
   "tracker.head.none": "لا شيء للمراجعة",
   "tracker.head.total": "لا وظائف متابَعة|وظيفة متابَعة|وظيفتان متابَعتان|{n} وظائف متابَعة|{n} وظيفة متابَعة|{n} وظيفة متابَعة",

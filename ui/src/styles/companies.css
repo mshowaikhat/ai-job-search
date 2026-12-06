@@ -694,6 +694,26 @@
     padding-inline: var(--sug-pad);
   }
 
+  /* Too narrow for the companies and the suggestions side by side: the suggestions go under the list and the frame
+     scrolls as one, as Preferences does, with the toast at the window's foot. */
+  @media (width < 1000px) {
+    .companies {
+      --frame-cols-narrow: minmax(0, 1fr);
+
+      grid-auto-rows: max-content;
+      /* stylelint-disable-next-line liberty/use-logical-spec -- the app is never set in a vertical script */
+      overflow-y: auto;
+      scrollbar-color: var(--scroll-thumb) transparent;
+      scrollbar-width: thin;
+    }
+
+    .companies .toast-slot {
+      position: fixed;
+      inset-block-end: calc(var(--frame-pad) + 16px);
+      inset-inline: calc(var(--frame-pad) + 24px);
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .sug-bar::after {
       inline-size: 100%;

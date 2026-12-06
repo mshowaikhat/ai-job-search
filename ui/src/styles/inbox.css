@@ -15,10 +15,50 @@
     }
   }
 
+  /* Too narrow for the two side by side (lib/onePane.ts): the list, or the open job, alone in the same place. The other
+     is hidden, not removed, so it keeps its scroll for the way back. The toast leaves the pane for the window's foot,
+     where it shows over either. */
+  @media (width < 1000px) {
+    .inbox,
+    .tracker {
+      --frame-cols-narrow: minmax(0, 1fr);
+    }
+
+    :is(.inbox, .tracker) > :is(.list, .pane) {
+      grid-area: 1 / 1;
+    }
+
+    :is(.inbox, .tracker):not([data-view="job"]) > .pane,
+    :is(.inbox, .tracker)[data-view="job"] > .list {
+      visibility: hidden;
+    }
+
+    .pane .toast-slot {
+      position: fixed;
+      inset-block-end: calc(var(--frame-pad) + 84px);
+      inset-inline: calc(var(--frame-pad) + var(--panel-pad));
+      visibility: visible;
+    }
+  }
+
   /* With one panel (loading failed, nothing to list) the message takes the list's place. */
   .inbox-solo {
     grid-column: 1 / 3;
     padding: var(--panel-pad);
+  }
+
+  @media (width < 1000px) {
+    .inbox-solo {
+      grid-column: 1 / -1;
+    }
+  }
+
+  /* The way back to the list, above the job a narrow window shows alone. */
+  .pane-back {
+    flex: none;
+    align-self: flex-start;
+    margin-block-start: 12px;
+    margin-inline-start: calc(var(--panel-pad) - 10px);
   }
 
   /* ---------- List head: the count, the search, what is left to score ---------- */
@@ -587,8 +627,9 @@
 
   .eyebrow {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 20px;
+    gap: 4px 20px;
     min-block-size: 32px;
     font-size: var(--text-ui);
   }
@@ -621,7 +662,7 @@
     line-height: 1.04;
     letter-spacing: var(--track-tight);
     text-wrap: balance;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
   }
 
   .title[data-long] {
@@ -880,12 +921,15 @@
     animation: rise var(--dur-slide) var(--ease-out) both;
   }
 
+  /* The buttons go to a second line before any is cut. */
   .actions {
     display: flex;
     flex: none;
+    flex-wrap: wrap;
     align-items: center;
     gap: 10px;
-    block-size: 68px;
+    min-block-size: 68px;
+    padding-block: 14px;
     padding-inline: var(--panel-pad);
     border-block-start: 1px solid var(--line);
     background: var(--card);
