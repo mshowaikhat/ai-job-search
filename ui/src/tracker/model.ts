@@ -203,6 +203,11 @@ export function picks<T extends { score: { score: number } | null }>(main: reado
   return (scored.length ? scored : main).slice(0, n);
 }
 
+// The item about a stored job (`/tracker?job=<id>`, as the Inbox's "Open Tracker" sends it): the saved job itself, or
+// the application it has since become.
+export const keyOfJob = (list: readonly Tracked[], jobId: string): string | null =>
+  list.find((t) => t.key === `job:${jobId}` || t.job?.id === jobId)?.key ?? null;
+
 // The item to open after `key` leaves the list: the one after it, or the one before when it was last.
 export function nextAfter(keys: readonly string[], key: string): string | null {
   const i = keys.indexOf(key);

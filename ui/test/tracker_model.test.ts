@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import type { InboxEntry, Tracked } from "../src/lib/api.ts";
 import { counted, message } from "../src/lib/i18n.tsx";
 import {
-  canMoveTo, companyOf, endings, historyText, linkOf, mainAction, nextAfter, nextStep, picks, quietDays, reached, removable, reopenTo, rowNote, sections, sinceWord, titleOf,
+  canMoveTo, companyOf, endings, historyText, keyOfJob, linkOf, mainAction, nextAfter, nextStep, picks, quietDays, reached, removable, reopenTo, rowNote, sections, sinceWord, titleOf,
   withItem, type Words,
 } from "../src/tracker/model.ts";
 
@@ -180,5 +180,19 @@ describe("an empty Tracker", () => {
     expect(picks([scored("a", 60), scored("b", null), scored("c", 91), scored("d", 75), scored("e", 70)]).map((j) => j.id)).toEqual(["c", "d", "e"]);
     expect(picks([scored("a", null), scored("b", null)]).map((j) => j.id)).toEqual(["a", "b"]);
     expect(picks([])).toEqual([]);
+  });
+});
+
+describe("Open Tracker after a save", () => {
+  test("opens the job that was saved, not the first in the list", () => {
+    const list = [saved({ key: "job:first", job: job({ id: "first" }) }), saved({ key: "job:b", job: job({ id: "b" }) })];
+    expect(keyOfJob(list, "b")).toBe("job:b");
+  });
+  test("finds the job once it has become an application", () => {
+    const list = [saved({ key: "job:first", job: job({ id: "first" }) }), item({ key: "row-3", stage: "applied", status: "applied", job: job({ id: "b" }) })];
+    expect(keyOfJob(list, "b")).toBe("row-3");
+  });
+  test("a job the Tracker does not hold opens nothing in particular", () => {
+    expect(keyOfJob([saved()], "gone")).toBeNull();
   });
 });

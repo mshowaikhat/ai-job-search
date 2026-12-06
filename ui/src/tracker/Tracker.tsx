@@ -5,6 +5,7 @@ import {
   type TrackerNote, type TrackerStatus,
 } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
+import { setParam, useParam } from "../lib/nav.ts";
 import { useListKeys } from "../lib/listKeys.ts";
 import { useNow } from "../lib/now.ts";
 import { useScoring } from "../lib/scoring.ts";
@@ -19,7 +20,7 @@ import { State } from "../ui/State.tsx";
 import { toast } from "../ui/Toast.tsx";
 import { Empty } from "./Empty.tsx";
 import { List } from "./List.tsx";
-import { linkOf, mainAction, nextAfter, PATH, removable, reopenTo, sections, titleOf, withItem, type Step } from "./model.ts";
+import { keyOfJob, linkOf, mainAction, nextAfter, PATH, removable, reopenTo, sections, titleOf, withItem, type Step } from "./model.ts";
 import { glide } from "./motion.ts";
 import { Pane } from "./Pane.tsx";
 
@@ -62,6 +63,21 @@ export function Tracker({ status }: { status: Status | null }) {
     const first = order[0] ?? null;
     if (first !== sel.key) setSel((s) => ({ key: first, view: s.view + 1, from: 0 }));
   }, [tracker.data, item, order, sel.key]);
+
+  // A job asked for in the address (the Inbox's "Open Tracker" after a save) opens in place of the first. The list may
+  // still be the one from before the save, so a job not in it yet waits for the fresh list; the ask is then dropped
+  // from the address, found or not, so a later visit opens as usual.
+  const wanted = useParam("job");
+  useEffect(() => {
+    if (!wanted || !tracker.data) return;
+    const key = keyOfJob(tracker.data, wanted);
+    if (!key && tracker.isFetching) return;
+    setParam("job", "");
+    if (!key) return;
+    if (!order.includes(key)) setEndedOpen(true);
+    setSel((s) => (s.key === key ? s : { key, view: s.view + 1, from: 0 }));
+    reveal(key);
+  }, [wanted, tracker.data, tracker.isFetching, order]);
 
   // Saving a first job from the empty Tracker swaps the whole screen for the list and its pane. Focus, lost with the
   // Save button, goes to the open row instead of the page.

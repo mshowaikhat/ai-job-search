@@ -178,7 +178,7 @@ export function Inbox({ status }: { status: Status | null }) {
               void undo();
             },
           },
-          ...(to === "saved" ? [{ label: t("toast.openTracker"), onAction: () => navigate("/tracker") }] : []),
+          ...(to === "saved" ? [{ label: t("toast.openTracker"), onAction: () => navigate(`/tracker?job=${encodeURIComponent(j.id)}`) }] : []),
         ],
         ...(to === "removed" && {
           ask: {
