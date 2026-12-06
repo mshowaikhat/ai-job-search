@@ -43,7 +43,7 @@ export type TrailStep = {
 //
 // `doors`: every way in the careers site showed (doors.ts): its job lists, and the forms and mailboxes where a person
 // registers interest by hand. A site with no list and an interest door is a register-interest company, not an unfound one.
-// `undecided`: the addresses and links the door rules leave open, which are no doors.
+// `undecided`: the addresses and links the door rules leave open, which become doors only by the AI's verdict (judge.ts).
 //
 // `linkedin`: the company's LinkedIn page (https://www.linkedin.com/company/<slug>), when the pages read link to it.
 // With `method: none` it says the company's site links to LinkedIn and to no job list of its own: the company posts on

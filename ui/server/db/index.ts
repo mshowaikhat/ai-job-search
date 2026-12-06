@@ -17,6 +17,7 @@ import { programFor, requiresEnrolment, studentGate, studentOf, titleGate, type 
 import { normalizeLocation, placeFit, workModeOf } from "../text.ts";
 import type { Method } from "../discover/ats.ts";
 import type { Door } from "../discover/doors.ts";
+import type { DoorVerdicts } from "../discover/judge.ts";
 import type { Rung } from "../fetch/ladder.ts";
 import type { ReadHow } from "../fetch/read.ts";
 import type { TrailStep } from "../discover/discover.ts";
@@ -122,6 +123,7 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["job_scores", "gaps_ar", "TEXT CHECK (json_valid(gaps_ar))"],
   ["source_runs", "how", "TEXT CHECK (how IS NULL OR json_valid(how))"],
   ["company_sources", "read_rung", "TEXT CHECK (read_rung IN ('plain', 'headless', 'visible'))"],
+  ["company_sources", "door_verdicts", "TEXT CHECK (door_verdicts IS NULL OR json_valid(door_verdicts))"],
   ["score_runs", "purpose", "TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose'))"],
   ["derived_state", "student", "INTEGER CHECK (student IN (0, 1))"],
 ];
@@ -1254,7 +1256,9 @@ export function renameCompanyData({ db }: Store, company: { from: string; to: st
 // `doors`: every door careers discovery found on the site (doors.ts), with the time the person marked a register-interest
 // task done. Left out when discovery has not looked for doors.
 export type StoredDoor = Door & { doneAt: string | null };
-export type CompanySource = { startUrl: string; method: Method; foundAt: string; trail: TrailStep[]; rung: Rung | null; doors?: StoredDoor[] };
+// `doorVerdicts`: the AI's yes or no for each door the rules left open, asked once when the company was followed or its link
+// changed (discover/judge.ts); every later discovery reads them.
+export type CompanySource = { startUrl: string; method: Method; foundAt: string; trail: TrailStep[]; rung: Rung | null; doors?: StoredDoor[]; doorVerdicts?: DoorVerdicts };
 
 export function getCompanyDoors({ db }: Store, company: string): StoredDoor[] {
   return db
@@ -1291,10 +1295,10 @@ export function markDoorDone({ db }: Store, company: string, url: string, done: 
 
 export function getCompanySource(store: Store, company: string): CompanySource | null {
   const { db } = store;
-  type Row = { startUrl: string; kind: Method["kind"]; vendor: string | null; board: string | null; url: string | null; foundAt: string; trail: string; rung: Rung | null };
+  type Row = { startUrl: string; kind: Method["kind"]; vendor: string | null; board: string | null; url: string | null; foundAt: string; trail: string; rung: Rung | null; verdicts: string | null };
   const row = db
     .query<Row, [string]>(
-      `SELECT s.start_url AS startUrl, s.kind, s.vendor, s.board, s.url, s.found_at AS foundAt, s.trail, s.read_rung AS rung
+      `SELECT s.start_url AS startUrl, s.kind, s.vendor, s.board, s.url, s.found_at AS foundAt, s.trail, s.read_rung AS rung, s.door_verdicts AS verdicts
        FROM company_sources s JOIN companies c ON c.id = s.company_id WHERE c.name = ?`,
     )
     .get(company);
@@ -1304,7 +1308,10 @@ export function getCompanySource(store: Store, company: string): CompanySource |
     row.kind === "reader" ? { kind: "reader", vendor: row.vendor!, board: row.board!, url: row.url! }
     : row.kind === "list" ? { kind: "list", url: row.url!, vendor: row.vendor }
     : { kind: "none" };
-  return { startUrl: row.startUrl, method, foundAt: row.foundAt, trail: JSON.parse(row.trail) as TrailStep[], rung: row.rung, doors: getCompanyDoors(store, company) };
+  return {
+    startUrl: row.startUrl, method, foundAt: row.foundAt, trail: JSON.parse(row.trail) as TrailStep[], rung: row.rung, doors: getCompanyDoors(store, company),
+    ...(row.verdicts && { doorVerdicts: JSON.parse(row.verdicts) as DoorVerdicts }),
+  };
 }
 
 // Remembers the rung that held a company's job list. Does nothing for a company discovery has not stored yet.
@@ -1312,17 +1319,19 @@ export function setReadRung({ db }: Store, company: string, rung: Rung): void {
   db.query("UPDATE company_sources SET read_rung = ? WHERE company_id = (SELECT id FROM companies WHERE name = ?)").run(rung, company);
 }
 
-export function setCompanySource(store: Store, company: string, { startUrl, method, trail, doors }: Omit<CompanySource, "foundAt" | "rung" | "doors"> & { doors?: readonly Door[] }): void {
+// Verdicts left out keep the ones stored: they are keyed by each door's url, so they hold for any later discovery.
+export function setCompanySource(store: Store, company: string, { startUrl, method, trail, doors, doorVerdicts }: Omit<CompanySource, "foundAt" | "rung" | "doors"> & { doors?: readonly Door[] }): void {
   const vendor = method.kind === "none" ? null : method.vendor;
   const board = method.kind === "reader" ? method.board : null;
   const url = method.kind === "none" ? null : method.url;
   store.db
     .query(
-      `INSERT INTO company_sources (company_id, start_url, kind, vendor, board, url, found_at, trail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO company_sources (company_id, start_url, kind, vendor, board, url, found_at, trail, door_verdicts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (company_id) DO UPDATE SET start_url = excluded.start_url, kind = excluded.kind, vendor = excluded.vendor,
-         board = excluded.board, url = excluded.url, found_at = excluded.found_at, trail = excluded.trail`,
+         board = excluded.board, url = excluded.url, found_at = excluded.found_at, trail = excluded.trail,
+         door_verdicts = COALESCE(excluded.door_verdicts, door_verdicts)`,
     )
-    .run(companyId(store, company), startUrl, method.kind, vendor, board, url, now(), JSON.stringify(trail));
+    .run(companyId(store, company), startUrl, method.kind, vendor, board, url, now(), JSON.stringify(trail), doorVerdicts ? JSON.stringify(doorVerdicts) : null);
   if (doors) setCompanyDoors(store, company, doors);
 }
 

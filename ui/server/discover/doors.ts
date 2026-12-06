@@ -1,8 +1,8 @@
 // Doors of a careers site. A careers page can show several: the jobs, an internship door, a graduate programme door, a
 // "future opportunities" door. Discovery records each one it finds. A door is a list of jobs (read like the main list),
 // a form or a mailbox where a person registers interest (a task for the person, done once by hand), or a door the person
-// said no to (noted, never opened). No AI: the words are the ones seen on careers pages in English and Arabic, and what
-// they leave open is handed back as undecided, which is no door.
+// said no to (noted, never opened). No AI here: the words are the ones seen on careers pages in English and Arabic, and
+// what they leave open is handed back as undecided (judge.ts asks the person's AI about those once, at follow time).
 import { emptyStatement, jobLinks, jobUrl, visibleText } from "../fetch/detect.ts";
 import type { DoorKind } from "../relevance.ts";
 import { normalize } from "../text.ts";
@@ -86,8 +86,8 @@ const formText = (html: string): string =>
 
 // An address counts on its own words: a local part that names careers, talent, recruiting, CVs or jobs, in English or in
 // Arabic or its Latin spelling ("tawzeef"), or a request for a CV in its sentence ("send your CV to ..."). A local part that
-// only might mean jobs (hr, people, join) or a sentence that is merely about jobs leaves it open, and open is no door. An
-// address in a sentence about unsubscribing, privacy, fraud or an
+// only might mean jobs (hr, people, join) or a sentence that is merely about jobs leaves it open: the AI the person chose
+// is asked once, at follow time (judge.ts). An address in a sentence about unsubscribing, privacy, fraud or an
 // accommodation never counts (Ericsson's postings end with hr.direct.americas@ for disability accommodations), nor one in
 // data the page carries as text (an Eightfold site prints its signed-in user, import@, in JSON), nor a placeholder's.
 const CAREERS_STEMS = ["career", "recruit", "talent", "hiring", "vacanc", "resume", "employment", "tawzeef", "tawzif", "tawdheef", "wazaef", "wazayef", "wadhaif", "wathaif", "توظيف", "وظائف", "وظيف"];

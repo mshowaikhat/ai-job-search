@@ -474,6 +474,8 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     translate: async () => {
       throw new Error("no translation in fixtures");
     },
+    // Never a model: every door the rules left open stays out.
+    judgeDoors: async () => ({}),
     // Never Task Scheduler.
     reschedule: async () => {},
     // Never a CLI: the lists the fixture CLIs print, Claude Code's aliases and OpenCode's models with its free ones.
