@@ -75,11 +75,17 @@ export const COMPANY_CAP_MS = 60_000;
 // Companies are read side by side (refresh.ts refreshAll), so each one's browser pages run under session names of its
 // own (`check-<n>-<host>`): two companies on one host (two boards on one job system) never share a browser daemon. The
 // visible window stays one page at a time whoever asks (ladder.ts exclusive): its profile is one Chrome user folder.
-export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, followed: readonly Company[], timeoutS = DEFAULT_TIMEOUT_S, runner: Runner = systemRunner): Source[] {
+//
+// `io` replaces the reads that run a program of their own (a job system's board through ats-search, a company's jobs on
+// LinkedIn), for the press's replay (scripts/measure_check.ts); everything else reads through `runner`.
+export type CheckIo = Partial<Pick<CompanyDeps, "readReader" | "readLinkedIn">>;
+export function refreshSources(
+  ws: Workspace, store: Store, prefs: Preferences, followed: readonly Company[], timeoutS = DEFAULT_TIMEOUT_S, runner: Runner = systemRunner, io: CheckIo = {},
+): Source[] {
   const ladder = ladderFor(prefs.browser, runner);
   const gate = titleGate(prefs);
   const linkedinCli = join(ws.repo, ".agents", "skills", LINKEDIN, "cli", "src", "cli.ts");
-  const fallback = linkedinFor(prefs.linkedin) && existsSync(linkedinCli);
+  const fallback = linkedinFor(prefs.linkedin) && (io.readLinkedIn !== undefined || existsSync(linkedinCli));
   // One pace for the whole check: the spacing holds across companies, and the role searches share it.
   const pace = paced(PACE_MS);
   // The Settings switch covers every page; without it, the company's own allowance does.
@@ -87,16 +93,16 @@ export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, 
   const depsFor = (n: number): CompanyDeps => ({
     discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: `check-${n}-discover`, robotsOverride: allowance(robotsOverride), skip: skippedBy(prefs) }),
     skip: skippedBy(prefs),
-    readReader: (method) => runSearch("ats-search", atsCli(ws.repo), readerArgs(method.url), ws.repo, timeoutS),
+    readReader: io.readReader ?? ((method) => runSearch("ats-search", atsCli(ws.repo), readerArgs(method.url), ws.repo, timeoutS)),
     readList: (url, robotsOverride, start) => readList(url, { ...ladder, sessionPrefix: `check-${n}`, robotsOverride: allowance(robotsOverride), start }),
     places: prefs.linkedin.locations,
     worth: (title, door) => kept(gate(title, door)),
     readPosting: (url, robotsOverride) => readJobPage(url, { ...ladder, sessionPrefix: `check-${n}`, robotsOverride: allowance(robotsOverride) }),
     ...(fallback && {
-      readLinkedIn: (name: string, window: Window) => {
+      readLinkedIn: io.readLinkedIn ?? ((name: string, window: Window) => {
         const company = followed.find((c) => c.name === name)!;
         return readCompanyOnLinkedIn(linkedinCli, ws.repo, timeoutS, { settings: prefs.linkedin, company, followed, pace }, window);
-      },
+      }),
     }),
   });
   // The followed companies' boards first, then the portals; the check reads the portals beside the companies
@@ -131,7 +137,9 @@ export type Planned = { store: Store; prefs: Preferences; sources: Source[] };
 // Everything a refresh needs: the user's files read and checked, the DB open,
 // and the sources to run (only `only` when given). Throws RunError with the
 // fix when a file is broken or there is nothing to run.
-export function planRefresh(ws: Workspace, { only, timeoutS = DEFAULT_TIMEOUT_S }: { only?: string; timeoutS?: number } = {}): Planned {
+export function planRefresh(
+  ws: Workspace, { only, timeoutS = DEFAULT_TIMEOUT_S, runner = systemRunner, io }: { only?: string; timeoutS?: number; runner?: Runner; io?: CheckIo } = {},
+): Planned {
   const prefs = loadPreferences(ws.prefs);
   if (!prefs.ok) throw new RunError(`cannot use ${ws.prefs}:\n${prefs.errors.map((e) => `  ${e}`).join("\n")}`);
   const loaded = loadCompanies(ws.companies, "followed");
@@ -142,7 +150,7 @@ export function planRefresh(ws: Workspace, { only, timeoutS = DEFAULT_TIMEOUT_S 
   mkdirSync(dirname(ws.db), { recursive: true });
   const store = open(ws.db, ws.repo);
   syncVerdicts(store, prefs.prefs);
-  const all = refreshSources(ws, store, prefs.prefs, loaded.companies, timeoutS);
+  const all = refreshSources(ws, store, prefs.prefs, loaded.companies, timeoutS, runner, io);
   const sources = only ? all.filter((s) => s.name === only) : all;
   if (sources.length === 0) {
     store.db.close();
