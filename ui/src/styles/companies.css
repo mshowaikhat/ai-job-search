@@ -267,9 +267,13 @@
     grid-template-rows: 1fr;
   }
 
+  /* Clipped in the block direction only, for the fold: a clip across would cut the start and end buttons, whose boxes sit
+     past the text edge. The margin keeps the first row's focus ring whole. */
   .co-tasks {
     min-block-size: 0;
-    overflow: hidden;
+    /* stylelint-disable-next-line liberty/use-logical-spec -- the app is never set in a vertical script */
+    overflow-y: clip;
+    overflow-clip-margin: 4px;
     opacity: 0;
     transition: opacity var(--dur-base) var(--ease-hover);
   }
