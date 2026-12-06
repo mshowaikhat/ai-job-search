@@ -290,33 +290,73 @@
     list-style: none;
   }
 
+  /* A task: which company and what kind of door, with the link it leads to; Done and Skip at the end. */
   .co-task {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: 0 12px;
-    padding-block: 3px;
+    padding-block: 6px;
+  }
+
+  .co-task-what {
+    display: grid;
+    justify-items: start;
+    min-inline-size: 0;
   }
 
   .co-task-name {
+    max-inline-size: 100%;
     font-size: var(--text-ui);
     font-weight: 500;
     letter-spacing: var(--track-ui);
     overflow-wrap: anywhere;
   }
 
-  .co-task[data-done] .co-task-name {
+  .co-task-door {
+    display: flex;
+    align-items: center;
+    gap: 0 6px;
+    max-inline-size: 100%;
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-small);
+  }
+
+  .co-task-door > span {
+    flex: none;
+  }
+
+  /* The address or host wraps rather than pushing Done and Skip out of the row. */
+  .co-task-door .text-btn {
+    min-inline-size: 0;
+    min-block-size: var(--control-h-small);
+    block-size: auto;
+    padding-inline: 4px;
+    font-size: var(--text-small);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .co-task:not([data-state="todo"]) :is(.co-task-name, .co-task-door .text-btn) {
     color: var(--muted);
     font-weight: 400;
   }
 
-  .co-task .text-btn {
-    block-size: var(--control-h-small);
-    margin-inline-start: -10px;
+  .co-task-end {
+    display: flex;
+    align-items: center;
+    margin-inline-end: -10px;
   }
 
-  .co-task .co-task-end {
-    margin-inline: auto -10px;
+  .co-task-end .text-btn {
+    block-size: var(--control-h-small);
+  }
+
+  .co-task-state {
+    padding-inline-end: 4px;
+    color: var(--muted);
+    font-size: var(--text-small);
   }
 
   .co-show-done {
@@ -540,6 +580,39 @@
 
   .sug-row .co-name {
     font-size: var(--text-body);
+  }
+
+  .sug-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .sug-skipped {
+    display: grid;
+    justify-items: start;
+    margin-block-start: 18px;
+    margin-inline-start: -10px;
+  }
+
+  .sug-skipped ul {
+    display: grid;
+    justify-self: stretch;
+    margin: 0;
+    padding-block: 4px 0;
+    padding-inline: 10px 0;
+    list-style: none;
+  }
+
+  .sug-skipped li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 12px;
+    color: var(--fg-2);
+    font-size: var(--text-small);
+    overflow-wrap: anywhere;
   }
 
   .sug-failed {

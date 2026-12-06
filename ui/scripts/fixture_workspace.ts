@@ -18,6 +18,7 @@ import { sourceName } from "../server/discover/company.ts";
 import type { Door } from "../server/discover/doors.ts";
 import type { Discovery, TrailStep } from "../server/discover/discover.ts";
 import type { ReadHow } from "../server/fetch/read.ts";
+import { skipInterest, skipSuggestion } from "../server/skipped.ts";
 import { saveSuggestions } from "../server/suggestions.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import type { Source } from "../server/refresh.ts";
@@ -61,8 +62,11 @@ export type FixtureOptions = {
   // job list and a page that turned the app away reads as blocked.
   found?: Record<string, Method>;
   trails?: Record<string, TrailStep[]>;
-  // The doors discovery found on each named company's site (doors.ts); `done` marks a register-interest task done.
-  doors?: Record<string, (Door & { done?: boolean })[]>;
+  // The doors discovery found on each named company's site (doors.ts); `done` marks a register-interest task done, and
+  // `skipped` skips it (skipped.ts).
+  doors?: Record<string, (Door & { done?: boolean; skipped?: boolean })[]>;
+  // Suggested companies the made-up user skipped, by name (skipped.ts).
+  skippedSuggestions?: string[];
   // LinkedIn switched on in the preferences; off when absent.
   linkedin?: boolean;
   // A search for companies to follow that finished this many hours ago and found `suggestions`; never run when absent.
@@ -247,7 +251,7 @@ function backdate(store: Store, id: number, hoursAgo: number) {
 }
 
 export function fixtureWorkspace({
-  jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, trails = {}, doors = {}, linkedin, suggestions = FIXTURE_SUGGESTIONS, suggestedHoursAgo, inbox = [], costUsd, scoring,
+  jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, trails = {}, doors = {}, skippedSuggestions = [], linkedin, suggestions = FIXTURE_SUGGESTIONS, suggestedHoursAgo, inbox = [], costUsd, scoring,
   lang = "en", tracker, skips = [], rules = [], pausedForDays, setup, prefs: more = {},
 }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
   const repo = mkdtempSync(join(tmpdir(), "ksa-fixture-"));
@@ -271,6 +275,8 @@ export function fixtureWorkspace({
     const at = new Date(Date.now() - suggestedHoursAgo * HOUR_MS).toISOString();
     saveSuggestions(ws.suggestions, { foundAt: at, suggestions: suggestions.map((s) => ({ ...s, checkedAt: at })) });
   }
+  for (const name of skippedSuggestions) skipSuggestion(ws.skipped, { name, careersUrl: suggestions.find((s) => s.name === name)?.careersUrl ?? null }, true);
+  for (const d of Object.values(doors).flat()) if (d.skipped) skipInterest(ws.skipped, d.url, true);
   const store = open(ws.db, repo);
   // One transaction for the whole fill: the file is written once, not once per row.
   store.db.transaction(() => {

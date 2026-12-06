@@ -206,6 +206,25 @@ export function suggestionState(s: CompanySuggestion, tasks: readonly Task[], di
   return { kind: "failed", failure: failureOf(task.finished.code), task };
 }
 
+// A register-interest task in the person's words: what kind of door it is, and where it leads (the mailbox's address,
+// or the host of the form's page). Several tasks of one followed company are told apart by these, not by its name.
+export type InterestTask = Followed["interest"][number];
+export type DoorKind = "email" | "form" | "talent" | "graduate" | "internship" | "tamheer";
+const TALENT = /talent[\s_-]*(?:network|community|pool)|مجتمع المواهب|شبكة المواهب/i;
+export function doorView(task: Pick<InterestTask, "how" | "url" | "label" | "program">): { kind: DoorKind; where: string } {
+  if (task.how === "mailbox") return { kind: "email", where: task.url.replace(/^mailto:/i, "") };
+  const where = URL.canParse(task.url) ? new URL(task.url).hostname.replace(/^www\./, "") : task.url;
+  if (task.program !== "jobs") return { kind: task.program, where };
+  return { kind: TALENT.test(`${task.label} ${task.url}`) ? "talent" : "form", where };
+}
+
+// What a change to a task sends: a task still to do is marked done or skipped, and one done or skipped is put back to do.
+export function interestChange(task: InterestTask, next: InterestTask["state"]): { done: boolean } | { skipped: boolean } {
+  if (next === "done") return { done: true };
+  if (next === "skipped") return { skipped: true };
+  return task.state === "done" ? { done: false } : { skipped: false };
+}
+
 // Suggestions in two parts: companies with open jobs in the roles the person looks for, and the rest.
 export function suggestionGroups(suggestions: readonly CompanySuggestion[]): { matching: CompanySuggestion[]; others: CompanySuggestion[] } {
   return { matching: suggestions.filter((s) => s.matches > 0), others: suggestions.filter((s) => s.matches === 0) };

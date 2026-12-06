@@ -68,6 +68,11 @@ export function getSuggestions(): Promise<SuggestionsView | null> {
   return call<SuggestionsView | null>("/suggestions");
 }
 
+// Skips a suggested company, so no later search suggests it again, or takes the skip back.
+export function skipSuggestion(name: string, skipped: boolean): Promise<SuggestionsView | null> {
+  return post<SuggestionsView | null>("/suggestions/skip", { name, skipped });
+}
+
 // Stops following a company, which is then never suggested again. The answer is what `refollowCompany` takes to put
 // it back as it was: the Undo. `undo` takes back a follow just made instead, and leaves the company suggestible.
 export function unfollowCompany(name: string, { undo = false }: { undo?: boolean } = {}): Promise<Unfollowed> {
@@ -86,9 +91,9 @@ export function allowRobots(name: string, allow: boolean): Promise<Followed> {
   return post<Followed>(`/companies/${encodeURIComponent(name)}/robots`, { allow });
 }
 
-// Marks one of a company's register-interest tasks (a form or a mailbox, by its link) done, or takes the mark back.
-export function markInterest(name: string, url: string, done: boolean): Promise<Followed> {
-  return post<Followed>(`/companies/${encodeURIComponent(name)}/interest`, { url, done });
+// Marks one of a company's register-interest tasks (a form or a mailbox, by its link) done or skipped, or takes the mark back.
+export function markInterest(name: string, url: string, change: { done: boolean } | { skipped: boolean }): Promise<Followed> {
+  return post<Followed>(`/companies/${encodeURIComponent(name)}/interest`, { url, ...change });
 }
 
 // Reads one company on LinkedIn too (true) or on its careers page only (false), from the next check on.

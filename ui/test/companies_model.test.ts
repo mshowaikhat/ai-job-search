@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../src/lib/api.ts";
 import {
-  asQuery, detailOf, followKey, inOrder, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, searchState, sourceLine, suggestionGroups, suggestionQuery, suggestionState, summary,
+  asQuery, detailOf, doorView, followKey, interestChange, inOrder, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, searchState, sourceLine, suggestionGroups, suggestionQuery, suggestionState, summary,
 } from "../src/companies/model.ts";
 
 const AT = "2026-12-02T08:00:00.000Z";
@@ -20,6 +20,25 @@ const follow = (query: string, finished: Extract<Task, { kind: "follow" }>["fini
 const failedWith = (code: string | null) => ({ at: AT, ok: false, error: "it stopped", code }) as const;
 const look = (sources: RefreshRun["sources"], finished: RefreshRun["finished"] = null): RefreshRun => ({ id: 1, startedAt: AT, sources, finished });
 const none = { refresh: null, tasks: [] };
+
+describe("a register-interest task", () => {
+  const task = (over: Partial<Followed["interest"][number]>): Followed["interest"][number] => ({ url: "https://www.acme.sa/careers/cv", how: "form", label: "Careers", program: "jobs", state: "todo", ...over });
+
+  test("says what kind of door it is and where it leads, so tasks under one name are told apart", () => {
+    expect(doorView(task({}))).toEqual({ kind: "form", where: "acme.sa" });
+    expect(doorView(task({ how: "mailbox", url: "mailto:careers@tabby.ai", label: "careers@tabby.ai" }))).toEqual({ kind: "email", where: "careers@tabby.ai" });
+    expect(doorView(task({ url: "https://jobs.example-wallet.sa/join", label: "Join our Talent Network" }))).toEqual({ kind: "talent", where: "jobs.example-wallet.sa" });
+    expect(doorView(task({ url: "https://acme.sa/ar/talent-community" }))).toMatchObject({ kind: "talent" });
+    expect(doorView(task({ program: "graduate", label: "Graduate programme" }))).toMatchObject({ kind: "graduate" });
+  });
+
+  test("sends what puts it in its new state: done or skipped from to do, and back to do by taking back that same mark", () => {
+    expect(interestChange(task({}), "done")).toEqual({ done: true });
+    expect(interestChange(task({}), "skipped")).toEqual({ skipped: true });
+    expect(interestChange(task({ state: "done" }), "todo")).toEqual({ done: false });
+    expect(interestChange(task({ state: "skipped" }), "todo")).toEqual({ skipped: false });
+  });
+});
 
 describe("a company that only takes a profile", () => {
   const only = company("A", { state: "interest" });
