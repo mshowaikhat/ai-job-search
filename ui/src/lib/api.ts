@@ -387,7 +387,7 @@ export function connectLive(client: QueryClient): () => void {
       else void client.invalidateQueries({ queryKey: TASKS_KEY });
       // A finished search is the new list of suggestions; a follow or a new link changed the followed companies.
       if (e.task.kind === "suggest" && e.task.finished?.ok) client.setQueryData<SuggestionsFound | null>(SUGGESTIONS_KEY, e.task.finished.result);
-      if (e.task.kind === "follow" && e.task.finished?.ok) {
+      if (e.task.kind === "follow" && e.task.finished?.ok && e.task.finished.result.kind === "followed") {
         // The company just followed leaves the suggestions at once, ahead of the server's own list.
         const { name, careersUrl } = e.task.finished.result;
         client.setQueryData<SuggestionsFound | null>(SUGGESTIONS_KEY, (found) => found && { ...found, suggestions: found.suggestions.filter((s) => s.name !== name && (careersUrl === null || s.careersUrl !== careersUrl)) });

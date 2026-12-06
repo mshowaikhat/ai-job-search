@@ -12,7 +12,8 @@ import { ActionMenu, type MenuAction } from "../ui/Menu.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
 import { InterestSection } from "./Interest.tsx";
-import { asQuery, detailOf, failureOf, inOrder, isLink, offersLinkedIn, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, sourceLine, summary, type Fix, type FollowTask, type RowState } from "./model.ts";
+import { Picker, type Pick } from "./Picker.tsx";
+import { asQuery, choicesOf, detailOf, failureOf, inOrder, isLink, offersLinkedIn, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, sourceLine, summary, type Fix, type FollowTask, type RowState } from "./model.ts";
 
 const SETTINGS = "/settings";
 
@@ -33,6 +34,8 @@ export type FollowedHandlers = {
   // Reads this company on LinkedIn too (true) or on its careers page only (false), from the next check on.
   onLinkedIn: (company: Followed, read: boolean) => void;
   onRetry: (task: Task) => void;
+  // Follows the companies ticked among the ones a description found, each by name, and puts the list away.
+  onPick: (task: FollowTask, picks: Pick[]) => void;
   // Follows a company no careers page was found for on LinkedIn alone, by the name that was typed.
   onFollowLinkedIn: (task: FollowTask) => void;
   onDismiss: (task: Task) => void;
@@ -60,7 +63,8 @@ function Trouble({ children }: { children: string }) {
 
 // The field that follows a company by its name or by the link to its careers page. The follow itself runs in the
 // background and shows as a row at the top of the list; only a start the app refused is said here.
-function Add({ onFollow, field }: { onFollow: (query: string) => Promise<unknown>; field: RefObject<HTMLInputElement | null> }) {
+// With no AI chosen, the field says that a description needs one.
+function Add({ onFollow, field, aiChosen }: { onFollow: (query: string) => Promise<unknown>; field: RefObject<HTMLInputElement | null>; aiChosen: boolean }) {
   const { t } = useLang();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -100,7 +104,7 @@ function Add({ onFollow, field }: { onFollow: (query: string) => Promise<unknown
           placeholder={t("companies.add.placeholder")}
           aria-label={t("companies.add.label")}
           aria-invalid={failure ? true : undefined}
-          aria-describedby={failure ? "co-add-error" : undefined}
+          aria-describedby={[failure ? "co-add-error" : "", aiChosen ? "" : "co-add-hint"].filter(Boolean).join(" ") || undefined}
           onChange={(e) => {
             setText(e.target.value);
             setFailure(null);
@@ -113,6 +117,14 @@ function Add({ onFollow, field }: { onFollow: (query: string) => Promise<unknown
       {failure && (
         <p id="co-add-error" className="field-error" role="alert">
           {t(`companies.add.failed.${failure}`)}
+        </p>
+      )}
+      {!aiChosen && (
+        <p id="co-add-hint" className="co-cover" data-hint="needs-ai">
+          {t("companies.add.needsAi")}{" "}
+          <TextLink href={hrefFor(SETTINGS)} onClick={onLinkClick(SETTINGS)} data-action="open-settings">
+            {t("companies.fix.openSettings")}
+          </TextLink>
         </p>
       )}
     </form>
@@ -131,13 +143,13 @@ function Pending({ task, handlers, onUseLink }: { task: FollowTask; handlers: Fo
         <bdi className="co-name" dir={link ? "ltr" : "auto"} lang={langOf(subject, lang)}>
           {link ? subject.replace(/^https?:\/\/(?:www\.)?/i, "").replace(/\/$/, "") : subject}
         </bdi>
-        {!failure && <Working>{t(isLink(task) ? "companies.pending.link" : "companies.pending.name")}</Working>}
+        {!failure && <Working>{t(isLink(task) ? "companies.pending.link" : task.stage === "asking" ? "companies.pending.asking" : "companies.pending.name")}</Working>}
       </div>
       {failure && (
         <div className="co-more">
           <Trouble>{t(`companies.failed.${failure}`)}</Trouble>
           <div className="co-fixes">
-            {failure === "stopped" && (
+            {(failure === "stopped" || failure === "ai_failed") && (
               <Button size="sm" onClick={() => handlers.onRetry(task)} data-action="retry">
                 {t("companies.failed.retry")}
               </Button>
@@ -147,7 +159,7 @@ function Pending({ task, handlers, onUseLink }: { task: FollowTask; handlers: Fo
                 {t("companies.failed.followLinkedin")}
               </Button>
             )}
-            {(failure === "not_found" || offersLinkedIn(failure)) && (
+            {(failure === "not_found" || failure === "posting" || offersLinkedIn(failure)) && (
               <Button
                 size="sm"
                 onClick={() => {
@@ -333,9 +345,10 @@ type Props = {
   suggestions: readonly CompanySuggestion[];
   dismissed: ReadonlySet<string>;
   handlers: FollowedHandlers;
+  aiChosen: boolean;
 };
 
-export function FollowedList({ companies, refresh, tasks, suggestions, dismissed, handlers }: Props) {
+export function FollowedList({ companies, refresh, tasks, suggestions, dismissed, handlers, aiChosen }: Props) {
   const { t, count } = useLang();
   const field = useRef<HTMLInputElement>(null);
   const pending = pendingFollows(tasks, { suggestions, dismissed });
@@ -362,7 +375,7 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
           <h2>{companies.length ? count("companies.count", companies.length) : t("companies.title")}</h2>
           {line && <p>{line.n === undefined ? t(line.key) : count(line.key, line.n)}</p>}
         </div>
-        <Add onFollow={handlers.onFollow} field={field} />
+        <Add onFollow={handlers.onFollow} field={field} aiChosen={aiChosen} />
       </header>
       <Scroll data-first={first ? "" : undefined}>
         {companies.length === 0 && pending.length === 0 ? (
@@ -373,9 +386,14 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
           <>
             <InterestSection companies={rows.map((r) => r.company)} onDone={handlers.onInterest} />
             <ul className="co-rows" aria-label={t("companies.list.label")}>
-              {pending.map((task) => (
-                <Pending key={`task-${task.id}`} task={task} handlers={handlers} onUseLink={() => field.current?.focus()} />
-              ))}
+              {pending.map((task) => {
+                const choices = choicesOf(task);
+                return choices ? (
+                  <Picker key={`task-${task.id}`} task={task} choices={choices} onPick={handlers.onPick} onDismiss={handlers.onDismiss} />
+                ) : (
+                  <Pending key={`task-${task.id}`} task={task} handlers={handlers} onUseLink={() => field.current?.focus()} />
+                );
+              })}
               {rows.map(({ company, state }, i) => (
                 <Row
                   key={company.name}

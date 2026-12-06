@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../src/lib/api.ts";
 import {
-  asQuery, detailOf, followKey, inOrder, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, searchState, sourceLine, suggestionGroups, suggestionQuery, suggestionState, summary,
+  asQuery, detailOf, failureOf, followKey, type FollowChoices, inOrder, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, searchState, sourceLine, suggestionGroups, suggestionQuery, suggestionState, summary,
 } from "../src/companies/model.ts";
 
 const AT = "2026-12-02T08:00:00.000Z";
@@ -12,7 +12,7 @@ const company = (name: string, health: Followed["health"] = { state: "working", 
   robotsAllowed: false, interest: [], linkedinUrl: null, linkedin: null,
 });
 const suggestion = (name: string, over: Partial<CompanySuggestion> = {}): CompanySuggestion => ({ name, careersUrl: null, open: 4, matches: 2, checkedAt: AT, ...over });
-const followed = { name: "Example Co", careersUrl: "https://jobs.example.com", added: true, found: "reader", doubt: null } as const;
+const followed = { kind: "followed", name: "Example Co", careersUrl: "https://jobs.example.com", added: true, found: "reader", doubt: null } as const;
 let nextId = 1;
 const follow = (query: string, finished: Extract<Task, { kind: "follow" }>["finished"] = null): Task => ({
   id: nextId++, kind: "follow", key: followKey(query), subject: query, startedAt: AT, finished,
@@ -195,6 +195,14 @@ describe("following", () => {
     const shown = (dismissed: string[] = []) => pendingFollows([running, failed, done], { suggestions: [], dismissed: new Set(dismissed) }).map((t) => t.subject);
     expect(shown()).toEqual(["Other Co", "Gulf Example Foods"]);
     expect(shown([tagOf(failed)])).toEqual(["Gulf Example Foods"]);
+  });
+
+  test("a description's companies stay as a row to pick from until dismissed, and its failures are worded", () => {
+    const result: FollowChoices = { kind: "choices", query: "fintech companies", companies: [{ name: "Sample Pay", site: "samplepay.example", why: "A payments app.", followed: false }] };
+    const found = follow("fintech companies", { at: AT, ok: true, result });
+    expect(pendingFollows([found], { suggestions: [], dismissed: new Set() }).map((t) => t.subject)).toEqual(["fintech companies"]);
+    expect(pendingFollows([found], { suggestions: [], dismissed: new Set([tagOf(found)]) })).toEqual([]);
+    expect(["posting", "no_fit", "ai_failed", "busy"].map((code) => failureOf(code))).toEqual(["posting", "no_fit", "ai_failed", "stopped"]);
   });
 
   test("a follow started from a suggestion shows on that suggestion, not as a row of its own", () => {
