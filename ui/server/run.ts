@@ -12,8 +12,9 @@ import { followedSource, type CompanyDeps } from "./discover/company.ts";
 import { discover, type DiscoverStart, type Discovery } from "./discover/discover.ts";
 import { skippedBy } from "./discover/doors.ts";
 import { guard } from "./enrich.ts";
-import { climb, systemRunner, type ClimbOptions, type RobotsOverride, type Rung, type Runner } from "./fetch/ladder.ts";
+import { systemRunner, type ClimbOptions, type RobotsOverride, type Rung, type Runner } from "./fetch/ladder.ts";
 import { readList } from "./fetch/list.ts";
+import { readPage } from "./fetch/read.ts";
 import type { PostingFill } from "./fetch/fill.ts";
 import { mainContent } from "./fetch/main_content.ts";
 import { pageClosesOn, postingFacts } from "./fetch/posting_page.ts";
@@ -97,7 +98,7 @@ export function refreshSources(
     readList: (url, robotsOverride, start) => readList(url, { ...ladder, sessionPrefix: `check-${n}`, robotsOverride: allowance(robotsOverride), start }),
     places: prefs.linkedin.locations,
     worth: (title, door) => kept(gate(title, door)),
-    readPosting: (url, robotsOverride) => readJobPage(url, { ...ladder, sessionPrefix: `check-${n}`, robotsOverride: allowance(robotsOverride) }),
+    readPosting: (url, robotsOverride, start) => readJobPage(url, { ...ladder, sessionPrefix: `check-${n}`, robotsOverride: allowance(robotsOverride) }, start),
     ...(fallback && {
       readLinkedIn: io.readLinkedIn ?? ((name: string, window: Window) => {
         const company = followed.find((c) => c.name === name)!;
@@ -114,10 +115,11 @@ export function refreshSources(
   ];
 }
 
-// A job's own page through the ladder: its text after the integrity gate, and the place and date it states. Null when
-// the page cannot be read, which leaves the job as its list gave it.
-export async function readJobPage(url: string, ladder: ClimbOptions): Promise<PostingFill | null> {
-  const page = await climb(url, ladder);
+// A job's own page through the ladder, from `start` (the rung that read its company's list; null: the cheapest) and
+// down to the cheaper rungs when that fails: its text after the integrity gate, and the place and date it states. Null
+// when the page cannot be read, which leaves the job as its list gave it.
+export async function readJobPage(url: string, ladder: ClimbOptions, start: Rung | null = null): Promise<PostingFill | null> {
+  const { outcome: page } = await readPage(url, { ...ladder, start, worth: () => true });
   if (page.kind !== "ok") return null;
   const text = await guard(mainContent(page.html), "html");
   return { text, ...postingFacts(page.html, text), closesOn: pageClosesOn(page.html) };

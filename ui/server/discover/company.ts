@@ -25,8 +25,9 @@ export type CompanyDeps = {
   // The first filter on a list's postings: whether a title is worth opening the job's own page for (the title gate).
   // Left out, no job page is opened.
   worth?(title: string, door?: JobInput["door"]): boolean;
-  // Reads one job's own page: its text, place and date. Null when it cannot be read.
-  readPosting?(url: string, robotsOverride: RobotsOverride | null): Promise<PostingFill | null>;
+  // Reads one job's own page: its text, place and date, starting at the rung that read the company's list last (null:
+  // the cheapest). Null when it cannot be read.
+  readPosting?(url: string, robotsOverride: RobotsOverride | null, start: Rung | null): Promise<PostingFill | null>;
   // The user's LinkedIn places: a company's LinkedIn jobs list is read in each of them, not worldwide.
   places?: readonly string[];
   // A kind of programme the person said no to: a door for it is never read.
@@ -176,7 +177,7 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
           results.push(listPostings(name, company.name, listed));
         }
         const result = joinLists(lists, results);
-        return result.kind === "ok" ? fill(result) : result;
+        return result.kind === "ok" ? fill(result, found) : result;
       }
       case "none":
         // No main list, but doors (doors.ts): the ones with jobs are read next, and a form or a mailbox is the person's
@@ -195,15 +196,17 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
     const main = method.kind === "none" ? null : method.url;
     const lists = doors.filter((d) => d.how === "list" && d.url !== main && !deps.skip?.(d.program));
     if (lists.length === 0) return result;
+    // The rung the company's own list needed just now: its other pages are most likely the same site's.
+    const rung = getCompanySource(store, company.name)?.rung ?? null;
     const more: JobInput[] = [];
     const warnings: string[] = [];
     for (const door of lists) {
       const reader = matchUrl(door.url);
-      const read = reader?.kind === "reader" ? await deps.readReader(reader, window) : listPostings(name, company.name, await deps.readList(door.url, company.robotsOverride, null));
+      const read = reader?.kind === "reader" ? await deps.readReader(reader, window) : listPostings(name, company.name, await deps.readList(door.url, company.robotsOverride, rung));
       if (read.kind === "error") warnings.push(`${door.label}: ${read.message}`);
       else more.push(...read.postings.map((p) => ({ ...p, source: name, company: company.name, door: doorOf(door.program) })));
     }
-    const filled = more.length ? await fill({ kind: "ok", postings: more }) : null;
+    const filled = more.length ? await fill({ kind: "ok", postings: more }, rung) : null;
     const postings = [...new Map([...result.postings, ...(filled?.kind === "ok" ? filled.postings : more)].map((p) => [p.url, p])).values()];
     const said = [...(result.warnings ?? []), ...warnings];
     return { ...result, postings, ...(said.length ? { warnings: said } : {}) };
@@ -211,12 +214,14 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
 
   // A list gives a title and a link. For the postings worth a look, the job's own page gives the text, the place and
   // the date, so the filters and the score judge the job on what it says. A job already stored with its text is left.
-  async function fill(result: Extract<SourceResult, { kind: "ok" }>): Promise<SourceResult> {
+  // Its pages start at `rung`, the one the list needed: a site whose list needs the browser serves its job pages the
+  // same way, and a plain request first would only come back empty.
+  async function fill(result: Extract<SourceResult, { kind: "ok" }>, rung: Rung | null): Promise<SourceResult> {
     const { worth, readPosting } = deps;
     if (!worth || !readPosting || result.postings.length === 0) return result;
     const stored = (p: JobInput) => !!getJob(store, p.vendorKey ?? certainKey(p))?.description;
     const { postings, report } = await fillPostings(result.postings, {
-      worth, known: stored, read: (url) => readPosting(url, company.robotsOverride),
+      worth, known: stored, read: (url) => readPosting(url, company.robotsOverride, rung),
     });
     return { ...result, postings, ...(result.how && { how: { ...result.how, filled: report } }) };
   }

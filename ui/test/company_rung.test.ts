@@ -1,12 +1,15 @@
 // Which rung read a followed company's job list, remembered per company, and the reason in each run's record.
-import { expect, test } from "bun:test";
-import { getCompanySource, open, sourceRuns, type JobInput } from "../server/db/index.ts";
+import { afterEach, expect, test } from "bun:test";
+import { getCompanySource, open, setCompanySource, setReadRung, sourceRuns, type JobInput } from "../server/db/index.ts";
 import type { Method } from "../server/discover/ats.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
 import type { Outcome, Rung } from "../server/fetch/ladder.ts";
-import { parsePreferences, type Preferences } from "../server/prefs.ts";
+import { loadPreferences, parsePreferences, type Preferences } from "../server/prefs.ts";
 import { refreshSource, type SourceResult } from "../server/refresh.ts";
-import { html, listRead } from "./fake_web.ts";
+import { refreshSources } from "../server/run.ts";
+import { loadCompanies } from "../server/companies.ts";
+import { fixtureWorkspace } from "../scripts/fixture_workspace.ts";
+import { fakeWeb, html, listRead, SHELL, type FakePage } from "./fake_web.ts";
 
 const NO_FILTERS = (parsePreferences({}) as { ok: true; prefs: Preferences }).prefs;
 const ACME = { name: "Acme", careersUrl: "https://www.acme.sa/careers", robotsOverride: null };
@@ -80,4 +83,54 @@ test("a company followed on LinkedIn alone waits in the light lane, with no host
   const store = open(":memory:");
   const { d } = deps(LIST, { kind: "error", rung: "plain", message: "unused" });
   expect(followedSource(store, { name: "Barq", careersUrl: null, robotsOverride: null }, d).lane).toEqual({ kind: "light", host: null });
+});
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const c of cleanups.splice(0).reverse()) c();
+});
+
+const BOARD = "https://careers.beta.sa/jobs";
+const JOB_PAGE = (n: number) => `https://careers.beta.sa/jobs/2000${n}`;
+const POSTING = html(`<main><h1>Data Analyst</h1><p>${"Build SQL models and dashboards for the retail team in Riyadh. ".repeat(8)}</p></main>`);
+
+// Beta's list, as the check reads it through the ladder against `site`, with the rung the store remembers for it.
+async function readBeta(site: Record<string, FakePage>, rung: Rung | null) {
+  const { ws, cleanup } = fixtureWorkspace({ followed: [{ name: "Beta", careers_url: BOARD }] });
+  cleanups.push(cleanup);
+  const store = open(ws.db, ws.repo);
+  cleanups.push(() => store.db.close());
+  setCompanySource(store, "Beta", { startUrl: BOARD, method: { kind: "list", url: BOARD, vendor: null }, trail: [] });
+  if (rung) setReadRung(store, "Beta", rung);
+  const prefs = loadPreferences(ws.prefs);
+  const followed = loadCompanies(ws.companies, "followed");
+  if (!prefs.ok || !followed.ok) throw new Error("the fixture's files did not load");
+  const web = fakeWeb(site);
+  const [source] = refreshSources(ws, store, prefs.prefs, followed.companies, 5, web.runner);
+  const report = await refreshSource(store, source!, prefs.prefs);
+  const texts = store.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM jobs WHERE description IS NOT NULL").get()!.n;
+  return { report, web, texts };
+}
+
+const LISTING = html(`<a href="${JOB_PAGE(1)}">Data Analyst</a><a href="${JOB_PAGE(2)}">BI Developer</a>`);
+
+test("a company whose list needed the browser opens its job pages in the browser first, with no plain request that comes back empty", async () => {
+  const { report, web, texts } = await readBeta({ [BOARD]: { plain: SHELL, browser: LISTING }, [JOB_PAGE(1)]: { plain: SHELL, browser: POSTING }, [JOB_PAGE(2)]: { plain: SHELL, browser: POSTING } }, "headless");
+  expect(report).toMatchObject({ outcome: "ok", fetched: 2 });
+  expect(texts).toBe(2);
+  expect(web.fetched).toEqual([]);
+  expect(web.opened).toEqual(expect.arrayContaining([BOARD, JOB_PAGE(1), JOB_PAGE(2)]));
+});
+
+test("a job page the browser gets nothing from is asked with a plain request after it, and keeps its text", async () => {
+  const { texts, web } = await readBeta({ [BOARD]: { plain: SHELL, browser: LISTING }, [JOB_PAGE(1)]: { plain: POSTING, browser: SHELL }, [JOB_PAGE(2)]: { plain: SHELL, browser: POSTING } }, "headless");
+  expect(texts).toBe(2);
+  expect(web.fetched).toEqual([JOB_PAGE(1)]);
+});
+
+test("a company whose list a plain request reads asks its job pages the same way first", async () => {
+  const { texts, web } = await readBeta({ [BOARD]: { plain: LISTING }, [JOB_PAGE(1)]: { plain: POSTING }, [JOB_PAGE(2)]: { plain: POSTING } }, "plain");
+  expect(texts).toBe(2);
+  expect(web.fetched.sort()).toEqual([BOARD, JOB_PAGE(1), JOB_PAGE(2)]);
+  expect(web.opened).toEqual([]);
 });
