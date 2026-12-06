@@ -9,7 +9,7 @@ import { fillPostings, type PostingFill } from "../fetch/fill.ts";
 import type { ListRead } from "../fetch/list.ts";
 import type { Outcome, RobotsOverride, Rung } from "../fetch/ladder.ts";
 import type { ReadHow } from "../fetch/read.ts";
-import type { Source, SourceResult, Window } from "../refresh.ts";
+import type { Lane, Source, SourceResult, Window } from "../refresh.ts";
 import { matchUrl, type SourceMethod } from "./ats.ts";
 import { doorOf, isInterest, type Program } from "./doors.ts";
 import { nameDoubt, nextStep, sameMethod, type DiscoverStart, type Discovery, type TrailStep } from "./discover.ts";
@@ -26,8 +26,9 @@ export type CompanyDeps = {
   // The first filter on a list's postings: whether a title is worth opening the job's own page for (the title gate).
   // Left out, no job page is opened.
   worth?(title: string, door?: JobInput["door"]): boolean;
-  // Reads one job's own page: its text, place and date. Null when it cannot be read.
-  readPosting?(url: string, robotsOverride: RobotsOverride | null): Promise<PostingFill | null>;
+  // Reads one job's own page: its text, place and date, starting at the rung that read the company's list last (null:
+  // the cheapest). Null when it cannot be read.
+  readPosting?(url: string, robotsOverride: RobotsOverride | null, start: Rung | null): Promise<PostingFill | null>;
   // The user's LinkedIn places: a company's LinkedIn jobs list is read in each of them, not worldwide.
   places?: readonly string[];
   // A kind of programme the person said no to: a door for it is never read.
@@ -38,7 +39,9 @@ export type CompanyDeps = {
   readLinkedIn?(company: string, window: Window): Promise<SourceResult>;
 };
 
-export const sourceName = (company: string) => `company:${company}`;
+// A followed company's source is named for it: `company:<name>`.
+export const COMPANY_SOURCE = "company:";
+export const sourceName = (company: string) => `${COMPANY_SOURCE}${company}`;
 
 // The ways a careers page turns the app away, as distinct from a page that is down: its robots.txt asks automated
 // tools to stay out, it wants a person to pass a check, or it refuses the request. The Companies screen words each.
@@ -105,6 +108,7 @@ function linkedinOnlySource(company: Pick<Company, "name">, deps: CompanyDeps): 
   const how: ReadHow = { start: "plain", remembered: false, steps: [] };
   return {
     name,
+    lane: { kind: "light", host: null },
     async run(window) {
       if (!deps.readLinkedIn) return { kind: "error", message: `${company.name} ${LINKEDIN_ONLY_OFF}`, how };
       const result = await deps.readLinkedIn(company.name, window).catch(failed);
@@ -119,6 +123,16 @@ function linkedinOnlySource(company: Pick<Company, "name">, deps: CompanyDeps): 
 
 export function followedSource(store: Store, company: Pick<Company, "name" | "careersUrl" | "robotsOverride" | "linkedinOff">, deps: CompanyDeps): Source {
   return company.careersUrl === null ? linkedinOnlySource(company, deps) : pageSource(store, { ...company, careersUrl: company.careersUrl }, deps);
+}
+
+// The lane a company's check waits in, by what last worked for it: a job system's reader, or a list a plain request
+// read, goes in the light lane; a list the browser read, or one never read yet, in the browser lane. A careers link not
+// looked at yet is the browser's too, since finding its list may take the browser.
+export function laneOf(careersUrl: string, stored: CompanySource | null): Lane {
+  if (!stored || stored.startUrl !== careersUrl) return { kind: "browser", host: new URL(careersUrl).host };
+  const { method, rung } = stored;
+  const host = new URL(method.kind === "none" ? careersUrl : method.url).host;
+  return { kind: method.kind === "list" && rung !== "plain" ? "browser" : "light", host };
 }
 
 function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverride" | "linkedinOff"> & { careersUrl: string }, deps: CompanyDeps): Source {
@@ -166,7 +180,7 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
           results.push(listPostings(name, company.name, listed));
         }
         const result = joinLists(lists, results);
-        return result.kind === "ok" ? fill(result) : result;
+        return result.kind === "ok" ? fill(result, found) : result;
       }
       case "none":
         // No main list, but doors (doors.ts): the ones with jobs are read next, and a form or a mailbox is the person's
@@ -185,15 +199,17 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
     const main = method.kind === "none" ? null : method.url;
     const lists = doors.filter((d) => d.how === "list" && d.url !== main && !deps.skip?.(d.program));
     if (lists.length === 0) return result;
+    // The rung the company's own list needed just now: its other pages are most likely the same site's.
+    const rung = getCompanySource(store, company.name)?.rung ?? null;
     const more: JobInput[] = [];
     const warnings: string[] = [];
     for (const door of lists) {
       const reader = matchUrl(door.url);
-      const read = reader?.kind === "reader" ? await deps.readReader(reader, window) : listPostings(name, company.name, await deps.readList(door.url, company.robotsOverride, null));
+      const read = reader?.kind === "reader" ? await deps.readReader(reader, window) : listPostings(name, company.name, await deps.readList(door.url, company.robotsOverride, rung));
       if (read.kind === "error") warnings.push(`${door.label}: ${read.message}`);
       else more.push(...read.postings.map((p) => ({ ...p, source: name, company: company.name, door: doorOf(door.program) })));
     }
-    const filled = more.length ? await fill({ kind: "ok", postings: more }) : null;
+    const filled = more.length ? await fill({ kind: "ok", postings: more }, rung) : null;
     const postings = [...new Map([...result.postings, ...(filled?.kind === "ok" ? filled.postings : more)].map((p) => [p.url, p])).values()];
     const said = [...(result.warnings ?? []), ...warnings];
     return { ...result, postings, ...(said.length ? { warnings: said } : {}) };
@@ -201,26 +217,30 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
 
   // A list gives a title and a link. For the postings worth a look, the job's own page gives the text, the place and
   // the date, so the filters and the score judge the job on what it says. A job already stored with its text is left.
-  async function fill(result: Extract<SourceResult, { kind: "ok" }>): Promise<SourceResult> {
+  // Its pages start at `rung`, the one the list needed: a site whose list needs the browser serves its job pages the
+  // same way, and a plain request first would only come back empty.
+  async function fill(result: Extract<SourceResult, { kind: "ok" }>, rung: Rung | null): Promise<SourceResult> {
     const { worth, readPosting } = deps;
     if (!worth || !readPosting || result.postings.length === 0) return result;
     const stored = (p: JobInput) => !!getJob(store, p.vendorKey ?? certainKey(p))?.description;
     const { postings, report } = await fillPostings(result.postings, {
-      worth, known: stored, read: (url) => readPosting(url, company.robotsOverride),
+      worth, known: stored, read: (url) => readPosting(url, company.robotsOverride, rung),
     });
     return { ...result, postings, ...(result.how && { how: { ...result.how, filled: report } }) };
   }
 
-  // Both sources are read on every check (source_choice.ts): the careers page first, then, when LinkedIn may be read
-  // for this company, its jobs there. The results are joined. A LinkedIn failure or block never hides what the careers
+  // Both sources are read on every check (source_choice.ts): the careers page and, when LinkedIn may be read for this
+  // company, its jobs there, side by side. The results are joined. A LinkedIn failure or block never hides what the careers
   // page listed: it is said on the run (`how.linkedin.error`), and the row reports it. The other way round, a careers
   // page that failed or listed nothing leaves the LinkedIn jobs, and the run says what the page said. `read` is the
   // careers page's own count, so the company still shows as a page that gave nothing when it did.
+  // LinkedIn is asked as the careers page starts, so its turn in LinkedIn's pace comes while the page loads.
   async function read(source: CompanySource, window: Window): Promise<SourceResult> {
+    const asked = deps.readLinkedIn && !company.linkedinOff ? deps.readLinkedIn(company.name, window).catch(failed) : null;
     const careers = await readDoors(source, await readCareers(source, window), window);
-    if (!deps.readLinkedIn || company.linkedinOff) return careers;
+    if (!asked) return careers;
     const how: ReadHow = careers.how ?? { start: "plain", remembered: false, steps: [] };
-    const linkedin = await deps.readLinkedIn(company.name, window).catch(failed);
+    const linkedin = await asked;
     const said = (found: number, error: string | null): ReadHow => ({ ...how, linkedin: { careers: careers.kind === "error" ? careers.message : null, found, error } });
     if (linkedin.kind === "error") return { ...careers, how: said(0, linkedin.message) };
     if (careers.kind === "error") {
@@ -235,6 +255,7 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
 
   return {
     name,
+    lane: laneOf(company.careersUrl, getCompanySource(store, company.name)),
     async run(window) {
       discovered = false;
       let stored = getCompanySource(store, company.name);

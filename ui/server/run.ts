@@ -5,15 +5,16 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { companyMatcher, isFollowed, loadCompanies, type Company, type CompanyList } from "./companies.ts";
 import {
-  addProposals, companyJobs, finishScoreRun, leftOutCompanies, listRules, open, scoringQueue, startScoreRun, syncVerdicts, unreviewedSkips, type Store,
+  addProposals, checkRecord, companyJobs, finishScoreRun, leftOutCompanies, listRules, open, scoringQueue, setHeldBack, startScoreRun, syncVerdicts, unreviewedSkips, type Store,
 } from "./db/index.ts";
 import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
 import { discover, type DiscoverStart, type Discovery } from "./discover/discover.ts";
 import { skippedBy } from "./discover/doors.ts";
 import { guard } from "./enrich.ts";
-import { climb, systemRunner, type ClimbOptions, type RobotsOverride, type Rung, type Runner } from "./fetch/ladder.ts";
+import { systemRunner, type ClimbOptions, type RobotsOverride, type Rung, type Runner } from "./fetch/ladder.ts";
 import { readList } from "./fetch/list.ts";
+import { readPage } from "./fetch/read.ts";
 import type { PostingFill } from "./fetch/fill.ts";
 import { mainContent } from "./fetch/main_content.ts";
 import { pageClosesOn, postingFacts } from "./fetch/posting_page.ts";
@@ -21,8 +22,9 @@ import { sameRuleKey } from "./learn.ts";
 import { checkProposals, type Proposer, type Rule } from "./less.ts";
 import { LINKEDIN, linkedinSource, PACE_MS, paced, readCompanyOnLinkedIn } from "./linkedin.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
-import type { Source, Window } from "./refresh.ts";
+import { step, type Source, type Window } from "./refresh.ts";
 import { kept, searchRoles, studentOf, titleGate } from "./relevance.ts";
+import { planPress } from "./rotation.ts";
 import { buildRubric } from "./scoring/rubric.ts";
 import { batchRunnerFor, isInstalled, postingGuard, scoringProblem, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
 import { autoScoring, scoreJobs, Stop, tallyOf, type Lang, type ScoreOptions, type ScoreReport, type Usage } from "./scoring/score.ts";
@@ -65,45 +67,62 @@ export const readerArgs = (boardUrl: string): string[] => ["--company", boardUrl
 // with its reason, where the person can look at them. The jobs the gate keeps get their own page read, for their text,
 // place and date. LinkedIn is searched for every followed company beside its careers page when the person allows it
 // (source_choice.ts), in the person's places, one request after another with a pause between (linkedin.ts paced).
-export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, followed: readonly Company[], timeoutS = DEFAULT_TIMEOUT_S): Source[] {
-  const ladder = ladderFor(prefs.browser);
+//
+// A company's read in a check, its second look included, may take COMPANY_CAP_MS; past it the check goes on without it.
+// Measured on the owner's 12 companies: 10 took 8 to 34 s, Mobily 51 s (it climbs to the headless browser and lists
+// jobs) and Arab National Bank 82 s for no jobs. A minute keeps Mobily's jobs and stops waiting on a read like the
+// bank's.
+export const COMPANY_CAP_MS = 60_000;
+
+// Companies are read side by side (refresh.ts refreshAll), so each one's browser pages run under session names of its
+// own (`check-<n>-<host>`): two companies on one host (two boards on one job system) never share a browser daemon. The
+// visible window stays one page at a time whoever asks (ladder.ts exclusive): its profile is one Chrome user folder.
+//
+// `io` replaces the reads that run a program of their own (a job system's board through ats-search, a company's jobs on
+// LinkedIn), for the press's replay (scripts/measure_check.ts); everything else reads through `runner`.
+export type CheckIo = Partial<Pick<CompanyDeps, "readReader" | "readLinkedIn">>;
+export function refreshSources(
+  ws: Workspace, store: Store, prefs: Preferences, followed: readonly Company[], timeoutS = DEFAULT_TIMEOUT_S, runner: Runner = systemRunner, io: CheckIo = {},
+): Source[] {
+  const ladder = ladderFor(prefs.browser, runner);
   const gate = titleGate(prefs);
   const linkedinCli = join(ws.repo, ".agents", "skills", LINKEDIN, "cli", "src", "cli.ts");
-  const fallback = linkedinFor(prefs.linkedin) && existsSync(linkedinCli);
+  const fallback = linkedinFor(prefs.linkedin) && (io.readLinkedIn !== undefined || existsSync(linkedinCli));
   // One pace for the whole check: the spacing holds across companies, and the role searches share it.
   const pace = paced(PACE_MS);
   // The Settings switch covers every page; without it, the company's own allowance does.
   const allowance = (company: RobotsOverride | null) => ladder.robotsOverride ?? company ?? undefined;
-  const deps: CompanyDeps = {
-    discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: "discover", robotsOverride: allowance(robotsOverride), skip: skippedBy(prefs) }),
+  const depsFor = (n: number): CompanyDeps => ({
+    discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: `check-${n}-discover`, robotsOverride: allowance(robotsOverride), skip: skippedBy(prefs) }),
     skip: skippedBy(prefs),
-    readReader: (method) => runSearch("ats-search", atsCli(ws.repo), readerArgs(method.url), ws.repo, timeoutS),
-    readList: (url, robotsOverride, start) => readList(url, { ...ladder, robotsOverride: allowance(robotsOverride), start }),
+    readReader: io.readReader ?? ((method) => runSearch("ats-search", atsCli(ws.repo), readerArgs(method.url), ws.repo, timeoutS)),
+    readList: (url, robotsOverride, start) => readList(url, { ...ladder, sessionPrefix: `check-${n}`, robotsOverride: allowance(robotsOverride), start }),
     places: prefs.linkedin.locations,
     worth: (title, door) => kept(gate(title, door)),
-    readPosting: (url, robotsOverride) => readJobPage(url, { ...ladder, robotsOverride: allowance(robotsOverride) }),
+    readPosting: (url, robotsOverride, start) => readJobPage(url, { ...ladder, sessionPrefix: `check-${n}`, robotsOverride: allowance(robotsOverride) }, start),
     ...(fallback && {
-      readLinkedIn: (name: string, window: Window) => {
+      readLinkedIn: io.readLinkedIn ?? ((name: string, window: Window) => {
         const company = followed.find((c) => c.name === name)!;
         return readCompanyOnLinkedIn(linkedinCli, ws.repo, timeoutS, { settings: prefs.linkedin, company, followed, pace }, window);
-      },
+      }),
     }),
-  };
-  // The followed companies' boards first: each takes seconds, while LinkedIn's sweep takes a minute or two, so a
-  // check's progress moves from the start.
+  });
+  // The followed companies' boards first, then the portals; the check reads the portals beside the companies
+  // (refresh.ts refreshAll), so this is the order the progress lists them in.
   return [
-    ...followed.map((c) => followedSource(store, c, deps)),
+    ...followed.map((c, n): Source => ({ ...followedSource(store, c, depsFor(n)), capMs: COMPANY_CAP_MS })),
     ...discoverSources(ws.repo, { linkedin: prefs.linkedin, roles: searchRoles(prefs), followed, gate, timeoutS, pace })
       .filter((s) => !(followed.length && s.name === "ats-search")),
   ];
 }
 
-// A job's own page through the ladder: its text after the integrity gate, and the place and date it states. Null when
-// the page cannot be read, which leaves the job as its list gave it.
-export async function readJobPage(url: string, ladder: ClimbOptions): Promise<PostingFill | null> {
-  const page = await climb(url, ladder);
+// A job's own page through the ladder, from `start` (the rung that read its company's list; null: the cheapest) and
+// down to the cheaper rungs when that fails: its text after the integrity gate, and the place and date it states. Null
+// when the page cannot be read, which leaves the job as its list gave it.
+export async function readJobPage(url: string, ladder: ClimbOptions, start: Rung | null = null): Promise<PostingFill | null> {
+  const { outcome: page } = await readPage(url, { ...ladder, start, worth: () => true });
   if (page.kind !== "ok") return null;
-  const text = guard(mainContent(page.html), "html");
+  const text = await guard(mainContent(page.html), "html");
   return { text, ...postingFacts(page.html, text), closesOn: pageClosesOn(page.html) };
 }
 
@@ -121,7 +140,10 @@ export type Planned = { store: Store; prefs: Preferences; sources: Source[] };
 // Everything a refresh needs: the user's files read and checked, the DB open,
 // and the sources to run (only `only` when given). Throws RunError with the
 // fix when a file is broken or there is nothing to run.
-export function planRefresh(ws: Workspace, { only, timeoutS = DEFAULT_TIMEOUT_S }: { only?: string; timeoutS?: number } = {}): Planned {
+export function planRefresh(
+  ws: Workspace,
+  { only, timeoutS = DEFAULT_TIMEOUT_S, runner = systemRunner, io, now = new Date() }: { only?: string; timeoutS?: number; runner?: Runner; io?: CheckIo; now?: Date } = {},
+): Planned {
   const prefs = loadPreferences(ws.prefs);
   if (!prefs.ok) throw new RunError(`cannot use ${ws.prefs}:\n${prefs.errors.map((e) => `  ${e}`).join("\n")}`);
   const loaded = loadCompanies(ws.companies, "followed");
@@ -132,8 +154,15 @@ export function planRefresh(ws: Workspace, { only, timeoutS = DEFAULT_TIMEOUT_S 
   mkdirSync(dirname(ws.db), { recursive: true });
   const store = open(ws.db, ws.repo);
   syncVerdicts(store, prefs.prefs);
-  const all = refreshSources(ws, store, prefs.prefs, loaded.companies, timeoutS);
-  const sources = only ? all.filter((s) => s.name === only) : all;
+  const all = refreshSources(ws, store, prefs.prefs, loaded.companies, timeoutS, runner, io);
+  // A check of one source (a company's "Look now") reads it whatever the rotation says; a full check reads what it picks.
+  const plan = only ? null : planPress(all, (source) => checkRecord(store, source), now);
+  if (plan) setHeldBack(store, plan.held, now.toISOString());
+  const sources = plan ? plan.check : all.filter((s) => s.name === only);
+  if (plan && sources.length === 0 && all.length > 0) {
+    store.db.close();
+    throw new RunError("nothing to check now: every followed company failed its last two checks, and each is checked again a day after its last");
+  }
   if (sources.length === 0) {
     store.db.close();
     const found = all.length ? `installed: ${all.map((s) => s.name).join(", ")}` : "none installed under .agents/skills/*/cli";
@@ -289,9 +318,35 @@ export async function findSuggestions(
 
   const ats = atsCli(ws.repo);
   const toRead = excludeFollowed ? seed.filter((c) => !isFollowed(c, followed)) : seed;
-  let boards: Candidate[] = [];
-  if (existsSync(ats)) boards = await readBoards(ats, toRead, ws.repo, timeoutS, checkedAt, warn);
-  else warn(`ats-search is not installed (no ${ats}): seed companies are judged only by what LinkedIn and the jobs DB saw.`);
+  const linkedinCli = join(ws.repo, ".agents", "skills", LINKEDIN, "cli", "src", "cli.ts");
+  if (prefs.linkedin.enabled && !existsSync(linkedinCli)) throw new RunError(`LinkedIn is on in preferences but ${LINKEDIN} is not installed: no ${linkedinCli}.`);
+
+  // The seed boards and LinkedIn share nothing, so they are read side by side: the list is ready when the slower is.
+  const readSeed = async (): Promise<Candidate[]> => {
+    if (!existsSync(ats)) {
+      warn(`ats-search is not installed (no ${ats}): seed companies are judged only by what LinkedIn and the jobs DB saw.`);
+      return [];
+    }
+    const read = step("suggestions: seed boards");
+    const boards = await readBoards(ats, toRead, ws.repo, timeoutS, checkedAt, warn);
+    read(`${boards.length} of ${toRead.length} read`);
+    return boards;
+  };
+  const readLinkedIn = async (): Promise<SeenPosting[]> => {
+    if (!prefs.linkedin.enabled) return [];
+    // Location searches only: followed companies are not suggestions.
+    const searched = step("suggestions: LinkedIn");
+    const result = await linkedinSource(linkedinCli, ws.repo, timeoutS, { settings: prefs.linkedin, roles: prefs.roles, followed: [] }).run({ days: MAX_AGE_DAYS });
+    searched(result.kind === "error" ? `error: ${result.message}` : `${result.postings.length} cards`);
+    if (result.kind === "error") {
+      warn(`${LINKEDIN}: error: ${result.message}`);
+      return [];
+    }
+    for (const w of result.warnings ?? []) warn(`${LINKEDIN}: ! ${w}`);
+    return result.postings.flatMap((p) => (p.company
+      ? [{ key: p.vendorKey ?? certainKey(p), company: p.company, title: p.title, location: p.location ?? null, remote: p.remote ?? null, postedAt: p.postedAt ?? null, firstSeen: checkedAt, seenAt: checkedAt }]
+      : []));
+  };
 
   const seen: SeenPosting[] = [];
   let leftOut: string[] = [];
@@ -301,21 +356,8 @@ export async function findSuggestions(
     leftOut = leftOutNames(store, seed);
     store.db.close();
   }
-  if (prefs.linkedin.enabled) {
-    const cli = join(ws.repo, ".agents", "skills", LINKEDIN, "cli", "src", "cli.ts");
-    if (!existsSync(cli)) throw new RunError(`LinkedIn is on in preferences but ${LINKEDIN} is not installed: no ${cli}.`);
-    // Location searches only: followed companies are not suggestions.
-    const result = await linkedinSource(cli, ws.repo, timeoutS, { settings: prefs.linkedin, roles: prefs.roles, followed: [] }).run({ days: MAX_AGE_DAYS });
-    if (result.kind === "error") warn(`${LINKEDIN}: error: ${result.message}`);
-    else {
-      for (const w of result.warnings ?? []) warn(`${LINKEDIN}: ! ${w}`);
-      for (const p of result.postings) {
-        if (!p.company) continue;
-        const key = p.vendorKey ?? certainKey(p);
-        seen.push({ key, company: p.company, title: p.title, location: p.location ?? null, remote: p.remote ?? null, postedAt: p.postedAt ?? null, firstSeen: checkedAt, seenAt: checkedAt });
-      }
-    }
-  }
+  const [boards, onLinkedIn] = await Promise.all([readSeed(), readLinkedIn()]);
+  seen.push(...onLinkedIn);
 
   let candidates = [...boards, ...seenCandidates(seen, [...seed, ...followed], boards)];
   if (excludeFollowed) candidates = candidates.filter((c) => !isFollowed(c, followed));

@@ -113,12 +113,13 @@ export function readNotes(company: Followed): Note[] {
 // engine writes its errors in its own English ("run /add-ats for X"), so a known one is never shown as it is: the row
 // already says what it means, and a status from the site is told in a plain sentence. Only an error no sentence is
 // true of is shown as it came, labelled as technical detail and not as what the page said.
-export type Detail = { kind: "http"; status: number } | { kind: "raw"; text: string };
+export type Detail = { kind: "http"; status: number } | { kind: "slow" } | { kind: "raw"; text: string };
 export function detailOf(company: Followed): Detail | null {
   const error = "error" in company.health ? company.health.error : null;
   if (!error) return null;
   const { kind, status } = failureWhat(error);
   if (kind === "http") return { kind, status: status! };
+  if (kind === "slow") return { kind };
   return kind === "other" ? { kind: "raw", text: error } : null;
 }
 

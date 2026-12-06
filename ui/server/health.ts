@@ -1,7 +1,7 @@
 // How well each followed company is being read, from what the store already records: how discovery last found it
 // (company_sources) and the company's refresh runs (source_runs). Read-only.
 import { companyMatcher, type Company } from "./companies.ts";
-import { getCompanySource, matchingJobs, sourceRuns, type CompanySource, type SourceRun, type Store } from "./db/index.ts";
+import { getCompanySource, heldBack, matchingJobs, sourceRuns, type CompanySource, type Hold, type SourceRun, type Store } from "./db/index.ts";
 import { blockOf, blockOfTrail, sourceName, type Block } from "./discover/company.ts";
 import { nameDoubt } from "./discover/discover.ts";
 import { isInterest, type Program } from "./discover/doors.ts";
@@ -145,6 +145,8 @@ export type FollowedView = {
   // What LinkedIn gave in the last read when it was read beside the careers page: how many jobs, and what it said when
   // it failed (null when it answered). Null when that read did not include LinkedIn.
   linkedin: { found: number; error: string | null } | null;
+  // Why the last full check held it back (rotation.ts), null when it read it or the company was read since.
+  held: Hold | null;
 };
 
 // `url` is the form's page, or `mailto:<address>` for a mailbox. `state`: still to do, marked done, or skipped (the
@@ -186,6 +188,7 @@ export function followedViews(
       interest: interestTasks(source, skipped),
       linkedinUrl: linkedinUrl ?? null,
       linkedin: linkedinOf(sourceRuns(store, sourceName(name))),
+      held: heldBack(store, sourceName(name)),
     };
   });
 }

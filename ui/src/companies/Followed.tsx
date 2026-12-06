@@ -181,24 +181,30 @@ function Pending({ task, handlers, onUseLink }: { task: FollowTask; handlers: Fo
   );
 }
 
-// What a row says under the company's name.
-function Fact({ state, todo, linkedinOnly }: { state: RowState; todo: boolean; linkedinOnly: boolean }) {
+// What a row says under the company's name. `held`: why the last look left it for later (server/rotation.ts).
+function Fact({ state, todo, linkedinOnly, held }: { state: RowState; todo: boolean; linkedinOnly: boolean; held: Followed["held"] }) {
   const { t, lang } = useLang();
   const now = useNow();
   // A register-interest task still to do is said once, at the end of the muted line; the task itself is in the section above the list.
   const more = todo ? <span>{t("companies.row.interestTodo")}</span> : null;
+  const later = held && <span data-held={held}>{t(`companies.row.held.${held}`)}</span>;
   switch (state.kind) {
     case "looking":
       return <Working>{t(state.what === "relink" ? "companies.row.relinking" : "companies.row.looking")}</Working>;
     case "ok":
-      return <p className="co-fact">{t("companies.row.looked", { when: formatRelative(new Date(state.checkedAt), now, lang) })}{more}</p>;
+      return <p className="co-fact">{t("companies.row.looked", { when: formatRelative(new Date(state.checkedAt), now, lang) })}{later}{more}</p>;
     case "new":
-      return <p className="co-fact">{t("companies.row.new")}{more}</p>;
+      return <p className="co-fact">{t("companies.row.new")}{later}{more}</p>;
     case "interest":
       return <p className="co-fact">{t("companies.row.interest")}{more}</p>;
     case "problem":
       // Without a careers page, "did not answer" is LinkedIn's doing.
-      return <Trouble>{t(linkedinOnly && state.problem === "no_answer" ? "companies.problem.no_answer.linkedin" : `companies.problem.${state.problem}`)}</Trouble>;
+      return (
+        <>
+          <Trouble>{t(linkedinOnly && state.problem === "no_answer" ? "companies.problem.no_answer.linkedin" : `companies.problem.${state.problem}`)}</Trouble>
+          {later && <p className="co-fact">{later}</p>}
+        </>
+      );
   }
 }
 
@@ -269,7 +275,7 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
         <bdi className="co-name" lang={langOf(company.name, lang)}>
           {company.name}
         </bdi>
-        <Fact state={state} todo={company.interest.some((task) => task.state === "todo")} linkedinOnly={linkedinOnly} />
+        <Fact state={state} todo={company.interest.some((task) => task.state === "todo")} linkedinOnly={linkedinOnly} held={company.held} />
       </div>
       <div className="co-end">
         {company.inbox > 0 ? (
@@ -299,6 +305,11 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
           {detail?.kind === "http" && (
             <p className="co-cover" data-detail="http">
               {t("companies.read.http", { status: detail.status })}
+            </p>
+          )}
+          {detail?.kind === "slow" && (
+            <p className="co-cover" data-detail="slow">
+              {t("companies.read.slow")}
             </p>
           )}
           {detail?.kind === "raw" && (
