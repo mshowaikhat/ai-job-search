@@ -8,7 +8,8 @@ export const companies = {
   "companies.summary.new": "{n} not looked at yet|{n} not looked at yet",
 
   "companies.add.label": "Follow a company",
-  "companies.add.placeholder": "Company name, or the link to its careers page",
+  "companies.add.placeholder": "Company name, careers page link, or a kind of company",
+  "companies.add.needsAi": "To find companies from a description such as \"fintech companies\", choose an AI in Settings. Until then, what you type is looked up as one company's name.",
   "companies.add.action": "Follow",
   "companies.add.busy": "Starting",
   "companies.add.failed.files": "The list of companies cannot be read. Open your AI agent in the app's folder and type /setup to repair it.",
@@ -17,6 +18,14 @@ export const companies = {
 
   "companies.pending.name": "Finding its careers page",
   "companies.pending.link": "Reading its careers page",
+  "companies.pending.asking": "The AI is reading what you typed",
+  "companies.choices.title": "Companies that fit \"{query}\"",
+  "companies.choices.body": "The AI suggested these. Tick the ones to follow, and the app finds each careers page.",
+  "companies.choices.following": "Following",
+  "companies.choices.follow": "Follow {n} company|Follow {n} companies",
+  "companies.failed.posting": "This link is one job posting, not a careers page, and no careers page was found from it. Follow the company with the link to its careers page instead.",
+  "companies.failed.no_fit": "The AI found no companies in Saudi Arabia that fit this. Try other words, or type a company name.",
+  "companies.failed.ai_failed": "The AI did not answer. Try again, or check the AI in Settings.",
   "companies.failed.not_found": "No careers page was found under this name. Follow it with the link to its careers page instead.",
   "companies.failed.not_found_linkedin": "No careers page was found under this name. You can follow it on LinkedIn instead, or follow it with the link to its careers page.",
   "companies.failed.only_linkedin": "Its careers page only links to LinkedIn. You can follow it on LinkedIn instead, or follow it with another link.",
@@ -129,6 +138,8 @@ export const companies = {
 
   "companies.toast.following": "Followed",
   "companies.toast.followingDoubt": "Followed, but check its careers page",
+  "companies.toast.followingFromPosting": "That link was one job posting, so the company's careers page is followed",
+  "companies.toast.choices": "Companies found for your description",
   "companies.toast.already": "Already following",
   "companies.toast.unfollowed": "Stopped following",
   "companies.toast.renamed": "Renamed",

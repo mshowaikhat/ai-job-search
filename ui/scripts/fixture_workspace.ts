@@ -15,6 +15,7 @@ import type { ScoringChoice } from "../server/scoring/runtimes.ts";
 import { tallyOf, type Lang } from "../server/scoring/score.ts";
 import type { Method } from "../server/discover/ats.ts";
 import { sourceName } from "../server/discover/company.ts";
+import type { Fit } from "../server/discover/describe.ts";
 import type { Door } from "../server/discover/doors.ts";
 import type { Discovery, TrailStep } from "../server/discover/discover.ts";
 import type { ReadHow } from "../server/fetch/read.ts";
@@ -105,6 +106,9 @@ export type FixtureOptions = {
   rules?: FixtureRule[];
   // A proposer that never answers (proposing in progress) or answers with something that is not rules.
   proposer?: "hang" | "fail";
+  // What the AI makes of text typed to follow: a description with FIXTURE_FITS for an answer, or an AI that never
+  // answers. Absent, every text names one company.
+  describer?: "choices" | "hang";
   // What Translate gets: a made-up translation per language (never a model), or an AI that never answers or fails.
   translator?: Partial<Record<Lang, string>> | "hang" | "fail";
   // Scheduled checks paused until this many days from today; not paused when absent.
@@ -314,6 +318,14 @@ export function fixtureWorkspace({
 const slug = (name: string) => name.toLowerCase().replace(/\s+/g, "-");
 
 // Discovery that finds a Greenhouse board for any name and a job list at any link.
+// What a made-up AI names for "fintech companies": one company already followed, and three that are not.
+export const FIXTURE_FITS: readonly Fit[] = [
+  { name: "Riyadh Digital Payments", site: "riyadh-payments.example", why: "Runs card and wallet payments for shops across the Kingdom." },
+  { name: "Sample Pay", site: "samplepay.example", why: "A buy now, pay later app licensed by the Saudi Central Bank." },
+  { name: "Example Lending", site: "examplelending.example", why: "Lends to small businesses online from its office in Riyadh." },
+  { name: "Gulf Example Wallet", site: null, why: "A digital wallet for paying bills and sending money at home." },
+];
+
 export const fakeDiscover: ApiDeps["discover"] = async (start): Promise<Discovery> =>
   "url" in start
     ? { method: { kind: "list", url: start.url, vendor: null }, trail: [{ url: start.url, depth: 0, result: "ok", jobLinks: 3 }] }
@@ -394,6 +406,8 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
       return text;
     };
   }
+  if (options.describer === "choices") deps.describe = async () => ({ kind: "many", companies: FIXTURE_FITS.map((c) => ({ ...c })) });
+  else if (options.describer === "hang") deps.describe = () => new Promise((_, reject) => hangs.add(() => reject(new Error("stopped"))));
   if (options.proposer === "fail") deps.propose = async () => Promise.reject(new Error("the answer is not JSON: fixture"));
   if (options.task === "absent") deps.taskState = async () => ({ installed: false, nextRun: null, otherCopies: [] });
   if (options.task === "failing") deps.reschedule = async () => Promise.reject(new Error("Register-ScheduledTask: Access is denied."));
@@ -485,6 +499,8 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     translate: async () => {
       throw new Error("no translation in fixtures");
     },
+    // Never a model: every text names the one company it says.
+    describe: async (query) => ({ kind: "one", company: { name: query, site: null, why: "" } }),
     // Never Task Scheduler.
     reschedule: async () => {},
     // Never a CLI: the lists the fixture CLIs print, Claude Code's aliases and OpenCode's models with its free ones.

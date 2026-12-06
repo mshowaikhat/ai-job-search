@@ -481,6 +481,8 @@ export const SHOT_KINDS = [
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
   "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesWindow", "companiesEmpty", "companiesInterest", "companiesInterestMany", "companiesInterestDoors", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
   "companiesNotFound", "companiesOnlyLinkedin", "companiesFailed", "companiesLarge", "companiesLinkedinOnly", "companiesLinkedinOff",
+  // Following by a description: the AI reading it, the companies it found to pick from, and no AI chosen yet.
+  "companiesDescribing", "companiesChoices", "companiesNoAi",
   "trackerEmpty", "trackerFailed", "programs",
   // A scoring run that ends once asked to stop; one whose AI program is not signed in; a check that finds three jobs.
   "scoringStops", "scoringSignedOut", "found",
@@ -652,6 +654,9 @@ const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companiesFollowing: { ...WATCHING, discoverer: "hang" },
   companiesNotFound: { ...WATCHING, discoverer: "lost" },
   companiesOnlyLinkedin: { ...WATCHING, discoverer: "onlyLinkedin" },
+  companiesDescribing: { ...WATCHING, describer: "hang" },
+  companiesChoices: { ...WATCHING, describer: "choices" },
+  companiesNoAi: { ...WATCHING, scoring: undefined },
   companiesFailed: { ...WATCHING, failRoutes: ["/api/companies"] },
   companiesLarge: { ...SCENARIO_FIXTURES.large, linkedin: true, suggestedHoursAgo: 26 },
   companiesLinkedinOnly: LINKEDIN_ONLY,

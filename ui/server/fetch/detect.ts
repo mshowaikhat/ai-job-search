@@ -143,6 +143,8 @@ function jobUrl(href: string, baseUrl: string): string | null {
   return named ? u.origin + tail : null;
 }
 
+export const isJobUrl = (url: string): boolean => jobUrl(url, url) !== null;
+
 export function jobLinks(html: string, baseUrl: string): Set<string> {
   const seen = new Set<string>();
   for (const [, href] of html.matchAll(/<a\b[^>]*\bhref=["']([^"'#][^"']*)["']/gi)) {

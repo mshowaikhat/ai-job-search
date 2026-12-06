@@ -12,6 +12,7 @@ import { State } from "../ui/State.tsx";
 import { toast, ToastSlot } from "../ui/Toast.tsx";
 import { FollowedList, FollowedSkeleton, rowOf } from "./Followed.tsx";
 import { doorView, interestChange, linkedinOnlyName, suggestionQuery, type FollowTask, type InterestTask } from "./model.ts";
+import type { Pick } from "./Picker.tsx";
 import { Relink } from "./Relink.tsx";
 import { Rename } from "./Rename.tsx";
 import { Suggestions } from "./Suggestions.tsx";
@@ -153,7 +154,19 @@ export function Companies({ status }: { status: Status | null }) {
     (query: string, name?: string, linkedinOnly?: true) => begin(client, { kind: "follow", query, ...(name ? { name } : {}), ...(linkedinOnly ? { linkedinOnly } : {}) }),
     [client],
   );
-  const followSuggestion = useCallback((s: CompanySuggestion) => follow(suggestionQuery(s), s.name).catch(failed), [failed, follow]);
+  // A suggestion is a company already, so one with no careers link is followed by its name with no AI call.
+  const followSuggestion = useCallback(
+    (s: CompanySuggestion) => (s.careersUrl ? follow(s.careersUrl, s.name) : begin(client, { kind: "follow", query: s.name, name: s.name, pick: { site: null } })).catch(failed),
+    [client, failed, follow],
+  );
+  // The companies ticked among a description's: each is a follow of its own, by name from the website the AI gave.
+  const followPicks = useCallback(
+    (task: FollowTask, picks: Pick[]) => {
+      dismiss(task);
+      for (const p of picks) void begin(client, { kind: "follow", query: p.name, pick: { site: p.site } }).catch(failed);
+    },
+    [client, failed],
+  );
   // No careers page was found for the name, and LinkedIn is on: follow it there, by the name that was typed.
   const followOnLinkedIn = useCallback((task: FollowTask) => follow(linkedinOnlyName(task), undefined, true).catch(failed), [failed, follow]);
   const followSuggestionOnLinkedIn = useCallback((s: CompanySuggestion) => follow(s.name, s.name, true).catch(failed), [failed, follow]);
@@ -186,7 +199,8 @@ export function Companies({ status }: { status: Status | null }) {
         tasks={tasks}
         suggestions={suggestions}
         dismissed={dismissed}
-        handlers={{ onFollow: follow, onUnfollow: (c) => void unfollow(c), onLook: (c) => void look(c), onRelink: setRelinking, onConfirm: (c) => c.careersUrl && begin(client, { kind: "relink", name: c.name, careersUrl: c.careersUrl }), onRename: setRenaming, onAllowRobots: (c, allow) => void robots(c, allow), onInterest: (c, task, next) => void interest(c, task, next), onLinkedIn: (c, read) => void linkedin(c, read), onRetry: retry, onFollowLinkedIn: (task) => void followOnLinkedIn(task), onDismiss: dismiss }}
+        handlers={{ onFollow: follow, onUnfollow: (c) => void unfollow(c), onLook: (c) => void look(c), onRelink: setRelinking, onConfirm: (c) => c.careersUrl && begin(client, { kind: "relink", name: c.name, careersUrl: c.careersUrl }), onRename: setRenaming, onAllowRobots: (c, allow) => void robots(c, allow), onInterest: (c, task, next) => void interest(c, task, next), onLinkedIn: (c, read) => void linkedin(c, read), onRetry: retry, onFollowLinkedIn: (task) => void followOnLinkedIn(task), onPick: followPicks, onDismiss: dismiss }}
+        aiChosen={status?.scoring.chosen ?? true}
       />
       <ToastSlot />
     </Panel>

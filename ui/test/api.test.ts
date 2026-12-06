@@ -165,7 +165,7 @@ test("adding a company by name follows the board discovery found, once", async (
   const { ws, app } = setup();
   const first = await runTask(app, { kind: "follow", query: " Sample Bank " });
   expect(first.task?.subject).toBe("Sample Bank");
-  expect(resultOf(first.task, "follow").result).toEqual({ name: "Sample Bank", careersUrl: "https://job-boards.greenhouse.io/sample-bank", added: true, found: "reader", doubt: null });
+  expect(resultOf(first.task, "follow").result).toEqual({ kind: "followed", name: "Sample Bank", careersUrl: "https://job-boards.greenhouse.io/sample-bank", added: true, found: "reader", doubt: null });
   const file = JSON.parse(readFileSync(ws.companies, "utf8"));
   expect(file).toEqual([FIXTURE_COMPANY, { name: "Sample Bank", careers_url: "https://job-boards.greenhouse.io/sample-bank" }]);
   const store = open(ws.db, ws.repo);
@@ -173,7 +173,7 @@ test("adding a company by name follows the board discovery found, once", async (
   store.db.close();
 
   const again = await runTask(app, { kind: "follow", query: "sample bank" });
-  expect(resultOf(again.task, "follow").result.added).toBe(false);
+  expect(resultOf(again.task, "follow").result).toMatchObject({ added: false });
   expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toHaveLength(2);
 });
 
@@ -314,14 +314,14 @@ test("a company is followed on LinkedIn alone by name, with no careers discovery
 
   const first = await runTask(app, { kind: "follow", query: " Barq ", linkedinOnly: true });
   expect(first.task?.subject).toBe("Barq");
-  expect(resultOf(first.task, "follow").result).toEqual({ name: "Barq", careersUrl: null, added: true, found: "none", doubt: null });
+  expect(resultOf(first.task, "follow").result).toEqual({ kind: "followed", name: "Barq", careersUrl: null, added: true, found: "none", doubt: null });
   expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toEqual([FIXTURE_COMPANY, { name: "Barq", linkedin_only: true }]);
 
   const list = (await (await app.request("/api/companies")).json()) as Followed[];
   expect(list.find((c) => c.name === "Barq")).toMatchObject({ careersUrl: null, source: { why: "no_list", linkedin: true }, health: { state: "unchecked" } });
 
   const again = await runTask(app, { kind: "follow", query: "barq", linkedinOnly: true });
-  expect(resultOf(again.task, "follow").result.added).toBe(false);
+  expect(resultOf(again.task, "follow").result).toMatchObject({ added: false });
   expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toHaveLength(2);
 });
 

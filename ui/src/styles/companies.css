@@ -202,6 +202,70 @@
     gap: 8px;
   }
 
+  /* The companies a description found: a box to tick, the name with its website, and why it fits. */
+  .co-picks {
+    display: grid;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .co-pick {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding-block: 8px;
+    padding-inline: 8px;
+    margin-inline: -8px;
+    border-radius: var(--radius-control);
+    cursor: pointer;
+    transition: background-color var(--dur-fast) var(--ease-hover);
+  }
+
+  .co-pick:hover {
+    background: var(--fill);
+  }
+
+  .co-pick[data-followed] {
+    cursor: default;
+  }
+
+  .co-pick[data-followed]:hover {
+    background: none;
+  }
+
+  .co-pick input {
+    flex: none;
+    inline-size: 16px;
+    block-size: 16px;
+    margin-block-start: calc((1lh - 16px) / 2);
+    margin-inline: 0;
+    accent-color: var(--primary);
+  }
+
+  .co-pick-text {
+    display: grid;
+    gap: 2px;
+    min-inline-size: 0;
+  }
+
+  .co-pick-name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    font-size: var(--text-ui);
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+
+  .co-pick-site {
+    color: var(--muted);
+    font-size: var(--text-meta);
+    font-weight: 400;
+  }
+
   .co-quiet {
     block-size: var(--control-h-small);
     color: var(--muted);
