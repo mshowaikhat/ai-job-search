@@ -3,6 +3,7 @@
 // rest. Every source here is a fake: nothing reaches a site or an AI.
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { createApi, type Status } from "../server/api.ts";
+import { guard } from "../server/enrich.ts";
 import type { Source } from "../server/refresh.ts";
 import { tallyOf } from "../server/scoring/score.ts";
 import { fakeDeps, fixtureJob, fixtureWorkspace } from "../scripts/fixture_workspace.ts";
@@ -66,4 +67,11 @@ test("a search for companies to follow writes when it started and when it ended"
   }
   expect(started(lines, "suggestions")).toBe(true);
   expect(ended(lines, "suggestions")).toBe(true);
+});
+
+test("the integrity gate lets the rest of the server go on while it works, so companies read side by side are not held by each other's job pages", async () => {
+  const other = Bun.sleep(1).then(() => "other work");
+  const gate = Promise.resolve(guard(TEXT, "text")).then(() => "gate");
+  expect(await Promise.race([other, gate])).toBe("other work");
+  expect(await guard(TEXT, "text")).toContain("data analyst role");
 });

@@ -103,7 +103,7 @@ export function refreshSources(ws: Workspace, store: Store, prefs: Preferences, 
 export async function readJobPage(url: string, ladder: ClimbOptions): Promise<PostingFill | null> {
   const page = await climb(url, ladder);
   if (page.kind !== "ok") return null;
-  const text = guard(mainContent(page.html), "html");
+  const text = await guard(mainContent(page.html), "html");
   return { text, ...postingFacts(page.html, text), closesOn: pageClosesOn(page.html) };
 }
 
