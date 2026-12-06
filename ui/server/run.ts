@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { companyMatcher, isFollowed, loadCompanies, type Company, type CompanyList } from "./companies.ts";
 import {
-  addProposals, companyJobs, finishScoreRun, leftOutCompanies, listRules, open, scoringQueue, startScoreRun, syncVerdicts, unreviewedSkips, type Store,
+  addProposals, checkRecord, companyJobs, finishScoreRun, leftOutCompanies, listRules, open, scoringQueue, setHeldBack, startScoreRun, syncVerdicts, unreviewedSkips, type Store,
 } from "./db/index.ts";
 import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
@@ -24,6 +24,7 @@ import { LINKEDIN, linkedinSource, PACE_MS, paced, readCompanyOnLinkedIn } from 
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import { step, type Source, type Window } from "./refresh.ts";
 import { kept, searchRoles, studentOf, titleGate } from "./relevance.ts";
+import { planPress } from "./rotation.ts";
 import { buildRubric } from "./scoring/rubric.ts";
 import { batchRunnerFor, isInstalled, postingGuard, scoringProblem, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
 import { autoScoring, scoreJobs, Stop, tallyOf, type Lang, type ScoreOptions, type ScoreReport, type Usage } from "./scoring/score.ts";
@@ -140,7 +141,8 @@ export type Planned = { store: Store; prefs: Preferences; sources: Source[] };
 // and the sources to run (only `only` when given). Throws RunError with the
 // fix when a file is broken or there is nothing to run.
 export function planRefresh(
-  ws: Workspace, { only, timeoutS = DEFAULT_TIMEOUT_S, runner = systemRunner, io }: { only?: string; timeoutS?: number; runner?: Runner; io?: CheckIo } = {},
+  ws: Workspace,
+  { only, timeoutS = DEFAULT_TIMEOUT_S, runner = systemRunner, io, now = new Date() }: { only?: string; timeoutS?: number; runner?: Runner; io?: CheckIo; now?: Date } = {},
 ): Planned {
   const prefs = loadPreferences(ws.prefs);
   if (!prefs.ok) throw new RunError(`cannot use ${ws.prefs}:\n${prefs.errors.map((e) => `  ${e}`).join("\n")}`);
@@ -153,7 +155,14 @@ export function planRefresh(
   const store = open(ws.db, ws.repo);
   syncVerdicts(store, prefs.prefs);
   const all = refreshSources(ws, store, prefs.prefs, loaded.companies, timeoutS, runner, io);
-  const sources = only ? all.filter((s) => s.name === only) : all;
+  // A check of one source (a company's "Look now") reads it whatever the rotation says; a full check reads what it picks.
+  const plan = only ? null : planPress(all, (source) => checkRecord(store, source), now);
+  if (plan) setHeldBack(store, plan.held, now.toISOString());
+  const sources = plan ? plan.check : all.filter((s) => s.name === only);
+  if (plan && sources.length === 0 && all.length > 0) {
+    store.db.close();
+    throw new RunError("nothing to check now: every followed company failed its last two checks, and each is checked again a day after its last");
+  }
   if (sources.length === 0) {
     store.db.close();
     const found = all.length ? `installed: ${all.map((s) => s.name).join(", ")}` : "none installed under .agents/skills/*/cli";

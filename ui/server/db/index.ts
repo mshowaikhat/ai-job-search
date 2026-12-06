@@ -1247,7 +1247,44 @@ export function renameCompanyData({ db }: Store, company: { from: string; to: st
     }
     db.query("UPDATE jobs SET source = ? WHERE source = ?").run(source.to, source.from);
     db.query("UPDATE source_runs SET source = ? WHERE source = ?").run(source.to, source.from);
+    db.query("UPDATE OR REPLACE held_back SET source = ? WHERE source = ?").run(source.to, source.from);
   })();
+}
+
+// What a check needs to know of a source's last finished checks: when the last began, how long it took, and whether the
+// last two both failed.
+export type CheckRecord = { lastAt: string | null; lastMs: number | null; failedTwice: boolean };
+export function checkRecord({ db }: Store, source: string): CheckRecord {
+  const runs = db
+    .query<{ startedAt: string; finishedAt: string; outcome: "ok" | "error" }, [string]>(
+      "SELECT started_at AS startedAt, finished_at AS finishedAt, outcome FROM source_runs WHERE source = ? AND outcome IS NOT NULL ORDER BY id DESC LIMIT 2",
+    )
+    .all(source);
+  const last = runs[0];
+  return {
+    lastAt: last?.startedAt ?? null,
+    lastMs: last ? Date.parse(last.finishedAt) - Date.parse(last.startedAt) : null,
+    failedTwice: runs.length === 2 && runs.every((r) => r.outcome === "error"),
+  };
+}
+
+export type Hold = "failing" | "later";
+
+// Replaces what the last full check held back with this one's (`at`: when it began).
+export function setHeldBack({ db }: Store, held: readonly { source: string; why: Hold }[], at: string): void {
+  db.transaction(() => {
+    db.query("DELETE FROM held_back").run();
+    const add = db.query("INSERT INTO held_back (source, why, at) VALUES (?, ?, ?)");
+    for (const h of held) add.run(h.source, h.why, at);
+  })();
+}
+
+// Why the last full check held the source back, or null when it checked it (or the source was checked since).
+export function heldBack({ db }: Store, source: string): Hold | null {
+  const row = db.query<{ why: Hold; at: string }, [string]>("SELECT why, at FROM held_back WHERE source = ?").get(source);
+  if (!row) return null;
+  const since = db.query<{ n: number }, [string, string]>("SELECT COUNT(*) AS n FROM source_runs WHERE source = ? AND started_at >= ?").get(source, row.at)!.n;
+  return since ? null : row.why;
 }
 
 // `rung` is the rung of the ladder that last held the company's job list: the next read starts there.

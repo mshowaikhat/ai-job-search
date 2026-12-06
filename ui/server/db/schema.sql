@@ -344,4 +344,14 @@ CREATE TABLE IF NOT EXISTS unfollowed_companies (
   at TEXT NOT NULL
 );
 
+-- The followed companies the last full check held back, by the source name their runs are stored under, and why
+-- (rotation.ts): 'failing', its last two checks failed, so it is checked at most once a day; 'later', the browser lane was
+-- full, so a later check takes it, the companies checked longest ago first. `at` is when that check began. Each full
+-- check writes the whole table again.
+CREATE TABLE IF NOT EXISTS held_back (
+  source TEXT PRIMARY KEY,
+  why TEXT NOT NULL CHECK (why IN ('failing', 'later')),
+  at TEXT NOT NULL
+);
+
 PRAGMA user_version = 1;
