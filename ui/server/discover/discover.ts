@@ -10,7 +10,7 @@ import { aggregatorOf } from "./aggregators.ts";
 import { countReader, isAtsHost, isVendorMarketing, listPage, matchPage, matchUrl, nameFromLink, statedWebsite, type Method, type ReaderCount, type SourceMethod } from "./ats.ts";
 import { boardVerdict, longerSite, nameVerdict, pageNames, relatedSite, sawLine, type NameVerdict } from "./name.ts";
 import { BLOCK_ERROR, needsVisibleError, NO_LIST_ERROR, WRONG_SITE_ERROR } from "./failure.ts";
-import { findDoors, isInterest, type Door, type Program, type SeenPage } from "./doors.ts";
+import { findDoors, isInterest, type FindDoors, type FoundDoors, type Door, type Program, type SeenPage, type Undecided } from "./doors.ts";
 import { LinkedInLinks } from "./linkedin_page.ts";
 import { postingPage, underPosting, withoutApply } from "./posting.ts";
 
@@ -46,11 +46,12 @@ export type TrailStep = {
 //
 // `doors`: every way in the careers site showed (doors.ts): its job lists, and the forms and mailboxes where a person
 // registers interest by hand. A site with no list and an interest door is a register-interest company, not an unfound one.
+// `undecided`: the addresses and links the door rules leave open, which become doors only by the AI's verdict (judge.ts).
 //
 // `linkedin`: the company's LinkedIn page (https://www.linkedin.com/company/<slug>), when the pages read link to it.
 // With `method: none` it says the company's site links to LinkedIn and to no job list of its own: the company posts on
 // LinkedIn alone (Sirar by stc, center3), and it can be followed there.
-export type Discovery = { method: Method; trail: TrailStep[]; captcha?: string; needsVisible?: string; site?: string; doors?: Door[]; linkedin?: string };
+export type Discovery = { method: Method; trail: TrailStep[]; captcha?: string; needsVisible?: string; site?: string; doors?: Door[]; undecided?: Undecided[]; linkedin?: string };
 
 // A discovery that found no main list but a door: a list behind an internship door, or a form or a mailbox.
 export const viaDoors = (d: Pick<Discovery, "method" | "doors">): boolean => d.method.kind === "none" && !!d.doors?.some((x) => x.how === "list" || isInterest(x));
@@ -347,26 +348,28 @@ async function crawl(seed: string, opts: DiscoverOptions, name?: string): Promis
   return linkedin ? { ...d, linkedin } : d;
 }
 
+// The doors the pages the search read show, with the door links on the company's own sites and known job systems opened
+// through `open`.
+export function siteDoors(pages: readonly SeenPage[], method: Method, open: FindDoors["open"], skip?: (program: Program) => boolean): Promise<FoundDoors> {
+  const sites = new Set(pages.map((p) => siteOf(new URL(p.finalUrl).hostname)));
+  return findDoors({ pages, method, skip, open, allowed: (u) => sites.has(siteOf(u.hostname)) || isAtsHost(u.hostname) });
+}
+
 // The search for a job list, then the doors the pages it read show (doors.ts): a list found nowhere else may be behind
 // an internship door, and a site with no list at all may only take a profile.
 async function crawlDoors(seed: string, opts: DiscoverOptions, onLinkedIn: LinkedInLinks): Promise<Discovery> {
   const pages: SeenPage[] = [];
   const found = await crawlJobs(seed, opts, pages, onLinkedIn);
   if (pages.length === 0) return found;
-  const sites = new Set(pages.map((p) => siteOf(new URL(p.finalUrl).hostname)));
-  const doors = await findDoors({
-    pages, method: found.method, skip: opts.skip,
-    allowed: (u) => sites.has(siteOf(u.hostname)) || isAtsHost(u.hostname),
+  const { doors, undecided } = await siteDoors(pages, found.method, async (url) => {
+    const out = await render(url, opts, () => true);
     // A door that opens on one job's posting is no door.
-    open: async (url) => {
-      const out = await render(url, opts, () => true);
-      return out.kind === "ok" && !postingPage(out.html, out.finalUrl || url) ? { finalUrl: out.finalUrl || url, html: out.html } : null;
-    },
-  });
+    return out.kind === "ok" && !postingPage(out.html, out.finalUrl || url) ? { finalUrl: out.finalUrl || url, html: out.html } : null;
+  }, opts.skip);
   // A list behind a door of the company's jobs stands in for the main list when the search found none.
   const list = found.method.kind === "none" ? doors.find((d) => d.how === "list" && d.program === "jobs") : undefined;
   const method: Method = list ? (matchUrl(list.url) ?? { kind: "list", url: list.url, vendor: null }) : found.method;
-  return { ...found, method, doors };
+  return { ...found, method, doors, ...(undecided.length && { undecided }) };
 }
 
 // Follows the links a person would from one page until a job list or a reader turns up.

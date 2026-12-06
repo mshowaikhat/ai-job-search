@@ -14,6 +14,7 @@ import { matchUrl, type SourceMethod } from "./ats.ts";
 import { doorOf, isInterest, type Program } from "./doors.ts";
 import { nameDoubt, nextStep, sameMethod, type DiscoverStart, type Discovery, type TrailStep } from "./discover.ts";
 import { BLOCK_ERROR, needsVisibleError } from "./failure.ts";
+import { judgedDoors } from "./judge.ts";
 
 export type CompanyDeps = {
   // Both ladder uses get the company's robots override, null when it is off.
@@ -133,7 +134,9 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
     const d = await deps.discover({ url: company.careersUrl }, company.robotsOverride);
     if (previous && previous.kind !== "none" && d.method.kind === "none") return false;
     const doubt = before?.startUrl === company.careersUrl && nameDoubt(before.trail) ? before.trail[0]! : null;
-    setCompanySource(store, company.name, { startUrl: company.careersUrl, method: d.method, trail: doubt ? [doubt, ...d.trail] : d.trail, doors: d.doors ?? [] });
+    // The AI is asked only at follow time: a check reads its stored verdicts, and a door they do not cover is none.
+    const doors = judgedDoors(d, getCompanySource(store, company.name)?.doorVerdicts ?? {});
+    setCompanySource(store, company.name, { startUrl: company.careersUrl, method: d.method, trail: doubt ? [doubt, ...d.trail] : d.trail, doors });
     return !previous || !sameMethod(previous, d.method);
   }
 

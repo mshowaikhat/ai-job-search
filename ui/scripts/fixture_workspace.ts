@@ -501,6 +501,8 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     },
     // Never a model: every text names the one company it says.
     describe: async (query) => ({ kind: "one", company: { name: query, site: null, why: "" } }),
+    // Never a model: every door the rules left open stays out.
+    judgeDoors: async () => ({}),
     // Never Task Scheduler.
     reschedule: async () => {},
     // Never a CLI: the lists the fixture CLIs print, Claude Code's aliases and OpenCode's models with its free ones.

@@ -125,3 +125,6 @@ company_research/*.json
 
 # Brainstorm mockups (superpowers visual companion) - never ship
 .superpowers/
+
+# The door corpus (copies of real careers pages) lives outside the repository; see ui/scripts/door_corpus.ts.
+ui/test/fixtures/doors/corpus/

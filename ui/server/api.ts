@@ -47,6 +47,7 @@ import { loadSuggestions, saveSuggestions, type CompanySuggestion, type Suggesti
 import { BadTracker, TRACKER_STATUSES, type Application, type TrackerStatus } from "./tracker.ts";
 import { trackedDetail, trackedList, trackerActions, TrackRefused, type RowRef, type TrackChange, type Tracked, type TrackedDetail, type TrackerNote } from "./tracked.ts";
 import { liveTranslator, translatePosting, type TranslateOutcome, type Translator } from "./translate.ts";
+import { judgeOnce, liveJudge, type DoorJudge } from "./discover/judge.ts";
 import { checkForUpdate, knownUpdate, liveLookup, updateNotice, type Lookup, type Release, type UpdateCheck, type UpdateNotice } from "./update_notice.ts";
 import { watchWorkspace, type Changed } from "./watch.ts";
 import type { Workspace } from "./workspace.ts";
@@ -257,6 +258,8 @@ export interface ApiDeps {
   translate: Translator;
   // Reads what was typed to follow, a name or a description; a fake in tests, which must never call a model.
   describe: Describer;
+  // Asks the person's AI, once at follow or relink time, about the doors discovery's rules left open; a fake in tests.
+  judgeDoors: DoorJudge;
   // Fetches one job's posting text after a refresh; a fake in tests, which must never reach a site.
   texts(ws: Workspace, prefs: Preferences): Fetcher;
 }
@@ -309,6 +312,7 @@ export const liveDeps: ApiDeps = {
   propose: liveProposer(),
   translate: liveTranslator(),
   describe: liveDescriber(),
+  judgeDoors: liveJudge(),
   texts: (ws, prefs) => liveFetcher(ws.repo, ladderFor(prefs.browser)),
 };
 
@@ -806,7 +810,10 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       name: "name" in start ? start.name : name || nameFromLink(careersUrl, found.method), careersUrl, ...(found.linkedin && { linkedinUrl: found.linkedin }),
     });
     if (!result.ok) throw new Refused("bad_files", result.errors.join("\n"), 409);
-    if (result.added) setCompanySource(db(), result.company.name, { startUrl: careersUrl, method: found.method, trail: found.trail, doors: found.doors ?? [] });
+    if (result.added) {
+      const { doors, verdicts } = await judgeOnce(result.company.name, found, prefs().scoring, deps.judgeDoors);
+      setCompanySource(db(), result.company.name, { startUrl: careersUrl, method: found.method, trail: found.trail, doors, doorVerdicts: verdicts });
+    }
     return {
       kind: "followed", name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: found.method.kind, doubt: nameDoubt(found.trail),
       ...(posting && { fromPosting: true as const }),
@@ -839,7 +846,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   const relinkWork = (name: string, careersUrl: string) => async (): Promise<Followed> => {
     const found = await deps.discover({ url: careersUrl }, prefs().browser, prefs());
     const company = changed(setCareersUrl(ws.companies, name, careersUrl), name);
-    setCompanySource(db(), company.name, { startUrl: careersUrl, method: found.method, trail: found.trail, doors: found.doors ?? [] });
+    const { doors, verdicts } = await judgeOnce(company.name, found, prefs().scoring, deps.judgeDoors);
+    setCompanySource(db(), company.name, { startUrl: careersUrl, method: found.method, trail: found.trail, doors, doorVerdicts: verdicts });
     return views().find((v) => v.name === company.name)!;
   };
 

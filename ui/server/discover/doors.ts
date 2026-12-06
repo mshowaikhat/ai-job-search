@@ -1,8 +1,9 @@
 // Doors of a careers site. A careers page can show several: the jobs, an internship door, a graduate programme door, a
 // "future opportunities" door. Discovery records each one it finds. A door is a list of jobs (read like the main list),
 // a form or a mailbox where a person registers interest (a task for the person, done once by hand), or a door the person
-// said no to (noted, never opened). No AI: the words are the ones seen on careers pages in English and Arabic.
-import { emptyStatement, jobLinks, visibleText } from "../fetch/detect.ts";
+// said no to (noted, never opened). No AI here: the words are the ones seen on careers pages in English and Arabic, and
+// what they leave open is handed back as undecided (judge.ts asks the person's AI about those once, at follow time).
+import { emptyStatement, jobLinks, jobUrl, visibleText } from "../fetch/detect.ts";
 import type { DoorKind } from "../relevance.ts";
 import { normalize } from "../text.ts";
 import { matchPage, matchUrl, type Method } from "./ats.ts";
@@ -28,31 +29,75 @@ export const skippedBy = (answers: { graduatePrograms?: boolean; tamheer?: boole
 
 // ---- A page that is a form or a mailbox, not a list ----
 
-// Wording of a page that invites a person to leave a profile for later (English; Arabic is normalized, text.ts).
-const CUE = new RegExp(
+// Wording that invites a person to leave a profile for later, in normalized text (text.ts). "Register your interest" alone
+// says nothing about jobs (ROSHN's is for homes, NUPCO's for suppliers), so it counts only beside a word about jobs. Words
+// that name another audience (suppliers, partners, customers) undo either.
+const INVITE = new RegExp(
   [
-    String.raw`regist(?:er|ration) (?:your |an? )?interest`, String.raw`express (?:your )?interest`, String.raw`future (?:opportunit|role|opening|vacanc|position)`,
-    String.raw`talent (?:network|community|pool)`, String.raw`join our talent`, String.raw`(?:submit|send|share|upload|drop) (?:us )?(?:your |a )?(?:cv|resume|profile|application)`,
+    String.raw`future (?:opportunit|role|opening|vacanc|position)`, String.raw`talent ?(?:network|community|pool)`, String.raw`join our (?:talent|network)`,
+    String.raw`general application`, String.raw`(?:employment|job|careers?) (?:application|form)`, String.raw`application form`,
+    String.raw`(?:submit|send|share|upload|drop|post) (?:us )?(?:your |a )?(?:cv|resume|profile|application)`,
     String.raw`no (?:suitable )?(?:opening|vacanc|role|position)s? (?:that|which|matching)`,
-    "سجل اهتمامك", "الفرص المستقبليه", "مجتمع المواهب", "ارسل سيرتك", "قدم سيرتك", "ارفع سيرتك", "شارك سيرتك", "اترك سيرتك",
+    "الفرص المستقبليه", "مجتمع المواهب", "شبكه المواهب", "قاعده المواهب", "طلب (?:ال)?توظيف", "نموذج (?:ال)?(?:وظائف|توظيف|تقديم)", "ارسل سيرتك", "قدم سيرتك", "ارفع سيرتك", "شارك سيرتك", "اترك سيرتك",
   ].join("|"),
 );
-const cued = (text: string): boolean => CUE.test(normalize(text));
+const INTEREST = /regist(?:er|ration) (?:your |an? )?interest|express (?:your )?interest|سجل اهتمامك/;
+const JOB_WORDS = /career|\bjobs?\b|employ|vacanc|position|\bcvs?\b|resume|recruit|talent|intern|graduate|trainee|training|\bco-?op\b|وظائف|وظيف|توظيف|سيره|مواهب|تدريب|خريج|تمهير/;
+const OTHER_AUDIENCE = /supplier|vendor|procure|partner|investor|tenant|customer|client|resident|homeowner|merchant|broker|مورد|شريك|شركاء|مستثمر|عميل|عملاء|تاجر|تجار|مستاجر/;
+export function invites(text: string): boolean {
+  const t = normalize(text);
+  return (INVITE.test(t) || (INTEREST.test(t) && JOB_WORDS.test(t))) && !OTHER_AUDIENCE.test(t);
+}
 
 const FILE_INPUT = /<input\b[^>]*\btype\s*=\s*["']?file\b/i;
 const CV_FIELD = /<(?:input|textarea|select)\b[^>]*\b(?:name|id|placeholder|aria-label)\s*=\s*["'][^"']*(?:cv|resume|curriculum|cover.?letter|السيرة)[^"']*["']/i;
+const PASSWORD = /<input\b[^>]*\btype\s*=\s*["']?password\b/i;
+const FILLABLE = /<input\b[^>]*\btype\s*=\s*["']?(?:email|text|tel)\b|<input\b(?![^>]*\btype\s*=)[^>]*>/i;
 const NEWSLETTER = /subscribe|newsletter|اشترك|النشره البريديه/i;
-const SEARCH_FORM = /role\s*=\s*["']search["']|<input\b[^>]*\btype\s*=\s*["']search["']|\bname\s*=\s*["'](?:q|query|keyword|keywords|search)["']/i;
-// An address is a way to send a CV when its local part says so, or when the page does: it sits in the same sentence or
-// block as a phrase that asks for one. The local part is split on dots, dashes, underscores, plus signs and digits;
-// a token that is a careers word (or holds a long one, so "talentacquisition" and "careersksa" count) is the signal.
-// A general box (info@, contact@, sales@) says nothing by its name, so only the page's own words can make it count.
-const CAREERS_TOKENS = new Set(["job", "jobs", "cv", "cvs", "hr", "ta", "people", "work", "apply", "join", "توظيف", "وظائف", "وظيفه", "الموارد", "البشريه"]);
-const CAREERS_STEMS = ["career", "recruit", "hiring", "talent", "vacanc", "resume", "employment", "application", "humanresources", "joinus"];
-export function careersWord(local: string): boolean {
-  const tokens = normalize(local).split(/[._+\-\d\s]+/).filter(Boolean);
-  return tokens.some((t) => CAREERS_TOKENS.has(t) || t.startsWith("jobs") || t.endsWith("jobs") || CAREERS_STEMS.some((stem) => t.includes(stem)));
+const SEARCH_FORM = /role\s*=\s*["']search["']|<input\b[^>]*\btype\s*=\s*["']search["']|\bname\s*=\s*["'](?:q|query|keyword|keywords|search|s)["']/i;
+// A form about something else: a sales enquiry asks for a company name, a supplier sign-up for a sector.
+const FORM_OTHER = new RegExp(`${OTHER_AUDIENCE.source}|company name|inquir|enquir|استفسار|اسم الشركه`);
+
+// A form where a person leaves a profile: `cv` when it takes a CV (a file, or a field named for one); `profile` when it asks
+// for contact details beside words about jobs (its own text, or the line before it) and is about nothing else. A search
+// box, a sign-in, a newsletter and a footer's forms are none.
+type FormKind = "cv" | "profile";
+function formOn(html: string): FormKind | null {
+  const body = html.replace(/<footer\b[\s\S]*?<\/footer\s*>/gi, " ");
+  let found: FormKind | null = null;
+  for (const m of body.matchAll(/<(form\b[^>]*)>([\s\S]*?)<\/form\s*>/gi)) {
+    const [, tag, inner] = m;
+    const form = `<${tag}>${inner}`;
+    if (SEARCH_FORM.test(form) || PASSWORD.test(form) || (/\bmethod\s*=\s*["']get["']/i.test(tag!) && !FILE_INPUT.test(form))) continue;
+    if (FILE_INPUT.test(form) || CV_FIELD.test(form)) return "cv";
+    const own = normalize(visibleText(form));
+    const before = normalize(visibleText(body.slice(Math.max(0, m.index! - 2000), m.index!))).slice(-300);
+    if (NEWSLETTER.test(tag!) || NEWSLETTER.test(own) || FORM_OTHER.test(own) || !FILLABLE.test(form)) continue;
+    if (JOB_WORDS.test(own) || invites(before) || (JOB_WORDS.test(before) && INTEREST.test(`${before} ${own}`))) found = "profile";
+  }
+  return found;
 }
+
+// The words of a page's first form that is not a search box, for the AI to read beside a link it is asked about.
+const formText = (html: string): string =>
+  [...html.matchAll(/<form\b[^>]*>([\s\S]*?)<\/form\s*>/gi)].map(([f]) => f).filter((f) => !SEARCH_FORM.test(f)).map((f) => visibleText(f).slice(0, 200))[0] ?? "";
+
+// ---- Addresses ----
+
+// An address counts on its own words: a local part that names careers, talent, recruiting, CVs or jobs, in English or in
+// Arabic or its Latin spelling ("tawzeef"), or a request for a CV in its sentence ("send your CV to ..."). A local part that
+// only might mean jobs (hr, people, join) or a sentence that is merely about jobs leaves it open: the AI the person chose
+// is asked once, at follow time (judge.ts). An address in a sentence about unsubscribing, privacy, fraud or an
+// accommodation never counts (Ericsson's postings end with hr.direct.americas@ for disability accommodations), nor one in
+// data the page carries as text (an Eightfold site prints its signed-in user, import@, in JSON), nor a placeholder's.
+const CAREERS_STEMS = ["career", "recruit", "talent", "hiring", "vacanc", "resume", "employment", "tawzeef", "tawzif", "tawdheef", "wazaef", "wazayef", "wadhaif", "wathaif", "توظيف", "وظائف", "وظيف"];
+const CAREERS_TOKENS = new Set(["job", "jobs", "cv", "cvs"]);
+const MAYBE_TOKENS = new Set(["hr", "hrd", "ta", "people", "work", "apply", "join", "joinus", "humanresources", "personnel", "الموارد", "البشريه"]);
+const localTokens = (local: string) => normalize(local).split(/[._+\-\d\s]+/).filter(Boolean);
+export function careersWord(local: string): boolean {
+  return localTokens(local).some((t) => CAREERS_TOKENS.has(t) || t.startsWith("jobs") || t.endsWith("jobs") || CAREERS_STEMS.some((stem) => t.includes(stem)));
+}
+const maybeCareersWord = (local: string): boolean => localTokens(local).some((t) => MAYBE_TOKENS.has(t));
 
 // Phrases that ask for a CV, in normalized text (text.ts).
 const ASKS_CV = new RegExp(
@@ -72,23 +117,17 @@ const ASKS_CV = new RegExp(
 );
 const asksCv = (text: string): boolean => ASKS_CV.test(normalize(text));
 
+// Words that tie a sentence to jobs, and the topics that rule an address out, in normalized text (text.ts).
+const ABOUT_JOBS = /\bcareers?\b|\bjobs?\b|vacanc|recruit|hiring|\bcvs?\b|\bresumes?\b|\bappl(?:y|ication)|\bintern|training program|talent (?:network|community|pool)|وظائف|وظيفه|توظيف|السيره الذاتيه|التقديم|قدم|تدريب/;
+const NOT_JOBS = /unsubscri|opt.?out|privacy|personal data|data protection|accommodation|disabilit|accessib|fraud|scam|phishing|الغاء الاشتراك|الخصوصيه|البيانات الشخصيه|احتيال|الاعاقه/;
+// Text that is data, not prose: JSON, or markup written out as text.
+const DATA = /&(?:lt|gt|quot|#34|#39);|"\s*:\s*["{[]|\\"/;
+const PLACEHOLDER = /^(?:no-?reply|do-?not-?reply|test|user|username|name|yourname|email|example)$|@(?:test\d*|example|sample|domain|email|yourdomain|yourcompany)\./;
+
 const EMAIL = /[\w.+؀-ۿ-]+@[\w-]+(?:\.[\w-]+)+/g;
 const BLOCK = /<\/(?:p|div|li|ul|ol|h[1-6]|tr|td|th|section|article|header|footer|address|blockquote|table|dd|dt)\s*>|<br\s*\/?>|<(?:p|div|li|h[1-6]|tr|section|article)\b[^>]*>/gi;
 const SENTENCE = /(?<=[.!?؟])\s+(?=\S)/;
-
-// A form where a person leaves a profile: it takes a CV file, or asks for one by name, or sits on a page that invites a
-// profile for later and is not a search box or a newsletter sign-up. A footer's forms are never one.
-function formOn(html: string): boolean {
-  const body = html.replace(/<footer\b[\s\S]*?<\/footer\s*>/gi, " ");
-  const invited = cued(visibleText(body));
-  for (const [, tag, inner] of body.matchAll(/<(form\b[^>]*)>([\s\S]*?)<\/form\s*>/gi)) {
-    const form = `<${tag}>${inner}`;
-    if (SEARCH_FORM.test(form) || (/\bmethod\s*=\s*["']get["']/i.test(tag!) && !FILE_INPUT.test(form))) continue;
-    if (FILE_INPUT.test(form) || CV_FIELD.test(form)) return true;
-    if (invited && !NEWSLETTER.test(tag!) && !NEWSLETTER.test(visibleText(form)) && /<input\b[^>]*\btype\s*=\s*["']?(?:email|text|tel)\b/i.test(form)) return true;
-  }
-  return false;
-}
+const MAX_CONTEXT = 300;
 
 // A Cloudflare-protected address, written in the page as hex.
 function unprotected(hex: string): string {
@@ -98,74 +137,109 @@ function unprotected(hex: string): string {
   return out;
 }
 
-// The mailbox to send a CV to, or null: an address whose local part names careers, or any address in the same sentence or
-// block as a request for a CV ("send your CV to ..."). One with the request comes first, and among those one that also
-// names careers. A link's address is read as if it were written in the text around it.
-function mailboxOn(html: string): string | null {
+type Address = { address: string; sentence: string };
+
+// The addresses of a page that count, and the ones its words leave open, each with its sentence. A link's address, with
+// its label and subject, is read as if it were written in the text around it. "Send your CV to:" in one block carries to
+// the address in the next.
+function addressesOn(html: string): { yes: Address[]; open: Address[] } {
   const text = html
     .replace(/<(a|span)\b[^>]*\bdata-cfemail\s*=\s*["']([0-9a-f]+)["'][^>]*>[\s\S]*?<\/\1\s*>/gi, (_, __, hex: string) => ` ${unprotected(hex)} `)
-    .replace(/<a\b[^>]*\bhref\s*=\s*["']mailto:([^"'?]+)[^"']*["'][^>]*>([\s\S]*?)<\/a\s*>/gi, (_, to: string, label: string) => {
+    .replace(/<a\b[^>]*\bhref\s*=\s*["']mailto:([^"'?]+)\??([^"']*)["'][^>]*>([\s\S]*?)<\/a\s*>/gi, (_, to: string, query: string, label: string) => {
       let address = to.replace(/&amp;/g, "&");
       try {
         address = decodeURIComponent(address);
       } catch {}
-      return ` ${visibleText(label)} ${address} `;
+      const subject = new URLSearchParams(query.replace(/&amp;/g, "&")).get("subject") ?? "";
+      return ` ${visibleText(label)} ${subject} ${address} `;
     });
-  const found = new Map<string, number>();
+  const yes = new Map<string, string>();
+  const open = new Map<string, string>();
   let carried = false;
   for (const chunk of text.split(BLOCK)) {
     const flat = visibleText(chunk);
     for (const sentence of flat ? flat.split(SENTENCE) : []) {
       const asked = asksCv(sentence) || carried;
-      for (const [address] of sentence.matchAll(EMAIL)) {
-        const a = address.toLowerCase();
-        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a)) continue;
-        const rank = (asked ? 2 : 0) + (careersWord(a.split("@")[0]!) ? 1 : 0);
-        if (rank > (found.get(a) ?? 0)) found.set(a, rank);
-      }
-      // "Send your CV to:" in one block, the address in the next.
       carried = asksCv(sentence) && /[:：]\s*$/.test(sentence);
+      const words = normalize(sentence.replace(EMAIL, " "));
+      if (DATA.test(sentence) || NOT_JOBS.test(words)) continue;
+      for (const [address] of sentence.matchAll(EMAIL)) {
+        const a = address.toLowerCase().replace(/\.$/, "");
+        const local = a.split("@")[0]!;
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a) || PLACEHOLDER.test(local) || PLACEHOLDER.test(a)) continue;
+        const context = sentence.slice(0, MAX_CONTEXT);
+        if (asked || careersWord(local)) yes.set(a, yes.get(a) ?? context);
+        else if (maybeCareersWord(local) || ABOUT_JOBS.test(words)) open.set(a, open.get(a) ?? context);
+      }
     }
   }
-  let best: [string, number] | null = null;
-  for (const entry of found) if (!best || entry[1] > best[1]) best = entry;
-  return best ? best[0] : null;
+  const list = (m: Map<string, string>) => [...m].map(([address, sentence]) => ({ address, sentence }));
+  return { yes: list(yes), open: list(open).filter((x) => !yes.has(x.address)) };
 }
 
 const titleOf = (html: string): string =>
   visibleText(/<title[^>]*>([\s\S]*?)<\/title\s*>/i.exec(html)?.[1] ?? "").slice(0, 80);
 
-// The way to register interest on a page, or null when it has none. A form wins over a mailbox. The address of a form is
-// the page that holds it.
-export function interestOf(html: string, pageUrl: string): { how: "form" | "mailbox"; url: string; label: string } | null {
-  if (formOn(html)) return { how: "form", url: pageUrl, label: titleOf(html) || new URL(pageUrl).hostname };
-  const box = mailboxOn(html);
-  return box ? { how: "mailbox", url: `mailto:${box}`, label: box } : null;
+export type Interest = { how: "form" | "mailbox"; url: string; label: string };
+// A way in that the rules leave open: an address whose words only might mean jobs, or a page whose address but not its
+// link's words invite a profile. `context` is what the AI is shown beside it: the address's sentence, or the link's words
+// and the page's title. Never the whole page.
+export type Undecided = Interest & { program: Program; context: string };
+
+const mailbox = ({ address }: Address): Interest => ({ how: "mailbox", url: `mailto:${address}`, label: address });
+
+// What a page the search read offers to register interest: a form that takes a CV, or a profile form on a page that is
+// not a job list, and the mailboxes that count. A form on the host of the job list (`jobSite`) is part of the job site,
+// which following the company already puts in front of the person: stc's and Unilever's careers homes carry a talent
+// network sign-up. The address of a form is the page that holds it.
+export function interestOn(html: string, pageUrl: string, jobSite: string | null = null): { doors: Interest[]; undecided: Undecided[] } {
+  const form = formOn(html);
+  const apart = new URL(pageUrl).hostname !== jobSite;
+  const list = isListPage(html, pageUrl);
+  const { yes, open } = addressesOn(html);
+  const doors = [...((form === "cv" || (form === "profile" && !list)) && apart ? [{ how: "form" as const, url: pageUrl, label: titleOf(html) || new URL(pageUrl).hostname }] : []), ...yes.map(mailbox)];
+  const undecided: Undecided[] = open.map((a) => ({ ...mailbox(a), program: "jobs", context: a.sentence }));
+  // A page whose title invites a profile and shows no form a reader can see: its form is drawn by script, or not at all.
+  if (!form && apart && !list && invites(titleOf(html))) undecided.push({ how: "form", url: pageUrl, label: titleOf(html), program: "jobs", context: titleOf(html) });
+  return { doors, undecided };
 }
 
 // ---- A link to a door ----
 
 const MAX_LABEL = 80;
-const DOOR_TERMS: readonly [Program, RegExp][] = [
+const DOOR_TERMS: readonly [Program, RegExp | ((words: string) => boolean)][] = [
   ["tamheer", /tamheer|تمهير/],
-  ["internship", /\binterns?\b|\binternships?\b|\bco-?op\b|summer (?:training|program)|التدريب التعاوني|تدريب تعاوني|تدريب صيفي|التدريب الصيفي|برنامج التدريب/],
+  ["internship", /\binterns?\b|\binternships?\b|\bco-?op\b|\bcooperative (?:training|program|education)|summer (?:training|program)|التدريب التعاوني|تدريب تعاوني|تدريب صيفي|التدريب الصيفي|برنامج التدريب/],
   ["graduate", /\bgraduates?\b|early careers?|\btrainees?\b|الخريجين|حديثي التخرج|برنامج تطوير/],
-  ["jobs", CUE],
+  ["jobs", invites],
 ];
+
+const linkWords = (text: string, url: URL) => normalize(`${text} ${decodeURIComponent(url.pathname)}`.replace(/[-_/]+/g, " "));
 
 // The kind of door a link's words or address name, or null for an ordinary link.
 export function programOfLink(text: string, url: URL): Program | null {
-  const words = normalize(`${text} ${decodeURIComponent(url.pathname)}`.replace(/[-_/]+/g, " "));
-  return DOOR_TERMS.find(([, re]) => re.test(words))?.[0] ?? null;
+  const words = linkWords(text, url);
+  return DOOR_TERMS.find(([, term]) => (typeof term === "function" ? term(words) : term.test(words)))?.[0] ?? null;
 }
 
-// Links of a page that look like a door, on the company's own site or a known job system's.
+// The address and inner markup of each link, and of each button that carries an address (data-href, data-url, or an
+// onclick that sets location).
+function linksOf(html: string): [href: string | undefined, inner: string][] {
+  const anchors = [...html.matchAll(/<(a\b[^>]*)>([\s\S]*?)<\/a\s*>/gi)].map(([, tag, inner]): [string | undefined, string] => [/\bhref\s*=\s*["']([^"']*)["']/i.exec(tag!)?.[1], inner!]);
+  const buttons = [...html.matchAll(/<(button\b[^>]*)>([\s\S]*?)<\/button\s*>/gi)].map(([, tag, inner]): [string | undefined, string] => {
+    const m = /\bdata-(?:href|url)\s*=\s*["']([^"']*)["']|location(?:\.href)?\s*=\s*['"]([^'"]+)['"]/i.exec(tag!);
+    return [m?.[1] ?? m?.[2], inner!];
+  });
+  return [...anchors, ...buttons];
+}
+
+// Links and buttons of a page that look like a door, on the company's own site or a known job system's. A link to a
+// single posting is never one, whatever its title says ("AI Lead Engineer | Early Career Program").
 export function doorLinks(html: string, pageUrl: string, allowed: (u: URL) => boolean): { url: string; program: Program; label: string }[] {
   const out = new Map<string, { url: string; program: Program; label: string }>();
-  for (const [, tag, inner] of html.matchAll(/<(a\b[^>]*)>([\s\S]*?)<\/a\s*>/gi)) {
-    const href = /\bhref\s*=\s*["']([^"']*)["']/i.exec(tag!)?.[1];
+  for (const [href, inner] of linksOf(html)) {
     if (!href || /^(?:#|mailto:|tel:|javascript:)/i.test(href)) continue;
-    const label = visibleText(inner!);
+    const label = visibleText(inner);
     if (!label || label.length > MAX_LABEL) continue;
     let u: URL;
     try {
@@ -174,7 +248,7 @@ export function doorLinks(html: string, pageUrl: string, allowed: (u: URL) => bo
       continue;
     }
     u.hash = "";
-    if (!/^https?:$/.test(u.protocol) || !allowed(u) || /\.(?:pdf|jpe?g|png|gif|svg|webp|zip|docx?)$/i.test(u.pathname)) continue;
+    if (!/^https?:$/.test(u.protocol) || !allowed(u) || /\.(?:pdf|jpe?g|png|gif|svg|webp|zip|docx?)$/i.test(u.pathname) || jobUrl(u.href, pageUrl)) continue;
     const program = programOfLink(label, u);
     if (program && !out.has(u.href) && u.href !== new URL(pageUrl).href) out.set(u.href, { url: u.href, program, label });
   }
@@ -207,20 +281,32 @@ export type FindDoors = {
 
 const DOOR_BUDGET = 4;
 
+export type FoundDoors = { doors: Door[]; undecided: Undecided[] };
+
 // The doors on the pages the search read, and on the pages their links lead to. The main list is a door; so is every
 // register-interest form or mailbox on a page read; each link that names a kind of door is opened (up to the budget)
-// and is a list, a form or a mailbox, or no door.
-export async function findDoors({ pages, method, allowed, open, skip, budget = DOOR_BUDGET }: FindDoors): Promise<Door[]> {
+// and is a list, a form or a mailbox, or no door. A form on a page a link opened is a door when the link's words or address
+// invite a profile, or when it takes a CV off the job site: Unilever's "Early Careers" page carries the job site's
+// talent-network sign-up, and the door that link names is the early-careers jobs. A link whose own words invite a profile ("Join Talent Network") is a form at
+// its page even when that page shows none: a job system draws its form by script (Ericsson's Eightfold site). When only
+// its address invites one (PepsiCo's "Join Today" to /join/talentcommunity/form), it is left open.
+export async function findDoors({ pages, method, allowed, open, skip, budget = DOOR_BUDGET }: FindDoors): Promise<FoundDoors> {
   const doors = new Map<string, Door>();
+  const undecided = new Map<string, Undecided>();
   const add = (d: Door) => {
     const key = `${d.url}|${d.how === "list" ? "list" : "task"}`;
     if (!doors.has(key)) doors.set(key, d);
   };
+  const leave = (u: Undecided) => {
+    if (!undecided.has(u.url)) undecided.set(u.url, u);
+  };
   const read = new Set(pages.map((p) => p.finalUrl));
+  const jobSite = method.kind === "none" ? null : new URL(method.url).hostname;
   if (method.kind !== "none") add({ program: "jobs", how: "list", url: method.url, label: titleOf(pages.find((p) => p.finalUrl === method.url)?.html ?? "") || new URL(method.url).hostname });
   for (const page of pages) {
-    const found = interestOf(page.html, page.finalUrl);
-    if (found) add({ program: "jobs", how: found.how, url: found.url, label: found.label });
+    const found = interestOn(page.html, page.finalUrl, jobSite);
+    for (const d of found.doors) add({ program: "jobs", ...d });
+    found.undecided.forEach(leave);
   }
   const links = pages.flatMap((p) => doorLinks(p.html, p.finalUrl, allowed)).filter((l, i, all) => all.findIndex((x) => x.url === l.url) === i && !read.has(l.url));
   let opened = 0;
@@ -234,13 +320,29 @@ export async function findDoors({ pages, method, allowed, open, skip, budget = D
     const page = await open(link.url).catch(() => null);
     if (!page) continue;
     const url = page.finalUrl || link.url;
-    if (isListPage(page.html, url)) add({ program: link.program, how: "list", url, label: link.label });
-    else {
-      const found = interestOf(page.html, url);
-      if (found) add({ program: link.program, how: found.how, url: found.url, label: link.label });
+    const linkInvites = invites(link.label) || invites(linkWords("", new URL(link.url)));
+    // A link that invites a profile leads to a sign-up, whatever job links the page's frame carries.
+    if (!linkInvites && isListPage(page.html, url)) {
+      add({ program: link.program, how: "list", url, label: link.label });
+      continue;
     }
+    const form = formOn(page.html);
+    const { yes, open: maybe } = addressesOn(page.html);
+    if ((form === "cv" && (linkInvites || new URL(url).hostname !== jobSite)) || (form === "profile" && linkInvites)) add({ program: link.program, how: "form", url, label: link.label });
+    for (const a of yes) add({ program: link.program, ...mailbox(a), label: link.label });
+    for (const a of maybe) leave({ ...mailbox(a), program: link.program, context: a.sentence });
+    const counted = [...doors.values()].some((d) => d.url === url && d.how === "form");
+    // A profile form behind a link that names a programme but does not invite one ("Explore training opportunities" to a
+    // co-op application): the rules cannot tell an application from an enquiry there. Off the job site, it is left open.
+    if (form && !counted && new URL(url).hostname !== jobSite) {
+      leave({ how: "form", url, label: link.label, program: link.program, context: `${link.label} | ${new URL(link.url).pathname} | ${titleOf(page.html)} | ${formText(page.html)}` });
+    }
+    if (form || yes.length) continue;
+    if (invites(link.label)) add({ program: link.program, how: "form", url, label: link.label });
+    else if (linkInvites) leave({ how: "form", url, label: link.label, program: link.program, context: `${link.label} | ${new URL(link.url).pathname} | ${titleOf(page.html)}` });
   }
-  return [...doors.values()];
+  const found = [...doors.values()];
+  return { doors: found, undecided: [...undecided.values()].filter((u) => !found.some((d) => d.url === u.url)) };
 }
 
 // ---- Jobs from a door ----

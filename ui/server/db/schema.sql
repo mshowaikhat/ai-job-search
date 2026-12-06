@@ -212,6 +212,8 @@ CREATE TABLE IF NOT EXISTS company_sources (
   trail TEXT NOT NULL CHECK (json_valid(trail)),
   -- The rung of the blocked-page ladder that last held this company's job list; its next read starts there.
   read_rung TEXT CHECK (read_rung IN ('plain', 'headless', 'visible')),
+  -- The AI's yes or no for each door the rules left open, by the door's url (discover/judge.ts), asked once at follow time.
+  door_verdicts TEXT CHECK (door_verdicts IS NULL OR json_valid(door_verdicts)),
   CHECK ((kind = 'reader') = (board IS NOT NULL AND vendor IS NOT NULL)),
   CHECK ((kind = 'none') = (url IS NULL))
 );
