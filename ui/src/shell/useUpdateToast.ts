@@ -3,11 +3,14 @@ import { useQuery } from "@tanstack/react-query";
 import { getUpdateNotice, UPDATE_NOTICE_KEY } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { navigate } from "../lib/nav.ts";
+import { ms, reducedMotion } from "../inbox/motion.ts";
 import { toast } from "../ui/Toast.tsx";
 
 const WAIT_MS = 3000;
+let flashing: ReturnType<typeof setTimeout> | undefined;
 
-// Settings opened at its Updates row, where "Check for updates" and the sentence to say to the AI agent are. The row is
+// Settings opened at its Updates row, where the newer release and the sentence to say to the AI agent are: brought into
+// view, tinted for a moment so the eye lands on it (held still with reduced motion), and its button focused. The row is
 // in the page once Settings has loaded, so this waits for it a moment.
 function showUpdatesRow() {
   navigate("/settings");
@@ -18,8 +21,13 @@ function showUpdatesRow() {
       if (performance.now() - began < WAIT_MS) requestAnimationFrame(look);
       return;
     }
-    row.scrollIntoView({ block: "center" });
+    row.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" });
     row.querySelector<HTMLElement>("[data-action=update]")?.focus({ preventScroll: true });
+    row.removeAttribute("data-flash");
+    void row.offsetWidth;
+    row.setAttribute("data-flash", "");
+    clearTimeout(flashing);
+    flashing = setTimeout(() => row.removeAttribute("data-flash"), ms("--dur-sweep"));
   };
   requestAnimationFrame(look);
 }

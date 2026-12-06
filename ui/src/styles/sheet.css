@@ -205,6 +205,23 @@
     gap: 8px;
   }
 
+  /* The Updates row as "How" in the update toast opens it: tinted, then the tint fades, so the eye lands on it. */
+  .sheet-row[data-flash] {
+    border-radius: var(--radius-control);
+    outline: 2px solid transparent;
+    outline-offset: 10px;
+    animation: row-flash var(--dur-sweep) var(--ease-in-out);
+  }
+
+  @keyframes row-flash {
+    0%,
+    50% {
+      outline-color: var(--accent);
+      background-color: var(--fill-2);
+      box-shadow: 0 0 0 10px var(--fill-2);
+    }
+  }
+
   .sheet-say {
     max-inline-size: 62ch;
     margin: 0;
@@ -587,6 +604,14 @@
   @media (prefers-reduced-motion: reduce) {
     .save-mark .spin {
       animation: none;
+    }
+
+    /* Held still for as long as it would have faded. */
+    .sheet-row[data-flash] {
+      animation: none;
+      outline-color: var(--accent);
+      background-color: var(--fill-2);
+      box-shadow: 0 0 0 10px var(--fill-2);
     }
   }
 }
