@@ -15,6 +15,30 @@ To update, use "Update the app" in the app's Settings, or see
 on methodology files tell you which of your customized files a release touched, and
 `python3 tools/check_upstream_updates.py` lists them with per-file diff commands.
 
+## [1.2.3] - Saudi edition
+
+Tag `saudi-v1.2.3`.
+
+- **Follow companies by describing them.** Type "fintech companies" or "شركات الطيران" and the AI you chose for
+  scoring names real companies in Saudi Arabia that fit, each with a line on why. Tick the ones to follow. A link to a
+  single job posting is no longer taken for a careers page. With no AI chosen, the text is looked up as one name.
+- **Skip what you will not act on.** A register-interest row has Skip beside Done, and a suggested company has Skip.
+  Each has Undo, and the skipped ones are listed under "Show skipped".
+- **Register-interest doors are found more surely and wrongly less often.** A talent network link drawn by a job
+  system's script is found (Ericsson's "Join Talent Network"). An address counts only when its own name or its
+  sentence asks for CVs, so placeholder and accommodation addresses are left out. What the rules cannot decide goes to
+  your AI once, when you follow a company or change its link, never on every check.
+- **Many followed companies are checked in a few minutes.** Job-system boards are read six at a time, and sites that
+  need the browser three at a time, never more than two at once from one site. A site that needed the browser starts
+  there next time. With more browser sites than fit in five minutes, the ones read longest ago go first, and a site
+  that failed twice is read once a day; its line on Companies says so. LinkedIn is asked while each careers page loads.
+- **The app fits narrow windows.** Below 1000 px the Inbox and the Tracker show one pane at a time with a way back,
+  the top bar wraps instead of overlapping, and Companies stacks its panels.
+- **A newer version is said once, plainly.** The notice sits at the foot of the window on every screen and stays until
+  closed. "How" opens Settings at its Updates row, lit for a moment, already showing the newer release, and "Check
+  again" uses the same check as the notice.
+- **"Open tracker" after a save opens that job,** not the first one in the list.
+
 ## [1.2.2] - Saudi edition
 
 Tag `saudi-v1.2.2`.
