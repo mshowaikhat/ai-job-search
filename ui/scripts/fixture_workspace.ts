@@ -89,8 +89,9 @@ export type FixtureOptions = {
   // The check for updates: one that never answers, one that cannot reach the releases page, one that finds a newer version
   // (with or without local changes to tracked files). Absent is a copy that no release is known for.
   update?: "hang" | "fail" | "newer" | "newerClean";
-  // A newer release of the app is out, so the bar says so (update_notice.ts). Absent is a copy with nothing newer.
-  notice?: boolean;
+  // A newer release of the app is out, so the bar says so (update_notice.ts); "told" is one the toast already said, which
+  // Settings and the dot on it still show. Absent is a copy with nothing newer.
+  notice?: boolean | "told";
   // The language the user scored in: scoring writes the summary, reasons and gaps in it, as a real run does.
   lang?: Lang;
   // Rows of job_search_tracker.csv, dated relative to today so a 30-day-quiet row stays quiet; none when absent.
@@ -400,6 +401,7 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
   else if (options.update === "fail") deps.updates = { ...NEWER_OUT, latest: async () => null };
   else if (options.update === "newer" || options.update === "newerClean") deps.updates = { ...NEWER_OUT, localChanges: async () => options.update === "newer" };
   if (options.notice) deps.updates = NEWER_OUT;
+  if (options.notice === "told") writeFileSync(fixture.ws.updateNotice, JSON.stringify({ checkedAt: new Date().toISOString(), latest: NEWER_RELEASE, told: NEWER_RELEASE.tag }));
   const fetch = (req: Request) => {
     const url = new URL(req.url);
     if (options.save && req.method === "PUT" && url.pathname === "/api/settings") {
@@ -450,8 +452,9 @@ export const FIXTURE_MODELS = {
   opencode: parseOpencodeModels(readFileSync(join(MODEL_FIXTURES, "opencode-models-verbose.txt"), "utf8")),
 };
 // A newer release than this copy has, seven changes ahead of it, with no local changes.
+const NEWER_RELEASE = { tag: "saudi-v1.2.0", title: "AI Job Search, Saudi edition 1.2" };
 const NEWER_OUT: ApiDeps["updates"] = {
-  latest: async () => ({ tag: "saudi-v1.2.0", title: "AI Job Search, Saudi edition 1.2" }),
+  latest: async () => NEWER_RELEASE,
   current: async () => "saudi-v1.1.2",
   distance: async () => ({ behind: 7, changes: ["Say why a job was set aside", "Hold student-only postings below Good"] }),
   localChanges: async () => false,

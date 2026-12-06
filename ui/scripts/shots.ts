@@ -264,6 +264,12 @@ const SETTINGS_STATES: Record<string, Def> = {
     kind: "settingsUpdateNewerClean", fresh: true, path: "/settings", ready: SETTINGS,
     steps: () => [click('[data-action="update"]'), waitFor("document.querySelector('[data-update=newer] [data-say]')"), ...show("update")],
   },
+  // A newer release the app's own look found and the toast already said: the Updates row shows it as Settings opens, its
+  // button checks again, and Settings carries a dot.
+  "settings-update-known": {
+    kind: "settingsUpdateKnown", path: "/settings", ready: `${SETTINGS}&&document.querySelector('[data-update=newer] [data-say]')&&document.querySelector('.nav-dot[data-on]')`,
+    steps: () => show("update"),
+  },
   // What scoring cost in the last 7 days, as one line beside "Score after each look".
   "settings-cost": { kind: "settingsCost", path: "/settings", ready: `${SETTINGS}&&document.querySelector('[data-cost]')`, steps: () => show("auto") },
   "settings-loading": { kind: "loading", path: "/settings", ready: SHEET_LOADING },
@@ -422,6 +428,12 @@ const STATES: Record<string, Def> = {
   "inbox-no-sources": { kind: "noSources", ready: "document.querySelector('[data-empty=no-sources]')" },
   // A newer release is out: the app's toast says so once per server, so each shot gets a fresh one, with "How" to open the Updates row.
   "update-toast": { kind: "updateNotice", fresh: true, ready: `${ROWS}&&${has(".toast")}` },
+  // "How" in that toast: Settings at its Updates row, tinted for a moment and its button focused. With reduced motion the
+  // tint holds still, so the shot can catch it.
+  "update-how": {
+    kind: "updateNotice", fresh: true, motion: true, ready: `${ROWS}&&${has(".toast .toast-action")}`,
+    steps: () => [click(".toast .toast-action"), waitFor("document.querySelector('[data-row=update][data-flash]')")],
+  },
   "inbox-loading": { kind: "loading", hangs: true, ready: "document.querySelector('.list-skeleton')" },
   "inbox-error": { kind: "inboxFailed", ready: SOLO },
   "load-failed": { kind: "loadFailed", ready: "document.querySelector('main.solo')" },
