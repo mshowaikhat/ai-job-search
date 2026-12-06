@@ -479,7 +479,7 @@ export const SHOT_KINDS = [
   "normal", "updateNotice", "lastFailed", "lastFailedKinds", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
   "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed", "settingsUpdateNewer", "settingsUpdateNewerClean", "settingsUpdateKnown", "settingsCost", "asideReasons",
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
-  "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesWindow", "companiesEmpty", "companiesInterest", "companiesInterestMany", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
+  "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesWindow", "companiesEmpty", "companiesInterest", "companiesInterestMany", "companiesInterestDoors", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
   "companiesNotFound", "companiesOnlyLinkedin", "companiesFailed", "companiesLarge", "companiesLinkedinOnly", "companiesLinkedinOff",
   "trackerEmpty", "trackerFailed", "programs",
   // A scoring run that ends once asked to stop; one whose AI program is not signed in; a check that finds three jobs.
@@ -588,6 +588,26 @@ const INTEREST_MANY: FixtureOptions = {
     ],
   },
 };
+// The owner's case: one followed entry (a list of fintech companies, followed by its name) whose site showed six ways to
+// register interest at six companies, so every row has the same company name; the kind of door and where it leads tell
+// them apart. One of them was skipped, and one suggestion too, so both skipped lists have something to show.
+const DOORS_LIST = "https://fintech-list.example/saudi-fintech";
+const INTEREST_DOORS: FixtureOptions = {
+  ...WATCHING,
+  followed: [...NORMAL, { name: "fintech saudi companies", careers_url: DOORS_LIST }],
+  found: { ...WATCHING.found, "fintech saudi companies": { kind: "none" } },
+  doors: {
+    "fintech saudi companies": [
+      { program: "jobs", how: "mailbox", url: "mailto:careers@sample-pay.example", label: "careers@sample-pay.example" },
+      { program: "jobs", how: "form", url: "https://jobs.example-wallet.sa/talent-network", label: "Join our talent network" },
+      { program: "jobs", how: "mailbox", url: "mailto:talent.acquisition@riyadh-lending-company.example.sa", label: "talent.acquisition@riyadh-lending-company.example.sa" },
+      { program: "graduate", how: "form", url: "https://careers.sample-bank.example/graduates", label: "Graduate programme" },
+      { program: "jobs", how: "form", url: "https://www.example-insurtech.sa/careers/register", label: "Register your CV" },
+      { program: "jobs", how: "mailbox", url: "mailto:hr@example-remit.sa", label: "hr@example-remit.sa", skipped: true },
+    ],
+  },
+  skippedSuggestions: ["Example Logistics"],
+};
 // The same as the usual user with every source line: most companies are read on their careers page and on LinkedIn; one
 // the person turned LinkedIn off for is read on its careers page only; one has a LinkedIn that did not answer in the last
 // read; and three have no careers page and are followed on LinkedIn alone: one read there (five jobs), one LinkedIn
@@ -624,6 +644,7 @@ const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companiesEmpty: EMPTY_LIST,
   companiesInterest: INTEREST,
   companiesInterestMany: INTEREST_MANY,
+  companiesInterestDoors: INTEREST_DOORS,
   companiesLooking: WATCHING,
   companiesSearching: { ...WATCHING, suggestedHoursAgo: undefined, suggester: "hang" },
   companiesSearchFailed: { ...WATCHING, suggester: "fail" },

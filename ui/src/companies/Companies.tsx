@@ -2,8 +2,8 @@ import { useCallback, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { leaveRow } from "../inbox/motion.ts";
 import {
-  allowRobots, ApiError, COMPANIES_KEY, getCompanies, getSuggestions, markInterest, refollowCompany, renameCompany, setLinkedInRead, startRefresh, STATUS_KEY, SUGGESTIONS_KEY, unfollowCompany, type CompanySuggestion,
-  type Followed, type Status, type Task,
+  allowRobots, ApiError, COMPANIES_KEY, getCompanies, getSuggestions, markInterest, refollowCompany, renameCompany, setLinkedInRead, skipSuggestion, startRefresh, STATUS_KEY, SUGGESTIONS_KEY, unfollowCompany,
+  type CompanySuggestion, type Followed, type Status, type SuggestionsView, type Task,
 } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { Button } from "../ui/Button.tsx";
@@ -11,7 +11,7 @@ import { Frame, OpenSpace, Panel } from "../ui/Frame.tsx";
 import { State } from "../ui/State.tsx";
 import { toast, ToastSlot } from "../ui/Toast.tsx";
 import { FollowedList, FollowedSkeleton, rowOf } from "./Followed.tsx";
-import { linkedinOnlyName, suggestionQuery, type FollowTask } from "./model.ts";
+import { doorView, interestChange, linkedinOnlyName, suggestionQuery, type FollowTask, type InterestTask } from "./model.ts";
 import { Relink } from "./Relink.tsx";
 import { Rename } from "./Rename.tsx";
 import { Suggestions } from "./Suggestions.tsx";
@@ -98,18 +98,41 @@ export function Companies({ status }: { status: Status | null }) {
     [client, look, t],
   );
 
-  // The task shows its new state at once; a mark that could not be saved is put back by reading the list again.
+  // The task shows its new state at once; a mark that could not be saved is put back by reading the list again. A skip
+  // says so in a toast with the way back, so it needs no question first.
   const interest = useCallback(
-    async (company: Followed, task: Followed["interest"][number], done: boolean) => {
+    async (company: Followed, task: InterestTask, next: InterestTask["state"]): Promise<void> => {
       client.setQueryData<Followed[]>(COMPANIES_KEY, (list) =>
-        list?.map((c) => (c.name === company.name ? { ...c, interest: c.interest.map((x) => (x.url === task.url ? { ...x, done } : x)) } : c)));
+        list?.map((c) => (c.name === company.name ? { ...c, interest: c.interest.map((x) => (x.url === task.url ? { ...x, state: next } : x)) } : c)));
       try {
-        await markInterest(company.name, task.url, done);
+        await markInterest(company.name, task.url, interestChange(task, next));
       } catch {
-        failed();
+        return failed();
       }
+      if (next !== "skipped") return;
+      const undo = () => void interest(company, { ...task, state: "skipped" }, "todo");
+      toast({ title: t("companies.toast.taskSkipped"), what: doorView(task).where, icon: "minus", actions: [{ label: t("common.undo"), onAction: undo }] });
     },
-    [client, failed],
+    [client, failed, t],
+  );
+
+  // A skipped suggestion leaves the list at once and is never suggested again; the toast's Undo, or "Suggest again" in the
+  // skipped list, takes the skip back and puts it where it was.
+  const skip = useCallback(
+    async (name: string, skipped: boolean): Promise<void> => {
+      if (skipped) {
+        client.setQueryData<SuggestionsView | null>(SUGGESTIONS_KEY, (found) =>
+          found && { ...found, suggestions: found.suggestions.filter((s) => s.name !== name), skipped: [...found.skipped, name] });
+      }
+      try {
+        client.setQueryData<SuggestionsView | null>(SUGGESTIONS_KEY, await skipSuggestion(name, skipped));
+      } catch {
+        return failed();
+      }
+      const undo = () => void skip(name, !skipped);
+      toast({ title: t(skipped ? "companies.toast.sugSkipped" : "companies.toast.sugBack"), what: name, icon: skipped ? "minus" : "check", actions: skipped ? [{ label: t("common.undo"), onAction: undo }] : [] });
+    },
+    [client, failed, t],
   );
 
   // "Don't read on LinkedIn" and "Read on LinkedIn too": the row shows its new source line at once; the choice applies
@@ -163,7 +186,7 @@ export function Companies({ status }: { status: Status | null }) {
         tasks={tasks}
         suggestions={suggestions}
         dismissed={dismissed}
-        handlers={{ onFollow: follow, onUnfollow: (c) => void unfollow(c), onLook: (c) => void look(c), onRelink: setRelinking, onConfirm: (c) => c.careersUrl && begin(client, { kind: "relink", name: c.name, careersUrl: c.careersUrl }), onRename: setRenaming, onAllowRobots: (c, allow) => void robots(c, allow), onInterest: (c, task, done) => void interest(c, task, done), onLinkedIn: (c, read) => void linkedin(c, read), onRetry: retry, onFollowLinkedIn: (task) => void followOnLinkedIn(task), onDismiss: dismiss }}
+        handlers={{ onFollow: follow, onUnfollow: (c) => void unfollow(c), onLook: (c) => void look(c), onRelink: setRelinking, onConfirm: (c) => c.careersUrl && begin(client, { kind: "relink", name: c.name, careersUrl: c.careersUrl }), onRename: setRenaming, onAllowRobots: (c, allow) => void robots(c, allow), onInterest: (c, task, next) => void interest(c, task, next), onLinkedIn: (c, read) => void linkedin(c, read), onRetry: retry, onFollowLinkedIn: (task) => void followOnLinkedIn(task), onDismiss: dismiss }}
       />
       <ToastSlot />
     </Panel>
@@ -173,7 +196,7 @@ export function Companies({ status }: { status: Status | null }) {
     <Frame scene="companies" className="companies">
       {list}
       <Panel className="co-suggest" aria-label={t("companies.sug.title")} aria-busy={found.isPending || undefined}>
-        <Suggestions found={found.data} loading={found.isPending} tasks={tasks} dismissed={dismissed} onSearch={() => void search()} onFollow={(s) => void followSuggestion(s)} onFollowLinkedIn={(s) => void followSuggestionOnLinkedIn(s)} onDismiss={dismiss} />
+        <Suggestions found={found.data} loading={found.isPending} tasks={tasks} dismissed={dismissed} onSearch={() => void search()} onFollow={(s) => void followSuggestion(s)} onFollowLinkedIn={(s) => void followSuggestionOnLinkedIn(s)} onSkip={(name, skipped) => void skip(name, skipped)} onDismiss={dismiss} />
       </Panel>
       <OpenSpace />
       <Relink company={relinking} onClose={() => setRelinking(null)} onSave={(company, careersUrl) => begin(client, { kind: "relink", name: company.name, careersUrl })} />

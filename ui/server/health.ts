@@ -138,7 +138,7 @@ export type FollowedView = {
   doubt: string[] | null;
   // True when the person allowed reading this company despite its robots.txt (its own allowance, not the Settings switch).
   robotsAllowed: boolean;
-  // The ways to register interest by hand that its careers site showed (a form or a mailbox), each done once.
+  // The ways to register interest by hand that its careers site showed (a form or a mailbox), each done once or skipped.
   interest: InterestTask[];
   // The company's LinkedIn page, when it is known.
   linkedinUrl: string | null;
@@ -147,16 +147,20 @@ export type FollowedView = {
   linkedin: { found: number; error: string | null } | null;
 };
 
-// `url` is the form's page, or `mailto:<address>` for a mailbox. `done`: the person marked it done.
-export type InterestTask = { url: string; how: "form" | "mailbox"; label: string; program: Program; done: boolean };
+// `url` is the form's page, or `mailto:<address>` for a mailbox. `state`: still to do, marked done, or skipped (the
+// person will not act on it). Done wins over skipped.
+export type InterestState = "todo" | "done" | "skipped";
+export type InterestTask = { url: string; how: "form" | "mailbox"; label: string; program: Program; state: InterestState };
 
-const interestTasks = (source: CompanySource | null): InterestTask[] =>
-  (source?.doors ?? []).flatMap((d) => (d.how === "form" || d.how === "mailbox" ? [{ url: d.url, how: d.how, label: d.label, program: d.program, done: d.doneAt !== null }] : []));
+const interestTasks = (source: CompanySource | null, skipped: ReadonlySet<string>): InterestTask[] =>
+  (source?.doors ?? []).flatMap((d) => (d.how === "form" || d.how === "mailbox"
+    ? [{ url: d.url, how: d.how, label: d.label, program: d.program, state: d.doneAt !== null ? "done" as const : skipped.has(d.url) ? "skipped" as const : "todo" as const }]
+    : []));
 
 export function followedViews(
   store: Store,
   followed: readonly Company[],
-  { inbox, linkedinOn }: { inbox: readonly { company: string | null }[]; linkedinOn: boolean },
+  { inbox, linkedinOn, skipped = new Set() }: { inbox: readonly { company: string | null }[]; linkedinOn: boolean; skipped?: ReadonlySet<string> },
 ): FollowedView[] {
   const match = companyMatcher(followed);
   const counts = new Map<string, number>();
@@ -179,7 +183,7 @@ export function followedViews(
       read: readOf(sourceRuns(store, sourceName(name))),
       doubt: source ? nameDoubt(source.trail) : null,
       robotsAllowed: robotsOverride !== null,
-      interest: interestTasks(source),
+      interest: interestTasks(source, skipped),
       linkedinUrl: linkedinUrl ?? null,
       linkedin: linkedinOf(sourceRuns(store, sourceName(name))),
     };

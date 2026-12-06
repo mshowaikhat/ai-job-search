@@ -28,8 +28,8 @@ export type FollowedHandlers = {
   onRename: (company: Followed) => void;
   // Allows (or stops allowing) reading this company despite its robots.txt; allowing also looks again.
   onAllowRobots: (company: Followed, allow: boolean) => void;
-  // Marks a register-interest task done, or takes the mark back.
-  onInterest: (company: Followed, task: Followed["interest"][number], done: boolean) => void;
+  // Marks a register-interest task done or skipped, or puts it back to do.
+  onInterest: (company: Followed, task: Followed["interest"][number], next: Followed["interest"][number]["state"]) => void;
   // Reads this company on LinkedIn too (true) or on its careers page only (false), from the next check on.
   onLinkedIn: (company: Followed, read: boolean) => void;
   onRetry: (task: Task) => void;
@@ -257,7 +257,7 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
         <bdi className="co-name" lang={langOf(company.name, lang)}>
           {company.name}
         </bdi>
-        <Fact state={state} todo={company.interest.some((task) => !task.done)} linkedinOnly={linkedinOnly} />
+        <Fact state={state} todo={company.interest.some((task) => task.state === "todo")} linkedinOnly={linkedinOnly} />
       </div>
       <div className="co-end">
         {company.inbox > 0 ? (
@@ -371,7 +371,7 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
           </div>
         ) : (
           <>
-            <InterestSection companies={rows.map((r) => r.company)} onDone={handlers.onInterest} />
+            <InterestSection companies={rows.map((r) => r.company)} onChange={handlers.onInterest} />
             <ul className="co-rows" aria-label={t("companies.list.label")}>
               {pending.map((task) => (
                 <Pending key={`task-${task.id}`} task={task} handlers={handlers} onUseLink={() => field.current?.focus()} />

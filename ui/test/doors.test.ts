@@ -378,10 +378,10 @@ describe("the route behind the Done button", () => {
   const listed = async () => ((await (await app.request("/api/companies")).json()) as Followed[])[0]!;
 
   test("lists the task with the company, marks it done, and takes the mark back", async () => {
-    expect(await listed()).toMatchObject({ name: "NESR", health: { state: "interest" }, interest: [{ url: NESR, how: "form", done: false }] });
-    expect((await mark({ url: NESR, done: true })).body.interest[0]!.done).toBe(true);
-    expect((await listed()).interest[0]!.done).toBe(true);
-    expect((await mark({ url: NESR, done: false })).body.interest[0]!.done).toBe(false);
+    expect(await listed()).toMatchObject({ name: "NESR", health: { state: "interest" }, interest: [{ url: NESR, how: "form", state: "todo" }] });
+    expect((await mark({ url: NESR, done: true })).body.interest[0]!.state).toBe("done");
+    expect((await listed()).interest[0]!.state).toBe("done");
+    expect((await mark({ url: NESR, done: false })).body.interest[0]!.state).toBe("todo");
   });
 
   test("refuses a task the company does not have, and a request without a link", async () => {

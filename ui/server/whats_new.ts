@@ -10,6 +10,7 @@ import { getCompanySource, open as openStore, type Store } from "./db/index.ts";
 import { companyHealth } from "./health.ts";
 import { loadPreferences, parsePreferences, type Preferences } from "./prefs.ts";
 import { readMarker, markerPath } from "./setup_marker.ts";
+import { loadSkipped } from "./skipped.ts";
 import type { Workspace } from "./workspace.ts";
 
 export const MANIFEST_PATH = join(import.meta.dir, "..", "scripts", "whats_new.json");
@@ -226,7 +227,7 @@ export interface Facts {
   readErrors: () => string[];
   // The followed companies whose careers page checks for a real browser (last read, or stored, as needing a window you can see).
   needsWindow: () => string[];
-  // The followed companies with a register-interest form or mailbox the person has not marked done.
+  // The followed companies with a register-interest form or mailbox the person has neither marked done nor skipped.
   interestWaiting: () => string[];
 }
 
@@ -263,9 +264,11 @@ export function loadFacts(ws: Workspace): Facts {
         return health.state === "blocked" && health.why === "needs_visible";
       }).map((c) => c.name)),
     // A company followed on LinkedIn alone has no page, so no door.
-    interestWaiting: () =>
-      withStore(ws, followed, (store) => followed.filter((c) => c.careersUrl !== null
-        && (getCompanySource(store, c.name)?.doors ?? []).some((d) => (d.how === "form" || d.how === "mailbox") && d.doneAt === null)).map((c) => c.name)),
+    interestWaiting: () => {
+      const skipped = new Set(loadSkipped(ws.skipped).interest);
+      return withStore(ws, followed, (store) => followed.filter((c) => c.careersUrl !== null
+        && (getCompanySource(store, c.name)?.doors ?? []).some((d) => (d.how === "form" || d.how === "mailbox") && d.doneAt === null && !skipped.has(d.url))).map((c) => c.name));
+    },
   };
 }
 

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fakeDeps, fakeDiscover, fixtureJob, fixtureWorkspace, FIXTURE_COMPANY, type FixtureJob } from "../scripts/fixture_workspace.ts";
 import { writeDrafted } from "../scripts/tracker_write.ts";
 import {
-  createApi, type Followed, type InboxGroups, type InboxJob, type LiveEvent, type RefreshRun, type ScoringQueue, type ScoringRun, type Status, type SuggestionsFound, type Task,
+  createApi, type Followed, type InboxGroups, type InboxJob, type LiveEvent, type RefreshRun, type ScoringQueue, type ScoringRun, type Status, type SuggestionsView, type Task,
   type TaskStart, type Unfollowed,
 } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
@@ -284,7 +284,7 @@ test("across the branches: a page that checks for a real browser is no case for 
   expect(resultOf(followed.task, "follow").result).toMatchObject({ name: "NESR Sample", careersUrl: form, added: true });
   expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toContainEqual({ name: "NESR Sample", careers_url: form, linkedin_url: page });
   const list = (await (await app.request("/api/companies")).json()) as Followed[];
-  expect(list.find((c) => c.name === "NESR Sample")).toMatchObject({ health: { state: "interest" }, interest: [{ url: form, how: "form", done: false }], linkedinUrl: page, source: { careers: true, linkedin: true } });
+  expect(list.find((c) => c.name === "NESR Sample")).toMatchObject({ health: { state: "interest" }, interest: [{ url: form, how: "form", state: "todo" }], linkedinUrl: page, source: { careers: true, linkedin: true } });
 });
 
 test("a name whose site only links to LinkedIn is refused as such, and following it on LinkedIn next keeps its LinkedIn page", async () => {
@@ -372,7 +372,7 @@ test("a company already followed is never suggested, matched by name or by caree
 
 test("a search's suggestions are kept: a restarted app answers with them at once, less any company followed since", async () => {
   const { ws, app, json } = setup({ followed: [] });
-  expect((await json<SuggestionsFound | null>("/suggestions")).body).toBeNull();
+  expect((await json<SuggestionsView | null>("/suggestions")).body).toBeNull();
   const before = Date.now();
   const found = resultOf((await runTask(app, { kind: "suggest" })).task, "suggest").result;
   expect(found.suggestions.map((s) => s.name)).toEqual(["Sample Bank", "مثال القابضة", "Example Logistics", "Sample Pay"]);
@@ -382,7 +382,7 @@ test("a search's suggestions are kept: a restarted app answers with them at once
   const restarted = createApi(ws, { ...fakeDeps(), suggest: async () => Promise.reject(new Error("searched again")) });
   cleanups.push(() => restarted.close());
   const again = createApp({ api: restarted.routes });
-  const read = async () => (await (await again.request("/api/suggestions")).json()) as SuggestionsFound | null;
+  const read = async () => (await (await again.request("/api/suggestions")).json()) as SuggestionsView | null;
   expect(await read()).toEqual(found);
 
   await runTask(again, { kind: "follow", query: "https://careers.example.org", name: "Sample Bank" });
@@ -393,7 +393,7 @@ test("a search's suggestions are kept: a restarted app answers with them at once
 test("a company the person unfollowed, or whose job they removed as not this company, is not suggested again", async () => {
   const { ws, app, json, post } = setup({ followed: [FIXTURE_COMPANY, { name: "Example Logistics", careers_url: "https://jobs.example-logistics.com/careers" }] });
   await runTask(app, { kind: "suggest" });
-  const names = async () => (await json<SuggestionsFound>("/suggestions")).body.suggestions.map((s) => s.name);
+  const names = async () => (await json<SuggestionsView>("/suggestions")).body.suggestions.map((s) => s.name);
   expect(await names()).toEqual(["Sample Bank", "مثال القابضة", "Sample Pay"]);
 
   // Unfollowed: gone from the suggestions. The unfollow undone and done again: still gone.
@@ -426,18 +426,18 @@ test("a search that fails ends its task with the reason and keeps the suggestion
   cleanups.push(() => failing.close());
   const again = createApp({ api: failing.routes });
   expect((await runTask(again, { kind: "suggest" })).task?.finished).toMatchObject({ ok: false, error: "the network is down", code: null });
-  expect((await (await again.request("/api/suggestions")).json()) as SuggestionsFound).toEqual(found);
+  expect((await (await again.request("/api/suggestions")).json()) as SuggestionsView).toEqual(found);
 });
 
 test("a suggestions file that is not one reads as no search yet, not as an error", async () => {
   const { ws, json } = setup();
   for (const text of ["{ not json", "[]", JSON.stringify({ foundAt: "soon", suggestions: [] })]) {
     writeFileSync(ws.suggestions, text);
-    expect((await json<SuggestionsFound | null>("/suggestions")).body).toBeNull();
+    expect((await json<SuggestionsView | null>("/suggestions")).body).toBeNull();
   }
   const kept = { name: "Sample Bank", careersUrl: null, open: 3, matches: 1, checkedAt: "2026-11-30T09:00:00.000Z" };
   writeFileSync(ws.suggestions, JSON.stringify({ foundAt: "2026-11-30T09:00:00.000Z", suggestions: [kept, { name: "", open: "many" }, "junk"] }));
-  expect((await json<SuggestionsFound | null>("/suggestions")).body?.suggestions).toEqual([kept]);
+  expect((await json<SuggestionsView | null>("/suggestions")).body?.suggestions).toEqual([kept]);
 });
 
 const careers = (name: string, host: string) => ({ name, careers_url: `https://${host}/careers` });

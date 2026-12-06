@@ -289,6 +289,9 @@ const coMenu = (action?: string, name = "Example Co"): Item[] => [
   ...(action ? [click(`.menu-item[data-action="${action}"]`)] : []),
 ];
 const NEW_COMPANY = "Gulf Example Foods";
+// Opens the register-interest section and waits for it to stop growing: a click on a row that moves under the pointer
+// lands on its neighbour.
+const openInterest = (): Item[] => [click('[data-action="interest-fold"]'), waitFor(has(".co-fold-body[data-open]")), pause(450)];
 const co = (def: Omit<Def, "path">): Def => ({ ...def, path: "/companies" });
 const COMPANIES: Record<string, Def> = {
   companies: co({ kind: "companies", ready: `${CO}&&${has(".sug-row")}` }),
@@ -319,6 +322,22 @@ const COMPANIES: Record<string, Def> = {
       pause(450),
     ],
   }),
+  // Six doors under one followed name, told apart by their kind and where they lead; the done and skipped ones shown; one
+  // skipped with its toast; and the suggestions' own skip, with its toast and the skipped list opened.
+  "companies-interest-doors": co({ kind: "companiesInterestDoors", ready: has("[data-interest]"), steps: () => [...openInterest()] }),
+  "companies-interest-skipped": co({
+    kind: "companiesInterestDoors",
+    ready: has("[data-interest]"),
+    steps: () => [...openInterest(), click('[data-action="interest-show-done"]'), waitFor(has('.co-task[data-state="skipped"]')), pause(250)],
+  }),
+  "companies-interest-skip": co({
+    kind: "companiesInterestDoors",
+    fresh: true,
+    ready: has("[data-interest]"),
+    steps: () => [...openInterest(), click('.co-task[data-state="todo"] [data-action="interest-skip"]'), waitFor(has(".toast"))],
+  }),
+  "companies-suggest-skip": co({ kind: "companies", fresh: true, ready: has(".sug-row"), steps: () => [click(".sug-row [data-action=skip-suggestion]"), waitFor(has(".toast"))] }),
+  "companies-suggest-skipped": co({ kind: "companiesInterestDoors", ready: has(".sug-row"), steps: () => [click('[data-action="show-skipped"]'), waitFor(has("[data-skipped]"))] }),
   "companies-interest-many": co({ kind: "companiesInterestMany", ready: has("[data-interest]"), steps: () => [click('[data-action="interest-fold"]'), waitFor(has(".co-fold-body[data-open]")), pause(450)] }),
   // Companies with no careers page, read on LinkedIn alone: with LinkedIn on, and with it off.
   "companies-linkedin-only": co({ kind: "companiesLinkedinOnly", ready: has("[data-company=\"Example Studio\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Example Studio"]').scrollIntoView({block:'center'})`), pause(250)] }),
