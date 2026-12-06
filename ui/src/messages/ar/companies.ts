@@ -35,6 +35,8 @@ export const companies: Record<keyof typeof en, string> = {
   "companies.row.looking": "جارٍ البحث الآن",
   "companies.row.relinking": "جارٍ قراءة الرابط الجديد",
   "companies.row.new": "لم يُبحث فيها بعد",
+  "companies.row.held.failing": "تُقرأ مرة واحدة في اليوم بعد تعذّر قراءتها",
+  "companies.row.held.later": "ستُقرأ في بحث لاحق",
   "companies.row.lookNow": "ابحث الآن",
   "companies.row.interest": "لا توجد قائمة وظائف. تقبل ملفك التعريفي فقط.",
   "companies.interest.title": "سجّل اهتمامك يدويًا",

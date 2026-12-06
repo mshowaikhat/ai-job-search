@@ -33,6 +33,8 @@ export const companies = {
   "companies.row.looking": "Looking now",
   "companies.row.relinking": "Reading the new link",
   "companies.row.new": "Not looked at yet",
+  "companies.row.held.failing": "Checked once a day after failing",
+  "companies.row.held.later": "Checked on a later press",
   "companies.row.lookNow": "Look now",
   "companies.row.interest": "No list of jobs. It only takes a profile.",
   "companies.interest.title": "Register interest manually",

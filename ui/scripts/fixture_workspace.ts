@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { createApi, type ApiDeps, type CompanySuggestion } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import {
-  addProposals, finishRun, finishScoreRun, markDoorDone, markRulesSeen, markSeen, open, putStatus, saveScores, scoringQueue, setCompanySource, skip, startRun, startScoreRun,
-  updateRule, upsertJob, type JobInput, type NewScore, type SkipReason, type Store,
+  addProposals, finishRun, finishScoreRun, markDoorDone, markRulesSeen, markSeen, open, putStatus, saveScores, scoringQueue, setCompanySource, setHeldBack, skip, startRun, startScoreRun,
+  updateRule, upsertJob, type Hold, type JobInput, type NewScore, type SkipReason, type Store,
 } from "../server/db/index.ts";
 import { matches, type RuleMatch, type RuleState } from "../server/less.ts";
 import type { ScoringChoice } from "../server/scoring/runtimes.ts";
@@ -60,6 +60,8 @@ export type FixtureOptions = {
   // How discovery found each named company, and the pages it opened on the way (none when absent): a company with no
   // job list and a page that turned the app away reads as blocked.
   found?: Record<string, Method>;
+  // The companies the last full check held back (server/rotation.ts), and why; that check began just now.
+  held?: Record<string, Hold>;
   trails?: Record<string, TrailStep[]>;
   // The doors discovery found on each named company's site (doors.ts); `done` marks a register-interest task done.
   doors?: Record<string, (Door & { done?: boolean })[]>;
@@ -247,7 +249,7 @@ function backdate(store: Store, id: number, hoursAgo: number) {
 }
 
 export function fixtureWorkspace({
-  jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, trails = {}, doors = {}, linkedin, suggestions = FIXTURE_SUGGESTIONS, suggestedHoursAgo, inbox = [], costUsd, scoring,
+  jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, held = {}, trails = {}, doors = {}, linkedin, suggestions = FIXTURE_SUGGESTIONS, suggestedHoursAgo, inbox = [], costUsd, scoring,
   lang = "en", tracker, skips = [], rules = [], pausedForDays, setup, prefs: more = {},
 }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
   const repo = mkdtempSync(join(tmpdir(), "ksa-fixture-"));
@@ -300,6 +302,7 @@ export function fixtureWorkspace({
     addInbox(store, inbox, lang, costUsd);
     addRules(store, skips, rules, lang);
   })();
+  setHeldBack(store, Object.entries(held).map(([company, why]) => ({ source: sourceName(company), why })), new Date().toISOString());
   store.db.close();
   return { ws, cleanup: () => rmSync(repo, { recursive: true, force: true }) };
 }

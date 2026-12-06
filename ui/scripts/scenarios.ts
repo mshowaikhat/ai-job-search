@@ -480,7 +480,7 @@ export const SHOT_KINDS = [
   "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed", "settingsUpdateNewer", "settingsUpdateNewerClean", "settingsCost", "asideReasons",
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
   "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesWindow", "companiesEmpty", "companiesInterest", "companiesInterestMany", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
-  "companiesNotFound", "companiesOnlyLinkedin", "companiesFailed", "companiesLarge", "companiesLinkedinOnly", "companiesLinkedinOff",
+  "companiesNotFound", "companiesOnlyLinkedin", "companiesFailed", "companiesLarge", "companiesLinkedinOnly", "companiesLinkedinOff", "companiesHeld",
   "trackerEmpty", "trackerFailed", "programs",
   // A scoring run that ends once asked to stop; one whose AI program is not signed in; a check that finds three jobs.
   "scoringStops", "scoringSignedOut", "found",
@@ -614,6 +614,14 @@ const LINKEDIN_ONLY: FixtureOptions = {
     }],
   },
 };
+// The usual user's list after a look that held three companies back (server/rotation.ts): Riyadh Digital Payments,
+// whose last two looks failed, is read once a day; مثال للتقنية, read in the hidden browser, and Sample Retail Group,
+// not looked at yet, wait for a later look because the browser lane was full.
+const HELD: FixtureOptions = {
+  ...WATCHING,
+  history: { ...WATCHING.history, "Riyadh Digital Payments": [7, "error", "error"] },
+  held: { "Riyadh Digital Payments": "failing", "مثال للتقنية": "later", "Sample Retail Group": "later" },
+};
 const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companies: WATCHING,
   // Never searched for suggestions: the panel offers the search.
@@ -635,6 +643,7 @@ const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companiesLarge: { ...SCENARIO_FIXTURES.large, linkedin: true, suggestedHoursAgo: 26 },
   companiesLinkedinOnly: LINKEDIN_ONLY,
   companiesLinkedinOff: { ...LINKEDIN_ONLY, linkedin: false },
+  companiesHeld: HELD,
 };
 
 // A look under way from the Companies screen: the first two companies have answered, the third never does, and the
