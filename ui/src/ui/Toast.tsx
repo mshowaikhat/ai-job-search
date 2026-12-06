@@ -39,6 +39,21 @@ export function toast(spec: ToastSpec) {
   before?.onClose?.();
 }
 
+// News about the whole app (a newer version): shown at the foot of the window on every screen, beside any toast and
+// never replaced by one, and it stays until its action or its close button is pressed.
+export type NoticeSpec = { title: string; icon?: IconName; actions: ToastAction[]; closeLabel: string };
+let notice: (NoticeSpec & { id: number }) | null = null;
+
+export function showNotice(spec: NoticeSpec) {
+  notice = { ...spec, id: ++ids };
+  emit();
+}
+
+export function dismissNotice() {
+  notice = null;
+  emit();
+}
+
 export function dismissToast() {
   const before = current;
   current = null;
@@ -78,6 +93,8 @@ export function ToastSlot({ fallback = false }: { fallback?: boolean }) {
 export function Toasts() {
   const shown = useSyncExternalStore(subscribe, () => current, () => null);
   const slot = useSyncExternalStore(subscribeSlots, () => slots.at(-1) ?? null, () => null);
+  const windowSlot = useSyncExternalStore(subscribeSlots, () => slots.find((s) => s.dataset.default !== undefined) ?? null, () => null);
+  const news = useSyncExternalStore(subscribe, () => notice, () => null);
   // The toast leaving stays on screen for its exit.
   const [leaving, setLeaving] = useState<Shown | null>(null);
   const last = useRef<Shown | null>(null);
@@ -153,6 +170,36 @@ export function Toasts() {
             )}
           </div>,
           slot,
+        )}
+      {windowSlot &&
+        createPortal(
+          <div role="status" aria-live="polite" className="contents">
+            {news && (
+              <div key={news.id} className="toast" data-notice="" onKeyDown={(e) => e.key === "Escape" && dismissNotice()}>
+                {news.icon && <Icon name={news.icon} size={17} />}
+                <span className="toast-title">{news.title}</span>
+                <span className="toast-actions">
+                  {news.actions.map((a) => (
+                    <button
+                      key={a.label}
+                      type="button"
+                      className="toast-action"
+                      onClick={() => {
+                        dismissNotice();
+                        a.onAction();
+                      }}
+                    >
+                      {a.label}
+                    </button>
+                  ))}
+                  <button type="button" className="toast-action toast-close" aria-label={news.closeLabel} onClick={dismissNotice}>
+                    <Icon name="x" size={15} />
+                  </button>
+                </span>
+              </div>
+            )}
+          </div>,
+          windowSlot,
         )}
     </>
   );

@@ -428,7 +428,7 @@ const STATES: Record<string, Def> = {
   "inbox-no-sources": { kind: "noSources", ready: "document.querySelector('[data-empty=no-sources]')" },
   // A newer release is out: the app's toast says so once per server, so each shot gets a fresh one, with "How" to open the Updates row.
   "update-toast": { kind: "updateNotice", fresh: true, ready: `${ROWS}&&${has(".toast")}` },
-  // "How" in that toast: Settings at its Updates row, tinted for a moment and its button focused. With reduced motion the
+  // "How" in that notice: Settings at its Updates row, lit with a fading tint and its button focused. With reduced motion the
   // tint holds still, so the shot can catch it.
   "update-how": {
     kind: "updateNotice", fresh: true, motion: true, ready: `${ROWS}&&${has(".toast .toast-action")}`,

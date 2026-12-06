@@ -4,13 +4,14 @@ import { getUpdateNotice, UPDATE_NOTICE_KEY } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { navigate } from "../lib/nav.ts";
 import { ms, reducedMotion } from "../inbox/motion.ts";
-import { toast } from "../ui/Toast.tsx";
+import { showNotice } from "../ui/Toast.tsx";
 
 const WAIT_MS = 3000;
 let flashing: ReturnType<typeof setTimeout> | undefined;
 
 // Settings opened at its Updates row, where the newer release and the sentence to say to the AI agent are: brought into
-// view, tinted for a moment so the eye lands on it (held still with reduced motion), and its button focused. The row is
+// view, lit with a soft tint that fades the way a linked message does in a chat app (held, then gone, with reduced
+// motion), and its button focused. The row is
 // in the page once Settings has loaded, so this waits for it a moment.
 function showUpdatesRow() {
   navigate("/settings");
@@ -27,7 +28,7 @@ function showUpdatesRow() {
     void row.offsetWidth;
     row.setAttribute("data-flash", "");
     clearTimeout(flashing);
-    flashing = setTimeout(() => row.removeAttribute("data-flash"), ms("--dur-sweep"));
+    flashing = setTimeout(() => row.removeAttribute("data-flash"), ms("--dur-highlight"));
   };
   requestAnimationFrame(look);
 }
@@ -39,7 +40,7 @@ export function useKnownUpdate() {
 }
 
 // Once the app has answered, asks the server whether a newer version is out that the person has not been told about,
-// and says so in a toast. The server answers with a release only once, so the toast is never shown twice for one
+// and says so in a notice across the window that stays until it is closed. The server answers with a release only once, so the toast is never shown twice for one
 // version, and says nothing when the check found nothing, could not reach GitHub, or the copy is current. Nothing updates:
 // the AI agent does that.
 export function useUpdateToast(ready: boolean) {
@@ -50,6 +51,6 @@ export function useUpdateToast(ready: boolean) {
   useEffect(() => {
     if (!notice || told.current === notice.tag) return;
     told.current = notice.tag;
-    toast({ title: t("update.toast"), icon: "info", actions: [{ label: t("update.how"), onAction: showUpdatesRow }] });
+    showNotice({ title: t("update.toast"), icon: "info", actions: [{ label: t("update.how"), onAction: showUpdatesRow }], closeLabel: t("common.close") });
   }, [notice, t]);
 }
