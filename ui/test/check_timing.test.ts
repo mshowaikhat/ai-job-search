@@ -18,7 +18,9 @@ import { fakeDeps, fixtureJob, fixtureWorkspace } from "../scripts/fixture_works
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
-  for (const c of cleanups.splice(0)) c();
+  // Last pushed first: a store opened after its workspace closes before the workspace's folder is removed (Windows
+  // refuses to remove a folder holding an open database).
+  for (const c of cleanups.splice(0).reverse()) c();
 });
 
 const TEXT = "A data analyst role building SQL models and dashboards for the retail team. ".repeat(8);
