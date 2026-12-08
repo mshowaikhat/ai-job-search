@@ -82,6 +82,30 @@ test("a title is read with its HTML entities decoded", () => {
   expect(titles(page, "https://jobs.example.org/jobs/Careers")).toEqual(["Finance & Reporting Lead", "Analista de Produção", "Técnico de Laboratório"]);
 });
 
+test("a posting the list marks as filled or closed beside its title is refused at the list; an open one beside it stays", () => {
+  const row = (id: string, title: string, badge = "") =>
+    `<li><h3><a class="title" href="/jobs/Careers/${id}/x?source=CareerSite">${title}</a> ${badge}</h3><p>Lagos, Nigeria</p></li>`;
+  const page = html(`<ul>${[
+    row("900100000000000201", "Web Developer"),
+    row("900100000000000202", "DevOps Engineer", `<span class="pos-fill">Position filled</span>`),
+    row("900100000000000203", "Office Supervisor", `<span>Closed</span>`),
+    row("900100000000000204", "مهندس شبكات", `<span>مغلقة</span>`),
+    // A title that holds the word is still a title, and a closing date to come is no badge.
+    row("900100000000000205", "Closed Loop Controls Engineer"),
+    row("900100000000000206", "Data Analyst", `<span>Closes on 15 December 2026</span>`),
+  ].join("")}</ul>`);
+  expect(titles(page, "https://jobs.example.org/jobs/Careers")).toEqual(["Web Developer", "Closed Loop Controls Engineer", "Data Analyst"]);
+});
+
+test("a sign-in page's account links are refused at the list", () => {
+  const login = "https://career9.sapsf.example/career?company=ACMEprod&loginFlowRequired=true";
+  const page = links([
+    ["/career?company=ACMEprod&requestParams=aB7x123Yz9&forgot=1", "Forgot your password?"],
+    ["/career?company=ACMEprod&requestParams=aB7x123Yz9&create=1", "Create an account"],
+  ]);
+  expect(titles(page, login)).toEqual([]);
+});
+
 // Part 2: at a job's own page.
 
 const FILLER = "You will join the team that runs the network for the whole Kingdom and own its daily work. ".repeat(6);
