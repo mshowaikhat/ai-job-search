@@ -503,6 +503,8 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
       return { store: open(ws.db, ws.repo), prefs: prefs.prefs, sources: sources(ws).filter((s) => !only || s.name === only), leftOut: 0 };
     },
     discover: fakeDiscover,
+    // Never a site or a model: a follow runs the fake discovery alone.
+    careers: null,
     suggest: async () => suggestions.map((s) => ({ ...s, checkedAt: new Date().toISOString() })),
     // An installed task that runs in five hours, on one clock for every server, so each language names the same minute.
     taskState: async () => ({ installed: true, nextRun: FIXTURE_NEXT_RUN, otherCopies: [] }),

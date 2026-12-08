@@ -14,7 +14,10 @@ import { nameFromLink, type Method } from "../server/discover/ats.ts";
 import type { Discovery } from "../server/discover/discover.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
 import type { Outcome } from "../server/fetch/ladder.ts";
-import { finishScoreRun, getCompanySource, getJob, open, saveScores, scoringQueue, setFilterResult, startScoreRun, unscoredJobs, upsertJob } from "../server/db/index.ts";
+import type { Web } from "../server/discover/careers_check.ts";
+import { digestHtml } from "../server/discover/careers_digest.ts";
+import type { CareersDeps } from "../server/discover/careers_follow.ts";
+import { finishScoreRun, getCareersPage, getCompanySource, getJob, open, saveScores, scoringQueue, setFilterResult, startScoreRun, unscoredJobs, upsertJob } from "../server/db/index.ts";
 import { tallyOf } from "../server/scoring/score.ts";
 import type { Source } from "../server/refresh.ts";
 import type { SourceChoice } from "../server/source_choice.ts";
@@ -165,7 +168,7 @@ test("adding a company by name follows the board discovery found, once", async (
   const { ws, app } = setup();
   const first = await runTask(app, { kind: "follow", query: " Sample Bank " });
   expect(first.task?.subject).toBe("Sample Bank");
-  expect(resultOf(first.task, "follow").result).toEqual({ kind: "followed", name: "Sample Bank", careersUrl: "https://job-boards.greenhouse.io/sample-bank", added: true, found: "reader", doubt: null });
+  expect(resultOf(first.task, "follow").result).toEqual({ kind: "followed", name: "Sample Bank", careersUrl: "https://job-boards.greenhouse.io/sample-bank", added: true, found: "reader", page: null });
   const file = JSON.parse(readFileSync(ws.companies, "utf8"));
   expect(file).toEqual([FIXTURE_COMPANY, { name: "Sample Bank", careers_url: "https://job-boards.greenhouse.io/sample-bank" }]);
   const store = open(ws.db, ws.repo);
@@ -217,7 +220,7 @@ test("a careers link sent with a name is followed under that name", async () => 
   expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toEqual([{ name: "Sample Bank", careers_url: "https://careers.sample.sa/jobs" }]);
 });
 
-test("a site found by name that may be another company's is followed as a doubt, until the person keeps the link", async () => {
+test("a site discovery doubted by its name, with no finder verdict, is marked unsure until the person keeps the link", async () => {
   const { ws } = setup({ followed: [] });
   const url = "https://www.acmesamples.com/jobs/";
   const api = createApi(ws, {
@@ -229,12 +232,57 @@ test("a site found by name that may be another company's is followed as a doubt,
   cleanups.push(() => api.close());
   const app = createApp({ api: api.routes });
   const { task } = await runTask(app, { kind: "follow", query: "Acme Sample" });
-  expect(resultOf(task, "follow").result).toMatchObject({ name: "Acme Sample", added: true, doubt: ["Open roles", "acmesamples.com"] });
-  const listed = async () => ((await (await app.request("/api/companies")).json()) as { name: string; doubt: string[] | null }[])[0]!.doubt;
-  expect(await listed()).toEqual(["Open roles", "acmesamples.com"]);
+  expect(resultOf(task, "follow").result).toMatchObject({ name: "Acme Sample", added: true, page: null });
+  const listed = async () => ((await (await app.request("/api/companies")).json()) as Followed[])[0]!.page;
+  expect(await listed()).toEqual({ state: "unsure", host: "acmesamples.com", waiting: 0 });
   // "It's the right page" reads the same link again as one the person gave.
   await runTask(app, { kind: "relink", name: "Acme Sample", careersUrl: url });
   expect(await listed()).toBeNull();
+});
+
+// The finder's web for the tests below: a search that finds nothing, and every page a plain one that names no company.
+const quietWeb = (): Web => ({
+  search: async () => ({ kind: "none" }),
+  page: async (url) => ({ url, status: "200", rung: "plain", reader: null, ...digestHtml("<title>Open roles</title><p>Roles</p>", url) }),
+  reader: async () => null,
+  vendorTotal: async () => null,
+  render: async (url) => ({ url, final: url, status: "200", links: [], buttons: [], network: [] }),
+  json: async () => null,
+});
+const finder: CareersDeps = { web: quietWeb, runner: () => async () => { throw new Error("no model in tests"); }, installed: () => true };
+
+test("a page nothing ties to the company is followed held, until the person uses it; their own link is never held", async () => {
+  const { ws } = setup({ followed: [] });
+  const url = "https://www.acmesamples.com/jobs/";
+  const api = createApi(ws, { ...fakeDeps(), careers: finder, discover: async () => ({ method: { kind: "list", url, vendor: null }, trail: [{ url, depth: 0, result: "ok" }] }) });
+  cleanups.push(() => api.close());
+  const app = createApp({ api: api.routes });
+  const { task } = await runTask(app, { kind: "follow", query: "Acme Sample" });
+  expect(resultOf(task, "follow").result).toMatchObject({ added: true, careersUrl: url, page: { state: "held", host: "acmesamples.com" } });
+  const listed = async (i = 0) => ((await (await app.request("/api/companies")).json()) as Followed[])[i]!.page;
+  expect(await listed()).toEqual({ state: "held", host: "acmesamples.com", waiting: 0 });
+  // "Use this page" sends the same link back: the page becomes the person's word, with nothing read again.
+  await runTask(app, { kind: "relink", name: "Acme Sample", careersUrl: url });
+  expect(await listed()).toBeNull();
+  const link = await runTask(app, { kind: "follow", query: "https://careers.othersample.sa/jobs" });
+  expect(resultOf(link.task, "follow").result).toMatchObject({ added: true, page: null });
+  const store = open(ws.db, ws.repo);
+  cleanups.push(() => store.db.close());
+  expect(getCareersPage(store, "Acme Sample")).toMatchObject({ origin: "owner", state: "unsure" });
+  expect(getCareersPage(store, (resultOf(link.task, "follow").result as { name: string }).name)).toMatchObject({ origin: "owner" });
+});
+
+test("a web search turned away refuses the follow as that, not as nothing found", async () => {
+  const { ws } = setup({ followed: [] });
+  const api = createApi(ws, {
+    ...fakeDeps(),
+    careers: { ...finder, web: () => ({ ...quietWeb(), search: async () => ({ kind: "refused", why: "http 403" }) }) },
+    discover: async () => ({ method: { kind: "none" }, trail: [] }),
+  });
+  cleanups.push(() => api.close());
+  const { refused, task } = await runTask(createApp({ api: api.routes }), { kind: "follow", query: "Acme Sample" });
+  expect(refused).toBeNull();
+  expect(task?.finished).toMatchObject({ ok: false, code: "search_refused" });
 });
 
 test("a name discovery cannot place ends the task as not found, and nothing is written", async () => {
@@ -314,7 +362,7 @@ test("a company is followed on LinkedIn alone by name, with no careers discovery
 
   const first = await runTask(app, { kind: "follow", query: " Barq ", linkedinOnly: true });
   expect(first.task?.subject).toBe("Barq");
-  expect(resultOf(first.task, "follow").result).toEqual({ kind: "followed", name: "Barq", careersUrl: null, added: true, found: "none", doubt: null });
+  expect(resultOf(first.task, "follow").result).toEqual({ kind: "followed", name: "Barq", careersUrl: null, added: true, found: "none", page: null });
   expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toEqual([FIXTURE_COMPANY, { name: "Barq", linkedin_only: true }]);
 
   const list = (await (await app.request("/api/companies")).json()) as Followed[];

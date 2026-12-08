@@ -8,11 +8,11 @@ import {
 
 const AT = "2026-12-02T08:00:00.000Z";
 const company = (name: string, health: Followed["health"] = { state: "working", openJobs: 3, onBoard: 9, setAside: 6, checkedAt: AT }): Followed => ({
-  name, careersUrl: `https://jobs.example.com/${name}`, health, inbox: 0, source: { why: "listed", careers: true, linkedin: false, optedOut: false }, read: null, doubt: null,
+  name, careersUrl: `https://jobs.example.com/${name}`, health, inbox: 0, source: { why: "listed", careers: true, linkedin: false, optedOut: false }, read: null, page: null,
   robotsAllowed: false, interest: [], linkedinUrl: null, linkedin: null, held: null,
 });
 const suggestion = (name: string, over: Partial<CompanySuggestion> = {}): CompanySuggestion => ({ name, careersUrl: null, open: 4, matches: 2, checkedAt: AT, ...over });
-const followed = { kind: "followed", name: "Example Co", careersUrl: "https://jobs.example.com", added: true, found: "reader", doubt: null } as const;
+const followed = { kind: "followed", name: "Example Co", careersUrl: "https://jobs.example.com", added: true, found: "reader", page: null } as const;
 let nextId = 1;
 const follow = (query: string, finished: Extract<Task, { kind: "follow" }>["finished"] = null): Task => ({
   id: nextId++, kind: "follow", key: followKey(query), subject: query, startedAt: AT, finished,

@@ -186,7 +186,7 @@ test("an earlier page found for the same name is no part of a company with no ca
 });
 
 const asRow = (careersUrl: Followed["careersUrl"], health: Followed["health"], linkedin: boolean): Followed => ({
-  name: "Barq", careersUrl, health, inbox: 0, source: { why: "no_list", careers: careersUrl !== null, linkedin, optedOut: false }, read: null, doubt: null, robotsAllowed: false,
+  name: "Barq", careersUrl, health, inbox: 0, source: { why: "no_list", careers: careersUrl !== null, linkedin, optedOut: false }, read: null, page: null, robotsAllowed: false,
   interest: [], linkedinUrl: null, linkedin: null, held: null,
 });
 const AT = "2026-12-02T08:00:00.000Z";

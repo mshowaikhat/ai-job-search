@@ -175,8 +175,8 @@ export const suggestionQuery = (s: CompanySuggestion) => s.careersUrl ?? s.name;
 // was found for the name. `not_found_linkedin`: the same, and LinkedIn is on, so the company can be followed there
 // instead. `only_linkedin`: the same, and its site links only to LinkedIn. `posting`: the link was one job's posting
 // and led to no careers page. `no_fit`: the AI found no company for a description. `ai_failed`: the AI did not
-// answer. Anything else is `stopped`.
-const FAILURES = ["not_found", "not_found_linkedin", "only_linkedin", "posting", "no_fit", "ai_failed"] as const;
+// answer. `search_refused`: the web search turned the app away, so nothing is known yet. Anything else is `stopped`.
+const FAILURES = ["not_found", "not_found_linkedin", "only_linkedin", "posting", "no_fit", "ai_failed", "search_refused"] as const;
 export type Failure = (typeof FAILURES)[number] | "files" | "stopped";
 export function failureOf(code: string | null): Failure {
   return (FAILURES as readonly (string | null)[]).includes(code) ? (code as Failure) : code === "bad_files" ? "files" : "stopped";

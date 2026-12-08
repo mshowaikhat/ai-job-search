@@ -1,7 +1,7 @@
 // How well each followed company is being read, from what the store already records: how discovery last found it
 // (company_sources) and the company's refresh runs (source_runs). Read-only.
 import { companyMatcher, type Company } from "./companies.ts";
-import { getCompanySource, heldBack, matchingJobs, sourceRuns, type CompanySource, type Hold, type SourceRun, type Store } from "./db/index.ts";
+import { getCareersPage, getCompanySource, heldBack, heldJobs, matchingJobs, sourceRuns, type CompanySource, type Hold, type SourceRun, type Store } from "./db/index.ts";
 import { blockOf, blockOfTrail, sourceName, type Block } from "./discover/company.ts";
 import { nameDoubt } from "./discover/discover.ts";
 import { isInterest, type Program } from "./discover/doors.ts";
@@ -125,8 +125,7 @@ function readOf(runs: readonly SourceRun[]): ReadView | null {
 // A followed company as the Companies screen lists it. `inbox` counts the Inbox jobs that name it, whichever source
 // found them: what a search for the company in the Inbox lists. `source` is which source is read for it and why
 // (source_choice.ts): the careers page, and LinkedIn too when LinkedIn is on for it. `read` is how the last read
-// got the list. `doubt` holds what the careers site called itself when it was found by the company's name and
-// discovery was not sure it is that company's.
+// got the list. `page` marks a careers page the app is not sure of (PageMark).
 export type FollowedView = {
   name: string;
   // Null for a company followed on LinkedIn alone: it has no careers page, and is read on LinkedIn by name.
@@ -135,7 +134,7 @@ export type FollowedView = {
   inbox: number;
   source: SourceChoice;
   read: ReadView | null;
-  doubt: string[] | null;
+  page: PageMark | null;
   // True when the person allowed reading this company despite its robots.txt (its own allowance, not the Settings switch).
   robotsAllowed: boolean;
   // The ways to register interest by hand that its careers site showed (a form or a mailbox), each done once or skipped.
@@ -148,6 +147,23 @@ export type FollowedView = {
   // Why the last full check held it back (rotation.ts), null when it read it or the company was read since.
   held: Hold | null;
 };
+
+// A careers page the app is not sure of, as the row marks it. `unsure`: tied to the company's own site, but no job list
+// on it was confirmed; its jobs are shown. `held`: nothing ties it to the company, so it may be a namesake's; its new
+// jobs (`waiting`) stay out of the Inbox until the user confirms the page or changes it. A page the finder confirmed, or
+// the user's own link, has no mark. A company followed before the finder whose page discovery doubted by its name is
+// marked unsure: an update never holds back jobs it already showed.
+export type PageMark = { state: "unsure" | "held"; host: string; waiting: number };
+
+export function pageMark(store: Store, name: string, careersUrl: string, source: CompanySource | null): PageMark | null {
+  const host = new URL(careersUrl).host.replace(/^www\./, "");
+  const page = getCareersPage(store, name);
+  if (page && page.url === careersUrl) {
+    if (page.origin === "owner" || page.state === "confirmed") return null;
+    return { state: page.state, host, waiting: page.state === "held" ? heldJobs(store, name) : 0 };
+  }
+  return source && nameDoubt(source.trail) ? { state: "unsure", host, waiting: 0 } : null;
+}
 
 // `url` is the form's page, or `mailto:<address>` for a mailbox. `state`: still to do, marked done, or skipped (the
 // person will not act on it). Done wins over skipped.
@@ -183,7 +199,7 @@ export function followedViews(
       inbox: counts.get(name) ?? 0,
       source: chooseSource({ page: careersUrl !== null, careers: careersUrl === null ? "no_list" : careersStateOf(health), linkedinOn, linkedinOff: linkedinOff === true }),
       read: readOf(sourceRuns(store, sourceName(name))),
-      doubt: source ? nameDoubt(source.trail) : null,
+      page: careersUrl === null ? null : pageMark(store, name, careersUrl, source),
       robotsAllowed: robotsOverride !== null,
       interest: interestTasks(source, skipped),
       linkedinUrl: linkedinUrl ?? null,

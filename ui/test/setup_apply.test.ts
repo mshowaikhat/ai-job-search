@@ -235,7 +235,7 @@ test("a setup that ends with problems keeps its drafts", async () => {
   expect(existsSync(join(repo, "profile", "drafts"))).toBe(true);
 });
 
-test("a careers page setup was not sure of is followed with that doubt, as the Companies screen shows its own", async () => {
+test("a careers page setup was not sure of is marked unsure on the Companies screen, as its own follow marks one", async () => {
   const url = "https://careers.acme-samples.com/jobs";
   const found = {
     method: { kind: "list", url, vendor: null },
@@ -250,7 +250,7 @@ test("a careers page setup was not sure of is followed with that doubt, as the C
   const store = open(workspace(repo).db, repo);
   const views = followedViews(store, [{ name: "Acme Sample", aliases: [], careersUrl: url, robotsOverride: null }], { inbox: [], linkedinOn: false });
   store.db.close();
-  expect(views[0]!.doubt).toEqual(["Acme Samples"]);
+  expect(views[0]!.page).toEqual({ state: "unsure", host: "careers.acme-samples.com", waiting: 0 });
   expect(parseAnswers({ companies: { ...answers.companies, follow: [{ name: "Acme Sample", careersUrl: url, found: { method: "list" } }] } }).ok).toBe(false);
 });
 

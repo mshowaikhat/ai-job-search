@@ -24,8 +24,10 @@ export type FollowedHandlers = {
   onUnfollow: (company: Followed) => void;
   onLook: (company: Followed) => void;
   onRelink: (company: Followed) => void;
-  // Keeps a careers link discovery was not sure of: it is read again as a link the person gave.
+  // Keeps a careers page the app was not sure of as the person's own: its held jobs reach the Inbox.
   onConfirm: (company: Followed) => void;
+  // Runs the careers finder again for the company, from its name.
+  onFind: (company: Followed) => void;
   onRename: (company: Followed) => void;
   // Allows (or stops allowing) reading this company despite its robots.txt; allowing also looks again.
   onAllowRobots: (company: Followed, allow: boolean) => void;
@@ -149,7 +151,7 @@ function Pending({ task, handlers, onUseLink }: { task: FollowTask; handlers: Fo
         <div className="co-more">
           <Trouble>{t(`companies.failed.${failure}`)}</Trouble>
           <div className="co-fixes">
-            {(failure === "stopped" || failure === "ai_failed") && (
+            {(failure === "stopped" || failure === "ai_failed" || failure === "search_refused") && (
               <Button size="sm" onClick={() => handlers.onRetry(task)} data-action="retry">
                 {t("companies.failed.retry")}
               </Button>
@@ -159,7 +161,7 @@ function Pending({ task, handlers, onUseLink }: { task: FollowTask; handlers: Fo
                 {t("companies.failed.followLinkedin")}
               </Button>
             )}
-            {(failure === "not_found" || failure === "posting" || offersLinkedIn(failure)) && (
+            {(failure === "not_found" || failure === "posting" || failure === "search_refused" || offersLinkedIn(failure)) && (
               <Button
                 size="sm"
                 onClick={() => {
@@ -226,6 +228,8 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
       ? [{ id: "linkedin-off", label: t("companies.menu.linkedinOff"), icon: "eye-slash" as const, onSelect: () => handlers.onLinkedIn(company, false) }]
       : company.source.optedOut ? [{ id: "linkedin-on", label: t("companies.menu.linkedinOn"), icon: "eye" as const, onSelect: () => handlers.onLinkedIn(company, true) }] : []),
     ...(busy ? [] : [{ id: "relink", label: t(linkedinOnly ? "companies.menu.addLink" : "companies.menu.relink"), icon: "link-simple" as const, onSelect: () => handlers.onRelink(company) }]),
+    // The careers finder looks again from the company's name, for a page the app is not sure of.
+    ...(busy || !company.page ? [] : [{ id: "find", label: t("companies.menu.find"), icon: FIND_ICON, onSelect: () => handlers.onFind(company) }]),
     ...(busy ? [] : [{ id: "rename", label: t("companies.menu.rename"), icon: "pencil-simple" as const, onSelect: () => handlers.onRename(company) }]),
     ...(busy || !company.robotsAllowed ? [] : [{ id: "robots-off", label: t("companies.menu.robotsOff"), icon: "eye-slash" as const, onSelect: () => handlers.onAllowRobots(company, false) }]),
     "separator",
@@ -322,14 +326,28 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
           <div className="co-fixes">{PROBLEMS[state.problem].fixes.filter((f) => f !== "allow" || !company.robotsAllowed).map((f) => fix[f])}</div>
         </div>
       )}
-      {company.doubt && state.kind !== "looking" && (
-        <div className="co-more" data-doubt="">
-          <Trouble>{t("companies.doubt.line", { name: company.name, saw: company.doubt.join(", ") })}</Trouble>
+      {company.page?.state === "unsure" && state.kind !== "looking" && (
+        <div className="co-more" data-page="unsure">
+          <p className="co-cover">
+            {t("companies.page.from", { host: company.page.host })}{" "}
+            <button type="button" className="text-btn co-quiet" onClick={() => handlers.onRelink(company)} data-action="relink">
+              {t("companies.page.change")}
+            </button>
+          </p>
+        </div>
+      )}
+      {company.page?.state === "held" && state.kind !== "looking" && (
+        <div className="co-more" data-page="held">
+          <Trouble>
+            {[t("companies.page.held", { host: company.page.host, name: company.name }), ...(company.page.waiting > 0 ? [count("companies.page.waiting", company.page.waiting)] : [])].join(" ")}
+          </Trouble>
           <div className="co-fixes">
             <Button size="sm" icon="check" onClick={() => handlers.onConfirm(company)} data-action="confirm">
-              {t("companies.doubt.right")}
+              {t("companies.page.use")}
             </Button>
-            {fix.relink}
+            <Button size="sm" icon="link-simple" onClick={() => handlers.onRelink(company)} data-action="relink">
+              {t("companies.page.change")}
+            </Button>
             {fix.open}
           </div>
         </div>
