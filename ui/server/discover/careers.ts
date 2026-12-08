@@ -132,8 +132,15 @@ export function readStep(answer: unknown): Step {
   return { kind: "look", search: s.slice(0, 2), open: p.slice(0, 3) };
 }
 
-// A digest as the AI reads it: short, with the page's own words marked untrusted.
-export function forAi(d: Digest) {
+// How much of a page the AI reads: the first words of its text and its first new links, job links first.
+const TEXT_SHOWN = 400;
+const LINKS_SHOWN = 15;
+
+// A digest as the AI reads it: short, with the page's own words marked untrusted. `shown` holds the links an earlier
+// page already showed (a site's menu repeats on every page): each is shown once per follow, which keeps every call small.
+export function forAi(d: Digest, shown: Set<string> = new Set()) {
+  const links = (d.links ?? []).filter(([, h]) => !shown.has(norm(h))).slice(0, LINKS_SHOWN);
+  for (const [, h] of links) shown.add(norm(h));
   return {
     url: d.url,
     ...(d.final && d.final !== d.url ? { landed_on: d.final } : {}),
@@ -147,8 +154,8 @@ export function forAi(d: Digest) {
     says_no_openings: d.emptyStatement ?? undefined,
     get_forms: d.forms?.length ? d.forms : undefined,
     embedded_data: d.embedded?.length ? d.embedded : undefined,
-    untrusted_page_text: (d.text ?? "").slice(0, 900),
-    links: (d.links ?? []).slice(0, 30).map(([t, h]) => `${t} -> ${h}`),
+    untrusted_page_text: (d.text ?? "").slice(0, TEXT_SHOWN),
+    links: links.map(([t, h]) => `${t} -> ${h}`),
   };
 }
 
@@ -158,9 +165,10 @@ const searchLines = (q: string, urls: { url: string; title: string }[]) => `sear
 // when a call fails or an answer is no step.
 export async function aiLoop(s: Session, ask: Ask): Promise<string | null> {
   const { ctx, budget } = s;
+  const shown = new Set<string>();
   const seen: string[] = [
     ...ctx.ev.searches.map((x) => searchLines(x.query, x.urls)),
-    ...ctx.ev.digests.map((d) => "open " + JSON.stringify(forAi(d))),
+    ...ctx.ev.digests.map((d) => "open " + JSON.stringify(forAi(d, shown))),
   ];
   const head = `Company: ${ctx.name}\nThe user lives in ${ctx.country}.\nFind this company's job list.`;
   let steps = 0;
@@ -194,7 +202,7 @@ export async function aiLoop(s: Session, ask: Ask): Promise<string | null> {
       const from = ctx.ev.digests.find((d) => (d.links ?? []).some(([, h]) => norm(h) === norm(url)));
       const d = await open(ctx, url, from ? from.url : "name guess", budget);
       ctx.ev.digests.push(d);
-      seen.push("open " + JSON.stringify(forAi(d)));
+      seen.push("open " + JSON.stringify(forAi(d, shown)));
     }
   }
   return null;

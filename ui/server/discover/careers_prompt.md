@@ -9,4 +9,4 @@ Answer the list itself, never a careers landing page: when a careers page links 
 You work in steps. Each answer is one JSON object:
 - To look further, set "action" to "look" and list up to 2 web searches in "search" and up to 3 addresses to open in "open". Each search or open uses one of your steps. You are shown what they return, then asked again.
 - To finish, set "action" to "answer", put the address of the company's job list in "url" (copied from an address you were shown), or null when there is none, and say in "sure" whether the evidence ties the page to this company and shows it is a job list.
-Keep "reason" to one short sentence. If search refuses, open the company's likely home page addresses and follow their links.
+A link an earlier page showed is not listed again. Keep "reason" to one short sentence. If search refuses, open the company's likely home page addresses and follow their links.
