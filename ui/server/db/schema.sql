@@ -370,4 +370,23 @@ CREATE TABLE IF NOT EXISTS held_back (
   at TEXT NOT NULL
 );
 
+-- LinkedIn's requests, counted by the day (local) they started and by kind: a role search page, a followed company's
+-- search page, a posting's text, a page of the suggestions run. `refused` counts the ones LinkedIn turned away
+-- (linkedin.ts linkedinQueue).
+CREATE TABLE IF NOT EXISTS linkedin_requests (
+  day TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('role', 'company', 'detail', 'suggest')),
+  sent INTEGER NOT NULL DEFAULT 0,
+  refused INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, kind)
+);
+
+-- The one queue every LinkedIn request of the computer waits in, the app's and `bun run refresh`'s alike: when the last
+-- request started (ms since the epoch) and the gap drawn for the one after it.
+CREATE TABLE IF NOT EXISTS linkedin_queue (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  last_start INTEGER NOT NULL,
+  gap_ms INTEGER NOT NULL
+);
+
 PRAGMA user_version = 1;

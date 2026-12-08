@@ -14,7 +14,7 @@ import { needsVisibleError } from "./discover/failure.ts";
 import { climb, type ClimbOptions } from "./fetch/ladder.ts";
 import { mainContent } from "./fetch/main_content.ts";
 import { pageClosesOn } from "./fetch/posting_page.ts";
-import { LINKEDIN, isLinkedInPosting } from "./linkedin.ts";
+import { LINKEDIN, NO_RETRY, isLinkedInPosting, isRefusal, linkedinQueue, type Pace } from "./linkedin.ts";
 import type { EmploymentType } from "./choices.ts";
 import type { Preferences } from "./prefs.ts";
 import { agoDay } from "./text.ts";
@@ -23,18 +23,22 @@ export type TextTarget = Pick<Job, "id" | "source" | "url" | "portalId" | "title
 export type Missing = "gone" | "blocked" | "failed" | "empty";
 // `facts` are what the posting states of the job itself, kept where the job has none (db saveFacts).
 export type TextFetch = { kind: "ok"; text: string; via: "detail" | "page"; facts?: Facts } | { kind: Missing; error: string | null };
-export type Fetcher = (job: TextTarget) => Promise<TextFetch>;
+// `pace` is LinkedIn's queue for this store (linkedin.ts linkedinQueue): a LinkedIn posting's text waits its turn there.
+export type Fetcher = (job: TextTarget, pace?: Pace) => Promise<TextFetch>;
 export type EnrichReport = { tried: number; fetched: number; missing: Record<Missing, number>; left: number };
 
 export const ENRICH_CONCURRENCY = 3;
 
 // Fetches the waiting jobs' texts, `concurrency` at a time, until none wait or `deadline` (ms since the epoch)
 // passes. `onDone` hears each job's outcome as it lands. With `prefs`, the jobs a posting gave facts or a stated work
-// mode are judged again once the step ends, so a type or a mode the page states reaches the filters.
+// mode are judged again once the step ends, so a type or a mode the page states reaches the filters. A LinkedIn
+// posting's text waits its turn in `pace`, LinkedIn's queue for this store unless a test gives another.
 export async function enrichTexts(
   store: Store,
   fetch: Fetcher,
-  { concurrency = ENRICH_CONCURRENCY, deadline = Infinity, onDone = () => {}, prefs }: { concurrency?: number; deadline?: number; onDone?: (job: TextTarget, outcome: TextFetch) => void; prefs?: Preferences } = {},
+  { concurrency = ENRICH_CONCURRENCY, deadline = Infinity, onDone = () => {}, prefs, pace = linkedinQueue(store) }: {
+    concurrency?: number; deadline?: number; onDone?: (job: TextTarget, outcome: TextFetch) => void; prefs?: Preferences; pace?: Pace;
+  } = {},
 ): Promise<EnrichReport> {
   const queue = textQueue(store);
   const report: EnrichReport = { tried: 0, fetched: 0, missing: { gone: 0, blocked: 0, failed: 0, empty: 0 }, left: 0 };
@@ -46,7 +50,7 @@ export async function enrichTexts(
       report.tried++;
       let outcome: TextFetch;
       try {
-        outcome = await fetch(job);
+        outcome = await fetch(job, pace);
       } catch (err) {
         outcome = { kind: "failed", error: err instanceof Error ? err.message : String(err) };
       }
@@ -123,7 +127,7 @@ export function cliRunner(root: string, timeoutS = 60): Cli {
 function cliFailure(stderr: string, code: number): TextFetch {
   const last = stderr.trim().split("\n").at(-1) ?? "";
   if (/NOT_FOUND/.test(last)) return { kind: "gone", error: last.slice(0, 300) };
-  if (/\b(429|403)\b|too many requests|forbidden/i.test(last)) return { kind: "blocked", error: last.slice(0, 300) };
+  if (isRefusal(last)) return { kind: "blocked", error: last.slice(0, 300) };
   return { kind: "failed", error: last.slice(0, 300) || `detail exited ${code}` };
 }
 
@@ -154,9 +158,14 @@ export function linkedinText(d: Detail, description: string): string {
   return `${facts.join("\n")}\n\n${description}`;
 }
 
+// What linkedin-search's detail makes of a page with no posting's top card on it: LinkedIn's sign-in page, which it
+// answers with 200 in place of a posting it will not show.
+const NO_TOP_CARD = "(untitled)";
+
 export async function fromDetail(stdout: string, now = new Date()): Promise<TextFetch> {
   const body = JSON.parse(stdout) as Detail;
   const raw = typeof body.description === "string" ? body.description.trim() : "";
+  if (body.title === NO_TOP_CARD && !body.company && !raw) return { kind: "blocked", error: "LinkedIn answered with a page that holds no posting (its sign-in page)" };
   if (!raw) return { kind: "empty", error: "the posting lists no description" };
   const text = await guard(raw, "text");
   if (!text) return { kind: "empty", error: "posting_guard found no posting text" };
@@ -176,15 +185,19 @@ export async function fromDetail(stdout: string, now = new Date()): Promise<Text
 
 // The live fetcher: a portal CLI's detail where the job has one, else the page through the ladder.
 export function liveFetcher(root: string, ladder: ClimbOptions, run: Cli = cliRunner(root)): Fetcher {
-  return async (job) => {
+  const detail = async (skill: string, args: string[]): Promise<TextFetch> => {
+    const { code, stdout, stderr } = await run(skill, ["detail", ...args, "--format", "json"]);
+    return code === 0 ? await fromDetail(stdout) : cliFailure(stderr, code);
+  };
+  return async (job, pace) => {
     // A LinkedIn posting is read through linkedin-search whichever source listed it (a company's LinkedIn list does
-    // too): the page itself is mostly the site's own chrome, in the language of the visitor's country.
-    const linkedin = job.source === LINKEDIN || isLinkedInPosting(job.url);
-    if (linkedin || (job.portalId && ATS_ID.test(job.portalId))) {
-      const skill = linkedin ? LINKEDIN : "ats-search";
-      const { code, stdout, stderr } = await run(skill, ["detail", linkedin ? job.url : job.portalId!, "--format", "json"]);
-      return code === 0 ? await fromDetail(stdout) : cliFailure(stderr, code);
+    // too): the page itself is mostly the site's own chrome, in the language of the visitor's country. It waits its
+    // turn in LinkedIn's queue, and a refusal is not retried.
+    if (job.source === LINKEDIN || isLinkedInPosting(job.url)) {
+      const read = () => detail(LINKEDIN, [job.url, NO_RETRY]);
+      return pace ? pace({ kind: "detail", what: job.url }, read, (o) => o.kind === "blocked") : read();
     }
+    if (job.portalId && ATS_ID.test(job.portalId)) return detail("ats-search", [job.portalId]);
     const page = await climb(job.url, ladder);
     switch (page.kind) {
       case "ok": {

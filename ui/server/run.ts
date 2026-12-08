@@ -20,7 +20,7 @@ import { mainContent } from "./fetch/main_content.ts";
 import { pageClosesOn, postingFacts } from "./fetch/posting_page.ts";
 import { sameRuleKey } from "./learn.ts";
 import { checkProposals, type Proposer, type Rule } from "./less.ts";
-import { LINKEDIN, linkedinSource, PACE_MS, paced, readCompanyOnLinkedIn } from "./linkedin.ts";
+import { LINKEDIN, linkedinQueue, linkedinSource, readCompanyOnLinkedIn, type Pace } from "./linkedin.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import { step, type Source, type Window } from "./refresh.ts";
 import { kept, searchRoles, studentOf, titleGate } from "./relevance.ts";
@@ -66,9 +66,11 @@ export const readerArgs = (boardUrl: string): string[] => ["--company", boardUrl
 // the board lists stays a true count. Every posting is stored; the title gate sets the ones it does not keep aside,
 // with its reason, where the person can look at them. The jobs the gate keeps get their own page read, for their text,
 // place and date. LinkedIn is searched for every followed company beside its careers page when the person allows it
-// (source_choice.ts), in the person's places, one request after another with a pause between (linkedin.ts paced).
+// (source_choice.ts), in the person's places, its requests waiting their turn in LinkedIn's queue (linkedin.ts
+// linkedinQueue) after its careers read has ended, if need be.
 //
-// A company's read in a check, its second look included, may take COMPANY_CAP_MS; past it the check goes on without it.
+// A company's careers read in a check, its second look included, may take COMPANY_CAP_MS; past it the check goes on
+// without it. Its LinkedIn part does not count against the minute.
 // Measured on the owner's 12 companies: 10 took 8 to 34 s, Mobily 51 s (it climbs to the headless browser and lists
 // jobs) and Arab National Bank 82 s for no jobs. A minute keeps Mobily's jobs and stops waiting on a read like the
 // bank's.
@@ -79,8 +81,9 @@ export const COMPANY_CAP_MS = 60_000;
 // visible window stays one page at a time whoever asks (ladder.ts exclusive): its profile is one Chrome user folder.
 //
 // `io` replaces the reads that run a program of their own (a job system's board through ats-search, a company's jobs on
-// LinkedIn), for the press's replay (scripts/measure_check.ts); everything else reads through `runner`.
-export type CheckIo = Partial<Pick<CompanyDeps, "readReader" | "readLinkedIn">>;
+// LinkedIn), for the press's replay (scripts/measure_check.ts); everything else reads through `runner`. `gap` replaces
+// the time between LinkedIn's request starts, for a replay that counts requests and need not wait them out.
+export type CheckIo = Partial<Pick<CompanyDeps, "readReader" | "readLinkedIn"> & { gap: { min: number; max: number } }>;
 export function refreshSources(
   ws: Workspace, store: Store, prefs: Preferences, followed: readonly Company[], timeoutS = DEFAULT_TIMEOUT_S, runner: Runner = systemRunner, io: CheckIo = {},
 ): Source[] {
@@ -88,8 +91,8 @@ export function refreshSources(
   const gate = titleGate(prefs);
   const linkedinCli = join(ws.repo, ".agents", "skills", LINKEDIN, "cli", "src", "cli.ts");
   const fallback = linkedinFor(prefs.linkedin) && (io.readLinkedIn !== undefined || existsSync(linkedinCli));
-  // One pace for the whole check: the spacing holds across companies, and the role searches share it.
-  const pace = paced(PACE_MS);
+  // One queue for every LinkedIn request: the role searches, every company's, and those of any other check or process.
+  const pace = linkedinQueue(store, io.gap && { gap: io.gap });
   // The Settings switch covers every page; without it, the company's own allowance does.
   const allowance = (company: RobotsOverride | null) => ladder.robotsOverride ?? company ?? undefined;
   const depsFor = (n: number): CompanyDeps => ({
@@ -110,7 +113,8 @@ export function refreshSources(
   // The followed companies' boards first, then the portals; the check reads the portals beside the companies
   // (refresh.ts refreshAll), so this is the order the progress lists them in.
   return [
-    ...followed.map((c, n): Source => ({ ...followedSource(store, c, depsFor(n)), capMs: COMPANY_CAP_MS })),
+    // A company read on LinkedIn alone has no careers read for the minute to bound: its time is LinkedIn's turns.
+    ...followed.map((c, n): Source => ({ ...followedSource(store, c, depsFor(n)), ...(c.careersUrl !== null && { capMs: COMPANY_CAP_MS }) })),
     ...discoverSources(ws.repo, { linkedin: prefs.linkedin, roles: searchRoles(prefs), followed, gate, timeoutS, pace })
       .filter((s) => !(followed.length && s.name === "ats-search")),
   ];
@@ -334,9 +338,15 @@ export async function findSuggestions(
   };
   const readLinkedIn = async (): Promise<SeenPosting[]> => {
     if (!prefs.linkedin.enabled) return [];
-    // Location searches only: followed companies are not suggestions.
+    // Location searches only: followed companies are not suggestions. They wait in the one queue, counted as this run's.
     const searched = step("suggestions: LinkedIn");
-    const result = await linkedinSource(linkedinCli, ws.repo, timeoutS, { settings: prefs.linkedin, roles: prefs.roles, followed: [] }).run({ days: MAX_AGE_DAYS });
+    mkdirSync(dirname(ws.db), { recursive: true });
+    const store = open(ws.db, ws.repo);
+    const queue = linkedinQueue(store);
+    const pace: Pace = (request, send, refused) => queue({ ...request, kind: "suggest" }, send, refused);
+    const result = await linkedinSource(linkedinCli, ws.repo, timeoutS, { settings: prefs.linkedin, roles: prefs.roles, followed: [], pace })
+      .run({ days: MAX_AGE_DAYS })
+      .finally(() => store.db.close());
     searched(result.kind === "error" ? `error: ${result.message}` : `${result.postings.length} cards`);
     if (result.kind === "error") {
       warn(`${LINKEDIN}: error: ${result.message}`);

@@ -52,13 +52,16 @@ export interface Source {
   readonly capMs?: number;
   // The lane a followed company's read waits its turn in (refreshAll). A source without one starts at once.
   readonly lane?: Lane;
+  // A followed company's jobs on LinkedIn, read beside its careers page. It is asked as the run starts and waits its
+  // turn in LinkedIn's queue (linkedin.ts linkedinQueue) without holding the lane or counting against `capMs`: the
+  // careers read ends and frees both, and LinkedIn's jobs are added to the run when they come (withLinkedIn).
+  linkedin?(window: Window): Promise<SourceResult>;
 }
 
 // A check reads followed companies in two lanes, each a few at a time, and never more than PER_HOST at once from one
 // host. `light`: a job system's reader or a plain request, which costs the computer little, so several go at once.
 // `browser`: a page the hidden browser reads, which holds a browser's memory for up to a minute, so at most three.
-// `host` is the site the read asks, null when it asks none of its own (a company read on LinkedIn alone, which keeps
-// LinkedIn's own pace).
+// `host` is the site the read asks, null when it asks none of its own.
 export type Lane = { kind: "light" | "browser"; host: string | null };
 
 // Six readers at once: a reader is one ats-search process waiting on a job system's answer (8 to 11 s on the owner's
@@ -168,21 +171,55 @@ async function fetchAndStore(store: Store, source: Source, window: Window, prefs
   }
 }
 
+const NO_HOW: ReadHow = { start: "plain", remembered: false, steps: [] };
+
+// The run's LinkedIn note (ReadHow.linkedin): what the careers page said when it failed, and what LinkedIn found or why
+// it could not.
+const noted = (careers: Outcome, found: number, error: string | null): ReadHow =>
+  ({ ...(careers.how ?? NO_HOW), linkedin: { careers: careers.outcome === "error" ? careers.error : null, found, error } });
+
+// A company's careers read with its LinkedIn jobs added, as one run. A LinkedIn failure or block never hides what the
+// careers page listed: it is said on the run (`how.linkedin.error`), and the row reports it. The other way round, a
+// careers page that failed, or took too long, leaves the LinkedIn jobs, and the run says what the page said. `fetched`
+// stays the careers page's own count, so the company still shows as a page that gave nothing when it did.
+function withLinkedIn(store: Store, careers: Outcome, linkedin: SourceResult, prefs: Preferences): Outcome {
+  if (linkedin.kind === "error") return { ...careers, how: noted(careers, 0, linkedin.message) };
+  // A page that failed, with nothing from LinkedIn either, is still the page's failure.
+  if (careers.outcome === "error" && linkedin.postings.length === 0) return { ...careers, how: noted(careers, 0, null) };
+  try {
+    const added = store.db.transaction(() => storePostings(store, linkedin.postings, 0, prefs))();
+    const read = careers.outcome === "ok" ? careers : { outcome: "ok" as const, fetched: 0, new: 0, merged: 0, hidden: 0, likelyPairs: 0, silentMerges: 0, warnings: [] };
+    return {
+      ...read, new: read.new + added.new, merged: read.merged + added.merged, hidden: read.hidden + added.hidden,
+      likelyPairs: read.likelyPairs + added.likelyPairs, silentMerges: read.silentMerges + added.silentMerges,
+      warnings: [...read.warnings, ...(linkedin.warnings ?? [])], how: noted(careers, linkedin.postings.length, null),
+    };
+  } catch (err) {
+    return { ...careers, how: noted(careers, 0, err instanceof Error ? err.message : String(err)) };
+  }
+}
+
+// `onRead` hears the source's own read end, with its second look: its lane and its time are free from then on, while a
+// company's LinkedIn part may still be waiting its turn.
 export async function refreshSource(
   store: Store, source: Source, prefs: Preferences,
-  { days, now = new Date(), onSearch }: { days?: DaysOverride; now?: Date; onSearch?: () => void } = {},
+  { days, now = new Date(), onSearch, onRead }: { days?: DaysOverride; now?: Date; onSearch?: () => void; onRead?: () => void } = {},
 ): Promise<RunReport> {
   const earlier = sourceRuns(store, source.name);
   const lastSuccess = earlier.findLast(isOk);
   const window = windowFor(lastSuccess ? new Date(lastSuccess.startedAt) : null, now, days);
   const runId = startRun(store, source.name);
+  // LinkedIn is asked as the read starts, so its turns in the queue come while the careers page loads.
+  const linkedin = source.linkedin?.(window) ?? null;
   let late = false;
   const read = async (): Promise<{ outcome: Outcome; rediscovered: boolean }> => {
     let outcome = await fetchAndStore(store, source, window, prefs, () => late, onSearch);
     let rediscovered = false;
-    // A broken source gets one more look before it is flagged: neither attempt
-    // stored anything, since an error or an empty run stores no postings.
-    if (!late && source.rediscover && needsAttention([...earlier, { id: runId, source: source.name, startedAt: "", ...outcome }])) {
+    // A broken source gets one more look before it is flagged: neither attempt stored anything, since an error or an
+    // empty run stores no postings. With LinkedIn still to come, the read is judged as it will be stored, with its
+    // LinkedIn note.
+    const judged = linkedin ? { ...outcome, how: noted(outcome, 0, null) } : outcome;
+    if (!late && source.rediscover && needsAttention([...earlier, { id: runId, source: source.name, startedAt: "", ...judged }])) {
       rediscovered = await source.rediscover().catch(() => false);
       if (rediscovered) outcome = await fetchAndStore(store, source, window, prefs, () => late);
     }
@@ -190,11 +227,15 @@ export async function refreshSource(
   };
   // Past its time the check stops waiting. The read itself is not stopped: a browser page or a CLI already open ends
   // within its own time limit, and whatever it finds then is dropped (`late`).
-  const { outcome, rediscovered } = await within(source.capMs, read(), () => {
+  const { outcome: own, rediscovered } = await within(source.capMs, read(), () => {
     late = true;
     return { outcome: { outcome: "error" as const, error: slowError(source.capMs!) }, rediscovered: false };
   });
-  finishRun(store, runId, outcome);
+  // The run's time is its own read's: LinkedIn's jobs join the run when they come, and do not move its end.
+  const ended = finishRun(store, runId, own);
+  onRead?.();
+  const outcome = linkedin ? withLinkedIn(store, own, await linkedin, prefs) : own;
+  if (linkedin) finishRun(store, runId, outcome, ended);
   return { source: source.name, window, needsAttention: needsAttention(sourceRuns(store, source.name)), rediscovered, ...outcome };
 }
 
@@ -206,20 +247,26 @@ export type CheckProgress = {
 };
 
 // Runs a check's sources and returns their reports in the sources' order. The followed companies wait their turn in
-// their lane (Lane), each taking the first in list order whose host has room; the other sources (LinkedIn's sweep, the
-// portals) start at once beside them. What they share is safe side by side: each company opens its own browser sessions
-// (run.ts), LinkedIn's requests keep one pace across them (linkedin.ts paced), and the store's writes are synchronous,
+// their lane (Lane), each taking the first in list order whose host has room, and leave it when their careers read ends,
+// their LinkedIn part still to come; the other sources (LinkedIn's sweep, the portals, the companies read on LinkedIn
+// alone) start at once beside them. What they share is safe side by side: each company opens its own browser sessions
+// (run.ts), LinkedIn's requests wait in one queue (linkedin.ts linkedinQueue), and the store's writes are synchronous,
 // each source's postings in one transaction.
 export async function refreshAll(
   store: Store, sources: readonly Source[], prefs: Preferences,
-  { days, log, onStart, onSearch, onDone }: { days?: DaysOverride; log?: (line: string) => void } & CheckProgress = {},
+  { days, log = (line) => console.log(line), onStart, onSearch, onDone }: { days?: DaysOverride; log?: (line: string) => void } & CheckProgress = {},
 ): Promise<RunReport[]> {
   const reports: RunReport[] = [];
-  const read = async (i: number) => {
+  const read = async (i: number, free: () => void = () => {}) => {
     const source = sources[i]!;
     onStart?.(i);
+    const started = Date.now();
     const ended = step(source.name, log);
-    const report = await refreshSource(store, source, prefs, { days, onSearch: () => onSearch?.(i) });
+    const onRead = () => {
+      free();
+      if (source.linkedin) log(`${new Date().toISOString()} ${source.name}: careers read ended after ${((Date.now() - started) / 1000).toFixed(1)}s, LinkedIn still to come`);
+    };
+    const report = await refreshSource(store, source, prefs, { days, onSearch: () => onSearch?.(i), onRead });
     ended(reportLine(report));
     reports[i] = report;
     onDone?.(i, report);
@@ -232,6 +279,8 @@ export async function refreshAll(
     busy[kind] += by;
     if (host !== null) onHost.set(host, (onHost.get(host) ?? 0) + by);
   };
+  // The companies' reads, which may go on after they left their lane.
+  const laned: Promise<void>[] = [];
   const lanes = new Promise<void>((done, fail) => {
     const next = () => {
       if (waiting.length === 0 && busy.light + busy.browser === 0) return done();
@@ -244,11 +293,19 @@ export async function refreshAll(
         }
         waiting.splice(at, 1);
         take(lane, 1);
-        read(i).then(() => (take(lane, -1), next()), fail);
+        let left = false;
+        const leave = () => {
+          if (left) return;
+          left = true;
+          take(lane, -1);
+          next();
+        };
+        laned.push(read(i, leave).then(leave, fail));
       }
     };
     next();
   });
   await Promise.all([...sources.flatMap((s, i) => (s.lane ? [] : [read(i)])), lanes]);
+  await Promise.all(laned);
   return reports;
 }

@@ -3,6 +3,8 @@ import { DETAIL_URL, factsLine, htmlFetch, parseJobDetail, stripInvisible, write
 export interface DetailOpts {
   id: string
   format: "json" | "plain"
+  /** false with --no-retry: a 429/5xx fails at once. */
+  retry?: boolean
 }
 
 const LINKEDIN_HOST = /(^|\.)linkedin\.com$/i
@@ -50,7 +52,7 @@ export async function runDetail(opts: DetailOpts): Promise<number> {
     return 1
   }
   try {
-    const html = await htmlFetch(`${DETAIL_URL}/${id}`)
+    const html = await htmlFetch(`${DETAIL_URL}/${id}`, opts.retry === false ? 0 : undefined)
     if (!html) {
       writeError("Job not found", "NOT_FOUND")
       return 1

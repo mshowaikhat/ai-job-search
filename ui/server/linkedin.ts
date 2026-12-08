@@ -7,16 +7,16 @@
 // places, keeping the cards that are that company's: when its LinkedIn page is stored (`linkedin_url`), the cards whose
 // own company link is that page, so "Barq" is not mixed with "Barq Systems"; else the cards that name it.
 //
-// Requests are spaced (`paced`): the CLI makes one request per call and backs off on 429, and the check runs its
-// searches one after another, never two at once. A company's searches add up to a few dozen requests in a check, so
-// each waits until PACE_MS have passed since the one before it, whichever company or role it is for.
+// Every request waits its turn in one queue for the whole computer (`linkedinQueue`): one at a time, 3 to 9 s apart,
+// whatever it is for. The CLI makes one request per call and, run from here, never retries one LinkedIn refused: a
+// refusal is counted and the search ends there.
 //
 // Measured 2026-11-30 over 30 days: each of Riyadh, Jeddah and Dammam still had cards on page 20, so a page cap, not
 // LinkedIn, bounds a search. Measured on the first real check: 76% of the cards were ones the same check had already
 // read, because overlapping places ("Dammam" inside "Eastern Province") return the same postings. So a place another
 // place covers is not searched, and a search stops at the first page that brings no card new to the check, or, for a
 // role search, no card the title gate keeps. MAX_PAGES only stops a search that keeps finding new relevant cards.
-import type { JobInput } from "./db/index.ts";
+import { countLinkedIn, linkedinTurn, takeLinkedInTurn, type JobInput, type LinkedInKind, type Store } from "./db/index.ts";
 import { companyMatcher, linkedinCompanySlug, type Company } from "./companies.ts";
 import type { LinkedInSettings } from "./prefs.ts";
 import type { Source, SourceResult } from "./refresh.ts";
@@ -28,27 +28,67 @@ export const LINKEDIN = "linkedin-search";
 export const PAGE_SIZE = 10;
 export const MAX_PAGES = 10;
 const FOLLOWED_LOCATION = "Saudi Arabia";
-// The least time between two LinkedIn requests of one check.
-export const PACE_MS = 2000;
+// The time between two LinkedIn request starts: drawn anew each time, evenly between these, so the requests come neither
+// fast nor at a fixed beat.
+export const GAP_MS = { min: 3000, max: 9000 } as const;
 
-// Runs one LinkedIn request once the one before it has ended and `gap` ms have passed since it started. One of these is
-// made per check and shared by every LinkedIn search in it, so the spacing holds across companies, not only within one,
-// and companies read side by side still send LinkedIn one request at a time.
-export type Pace = <T>(request: () => Promise<T>) => Promise<T>;
-export function paced(gap: number, clock: () => number = Date.now, sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))): Pace {
-  let last: number | null = null;
-  let queue: Promise<unknown> = Promise.resolve();
-  return (request) => {
-    const turn = queue.then(async () => {
-      if (last !== null) {
-        const wait = last + gap - clock();
-        if (wait > 0) await sleep(wait);
+// What a LinkedIn request is for, as counted (db linkedin_requests): a role search page, a followed company's search
+// page, a posting's text, a page of the suggestions run. `what` names it in the log.
+export type Request = { kind: LinkedInKind; what: string };
+// Sends one LinkedIn request in its turn and says whether LinkedIn turned it away.
+export type Pace = <T>(request: Request, send: () => Promise<T>, refused: (answer: T) => boolean) => Promise<T>;
+
+// How LinkedIn says no through the CLI, which no longer retries (`--no-retry`): a 429 or a 999, a 403, or a sign-in page.
+const REFUSAL = /\b(429|403|999)\b|too many requests|forbidden|authwall|\bsign[ -]?in\b/i;
+export const isRefusal = (message: string): boolean => REFUSAL.test(message);
+export const NO_RETRY = "--no-retry";
+
+// Each queue's last turn in this process, by its file: a request starts only once the one before it has ended.
+const turns = new Map<unknown, Promise<unknown>>();
+
+// The local day a request started on, as counted.
+const dayOf = (ms: number): string => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+// The one queue every LinkedIn request waits in: role and company searches, posting texts and the suggestions run, of
+// every check, Look now and process that opens this store (the app and `bun run refresh` share its file). A request
+// starts once the one before it in this process has ended, and once the gap drawn when the last one anywhere started has
+// passed (db linkedin_queue); a process that finds another took the turn first waits for the next. Each start is
+// counted and written to the log, and each refusal counted. `gap`, `random`, `clock` and `sleep` are injected for tests.
+export function linkedinQueue(
+  store: Store,
+  { gap = GAP_MS, random = Math.random, clock = Date.now, sleep = (ms) => Bun.sleep(ms), log = (line) => console.log(line) }: {
+    gap?: { min: number; max: number }; random?: () => number; clock?: () => number; sleep?: (ms: number) => Promise<void>; log?: (line: string) => void;
+  } = {},
+): Pace {
+  const file = store.db.filename;
+  const key = file && file !== ":memory:" ? file : store.db;
+  const claim = async (): Promise<number> => {
+    for (;;) {
+      const last = linkedinTurn(store);
+      const wait = last ? last.lastStart + last.gapMs - clock() : 0;
+      if (wait > 0) {
+        await sleep(wait);
+        continue;
       }
-      last = clock();
-      return request();
+      const at = clock();
+      if (takeLinkedInTurn(store, at, Math.round(gap.min + random() * (gap.max - gap.min)), last?.lastStart ?? null)) return at;
+    }
+  };
+  return async (request, send, refused) => {
+    let at = 0;
+    const turn = (turns.get(key) ?? Promise.resolve()).then(async () => {
+      at = await claim();
+      countLinkedIn(store, dayOf(at), request.kind, "sent");
+      log(`${new Date(at).toISOString()} linkedin: ${request.kind} ${request.what}`);
+      return send();
     });
-    queue = turn.catch(() => {});
-    return turn;
+    turns.set(key, turn.catch(() => {}));
+    const answer = await turn;
+    if (refused(answer)) countLinkedIn(store, dayOf(at), request.kind, "refused");
+    return answer;
   };
 }
 
@@ -152,7 +192,7 @@ export interface SearchCount {
 export type SearchOptions = {
   firstPage?: number;
   maxPages?: number;
-  // Runs each request; one per check (`paced`).
+  // Sends each request in its turn (`linkedinQueue`).
   pace?: Pace;
   // The cards the check has read so far, by link; shared across its searches.
   seen?: Set<string>;
@@ -166,10 +206,11 @@ export async function runLinkedInSearch(
   { firstPage = 1, maxPages = MAX_PAGES, seen = new Set(), gate, pace }: SearchOptions = {},
 ): Promise<SearchCount> {
   const count: SearchCount = { search, pages: 0, fetched: 0, kept: [], keptPerPage: [], error: null };
-  const args = ["-l", search.location, ...(search.keywords ? ["-q", search.keywords] : []), "--jobage", String(days)];
+  const args = ["-l", search.location, ...(search.keywords ? ["-q", search.keywords] : []), "--jobage", String(days), NO_RETRY];
+  const kind = search.company ? "company" : "role";
   for (let page = firstPage; page < firstPage + maxPages; page++) {
     const request = () => runSearch(LINKEDIN, cli, [...args, "--page", String(page)], root, timeoutS);
-    const result = await (pace ? pace(request) : request());
+    const result = await (pace ? pace({ kind, what: `${label(search)}, page ${page}` }, request, (r) => r.kind === "error" && isRefusal(r.message)) : request());
     if (result.kind === "error") {
       count.error = result.message;
       break;

@@ -42,7 +42,7 @@ const CHROME = ["Join or sign in", "Sign in", "Email or phone", "Tailor my resum
 test("a LinkedIn posting listed by a company's own source is read through linkedin-search, not as a page", async () => {
   const calls: string[][] = [];
   const out = await liveFetcher("/repo", NO_LADDER, detailRun(calls))(target());
-  expect(calls).toEqual([["linkedin-search", "detail", "https://www.linkedin.com/jobs/view/4400000001", "--format", "json"]]);
+  expect(calls).toEqual([["linkedin-search", "detail", "https://www.linkedin.com/jobs/view/4400000001", "--no-retry", "--format", "json"]]);
   if (out.kind !== "ok") throw new Error(`${out.kind}: ${out.error}`);
   expect(out.via).toBe("detail");
   // The job's own facts, then the description; nothing of the page around it.
@@ -271,7 +271,7 @@ test("a LinkedIn job reached through a company is read through linkedin-search, 
 
   // The text step then reads each through linkedin-search; the page ladder is never reached.
   const calls: string[][] = [];
-  const report = await enrichTexts(store, liveFetcher("/repo", NO_LADDER, detailRun(calls)), { prefs: prefs({}) });
+  const report = await enrichTexts(store, liveFetcher("/repo", NO_LADDER, detailRun(calls)), { prefs: prefs({}), pace: (_request, send) => send() });
   expect(report).toMatchObject({ tried: 2, fetched: 2 });
   expect(calls.map((c) => c.slice(0, 2))).toEqual([["linkedin-search", "detail"], ["linkedin-search", "detail"]]);
   for (const { id } of ids) expect(getJob(store, id)).toMatchObject({ descriptionSource: "detail" });

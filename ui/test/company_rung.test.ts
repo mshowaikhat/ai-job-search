@@ -79,10 +79,10 @@ test("a company read through its job system's reader waits in the light lane, un
   expect(followedSource(store, ACME, d).lane).toEqual({ kind: "light", host: "acme.fa.ocs.oraclecloud.com" });
 });
 
-test("a company followed on LinkedIn alone waits in the light lane, with no host of its own", () => {
+test("a company followed on LinkedIn alone waits in no lane: it reads no site of its own, only LinkedIn's queue", () => {
   const store = open(":memory:");
   const { d } = deps(LIST, { kind: "error", rung: "plain", message: "unused" });
-  expect(followedSource(store, { name: "Barq", careersUrl: null, robotsOverride: null }, d).lane).toEqual({ kind: "light", host: null });
+  expect(followedSource(store, { name: "Barq", careersUrl: null, robotsOverride: null }, d).lane).toBeUndefined();
 });
 
 const cleanups: (() => void)[] = [];

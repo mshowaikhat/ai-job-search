@@ -14,9 +14,11 @@ export function writeError(error: string, code: string): void {
 
 const UA = "Mozilla/5.0 (compatible; linkedin-search-cli/1.0)"
 
-/** Fetch HTML with exponential backoff on 429/5xx. Returns "" on a 404. */
-export async function htmlFetch(url: string): Promise<string> {
-  const maxRetries = 6
+/**
+ * Fetch HTML with exponential backoff on 429/5xx. Returns "" on a 404.
+ * `maxRetries` 0 (`--no-retry`) fails on the first 429/5xx: for a caller that paces its own requests.
+ */
+export async function htmlFetch(url: string, maxRetries = 6): Promise<string> {
   let delay = 500
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     const response = await fetch(url, {

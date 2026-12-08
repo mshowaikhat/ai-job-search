@@ -7,7 +7,7 @@
 //
 //   bun scripts/linkedin_harness.ts [--corpus <folder>] [--scenarios first,repeat,days3,role,looknow] [--latency 2.3]
 //                                   [--companies <n>] [--roles <n>] [--add-role "Data Engineer"] [--look-after 30]
-//                                   [--judge <verdicts.tsv>]
+//                                   [--judge <verdicts.tsv>] [--gap <min s>,<max s>]
 //
 // Scenarios, each from the store the first run leaves:
 // - first:   a store with every company's careers page found and nothing checked yet.
@@ -36,7 +36,7 @@ import type { Method } from "../server/discover/ats.ts";
 import { SLOW_ERROR } from "../server/discover/failure.ts";
 import { liveFetcher } from "../server/enrich.ts";
 import type { Proc, Runner } from "../server/fetch/ladder.ts";
-import { companySearches, LINKEDIN, linkedinSearches } from "../server/linkedin.ts";
+import { companySearches, LINKEDIN, linkedinQueue, linkedinSearches } from "../server/linkedin.ts";
 import { loadPreferences, type Preferences } from "../server/prefs.ts";
 import { searchRoles } from "../server/relevance.ts";
 import { ladderFor, planRefresh, type CheckIo } from "../server/run.ts";
@@ -67,6 +67,9 @@ export type HarnessOptions = {
   corpus: string; latencyS: number; companies?: number; roles?: number; addRole: string; lookAfterS: number; quiet?: boolean;
   // Title verdicts by title: with them the press has an AI chosen, and its title step asks a judge that answers from here.
   judge?: ReadonlyMap<string, "keep" | "drop">;
+  // The time between LinkedIn's request starts, in place of the app's own (linkedin.ts GAP_MS): a test that counts
+  // requests sets 0 so as not to wait them out. Every time the harness reports is then this pace's, not the app's.
+  gapS?: { min: number; max: number };
 };
 
 export type Report = {
@@ -270,13 +273,20 @@ async function runScenario(scenario: Scenario, o: HarnessOptions, careers: reado
   before.db.close();
   const opened = { jobPages: 0 };
   const runner = careersWeb(careers, opened);
-  const io: CheckIo = { readReader: careersReaders(careers) };
+  const gap = o.gapS && { min: o.gapS.min * 1000, max: o.gapS.max * 1000 };
+  const io: CheckIo = { readReader: careersReaders(careers), ...(gap && { gap }) };
+  // The posting texts wait in the same queue (the same file), at the same gap.
+  const queueStore = gap ? open(ws.db, ws.repo) : null;
+  const texts = queueStore && gap ? linkedinQueue(queueStore, { gap }) : null;
   const judged = o.judge ? { asked: 0, keep: 0, drop: 0, unknown: 0 } : null;
   const api = createApi(ws, {
     ...fakeDeps(),
     ...(o.judge && judged && { judgeTitles: fileJudge(o.judge, judged) }),
     plan: (w, only) => planRefresh(w, { only, runner, io }),
-    texts: (w, p) => liveFetcher(w.repo, ladderFor(p.browser, runner)),
+    texts: (w, p) => {
+      const fetch = liveFetcher(w.repo, ladderFor(p.browser, runner));
+      return (job, pace) => fetch(job, texts ?? pace);
+    },
     score: async () => ({ runtime: null, report: { outcome: "not_chosen" } }),
   });
   const said = [console.log, console.error] as const;
@@ -301,6 +311,7 @@ async function runScenario(scenario: Scenario, o: HarnessOptions, careers: reado
   } finally {
     [console.log, console.error] = said;
     api.close();
+    queueStore?.db.close();
   }
   const at = (iso: string | null | undefined) => (iso ? Date.parse(iso) : NaN);
   const refresh = status.refresh!;
@@ -393,7 +404,7 @@ if (import.meta.main) {
     options: {
       corpus: { type: "string", default: CORPUS }, scenarios: { type: "string", default: SCENARIOS.join(",") }, latency: { type: "string", default: "2.3" },
       companies: { type: "string" }, roles: { type: "string" }, "add-role": { type: "string", default: "Data Engineer" }, "look-after": { type: "string", default: "30" },
-      verbose: { type: "boolean", default: false }, judge: { type: "string" },
+      verbose: { type: "boolean", default: false }, judge: { type: "string" }, gap: { type: "string" },
     },
   });
   if (!values.corpus || !existsSync(values.corpus)) throw new Error("no corpus: set LINKEDIN_CORPUS or pass --corpus (scripts/linkedin_corpus.ts builds one)");
@@ -404,6 +415,7 @@ if (import.meta.main) {
     corpus: values.corpus, latencyS: Number(values.latency), addRole: values["add-role"], lookAfterS: Number(values["look-after"]), quiet: !values.verbose,
     ...(values.companies && { companies: Number(values.companies) }), ...(values.roles && { roles: Number(values.roles) }),
     ...(values.judge && { judge: readVerdicts(values.judge) }),
+    ...(values.gap && { gapS: { min: Number(values.gap.split(",")[0]), max: Number(values.gap.split(",")[1] ?? values.gap.split(",")[0]) } }),
   }, (r) => console.log(JSON.stringify(r)));
   console.log(table(reports));
 }

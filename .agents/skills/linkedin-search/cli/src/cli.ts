@@ -41,7 +41,7 @@ const HELP = `linkedin-cli — search jobs on LinkedIn (any country/region, plus
 
 USAGE
   bun run src/cli.ts search --location "<place>" [flags]
-  bun run src/cli.ts detail <id|url> [--format json|plain]
+  bun run src/cli.ts detail <id|url> [--format json|plain] [--no-retry]
 
 SEARCH FLAGS
   --location, -l <text>   Location to search. REQUIRED. e.g. "Mumbai, Maharashtra, India",
@@ -53,6 +53,8 @@ SEARCH FLAGS
   --page <n>              1-indexed page (10 results/page). Default 1.
   --limit, -n <n>         Cap results emitted (client-side).
   --format <fmt>          json (default) | table | plain.
+  --no-retry              Fail on the first 429/5xx instead of retrying (search and detail), for a caller
+                          that paces its own requests.
 
 EXAMPLES
   bun run src/cli.ts search -q "data engineer" -l "Bengaluru, Karnataka, India" --jobage 30 --format table
@@ -69,9 +71,9 @@ Personal use only — uses LinkedIn's public pages; keep volume low (LinkedIn To
 // still prints usage.
 const KNOWN_FLAGS: Record<string, Set<string>> = {
   search: new Set([
-    "location", "query", "jobage", "jobage-minutes", "remote", "page", "limit", "format", "help", "h",
+    "location", "query", "jobage", "jobage-minutes", "remote", "page", "limit", "format", "no-retry", "help", "h",
   ]),
-  detail: new Set(["format", "help", "h"]),
+  detail: new Set(["format", "no-retry", "help", "h"]),
 }
 
 async function main(): Promise<number> {
@@ -196,6 +198,7 @@ async function main(): Promise<number> {
       page: flags.page ? Math.max(1, parseInt(flags.page as string, 10)) : 1,
       limit: flags.limit ? parseInt(flags.limit as string, 10) : undefined,
       format: fmt as SearchOpts["format"],
+      retry: flags["no-retry"] !== true,
     }
     return runSearch(opts)
   }
@@ -216,6 +219,7 @@ async function main(): Promise<number> {
     const opts: DetailOpts = {
       id,
       format: fmt as DetailOpts["format"],
+      retry: flags["no-retry"] !== true,
     }
     return runDetail(opts)
   }

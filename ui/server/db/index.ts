@@ -763,10 +763,39 @@ export function startRun({ db }: Store, source: string): number {
   return Number(db.query("INSERT INTO source_runs (source, started_at) VALUES (?, ?)").run(source, now()).lastInsertRowid);
 }
 
-export function finishRun({ db }: Store, id: number, run: RunOutcome): void {
+// LinkedIn's queue (linkedin.ts linkedinQueue): when the last request started and the gap drawn for the one after it;
+// null before the first.
+export function linkedinTurn({ db }: Store): { lastStart: number; gapMs: number } | null {
+  return db.query<{ lastStart: number; gapMs: number }, []>("SELECT last_start AS lastStart, gap_ms AS gapMs FROM linkedin_queue WHERE id = 1").get();
+}
+
+// Takes the next turn at `at`, if no one took it since `after` (the last start read, null before the first). False when
+// another process took it first.
+export function takeLinkedInTurn({ db }: Store, at: number, gapMs: number, after: number | null): boolean {
+  const took = after === null
+    ? db.query("INSERT OR IGNORE INTO linkedin_queue (id, last_start, gap_ms) VALUES (1, ?, ?)").run(at, gapMs)
+    : db.query("UPDATE linkedin_queue SET last_start = ?, gap_ms = ? WHERE id = 1 AND last_start = ?").run(at, gapMs, after);
+  return took.changes === 1;
+}
+
+export type LinkedInKind = "role" | "company" | "detail" | "suggest";
+export type LinkedInCount = { day: string; kind: LinkedInKind; sent: number; refused: number };
+
+export function countLinkedIn({ db }: Store, day: string, kind: LinkedInKind, what: "sent" | "refused"): void {
+  db.query(`INSERT INTO linkedin_requests (day, kind, ${what}) VALUES (?, ?, 1) ON CONFLICT (day, kind) DO UPDATE SET ${what} = ${what} + 1`).run(day, kind);
+}
+
+export function linkedinCounts({ db }: Store): LinkedInCount[] {
+  return db.query<LinkedInCount, []>("SELECT day, kind, sent, refused FROM linkedin_requests ORDER BY day, kind").all();
+}
+
+// Returns the run's end. `at` keeps an end already stored when the run's outcome is written again (a company's LinkedIn
+// jobs, which join its run after its careers read ended).
+export function finishRun({ db }: Store, id: number, run: RunOutcome, at = now()): string {
   const counts = run.outcome === "ok" ? [run.fetched, run.new, run.merged, run.hidden] : [null, null, null, null];
   db.query("UPDATE source_runs SET finished_at = ?, outcome = ?, error = ?, fetched = ?, new = ?, merged = ?, hidden = ?, how = ? WHERE id = ?")
-    .run(now(), run.outcome, run.outcome === "error" ? run.error : null, ...counts, run.how ? JSON.stringify(run.how) : null, id);
+    .run(at, run.outcome, run.outcome === "error" ? run.error : null, ...counts, run.how ? JSON.stringify(run.how) : null, id);
+  return at;
 }
 
 // A job as the Inbox lists it. `fresh` is a job its source's latest finished read found (or one still reading);

@@ -20,6 +20,8 @@ export interface SearchOpts {
   page: number
   limit?: number
   format: "json" | "table" | "plain"
+  /** false with --no-retry: a 429/5xx fails at once. */
+  retry?: boolean
 }
 
 function buildUrl(opts: SearchOpts): string {
@@ -57,7 +59,7 @@ function renderTable(cards: JobCard[]): string {
 
 export async function runSearch(opts: SearchOpts): Promise<number> {
   try {
-    const html = await htmlFetch(buildUrl(opts))
+    const html = await htmlFetch(buildUrl(opts), opts.retry === false ? 0 : undefined)
     let cards = stripInvisible(parseJobCards(html))
     if (opts.limit !== undefined && opts.limit >= 0) cards = cards.slice(0, opts.limit)
 

@@ -35,7 +35,7 @@ export type CompanyDeps = {
   skip?(program: Program): boolean;
   // The company's jobs on LinkedIn in the person's places, read on every check beside its careers page (or alone, with
   // none): source_choice.ts. Left out when LinkedIn is off or not installed, and then the careers page is the only
-  // source. It spaces its own requests from the check's others (linkedin.ts paced).
+  // source. Its requests wait their turn in LinkedIn's queue (linkedin.ts linkedinQueue).
   readLinkedIn?(company: string, window: Window): Promise<SourceResult>;
 };
 
@@ -98,7 +98,8 @@ const readerHow = (vendor: string): ReadHow => ({ reader: vendor, start: "plain"
 
 // A company with no careers page is followed on LinkedIn alone: no discovery, no careers read. Its jobs are its LinkedIn
 // jobs in the person's places, found by its LinkedIn page when that is stored, else by its name. Without LinkedIn (off
-// in Settings, or not installed) it is not read, and the run says so, so the Companies row can say what to do.
+// in Settings, or not installed) it is not read, and the run says so, so the Companies row can say what to do. It asks
+// no site of its own, so it waits in no lane: its time goes to waiting for LinkedIn's turns.
 export const LINKEDIN_ONLY_OFF = "has no careers page and is read on LinkedIn only; LinkedIn is off or not installed";
 
 const failed = (err: unknown): SourceResult => ({ kind: "error", message: err instanceof Error ? err.message : String(err) });
@@ -108,7 +109,6 @@ function linkedinOnlySource(company: Pick<Company, "name">, deps: CompanyDeps): 
   const how: ReadHow = { start: "plain", remembered: false, steps: [] };
   return {
     name,
-    lane: { kind: "light", host: null },
     async run(window) {
       if (!deps.readLinkedIn) return { kind: "error", message: `${company.name} ${LINKEDIN_ONLY_OFF}`, how };
       const result = await deps.readLinkedIn(company.name, window).catch(failed);
@@ -229,30 +229,9 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
     return { ...result, postings, ...(result.how && { how: { ...result.how, filled: report } }) };
   }
 
-  // Both sources are read on every check (source_choice.ts): the careers page and, when LinkedIn may be read for this
-  // company, its jobs there, side by side. The results are joined. A LinkedIn failure or block never hides what the careers
-  // page listed: it is said on the run (`how.linkedin.error`), and the row reports it. The other way round, a careers
-  // page that failed or listed nothing leaves the LinkedIn jobs, and the run says what the page said. `read` is the
-  // careers page's own count, so the company still shows as a page that gave nothing when it did.
-  // LinkedIn is asked as the careers page starts, so its turn in LinkedIn's pace comes while the page loads.
-  async function read(source: CompanySource, window: Window): Promise<SourceResult> {
-    const asked = deps.readLinkedIn && !company.linkedinOff ? deps.readLinkedIn(company.name, window).catch(failed) : null;
-    const careers = await readDoors(source, await readCareers(source, window), window);
-    if (!asked) return careers;
-    const how: ReadHow = careers.how ?? { start: "plain", remembered: false, steps: [] };
-    const linkedin = await asked;
-    const said = (found: number, error: string | null): ReadHow => ({ ...how, linkedin: { careers: careers.kind === "error" ? careers.message : null, found, error } });
-    if (linkedin.kind === "error") return { ...careers, how: said(0, linkedin.message) };
-    if (careers.kind === "error") {
-      // A page that failed, with nothing from LinkedIn either, is still the page's failure.
-      if (linkedin.postings.length === 0) return { ...careers, how: said(0, null) };
-      return { kind: "ok", postings: linkedin.postings, read: 0, warnings: linkedin.warnings, how: said(linkedin.postings.length, null) };
-    }
-    const postings = [...new Map([...careers.postings, ...linkedin.postings].map((p) => [p.url, p])).values()];
-    const warnings = [...(careers.warnings ?? []), ...(linkedin.warnings ?? [])];
-    return { kind: "ok", postings, read: careers.read ?? careers.postings.length, ...(warnings.length ? { warnings } : {}), how: said(linkedin.postings.length, null) };
-  }
-
+  // Both sources are read on every check (source_choice.ts): the careers page here, and, when LinkedIn may be read for
+  // this company, its jobs there as the source's `linkedin` part, which waits its turn in LinkedIn's queue without
+  // holding the careers page's lane or its time (refresh.ts joins the two).
   return {
     name,
     lane: laneOf(company.careersUrl, getCompanySource(store, company.name)),
@@ -263,8 +242,11 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
         await find(null);
         stored = getCompanySource(store, company.name)!;
       }
-      return read(stored, window);
+      return readDoors(stored, await readCareers(stored, window), window);
     },
+    ...(deps.readLinkedIn && !company.linkedinOff && {
+      linkedin: (window: Window) => deps.readLinkedIn!(company.name, window).catch(failed),
+    }),
     async rediscover() {
       if (discovered) return false;
       return find(getCompanySource(store, company.name));

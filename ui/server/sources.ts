@@ -134,7 +134,7 @@ export interface SourceOptions {
   followed: readonly Company[];
   gate?: Gate;
   timeoutS?: number;
-  // Spaces the LinkedIn requests of the check (linkedin.ts paced).
+  // LinkedIn's queue (linkedin.ts linkedinQueue).
   pace?: Pace;
 }
 
