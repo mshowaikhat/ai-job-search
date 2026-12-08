@@ -109,6 +109,12 @@ describe("what a row says of its last read", () => {
     expect(readNotes(read())).toEqual([{ key: "companies.read.counts", n: 12, vars: { kept: 0, aside: 12 } }]);
   });
 
+  test("a held page's row counts no job as for the person: its held line's waiting count is the row's one number", () => {
+    const held: Followed = { ...read(), page: { state: "held", host: "jobs.example.test", waiting: 3 } };
+    expect(readNotes(held)).toEqual([]);
+    expect(readNotes({ ...held, read: { ...held.read!, via: "reader" } })).toEqual([{ key: "companies.how.reader" }]);
+  });
+
   test("a careers page that says it lists no jobs is a calm row, not a problem, and says so in one sentence", () => {
     const empty = company("A", { state: "empty", checkedAt: AT });
     expect(rowState(empty, { refresh: null, tasks: [] })).toEqual({ kind: "ok", checkedAt: AT });
