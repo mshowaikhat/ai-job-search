@@ -7,6 +7,7 @@ import { emptyStatement, jobLinks, jobUrl, visibleText } from "../fetch/detect.t
 import type { DoorKind } from "../relevance.ts";
 import { normalize } from "../text.ts";
 import { matchPage, matchUrl, type Method } from "./ats.ts";
+import { postingPage } from "./posting.ts";
 
 // What a door is for. `jobs` is the company's own jobs, or a general "future opportunities" door; the others are the
 // kinds of entry programme a person answers yes or no to in setup.
@@ -188,19 +189,35 @@ export type Undecided = Interest & { program: Program; context: string };
 
 const mailbox = ({ address }: Address): Interest => ({ how: "mailbox", url: `mailto:${address}`, label: address });
 
+// One form, however its address is written: the same page in another language (/en/, /ar-sa/, ?lang=ar), with or without
+// its apply step (?apply=true), a tracking tag or a trailing slash. A mailbox is its address. Doors are kept and listed
+// once per form, so a form a site links in three languages is one task.
+const LOCALE_PART = /^(?:en|ar)(?:[-_][a-z]{2})?$/i;
+const NOISE_QUERY = /^(?:lang|locale|language|lng|hl|apply|ref|source|src|utm_\w+)$/i;
+export function formKey(url: string): string {
+  if (/^mailto:/i.test(url)) return url.toLowerCase();
+  if (!URL.canParse(url)) return url;
+  const u = new URL(url);
+  const path = u.pathname.split("/").filter((p) => p && !LOCALE_PART.test(p)).join("/");
+  const query = [...u.searchParams].filter(([k]) => !NOISE_QUERY.test(k)).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join("&");
+  return `${u.hostname.replace(/^www\./, "").toLowerCase()}/${path.toLowerCase()}${query ? `?${query}` : ""}`;
+}
+
 // What a page the search read offers to register interest: a form that takes a CV, or a profile form on a page that is
 // not a job list, and the mailboxes that count. A form on the host of the job list (`jobSite`) is part of the job site,
 // which following the company already puts in front of the person: stc's and Unilever's careers homes carry a talent
-// network sign-up. The address of a form is the page that holds it.
+// network sign-up. The address of a form is the page that holds it. One job's posting is no form: its apply form is for
+// that job. A sign-in with no other form is none either ("Post your CV" leading to an account's login).
 export function interestOn(html: string, pageUrl: string, jobSite: string | null = null): { doors: Interest[]; undecided: Undecided[] } {
-  const form = formOn(html);
+  const posting = postingPage(html, pageUrl);
+  const form = posting ? null : formOn(html);
   const apart = new URL(pageUrl).hostname !== jobSite;
   const list = isListPage(html, pageUrl);
   const { yes, open } = addressesOn(html);
   const doors = [...((form === "cv" || (form === "profile" && !list)) && apart ? [{ how: "form" as const, url: pageUrl, label: titleOf(html) || new URL(pageUrl).hostname }] : []), ...yes.map(mailbox)];
   const undecided: Undecided[] = open.map((a) => ({ ...mailbox(a), program: "jobs", context: a.sentence }));
   // A page whose title invites a profile and shows no form a reader can see: its form is drawn by script, or not at all.
-  if (!form && apart && !list && invites(titleOf(html))) undecided.push({ how: "form", url: pageUrl, label: titleOf(html), program: "jobs", context: titleOf(html) });
+  if (!form && apart && !list && !posting && !PASSWORD.test(html) && invites(titleOf(html))) undecided.push({ how: "form", url: pageUrl, label: titleOf(html), program: "jobs", context: titleOf(html) });
   return { doors, undecided };
 }
 
@@ -294,11 +311,11 @@ export async function findDoors({ pages, method, allowed, open, skip, budget = D
   const doors = new Map<string, Door>();
   const undecided = new Map<string, Undecided>();
   const add = (d: Door) => {
-    const key = `${d.url}|${d.how === "list" ? "list" : "task"}`;
+    const key = `${formKey(d.url)}|${d.how === "list" ? "list" : "task"}`;
     if (!doors.has(key)) doors.set(key, d);
   };
   const leave = (u: Undecided) => {
-    if (!undecided.has(u.url)) undecided.set(u.url, u);
+    if (!undecided.has(formKey(u.url))) undecided.set(formKey(u.url), u);
   };
   const read = new Set(pages.map((p) => p.finalUrl));
   const jobSite = method.kind === "none" ? null : new URL(method.url).hostname;
@@ -326,6 +343,8 @@ export async function findDoors({ pages, method, allowed, open, skip, budget = D
       add({ program: link.program, how: "list", url, label: link.label });
       continue;
     }
+    // One job's posting behind a link that invites a profile is no door: its apply form is for that job.
+    if (postingPage(page.html, url)) continue;
     const form = formOn(page.html);
     const { yes, open: maybe } = addressesOn(page.html);
     if ((form === "cv" && (linkInvites || new URL(url).hostname !== jobSite)) || (form === "profile" && linkInvites)) add({ program: link.program, how: "form", url, label: link.label });
@@ -337,12 +356,13 @@ export async function findDoors({ pages, method, allowed, open, skip, budget = D
     if (form && !counted && new URL(url).hostname !== jobSite) {
       leave({ how: "form", url, label: link.label, program: link.program, context: `${link.label} | ${new URL(link.url).pathname} | ${titleOf(page.html)} | ${formText(page.html)}` });
     }
-    if (form || yes.length) continue;
+    // A sign-in with no form to leave a profile in is an account's login, whatever the link said ("Post your CV").
+    if (form || yes.length || PASSWORD.test(page.html)) continue;
     if (invites(link.label)) add({ program: link.program, how: "form", url, label: link.label });
     else if (linkInvites) leave({ how: "form", url, label: link.label, program: link.program, context: `${link.label} | ${new URL(link.url).pathname} | ${titleOf(page.html)}` });
   }
   const found = [...doors.values()];
-  return { doors: found, undecided: [...undecided.values()].filter((u) => !found.some((d) => d.url === u.url)) };
+  return { doors: found, undecided: [...undecided.values()].filter((u) => !found.some((d) => formKey(d.url) === formKey(u.url))) };
 }
 
 // ---- Jobs from a door ----

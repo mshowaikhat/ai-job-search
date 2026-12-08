@@ -9,9 +9,11 @@ import { siteDoors } from "../server/discover/discover.ts";
 import { judgedDoors, type DoorVerdicts } from "../server/discover/judge.ts";
 
 // What this round measured on 47 sites: 17 of 20 wanted doors by the rules, 19 of 20 with an AI that judges the open
-// candidates as the labels do (Saudi Ceramics' TD@ sits behind a link no rule opens).
-const RULES_RECALL = 17 / 20;
-const AI_RECALL = 19 / 20;
+// candidates as the labels do (Saudi Ceramics' TD@ sits behind a link no rule opens). Two of the 20 are a "Post your CV"
+// that leads to an account's sign-in, which the owner decided (2026-12-08) is not a way to register interest: a person
+// with an account there finds it, and a task that opens a login reads as a form that is not there. Without them, 15 and 17.
+const RULES_RECALL = 15 / 20;
+const AI_RECALL = 17 / 20;
 
 const present = existsSync(CORPUS);
 const corpus = present ? loadCorpus() : [];

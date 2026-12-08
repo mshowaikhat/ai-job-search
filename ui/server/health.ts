@@ -4,7 +4,7 @@ import { companyMatcher, type Company } from "./companies.ts";
 import { getCareersPage, getCompanySource, heldBack, heldJobs, matchingJobs, sourceRuns, type CompanySource, type Hold, type SourceRun, type Store } from "./db/index.ts";
 import { blockOf, blockOfTrail, sourceName, type Block } from "./discover/company.ts";
 import { nameDoubt } from "./discover/discover.ts";
-import { isInterest, type Program } from "./discover/doors.ts";
+import { formKey, isInterest, type Program } from "./discover/doors.ts";
 import { howOf, type Via, type ViaWhy } from "./fetch/read.ts";
 import { chooseSource, type CareersState, type SourceChoice } from "./source_choice.ts";
 
@@ -174,10 +174,18 @@ export function pageMark(store: Store, name: string, careersUrl: string, source:
 export type InterestState = "todo" | "done" | "skipped";
 export type InterestTask = { url: string; how: "form" | "mailbox"; label: string; program: Program; state: InterestState };
 
-const interestTasks = (source: CompanySource | null, skipped: ReadonlySet<string>): InterestTask[] =>
-  (source?.doors ?? []).flatMap((d) => (d.how === "form" || d.how === "mailbox"
-    ? [{ url: d.url, how: d.how, label: d.label, program: d.program, state: d.doneAt !== null ? "done" as const : skipped.has(d.url) ? "skipped" as const : "todo" as const }]
-    : []));
+// One task per form (doors.ts formKey): a site's form found in two languages, or with and without its apply step, was
+// stored as two doors before doors were kept once per form. The first is the task; a mark on either counts.
+const interestTasks = (source: CompanySource | null, skipped: ReadonlySet<string>): InterestTask[] => {
+  const doors = (source?.doors ?? []).flatMap((d) => (d.how === "form" || d.how === "mailbox" ? [{ ...d, how: d.how }] : []));
+  const same = (url: string) => doors.filter((d) => formKey(d.url) === formKey(url));
+  return doors
+    .filter((d, i) => doors.findIndex((x) => formKey(x.url) === formKey(d.url)) === i)
+    .map((d) => ({
+      url: d.url, how: d.how, label: d.label, program: d.program,
+      state: same(d.url).some((x) => x.doneAt !== null) ? "done" as const : same(d.url).some((x) => skipped.has(x.url)) ? "skipped" as const : "todo" as const,
+    }));
+};
 
 export function followedViews(
   store: Store,
