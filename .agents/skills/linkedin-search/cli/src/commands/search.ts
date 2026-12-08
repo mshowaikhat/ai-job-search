@@ -14,6 +14,8 @@ import {
 
 export interface SearchOpts {
   query?: string
+  /** LinkedIn company ids, comma-separated (f_C): only those companies' jobs, with or without keywords. */
+  companyId?: string
   location: string
   jobage: number
   jobageMinutes?: number
@@ -28,6 +30,7 @@ export interface SearchOpts {
 function buildUrl(opts: SearchOpts): string {
   const params = new URLSearchParams()
   if (opts.query) params.set("keywords", opts.query)
+  if (opts.companyId) params.set("f_C", opts.companyId)
   if (opts.location) params.set("location", opts.location)
   const tpr = opts.jobageMinutes !== undefined ? minutesToTPR(opts.jobageMinutes) : jobageToTPR(opts.jobage)
   if (tpr) params.set("f_TPR", tpr)
