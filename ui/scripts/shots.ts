@@ -156,6 +156,7 @@ const REMOVED_JOB = "Head of Analytics";
 
 const PREFERENCES_STATES: Record<string, Def> = {
   preferences: { kind: "prefs", path: "/preferences", ready: PREFS },
+  "preferences-places": { kind: "prefs", path: "/preferences", ready: `${PREFS}&&document.querySelector('[data-row=places]')`, steps: () => [run(`document.querySelector('[data-row=places]').scrollIntoView({block:'center'})`), pause(250)] },
   "preferences-fewer": { kind: "prefs", ready: ROWS, steps: () => fewerLikeThis(LISTED_JOB) },
   "preferences-fewer-done": {
     kind: "prefs", fresh: true, ready: ROWS,
@@ -353,6 +354,7 @@ const COMPANIES: Record<string, Def> = {
   // Companies with no careers page, read on LinkedIn alone: with LinkedIn on, and with it off.
   "companies-linkedin-only": co({ kind: "companiesLinkedinOnly", ready: has("[data-company=\"Example Studio\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Example Studio"]').scrollIntoView({block:'center'})`), pause(250)] }),
   "companies-linkedin-off": co({ kind: "companiesLinkedinOff", ready: has("[data-company=\"Example Studio\"][data-state=problem]"), steps: () => [run(`document.querySelector('[data-company="Example Studio"]').scrollIntoView({block:'center'})`), pause(250)] }),
+  "companies-places": co({ kind: "companies", ready: has("[data-company=\"Riyadh Digital Payments\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Riyadh Digital Payments"]').scrollIntoView({block:'center'})`), pause(250)] }),
   "companies-robots-read": co({ kind: "companiesRobots", ready: has("[data-company=\"Sample Health\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Sample Health"]').scrollIntoView({block:'center'})`), pause(250)] }),
   "companies-looking": co({ kind: "companiesLooking", before: (base, lang) => post(base, "/api/refresh", { lang }), ready: has(".co-row[data-state=looking]") }),
   "companies-menu": co({ kind: "companies", ready: CO, steps: () => coMenu() }),

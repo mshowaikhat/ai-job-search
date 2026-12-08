@@ -510,16 +510,19 @@ export type ShotKind = (typeof SHOT_KINDS)[number];
 const WATCHING: FixtureOptions = {
   ...SCENARIO_FIXTURES.normal,
   linkedin: true,
+  found: { ...NORMAL_HISTORY.found, "Example Co": { kind: "reader", vendor: "workday", board: "example-co.wd3.myworkdayjobs.com/example/Careers", url: "https://example-co.wd3.myworkdayjobs.com/Careers" } },
   history: {
     ...NORMAL_HISTORY.history,
-    "Example Co": [4, { fetched: 6, how: { reader: "greenhouse", start: "plain", remembered: false, steps: [] } }],
+    // A job system asked for the user's places only.
+    "Example Co": [4, { fetched: 6, how: { reader: "workday", start: "plain", remembered: false, steps: [], places: "asked" } }],
     // A list that fills in with JavaScript, and says it holds more than the ten that were read.
     "مثال للتقنية": [10, {
       fetched: 10,
       how: { start: "plain", remembered: false, steps: [{ rung: "plain", code: "empty" }, { rung: "headless", code: "found" }], pages: 1, claimed: 25, capped: "partial" },
     }],
     "Sample Health": [5, 4],
-    "Riyadh Digital Payments": [7, 3],
+    // A careers page asked through its own place filter.
+    "Riyadh Digital Payments": [7, { fetched: 3, how: { start: "plain", remembered: true, steps: [{ rung: "plain", code: "found" }], pages: 1, claimed: 3, capped: null, places: "asked" } }],
   },
   suggestedHoursAgo: 3,
 };
@@ -750,7 +753,8 @@ const SCHEDULE = { cadence: "weekdays", time: "18:00", notify: true };
 function prefsShots(normal: FixtureOptions): Partial<Record<ShotKind, FixtureOptions>> {
   const wants: FixtureOptions = { ...normal, prefs: WANTS };
   return {
-    prefs: wants,
+    // One company was last read for the person's places only: the Places row says a change reaches it at its next look.
+    prefs: { ...wants, found: WATCHING.found, history: { ...normal.history, "Example Co": WATCHING.history!["Example Co"]! } },
     // Before any preference, rule or removed job: every choice on, nothing to list.
     prefsBare: { ...normal, skips: [], rules: [] },
     prefsLearned: { ...wants, skips: [...SKIPS, ...PRESALES_REMOVED], inbox: [...INBOX_NORMAL, ...PRESALES_LISTED, ...SAVED] },
