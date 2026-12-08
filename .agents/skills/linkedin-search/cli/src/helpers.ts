@@ -14,11 +14,16 @@ export function writeError(error: string, code: string): void {
 
 const UA = "Mozilla/5.0 (compatible; linkedin-search-cli/1.0)"
 
-/** Fetch HTML with exponential backoff on 429/5xx. Returns "" on a 404. */
-export async function htmlFetch(url: string): Promise<string> {
+/**
+ * Fetch HTML with exponential backoff on 429/5xx. Returns "" on a 404.
+ * `printSent` (`--print-sent`) prints `{"sent": <ms since the epoch>}` on stderr as each request is sent: a caller that
+ * spaces requests counts from when one left, not from when it started this process.
+ */
+export async function htmlFetch(url: string, printSent = false): Promise<string> {
   const maxRetries = 6
   let delay = 500
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (printSent) process.stderr.write(JSON.stringify({ sent: Date.now() }) + "\n")
     const response = await fetch(url, {
       headers: {
         "User-Agent": UA,
@@ -376,6 +381,14 @@ function workModeOf(text: string | null): JobDetail["workMode"] {
   if (/\bremote\b/.test(t)) return "remote"
   if (/\bon[\s-]?site\b/.test(t)) return "onsite"
   return null
+}
+
+/**
+ * True for LinkedIn's sign-in page (its "authwall"), which it may send with a 200 in place of search results. An empty
+ * answer, which is how the search says it has no more results, is not one.
+ */
+export function isSignInPage(html: string): boolean {
+  return /authwall|\bsign[ -]?in\b|\blog[ -]?in\b/i.test(html)
 }
 
 /** Convert a job-age in days to LinkedIn's f_TPR seconds value. */

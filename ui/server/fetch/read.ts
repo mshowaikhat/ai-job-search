@@ -3,7 +3,7 @@
 // opens it in the headless browser. Every rung's outcome is recorded as a reason, so the source run
 // can say what was tried and why it climbed. The rung that worked is handed back, for the caller to remember: the
 // next read of the same company starts there.
-import { allowedDespiteRobots, attempt, robotsOnce, RUNG_ORDER, type Outcome, type RobotsOverride, type Rung, type Runner } from "./ladder.ts";
+import { allowedDespiteRobots, attempt, robotsOnce, RUNG_ORDER, unconfirmedError, type Outcome, type RobotsOverride, type Rung, type Runner } from "./ladder.ts";
 
 // What happened on one rung.
 //   found       the page held what the reader came for.
@@ -36,6 +36,9 @@ export type ReadHow = {
   // What the job pages added to the list (fill.ts): pages opened, postings that gained their text, postings that
   // gained a place, and worth-a-look postings left for later.
   filled?: { tried: number; text: number; place: number; skipped: number };
+  // Set when the list was asked for the user's places only (a job system's filter): every job on it is in one of them,
+  // and the jobs of other places were never read, so a change of places reaches it at its next look.
+  places?: "asked";
   // Set when the page lists no jobs and says so ("Sorry, no posted jobs yet"): an empty list right now, not a page whose
   // list was not found.
   empty?: true;
@@ -58,6 +61,8 @@ export type ReadOptions = {
   start?: Rung | null;
   // Whether a loaded page holds what the reader came for.
   worth: (page: { html: string; finalUrl: string }) => boolean;
+  // Whether a rung's failure is an answer that ends the climb (a job page's 404), when the reader has one.
+  settles?: (out: Outcome) => boolean;
 };
 
 export type PageRead = {
@@ -120,7 +125,13 @@ export async function readPage(url: string, opts: ReadOptions): Promise<PageRead
       how.steps.push({ rung, code: "robots", detail: out.reason });
       return { outcome: out, found: null, how };
     }
+    // Not a refusal and not an empty page: the browser rung did not open, so the climb says so rather than read as "no jobs".
+    if (out.kind === "robots_unconfirmed") {
+      how.steps.push({ rung, code: "failed", detail: unconfirmedError(out.reason) });
+      return { outcome: out, found: null, how };
+    }
     how.steps.push({ rung, code: out.kind === "blocked" ? "blocked" : "failed", detail: out.kind === "blocked" ? `${out.reason}${out.status ? ` ${out.status}` : ""}` : out.message });
+    if (opts.settles?.(out)) return { outcome: out, found: null, how };
   }
   if (opts.maxRung !== "visible") how.steps.push({ rung: "visible", code: "not_allowed" });
   return { outcome: loaded ?? last!, found: null, how };

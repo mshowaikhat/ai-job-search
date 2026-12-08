@@ -8,6 +8,8 @@
 //   sole_city:  the posting's text names exactly one known city and no other, so that city is where it is. Weakest, and
 //               used only when nothing above answered.
 import { cityLabel, inSaudiArabia, places, postedDay } from "../text.ts";
+import { emptyStatement, jobLinks } from "./detect.ts";
+import { claimedTotal } from "./list.ts";
 
 export type PlaceFrom = "structured" | "labelled" | "sole_city";
 
@@ -94,12 +96,56 @@ const POSTED = /^(?:date posted|(?:re)?posted(?: on| date)?|published(?: on)?|ت
 
 const namesAPlace = (text: string) => inSaudiArabia(text) || places(text).has("remote");
 
+// A country or city the page labels as such, colon or not ("Country Kenya", "المدينة: جدة"): the label says the value is
+// a place, wherever it is. The value is a few words of letters, so a select box of every country is not one.
+const COUNTRY = /^(?:country|الدولة|البلد)\s*[:：]?\s*(\p{L}[\p{L} .'-]{1,38})$/iu;
+const CITY = /^(?:city|المدينة)\s*[:：]?\s*(\p{L}[\p{L} .'-]{1,38})$/iu;
+
 function labelledPlace(rows: readonly string[]): string | null {
   for (const row of rows) {
     const value = row.match(LABEL)?.[1]?.trim();
     if (value && namesAPlace(value)) return value;
   }
-  return null;
+  // A place outside the user's country is kept as that place, so the place filter fails it rather than taking the job
+  // for one that does not say where it is.
+  const country = rows.map((r) => r.match(COUNTRY)?.[1]?.trim()).find(Boolean);
+  if (!country) return null;
+  const city = rows.map((r) => r.match(CITY)?.[1]?.trim()).find(Boolean);
+  return city ? `${city}, ${country}` : country;
+}
+
+// Why a job's own page is not a posting, or null when nothing says so. Evidence only: the page says it lists no jobs
+// (a category or search page reached from a list), or it states a total of jobs and links to several (a list). A page
+// with the site's own JobPosting data is a posting whatever else it shows, and a posting's "similar jobs" carry no total.
+export function notAPosting(html: string, finalUrl: string): string | null {
+  if (jobPostings(html).length) return null;
+  const empty = emptyStatement(html);
+  if (empty) return `the page says it lists no jobs: "${empty}"`;
+  const total = claimedTotal(html);
+  const listed = [...jobLinks(html, finalUrl)].filter((u) => u !== finalUrl).length;
+  return total !== null && listed >= 2 ? `a job list of ${total} jobs` : null;
+}
+
+const CLOSED: readonly RegExp[] = [
+  /\bno longer (?:accepting|taking|receiving) (?:applications|applicants|candidates)\b/i,
+  /\b(?:this|the) (?:job|position|posting|vacancy|role|opening|requisition)(?: posting)? (?:is|has been) (?:no longer (?:available|active|open)|closed|filled|expired|removed)\b/i,
+  /\b(?:position|vacancy|role|job) (?:has been|is) filled\b/i,
+  /\bapplications? (?:for this (?:job|position|role) )?(?:is|are|has|have) (?:now |been )?closed\b/i,
+  /\b(?:job|posting|vacancy)(?: posting)? has expired\b/i,
+  /لم\s+(?:يعد|تعد)\s+(?:هذا\s+|هذه\s+)?(?:الإعلان|الاعلان|الوظيفة|التقديم)?\s*(?:متاح|متاحا|متاحاً|متاحة|مفتوح|مفتوحا|مفتوحاً|مفتوحة)/,
+  /(?:انتهى|انتهت|أغلق|اغلق|أُغلق|تم\s+إغلاق|تم\s+اغلاق)\s+(?:باب\s+)?(?:التقديم|التسجيل)/,
+  /(?:الوظيفة|الإعلان|الاعلان)\s+(?:مغلقة|مغلق|منتهية|منتهي)/,
+  /تم\s+شغل\s+(?:الوظيفة|الشاغر)/,
+  /لم\s+نعد\s+نقبل\s+(?:الطلبات|طلبات)/,
+];
+const MAX_NOTICE_LINE = 160;
+
+// The line of a posting, as HTML or as text, that says it has closed ("No longer accepting applications", "انتهى
+// التقديم على هذه الوظيفة"), or null when none does. A line must be short, so a sentence in a long paragraph about how
+// hiring works does not count. A closing date still to come is no notice.
+export function closedNotice(page: string): string | null {
+  const rows = /<[a-z][^>]*>/i.test(page) ? lines(page) : page.split("\n").map((l) => l.replace(/\s+/g, " ").trim());
+  return rows.find((l) => l.length > 0 && l.length <= MAX_NOTICE_LINE && CLOSED.some((re) => re.test(l))) ?? null;
 }
 
 // The one city the text names, when it names exactly one and no region: null when it names none or several, because

@@ -70,13 +70,29 @@ CREATE TABLE IF NOT EXISTS job_relevance (
   why_term TEXT
 );
 
+-- Whether a title is the user's kind of role, said by the AI (titles/judge.ts) or by the user ("Bring back" on a title
+-- the AI set aside). title_norm is the title normalized (text.ts); settings_hash covers the settings the AI was given
+-- (titles/judge.ts settingsHash). An 'ai' verdict counts only under the settings it was given; an 'owner' verdict counts
+-- under any settings and the AI never replaces it. No company and no reason is stored.
+CREATE TABLE IF NOT EXISTS title_verdicts (
+  title_norm TEXT NOT NULL,
+  settings_hash TEXT NOT NULL,
+  verdict TEXT NOT NULL CHECK (verdict IN ('keep', 'drop')),
+  origin TEXT NOT NULL CHECK (origin IN ('ai', 'owner')),
+  at TEXT NOT NULL,
+  PRIMARY KEY (title_norm, settings_hash)
+);
+
 -- The preferences filter_results and job_relevance were computed from, as a hash: a different hash recomputes both.
 CREATE TABLE IF NOT EXISTS derived_state (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   prefs_hash TEXT NOT NULL,
   -- The user's answer to "are you a current student" in those preferences: 1 yes, 0 no, NULL not said. A posting text
   -- fetched later is judged by it (saveText).
-  student INTEGER CHECK (student IN (0, 1))
+  student INTEGER CHECK (student IN (0, 1)),
+  -- The most years of experience a posting may ask for in those preferences, or NULL for no limit. A score that
+  -- arrives later is grouped by it (inboxEntry).
+  max_years INTEGER CHECK (max_years >= 0)
 );
 
 -- The last attempt to fetch a job's posting text, for a job whose source listed none. A job with no row and no text
@@ -214,8 +230,33 @@ CREATE TABLE IF NOT EXISTS company_sources (
   read_rung TEXT CHECK (read_rung IN ('plain', 'headless', 'visible')),
   -- The AI's yes or no for each door the rules left open, by the door's url (discover/judge.ts), asked once at follow time.
   door_verdicts TEXT CHECK (door_verdicts IS NULL OR json_valid(door_verdicts)),
+  -- The list's own place filter for the person's places (fetch/place_filter.ts): {"for": the places it was looked for,
+  -- "found": {"url", "place"} of the filtered list, null when the page offers none that holds}. Looked for again when
+  -- the places change.
+  place_filter TEXT CHECK (place_filter IS NULL OR json_valid(place_filter)),
   CHECK ((kind = 'reader') = (board IS NOT NULL AND vendor IS NOT NULL)),
   CHECK ((kind = 'none') = (url IS NULL))
+);
+
+-- The careers page the careers finder judged for a followed company (discover/careers.ts): its careers link, remembered
+-- until the user changes the link or the page stops working. state: confirmed (tied to the company's own site, with a
+-- job list the script confirmed); unsure (tied, the list not confirmed: its jobs are shown and the row carries a quiet
+-- mark); held (nothing ties it to the company, a possible namesake: its jobs wait out of the Inbox until the user
+-- confirms the page or changes it). origin: ai for the finder's verdict; owner for a link the user gave or a page they
+-- confirmed, which no later verdict replaces and which is never held. by: who decided (script, ai, no_ai when the script
+-- judged a page today's discovery found because no AI was chosen or its call failed, owner). tie and confirm say how
+-- the page is tied and its list confirmed, NULL when it is not; why holds the check's reasons.
+CREATE TABLE IF NOT EXISTS careers_pages (
+  company_id INTEGER PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
+  url TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('confirmed', 'unsure', 'held')),
+  origin TEXT NOT NULL CHECK (origin IN ('ai', 'owner')),
+  by TEXT NOT NULL CHECK (by IN ('script', 'ai', 'no_ai', 'owner')),
+  tie TEXT,
+  confirm TEXT,
+  why TEXT NOT NULL CHECK (json_valid(why)),
+  judged_at TEXT NOT NULL,
+  CHECK (origin = 'ai' OR state <> 'held')
 );
 
 -- The doors of a company's careers site, as careers discovery last found them (ui/server/discover/doors.ts): a list of
@@ -271,10 +312,11 @@ CREATE TABLE IF NOT EXISTS duplicate_pairs (
   CHECK ((answer IS NULL) = (answered_at IS NULL))
 );
 
--- One AI call, recorded before the AI starts so no call is silent: a scoring batch, a posting's translation, or
--- "Suggest rules" (purpose). Every call's tokens and cost are here, so the spend is in one place.
--- outcome is NULL while the run is going, or when the process died mid-run. jobs is the jobs sent (the removals read,
--- for "Suggest rules"); scored is the jobs scored, and NULL for the other purposes. lang is the language asked for.
+-- One AI call, recorded before the AI starts so no call is silent: a scoring batch, a posting's translation,
+-- "Suggest rules", a batch of titles judged, one step of the careers finder, or a description read (purpose). Every call's tokens and cost are here, so the spend is in one
+-- place. outcome is NULL while the run is going, or when the process died mid-run. jobs is the jobs sent (the removals
+-- read, for "Suggest rules"; the titles, for titles); scored is the jobs scored, and NULL for the other purposes. lang
+-- is the language asked for.
 CREATE TABLE IF NOT EXISTS score_runs (
   id INTEGER PRIMARY KEY,
   runtime TEXT NOT NULL CHECK (runtime IN ('claude', 'opencode')),
@@ -294,7 +336,7 @@ CREATE TABLE IF NOT EXISTS score_runs (
   tokens_in INTEGER,
   tokens_out INTEGER,
   -- The columns below are added to an older file by db/index.ts (ADD_COLUMNS); keep the two lists alike.
-  purpose TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose')),
+  purpose TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose', 'titles', 'careers', 'describe')),
   CHECK ((outcome IS NULL) = (finished_at IS NULL)),
   CHECK ((outcome IS 'error') = (error IS NOT NULL))
 );
@@ -302,7 +344,10 @@ CREATE TABLE IF NOT EXISTS score_runs (
 -- A job's latest AI score. score holds the same number as ai_score (band is generated from it). The summary is
 -- jobs.summary, written in summary_lang. reasons and gaps are JSON lists of plain text. reasons_ar and gaps_ar hold them
 -- in Arabic when the scorer gave both languages, and reasons and gaps are then English; when they are null, reasons and
--- gaps are in summary_lang (a score from before both were asked for) or English (/rank's).
+-- gaps are in summary_lang (a score from before both were asked for) or English (/rank's). years_read is 1 once the AI
+-- was asked the fewest years of experience the posting asks for: years_asked is then that number, or NULL when the
+-- posting does not say. A score from before that, or taken from /rank, has years_read 0. A file from before these two
+-- columns is rebuilt by db/index.ts (addScoreYears), since the check that ties them cannot be added in place.
 CREATE TABLE IF NOT EXISTS job_scores (
   job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
   run_id INTEGER NOT NULL REFERENCES score_runs(id),
@@ -315,7 +360,10 @@ CREATE TABLE IF NOT EXISTS job_scores (
   gaps_ar TEXT CHECK (json_valid(gaps_ar)),
   guard TEXT NOT NULL,
   summary_lang TEXT NOT NULL CHECK (summary_lang IN ('en', 'ar')),
-  scored_at TEXT NOT NULL
+  scored_at TEXT NOT NULL,
+  years_asked INTEGER CHECK (years_asked BETWEEN 0 AND 60),
+  years_read INTEGER NOT NULL DEFAULT 0 CHECK (years_read IN (0, 1)),
+  CHECK (years_read = 1 OR years_asked IS NULL)
 );
 
 -- A job's scoring tries that gave no score (ui/server/scoring/score.ts). attempts counts them; at the limit, or on a
@@ -354,6 +402,47 @@ CREATE TABLE IF NOT EXISTS held_back (
   source TEXT PRIMARY KEY,
   why TEXT NOT NULL CHECK (why IN ('failing', 'later')),
   at TEXT NOT NULL
+);
+
+-- LinkedIn's requests, counted by the day (local) they started and by kind: a role search page, a followed company's
+-- search page, a posting's text, a page of the suggestions run. `sent` counts each try, the CLI's retries included, and
+-- `refused` each one LinkedIn turned away: every try the CLI retried, which it does only after a 429 or a 5xx, and a
+-- request still refused after its retries (linkedin.ts linkedinQueue).
+CREATE TABLE IF NOT EXISTS linkedin_requests (
+  day TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('role', 'company', 'detail', 'suggest')),
+  sent INTEGER NOT NULL DEFAULT 0,
+  refused INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, kind)
+);
+
+-- The one queue every LinkedIn request of the computer waits in, the app's and `bun run refresh`'s alike: when the last
+-- request started (ms since the epoch), the gap before the one after it, and whether it is still under way. While it
+-- is, its start is its turn; once it ends it is the moment the request left the computer, as its CLI said.
+CREATE TABLE IF NOT EXISTS linkedin_queue (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  last_start INTEGER NOT NULL,
+  gap_ms INTEGER NOT NULL,
+  sending INTEGER NOT NULL DEFAULT 0 CHECK (sending IN (0, 1))
+);
+
+-- When each LinkedIn search (linkedin.ts searchKey: kind, keywords and place) last ran without a refusal or an error,
+-- written once its jobs are stored, by a check or a company's Look now, never by the suggestions run. Its next run
+-- looks back from there (refresh.ts searchHours).
+CREATE TABLE IF NOT EXISTS linkedin_searches (
+  key TEXT PRIMARY KEY,
+  last_ok TEXT NOT NULL
+);
+
+-- A LinkedIn company page's own id (urn:li:organization:<id>), the one a search by company takes (f_C), by the page's
+-- slug (companies.ts linkedinCompanySlug): read from the page once (linkedin-search `company`) and kept. `id` is null
+-- when the last read found none, and `error` says why when that read failed; `looked_at` is when it was read.
+CREATE TABLE IF NOT EXISTS linkedin_company_ids (
+  slug TEXT PRIMARY KEY,
+  id TEXT CHECK (id IS NULL OR id NOT GLOB '*[^0-9]*'),
+  looked_at TEXT NOT NULL,
+  error TEXT,
+  CHECK (id IS NULL OR error IS NULL)
 );
 
 PRAGMA user_version = 1;

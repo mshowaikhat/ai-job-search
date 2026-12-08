@@ -36,8 +36,10 @@ export async function collectSite(site: Site, rungs: Rung[], runner: Runner, pro
 }
 
 export function diffSite(site: Site, results: RungLinks[]): SiteDiff {
-  const compared = results.filter((r) => r.outcome.kind !== "robots_disallowed");
-  const excluded = results.filter((r) => r.outcome.kind === "robots_disallowed");
+  // A rung robots.txt kept out, by a Disallow or by not being loadable, read nothing to compare.
+  const kept = (r: RungLinks) => r.outcome.kind === "robots_disallowed" || r.outcome.kind === "robots_unconfirmed";
+  const compared = results.filter((r) => !kept(r));
+  const excluded = results.filter(kept);
   const union = new Set(compared.flatMap((r) => [...r.links]));
   const inAll = [...union].filter((l) => compared.every((r) => r.links.has(l))).length;
   const rungs = compared.map(({ rung, outcome, links }) => ({
@@ -57,7 +59,7 @@ const SAMPLE = 5;
 
 function cell(d: SiteDiff, rung: Rung): string {
   const r = d.rungs.find((x) => x.rung === rung);
-  if (!r) return d.excluded.some((x) => x.rung === rung) ? "robots_disallowed" : "not measured";
+  if (!r) return d.excluded.find((x) => x.rung === rung)?.outcome.kind ?? "not measured";
   const label = r.outcome.kind === "ok" ? String(r.size) : `${outcomeLabel(r.outcome)}, 0`;
   return `${label} (+${r.only.length} only, -${r.missing})`;
 }

@@ -14,7 +14,10 @@ import { nameFromLink, type Method } from "../server/discover/ats.ts";
 import type { Discovery } from "../server/discover/discover.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
 import type { Outcome } from "../server/fetch/ladder.ts";
-import { finishScoreRun, getCompanySource, getJob, open, saveScores, scoringQueue, setFilterResult, startScoreRun, unscoredJobs, upsertJob } from "../server/db/index.ts";
+import type { Web } from "../server/discover/careers_check.ts";
+import { digestHtml } from "../server/discover/careers_digest.ts";
+import type { CareersDeps } from "../server/discover/careers_follow.ts";
+import { finishScoreRun, getCareersPage, getCompanySource, getJob, open, saveScores, scoringQueue, setFilterResult, startScoreRun, unscoredJobs, upsertJob } from "../server/db/index.ts";
 import { tallyOf } from "../server/scoring/score.ts";
 import type { Source } from "../server/refresh.ts";
 import type { SourceChoice } from "../server/source_choice.ts";
@@ -165,7 +168,7 @@ test("adding a company by name follows the board discovery found, once", async (
   const { ws, app } = setup();
   const first = await runTask(app, { kind: "follow", query: " Sample Bank " });
   expect(first.task?.subject).toBe("Sample Bank");
-  expect(resultOf(first.task, "follow").result).toEqual({ kind: "followed", name: "Sample Bank", careersUrl: "https://job-boards.greenhouse.io/sample-bank", added: true, found: "reader", doubt: null });
+  expect(resultOf(first.task, "follow").result).toEqual({ kind: "followed", name: "Sample Bank", careersUrl: "https://job-boards.greenhouse.io/sample-bank", added: true, found: "reader", page: null });
   const file = JSON.parse(readFileSync(ws.companies, "utf8"));
   expect(file).toEqual([FIXTURE_COMPANY, { name: "Sample Bank", careers_url: "https://job-boards.greenhouse.io/sample-bank" }]);
   const store = open(ws.db, ws.repo);
@@ -217,7 +220,7 @@ test("a careers link sent with a name is followed under that name", async () => 
   expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toEqual([{ name: "Sample Bank", careers_url: "https://careers.sample.sa/jobs" }]);
 });
 
-test("a site found by name that may be another company's is followed as a doubt, until the person keeps the link", async () => {
+test("a site discovery doubted by its name, with no finder verdict, is marked unsure until the person keeps the link", async () => {
   const { ws } = setup({ followed: [] });
   const url = "https://www.acmesamples.com/jobs/";
   const api = createApi(ws, {
@@ -229,12 +232,72 @@ test("a site found by name that may be another company's is followed as a doubt,
   cleanups.push(() => api.close());
   const app = createApp({ api: api.routes });
   const { task } = await runTask(app, { kind: "follow", query: "Acme Sample" });
-  expect(resultOf(task, "follow").result).toMatchObject({ name: "Acme Sample", added: true, doubt: ["Open roles", "acmesamples.com"] });
-  const listed = async () => ((await (await app.request("/api/companies")).json()) as { name: string; doubt: string[] | null }[])[0]!.doubt;
-  expect(await listed()).toEqual(["Open roles", "acmesamples.com"]);
+  expect(resultOf(task, "follow").result).toMatchObject({ name: "Acme Sample", added: true, page: null });
+  const listed = async () => ((await (await app.request("/api/companies")).json()) as Followed[])[0]!.page;
+  expect(await listed()).toEqual({ state: "unsure", host: "acmesamples.com", waiting: 0 });
   // "It's the right page" reads the same link again as one the person gave.
   await runTask(app, { kind: "relink", name: "Acme Sample", careersUrl: url });
   expect(await listed()).toBeNull();
+});
+
+// The finder's web for the tests below: a search that finds nothing, and every page a plain one that names no company.
+const quietWeb = (): Web => ({
+  search: async () => ({ kind: "none" }),
+  page: async (url) => ({ url, status: "200", rung: "plain", reader: null, ...digestHtml("<title>Open roles</title><p>Roles</p>", url) }),
+  reader: async () => null,
+  vendorTotal: async () => null,
+  render: async (url) => ({ url, final: url, status: "200", links: [], buttons: [], network: [] }),
+  json: async () => null,
+});
+const finder: CareersDeps = { web: quietWeb, runner: () => async () => { throw new Error("no model in tests"); }, installed: () => true };
+
+test("a page nothing ties to the company is followed held, until the person uses it; their own link is never held", async () => {
+  const { ws } = setup({ followed: [] });
+  const url = "https://www.acmesamples.com/jobs/";
+  const api = createApi(ws, { ...fakeDeps(), careers: finder, discover: async () => ({ method: { kind: "list", url, vendor: null }, trail: [{ url, depth: 0, result: "ok" }] }) });
+  cleanups.push(() => api.close());
+  const app = createApp({ api: api.routes });
+  const { task } = await runTask(app, { kind: "follow", query: "Acme Sample" });
+  expect(resultOf(task, "follow").result).toMatchObject({ added: true, careersUrl: url, page: { state: "held", host: "acmesamples.com" } });
+  const listed = async (i = 0) => ((await (await app.request("/api/companies")).json()) as Followed[])[i]!.page;
+  expect(await listed()).toEqual({ state: "held", host: "acmesamples.com", waiting: 0 });
+  // "Use this page" sends the same link back: the page becomes the person's word, with nothing read again.
+  await runTask(app, { kind: "relink", name: "Acme Sample", careersUrl: url });
+  expect(await listed()).toBeNull();
+  const link = await runTask(app, { kind: "follow", query: "https://careers.othersample.sa/jobs" });
+  expect(resultOf(link.task, "follow").result).toMatchObject({ added: true, page: null });
+  const store = open(ws.db, ws.repo);
+  cleanups.push(() => store.db.close());
+  expect(getCareersPage(store, "Acme Sample")).toMatchObject({ origin: "owner", state: "unsure" });
+  expect(getCareersPage(store, (resultOf(link.task, "follow").result as { name: string }).name)).toMatchObject({ origin: "owner" });
+});
+
+test("finding a careers page again keeps the link the company has unless the finder confirms another", async () => {
+  const { ws } = setup({ followed: [] });
+  const other = "https://jobs.elsewhere-sample.com/openings";
+  const api = createApi(ws, { ...fakeDeps(), careers: finder, discover: async (start) => ({ method: { kind: "list", url: "url" in start ? start.url : other, vendor: null }, trail: [] }) });
+  cleanups.push(() => api.close());
+  const app = createApp({ api: api.routes });
+  const link = "https://careers.acmesample.sa/jobs";
+  await runTask(app, { kind: "follow", query: link, name: "Acme Sample" });
+  const { task } = await runTask(app, { kind: "relink", name: "Acme Sample", careersUrl: link, find: true });
+  expect(resultOf(task, "relink").result).toMatchObject({ careersUrl: link, page: null });
+  const store = open(ws.db, ws.repo);
+  cleanups.push(() => store.db.close());
+  expect(getCareersPage(store, "Acme Sample")).toMatchObject({ url: link, origin: "owner" });
+});
+
+test("a web search turned away refuses the follow as that, not as nothing found", async () => {
+  const { ws } = setup({ followed: [] });
+  const api = createApi(ws, {
+    ...fakeDeps(),
+    careers: { ...finder, web: () => ({ ...quietWeb(), search: async () => ({ kind: "refused", why: "http 403" }) }) },
+    discover: async () => ({ method: { kind: "none" }, trail: [] }),
+  });
+  cleanups.push(() => api.close());
+  const { refused, task } = await runTask(createApp({ api: api.routes }), { kind: "follow", query: "Acme Sample" });
+  expect(refused).toBeNull();
+  expect(task?.finished).toMatchObject({ ok: false, code: "search_refused" });
 });
 
 test("a name discovery cannot place ends the task as not found, and nothing is written", async () => {
@@ -314,7 +377,7 @@ test("a company is followed on LinkedIn alone by name, with no careers discovery
 
   const first = await runTask(app, { kind: "follow", query: " Barq ", linkedinOnly: true });
   expect(first.task?.subject).toBe("Barq");
-  expect(resultOf(first.task, "follow").result).toEqual({ kind: "followed", name: "Barq", careersUrl: null, added: true, found: "none", doubt: null });
+  expect(resultOf(first.task, "follow").result).toEqual({ kind: "followed", name: "Barq", careersUrl: null, added: true, found: "none", page: null });
   expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toEqual([FIXTURE_COMPANY, { name: "Barq", linkedin_only: true }]);
 
   const list = (await (await app.request("/api/companies")).json()) as Followed[];
@@ -918,6 +981,42 @@ test("while a refresh runs, the last check is still the one that ended before it
   expect(Date.now() - Date.parse(after.lastRun!.at)).toBeLessThan(60_000);
 });
 
+// Seen on the owner's machine: Look now on a second company joined the first one's look and showed nothing.
+test("Look now on several companies reads each of them at once in the look under way", async () => {
+  const gates = new Map<string, () => void>();
+  const started: string[] = [];
+  const held = (name: string): Source => ({
+    name: `company:${name}`,
+    run: async () => {
+      started.push(name);
+      await new Promise<void>((r) => gates.set(name, r));
+      return { kind: "ok", postings: [] };
+    },
+  });
+  const followed = [
+    { name: "Example Co", careers_url: "https://jobs.example.com/careers" }, { name: "Sample Health", careers_url: "https://careers.sample-health.sa/" },
+    { name: "Bank AlJazira", careers_url: "https://careers.example-bank.sa/" },
+  ];
+  const { app, post } = setup({ followed }, () => [held("Example Co"), held("Sample Health"), held("Bank AlJazira")]);
+  const first = (await post<RefreshRun>("/refresh", { company: "Example Co" })).body;
+  const second = (await post<RefreshRun>("/refresh", { company: "Sample Health" })).body;
+  const third = (await post<RefreshRun>("/refresh", { company: "Bank AlJazira" })).body;
+  // One look, with every company pressed in it, each said to be read.
+  expect(second.id).toBe(first.id);
+  expect(third.sources.map((s) => s.source)).toEqual(["company:Example Co", "company:Sample Health", "company:Bank AlJazira"]);
+  // Pressed again, a company already in the look is not read twice.
+  expect((await post<RefreshRun>("/refresh", { company: "Sample Health" })).body.sources).toHaveLength(3);
+  await Bun.sleep(20);
+  // They are read side by side, not one after another.
+  expect(started.sort()).toEqual(["Bank AlJazira", "Example Co", "Sample Health"]);
+  const end = await events(app, (e) => e.type === "refresh" && e.run.finished !== null, () => {
+    for (const open of gates.values()) open();
+  });
+  const done = end.findLast((e) => e.type === "refresh");
+  expect(done?.type === "refresh" && done.run.sources.map((s) => s.state)).toEqual(["done", "done", "done"]);
+  expect(done?.type === "refresh" && done.run.finished).toMatchObject({ ok: true });
+});
+
 test("after a check whose every read failed, okAt is still the check before it", async () => {
   const fails: Source = { name: "company:Example Co", run: async () => ({ kind: "error", message: "timed out after 120s" }) };
   const { app, json, post } = setup({ ranHoursAgo: 2 }, () => [fails]);
@@ -936,7 +1035,8 @@ test("a failed read is listed with its source and what it said, and a later read
   const { app, json, post } = setup({ ranHoursAgo: 2, followed }, () => [flaky, fine]);
   await events(app, (e) => e.type === "refresh" && e.run.finished !== null, () => post("/refresh"));
   const first = (await json<Status>("/status")).body;
-  expect(first.lastRun!.ok).toBe(false);
+  // One company of two failing is that company's problem, said on its row: the look as a whole worked.
+  expect(first.lastRun!.ok).toBe(true);
   expect(first.failures).toMatchObject([{ kind: "source", source: "company:Bank AlJazira", error: "no job list found after 1 page" }]);
   down = false;
   await events(app, (e) => e.type === "refresh" && e.run.finished !== null && e.run.id > 1, () => post("/refresh"));
@@ -954,12 +1054,37 @@ test("a failed read of a company the person no longer follows is neither listed 
   const { app, json, post } = setup({ ranHoursAgo: 2, followed }, () => [flaky, fine]);
   await events(app, (e) => e.type === "refresh" && e.run.finished !== null, () => post("/refresh"));
   const before = (await json<Status>("/status")).body;
-  expect(before.lastRun!.ok).toBe(false);
   expect(before.failures).toHaveLength(1);
   await json("/companies/Bank%20AlJazira", { method: "DELETE" });
   const after = (await json<Status>("/status")).body;
   expect(after.failures).toEqual([]);
   expect(after.lastRun!.ok).toBe(true);
+});
+
+// Seen on the owner's machine: the bar stayed red for days because three of 45 companies failed, and its "8 minutes ago"
+// was the newest read of any source, not the failure.
+test("the last look failed only when a board failed or every company did, and then its time is the failure's", async () => {
+  let board = true;
+  const slow = () => new Promise<void>((r) => setTimeout(r, 30));
+  const portal: Source = { name: "linkedin-search", run: async () => (board ? { kind: "ok", postings: [] } : { kind: "error", message: "HTTP 429" }) };
+  const a: Source = { name: "company:Example Co", run: async () => ({ kind: "ok", postings: [] }) };
+  const b: Source = { name: "company:Bank AlJazira", run: async () => ({ kind: "error", message: "no job list found after 1 page" }) };
+  // The board's failure comes first and a company's read after it, so the newest read is not the failure.
+  const late: Source = { name: "company:Sample Health", run: async () => (await slow(), { kind: "ok", postings: [] }) };
+  const followed = [
+    { name: "Example Co", careers_url: "https://jobs.example.com/careers" }, { name: "Bank AlJazira", careers_url: "https://careers.example-bank.sa/" },
+    { name: "Sample Health", careers_url: "https://careers.sample-health.sa/" },
+  ];
+  const { app, json, post } = setup({ ranHoursAgo: 2, followed }, () => [portal, a, b, late]);
+  await events(app, (e) => e.type === "refresh" && e.run.finished !== null, () => post("/refresh"));
+  expect((await json<Status>("/status")).body.lastRun!.ok).toBe(true);
+
+  board = false;
+  await events(app, (e) => e.type === "refresh" && e.run.finished !== null && e.run.id > 1, () => post("/refresh"));
+  const red = (await json<Status>("/status")).body;
+  expect(red.lastRun!.ok).toBe(false);
+  const failedAt = red.failures.find((f) => f.kind === "source" && f.source === "linkedin-search")!.at;
+  expect(red.lastRun!.at).toBe(failedAt);
 });
 
 test("a scoring run that failed is listed with what the AI program said until a later run works", async () => {

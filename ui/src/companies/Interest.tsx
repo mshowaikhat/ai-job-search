@@ -34,8 +34,9 @@ export function InterestSection({ companies, onChange }: { companies: readonly F
   const [open, setOpen] = useState(wasOpen);
   const [showClosed, setShowClosed] = useState(false);
   const all: Entry[] = companies.flatMap((company) => company.interest.map((task) => ({ company, task })));
-  if (all.length === 0) return null;
   const pending = all.filter((e) => e.task.state === "todo");
+  // Nothing left to do by hand: no header at all, rather than one over an empty list.
+  if (pending.length === 0) return null;
   const closed = all.filter((e) => e.task.state !== "todo");
   const toggle = () => {
     remember(!open);

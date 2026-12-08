@@ -31,14 +31,15 @@ export function CompanyNews({ onCompanies }: { onCompanies: boolean }) {
           if (!onCompanies) toast({ title: t("companies.toast.choices"), icon: "buildings", actions: [open] });
           return;
         }
-        const { name, added, doubt, fromPosting } = result;
+        const { name, added, page, fromPosting } = result;
         const undo = () => {
           unfollowCompany(name, { undo: true })
             .catch(() => toast({ title: t("error.action"), icon: "warning-circle" }))
             .finally(() => void client.invalidateQueries({ queryKey: COMPANIES_KEY }));
         };
-        // A careers page found by name that may be another company's is said as a doubt, and its row says why.
-        if (added && doubt) toast({ title: t("companies.toast.followingDoubt"), what: name, icon: "warning-circle", actions: [{ label: t("common.undo"), onAction: undo }, ...(onCompanies ? [] : [open])] });
+        // A careers page held as possibly another company's is said in the toast, and its row says what waits. An unsure
+        // page is only marked on its row.
+        if (added && page?.state === "held") toast({ title: t("companies.toast.followingDoubt"), what: name, icon: "warning-circle", actions: [{ label: t("common.undo"), onAction: undo }, ...(onCompanies ? [] : [open])] });
         else if (added) toast({ title: t(fromPosting ? "companies.toast.followingFromPosting" : "companies.toast.following"), what: name, icon: "check", actions: [{ label: t("common.undo"), onAction: undo }, ...(onCompanies ? [] : [open])] });
         else toast({ title: t("companies.toast.already"), what: name, icon: "info" });
         return;

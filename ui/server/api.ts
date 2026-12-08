@@ -8,16 +8,20 @@ import { streamSSE } from "hono/streaming";
 import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompany, setCareersUrl, setLinkedIn, setRobotsAllowed, unfollowCompany, type ListChange } from "./companies.ts";
 import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
-  addRule, getJob, IllegalTransition, inboxDetailOf, inboxGroups, inboxJobs, lastCheck, lastFailures, listRules, markSeen,
+  addRule, confirmCareersPage, getCareersPage, getJob, IllegalTransition, setCareersPage, inboxDetailOf, inboxGroups, inboxJobs, lastCheck, lastFailures, listRules, markSeen,
   markDoorDone, markRulesSeen, markUnseen, open, redoMerge, getCompanySource, renameCompanyData, savedCount, scoreAttempts, scoreCost, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
-  textQueue, undoMerge,
+  textQueue, undoMerge, evaluateJobs, jobsTitled, mergeCopies, ownTitle, placesAsked,
   unreviewedSkips, updateRule, waitingForText, type Failure, type InboxDetail, type InboxEntry, type InboxGroups,
   type InboxJob, type RuleChange, type SkipReason, type Store,
 } from "./db/index.ts";
 import { nameFromLink, type Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
-import { liveDescriber, siteOf, type Describer, type Fit } from "./discover/describe.ts";
-import { captchaOf, fromPosting, interestPage, nameDoubt, needsVisibleOf, nextStep, viaDoors, type DiscoverStart, type Discovery } from "./discover/discover.ts";
+import { describeCompanies, type Fit } from "./discover/describe.ts";
+import { COUNTRY, judgeLink, liveCareers, liveDescribe, pageOf, pickPage, recordedAsk, recordedCall, type CareersDeps, type DescribeDeps } from "./discover/careers_follow.ts";
+import type { Found } from "./discover/careers.ts";
+import { liveSources, liveWeb } from "./discover/careers_web.ts";
+import { captchaOf, fromPosting, interestPage, needsVisibleOf, nextStep, viaDoors, type DiscoverStart, type Discovery } from "./discover/discover.ts";
+import { systemRunner } from "./fetch/ladder.ts";
 import { activityOf, foundBy, type Activity, type Ending, type Landed, type Stage } from "./activity.ts";
 import { followedViews, type FollowedView } from "./health.ts";
 import { learn } from "./learn.ts";
@@ -31,6 +35,7 @@ import {
 } from "./run.ts";
 import { enrichTexts, liveFetcher, type Fetcher } from "./enrich.ts";
 import { studentOf } from "./relevance.ts";
+import { pageIn } from "./text.ts";
 import { isInstalled, RUNTIMES, type Runtime } from "./scoring/runtimes.ts";
 import { install, remove, status as taskStatus, taskSpec } from "./schedule.ts";
 import { scrapeEntries, shareFound } from "./seen.ts";
@@ -48,7 +53,8 @@ import { BadTracker, TRACKER_STATUSES, type Application, type TrackerStatus } fr
 import { trackedDetail, trackedList, trackerActions, TrackRefused, type RowRef, type TrackChange, type Tracked, type TrackedDetail, type TrackerNote } from "./tracked.ts";
 import { liveTranslator, translatePosting, type TranslateOutcome, type Translator } from "./translate.ts";
 import { judgeOnce, liveJudge, type DoorJudge } from "./discover/judge.ts";
-import { checkForUpdate, knownUpdate, liveLookup, updateNotice, type Lookup, type Release, type UpdateCheck, type UpdateNotice } from "./update_notice.ts";
+import { describeJudging, judgeTitles, liveTitleJudge, type TitleJudge } from "./titles/judge.ts";
+import { checkForUpdate, knownUpdate, liveLookup, updateNotice, type Lookup, type Release, type Told, type UpdateCheck, type UpdateNotice } from "./update_notice.ts";
 import { watchWorkspace, type Changed } from "./watch.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -61,10 +67,12 @@ export type SourceProgress = { source: string; searches: { done: number; of: num
 
 // One refresh, as a snapshot: every event carries the whole run, so a page
 // that connects mid-run needs nothing earlier. `ok` is false only when every
-// source failed, or the refresh could not start.
+// source failed, or the refresh could not start. `leftOut` counts the LinkedIn searches a full check left out because
+// each ran within the last hour. "Read again" sends those and counts none: what it leaves out ran in the check before it.
 export type RefreshRun = {
   id: number;
   startedAt: string;
+  leftOut: number;
   sources: SourceProgress[];
   finished: { at: string; ok: boolean; error: string | null } | null;
 };
@@ -130,10 +138,11 @@ export type Task = AnyTask<TaskResults>;
 // What POST /tasks takes.
 export type TaskStart =
   | { kind: "suggest" }
-  // `pick`: one of the companies a description found (FollowChoices), with its website as the AI gave it. It is followed
-  // by name with no AI call.
-  | { kind: "follow"; query: string; name?: string; linkedinOnly?: true; pick?: { site: string | null } }
-  | { kind: "relink"; name: string; careersUrl: string }
+  // `pick`: one of the companies a description found (FollowChoices). It is followed by name with no description call.
+  | { kind: "follow"; query: string; name?: string; linkedinOnly?: true; pick?: true }
+  // `find`: look for the company's careers page again with the finder, from its name; `careersUrl` is the link it has,
+  // kept unless the finder confirms another.
+  | { kind: "relink"; name: string; careersUrl: string; find?: true }
   | { kind: "propose" }
   | { kind: "translate"; id: string; lang: Lang };
 
@@ -212,12 +221,14 @@ export type SuggestionsView = SuggestionsFound & { skipped: string[] };
 // A company on the follow list, as the Companies screen lists it: how well it is being read, and what it has for the
 // user.
 export type Followed = FollowedView;
-// `doubt`: what the site found for a name called itself, when discovery was not sure it is that company's.
+// `page`: the careers page the finder followed it at when it is not sure of it (health.ts PageMark), null when it is.
 // `fromPosting`: the link given was one job's posting, and the company's careers page found from it is followed instead.
-export type FollowedCompany = { kind: "followed"; name: string; careersUrl: string | null; added: boolean; found: Method["kind"]; doubt: string[] | null; fromPosting?: true };
-// The companies in Saudi Arabia the AI found for a description, best fit first, for the person to pick from. `followed`:
-// already on the follow list.
-export type FollowChoices = { kind: "choices"; query: string; companies: (Fit & { followed: boolean })[] };
+export type FollowedCompany = {
+  kind: "followed"; name: string; careersUrl: string | null; added: boolean; found: Method["kind"]; page: { state: "unsure" | "held"; host: string } | null; fromPosting?: true;
+};
+// The companies the pages fetched for a description name, best fit first, each with its page, for the person to pick
+// from. Companies already followed are left out.
+export type FollowChoices = { kind: "choices"; query: string; companies: Fit[] };
 // A company taken off the follow list: its entry as the file had it and its place, which POST /companies/restore
 // takes to put it back.
 export type Unfollowed = { name: string; entry: Record<string, unknown>; at: number };
@@ -226,16 +237,26 @@ export type Unfollowed = { name: string; entry: Record<string, unknown>; at: num
 // `not_found_linkedin`: no careers page was found for a name, and LinkedIn is on, so it can be followed there instead.
 // `only_linkedin`: the same, and the company's site links only to LinkedIn.
 // `posting`: the link is one job's posting, and no careers page was found from it.
-// `no_fit`: the AI found no company for a description. `ai_failed`: the AI did not answer.
-export type ApiErrorCode = "bad_files" | "not_found" | "not_found_linkedin" | "only_linkedin" | "posting" | "no_fit" | "ai_failed" | "bad_request" | "changed" | "taken" | "busy";
+// `no_fit`: the search worked and the pages it found name no company that fits a description. `ai_failed`: the AI did
+// not answer. `search_refused`: the web search turned the app away, so nothing is known yet of where the company's jobs
+// are. `describe_refused`: the same while looking up a description, so nothing is known yet of which companies fit.
+// `page_unread`: the page given for a description, or every page its search found, could not be read.
+export type ApiErrorCode =
+  | "bad_files" | "not_found" | "not_found_linkedin" | "only_linkedin" | "posting" | "no_fit" | "ai_failed" | "search_refused" | "describe_refused" | "page_unread"
+  | "bad_request" | "changed" | "taken" | "busy";
 export type { Application, TrackChange, Tracked, TrackedDetail, TrackerNote };
 export type ApiErrorBody = { error: string; code: ApiErrorCode };
 
 export interface ApiDeps {
-  // `only` names the one source to run; every source when absent.
-  plan(ws: Workspace, only?: string): Planned;
+  // `only` names the one source to run; every source when absent. `since`, for every source: the LinkedIn searches whose
+  // last run began at or after it are left out (run.ts planRefresh); null leaves none out.
+  plan(ws: Workspace, only?: string, since?: Date | null): Planned;
   // `answers`: the person's yes or no to each kind of programme; a door for one they said no to is noted, not opened.
   discover(start: DiscoverStart, browser: BrowserSettings, answers?: Pick<Preferences, "graduatePrograms" | "tamheer">): Promise<Discovery>;
+  // The careers finder (careers_follow.ts): which page a company named is followed at, and how sure that is. Null in
+  // tests that are not about it, which must never reach a site or a model: a follow then runs today's discovery alone
+  // and stores no verdict.
+  careers: CareersDeps | null;
   suggest(ws: Workspace, prefs: Preferences): Promise<CompanySuggestion[]>;
   // Whether the scheduled task exists and when it runs next, as Windows has it. Slow (PowerShell): never on a request.
   taskState(): Promise<{ installed: boolean; nextRun: string | null; otherCopies: string[] }>;
@@ -256,10 +277,13 @@ export interface ApiDeps {
   propose: Proposer;
   // Translates a posting for Job detail; a fake in tests, which must never call a model.
   translate: Translator;
-  // Reads what was typed to follow, a name or a description; a fake in tests, which must never call a model.
-  describe: Describer;
+  // What a description is looked up with: the web it searches and reads, and the AI program it asks. Fakes in tests,
+  // which must never reach a site or a model. Null leaves what was typed to be looked up as one name.
+  describe: DescribeDeps | null;
   // Asks the person's AI, once at follow or relink time, about the doors discovery's rules left open; a fake in tests.
   judgeDoors: DoorJudge;
+  // Asks the person's AI, after a check, about every title no rule of the word lists decided; a fake in tests.
+  judgeTitles: TitleJudge;
   // Fetches one job's posting text after a refresh; a fake in tests, which must never reach a site.
   texts(ws: Workspace, prefs: Preferences): Fetcher;
 }
@@ -280,8 +304,9 @@ const sameTask = ({ pausedUntil: _a, ...a }: Preferences["schedule"], { pausedUn
 const UI_DIR = join(import.meta.dir, "..");
 
 export const liveDeps: ApiDeps = {
-  plan: (ws, only) => planRefresh(ws, { only }),
+  plan: (ws, only, since) => planRefresh(ws, { only, since }),
   discover: (start, browser, answers) => discoverCompany(start, browser, undefined, answers),
+  careers: liveCareers(() => liveWeb(systemRunner)),
   suggest: async (ws, prefs) =>
     (await findSuggestions(ws, prefs, { roles: prefs.roles, excludeFollowed: true })).suggestions
       .slice(0, SUGGESTIONS_SHOWN)
@@ -311,8 +336,9 @@ export const liveDeps: ApiDeps = {
   score,
   propose: liveProposer(),
   translate: liveTranslator(),
-  describe: liveDescriber(),
+  describe: liveDescribe(() => liveSources(systemRunner)),
   judgeDoors: liveJudge(),
+  judgeTitles: liveTitleJudge(),
   texts: (ws, prefs) => liveFetcher(ws.repo, ladderFor(prefs.browser)),
 };
 
@@ -408,16 +434,15 @@ function taskStart(sent: unknown): TaskStart {
       const name = field(sent, "name");
       const linkedinOnly = (sent as Record<string, unknown>).linkedinOnly === true;
       if (linkedinOnly && isHttpUrl(query)) throw new Refused("bad_request", "a company followed on LinkedIn alone is sent by name, not by link", 400);
-      const sentPick = (sent as Record<string, unknown>).pick;
-      const pick = typeof sentPick === "object" && sentPick !== null ? { site: siteOf(field(sentPick, "site")) } : null;
+      const pick = (sent as Record<string, unknown>).pick === true;
       if (pick && isHttpUrl(query)) throw new Refused("bad_request", "a picked company is sent by name, not by link", 400);
-      return { kind, query, ...(name ? { name } : {}), ...(linkedinOnly ? { linkedinOnly: true as const } : {}), ...(pick ? { pick } : {}) };
+      return { kind, query, ...(name ? { name } : {}), ...(linkedinOnly ? { linkedinOnly: true as const } : {}), ...(pick ? { pick: true as const } : {}) };
     }
     case "relink": {
       const careersUrl = field(sent, "careersUrl");
       const name = field(sent, "name");
       if (!name || !isHttpUrl(careersUrl)) throw new Refused("bad_request", 'send { "name": "<a followed company>", "careersUrl": "<http(s) link>" }', 400);
-      return { kind, name, careersUrl };
+      return { kind, name, careersUrl, ...((sent as Record<string, unknown>).find === true && { find: true as const }) };
     }
     case "translate": {
       const lang = field(sent, "lang");
@@ -600,13 +625,21 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
 
   // Starts a check, or returns the one already running. `days` widens this one check's look-back; the next check
   // goes back to its usual window, from the last read that worked.
-  function startRefresh(only?: string, lang: Lang = "en", days?: DaysOverride): RefreshRun {
-    if (refresh && !refresh.finished) return refresh;
-    const base = { id: ++runs, startedAt: new Date().toISOString() };
+  function startRefresh(only?: string, lang: Lang = "en", days?: DaysOverride, again = false): RefreshRun {
+    if (refresh && !refresh.finished) {
+      // Look now on a company the check under way does not read: the company joins it and is read beside the others,
+      // so several companies' looks run at once and each row says it is being read.
+      if (only?.startsWith("company:") && !refresh.sources.some((s) => s.source === only)) join(only);
+      return refresh!;
+    }
+    // "Read again" sends what the check before it left out: the searches that last ran before that check began. A
+    // window the person chose reads every search.
+    const since = days ? null : again && refresh ? new Date(refresh.startedAt) : undefined;
+    const base = { id: ++runs, startedAt: new Date().toISOString(), leftOut: 0 };
     cycle = { found: 0, read: 0, since: base.startedAt };
     let plan: Planned;
     try {
-      plan = deps.plan(ws, only);
+      plan = deps.plan(ws, only, since);
     } catch (err) {
       const error = err instanceof RunError ? err.message : String(err);
       update({ ...base, sources: [], finished: { at: new Date().toISOString(), ok: false, error } });
@@ -615,6 +648,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     }
     update({
       ...base,
+      leftOut: again ? 0 : plan.leftOut,
       sources: plan.sources.map((s) => ({ source: s.name, state: "waiting", searches: { done: 0, of: s.searches ?? 1 } })),
       finished: null,
     });
@@ -624,39 +658,72 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return started;
   }
 
-  async function runAll({ store: runStore, prefs: runPrefs, sources }: Planned, lang: Lang, days?: DaysOverride) {
-    const progress = [...refresh!.sources];
+  // The companies that joined the check under way (startRefresh), each read by a plan of its own beside the check's.
+  let joined: Promise<{ read: number; failed: number; error: string | null }>[] = [];
+
+  // Reads `sources` as part of the check under way, their progress written at `at` onwards in its list of sources.
+  async function readPart({ store: runStore, prefs: runPrefs, sources }: Planned, at: number, days?: DaysOverride) {
     const set = (i: number, p: SourceProgress) => {
-      progress[i] = p;
-      update({ ...refresh!, sources: [...progress] });
+      const all = [...refresh!.sources];
+      all[at + i] = p;
+      update({ ...refresh!, sources: all });
     };
-    let failed = 0;
-    let error: string | null = null;
-    const checked = step("check");
+    const searches = (i: number) => refresh!.sources[at + i]!.searches;
     try {
       // A source's count of searches is read as it starts: LinkedIn's may grow once the companies before it are known.
       const reports = await refreshAll(runStore, sources, runPrefs, {
         days,
         onStart: (i) => set(i, { source: sources[i]!.name, state: "running", searches: { done: 0, of: sources[i]!.searches ?? 1 } }),
         onSearch: (i) => {
-          const { searches } = progress[i]!;
-          set(i, { source: sources[i]!.name, state: "running", searches: { done: Math.min(searches.of, searches.done + 1), of: searches.of } });
+          const { done, of } = searches(i);
+          set(i, { source: sources[i]!.name, state: "running", searches: { done: Math.min(of, done + 1), of } });
         },
-        onDone: (i, report) => set(i, { source: sources[i]!.name, state: "done", report, searches: { done: progress[i]!.searches.of, of: progress[i]!.searches.of } }),
+        onDone: (i, report) => set(i, { source: sources[i]!.name, state: "done", report, searches: { done: searches(i).of, of: searches(i).of } }),
       });
-      failed = reports.filter((r) => r.outcome === "error").length;
+      return { read: sources.length, failed: reports.filter((r) => r.outcome === "error").length, error: null };
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
+      return { read: sources.length, failed: 0, error: err instanceof Error ? err.message : String(err) };
     } finally {
       runStore.db.close();
     }
-    const ok = error === null && failed < sources.length;
-    checked(`${sources.length} sources, ${failed} failed`);
+  }
+
+  // A followed company added to the check under way. One that cannot be planned (gone from the list since) is left out.
+  function join(only: string) {
+    let plan: Planned;
+    try {
+      plan = deps.plan(ws, only);
+    } catch {
+      return;
+    }
+    const at = refresh!.sources.length;
+    update({ ...refresh!, sources: [...refresh!.sources, ...plan.sources.map((s): SourceProgress => ({ source: s.name, state: "waiting", searches: { done: 0, of: s.searches ?? 1 } }))] });
+    joined.push(readPart(plan, at));
+  }
+
+  async function runAll(plan: Planned, lang: Lang, days?: DaysOverride) {
+    const runPrefs = plan.prefs;
+    const checked = step("check");
+    joined = [];
+    const parts = [await readPart(plan, 0, days)];
+    // The companies that joined while it ran are waited for too; one may join while another is read.
+    for (let k = 0; k < joined.length; k++) parts.push(await joined[k]!);
+    joined = [];
+    const count = parts.reduce((n, p) => n + p.read, 0);
+    const failed = parts.reduce((n, p) => n + p.failed, 0);
+    const error = parts.find((p) => p.error !== null)?.error ?? null;
+    // A check whose every source was left out (LinkedIn alone, read within the hour) read nothing and failed nothing.
+    const ok = error === null && (failed < count || count === 0);
+    checked(`${count} sources, ${failed} failed`);
     cycle.found = foundBy(refresh!);
     // The next step is set before the check reads as finished, so no page sees a gap between the two.
     if (ok) stage = "reading";
     update({ ...refresh!, finished: { at: new Date().toISOString(), ok, error: error ?? (ok ? null : "every source failed") } });
     if (!ok) return finishCycle({ ok: false, error: error ?? "every source failed", scored: 0, problem: null });
+    // The titles no rule decided go to the AI first, so a title it keeps joins the posting texts.
+    const judged = step("titles");
+    const titles = await judgeTitles(db(), runPrefs, deps.judgeTitles).catch((err) => console.error(`titles: ${err instanceof Error ? err.message : String(err)}`));
+    judged(describeJudging(titles ?? null)[0]);
     // The posting texts the lists left out are fetched next, so scoring reads them.
     const read = step("posting texts");
     await fetchTexts(runPrefs).catch((err) => console.error(`posting texts: ${err instanceof Error ? err.message : String(err)}`));
@@ -801,20 +868,57 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const linkedinUrl = linkedinFound.get(name.trim().toLowerCase());
     const result = followCompany(ws.companies, { name, careersUrl: null, ...(linkedinUrl && { linkedinUrl }) });
     if (!result.ok) throw new Refused("bad_files", result.errors.join("\n"), 409);
-    return { kind: "followed", name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: "none", doubt: null };
+    return { kind: "followed", name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: "none", page: null };
   };
 
-  // Discovery finds how to read the company, it joins the follow list, and the first check reads it the way discovery
-  // found. A name discovery cannot place is refused, since there is no careers link to follow: with LinkedIn on, the
-  // refusal says it can be followed there instead (a page that wants a human check exists, so that is no such case). A
-  // link is followed either way, unless it is one job's posting: then the careers page found from it is followed, and
-  // with none found it is refused.
+  // A failure the follow or relink goes on without, said in the log.
+  const logged = <T,>(what: string, fallback: T) => (err: unknown): T => {
+    console.error(`${what}: ${err instanceof Error ? err.message : String(err)}`);
+    return fallback;
+  };
+  // Today's discovery from a start, with the person's browser settings and programme answers.
+  const discoverWith = (start: DiscoverStart) => deps.discover(start, prefs().browser, prefs());
+  // The finder's AI: the person's scoring AI, each call recorded as a run. Null with no AI chosen.
+  const careersAsk = (careers: CareersDeps) => {
+    const choice = prefs().scoring;
+    return choice ? recordedAsk(db(), choice, careers) : null;
+  };
+  // The page discovery found to follow: its job list, or a site with no list but a way to register interest (Companies
+  // shows the task).
+  const pageFrom = (d: Discovery) => (d.method.kind === "none" ? (viaDoors(d) ? interestPage(d) : null) : d.method.url);
+  // What a follow answers of the page's verdict: the mark the row shows, for a page the app is not sure of.
+  const markOf = (url: string, page: ReturnType<typeof pageOf>): FollowedCompany["page"] =>
+    page.origin === "owner" || page.state === "confirmed" ? null : { state: page.state, host: new URL(url).host.replace(/^www\./, "") };
+
+  // A name goes to the careers finder (careers_follow.ts), which picks the page and says how sure it is; a link is the
+  // person's word, checked by the script and never replaced. Discovery then finds how to read the page, it joins the
+  // follow list, and the first check reads it the way discovery found. A page the finder could not tie to the company is
+  // followed held: its jobs wait out of the Inbox until the person confirms the page or changes it. A name with no page
+  // is refused, since there is no careers link to follow: with LinkedIn on, the refusal says it can be followed there
+  // instead (a page that wants a human check exists, so that is no such case), and a search the web turned away is said
+  // as that. A link is followed either way, unless it is one job's posting: then the careers page found from it is
+  // followed, and with none found it is refused.
   const followFound = async (start: DiscoverStart, name: string): Promise<FollowedCompany> => {
     const query = "url" in start ? start.url : start.name;
-    const found = await deps.discover(start, prefs().browser, prefs());
-    const posting = "url" in start && fromPosting(found);
-    // A site with no job list but a way to register interest is followed too, at its careers page (Companies shows the task).
-    const careersUrl = "url" in start && !posting ? start.url : found.method.kind === "none" ? (viaDoors(found) ? interestPage(found) : null) : found.method.url;
+    let found: Discovery;
+    let careersUrl: string | null;
+    let verdict: Found | null = null;
+    let posting = false;
+    const { careers } = deps;
+    if ("url" in start) {
+      found = await discoverWith(start);
+      posting = fromPosting(found);
+      careersUrl = posting ? pageFrom(found) : start.url;
+    } else if (!careers) {
+      found = await discoverWith(start);
+      careersUrl = pageFrom(found);
+    } else {
+      const picked = await pickPage(start.name, { careers, discover: discoverWith, ask: careersAsk(careers) });
+      found = picked.discovery;
+      careersUrl = picked.kind === "page" ? picked.url : null;
+      if (picked.kind === "page") verdict = picked.found;
+      else if (picked.refused) throw new Refused("search_refused", `the web search turned the app away while looking for ${query}; try again later, or give its careers link`, 422);
+    }
     if (!careersUrl && posting) throw new Refused("posting", `${query} is one job's posting, and no careers page was found from it; give the careers page link`, 422);
     if (!careersUrl) {
       const offer = linkedinCompanies() && !captchaOf(found) && !needsVisibleOf(found);
@@ -825,45 +929,85 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       name: "name" in start ? start.name : name || nameFromLink(careersUrl, found.method), careersUrl, ...(found.linkedin && { linkedinUrl: found.linkedin }),
     });
     if (!result.ok) throw new Refused("bad_files", result.errors.join("\n"), 409);
+    let page: FollowedCompany["page"] = null;
     if (result.added) {
       const { doors, verdicts } = await judgeOnce(result.company.name, found, prefs().scoring, deps.judgeDoors);
       setCompanySource(db(), result.company.name, { startUrl: careersUrl, method: found.method, trail: found.trail, doors, doorVerdicts: verdicts });
+      // The person's link, or the page their posting link led to, is checked too, so its verdict is on record. A check
+      // that fails leaves none, and the link is followed anyway.
+      const origin = verdict ? "ai" : "owner";
+      if (careers) verdict ??= await judgeLink(result.company.name, careersUrl, careers, { cap: false }).catch(logged("careers check", null));
+      if (verdict) {
+        const stored = pageOf(careersUrl, verdict, origin);
+        setCareersPage(db(), result.company.name, stored);
+        page = markOf(careersUrl, stored);
+      }
     }
     return {
-      kind: "followed", name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: found.method.kind, doubt: nameDoubt(found.trail),
+      kind: "followed", name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: found.method.kind, page,
       ...(posting && { fromPosting: true as const }),
     };
   };
 
-  // Text that is not a link goes to the AI the person chose for scoring, once: it names one company, followed by name
-  // from its website, or describes several, which come back for the person to pick from and are never followed here.
-  // With no AI chosen the text is looked up as a name, as it always was. A company picked from a description is followed
-  // by name with no AI call.
-  const followWork = (query: string, name: string, pick: { site: string | null } | undefined) => async (stage: (name: string) => void): Promise<FollowedCompany | FollowChoices> => {
+  // Text that is not a link goes to the AI the person chose for scoring: it names one company, followed by name, or
+  // describes several, which are looked up on the web (describe.ts) and come back for the person to pick from, each
+  // with the page that names it, and are never followed here. Words with a link among them are the companies on that
+  // page. With no AI chosen the text is looked up as a name, as it always was. A company picked from a description is
+  // followed by name with no description call.
+  const followWork = (query: string, name: string, pick: boolean) => async (stage: (name: string) => void): Promise<FollowedCompany | FollowChoices> => {
     if (isHttpUrl(query)) return followFound({ url: query }, name);
-    if (pick) return followFound({ name: query, ...(pick.site && { site: pick.site }) }, name);
     const choice = prefs().scoring;
-    if (!choice) return followFound({ name: query }, name);
+    const { describe } = deps;
+    if (pick || !choice || !describe) return followFound({ name: query }, name);
     stage("asking");
-    const reading = await deps.describe(query, choice).catch((err: unknown) => {
+    const page = pageIn(query);
+    const words = page?.words ?? query;
+    const list = followed();
+    const described = await describeCompanies(words, page?.url ?? null, {
+      web: describe.web(), ask: recordedCall(db(), choice, describe, "describe"), country: COUNTRY, followed: (n) => isFollowed({ name: n, careersUrl: null }, list),
+    }).catch((err: unknown) => {
       throw new Refused("ai_failed", err instanceof Error ? err.message : String(err), 422);
     });
-    if (reading.kind === "one") {
-      stage("finding");
-      return followFound({ name: query, ...(reading.company.site && { site: reading.company.site }) }, name);
+    if (described.kind !== "one") console.log(`describe "${words}": ${described.kind}, ${JSON.stringify(described.spent)}`);
+    switch (described.kind) {
+      case "one":
+        stage("finding");
+        return followFound({ name: query }, name);
+      case "found":
+        return { kind: "choices", query: words, companies: described.companies };
+      case "none":
+        throw new Refused("no_fit", `the pages found for "${words}" name no company that fits`, 422);
+      case "refused":
+        throw new Refused("describe_refused", `the web search turned the app away (${described.why}); try again later, or give a page that lists them`, 422);
+      case "unread":
+        throw new Refused("page_unread", `no page could be read for "${words}" (${described.why})`, 422);
     }
-    if (reading.companies.length === 0) throw new Refused("no_fit", `no company in Saudi Arabia was found for "${query}"`, 422);
-    const list = followed();
-    return { kind: "choices", query, companies: reading.companies.map((c) => ({ ...c, followed: isFollowed({ name: c.name, careersUrl: null }, list) })) };
   };
 
-  // The company is read from the new link from the next check on, the way discovery finds it there.
-  const relinkWork = (name: string, careersUrl: string) => async (): Promise<Followed> => {
-    const found = await deps.discover({ url: careersUrl }, prefs().browser, prefs());
-    const company = changed(setCareersUrl(ws.companies, name, careersUrl), name);
+  // The company is read from the new link from the next check on, the way discovery finds it there. The new link is the
+  // person's word: checked, never held and never replaced by the finder. The page the finder judged, sent back as it is
+  // ("Use this page"), is confirmed as it stands, with nothing read again. `find` runs the finder from the company's
+  // name first ("Find its careers page again"): its page replaces the link only when the script confirmed it, and otherwise the link
+  // the company has is judged where it stands.
+  const relinkWork = (name: string, careersUrl: string, find = false) => async (): Promise<Followed> => {
+    const view = (company: string) => views().find((v) => v.name === company)!;
+    const before = getCareersPage(db(), name);
+    if (!find && before?.url === careersUrl && before.origin === "ai" && confirmCareersPage(db(), name, careersUrl)) return view(name);
+    let url = careersUrl;
+    let verdict: Found | null = null;
+    let found: Discovery | null = null;
+    const { careers } = deps;
+    if (find && careers) {
+      const picked = await pickPage(name, { careers, discover: discoverWith, ask: careersAsk(careers) });
+      if (picked.kind === "page" && picked.found.outcome === "confirmed") ({ url, found: verdict, discovery: found } = picked);
+    }
+    found ??= await discoverWith({ url });
+    const company = changed(setCareersUrl(ws.companies, name, url), name);
     const { doors, verdicts } = await judgeOnce(company.name, found, prefs().scoring, deps.judgeDoors);
-    setCompanySource(db(), company.name, { startUrl: careersUrl, method: found.method, trail: found.trail, doors, doorVerdicts: verdicts });
-    return views().find((v) => v.name === company.name)!;
+    setCompanySource(db(), company.name, { startUrl: url, method: found.method, trail: found.trail, doors, doorVerdicts: verdicts });
+    if (careers) verdict ??= await judgeLink(company.name, url, careers, { cap: find }).catch(logged("careers check", null));
+    if (verdict) setCareersPage(db(), company.name, pageOf(url, verdict, find ? "ai" : "owner"));
+    return view(company.name);
   };
 
   const changed = (result: ListChange, name: string) => {
@@ -879,10 +1023,10 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     follow: ({ query, name, linkedinOnly, pick }: Start<"follow">) => {
       followed();
       if (linkedinOnly && !linkedinCompanies()) throw new Refused("bad_request", "following on LinkedIn needs LinkedIn on in Settings, with the search of followed companies", 409);
-      const work = linkedinOnly ? followOnLinkedIn(name || query) : followWork(query, name ?? "", pick);
+      const work = linkedinOnly ? followOnLinkedIn(name || query) : followWork(query, name ?? "", pick === true);
       return tasks.start("follow", `follow:${query.toLowerCase()}`, work, name || query);
     },
-    relink: ({ name, careersUrl }: Start<"relink">) => tasks.start("relink", `relink:${name}`, relinkWork(name, careersUrl), name),
+    relink: ({ name, careersUrl, find }: Start<"relink">) => tasks.start("relink", `relink:${name}`, relinkWork(name, careersUrl, find), name),
     propose: () => tasks.start("propose", "propose", () => proposeRules(db(), prefs().scoring, deps.propose, prefs().roles)),
     translate: ({ id, lang }: Start<"translate">) => {
       const job = getJob(db(), id);
@@ -1031,9 +1175,9 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.body(null, 204);
   });
 
-  // Body, optional: { lang: "en" | "ar", ids: ["<job id>", …] }. With ids, scores those jobs, whatever their tier, and
-  // tries again any that failed; during a run they go first in its next batch. Without ids, scores the whole queue, or
-  // joins the run going. `lang` is the language summaries are written in.
+  // Body, optional: { lang: "en" | "ar", ids: ["<job id>", …] }. With ids, scores those jobs, whatever their tier, tries
+  // again any that failed, and scores again any that has a score ("Score again"); during a run they go first in its next
+  // batch. Without ids, scores the whole queue, or joins the run going. `lang` is the language summaries are written in.
   app.post("/score", async (c) => {
     const sent = await body(c);
     const raw = typeof sent === "object" && sent !== null ? (sent as Record<string, unknown>).ids : undefined;
@@ -1066,16 +1210,18 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
 
   app.get("/companies", (c) => c.json<Followed[]>(views()));
 
-  // Body, optional: { company: "<a followed company's name>", lang: "en" | "ar", days: 7 | 14 | 30 } checks that
-  // company alone; `lang` is the language of the summaries scoring writes afterwards; `days` looks that far back this
-  // once. A check already running is joined, whatever it covers.
+  // Body, optional: { company: "<a followed company's name>", lang: "en" | "ar", days: 7 | 14 | 30, again: true } checks
+  // that company alone; `lang` is the language of the summaries scoring writes afterwards; `days` looks that far back
+  // this once; `again` sends the LinkedIn searches the last check left out. A check already running is joined, whatever
+  // it covers.
   app.post("/refresh", async (c) => {
     const sent = await body(c);
     const company = field(sent, "company");
     if (company && !followed().some((f) => f.name === company)) throw new Refused("not_found", `${company} is not followed`, 422);
     const days = typeof sent === "object" && sent !== null && "days" in sent ? (sent as { days: unknown }).days : undefined;
     if (days !== undefined && !DAY_OVERRIDES.includes(days as DaysOverride)) throw new Refused("bad_request", `days must be one of ${DAY_OVERRIDES.join(", ")}`, 400);
-    return c.json<RefreshRun>(startRefresh(company ? sourceName(company) : undefined, langOf(sent), days as DaysOverride | undefined), 202);
+    const again = typeof sent === "object" && sent !== null && "again" in sent && (sent as { again: unknown }).again === true;
+    return c.json<RefreshRun>(startRefresh(company ? sourceName(company) : undefined, langOf(sent), days as DaysOverride | undefined, again), 202);
   });
 
   // Background work: POST starts a task (or joins the one running on the same thing) and answers at once with it; its
@@ -1290,6 +1436,19 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.json<JobOptions>(jobOptions(db(), prefs(), listRules(db()), followed(), inInbox(c.req.param("id")), offer as Offer | undefined));
   });
 
+  // Body: { title, keep: true | false }. "Bring back" on a title the AI set aside: kept by the person from now on, under
+  // any settings, and never put to the AI again. keep false is its Undo. The jobs with that title are tiered again.
+  app.post("/titles/keep", async (c) => {
+    const sent = await body(c);
+    const title = field(sent, "title");
+    const keep = typeof sent === "object" && sent !== null ? (sent as Record<string, unknown>).keep : undefined;
+    if (!title || typeof keep !== "boolean") throw new Refused("bad_request", "send { title, keep: true | false }", 400);
+    ownTitle(db(), title, keep);
+    evaluateJobs(db(), prefs(), jobsTitled(db(), title));
+    mergeCopies(db());
+    return c.body(null, 204);
+  });
+
   // Body: any of { phrase, match, state: "proposed" | "approved" | "rejected", enabled }.
   // Approve, edit, delete (reject), switch on or off, in one change or several.
   app.patch("/rules/:id", async (c) => {
@@ -1300,7 +1459,13 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   });
 
   // Settings: the scoring choice, the schedule, the browser window, LinkedIn and the filters, as preferences.json has them.
-  app.get("/settings", (c) => c.json<SettingsView>(settingsView(prefs(), deps.installed())));
+  // The followed companies read for the person's places only (db placesAsked): a change of places reaches them at their
+  // next look. A companies file that cannot be read counts none, and Companies says what is wrong with it.
+  const readForPlaces = () => {
+    const c = loadCompanies(ws.companies, "followed");
+    return c.ok ? placesAsked(db(), c.companies.map((f) => sourceName(f.name))) : 0;
+  };
+  app.get("/settings", (c) => c.json<SettingsView>(settingsView(prefs(), deps.installed(), readForPlaces())));
 
   // Body: any of { scoring, schedule, browser, linkedin, filters } (filters may be partial). Merged into
   // preferences.json and checked before it is written; a new schedule also moves the installed scheduled task. A filter
@@ -1327,7 +1492,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     // A pause is read by the scheduled run itself, so pausing or resuming leaves Task Scheduler alone.
     if (change.schedule && !(before?.ok && sameTask(before.prefs.schedule, saved.schedule))) applySchedule();
     const effect = before?.ok && change.filters ? effectOfSave(db(), before.prefs, saved, listRules(db())) : null;
-    return c.json<SettingsSaved>({ ...settingsView(saved, deps.installed()), effect });
+    return c.json<SettingsSaved>({ ...settingsView(saved, deps.installed(), readForPlaces()), effect });
   });
 
   // Body: { lang }. The language chosen in Settings, saved where /setup keeps it so the launcher and the scheduled
@@ -1347,7 +1512,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   });
 
   // The looks for a newer version share profile/update_notice.json, so they wait for each other: one look is made, and a
-  // release is told only once.
+  // release is told once for each start of the app.
+  const told: Told = { tag: null };
   let updateQueue: Promise<unknown> = Promise.resolve();
   const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
     const mine = updateQueue.then(work);
@@ -1358,15 +1524,15 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // Check for updates: looks now and compares as the toast does, and changes nothing of the app. The update itself is the
   // person's AI agent's.
   app.post("/update/check", async (c) => {
-    const found = await inTurn(() => checkForUpdate(ws.updateNotice, deps.updates)).catch((): UpdateCheck => ({ state: "unknown", why: "offline" }));
+    const found = await inTurn(() => checkForUpdate(ws.updateNotice, deps.updates, told)).catch((): UpdateCheck => ({ state: "unknown", why: "offline" }));
     return c.json<UpdateCheck>(found);
   });
 
-  // The newer release to tell the person about, once (one look a day at most, a look that fails shows nothing), and the
+  // The newer release to tell the person about, once each start (one look a day at most, a look that fails shows nothing), and the
   // newer release this copy has not installed, for Settings and its dot.
   app.get("/update/notice", async (c) => {
     const answer = await inTurn(async (): Promise<UpdateNotice> => ({
-      notice: await updateNotice(ws.updateNotice, deps.updates),
+      notice: await updateNotice(ws.updateNotice, deps.updates, told),
       known: await knownUpdate(ws.updateNotice, deps.updates),
     })).catch((): UpdateNotice => ({ notice: null, known: null }));
     return c.json<UpdateNotice>(answer);

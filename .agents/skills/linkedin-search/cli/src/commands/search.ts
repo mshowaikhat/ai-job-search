@@ -2,6 +2,7 @@ import {
   SEARCH_URL,
   factsLine,
   htmlFetch,
+  isSignInPage,
   parseJobCards,
   jobageToTPR,
   minutesToTPR,
@@ -13,6 +14,8 @@ import {
 
 export interface SearchOpts {
   query?: string
+  /** LinkedIn company ids, comma-separated (f_C): only those companies' jobs, with or without keywords. */
+  companyId?: string
   location: string
   jobage: number
   jobageMinutes?: number
@@ -20,11 +23,14 @@ export interface SearchOpts {
   page: number
   limit?: number
   format: "json" | "table" | "plain"
+  /** true with --print-sent: the moment each request is sent is printed on stderr. */
+  printSent?: boolean
 }
 
 function buildUrl(opts: SearchOpts): string {
   const params = new URLSearchParams()
   if (opts.query) params.set("keywords", opts.query)
+  if (opts.companyId) params.set("f_C", opts.companyId)
   if (opts.location) params.set("location", opts.location)
   const tpr = opts.jobageMinutes !== undefined ? minutesToTPR(opts.jobageMinutes) : jobageToTPR(opts.jobage)
   if (tpr) params.set("f_TPR", tpr)
@@ -57,8 +63,10 @@ function renderTable(cards: JobCard[]): string {
 
 export async function runSearch(opts: SearchOpts): Promise<number> {
   try {
-    const html = await htmlFetch(buildUrl(opts))
+    const html = await htmlFetch(buildUrl(opts), opts.printSent === true)
     let cards = stripInvisible(parseJobCards(html))
+    // A page with no cards that asks to sign in is LinkedIn turning the search away, not an empty result.
+    const signin = cards.length === 0 && isSignInPage(html)
     if (opts.limit !== undefined && opts.limit >= 0) cards = cards.slice(0, opts.limit)
 
     if (opts.format === "table") {
@@ -75,7 +83,7 @@ export async function runSearch(opts: SearchOpts): Promise<number> {
     } else {
       process.stdout.write(
         JSON.stringify(
-          { meta: { count: cards.length, page: opts.page }, results: cards },
+          { meta: { count: cards.length, page: opts.page, ...(signin && { signin: true }) }, results: cards },
           null,
           2,
         ) + "\n",

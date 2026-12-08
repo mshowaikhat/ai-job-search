@@ -3,22 +3,23 @@
 import { describe, expect, test } from "bun:test";
 import { tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../src/lib/api.ts";
 import {
-  asQuery, detailOf, doorView, failureOf, followKey, type FollowChoices, inOrder, interestChange, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, searchState, sourceLine, suggestionGroups, suggestionQuery, suggestionState, summary,
+  asQuery, aToZ, byLetter, detailOf, doorView, endOf, failureOf, followKey, type FollowChoices, interestChange, letterOf, lineOf, type Line, needsAttention, pendingFollows, PROBLEMS,
+  readNotes, relinkKey, rowState, searchState, sourceLine, suggestionGroups, suggestionQuery, suggestionState, summary,
 } from "../src/companies/model.ts";
 
 const AT = "2026-12-02T08:00:00.000Z";
 const company = (name: string, health: Followed["health"] = { state: "working", openJobs: 3, onBoard: 9, setAside: 6, checkedAt: AT }): Followed => ({
-  name, careersUrl: `https://jobs.example.com/${name}`, health, inbox: 0, source: { why: "listed", careers: true, linkedin: false, optedOut: false }, read: null, doubt: null,
+  name, careersUrl: `https://jobs.example.com/${name}`, health, inbox: 0, source: { why: "listed", careers: true, linkedin: false, optedOut: false }, read: null, page: null,
   robotsAllowed: false, interest: [], linkedinUrl: null, linkedin: null, held: null,
 });
 const suggestion = (name: string, over: Partial<CompanySuggestion> = {}): CompanySuggestion => ({ name, careersUrl: null, open: 4, matches: 2, checkedAt: AT, ...over });
-const followed = { kind: "followed", name: "Example Co", careersUrl: "https://jobs.example.com", added: true, found: "reader", doubt: null } as const;
+const followed = { kind: "followed", name: "Example Co", careersUrl: "https://jobs.example.com", added: true, found: "reader", page: null } as const;
 let nextId = 1;
 const follow = (query: string, finished: Extract<Task, { kind: "follow" }>["finished"] = null): Task => ({
   id: nextId++, kind: "follow", key: followKey(query), subject: query, startedAt: AT, finished,
 });
 const failedWith = (code: string | null) => ({ at: AT, ok: false, error: "it stopped", code }) as const;
-const look = (sources: RefreshRun["sources"], finished: RefreshRun["finished"] = null): RefreshRun => ({ id: 1, startedAt: AT, sources, finished });
+const look = (sources: RefreshRun["sources"], finished: RefreshRun["finished"] = null): RefreshRun => ({ id: 1, startedAt: AT, leftOut: 0, sources, finished });
 const none = { refresh: null, tasks: [] };
 
 describe("a register-interest task", () => {
@@ -45,17 +46,14 @@ describe("a company that only takes a profile", () => {
 
   test("is a calm row, not a problem, and the summary stays 'all read well'", () => {
     expect(rowState(only, none)).toEqual({ kind: "interest" });
-    expect(summary([rowState(only, none), rowState(company("B"), none)])).toEqual({ key: "companies.summary.ok" });
+    const lines = [only, company("B")].map((c) => lineOf(c, rowState(c, none), false));
+    expect(summary(lines)).toEqual({ key: "companies.summary.ok" });
   });
 
-  test("comes with the rows that read well, after the ones that need the person", () => {
-    const blocked = company("C", { state: "blocked", why: "captcha", checkedAt: AT, lastReachedAt: null, error: null });
-    expect(inOrder([only, blocked, company("B")]).map((c) => c.name)).toEqual(["C", "A", "B"]);
-  });
-
-  test("says where LinkedIn comes in when it is read for it", () => {
+  test("tells only of a LinkedIn that did not answer for it", () => {
     expect(readNotes(only)).toEqual([]);
-    expect(readNotes({ ...only, source: { why: "no_list", careers: true, linkedin: true, optedOut: false } })).toEqual([{ key: "companies.cover.linkedin" }]);
+    expect(readNotes({ ...only, source: { why: "no_list", careers: true, linkedin: true, optedOut: false } })).toEqual([]);
+    expect(readNotes({ ...only, source: { why: "no_list", careers: true, linkedin: true, optedOut: false }, linkedin: { found: 0, error: "429" } })).toEqual([{ key: "companies.read.linkedinFailed" }]);
   });
 });
 
@@ -102,18 +100,25 @@ describe("a company's row", () => {
 describe("what a row says of its last read", () => {
   const read = (over: Partial<NonNullable<Followed["read"]>> = {}): Followed => ({
     ...company("A", { state: "working", openJobs: 0, onBoard: 12, setAside: 12, checkedAt: AT }),
-    read: { via: "plain", why: "first", pages: 1, claimed: null, capped: null, robots: null, ...over },
+    read: { via: "plain", why: "first", pages: 1, claimed: null, capped: null, robots: null, places: false, ...over },
   });
 
   test("a read says how many jobs it listed, how many are for the person and how many were set aside", () => {
     expect(readNotes(read())).toEqual([{ key: "companies.read.counts", n: 12, vars: { kept: 0, aside: 12 } }]);
   });
 
+  test("a held page's row counts no job as for the person", () => {
+    const held: Followed = { ...read(), page: { state: "held", host: "jobs.example.test", waiting: 3 } };
+    expect(readNotes(held)).toEqual([]);
+    expect(readNotes({ ...held, read: { ...held.read!, via: "reader" } })).toEqual([]);
+  });
+
   test("a careers page that says it lists no jobs is a calm row, not a problem, and says so in one sentence", () => {
     const empty = company("A", { state: "empty", checkedAt: AT });
-    expect(rowState(empty, { refresh: null, tasks: [] })).toEqual({ kind: "ok", checkedAt: AT });
+    const state = rowState(empty, { refresh: null, tasks: [] });
+    expect(state).toEqual({ kind: "ok", checkedAt: AT });
     expect(readNotes(empty)).toEqual([{ key: "companies.read.empty" }]);
-    expect(summary([rowState(empty, { refresh: null, tasks: [] })])).toEqual({ key: "companies.summary.ok" });
+    expect(summary([lineOf(empty, state, false)])).toEqual({ key: "companies.summary.ok" });
   });
 
   test("a company not read yet has no read to tell of; its source line says where it will be read", () => {
@@ -121,13 +126,13 @@ describe("what a row says of its last read", () => {
     expect(sourceLine(company("A", { state: "unchecked" }))).toBe("companies.source.careers");
   });
 
-  test("one source line per company: careers page and LinkedIn, careers page only, or LinkedIn only", () => {
+  test("a source line only when it is not the usual careers page and LinkedIn: careers page only, or LinkedIn only", () => {
     const both: Followed = { ...company("A"), source: { why: "listed", careers: true, linkedin: true, optedOut: false } };
     const optedOut: Followed = { ...company("A"), source: { why: "listed", careers: true, linkedin: false, optedOut: true } };
     const alone: Followed = { ...company("A"), careersUrl: null, source: { why: "no_list", careers: false, linkedin: true, optedOut: false } };
     const aloneOff: Followed = { ...alone, source: { why: "no_list", careers: false, linkedin: false, optedOut: false } };
     expect([company("A"), both, optedOut, alone, aloneOff].map(sourceLine)).toEqual([
-      "companies.source.careers", "companies.source.both", "companies.source.careers", "companies.source.linkedin", "companies.source.linkedin",
+      "companies.source.careers", null, "companies.source.careers", "companies.source.linkedin", "companies.source.linkedin",
     ]);
   });
 
@@ -157,45 +162,134 @@ describe("what a row says of its last read", () => {
     expect(keys({ via: "browser", why: "first" })).not.toContain("companies.robots.read.company");
   });
 
-  test("a read that needed a browser says why, and a plain one says nothing more", () => {
+  test("how a page was read is told only when it changes what the person sees: a window they can see, or their places only", () => {
     const keys = (over: Partial<NonNullable<Followed["read"]>>) => readNotes(read(over)).map((n) => n.key);
-    expect(keys({ via: "browser", why: "needs_js" })).toContain("companies.how.browser.needs_js");
-    expect(keys({ via: "browser", why: "refused" })).toContain("companies.how.browser.refused");
-    expect(keys({ via: "browser", why: "remembered" })).toContain("companies.how.browser.again");
+    // A hidden browser or a job system decides nothing for the person, so it is not told.
+    expect(keys({ via: "browser", why: "needs_js" })).toEqual(["companies.read.counts"]);
+    expect(keys({ via: "reader", why: "first" })).toEqual(["companies.read.counts"]);
     expect(keys({ via: "window", why: "refused" })).toContain("companies.how.window");
-    expect(keys({ via: "reader", why: "first" })).toContain("companies.how.reader");
+    // A board asked for the person's places lists far fewer than it holds, and the row says why.
+    expect(keys({ via: "reader", why: "first", places: true })).toContain("companies.how.reader.places");
     expect(keys({ via: "plain", why: "remembered" })).toEqual(["companies.read.counts"]);
+    // So does a careers page asked through its own place filter, however it was read.
+    expect(keys({ via: "plain", why: "remembered", places: true })).toEqual(["companies.read.counts", "companies.how.list.places"]);
+    expect(keys({ via: "browser", why: "needs_js", places: true })).toEqual(["companies.read.counts", "companies.how.list.places"]);
   });
 
-  test("a list that may be longer than what was read says so", () => {
-    expect(readNotes(read({ capped: "partial", claimed: 25 })).at(-1)).toEqual({ key: "companies.cap.claimed", n: 25, vars: { read: 12 } });
+  test("a list that may be longer than what was read says it was read in part", () => {
+    expect(readNotes(read({ capped: "partial", claimed: 25 })).at(-1)).toEqual({ key: "companies.cap.claimed", n: 25 });
     expect(readNotes(read({ capped: "partial" })).at(-1)).toEqual({ key: "companies.cap.more" });
     expect(readNotes(read({ capped: "round" })).at(-1)).toEqual({ key: "companies.cap.round", n: 12 });
   });
 });
 
-describe("the list", () => {
-  test("companies that need the person come first, then the ones never read, then the rest, each in the file's order", () => {
-    const list = [
-      company("fine 1"),
-      company("new", { state: "unchecked" }),
-      company("down", { state: "cant_reach", checkedAt: AT, lastReachedAt: null, error: "timed out" }),
-      company("fine 2"),
-      company("blocked", { state: "blocked", why: "robots", checkedAt: AT, lastReachedAt: null, error: null }),
-    ];
-    expect(inOrder(list).map((c) => c.name)).toEqual(["down", "blocked", "new", "fine 1", "fine 2"]);
+describe("the list, A to Z", () => {
+  const names = (list: string[], lang: "en" | "ar") => aToZ(list.map((n) => company(n)), lang).map((c) => c.name);
+
+  test("Latin names sort by letter whatever their case or accents, and a number inside a name sorts as a number", () => {
+    expect(names(["beta", "Alpha", "Éclair", "delta", "Charlie"], "en")).toEqual(["Alpha", "beta", "Charlie", "delta", "Éclair"]);
+    expect(names(["Site 10", "Site 9", "Site 1"], "en")).toEqual(["Site 1", "Site 9", "Site 10"]);
   });
 
-  test("the line beside the count names problems first, then companies never read, then says all is well", () => {
-    const ok = { kind: "ok", checkedAt: AT } as const, problem = { kind: "problem", problem: "robots", lastReachedAt: null } as const;
+  test("Arabic names sort in the alphabet's order, with the hamza forms of alif under alif", () => {
+    expect(names(["مثال", "بنك", "إعمار", "أمانة", "آفاق", "ابتكار"], "ar")).toEqual(["آفاق", "ابتكار", "إعمار", "أمانة", "بنك", "مثال"]);
+    expect(["إعمار", "أمانة", "آفاق", "ٱلمثال"].map(letterOf)).toEqual(["ا", "ا", "ا", "ا"]);
+  });
+
+  test("the page's own script comes first: Arabic then Latin in Arabic, Latin then Arabic in English, and digits last under #", () => {
+    const mixed = ["Sample Health", "مثال للتقنية", "2B Labs", "Example Co", "بنك المثال", "7 Seas"];
+    expect(names(mixed, "en")).toEqual(["Example Co", "Sample Health", "بنك المثال", "مثال للتقنية", "2B Labs", "7 Seas"]);
+    expect(names(mixed, "ar")).toEqual(["بنك المثال", "مثال للتقنية", "Example Co", "Sample Health", "2B Labs", "7 Seas"]);
+    expect(letterOf("2B Labs")).toBe("#");
+  });
+
+  test("rows cut into groups where the first letter changes, one group per letter", () => {
+    const rows = aToZ(["Beta", "Alpha", "Apex", "بنك", "أمانة", "ابتكار", "3D Co"].map((n) => company(n)), "en").map((c) => ({ company: c }));
+    expect(byLetter(rows).map((g) => [g.letter, g.script, g.rows.length])).toEqual([["A", "latn", 2], ["B", "latn", 1], ["ا", "arab", 2], ["ب", "arab", 1], ["#", "other", 1]]);
+  });
+});
+
+// Every state a row has shipped with, as its two lines say it: line two's one thing, and what sits at line one's end.
+describe("a row in two lines", () => {
+  const blocked = (why: "robots" | "captcha" | "needs_visible" | "refused") => company("A", { state: "blocked", why, checkedAt: AT, lastReachedAt: null, error: null });
+  const row = (c: Followed, { refresh = null, tasks = [], relinkFailed = false }: { refresh?: RefreshRun | null; tasks?: Task[]; relinkFailed?: boolean } = {}) => {
+    const state = rowState(c, { refresh, tasks });
+    return { line: lineOf(c, state, relinkFailed), end: endOf(c, state) };
+  };
+  const searches = { done: 0, of: 1 };
+
+  test("read well: when it was last looked at, then its jobs in the Inbox, or that there is nothing for the person", () => {
+    expect(row(company("A"))).toEqual({ line: { kind: "ok", checkedAt: AT, failing: false }, end: { kind: "nothing" } });
+    expect(row({ ...company("A"), inbox: 4 })).toEqual({ line: { kind: "ok", checkedAt: AT, failing: false }, end: { kind: "jobs", n: 4 } });
+    expect(row(company("A", { state: "empty", checkedAt: AT })).line).toMatchObject({ kind: "ok" });
+    expect(row({ ...company("A"), held: "failing" }).line).toEqual({ kind: "ok", checkedAt: AT, failing: true });
+  });
+
+  test("never looked at: says so, with Look now at the end", () => {
+    expect(row(company("A", { state: "unchecked" }))).toEqual({ line: { kind: "new", failing: false }, end: { kind: "look" } });
+  });
+
+  test("a company that only takes a profile: a calm line and nothing at the end", () => {
+    expect(row(company("A", { state: "interest" }))).toEqual({ line: { kind: "interest" }, end: { kind: "none" } });
+  });
+
+  test("a problem: its words and its first way out, and the jobs it already has stay at the end", () => {
+    expect(row(blocked("captcha")).line).toEqual({ kind: "problem", problem: "captcha", fix: "relink", lastReachedAt: null });
+    expect(row(blocked("robots")).line).toMatchObject({ fix: "allow" });
+    // Once reading it anyway is allowed, the next way out is another link.
+    expect(row({ ...blocked("robots"), robotsAllowed: true }).line).toMatchObject({ fix: "relink" });
+    expect(row(blocked("needs_visible")).line).toMatchObject({ fix: "settings" });
+    expect(row(company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: AT, error: "timed out" })).line).toEqual({ kind: "problem", problem: "no_answer", fix: "retry", lastReachedAt: AT });
+    expect(row(company("A", { state: "needs_look", reason: "linkedin_off", checkedAt: null, error: null })).line).toMatchObject({ problem: "linkedin_off", fix: "settings" });
+    expect(row({ ...blocked("refused"), inbox: 2 }).end).toEqual({ kind: "jobs", n: 2 });
+    expect(row(blocked("refused")).end).toEqual({ kind: "none" });
+  });
+
+  test("being read: says so, keeps its jobs at the end, and loses Look now while it reads", () => {
+    const fresh = company("A", { state: "unchecked" });
+    const refresh = look([{ source: "company:A", searches, state: "running" }]);
+    expect(row(fresh, { refresh })).toEqual({ line: { kind: "looking", what: "look" }, end: { kind: "none" } });
+    expect(row({ ...company("A"), inbox: 3 }, { refresh }).end).toEqual({ kind: "jobs", n: 3 });
+    const relink: Task = { id: 9, kind: "relink", key: relinkKey("A"), subject: "A", startedAt: AT, finished: null };
+    expect(row(blocked("captcha"), { tasks: [relink] }).line).toEqual({ kind: "looking", what: "relink" });
+  });
+
+  test("a new link that could not be read wins over the problem it was meant to fix", () => {
+    expect(row(blocked("captcha"), { relinkFailed: true }).line).toEqual({ kind: "relinkFailed" });
+  });
+
+  test("a held page: not sure it is the company's, with nothing at the end; a problem still wins line two", () => {
+    const held: Followed = { ...company("A"), page: { state: "held", host: "jobs.example.test", waiting: 3 } };
+    expect(row(held)).toEqual({ line: { kind: "held", host: "jobs.example.test" }, end: { kind: "none" } });
+    expect(row({ ...held, health: blocked("captcha").health }).line).toMatchObject({ kind: "problem" });
+  });
+
+  test("a page from another site the app was not sure of says where it is from", () => {
+    expect(row({ ...company("A"), page: { state: "unsure", host: "careers.example.test", waiting: 0 } }).line).toEqual({ kind: "from", host: "careers.example.test" });
+  });
+
+  test("only a problem, a held page or a failed new link asks for the person", () => {
+    const kinds: Line[] = [
+      { kind: "problem", problem: "robots", fix: "allow", lastReachedAt: null }, { kind: "held", host: "x" }, { kind: "relinkFailed" },
+      { kind: "from", host: "x" }, { kind: "new", failing: false }, { kind: "interest" }, { kind: "ok", checkedAt: AT, failing: false }, { kind: "looking", what: "look" },
+    ];
+    expect(kinds.map(needsAttention)).toEqual([true, true, true, false, false, false, false, false]);
+  });
+});
+
+describe("the line beside the count", () => {
+  const ok: Line = { kind: "ok", checkedAt: AT, failing: false };
+  const problem: Line = { kind: "problem", problem: "robots", fix: "allow", lastReachedAt: null };
+
+  test("names those that need the person first, as the filter, then companies never read, then says all is well", () => {
     expect(summary([])).toBeNull();
-    expect(summary([ok, problem, { kind: "new" }, problem])).toEqual({ key: "companies.summary.problems", n: 2 });
-    expect(summary([ok, { kind: "new" }])).toEqual({ key: "companies.summary.new", n: 1 });
+    expect(summary([ok, problem, { kind: "new", failing: false }, { kind: "held", host: "x" }])).toEqual({ key: "companies.summary.problems", n: 2, attention: true });
+    expect(summary([ok, { kind: "new", failing: false }])).toEqual({ key: "companies.summary.new", n: 1 });
     expect(summary([ok, ok])).toEqual({ key: "companies.summary.ok" });
   });
 
   test("it does not say all is well while a company is still being read", () => {
-    expect(summary([{ kind: "ok", checkedAt: AT }, { kind: "looking", what: "look" }])).toBeNull();
+    expect(summary([ok, { kind: "looking", what: "look" }])).toBeNull();
   });
 });
 
@@ -217,11 +311,11 @@ describe("following", () => {
   });
 
   test("a description's companies stay as a row to pick from until dismissed, and its failures are worded", () => {
-    const result: FollowChoices = { kind: "choices", query: "fintech companies", companies: [{ name: "Sample Pay", site: "samplepay.example", why: "A payments app.", followed: false }] };
+    const result: FollowChoices = { kind: "choices", query: "fintech companies", companies: [{ name: "Sample Pay", why: "A payments app.", source: { url: "https://fintech-association.example/members", title: "Members" } }] };
     const found = follow("fintech companies", { at: AT, ok: true, result });
     expect(pendingFollows([found], { suggestions: [], dismissed: new Set() }).map((t) => t.subject)).toEqual(["fintech companies"]);
     expect(pendingFollows([found], { suggestions: [], dismissed: new Set([tagOf(found)]) })).toEqual([]);
-    expect(["posting", "no_fit", "ai_failed", "busy"].map((code) => failureOf(code))).toEqual(["posting", "no_fit", "ai_failed", "stopped"]);
+    expect(["posting", "no_fit", "ai_failed", "describe_refused", "page_unread", "busy"].map((code) => failureOf(code))).toEqual(["posting", "no_fit", "ai_failed", "describe_refused", "page_unread", "stopped"]);
   });
 
   test("a follow started from a suggestion shows on that suggestion, not as a row of its own", () => {

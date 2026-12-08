@@ -163,8 +163,9 @@ const INBOX_NORMAL: FixtureJob[] = INBOX_NORMAL_BASE.map((j) =>
   j.description || j.title === "Product Analyst" ? j : { ...j, description: hasArabic(j.title) ? POSTING_AR : POSTING },
 );
 
-// Three jobs the app sets aside, each for its own reason: a title that is none of the person's roles, one in another
-// field, and a posting for a current student (the person said they are not one).
+// Jobs the app sets aside, each for its own reason: a title that is none of the person's roles, one in another field, a
+// posting for a current student (the person said they are not one), and a scored posting that asks for more years of
+// experience than the person allows.
 const STUDENT_POSTING = `${POSTING}
 
 Who can apply
@@ -173,7 +174,14 @@ export const ASIDE_REASONS: FixtureJob[] = [
   { title: "Event Planner", company: "Sample Retail Group", location: "Riyadh", postedDaysAgo: 2, foundDaysAgo: 0, description: POSTING },
   { title: "Registered Nurse", company: "Sample Health", location: "Jeddah", postedDaysAgo: 2, foundDaysAgo: 0, description: POSTING },
   { title: "Data Analyst", company: "Sample Bank", location: "Riyadh", postedDaysAgo: 2, foundDaysAgo: 0, description: STUDENT_POSTING },
+  { title: "Data Entry Analyst", company: "Sample Retail Group", location: "Riyadh", postedDaysAgo: 2, foundDaysAgo: 0, description: POSTING },
+  {
+    title: "Lead Data Analyst", company: "Sample Bank", location: "Riyadh", postedDaysAgo: 2, foundDaysAgo: 0, description: POSTING,
+    score: { ...fits(68, [said("Asks for the SQL and Power BI you use", "يطلب SQL وPower BI اللذين تستخدمهما")], [said("Wants eight years of experience", "يطلب ثماني سنوات من الخبرة")]), years: 8 },
+  },
 ];
+// The word lists keep "Data Entry Analyst"; the AI read it as another kind of role.
+export const ASIDE_VERDICTS = { "Data Entry Analyst": "drop" } as const;
 
 // A new graduate who asked for graduate programs: programs found today beside the usual list, three stating when they
 // close (in two days, in nine, and one that has closed), one whose board says it closed before its text was read, an
@@ -483,11 +491,18 @@ export const SHOT_KINDS = [
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
   "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesWindow", "companiesEmpty", "companiesInterest", "companiesInterestMany", "companiesInterestDoors", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
   "companiesNotFound", "companiesOnlyLinkedin", "companiesFailed", "companiesLarge", "companiesLinkedinOnly", "companiesLinkedinOff", "companiesHeld",
-  // Following by a description: the AI reading it, the companies it found to pick from, and no AI chosen yet.
-  "companiesDescribing", "companiesChoices", "companiesNoAi",
+  // Names under one letter that each ask for something different, and Look now pressed on several companies at once.
+  "companiesCluster", "companiesLookingSeveral",
+  // Careers pages the finder was not sure of (an unsure mark and a held page with jobs waiting), and a refused search.
+  "companiesPages", "companiesSearchRefused",
+  // Following by a description: looking it up, the companies its pages name to pick from, a search the web turned
+  // away, and no AI chosen yet.
+  "companiesDescribing", "companiesChoices", "companiesDescribeRefused", "companiesNoAi",
   "trackerEmpty", "trackerFailed", "programs",
   // A scoring run that ends once asked to stop; one whose AI program is not signed in; a check that finds three jobs.
   "scoringStops", "scoringSignedOut", "found",
+  // The same check pressed again within the hour: LinkedIn left out, and "Read LinkedIn again" beside the button.
+  "readAgain",
   // The believable job search behind the README pictures (scripts/showcase_data.ts).
   "showcase",
 ] as const;
@@ -498,16 +513,19 @@ export type ShotKind = (typeof SHOT_KINDS)[number];
 const WATCHING: FixtureOptions = {
   ...SCENARIO_FIXTURES.normal,
   linkedin: true,
+  found: { ...NORMAL_HISTORY.found, "Example Co": { kind: "reader", vendor: "workday", board: "example-co.wd3.myworkdayjobs.com/example/Careers", url: "https://example-co.wd3.myworkdayjobs.com/Careers" } },
   history: {
     ...NORMAL_HISTORY.history,
-    "Example Co": [4, { fetched: 6, how: { reader: "greenhouse", start: "plain", remembered: false, steps: [] } }],
+    // A job system asked for the user's places only.
+    "Example Co": [4, { fetched: 6, how: { reader: "workday", start: "plain", remembered: false, steps: [], places: "asked" } }],
     // A list that fills in with JavaScript, and says it holds more than the ten that were read.
     "مثال للتقنية": [10, {
       fetched: 10,
       how: { start: "plain", remembered: false, steps: [{ rung: "plain", code: "empty" }, { rung: "headless", code: "found" }], pages: 1, claimed: 25, capped: "partial" },
     }],
     "Sample Health": [5, 4],
-    "Riyadh Digital Payments": [7, 3],
+    // A careers page asked through its own place filter.
+    "Riyadh Digital Payments": [7, { fetched: 3, how: { start: "plain", remembered: true, steps: [{ rung: "plain", code: "found" }], pages: 1, claimed: 3, capped: null, places: "asked" } }],
   },
   suggestedHoursAgo: 3,
 };
@@ -646,7 +664,17 @@ const HELD: FixtureOptions = {
   history: { ...WATCHING.history, "Riyadh Digital Payments": [7, "error", "error"] },
   held: { "Riyadh Digital Payments": "failing", "مثال للتقنية": "later", "Sample Retail Group": "later" },
 };
+// Names that start with S sit together, each asking for something different: a careers page the finder held back as
+// not sure it is the company's, one that has not answered for two looks, and one whose careers page is on another site.
+const CLUSTER: FixtureOptions = {
+  ...WATCHING,
+  followed: [...NORMAL, company("Sample Logistics", "careers.sample-logistics.example"), company("Sample Pharma", "jobs.example-pharma.example"), company("Sample Steel", "steel-jobs.example")],
+  history: { ...WATCHING.history, "Sample Logistics": [3, "error", "error"], "Sample Pharma": [6], "Sample Steel": [2] },
+  pages: { "Sample Pharma": { state: "held", waiting: 2 }, "Sample Steel": { state: "unsure" } },
+};
 const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
+  companiesCluster: CLUSTER,
+  companiesLookingSeveral: WATCHING,
   companies: WATCHING,
   // Never searched for suggestions: the panel offers the search.
   companiesNew: { ...WATCHING, suggestedHoursAgo: undefined },
@@ -666,12 +694,16 @@ const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companiesOnlyLinkedin: { ...WATCHING, discoverer: "onlyLinkedin" },
   companiesDescribing: { ...WATCHING, describer: "hang" },
   companiesChoices: { ...WATCHING, describer: "choices" },
+  companiesDescribeRefused: { ...WATCHING, describer: "refused" },
   companiesNoAi: { ...WATCHING, scoring: undefined },
   companiesFailed: { ...WATCHING, failRoutes: ["/api/companies"] },
   companiesLarge: { ...SCENARIO_FIXTURES.large, linkedin: true, suggestedHoursAgo: 26 },
   companiesLinkedinOnly: LINKEDIN_ONLY,
   companiesLinkedinOff: { ...LINKEDIN_ONLY, linkedin: false },
   companiesHeld: HELD,
+  // The held company's two Inbox jobs and one more wait: the 3 its last read listed.
+  companiesPages: { ...WATCHING, pages: { "Sample Health": { state: "unsure" }, "Riyadh Digital Payments": { state: "held", waiting: 1 } } },
+  companiesSearchRefused: { ...WATCHING, discoverer: "refused" },
 };
 
 // A look under way from the Companies screen: the first two companies have answered, the third never does, and the
@@ -680,6 +712,19 @@ function companiesLooking(hung: Set<() => void>): Source[] {
   return NORMAL.map((c, i): Source => ({
     name: `company:${c.name}`,
     run: i === 2 ? () => new Promise((resolve) => hung.add(() => resolve({ kind: "ok", postings: [] }))) : async () => ({ kind: "ok", postings: [] }),
+  }));
+}
+
+// Look now pressed on four companies, one after another: Example Co has answered, Sample Health failed, and the other two
+// are still being read (they never answer until the server stops).
+export const SEVERAL_LOOKS = ["Riyadh Digital Payments", "Example Co", "Sample Health", "Sample Retail Group"];
+function companiesLookingSeveral(hung: Set<() => void>): Source[] {
+  return NORMAL.map((c): Source => ({
+    name: `company:${c.name}`,
+    run:
+      c.name === "Example Co" ? async () => ({ kind: "ok", postings: [] })
+      : c.name === "Sample Health" ? async () => ({ kind: "error", message: "timed out after 120s" })
+      : () => new Promise((resolve) => hung.add(() => resolve({ kind: "ok", postings: [] }))),
   }));
 }
 
@@ -735,7 +780,8 @@ const SCHEDULE = { cadence: "weekdays", time: "18:00", notify: true };
 function prefsShots(normal: FixtureOptions): Partial<Record<ShotKind, FixtureOptions>> {
   const wants: FixtureOptions = { ...normal, prefs: WANTS };
   return {
-    prefs: wants,
+    // One company was last read for the person's places only: the Places row says a change reaches it at its next look.
+    prefs: { ...wants, found: WATCHING.found, history: { ...normal.history, "Example Co": WATCHING.history!["Example Co"]! } },
     // Before any preference, rule or removed job: every choice on, nothing to list.
     prefsBare: { ...normal, skips: [], rules: [] },
     prefsLearned: { ...wants, skips: [...SKIPS, ...PRESALES_REMOVED], inbox: [...INBOX_NORMAL, ...PRESALES_LISTED, ...SAVED] },
@@ -752,7 +798,7 @@ function prefsShots(normal: FixtureOptions): Partial<Record<ShotKind, FixtureOpt
     // The Inbox jobs were scored in a run the AI reported a cost for: the line beside "Score after each look".
     settingsCost: { ...wants, inbox: INBOX_NORMAL, costUsd: 0.42 },
     // A title that is none of the person's roles and one in another field: Set aside says why, job by job.
-    asideReasons: { ...wants, prefs: { ...WANTS, student: false }, inbox: [...INBOX_NORMAL, ...ASIDE_REASONS] },
+    asideReasons: { ...wants, prefs: { ...WANTS, student: false, maxYearsAsked: 3 }, inbox: [...INBOX_NORMAL, ...ASIDE_REASONS], titleVerdicts: ASIDE_VERDICTS },
     settingsNoAi: { ...wants, scoring: undefined },
     settingsOff: { ...wants, task: "absent", prefs: { ...WANTS, schedule: { ...SCHEDULE, enabled: false } } },
     settingsPaused: { ...wants, pausedForDays: 9 },
@@ -768,8 +814,9 @@ function prefsShots(normal: FixtureOptions): Partial<Record<ShotKind, FixtureOpt
 export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
   const hung = new Set<() => void>();
   // The normal user's checks all worked, so the bar says "Last looked 2 hours ago"; "lastFailed" is the one whose last check
-  // had a company that failed (Riyadh Digital Payments), so the bar says it failed.
-  const failing = SCENARIO_FIXTURES.normal;
+  // read one company, Riyadh Digital Payments, and failed, so the bar says it failed (one company failing among others that
+  // were read leaves the bar calm).
+  const failing: FixtureOptions = { ...SCENARIO_FIXTURES.normal, history: { "Riyadh Digital Payments": [7, "error", "error"] } };
   const normal: FixtureOptions = { ...failing, history: { ...NORMAL_HISTORY.history, "Riyadh Digital Payments": [7, 3] } };
   const options: FixtureOptions =
     prefsShots(normal)[kind]
@@ -778,7 +825,7 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     : kind === "normal" || kind === "looking" ? normal
     : kind === "updateNotice" ? { ...normal, notice: true }
     : kind === "lastFailed" ? failing
-    : kind === "lastFailedKinds" ? { ...failing, found: { ...normal.found, "Sample Health": { kind: "none" } }, history: { ...normal.history, "Example Co": [4, { error: "HTTP 503" }], "Sample Health": [5, { error: "no job list found for Sample Health after 3 pages; run /add-ats for Sample Health" }], "Sample Retail Group": [3, { error: slowError(COMPANY_CAP_MS) }] } }
+    : kind === "lastFailedKinds" ? { ...failing, found: { ...normal.found, "Sample Health": { kind: "none" } }, history: { "Example Co": [4, { error: "HTTP 503" }], "Sample Health": [5, { error: "no job list found for Sample Health after 3 pages; run /add-ats for Sample Health" }], "Sample Retail Group": [3, { error: slowError(COMPANY_CAP_MS) }] } }
     : kind === "firstRun" ? { followed: NORMAL, scoring: CHOICE }
     : kind === "done" ? { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, scoring: CHOICE }
     : kind === "noSources" ? SCENARIO_FIXTURES.empty
@@ -790,13 +837,14 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     : kind === "scoringStops" ? { ...normal, inbox: SCORING_INBOX, scorer: "stops" }
     : kind === "scoringSignedOut" ? { ...normal, inbox: SCORING_INBOX, scorer: "signedOut" }
     : kind === "found" ? { ...normal, prefs: WANTS }
+    : kind === "readAgain" ? { ...normal, prefs: WANTS, leftOut: 30 }
     : kind === "translate" ? { ...normal, translator: TRANSLATED }
     // Jobs in the Inbox and nothing tracked yet; and a tracker file the app cannot read.
     : kind === "trackerEmpty" ? { ...normal, inbox: INBOX_NORMAL, tracker: undefined }
     : kind === "trackerFailed" ? { ...normal, failRoutes: ["/api/tracker"] }
     : kind === "programs" ? { ...normal, inbox: [...PROGRAMS_EXTRA, ...(normal.inbox ?? []), PROGRAMS_SAVED], prefs: { graduatePrograms: true, tamheer: true } }
     : { ...normal, setup: "needed" });
-  const sources = kind === "looking" ? () => lookingSources(hung) : kind === "companiesLooking" ? () => companiesLooking(hung) : kind === "found" ? () => FOUND : undefined;
+  const sources = kind === "looking" ? () => lookingSources(hung) : kind === "companiesLooking" ? () => companiesLooking(hung) : kind === "companiesLookingSeveral" ? () => companiesLookingSeveral(hung) : kind === "found" || kind === "readAgain" ? () => FOUND : undefined;
   const server = serveFixture({ ...options, lang, dist }, sources);
   return {
     base: server.base,

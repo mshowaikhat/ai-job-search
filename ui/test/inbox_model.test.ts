@@ -163,8 +163,10 @@ describe("the list's order", () => {
 describe("a job's score state", () => {
   const scored = job({ score: { score: 62, band: "worth_a_look", fit: "good", reasons: [], gaps: [], ar: null, verdicts: null } });
 
-  test("a scored job says its fit, whatever else is going on", () => {
-    expect(scoreState(scored, queue(), run({ a: "scoring" }))).toEqual({ kind: "scored", fit: "good", score: 62 });
+  test("a scored job says its fit, and the run while it is scored again", () => {
+    expect(scoreState(scored, queue(), null)).toEqual({ kind: "scored", fit: "good", score: 62 });
+    expect(scoreState(scored, queue(), run({ a: "scoring" })).kind).toBe("scoring");
+    expect(scoreState(scored, queue(), run({ a: "scoring" }, { at: "2026-12-02T09:00:00.000Z", outcome: "ok", scored: 1 }))).toEqual({ kind: "scored", fit: "good", score: 62 });
   });
 
   test("a job in the run under way is queued or scoring", () => {

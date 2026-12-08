@@ -10,7 +10,7 @@ import { SCREENS, type Screen, type ScreenId } from "../screens.ts";
 import { Button, IconButton } from "../ui/Button.tsx";
 import { FIND_ICON } from "../ui/Icon.tsx";
 import { toast } from "../ui/Toast.tsx";
-import { findView } from "./findStatus.ts";
+import { findView, offersReadAgain } from "./findStatus.ts";
 import { Problems } from "./Problems.tsx";
 import { useKnownUpdate } from "./useUpdateToast.ts";
 
@@ -73,10 +73,11 @@ function FindJobs({ status }: { status: Status | null }) {
   const reachable = useReachable();
   const view = status ? findView(status, now, words, reachable) : null;
   const busy = starting || (view?.busy ?? false);
-  const find = async () => {
+  const again = status !== null && !busy && reachable && offersReadAgain(status, now);
+  const find = async (readAgain?: true) => {
     setStarting(true);
     try {
-      await startRefresh();
+      await startRefresh(undefined, undefined, readAgain);
     } catch {
       toast({ title: words.t("find.failedToStart"), icon: "warning-circle" });
     } finally {
@@ -103,6 +104,12 @@ function FindJobs({ status }: { status: Status | null }) {
           )}
         </span>
       </p>
+      {/* The look just made left LinkedIn out, read within the hour: this reads it now. */}
+      {again && (
+        <button type="button" className="link read-again" title={words.t("find.again.why")} onClick={() => void find(true)} data-action="read-again">
+          {words.t("find.again")}
+        </button>
+      )}
       <Problems
         failures={status?.failures ?? []}
         open={opened && (status?.failures.length ?? 0) > 0}

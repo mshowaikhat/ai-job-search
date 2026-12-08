@@ -150,7 +150,7 @@ test("a refresh pages each role search and stores the cards, naming a followed c
 
 const cli = () => join(root, ".agents", "skills", "linkedin-search", "cli", "src", "cli.ts");
 const fallback = (company: Company, locations = ON.locations) =>
-  readCompanyOnLinkedIn(cli(), root, 30, { settings: { ...ON, locations }, company, followed: [company, STC] }, { days: 7 });
+  readCompanyOnLinkedIn(cli(), root, 30, { settings: { ...ON, locations }, company, followed: [company, STC], store: open(":memory:") }, { days: 7 });
 
 test("a company's fallback reads its LinkedIn jobs in the person's places and keeps its cards by alias", async () => {
   rmSync(calls, { force: true });

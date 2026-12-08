@@ -19,6 +19,17 @@ export type FindView = {
 // How long the bar keeps saying how the last look ended before it goes back to "Last looked ...".
 export const ENDED_SHOWN_MS = 2 * 60_000;
 
+// How long a check leaves out a LinkedIn search after its last run (server/run.ts RECENT_MS).
+export const RECENT_MS = 60 * 60_000;
+
+// "Read LinkedIn again" is offered once a check has ended that left LinkedIn searches out, until the hour they were left
+// out for has passed: a check after that sends them anyway.
+export function offersReadAgain(status: Status, now: Date): boolean {
+  const run = status.refresh;
+  const idle = status.activity.phase === "idle" || status.activity.phase === "done";
+  return idle && run !== null && run.finished !== null && run.leftOut > 0 && now.getTime() - Date.parse(run.startedAt) < RECENT_MS;
+}
+
 const PORTALS: Record<string, string> = { "linkedin-search": "LinkedIn" };
 // A job board's name as people know it; an unknown one keeps its own name without the "-search" ending.
 export const portalName = (source: string) => PORTALS[source] ?? source.replace(/-search$/, "").replace(/^./, (c) => c.toUpperCase());

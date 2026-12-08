@@ -24,6 +24,8 @@ export const shell = {
   "find.lastFailed": "Last look failed {when}",
   "find.lastNow": "Looked just now",
   "find.scoringFailed": "Scoring failed {when}",
+  "find.again": "Read LinkedIn again",
+  "find.again.why": "LinkedIn was read less than an hour ago, so this look left it out",
   "problems.title": "What went wrong",
   "problems.company.what": "Its job list could not be read.",
   "problems.company.next": "Open Companies and check its link, or use another link. Then look again.",

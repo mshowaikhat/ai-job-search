@@ -159,7 +159,8 @@ test("posting texts are fetched for listed jobs only, failures are kept per job,
   const first = await enrichTexts(store, fetcher, { concurrency: 2 });
   expect(first).toMatchObject({ tried: 3, fetched: 1, missing: { gone: 1, failed: 1 }, left: 0 });
   const state = Object.fromEntries(inboxJobs(store).map((j) => [j.title, j.text.state]));
-  expect(state).toEqual({ "Cloud Engineer": "ready", "DevOps Engineer": "gone", "Software Engineer": "failed" });
+  // A posting taken down leaves the list.
+  expect(state).toEqual({ "Cloud Engineer": "ready", "Software Engineer": "failed" });
   // Only the failure is tried again; a closed posting and a fetched one are done.
   asked.length = 0;
   await enrichTexts(store, fetcher);

@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
 import { FIT_JS, OVERFLOW_JS } from "./overflow.ts";
-import { serveShot, type ShotKind } from "./scenarios.ts";
+import { serveShot, SEVERAL_LOOKS, type ShotKind } from "./scenarios.ts";
 
 const UI = resolve(import.meta.dir, "..");
 const OUT = join(UI, ".shots");
@@ -156,6 +156,7 @@ const REMOVED_JOB = "Head of Analytics";
 
 const PREFERENCES_STATES: Record<string, Def> = {
   preferences: { kind: "prefs", path: "/preferences", ready: PREFS },
+  "preferences-places": { kind: "prefs", path: "/preferences", ready: `${PREFS}&&document.querySelector('[data-row=places]')`, steps: () => [run(`document.querySelector('[data-row=places]').scrollIntoView({block:'center'})`), pause(250)] },
   "preferences-fewer": { kind: "prefs", ready: ROWS, steps: () => fewerLikeThis(LISTED_JOB) },
   "preferences-fewer-done": {
     kind: "prefs", fresh: true, ready: ROWS,
@@ -172,6 +173,10 @@ const PREFERENCES_STATES: Record<string, Def> = {
     steps: () => [...whySetAside(REMOTE_JOB, ".for .item"), click('.for [data-action="apply"]'), waitFor("document.querySelector('.for [data-action=undo]')&&document.querySelector('.toast')")],
   },
   "preferences-why-fixed": { kind: "prefs", fresh: true, ready: ROWS, steps: () => whySetAside(POOR_JOB, ".for .for-note[data-quiet]") },
+  // A title the AI read as another kind of role: the one way back is to keep that title from now on.
+  "preferences-why-ai": { kind: "asideReasons", fresh: true, ready: ROWS, steps: () => whySetAside("Data Entry Analyst", ".for .item") },
+  // A scored posting that asks for more years than the person allows: the way back is the limit that keeps it.
+  "preferences-why-years": { kind: "asideReasons", fresh: true, ready: ROWS, steps: () => whySetAside("Lead Data Analyst", ".for .item") },
   "preferences-gone": { kind: "prefs", path: "/preferences?job=gone", ready: "document.querySelector('[data-for=gone]')" },
   "preferences-changed": {
     kind: "prefs", fresh: true, path: "/preferences", ready: PREFS,
@@ -283,6 +288,35 @@ const SETTINGS_STATES: Record<string, Def> = {
 // The Companies screen (src/companies). A followed company is a row; a follow or a search started before the page
 // opens is a background task the page finds already going, as a person who came back to the screen would.
 const CO = "document.querySelector('.co-row[data-company]')";
+// Every followed company's row is the same height, whatever it says.
+const ONE_HEIGHT = "new Set([...document.querySelectorAll('.co-row[data-company]')].map(r=>r.getBoundingClientRect().height)).size===1";
+// Each letter sits on the line of its rule: the letter's text and the rule share their vertical span.
+const LETTER_ON_RULE =
+  "[...document.querySelectorAll('.co-letter')].every(h=>{const r=document.createRange();r.selectNodeContents(h.firstChild);const t=r.getBoundingClientRect(),l=h.querySelector('.co-rule').getBoundingClientRect();return l.width>40&&l.top>=t.top&&l.bottom<=t.bottom})";
+// The rail stands clear of every row's "..." button, and every letter on it has the same box.
+const RAIL_CLEAR =
+  "(()=>{const rail=document.querySelector('.co-rail');if(!rail)return true;const a=rail.getBoundingClientRect();const boxes=[...rail.querySelectorAll('button')].map(b=>b.getBoundingClientRect());" +
+  "return [...document.querySelectorAll('.co-row [data-menu-trigger]')].every(m=>{const b=m.getBoundingClientRect();return a.right<=b.left||b.right<=a.left||a.bottom<=b.top||b.bottom<=a.top})" +
+  "&&new Set(boxes.map(b=>b.height)).size===1&&new Set(boxes.map(b=>b.width)).size===1})()";
+const AZ = `${LETTER_ON_RULE}&&${RAIL_CLEAR}`;
+// Line two of every row says its parts whole or cuts them at their end, in the language's reading order. (1) A text of more
+// than one part (a node or an element each) is a flex row, so each part is a box of its own: parts left in one inline run
+// share letter shapes across the gap (an Arabic "ن" and the "م" after it join and both come out cut) and have nothing
+// that keeps them apart; the parts a row names `[data-parts]` also stand 8px or more apart and never overlap. (2) In a box
+// whose text is cut, the characters still shown are the first ones in reading order: a box cut at its start, or inside a
+// name set in the other direction ("...dh Digital Payments"), shows a character after one that is hidden.
+const LINE_TWO =
+  "[...document.querySelectorAll('.co-row[data-company] .co-line')].every(line=>{" +
+  "const text=line.querySelector('.co-text');if(!text)return true;" +
+  "const parts=[...text.childNodes].filter(n=>n.nodeType===1||n.textContent.trim());" +
+  "if(parts.length>1&&!getComputedStyle(text).display.includes('flex'))return false;" +
+  "const rect=n=>{if(n.nodeType===1)return n.getBoundingClientRect();const r=document.createRange();r.selectNodeContents(n);return r.getBoundingClientRect()};" +
+  "const apart=[...document.querySelectorAll('[data-parts]')].filter(g=>line.contains(g)).every(g=>{const k=[...g.childNodes].filter(n=>n.nodeType===1||n.textContent.trim()).map(rect);" +
+  "return k.every((b,i)=>i===0||Math.max(b.left-k[i-1].right,k[i-1].left-b.right)>=8)});if(!apart)return false;" +
+  "return [text,...text.querySelectorAll('*')].every(box=>{if(getComputedStyle(box).overflowX!=='hidden'||box.scrollWidth<=box.clientWidth+1)return true;" +
+  "const b=box.getBoundingClientRect(),w=document.createTreeWalker(box,NodeFilter.SHOW_TEXT);let hidden=false,n;" +
+  "while((n=w.nextNode())){for(let i=0;i<n.length;i++){if(!n.data[i].trim())continue;const r=document.createRange();r.setStart(n,i);r.setEnd(n,i+1);const c=r.getBoundingClientRect();" +
+  "const shown=c.left>=b.left-0.5&&c.right<=b.right+0.5;if(shown&&hidden)return false;if(!shown)hidden=true}}return true})})";
 const has = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`;
 const task = (body: unknown) => (base: string) => post(base, "/api/tasks", body);
 // The rows rise into place on the first paint; a click aimed at one that is still moving can miss it.
@@ -299,14 +333,47 @@ const openInterest = (): Item[] => [click('[data-action="interest-fold"]'), wait
 const DESCRIPTION = "fintech companies";
 const co = (def: Omit<Def, "path">): Def => ({ ...def, path: "/companies" });
 const COMPANIES: Record<string, Def> = {
-  companies: co({ kind: "companies", ready: `${CO}&&${has(".sug-row")}` }),
+  companies: co({ kind: "companies", ready: `${CO}&&${has(".sug-row")}&&${AZ}&&${LINE_TWO}` }),
   "companies-new": co({ kind: "companiesNew", ready: `${CO}&&${has(".sug-intro")}` }),
   "companies-problems": co({ kind: "companiesProblems", ready: has(".co-row[data-state=problem]") }),
   "companies-kinds": co({ kind: "lastFailedKinds", ready: `${has(".co-row[data-state=problem]")}&&${has("[data-detail]")}` }),
   "companies-window": co({ kind: "companiesWindow", ready: `${has("[data-company=\"Example Airlines\"][data-state=problem]")}&&${has("[data-company=\"Example Airlines\"] [data-action=open-settings]")}`, steps: () => [run(`document.querySelector('[data-company="Example Airlines"]').scrollIntoView({block:'center'})`), pause(250)] }),
   "companies-robots": co({ kind: "companiesRobots", ready: `${has(".co-row[data-state=problem]")}&&${has("[data-robots-ask]")}` }),
   // A look that held companies back: one read once a day after failing, two left for a later look.
-  "companies-held": co({ kind: "companiesHeld", ready: `${has("[data-held=failing]")}&&${has("[data-held=later]")}` }),
+  "companies-held": co({ kind: "companiesHeld", ready: `${has("[data-held=failing]")}&&${LINE_TWO}` }),
+  // Names under one letter that each ask for something: a held page, one that did not answer, one from another site. Every
+  // row is one height whatever its second line says: the wait never ends otherwise, and the shot fails.
+  "companies-cluster": co({
+    kind: "companiesCluster",
+    ready: `${has("[data-page=held]")}&&${has("[data-page=unsure]")}&&${ONE_HEIGHT}&&${AZ}&&${LINE_TWO}`,
+    steps: () => [run(`document.querySelector('[data-company="Sample Logistics"]').scrollIntoView({block:'center'})`), pause(250)],
+  }),
+  // Keyboard focus in a row: what sits behind its second line shows under it, and the row keeps its height.
+  "companies-row-focus": co({
+    kind: "companiesCluster",
+    ready: has('[data-company="Sample Logistics"] [data-action=retry]'),
+    steps: () => [
+      waitFor(SETTLED), run(`document.querySelector('[data-company="Sample Logistics"]').scrollIntoView({block:'center'})`), ["focus", '[data-company="Sample Logistics"] [data-action=retry]'], waitFor(`getComputedStyle(${has('[data-company="Sample Logistics"] .co-behind')}).display==='grid'&&${ONE_HEIGHT}`), pause(200)],
+  }),
+  // "N need your attention" pressed: only those rows, with no letters and no rail.
+  "companies-attention": co({
+    kind: "companiesCluster",
+    ready: has("[data-action=attention]"),
+    steps: () => [waitFor(SETTLED), click('[data-action="attention"]'), waitFor(`${has('[data-action="attention"][aria-pressed="true"]')}&&!${has(".co-rail")}&&${ONE_HEIGHT}`), pause(250)],
+  }),
+  // Look now pressed on four companies: one answered, one failed, two still being read, in one look.
+  "companies-looking-several": co({
+    kind: "companiesLookingSeveral",
+    before: async (base, lang) => {
+      for (const company of SEVERAL_LOOKS) await post(base, "/api/refresh", { company, lang });
+    },
+    ready: [
+      has('[data-company="Riyadh Digital Payments"][data-state=looking]'), has('[data-company="Sample Retail Group"][data-state=looking]'),
+      has('[data-company="Example Co"]:not([data-state=looking])'), has('[data-company="Sample Health"]:not([data-state=looking])'), ONE_HEIGHT,
+    ].join("&&"),
+  }),
+  // The pointer on a suggestion: Skip and Follow over the row's end.
+  "companies-suggest-hover": co({ kind: "companies", ready: has(".sug-row"), steps: () => [waitFor(SETTLED), ["hover", ".sug-row"], pause(250)] }),
   "companies-empty-list": co({ kind: "companiesEmpty", ready: has("[data-company=\"Sample Retail Group\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Sample Retail Group"]').scrollIntoView({block:'center'})`), pause(250)] }),
   // The register-interest section: folded (the way it starts), opened, with one task marked done and the done ones shown,
   // and among eight companies.
@@ -349,6 +416,7 @@ const COMPANIES: Record<string, Def> = {
   // Companies with no careers page, read on LinkedIn alone: with LinkedIn on, and with it off.
   "companies-linkedin-only": co({ kind: "companiesLinkedinOnly", ready: has("[data-company=\"Example Studio\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Example Studio"]').scrollIntoView({block:'center'})`), pause(250)] }),
   "companies-linkedin-off": co({ kind: "companiesLinkedinOff", ready: has("[data-company=\"Example Studio\"][data-state=problem]"), steps: () => [run(`document.querySelector('[data-company="Example Studio"]').scrollIntoView({block:'center'})`), pause(250)] }),
+  "companies-places": co({ kind: "companies", ready: has("[data-company=\"Riyadh Digital Payments\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Riyadh Digital Payments"]').scrollIntoView({block:'center'})`), pause(250)] }),
   "companies-robots-read": co({ kind: "companiesRobots", ready: has("[data-company=\"Sample Health\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Sample Health"]').scrollIntoView({block:'center'})`), pause(250)] }),
   "companies-looking": co({ kind: "companiesLooking", before: (base, lang) => post(base, "/api/refresh", { lang }), ready: has(".co-row[data-state=looking]") }),
   "companies-menu": co({ kind: "companies", ready: CO, steps: () => coMenu() }),
@@ -372,6 +440,15 @@ const COMPANIES: Record<string, Def> = {
   }),
   "companies-following": co({ kind: "companiesFollowing", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=working]") }),
   "companies-follow-failed": co({ kind: "companiesNotFound", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=failed]") }),
+  "companies-search-refused": co({ kind: "companiesSearchRefused", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=failed]") }),
+  // A careers page the finder was not sure of: the quiet mark on one tied to the company, and a held one with its jobs
+  // waiting.
+  "companies-pages": co({
+    kind: "companiesPages",
+    ready: `${has("[data-page=unsure]")}&&${has("[data-page=held]")}&&${LINE_TWO}`,
+    steps: () => [run(`document.querySelector('[data-page=held]').scrollIntoView({block:'center'})`), pause(250)],
+  }),
+  "companies-pages-menu": co({ kind: "companiesPages", ready: has("[data-page=held]"), steps: () => coMenu(undefined, "Riyadh Digital Payments") }),
   // A description typed to follow: the AI reading it, then the companies it found, to tick and follow; and the field's
   // word that a description needs an AI, before one is chosen.
   "companies-describing": co({ kind: "companiesDescribing", before: task({ kind: "follow", query: DESCRIPTION }), ready: has("[data-pending=working]") }),
@@ -382,6 +459,16 @@ const COMPANIES: Record<string, Def> = {
     before: task({ kind: "follow", query: DESCRIPTION }),
     ready: has("[data-pending=choices]"),
     steps: () => [waitFor(SETTLED), click('[data-pick="Sample Pay"]'), click('[data-pick="Example Lending"]'), pause(200)],
+  }),
+  // A description whose search the web turned away: Try again, or give a page, which puts the words back in the field
+  // and asks for the page's link under it.
+  "companies-describe-refused": co({ kind: "companiesDescribeRefused", before: task({ kind: "follow", query: DESCRIPTION }), ready: has("[data-pending=failed]") }),
+  "companies-give-page": co({
+    kind: "companiesDescribeRefused",
+    fresh: true,
+    before: task({ kind: "follow", query: DESCRIPTION }),
+    ready: has("[data-pending=failed]"),
+    steps: () => [waitFor(SETTLED), click("[data-action=give-page]"), waitFor(has("[data-hint=give-page]")), pause(250)],
   }),
   "companies-no-ai": co({ kind: "companiesNoAi", ready: `${CO}&&${has("[data-hint=needs-ai]")}` }),
   // A name whose careers page only links to LinkedIn: the follow offers LinkedIn.
@@ -401,7 +488,7 @@ const COMPANIES: Record<string, Def> = {
   "companies-empty": co({ kind: "noSources", ready: has(".co-empty") }),
   "companies-loading": co({ kind: "loading", ready: has(".co-skeleton") }),
   "companies-error": co({ kind: "companiesFailed", ready: has(".co-solo") }),
-  "companies-large": co({ kind: "companiesLarge", ready: CO }),
+  "companies-large": co({ kind: "companiesLarge", ready: `${CO}&&${AZ}&&${LINE_TWO}` }),
 };
 
 // The made-up job search behind the README pictures: the screens it fills, checked with every other state.
@@ -419,7 +506,8 @@ const STATES: Record<string, Def> = {
   "inbox-scored": { kind: "normal", fresh: true, ready: ROWS, steps: () => [openRow(GOOD_JOB)] },
   "inbox-lower-open": { kind: "normal", ready: ROWS, steps: () => group("lower") },
   // Set aside says why for each job in plain words: for a person who is not a student, a posting for current students, a
-  // title that is none of their roles and one in another field. The group opens and its last jobs are brought into view.
+  // title that is none of their roles, one in another field and one the AI read as another kind of role. The group opens and
+  // its last jobs are brought into view.
   "inbox-aside-reasons": {
     kind: "asideReasons", ready: ROWS,
     steps: () => [
@@ -517,6 +605,13 @@ const STATES: Record<string, Def> = {
     fresh: true,
     before: (base, lang) => post(base, "/api/refresh", { lang }),
     ready: `${ROWS}&&document.querySelector("[data-action=find]:not([data-busy])")&&document.querySelector("p.status .status-text")`,
+  },
+  // The same check within the hour of the last: LinkedIn was left out, and "Read LinkedIn again" sits beside the button.
+  "inbox-read-again": {
+    kind: "readAgain",
+    fresh: true,
+    before: (base, lang) => post(base, "/api/refresh", { lang }),
+    ready: `${ROWS}&&document.querySelector("[data-action=find]:not([data-busy])")&&document.querySelector("[data-action=read-again]")`,
   },
   "inbox-translated": {
     kind: "translate",

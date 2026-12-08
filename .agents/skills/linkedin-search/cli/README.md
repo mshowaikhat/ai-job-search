@@ -26,6 +26,7 @@ The CLI runs without any install because it has zero runtime dependencies.
 |---------|-------------|
 | `search` | Search for job listings (`--location` required) |
 | `detail` | Fetch full detail for a single job listing |
+| `company` | Print a company page's own LinkedIn id, for `search --company-id` (`--print-sent` too) |
 
 `search` accepts `--format json|table|plain` (default `json`); `detail` accepts `--format json|plain`.
 All errors are written to **stderr** as `{ "error": "...", "code": "..." }` with exit code `1`.
@@ -54,8 +55,10 @@ See `../SKILL.md` for the full flag reference and the Terms-of-Service note.
 |------|-------|-------------|
 | `--location` | `-l` | **Required.** Place string, e.g. `"Mumbai, Maharashtra, India"`, `"Berlin, Germany"`, `"Remote"`. |
 | `--query` | `-q` | Keywords (title / skill / role). Recommended. |
+| `--company-id` | | Only these LinkedIn companies' jobs (`f_C`), ids joined by commas, with or without `--query`. |
 | `--jobage` | | Posted within N days: `1`, `7`, `14`, `30`. |
 | `--remote` | | `remote` \| `hybrid` \| `onsite`. |
 | `--page` | | 1-indexed page (10 results/page). |
 | `--limit` | `-n` | Cap results emitted. |
 | `--format` | | `json` \| `table` \| `plain`. |
+| `--print-sent` | | Print `{"sent": <ms>}` on stderr as each request is sent (also on `detail`). |

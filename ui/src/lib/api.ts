@@ -162,9 +162,10 @@ export function stopScoring(): Promise<ScoringRun> {
   return post<ScoringRun>("/score/stop", {});
 }
 
-// Starts a check ("Find new jobs"), or joins the one running. Its progress arrives as Status.activity.
-export function startRefresh(company?: string, days?: 7 | 14 | 30): Promise<RefreshRun> {
-  return post<RefreshRun>("/refresh", { company, lang: uiLang(), days });
+// Starts a check ("Find new jobs"), or joins the one running. Its progress arrives as Status.activity. `again` sends the
+// LinkedIn searches the last check left out ("Read LinkedIn again").
+export function startRefresh(company?: string, days?: 7 | 14 | 30, again?: true): Promise<RefreshRun> {
+  return post<RefreshRun>("/refresh", { company, lang: uiLang(), days, again });
 }
 
 // Background work (a translation, a company search), followed through the "task" events, which land in this list.
@@ -287,6 +288,11 @@ export const PROPOSE_KEY = "propose";
 // A rule the user makes from a job: in use at once.
 export function addRule(match: RuleMatch, jobId?: string): Promise<Rule> {
   return post<Rule>("/rules", { match, jobId });
+}
+
+// Keeps a title the AI set aside, from now on; keep false is its Undo.
+export function keepTitle(title: string, keep: boolean): Promise<null> {
+  return post<null>("/titles/keep", { title, keep });
 }
 
 // `rejected` deletes a rule; Undo sends back the state it had.

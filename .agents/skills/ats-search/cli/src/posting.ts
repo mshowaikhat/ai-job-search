@@ -19,6 +19,15 @@ export interface Posting {
   closing_date?: string | null
 }
 
+/**
+ * A list the board itself filtered to the user's places: every posting came back from a filter for one of them, and
+ * one whose own place names none of them carries the filter's value as its place ("2 Locations" reads "Eastern
+ * Province").
+ */
+export interface InPlaces {
+  inPlaces: Posting[]
+}
+
 /** One ATS vendor's public job board. The CLI talks to vendors only through this. */
 export interface Reader {
   vendor: string
@@ -28,6 +37,16 @@ export interface Reader {
   detect(url: URL): string | null
   /** Every published posting on the board, or null when the board does not exist. */
   list(board: string): Promise<Posting[] | null>
+  /**
+   * With the user's places (names as a posting may write them, the country among them): the board's postings in
+   * those places, asked of the board itself, or the whole board, as without places, when the reader cannot filter.
+   */
+  list(board: string, places: readonly string[]): Promise<Posting[] | InPlaces | null>
+  /**
+   * How many postings the board itself states, with no filter of the reader's own, or null when the board does not
+   * exist. Left out by a reader whose `list` is the whole board.
+   */
+  size?(board: string): Promise<number | null>
   /** One posting with its description. Readers whose `list` already carries descriptions omit it. */
   detail?(board: string, jobId: string): Promise<Posting | null>
 }

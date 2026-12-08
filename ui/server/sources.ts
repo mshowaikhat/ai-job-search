@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Company } from "./companies.ts";
 import type { JobInput } from "./db/index.ts";
 import { portalKey } from "./dedup.ts";
-import { LINKEDIN, linkedinSource, type Gate, type Pace } from "./linkedin.ts";
+import { LINKEDIN, linkedinSource, type Gate, type LeaveOut, type Pace, type Streak } from "./linkedin.ts";
 import { EMPLOYMENT_TYPES, type EmploymentType, type LinkedInSettings } from "./prefs.ts";
 import type { Source, SourceResult } from "./refresh.ts";
 
@@ -62,7 +62,7 @@ function toJob(source: string, r: unknown): JobInput | null {
 // The types a source reports and jobs.employment_type stores; internship and co-op are read from the title instead.
 const SOURCE_TYPES: readonly EmploymentType[] = EMPLOYMENT_TYPES.filter((t) => ["full_time", "part_time", "contract", "freelance"].includes(t));
 
-// Parses `search --format json` output: `{ meta: { companies: [{ company, status, error? }] }, results: [...] }`.
+// Parses `search --format json` output: `{ meta: { companies: [{ company, status, error? }], signin? }, results: [...] }`.
 // A result without a title or a web URL is dropped and named in a warning.
 export function parseSearchOutput(source: string, stdout: string): SourceResult {
   let body: unknown;
@@ -72,6 +72,8 @@ export function parseSearchOutput(source: string, stdout: string): SourceResult 
     return { kind: "error", message: `search printed something other than JSON: ${stdout.slice(0, 200)}` };
   }
   if (!isObject(body) || !Array.isArray(body.results)) return { kind: "error", message: "search JSON has no results list" };
+  // linkedin-search's mark for a sign-in page in place of results: a refusal (linkedin.ts isRefusal), not an empty list.
+  if (isObject(body.meta) && body.meta.signin === true) return { kind: "error", message: "answered with a sign-in page, not results" };
   const postings: JobInput[] = [];
   let dropped = 0;
   for (const r of body.results) {
@@ -84,25 +86,49 @@ export function parseSearchOutput(source: string, stdout: string): SourceResult 
     .filter((c) => c.status !== "ok")
     .map((c) => `${text(c.company) ?? "a company"}: ${text(c.status) ?? "unknown status"}${text(c.error) ? ` (${text(c.error)})` : ""}`);
   if (dropped) warnings.push(`${dropped} result${dropped === 1 ? "" : "s"} without a title or URL dropped`);
-  return { kind: "ok", postings, warnings };
+  // ats-search with --place says per company whether the board was asked for the places; it counts only when every
+  // board read was.
+  const read = companies.filter((c) => c.status === "ok");
+  const inPlaces = read.length > 0 && read.every((c) => c.places === "asked");
+  return { kind: "ok", postings, warnings, ...(inPlaces && { inPlaces: true as const }) };
 }
 
 // Portal CLIs print `{ "error": "...", "code": "..." }` on stderr when they fail.
-function cliError(stderr: string, code: number): string {
+function cliError(command: string, stderr: string, code: number): string {
   const last = stderr.trim().split("\n").at(-1) ?? "";
   try {
     const parsed: unknown = JSON.parse(last);
     if (isObject(parsed) && text(parsed.error)) return `${text(parsed.error)}${text(parsed.code) ? ` [${text(parsed.code)}]` : ""}`;
   } catch {}
-  return `search exited ${code}${last ? `: ${last.slice(0, 200)}` : ""}`;
+  return `${command} exited ${code}${last ? `: ${last.slice(0, 200)}` : ""}`;
 }
 
 export const DEFAULT_TIMEOUT_S = 120;
 
+// The moments a CLI sent its request (ms since the epoch), one for each try, from the `{"sent": <ms>}` lines a CLI told to
+// (linkedin.ts PRINT_SENT) prints on stderr. Empty when it printed none.
+export function sentTimes(stderr: string): number[] {
+  const times: number[] = [];
+  for (const line of stderr.split("\n")) {
+    try {
+      const parsed: unknown = JSON.parse(line);
+      if (isObject(parsed) && typeof parsed.sent === "number" && Number.isFinite(parsed.sent)) times.push(parsed.sent);
+    } catch {}
+  }
+  return times;
+}
+
 // Runs `<cli> search <args> --format json` from `root`, where the CLI finds
-// profile/. A CLI still running after `timeoutS` seconds is killed.
-export async function runSearch(name: string, cli: string, args: string[], root: string, timeoutS: number): Promise<SourceResult> {
-  const proc = Bun.spawn([process.execPath, "run", cli, "search", ...args, "--format", "json"], {
+// profile/. A CLI still running after `timeoutS` seconds is killed. `sent` hears each time the CLI says it sent its
+// request (sentTimes).
+export async function runSearch(name: string, cli: string, args: string[], root: string, timeoutS: number, sent: (at: number) => void = () => {}): Promise<SourceResult> {
+  const run = await runCli(cli, ["search", ...args, "--format", "json"], root, timeoutS, sent);
+  return run.ok ? parseSearchOutput(name, run.stdout) : { kind: "error", message: run.message };
+}
+
+// Runs `<cli> <args>` from `root` as runSearch does, and gives what it printed, or why it failed.
+export async function runCli(cli: string, args: string[], root: string, timeoutS: number, sent: (at: number) => void = () => {}): Promise<{ ok: true; stdout: string } | { ok: false; message: string }> {
+  const proc = Bun.spawn([process.execPath, "run", cli, ...args], {
     cwd: root,
     windowsHide: true,
     stdout: "pipe",
@@ -115,8 +141,9 @@ export async function runSearch(name: string, cli: string, args: string[], root:
   }, timeoutS * 1000);
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   clearTimeout(timer);
-  if (timedOut) return { kind: "error", message: `timed out after ${timeoutS}s` };
-  return code === 0 ? parseSearchOutput(name, stdout) : { kind: "error", message: cliError(stderr, code) };
+  for (const at of sentTimes(stderr)) sent(at);
+  if (timedOut) return { ok: false, message: `timed out after ${timeoutS}s` };
+  return code === 0 ? { ok: true, stdout } : { ok: false, message: cliError(args[0] ?? "the CLI", stderr, code) };
 }
 
 // `-q ""` lists every posting and `--jobage` bounds it to the window. The
@@ -134,15 +161,19 @@ export interface SourceOptions {
   followed: readonly Company[];
   gate?: Gate;
   timeoutS?: number;
-  // Spaces the LinkedIn requests of the check (linkedin.ts paced).
+  // LinkedIn's queue (linkedin.ts linkedinQueue).
   pace?: Pace;
+  // The check's failed LinkedIn searches in a row (linkedin.ts Streak).
+  streak?: Streak;
+  // The LinkedIn searches this check leaves out (run.ts ranSince).
+  leaveOut?: LeaveOut;
 }
 
 // One source per `.agents/skills/<name>/cli/src/cli.ts` under `root`, named
 // after its skill, in name order. linkedin-search is left out unless enabled.
 export function discoverSources(
   root: string,
-  { linkedin, roles = [], followed, gate, timeoutS = DEFAULT_TIMEOUT_S, pace }: SourceOptions,
+  { linkedin, roles = [], followed, gate, timeoutS = DEFAULT_TIMEOUT_S, pace, streak, leaveOut }: SourceOptions,
 ): Source[] {
   const skills = join(root, ".agents", "skills");
   if (!existsSync(skills)) return [];
@@ -154,7 +185,7 @@ export function discoverSources(
     .map((name) => {
       const cli = join(skills, name, "cli", "src", "cli.ts");
       return name === LINKEDIN
-        ? linkedinSource(cli, root, timeoutS, { settings: linkedin, roles, followed, gate, pace })
+        ? linkedinSource(cli, root, timeoutS, { settings: linkedin, roles, followed, gate, pace, streak, leaveOut })
         : portalSource(name, cli, root, timeoutS);
     });
 }

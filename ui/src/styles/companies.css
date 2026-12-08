@@ -35,12 +35,38 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .co-count p {
+  .co-count p,
+  .co-attn {
     margin: 0;
     color: var(--muted);
     font-size: var(--text-meta);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+  }
+
+  /* "N need your attention": quiet words that can be pressed to show only those rows, and pressed again to show all. */
+  .co-attn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-block-size: 24px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--fg-2);
+    text-decoration: underline;
+    text-decoration-color: var(--line-strong);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+    transition:
+      color var(--dur-fast) var(--ease-hover),
+      text-decoration-color var(--dur-fast) var(--ease-hover);
+  }
+
+  .co-attn:hover,
+  .co-attn[aria-pressed="true"] {
+    color: var(--fg);
+    text-decoration-color: currentColor;
   }
 
   .co-add {
@@ -57,9 +83,33 @@
     background: var(--fill);
   }
 
-  /* ---------- Rows: one company each, a hairline between ---------- */
+  /* ---------- The list: a letter over each run of names, the letters down the far side, a hairline between rows ---------- */
+  .co-body {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-block-size: 0;
+  }
+
   .co-list .scroll {
     padding-block-end: 20px;
+  }
+
+  /* With the letters down the far side, the scroll bar gives its place to them: the box keeps those 8px as padding, so
+     the rows' far edge stays where it was. Too narrow for the list to scroll on its own, the whole screen scrolls and
+     there is no fixed side for the letters to stand on: the letters over each run of names remain. */
+  @media (width >= 1000px) {
+    .co-body[data-rail] .scroll {
+      padding-inline-end: 8px;
+      scrollbar-width: none;
+    }
+  }
+
+  @media (width < 1000px) {
+    .co-body > .co-rail {
+      display: none;
+    }
   }
 
   .co-rows,
@@ -78,6 +128,245 @@
     margin-inline: var(--co-pad) calc(var(--co-pad) - 8px);
     padding-block: 16px;
     border-block-start: 1px solid var(--line);
+  }
+
+  /* A followed company: two lines at one height whatever it says, so no row grows or shrinks as its state changes. */
+  .co-row[data-company] {
+    grid-template-rows: 30px 22px;
+    gap: 0 16px;
+    padding-block: 9px 11px;
+  }
+
+  .co-row[data-company] {
+    position: relative;
+  }
+
+  /* What sits behind line two, shown under the row as a callout while keyboard focus is in the row, so the row keeps
+     its height. A screen reader has the same words out of sight beside it, and a pointer the line's own tip. */
+  .co-behind {
+    display: none;
+  }
+
+  .co-row[data-company]:has(:focus-visible) .co-behind {
+    position: absolute;
+    z-index: 3;
+    inset-block-start: calc(100% - 4px);
+    inset-inline-start: 0;
+    display: grid;
+    gap: 4px;
+    inline-size: max-content;
+    max-inline-size: min(62ch, 100%);
+    padding-block: 8px;
+    padding-inline: 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
+    background: var(--card);
+    box-shadow: var(--shadow-panel);
+    color: var(--fg-2);
+    line-height: 1.45;
+    white-space: normal;
+  }
+
+  .co-row[data-company] .co-name {
+    grid-area: 1 / 1;
+    overflow: hidden;
+    line-height: 30px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .co-row[data-company] .co-end {
+    grid-area: 1 / 2;
+  }
+
+  .co-row[data-company] .co-jobs {
+    block-size: 28px;
+  }
+
+  .co-line {
+    display: flex;
+    grid-area: 2 / 1 / 3 / -1;
+    align-items: center;
+    gap: 10px;
+    min-inline-size: 0;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+    line-height: 22px;
+    white-space: nowrap;
+  }
+
+  .co-line > .ic {
+    flex: none;
+    margin-inline-end: -4px;
+    color: var(--danger);
+  }
+
+  .co-line[data-tone="attention"] .co-text {
+    color: var(--fg-2);
+  }
+
+  .co-text,
+  .co-say {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .co-say {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .co-say .ic {
+    flex: none;
+  }
+
+  /* A line two of several parts (when it was last looked at, where its page is from) is a row of boxes 12px apart, each
+     cut at its own end; the last gives way first. In one inline run, Arabic letters at the two edges shape into each
+     other across the gap, and a Latin name or host at the end of an Arabic line is cut at its start. */
+  .co-text[data-parts],
+  .co-words {
+    display: flex;
+  }
+
+  .co-text[data-parts] {
+    gap: 12px;
+  }
+
+  .co-text[data-parts] > * {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .co-text[data-parts] > :not(:last-child) {
+    flex: none;
+  }
+
+  /* A sentence with a name or host in it: the words keep their spaces and never shrink; each value is cut at its own end. */
+  .co-words > span {
+    flex: none;
+    white-space: pre;
+  }
+
+  .co-val {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* The one action line two offers, and Look now on line one: words, underlined, at the height of the line. */
+  .co-act,
+  .co-look {
+    flex: none;
+    block-size: 24px;
+    margin-block: -1px;
+    padding-block: 0;
+    padding-inline: 2px;
+    border: 0;
+    border-radius: var(--radius-small);
+    background: none;
+    color: var(--fg);
+    font-size: var(--text-meta);
+    font-weight: 500;
+    line-height: 24px;
+    text-decoration: underline;
+    text-decoration-color: var(--line-strong);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+    white-space: nowrap;
+    transition: text-decoration-color var(--dur-fast) var(--ease-hover);
+  }
+
+  .co-act:hover,
+  .co-look:hover {
+    text-decoration-color: currentColor;
+  }
+
+  .co-look {
+    margin-inline-end: 4px;
+    font-size: var(--text-small);
+  }
+
+  /* A letter over the names that start with it, on one line with a rule that runs to the rows' edge. The rule is
+     darker than the hairlines between rows, and the first row of a letter has none: the letter's rule stands for it.
+     The letter scrolls with its names, so two letters never stack at the top. */
+  .co-letter {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    block-size: 30px;
+    margin-block: 0;
+    margin-inline: var(--co-pad) calc(var(--co-pad) - 8px);
+    color: var(--muted);
+    font-size: var(--text-meta);
+    font-weight: 500;
+  }
+
+  .co-rule {
+    flex: 1;
+    block-size: 1px;
+    background: var(--line-strong);
+  }
+
+  .co-group + .co-group {
+    margin-block-start: 10px;
+  }
+
+  /* Transparent, not removed: the row keeps its height. */
+  .co-group .co-row:first-child {
+    border-block-start-color: transparent;
+  }
+
+  /* The letters the list has, down its far side in the gutter the rows leave, clear of the rows' "..." buttons, so showing
+     them moves no row. Every letter has the same box; they shrink together only when there are many. */
+  .co-rail {
+    position: absolute;
+    z-index: 2;
+    inset-block: 0;
+    inset-inline-end: 2px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    inline-size: calc(var(--co-pad) - 10px);
+    padding-block: 8px 20px;
+  }
+
+  .co-rail button {
+    display: grid;
+    flex: 0 1 20px;
+    place-items: center;
+    inline-size: 22px;
+    min-block-size: 14px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-small);
+    background: none;
+    color: var(--muted);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: 1;
+    transition:
+      color var(--dur-fast) var(--ease-hover),
+      background-color var(--dur-fast) var(--ease-hover);
+  }
+
+  .co-rail button:hover,
+  .co-rail button[aria-current] {
+    background: var(--fill);
+    color: var(--fg);
+  }
+
+  /* An Arabic letter's glyph is smaller than a Latin capital at one size: a step up gives it the same height in its box. */
+  .co-rail button[lang="ar"] {
+    font-size: var(--text-body);
+  }
+
+  .co-rail button[data-gap] {
+    margin-block-start: 10px;
   }
 
   .co-main,
@@ -202,7 +491,7 @@
     gap: 8px;
   }
 
-  /* The companies a description found: a box to tick, the name with its website, and why it fits. */
+  /* The companies a description found: a box to tick, the name with the page that names it, and why it fits. */
   .co-picks {
     display: grid;
     gap: 2px;
@@ -219,20 +508,16 @@
     padding-inline: 8px;
     margin-inline: -8px;
     border-radius: var(--radius-control);
-    cursor: pointer;
     transition: background-color var(--dur-fast) var(--ease-hover);
   }
 
-  .co-pick:hover {
+  .co-pick:has(input:checked) {
     background: var(--fill);
   }
 
-  .co-pick[data-followed] {
-    cursor: default;
-  }
-
-  .co-pick[data-followed]:hover {
-    background: none;
+  .co-pick input,
+  .co-pick label {
+    cursor: pointer;
   }
 
   .co-pick input {
@@ -260,10 +545,24 @@
     overflow-wrap: anywhere;
   }
 
+  /* The page that names the company: quiet, underlined as a link, opened in a new tab. */
   .co-pick-site {
+    border-radius: var(--radius-small);
     color: var(--muted);
     font-size: var(--text-meta);
     font-weight: 400;
+    text-decoration: underline;
+    text-decoration-color: var(--line-strong);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+    transition:
+      color var(--dur-fast) var(--ease-hover),
+      text-decoration-color var(--dur-fast) var(--ease-hover);
+  }
+
+  .co-pick-site:hover {
+    color: var(--fg);
+    text-decoration-color: currentColor;
   }
 
   .co-quiet {
@@ -630,12 +929,14 @@
     margin-block-start: 22px;
   }
 
+  /* A suggestion: two lines, the name and why. Skip and Follow lie over the row's end, on a fade from the card, while the
+     pointer is on the row or focus is in it; a follow under way or failed keeps them shown, as does a touch screen. */
   .sug-row {
+    position: relative;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 8px 16px;
-    padding-block: 13px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding-block: 12px;
   }
 
   .sug-row + .sug-row {
@@ -643,13 +944,47 @@
   }
 
   .sug-row .co-name {
+    overflow: hidden;
     font-size: var(--text-body);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sug-row .co-fact {
+    flex-wrap: nowrap;
+    overflow: hidden;
+    white-space: nowrap;
   }
 
   .sug-actions {
+    position: absolute;
+    grid-area: 1 / 1;
+    inset-block: 0;
+    inset-inline-end: 0;
     display: flex;
     align-items: center;
     gap: 4px;
+    padding-inline-start: 48px;
+    background: linear-gradient(calc(90deg * var(--dir)), transparent, var(--card) 40px);
+    opacity: 0;
+    transition: opacity var(--dur-fast) var(--ease-hover);
+  }
+
+  .sug-row:hover .sug-actions,
+  .sug-row:focus-within .sug-actions,
+  .sug-row:not([data-state="idle"]) .sug-actions {
+    opacity: 1;
+  }
+
+  /* Focus from the keyboard shows them at once: a keyboard action does not animate. */
+  .sug-row:focus-within .sug-actions {
+    transition: none;
+  }
+
+  @media (hover: none) {
+    .sug-actions {
+      opacity: 1;
+    }
   }
 
   .sug-skipped {

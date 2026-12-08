@@ -58,6 +58,8 @@ SEARCH FLAGS
   --format <fmt>          json (default) | table | plain.
   --with-description      JSON only: keep each posting's description where the board's list carries it
                           (Greenhouse, Workable, Pinpoint); null elsewhere, where detail fetches it.
+  --place <text>          A place to ask the board for, repeatable (the country too). A board that can filter
+                          (Workday) is asked for these only; meta.companies says "asked" or "whole".
 
 EXAMPLES
   bun run src/cli.ts search -q "engineer" --format table
@@ -67,11 +69,11 @@ EXAMPLES
 `
 
 const KNOWN_FLAGS: Record<string, Set<string>> = {
-  search: new Set(["query", "location", "jobage", "page", "limit", "format", "companies", "company", "with-description", "help", "h"]),
+  search: new Set(["query", "location", "jobage", "page", "limit", "format", "companies", "company", "with-description", "place", "help", "h"]),
   detail: new Set(["format", "help", "h"]),
 }
 
-const REPEATABLE = new Set(["company"])
+const REPEATABLE = new Set(["company", "place"])
 
 function one(flags: Flags, name: string): FlagValue | undefined {
   return flags.values.get(name)?.[0]
@@ -131,6 +133,10 @@ async function main(): Promise<number> {
       if (v === true || !v.trim()) throw new CliError("--company requires a careers URL", "BAD_ARG")
       return v.trim()
     })
+    const places = (flags.values.get("place") ?? []).map((v) => {
+      if (v === true || !v.trim()) throw new CliError("--place requires a place", "BAD_ARG")
+      return v.trim()
+    })
     // A bare -q means the same as -q "": Windows PowerShell 5.1 drops "" arguments before bun sees them.
     const query = one(flags, "query")
     return runSearch({
@@ -142,6 +148,7 @@ async function main(): Promise<number> {
       format: formatFlag(flags, ["json", "table", "plain"]),
       companies: loadCompanies(urls, stringFlag(flags, "companies")),
       withDescription: flags.values.has("with-description"),
+      places,
     })
   }
 

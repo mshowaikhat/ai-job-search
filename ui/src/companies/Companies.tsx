@@ -156,14 +156,14 @@ export function Companies({ status }: { status: Status | null }) {
   );
   // A suggestion is a company already, so one with no careers link is followed by its name with no AI call.
   const followSuggestion = useCallback(
-    (s: CompanySuggestion) => (s.careersUrl ? follow(s.careersUrl, s.name) : begin(client, { kind: "follow", query: s.name, name: s.name, pick: { site: null } })).catch(failed),
+    (s: CompanySuggestion) => (s.careersUrl ? follow(s.careersUrl, s.name) : begin(client, { kind: "follow", query: s.name, name: s.name, pick: true })).catch(failed),
     [client, failed, follow],
   );
-  // The companies ticked among a description's: each is a follow of its own, by name from the website the AI gave.
+  // The companies ticked among a description's: each is a follow of its own, by name through the careers finder.
   const followPicks = useCallback(
     (task: FollowTask, picks: Pick[]) => {
       dismiss(task);
-      for (const p of picks) void begin(client, { kind: "follow", query: p.name, pick: { site: p.site } }).catch(failed);
+      for (const p of picks) void begin(client, { kind: "follow", query: p.name, pick: true }).catch(failed);
     },
     [client, failed],
   );
@@ -199,7 +199,7 @@ export function Companies({ status }: { status: Status | null }) {
         tasks={tasks}
         suggestions={suggestions}
         dismissed={dismissed}
-        handlers={{ onFollow: follow, onUnfollow: (c) => void unfollow(c), onLook: (c) => void look(c), onRelink: setRelinking, onConfirm: (c) => c.careersUrl && begin(client, { kind: "relink", name: c.name, careersUrl: c.careersUrl }), onRename: setRenaming, onAllowRobots: (c, allow) => void robots(c, allow), onInterest: (c, task, next) => void interest(c, task, next), onLinkedIn: (c, read) => void linkedin(c, read), onRetry: retry, onFollowLinkedIn: (task) => void followOnLinkedIn(task), onPick: followPicks, onDismiss: dismiss }}
+        handlers={{ onFollow: follow, onUnfollow: (c) => void unfollow(c), onLook: (c) => void look(c), onRelink: setRelinking, onConfirm: (c) => c.careersUrl && begin(client, { kind: "relink", name: c.name, careersUrl: c.careersUrl }), onFind: (c) => c.careersUrl && begin(client, { kind: "relink", name: c.name, careersUrl: c.careersUrl, find: true }), onRename: setRenaming, onAllowRobots: (c, allow) => void robots(c, allow), onInterest: (c, task, next) => void interest(c, task, next), onLinkedIn: (c, read) => void linkedin(c, read), onRetry: retry, onFollowLinkedIn: (task) => void followOnLinkedIn(task), onPick: followPicks, onDismiss: dismiss }}
         aiChosen={status?.scoring.chosen ?? true}
       />
       <ToastSlot />

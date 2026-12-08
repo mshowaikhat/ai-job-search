@@ -32,7 +32,7 @@ function setup(page: Outcome, { jobs = {}, linkedin }: { jobs?: Record<string, P
     worth: (title) => /analyst/i.test(title),
     readPosting: async (url) => {
       opened.push(url);
-      return jobs[url] ?? null;
+      return jobs[url] ?? { missing: "failed" as const, error: "could not be read" };
     },
     ...(linkedin && {
       readLinkedIn: async (name: string) => {

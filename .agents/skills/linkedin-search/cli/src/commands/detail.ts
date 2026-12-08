@@ -3,6 +3,8 @@ import { DETAIL_URL, factsLine, htmlFetch, parseJobDetail, stripInvisible, write
 export interface DetailOpts {
   id: string
   format: "json" | "plain"
+  /** true with --print-sent: the moment each request is sent is printed on stderr. */
+  printSent?: boolean
 }
 
 const LINKEDIN_HOST = /(^|\.)linkedin\.com$/i
@@ -50,7 +52,7 @@ export async function runDetail(opts: DetailOpts): Promise<number> {
     return 1
   }
   try {
-    const html = await htmlFetch(`${DETAIL_URL}/${id}`)
+    const html = await htmlFetch(`${DETAIL_URL}/${id}`, opts.printSent === true)
     if (!html) {
       writeError("Job not found", "NOT_FOUND")
       return 1

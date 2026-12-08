@@ -18,10 +18,10 @@
 //   read, and said the plain tries that come back thin were most of it.
 // - failing: a reader that answers an error after 19 to 34 s (Saudi National Bank, Bank AlJazira).
 // - slow: a headless site whose read takes 82 s for no jobs (Arab National Bank), past the minute a check gives one.
-// Every company is searched on LinkedIn by name once (--linkedin on, as the owner has it), through the check's one pace
-// (linkedin.ts paced), as a 2.3 s request. LinkedIn's sweep: 36 page requests of 2.3 s through the same pace, 352
-// cards, 9 of them without text: the posting-text step reads those 9, 3 at a time, 5.67 s each. Scoring: two batches of
-// 26 s. Before the press every company was checked 24 hours earlier; a failing one failed its last two checks.
+// Every company is searched on LinkedIn by name once (--linkedin on, as the owner has it), through one pace of PACE_S
+// (the check's pace when this was measured; linkedin.ts linkedinQueue has replaced it), as a 2.3 s request. LinkedIn's
+// sweep: 36 page requests of 2.3 s through the same pace, 352 cards, 9 of them without text: the posting-text step reads
+// those 9, 3 at a time, 5.67 s each. Scoring: two batches of 26 s. Before the press every company was checked 24 hours earlier; a failing one failed its last two checks.
 //
 // Work that is not a sleep (the integrity gate's Python, storing the jobs, the run loop) is not scaled, so a smaller
 // --scale inflates it by 1/scale. A run counts its errors, the jobs stored, the companies checked, and the most browser
@@ -32,7 +32,6 @@ import { finishRun, open, setCompanySource, setReadRung, startRun, type JobInput
 import type { Method } from "../server/discover/ats.ts";
 import { sourceName } from "../server/discover/company.ts";
 import type { Proc, Runner } from "../server/fetch/ladder.ts";
-import { paced, type Pace } from "../server/linkedin.ts";
 import type { Source } from "../server/refresh.ts";
 import { COMPANY_CAP_MS, planRefresh, type CheckIo } from "../server/run.ts";
 import { tallyOf } from "../server/scoring/score.ts";
@@ -207,8 +206,18 @@ async function once(label: string, scale: number, companies: readonly Fake[], li
   const sleep = (s: number) => Bun.sleep(Math.max(0, s) * 1000 * scale);
   const unscaled = (ms: number) => ms / 1000 / scale;
   const counts: Counts = { browsers: 0, browsersMax: 0, hosts: new Map(), perHostMax: 0, plainJobPages: 0 };
-  const pace: Pace = paced(PACE_S * 1000 * scale);
-  const linkedinRequest = () => pace(() => sleep(LINKEDIN_REQUEST_S));
+  // One request at a time, each starting PACE_S after the one before it.
+  let turn = Promise.resolve();
+  let last = -Infinity;
+  const linkedinRequest = () => {
+    const mine = turn.then(async () => {
+      await Bun.sleep(Math.max(0, last + PACE_S * 1000 * scale - performance.now()));
+      last = performance.now();
+      await sleep(LINKEDIN_REQUEST_S);
+    });
+    turn = mine;
+    return mine;
+  };
   const sweep: Source = {
     name: "linkedin-search",
     searches: 4,

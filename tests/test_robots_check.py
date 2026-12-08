@@ -489,8 +489,10 @@ class TestArgumentHardening(unittest.TestCase):
 
         import robots_check
 
-        src = inspect.getsource(robots_check._fetch)
-        self.assertIn("'--', url", src)
+        # One builder makes the argv for the status request and for the oversized-body stream.
+        self.assertIn("'--', url", inspect.getsource(robots_check._curl_argv))
+        self.assertIn("_curl_argv(", inspect.getsource(robots_check._fetch))
+        self.assertIn("_curl_argv(", inspect.getsource(robots_check._read_prefix))
 
     def test_a_dash_leading_argument_fails_closed(self):
         script = REPO_ROOT / "tools" / "robots_check.py"

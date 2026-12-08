@@ -22,6 +22,11 @@ export function currencySymbol(code: string, lang: Lang): string {
   }
 }
 
+// Compares two names as the language sorts them, case and accents aside, with a number inside a name taken as a number.
+export function compareNames(lang: Lang): (a: string, b: string) => number {
+  return new Intl.Collator(LOCALE[lang], { sensitivity: "base", numeric: true }).compare;
+}
+
 // "16 Nov", with the year only when it is not the year of `now`: the current year on every date is noise.
 export function formatDate(date: Date, lang: Lang, now: Date = new Date()): string {
   return new Intl.DateTimeFormat(LOCALE[lang], {

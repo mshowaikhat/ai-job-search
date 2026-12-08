@@ -301,6 +301,18 @@ export function fold(value: string): string {
     .trim()
 }
 
+/** Text as words for phrase matching: folded, every run of other characters one space, padded with one at each end. */
+const words = (value: string) => ` ${fold(value).replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `
+
+/**
+ * The first of `places` that `text` names as a whole phrase ("SA-Eastern Province-Dhahran" names "Eastern Province",
+ * not "Eastern"), folded as `fold` does; null when it names none.
+ */
+export function namedPlace(text: string, places: readonly string[]): string | null {
+  const hay = words(text)
+  return places.find((p) => words(p).trim() !== "" && hay.includes(words(p))) ?? null
+}
+
 const SAUDI = new RegExp(
   [
     "saudi", "\\bksa\\b", "riyadh", "jeddah", "jiddah", "dammam", "khobar", "dhahran", "makkah", "mecca",

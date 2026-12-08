@@ -141,6 +141,10 @@ export function parseSuccessFactorsPage(html: string, board: string) {
   }
 }
 
+/** Whether a search page states it has no open positions (RMK's "There are currently no open positions" notice). */
+export const statesNoPositions = (html: string): boolean =>
+  /id=["']attention-img["']|there are currently no open positions|no (?:open )?(?:positions|jobs|results) (?:were )?found|لا توجد وظائف/i.test(html)
+
 /** A posting page, or null when it holds no `schema.org/JobPosting` block. */
 export function parseSuccessFactorsJob(html: string, board: string, jobId: string): Posting | null {
   checkCompany(html, board)
@@ -192,6 +196,11 @@ export const successfactors: Reader = {
         throw new Error(`${host} search page at startrow ${startrow} returned 404 or a redirect`)
       }
       const page = parseSuccessFactorsPage(html, board)
+      // A board is empty only when its page says so. A Career Site Builder page loads its rows by script from an
+      // address robots.txt disallows, and a page with no rows that says nothing is that, not an empty board.
+      if (startrow === 0 && page.size === 0 && !statesNoPositions(html)) {
+        throw new Error(`${host} search page is unreadable: it shows no rows and does not say it has none (its rows may load by script)`)
+      }
       totalKnown = page.total > 0
       const fresh = page.postings.filter((p) => !seen.has(p.id))
       for (const p of fresh) seen.add(p.id)

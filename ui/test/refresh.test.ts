@@ -87,7 +87,7 @@ describe("windowFor", () => {
     const later = new Date(Date.parse(sourceRuns(store, "fixture")[0]!.startedAt) + 9 * 86_400_000);
     await refreshSource(store, source, NO_FILTERS, { now: later });
     await refreshSource(store, source, NO_FILTERS, { now: later, days: 7 });
-    expect(source.windows).toEqual([{ days: 14 }, { days: 11 }, { days: 7 }]);
+    expect(source.windows.map((w) => w.days)).toEqual([14, 11, 7]);
   });
 });
 

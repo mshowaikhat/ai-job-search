@@ -49,6 +49,16 @@ export function containsTerm(text: string, term: string): boolean {
   return hay.some((_, i) => [...letters].every((l, j) => hay[i + j] === l));
 }
 
+// Words with a link among them ("insurance companies https://example.com/members"): the companies on that page that
+// fit the words. A link alone is a careers page, so it is null, as is text with no link.
+export function pageIn(text: string): { words: string; url: string } | null {
+  const parts = text.trim().split(/\s+/);
+  const at = parts.findIndex((p) => /^https?:\/\/\S+\.\S+/i.test(p) && URL.canParse(p));
+  if (at < 0) return null;
+  const words = parts.filter((_, i) => i !== at).join(" ").trim();
+  return words ? { words, url: parts[at]! } : null;
+}
+
 // Mostly Arabic letters, so "محلل بيانات SQL" counts as Arabic.
 export function isArabic(text: string): boolean {
   const letters = text.match(/\p{L}/gu)?.length ?? 0;
@@ -83,6 +93,22 @@ export function canonicalPlace(text: string): string | null {
     [...Object.values(CITIES), ...Object.values(REGIONS)].flatMap((p) => spellings(p).map((n) => [placeKey(n), p.name] as const)).reverse(),
   );
   return canonicalNames.get(placeKey(text)) ?? null;
+}
+
+// The names a job board may give the user's places, for a board that can be asked for them (ats-search --place): each
+// allowed place in every spelling the app knows for it, a region with its cities in theirs, a place the app does not
+// know as the user wrote it, and the country the user lives in, which also names its "<country> - Remote" jobs. Empty
+// when the user allows every place: then no board is asked for one.
+export function placeTerms(allowed: readonly string[], country: string): string[] {
+  if (allowed.length === 0) return [];
+  const known = <E extends PlaceEntry>(want: string, entries: Record<string, E>) => Object.values(entries).find((p) => spellings(p).some((n) => placeKey(n) === placeKey(want)));
+  const terms = allowed.flatMap((want) => {
+    const region = known(want, REGIONS);
+    if (region) return [...spellings(region), ...region.cities.flatMap((c) => spellings(CITIES[c]!))];
+    const city = known(want, CITIES);
+    return city ? spellings(city) : [want];
+  });
+  return [...new Set([...terms, country])];
 }
 
 // The places a user can choose, as setup stores them: each region, then the cities in it. A city stands for itself

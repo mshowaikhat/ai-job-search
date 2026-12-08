@@ -1,6 +1,6 @@
 // Workday career sites, read through the public JSON search their pages call. No authentication;
 // see url-reference.md.
-import { MAX_PAGES, fold, htmlToText, jsonFetch, morePages, saysRemote, text } from "../helpers.js"
+import { MAX_PAGES, fold, htmlToText, jsonFetch, morePages, namedPlace, saysRemote, text } from "../helpers.js"
 import { postingId, type EmploymentType, type Posting, type Reader } from "../posting.js"
 
 // Hosts are matched by their domain constants and built from the board, never written as
@@ -249,6 +249,80 @@ export function saudiCountry(facets: unknown): CountryFilter {
 /** Whether a board's own filters already pick a country. */
 const picksCountry = (facets: Facets) => Object.keys(facets).some((k) => COUNTRY_FACET.test(k))
 
+// A facet of places: its parameter or its label names a kind of place. A tenant labels its facets as it likes
+// ("locationHierarchy1" labelled "Country" may hold cities), so the label and the values decide, never the kind.
+const PLACE_FACET = /locat|country|city|state|province|region|area|office|site/i
+
+/** One value of a place facet, with the count of postings the board states for it (null when it states none). */
+export type PlaceValue = { param: string; id: string; name: string; count: number | null }
+
+/**
+ * The values of the board's place facets whose text names one of the places, each once, the largest first. `any`:
+ * whether the board has a place facet at all, so a board whose place facets name none of the places is told from a
+ * board that cannot be asked for a place.
+ */
+export function placeValues(facets: unknown, places: readonly string[]): { any: boolean; matched: PlaceValue[] } {
+  const matched = new Map<string, PlaceValue>()
+  let any = false
+  const walk = (nodes: unknown, param: string | null, ofPlaces: boolean) => {
+    if (!Array.isArray(nodes)) return
+    for (const node of nodes) {
+      if (node === null || typeof node !== "object") continue
+      const { facetParameter, descriptor, id, count, values } = node as Record<string, unknown>
+      const own = text(facetParameter)
+      if (own) {
+        walk(values, own, PLACE_FACET.test(`${own} ${text(descriptor) ?? ""}`))
+        continue
+      }
+      if (Array.isArray(values)) {
+        walk(values, param, ofPlaces)
+        continue
+      }
+      const [key, name] = [text(id), text(descriptor)]
+      if (!ofPlaces || !param || !key || !name || !FACET_NAME.test(param) || !SLUG.test(key)) continue
+      any = true
+      if (namedPlace(name, places)) matched.set(`${param}=${key}`, { param, id: key, name, count: typeof count === "number" ? count : null })
+    }
+  }
+  walk(facets, null, false)
+  return { any, matched: [...matched.values()].sort((a, b) => (b.count ?? 0) - (a.count ?? 0)) }
+}
+
+/**
+ * The board's postings in the places, each place value asked on its own and the answers joined: two values together
+ * may answer nothing where each alone answers its jobs. Null when the answers do not add up to what the facets state,
+ * and the board is to be read whole instead. A value adds up when its search states the count its facet does and gives
+ * every posting, or, when a search answers fewer (a city value that answers none though its facet counts two), when
+ * the postings joined already name it that many times. A search that answers more than its facet states, or a value
+ * with no stated count, does not add up.
+ */
+async function readInPlaces(b: Parsed, board: string, values: readonly PlaceValue[], places: readonly string[], pace: () => Promise<void>, now: Date) {
+  const joined = new Map<string, { posting: Posting; matched: string[] }>()
+  const answered: { value: PlaceValue; total: number; read: number }[] = []
+  for (const value of values) {
+    const facets = { ...b.facets, [value.param]: [value.id] }
+    const first = await searchPage(b, facets, 0, "", pace)
+    if (first === null) throw new Error(`Workday board "${b.base}" filtered page returned 404`)
+    const total = parseWorkdayPage(first, board, now).total
+    const postings = await readFrom(b, board, facets, first, pace, now)
+    answered.push({ value, total, read: postings.length })
+    for (const posting of postings) {
+      const seen = joined.get(posting.id)
+      if (seen) seen.matched.push(value.name)
+      else joined.set(posting.id, { posting, matched: [value.name] })
+    }
+  }
+  const naming = (name: string) => [...joined.values()].filter((j) => j.posting.location !== null && namedPlace(j.posting.location, [name])).length
+  const addsUp = ({ value, total, read }: (typeof answered)[number]) =>
+    value.count !== null && total <= value.count && read >= total && (total === value.count || naming(value.name) >= value.count)
+  if (!answered.every(addsUp)) return null
+  return [...joined.values()].map(({ posting, matched }) => {
+    if (posting.location !== null && namedPlace(posting.location, places)) return posting
+    const location = matched.join("; ")
+    return { ...posting, location, remote: posting.remote || saysRemote(location) }
+  })
+}
+
 /** A waiting line for one read: nothing before its first request, `PAGE_PAUSE_MS` before each later one. */
 function pacer() {
   let first = true
@@ -315,12 +389,26 @@ export const workday: Reader = {
   // A board's filters come from the careers URL. When none of them picks a country, the board is
   // read for its Saudi Arabia value (from the facets of the first page) so a global employer's
   // list is a few requests, not the whole world. A portal with no country facet is read whole.
-  async list(board) {
+  //
+  // With the user's places, every place value that names one of them is asked on its own (readInPlaces). A board with
+  // no place facet, one whose answers do not add up, and one where asking each value would cost more requests than
+  // reading the board whole are read whole, with the link's own filters only, as a reader that cannot filter.
+  list: (async (board: string, places?: readonly string[]) => {
     const b = parseBoard(board)
     const now = new Date()
     const pace = pacer()
     const first = await searchPage(b, b.facets, 0, "", pace)
     if (first === null) return null
+    if (places?.length) {
+      const page = parseWorkdayPage(first, board, now)
+      const { any, matched } = placeValues(page.facets, places)
+      if (any && matched.length === 0) return { inPlaces: [] }
+      if (any && 1 + matched.length <= Math.ceil(page.total / PAGE_SIZE)) {
+        const inPlaces = await readInPlaces(b, board, matched, places, pace, now)
+        if (inPlaces) return { inPlaces }
+      }
+      return readFrom(b, board, b.facets, first, pace, now)
+    }
     if (picksCountry(b.facets)) return readFrom(b, board, b.facets, first, pace, now)
     const country = saudiCountry(parseWorkdayPage(first, board, now).facets)
     if (country.kind === "absent") return readFrom(b, board, b.facets, first, pace, now)
@@ -329,6 +417,13 @@ export const workday: Reader = {
     const filtered = await searchPage(b, facets, 0, "", pace)
     if (filtered === null) throw new Error(`Workday board "${b.base}" filtered page returned 404`)
     return readFrom(b, board, facets, filtered, pace, now)
+  }) as Reader["list"],
+  // The board's own total with only the careers URL's filters: a global board with no Saudi jobs (124 on one) is a
+  // board with jobs, not an empty one.
+  async size(board) {
+    const b = parseBoard(board)
+    const first = await searchPage(b, b.facets, 0, "", pacer())
+    return first === null ? null : parseWorkdayPage(first, board, new Date()).total
   },
   // The detail endpoint is keyed by the job's `externalPath`, which carries a place the id does
   // not, so the path is found on the board first (without the board's filters: an id never

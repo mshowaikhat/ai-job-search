@@ -37,7 +37,7 @@ async function main(): Promise<void> {
   const keywords = values.keywords.split(",").map((k) => k.trim()).filter(Boolean);
   const searches = linkedinSearches({ enabled: true, followedCompanies: true, locations: CITIES }, keywords);
   const run = (s: (typeof searches)[number], opts?: { firstPage?: number; maxPages?: number }) =>
-    runLinkedInSearch(cli, REPO_ROOT, DEFAULT_TIMEOUT_S, days, s, followed, opts);
+    runLinkedInSearch(cli, REPO_ROOT, DEFAULT_TIMEOUT_S, { days }, s, followed, opts);
 
   const lines = [
     `# LinkedIn Saudi results, measured ${new Date().toISOString().slice(0, 16)}Z`,

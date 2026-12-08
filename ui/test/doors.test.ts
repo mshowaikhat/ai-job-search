@@ -11,9 +11,9 @@ import { createApp } from "../server/app.ts";
 import { getCompanyDoors, getCompanySource, getJob, inboxEntries, markDoorDone, open, setCompanyDoors, setCompanySource, upsertJob } from "../server/db/index.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
 import { discover, interestOnly, interestPage, viaDoors } from "../server/discover/discover.ts";
-import { doorLinks, doorOf, interestOn, skippedBy, type Door } from "../server/discover/doors.ts";
+import { doorLinks, doorOf, findDoors, formKey, interestOn, skippedBy, type Door } from "../server/discover/doors.ts";
 import { employmentTypeOf } from "../server/filters.ts";
-import { healthOf } from "../server/health.ts";
+import { followedViews, healthOf } from "../server/health.ts";
 import { programFor, titleGate } from "../server/relevance.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
 import { refreshSource } from "../server/refresh.ts";
@@ -469,5 +469,59 @@ describe("the route behind the Done button", () => {
   test("refuses a task the company does not have, and a request without a link", async () => {
     expect((await mark({ url: "https://nesr.com/other", done: true })).status).toBe(404);
     expect((await mark({ url: NESR })).status).toBe(400);
+  });
+});
+
+// Seen on a real check: one bank's talent form was listed three times (its English, Arabic and plain addresses), another
+// company's "form" was one job's posting with and without ?apply=true, and a "Post your CV" link led to a sign-in.
+describe("one task per form", () => {
+  const BASE = "https://careers.example-bank.sa";
+  const CV_FORM = `<h1>Join our talent network</h1><form method="post"><input type="text" name="name"><input type="file" name="cv"></form>`;
+
+  test("the same form in another language, with its apply step or a tracking tag, is one form", () => {
+    const key = formKey(`${BASE}/en/talent-network/`);
+    for (const url of [`${BASE}/ar/talent-network`, `${BASE}/ar-sa/talent-network/`, "https://www.careers.example-bank.sa/talent-network?lang=ar", `${BASE}/talent-network?apply=true&utm_source=x`]) {
+      expect(formKey(url)).toBe(key);
+    }
+    // A different page, or a query that names something else, is another form.
+    expect(formKey(`${BASE}/graduates/`)).not.toBe(key);
+    expect(formKey(`${BASE}/talent-network?track=engineering`)).not.toBe(key);
+    expect(formKey("mailto:Careers@Example-Bank.sa")).toBe(formKey("mailto:careers@example-bank.sa"));
+  });
+
+  test("a site linking its form in two languages and with its apply step gives one task", async () => {
+    const home = html(`<a href="/en/talent-network">Join our talent network</a><a href="/ar/talent-network">انضم إلى مجتمع المواهب</a><a href="/talent-network?apply=true">Register your interest in a career with us</a>`);
+    const pages: Record<string, string> = { [`${BASE}/en/talent-network`]: CV_FORM, [`${BASE}/ar/talent-network`]: CV_FORM, [`${BASE}/talent-network?apply=true`]: CV_FORM };
+    const { doors } = await findDoors({ pages: [{ finalUrl: `${BASE}/`, html: home }], method: { kind: "none" }, allowed: () => true, open: async (url) => (pages[url] ? { finalUrl: url, html: html(pages[url]) } : null) });
+    expect(doors.filter((d) => d.how === "form").map((d) => d.url)).toEqual([`${BASE}/en/talent-network`]);
+  });
+
+  test("one job's posting is not a form, with or without its apply step", async () => {
+    const posting = `<script type="application/ld+json">{"@type":"JobPosting","title":"Process Engineer"}</script><h1>Process Engineer</h1>${CV_FORM}`;
+    const url = "https://example.hire.example-ats.com/jobs/proc-eng";
+    expect(interestOn(html(posting), url).doors).toEqual([]);
+    expect(interestOn(html(posting), `${url}?apply=true`).doors).toEqual([]);
+    const home = html(`<a href="${url}?apply=true">Submit your CV</a>`);
+    const { doors } = await findDoors({ pages: [{ finalUrl: `${BASE}/`, html: home }], method: { kind: "none" }, allowed: () => true, open: async (u) => ({ finalUrl: u, html: html(posting) }) });
+    expect(doors).toEqual([]);
+  });
+
+  test("a \"Post your CV\" link that leads to a sign-in is not a form", async () => {
+    const login = html(`<h1>Candidate login</h1><form method="post"><input type="email" name="email"><input type="password" name="password"><button>Sign in</button></form>`);
+    const home = html(`<a href="/candidate/login">Post your CV</a>`);
+    const found = await findDoors({ pages: [{ finalUrl: `${BASE}/`, html: home }], method: { kind: "none" }, allowed: () => true, open: async (u) => ({ finalUrl: u, html: login }) });
+    expect(found).toEqual({ doors: [], undecided: [] });
+  });
+
+  test("doors stored before this are listed once per form, done when either was marked done", () => {
+    const store = open(":memory:");
+    const form = (url: string): Door => ({ program: "jobs", how: "form", url, label: "Talent network" });
+    setCompanySource(store, "Example Bank", {
+      startUrl: `${BASE}/`, method: { kind: "none" }, trail: [],
+      doors: [form(`${BASE}/en/talent-network`), form(`${BASE}/ar/talent-network`), form(`${BASE}/talent-network`), form(`${BASE}/graduates`)],
+    });
+    markDoorDone(store, "Example Bank", `${BASE}/ar/talent-network`, true);
+    const [view] = followedViews(store, [{ name: "Example Bank", careersUrl: `${BASE}/`, aliases: [], robotsOverride: null }], { inbox: [], linkedinOn: false });
+    expect(view!.interest.map((t) => [t.url, t.state])).toEqual([[`${BASE}/en/talent-network`, "done"], [`${BASE}/graduates`, "todo"]]);
   });
 });

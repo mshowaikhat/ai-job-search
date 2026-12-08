@@ -1,5 +1,5 @@
-// The toast "A newer version is ready": one look a day at most, a newer release told once, the same version never told
-// twice, a current copy told nothing, and nothing at all when GitHub cannot be reached. No test here reaches the network:
+// The toast "A newer version is ready": one look a day at most, a newer release told once each start of the app until it
+// is installed, a current copy told nothing, and nothing at all when GitHub cannot be reached. No test here reaches the network:
 // the lookup is a fake, and the real one is run on a fake `fetch`.
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -20,6 +20,8 @@ const NEWER: Release = { tag: "saudi-v1.2.0", title: "AI Job Search, Saudi editi
 const HAVE = "saudi-v1.1.2";
 const T0 = new Date("2026-12-04T09:00:00Z");
 const after = (ms: number) => new Date(T0.getTime() + ms);
+// What one start of the app has told the person.
+const start = () => ({ tag: null as string | null });
 
 // A lookup that counts its looks and answers from `answer`, which a test changes between days.
 function lookup(answer: { latest: Release | null | "throws"; current: string | null }) {
@@ -49,78 +51,89 @@ function stateFile() {
 test("the app looks for a newer release once a day at most, whoever asks and however often", async () => {
   const path = stateFile();
   const { made, calls } = lookup({ latest: NEWER, current: HAVE });
-  await updateNotice(path, made, T0);
-  await updateNotice(path, made, after(60_000));
-  await updateNotice(path, made, after(LOOK_EVERY_MS - 1));
+  const told = start();
+  await updateNotice(path, made, told, T0);
+  await updateNotice(path, made, told, after(60_000));
+  await updateNotice(path, made, told, after(LOOK_EVERY_MS - 1));
   expect(calls.latest).toBe(1);
   // A day on, it looks again, and once.
-  await updateNotice(path, made, after(LOOK_EVERY_MS));
-  await updateNotice(path, made, after(LOOK_EVERY_MS + 5_000));
+  await updateNotice(path, made, told, after(LOOK_EVERY_MS));
+  await updateNotice(path, made, told, after(LOOK_EVERY_MS + 5_000));
   expect(calls.latest).toBe(2);
   // The time and the result are kept in a file of their own, so a restart of the app does not look again.
   const kept = JSON.parse(readFileSync(path, "utf8"));
-  expect(kept).toMatchObject({ checkedAt: after(LOOK_EVERY_MS).toISOString(), latest: NEWER, told: NEWER.tag });
+  expect(kept).toEqual({ checkedAt: after(LOOK_EVERY_MS).toISOString(), latest: NEWER });
   const restarted = lookup({ latest: NEWER, current: HAVE });
-  await updateNotice(path, restarted.made, after(LOOK_EVERY_MS + 60_000));
+  await updateNotice(path, restarted.made, start(), after(LOOK_EVERY_MS + 60_000));
   expect(restarted.calls.latest).toBe(0);
 });
 
-test("a newer release is told once, with its tag and title", async () => {
+test("a newer release is told once in a start of the app, with its tag and title", async () => {
   const path = stateFile();
   const { made } = lookup({ latest: NEWER, current: HAVE });
-  expect(await updateNotice(path, made, T0)).toEqual({ tag: "saudi-v1.2.0", title: "AI Job Search, Saudi edition 1.2" });
-  expect(await updateNotice(path, made, after(60_000))).toBeNull();
+  const told = start();
+  expect(await updateNotice(path, made, told, T0)).toEqual({ tag: "saudi-v1.2.0", title: "AI Job Search, Saudi edition 1.2" });
+  expect(await updateNotice(path, made, told, after(60_000))).toBeNull();
 });
 
-test("the same version is never told again, not after a day, not after a restart, and a newer one is told once", async () => {
+test("the same version is told again on every start of the app until it is installed, and a newer one in the same start", async () => {
   const path = stateFile();
   const answer = { latest: NEWER as Release | null, current: HAVE as string | null };
   const { made } = lookup(answer);
-  expect(await updateNotice(path, made, T0)).toEqual(NEWER);
-  for (const days of [1, 2, 9]) expect(await updateNotice(path, made, after(days * LOOK_EVERY_MS))).toBeNull();
-  expect(await updateNotice(path, lookup({ latest: NEWER, current: HAVE }).made, after(10 * LOOK_EVERY_MS))).toBeNull();
-  // The next version is told, once.
+  const told = start();
+  expect(await updateNotice(path, made, told, T0)).toEqual(NEWER);
+  for (const days of [1, 2, 9]) expect(await updateNotice(path, made, told, after(days * LOOK_EVERY_MS))).toBeNull();
+  // A restart tells it again, once.
+  const again = start();
+  expect(await updateNotice(path, made, again, after(10 * LOOK_EVERY_MS))).toEqual(NEWER);
+  expect(await updateNotice(path, made, again, after(10 * LOOK_EVERY_MS + 1))).toBeNull();
+  // The next version is told, once, without a restart.
   answer.latest = { tag: "saudi-v1.3.0", title: "AI Job Search, Saudi edition 1.3" };
-  expect(await updateNotice(path, made, after(11 * LOOK_EVERY_MS))).toEqual(answer.latest);
-  expect(await updateNotice(path, made, after(12 * LOOK_EVERY_MS))).toBeNull();
+  expect(await updateNotice(path, made, again, after(11 * LOOK_EVERY_MS))).toEqual(answer.latest);
+  expect(await updateNotice(path, made, again, after(12 * LOOK_EVERY_MS))).toBeNull();
+  // Once installed, a restart tells nothing.
+  answer.current = "saudi-v1.3.0";
+  expect(await updateNotice(path, made, start(), after(13 * LOOK_EVERY_MS))).toBeNull();
 });
 
 test("a current copy is told nothing: the same version, an older one, or a copy that cannot say which version it is", async () => {
-  expect(await updateNotice(stateFile(), lookup({ latest: { tag: HAVE, title: "same" }, current: HAVE }).made, T0)).toBeNull();
-  expect(await updateNotice(stateFile(), lookup({ latest: { tag: "saudi-v1.1.0", title: "older" }, current: HAVE }).made, T0)).toBeNull();
+  expect(await updateNotice(stateFile(), lookup({ latest: { tag: HAVE, title: "same" }, current: HAVE }).made, start(), T0)).toBeNull();
+  expect(await updateNotice(stateFile(), lookup({ latest: { tag: "saudi-v1.1.0", title: "older" }, current: HAVE }).made, start(), T0)).toBeNull();
   // This edition renamed its tags (ksa-v, then saudi-v), and the numbers still compare.
-  expect(await updateNotice(stateFile(), lookup({ latest: { tag: "saudi-v1.1.0", title: "x" }, current: "ksa-v1.0.0" }).made, T0)).toEqual({ tag: "saudi-v1.1.0", title: "x" });
-  expect(await updateNotice(stateFile(), lookup({ latest: NEWER, current: null }).made, T0)).toBeNull();
+  expect(await updateNotice(stateFile(), lookup({ latest: { tag: "saudi-v1.1.0", title: "x" }, current: "ksa-v1.0.0" }).made, start(), T0)).toEqual({ tag: "saudi-v1.1.0", title: "x" });
+  expect(await updateNotice(stateFile(), lookup({ latest: NEWER, current: null }).made, start(), T0)).toBeNull();
   // A tag that is not this edition's is nothing to compare with.
-  expect(await updateNotice(stateFile(), lookup({ latest: { tag: "v9.0.0", title: "the original" }, current: HAVE }).made, T0)).toBeNull();
-  // A current copy has told nobody anything: updating later does not leave a release marked as told.
+  expect(await updateNotice(stateFile(), lookup({ latest: { tag: "v9.0.0", title: "the original" }, current: HAVE }).made, start(), T0)).toBeNull();
+  // A current copy has told nobody anything: a release out later is told.
   const path = stateFile();
   const answer = { latest: { tag: HAVE, title: "same" } as Release | null, current: HAVE as string | null };
   const { made } = lookup(answer);
-  expect(await updateNotice(path, made, T0)).toBeNull();
-  expect(JSON.parse(readFileSync(path, "utf8")).told).toBeNull();
+  const told = start();
+  expect(await updateNotice(path, made, told, T0)).toBeNull();
+  expect(told.tag).toBeNull();
   answer.latest = NEWER;
-  expect(await updateNotice(path, made, after(LOOK_EVERY_MS))).toEqual(NEWER);
+  expect(await updateNotice(path, made, told, after(LOOK_EVERY_MS))).toEqual(NEWER);
 });
 
 test("offline, or a lookup that throws, tells nothing, counts as the day's look, and logs nothing", async () => {
   const spies = (["log", "warn", "error", "info", "debug"] as const).map((m) => spyOn(console, m).mockImplementation(() => {}));
   const path = stateFile();
   const { made, calls } = lookup({ latest: null, current: HAVE });
-  expect(await updateNotice(path, made, T0)).toBeNull();
-  expect(await updateNotice(path, made, after(60_000))).toBeNull();
+  expect(await updateNotice(path, made, start(), T0)).toBeNull();
+  expect(await updateNotice(path, made, start(), after(60_000))).toBeNull();
   expect(calls.latest).toBe(1);
   const thrown = lookup({ latest: "throws", current: HAVE });
-  expect(await updateNotice(stateFile(), thrown.made, T0)).toBeNull();
+  expect(await updateNotice(stateFile(), thrown.made, start(), T0)).toBeNull();
   // A failed look keeps what an earlier one found, and the release it found is still told once when it is first asked.
   const answer = { latest: NEWER as Release | null, current: null as string | null };
   const later = lookup(answer);
   const kept = stateFile();
-  expect(await updateNotice(kept, later.made, T0)).toBeNull();
+  const told = start();
+  expect(await updateNotice(kept, later.made, told, T0)).toBeNull();
   answer.latest = null;
   answer.current = HAVE;
-  expect(await updateNotice(kept, later.made, after(LOOK_EVERY_MS))).toEqual(NEWER);
-  expect(await updateNotice(kept, later.made, after(2 * LOOK_EVERY_MS))).toBeNull();
+  expect(await updateNotice(kept, later.made, told, after(LOOK_EVERY_MS))).toEqual(NEWER);
+  expect(await updateNotice(kept, later.made, told, after(2 * LOOK_EVERY_MS))).toBeNull();
   for (const spy of spies) {
     expect(spy).not.toHaveBeenCalled();
     spy.mockRestore();
@@ -198,7 +211,7 @@ function setup(deps: Partial<ApiDeps> = {}) {
   return { ws, call };
 }
 
-test("the notice route tells a newer release once and keeps knowing it, looks once, and keeps its answer under profile/", async () => {
+test("the notice route tells a newer release once each start and keeps knowing it, looks once, and keeps its answer under profile/", async () => {
   const { made, calls } = lookup({ latest: NEWER, current: HAVE });
   const { ws, call } = setup({ updates: made });
   expect(await call("/update/notice")).toEqual({ status: 200, body: { notice: NEWER, known: NEWER } });
@@ -206,7 +219,11 @@ test("the notice route tells a newer release once and keeps knowing it, looks on
   expect((await call("/update/notice")).body).toEqual({ notice: null, known: NEWER });
   expect(calls.latest).toBe(1);
   expect(ws.updateNotice.replaceAll("\\", "/")).toMatch(/\/profile\/update_notice\.json$/);
-  expect(JSON.parse(readFileSync(ws.updateNotice, "utf8")).told).toBe(NEWER.tag);
+  expect(JSON.parse(readFileSync(ws.updateNotice, "utf8"))).toMatchObject({ latest: NEWER });
+  // The app started again tells it again, once.
+  const restarted = setup({ updates: made });
+  expect((await restarted.call("/update/notice")).body).toEqual({ notice: NEWER, known: NEWER });
+  expect((await restarted.call("/update/notice")).body).toEqual({ notice: null, known: NEWER });
 });
 
 test("two asks at once share one look and only one is told", async () => {
@@ -225,6 +242,6 @@ test("the notice route says nothing for a copy with nothing newer, and for a loo
   expect((await setup().call("/update/notice")).body).toEqual(nothing);
 });
 
-test("there is no route to hide the notice: the toast is told once and that is all", async () => {
+test("there is no route to hide the notice: the toast is told once each start and that is all", async () => {
   expect((await setup().call("/update/notice/hide", "POST", { tag: NEWER.tag })).status).toBe(404);
 });

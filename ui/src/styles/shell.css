@@ -211,6 +211,16 @@
     cursor: pointer;
   }
 
+  /* "Read LinkedIn again", after a look that left LinkedIn out: as quiet as the status beside it, and never cut short. */
+  .read-again {
+    flex: none;
+    color: var(--muted);
+    font-size: var(--text-small);
+    white-space: nowrap;
+    cursor: pointer;
+    animation: status-in var(--dur-base) var(--ease-out);
+  }
+
   /* What failed, in the dialog the failure opens: one block per source or for scoring. */
   .problems {
     display: flex;

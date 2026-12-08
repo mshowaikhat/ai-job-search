@@ -28,6 +28,8 @@ export type Outcome =
   // passes in a window a person can see, with nothing for them to solve, so the climb goes on to that rung when it may.
   | ({ kind: "needs_visible"; rung: Rung; url: string } & Overridable)
   | { kind: "robots_disallowed"; url: string; reason: string }
+  // robots.txt could not be loaded, so the page was not opened. Not a refusal: nothing is remembered and the next look asks.
+  | { kind: "robots_unconfirmed"; url: string; reason: string }
   | ({ kind: "blocked"; rung: Rung; reason: BlockReason; status?: number } & Overridable)
   | ({ kind: "error"; rung: Rung; message: string } & Overridable);
 
@@ -40,7 +42,17 @@ export interface Runner {
   daemonPid(session: string): number | null;
 }
 
-export type RobotsVerdict = { kind: "allowed" } | { kind: "disallowed"; reason: string } | { kind: "error"; message: string };
+// `unconfirmed`: the site's robots.txt could not be loaded (a server error twice, a timeout, a network failure). It is
+// neither a yes nor a no, so the page is not opened this time, no refusal is recorded, and the next look asks again.
+export type RobotsVerdict =
+  | { kind: "allowed" }
+  | { kind: "disallowed"; reason: string }
+  | { kind: "unconfirmed"; reason: string }
+  | { kind: "error"; message: string };
+
+// The words a stored error or a log line carries for it. They do not start with the robots refusal's words
+// (BLOCK_ERROR.robots), so nothing reads the error back as a refusal.
+export const unconfirmedError = (reason: string) => `robots.txt could not be confirmed: ${reason}`;
 
 // sessionPrefix keeps a measurement run off the agent-browser sessions of another run.
 export type RungContext = {
@@ -66,7 +78,7 @@ const SETTLE_MS = 4_000;
 const IDLE_TIMEOUT = "2m";
 const ROBOTS_SCRIPT = join(import.meta.dir, "..", "..", "..", "tools", "robots_check.py");
 const PYTHON = process.platform === "win32" ? "python" : "python3";
-const TERMINAL: ReadonlySet<Outcome["kind"]> = new Set(["ok", "captcha", "robots_disallowed"]);
+const TERMINAL: ReadonlySet<Outcome["kind"]> = new Set(["ok", "captcha", "robots_disallowed", "robots_unconfirmed"]);
 
 const READ_PAGE_JS =
   'JSON.stringify({url: location.href, status: performance.getEntriesByType("navigation")[0]?.responseStatus || null, html: document.documentElement.outerHTML})';
@@ -133,13 +145,59 @@ async function oneOfTheBrowsers<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-function browse(url: string, ctx: RungContext, launchFlags: string[]): Promise<Page> {
+// What a browser page is read for, once it is open: `ab` runs one agent-browser command on its session.
+type PageReader<T> = (ab: (...args: string[]) => Promise<AgentData>, url: string, landed: string) => Promise<T>;
+
+// The page as the ladder reads it: its address, status and HTML after it settles.
+const readPage: PageReader<Page> = async (ab, url, landed) => {
+  await ab("wait", String(SETTLE_MS));
+  const page = JSON.parse((await ab("eval", READ_PAGE_JS)).result ?? "null") as { url: string; status: number | null; html: string } | null;
+  if (!page) throw new Error("agent-browser eval returned nothing");
+  const read = URL.canParse(page.url) ? siteOf(page.url) : "";
+  if (read !== siteOf(url) && read !== siteOf(landed)) throw new Error(`read a page from ${page.url}, not the site of ${url}`);
+  return { status: page.status, finalUrl: page.url, html: page.html };
+};
+
+function browse<T>(url: string, ctx: RungContext, launchFlags: string[], read: PageReader<T>): Promise<T> {
   const profile = launchFlags.includes("--profile") ? launchFlags[launchFlags.indexOf("--profile") + 1] : undefined;
-  if (profile) return exclusive(`profile:${profile}`, () => browseNow(url, ctx, launchFlags));
-  return exclusive(`session:${sessionName(url, ctx.sessionPrefix)}`, () => oneOfTheBrowsers(() => browseNow(url, ctx, launchFlags)));
+  if (profile) return exclusive(`profile:${profile}`, () => browseNow(url, ctx, launchFlags, read));
+  return exclusive(`session:${sessionName(url, ctx.sessionPrefix)}`, () => oneOfTheBrowsers(() => browseNow(url, ctx, launchFlags, read)));
 }
 
-async function browseNow(url: string, { runner, sessionPrefix }: RungContext, launchFlags: string[]): Promise<Page> {
+// Every address a rendered page shows or loaded, for the careers finder's hub pass (discover/careers_check.ts): its
+// anchors, shadow roots included; clickable non-anchors with an address in an href, url, link, target, action or onclick
+// attribute; the addresses it loaded (fetch, XHR, script, iframe, link); and its HTML. It clicks and submits nothing.
+export type Rendered = { url: string; html: string; links: [string, string][]; buttons: [string, string][]; network: string[] };
+const READ_ALL_JS = `JSON.stringify((() => {
+  const abs = (h) => { try { return new URL(h, location.href).href } catch { return "" } };
+  const txt = (e) => (e.innerText || e.getAttribute("aria-label") || e.getAttribute("title") || "").replace(/\\s+/g, " ").trim().slice(0, 60);
+  const deep = (sel) => { const out = []; const walk = (root) => { out.push(...root.querySelectorAll(sel)); for (const e of root.querySelectorAll("*")) if (e.shadowRoot) walk(e.shadowRoot) }; walk(document); return out };
+  const links = deep("a[href]").map((a) => [txt(a), abs(a.getAttribute("href"))]).filter(([, h]) => /^https?:/.test(h));
+  const attrUrl = (e) => { for (const a of e.attributes) { const v = a.value || ""; const m = /(https?:\\/\\/[^\\s'"<>]+|\\/[a-z0-9_\\-\\/]+[a-z0-9_\\-]*)/i.exec(a.name === "onclick" || /href|url|link|target|action/i.test(a.name) ? v : ""); if (m) return abs(m[1]) } return "" };
+  const buttons = [...document.querySelectorAll("button,[role=button],[onclick],[data-href],[data-url],[data-link]")].filter((e) => e.tagName !== "A").map((e) => [txt(e), attrUrl(e)]).filter(([t, h]) => t || h);
+  const frames = [...document.querySelectorAll("iframe[src]")].map((f) => abs(f.getAttribute("src")));
+  const net = performance.getEntriesByType("resource").filter((r) => /fetch|xmlhttprequest|script|iframe|other|link/.test(r.initiatorType)).map((r) => r.name);
+  return { url: location.href, html: document.documentElement.outerHTML, links, buttons, network: [...frames, ...net] };
+})())`;
+// Settles 4 s, scrolls to the bottom once so lazy sections load their data, then waits 1 s more.
+const readAll: PageReader<Rendered> = async (ab) => {
+  await ab("wait", "4000");
+  await ab("eval", "window.scrollTo(0, document.body.scrollHeight)");
+  await ab("wait", "1000");
+  const page = JSON.parse((await ab("eval", READ_ALL_JS)).result ?? "null") as Rendered | null;
+  if (!page) throw new Error("agent-browser eval returned nothing");
+  return page;
+};
+
+// Renders a page in the hidden browser for the careers finder, its robots.txt honoured.
+export async function renderAll(url: string, ctx: RungContext): Promise<Rendered> {
+  const robots = await ctx.robots();
+  if (robots.kind === "disallowed") throw new Error("robots.txt disallows it");
+  if (robots.kind !== "allowed") throw new Error(robots.kind === "unconfirmed" ? unconfirmedError(robots.reason) : robots.message);
+  return browse(url, ctx, [], readAll);
+}
+
+async function browseNow<T>(url: string, { runner, sessionPrefix }: RungContext, launchFlags: string[], read: PageReader<T>): Promise<T> {
   const session = sessionName(url, sessionPrefix);
   // Every daemon this page started. When a command cannot reach the session's daemon, agent-browser launches a new
   // daemon and browser and forgets the old pair. `close` reaches only the newest, and when it cannot connect it
@@ -160,12 +218,7 @@ async function browseNow(url: string, { runner, sessionPrefix }: RungContext, la
   };
   try {
     const landed = (await ab(...launchFlags, "open", url)).url ?? url;
-    await abSameBrowser("wait", String(SETTLE_MS));
-    const page = JSON.parse((await abSameBrowser("eval", READ_PAGE_JS)).result ?? "null") as { url: string; status: number | null; html: string } | null;
-    if (!page) throw new Error("agent-browser eval returned nothing");
-    const read = URL.canParse(page.url) ? siteOf(page.url) : "";
-    if (read !== siteOf(url) && read !== siteOf(landed)) throw new Error(`read a page from ${page.url}, not the site of ${url}`);
-    return { status: page.status, finalUrl: page.url, html: page.html };
+    return await read(abSameBrowser, url, landed);
   } finally {
     await runner.exec(["agent-browser", "--session", session, "close"], BROWSER_TIMEOUT_MS);
     for (const pid of daemons) await runner.exec(endDaemon(pid), BROWSER_TIMEOUT_MS);
@@ -179,25 +232,28 @@ const RUNGS: readonly { rung: Rung; gatedByRobots: boolean; fetch: (url: string,
     fetch: (url, { runner }) =>
       runner.http(url, { headers: { "User-Agent": USER_AGENT, Accept: "text/html,application/xhtml+xml" }, timeoutMs: PLAIN_TIMEOUT_MS }),
   },
-  { rung: "headless", gatedByRobots: true, fetch: (url, ctx) => browse(url, ctx, []) },
+  { rung: "headless", gatedByRobots: true, fetch: (url, ctx) => browse(url, ctx, [], readPage) },
   {
     rung: "visible",
     gatedByRobots: true,
     fetch: (url, ctx) => {
       if (!ctx.profileDir) throw new Error("the visible rung needs a profile directory");
-      return browse(url, ctx, ["--headed", "--profile", ctx.profileDir]);
+      return browse(url, ctx, ["--headed", "--profile", ctx.profileDir], readPage);
     },
   },
 ];
 
 export const RUNG_ORDER: readonly Rung[] = RUNGS.map((r) => r.rung);
 
-// Exit 0 allows. Exit 1 is the tool's "do not retry", which covers both an
-// explicit Disallow and a robots.txt it could not read.
+// The tool's RFC 9309 reading (--rfc9309): a robots.txt that is missing or is not a robots file allows, and a server error
+// or a timeout is asked again once inside the tool. Exit 0 allows, 1 is a real Disallow, 3 is a robots.txt it could not
+// confirm. The time is room for the tool's own second ask: two reads of up to 12 s each and a pause.
+const ROBOTS_TIMEOUT_MS = 45_000;
 export async function checkRobots(url: string, runner: Runner): Promise<RobotsVerdict> {
-  const proc = await runner.exec([PYTHON, ROBOTS_SCRIPT, url], 30_000);
+  const proc = await runner.exec([PYTHON, ROBOTS_SCRIPT, "--rfc9309", url], ROBOTS_TIMEOUT_MS);
   if (proc.code === 0) return { kind: "allowed" };
   if (proc.code === 1) return { kind: "disallowed", reason: proc.stdout.trim() };
+  if (proc.code === 3) return { kind: "unconfirmed", reason: proc.stdout.trim() };
   return { kind: "error", message: `robots_check exited ${proc.code}: ${(proc.stderr || proc.stdout).trim().slice(0, 200)}` };
 }
 
@@ -235,13 +291,14 @@ export async function attempt(rung: Rung, url: string, ctx: RungContext): Promis
       if (!override || !overrideCovers(override, url)) return { kind: "robots_disallowed", url, reason: robots.reason };
       overridden = { reason: robots.reason, ...(override.since && { since: override.since }) };
     }
+    if (robots.kind === "unconfirmed") return { kind: "robots_unconfirmed", url, reason: robots.reason };
     if (robots.kind === "error") return { kind: "error", rung, message: robots.message };
   }
   const outcome = await runRung(entry, url, ctx);
   return overridden ? { ...outcome, robotsOverridden: overridden } : outcome;
 }
 
-async function runRung(entry: (typeof RUNGS)[number], url: string, ctx: RungContext): Promise<Exclude<Outcome, { kind: "robots_disallowed" }>> {
+async function runRung(entry: (typeof RUNGS)[number], url: string, ctx: RungContext): Promise<Exclude<Outcome, { kind: "robots_disallowed" | "robots_unconfirmed" }>> {
   const { rung } = entry;
   let page: Page;
   try {
