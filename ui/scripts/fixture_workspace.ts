@@ -12,7 +12,7 @@ import {
 } from "../server/db/index.ts";
 import { matches, type RuleMatch, type RuleState } from "../server/less.ts";
 import type { ScoringChoice } from "../server/scoring/runtimes.ts";
-import { tallyOf, type Lang } from "../server/scoring/score.ts";
+import { tallyOf, type Lang, type YearsAsked } from "../server/scoring/score.ts";
 import type { Method } from "../server/discover/ats.ts";
 import { sourceName } from "../server/discover/company.ts";
 import type { Fit } from "../server/discover/describe.ts";
@@ -136,7 +136,8 @@ export type FixtureRule = { phrase: Said; match: RuleMatch; state: RuleState; en
 
 // Words scoring writes, in each language a run can ask for.
 export type Said = Record<Lang, string>;
-export type FixtureScore = { score: number; reasons: Said[]; gaps: Said[]; summary: Said };
+// `years` is the fewest years of experience the AI read the posting as asking for.
+export type FixtureScore = { score: number; reasons: Said[]; gaps: Said[]; summary: Said; years?: YearsAsked };
 // A score's reasons as the scorer stores them: English, with the Arabic beside them.
 const bothLangs = (reasons: readonly Said[], gaps: readonly Said[]) => ({
   reasons: reasons.map((r) => r.en), gaps: gaps.map((g) => g.en), ar: { reasons: reasons.map((r) => r.ar), gaps: gaps.map((g) => g.ar) },
@@ -198,8 +199,8 @@ function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang, costUsd
       store.db.query("UPDATE job_status SET updated_at = ? WHERE job_id = ?").run(ago(j.savedDaysAgo), id);
     }
     if (j.score) {
-      const { score, reasons, gaps, summary } = j.score;
-      scored.push({ jobId: id, aiScore: score, ...bothLangs(reasons, gaps), summary: summary[lang], lang, guard: "clean" });
+      const { score, reasons, gaps, summary, years } = j.score;
+      scored.push({ jobId: id, aiScore: score, ...bothLangs(reasons, gaps), summary: summary[lang], lang, guard: "clean", years });
     }
     return id;
   });

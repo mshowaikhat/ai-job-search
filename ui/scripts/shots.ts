@@ -174,6 +174,8 @@ const PREFERENCES_STATES: Record<string, Def> = {
   "preferences-why-fixed": { kind: "prefs", fresh: true, ready: ROWS, steps: () => whySetAside(POOR_JOB, ".for .for-note[data-quiet]") },
   // A title the AI read as another kind of role: the one way back is to keep that title from now on.
   "preferences-why-ai": { kind: "asideReasons", fresh: true, ready: ROWS, steps: () => whySetAside("Data Entry Analyst", ".for .item") },
+  // A scored posting that asks for more years than the person allows: the way back is the limit that keeps it.
+  "preferences-why-years": { kind: "asideReasons", fresh: true, ready: ROWS, steps: () => whySetAside("Lead Data Analyst", ".for .item") },
   "preferences-gone": { kind: "prefs", path: "/preferences?job=gone", ready: "document.querySelector('[data-for=gone]')" },
   "preferences-changed": {
     kind: "prefs", fresh: true, path: "/preferences", ready: PREFS,

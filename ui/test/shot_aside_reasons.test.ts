@@ -12,8 +12,9 @@ afterEach(() => {
   for (const c of cleanups.splice(0).reverse()) c();
 });
 
-async function groups(student: boolean | undefined): Promise<InboxGroups> {
-  const { ws, cleanup } = fixtureWorkspace({ inbox: ASIDE_REASONS, titleVerdicts: ASIDE_VERDICTS, prefs: { ...WANTS, ...(student === undefined ? {} : { student }) } });
+async function groups(student: boolean | undefined, maxYearsAsked: number | null = 3): Promise<InboxGroups> {
+  const prefs = { ...WANTS, ...(student === undefined ? {} : { student }), ...(maxYearsAsked === null ? {} : { maxYearsAsked }) };
+  const { ws, cleanup } = fixtureWorkspace({ inbox: ASIDE_REASONS, titleVerdicts: ASIDE_VERDICTS, prefs });
   const api = createApi(ws, fakeDeps());
   cleanups.push(cleanup, () => api.close());
   const res = await createApp({ api: api.routes }).request("/api/inbox/groups");
@@ -23,9 +24,9 @@ async function groups(student: boolean | undefined): Promise<InboxGroups> {
 const whyOf = (g: InboxGroups) =>
   g.setAside.map((e) => [e.title, e.setAside?.kind === "off_target" ? e.setAside.why.code : e.setAside?.kind] as const);
 
-test("a person who is not a student has the posting for students set aside beside the three other reasons", async () => {
+test("a person who is not a student has the posting for students set aside beside the four other reasons", async () => {
   const { setAside, main, lower } = await groups(false);
-  expect(whyOf({ setAside } as InboxGroups).map(([, code]) => code).sort()).toEqual(["judged_drop", "no_match", "other_field", "student_only"]);
+  expect(whyOf({ setAside } as InboxGroups).map(([, code]) => code).sort()).toEqual(["judged_drop", "no_match", "other_field", "student_only", "years"]);
   expect([...main, ...lower]).toHaveLength(0);
 });
 
@@ -34,4 +35,10 @@ test("a person who is a student, or has not said, keeps the posting for students
     const out = await groups(student);
     expect(whyOf(out).map(([, code]) => code)).not.toContain("student_only");
   }
+});
+
+test("with no limit on years, the posting that asks for eight is listed", async () => {
+  const out = await groups(false, null);
+  expect(whyOf(out).map(([, code]) => code)).not.toContain("years");
+  expect([...out.main, ...out.lower].map((e) => e.title)).toEqual(["Lead Data Analyst"]);
 });

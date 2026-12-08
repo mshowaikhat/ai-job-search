@@ -163,8 +163,9 @@ const INBOX_NORMAL: FixtureJob[] = INBOX_NORMAL_BASE.map((j) =>
   j.description || j.title === "Product Analyst" ? j : { ...j, description: hasArabic(j.title) ? POSTING_AR : POSTING },
 );
 
-// Three jobs the app sets aside, each for its own reason: a title that is none of the person's roles, one in another
-// field, and a posting for a current student (the person said they are not one).
+// Jobs the app sets aside, each for its own reason: a title that is none of the person's roles, one in another field, a
+// posting for a current student (the person said they are not one), and a scored posting that asks for more years of
+// experience than the person allows.
 const STUDENT_POSTING = `${POSTING}
 
 Who can apply
@@ -174,6 +175,10 @@ export const ASIDE_REASONS: FixtureJob[] = [
   { title: "Registered Nurse", company: "Sample Health", location: "Jeddah", postedDaysAgo: 2, foundDaysAgo: 0, description: POSTING },
   { title: "Data Analyst", company: "Sample Bank", location: "Riyadh", postedDaysAgo: 2, foundDaysAgo: 0, description: STUDENT_POSTING },
   { title: "Data Entry Analyst", company: "Sample Retail Group", location: "Riyadh", postedDaysAgo: 2, foundDaysAgo: 0, description: POSTING },
+  {
+    title: "Lead Data Analyst", company: "Sample Bank", location: "Riyadh", postedDaysAgo: 2, foundDaysAgo: 0, description: POSTING,
+    score: { ...fits(68, [said("Asks for the SQL and Power BI you use", "يطلب SQL وPower BI اللذين تستخدمهما")], [said("Wants eight years of experience", "يطلب ثماني سنوات من الخبرة")]), years: 8 },
+  },
 ];
 // The word lists keep "Data Entry Analyst"; the AI read it as another kind of role.
 export const ASIDE_VERDICTS = { "Data Entry Analyst": "drop" } as const;
@@ -757,7 +762,7 @@ function prefsShots(normal: FixtureOptions): Partial<Record<ShotKind, FixtureOpt
     // The Inbox jobs were scored in a run the AI reported a cost for: the line beside "Score after each look".
     settingsCost: { ...wants, inbox: INBOX_NORMAL, costUsd: 0.42 },
     // A title that is none of the person's roles and one in another field: Set aside says why, job by job.
-    asideReasons: { ...wants, prefs: { ...WANTS, student: false }, inbox: [...INBOX_NORMAL, ...ASIDE_REASONS], titleVerdicts: ASIDE_VERDICTS },
+    asideReasons: { ...wants, prefs: { ...WANTS, student: false, maxYearsAsked: 3 }, inbox: [...INBOX_NORMAL, ...ASIDE_REASONS], titleVerdicts: ASIDE_VERDICTS },
     settingsNoAi: { ...wants, scoring: undefined },
     settingsOff: { ...wants, task: "absent", prefs: { ...WANTS, schedule: { ...SCHEDULE, enabled: false } } },
     settingsPaused: { ...wants, pausedForDays: 9 },
