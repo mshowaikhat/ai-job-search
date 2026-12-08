@@ -28,6 +28,8 @@ export type Outcome =
   // passes in a window a person can see, with nothing for them to solve, so the climb goes on to that rung when it may.
   | ({ kind: "needs_visible"; rung: Rung; url: string } & Overridable)
   | { kind: "robots_disallowed"; url: string; reason: string }
+  // robots.txt could not be loaded, so the page was not opened. Not a refusal: nothing is remembered and the next look asks.
+  | { kind: "robots_unconfirmed"; url: string; reason: string }
   | ({ kind: "blocked"; rung: Rung; reason: BlockReason; status?: number } & Overridable)
   | ({ kind: "error"; rung: Rung; message: string } & Overridable);
 
@@ -40,7 +42,17 @@ export interface Runner {
   daemonPid(session: string): number | null;
 }
 
-export type RobotsVerdict = { kind: "allowed" } | { kind: "disallowed"; reason: string } | { kind: "error"; message: string };
+// `unconfirmed`: the site's robots.txt could not be loaded (a server error twice, a timeout, a network failure). It is
+// neither a yes nor a no, so the page is not opened this time, no refusal is recorded, and the next look asks again.
+export type RobotsVerdict =
+  | { kind: "allowed" }
+  | { kind: "disallowed"; reason: string }
+  | { kind: "unconfirmed"; reason: string }
+  | { kind: "error"; message: string };
+
+// The words a stored error or a log line carries for it. They do not start with the robots refusal's words
+// (BLOCK_ERROR.robots), so nothing reads the error back as a refusal.
+export const unconfirmedError = (reason: string) => `robots.txt could not be confirmed: ${reason}`;
 
 // sessionPrefix keeps a measurement run off the agent-browser sessions of another run.
 export type RungContext = {
@@ -66,7 +78,7 @@ const SETTLE_MS = 4_000;
 const IDLE_TIMEOUT = "2m";
 const ROBOTS_SCRIPT = join(import.meta.dir, "..", "..", "..", "tools", "robots_check.py");
 const PYTHON = process.platform === "win32" ? "python" : "python3";
-const TERMINAL: ReadonlySet<Outcome["kind"]> = new Set(["ok", "captcha", "robots_disallowed"]);
+const TERMINAL: ReadonlySet<Outcome["kind"]> = new Set(["ok", "captcha", "robots_disallowed", "robots_unconfirmed"]);
 
 const READ_PAGE_JS =
   'JSON.stringify({url: location.href, status: performance.getEntriesByType("navigation")[0]?.responseStatus || null, html: document.documentElement.outerHTML})';
@@ -180,7 +192,8 @@ const readAll: PageReader<Rendered> = async (ab) => {
 // Renders a page in the hidden browser for the careers finder, its robots.txt honoured.
 export async function renderAll(url: string, ctx: RungContext): Promise<Rendered> {
   const robots = await ctx.robots();
-  if (robots.kind !== "allowed") throw new Error(robots.kind === "disallowed" ? "robots.txt disallows it" : robots.message);
+  if (robots.kind === "disallowed") throw new Error("robots.txt disallows it");
+  if (robots.kind !== "allowed") throw new Error(robots.kind === "unconfirmed" ? unconfirmedError(robots.reason) : robots.message);
   return browse(url, ctx, [], readAll);
 }
 
@@ -232,12 +245,15 @@ const RUNGS: readonly { rung: Rung; gatedByRobots: boolean; fetch: (url: string,
 
 export const RUNG_ORDER: readonly Rung[] = RUNGS.map((r) => r.rung);
 
-// Exit 0 allows. Exit 1 is the tool's "do not retry", which covers both an
-// explicit Disallow and a robots.txt it could not read.
+// The tool's RFC 9309 reading (--rfc9309): a robots.txt that is missing or is not a robots file allows, and a server error
+// or a timeout is asked again once inside the tool. Exit 0 allows, 1 is a real Disallow, 3 is a robots.txt it could not
+// confirm. The time is room for the tool's own second ask: two reads of up to 12 s each and a pause.
+const ROBOTS_TIMEOUT_MS = 45_000;
 export async function checkRobots(url: string, runner: Runner): Promise<RobotsVerdict> {
-  const proc = await runner.exec([PYTHON, ROBOTS_SCRIPT, url], 30_000);
+  const proc = await runner.exec([PYTHON, ROBOTS_SCRIPT, "--rfc9309", url], ROBOTS_TIMEOUT_MS);
   if (proc.code === 0) return { kind: "allowed" };
   if (proc.code === 1) return { kind: "disallowed", reason: proc.stdout.trim() };
+  if (proc.code === 3) return { kind: "unconfirmed", reason: proc.stdout.trim() };
   return { kind: "error", message: `robots_check exited ${proc.code}: ${(proc.stderr || proc.stdout).trim().slice(0, 200)}` };
 }
 
@@ -275,13 +291,14 @@ export async function attempt(rung: Rung, url: string, ctx: RungContext): Promis
       if (!override || !overrideCovers(override, url)) return { kind: "robots_disallowed", url, reason: robots.reason };
       overridden = { reason: robots.reason, ...(override.since && { since: override.since }) };
     }
+    if (robots.kind === "unconfirmed") return { kind: "robots_unconfirmed", url, reason: robots.reason };
     if (robots.kind === "error") return { kind: "error", rung, message: robots.message };
   }
   const outcome = await runRung(entry, url, ctx);
   return overridden ? { ...outcome, robotsOverridden: overridden } : outcome;
 }
 
-async function runRung(entry: (typeof RUNGS)[number], url: string, ctx: RungContext): Promise<Exclude<Outcome, { kind: "robots_disallowed" }>> {
+async function runRung(entry: (typeof RUNGS)[number], url: string, ctx: RungContext): Promise<Exclude<Outcome, { kind: "robots_disallowed" | "robots_unconfirmed" }>> {
   const { rung } = entry;
   let page: Page;
   try {

@@ -2,7 +2,7 @@
 // robots.txt honoured on every request, one request at a time per host, no sign-in and no form submitted. Search runs
 // one query per 8 s on this machine, and a refusal is said as one.
 import { judgePage } from "../fetch/detect.ts";
-import { attempt, checkRobots, renderAll, robotsOnce, USER_AGENT, type Runner } from "../fetch/ladder.ts";
+import { attempt, checkRobots, renderAll, robotsOnce, USER_AGENT, type RobotsVerdict, type Runner } from "../fetch/ladder.ts";
 import { countReader, isVendorMarketing, matchPage, matchUrl, type SourceMethod } from "./ats.ts";
 import { digestHtml, type Digest, type ReaderAnswer } from "./careers_digest.ts";
 import type { Hub, SearchOut, Web } from "./careers_check.ts";
@@ -41,7 +41,8 @@ export function searchWeb(query: string, runner: Runner): Promise<SearchOut> {
     if (wait > 0) await sleep(wait);
     lastSearch = Date.now();
     const url = SEARCH_URL + encodeURIComponent(query);
-    if ((await checkRobots(url, runner)).kind !== "allowed") return { kind: "refused", why: "robots.txt" };
+    const robots = await checkRobots(url, runner);
+    if (robots.kind !== "allowed") return { kind: "refused", why: robots.kind === "disallowed" ? "robots.txt" : "robots.txt could not be confirmed" };
     try {
       const page = await runner.http(url, { headers: { "User-Agent": USER_AGENT, Accept: "text/html" }, timeoutMs: 20_000 });
       return parseSearch(page.status ?? 0, page.html);
@@ -73,12 +74,14 @@ export function liveWeb(runner: Runner, sessionPrefix = "careers"): Web {
     h.turn = run.catch(() => {});
     return run;
   };
-  const robots = new Map<string, Promise<boolean>>();
-  const allowed = (url: string) => {
+  // One robots.txt read per site for this finder's life, which is one company's look.
+  const robots = new Map<string, Promise<RobotsVerdict>>();
+  const robotsOf = (url: string) => {
     const origin = new URL(url).origin;
-    if (!robots.has(origin)) robots.set(origin, checkRobots(url, runner).then((v) => v.kind === "allowed"));
+    if (!robots.has(origin)) robots.set(origin, checkRobots(url, runner));
     return robots.get(origin)!;
   };
+  const allowed = async (url: string) => (await robotsOf(url)).kind === "allowed";
   const ctx = (url: string) => ({ runner, sessionPrefix, robots: robotsOnce(url, runner) });
   const readers = new Map<string, Promise<ReaderAnswer>>();
 
@@ -107,7 +110,8 @@ export function liveWeb(runner: Runner, sessionPrefix = "careers"): Web {
 
     async page(url, browser) {
       const host = new URL(url).host;
-      if (!(await allowed(url))) return { url, final: url, host, status: "robots disallowed" };
+      const robotsAnswer = await robotsOf(url);
+      if (robotsAnswer.kind !== "allowed") return { url, final: url, host, status: robotsAnswer.kind === "disallowed" ? "robots disallowed" : "robots unconfirmed" };
       if (browser) {
         const h = await headless(url);
         return h.ok ? { url, status: "200", rung: "headless", ...digestHtml(h.html, h.finalUrl) } : { url, final: url, host, status: h.why };

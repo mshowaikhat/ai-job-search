@@ -2,14 +2,21 @@
 // no. The app does not open the site in this run, does not call it a robots refusal, and keeps nothing: the next look
 // asks again. A real Disallow is still a refusal.
 import { expect, test } from "bun:test";
+import { open, sourceRuns } from "../server/db/index.ts";
 import { liveWeb, searchWeb } from "../server/discover/careers_web.ts";
-import { BLOCK_ERROR, failureWhat } from "../server/discover/failure.ts";
-import { blockOf } from "../server/discover/company.ts";
-import { checkRobots, renderAll, robotsOnce, type Proc, type Runner } from "../server/fetch/ladder.ts";
+import { blockOf, followedSource, type CompanyDeps } from "../server/discover/company.ts";
+import { failureWhat } from "../server/discover/failure.ts";
+import { readJobPage } from "../server/enrich.ts";
+import { checkRobots, renderAll, robotsOnce, unconfirmedError, type Outcome, type Proc, type Runner } from "../server/fetch/ladder.ts";
 import { readList } from "../server/fetch/list.ts";
-import { fakeWeb, html, SHELL } from "./fake_web.ts";
+import { parsePreferences, type Preferences } from "../server/prefs.ts";
+import { refreshSource } from "../server/refresh.ts";
+import { fakeWeb, html, listRead, SHELL } from "./fake_web.ts";
 
+const NO_FILTERS = (parsePreferences({}) as { ok: true; prefs: Preferences }).prefs;
 const LIST = "https://www.acme.sa/careers/jobs";
+// A page with a header, a footer and an empty app: it loads, and the jobs are not in it until a browser fills them in.
+const NO_LIST = html(`<div id="root"></div>`);
 const JOBS = html(`<a href="/job/Riyadh-Data-Analyst/10012345/">Data Analyst</a><a href="/job/Jeddah-Engineer/10012346/">Engineer</a>`);
 
 const answering = (code: number, stdout = ""): Runner => ({
@@ -36,18 +43,33 @@ test("the tool is asked for the RFC 9309 reading, with the URL last", async () =
   expect(seen[0]!.slice(2)).toEqual(["--rfc9309", LIST]);
 });
 
-test("an unconfirmed robots.txt stops the browser rungs and is an error, not a robots refusal", async () => {
-  const web = fakeWeb({ [LIST]: { plain: SHELL, browser: JOBS, unconfirmed: true } });
-  const read = await readList(LIST, { runner: web.runner, maxRung: "headless" });
+test("an unconfirmed robots.txt stops the browser rungs, and a plain page with no list does not read as no jobs", async () => {
+  const web = fakeWeb({ [LIST]: { plain: NO_LIST, browser: JOBS, unconfirmed: true } });
+  const read = await readList(LIST, { runner: web.runner, maxRung: "visible", profileDir: "C:/p" });
   expect(web.opened).toEqual([]);
-  expect(read.outcome.kind).toBe("error");
-  expect(read.outcome).toMatchObject({ rung: "headless" });
-  const message = (read.outcome as { message: string }).message;
-  expect(message).toContain("could not be confirmed");
-  expect(blockOf(message)).toBeNull();
-  expect(message.startsWith(BLOCK_ERROR.robots)).toBe(false);
-  expect(failureWhat(message).kind).not.toBe("robots");
-  expect(read.how.steps.map((s) => [s.rung, s.code])).toEqual([["plain", "empty"], ["headless", "failed"], ["visible", "not_allowed"]]);
+  expect(read.outcome).toEqual({ kind: "robots_unconfirmed", url: LIST, reason: "UNCONFIRMED (HTTP 503) - not opened in this run" });
+  expect(read.found).toBeNull();
+  expect(read.how.steps.map((s) => [s.rung, s.code])).toEqual([["plain", "empty"], ["headless", "failed"]]);
+});
+
+test("a followed company whose robots.txt could not be confirmed has an error run that is no robots block, and the next run reads", async () => {
+  const store = open(":memory:");
+  let answer: Outcome = { kind: "robots_unconfirmed", url: LIST, reason: "UNCONFIRMED (timed out)" };
+  const d: CompanyDeps = {
+    discover: async () => ({ method: { kind: "list", url: LIST, vendor: null }, trail: [{ url: LIST, depth: 0, result: "ok", jobLinks: 0 }] }),
+    readReader: async () => ({ kind: "error", message: "no reader" }),
+    readList: async () => listRead(answer),
+  };
+  const source = followedSource(store, { name: "Acme", careersUrl: LIST, robotsOverride: null }, d);
+  expect(await refreshSource(store, source, NO_FILTERS)).toMatchObject({ outcome: "error" });
+  const run = sourceRuns(store, "company:Acme")[0]!;
+  if (run.outcome !== "error") throw new Error("the run should have failed");
+  const error = run.error;
+  expect(error).toBe(unconfirmedError("UNCONFIRMED (timed out)"));
+  expect(blockOf(error)).toBeNull();
+  expect(failureWhat(error).kind).toBe("other");
+  answer = { kind: "ok", rung: "headless", html: JOBS, finalUrl: LIST };
+  expect(await refreshSource(store, source, NO_FILTERS)).toMatchObject({ outcome: "ok", fetched: 2 });
 });
 
 test("nothing is remembered: the next read asks again and opens the site when the answer is yes", async () => {
@@ -61,7 +83,7 @@ test("nothing is remembered: the next read asks again and opens the site when th
     },
   };
   const first = await readList(LIST, { runner, maxRung: "headless" });
-  expect(first.outcome.kind).toBe("error");
+  expect(first.outcome.kind).toBe("robots_unconfirmed");
   expect(web.opened).toEqual([]);
   const second = await readList(LIST, { runner, maxRung: "headless" });
   expect(asked).toBe(2);
@@ -94,10 +116,13 @@ test("rendering a page for the careers finder says why it did not", async () => 
   await expect(renderAll(LIST, { runner: blocked.runner, robots: robotsOnce(LIST, blocked.runner) })).rejects.toThrow("robots.txt disallows it");
 });
 
-test("the careers finder's page read says unconfirmed, apart from disallowed, and asks again next time", async () => {
+test("the careers finder's page read says unconfirmed, apart from disallowed, and the next finder asks again", async () => {
   const web = fakeWeb({ [LIST]: { plain: SHELL, unconfirmed: true } });
-  const careers = liveWeb(web.runner);
-  expect(await careers.page(LIST, false)).toMatchObject({ status: "robots unconfirmed" });
+  let asked = 0;
+  const runner: Runner = { ...web.runner, exec: async (cmd, ms) => (cmd[0] === "python" ? (asked++, web.runner.exec(cmd, ms)) : web.runner.exec(cmd, ms)) };
+  expect(await liveWeb(runner).page(LIST, false)).toMatchObject({ status: "robots unconfirmed" });
+  expect(await liveWeb(runner).page(LIST, false)).toMatchObject({ status: "robots unconfirmed" });
+  expect(asked).toBe(2);
   expect(web.fetched).toEqual([]);
   const blocked = fakeWeb({ [LIST]: { plain: SHELL, disallowed: true } });
   expect(await liveWeb(blocked.runner).page(LIST, false)).toMatchObject({ status: "robots disallowed" });
@@ -106,4 +131,10 @@ test("the careers finder's page read says unconfirmed, apart from disallowed, an
 test("the careers finder's web search is refused with the reason, not as a disallow", async () => {
   const runner: Runner = { ...answering(3, "UNCONFIRMED (HTTP 500)") };
   expect(await searchWeb("acme careers", runner)).toEqual({ kind: "refused", why: "robots.txt could not be confirmed" });
+});
+
+test("a job page that could not be opened for want of a robots.txt is a failure to try again, never a block", async () => {
+  const web = fakeWeb({ [LIST]: { plain: SHELL, browser: JOBS, unconfirmed: true } });
+  const read = await readJobPage(LIST, { runner: web.runner, maxRung: "headless" });
+  expect(read).toEqual({ missing: "failed", error: unconfirmedError("UNCONFIRMED (HTTP 503) - not opened in this run") });
 });

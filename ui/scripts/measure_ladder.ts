@@ -35,7 +35,7 @@ export async function measureSite(site: Site, rungs: Rung[], runner: Runner, pro
     const outcome = await attempt(rung, site.url, ctx);
     cells[rung] = { kind: "measured", outcome, jobs: outcome.kind === "ok" ? jobLinks(outcome.html, outcome.finalUrl).size : null };
     if (outcome.kind === "captcha") stop = `after captcha on ${rung}`;
-    if (outcome.kind === "robots_disallowed") stop = "robots_disallowed";
+    if (outcome.kind === "robots_disallowed" || outcome.kind === "robots_unconfirmed") stop = outcome.kind;
   }
   return { site, cells };
 }
@@ -58,7 +58,7 @@ function cellLabel(cell: Cell | undefined): string {
   return cell.kind === "skipped" ? `skipped (${cell.why})` : outcomeLabel(cell.outcome);
 }
 
-const SUMMARY_KINDS = ["ok", "blocked", "captcha", "needs_visible", "robots_disallowed", "error"] as const;
+const SUMMARY_KINDS = ["ok", "blocked", "captcha", "needs_visible", "robots_disallowed", "robots_unconfirmed", "error"] as const;
 
 export function formatReport(rows: Row[], measured: Rung[]): string {
   const jobRungs = RUNG_ORDER.filter((r) => measured.includes(r));

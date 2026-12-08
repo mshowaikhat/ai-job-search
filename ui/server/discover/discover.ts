@@ -5,7 +5,7 @@
 // known ATS hosts only. robots.txt gates the browser rungs, and a captcha ends
 // the search with the page handed back to the user.
 import { emptyStatement, jobLinks, visibleText } from "../fetch/detect.ts";
-import { allowedDespiteRobots, attempt, checkRobots, robotsOnce, RUNG_ORDER, USER_AGENT, type Outcome, type RobotsOverride, type Rung, type Runner } from "../fetch/ladder.ts";
+import { allowedDespiteRobots, attempt, checkRobots, robotsOnce, RUNG_ORDER, unconfirmedError, USER_AGENT, type Outcome, type RobotsOverride, type Rung, type Runner } from "../fetch/ladder.ts";
 import { aggregatorOf } from "./aggregators.ts";
 import { searchWeb } from "./careers_web.ts";
 import { countReader, isAtsHost, isVendorMarketing, listPage, matchPage, matchUrl, nameFromLink, statedWebsite, type Method, type ReaderCount, type SourceMethod } from "./ats.ts";
@@ -222,7 +222,7 @@ async function render(url: string, opts: DiscoverOptions, worthFollowing: (page:
     const out = await attempt(rung, url, ctx);
     if (out.kind === "ok" && worthFollowing(out)) return out;
     if (best?.kind !== "ok") best = out;
-    if (out.kind === "captcha" || out.kind === "robots_disallowed") break;
+    if (out.kind === "captcha" || out.kind === "robots_disallowed" || out.kind === "robots_unconfirmed") break;
   }
   return best!;
 }
@@ -536,6 +536,8 @@ function note(out: Exclude<Outcome, { kind: "ok" }>): string {
       return needsVisibleError(out.url);
     case "robots_disallowed":
       return out.reason;
+    case "robots_unconfirmed":
+      return unconfirmedError(out.reason);
     case "blocked":
       return out.status ? `${out.reason} ${out.status}` : out.reason;
     case "error":
