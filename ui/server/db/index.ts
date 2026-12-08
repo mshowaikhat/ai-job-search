@@ -842,6 +842,18 @@ export function markSearched({ db }: Store, keys: readonly string[], at: string)
   for (const key of keys) set.run(key, at);
 }
 
+// The last read of a LinkedIn company page's own id (linkedin_company_ids), by the page's slug; null for a page never
+// read. `id` is null when the read found none, `error` set when it failed.
+export type CompanyIdRead = { id: string | null; error: string | null; lookedAt: string };
+export function linkedinCompanyId({ db }: Store, slug: string): CompanyIdRead | null {
+  return db.query<CompanyIdRead, [string]>("SELECT id, error, looked_at AS lookedAt FROM linkedin_company_ids WHERE slug = ?").get(slug);
+}
+
+export function setLinkedInCompanyId({ db }: Store, slug: string, { id, error }: Omit<CompanyIdRead, "lookedAt">, at = now()): void {
+  db.query("INSERT INTO linkedin_company_ids (slug, id, looked_at, error) VALUES (?, ?, ?, ?) ON CONFLICT (slug) DO UPDATE SET id = excluded.id, looked_at = excluded.looked_at, error = excluded.error")
+    .run(slug, id, at, error);
+}
+
 // Returns the run's end. `at` keeps an end already stored when the run's outcome is written again (a company's LinkedIn
 // jobs, which join its run after its careers read ended).
 export function finishRun({ db }: Store, id: number, run: RunOutcome, at = now()): string {

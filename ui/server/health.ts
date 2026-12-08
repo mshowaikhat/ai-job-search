@@ -132,7 +132,7 @@ function readOf(runs: readonly SourceRun[]): ReadView | null {
 // got the list. `page` marks a careers page the app is not sure of (PageMark).
 export type FollowedView = {
   name: string;
-  // Null for a company followed on LinkedIn alone: it has no careers page, and is read on LinkedIn by name.
+  // Null for a company followed on LinkedIn alone: it has no careers page, and LinkedIn is all it is read on.
   careersUrl: string | null;
   health: CompanyHealth;
   inbox: number;

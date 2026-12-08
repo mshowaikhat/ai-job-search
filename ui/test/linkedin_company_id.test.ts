@@ -207,7 +207,7 @@ test("a full check inside the hour leaves out a company whose search by id ran, 
 // ---- a company with no page stored ----
 
 async function check(ws: Workspace, name: string) {
-  const p = planRefresh(ws, { only: `company:${name}` });
+  const p = planRefresh(ws, { only: `company:${name}`, io: { gap: 0 } });
   try {
     for (const source of p.sources) await refreshSource(p.store, source, p.prefs);
   } finally {

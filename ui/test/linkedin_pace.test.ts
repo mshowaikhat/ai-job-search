@@ -294,7 +294,7 @@ test("the count is the check's: role searches and a company's searches add to on
   const { cli, root, asked } = fakeCli("shared");
   const read = (name: string) => {
     const company: Company = { name, aliases: [], careersUrl: null, robotsOverride: null };
-    return readCompanyOnLinkedIn(cli, root, 30, { settings: ON, company, followed: [company], streak }, { days: 7 });
+    return readCompanyOnLinkedIn(cli, root, 30, { settings: ON, company, followed: [company], store: open(":memory:"), streak }, { days: 7 });
   };
   // The third failed search in a row is a company's; the next company's search is not sent.
   expect(await read("Refused Co")).toMatchObject({ kind: "error", message: expect.stringContaining("429") });

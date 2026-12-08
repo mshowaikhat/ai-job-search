@@ -37,12 +37,12 @@ test("the fake LinkedIn leaves out cards older than the window, counting the day
 
 const present = CORPUS !== "" && existsSync(CORPUS);
 
-test.skipIf(!present)("the corpus's preferences plan 30 role searches and 135 company searches", () => {
+test.skipIf(!present)("the corpus's preferences plan 30 role searches and 115 company searches, a company with its LinkedIn page stored searched once by its id", () => {
   const files = corpusFiles(CORPUS);
   const prefs = loadPreferences(files.prefs);
   const followed = loadCompanies(files.companies, "followed");
   if (!prefs.ok || !followed.ok) throw new Error("the corpus's preferences or follow list do not load");
-  expect(planned(prefs.prefs, followed.companies)).toEqual({ role: 30, company: 135 });
+  expect(planned(prefs.prefs, followed.companies)).toEqual({ role: 30, company: 115 });
 });
 
 test.skipIf(!present)("a press through the real check sends every search it plans, and the harness counts each request once", async () => {

@@ -112,7 +112,7 @@ test("a company's Look now marks its searches once its jobs are stored; a window
   const company = (): Source => ({
     name: "company:Acme",
     run: async () => ({ kind: "ok", postings: [] }),
-    linkedin: (window) => readCompanyOnLinkedIn(cli, dir, 30, { settings: ON, company: ACME, followed: [ACME] }, window),
+    linkedin: (window) => readCompanyOnLinkedIn(cli, dir, 30, { settings: ON, company: ACME, followed: [ACME], store: s }, window),
   });
   const report = await refreshSource(s, company(), PREFS, { now: T0 });
   expect(sent()).toEqual({ Acme: "336h" });

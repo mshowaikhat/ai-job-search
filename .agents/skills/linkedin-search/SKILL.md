@@ -44,8 +44,9 @@ It ships off in two places, and each needs your own opt-in:
   `profile/preferences.json` has `"linkedin": { "enabled": true }`. It then searches
   Riyadh, Jeddah and Dammam (`linkedin.locations`, with `linkedin.keywords` if set),
   10 cards a request and at most 5 pages a search, one request at a time. It also
-  searches each followed company by name in Saudi Arabia and keeps only cards whose
-  company matches the company's name or an alias in `profile/followed_companies.json`;
+  searches each followed company: by its LinkedIn id (`company`, then `search --company-id`)
+  in Saudi Arabia when its `linkedin_url` is in `profile/followed_companies.json`, else by
+  name, keeping only cards whose company matches the company's name or an alias there;
   set `"followedCompanies": false` to skip that.
 
 ## When to use this skill
