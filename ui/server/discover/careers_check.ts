@@ -97,8 +97,8 @@ const carriesName = (host: string, name: string) => {
 // - a page on a domain carrying a word of the name, that names the company;
 // - the top result of the search for the bare name (not "<name> careers", which ranks aggregators first) that is a
 //   company site, opened, and naming the company by all its words or its initials (it 4, it 9);
-// - when that site refuses tools or times out, the result's own address and title, if the domain carries a word of the
-//   name and the title names it (it 26).
+// - when that site refuses tools or times out, the result's own address and title, if the domain carries the name and
+//   the title names it (it 26), or the domain is its initials in the user's country domain and the title says them.
 export function homesOf(ev: Evidence, name: string, country: string): Evidence["homes"] {
   const out: Evidence["homes"] = [];
   const add = (host: string, how: string) => {
@@ -121,9 +121,8 @@ export function homesOf(ev: Evidence, name: string, country: string): Evidence["
     if (!d || !/^2/.test(d.status)) {
       const th = new URL(top.url).host.toLowerCase();
       if (carriesName(th, name) && namesCompany({ host: th, title: top.title }, name)) add(th, `top search result for "${s.query}" (unopened) is on a domain carrying the name and titled with it`);
-      // A company known by its initials whose site refuses tools ("Falcon Ledger Bank" at flb.sa): its domain is the
-      // initials, in the user's country, and its title says them. Initials are short and shared abroad, so a domain
-      // outside the user's country never counts this way.
+      // Initials are short and shared abroad ("Falcon Ledger Bank" at flb.sa), so a domain outside the user's country
+      // never counts this way.
       else if (hostLabels(regDomain(th))[0] === ac && tlds.some((t) => t !== "com" && regDomain(th).endsWith("." + t)) && saysInitials(top.title)) add(th, `top search result for "${s.query}" (unopened) is the company's initials in the user's country domain, titled with them`);
       continue;
     }
