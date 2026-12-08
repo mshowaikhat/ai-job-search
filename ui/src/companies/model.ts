@@ -2,6 +2,7 @@
 // says, which way out a problem offers, where a follow under way is shown, and how suggestions are grouped.
 import { tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../lib/api.ts";
 import { failureWhat } from "../../server/discover/failure.ts";
+import { compareNames, type Lang } from "../lib/format.ts";
 import type { MessageKey } from "../messages/index.ts";
 
 type Health = Followed["health"];
@@ -56,39 +57,28 @@ function problemOf(health: Health): Extract<RowState, { kind: "problem" }> | nul
 // A sentence under a row's name: a message, with the number that picks its plural form when it has one.
 export type Note = { key: MessageKey; n?: number; vars?: Record<string, string | number> };
 
-// How the last read got its list, in words, when that is worth saying: a plain request is what is expected, so only a
-// read that needed more is told.
+// How the last read got its list, in words, when that changes what the person sees: a list asked for their places only,
+// or a window they can see opening. How a page is read otherwise (a job system, a hidden browser) decides nothing for them.
 function howNote(read: NonNullable<Followed["read"]>): Note | null {
-  switch (read.via) {
-    case "reader":
-      // Asked for the person's places only, it lists far fewer than the board holds: the row says why.
-      return { key: read.places ? "companies.how.reader.places" : "companies.how.reader" };
-    case "plain":
-      return null;
-    case "browser":
-      return { key: read.why === "needs_js" ? "companies.how.browser.needs_js" : read.why === "refused" ? "companies.how.browser.refused" : "companies.how.browser.again" };
-    case "window":
-      return { key: "companies.how.window" };
-  }
+  if (read.via === "reader" && read.places) return { key: "companies.how.reader.places" };
+  return read.via === "window" ? { key: "companies.how.window" } : null;
 }
 
-// The one line that says which sources a row is read from: the careers page and LinkedIn, the careers page only (LinkedIn
-// is off, or the person turned it off for this company), or LinkedIn only (the company has no careers page).
-export function sourceLine(company: Followed): MessageKey {
+// Which sources a company is read from, when it is not the usual careers page and LinkedIn: the careers page only
+// (LinkedIn is off, or the person turned it off for this company), or LinkedIn only (it has no careers page).
+export function sourceLine(company: Followed): MessageKey | null {
   if (company.careersUrl === null) return "companies.source.linkedin";
-  return company.source.linkedin ? "companies.source.both" : "companies.source.careers";
+  return company.source.linkedin ? null : "companies.source.careers";
 }
 
-// What a row says of its last read, beyond the line under the name: how many jobs it listed and what became of them,
-// how it was read, whether the list may be longer than what was read, and that LinkedIn did not answer. Which sources are
-// read is the source line's (sourceLine), not said again here. Problem rows say theirs in their own words, so they have
-// none here.
+// What a row can tell of its last read, for whoever asks (the status line's tooltip): how many jobs it listed and what
+// became of them, how it was read when that matters, whether the list may be longer than what was read, and that
+// LinkedIn did not answer. Problem rows say theirs in their own words, so they have none here.
 export function readNotes(company: Followed): Note[] {
   const { health, read } = company;
   // A LinkedIn that failed while the careers page was read never hides the careers page's jobs; the row says so.
   const linkedin: Note[] = company.source.linkedin && company.linkedin?.error ? [{ key: "companies.read.linkedinFailed" }] : [];
-  // A site that only takes a profile has no list to read: LinkedIn, when it is read, is where its jobs come from.
-  if (health.state === "interest") return company.source.linkedin ? [{ key: "companies.cover.linkedin" }, ...linkedin] : [];
+  if (health.state === "interest") return linkedin;
   // A company with no careers page is read on LinkedIn alone. When LinkedIn is off the problem line says it already.
   if (company.careersUrl === null) {
     if (health.state === "empty") return [{ key: "companies.read.empty.linkedin" }];
@@ -98,7 +88,7 @@ export function readNotes(company: Followed): Note[] {
   // A careers page that says it lists no jobs is calm: the row says so.
   if (health.state === "empty") return [{ key: "companies.read.empty" }, ...linkedin];
   if (health.state !== "working") return [];
-  // A held page's jobs wait out of the Inbox: none is for the person yet, and the held line's waiting count says how many.
+  // A held page's jobs wait out of the Inbox: none is for the person yet.
   const notes: Note[] = company.page?.state === "held" ? [] : [{ key: "companies.read.counts", n: health.onBoard, vars: { kept: health.openJobs, aside: health.setAside } }];
   const how = read && howNote(read);
   if (how) notes.push(how);
@@ -144,21 +134,114 @@ export function rowState(company: Followed, { refresh, tasks }: { refresh: Refre
   return problemOf(health) ?? { kind: "new" };
 }
 
-// Companies that need the person first, then the ones not looked at yet, then the rest; each in the list's own order.
-const RANK: Record<Health["state"], number> = { blocked: 0, needs_look: 0, cant_reach: 0, unchecked: 1, working: 2, empty: 2, interest: 2 };
+// ---- A to Z ----
+// The list is in one order only, by name, so a row never moves when its state changes. Names group under their first
+// letter: an Arabic name under its letter with the hamza forms of alif folded into alif, a Latin name under its base
+// letter (accents folded), a name that starts with a digit under "#". The page's own script comes first: Arabic names
+// then Latin ones in Arabic, Latin then Arabic in English; any other script, then "#", after them.
+export const DIGITS = "#";
+const ARABIC = /[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿]/;
+export type Script = "arab" | "latn" | "other";
 
-export function inOrder(companies: readonly Followed[]): Followed[] {
-  return companies.map((c, i) => ({ c, i })).sort((a, b) => RANK[a.c.health.state] - RANK[b.c.health.state] || a.i - b.i).map(({ c }) => c);
+export function letterOf(name: string): string {
+  const first = [...name.trim()].find((c) => /[\p{L}\p{N}]/u.test(c));
+  if (!first || /\p{N}/u.test(first)) return DIGITS;
+  if (ARABIC.test(first)) return first.replace(/[أإآٱ]/, "ا");
+  return first.normalize("NFD")[0]!.toUpperCase();
 }
 
-// The line beside the count, from what the rows say: how many companies need the person, how many were never
-// looked at, or that all is well. Nothing while every row without a problem is still being read.
-export function summary(rows: readonly RowState[]): { key: MessageKey; n?: number } | null {
-  if (rows.length === 0) return null;
-  const of = (kind: RowState["kind"]) => rows.filter((r) => r.kind === kind).length;
-  if (of("problem")) return { key: "companies.summary.problems", n: of("problem") };
-  if (of("new")) return { key: "companies.summary.new", n: of("new") };
-  return of("looking") ? null : { key: "companies.summary.ok" };
+export const scriptOf = (letter: string): Script => (letter === DIGITS ? "other" : ARABIC.test(letter) ? "arab" : /^[A-Z]$/.test(letter) ? "latn" : "other");
+
+const SCRIPTS: Record<Lang, Record<Script, number>> = { ar: { arab: 0, latn: 1, other: 2 }, en: { latn: 0, arab: 1, other: 2 } };
+
+// Sorts by script, then by letter, then by the whole name, so each letter's names sit together whatever the collator
+// makes of the forms a letter folds.
+export function byName(lang: Lang): (a: string, b: string) => number {
+  const compare = compareNames(lang);
+  const rank = (letter: string) => (letter === DIGITS ? 3 : SCRIPTS[lang][scriptOf(letter)]);
+  return (a, b) => {
+    const [la, lb] = [letterOf(a), letterOf(b)];
+    return rank(la) - rank(lb) || compare(la, lb) || compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
+  };
+}
+
+export function aToZ<T extends { name: string }>(items: readonly T[], lang: Lang): T[] {
+  const order = byName(lang);
+  return [...items].sort((a, b) => order(a.name, b.name));
+}
+
+// Rows in A to Z order, cut where the first letter changes.
+export function byLetter<T extends { company: Followed }>(rows: readonly T[]): { letter: string; script: Script; rows: T[] }[] {
+  const groups: { letter: string; script: Script; rows: T[] }[] = [];
+  for (const row of rows) {
+    const letter = letterOf(row.company.name);
+    const last = groups.at(-1);
+    if (last?.letter === letter) last.rows.push(row);
+    else groups.push({ letter, script: scriptOf(letter), rows: [row] });
+  }
+  return groups;
+}
+
+// What the search field compares: case, accents and marks, tatweel, the hamza forms of alif, taa marbuta and alif maqsura
+// are not told apart, so "sabic", "SABİC" and a name typed without its hamza all find it.
+export const searchKey = (text: string): string =>
+  text.normalize("NFKD").replace(/[\p{M}ـ]/gu, "").toLowerCase().replace(/[أإآٱ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/\s+/g, " ").trim();
+
+export const matchesSearch = (name: string, typed: string): boolean => !typed.trim() || searchKey(name).includes(searchKey(typed));
+// Whether what is typed is the name of a company already followed: then there is nothing to follow.
+export const isFollowed = (names: readonly string[], typed: string): boolean => !!typed.trim() && names.some((n) => searchKey(n) === searchKey(typed));
+
+// ---- One row: two lines, one height ----
+// Line two says one thing: the company being read, what went wrong with the action that fixes it, a careers page the
+// app is not sure of, or when it was last looked at. The order below is which wins when several are true: a read under
+// way, a new link that could not be read, a problem, a held page, a page from another site, then the calm states.
+export type Line =
+  | { kind: "looking"; what: "look" | "relink" }
+  | { kind: "relinkFailed" }
+  | { kind: "problem"; problem: Problem; fix: Fix; lastReachedAt: string | null }
+  | { kind: "held"; host: string }
+  | { kind: "from"; host: string }
+  | { kind: "interest" }
+  | { kind: "new"; failing: boolean }
+  | { kind: "ok"; checkedAt: string; failing: boolean };
+
+export function lineOf(company: Followed, state: RowState, relinkFailed: boolean): Line {
+  if (state.kind === "looking") return state;
+  if (relinkFailed) return { kind: "relinkFailed" };
+  if (state.kind === "problem") {
+    const fixes = PROBLEMS[state.problem].fixes.filter((f) => f !== "allow" || !company.robotsAllowed);
+    return { kind: "problem", problem: state.problem, fix: fixes[0] ?? "relink", lastReachedAt: state.lastReachedAt };
+  }
+  if (company.page?.state === "held") return { kind: "held", host: company.page.host };
+  if (company.page?.state === "unsure") return { kind: "from", host: company.page.host };
+  const failing = company.held === "failing";
+  if (state.kind === "interest") return { kind: "interest" };
+  if (state.kind === "new") return { kind: "new", failing };
+  return { kind: "ok", checkedAt: state.checkedAt, failing };
+}
+
+// The rows that ask the person for something: a problem, a page held back, a new link that failed.
+export const needsAttention = (line: Line): boolean => line.kind === "problem" || line.kind === "held" || line.kind === "relinkFailed";
+
+// What sits at the end of line one, before the "..." menu: the company's jobs in the Inbox, "nothing for you" for one read
+// well with none, or Look now for one never looked at. A held page's jobs are kept out of the Inbox, so it says nothing
+// there, and a row being read keeps its count.
+export type End = { kind: "jobs"; n: number } | { kind: "nothing" } | { kind: "look" } | { kind: "none" };
+export function endOf(company: Followed, state: RowState): End {
+  if (company.inbox > 0) return { kind: "jobs", n: company.inbox };
+  if (state.kind === "ok" && company.page?.state !== "held") return { kind: "nothing" };
+  return state.kind === "new" ? { kind: "look" } : { kind: "none" };
+}
+
+// The line beside the count, from what the rows say: how many companies need the person (it can be pressed to show only
+// them), how many were never looked at, or that all is well. Nothing while every other row is still being read.
+export function summary(lines: readonly Line[]): { key: MessageKey; n?: number; attention?: true } | null {
+  if (lines.length === 0) return null;
+  const attention = lines.filter(needsAttention).length;
+  if (attention) return { key: "companies.summary.problems", n: attention, attention: true };
+  const fresh = lines.filter((l) => l.kind === "new").length;
+  if (fresh) return { key: "companies.summary.new", n: fresh };
+  return lines.some((l) => l.kind === "looking") ? null : { key: "companies.summary.ok" };
 }
 
 // What a person typed into "Follow a company": a web address with or without its https://, or a name.

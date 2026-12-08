@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useArrivals } from "../lib/arrivals.ts";
 import { langOf } from "../inbox/List.tsx";
 import { ApiError, tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../lib/api.ts";
@@ -13,7 +13,10 @@ import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
 import { InterestSection } from "./Interest.tsx";
 import { Picker, type Pick } from "./Picker.tsx";
-import { asQuery, choicesOf, detailOf, failureOf, inOrder, isLink, offersLinkedIn, pendingFollows, PROBLEMS, readNotes, relinkKey, rowState, sourceLine, summary, type Fix, type FollowTask, type RowState } from "./model.ts";
+import {
+  asQuery, aToZ, byLetter, choicesOf, detailOf, DIGITS, endOf, failureOf, isFollowed, isLink, lineOf, matchesSearch, needsAttention, offersLinkedIn, pendingFollows, PROBLEMS, readNotes,
+  relinkKey, rowState, sourceLine, summary, type Fix, type FollowTask, type Line, type RowState,
+} from "./model.ts";
 
 const SETTINGS = "/settings";
 
@@ -63,73 +66,50 @@ function Trouble({ children }: { children: ReactNode }) {
   );
 }
 
-// The field that follows a company by its name or by the link to its careers page. The follow itself runs in the
-// background and shows as a row at the top of the list; only a start the app refused is said here.
-// With no AI chosen, the field says that a description needs one.
-function Add({ onFollow, field, aiChosen }: { onFollow: (query: string) => Promise<unknown>; field: RefObject<HTMLInputElement | null>; aiChosen: boolean }) {
+type Failed = "files" | "offline" | "stopped";
+
+// The one field over the list: what is typed finds the companies already followed, and Enter (or the offer under it)
+// follows a company not on the list, by its name, its careers link, or a description.
+function Find({ text, onText, field, failure, describedBy }: { text: string; onText: (text: string) => void; field: RefObject<HTMLInputElement | null>; failure: Failed | null; describedBy: string | undefined }) {
   const { t } = useLang();
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<"files" | "offline" | "stopped" | null>(null);
-  const submit = async () => {
-    const { query } = asQuery(text);
-    if (!query || busy) return;
-    setBusy(true);
-    setFailure(null);
-    try {
-      await onFollow(query);
-      setText("");
-      // The button goes disabled with the field empty: focus goes back to the field, never to the page.
-      field.current?.focus();
-    } catch (err) {
-      setFailure(err instanceof ApiError && err.code === "bad_files" ? "files" : err instanceof ApiError && err.code === "offline" ? "offline" : "stopped");
-    } finally {
-      setBusy(false);
-    }
-  };
   return (
-    <form
-      className="co-add"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void submit();
-      }}
-    >
-      <div className="co-add-row">
-        <input
-          ref={field}
-          className="input"
-          value={text}
-          dir="auto"
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={t("companies.add.placeholder")}
-          aria-label={t("companies.add.label")}
-          aria-invalid={failure ? true : undefined}
-          aria-describedby={[failure ? "co-add-error" : "", aiChosen ? "" : "co-add-hint"].filter(Boolean).join(" ") || undefined}
-          onChange={(e) => {
-            setText(e.target.value);
-            setFailure(null);
+    <div className="co-find">
+      <Icon name="magnifying-glass" size={16} />
+      <input
+        ref={field}
+        className="input"
+        type="search"
+        value={text}
+        dir="auto"
+        autoComplete="off"
+        spellCheck={false}
+        enterKeyHint="go"
+        placeholder={t("companies.add.placeholder")}
+        aria-label={t("companies.add.label")}
+        aria-invalid={failure ? true : undefined}
+        aria-describedby={describedBy}
+        onChange={(e) => onText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape" || !text) return;
+          e.preventDefault();
+          onText("");
+        }}
+      />
+      {text && (
+        <button
+          type="button"
+          className="icon-btn co-clear"
+          aria-label={t("companies.add.clear")}
+          onClick={() => {
+            onText("");
+            field.current?.focus();
           }}
-        />
-        <Button variant="primary" icon="plus" busy={busy} busyLabel={t("companies.add.busy")} disabled={!text.trim()} onClick={() => void submit()} data-action="follow">
-          {t("companies.add.action")}
-        </Button>
-      </div>
-      {failure && (
-        <p id="co-add-error" className="field-error" role="alert">
-          {t(`companies.add.failed.${failure}`)}
-        </p>
+          data-action="clear-search"
+        >
+          <Icon name="x" size={16} />
+        </button>
       )}
-      {!aiChosen && (
-        <p id="co-add-hint" className="co-cover" data-hint="needs-ai">
-          {t("companies.add.needsAi")}{" "}
-          <TextLink href={hrefFor(SETTINGS)} onClick={onLinkClick(SETTINGS)} data-action="open-settings">
-            {t("companies.fix.openSettings")}
-          </TextLink>
-        </p>
-      )}
-    </form>
+    </div>
   );
 }
 
@@ -183,45 +163,35 @@ function Pending({ task, handlers, onUseLink }: { task: FollowTask; handlers: Fo
   );
 }
 
-// What a row says under the company's name. `held`: why the last look left it for later (server/rotation.ts).
-function Fact({ state, todo, linkedinOnly, held }: { state: RowState; todo: boolean; linkedinOnly: boolean; held: Followed["held"] }) {
-  const { t, lang } = useLang();
-  const now = useNow();
-  // A register-interest task still to do is said once, at the end of the muted line; the task itself is in the section above the list.
-  const more = todo ? <span>{t("companies.row.interestTodo")}</span> : null;
-  const later = held && <span data-held={held}>{t(`companies.row.held.${held}`)}</span>;
-  switch (state.kind) {
-    case "looking":
-      return <Working>{t(state.what === "relink" ? "companies.row.relinking" : "companies.row.looking")}</Working>;
-    case "ok":
-      return <p className="co-fact">{t("companies.row.looked", { when: formatRelative(new Date(state.checkedAt), now, lang) })}{later}{more}</p>;
-    case "new":
-      return <p className="co-fact">{t("companies.row.new")}{later}{more}</p>;
-    case "interest":
-      return <p className="co-fact">{t("companies.row.interest")}{more}</p>;
-    case "problem":
-      // Without a careers page, "did not answer" is LinkedIn's doing.
-      return (
-        <>
-          <Trouble>{t(linkedinOnly && state.problem === "no_answer" ? "companies.problem.no_answer.linkedin" : `companies.problem.${state.problem}`)}</Trouble>
-          {later && <p className="co-fact">{later}</p>}
-        </>
-      );
-  }
+// A small underlined action on line two, at the height of its text, so the row keeps its height.
+function Act({ children, onClick, action, describedBy }: { children: string; onClick: () => void; action: string; describedBy?: string }) {
+  return (
+    <button type="button" className="co-act" onClick={onClick} data-action={action} aria-describedby={describedBy}>
+      {children}
+    </button>
+  );
 }
 
-function Row({ company, state, relinkFailed, isNew, index, handlers }: {
-  company: Followed; state: RowState; relinkFailed: Task | null; isNew: boolean; index: number; handlers: FollowedHandlers;
-}) {
+type Row = { company: Followed; state: RowState; line: Line; relinkFailed: Task | null };
+
+// One followed company, always two lines at one height. Line one: the name, then at its end what the company has in the
+// Inbox (or Look now) and the "..." menu. Line two: one thing about it, with the one action that answers it. What the last
+// read found and how sits behind line two, for whoever points at it; the menu holds every other action.
+function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean; index: number; handlers: FollowedHandlers }) {
   const { t, lang, count } = useLang();
   const now = useNow();
+  const { company, state, line, relinkFailed } = row;
   const inbox = `/?q=${encodeURIComponent(company.name)}`;
-  const busy = state.kind === "looking";
+  const busy = line.kind === "looking";
   // A company with no careers page is read on LinkedIn alone: it has no page to open, and a link can be added.
   const { careersUrl } = company;
   const linkedinOnly = careersUrl === null;
+  const held = company.page?.state === "held";
+  const robotsAsk = `co-ask-${index}`;
   const menu: MenuAction[] = [
     ...(busy ? [] : [{ id: "look", label: t("companies.menu.look"), icon: FIND_ICON, onSelect: () => handlers.onLook(company) }]),
+    // A held page can be kept from the menu too, when a problem has line two.
+    ...(busy || !held ? [] : [{ id: "confirm", label: t("companies.page.use"), icon: "check" as const, onSelect: () => handlers.onConfirm(company) }]),
     ...(careersUrl === null ? [] : [{ id: "open", label: t("companies.menu.open"), icon: "arrow-square-out" as const, onSelect: () => window.open(careersUrl, "_blank", "noopener,noreferrer") }]),
     // The choice only shows while LinkedIn is on, and only for a company that has a careers page to fall back on.
     ...(busy || careersUrl === null ? [] : company.source.linkedin
@@ -235,144 +205,221 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
     "separator",
     { id: "unfollow", label: t("companies.menu.unfollow"), icon: "minus", onSelect: () => handlers.onUnfollow(company) },
   ];
-  const fix: Record<Fix, ReactNode> = {
-    retry: (
-      <Button key="retry" size="sm" icon="arrows-clockwise" onClick={() => handlers.onLook(company)} data-action="retry">
-        {t("companies.fix.retry")}
-      </Button>
-    ),
-    relink: (
-      <Button key="relink" size="sm" icon="link-simple" onClick={() => handlers.onRelink(company)} data-action="relink">
-        {t(linkedinOnly ? "companies.fix.addLink" : "companies.fix.relink")}
-      </Button>
-    ),
+  const act: Record<Fix, ReactNode> = {
+    retry: <Act onClick={() => handlers.onLook(company)} action="retry">{t("companies.fix.retry")}</Act>,
+    relink: <Act onClick={() => handlers.onRelink(company)} action="relink">{t(linkedinOnly ? "companies.fix.addLink" : "companies.fix.relink")}</Act>,
     settings: (
-      <TextLink key="settings" href={hrefFor(SETTINGS)} onClick={onLinkClick(SETTINGS)} icon="arrow-right" data-action="open-settings">
-        {t(state.kind === "problem" && state.problem === "linkedin_off" ? "companies.fix.settings" : "companies.fix.openSettings")}
-      </TextLink>
+      <a className="co-act" href={hrefFor(SETTINGS)} onClick={onLinkClick(SETTINGS)} data-action="open-settings">
+        {t(line.kind === "problem" && line.problem === "linkedin_off" ? "companies.fix.settings" : "companies.fix.openSettings")}
+      </a>
     ),
     allow: (
-      <Button key="allow" size="sm" icon="eye" onClick={() => handlers.onAllowRobots(company, true)} data-action="allow-robots">
+      <Act onClick={() => handlers.onAllowRobots(company, true)} action="allow-robots" describedBy={robotsAsk}>
         {t("companies.fix.allow")}
-      </Button>
+      </Act>
     ),
     open: careersUrl && (
-      <TextLink key="open" href={careersUrl} target="_blank" rel="noopener noreferrer" icon="arrow-square-out" data-action="open">
+      <a className="co-act" href={careersUrl} target="_blank" rel="noopener noreferrer" data-action="open">
         {t("companies.fix.open")}
-      </TextLink>
+      </a>
     ),
   };
-  // What the problem means for the person: whether the company's jobs still arrive, and when it last worked. With no
-  // careers page there is no other source: LinkedIn is the only place its jobs come from.
-  const cover =
-    state.kind === "problem" && (PROBLEMS[state.problem].unread || company.source.linkedin)
-      ? [
-          t(linkedinOnly ? (state.problem === "linkedin_off" ? "companies.cover.linkedinOff" : "companies.cover.none") : company.source.linkedin ? "companies.cover.linkedin" : "companies.cover.none"),
-          ...(state.lastReachedAt ? [t("companies.cover.lastRead", { when: formatRelative(new Date(state.lastReachedAt), now, lang) })] : []),
-        ].join(" ")
-      : null;
-  const notes = readNotes(company);
-  const detail = detailOf(company);
+
+  // What sits behind line two: the sources when they are not the usual two, what the last read found and how, and for a
+  // problem what it means for the person, the site's own error, and when it last worked.
+  const behind: string[] = [];
+  const source = sourceLine(company);
+  if (source) behind.push(t(source));
+  if (line.kind === "problem") {
+    if (line.problem === "needs_visible") behind.push(t("companies.problem.needs_visible.how"));
+    if (PROBLEMS[line.problem].unread) behind.push(t(linkedinOnly && line.problem === "linkedin_off" ? "companies.cover.linkedinOff" : "companies.cover.none"));
+    const detail = detailOf(company);
+    if (detail?.kind === "http") behind.push(t("companies.read.http", { status: detail.status }));
+    if (detail?.kind === "slow") behind.push(t("companies.read.slow"));
+    if (detail?.kind === "raw") behind.push(`${t("companies.read.detail")} ${detail.text}`);
+    if (line.lastReachedAt) behind.push(t("companies.cover.lastRead", { when: formatRelative(new Date(line.lastReachedAt), now, lang) }));
+  } else if (line.kind !== "looking") {
+    behind.push(...readNotes(company).map((n) => (n.n === undefined ? t(n.key, n.vars) : count(n.key, n.n, n.vars))));
+    if (line.kind !== "ok" && state.kind === "ok") behind.push(t("companies.row.looked", { when: formatRelative(new Date(state.checkedAt), now, lang) }));
+  }
+  const detail = line.kind === "problem" ? detailOf(company)?.kind : undefined;
+
+  const two = (() => {
+    switch (line.kind) {
+      case "looking":
+        return (
+          <span className="co-say" role="status">
+            <Icon name="circle-notch" size={14} className="spin" />
+            <span className="co-text">{t(line.what === "relink" ? "companies.row.relinking" : "companies.row.looking")}</span>
+          </span>
+        );
+      case "relinkFailed":
+        return (
+          <>
+            <Icon name="warning-circle" size={15} />
+            <span className="co-text">{t("companies.relink.failed")}</span>
+            {act.relink}
+            <Act onClick={() => handlers.onDismiss(relinkFailed!)} action="dismiss">{t("companies.failed.dismiss")}</Act>
+          </>
+        );
+      case "problem":
+        // Without a careers page, "did not answer" is LinkedIn's doing.
+        return (
+          <>
+            <Icon name="warning-circle" size={15} />
+            <span className="co-text">{t(linkedinOnly && line.problem === "no_answer" ? "companies.problem.no_answer.linkedin" : `companies.problem.${line.problem}`)}</span>
+            {act[line.fix]}
+            {line.fix === "allow" && (
+              <span id={robotsAsk} hidden>
+                {t("companies.robots.ask")}
+              </span>
+            )}
+          </>
+        );
+      case "held":
+        return (
+          <>
+            <Icon name="warning-circle" size={15} />
+            <span className="co-text">{t("companies.page.held", { host: line.host, name: company.name })}</span>
+            <Act onClick={() => handlers.onConfirm(company)} action="confirm">{t("companies.page.use")}</Act>
+            <Act onClick={() => handlers.onRelink(company)} action="relink">{t("companies.page.change")}</Act>
+          </>
+        );
+      case "from":
+        return (
+          <>
+            <span className="co-text">
+              {state.kind === "ok" ? `${t("companies.row.looked", { when: formatRelative(new Date(state.checkedAt), now, lang) })}, ` : ""}
+              {t("companies.page.from", { host: line.host })}
+            </span>
+            <Act onClick={() => handlers.onRelink(company)} action="relink">{t("companies.page.change")}</Act>
+          </>
+        );
+      case "interest":
+        return <span className="co-text">{t("companies.row.interest")}</span>;
+      case "new":
+        return <span className="co-text">{t("companies.row.new")}</span>;
+      case "ok":
+        return (
+          <span className="co-text">
+            {t("companies.row.looked", { when: formatRelative(new Date(line.checkedAt), now, lang) })}
+            {line.failing && <span data-held="failing">{t("companies.row.held.failing")}</span>}
+          </span>
+        );
+    }
+  })();
+
+  const end = endOf(company, state);
   return (
-    <li className="co-row" data-company={company.name} data-state={state.kind} data-new={isNew ? "" : undefined} style={{ "--i": index } as CSSProperties}>
-      <div className="co-main">
-        <bdi className="co-name" lang={langOf(company.name, lang)}>
-          {company.name}
-        </bdi>
-        <Fact state={state} todo={company.interest.some((task) => task.state === "todo")} linkedinOnly={linkedinOnly} held={company.held} />
-      </div>
+    <li
+      className="co-row"
+      data-company={company.name}
+      data-state={state.kind}
+      data-line={line.kind}
+      data-attention={needsAttention(line) ? "" : undefined}
+      data-page={line.kind === "held" ? "held" : line.kind === "from" ? "unsure" : undefined}
+      data-new={isNew ? "" : undefined}
+      style={{ "--i": index } as CSSProperties}
+    >
+      <bdi className="co-name" lang={langOf(company.name, lang)} title={company.name}>
+        {company.name}
+      </bdi>
       <div className="co-end">
-        {company.inbox > 0 ? (
-          <a className="co-jobs" href={hrefFor(inbox)} onClick={onLinkClick(inbox)} data-action="jobs">
-            {count("companies.row.inbox", company.inbox)}
+        {end.kind === "jobs" ? (
+          <a className="co-jobs" href={hrefFor(inbox)} onClick={onLinkClick(inbox)} aria-label={count("companies.row.inboxLabel", end.n, { name: company.name })} data-action="jobs">
+            {count("companies.row.inbox", end.n)}
             <Icon name="arrow-right" size={15} />
           </a>
-        ) : state.kind === "ok" && company.page?.state !== "held" ? (
+        ) : end.kind === "nothing" ? (
           <span className="co-nothing">{t("companies.row.nothing")}</span>
-        ) : state.kind === "new" ? (
-          <Button size="sm" onClick={() => handlers.onLook(company)} data-action="look">
+        ) : end.kind === "look" ? (
+          <button type="button" className="co-look" onClick={() => handlers.onLook(company)} data-action="look">
             {t("companies.row.lookNow")}
-          </Button>
+          </button>
         ) : null}
         <ActionMenu label={t("companies.menu.label", { name: company.name })} actions={menu} />
       </div>
-      {state.kind !== "looking" && (
-        <div className="co-more" data-read="">
-          <p className="co-cover" data-source="">
-            {t(sourceLine(company))}
-          </p>
-          {notes.length > 0 && <p className="co-cover">{notes.map((n) => (n.n === undefined ? t(n.key, n.vars) : count(n.key, n.n, n.vars))).join(" ")}</p>}
-        </div>
-      )}
-      {state.kind === "problem" && (
-        <div className="co-more">
-          {detail?.kind === "http" && (
-            <p className="co-cover" data-detail="http">
-              {t("companies.read.http", { status: detail.status })}
-            </p>
-          )}
-          {detail?.kind === "slow" && (
-            <p className="co-cover" data-detail="slow">
-              {t("companies.read.slow")}
-            </p>
-          )}
-          {detail?.kind === "raw" && (
-            <p className="co-cover" data-detail="raw">
-              {t("companies.read.detail")} <bdi dir="ltr" lang="en">{detail.text}</bdi>
-            </p>
-          )}
-          {cover && <p className="co-cover">{cover}</p>}
-          {state.problem === "robots" && !company.robotsAllowed && <p className="co-cover" data-robots-ask="">{t("companies.robots.ask")}</p>}
-          <div className="co-fixes">{PROBLEMS[state.problem].fixes.filter((f) => f !== "allow" || !company.robotsAllowed).map((f) => fix[f])}</div>
-        </div>
-      )}
-      {company.page?.state === "unsure" && state.kind !== "looking" && (
-        <div className="co-more" data-page="unsure">
-          <p className="co-cover">
-            {t("companies.page.from", { host: company.page.host })}{" "}
-            <button type="button" className="text-btn co-quiet" onClick={() => handlers.onRelink(company)} data-action="relink">
-              {t("companies.page.change")}
-            </button>
-          </p>
-        </div>
-      )}
-      {company.page?.state === "held" && state.kind !== "looking" && (
-        <div className="co-more" data-page="held">
-          {/* Each sentence is isolated, so a count after a name in another script stays in its own sentence. */}
-          <Trouble>
-            <bdi>{t("companies.page.held", { host: company.page.host, name: company.name })}</bdi>
-            {company.page.waiting > 0 && (
-              <>
-                {" "}
-                <bdi>{count("companies.page.waiting", company.page.waiting)}</bdi>
-              </>
-            )}
-          </Trouble>
-          <div className="co-fixes">
-            <Button size="sm" icon="check" onClick={() => handlers.onConfirm(company)} data-action="confirm">
-              {t("companies.page.use")}
-            </Button>
-            <Button size="sm" icon="link-simple" onClick={() => handlers.onRelink(company)} data-action="relink">
-              {t("companies.page.change")}
-            </Button>
-            {fix.open}
-          </div>
-        </div>
-      )}
-      {relinkFailed && state.kind !== "looking" && (
-        <div className="co-more">
-          <Trouble>{t("companies.relink.failed")}</Trouble>
-          <div className="co-fixes">
-            {fix.relink}
-            <button type="button" className="text-btn co-quiet" onClick={() => handlers.onDismiss(relinkFailed)} data-action="dismiss">
-              {t("companies.failed.dismiss")}
-            </button>
-          </div>
-        </div>
-      )}
+      <div
+        className="co-line"
+        data-tone={needsAttention(line) ? "attention" : undefined}
+        data-read={behind.length > 0 ? "" : undefined}
+        data-detail={detail}
+        data-robots-ask={line.kind === "problem" && line.fix === "allow" ? "" : undefined}
+        title={behind.length > 0 ? behind.join("\n") : undefined}
+      >
+        {two}
+      </div>
     </li>
   );
 }
+
+// The letters down the list's far side, only those the list has, in its order. One stop in the tab order: the arrows,
+// Home and End move along it, Enter or a click brings that letter's companies to the top.
+function Rail({ letters, scroller }: { letters: string[]; scroller: RefObject<HTMLDivElement | null> }) {
+  const { t } = useLang();
+  const [current, setCurrent] = useState(0);
+  const [focus, setFocus] = useState(0);
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+
+  useEffect(() => {
+    const box = scroller.current;
+    if (!box) return;
+    const onScroll = () => {
+      // The letter whose names are at the top: the last group that starts at or above it.
+      const groups = [...box.querySelectorAll<HTMLElement>(".co-group")];
+      const top = box.getBoundingClientRect().top;
+      let at = 0;
+      groups.forEach((g, i) => {
+        if (g.getBoundingClientRect().top - top <= 2) at = i;
+      });
+      setCurrent(at);
+    };
+    onScroll();
+    box.addEventListener("scroll", onScroll, { passive: true });
+    return () => box.removeEventListener("scroll", onScroll);
+  }, [scroller, letters.length]);
+
+  const go = (i: number) => {
+    // The group, not its letter: a letter held at the top is already "in view" and would not move.
+    const group = scroller.current?.querySelectorAll<HTMLElement>(".co-group")[i];
+    if (!group) return;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    group.scrollIntoView({ block: "start", behavior: still ? "auto" : "smooth" });
+    setCurrent(i);
+  };
+  const move = (e: KeyboardEvent) => {
+    const next = e.key === "ArrowDown" ? focus + 1 : e.key === "ArrowUp" ? focus - 1 : e.key === "Home" ? 0 : e.key === "End" ? letters.length - 1 : null;
+    if (next === null) return;
+    e.preventDefault();
+    const i = Math.max(0, Math.min(letters.length - 1, next));
+    setFocus(i);
+    buttons.current[i]?.focus();
+  };
+
+  return (
+    <div className="co-rail" role="toolbar" aria-orientation="vertical" aria-label={t("companies.rail.label")} onKeyDown={move}>
+      {letters.map((l, i) => (
+        <button
+          key={l}
+          ref={(el) => {
+            buttons.current[i] = el;
+          }}
+          type="button"
+          tabIndex={i === focus ? 0 : -1}
+          aria-label={l === DIGITS ? t("companies.rail.digits") : t("companies.rail.item", { l })}
+          aria-current={i === current ? "true" : undefined}
+          data-gap={i > 0 && script(l) !== script(letters[i - 1]!) ? "" : undefined}
+          onFocus={() => setFocus(i)}
+          onClick={() => go(i)}
+        >
+          {l}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const script = (l: string) => (l === DIGITS ? "#" : /[A-Z]/.test(l) ? "latn" : "arab");
 
 type Props = {
   companies: Followed[];
@@ -385,11 +432,33 @@ type Props = {
 };
 
 export function FollowedList({ companies, refresh, tasks, suggestions, dismissed, handlers, aiChosen }: Props) {
-  const { t, count } = useLang();
+  const { t, count, lang } = useLang();
   const field = useRef<HTMLInputElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<Failed | null>(null);
+  const [only, setOnly] = useState(false);
+
+  const relinkFailed = (name: string) => {
+    const task = tasks.find((x) => x.key === relinkKey(name));
+    return task?.finished && !task.finished.ok && !dismissed.has(tagOf(task)) ? task : null;
+  };
   const pending = pendingFollows(tasks, { suggestions, dismissed });
-  const rows = inOrder(companies).map((company) => ({ company, state: rowState(company, { refresh, tasks }) }));
-  const line = summary(rows.map((r) => r.state));
+  const all: Row[] = aToZ(companies, lang).map((company) => {
+    const state = rowState(company, { refresh, tasks });
+    const failed = relinkFailed(company.name);
+    return { company, state, line: lineOf(company, state, !!failed), relinkFailed: failed };
+  });
+  const head = summary(all.map((r) => r.line));
+  // The filter turns itself off once nothing needs the person.
+  const filtering = only && !!head?.attention;
+  const typed = text.trim();
+  const rows = all.filter((r) => (!filtering || needsAttention(r.line)) && matchesSearch(r.company.name, typed));
+  const grouped = !filtering && !typed;
+  const groups = byLetter(rows);
+  const { query, link } = asQuery(text);
+  const offer = typed !== "" && !isFollowed(companies.map((c) => c.name), typed);
 
   // Rows stagger in once, on the first paint. After that only a company new to the list (a follow, an Undo) animates.
   const [first, setFirst] = useState(true);
@@ -399,52 +468,125 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
   }, []);
   const isNew = useArrivals(companies.map((c) => c.name));
 
-  const relinkFailed = (name: string) => {
-    const task = tasks.find((x) => x.key === relinkKey(name));
-    return task?.finished && !task.finished.ok && !dismissed.has(tagOf(task)) ? task : null;
+  const follow = async () => {
+    if (!query || busy || !offer) return;
+    setBusy(true);
+    setFailure(null);
+    try {
+      await handlers.onFollow(query);
+      setText("");
+      field.current?.focus();
+    } catch (err) {
+      setFailure(err instanceof ApiError && err.code === "bad_files" ? "files" : err instanceof ApiError && err.code === "offline" ? "offline" : "stopped");
+    } finally {
+      setBusy(false);
+    }
   };
+  const hint = offer && !aiChosen && !link;
+  const describedBy = [failure ? "co-add-error" : "", hint ? "co-add-hint" : ""].filter(Boolean).join(" ") || undefined;
+
+  let index = 0;
+  const companyRow = (row: Row) => <CompanyRow key={row.company.name} row={row} isNew={isNew(row.company.name)} index={index++} handlers={handlers} />;
 
   return (
     <>
       <header className="co-head">
         <div className="co-count">
           <h2>{companies.length ? count("companies.count", companies.length) : t("companies.title")}</h2>
-          {line && <p>{line.n === undefined ? t(line.key) : count(line.key, line.n)}</p>}
+          {head?.attention ? (
+            <button type="button" className="co-attn" aria-pressed={filtering} onClick={() => setOnly(!filtering)} data-action="attention">
+              {count(head.key, head.n!)}
+              {filtering && <Icon name="x" size={14} />}
+            </button>
+          ) : (
+            head && <p>{head.n === undefined ? t(head.key) : count(head.key, head.n)}</p>
+          )}
         </div>
-        <Add onFollow={handlers.onFollow} field={field} aiChosen={aiChosen} />
+        <form
+          className="co-add"
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void follow();
+          }}
+        >
+          <Find
+            text={text}
+            onText={(next) => {
+              setText(next);
+              setFailure(null);
+            }}
+            field={field}
+            failure={failure}
+            describedBy={describedBy}
+          />
+          {failure && (
+            <p id="co-add-error" className="field-error" role="alert">
+              {t(`companies.add.failed.${failure}`)}
+            </p>
+          )}
+        </form>
       </header>
-      <Scroll data-first={first ? "" : undefined}>
-        {companies.length === 0 && pending.length === 0 ? (
-          <div className="co-empty">
-            <State title={t("companies.empty.title")} body={t("companies.empty.body")} />
-          </div>
-        ) : (
-          <>
-            <InterestSection companies={rows.map((r) => r.company)} onChange={handlers.onInterest} />
-            <ul className="co-rows" aria-label={t("companies.list.label")}>
-              {pending.map((task) => {
-                const choices = choicesOf(task);
-                return choices ? (
-                  <Picker key={`task-${task.id}`} task={task} choices={choices} onPick={handlers.onPick} onDismiss={handlers.onDismiss} />
-                ) : (
-                  <Pending key={`task-${task.id}`} task={task} handlers={handlers} onUseLink={() => field.current?.focus()} />
-                );
-              })}
-              {rows.map(({ company, state }, i) => (
-                <Row
-                  key={company.name}
-                  company={company}
-                  state={state}
-                  relinkFailed={relinkFailed(company.name)}
-                  isNew={isNew(company.name)}
-                  index={i}
-                  handlers={handlers}
-                />
-              ))}
-            </ul>
-          </>
-        )}
-      </Scroll>
+      <div className="co-body" data-rail={grouped && groups.length > 1 ? "" : undefined}>
+        {grouped && groups.length > 1 && <Rail letters={groups.map((g) => g.letter)} scroller={scroller} />}
+        <Scroll ref={scroller} data-first={first ? "" : undefined}>
+          {companies.length === 0 && pending.length === 0 && !typed ? (
+            <div className="co-empty">
+              <State title={t("companies.empty.title")} body={t("companies.empty.body")} />
+            </div>
+          ) : (
+            <>
+              {!typed && !filtering && <InterestSection companies={all.map((r) => r.company)} onChange={handlers.onInterest} />}
+              {offer && (
+                <div className="co-offer">
+                  {rows.length === 0 && <p className="co-none">{t("companies.add.notListed")}</p>}
+                  <Button variant="primary" size="sm" icon="plus" busy={busy} busyLabel={t("companies.add.busy")} onClick={() => void follow()} data-action="follow">
+                    {t("companies.add.follow", { q: link ? query.replace(/^https?:\/\/(?:www\.)?/i, "") : typed })}
+                  </Button>
+                  {hint && (
+                    <p id="co-add-hint" className="co-cover" data-hint="needs-ai">
+                      {t("companies.add.needsAi")}{" "}
+                      <TextLink href={hrefFor(SETTINGS)} onClick={onLinkClick(SETTINGS)} data-action="open-settings">
+                        {t("companies.fix.openSettings")}
+                      </TextLink>
+                    </p>
+                  )}
+                </div>
+              )}
+              {pending.length > 0 && !filtering && (
+                <ul className="co-rows co-pending">
+                  {pending.map((task) => {
+                    const choices = choicesOf(task);
+                    return choices ? (
+                      <Picker key={`task-${task.id}`} task={task} choices={choices} onPick={handlers.onPick} onDismiss={handlers.onDismiss} />
+                    ) : (
+                      <Pending key={`task-${task.id}`} task={task} handlers={handlers} onUseLink={() => field.current?.focus()} />
+                    );
+                  })}
+                </ul>
+              )}
+              {grouped ? (
+                <div className="co-groups" aria-label={t("companies.list.label")} role="group">
+                  {groups.map((g) => (
+                    <section key={g.letter} className="co-group" aria-labelledby={`co-letter-${g.letter}`}>
+                      <h3 className="co-letter" id={`co-letter-${g.letter}`} data-letter={g.letter} aria-label={g.letter === DIGITS ? t("companies.rail.digits") : undefined}>
+                        {g.letter}
+                      </h3>
+                      <ul className="co-rows">{g.rows.map(companyRow)}</ul>
+                    </section>
+                  ))}
+                </div>
+              ) : (
+                rows.length > 0 && (
+                  <ul className="co-rows" aria-label={t("companies.list.label")}>
+                    {rows.map(companyRow)}
+                  </ul>
+                )
+              )}
+            </>
+          )}
+        </Scroll>
+      </div>
     </>
   );
 }

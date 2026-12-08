@@ -11,8 +11,9 @@ import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton } from "../ui/State.tsx";
 import { offersLinkedIn, searchState, suggestionGroups, suggestionState, type SearchState } from "./model.ts";
 
-// One suggested company: its name, why it is suggested, Follow, and Skip for one the person does not want. A follow
-// under way keeps the button busy; one that failed says why in the row's own place.
+// One suggested company in two lines: its name, and why it is suggested. Skip and Follow show over the row's end while
+// the pointer is on it or focus is in it, and stay shown on a touch screen. A follow under way keeps the button busy and
+// shown; one that failed says why under the row.
 function Suggestion({ s, tasks, dismissed, isNew, onFollow, onFollowLinkedIn, onSkip, onDismiss }: {
   s: CompanySuggestion; tasks: readonly Task[]; dismissed: ReadonlySet<string>; isNew: boolean;
   onFollow: (s: CompanySuggestion) => void; onFollowLinkedIn: (s: CompanySuggestion) => void; onSkip: (name: string, skipped: boolean) => void; onDismiss: (task: Task) => void;
@@ -20,7 +21,7 @@ function Suggestion({ s, tasks, dismissed, isNew, onFollow, onFollowLinkedIn, on
   const { t, lang, count } = useLang();
   const state = suggestionState(s, tasks, dismissed);
   return (
-    <li className="sug-row" data-suggestion={s.name} data-new={isNew ? "" : undefined}>
+    <li className="sug-row" data-suggestion={s.name} data-state={state.kind} data-new={isNew ? "" : undefined}>
       <div className="sug-main">
         <bdi className="co-name" lang={langOf(s.name, lang)}>
           {s.name}
@@ -66,19 +67,18 @@ function Suggestion({ s, tasks, dismissed, isNew, onFollow, onFollowLinkedIn, on
   );
 }
 
-// The search under way: it takes about two minutes, so it says so, says when it began, and asks for no waiting.
-function Searching({ startedAt, quiet }: { startedAt: string; quiet: boolean }) {
+// The search under way: it says when it began, and the line keeps moving while it runs.
+function Searching({ startedAt }: { startedAt: string }) {
   const { t, lang } = useLang();
   const now = useNow();
   return (
-    <div className="sug-working" role="status" data-quiet={quiet ? "" : undefined}>
+    <div className="sug-working" role="status">
       <p className="sug-working-title">
         <Icon name="circle-notch" size={16} className="spin" />
         {t("companies.sug.working")}
         <span className="sug-when">{t("companies.sug.started", { when: formatRelative(new Date(startedAt), now, lang) })}</span>
       </p>
       <span className="sug-bar" aria-hidden="true" />
-      {!quiet && <p className="sug-note">{t("companies.sug.working.body")}</p>}
     </div>
   );
 }
@@ -179,7 +179,7 @@ export function Suggestions({ found, loading, tasks, dismissed, onSearch, onFoll
         </div>
       ) : (
         <Scroll>
-          {working && <Searching startedAt={state.startedAt} quiet={list.length > 0} />}
+          {working && <Searching startedAt={state.startedAt} />}
           {state.kind === "failed" && <Failed state={state} onSearch={onSearch} onDismiss={onDismiss} />}
           {!found && state.kind === "idle" && (
             <div className="sug-intro">

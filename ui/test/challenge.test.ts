@@ -157,8 +157,10 @@ describe("the check after setup", () => {
     const state = rowState(company, { refresh: null, tasks: [] });
     expect(state).toMatchObject({ kind: "problem", problem: "needs_visible" });
     expect(PROBLEMS.needs_visible.fixes[0]).toBe("settings");
-    expect(MESSAGES.en["companies.problem.needs_visible"]).toBe('Its careers page shows its jobs only in a window you can see. In Settings, set Browser window to "Open one when needed".');
-    expect(MESSAGES.ar["companies.problem.needs_visible"]).toContain("افتح نافذة عند الحاجة");
+    // Line two says what is wrong; the setting that fixes it is the row's action, and its words sit behind the line.
+    expect(MESSAGES.en["companies.problem.needs_visible"]).toBe("Its careers page shows its jobs only in a window you can see");
+    expect(MESSAGES.en["companies.problem.needs_visible.how"]).toBe('In Settings, set Browser window to "Open one when needed".');
+    expect(MESSAGES.ar["companies.problem.needs_visible.how"]).toContain("افتح نافذة عند الحاجة");
   });
 
   test("a discovery read back from the database still names the page that needs the window", () => {
