@@ -1,0 +1,339 @@
+// Counts the LinkedIn requests a "Find new jobs" press sends, without LinkedIn. It runs the app's own check (api.ts run
+// loop, run.ts planRefresh, refresh.ts refreshAll, linkedin.ts runLinkedInSearch and readCompanyOnLinkedIn at the real
+// pace, and the posting-text step) against a workspace whose linkedin-search CLI is test/fake_linkedin_cli.ts, which
+// answers from a corpus of stored cards (scripts/linkedin_corpus.ts, LINKEDIN_CORPUS). The followed companies' careers
+// pages are fakes that take about as long as real ones: a job system's reader READER_S, a list page and its job pages
+// the times below. Nothing reaches LinkedIn, a careers site or an AI.
+//
+//   bun scripts/linkedin_harness.ts [--corpus <folder>] [--scenarios first,repeat,days3,role,looknow] [--latency 2.3]
+//                                   [--companies <n>] [--roles <n>] [--add-role "Data Engineer"] [--look-after 30]
+//
+// Scenarios, each from the store the first run leaves:
+// - first:   a store with every company's careers page found and nothing checked yet.
+// - repeat:  the same press 30 minutes later.
+// - days3:   the same press 3 days later; every card is 3 days older.
+// - role:    30 minutes later, with one more role (--add-role).
+// - looknow: 30 minutes later, the first followed company's "Look now" pressed --look-after seconds into the check.
+//
+// For each it prints the searches the press plans, the requests by kind (role search pages, company search pages, posting
+// texts), the starts per minute (the busiest minute and the mean), the search pages sent after the check ended (a
+// company past its minute still sends its queued searches), and the wall time of the check, of its careers part (the first
+// company read's start to the last one's end) and of the text step. --latency is how long one fake request takes.
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { createApi, type Status } from "../server/api.ts";
+import { loadCompanies, type Company } from "../server/companies.ts";
+import { open, setCompanySource, setReadRung, type JobInput } from "../server/db/index.ts";
+import type { Method } from "../server/discover/ats.ts";
+import { SLOW_ERROR } from "../server/discover/failure.ts";
+import { liveFetcher } from "../server/enrich.ts";
+import type { Proc, Runner } from "../server/fetch/ladder.ts";
+import { companySearches, LINKEDIN, linkedinSearches } from "../server/linkedin.ts";
+import { loadPreferences, type Preferences } from "../server/prefs.ts";
+import { searchRoles } from "../server/relevance.ts";
+import { ladderFor, planRefresh, type CheckIo } from "../server/run.ts";
+import { linkedinFor } from "../server/source_choice.ts";
+import { workspace, type Workspace } from "../server/workspace.ts";
+import { FAKE_SETTINGS, REQUEST_LOG, type FakeSettings, type RequestLine } from "../test/fake_linkedin_cli.ts";
+import { fakeDeps } from "./fixture_workspace.ts";
+import { CORPUS, corpusFiles, loadCareers, type Careers, type CareersJob } from "./linkedin_corpus.ts";
+
+export const SCENARIOS = ["first", "repeat", "days3", "role", "looknow"] as const;
+export type Scenario = (typeof SCENARIOS)[number];
+
+// Careers pages, measured on the owner's press (scripts/measure_check.ts): a reader 8 to 11 s. A list page and a job page
+// take these through a plain request and through the browser.
+const READER_S = 9;
+const LIST_S = { plain: 3, browser: 8 };
+const JOB_PAGE_S = { plain: 1, browser: 3 };
+// A check's requests have ended once none is open and none has started for this long: the pace is 2 s.
+const QUIET_MS = 6000;
+const HALF_HOUR = 30;
+const DAY = 24 * 60;
+const LATER: Record<Exclude<Scenario, "first">, { minutes: number; offsetDays: number }> = {
+  repeat: { minutes: HALF_HOUR, offsetDays: 0 }, days3: { minutes: 3 * DAY, offsetDays: 3 }, role: { minutes: HALF_HOUR, offsetDays: 0 }, looknow: { minutes: HALF_HOUR, offsetDays: 0 },
+};
+
+export type HarnessOptions = { corpus: string; latencyS: number; companies?: number; roles?: number; addRole: string; lookAfterS: number; quiet?: boolean };
+
+export type Report = {
+  scenario: Scenario;
+  planned: { role: number; company: number };
+  searches: { role: number; company: number };
+  requests: { role: number; company: number; detail: number; total: number };
+  // The most requests started within one minute, of every kind and of searches alone, and the mean over the press.
+  startsPerMinute: { busiest: number; busiestSearches: number; mean: number };
+  // Search pages started after the check ended: a company read past its minute still sends what it queued.
+  afterCheck: number;
+  checkS: number;
+  careersS: number;
+  textsS: number;
+  companiesChecked: number;
+  companiesTooLong: number;
+  lookNow: string | null;
+};
+
+const FILLER = "The team builds and runs the services behind the product and owns its work in production. ".repeat(6);
+const html = (body: string) => `<html><body><main><p>${FILLER}</p>${body}</main></body></html>`;
+const text = (j: CareersJob) => j.description ?? `${j.title}. ${FILLER}`;
+const sleep = (s: number) => Bun.sleep(s * 1000);
+
+// The careers pages of the corpus as an offline web: each list page links its jobs, each job page holds its text.
+function careersWeb(careers: readonly Careers[]): Runner {
+  const lists = new Map(careers.flatMap((c) => (c.kind === "list" && c.url ? [[c.url, c.jobs] as const] : [])));
+  const jobs = new Map(careers.flatMap((c) => c.jobs.map((j) => [j.url, j] as const)));
+  const page = (url: string): { s: typeof LIST_S; html: string } | null => {
+    const list = lists.get(url);
+    if (list) return { s: LIST_S, html: html(list.map((j) => `<a href="${j.url}">${j.title}</a>`).join("\n")) };
+    const job = jobs.get(url);
+    return job ? { s: JOB_PAGE_S, html: html(`<h1>${job.title}</h1><p>${text(job)}</p>`) } : null;
+  };
+  const ok = (data: object): Proc => ({ code: 0, stdout: JSON.stringify({ success: true, data, error: null }), stderr: "" });
+  const current = new Map<string, string>();
+  return {
+    async exec(cmd) {
+      if (cmd[0]?.startsWith("python")) return { code: 0, stdout: "ALLOWED", stderr: "" };
+      const session = cmd[cmd.indexOf("--session") + 1] ?? "";
+      if (cmd.includes("open")) {
+        const url = cmd.at(-1)!;
+        current.set(session, url);
+        await sleep(page(url)?.s.browser ?? 0);
+        return ok({ url });
+      }
+      if (cmd.includes("eval")) {
+        const url = current.get(session) ?? "";
+        const found = page(url);
+        if (!found) return { code: 1, stdout: JSON.stringify({ success: false, error: "net::ERR_NAME_NOT_RESOLVED" }), stderr: "" };
+        return ok({ result: JSON.stringify({ url, status: 200, html: found.html }) });
+      }
+      if (cmd.includes("close")) current.delete(session);
+      return ok({});
+    },
+    async http(url) {
+      const found = page(url);
+      if (!found) return { status: 404, finalUrl: url, html: "<html>Not found</html>" };
+      await sleep(found.s.plain);
+      return { status: 200, finalUrl: url, html: found.html };
+    },
+    daemonPid: () => null,
+  };
+}
+
+function careersReaders(careers: readonly Careers[]): CheckIo["readReader"] {
+  const byUrl = new Map(careers.flatMap((c) => (c.kind === "reader" && c.url ? [[c.url, c] as const] : [])));
+  return async (method) => {
+    await sleep(READER_S);
+    const c = byUrl.get(method.url);
+    if (!c) return { kind: "error", message: `no board at ${method.url}` };
+    return { kind: "ok", postings: c.jobs.map((j): JobInput => ({ source: "ats-search", url: j.url, title: j.title, company: c.name, location: j.location, description: text(j) })) };
+  };
+}
+
+// The workspace a scenario runs in: the corpus's preferences and follow list (cut to --companies and --roles), the fake
+// CLI where the app looks for linkedin-search, and the store `from` left, or one with every careers page found.
+function makeWorkspace(o: HarnessOptions, careers: readonly Careers[], { from, addRole = false, offsetDays = 0 }: { from?: string; addRole?: boolean; offsetDays?: number }): Workspace {
+  const repo = mkdtempSync(join(tmpdir(), "ksa-linkedin-harness-"));
+  const ws = workspace(repo);
+  mkdirSync(join(repo, "profile"), { recursive: true });
+  const files = corpusFiles(o.corpus);
+  const prefs = JSON.parse(readFileSync(files.prefs, "utf8")) as { roles: string[] };
+  if (o.roles !== undefined) prefs.roles = prefs.roles.slice(0, o.roles);
+  if (addRole) prefs.roles.push(o.addRole);
+  writeFileSync(ws.prefs, JSON.stringify(prefs, null, 2));
+  const followed = JSON.parse(readFileSync(files.companies, "utf8")) as unknown[];
+  writeFileSync(ws.companies, JSON.stringify(o.companies === undefined ? followed : followed.slice(0, o.companies), null, 2));
+  const cli = join(repo, ".agents", "skills", LINKEDIN, "cli", "src");
+  mkdirSync(cli, { recursive: true });
+  const fake = resolve(import.meta.dir, "..", "test", "fake_linkedin_cli.ts").replaceAll("\\", "/");
+  writeFileSync(join(cli, "cli.ts"), `import { main } from "${fake}";\nprocess.exit(await main(process.argv.slice(2)));\n`);
+  const settings: FakeSettings = { corpus: resolve(o.corpus), latencyS: o.latencyS, offsetDays };
+  writeFileSync(join(repo, FAKE_SETTINGS), JSON.stringify(settings));
+  if (from) {
+    cpSync(from, ws.db);
+    return ws;
+  }
+  const store = open(ws.db, repo);
+  for (const c of careers) {
+    const method: Method = c.kind === "reader" ? { kind: "reader", vendor: c.vendor!, board: c.board!, url: c.url! } : c.kind === "list" ? { kind: "list", url: c.url!, vendor: c.vendor } : { kind: "none" };
+    setCompanySource(store, c.name, { startUrl: c.startUrl, method, trail: [] });
+    if (c.rung) setReadRung(store, c.name, c.rung);
+  }
+  store.db.close();
+  return ws;
+}
+
+// The store as it would be `minutes` later: every time it holds of a check or a job moves back.
+function age(dbPath: string, minutes: number): void {
+  const store = open(dbPath);
+  const back = (table: string, cols: string[]) =>
+    store.db.exec(`UPDATE ${table} SET ${cols.map((c) => `${c} = strftime('%Y-%m-%dT%H:%M:%fZ', ${c}, '-${minutes} minutes')`).join(", ")}`);
+  back("source_runs", ["started_at", "finished_at"]);
+  back("held_back", ["at"]);
+  back("jobs", ["first_seen", "last_seen"]);
+  store.db.close();
+}
+
+function readLog(repo: string): RequestLine[] {
+  const path = join(repo, REQUEST_LOG);
+  return existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as RequestLine) : [];
+}
+
+// Waits until no fake request is open and none has started for QUIET_MS.
+async function drained(repo: string): Promise<void> {
+  for (;;) {
+    const log = readLog(repo);
+    const open = log.filter((l) => l.at === "start").length - log.filter((l) => l.at === "end").length;
+    const last = Math.max(0, ...log.map((l) => l.t));
+    if (open === 0 && Date.now() - last > QUIET_MS) return;
+    await Bun.sleep(500);
+  }
+}
+
+// The busiest minute: the most starts within 60 s of one another.
+function busiest(times: readonly number[]): number {
+  let most = 0;
+  for (let a = 0, b = 0; b < times.length; b++) {
+    while (times[b]! - times[a]! >= 60_000) a++;
+    most = Math.max(most, b - a + 1);
+  }
+  return most;
+}
+
+export function planned(prefs: Preferences, followed: readonly Company[]): Report["planned"] {
+  const read = linkedinFor(prefs.linkedin) ? followed.filter((c) => !c.linkedinOff) : [];
+  return {
+    role: linkedinSearches(prefs.linkedin, searchRoles(prefs)).length,
+    company: read.reduce((n, c) => n + companySearches(prefs.linkedin, c).length, 0),
+  };
+}
+
+async function runScenario(scenario: Scenario, o: HarnessOptions, careers: readonly Careers[], ws: Workspace): Promise<Report> {
+  const prefs = loadPreferences(ws.prefs);
+  if (!prefs.ok) throw new Error(`cannot use the corpus preferences:\n${prefs.errors.join("\n")}`);
+  const loaded = loadCompanies(ws.companies, "followed");
+  if (!loaded.ok) throw new Error(loaded.errors.join("\n"));
+  const runner = careersWeb(careers);
+  const io: CheckIo = { readReader: careersReaders(careers) };
+  const api = createApi(ws, {
+    ...fakeDeps(),
+    plan: (w, only) => planRefresh(w, { only, runner, io }),
+    texts: (w, p) => liveFetcher(w.repo, ladderFor(p.browser, runner)),
+    score: async () => ({ runtime: null, report: { outcome: "not_chosen" } }),
+  });
+  const said = [console.log, console.error] as const;
+  if (o.quiet !== false) console.log = console.error = () => {};
+  const started = Date.now();
+  let lookNow: string | null = null;
+  let status: Status;
+  try {
+    await api.routes.request("/refresh", { method: "POST" });
+    const look = scenario === "looknow" ? loaded.companies[0]!.name : null;
+    for (;;) {
+      await Bun.sleep(250);
+      if (look && lookNow === null && Date.now() - started >= o.lookAfterS * 1000) {
+        const r = await api.routes.request("/refresh", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ company: look }) });
+        const run = (await r.json()) as { id: number; startedAt: string };
+        lookNow = `answered ${r.status} with run ${run.id} (the running check: ${run.startedAt === status!.refresh?.startedAt})`;
+      }
+      status = (await (await api.routes.request("/status")).json()) as Status;
+      if (status.activity.phase === "done") break;
+    }
+    await drained(ws.repo);
+  } finally {
+    [console.log, console.error] = said;
+    api.close();
+  }
+  const at = (iso: string | null | undefined) => (iso ? Date.parse(iso) : NaN);
+  const refresh = status.refresh!;
+  const checkEnd = at(refresh.finished?.at);
+  const store = open(ws.db, ws.repo);
+  const runs = store.db
+    .query<{ s: string; f: string; error: string | null }, [string]>("SELECT started_at AS s, finished_at AS f, error FROM source_runs WHERE source LIKE 'company:%' AND started_at >= ?")
+    .all(new Date(started).toISOString());
+  store.db.close();
+  const roles = new Set(searchRoles(prefs.prefs));
+  const starts = readLog(ws.repo).filter((l) => l.at === "start" && l.t >= started);
+  const searches = starts.filter((l) => l.kind === "search");
+  const isRole = (l: RequestLine) => l.keywords == null || roles.has(l.keywords);
+  const times = starts.map((l) => l.t).sort((a, b) => a - b);
+  const spanMin = times.length > 1 ? (times.at(-1)! - times[0]!) / 60_000 : 1;
+  const count = (ls: RequestLine[]) => ({ role: ls.filter(isRole).length, company: ls.filter((l) => !isRole(l)).length });
+  const pages = count(searches);
+  const detail = starts.filter((l) => l.kind === "detail").length;
+  const round = (n: number) => Math.round(n * 10) / 10;
+  return {
+    scenario,
+    planned: planned(prefs.prefs, loaded.companies),
+    searches: count(searches.filter((l) => l.page === 1)),
+    requests: { ...pages, detail, total: starts.length },
+    startsPerMinute: { busiest: busiest(times), busiestSearches: busiest(searches.map((l) => l.t).sort((a, b) => a - b)), mean: round(starts.length / Math.max(spanMin, 1 / 60)) },
+    afterCheck: searches.filter((l) => l.t > checkEnd).length,
+    checkS: round((checkEnd - at(refresh.startedAt)) / 1000),
+    careersS: runs.length ? round((Math.max(...runs.map((r) => at(r.f))) - Math.min(...runs.map((r) => at(r.s)))) / 1000) : 0,
+    textsS: round((at(status.texts?.finished) - at(status.texts?.startedAt)) / 1000) || 0,
+    companiesChecked: runs.length,
+    companiesTooLong: runs.filter((r) => r.error && r.error.startsWith(SLOW_ERROR)).length,
+    lookNow,
+  };
+}
+
+// Runs the first press, then each later scenario from a copy of the store it left. Each workspace is removed after.
+export async function runHarness(scenarios: readonly Scenario[], o: HarnessOptions, onReport: (r: Report) => void = () => {}): Promise<Report[]> {
+  const careers = loadCareers(o.corpus);
+  const reports: Report[] = [];
+  const first = makeWorkspace(o, careers, {});
+  const keep = mkdtempSync(join(tmpdir(), "ksa-linkedin-harness-db-"));
+  try {
+    const r = await runScenario("first", o, careers, first);
+    if (scenarios.includes("first")) (reports.push(r), onReport(r));
+    cpSync(first.db, join(keep, "jobs.db"));
+    for (const scenario of scenarios) {
+      if (scenario === "first") continue;
+      const { minutes, offsetDays } = LATER[scenario];
+      const ws = makeWorkspace(o, careers, { from: join(keep, "jobs.db"), addRole: scenario === "role", offsetDays });
+      try {
+        age(ws.db, minutes);
+        const later = await runScenario(scenario, o, careers, ws);
+        reports.push(later);
+        onReport(later);
+      } finally {
+        rmSync(ws.repo, { recursive: true, force: true });
+      }
+    }
+  } finally {
+    rmSync(first.repo, { recursive: true, force: true });
+    rmSync(keep, { recursive: true, force: true });
+  }
+  return reports;
+}
+
+export function table(reports: readonly Report[]): string {
+  const rows = reports.map((r) =>
+    `| ${r.scenario} | ${r.planned.role} / ${r.planned.company} | ${r.searches.role} / ${r.searches.company} | ${r.requests.role} | ${r.requests.company} | ${r.requests.detail} | ${r.requests.total} | ${r.startsPerMinute.busiest} / ${r.startsPerMinute.busiestSearches} / ${r.startsPerMinute.mean} | ${r.afterCheck} | ${r.checkS} | ${r.careersS} | ${r.textsS} | ${r.companiesTooLong} of ${r.companiesChecked} |`);
+  return [
+    "| Scenario | Planned searches role / company | Searches run | Role pages | Company pages | Texts | Requests | Starts a minute: busiest, busiest of searches, mean | Search pages after the check | Check s | Careers s | Texts s | Companies past their minute |",
+    "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ...rows,
+  ].join("\n");
+}
+
+if (import.meta.main) {
+  const { values } = parseArgs({
+    options: {
+      corpus: { type: "string", default: CORPUS }, scenarios: { type: "string", default: SCENARIOS.join(",") }, latency: { type: "string", default: "2.3" },
+      companies: { type: "string" }, roles: { type: "string" }, "add-role": { type: "string", default: "Data Engineer" }, "look-after": { type: "string", default: "30" },
+      verbose: { type: "boolean", default: false },
+    },
+  });
+  if (!values.corpus || !existsSync(values.corpus)) throw new Error("no corpus: set LINKEDIN_CORPUS or pass --corpus (scripts/linkedin_corpus.ts builds one)");
+  const scenarios = values.scenarios.split(",").map((s) => s.trim()) as Scenario[];
+  const bad = scenarios.filter((s) => !SCENARIOS.includes(s));
+  if (bad.length) throw new Error(`unknown scenario ${bad.join(", ")}; one of ${SCENARIOS.join(", ")}`);
+  const reports = await runHarness(scenarios, {
+    corpus: values.corpus, latencyS: Number(values.latency), addRole: values["add-role"], lookAfterS: Number(values["look-after"]), quiet: !values.verbose,
+    ...(values.companies && { companies: Number(values.companies) }), ...(values.roles && { roles: Number(values.roles) }),
+  }, (r) => console.log(JSON.stringify(r)));
+  console.log(table(reports));
+}
