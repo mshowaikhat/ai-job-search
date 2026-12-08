@@ -280,11 +280,15 @@ export async function check(ctx: Ctx, url: string | null, caller: Budget, depth 
     if (onHome(d)) tie = "same site";
     else if (ev.digests.some((x) => onHome(x) && linksBoard(x)) || ev.digests.some((x) => onHome(x) && norm(x.url) === norm(d!.linkedFrom))) tie = "company site links to it";
     else if (d.reader?.company && namesCompany({ host: "", title: d.reader.company }, name)) tie = "reader names the company";
-    // Back to the company site, from the board or another page on the board's own host (a portal whose home links the
+    // Back to the company site, from the board or the home page of the board's own host (a portal whose home links the
     // company's site while its list does not): an address in its raw HTML, or a link written without a scheme
-    // ("//site/"). Never another page on a job system's host, which other companies' boards share.
+    // ("//site/"). Never a job system's host, whose home other companies' boards share, and never a deeper page, which
+    // on a site listing many companies may be another company's.
     else if (
-      ev.digests.filter((x) => x === d || (/^2/.test(x.status) && !isAtsHost(hostOf(x.final ?? x.url)) && hostOf(x.final ?? x.url) === hostOf(d!.final ?? d!.url)))
+      ev.digests.filter((x) => {
+        const u = new URL(x.final ?? x.url);
+        return x === d || (/^2/.test(x.status) && u.pathname.replace(/\/+$/, "") === "" && !isAtsHost(u.host) && u.host === hostOf(d!.final ?? d!.url));
+      })
         .flatMap((x) => [...(x.outDomains ?? []), ...(x.links ?? []).map(([, h]) => regDomain(new URL(h).host))])
         .some((x) => homeSet.has(x) && !isAtsHost(x))
     ) tie = "board links back to the company site";
