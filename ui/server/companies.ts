@@ -2,13 +2,14 @@
 // the file ats-search also reads) and the suggestion seed, both
 // `[{ name?, aliases?, careers_url, robots_override? }]`. A company with no name
 // is named after its careers host, as ats-search does. A followed company with no careers page at all is written
-// `{ name, linkedin_only: true }` with no careers_url: it is read on LinkedIn, by name, and nowhere else. A seed company may also say
+// `{ name, linkedin_only: true }` with no careers_url: it is read on LinkedIn and nowhere else. A seed company may also say
 // its `sector` and `city`, from a fixed list, only where they are certain; the
 // Companies screen shows them on its suggestion card.
 //
 // Two optional LinkedIn fields. `linkedin_url` is the company's LinkedIn page (https://www.linkedin.com/company/<slug>),
-// stored when it is known: LinkedIn is then searched for that company, and a card of another company with the same
-// name is not its job. `linkedin: false` on a followed company with a careers page is the person's choice not to read it
+// stored when it is known, by discovery or by a check whose cards under the company's name all link one page
+// (fillLinkedInUrl): LinkedIn is then searched by that page's own id (linkedin.ts), and a card of another company with
+// the same name is not its job. `linkedin: false` on a followed company with a careers page is the person's choice not to read it
 // on LinkedIn, even with LinkedIn on (source_choice.ts); absent, it is read there like every followed company.
 //
 // robots_override is off unless present, and only a followed company may carry it:
@@ -293,6 +294,13 @@ export function setLinkedIn(path: string, name: string, read: boolean): ListChan
     const { linkedin: _had, ...rest } = raw;
     return { ...rest, name: typeof raw.name === "string" ? raw.name : name, ...(read ? {} : { linkedin: false }) };
   });
+}
+
+// Gives a followed company with no LinkedIn page the one a check found for it (linkedin.ts readCompanyOnLinkedIn). A page
+// already stored stays: the file does not say whether the person typed it or discovery found it.
+export function fillLinkedInUrl(path: string, name: string, url: string): ListChange {
+  const slug = linkedinCompanySlug(url);
+  return rewriteEntry(path, name, (raw) => (raw.linkedin_url !== undefined || !slug ? raw : { ...raw, linkedin_url: linkedinPage(slug) }));
 }
 
 // Gives a followed company another name. The name it had stays as one it answers to, so a posting that still says it

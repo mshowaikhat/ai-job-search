@@ -94,13 +94,13 @@ export function parseSearchOutput(source: string, stdout: string): SourceResult 
 }
 
 // Portal CLIs print `{ "error": "...", "code": "..." }` on stderr when they fail.
-function cliError(stderr: string, code: number): string {
+function cliError(command: string, stderr: string, code: number): string {
   const last = stderr.trim().split("\n").at(-1) ?? "";
   try {
     const parsed: unknown = JSON.parse(last);
     if (isObject(parsed) && text(parsed.error)) return `${text(parsed.error)}${text(parsed.code) ? ` [${text(parsed.code)}]` : ""}`;
   } catch {}
-  return `search exited ${code}${last ? `: ${last.slice(0, 200)}` : ""}`;
+  return `${command} exited ${code}${last ? `: ${last.slice(0, 200)}` : ""}`;
 }
 
 export const DEFAULT_TIMEOUT_S = 120;
@@ -122,7 +122,13 @@ export function sentTimes(stderr: string): number[] {
 // profile/. A CLI still running after `timeoutS` seconds is killed. `sent` hears each time the CLI says it sent its
 // request (sentTimes).
 export async function runSearch(name: string, cli: string, args: string[], root: string, timeoutS: number, sent: (at: number) => void = () => {}): Promise<SourceResult> {
-  const proc = Bun.spawn([process.execPath, "run", cli, "search", ...args, "--format", "json"], {
+  const run = await runCli(cli, ["search", ...args, "--format", "json"], root, timeoutS, sent);
+  return run.ok ? parseSearchOutput(name, run.stdout) : { kind: "error", message: run.message };
+}
+
+// Runs `<cli> <args>` from `root` as runSearch does, and gives what it printed, or why it failed.
+export async function runCli(cli: string, args: string[], root: string, timeoutS: number, sent: (at: number) => void = () => {}): Promise<{ ok: true; stdout: string } | { ok: false; message: string }> {
+  const proc = Bun.spawn([process.execPath, "run", cli, ...args], {
     cwd: root,
     windowsHide: true,
     stdout: "pipe",
@@ -136,8 +142,8 @@ export async function runSearch(name: string, cli: string, args: string[], root:
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   clearTimeout(timer);
   for (const at of sentTimes(stderr)) sent(at);
-  if (timedOut) return { kind: "error", message: `timed out after ${timeoutS}s` };
-  return code === 0 ? parseSearchOutput(name, stdout) : { kind: "error", message: cliError(stderr, code) };
+  if (timedOut) return { ok: false, message: `timed out after ${timeoutS}s` };
+  return code === 0 ? { ok: true, stdout } : { ok: false, message: cliError(args[0] ?? "the CLI", stderr, code) };
 }
 
 // `-q ""` lists every posting and `--jobage` bounds it to the window. The

@@ -3,9 +3,9 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { companyMatcher, isFollowed, loadCompanies, type Company, type CompanyList } from "./companies.ts";
+import { companyMatcher, fillLinkedInUrl, isFollowed, linkedinCompanySlug, loadCompanies, type Company, type CompanyList } from "./companies.ts";
 import {
-  addProposals, checkRecord, companyJobs, finishScoreRun, lastSearched, leftOutCompanies, listRules, open, scoringQueue, setHeldBack, startScoreRun, syncVerdicts, unreviewedSkips, type Store,
+  addProposals, checkRecord, companyJobs, finishScoreRun, lastSearched, leftOutCompanies, linkedinCompanyId, listRules, open, scoringQueue, setHeldBack, startScoreRun, syncVerdicts, unreviewedSkips, type Store,
 } from "./db/index.ts";
 import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
@@ -107,9 +107,12 @@ export function refreshSources(
   const streak: Streak = { failed: 0 };
   // The Settings switch covers every page; without it, the company's own allowance does.
   const allowance = (company: RobotsOverride | null) => ladder.robotsOverride ?? company ?? undefined;
-  // How many of a company's LinkedIn searches this check leaves out, of how many it would make.
+  // How many of a company's LinkedIn searches this check leaves out, of how many it would make: by its LinkedIn id when
+  // that is kept, else by name (linkedin.ts readCompanyOnLinkedIn).
   const leftOf = (c: Company) => {
-    const all = fallback && (c.careersUrl === null || !c.linkedinOff) ? companySearches(prefs.linkedin, c) : [];
+    const slug = c.linkedinUrl ? linkedinCompanySlug(c.linkedinUrl) : null;
+    const id = slug ? (linkedinCompanyId(store, slug)?.id ?? null) : null;
+    const all = fallback && (c.careersUrl === null || !c.linkedinOff) ? companySearches(prefs.linkedin, c, id) : [];
     return { all: all.length, left: leaveOut ? all.filter(leaveOut).length : 0 };
   };
   const depsFor = (n: number, linkedin: boolean): CompanyDeps => ({
@@ -135,7 +138,9 @@ export function refreshSources(
     ...(fallback && linkedin && {
       readLinkedIn: io.readLinkedIn ?? ((name: string, window: Window) => {
         const company = followed.find((c) => c.name === name)!;
-        return readCompanyOnLinkedIn(linkedinCli, ws.repo, timeoutS, { settings: prefs.linkedin, company, followed, pace, streak, leaveOut }, window);
+        // A page its cards taught joins the follow list, where discovery puts the one it finds.
+        const learnPage = (url: string) => void fillLinkedInUrl(ws.companies, company.name, url);
+        return readCompanyOnLinkedIn(linkedinCli, ws.repo, timeoutS, { settings: prefs.linkedin, company, followed, store, pace, streak, leaveOut, learnPage }, window);
       }),
     }),
   });

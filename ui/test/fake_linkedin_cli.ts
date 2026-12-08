@@ -1,4 +1,4 @@
-// A stand-in for linkedin-search's CLI that answers `search` and `detail` from a corpus of stored cards
+// A stand-in for linkedin-search's CLI that answers `search`, `detail` and `company` from a corpus of stored cards
 // (scripts/linkedin_corpus.ts) and never reaches LinkedIn. The request harness (scripts/linkedin_harness.ts) installs it
 // as a workspace's `.agents/skills/linkedin-search/cli/src/cli.ts`, so the app runs it exactly as it runs the real one.
 //
@@ -8,6 +8,9 @@
 // - Cards are ranked by how many of the keywords their title and company hold, then in a fixed order that is not by date.
 //   Cards that hold none of the keywords still fill the pages after the ones that do, as LinkedIn's results do.
 // - Ten cards a page; a page past the last card is empty.
+// - A search by `--company-id` returns the cards whose company page has that id, in the place.
+// - `company <page>` prints the page's id: the one `companyIds` names for its slug, else a number made from the slug. In
+//   `companyIds`, null is a page with no id and "refused" a read LinkedIn turned away after its retries.
 // - `detail` prints the card's stored description, or a made-up one long enough to be a posting.
 //
 // Each run appends a start and an end line to `linkedin_requests.jsonl` in its working folder and takes `latencyS` from
@@ -21,10 +24,10 @@ import { places, tokens } from "../server/text.ts";
 
 export const FAKE_SETTINGS = "linkedin_fake.json";
 export const REQUEST_LOG = "linkedin_requests.jsonl";
-export type FakeSettings = { corpus: string; latencyS: number; offsetDays: number };
+export type FakeSettings = { corpus: string; latencyS: number; offsetDays: number; companyIds?: Record<string, string | null | "refused"> };
 export type RequestLine = {
-  at: "start" | "end"; n: string; t: number; kind: "search" | "detail";
-  location?: string; keywords?: string | null; page?: number; jobage?: number; cards?: number; id?: string;
+  at: "start" | "end"; n: string; t: number; kind: "search" | "detail" | "company";
+  location?: string; keywords?: string | null; companyId?: string | null; page?: number; jobage?: number; cards?: number; id?: string;
 };
 
 const PAGE_SIZE = 10;
@@ -46,9 +49,23 @@ function hash(text: string): number {
   return h;
 }
 
-export function searchCards(cards: readonly Card[], location: string, keywords: string | null, jobage: number, page: number, offsetDays = 0): Card[] {
+const slugOf = (page: string | null): string | null => (page ? (/\/company\/([^/?#]+)/i.exec(page)?.[1]?.toLowerCase() ?? null) : null);
+
+// A company page's id: the one `named` gives its slug, else one made from the slug.
+export function companyIdOf(page: string | null, named: FakeSettings["companyIds"] = {}): string | null {
+  const slug = slugOf(page);
+  if (!slug) return null;
+  return slug in named ? named[slug]! : String(hash(slug) % 1_000_000_000);
+}
+
+// `company` set: only the cards whose company page has one of its ids.
+export function searchCards(
+  cards: readonly Card[], location: string, keywords: string | null, jobage: number, page: number, offsetDays = 0,
+  company: { ids: readonly string[]; named?: FakeSettings["companyIds"] } | null = null,
+): Card[] {
   const where = regionsOf(location);
-  const inPlace = (c: Card) => where.size === 0 || [...regionsOf(c.location ?? "")].some((r) => where.has(r));
+  const ofCompany = (c: Card) => !company || company.ids.includes(companyIdOf(c.companyUrl, company.named) ?? "");
+  const inPlace = (c: Card) => ofCompany(c) && (where.size === 0 || [...regionsOf(c.location ?? "")].some((r) => where.has(r)));
   const words = keywords ? tokens(keywords) : [];
   const score = (c: Card) => {
     const have = new Set(tokens(`${c.title} ${c.company ?? ""}`));
@@ -84,12 +101,14 @@ export async function main(args: string[]): Promise<number> {
   if (command === "search") {
     const location = flag(rest, "-l") ?? "";
     const keywords = flag(rest, "-q") ?? null;
+    const companyId = flag(rest, "--company-id") ?? null;
     const page = Number(flag(rest, "--page") ?? "1");
     const minutes = flag(rest, "--jobage-minutes");
     const jobage = minutes ? Number(minutes) / (24 * 60) : Number(flag(rest, "--jobage") ?? "30");
-    start({ kind: "search", location, keywords, page, jobage });
+    start({ kind: "search", location, keywords, companyId, page, jobage });
     await Bun.sleep(settings.latencyS * 1000);
-    const found = searchCards(cards, location, keywords, jobage, page, settings.offsetDays);
+    const company = companyId ? { ids: companyId.split(","), named: settings.companyIds } : null;
+    const found = searchCards(cards, location, keywords, jobage, page, settings.offsetDays, company);
     const today = Date.now();
     const results = found.map((c) => ({
       id: c.id, title: c.title, company: c.company, companyUrl: c.companyUrl, location: c.location, url: c.url,
@@ -115,6 +134,19 @@ export async function main(args: string[]): Promise<number> {
       posted: `${card.ageDays + settings.offsetDays} days ago`, applicants: null, isActive: true,
     };
     process.stdout.write(JSON.stringify(detail) + "\n");
+    return 0;
+  }
+  if (command === "company") {
+    const page = `https://www.linkedin.com/company/${slugOf(rest[0] ?? "") ?? rest[0]}/`;
+    start({ kind: "company", id: page });
+    await Bun.sleep(settings.latencyS * 1000);
+    const id = companyIdOf(page, settings.companyIds);
+    log({ at: "end", kind: "company" });
+    if (id === "refused") {
+      process.stderr.write(JSON.stringify({ error: "Request failed: 429 Too Many Requests", code: "COMPANY_FAILED" }) + "\n");
+      return 1;
+    }
+    process.stdout.write(JSON.stringify({ page, id }) + "\n");
     return 0;
   }
   process.stderr.write(JSON.stringify({ error: `Unknown command "${command}"`, code: "BAD_CMD" }) + "\n");

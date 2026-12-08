@@ -16,8 +16,8 @@
 // - role:    30 minutes later, with one more role (--add-role).
 // - looknow: 30 minutes later, the first followed company's "Look now" pressed --look-after seconds into the check.
 //
-// For each it prints the searches the press plans, the requests by kind (role search pages, company search pages, posting
-// texts), the starts per minute (the busiest minute and the mean), the search pages sent after the check ended (a
+// For each it prints the searches the press plans, the requests by kind (role search pages, company search pages and
+// company page reads for a LinkedIn id, posting texts), the starts per minute (the busiest minute and the mean), the search pages sent after the check ended (a
 // company past its minute still sends its queued searches), and the wall time of the check, of its careers part (the first
 // company read's start to the last one's end) and of the text step. --latency is how long one fake request takes.
 // It also prints the requests the app counted itself, the careers job pages the companies opened, the shortest time
@@ -261,11 +261,12 @@ function busiest(times: readonly number[]): number {
   return most;
 }
 
+// A company with its LinkedIn page stored is searched by its id, which the fake gives every page.
 export function planned(prefs: Preferences, followed: readonly Company[]): Report["planned"] {
   const read = linkedinFor(prefs.linkedin) ? followed.filter((c) => !c.linkedinOff) : [];
   return {
     role: linkedinSearches(prefs.linkedin, searchRoles(prefs)).length,
-    company: read.reduce((n, c) => n + companySearches(prefs.linkedin, c).length, 0),
+    company: read.reduce((n, c) => n + companySearches(prefs.linkedin, c, c.linkedinUrl ? "planned" : null).length, 0),
   };
 }
 
@@ -337,7 +338,8 @@ async function runScenario(scenario: Scenario, o: HarnessOptions, careers: reado
   const roles = new Set(searchRoles(prefs.prefs));
   const starts = readLog(ws.repo).filter((l) => l.at === "start" && l.t >= started);
   const searches = starts.filter((l) => l.kind === "search");
-  const isRole = (l: RequestLine) => l.keywords == null || roles.has(l.keywords);
+  const isRole = (l: RequestLine) => l.companyId == null && (l.keywords == null || roles.has(l.keywords));
+  const lookups = starts.filter((l) => l.kind === "company").length;
   const times = starts.map((l) => l.t).sort((a, b) => a - b);
   const gaps = times.slice(1).map((t, i) => t - times[i]!);
   const spanMin = times.length > 1 ? (times.at(-1)! - times[0]!) / 60_000 : 1;
@@ -351,7 +353,7 @@ async function runScenario(scenario: Scenario, o: HarnessOptions, careers: reado
     scenario,
     planned: planned(prefs.prefs, loaded.companies),
     searches: count(searches.filter((l) => l.page === 1)),
-    requests: { ...pages, detail, total: starts.length },
+    requests: { ...pages, company: pages.company + lookups, detail, total: starts.length },
     counted: countedAfter === null ? null : countedAfter - (countedBefore ?? 0),
     startsPerMinute: { busiest: busiest(times), busiestSearches: busiest(searches.map((l) => l.t).sort((a, b) => a - b)), mean: round(starts.length / Math.max(spanMin, 1 / 60)) },
     afterCheck: searches.filter((l) => l.t > checkEnd).length,

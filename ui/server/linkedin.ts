@@ -2,10 +2,15 @@
 // Opt-in only (preferences.linkedin.enabled): LinkedIn's terms and robots.txt
 // disallow the /jobs-guest/ pages the CLI reads.
 //
-// The CLI reads one page of 10 cards per call and has no company filter. Each of the user's roles is searched in
-// each place. Every followed company is searched by name beside its careers page (source_choice.ts), in the user's
-// places, keeping the cards that are that company's: when its LinkedIn page is stored (`linkedin_url`), the cards whose
-// own company link is that page, so "Barq" is not mixed with "Barq Systems"; else the cards that name it.
+// The CLI reads one page of 10 cards per call. Each of the user's roles is searched in each place. Every followed
+// company is read beside its careers page (source_choice.ts). When its LinkedIn page is stored (`linkedin_url`), it is
+// searched by the page's own LinkedIn id (f_C), which returns that company's jobs alone: once for the country, page by
+// page, and the place rule every source's jobs meet (filters.ts) sets aside the ones outside the user's places. The id is
+// read from the page once (the CLI's `company`) and kept (db linkedin_company_ids). Measured 2026-12-08 on five followed
+// companies over 14 days, the search by id found every job the searches by name did, in 1 to 5 requests where those took
+// 12. A company with no page, or whose page gave no id, is searched by name in the user's places, keeping the cards that
+// are its: when its page is stored, the cards whose own company link is that page, so "Barq" is not mixed with "Barq
+// Systems"; else the cards that name it. When those cards all link one page, that page is stored for the next check.
 //
 // Every request waits its turn in one queue for the whole computer (`linkedinQueue`): one at a time, leaving 2 s apart,
 // whatever it is for. The CLI retries a 429 or a 5xx on its own, up to six times, waiting 0.5 s and doubling up to 8 s; a
@@ -22,13 +27,15 @@
 // read, because overlapping places ("Dammam" inside "Eastern Province") return the same postings. So a place another
 // place covers is not searched, and a search stops at the first page that brings no card new to the check, or, for a
 // role search, no card the title gate keeps. MAX_PAGES only stops a search that keeps finding new relevant cards.
-import { countLinkedIn, endLinkedInTurn, linkedinTurn, takeLinkedInTurn, type JobInput, type LinkedInKind, type Store } from "./db/index.ts";
-import { companyMatcher, linkedinCompanySlug, type Company } from "./companies.ts";
+import {
+  countLinkedIn, endLinkedInTurn, linkedinCompanyId, linkedinTurn, setLinkedInCompanyId, takeLinkedInTurn, type JobInput, type LinkedInKind, type Store,
+} from "./db/index.ts";
+import { companyMatcher, linkedinCompanySlug, linkedinPage, type Company } from "./companies.ts";
 import type { LinkedInSettings } from "./prefs.ts";
 import type { Source, SourceResult, Window } from "./refresh.ts";
 import { kept, type Relevance } from "./relevance.ts";
-import { runSearch } from "./sources.ts";
-import { coveredBy } from "./text.ts";
+import { runCli, runSearch } from "./sources.ts";
+import { coveredBy, inSaudiArabia } from "./text.ts";
 
 export const LINKEDIN = "linkedin-search";
 export const PAGE_SIZE = 10;
@@ -128,12 +135,14 @@ export function linkedinQueue(
   };
 }
 
-// One search the CLI runs: keywords in a place. `company` is set for a company's fallback search, whose cards are kept
-// only when they match it.
+// One search the CLI runs: keywords in a place. `company` is set for a followed company's search: by `companyId`, its
+// LinkedIn id, when that is known, and every card is the company's; else by its name, and its cards are kept only when
+// they match it.
 export interface LinkedInSearch {
   location: string;
   keywords: string | null;
   company: Company | null;
+  companyId?: string;
 }
 
 export type Gate = (title: string) => Relevance;
@@ -187,15 +196,24 @@ export function linkedinSearches(settings: LinkedInSettings, roles: readonly str
   return searchPlaces(settings.locations).flatMap((location) => keywords.map((k) => ({ location, keywords: k, company: null })));
 }
 
-// One company by name in each of the user's places, or in Saudi Arabia when the user named none.
-export function companySearches(settings: LinkedInSettings, company: Company): LinkedInSearch[] {
+// The places a search by company id is sent in: Saudi Arabia for the user's places in it, or when they named none, and
+// any other place as it is.
+const idPlaces = (locations: readonly string[]): string[] =>
+  locations.length ? [...new Set(locations.map((place) => (inSaudiArabia(place) ? FOLLOWED_LOCATION : place)))] : [FOLLOWED_LOCATION];
+
+// One company by its LinkedIn id (`id`) for the country, or by name in each of the user's places, or in Saudi Arabia when
+// the user named none.
+export function companySearches(settings: LinkedInSettings, company: Company, id: string | null = null): LinkedInSearch[] {
+  if (id) return idPlaces(settings.locations).map((location) => ({ location, keywords: null, company, companyId: id }));
   return followedPlaces(settings.locations).map((location) => ({ location, keywords: company.name, company }));
 }
 
-// What a search is remembered by (db linkedin_searches): its kind, keywords and place, in lower case with the spaces
-// evened out, so a role saved again with other spacing or case is the same search and a new role is a new one.
-export function searchKey({ location, keywords, company }: LinkedInSearch): string {
+// What a search is remembered by (db linkedin_searches): its kind, keywords (a company's id, for a search by id) and
+// place, in lower case with the spaces evened out, so a role saved again with other spacing or case is the same search
+// and a new role is a new one, and a company's search by id and by name each keep their own time.
+export function searchKey({ location, keywords, company, companyId }: LinkedInSearch): string {
   const norm = (text: string | null) => (text ?? "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+  if (companyId) return ["company-id", companyId, norm(location)].join("|");
   return [company ? "company" : "role", norm(keywords), norm(location)].join("|");
 }
 
@@ -205,16 +223,19 @@ const ageArgs = (age: Age): string[] => ("hours" in age ? ["--jobage-minutes", S
 // Each search's own age when the window knows each search's (refresh.ts Window), else the window's days.
 const ageOf = (window: Window, search: LinkedInSearch): Age => (window.hours ? { hours: window.hours(searchKey(search)) } : { days: window.days });
 
-function label({ location, keywords }: LinkedInSearch): string {
+function label({ location, keywords, company, companyId }: LinkedInSearch): string {
+  if (companyId) return `${company?.name ?? "a company"} by its LinkedIn id in ${location}`;
   return keywords ? `"${keywords}" in ${location}` : location;
 }
 
 // A card's company becomes the followed company's own name when it is one of them, so its postings group with that
 // company's board. A card is a followed company's by its own company link when that company's LinkedIn page is stored
 // (the same page, whatever the card calls the company), else by name through the alias list: whole names only.
-// A company's search drops every card for another company. Cards the title gate sets aside are kept: they are stored
-// and shown as set aside, with the reason.
+// A company's search drops every card for another company; a search by its id returns no other company's. Cards the
+// title gate sets aside are kept: they are stored and shown as set aside, with the reason.
 export function keepMatching(postings: readonly JobInput[], search: LinkedInSearch, followed: readonly Company[]): JobInput[] {
+  const { company: mine, companyId } = search;
+  if (mine && companyId) return postings.map(({ companyUrl: _page, ...p }) => ({ ...p, company: mine.name }));
   const byName = companyMatcher(followed);
   const bySlug = new Map(followed.flatMap((c) => (c.linkedinUrl ? [[linkedinCompanySlug(c.linkedinUrl)!, c] as const] : [])));
   const out: JobInput[] = [];
@@ -235,6 +256,8 @@ export interface SearchCount {
   fetched: number;
   kept: JobInput[];
   keptPerPage: number[];
+  // For a company's search by name: the page slug each card that names it links, null for a card with no link.
+  namedPages: (string | null)[];
   error: string | null;
 }
 
@@ -260,10 +283,12 @@ export async function runLinkedInSearch(
   cli: string, root: string, timeoutS: number, age: Age, search: LinkedInSearch, followed: readonly Company[],
   { firstPage = 1, maxPages = MAX_PAGES, seen = new Set(), gate, pace, streak = { failed: 0 } }: SearchOptions = {},
 ): Promise<SearchCount> {
-  const count: SearchCount = { search, pages: 0, fetched: 0, kept: [], keptPerPage: [], error: null };
+  const count: SearchCount = { search, pages: 0, fetched: 0, kept: [], keptPerPage: [], namedPages: [], error: null };
   if (streak.failed >= FAILED_IN_A_ROW) return { ...count, error: STOPPED };
-  const args = ["-l", search.location, ...(search.keywords ? ["-q", search.keywords] : []), ...ageArgs(age), PRINT_SENT];
+  const by = search.companyId ? ["--company-id", search.companyId] : search.keywords ? ["-q", search.keywords] : [];
+  const args = ["-l", search.location, ...by, ...ageArgs(age), PRINT_SENT];
   const kind = search.company ? "company" : "role";
+  const names = search.company && !search.companyId ? companyMatcher([search.company]) : null;
   for (let page = firstPage; page < firstPage + maxPages; page++) {
     const request = (sent: (at: number) => void) => runSearch(LINKEDIN, cli, [...args, "--page", String(page)], root, timeoutS, sent);
     const result = await (pace ? pace({ kind, what: `${label(search)}, page ${page}` }, request, (r) => r.kind === "error" && isRefusal(r.message)) : request(() => {}));
@@ -278,10 +303,11 @@ export async function runLinkedInSearch(
     const keep = keepMatching(result.postings, search, followed);
     count.kept.push(...keep);
     count.keptPerPage.push(keep.length);
+    if (names) for (const p of result.postings) if (names(p.company)) count.namedPages.push(p.companyUrl ? linkedinCompanySlug(p.companyUrl) : null);
     if (result.postings.length < PAGE_SIZE) break;
     // The company's own cards come first in LinkedIn's results (measured, see
-    // above), so a page without one ends a followed-company search.
-    if (search.company && keep.length === 0) break;
+    // above), so a page without one ends a search by its name.
+    if (names && keep.length === 0) break;
     // A page of cards this check already read, or of cards the gate sets aside, ends the search: the pages after it
     // repeat the overlap or drift further from the role.
     if (fresh.length === 0) break;
@@ -340,14 +366,58 @@ export function linkedinSource(cli: string, root: string, timeoutS: number, { se
   };
 }
 
-// One followed company's jobs on LinkedIn, in the user's places: read beside its careers page on every check, or alone
-// when it has none. Every card for the company is returned, whatever its title; the title gate sets aside what it does
-// not keep. It errors only when every search failed. `pace` spaces its requests from the check's others, and `streak`
-// counts its failed searches with theirs.
+// A page with no id is read again after this long; a read that failed, on the next check.
+const NO_ID_AGAIN_MS = 7 * 86_400_000;
+
+// What reading a company page's id gave: the id, or none, with why when the read failed.
+type IdRead = { id: string; error: null } | { id: null; error: string | null };
+
+function idAnswer(run: { ok: true; stdout: string } | { ok: false; message: string }): IdRead {
+  if (!run.ok) return { id: null, error: run.message };
+  try {
+    const answer = JSON.parse(run.stdout) as { id?: unknown; signin?: unknown };
+    if (typeof answer.id === "string" && /^\d+$/.test(answer.id)) return { id: answer.id, error: null };
+    if (answer.signin === true) return { id: null, error: "answered with a sign-in page, not the company's" };
+    if (answer.id === null) return { id: null, error: null };
+  } catch {}
+  return { id: null, error: `printed no id: ${run.stdout.slice(0, 200)}` };
+}
+
+// The LinkedIn id a company with its page stored is searched by: kept from an earlier read of the page, else read now,
+// in the queue like every LinkedIn request, and kept, found or not. A page with no id is read again after
+// NO_ID_AGAIN_MS, a read that failed on the next check. `note` says why a company with a page is searched by name. Once
+// the check's LinkedIn is stopped (Streak), the page is not read; a read that fails does not add to the count.
+async function companyIdFor(
+  cli: string, root: string, timeoutS: number, store: Store, company: Company, pace: Pace | undefined, streak: Streak,
+): Promise<{ id: string | null; note: string | null }> {
+  const slug = company.linkedinUrl ? linkedinCompanySlug(company.linkedinUrl) : null;
+  if (!slug) return { id: null, note: null };
+  const page = linkedinPage(slug);
+  const last = linkedinCompanyId(store, slug);
+  if (last?.id) return { id: last.id, note: null };
+  if (last && last.error === null && Date.now() < Date.parse(last.lookedAt) + NO_ID_AGAIN_MS) {
+    return { id: null, note: `no LinkedIn id on ${page} when it was read on ${last.lookedAt.slice(0, 10)}, so it is searched by name` };
+  }
+  if (streak.failed >= FAILED_IN_A_ROW) return { id: null, note: null };
+  const send = (sent: (at: number) => void) => runCli(cli, ["company", page, PRINT_SENT], root, timeoutS, sent).then(idAnswer);
+  const refused = (r: IdRead) => r.error !== null && isRefusal(r.error);
+  const read = await (pace ? pace({ kind: "company", what: `${company.name}'s LinkedIn id` }, send, refused) : send(() => {}));
+  setLinkedInCompanyId(store, slug, read);
+  if (read.id) return { id: read.id, note: null };
+  return { id: null, note: read.error ? `LinkedIn id of ${page} not read (${read.error}), so it is searched by name` : `no LinkedIn id on ${page}, so it is searched by name` };
+}
+
+// One followed company's jobs on LinkedIn: read beside its careers page on every check, or alone when it has none. By
+// its LinkedIn id when its page is stored and gives one, else by name in the user's places (companyIdFor). Every card for
+// the company is returned, whatever its title or place; the title gate and the place rule set aside what they do not
+// keep. It errors only when every search failed. `pace` spaces its requests from the check's others, and `streak`
+// counts its failed searches with theirs. A company with no page stored whose cards, by name, all link one page hears
+// it through `learnPage`.
 export async function readCompanyOnLinkedIn(
   cli: string, root: string, timeoutS: number,
-  { settings, company, followed, pace, streak = { failed: 0 }, leaveOut }: {
-    settings: LinkedInSettings; company: Company; followed: readonly Company[]; pace?: Pace; streak?: Streak; leaveOut?: LeaveOut;
+  { settings, company, followed, store, pace, streak = { failed: 0 }, leaveOut, learnPage }: {
+    settings: LinkedInSettings; company: Company; followed: readonly Company[]; store: Store; pace?: Pace; streak?: Streak; leaveOut?: LeaveOut;
+    learnPage?: (url: string) => void;
   },
   window: Window,
 ): Promise<SourceResult> {
@@ -355,12 +425,16 @@ export async function readCompanyOnLinkedIn(
   const warnings: string[] = [];
   const searched: string[] = [];
   const seen = new Set<string>();
-  const searches = companySearches(settings, company).filter((s) => !leaveOut?.(s));
+  const pages = new Set<string | null>();
+  const { id, note } = await companyIdFor(cli, root, timeoutS, store, company, pace, streak);
+  if (note) warnings.push(note);
+  const searches = companySearches(settings, company, id).filter((s) => !leaveOut?.(s));
   let failed = 0;
   for (const search of searches) {
     const count = await runLinkedInSearch(cli, root, timeoutS, ageOf(window, search), search, followed, { seen, pace, streak });
     // Places that overlap return the same card: a posting is kept once.
     for (const p of count.kept) if (!postings.some((q) => q.url === p.url)) postings.push(p);
+    for (const slug of count.namedPages) pages.add(slug);
     if (count.error === null) {
       searched.push(searchKey(search));
       continue;
@@ -368,6 +442,8 @@ export async function readCompanyOnLinkedIn(
     warnings.push(`${label(search)}: ${count.error}`);
     if (count.pages === 0) failed++;
   }
-  if (searches.length > 0 && failed === searches.length) return { kind: "error", message: warnings[0]! };
+  const [only] = pages;
+  if (!company.linkedinUrl && pages.size === 1 && only) learnPage?.(linkedinPage(only));
+  if (searches.length > 0 && failed === searches.length) return { kind: "error", message: warnings[note ? 1 : 0]! };
   return { kind: "ok", postings, warnings, searched };
 }

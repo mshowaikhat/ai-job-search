@@ -434,4 +434,15 @@ CREATE TABLE IF NOT EXISTS linkedin_searches (
   last_ok TEXT NOT NULL
 );
 
+-- A LinkedIn company page's own id (urn:li:organization:<id>), the one a search by company takes (f_C), by the page's
+-- slug (companies.ts linkedinCompanySlug): read from the page once (linkedin-search `company`) and kept. `id` is null
+-- when the last read found none, and `error` says why when that read failed; `looked_at` is when it was read.
+CREATE TABLE IF NOT EXISTS linkedin_company_ids (
+  slug TEXT PRIMARY KEY,
+  id TEXT CHECK (id IS NULL OR id NOT GLOB '*[^0-9]*'),
+  looked_at TEXT NOT NULL,
+  error TEXT,
+  CHECK (id IS NULL OR error IS NULL)
+);
+
 PRAGMA user_version = 1;

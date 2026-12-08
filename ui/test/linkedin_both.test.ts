@@ -133,18 +133,21 @@ console.log(JSON.stringify({ meta: { count: 2, page: 1 }, results: ${JSON.string
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 const cli = () => join(root, ".agents", "skills", "linkedin-search", "cli", "src", "cli.ts");
 
-test("a company with its page stored is read on LinkedIn through the CLI by its name and filtered to its page, never by name alone", async () => {
+test("a company whose page gave no LinkedIn id is read through the CLI by its name and filtered to its page, never by name alone", async () => {
   rmSync(calls, { force: true });
   const paces: number[] = [];
   let n = 0;
   const barq = company("Barq", { linkedinUrl: "https://www.linkedin.com/company/barq-sa" });
-  const result = await readCompanyOnLinkedIn(cli(), root, 30, { settings: ON, company: barq, followed: [barq], pace: (_request, send) => (paces.push(n++), send(() => {})) }, { days: 7 });
+  const store = open(":memory:");
+  const result = await readCompanyOnLinkedIn(cli(), root, 30, { settings: ON, company: barq, followed: [barq], store, pace: (_request, send) => (paces.push(n++), send(() => {})) }, { days: 7 });
+  store.db.close();
   expect(result.kind === "ok" && result.postings.map((p) => p.url.split("/").at(-1))).toEqual(["1"]);
-  // One request was made, and it was paced.
+  // The page was read for its id first (this fake prints none), then one search by name; both were paced.
   const made = readFileSync(calls, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[]);
-  expect(made).toHaveLength(1);
-  expect(made[0]!.slice(made[0]!.indexOf("-q"), made[0]!.indexOf("-q") + 2)).toEqual(["-q", "Barq"]);
-  expect(paces).toEqual([0]);
+  expect(made).toHaveLength(2);
+  expect(made[0]!.slice(0, 2)).toEqual(["company", "https://www.linkedin.com/company/barq-sa"]);
+  expect(made[1]!.slice(made[1]!.indexOf("-q"), made[1]!.indexOf("-q") + 2)).toEqual(["-q", "Barq"]);
+  expect(paces).toEqual([0, 1]);
 });
 
 // ---- the follow list keeps the LinkedIn page and the person's choice ----

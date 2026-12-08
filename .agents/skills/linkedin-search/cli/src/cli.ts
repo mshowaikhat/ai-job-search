@@ -9,6 +9,7 @@
 
 import { runSearch, type SearchOpts } from "./commands/search.js"
 import { runDetail, type DetailOpts } from "./commands/detail.js"
+import { runCompany } from "./commands/company.js"
 import { workTypeFlag } from "./helpers.js"
 
 interface Flags {
@@ -42,11 +43,14 @@ const HELP = `linkedin-cli — search jobs on LinkedIn (any country/region, plus
 USAGE
   bun run src/cli.ts search --location "<place>" [flags]
   bun run src/cli.ts detail <id|url> [--format json|plain] [--print-sent]
+  bun run src/cli.ts company <page|slug> [--print-sent]
 
 SEARCH FLAGS
   --location, -l <text>   Location to search. REQUIRED. e.g. "Mumbai, Maharashtra, India",
                           "Berlin, Germany", "London, United Kingdom", or "Remote".
   --query, -q <text>      Keywords (job title, skill, or role). Recommended.
+  --company-id <id[,id]>  Only these LinkedIn companies' jobs (f_C), with or without --query. A company's id is
+                          what \`company\` prints for its page.
   --jobage <days>         Posted within N days: 1, 7, 14, 30. Default: all.
   --jobage-minutes <n>    Posted within N minutes (sub-day precision). Conflicts with --jobage.
   --remote <mode>         remote | hybrid | onsite. Filter by workplace type.
@@ -55,6 +59,10 @@ SEARCH FLAGS
   --format <fmt>          json (default) | table | plain.
   --print-sent            Print {"sent": <ms since the epoch>} on stderr as each request is sent (search and
                           detail), for a caller that spaces its requests from when each one left.
+
+COMPANY
+  company <page|slug>     Prints {"page", "id"}: the company page's own LinkedIn id, for --company-id. "id" is null
+                          for a page that is gone; "signin": true marks a sign-in page in place of the company's.
 
 EXAMPLES
   bun run src/cli.ts search -q "data engineer" -l "Bengaluru, Karnataka, India" --jobage 30 --format table
@@ -71,9 +79,10 @@ Personal use only — uses LinkedIn's public pages; keep volume low (LinkedIn To
 // still prints usage.
 const KNOWN_FLAGS: Record<string, Set<string>> = {
   search: new Set([
-    "location", "query", "jobage", "jobage-minutes", "remote", "page", "limit", "format", "print-sent", "help", "h",
+    "location", "query", "company-id", "jobage", "jobage-minutes", "remote", "page", "limit", "format", "print-sent", "help", "h",
   ]),
   detail: new Set(["format", "print-sent", "help", "h"]),
+  company: new Set(["print-sent", "help", "h"]),
 }
 
 async function main(): Promise<number> {
@@ -122,6 +131,13 @@ async function main(): Promise<number> {
     if (flags.query !== undefined && (typeof flags.query !== "string" || !flags.query.trim())) {
       process.stderr.write(
         JSON.stringify({ error: "--query requires a non-empty value", code: "BAD_ARG" }) + "\n",
+      )
+      return 1
+    }
+    const companyId = flags["company-id"]
+    if (companyId !== undefined && (typeof companyId !== "string" || !/^\d+(,\d+)*$/.test(companyId))) {
+      process.stderr.write(
+        JSON.stringify({ error: "--company-id takes LinkedIn company ids: digits, several joined by commas", code: "BAD_ARG" }) + "\n",
       )
       return 1
     }
@@ -191,6 +207,7 @@ async function main(): Promise<number> {
 
     const opts: SearchOpts = {
       query: typeof flags.query === "string" ? flags.query : undefined,
+      companyId: typeof companyId === "string" ? companyId : undefined,
       location,
       jobage: flags.jobage ? parseInt(flags.jobage as string, 10) : 9999,
       jobageMinutes: flags["jobage-minutes"] ? parseInt(flags["jobage-minutes"] as string, 10) : undefined,
@@ -222,6 +239,15 @@ async function main(): Promise<number> {
       printSent: flags["print-sent"] === true,
     }
     return runDetail(opts)
+  }
+
+  if (cmd === "company") {
+    const page = (flags._ as string[])[1]
+    if (!page) {
+      process.stderr.write(JSON.stringify({ error: "company requires a LinkedIn company page or its slug", code: "NO_PAGE" }) + "\n")
+      return 1
+    }
+    return runCompany({ page, printSent: flags["print-sent"] === true })
   }
 
   process.stderr.write(JSON.stringify({ error: `Unknown command "${cmd}"`, code: "BAD_CMD" }) + "\n")
