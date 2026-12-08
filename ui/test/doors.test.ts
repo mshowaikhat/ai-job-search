@@ -521,7 +521,7 @@ describe("one task per form", () => {
       doors: [form(`${BASE}/en/talent-network`), form(`${BASE}/ar/talent-network`), form(`${BASE}/talent-network`), form(`${BASE}/graduates`)],
     });
     markDoorDone(store, "Example Bank", `${BASE}/ar/talent-network`, true);
-    const [view] = followedViews(store, [{ name: "Example Bank", careersUrl: `${BASE}/`, aliases: [] }], { inbox: [], linkedinOn: false });
+    const [view] = followedViews(store, [{ name: "Example Bank", careersUrl: `${BASE}/`, aliases: [], robotsOverride: null }], { inbox: [], linkedinOn: false });
     expect(view!.interest.map((t) => [t.url, t.state])).toEqual([[`${BASE}/en/talent-network`, "done"], [`${BASE}/graduates`, "todo"]]);
   });
 });
