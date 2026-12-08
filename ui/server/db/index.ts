@@ -875,8 +875,8 @@ export interface InboxJob {
 // Where an Inbox job is listed. main: on target or maybe while unscored, and a Strong, Good or Moderate score (45 and
 // up). lower: a Weak score (30 to 44). set_aside: off target, a Poor score (under 30), a location or language FAIL,
 // more years of experience asked than the user allows, hidden by a hard filter, covered by a rule the user has in use,
-// or removed by the user. Nothing is deleted:
-// set-aside jobs stay reachable, each with its reason, until the tidy in inboxGroups takes them out of view.
+// or removed by the user. Nothing is deleted: set-aside jobs stay reachable, each with its reason, until the tidy in
+// inboxGroups takes them out of view.
 export const INBOX_GROUPS = ["main", "lower", "set_aside"] as const;
 export type InboxGroup = (typeof INBOX_GROUPS)[number];
 export type SetAside =
