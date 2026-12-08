@@ -31,8 +31,8 @@ Tag `saudi-v1.3.0`.
   run, a search read in the last hour is skipped, and "Read LinkedIn again" sends the skipped ones. A followed company
   whose LinkedIn page is known is searched by that page's own id, in far fewer requests.
 - **Careers pages are confirmed before their jobs reach you.** Following by name asks the careers finder, which
-  checks the page belongs to the company. A page it is not sure of is held: its row says how many jobs wait, with
-  "Use this page" and "Change link". A link you type is yours and is never replaced.
+  checks the page belongs to the company. A page it is not sure of is held: its row says it is not sure of the
+  page, with "Use this page" and "Change link". A link you type is yours and is never replaced.
 - **Links that are not job postings are left out.** Page numbers, buttons, category pages, sign-in links and postings
   marked closed or filled are no longer listed as jobs, and a posting whose page says it is gone leaves your lists.
 - **Jobs are asked for in your places.** Job systems and careers pages with their own place filter are asked for the

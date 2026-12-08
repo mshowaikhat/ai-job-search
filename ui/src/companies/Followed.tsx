@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, ty
 import { useArrivals } from "../lib/arrivals.ts";
 import { langOf } from "../inbox/List.tsx";
 import { ApiError, tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../lib/api.ts";
-import { formatRelative } from "../lib/format.ts";
+import { formatRelative, isolate } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { hrefFor, onLinkClick } from "../lib/nav.ts";
 import { useNow } from "../lib/now.ts";
@@ -216,6 +216,30 @@ function Pending({ task, handlers, onUseLink, onGivePage }: { task: FollowTask; 
   );
 }
 
+// What line two says, from a string that marks each name or host in it with `isolate` (so the tip and a screen reader get
+// the same string whole). A value is a box of its own with its own direction: when the line is too narrow, it is cut at its
+// own end ("Riyadh Dig...", "careers.exam..."). Left in the sentence, a Latin name in an Arabic line is cut at its start,
+// and the ellipsis sits inside it. The words around a value are boxes of their own that keep their spaces and never shrink.
+const MARKED = /\u2068([^\u2069]*)\u2069/;
+function Said({ text, className = "co-text" }: { text: string; className?: string }) {
+  const { lang } = useLang();
+  const bits = text.split(MARKED);
+  if (bits.length === 1) return <span className={className}>{text}</span>;
+  return (
+    <span className={`${className} co-words`}>
+      {bits.map((bit, i) =>
+        i % 2 === 1 ? (
+          <bdi key={i} className="co-val" dir="auto" lang={langOf(bit, lang)}>
+            {bit}
+          </bdi>
+        ) : bit ? (
+          <span key={i}>{bit}</span>
+        ) : null,
+      )}
+    </span>
+  );
+}
+
 // A small underlined action on line two, at the height of its text, so the row keeps its height. `item` names the row
 // for a screen reader, since every row has its own "Try again".
 function Act({ children, onClick, action, item, describedBy }: { children: string; onClick: () => void; action: string; item: string; describedBy?: string }) {
@@ -308,7 +332,7 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
   const said =
     line.kind === "relinkFailed" ? t("companies.relink.failed")
     : line.kind === "problem" ? t(linkedinOnly && line.problem === "no_answer" ? "companies.problem.no_answer.linkedin" : `companies.problem.${line.problem}`)
-    : line.kind === "held" ? t("companies.page.held", { host: line.host, name: company.name })
+    : line.kind === "held" ? t("companies.page.held", { host: isolate(line.host) })
     : null;
   const tip = [...(said ? [said] : []), ...behind];
 
@@ -342,7 +366,7 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
         return (
           <>
             <Icon name="warning-circle" size={15} />
-            <span className="co-text">{said}</span>
+            <Said text={said!} />
             <Act item={company.name} onClick={() => handlers.onConfirm(company)} action="confirm">{t("companies.page.use")}</Act>
             <Act item={company.name} onClick={() => handlers.onRelink(company)} action="relink">{t("companies.page.change")}</Act>
           </>
@@ -350,9 +374,9 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
       case "from":
         return (
           <>
-            <span className="co-text">
+            <span className="co-text" data-parts="">
               {state.kind === "ok" && <span>{t("companies.row.looked", { when: formatRelative(new Date(state.checkedAt), now, lang) })}</span>}
-              <span data-from="">{t("companies.page.from", { host: line.host })}</span>
+              <Said className="co-part" text={t("companies.page.from", { host: isolate(line.host) })} />
             </span>
             <Act item={company.name} onClick={() => handlers.onRelink(company)} action="relink">{t("companies.page.change")}</Act>
           </>
@@ -363,8 +387,8 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
         return <span className="co-text">{t("companies.row.new")}</span>;
       case "ok":
         return (
-          <span className="co-text">
-            {t("companies.row.looked", { when: formatRelative(new Date(line.checkedAt), now, lang) })}
+          <span className="co-text" data-parts="">
+            <span>{t("companies.row.looked", { when: formatRelative(new Date(line.checkedAt), now, lang) })}</span>
             {line.failing && <span data-held="failing">{t("companies.row.held.failing")}</span>}
           </span>
         );

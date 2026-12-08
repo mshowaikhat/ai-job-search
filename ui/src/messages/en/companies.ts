@@ -109,7 +109,7 @@ export const companies = {
   "companies.robots.read.company": "Read although the site asks apps to stay out, as you allowed for this company.",
   "companies.robots.read.settings": "Read although the site asks apps to stay out, as you allowed in Settings.",
   "companies.page.from": "From {host}",
-  "companies.page.held": "Not sure {host} is {name}'s careers page.",
+  "companies.page.held": "Not sure {host} is its careers page.",
   "companies.page.use": "Use this page",
   "companies.page.change": "Change link",
 

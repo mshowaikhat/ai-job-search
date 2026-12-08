@@ -223,9 +223,38 @@
     flex: none;
   }
 
-  .co-text [data-held],
-  .co-text > span + [data-from] {
-    margin-inline-start: 12px;
+  /* A line two of several parts (when it was last looked at, where its page is from) is a row of boxes 12px apart, each
+     cut at its own end; the last gives way first. In one inline run, Arabic letters at the two edges shape into each
+     other across the gap, and a Latin name or host at the end of an Arabic line is cut at its start. */
+  .co-text[data-parts],
+  .co-words {
+    display: flex;
+  }
+
+  .co-text[data-parts] {
+    gap: 12px;
+  }
+
+  .co-text[data-parts] > * {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .co-text[data-parts] > :not(:last-child) {
+    flex: none;
+  }
+
+  /* A sentence with a name or host in it: the words keep their spaces and never shrink; each value is cut at its own end. */
+  .co-words > span {
+    flex: none;
+    white-space: pre;
+  }
+
+  .co-val {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   /* The one action line two offers, and Look now on line one: words, underlined, at the height of the line. */

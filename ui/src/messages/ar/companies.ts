@@ -111,7 +111,7 @@ export const companies: Record<keyof typeof en, string> = {
   "companies.robots.read.company": "قُرئت رغم أن الموقع يطلب من التطبيقات ألا تدخلها، كما سمحت لهذه الشركة.",
   "companies.robots.read.settings": "قُرئت رغم أن الموقع يطلب من التطبيقات ألا تدخلها، كما سمحت في الإعدادات.",
   "companies.page.from": "من {host}",
-  "companies.page.held": "قد لا تكون {host} صفحة وظائف {name}.",
+  "companies.page.held": "قد لا تكون {host} صفحة وظائفها.",
   "companies.page.use": "اعتمد هذه الصفحة",
   "companies.page.change": "غيّر الرابط",
 
