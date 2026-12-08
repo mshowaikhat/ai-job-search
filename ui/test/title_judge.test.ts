@@ -161,6 +161,20 @@ describe("after a look", () => {
     expect(judge.sent.map((b) => b.length).sort()).toEqual([1, 3, 3]);
   });
 
+  test("the batches do not follow the order the jobs were found in", async () => {
+    const titles = Array.from({ length: 9 }, (_, i) => `Platform Trainee ${String.fromCharCode(65 + i)}`);
+    const sent = async (order: string[]) => {
+      const { store, prefsNow } = setup(PREFS, order.map((t, i) => job(t, { foundDaysAgo: i })));
+      const judge = fakeJudge();
+      await judgeTitles(store, prefsNow(), judge, { batch: 3, concurrency: 1 });
+      return judge.sent;
+    };
+    const found = await sent(titles);
+    expect(await sent([...titles].reverse())).toEqual(found);
+    expect(found.flat()).not.toEqual(titles);
+    expect(found.flat()).not.toEqual([...titles].reverse());
+  });
+
   test("a roles change falls back to the lists, and the next look judges again", async () => {
     const { store, prefsNow, why } = setup();
     await judgeTitles(store, prefsNow(), fakeJudge());
