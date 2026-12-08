@@ -595,10 +595,11 @@ export function prefsHash(prefs: Preferences): string {
   return createHash("sha256").update(JSON.stringify(basis)).digest("hex");
 }
 
-// The title judge's instructions, read into the settings hash: a changed prompt judges every title again.
+// The title judge's instructions, read into the settings hash: a changed prompt judges every title again. Line ends
+// are a checkout's choice, not a change.
 const JUDGE_PROMPT = (() => {
   try {
-    return readFileSync(join(import.meta.dir, "..", "titles", "prompt.md"), "utf8");
+    return readFileSync(join(import.meta.dir, "..", "titles", "prompt.md"), "utf8").replace(/\r\n/g, "\n");
   } catch {
     return "prompt unread";
   }
