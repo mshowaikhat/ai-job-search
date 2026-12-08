@@ -25,6 +25,8 @@ export const shell: Record<keyof typeof en, string> = {
   "find.lastFailed": "تعذّر آخر بحث {when}",
   "find.lastNow": "تم البحث الآن",
   "find.scoringFailed": "تعذّر آخر تقييم {when}",
+  "find.again": "اقرأ LinkedIn مجددًا",
+  "find.again.why": "قُرئ LinkedIn قبل أقل من ساعة، لذلك لم يُقرأ في هذا البحث",
   "problems.title": "ما الذي حدث",
   "problems.company.what": "تعذّرت قراءة قائمة وظائفها.",
   "problems.company.next": "افتح الشركات وتحقق من رابطها، أو استخدم رابطًا آخر. ثم ابحث مرة أخرى.",

@@ -162,9 +162,10 @@ export function stopScoring(): Promise<ScoringRun> {
   return post<ScoringRun>("/score/stop", {});
 }
 
-// Starts a check ("Find new jobs"), or joins the one running. Its progress arrives as Status.activity.
-export function startRefresh(company?: string, days?: 7 | 14 | 30): Promise<RefreshRun> {
-  return post<RefreshRun>("/refresh", { company, lang: uiLang(), days });
+// Starts a check ("Find new jobs"), or joins the one running. Its progress arrives as Status.activity. `again` sends the
+// LinkedIn searches the last check left out ("Read LinkedIn again").
+export function startRefresh(company?: string, days?: 7 | 14 | 30, again?: true): Promise<RefreshRun> {
+  return post<RefreshRun>("/refresh", { company, lang: uiLang(), days, again });
 }
 
 // Background work (a translation, a company search), followed through the "task" events, which land in this list.

@@ -258,15 +258,22 @@ export type LinkedInPlan = {
   followed: readonly Company[];
   gate?: Gate;
   pace?: Pace;
+  // The searches this check does not send (run.ts ranSince).
+  leaveOut?: LeaveOut;
 };
+
+// Whether a check leaves a search out.
+export type LeaveOut = (search: LinkedInSearch) => boolean;
 
 // One source for every search, run one after another to keep the volume low.
 // It errors only when every search failed; a failed search is a warning.
-export function linkedinSource(cli: string, root: string, timeoutS: number, { settings, roles, followed, gate, pace }: LinkedInPlan): Source {
-  const searches = linkedinSearches(settings, roles);
+export function linkedinSource(cli: string, root: string, timeoutS: number, { settings, roles, followed, gate, pace, leaveOut }: LinkedInPlan): Source {
+  const all = linkedinSearches(settings, roles);
+  const searches = leaveOut ? all.filter((s) => !leaveOut(s)) : all;
   return {
     name: LINKEDIN,
     searches: searches.length,
+    ...(searches.length < all.length && { leftOut: all.length - searches.length }),
     async run(window, onSearch = () => {}) {
       const postings: JobInput[] = [];
       const warnings: string[] = [];
@@ -294,13 +301,15 @@ export function linkedinSource(cli: string, root: string, timeoutS: number, { se
 // when it has none. Every card for the company is returned, whatever its title; the title gate sets aside what it does
 // not keep. It errors only when every search failed. `pace` spaces its requests from the check's others.
 export async function readCompanyOnLinkedIn(
-  cli: string, root: string, timeoutS: number, { settings, company, followed, pace }: { settings: LinkedInSettings; company: Company; followed: readonly Company[]; pace?: Pace }, window: Window,
+  cli: string, root: string, timeoutS: number,
+  { settings, company, followed, pace, leaveOut }: { settings: LinkedInSettings; company: Company; followed: readonly Company[]; pace?: Pace; leaveOut?: LeaveOut },
+  window: Window,
 ): Promise<SourceResult> {
   const postings: JobInput[] = [];
   const warnings: string[] = [];
   const searched: string[] = [];
   const seen = new Set<string>();
-  const searches = companySearches(settings, company);
+  const searches = companySearches(settings, company).filter((s) => !leaveOut?.(s));
   let failed = 0;
   for (const search of searches) {
     const count = await runLinkedInSearch(cli, root, timeoutS, ageOf(window, search), search, followed, { seen, pace });
@@ -313,6 +322,6 @@ export async function readCompanyOnLinkedIn(
     warnings.push(`${label(search)}: ${count.error}`);
     if (count.pages === 0) failed++;
   }
-  if (failed === searches.length) return { kind: "error", message: warnings[0]! };
+  if (searches.length > 0 && failed === searches.length) return { kind: "error", message: warnings[0]! };
   return { kind: "ok", postings, warnings, searched };
 }

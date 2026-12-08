@@ -288,7 +288,7 @@ async function runScenario(scenario: Scenario, o: HarnessOptions, careers: reado
   const api = createApi(ws, {
     ...fakeDeps(),
     ...(o.judge && judged && { judgeTitles: fileJudge(o.judge, judged) }),
-    plan: (w, only) => planRefresh(w, { only, runner, io }),
+    plan: (w, only, since) => planRefresh(w, { only, since, runner, io }),
     texts: (w, p) => {
       const fetch = liveFetcher(w.repo, ladderFor(p.browser, runner));
       return (job, pace) => fetch(job, texts ?? pace);

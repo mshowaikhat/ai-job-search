@@ -105,16 +105,18 @@ async function main(): Promise<void> {
 
   let plan: Planned;
   try {
-    plan = planRefresh(ws, { only: values.source, timeoutS: timeout });
+    // --days reads every LinkedIn search over that window, those run within the last hour too.
+    plan = planRefresh(ws, { only: values.source, timeoutS: timeout, ...(days && { since: null }) });
   } catch (err) {
     if (err instanceof RunError) fail(err.message);
     throw err;
   }
-  const { store, prefs, sources } = plan;
+  const { store, prefs, sources, leftOut } = plan;
   const log = (line: string) => {
     console.log(line);
     if (logFile) appendFileSync(logFile, `${line}\n`);
   };
+  if (leftOut) log(`linkedin: ${leftOut} search(es) left out, each run within the last hour`);
   const reports: RunReport[] = await refreshAll(store, sources, prefs, { days, log, onDone: (_i, report) => summary(report).forEach((line) => log(line)) });
   // What the check found is known to /scrape and /rank too, through upstream's own writer.
   const shared = await shareFound(ws.repo, scrapeEntries(store));

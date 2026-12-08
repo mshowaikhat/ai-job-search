@@ -491,6 +491,8 @@ export const SHOT_KINDS = [
   "trackerEmpty", "trackerFailed", "programs",
   // A scoring run that ends once asked to stop; one whose AI program is not signed in; a check that finds three jobs.
   "scoringStops", "scoringSignedOut", "found",
+  // The same check pressed again within the hour: LinkedIn left out, and "Read LinkedIn again" beside the button.
+  "readAgain",
   // The believable job search behind the README pictures (scripts/showcase_data.ts).
   "showcase",
 ] as const;
@@ -793,13 +795,14 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     : kind === "scoringStops" ? { ...normal, inbox: SCORING_INBOX, scorer: "stops" }
     : kind === "scoringSignedOut" ? { ...normal, inbox: SCORING_INBOX, scorer: "signedOut" }
     : kind === "found" ? { ...normal, prefs: WANTS }
+    : kind === "readAgain" ? { ...normal, prefs: WANTS, leftOut: 30 }
     : kind === "translate" ? { ...normal, translator: TRANSLATED }
     // Jobs in the Inbox and nothing tracked yet; and a tracker file the app cannot read.
     : kind === "trackerEmpty" ? { ...normal, inbox: INBOX_NORMAL, tracker: undefined }
     : kind === "trackerFailed" ? { ...normal, failRoutes: ["/api/tracker"] }
     : kind === "programs" ? { ...normal, inbox: [...PROGRAMS_EXTRA, ...(normal.inbox ?? []), PROGRAMS_SAVED], prefs: { graduatePrograms: true, tamheer: true } }
     : { ...normal, setup: "needed" });
-  const sources = kind === "looking" ? () => lookingSources(hung) : kind === "companiesLooking" ? () => companiesLooking(hung) : kind === "found" ? () => FOUND : undefined;
+  const sources = kind === "looking" ? () => lookingSources(hung) : kind === "companiesLooking" ? () => companiesLooking(hung) : kind === "found" || kind === "readAgain" ? () => FOUND : undefined;
   const server = serveFixture({ ...options, lang, dist }, sources);
   return {
     base: server.base,

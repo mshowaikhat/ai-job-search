@@ -46,6 +46,8 @@ export interface Source {
   // How many searches one run makes (LinkedIn: one per role and place, and per company by name); 1 when left out.
   // A getter may answer later than the plan does: it is read again as the run starts, after the sources before it ran.
   readonly searches?: number;
+  // The LinkedIn searches this check leaves out, because each ran within the last hour (run.ts planRefresh).
+  readonly leftOut?: number;
   // `onSearch` hears each search the run finishes, so a check's progress moves while one source runs long.
   run(window: Window, onSearch?: () => void): Promise<SourceResult>;
   // Looks for the source again after a run that needs attention. True when it

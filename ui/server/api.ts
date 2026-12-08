@@ -62,10 +62,12 @@ export type SourceProgress = { source: string; searches: { done: number; of: num
 
 // One refresh, as a snapshot: every event carries the whole run, so a page
 // that connects mid-run needs nothing earlier. `ok` is false only when every
-// source failed, or the refresh could not start.
+// source failed, or the refresh could not start. `leftOut` counts the LinkedIn searches a full check left out because
+// each ran within the last hour. "Read again" sends those and counts none: what it leaves out ran in the check before it.
 export type RefreshRun = {
   id: number;
   startedAt: string;
+  leftOut: number;
   sources: SourceProgress[];
   finished: { at: string; ok: boolean; error: string | null } | null;
 };
@@ -233,8 +235,9 @@ export type { Application, TrackChange, Tracked, TrackedDetail, TrackerNote };
 export type ApiErrorBody = { error: string; code: ApiErrorCode };
 
 export interface ApiDeps {
-  // `only` names the one source to run; every source when absent.
-  plan(ws: Workspace, only?: string): Planned;
+  // `only` names the one source to run; every source when absent. `since`, for every source: the LinkedIn searches whose
+  // last run began at or after it are left out (run.ts planRefresh); null leaves none out.
+  plan(ws: Workspace, only?: string, since?: Date | null): Planned;
   // `answers`: the person's yes or no to each kind of programme; a door for one they said no to is noted, not opened.
   discover(start: DiscoverStart, browser: BrowserSettings, answers?: Pick<Preferences, "graduatePrograms" | "tamheer">): Promise<Discovery>;
   suggest(ws: Workspace, prefs: Preferences): Promise<CompanySuggestion[]>;
@@ -283,7 +286,7 @@ const sameTask = ({ pausedUntil: _a, ...a }: Preferences["schedule"], { pausedUn
 const UI_DIR = join(import.meta.dir, "..");
 
 export const liveDeps: ApiDeps = {
-  plan: (ws, only) => planRefresh(ws, { only }),
+  plan: (ws, only, since) => planRefresh(ws, { only, since }),
   discover: (start, browser, answers) => discoverCompany(start, browser, undefined, answers),
   suggest: async (ws, prefs) =>
     (await findSuggestions(ws, prefs, { roles: prefs.roles, excludeFollowed: true })).suggestions
@@ -604,13 +607,16 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
 
   // Starts a check, or returns the one already running. `days` widens this one check's look-back; the next check
   // goes back to its usual window, from the last read that worked.
-  function startRefresh(only?: string, lang: Lang = "en", days?: DaysOverride): RefreshRun {
+  function startRefresh(only?: string, lang: Lang = "en", days?: DaysOverride, again = false): RefreshRun {
     if (refresh && !refresh.finished) return refresh;
-    const base = { id: ++runs, startedAt: new Date().toISOString() };
+    // "Read again" sends what the check before it left out: the searches that last ran before that check began. A
+    // window the person chose reads every search.
+    const since = days ? null : again && refresh ? new Date(refresh.startedAt) : undefined;
+    const base = { id: ++runs, startedAt: new Date().toISOString(), leftOut: 0 };
     cycle = { found: 0, read: 0, since: base.startedAt };
     let plan: Planned;
     try {
-      plan = deps.plan(ws, only);
+      plan = deps.plan(ws, only, since);
     } catch (err) {
       const error = err instanceof RunError ? err.message : String(err);
       update({ ...base, sources: [], finished: { at: new Date().toISOString(), ok: false, error } });
@@ -619,6 +625,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     }
     update({
       ...base,
+      leftOut: again ? 0 : plan.leftOut,
       sources: plan.sources.map((s) => ({ source: s.name, state: "waiting", searches: { done: 0, of: s.searches ?? 1 } })),
       finished: null,
     });
@@ -654,7 +661,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     } finally {
       runStore.db.close();
     }
-    const ok = error === null && failed < sources.length;
+    // A check whose every source was left out (LinkedIn alone, read within the hour) read nothing and failed nothing.
+    const ok = error === null && (failed < sources.length || sources.length === 0);
     checked(`${sources.length} sources, ${failed} failed`);
     cycle.found = foundBy(refresh!);
     // The next step is set before the check reads as finished, so no page sees a gap between the two.
@@ -1074,16 +1082,18 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
 
   app.get("/companies", (c) => c.json<Followed[]>(views()));
 
-  // Body, optional: { company: "<a followed company's name>", lang: "en" | "ar", days: 7 | 14 | 30 } checks that
-  // company alone; `lang` is the language of the summaries scoring writes afterwards; `days` looks that far back this
-  // once. A check already running is joined, whatever it covers.
+  // Body, optional: { company: "<a followed company's name>", lang: "en" | "ar", days: 7 | 14 | 30, again: true } checks
+  // that company alone; `lang` is the language of the summaries scoring writes afterwards; `days` looks that far back
+  // this once; `again` sends the LinkedIn searches the last check left out. A check already running is joined, whatever
+  // it covers.
   app.post("/refresh", async (c) => {
     const sent = await body(c);
     const company = field(sent, "company");
     if (company && !followed().some((f) => f.name === company)) throw new Refused("not_found", `${company} is not followed`, 422);
     const days = typeof sent === "object" && sent !== null && "days" in sent ? (sent as { days: unknown }).days : undefined;
     if (days !== undefined && !DAY_OVERRIDES.includes(days as DaysOverride)) throw new Refused("bad_request", `days must be one of ${DAY_OVERRIDES.join(", ")}`, 400);
-    return c.json<RefreshRun>(startRefresh(company ? sourceName(company) : undefined, langOf(sent), days as DaysOverride | undefined), 202);
+    const again = typeof sent === "object" && sent !== null && "again" in sent && (sent as { again: unknown }).again === true;
+    return c.json<RefreshRun>(startRefresh(company ? sourceName(company) : undefined, langOf(sent), days as DaysOverride | undefined, again), 202);
   });
 
   // Background work: POST starts a task (or joins the one running on the same thing) and answers at once with it; its

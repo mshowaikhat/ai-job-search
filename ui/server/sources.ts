@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Company } from "./companies.ts";
 import type { JobInput } from "./db/index.ts";
 import { portalKey } from "./dedup.ts";
-import { LINKEDIN, linkedinSource, type Gate, type Pace } from "./linkedin.ts";
+import { LINKEDIN, linkedinSource, type Gate, type LeaveOut, type Pace } from "./linkedin.ts";
 import { EMPLOYMENT_TYPES, type EmploymentType, type LinkedInSettings } from "./prefs.ts";
 import type { Source, SourceResult } from "./refresh.ts";
 
@@ -138,13 +138,15 @@ export interface SourceOptions {
   timeoutS?: number;
   // LinkedIn's queue (linkedin.ts linkedinQueue).
   pace?: Pace;
+  // The LinkedIn searches this check leaves out (run.ts ranSince).
+  leaveOut?: LeaveOut;
 }
 
 // One source per `.agents/skills/<name>/cli/src/cli.ts` under `root`, named
 // after its skill, in name order. linkedin-search is left out unless enabled.
 export function discoverSources(
   root: string,
-  { linkedin, roles = [], followed, gate, timeoutS = DEFAULT_TIMEOUT_S, pace }: SourceOptions,
+  { linkedin, roles = [], followed, gate, timeoutS = DEFAULT_TIMEOUT_S, pace, leaveOut }: SourceOptions,
 ): Source[] {
   const skills = join(root, ".agents", "skills");
   if (!existsSync(skills)) return [];
@@ -156,7 +158,7 @@ export function discoverSources(
     .map((name) => {
       const cli = join(skills, name, "cli", "src", "cli.ts");
       return name === LINKEDIN
-        ? linkedinSource(cli, root, timeoutS, { settings: linkedin, roles, followed, gate, pace })
+        ? linkedinSource(cli, root, timeoutS, { settings: linkedin, roles, followed, gate, pace, leaveOut })
         : portalSource(name, cli, root, timeoutS);
     });
 }

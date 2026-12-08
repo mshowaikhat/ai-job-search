@@ -521,6 +521,13 @@ const STATES: Record<string, Def> = {
     before: (base, lang) => post(base, "/api/refresh", { lang }),
     ready: `${ROWS}&&document.querySelector("[data-action=find]:not([data-busy])")&&document.querySelector("p.status .status-text")`,
   },
+  // The same check within the hour of the last: LinkedIn was left out, and "Read LinkedIn again" sits beside the button.
+  "inbox-read-again": {
+    kind: "readAgain",
+    fresh: true,
+    before: (base, lang) => post(base, "/api/refresh", { lang }),
+    ready: `${ROWS}&&document.querySelector("[data-action=find]:not([data-busy])")&&document.querySelector("[data-action=read-again]")`,
+  },
   "inbox-translated": {
     kind: "translate",
     fresh: true,

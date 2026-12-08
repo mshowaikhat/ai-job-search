@@ -108,6 +108,8 @@ export type FixtureOptions = {
   rules?: FixtureRule[];
   // A proposer that never answers (proposing in progress) or answers with something that is not rules.
   proposer?: "hang" | "fail";
+  // LinkedIn searches a full check leaves out, as if each ran within the last hour (run.ts RECENT_MS); none when absent.
+  leftOut?: number;
   // What the AI makes of text typed to follow: a description with FIXTURE_FITS for an answer, or an AI that never
   // answers. Absent, every text names one company.
   describer?: "choices" | "hang";
@@ -419,6 +421,11 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
   if (options.task === "absent") deps.taskState = async () => ({ installed: false, nextRun: null, otherCopies: [] });
   if (options.task === "failing") deps.reschedule = async () => Promise.reject(new Error("Register-ScheduledTask: Access is denied."));
   if (options.missing) deps.installed = () => ({ claude: options.missing !== "claude", opencode: options.missing !== "opencode" });
+  const leftOut = options.leftOut;
+  if (leftOut) {
+    const plan = deps.plan;
+    deps.plan = (ws, only, since) => ({ ...plan(ws, only), leftOut: only || since !== undefined ? 0 : leftOut });
+  }
   const api = createApi(fixture.ws, deps);
   const app = createApp({ api: api.routes, distDir: options.dist });
   const hung = new Set<() => void>();
@@ -492,7 +499,7 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     plan(ws, only) {
       const prefs = loadPreferences(ws.prefs);
       if (!prefs.ok) throw new Error(prefs.errors.join("\n"));
-      return { store: open(ws.db, ws.repo), prefs: prefs.prefs, sources: sources(ws).filter((s) => !only || s.name === only) };
+      return { store: open(ws.db, ws.repo), prefs: prefs.prefs, sources: sources(ws).filter((s) => !only || s.name === only), leftOut: 0 };
     },
     discover: fakeDiscover,
     suggest: async () => suggestions.map((s) => ({ ...s, checkedAt: new Date().toISOString() })),

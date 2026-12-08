@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { companyMatcher, isFollowed, loadCompanies, type Company, type CompanyList } from "./companies.ts";
 import {
-  addProposals, checkRecord, companyJobs, finishScoreRun, leftOutCompanies, listRules, open, scoringQueue, setHeldBack, startScoreRun, syncVerdicts, unreviewedSkips, type Store,
+  addProposals, checkRecord, companyJobs, finishScoreRun, lastSearched, leftOutCompanies, listRules, open, scoringQueue, setHeldBack, startScoreRun, syncVerdicts, unreviewedSkips, type Store,
 } from "./db/index.ts";
 import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
@@ -20,7 +20,7 @@ import { mainContent } from "./fetch/main_content.ts";
 import { pageClosesOn, postingFacts } from "./fetch/posting_page.ts";
 import { sameRuleKey } from "./learn.ts";
 import { checkProposals, type Proposer, type Rule } from "./less.ts";
-import { LINKEDIN, linkedinQueue, linkedinSource, readCompanyOnLinkedIn, type Pace } from "./linkedin.ts";
+import { companySearches, LINKEDIN, linkedinQueue, linkedinSource, readCompanyOnLinkedIn, searchKey, type LeaveOut, type Pace } from "./linkedin.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import { step, type Source, type Window } from "./refresh.ts";
 import { kept, searchRoles, studentOf, titleGate } from "./relevance.ts";
@@ -84,8 +84,11 @@ export const COMPANY_CAP_MS = 60_000;
 // LinkedIn), for the press's replay (scripts/measure_check.ts); everything else reads through `runner`. `gap` replaces
 // the time between LinkedIn's request starts, for a replay that counts requests and need not wait them out.
 export type CheckIo = Partial<Pick<CompanyDeps, "readReader" | "readLinkedIn"> & { gap: { min: number; max: number } }>;
+// `leaveOut` names the LinkedIn searches this check does not send (ranSince). A company whose every LinkedIn search is
+// left out is read on its careers page alone, or, with none, not read: its source says it makes no search.
 export function refreshSources(
   ws: Workspace, store: Store, prefs: Preferences, followed: readonly Company[], timeoutS = DEFAULT_TIMEOUT_S, runner: Runner = systemRunner, io: CheckIo = {},
+  leaveOut?: LeaveOut,
 ): Source[] {
   const ladder = ladderFor(prefs.browser, runner);
   const gate = titleGate(prefs);
@@ -95,7 +98,12 @@ export function refreshSources(
   const pace = linkedinQueue(store, io.gap && { gap: io.gap });
   // The Settings switch covers every page; without it, the company's own allowance does.
   const allowance = (company: RobotsOverride | null) => ladder.robotsOverride ?? company ?? undefined;
-  const depsFor = (n: number): CompanyDeps => ({
+  // How many of a company's LinkedIn searches this check leaves out, of how many it would make.
+  const leftOf = (c: Company) => {
+    const all = fallback && (c.careersUrl === null || !c.linkedinOff) ? companySearches(prefs.linkedin, c) : [];
+    return { all: all.length, left: leaveOut ? all.filter(leaveOut).length : 0 };
+  };
+  const depsFor = (n: number, linkedin: boolean): CompanyDeps => ({
     discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: `check-${n}-discover`, robotsOverride: allowance(robotsOverride), skip: skippedBy(prefs) }),
     skip: skippedBy(prefs),
     readReader: io.readReader ?? ((method) => runSearch("ats-search", atsCli(ws.repo), readerArgs(method.url), ws.repo, timeoutS)),
@@ -103,10 +111,10 @@ export function refreshSources(
     places: prefs.linkedin.locations,
     worth: (title, door) => kept(gate(title, door)),
     readPosting: (url, robotsOverride, start) => readJobPage(url, { ...ladder, sessionPrefix: `check-${n}`, robotsOverride: allowance(robotsOverride) }, start),
-    ...(fallback && {
+    ...(fallback && linkedin && {
       readLinkedIn: io.readLinkedIn ?? ((name: string, window: Window) => {
         const company = followed.find((c) => c.name === name)!;
-        return readCompanyOnLinkedIn(linkedinCli, ws.repo, timeoutS, { settings: prefs.linkedin, company, followed, pace }, window);
+        return readCompanyOnLinkedIn(linkedinCli, ws.repo, timeoutS, { settings: prefs.linkedin, company, followed, pace, leaveOut }, window);
       }),
     }),
   });
@@ -114,10 +122,34 @@ export function refreshSources(
   // (refresh.ts refreshAll), so this is the order the progress lists them in.
   return [
     // A company read on LinkedIn alone has no careers read for the minute to bound: its time is LinkedIn's turns.
-    ...followed.map((c, n): Source => ({ ...followedSource(store, c, depsFor(n)), ...(c.careersUrl !== null && { capMs: COMPANY_CAP_MS }) })),
-    ...discoverSources(ws.repo, { linkedin: prefs.linkedin, roles: searchRoles(prefs), followed, gate, timeoutS, pace })
+    ...followed.map((c, n): Source => {
+      const { all, left } = leftOf(c);
+      const none = all > 0 && left === all;
+      return {
+        ...followedSource(store, c, depsFor(n, !none)),
+        ...(c.careersUrl !== null && { capMs: COMPANY_CAP_MS }),
+        ...(left > 0 && { leftOut: left }),
+        ...(none && c.careersUrl === null && { searches: 0 }),
+      };
+    }),
+    ...discoverSources(ws.repo, { linkedin: prefs.linkedin, roles: searchRoles(prefs), followed, gate, timeoutS, pace, leaveOut })
       .filter((s) => !(followed.length && s.name === "ats-search")),
   ];
+}
+
+// Find new jobs leaves out a LinkedIn search that ran within the last hour and has not changed since (owner, 2026-12-08):
+// a search is known by its kind, keywords and place (linkedin.ts searchKey), so a changed one is new and is sent, and so
+// is one LinkedIn refused, which keeps its older time. Look now leaves out nothing.
+export const RECENT_MS = 60 * 60_000;
+
+// The searches whose last run began at or after `since`, decided once for each, as the check is planned.
+export function ranSince(store: Store, since: Date): LeaveOut {
+  const decided = new Map<string, boolean>();
+  return (search) => {
+    const key = searchKey(search);
+    if (!decided.has(key)) decided.set(key, (lastSearched(store, key)?.getTime() ?? -Infinity) >= since.getTime());
+    return decided.get(key)!;
+  };
 }
 
 // A job's own page through the ladder, from `start` (the rung that read its company's list; null: the cheapest) and
@@ -139,14 +171,19 @@ function linkedinOffNote(ws: Workspace, prefs: Preferences): string | null {
 
 export class RunError extends Error {}
 
-export type Planned = { store: Store; prefs: Preferences; sources: Source[] };
+// `leftOut` counts the LinkedIn searches the check leaves out (RECENT_MS).
+export type Planned = { store: Store; prefs: Preferences; sources: Source[]; leftOut: number };
 
 // Everything a refresh needs: the user's files read and checked, the DB open,
 // and the sources to run (only `only` when given). Throws RunError with the
-// fix when a file is broken or there is nothing to run.
+// fix when a file is broken or there is nothing to run. A full check leaves out the LinkedIn searches whose last run
+// began at or after `since` (by default an hour before `now`; null leaves none out). A source left with nothing to read
+// is not run.
 export function planRefresh(
   ws: Workspace,
-  { only, timeoutS = DEFAULT_TIMEOUT_S, runner = systemRunner, io, now = new Date() }: { only?: string; timeoutS?: number; runner?: Runner; io?: CheckIo; now?: Date } = {},
+  { only, timeoutS = DEFAULT_TIMEOUT_S, runner = systemRunner, io, now = new Date(), since = new Date(now.getTime() - RECENT_MS) }: {
+    only?: string; timeoutS?: number; runner?: Runner; io?: CheckIo; now?: Date; since?: Date | null;
+  } = {},
 ): Planned {
   const prefs = loadPreferences(ws.prefs);
   if (!prefs.ok) throw new RunError(`cannot use ${ws.prefs}:\n${prefs.errors.map((e) => `  ${e}`).join("\n")}`);
@@ -158,21 +195,23 @@ export function planRefresh(
   mkdirSync(dirname(ws.db), { recursive: true });
   const store = open(ws.db, ws.repo);
   syncVerdicts(store, prefs.prefs);
-  const all = refreshSources(ws, store, prefs.prefs, loaded.companies, timeoutS, runner, io);
+  const all = refreshSources(ws, store, prefs.prefs, loaded.companies, timeoutS, runner, io, only || !since ? undefined : ranSince(store, since));
   // A check of one source (a company's "Look now") reads it whatever the rotation says; a full check reads what it picks.
   const plan = only ? null : planPress(all, (source) => checkRecord(store, source), now);
   if (plan) setHeldBack(store, plan.held, now.toISOString());
-  const sources = plan ? plan.check : all.filter((s) => s.name === only);
-  if (plan && sources.length === 0 && all.length > 0) {
+  const check = plan ? plan.check : all.filter((s) => s.name === only);
+  if (plan && check.length === 0 && all.length > 0) {
     store.db.close();
     throw new RunError("nothing to check now: every followed company failed its last two checks, and each is checked again a day after its last");
   }
-  if (sources.length === 0) {
+  const leftOut = check.reduce((n, s) => n + (s.leftOut ?? 0), 0);
+  const sources = check.filter((s) => !(s.leftOut && s.searches === 0));
+  if (sources.length === 0 && leftOut === 0) {
     store.db.close();
     const found = all.length ? `installed: ${all.map((s) => s.name).join(", ")}` : "none installed under .agents/skills/*/cli";
     throw new RunError([only ? `no source named ${only} (${found})` : `no job sources: ${found}`, off].filter(Boolean).join("\n"));
   }
-  return { store, prefs: prefs.prefs, sources };
+  return { store, prefs: prefs.prefs, sources, leftOut };
 }
 
 export type ScoreOutcome = { runtime: Runtime | null; report: ScoreReport | { outcome: "not_chosen" } };
