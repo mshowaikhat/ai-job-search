@@ -240,7 +240,13 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
       else more.push(...read.postings.map((p) => ({ ...p, source: name, company: company.name, door: doorOf(door.program) })));
     }
     const filled = more.length ? await fill({ kind: "ok", postings: more }, rung) : null;
-    const postings = [...new Map([...result.postings, ...(filled?.kind === "ok" ? filled.postings : more)].map((p) => [p.url, p])).values()];
+    // A job on the main list and behind a door is the door's, with the place the main list gave it when the door gives none.
+    const byUrl = new Map(result.postings.map((p) => [p.url, p]));
+    for (const p of filled?.kind === "ok" ? filled.postings : more) {
+      const main = byUrl.get(p.url)?.location;
+      byUrl.set(p.url, !p.location && main ? { ...p, location: main } : p);
+    }
+    const postings = [...byUrl.values()];
     const said = [...(result.warnings ?? []), ...warnings];
     return { ...result, postings, ...(said.length ? { warnings: said } : {}) };
   }

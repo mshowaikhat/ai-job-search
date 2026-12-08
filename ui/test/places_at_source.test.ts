@@ -89,9 +89,10 @@ test("a board asked for the places: its '2 Locations' job, now in its matched pl
 const CAREERS = "https://careers.northwind-energy.example/jobs";
 const LIST: Method = { kind: "list", url: CAREERS, vendor: null };
 const FILTERED = `${CAREERS}?filter%5Bcountry%5D%5B0%5D=Saudi+Arabia`;
-function careers(filter: string | null) {
+const DOOR = "https://careers.northwind-energy.example/early-careers";
+function careers(filter: string | null, door = false) {
   const store = open(":memory:");
-  setCompanySource(store, "Northwind", { startUrl: CAREERS, method: LIST, trail: [] });
+  setCompanySource(store, "Northwind", { startUrl: CAREERS, method: LIST, trail: [], ...(door && { doors: [{ program: "graduate", how: "list", url: DOOR, label: "Early careers" }] }) });
   const calls: string[] = [];
   const page = (url: string, where: string) => ({
     ...listRead({ kind: "ok", html: html(`<p>${where}</p>`), finalUrl: url, rung: "plain" } as never),
@@ -102,6 +103,7 @@ function careers(filter: string | null) {
     readReader: async () => ({ kind: "error", message: "no reader" }),
     readList: async (url, _o, _s, keepQuery) => {
       calls.push(`list ${url}${keepQuery ? " keeping its query" : ""}`);
+      // The door lists the filtered list's job, with no place.
       return page(url, url === CAREERS ? "Houston" : "Dammam");
     },
     placeTerms: terms,
@@ -132,6 +134,12 @@ test("a careers page's own place filter is looked for once per set of places, an
   // New places: the filter is looked for again at the next look.
   await look(placeTerms(["Munich"], "Germany"));
   expect(calls.at(-1)).toBe(`find ${CAREERS}`);
+});
+
+test("a job the filtered list and a door both list keeps the filter's place", async () => {
+  const { store, look } = careers(FILTERED, true);
+  await look(placeTerms(["Dammam"], "Saudi Arabia"));
+  expect(store.db.query("SELECT location, door FROM jobs").all()).toEqual([{ location: "Saudi Arabia", door: "graduate" }]);
 });
 
 test("a careers page with no place filter that holds is read whole, and not searched for one again until the places change", async () => {
