@@ -46,7 +46,7 @@ test.skipIf(!present)("the corpus's preferences plan 30 role searches and 135 co
 });
 
 test.skipIf(!present)("a press through the real check sends every search it plans, and the harness counts each request once", async () => {
-  const [r] = await runHarness(["first"], { corpus: CORPUS, latencyS: 0, companies: 1, roles: 1, addRole: "Data Engineer", lookAfterS: 0, gapS: { min: 0, max: 0 } });
+  const [r] = await runHarness(["first"], { corpus: CORPUS, latencyS: 0, companies: 1, roles: 1, addRole: "Data Engineer", lookAfterS: 0, gapS: 0 });
   expect(r!.searches).toEqual(r!.planned);
   expect(r!.requests.role).toBeGreaterThanOrEqual(r!.searches.role);
   expect(r!.requests.company).toBeGreaterThanOrEqual(r!.searches.company);

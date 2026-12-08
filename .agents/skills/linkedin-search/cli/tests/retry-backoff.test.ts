@@ -50,16 +50,6 @@ describe("htmlFetch retry/backoff", () => {
     expect(state.calls).toBe(1);
   });
 
-  test("with no retries (--no-retry) a 429 fails on the first attempt", async () => {
-    const state = stubFetch([
-      () => new Response("", { status: 429 }),
-      () => new Response("<html>ok</html>", { status: 200 }),
-    ]);
-
-    await expect(htmlFetch("https://www.linkedin.com/x", 0)).rejects.toThrow(/429/);
-    expect(state.calls).toBe(1);
-  });
-
   test("told to (--print-sent), it prints the moment each request is sent, before it is answered", async () => {
     const originalWrite = process.stderr.write;
     const printed: string[] = [];
@@ -71,7 +61,7 @@ describe("htmlFetch retry/backoff", () => {
     process.stderr.write = ((chunk: string) => (printed.push(chunk), true)) as typeof process.stderr.write;
     const from = Date.now();
     try {
-      await htmlFetch("https://www.linkedin.com/x", 0, true);
+      await htmlFetch("https://www.linkedin.com/x", true);
     } finally {
       process.stderr.write = originalWrite;
     }

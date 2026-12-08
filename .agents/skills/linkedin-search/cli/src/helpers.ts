@@ -16,11 +16,11 @@ const UA = "Mozilla/5.0 (compatible; linkedin-search-cli/1.0)"
 
 /**
  * Fetch HTML with exponential backoff on 429/5xx. Returns "" on a 404.
- * `maxRetries` 0 (`--no-retry`) fails on the first 429/5xx: for a caller that paces its own requests.
  * `printSent` (`--print-sent`) prints `{"sent": <ms since the epoch>}` on stderr as each request is sent: a caller that
  * spaces requests counts from when one left, not from when it started this process.
  */
-export async function htmlFetch(url: string, maxRetries = 6, printSent = false): Promise<string> {
+export async function htmlFetch(url: string, printSent = false): Promise<string> {
+  const maxRetries = 6
   let delay = 500
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     if (printSent) process.stderr.write(JSON.stringify({ sent: Date.now() }) + "\n")

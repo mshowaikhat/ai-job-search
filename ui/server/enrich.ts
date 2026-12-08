@@ -16,8 +16,8 @@ import type { ClimbOptions, Outcome, Rung } from "./fetch/ladder.ts";
 import { mainContent } from "./fetch/main_content.ts";
 import { closedNotice, notAPosting, pageClosesOn, postingFacts } from "./fetch/posting_page.ts";
 import { readPage } from "./fetch/read.ts";
-import { LINKEDIN, NO_RETRY, PRINT_SENT, isLinkedInPosting, isRefusal, linkedinQueue, type Pace } from "./linkedin.ts";
-import { sentAt } from "./sources.ts";
+import { LINKEDIN, PRINT_SENT, isLinkedInPosting, isRefusal, linkedinQueue, type Pace } from "./linkedin.ts";
+import { sentTimes } from "./sources.ts";
 import type { EmploymentType } from "./choices.ts";
 import type { Preferences } from "./prefs.ts";
 import { agoDay } from "./text.ts";
@@ -192,16 +192,15 @@ export async function fromDetail(stdout: string, now = new Date()): Promise<Text
 export function liveFetcher(root: string, ladder: ClimbOptions, run: Cli = cliRunner(root)): Fetcher {
   const detail = async (skill: string, args: string[], sent: (at: number) => void = () => {}): Promise<TextFetch> => {
     const { code, stdout, stderr } = await run(skill, ["detail", ...args, "--format", "json"]);
-    const at = sentAt(stderr);
-    if (at !== null) sent(at);
+    for (const at of sentTimes(stderr)) sent(at);
     return code === 0 ? await fromDetail(stdout) : cliFailure(stderr, code);
   };
   return async (job, pace) => {
     // A LinkedIn posting is read through linkedin-search whichever source listed it (a company's LinkedIn list does
     // too): the page itself is mostly the site's own chrome, in the language of the visitor's country. It waits its
-    // turn in LinkedIn's queue, and a refusal is not retried.
+    // turn in LinkedIn's queue, and the CLI retries a 429 on its own.
     if (job.source === LINKEDIN || isLinkedInPosting(job.url)) {
-      const read = (sent: (at: number) => void) => detail(LINKEDIN, [job.url, NO_RETRY, PRINT_SENT], sent);
+      const read = (sent: (at: number) => void) => detail(LINKEDIN, [job.url, PRINT_SENT], sent);
       return pace ? pace({ kind: "detail", what: job.url }, read, (o) => o.kind === "blocked") : read(() => {});
     }
     if (job.portalId && ATS_ID.test(job.portalId)) return detail("ats-search", [job.portalId]);

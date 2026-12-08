@@ -21,8 +21,6 @@ export interface SearchOpts {
   page: number
   limit?: number
   format: "json" | "table" | "plain"
-  /** false with --no-retry: a 429/5xx fails at once. */
-  retry?: boolean
   /** true with --print-sent: the moment each request is sent is printed on stderr. */
   printSent?: boolean
 }
@@ -62,7 +60,7 @@ function renderTable(cards: JobCard[]): string {
 
 export async function runSearch(opts: SearchOpts): Promise<number> {
   try {
-    const html = await htmlFetch(buildUrl(opts), opts.retry === false ? 0 : undefined, opts.printSent === true)
+    const html = await htmlFetch(buildUrl(opts), opts.printSent === true)
     let cards = stripInvisible(parseJobCards(html))
     // A page with no cards that asks to sign in is LinkedIn turning the search away, not an empty result.
     const signin = cards.length === 0 && isSignInPage(html)

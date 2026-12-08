@@ -19,7 +19,7 @@ import { findPlaceFilter } from "./fetch/place_filter.ts";
 import { readPage } from "./fetch/read.ts";
 import { sameRuleKey } from "./learn.ts";
 import { checkProposals, type Proposer, type Rule } from "./less.ts";
-import { companySearches, LINKEDIN, linkedinQueue, linkedinSource, readCompanyOnLinkedIn, searchKey, type LeaveOut, type Pace } from "./linkedin.ts";
+import { companySearches, LINKEDIN, linkedinQueue, linkedinSource, readCompanyOnLinkedIn, searchKey, type LeaveOut, type Pace, type Streak } from "./linkedin.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import { step, type Source, type Window } from "./refresh.ts";
 import { kept, searchRoles, studentOf, titleGate } from "./relevance.ts";
@@ -88,8 +88,8 @@ export const COMPANY_CAP_MS = 60_000;
 //
 // `io` replaces the reads that run a program of their own (a job system's board through ats-search, a company's jobs on
 // LinkedIn), for the press's replay (scripts/measure_check.ts); everything else reads through `runner`. `gap` replaces
-// the time between LinkedIn's request starts, for a replay that counts requests and need not wait them out.
-export type CheckIo = Partial<Pick<CompanyDeps, "readReader" | "readLinkedIn"> & { gap: { min: number; max: number } }>;
+// the time between LinkedIn's requests, in ms, for a replay that counts requests and need not wait them out.
+export type CheckIo = Partial<Pick<CompanyDeps, "readReader" | "readLinkedIn"> & { gap: number }>;
 // `leaveOut` names the LinkedIn searches this check does not send (ranSince). A company whose every LinkedIn search is
 // left out is read on its careers page alone, or, with none, not read: its source says it makes no search.
 export function refreshSources(
@@ -102,7 +102,9 @@ export function refreshSources(
   const linkedinCli = join(ws.repo, ".agents", "skills", LINKEDIN, "cli", "src", "cli.ts");
   const fallback = linkedinFor(prefs.linkedin) && (io.readLinkedIn !== undefined || existsSync(linkedinCli));
   // One queue for every LinkedIn request: the role searches, every company's, and those of any other check or process.
-  const pace = linkedinQueue(store, io.gap && { gap: io.gap });
+  const pace = linkedinQueue(store, io.gap === undefined ? {} : { gap: io.gap });
+  // The check's failed searches in a row, role and company searches alike: enough of them stop LinkedIn for the check.
+  const streak: Streak = { failed: 0 };
   // The Settings switch covers every page; without it, the company's own allowance does.
   const allowance = (company: RobotsOverride | null) => ladder.robotsOverride ?? company ?? undefined;
   // How many of a company's LinkedIn searches this check leaves out, of how many it would make.
@@ -133,7 +135,7 @@ export function refreshSources(
     ...(fallback && linkedin && {
       readLinkedIn: io.readLinkedIn ?? ((name: string, window: Window) => {
         const company = followed.find((c) => c.name === name)!;
-        return readCompanyOnLinkedIn(linkedinCli, ws.repo, timeoutS, { settings: prefs.linkedin, company, followed, pace, leaveOut }, window);
+        return readCompanyOnLinkedIn(linkedinCli, ws.repo, timeoutS, { settings: prefs.linkedin, company, followed, pace, streak, leaveOut }, window);
       }),
     }),
   });
@@ -151,14 +153,14 @@ export function refreshSources(
         ...(none && c.careersUrl === null && { searches: 0 }),
       };
     }),
-    ...discoverSources(ws.repo, { linkedin: prefs.linkedin, roles: searchRoles(prefs), followed, gate, timeoutS, pace, leaveOut })
+    ...discoverSources(ws.repo, { linkedin: prefs.linkedin, roles: searchRoles(prefs), followed, gate, timeoutS, pace, streak, leaveOut })
       .filter((s) => !(followed.length && s.name === "ats-search")),
   ];
 }
 
 // Find new jobs leaves out a LinkedIn search that ran within the last hour and has not changed since (owner, 2026-12-08):
 // a search is known by its kind, keywords and place (linkedin.ts searchKey), so a changed one is new and is sent, and so
-// is one LinkedIn refused, which keeps its older time. Look now leaves out nothing.
+// is one that failed or was not sent, which keeps its older time. Look now leaves out nothing.
 export const RECENT_MS = 60 * 60_000;
 
 // The searches whose last run began at or after `since`, decided once for each, as the check is planned.

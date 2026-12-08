@@ -42,7 +42,7 @@ const CHROME = ["Join or sign in", "Sign in", "Email or phone", "Tailor my resum
 test("a LinkedIn posting listed by a company's own source is read through linkedin-search, not as a page", async () => {
   const calls: string[][] = [];
   const out = await liveFetcher("/repo", NO_LADDER, detailRun(calls))(target());
-  expect(calls).toEqual([["linkedin-search", "detail", "https://www.linkedin.com/jobs/view/4400000001", "--no-retry", "--print-sent", "--format", "json"]]);
+  expect(calls).toEqual([["linkedin-search", "detail", "https://www.linkedin.com/jobs/view/4400000001", "--print-sent", "--format", "json"]]);
   if (out.kind !== "ok") throw new Error(`${out.kind}: ${out.error}`);
   expect(out.via).toBe("detail");
   // The job's own facts, then the description; nothing of the page around it.

@@ -58,7 +58,7 @@ function sent(): Record<string, string> {
   }));
 }
 
-const roles = (s: Store, names: string[]): Source => linkedinSource(cli, dir, 30, { settings: ON, roles: names, followed: [], pace: linkedinQueue(s, { gap: { min: 0, max: 0 }, log: () => {} }) });
+const roles = (s: Store, names: string[]): Source => linkedinSource(cli, dir, 30, { settings: ON, roles: names, followed: [], pace: linkedinQueue(s, { gap: 0, log: () => {} }) });
 const role = (keywords: string): LinkedInSearch => ({ location: ON.locations[0]!, keywords, company: null });
 
 test("a search never run looks back 14 days; one that ran, the time since plus a day, in whole hours, up to 30 days", () => {

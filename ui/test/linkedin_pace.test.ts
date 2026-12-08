@@ -10,7 +10,8 @@ import { checkRecord, linkedinCounts, open, sourceRuns, takeLinkedInTurn, type S
 import { SLOW_ERROR } from "../server/discover/failure.ts";
 import { liveFetcher } from "../server/enrich.ts";
 import type { Runner } from "../server/fetch/ladder.ts";
-import { linkedinQueue, linkedinSource, searchKey, type Request } from "../server/linkedin.ts";
+import type { Company } from "../server/companies.ts";
+import { linkedinQueue, linkedinSource, readCompanyOnLinkedIn, searchKey, type Request, type Streak } from "../server/linkedin.ts";
 import { parsePreferences, type LinkedInSettings, type Preferences } from "../server/prefs.ts";
 import { refreshAll, refreshSource, type Source } from "../server/refresh.ts";
 import { runSearch } from "../server/sources.ts";
@@ -51,7 +52,7 @@ const gapsOf = (starts: number[]) => {
 
 test("two plans in one process, each with its own store on the same file, share one queue", async () => {
   const path = join(dir, "shared.db");
-  const gap = { min: 60, max: 60 };
+  const gap = 60;
   const lines: string[] = [];
   const log = (l: string) => lines.push(l);
   const [a, b] = [linkedinQueue(openAt(path), { gap, log }), linkedinQueue(openAt(path), { gap, log })];
@@ -69,12 +70,12 @@ test("a second process on the same file waits its turn in the same queue, and ev
   const server = resolve(import.meta.dir, "..", "server").replaceAll("\\", "/");
   writeFileSync(child, `import { open } from "${server}/db/index.ts";
 import { linkedinQueue } from "${server}/linkedin.ts";
-const pace = linkedinQueue(open(process.argv[2]), { gap: { min: 150, max: 150 } });
+const pace = linkedinQueue(open(process.argv[2]), { gap: 150 });
 for (let i = 0; i < 3; i++) await pace({ kind: "detail", what: "x" }, async () => {}, () => false);
 `);
   const proc = Bun.spawn([process.execPath, child, path], { stdout: "pipe", stderr: "pipe", windowsHide: true });
   const mine: string[] = [];
-  const pace = linkedinQueue(openAt(path), { gap: { min: 150, max: 150 }, log: (l) => mine.push(l) });
+  const pace = linkedinQueue(openAt(path), { gap: 150, log: (l) => mine.push(l) });
   // This process starts its own requests once the other has sent its first.
   const watch = openAt(path);
   while (!linkedinCounts(watch).some((c) => c.kind === "detail")) await Bun.sleep(10);
@@ -139,7 +140,7 @@ test("a second process waits for the moment the other's request left, even while
   // The other process's request leaves 600 ms after its turn and ends 100 ms later; it prints when it left.
   writeFileSync(child, `import { open } from "${server}/db/index.ts";
 import { linkedinQueue } from "${server}/linkedin.ts";
-const pace = linkedinQueue(open(process.argv[2]), { gap: { min: 200, max: 200 }, log: () => {} });
+const pace = linkedinQueue(open(process.argv[2]), { gap: 200, log: () => {} });
 await pace({ kind: "detail", what: "x" }, async (sent) => {
   await Bun.sleep(600);
   const at = Date.now();
@@ -153,7 +154,7 @@ await pace({ kind: "detail", what: "x" }, async (sent) => {
   // This process asks once the other has taken its turn, before its request has left.
   while (!linkedinCounts(watch).some((c) => c.kind === "detail")) await Bun.sleep(5);
   let mine = 0;
-  await linkedinQueue(openAt(path), { gap: { min: 200, max: 200 }, log: quiet })(ROLE, async () => void (mine = Date.now()), never);
+  await linkedinQueue(openAt(path), { gap: 200, log: quiet })(ROLE, async () => void (mine = Date.now()), never);
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   expect(err).toBe("");
   expect(code).toBe(0);
@@ -202,7 +203,7 @@ test("a posting's text answered with LinkedIn's sign-in page is a refusal, count
 
 test("a posting's text LinkedIn still answered with a 429 after every retry is blocked and counted refused; a real one is not", async () => {
   const store = fileStore();
-  const pace = linkedinQueue(store, { gap: { min: 0, max: 0 }, log: quiet });
+  const pace = linkedinQueue(store, { gap: 0, log: quiet });
   const limited = liveFetcher("/repo", NO_PAGES, async () => ({ code: 1, stdout: "", stderr: JSON.stringify({ error: "Request failed: 429 Too Many Requests", code: "DETAIL_FAILED" }) }));
   expect((await limited(job, pace)).kind).toBe("blocked");
   const text = "Analyse the data the company runs on and report on it every week. ".repeat(20);
@@ -241,12 +242,12 @@ const key = (keywords: string) => searchKey({ location: "Riyadh, Saudi Arabia", 
 
 // Runs one check's role searches through LinkedIn's queue on a clock that moves only when the queue waits, so its gaps
 // take no time. Returns what the check found, the keywords of each search sent, in order, and what the queue counted.
-async function searchRoles(name: string, roles: string[]) {
+async function searchRoles(name: string, roles: string[], streak?: Streak) {
   const { cli, root, asked } = fakeCli(name);
   const store = fileStore();
   let now = 0;
   const pace = linkedinQueue(store, { clock: () => now, sleep: async (ms) => void (now += ms), log: quiet });
-  const result = await linkedinSource(cli, root, 30, { settings: ON, roles, followed: [], pace }).run({ days: 7 });
+  const result = await linkedinSource(cli, root, 30, { settings: ON, roles, followed: [], pace, streak }).run({ days: 7 });
   if (result.kind !== "ok") throw new Error(`the check's LinkedIn failed: ${result.message}`);
   const args = asked();
   return { result, args, sent: args.map((a) => a[a.indexOf("-q") + 1]), counts: linkedinCounts(store) };
@@ -285,6 +286,20 @@ test("a search that succeeds between failures starts the count again", async () 
   expect(sent).toEqual(roles.slice(0, -1));
   expect(result.postings.map((p) => p.title)).toEqual(["Data Analyst", "Data Engineer"]);
   expect(result.warnings!.at(-1)).toMatch(/^"Data Scientist" in Riyadh, Saudi Arabia: not sent/);
+});
+
+test("the count is the check's: role searches and a company's searches add to one count, and a stop holds for both", async () => {
+  const streak: Streak = { failed: 0 };
+  await searchRoles("shared", ["Data Analyst", "Refused A", "Refused B"], streak);
+  const { cli, root, asked } = fakeCli("shared");
+  const read = (name: string) => {
+    const company: Company = { name, aliases: [], careersUrl: null, robotsOverride: null };
+    return readCompanyOnLinkedIn(cli, root, 30, { settings: ON, company, followed: [company], streak }, { days: 7 });
+  };
+  // The third failed search in a row is a company's; the next company's search is not sent.
+  expect(await read("Refused Co")).toMatchObject({ kind: "error", message: expect.stringContaining("429") });
+  expect(await read("Acme")).toMatchObject({ kind: "error", message: expect.stringMatching(/not sent/) });
+  expect(asked().map((a) => a[a.indexOf("-q") + 1])).toEqual(["Data Analyst", "Refused A", "Refused B", "Refused Co"]);
 });
 
 // ---- a company waiting for LinkedIn holds neither its lane nor its minute ----

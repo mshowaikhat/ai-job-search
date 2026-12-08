@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Company } from "./companies.ts";
 import type { JobInput } from "./db/index.ts";
 import { portalKey } from "./dedup.ts";
-import { LINKEDIN, linkedinSource, type Gate, type LeaveOut, type Pace } from "./linkedin.ts";
+import { LINKEDIN, linkedinSource, type Gate, type LeaveOut, type Pace, type Streak } from "./linkedin.ts";
 import { EMPLOYMENT_TYPES, type EmploymentType, type LinkedInSettings } from "./prefs.ts";
 import type { Source, SourceResult } from "./refresh.ts";
 
@@ -105,22 +105,22 @@ function cliError(stderr: string, code: number): string {
 
 export const DEFAULT_TIMEOUT_S = 120;
 
-// The moment a CLI sent its request (ms since the epoch), from the `{"sent": <ms>}` lines a CLI told to (linkedin.ts
-// PRINT_SENT) prints on stderr; the last one, for a CLI that tried again. Null when it printed none.
-export function sentAt(stderr: string): number | null {
-  let at: number | null = null;
+// The moments a CLI sent its request (ms since the epoch), one for each try, from the `{"sent": <ms>}` lines a CLI told to
+// (linkedin.ts PRINT_SENT) prints on stderr. Empty when it printed none.
+export function sentTimes(stderr: string): number[] {
+  const times: number[] = [];
   for (const line of stderr.split("\n")) {
     try {
       const parsed: unknown = JSON.parse(line);
-      if (isObject(parsed) && typeof parsed.sent === "number" && Number.isFinite(parsed.sent)) at = parsed.sent;
+      if (isObject(parsed) && typeof parsed.sent === "number" && Number.isFinite(parsed.sent)) times.push(parsed.sent);
     } catch {}
   }
-  return at;
+  return times;
 }
 
 // Runs `<cli> search <args> --format json` from `root`, where the CLI finds
-// profile/. A CLI still running after `timeoutS` seconds is killed. `sent` hears when the CLI sent its request, if it
-// says (sentAt).
+// profile/. A CLI still running after `timeoutS` seconds is killed. `sent` hears each time the CLI says it sent its
+// request (sentTimes).
 export async function runSearch(name: string, cli: string, args: string[], root: string, timeoutS: number, sent: (at: number) => void = () => {}): Promise<SourceResult> {
   const proc = Bun.spawn([process.execPath, "run", cli, "search", ...args, "--format", "json"], {
     cwd: root,
@@ -135,8 +135,7 @@ export async function runSearch(name: string, cli: string, args: string[], root:
   }, timeoutS * 1000);
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   clearTimeout(timer);
-  const at = sentAt(stderr);
-  if (at !== null) sent(at);
+  for (const at of sentTimes(stderr)) sent(at);
   if (timedOut) return { kind: "error", message: `timed out after ${timeoutS}s` };
   return code === 0 ? parseSearchOutput(name, stdout) : { kind: "error", message: cliError(stderr, code) };
 }
@@ -158,6 +157,8 @@ export interface SourceOptions {
   timeoutS?: number;
   // LinkedIn's queue (linkedin.ts linkedinQueue).
   pace?: Pace;
+  // The check's failed LinkedIn searches in a row (linkedin.ts Streak).
+  streak?: Streak;
   // The LinkedIn searches this check leaves out (run.ts ranSince).
   leaveOut?: LeaveOut;
 }
@@ -166,7 +167,7 @@ export interface SourceOptions {
 // after its skill, in name order. linkedin-search is left out unless enabled.
 export function discoverSources(
   root: string,
-  { linkedin, roles = [], followed, gate, timeoutS = DEFAULT_TIMEOUT_S, pace, leaveOut }: SourceOptions,
+  { linkedin, roles = [], followed, gate, timeoutS = DEFAULT_TIMEOUT_S, pace, streak, leaveOut }: SourceOptions,
 ): Source[] {
   const skills = join(root, ".agents", "skills");
   if (!existsSync(skills)) return [];
@@ -178,7 +179,7 @@ export function discoverSources(
     .map((name) => {
       const cli = join(skills, name, "cli", "src", "cli.ts");
       return name === LINKEDIN
-        ? linkedinSource(cli, root, timeoutS, { settings: linkedin, roles, followed, gate, pace, leaveOut })
+        ? linkedinSource(cli, root, timeoutS, { settings: linkedin, roles, followed, gate, pace, streak, leaveOut })
         : portalSource(name, cli, root, timeoutS);
     });
 }
