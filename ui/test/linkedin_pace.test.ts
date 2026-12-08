@@ -123,6 +123,66 @@ test("each start is written to the log", async () => {
   expect(lines).toEqual([`1970-01-01T00:00:00.000Z linkedin: company "Acme" in Riyadh, page 1`]);
 });
 
+// ---- the gap holds between the moments requests leave, not their turns ----
+
+// A request leaves some time after its turn (the CLI is a process to start, slower some times than others). Each
+// `delays` entry is that time for one request, which then takes `rest` ms more to end. Returns when each left.
+async function leaving(delays: number[], { says, rest = 400 }: { says: boolean; rest?: number }): Promise<number[]> {
+  let now = 0;
+  const left: number[] = [];
+  const pace = linkedinQueue(open(":memory:"), { gap: { min: 3_000, max: 3_000 }, clock: () => now, sleep: async (ms) => void (now += ms), log: quiet });
+  for (const delay of delays) {
+    await pace(ROLE, async (sent?: (at: number) => void) => {
+      now += delay;
+      left.push(now);
+      if (says) sent?.(now);
+      now += rest;
+    }, never);
+  }
+  return left;
+}
+
+test("the gap holds between the moments requests leave, however long each took to get going", async () => {
+  const left = await leaving([600, 50, 900, 10], { says: true });
+  for (const g of gapsOf(left)) expect(g).toBeGreaterThanOrEqual(3_000);
+  // It waits no more than the delay it does not know: 3 s from when the last one left, plus this one's own start.
+  expect(gapsOf(left)).toEqual([3_050, 3_900, 3_010]);
+});
+
+test("a request that does not say when it left is taken to have left at its end", async () => {
+  const left = await leaving([600, 50, 900, 10], { says: false });
+  for (const g of gapsOf(left)) expect(g).toBeGreaterThanOrEqual(3_000);
+});
+
+test("a second process waits for the moment the other's request left, even while that request is still starting", async () => {
+  const path = join(dir, "late-start.db");
+  open(path).db.close();
+  const child = join(dir, "late-child.ts");
+  const server = resolve(import.meta.dir, "..", "server").replaceAll("\\", "/");
+  // The other process's request leaves 600 ms after its turn and ends 100 ms later; it prints when it left.
+  writeFileSync(child, `import { open } from "${server}/db/index.ts";
+import { linkedinQueue } from "${server}/linkedin.ts";
+const pace = linkedinQueue(open(process.argv[2]), { gap: { min: 200, max: 200 }, log: () => {} });
+await pace({ kind: "detail", what: "x" }, async (sent) => {
+  await Bun.sleep(600);
+  const at = Date.now();
+  sent?.(at);
+  console.log(at);
+  await Bun.sleep(100);
+}, () => false);
+`);
+  const proc = Bun.spawn([process.execPath, child, path], { stdout: "pipe", stderr: "pipe", windowsHide: true });
+  const watch = openAt(path);
+  // This process asks once the other has taken its turn, before its request has left.
+  while (!linkedinCounts(watch).some((c) => c.kind === "detail")) await Bun.sleep(5);
+  let mine = 0;
+  await linkedinQueue(openAt(path), { gap: { min: 200, max: 200 }, log: quiet })(ROLE, async () => void (mine = Date.now()), never);
+  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  expect(err).toBe("");
+  expect(code).toBe(0);
+  expect(mine - Number(out.trim())).toBeGreaterThanOrEqual(200);
+}, 30_000);
+
 // ---- refusals: counted, never retried ----
 
 const NO_PAGES = {
