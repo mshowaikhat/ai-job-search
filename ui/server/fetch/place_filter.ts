@@ -19,18 +19,19 @@ const placeKey = (name: string | undefined): name is string => !!name && PLACE_K
 
 // Addresses of the list filtered to one place, broadest place first. `terms` as text.ts placeTerms gives them: the
 // person's places in every spelling, the country last. A free-text field takes any text, so it says nothing of the place:
-// it gets the broadest place only.
-export function placeFilters(html: string, pageUrl: string, terms: readonly string[]): string[] {
+// it gets the broadest place only. `place` is the place each address asks for, as the person's places spell it.
+export type PlaceAddress = { url: string; place: string };
+export function placeFilters(html: string, pageUrl: string, terms: readonly string[]): PlaceAddress[] {
   if (terms.length === 0) return [];
   const order = [...terms].reverse();
-  const found: { rank: number; href: string }[] = [];
+  const found: { rank: number; url: string }[] = [];
   const add = (href: string, key: string, value: string, rank: number) => {
     try {
       const u = new URL(href.replace(/&amp;/g, "&"), pageUrl);
       if (u.host !== new URL(pageUrl).host) return;
       u.hash = "";
       u.searchParams.set(key, value);
-      found.push({ rank, href: u.href });
+      found.push({ rank, url: u.href });
     } catch {
       // Not an address.
     }
@@ -65,7 +66,7 @@ export function placeFilters(html: string, pageUrl: string, terms: readonly stri
     for (const [, key] of state!.matchAll(/"([A-Za-z_]+)"\s*:\s*""/g)) if (placeKey(key)) add(pageUrl, key, order[0]!, 0);
   }
   found.sort((a, b) => a.rank - b.rank);
-  return [...new Set(found.map((f) => f.href))];
+  return [...new Map(found.map((f) => [f.url, { url: f.url, place: order[f.rank]! }])).values()];
 }
 
 // Whether a place a job's page states names one of the places, as a whole word or phrase.
@@ -87,13 +88,13 @@ export type PlaceFilterIo = {
 export const PLACE_FILTER_TRIES = 3;
 
 // The list's own filter for the places, with the filtered list it read; null when the page offers none that holds.
-export async function findPlaceFilter(listUrl: string, terms: readonly string[], io: PlaceFilterIo): Promise<{ url: string; list: ListRead } | null> {
+export async function findPlaceFilter(listUrl: string, terms: readonly string[], io: PlaceFilterIo): Promise<(PlaceAddress & { list: ListRead }) | null> {
   if (terms.length === 0) return null;
   const first = await io.page(listUrl);
   if (first.outcome.kind !== "ok") return null;
   const whole = claimedTotal(first.outcome.html);
   if (whole === null) return null;
-  for (const url of placeFilters(first.outcome.html, first.outcome.finalUrl, terms).slice(0, PLACE_FILTER_TRIES)) {
+  for (const { url, place: asked } of placeFilters(first.outcome.html, first.outcome.finalUrl, terms).slice(0, PLACE_FILTER_TRIES)) {
     const list = await io.list(url);
     const claimed = list.how.claimed ?? null;
     if (list.outcome.kind !== "ok" || claimed === null || claimed <= 0 || claimed >= whole || list.anchors.length === 0) continue;
@@ -106,7 +107,7 @@ export async function findPlaceFilter(listUrl: string, terms: readonly string[],
         break;
       }
     }
-    if (holds) return { url, list };
+    if (holds) return { url, place: asked, list };
   }
   return null;
 }

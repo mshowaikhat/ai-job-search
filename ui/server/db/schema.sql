@@ -231,7 +231,8 @@ CREATE TABLE IF NOT EXISTS company_sources (
   -- The AI's yes or no for each door the rules left open, by the door's url (discover/judge.ts), asked once at follow time.
   door_verdicts TEXT CHECK (door_verdicts IS NULL OR json_valid(door_verdicts)),
   -- The list's own place filter for the person's places (fetch/place_filter.ts): {"for": the places it was looked for,
-  -- "url": the filtered list, null when the page offers none that holds}. Looked for again when the places change.
+  -- "found": {"url", "place"} of the filtered list, null when the page offers none that holds}. Looked for again when
+  -- the places change.
   place_filter TEXT CHECK (place_filter IS NULL OR json_valid(place_filter)),
   CHECK ((kind = 'reader') = (board IS NOT NULL AND vendor IS NOT NULL)),
   CHECK ((kind = 'none') = (url IS NULL))

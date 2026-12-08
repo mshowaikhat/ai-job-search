@@ -1530,8 +1530,9 @@ export type StoredDoor = Door & { doneAt: string | null };
 // `doorVerdicts`: the AI's yes or no for each door the rules left open, asked once when the company was followed or its link
 // changed (discover/judge.ts); every later discovery reads them.
 // `placeFilter`: the list's own filter for the person's places (fetch/place_filter.ts), looked for once per set of
-// places (`for`); `url` null when the page offers none that holds. Left out when it has not been looked for.
-export type PlaceFilter = { for: string; url: string | null };
+// places (`for`): the filtered list and the place it asks for, or null when the page offers none that holds. Left out
+// when it has not been looked for.
+export type PlaceFilter = { for: string; found: { url: string; place: string } | null };
 export type CompanySource = {
   startUrl: string; method: Method; foundAt: string; trail: TrailStep[]; rung: Rung | null; doors?: StoredDoor[]; doorVerdicts?: DoorVerdicts; placeFilter?: PlaceFilter;
 };

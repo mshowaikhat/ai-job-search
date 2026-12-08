@@ -93,8 +93,10 @@ function careers(filter: string | null) {
   const store = open(":memory:");
   setCompanySource(store, "Northwind", { startUrl: CAREERS, method: LIST, trail: [] });
   const calls: string[] = [];
-  const page = (url: string, where: string) =>
-    listRead({ kind: "ok", html: html(`<a href="/jobs/engineer-1">Engineer</a><p>${where}</p>`), finalUrl: url, rung: "plain" } as never);
+  const page = (url: string, where: string) => ({
+    ...listRead({ kind: "ok", html: html(`<p>${where}</p>`), finalUrl: url, rung: "plain" } as never),
+    anchors: [{ url: `${CAREERS}/engineer-${where}`, title: "Engineer" }],
+  });
   const deps = (terms: string[]): CompanyDeps => ({
     discover: async () => ({ method: LIST, trail: [] }),
     readReader: async () => ({ kind: "error", message: "no reader" }),
@@ -105,7 +107,7 @@ function careers(filter: string | null) {
     placeTerms: terms,
     findPlaceFilter: async (url) => {
       calls.push(`find ${url}`);
-      return filter ? { url: filter, list: page(filter, "Dammam") } : null;
+      return filter ? { url: filter, place: "Saudi Arabia", list: page(filter, "Dammam") } : null;
     },
   });
   const look = async (terms: string[]) => {
@@ -122,6 +124,8 @@ test("a careers page's own place filter is looked for once per set of places, an
   expect(first).toMatchObject({ outcome: "ok", how: { places: "asked" } });
   await look(saudi);
   expect(calls).toEqual([`find ${CAREERS}`, `list ${FILTERED} keeping its query`]);
+  // Its list gives no place, so the job takes the place the filter asked for.
+  expect(store.db.query("SELECT location FROM jobs").all()).toEqual([{ location: "Saudi Arabia" }]);
   const [view] = followedViews(store, [{ name: "Northwind", aliases: [], careersUrl: CAREERS, robotsOverride: null }], { inbox: [], linkedinOn: false });
   expect(view!.read).toMatchObject({ via: "plain", places: true });
   expect(placesAsked(store, ["company:Northwind"])).toBe(1);

@@ -29,7 +29,7 @@ export type CompanyDeps = {
   placeTerms?: readonly string[];
   // Looks for a list's own filter for those places (fetch/place_filter.ts) and reads the filtered list with it; null
   // when the list offers none that holds.
-  findPlaceFilter?(url: string, robotsOverride: RobotsOverride | null, start: Rung | null): Promise<{ url: string; list: ListRead } | null>;
+  findPlaceFilter?(url: string, robotsOverride: RobotsOverride | null, start: Rung | null): Promise<{ url: string; place: string; list: ListRead } | null>;
   // The first filter on a list's postings: whether a title is worth opening the job's own page for (the title gate).
   // Left out, no job page is opened.
   worth?(title: string, door?: JobInput["door"]): boolean;
@@ -163,15 +163,18 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
 
   // The list asked for the person's places through its own filter: at the address found for these places, or looked
   // for when the places are new to it (once per set of places, so a change of places reaches it at its next look).
-  // Null when the list is read whole: no places, or no filter that holds.
-  async function readInPlaces(source: CompanySource, url: string, start: Rung | null): Promise<ListRead | null> {
+  // Null when the list is read whole: no places, or no filter that holds. `place` is the place the filter asks for.
+  async function readInPlaces(source: CompanySource, url: string, start: Rung | null): Promise<{ list: ListRead; place: string } | null> {
     const terms = deps.placeTerms ?? [];
     if (terms.length === 0 || !deps.findPlaceFilter) return null;
     const key = terms.join("|");
-    if (source.placeFilter?.for === key) return source.placeFilter.url ? deps.readList(source.placeFilter.url, company.robotsOverride, start, true) : null;
+    if (source.placeFilter?.for === key) {
+      const known = source.placeFilter.found;
+      return known && { list: await deps.readList(known.url, company.robotsOverride, start, true), place: known.place };
+    }
     const found = await deps.findPlaceFilter(url, company.robotsOverride, start);
-    setPlaceFilter(store, company.name, { for: key, url: found?.url ?? null });
-    return found?.list ?? null;
+    setPlaceFilter(store, company.name, { for: key, found: found && { url: found.url, place: found.place } });
+    return found;
   }
 
   // The careers page's own jobs, as a source result.
@@ -191,9 +194,11 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
         const lists = linkedinCompanyLists(method.url, deps.places ?? []) ?? [method.url];
         const results: SourceResult[] = [];
         let found = rung;
+        let asked: string | null = null;
         for (const url of lists) {
           const inPlaces = lists.length === 1 ? await readInPlaces(source, url, found) : null;
-          const listed = inPlaces ?? (await deps.readList(url, company.robotsOverride, found));
+          if (inPlaces) asked = inPlaces.place;
+          const listed = inPlaces?.list ?? (await deps.readList(url, company.robotsOverride, found));
           // The rung that held the list is where the next read starts.
           if (listed.found && listed.found !== found) {
             found = listed.found;
@@ -202,7 +207,10 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
           results.push(listPostings(name, company.name, inPlaces ? { ...listed, how: { ...listed.how, places: "asked" } } : listed));
         }
         const result = joinLists(lists, results);
-        return result.kind === "ok" ? fill(result, found) : result;
+        if (result.kind !== "ok") return result;
+        const filled = await fill(result, found);
+        // A job the filter returned is in the place it asked for, when its own page did not say where.
+        return asked === null || filled.kind !== "ok" ? filled : { ...filled, postings: filled.postings.map((p) => (p.location ? p : { ...p, location: asked })) };
       }
       case "none":
         // No main list, but doors (doors.ts): the ones with jobs are read next, and a form or a mailbox is the person's

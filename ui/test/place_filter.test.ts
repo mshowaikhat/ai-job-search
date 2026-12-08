@@ -30,24 +30,24 @@ const WHOLE = html(`<h2>We found 400 jobs</h2>${STATE}${jobs(1, 10, "Houston")}`
 
 test("a Saudi profile: the country filter first, then the query field, then each city the page lists", () => {
   expect(placeFilters(WHOLE, LIST, SAUDI)).toEqual([
-    at(LIST, ["filter[country][0]", "Saudi Arabia"]),
-    at(LIST, ["locationName", "Saudi Arabia"]),
-    at(LIST, ["filter[city][0]", "Dammam"]),
+    { url: at(LIST, ["filter[country][0]", "Saudi Arabia"]), place: "Saudi Arabia" },
+    { url: at(LIST, ["locationName", "Saudi Arabia"]), place: "Saudi Arabia" },
+    { url: at(LIST, ["filter[city][0]", "Dammam"]), place: "Dammam" },
   ]);
 });
 
 test("a German profile: the same page asked for Germany and Munich", () => {
   expect(placeFilters(WHOLE, LIST, GERMAN)).toEqual([
-    at(LIST, ["filter[country][0]", "Germany"]),
-    at(LIST, ["locationName", "Germany"]),
-    at(LIST, ["filter[city][0]", "Munich"]),
+    { url: at(LIST, ["filter[country][0]", "Germany"]), place: "Germany" },
+    { url: at(LIST, ["locationName", "Germany"]), place: "Germany" },
+    { url: at(LIST, ["filter[city][0]", "Munich"]), place: "Munich" },
   ]);
 });
 
 test("a GET form's place select gives its option's value; a POST form, another site's form and no places give nothing", () => {
   const form = (attrs: string) => html(`<form ${attrs}><select name="country"><option value="">Any</option><option value="SA">Saudi Arabia</option><option value="DE">Germany</option></select><input type="text" name="q"></form>`);
-  expect(placeFilters(form(`action="/search"`), LIST, SAUDI)).toEqual([at(`${SITE}/search`, ["country", "SA"])]);
-  expect(placeFilters(form(`action="/search"`), LIST, GERMAN)).toEqual([at(`${SITE}/search`, ["country", "DE"])]);
+  expect(placeFilters(form(`action="/search"`), LIST, SAUDI)).toEqual([{ url: at(`${SITE}/search`, ["country", "SA"]), place: "Saudi Arabia" }]);
+  expect(placeFilters(form(`action="/search"`), LIST, GERMAN)).toEqual([{ url: at(`${SITE}/search`, ["country", "DE"]), place: "Germany" }]);
   expect(placeFilters(form(`action="/search" method="post"`), LIST, SAUDI)).toEqual([]);
   expect(placeFilters(form(`action="https://ads.example/search"`), LIST, SAUDI)).toEqual([]);
   expect(placeFilters(WHOLE, LIST, [])).toEqual([]);
@@ -112,7 +112,7 @@ function io(lists: Record<string, { claimed: number | null; places: string[] }>)
 test("a filter is kept when its list says it holds fewer jobs, more than none, and its first and last jobs are in the places", async () => {
   const site = io({ [FILTERED]: { claimed: 12, places: ["Dammam, Eastern Province, SA", "Houston, TX, US", "Riyadh, Riyadh Province, SA"] } });
   const found = await findPlaceFilter(LIST, SAUDI, site);
-  expect(found?.url).toBe(FILTERED);
+  expect(found).toMatchObject({ url: FILTERED, place: "Saudi Arabia" });
   expect(found?.list.anchors).toHaveLength(3);
   // The list page, the filtered list, its first job and its last: nothing more is read.
   expect(site.asked).toEqual([LIST, FILTERED, `${FILTERED}#0`, `${FILTERED}#2`]);
