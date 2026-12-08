@@ -183,7 +183,7 @@ export function byLetter<T extends { company: Followed }>(rows: readonly T[]): {
 }
 
 // What the search field compares: case, accents and marks, tatweel, the hamza forms of alif, taa marbuta and alif maqsura
-// are not told apart, so "sabic", "SABİC" and a name typed without its hamza all find it.
+// are not told apart, so "example co", "EXAMPLE CÖ" and a name typed without its hamza all find it.
 export const searchKey = (text: string): string =>
   text.normalize("NFKD").replace(/[\p{M}ـ]/gu, "").toLowerCase().replace(/[أإآٱ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/\s+/g, " ").trim();
 
