@@ -97,7 +97,8 @@ export function readNotes(company: Followed): Note[] {
   // A careers page that says it lists no jobs is calm: the row says so.
   if (health.state === "empty") return [{ key: "companies.read.empty" }, ...linkedin];
   if (health.state !== "working") return [];
-  const notes: Note[] = [{ key: "companies.read.counts", n: health.onBoard, vars: { kept: health.openJobs, aside: health.setAside } }];
+  // A held page's jobs wait out of the Inbox: none is for the person yet, and the held line's waiting count says how many.
+  const notes: Note[] = company.page?.state === "held" ? [] : [{ key: "companies.read.counts", n: health.onBoard, vars: { kept: health.openJobs, aside: health.setAside } }];
   const how = read && howNote(read);
   if (how) notes.push(how);
   if (read?.robots) notes.push({ key: read.robots === "company" ? "companies.robots.read.company" : "companies.robots.read.settings" });

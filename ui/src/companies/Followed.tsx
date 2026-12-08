@@ -287,7 +287,7 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
             {count("companies.row.inbox", company.inbox)}
             <Icon name="arrow-right" size={15} />
           </a>
-        ) : state.kind === "ok" ? (
+        ) : state.kind === "ok" && company.page?.state !== "held" ? (
           <span className="co-nothing">{t("companies.row.nothing")}</span>
         ) : state.kind === "new" ? (
           <Button size="sm" onClick={() => handlers.onLook(company)} data-action="look">
