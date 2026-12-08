@@ -53,7 +53,7 @@ import { trackedDetail, trackedList, trackerActions, TrackRefused, type RowRef, 
 import { liveTranslator, translatePosting, type TranslateOutcome, type Translator } from "./translate.ts";
 import { judgeOnce, liveJudge, type DoorJudge } from "./discover/judge.ts";
 import { describeJudging, judgeTitles, liveTitleJudge, type TitleJudge } from "./titles/judge.ts";
-import { checkForUpdate, knownUpdate, liveLookup, updateNotice, type Lookup, type Release, type UpdateCheck, type UpdateNotice } from "./update_notice.ts";
+import { checkForUpdate, knownUpdate, liveLookup, updateNotice, type Lookup, type Release, type Told, type UpdateCheck, type UpdateNotice } from "./update_notice.ts";
 import { watchWorkspace, type Changed } from "./watch.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -1463,7 +1463,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   });
 
   // The looks for a newer version share profile/update_notice.json, so they wait for each other: one look is made, and a
-  // release is told only once.
+  // release is told once for each start of the app.
+  const told: Told = { tag: null };
   let updateQueue: Promise<unknown> = Promise.resolve();
   const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
     const mine = updateQueue.then(work);
@@ -1474,15 +1475,15 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // Check for updates: looks now and compares as the toast does, and changes nothing of the app. The update itself is the
   // person's AI agent's.
   app.post("/update/check", async (c) => {
-    const found = await inTurn(() => checkForUpdate(ws.updateNotice, deps.updates)).catch((): UpdateCheck => ({ state: "unknown", why: "offline" }));
+    const found = await inTurn(() => checkForUpdate(ws.updateNotice, deps.updates, told)).catch((): UpdateCheck => ({ state: "unknown", why: "offline" }));
     return c.json<UpdateCheck>(found);
   });
 
-  // The newer release to tell the person about, once (one look a day at most, a look that fails shows nothing), and the
+  // The newer release to tell the person about, once each start (one look a day at most, a look that fails shows nothing), and the
   // newer release this copy has not installed, for Settings and its dot.
   app.get("/update/notice", async (c) => {
     const answer = await inTurn(async (): Promise<UpdateNotice> => ({
-      notice: await updateNotice(ws.updateNotice, deps.updates),
+      notice: await updateNotice(ws.updateNotice, deps.updates, told),
       known: await knownUpdate(ws.updateNotice, deps.updates),
     })).catch((): UpdateNotice => ({ notice: null, known: null }));
     return c.json<UpdateNotice>(answer);

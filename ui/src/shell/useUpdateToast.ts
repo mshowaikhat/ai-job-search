@@ -40,9 +40,9 @@ export function useKnownUpdate() {
 }
 
 // Once the app has answered, asks the server whether a newer version is out that the person has not been told about,
-// and says so in a notice across the window that stays until it is closed. The server answers with a release only once, so the toast is never shown twice for one
-// version, and says nothing when the check found nothing, could not reach GitHub, or the copy is current. Nothing updates:
-// the AI agent does that.
+// and says so in a notice across the window that stays until it is closed. The server answers with a release once each
+// time the app starts, so the toast comes back on the next start until the update is installed, and says nothing when the
+// check found nothing, could not reach GitHub, or the copy is current. Nothing updates: the AI agent does that.
 export function useUpdateToast(ready: boolean) {
   const { t } = useLang();
   const query = useQuery({ queryKey: UPDATE_NOTICE_KEY, queryFn: getUpdateNotice, enabled: ready });

@@ -92,8 +92,8 @@ test("a copy that follows a fork without the newer release is told the release i
   expect(git(app, "rev-parse", "HEAD")).toBe(before.head);
   expect(refs(app)).toBe(before.refs);
   expect(git(app, "status", "--porcelain")).toBe("");
-  // The look is kept, and Settings has shown the release, so the toast does not say it again while Settings still knows it.
-  expect(JSON.parse(readFileSync(ws.updateNotice, "utf8"))).toMatchObject({ latest: RELEASE, told: RELEASE.tag });
+  // The look is kept, and Settings has shown the release, so the toast does not say it again in this start of the app.
+  expect(JSON.parse(readFileSync(ws.updateNotice, "utf8"))).toMatchObject({ latest: RELEASE });
   expect(await call<UpdateNotice>("/update/notice")).toEqual({ notice: null, known: RELEASE });
 }, 60_000);
 
@@ -111,20 +111,20 @@ test("a newer release stays known until this copy has it", async () => {
 test("with no remote that is the edition, or one that cannot be reached, the release is still newer, without how far", async () => {
   const path = join(tempDir("ksa-notice-"), "update_notice.json");
   const alone = forkedCopy(null).app;
-  expect(await checkForUpdate(path, forkLookup(alone), T0)).toEqual({ state: "newer", release: RELEASE, distance: null, localChanges: false });
+  expect(await checkForUpdate(path, forkLookup(alone), { tag: null }, T0)).toEqual({ state: "newer", release: RELEASE, distance: null, localChanges: false });
   // A fork on GitHub under another name is not the edition.
   git(alone, "remote", "add", "mine", "https://github.com/someone/ai-job-search.git");
   git(alone, "config", "url./no/such/place.insteadOf", "https://github.com/someone/");
-  expect(await checkForUpdate(path, forkLookup(alone), T0)).toMatchObject({ state: "newer", distance: null });
+  expect(await checkForUpdate(path, forkLookup(alone), { tag: null }, T0)).toMatchObject({ state: "newer", distance: null });
   const { app, edition } = forkedCopy();
   rmSync(edition, { recursive: true, force: true });
-  expect(await checkForUpdate(path, forkLookup(app), T0)).toEqual({ state: "newer", release: RELEASE, distance: null, localChanges: false });
+  expect(await checkForUpdate(path, forkLookup(app), { tag: null }, T0)).toEqual({ state: "newer", release: RELEASE, distance: null, localChanges: false });
 }, 60_000);
 
 test("the edition is found under its ssh address too", async () => {
   const { app } = forkedCopy("git@github.com:mshowaikhat/ai-job-search.git");
   const path = join(tempDir("ksa-notice-"), "update_notice.json");
-  expect(await checkForUpdate(path, forkLookup(app), T0)).toMatchObject({ state: "newer", distance: { behind: 2 } });
+  expect(await checkForUpdate(path, forkLookup(app), { tag: null }, T0)).toMatchObject({ state: "newer", distance: { behind: 2 } });
 }, 60_000);
 
 test("a changed tracked file is a local change, and a file marked for git to leave alone is not", async () => {
@@ -132,20 +132,20 @@ test("a changed tracked file is a local change, and a file marked for git to lea
   const path = join(tempDir("ksa-notice-"), "update_notice.json");
   git(app, "update-index", "--skip-worktree", "a.txt");
   writeFileSync(join(app, "a.txt"), "A Made-up Person\n");
-  expect(await checkForUpdate(path, forkLookup(app), T0)).toMatchObject({ state: "newer", localChanges: false });
+  expect(await checkForUpdate(path, forkLookup(app), { tag: null }, T0)).toMatchObject({ state: "newer", localChanges: false });
   git(app, "update-index", "--no-skip-worktree", "a.txt");
-  expect(await checkForUpdate(path, forkLookup(app), T0)).toMatchObject({ state: "newer", localChanges: true });
+  expect(await checkForUpdate(path, forkLookup(app), { tag: null }, T0)).toMatchObject({ state: "newer", localChanges: true });
 }, 60_000);
 
 test("a copy as new as the release is current; no answer from the releases page, or no version here, is a check not made", async () => {
   const { app } = forkedCopy();
   const path = join(tempDir("ksa-notice-"), "update_notice.json");
-  expect(await checkForUpdate(path, forkLookup(app, { tag: "saudi-v1.2.1", title: "same" }), T0)).toEqual({ state: "current" });
+  expect(await checkForUpdate(path, forkLookup(app, { tag: "saudi-v1.2.1", title: "same" }), { tag: null }, T0)).toEqual({ state: "current" });
   rmSync(path);
-  expect(await checkForUpdate(path, forkLookup(app, null), T0)).toEqual({ state: "unknown", why: "offline" });
+  expect(await checkForUpdate(path, forkLookup(app, null), { tag: null }, T0)).toEqual({ state: "unknown", why: "offline" });
   expect(existsSync(path)).toBe(false);
   const bare = tempDir("ksa-nogit-");
-  expect(await checkForUpdate(path, forkLookup(bare), T0)).toEqual({ state: "unknown", why: "no_version" });
+  expect(await checkForUpdate(path, forkLookup(bare), { tag: null }, T0)).toEqual({ state: "unknown", why: "no_version" });
   // A check that throws reads as one that could not reach the releases page.
   const { call } = api({ ...forkLookup(app), latest: async () => Promise.reject(new Error("getaddrinfo ENOTFOUND api.github.com")) });
   expect(await call<UpdateCheck>("/update/check", "POST")).toEqual({ state: "unknown", why: "offline" });

@@ -1,8 +1,9 @@
 // Whether a newer version is out, in one place: the toast that says so, the Updates row in Settings with its "Check for
 // updates", and the dot on Settings all compare the edition's latest release with the newest edition tag this copy
 // contains. The app looks once when it opens, and at most once in 24 hours; "Check for updates" looks whenever it is
-// pressed. What was found and when, and the release the person was already told about, are kept in
-// profile/update_notice.json, which git never sees. It only looks: the update is the person's AI agent's, and nothing here
+// pressed. What was found and when are kept in profile/update_notice.json, which git never sees. The toast says a newer
+// release once each time the app starts, until it is installed: who was told is kept by the running app (Told), not in
+// the file. It only looks: the update is the person's AI agent's, and nothing here
 // changes a file of the app.
 //
 // The branch this copy follows can be the person's own fork, which never gets the edition's releases, so it is never what
@@ -70,12 +71,14 @@ export interface Lookup {
   localChanges(): Promise<boolean>;
 }
 
-// What the file keeps: when the app last looked, what the newest release was then, and the release the person was told about.
+// What the file keeps: when the app last looked, and what the newest release was then.
 interface Kept {
   checkedAt: string;
   latest: Release | null;
-  told: string | null;
 }
+
+// The release this run of the app has told the person about. One per start of the app: a restart tells it again.
+export type Told = { tag: string | null };
 
 function load(path: string): Kept | null {
   let raw: unknown;
@@ -85,11 +88,11 @@ function load(path: string): Kept | null {
     return null;
   }
   if (typeof raw !== "object" || raw === null) return null;
-  const { checkedAt, latest, told } = raw as Record<string, unknown>;
+  const { checkedAt, latest } = raw as Record<string, unknown>;
   if (typeof checkedAt !== "string" || !Number.isFinite(Date.parse(checkedAt))) return null;
   const rel = typeof latest === "object" && latest !== null ? (latest as Record<string, unknown>) : null;
   const release = rel && typeof rel.tag === "string" && versionOf(rel.tag) && typeof rel.title === "string" ? { tag: rel.tag, title: rel.title } : null;
-  return { checkedAt, latest: release, told: typeof told === "string" ? told : null };
+  return { checkedAt, latest: release };
 }
 
 // A file that cannot be written leaves the app as it was: the line shows for this run and the look repeats next time.
@@ -113,19 +116,20 @@ const due = (kept: Kept | null, now: Date) => {
 
 // The newer release to tell the person about, or null. Looks at the releases page only when a day has passed since the
 // last look; a look that fails is counted as a look and keeps what was known before, so a failing network is not asked again
-// and again. A release is answered once: the file then holds it as told, and only a newer release is told after it.
-export async function updateNotice(path: string, lookup: Lookup, now = new Date()): Promise<Release | null> {
+// and again. A release is answered once for each start of the app (`told`), and again after a restart until it is
+// installed.
+export async function updateNotice(path: string, lookup: Lookup, told: Told, now = new Date()): Promise<Release | null> {
   let kept = load(path);
   if (due(kept, now)) {
     const found = await lookup.latest().catch(() => null);
-    kept = { checkedAt: now.toISOString(), latest: found ?? kept?.latest ?? null, told: kept?.told ?? null };
+    kept = { checkedAt: now.toISOString(), latest: found ?? kept?.latest ?? null };
     save(path, kept);
   }
   const latest = kept?.latest ?? null;
-  if (!kept || !latest || kept.told === latest.tag) return null;
+  if (!latest || told.tag === latest.tag) return null;
   // A copy that cannot say which version it is has nothing to compare: it says nothing.
   if (!isNewer(latest, await lookup.current().catch(() => null))) return null;
-  save(path, { ...kept, told: latest.tag });
+  told.tag = latest.tag;
   return latest;
 }
 
@@ -136,13 +140,14 @@ export async function knownUpdate(path: string, lookup: Lookup): Promise<Release
 }
 
 // "Check for updates": a look made now, whenever the last one was, kept as the day's look. A newer release it finds counts
-// as told, since Settings is showing it, so the toast does not say it again.
-export async function checkForUpdate(path: string, lookup: Lookup, now = new Date()): Promise<UpdateCheck> {
+// as told for this start of the app, since Settings is showing it, so the toast does not say it again until a restart.
+export async function checkForUpdate(path: string, lookup: Lookup, told: Told, now = new Date()): Promise<UpdateCheck> {
   const latest = await lookup.latest().catch(() => null);
   if (!latest) return { state: "unknown", why: "offline" };
   const have = await lookup.current().catch(() => null);
   const newer = isNewer(latest, have);
-  save(path, { checkedAt: now.toISOString(), latest, told: newer ? latest.tag : (load(path)?.told ?? null) });
+  save(path, { checkedAt: now.toISOString(), latest });
+  if (newer) told.tag = latest.tag;
   if (have === null || versionOf(have) === null) return { state: "unknown", why: "no_version" };
   if (!newer) return { state: "current" };
   const [distance, localChanges] = await Promise.all([lookup.distance(latest.tag).catch(() => null), lookup.localChanges().catch(() => false)]);
