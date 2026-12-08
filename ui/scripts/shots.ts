@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
 import { FIT_JS, OVERFLOW_JS } from "./overflow.ts";
-import { serveShot, type ShotKind } from "./scenarios.ts";
+import { serveShot, SEVERAL_LOOKS, type ShotKind } from "./scenarios.ts";
 
 const UI = resolve(import.meta.dir, "..");
 const OUT = join(UI, ".shots");
@@ -288,6 +288,8 @@ const SETTINGS_STATES: Record<string, Def> = {
 // The Companies screen (src/companies). A followed company is a row; a follow or a search started before the page
 // opens is a background task the page finds already going, as a person who came back to the screen would.
 const CO = "document.querySelector('.co-row[data-company]')";
+// Every followed company's row is the same height, whatever it says.
+const ONE_HEIGHT = "new Set([...document.querySelectorAll('.co-row[data-company]')].map(r=>r.getBoundingClientRect().height)).size===1";
 const has = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`;
 const task = (body: unknown) => (base: string) => post(base, "/api/tasks", body);
 // The rows rise into place on the first paint; a click aimed at one that is still moving can miss it.
@@ -311,7 +313,42 @@ const COMPANIES: Record<string, Def> = {
   "companies-window": co({ kind: "companiesWindow", ready: `${has("[data-company=\"Example Airlines\"][data-state=problem]")}&&${has("[data-company=\"Example Airlines\"] [data-action=open-settings]")}`, steps: () => [run(`document.querySelector('[data-company="Example Airlines"]').scrollIntoView({block:'center'})`), pause(250)] }),
   "companies-robots": co({ kind: "companiesRobots", ready: `${has(".co-row[data-state=problem]")}&&${has("[data-robots-ask]")}` }),
   // A look that held companies back: one read once a day after failing, two left for a later look.
-  "companies-held": co({ kind: "companiesHeld", ready: `${has("[data-held=failing]")}&&${has("[data-held=later]")}` }),
+  "companies-held": co({ kind: "companiesHeld", ready: has("[data-held=failing]") }),
+  // Names under one letter that each ask for something: a held page, one that did not answer, one from another site. Every
+  // row is one height whatever its second line says: the wait never ends otherwise, and the shot fails.
+  "companies-cluster": co({
+    kind: "companiesCluster",
+    ready: `${has("[data-page=held]")}&&${has("[data-page=unsure]")}&&${ONE_HEIGHT}`,
+    steps: () => [run(`document.querySelector('[data-company="Sample Logistics"]').scrollIntoView({block:'center'})`), pause(250)],
+  }),
+  // Keyboard focus in a row: what sits behind its second line shows under it, and the row keeps its height.
+  "companies-row-focus": co({
+    kind: "companiesCluster",
+    ready: has('[data-company="Sample Logistics"] [data-action=retry]'),
+    steps: () => [
+      waitFor(SETTLED), run(`document.querySelector('[data-company="Sample Logistics"]').scrollIntoView({block:'center'})`), ["focus", '[data-company="Sample Logistics"] [data-action=retry]'], waitFor(`getComputedStyle(${has('[data-company="Sample Logistics"] .co-behind')}).display==='grid'&&${ONE_HEIGHT}`), pause(200)],
+  }),
+  // "N need your attention" pressed: only those rows, with no letters and no rail.
+  "companies-attention": co({
+    kind: "companiesCluster",
+    ready: has("[data-action=attention]"),
+    steps: () => [waitFor(SETTLED), click('[data-action="attention"]'), waitFor(`${has('[data-action="attention"][aria-pressed="true"]')}&&!${has(".co-rail")}&&${ONE_HEIGHT}`), pause(250)],
+  }),
+  // A name typed in the field: the followed companies it finds, and the offer to follow it as a new one.
+  "companies-search": co({ kind: "companies", ready: CO, steps: () => [waitFor(SETTLED), ["fill", ".co-add input", "sample"], waitFor(`!${has(".co-letter")}&&${has("[data-action=follow]")}`), pause(250)] }),
+  // Look now pressed on four companies: one answered, one failed, two still being read, in one look.
+  "companies-looking-several": co({
+    kind: "companiesLookingSeveral",
+    before: async (base, lang) => {
+      for (const company of SEVERAL_LOOKS) await post(base, "/api/refresh", { company, lang });
+    },
+    ready: [
+      has('[data-company="Riyadh Digital Payments"][data-state=looking]'), has('[data-company="Sample Retail Group"][data-state=looking]'),
+      has('[data-company="Example Co"]:not([data-state=looking])'), has('[data-company="Sample Health"]:not([data-state=looking])'), ONE_HEIGHT,
+    ].join("&&"),
+  }),
+  // The pointer on a suggestion: Skip and Follow over the row's end.
+  "companies-suggest-hover": co({ kind: "companies", ready: has(".sug-row"), steps: () => [waitFor(SETTLED), ["hover", ".sug-row"], pause(250)] }),
   "companies-empty-list": co({ kind: "companiesEmpty", ready: has("[data-company=\"Sample Retail Group\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Sample Retail Group"]').scrollIntoView({block:'center'})`), pause(250)] }),
   // The register-interest section: folded (the way it starts), opened, with one task marked done and the done ones shown,
   // and among eight companies.
@@ -398,7 +435,7 @@ const COMPANIES: Record<string, Def> = {
     ready: has("[data-pending=choices]"),
     steps: () => [waitFor(SETTLED), click('[data-pick="Sample Pay"]'), click('[data-pick="Example Lending"]'), pause(200)],
   }),
-  "companies-no-ai": co({ kind: "companiesNoAi", ready: `${CO}&&${has("[data-hint=needs-ai]")}` }),
+  "companies-no-ai": co({ kind: "companiesNoAi", ready: CO, steps: () => [waitFor(SETTLED), ["fill", ".co-add input", DESCRIPTION], waitFor(has("[data-hint=needs-ai]")), pause(250)] }),
   // A name whose careers page only links to LinkedIn: the follow offers LinkedIn.
   "companies-follow-only-linkedin": co({ kind: "companiesOnlyLinkedin", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=failed]") }),
   // Every source line at once: careers page and LinkedIn, careers page only, LinkedIn only, and a LinkedIn that did not answer.

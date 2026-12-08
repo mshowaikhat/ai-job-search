@@ -491,6 +491,8 @@ export const SHOT_KINDS = [
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
   "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesWindow", "companiesEmpty", "companiesInterest", "companiesInterestMany", "companiesInterestDoors", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
   "companiesNotFound", "companiesOnlyLinkedin", "companiesFailed", "companiesLarge", "companiesLinkedinOnly", "companiesLinkedinOff", "companiesHeld",
+  // Names under one letter that each ask for something different, and Look now pressed on several companies at once.
+  "companiesCluster", "companiesLookingSeveral",
   // Careers pages the finder was not sure of (an unsure mark and a held page with jobs waiting), and a refused search.
   "companiesPages", "companiesSearchRefused",
   // Following by a description: the AI reading it, the companies it found to pick from, and no AI chosen yet.
@@ -661,7 +663,17 @@ const HELD: FixtureOptions = {
   history: { ...WATCHING.history, "Riyadh Digital Payments": [7, "error", "error"] },
   held: { "Riyadh Digital Payments": "failing", "مثال للتقنية": "later", "Sample Retail Group": "later" },
 };
+// Names that start with S sit together, each asking for something different: a careers page the finder held back as
+// not sure it is the company's, one that has not answered for two looks, and one whose careers page is on another site.
+const CLUSTER: FixtureOptions = {
+  ...WATCHING,
+  followed: [...NORMAL, company("Sample Logistics", "careers.sample-logistics.example"), company("Sample Pharma", "jobs.example-pharma.example"), company("Sample Steel", "steel-jobs.example")],
+  history: { ...WATCHING.history, "Sample Logistics": [3, "error", "error"], "Sample Pharma": [6], "Sample Steel": [2] },
+  pages: { "Sample Pharma": { state: "held", waiting: 2 }, "Sample Steel": { state: "unsure" } },
+};
 const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
+  companiesCluster: CLUSTER,
+  companiesLookingSeveral: WATCHING,
   companies: WATCHING,
   // Never searched for suggestions: the panel offers the search.
   companiesNew: { ...WATCHING, suggestedHoursAgo: undefined },
@@ -698,6 +710,19 @@ function companiesLooking(hung: Set<() => void>): Source[] {
   return NORMAL.map((c, i): Source => ({
     name: `company:${c.name}`,
     run: i === 2 ? () => new Promise((resolve) => hung.add(() => resolve({ kind: "ok", postings: [] }))) : async () => ({ kind: "ok", postings: [] }),
+  }));
+}
+
+// Look now pressed on four companies, one after another: Example Co has answered, Sample Health failed, and the other two
+// are still being read (they never answer until the server stops).
+export const SEVERAL_LOOKS = ["Riyadh Digital Payments", "Example Co", "Sample Health", "Sample Retail Group"];
+function companiesLookingSeveral(hung: Set<() => void>): Source[] {
+  return NORMAL.map((c): Source => ({
+    name: `company:${c.name}`,
+    run:
+      c.name === "Example Co" ? async () => ({ kind: "ok", postings: [] })
+      : c.name === "Sample Health" ? async () => ({ kind: "error", message: "timed out after 120s" })
+      : () => new Promise((resolve) => hung.add(() => resolve({ kind: "ok", postings: [] }))),
   }));
 }
 
@@ -816,7 +841,7 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     : kind === "trackerFailed" ? { ...normal, failRoutes: ["/api/tracker"] }
     : kind === "programs" ? { ...normal, inbox: [...PROGRAMS_EXTRA, ...(normal.inbox ?? []), PROGRAMS_SAVED], prefs: { graduatePrograms: true, tamheer: true } }
     : { ...normal, setup: "needed" });
-  const sources = kind === "looking" ? () => lookingSources(hung) : kind === "companiesLooking" ? () => companiesLooking(hung) : kind === "found" || kind === "readAgain" ? () => FOUND : undefined;
+  const sources = kind === "looking" ? () => lookingSources(hung) : kind === "companiesLooking" ? () => companiesLooking(hung) : kind === "companiesLookingSeveral" ? () => companiesLookingSeveral(hung) : kind === "found" || kind === "readAgain" ? () => FOUND : undefined;
   const server = serveFixture({ ...options, lang, dist }, sources);
   return {
     base: server.base,
