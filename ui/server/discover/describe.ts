@@ -44,7 +44,7 @@ export type Described =
   | { kind: "refused"; why: string; spent: Spent }
   | { kind: "unread"; why: string; spent: Spent };
 
-export const MAX_SEARCHES = 2;
+const MAX_SEARCHES = 2;
 export const MAX_FETCHES = 4;
 export const MAX_FITS = 20;
 // How much page text the AI reads in all, shared out between the pages read.
@@ -60,7 +60,7 @@ export const READING_SCHEMA = {
   },
 } as const;
 
-export const PAGES_SCHEMA = {
+const PAGES_SCHEMA = {
   type: "object",
   additionalProperties: false,
   required: ["companies"],
@@ -80,7 +80,7 @@ export const PAGES_SCHEMA = {
 
 const text = (v: unknown) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "");
 
-export type Reading = { kind: "one" } | { kind: "many"; searches: string[] };
+type Reading = { kind: "one" } | { kind: "many"; searches: string[] };
 
 // The first answer as a Reading. A description with no usable search is unreadable; a search is plain words, never an
 // address.
@@ -93,12 +93,12 @@ export function readingOf(answer: unknown): Reading {
   return { kind, searches: qs.slice(0, MAX_SEARCHES) };
 }
 
-// A reason that takes its own company back: the "placeholder alias" row of the owner's run, a name that is not a
+// A reason that takes its own company back: a row whose reason calls it a placeholder alias, a name that is not a
 // company, one the AI says does not fit or is not where the text asks.
 const NEGATES_EN =
   /\b(?:placeholder|alias|not (?:a|an) (?:real |actual |separate |single )?(?:company|employer|business|firm)|(?:does|do|did) not (?:fit|match|qualify)|doesn'?t (?:fit|match|qualify)|not (?:based|located|present|operating|active) in|not (?:listed|named|mentioned|shown) on|unclear|uncertain|unverified|not sure|fictional|hypothetical|defunct|no longer (?:exists|operat\w*|active)|duplicate of)\b/i;
 const NEGATES_AR = /ليست? شركة|لا (?:تنطبق|ينطبق|يطابق|تطابق)|غير (?:مؤكد|واضح|حقيقي)|اسم بديل|مكرر/;
-export const negates = (reason: string) => NEGATES_EN.test(reason) || NEGATES_AR.test(reason);
+const negates = (reason: string) => NEGATES_EN.test(reason) || NEGATES_AR.test(reason);
 
 // The second answer, checked by the script: a company is kept only when its page is one of those read, its name is
 // written in that page's text, its own reason does not take it back, and it is not followed already. The first of
