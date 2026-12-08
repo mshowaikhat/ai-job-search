@@ -101,6 +101,7 @@ Key flags:
 - `--limit <n>` / `-n <n>` — cap results emitted.
 - `--format json|table|plain` — default `json`.
 - `--companies <file>` / `--company <careers_url>` (repeatable) — see Setup.
+- `--place <text>` (repeatable) — a place to ask the board itself for, the country among them. A reader that can filter (Workday) lists only the postings the board gives for those places; the others read the whole board. `meta.companies` then says `places: "asked"` or `"whole"` per company. Without it every reader behaves as before.
 
 ### Fetch one posting's full text
 
@@ -218,6 +219,13 @@ failed to load.
   then reads the job's own endpoint, so it costs two requests, and more when the id search misses.
   This reader's tests run on hand-made responses in Workday's public shape, not on a live capture
   (see `url-reference.md`): read one real portal and check the count before relying on it.
+  With `--place`, every value of the portal's place facets (location, country, city, state and the like, whatever the
+  tenant labels them) that names one of the places is asked on its own, never two at once (two values together can
+  answer nothing where each alone answers its jobs), and the answers are joined. A value adds up when its answer has
+  the count its facet states, or, when it answers fewer, when the joined postings name it that often; when any value
+  does not add up, the portal is read whole instead. A posting whose own place names none of the places ("2 Locations")
+  takes the value it came back from as its place. A portal with no place facet, or one so small that asking each value
+  costs more requests than reading it whole, is read whole.
 - SmartRecruiters company identifiers are case-insensitive. An identifier that does not
   exist answers with an empty board, not a 404, so a typo shows as `ok` with `count: 0`.
   HungerStation has no SmartRecruiters company of its own: its Saudi postings are on

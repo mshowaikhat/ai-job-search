@@ -14,6 +14,8 @@ export interface SearchOpts {
   companies: FollowedCompany[]
   /** Keep each posting's description in JSON output, for readers whose list already carries it. */
   withDescription?: boolean
+  /** The user's places, the country among them: a reader that can filter asks the board for these only. */
+  places?: string[]
 }
 
 type Status = "ok" | "no_reader" | "board_not_found" | "fetch_error"
@@ -25,6 +27,8 @@ interface CompanyReport {
   board?: string
   count?: number
   error?: string
+  /** With --place: `asked` when the board itself was asked for the places, `whole` when it was read whole. */
+  places?: "asked" | "whole"
 }
 
 /** The search output contract: a posting without its description. */
@@ -48,30 +52,32 @@ type Result = ReturnType<typeof toResult>
 
 const PARALLEL_BOARDS = 4
 
-async function readCompany(entry: FollowedCompany): Promise<{ report: CompanyReport; postings: Posting[] }> {
+async function readCompany(entry: FollowedCompany, places: readonly string[]): Promise<{ report: CompanyReport; postings: Posting[] }> {
   const company = entry.name ?? entry.careers_url
   const found = detect(entry.careers_url)
   if (!found) return { report: { company, status: "no_reader" }, postings: [] }
   const { reader, board } = found
   const base = { company, vendor: reader.vendor, board }
   try {
-    const postings = await reader.list(board)
-    if (postings === null) return { report: { ...base, status: "board_not_found" }, postings: [] }
+    const read = places.length ? await reader.list(board, places) : await reader.list(board)
+    if (read === null) return { report: { ...base, status: "board_not_found" }, postings: [] }
+    const postings = Array.isArray(read) ? read : read.inPlaces
+    const asked = places.length ? { places: Array.isArray(read) ? ("whole" as const) : ("asked" as const) } : {}
     const named = entry.name ? postings.map((p) => ({ ...p, company: entry.name })) : postings
-    return { report: { ...base, status: "ok", count: postings.length }, postings: named }
+    return { report: { ...base, status: "ok", count: postings.length, ...asked }, postings: named }
   } catch (e) {
     return { report: { ...base, status: "fetch_error", error: e instanceof Error ? e.message : String(e) }, postings: [] }
   }
 }
 
 /** Read every board, a few at a time, keeping the companies' order in the report. */
-async function readAll(companies: FollowedCompany[]) {
+async function readAll(companies: FollowedCompany[], places: readonly string[]) {
   const out: Awaited<ReturnType<typeof readCompany>>[] = new Array(companies.length)
   let next = 0
   const worker = async () => {
     while (next < companies.length) {
       const i = next++
-      out[i] = await readCompany(companies[i])
+      out[i] = await readCompany(companies[i], places)
     }
   }
   await Promise.all(Array.from({ length: Math.min(PARALLEL_BOARDS, companies.length) }, worker))
@@ -122,7 +128,7 @@ function renderTable(results: Result[], problems: CompanyReport[]): string {
 }
 
 export async function runSearch(opts: SearchOpts): Promise<number> {
-  const read = await readAll(opts.companies)
+  const read = await readAll(opts.companies, opts.places ?? [])
   const companies = stripInvisible(read.map((r) => r.report))
   if (companies.some((c) => c.status === "fetch_error") && !companies.some((c) => c.status === "ok")) {
     const failures = companies.filter((c) => c.status === "fetch_error").map((c) => `${c.company}: ${c.error}`)
