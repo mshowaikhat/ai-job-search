@@ -104,9 +104,10 @@ export function digestHtml(html: string, finalUrl: string): Omit<Digest, "url" |
   };
 }
 
+// Web addresses and mailto links alike: a careers page whose contact address is on the company's domain names it.
 function outDomains(html: string): string[] {
   const out = new Set<string>();
-  for (const m of html.replace(/\\\//g, "/").matchAll(/https?:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)/gi)) {
+  for (const m of html.replace(/\\\//g, "/").matchAll(/(?:https?:\/\/|\bmailto:[a-z0-9._%+-]+@)([a-z0-9-]+(?:\.[a-z0-9-]+)+)/gi)) {
     out.add(regDomain(m[1]!));
     if (out.size >= 300) break;
   }

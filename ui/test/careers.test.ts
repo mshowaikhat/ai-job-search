@@ -121,6 +121,36 @@ describe("the check (rules 1 to 6)", () => {
     expect(s.ctx.ev.homes.map((h) => h.host)).toEqual(["www.falconledger.sa"]);
   });
 
+  test("a site that refuses tools ties by its initials in the user's country domain; a board's scheme-less link back to it ties the board (rules 2 and 4)", async () => {
+    const name = "Falcon Ledger Bank";
+    const board = "https://job-boards.greenhouse.io/flbcareers";
+    const pages = (home: string): Record<string, Page> => ({
+      [home]: { html: "", status: "robots disallowed" },
+      [board]: { html: page("Careers", `<a href="//${new URL(home).host}/en/">Home</a>`), reader: { vendor: "greenhouse", board: "flbcareers", count: 6 } },
+    });
+    const found = (home: string): Record<string, SearchOut> => ({ [name]: { kind: "results", urls: [{ url: home, title: "FLB | Personal and business banking" }] } });
+    const local = fakeWeb(pages("https://flb.sa/"), found("https://flb.sa/"));
+    expect(await judgePage(session(name, COUNTRY, local.web), board, { cap: false, from: "test" })).toMatchObject({ outcome: "confirmed", tie: "board links back to the company site" });
+    // The same initials on a domain outside the user's country are not the company's site: the board stays held.
+    const abroad = fakeWeb(pages("https://flb.com/"), found("https://flb.com/"));
+    expect(await judgePage(session(name, COUNTRY, abroad.web), board, { cap: false, from: "test" })).toMatchObject({ outcome: "held", tie: null });
+  });
+
+  test("a domain of the name's first words run together is the company's; a careers page whose contact address is on it ties (rules 2 and 4)", async () => {
+    const name = "Falcon Ledger Cooperative Insurance";
+    const home = "https://www.falconledger.com/en/home";
+    const answer = "https://www.flci.example/en/careers";
+    const careers = (contact: string) => ({
+      [home]: { html: "", status: "robots disallowed" },
+      [answer]: { html: page("Careers", contact), rendered: page("Careers", `<p>There are no open positions at the moment.</p>${contact}`) },
+    });
+    const found = { [name]: { kind: "results", urls: [{ url: home, title: "Falcon Ledger Cooperative Insurance Company | Home" }] } } as Record<string, SearchOut>;
+    const mailed = fakeWeb(careers(`<a href="mailto:hr@falconledger.com">Write to us</a>`), found);
+    expect(await judgePage(session(name, COUNTRY, mailed.web), answer, { cap: false, from: "test" })).toMatchObject({ tie: "board links back to the company site" });
+    const silent = fakeWeb(careers("<p>Write to us</p>"), found);
+    expect(await judgePage(session(name, COUNTRY, silent.web), answer, { cap: false, from: "test" })).toMatchObject({ outcome: "held", tie: null });
+  });
+
   test("a reader's zero never confirms a list; the job system's own total does (rule 5)", async () => {
     const zero = fakeWeb(withBoard({ count: 0 }), FOUND);
     const s0 = session(NAME, COUNTRY, zero.web);

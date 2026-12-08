@@ -84,9 +84,13 @@ export const companySite = (url: string) => siteHost(new URL(url).host.toLowerCa
 
 const LEGALISH = /^(?:the|company|co|inc|ltd|llc|plc|corp|corporation|sa|ag|se|gmbh|and|of|for|al)$/;
 const acronym = (name: string) => nameTokens(name).filter((t) => !LEGALISH.test(t)).map((t) => t[0]).join("");
+// A domain carries the name when a label is the whole name run together, one word of it, or its first words run
+// together ("Falcon Ledger Cooperative Insurance" at falconledger.com).
 const carriesName = (host: string, name: string) => {
   const labels = hostLabels(regDomain(host));
-  return labels.includes(nameTokens(name).join("")) || nameTokens(name).filter((t) => t.length >= 3).some((t) => labels.includes(t));
+  const toks = nameTokens(name);
+  const leading = toks.slice(1).map((_, i) => toks.slice(0, i + 2).join(""));
+  return labels.includes(toks.join("")) || leading.some((l) => labels.includes(l)) || toks.filter((t) => t.length >= 3).some((t) => labels.includes(t));
 };
 
 // The sites the script ties to the company, from the evidence and never from memory (rule 2):
@@ -108,6 +112,8 @@ export function homesOf(ev: Evidence, name: string, country: string): Evidence["
     if (namesCompany({ ...d, headings: [...(d.headings ?? []), (d.text ?? "").slice(0, 600)] }, name)) add(host, `page ${d.url} names the company`);
     else if (d.linkedFrom === "name guess" && tlds.some((t) => t !== "com" && regDomain(host).endsWith("." + t))) add(host, `name guess in the user's country domain (${regDomain(host)})`);
   }
+  const ac = acronym(name);
+  const saysInitials = (s: string | undefined) => ac.length >= 3 && new RegExp(`(^|[^a-z0-9])${ac}([^a-z0-9]|$)`).test((s ?? "").toLowerCase());
   for (const s of ev.searches.filter((x) => x.query === name)) {
     const top = s.urls.find((u) => companySite(u.url));
     if (!top) continue;
@@ -115,12 +121,15 @@ export function homesOf(ev: Evidence, name: string, country: string): Evidence["
     if (!d || !/^2/.test(d.status)) {
       const th = new URL(top.url).host.toLowerCase();
       if (carriesName(th, name) && namesCompany({ host: th, title: top.title }, name)) add(th, `top search result for "${s.query}" (unopened) is on a domain carrying the name and titled with it`);
+      // A company known by its initials whose site refuses tools ("Falcon Ledger Bank" at flb.sa): its domain is the
+      // initials, in the user's country, and its title says them. Initials are short and shared abroad, so a domain
+      // outside the user's country never counts this way.
+      else if (hostLabels(regDomain(th))[0] === ac && tlds.some((t) => t !== "com" && regDomain(th).endsWith("." + t)) && saysInitials(top.title)) add(th, `top search result for "${s.query}" (unopened) is the company's initials in the user's country domain, titled with them`);
       continue;
     }
     const host = new URL(d.final ?? d.url).host.toLowerCase();
-    const ac = acronym(name);
-    const hay = [d.title, d.siteName, ...(d.headings ?? []).slice(0, 3)].join(" ").toLowerCase();
-    const byInitials = ac.length >= 3 && (new RegExp(`(^|[^a-z0-9])${ac}([^a-z0-9]|$)`).test(hay) || hostLabels(regDomain(host)).includes(ac));
+    const hay = [d.title, d.siteName, ...(d.headings ?? []).slice(0, 3)].join(" ");
+    const byInitials = saysInitials(hay) || (ac.length >= 3 && hostLabels(regDomain(host)).includes(ac));
     if (namesCompany({ ...d, headings: [...(d.headings ?? []), (d.text ?? "").slice(0, 300)] }, name) || byInitials) add(host, `top search result for "${s.query}" names the company`);
   }
   return out;
@@ -272,7 +281,8 @@ export async function check(ctx: Ctx, url: string | null, caller: Budget, depth 
     if (onHome(d)) tie = "same site";
     else if (ev.digests.some((x) => onHome(x) && linksBoard(x)) || ev.digests.some((x) => onHome(x) && norm(x.url) === norm(d!.linkedFrom))) tie = "company site links to it";
     else if (d.reader?.company && namesCompany({ host: "", title: d.reader.company }, name)) tie = "reader names the company";
-    else if ((d.outDomains ?? []).some((x) => homeSet.has(x) && !isAtsHost(x))) tie = "board links back to the company site";
+    // Back to the company site: an address in its raw HTML, or a link the page writes without a scheme ("//site/").
+    else if ([...(d.outDomains ?? []), ...(d.links ?? []).map(([, h]) => regDomain(new URL(h).host))].some((x) => homeSet.has(x) && !isAtsHost(x))) tie = "board links back to the company site";
     if (!tie && homes.length) {
       // The script opens up to 3 careers pages of the company's site itself and looks for a link or redirect to the
       // board (it 6).
