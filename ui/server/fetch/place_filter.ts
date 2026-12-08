@@ -7,13 +7,12 @@
 //   3. a place key in the page's own query state ("locationName":""): ?<key>=<value>.
 // An address is kept only on evidence that it filters: the list it gives says it holds fewer jobs than the whole list
 // and more than none, and its first job and its last name one of the places on their own pages.
-import { claimedTotal } from "./list.ts";
-import type { ListRead } from "./list.ts";
+import { claimedTotal, type ListRead } from "./list.ts";
 import type { PageRead } from "./read.ts";
 
 const PLACE_KEY = /^(?:locations?|location_?name|country|countries|city|cities|state|province|region|place|where|loc)$/i;
 const fold = (s: string) => s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const attr = (tag: string, name: string) => new RegExp(`\\b${name}\\s*=\\s*["']([^"']*)["']`, "i").exec(tag)?.[1];
 const placeKey = (name: string | undefined): name is string => !!name && PLACE_KEY.test(name.replace(/\W/g, ""));
 
@@ -58,7 +57,7 @@ export function placeFilters(html: string, pageUrl: string, terms: readonly stri
       if (!PLACE_KEY.test(m[1]!)) return;
       const values = html.slice(m.index!, fields[i + 1]?.index ?? m.index! + 50_000);
       order.forEach((t, rank) => {
-        if (new RegExp(`"${escape(t)}"`, "i").test(values)) add(pageUrl, `filter[${m[1]}][0]`, t, rank);
+        if (new RegExp(`"${literal(t)}"`, "i").test(values)) add(pageUrl, `filter[${m[1]}][0]`, t, rank);
       });
     });
   }
