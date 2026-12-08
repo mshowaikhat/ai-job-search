@@ -495,8 +495,9 @@ export const SHOT_KINDS = [
   "companiesCluster", "companiesLookingSeveral",
   // Careers pages the finder was not sure of (an unsure mark and a held page with jobs waiting), and a refused search.
   "companiesPages", "companiesSearchRefused",
-  // Following by a description: the AI reading it, the companies it found to pick from, and no AI chosen yet.
-  "companiesDescribing", "companiesChoices", "companiesNoAi",
+  // Following by a description: looking it up, the companies its pages name to pick from, a search the web turned
+  // away, and no AI chosen yet.
+  "companiesDescribing", "companiesChoices", "companiesDescribeRefused", "companiesNoAi",
   "trackerEmpty", "trackerFailed", "programs",
   // A scoring run that ends once asked to stop; one whose AI program is not signed in; a check that finds three jobs.
   "scoringStops", "scoringSignedOut", "found",
@@ -693,6 +694,7 @@ const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companiesOnlyLinkedin: { ...WATCHING, discoverer: "onlyLinkedin" },
   companiesDescribing: { ...WATCHING, describer: "hang" },
   companiesChoices: { ...WATCHING, describer: "choices" },
+  companiesDescribeRefused: { ...WATCHING, describer: "refused" },
   companiesNoAi: { ...WATCHING, scoring: undefined },
   companiesFailed: { ...WATCHING, failRoutes: ["/api/companies"] },
   companiesLarge: { ...SCENARIO_FIXTURES.large, linkedin: true, suggestedHoursAgo: 26 },
