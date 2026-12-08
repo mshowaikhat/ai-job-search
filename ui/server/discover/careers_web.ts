@@ -2,7 +2,7 @@
 // robots.txt honoured on every request, one request at a time per host, no sign-in and no form submitted. Search runs
 // one query per 8 s on this machine, and a refusal is said as one.
 import { judgePage, visibleText } from "../fetch/detect.ts";
-import { attempt, checkRobots, renderAll, robotsOnce, USER_AGENT, type RobotsVerdict, type Runner } from "../fetch/ladder.ts";
+import { attempt, checkRobots, renderAll, robotsOnce, unconfirmedError, USER_AGENT, type RobotsVerdict, type Runner } from "../fetch/ladder.ts";
 import { countReader, isVendorMarketing, matchPage, matchUrl, type SourceMethod } from "./ats.ts";
 import { digestHtml, type Digest, type ReaderAnswer } from "./careers_digest.ts";
 import type { Hub, SearchOut, Web } from "./careers_check.ts";
@@ -206,7 +206,11 @@ export function liveSources(runner: Runner): SourceWeb {
       const unread = (why: string, fetches: number): Read => ({ kind: "unread", url, why, fetches });
       if (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol)) return unread("not a web address", 0);
       if (/(?:^|\.)linkedin\./i.test(new URL(url).hostname)) return unread("LinkedIn is read only through its own queue", 0);
-      if ((await checkRobots(url, runner)).kind !== "allowed") return unread("robots.txt", 0);
+      // A robots.txt that could not be loaded is neither a yes nor a no: the page is not opened this time, and it is said
+      // as that, not as a refusal. Nothing is kept, so the next description asks again.
+      const robots = await checkRobots(url, runner);
+      if (robots.kind === "disallowed") return unread("robots.txt", 0);
+      if (robots.kind !== "allowed") return unread(unconfirmedError(robots.kind === "unconfirmed" ? robots.reason : robots.message), 0);
       let got: { status: number; finalUrl: string; html: string };
       try {
         const p = await runner.http(url, { headers: { "User-Agent": USER_AGENT, Accept: "text/html,application/xhtml+xml" }, timeoutMs: 20_000 });

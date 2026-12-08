@@ -3,7 +3,7 @@
 // asks again. A real Disallow is still a refusal.
 import { expect, test } from "bun:test";
 import { open, sourceRuns } from "../server/db/index.ts";
-import { liveWeb, searchWeb } from "../server/discover/careers_web.ts";
+import { liveSources, liveWeb, searchWeb } from "../server/discover/careers_web.ts";
 import { blockOf, followedSource, type CompanyDeps } from "../server/discover/company.ts";
 import { failureWhat } from "../server/discover/failure.ts";
 import { readJobPage } from "../server/enrich.ts";
@@ -126,6 +126,16 @@ test("the careers finder's page read says unconfirmed, apart from disallowed, an
   expect(web.fetched).toEqual([]);
   const blocked = fakeWeb({ [LIST]: { plain: SHELL, disallowed: true } });
   expect(await liveWeb(blocked.runner).page(LIST, false)).toMatchObject({ status: "robots disallowed" });
+});
+
+test("a description's page read says unconfirmed, apart from disallowed, opens nothing and keeps nothing", async () => {
+  const web = fakeWeb({ [LIST]: { plain: SHELL, unconfirmed: true } });
+  expect(await liveSources(web.runner).read(LIST, true)).toEqual({
+    kind: "unread", url: LIST, why: unconfirmedError("UNCONFIRMED (HTTP 503) - not opened in this run"), fetches: 0,
+  });
+  expect(web.fetched).toEqual([]);
+  const blocked = fakeWeb({ [LIST]: { plain: SHELL, disallowed: true } });
+  expect(await liveSources(blocked.runner).read(LIST, true)).toMatchObject({ kind: "unread", why: "robots.txt", fetches: 0 });
 });
 
 test("the careers finder's web search is refused with the reason, not as a disallow", async () => {
