@@ -280,9 +280,10 @@ export function Inbox({ status }: { status: Status | null }) {
         ? { id: "unread", label: t("action.markUnread"), icon: "envelope-simple", onSelect: () => setRead(j, false) }
         : { id: "read", label: t("action.markRead"), icon: "check", onSelect: () => setRead(j, true) },
       { id: "fewer", label: t("action.fewer"), icon: "sliders-horizontal", onSelect: () => navigate(`/preferences?job=${encodeURIComponent(j.id)}`) },
+      ...(j.score ? ([{ id: "score-again", label: t("action.scoreAgain"), icon: "arrows-clockwise", onSelect: () => score([j.id]) }] as MenuAction[]) : []),
       ...(j.merged.length ? (["separator", { id: "split", label: t("action.split"), icon: "arrows-split", onSelect: () => void split(j) }] as MenuAction[]) : []),
     ],
-    [bringBack, moveOut, setRead, split, t],
+    [bringBack, moveOut, score, setRead, split, t],
   );
 
   const find = () => startRefresh().catch(failed);

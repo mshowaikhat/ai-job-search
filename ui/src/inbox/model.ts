@@ -103,11 +103,12 @@ export type ScoreState =
   // No score and nothing under way: "Score now" starts one.
   | { kind: "none" };
 
-// `kept` is a job in the Tracker: its posting is read whatever group the Inbox would give it.
+// `kept` is a job in the Tracker: its posting is read whatever group the Inbox would give it. A scored job asked to be
+// scored again shows the run until its new score is in.
 export function scoreState(job: InboxEntry, queue: ScoringQueue | undefined, run: ScoringRun | null | undefined, kept = false): ScoreState {
-  if (job.score) return { kind: "scored", fit: job.score.fit, score: job.score.score };
   const live = run && !run.finished ? run.states[job.id] : undefined;
   if (live === "scoring" || live === "queued") return { kind: live };
+  if (job.score) return { kind: "scored", fit: job.score.fit, score: job.score.score };
   const failed = queue?.failed.find((f) => f.id === job.id);
   if (failed) return { kind: "failed", reason: failed.reason };
   if (live === "failed") return { kind: "failed", reason: "failed" };
@@ -131,6 +132,8 @@ export function asideReason(job: Pick<InboxEntry, "setAside">): { key: MessageKe
       return { key: `aside.veto.${aside.gates[0]!}` };
     case "removed":
       return { key: "aside.removed" };
+    case "years":
+      return { key: "aside.years" };
     case "off_target":
       if (aside.why.code === "left_out" && aside.why.term) return { key: "aside.leftOut", vars: { term: aside.why.term } };
       if (aside.why.code === "stage" && aside.why.term) return { key: "aside.stage", vars: { term: aside.why.term } };
@@ -164,6 +167,8 @@ export function asideLabel(job: InboxEntry): { key: MessageKey; vars?: Vars } | 
       return { key: `aside.row.veto.${aside.gates[0]!}` };
     case "removed":
       return { key: "aside.removed" };
+    case "years":
+      return { key: "aside.row.years" };
     case "off_target":
       if (aside.why.code === "left_out" && aside.why.term) return { key: "aside.row.leftOut", vars: { term: aside.why.term } };
       if (aside.why.code === "stage" && aside.why.term) return { key: "aside.row.stage", vars: { term: aside.why.term } };

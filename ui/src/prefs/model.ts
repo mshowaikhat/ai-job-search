@@ -65,6 +65,8 @@ export function whatWords(what: What, words: Words): string {
       return t("prefs.what.keepTitle", { title: quoted(what.title, lang) });
     case "ruleOff":
       return t("prefs.what.ruleOff", { rule: ruleWords(what.rule.match, words) });
+    case "maxYears":
+      return words.count("prefs.what.maxYears", what.years);
   }
 }
 

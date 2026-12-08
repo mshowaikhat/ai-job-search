@@ -1,4 +1,4 @@
-// The rows of the Preferences screen: lists of the person's own words, fixed choices, and the minimum pay. Every row
+// The rows of the Preferences screen: lists of the person's own words, fixed choices, the most years asked and the minimum pay. Every row
 // shows its change at once, saves it, says what the change did to the jobs listed now, and offers the way back.
 import { useEffect, useId, useState } from "react";
 import type { Apply, Effect, Filters, GroupCounts } from "../lib/api.ts";
@@ -167,6 +167,42 @@ export function PayRow({ changes }: { changes: Changes }) {
           onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
         />
         <span>{t("prefs.pay.unit")}</span>
+      </div>
+    </Row>
+  );
+}
+
+// The most years of experience a job may ask for. Empty is no limit; 0 keeps only jobs that ask for none. Only scored
+// jobs say how many years they ask, so the limit sets aside nothing else.
+export function YearsRow({ changes }: { changes: Changes }) {
+  const { t, lang } = useLang();
+  const id = useId();
+  const [state, run] = useSave();
+  const saved = useSaved(changes);
+  const stored = changes.filters.maxYearsAsked;
+  const text = (n: number | null) => (n === null ? "" : formatNumber(n, lang));
+  const [draft, setDraft] = useState(text(stored));
+  useEffect(() => setDraft(stored === null ? "" : formatNumber(stored, lang)), [stored, lang]);
+  const commit = async () => {
+    const digits = draft.replace(/\D/g, "");
+    const next = digits === "" ? null : Number(digits);
+    setDraft(text(next));
+    if (next !== stored) saved(await run(changes.save({ maxYearsAsked: next })), { maxYearsAsked: stored });
+  };
+  return (
+    <Row label={t("prefs.years.label")} labelFor={id} hint={t("prefs.years.hint")} save={state} data-row="maxYearsAsked">
+      <div className="sheet-line">
+        <input
+          id={id}
+          className="input number wide"
+          inputMode="numeric"
+          value={draft}
+          placeholder={t("prefs.years.none")}
+          onChange={(e) => setDraft(e.target.value.replace(/\D/g, "").slice(0, 2))}
+          onBlur={() => void commit()}
+          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+        />
+        <span>{t("prefs.years.unit")}</span>
       </div>
     </Row>
   );
