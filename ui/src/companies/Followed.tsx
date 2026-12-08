@@ -11,6 +11,7 @@ import { FIND_ICON, Icon } from "../ui/Icon.tsx";
 import { ActionMenu, type MenuAction } from "../ui/Menu.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
+import { pageIn } from "../../server/text.ts";
 import { InterestSection } from "./Interest.tsx";
 import { Picker, type Pick } from "./Picker.tsx";
 import {
@@ -113,8 +114,13 @@ function Find({ text, onText, field, failure, describedBy }: { text: string; onT
   );
 }
 
+// Failures a description ends in that a page the person gives can answer: the search refused, nothing it found fits, or
+// no page could be read.
+const GIVES_PAGE = new Set(["describe_refused", "no_fit", "page_unread"]);
+const RETRIES = new Set(["stopped", "ai_failed", "search_refused", "describe_refused", "page_unread"]);
+
 // A follow that is not a company yet: finding or reading its careers page, or stopped, with why and what to do.
-function Pending({ task, handlers, onUseLink }: { task: FollowTask; handlers: FollowedHandlers; onUseLink: () => void }) {
+function Pending({ task, handlers, onUseLink, onGivePage }: { task: FollowTask; handlers: FollowedHandlers; onUseLink: () => void; onGivePage: (words: string) => void }) {
   const { t, lang } = useLang();
   const subject = task.subject ?? "";
   const link = isLink(task) && /^https?:\/\//i.test(subject);
@@ -131,7 +137,7 @@ function Pending({ task, handlers, onUseLink }: { task: FollowTask; handlers: Fo
         <div className="co-more">
           <Trouble>{t(`companies.failed.${failure}`)}</Trouble>
           <div className="co-fixes">
-            {(failure === "stopped" || failure === "ai_failed" || failure === "search_refused") && (
+            {RETRIES.has(failure) && (
               <Button size="sm" onClick={() => handlers.onRetry(task)} data-action="retry">
                 {t("companies.failed.retry")}
               </Button>
@@ -139,6 +145,18 @@ function Pending({ task, handlers, onUseLink }: { task: FollowTask; handlers: Fo
             {offersLinkedIn(failure) && (
               <Button size="sm" onClick={() => handlers.onFollowLinkedIn(task)} data-action="follow-linkedin">
                 {t("companies.failed.followLinkedin")}
+              </Button>
+            )}
+            {GIVES_PAGE.has(failure) && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  handlers.onDismiss(task);
+                  onGivePage(pageIn(subject)?.words ?? subject);
+                }}
+                data-action="give-page"
+              >
+                {t("companies.failed.givePage")}
               </Button>
             )}
             {(failure === "not_found" || failure === "posting" || failure === "search_refused" || offersLinkedIn(failure)) && (
@@ -464,6 +482,8 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failed | null>(null);
   const [only, setOnly] = useState(false);
+  // "Give a page instead" put the description back in the field: the hint under it asks for the page's link.
+  const [askingPage, setAskingPage] = useState(false);
 
   const relinkFailed = (name: string) => {
     const task = tasks.find((x) => x.key === relinkKey(name));
@@ -500,6 +520,7 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
     try {
       await handlers.onFollow(query);
       setText("");
+      setAskingPage(false);
       field.current?.focus();
     } catch (err) {
       setFailure(err instanceof ApiError && err.code === "bad_files" ? "files" : err instanceof ApiError && err.code === "offline" ? "offline" : "stopped");
@@ -507,8 +528,16 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
       setBusy(false);
     }
   };
+  const page = pageIn(typed);
   const hint = offer && !aiChosen && !link;
-  const describedBy = [failure ? "co-add-error" : "", hint ? "co-add-hint" : ""].filter(Boolean).join(" ") || undefined;
+  const pageHint = offer && aiChosen && askingPage && !page;
+  const describedBy = [failure ? "co-add-error" : "", hint ? "co-add-hint" : "", pageHint ? "co-page-hint" : ""].filter(Boolean).join(" ") || undefined;
+  const givePage = (words: string) => {
+    setText(`${words} `);
+    setFailure(null);
+    setAskingPage(true);
+    field.current?.focus();
+  };
 
   let index = 0;
   const companyRow = (row: Row) => <CompanyRow key={row.company.name} row={row} isNew={isNew(row.company.name)} index={index++} handlers={handlers} />;
@@ -540,6 +569,7 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
             onText={(next) => {
               setText(next);
               setFailure(null);
+              if (!next.trim()) setAskingPage(false);
             }}
             field={field}
             failure={failure}
@@ -566,8 +596,15 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
                 <div className="co-offer">
                   {rows.length === 0 && <p className="co-none">{t("companies.add.notListed")}</p>}
                   <Button variant="primary" size="sm" icon="plus" busy={busy} busyLabel={t("companies.add.busy")} onClick={() => void follow()} data-action="follow">
-                    {t("companies.add.follow", { q: link ? query.replace(/^https?:\/\/(?:www\.)?/i, "") : typed })}
+                    {page
+                      ? t("companies.add.fromPage", { q: page.words, host: new URL(page.url).hostname.replace(/^www\./, "") })
+                      : t("companies.add.follow", { q: link ? query.replace(/^https?:\/\/(?:www\.)?/i, "") : typed })}
                   </Button>
+                  {pageHint && (
+                    <p id="co-page-hint" className="co-cover" data-hint="give-page">
+                      {t("companies.add.pageHint")}
+                    </p>
+                  )}
                   {hint && (
                     <p id="co-add-hint" className="co-cover" data-hint="needs-ai">
                       {t("companies.add.needsAi")}{" "}
@@ -585,7 +622,7 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
                     return choices ? (
                       <Picker key={`task-${task.id}`} task={task} choices={choices} onPick={handlers.onPick} onDismiss={handlers.onDismiss} />
                     ) : (
-                      <Pending key={`task-${task.id}`} task={task} handlers={handlers} onUseLink={() => field.current?.focus()} />
+                      <Pending key={`task-${task.id}`} task={task} handlers={handlers} onUseLink={() => field.current?.focus()} onGivePage={givePage} />
                     );
                   })}
                 </ul>

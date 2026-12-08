@@ -49,6 +49,16 @@ export function containsTerm(text: string, term: string): boolean {
   return hay.some((_, i) => [...letters].every((l, j) => hay[i + j] === l));
 }
 
+// Words with a link among them ("insurance companies https://example.com/members"): the companies on that page that
+// fit the words. A link alone is a careers page, so it is null, as is text with no link.
+export function pageIn(text: string): { words: string; url: string } | null {
+  const parts = text.trim().split(/\s+/);
+  const at = parts.findIndex((p) => /^https?:\/\/\S+\.\S+/i.test(p) && URL.canParse(p));
+  if (at < 0) return null;
+  const words = parts.filter((_, i) => i !== at).join(" ").trim();
+  return words ? { words, url: parts[at]! } : null;
+}
+
 // Mostly Arabic letters, so "محلل بيانات SQL" counts as Arabic.
 export function isArabic(text: string): boolean {
   const letters = text.match(/\p{L}/gu)?.length ?? 0;

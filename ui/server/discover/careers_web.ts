@@ -1,11 +1,12 @@
 // The careers finder's web (careers_check.ts Web): the app's own search, fetch ladder and job-system readers, with
 // robots.txt honoured on every request, one request at a time per host, no sign-in and no form submitted. Search runs
 // one query per 8 s on this machine, and a refusal is said as one.
-import { judgePage } from "../fetch/detect.ts";
+import { judgePage, visibleText } from "../fetch/detect.ts";
 import { attempt, checkRobots, renderAll, robotsOnce, USER_AGENT, type Runner } from "../fetch/ladder.ts";
 import { countReader, isVendorMarketing, matchPage, matchUrl, type SourceMethod } from "./ats.ts";
 import { digestHtml, type Digest, type ReaderAnswer } from "./careers_digest.ts";
 import type { Hub, SearchOut, Web } from "./careers_check.ts";
+import type { Read, SourceWeb } from "./describe.ts";
 
 const SEARCH_URL = "https://html.duckduckgo.com/html/?q=";
 // Aggregators are not here: discovery sees them (aggregators.ts) so it can say a company's jobs were seen on one.
@@ -177,6 +178,43 @@ export function liveWeb(runner: Runner, sessionPrefix = "careers"): Web {
     async json(url) {
       if (!(await allowed(url))) return null;
       return serial(new URL(url).host, () => getJson(url));
+    },
+  };
+}
+
+// What one page's text may hold for a description: a long list fits, a whole site's dump does not.
+const READ_TEXT = 60_000;
+const entities = (s: string) =>
+  s.replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n))).replace(/&amp;/g, "&").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+const readOf = (url: string, final: string, html: string, fetches: number): Read => ({
+  kind: "read", url, final, fetches,
+  title: entities(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "").replace(/\s+/g, " ").trim().slice(0, 150),
+  text: entities(visibleText(html)).slice(0, READ_TEXT),
+});
+
+// The web a description is looked up on (describe.ts): the same paced search, and a page read whole, with robots
+// honoured and LinkedIn never opened. A page with under 100 characters of text is built by script: the browser reads
+// it when `browser` allows a second request.
+export function liveSources(runner: Runner): SourceWeb {
+  return {
+    search: (query) => searchWeb(query, runner),
+    async read(url, browser) {
+      const unread = (why: string, fetches: number): Read => ({ kind: "unread", url, why, fetches });
+      if (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol)) return unread("not a web address", 0);
+      if (/(?:^|\.)linkedin\./i.test(new URL(url).hostname)) return unread("LinkedIn is read only through its own queue", 0);
+      if ((await checkRobots(url, runner)).kind !== "allowed") return unread("robots.txt", 0);
+      let got: { status: number; finalUrl: string; html: string };
+      try {
+        const p = await runner.http(url, { headers: { "User-Agent": USER_AGENT, Accept: "text/html,application/xhtml+xml" }, timeoutMs: 20_000 });
+        got = { status: p.status ?? 0, finalUrl: p.finalUrl || url, html: p.html.slice(0, 3_000_000) };
+      } catch (e) {
+        return unread(e instanceof Error ? e.message.slice(0, 80) : String(e), 1);
+      }
+      if (got.status >= 400) return unread(`http ${got.status}`, 1);
+      const plain = readOf(url, got.finalUrl, got.html, 1);
+      if (plain.kind !== "read" || plain.text.length >= 100 || !browser) return plain;
+      const h = await attempt("headless", got.finalUrl, { runner, sessionPrefix: "describe", robots: robotsOnce(got.finalUrl, runner) });
+      return h.kind === "ok" ? readOf(url, h.finalUrl || got.finalUrl, h.html, 2) : { ...plain, fetches: 2 };
     },
   };
 }

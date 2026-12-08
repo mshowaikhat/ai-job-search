@@ -156,14 +156,14 @@ export function Companies({ status }: { status: Status | null }) {
   );
   // A suggestion is a company already, so one with no careers link is followed by its name with no AI call.
   const followSuggestion = useCallback(
-    (s: CompanySuggestion) => (s.careersUrl ? follow(s.careersUrl, s.name) : begin(client, { kind: "follow", query: s.name, name: s.name, pick: { site: null } })).catch(failed),
+    (s: CompanySuggestion) => (s.careersUrl ? follow(s.careersUrl, s.name) : begin(client, { kind: "follow", query: s.name, name: s.name, pick: true })).catch(failed),
     [client, failed, follow],
   );
-  // The companies ticked among a description's: each is a follow of its own, by name from the website the AI gave.
+  // The companies ticked among a description's: each is a follow of its own, by name through the careers finder.
   const followPicks = useCallback(
     (task: FollowTask, picks: Pick[]) => {
       dismiss(task);
-      for (const p of picks) void begin(client, { kind: "follow", query: p.name, pick: { site: p.site } }).catch(failed);
+      for (const p of picks) void begin(client, { kind: "follow", query: p.name, pick: true }).catch(failed);
     },
     [client, failed],
   );

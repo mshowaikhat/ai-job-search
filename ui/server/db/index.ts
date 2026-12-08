@@ -130,7 +130,7 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["company_sources", "read_rung", "TEXT CHECK (read_rung IN ('plain', 'headless', 'visible'))"],
   ["company_sources", "door_verdicts", "TEXT CHECK (door_verdicts IS NULL OR json_valid(door_verdicts))"],
   ["company_sources", "place_filter", "TEXT CHECK (place_filter IS NULL OR json_valid(place_filter))"],
-  ["score_runs", "purpose", "TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose', 'titles', 'careers'))"],
+  ["score_runs", "purpose", "TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose', 'titles', 'careers', 'describe'))"],
   ["derived_state", "student", "INTEGER CHECK (student IN (0, 1))"],
   ["derived_state", "max_years", "INTEGER CHECK (max_years >= 0)"],
   ["linkedin_queue", "sending", "INTEGER NOT NULL DEFAULT 0 CHECK (sending IN (0, 1))"],
@@ -163,11 +163,12 @@ function widenSkipReasons(db: Database): void {
   })();
 }
 
-// A file from before the title judge or the careers finder: its score_runs refuses a run with purpose 'titles' or
-// 'careers'. A CHECK cannot be changed in place, and job_scores points at the table, so it is copied into one that
-// allows every purpose with foreign keys off, as SQLite's own steps for changing a table say. Before the main
+// A file from before the title judge, the careers finder or descriptions read from pages: its score_runs refuses a run
+// with purpose 'titles', 'careers' or 'describe'. A CHECK cannot be changed in place, and job_scores points at the
+// table, so it is copied into one that allows every purpose with foreign keys off, as SQLite's own steps for changing
+// a table say. Before the main
 // transaction, since foreign keys cannot be switched inside one; a new file has no table yet and gets schema.sql's.
-const PURPOSES = "purpose IN ('score', 'translate', 'propose', 'titles', 'careers')";
+const PURPOSES = "purpose IN ('score', 'translate', 'propose', 'titles', 'careers', 'describe')";
 function widenRunPurposes(db: Database): void {
   const sql = db.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'score_runs'").get()?.sql;
   if (!sql || sql.includes(PURPOSES) || !/purpose IN \([^)]*\)/.test(sql)) return;
@@ -1691,7 +1692,7 @@ export function heldJobs({ db }: Store, company: string): number {
 // AI scoring (ui/server/scoring/score.ts). A run row is written before the AI
 // starts and finished after, so every run is on record. A translation and "Suggest rules" are recorded the same way,
 // under their own purpose, so every AI call's spend is in one table.
-export type AiPurpose = "score" | "translate" | "propose" | "titles" | "careers";
+export type AiPurpose = "score" | "translate" | "propose" | "titles" | "careers" | "describe";
 export interface ScoreRunStart {
   // "score" when left out.
   purpose?: AiPurpose;

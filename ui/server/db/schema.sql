@@ -313,7 +313,7 @@ CREATE TABLE IF NOT EXISTS duplicate_pairs (
 );
 
 -- One AI call, recorded before the AI starts so no call is silent: a scoring batch, a posting's translation,
--- "Suggest rules", a batch of titles judged, or one step of the careers finder (purpose). Every call's tokens and cost are here, so the spend is in one
+-- "Suggest rules", a batch of titles judged, one step of the careers finder, or a description read (purpose). Every call's tokens and cost are here, so the spend is in one
 -- place. outcome is NULL while the run is going, or when the process died mid-run. jobs is the jobs sent (the removals
 -- read, for "Suggest rules"; the titles, for titles); scored is the jobs scored, and NULL for the other purposes. lang
 -- is the language asked for.
@@ -336,7 +336,7 @@ CREATE TABLE IF NOT EXISTS score_runs (
   tokens_in INTEGER,
   tokens_out INTEGER,
   -- The columns below are added to an older file by db/index.ts (ADD_COLUMNS); keep the two lists alike.
-  purpose TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose', 'titles', 'careers')),
+  purpose TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose', 'titles', 'careers', 'describe')),
   CHECK ((outcome IS NULL) = (finished_at IS NULL)),
   CHECK ((outcome IS 'error') = (error IS NOT NULL))
 );
