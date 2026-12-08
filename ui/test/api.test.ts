@@ -981,6 +981,42 @@ test("while a refresh runs, the last check is still the one that ended before it
   expect(Date.now() - Date.parse(after.lastRun!.at)).toBeLessThan(60_000);
 });
 
+// Seen on the owner's machine: Look now on a second company joined the first one's look and showed nothing.
+test("Look now on several companies reads each of them at once in the look under way", async () => {
+  const gates = new Map<string, () => void>();
+  const started: string[] = [];
+  const held = (name: string): Source => ({
+    name: `company:${name}`,
+    run: async () => {
+      started.push(name);
+      await new Promise<void>((r) => gates.set(name, r));
+      return { kind: "ok", postings: [] };
+    },
+  });
+  const followed = [
+    { name: "Example Co", careers_url: "https://jobs.example.com/careers" }, { name: "Sample Health", careers_url: "https://careers.sample-health.sa/" },
+    { name: "Bank AlJazira", careers_url: "https://careers.example-bank.sa/" },
+  ];
+  const { app, post } = setup({ followed }, () => [held("Example Co"), held("Sample Health"), held("Bank AlJazira")]);
+  const first = (await post<RefreshRun>("/refresh", { company: "Example Co" })).body;
+  const second = (await post<RefreshRun>("/refresh", { company: "Sample Health" })).body;
+  const third = (await post<RefreshRun>("/refresh", { company: "Bank AlJazira" })).body;
+  // One look, with every company pressed in it, each said to be read.
+  expect(second.id).toBe(first.id);
+  expect(third.sources.map((s) => s.source)).toEqual(["company:Example Co", "company:Sample Health", "company:Bank AlJazira"]);
+  // Pressed again, a company already in the look is not read twice.
+  expect((await post<RefreshRun>("/refresh", { company: "Sample Health" })).body.sources).toHaveLength(3);
+  await Bun.sleep(20);
+  // They are read side by side, not one after another.
+  expect(started.sort()).toEqual(["Bank AlJazira", "Example Co", "Sample Health"]);
+  const end = await events(app, (e) => e.type === "refresh" && e.run.finished !== null, () => {
+    for (const open of gates.values()) open();
+  });
+  const done = end.findLast((e) => e.type === "refresh");
+  expect(done?.type === "refresh" && done.run.sources.map((s) => s.state)).toEqual(["done", "done", "done"]);
+  expect(done?.type === "refresh" && done.run.finished).toMatchObject({ ok: true });
+});
+
 test("after a check whose every read failed, okAt is still the check before it", async () => {
   const fails: Source = { name: "company:Example Co", run: async () => ({ kind: "error", message: "timed out after 120s" }) };
   const { app, json, post } = setup({ ranHoursAgo: 2 }, () => [fails]);

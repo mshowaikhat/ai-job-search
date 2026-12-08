@@ -623,7 +623,12 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // Starts a check, or returns the one already running. `days` widens this one check's look-back; the next check
   // goes back to its usual window, from the last read that worked.
   function startRefresh(only?: string, lang: Lang = "en", days?: DaysOverride, again = false): RefreshRun {
-    if (refresh && !refresh.finished) return refresh;
+    if (refresh && !refresh.finished) {
+      // Look now on a company the check under way does not read: the company joins it and is read beside the others,
+      // so several companies' looks run at once and each row says it is being read.
+      if (only?.startsWith("company:") && !refresh.sources.some((s) => s.source === only)) join(only);
+      return refresh!;
+    }
     // "Read again" sends what the check before it left out: the searches that last ran before that check began. A
     // window the person chose reads every search.
     const since = days ? null : again && refresh ? new Date(refresh.startedAt) : undefined;
@@ -650,35 +655,63 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return started;
   }
 
-  async function runAll({ store: runStore, prefs: runPrefs, sources }: Planned, lang: Lang, days?: DaysOverride) {
-    const progress = [...refresh!.sources];
+  // The companies that joined the check under way (startRefresh), each read by a plan of its own beside the check's.
+  let joined: Promise<{ read: number; failed: number; error: string | null }>[] = [];
+
+  // Reads `sources` as part of the check under way, their progress written at `at` onwards in its list of sources.
+  async function readPart({ store: runStore, prefs: runPrefs, sources }: Planned, at: number, days?: DaysOverride) {
     const set = (i: number, p: SourceProgress) => {
-      progress[i] = p;
-      update({ ...refresh!, sources: [...progress] });
+      const all = [...refresh!.sources];
+      all[at + i] = p;
+      update({ ...refresh!, sources: all });
     };
-    let failed = 0;
-    let error: string | null = null;
-    const checked = step("check");
+    const searches = (i: number) => refresh!.sources[at + i]!.searches;
     try {
       // A source's count of searches is read as it starts: LinkedIn's may grow once the companies before it are known.
       const reports = await refreshAll(runStore, sources, runPrefs, {
         days,
         onStart: (i) => set(i, { source: sources[i]!.name, state: "running", searches: { done: 0, of: sources[i]!.searches ?? 1 } }),
         onSearch: (i) => {
-          const { searches } = progress[i]!;
-          set(i, { source: sources[i]!.name, state: "running", searches: { done: Math.min(searches.of, searches.done + 1), of: searches.of } });
+          const { done, of } = searches(i);
+          set(i, { source: sources[i]!.name, state: "running", searches: { done: Math.min(of, done + 1), of } });
         },
-        onDone: (i, report) => set(i, { source: sources[i]!.name, state: "done", report, searches: { done: progress[i]!.searches.of, of: progress[i]!.searches.of } }),
+        onDone: (i, report) => set(i, { source: sources[i]!.name, state: "done", report, searches: { done: searches(i).of, of: searches(i).of } }),
       });
-      failed = reports.filter((r) => r.outcome === "error").length;
+      return { read: sources.length, failed: reports.filter((r) => r.outcome === "error").length, error: null };
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
+      return { read: sources.length, failed: 0, error: err instanceof Error ? err.message : String(err) };
     } finally {
       runStore.db.close();
     }
+  }
+
+  // A followed company added to the check under way. One that cannot be planned (gone from the list since) is left out.
+  function join(only: string) {
+    let plan: Planned;
+    try {
+      plan = deps.plan(ws, only);
+    } catch {
+      return;
+    }
+    const at = refresh!.sources.length;
+    update({ ...refresh!, sources: [...refresh!.sources, ...plan.sources.map((s): SourceProgress => ({ source: s.name, state: "waiting", searches: { done: 0, of: s.searches ?? 1 } }))] });
+    joined.push(readPart(plan, at));
+  }
+
+  async function runAll(plan: Planned, lang: Lang, days?: DaysOverride) {
+    const runPrefs = plan.prefs;
+    const checked = step("check");
+    joined = [];
+    const parts = [await readPart(plan, 0, days)];
+    // The companies that joined while it ran are waited for too; one may join while another is read.
+    for (let k = 0; k < joined.length; k++) parts.push(await joined[k]!);
+    joined = [];
+    const count = parts.reduce((n, p) => n + p.read, 0);
+    const failed = parts.reduce((n, p) => n + p.failed, 0);
+    const error = parts.find((p) => p.error !== null)?.error ?? null;
     // A check whose every source was left out (LinkedIn alone, read within the hour) read nothing and failed nothing.
-    const ok = error === null && (failed < sources.length || sources.length === 0);
-    checked(`${sources.length} sources, ${failed} failed`);
+    const ok = error === null && (failed < count || count === 0);
+    checked(`${count} sources, ${failed} failed`);
     cycle.found = foundBy(refresh!);
     // The next step is set before the check reads as finished, so no page sees a gap between the two.
     if (ok) stage = "reading";
