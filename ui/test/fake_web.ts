@@ -21,7 +21,7 @@ export function listRead(outcome: Outcome): ListRead {
 
 // `browser` is what either browser shows; `visible` is what only the window a person can see shows (a check that
 // passes there and nowhere else).
-export type FakePage = { plain?: string; browser?: string; visible?: string; status?: number; disallowed?: boolean };
+export type FakePage = { plain?: string; browser?: string; visible?: string; status?: number; disallowed?: boolean; unconfirmed?: boolean };
 
 const FILLER = `<p>${"We build the future of the Kingdom with people who care. ".repeat(6)}</p>`;
 export const html = (body: string) => `<html><body>${FILLER}${body}</body></html>`;
@@ -46,6 +46,7 @@ export function fakeWeb(site: Record<string, FakePage>) {
     async exec(cmd) {
       if (cmd[0] === "python" || cmd[0] === "python3") {
         const url = cmd.at(-1)!;
+        if (site[url]?.unconfirmed) return { code: 3, stdout: "UNCONFIRMED (HTTP 503) - not opened in this run", stderr: "" };
         return site[url]?.disallowed ? { code: 1, stdout: "DISALLOWED for * - do not retry", stderr: "" } : { code: 0, stdout: "ALLOWED", stderr: "" };
       }
       sessions.add(cmd[cmd.indexOf("--session") + 1]!);

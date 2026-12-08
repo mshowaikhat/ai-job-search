@@ -7,7 +7,7 @@ import { linkedinCompanyLists } from "../linkedin.ts";
 import { getCompanySource, getJob, setCompanySource, setPlaceFilter, setReadRung, textAnswer, type CompanySource, type JobInput, type Store } from "../db/index.ts";
 import { fillPostings, type NoPosting, type PostingFill } from "../fetch/fill.ts";
 import type { ListRead } from "../fetch/list.ts";
-import type { Outcome, RobotsOverride, Rung } from "../fetch/ladder.ts";
+import { unconfirmedError, type Outcome, type RobotsOverride, type Rung } from "../fetch/ladder.ts";
 import type { ReadHow } from "../fetch/read.ts";
 import type { Lane, Source, SourceResult, Window } from "../refresh.ts";
 import { matchUrl, type SourceMethod } from "./ats.ts";
@@ -81,6 +81,9 @@ function listPostings(source: string, company: string, { outcome: out, anchors, 
       return { kind: "error", message: needsVisibleError(out.url), how };
     case "robots_disallowed":
       return { kind: "error", message: `${BLOCK_ERROR.robots}${out.url}`, how };
+    // Not a block: the page was not opened because robots.txt could not be loaded, and the next look asks again.
+    case "robots_unconfirmed":
+      return { kind: "error", message: unconfirmedError(out.reason), how };
     case "blocked":
       return { kind: "error", message: `${BLOCK_ERROR.refused}${out.rung} rung (${out.reason}${out.status ? ` ${out.status}` : ""})`, how };
     case "error":

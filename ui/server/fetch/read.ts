@@ -3,7 +3,7 @@
 // opens it in the headless browser. Every rung's outcome is recorded as a reason, so the source run
 // can say what was tried and why it climbed. The rung that worked is handed back, for the caller to remember: the
 // next read of the same company starts there.
-import { allowedDespiteRobots, attempt, robotsOnce, RUNG_ORDER, type Outcome, type RobotsOverride, type Rung, type Runner } from "./ladder.ts";
+import { allowedDespiteRobots, attempt, robotsOnce, RUNG_ORDER, unconfirmedError, type Outcome, type RobotsOverride, type Rung, type Runner } from "./ladder.ts";
 
 // What happened on one rung.
 //   found       the page held what the reader came for.
@@ -123,6 +123,11 @@ export async function readPage(url: string, opts: ReadOptions): Promise<PageRead
     }
     if (out.kind === "robots_disallowed") {
       how.steps.push({ rung, code: "robots", detail: out.reason });
+      return { outcome: out, found: null, how };
+    }
+    // Not a refusal and not an empty page: the browser rung did not open, so the climb says so rather than read as "no jobs".
+    if (out.kind === "robots_unconfirmed") {
+      how.steps.push({ rung, code: "failed", detail: unconfirmedError(out.reason) });
       return { outcome: out, found: null, how };
     }
     how.steps.push({ rung, code: out.kind === "blocked" ? "blocked" : "failed", detail: out.kind === "blocked" ? `${out.reason}${out.status ? ` ${out.status}` : ""}` : out.message });

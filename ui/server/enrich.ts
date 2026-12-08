@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { evaluateJobs, mergeCopies, MIN_POSTING_CHARS, saveFacts, saveText, textMissing, textQueue, type Facts, type Job, type Store } from "./db/index.ts";
 import { needsVisibleError } from "./discover/failure.ts";
 import type { NoPosting, PostingFill } from "./fetch/fill.ts";
-import type { ClimbOptions, Outcome, Rung } from "./fetch/ladder.ts";
+import { unconfirmedError, type ClimbOptions, type Outcome, type Rung } from "./fetch/ladder.ts";
 import { mainContent } from "./fetch/main_content.ts";
 import { closedNotice, notAPosting, pageClosesOn, postingFacts } from "./fetch/posting_page.ts";
 import { readPage } from "./fetch/read.ts";
@@ -241,6 +241,9 @@ export async function readJobPage(url: string, ladder: ClimbOptions, start: Rung
       return { missing: "blocked", error: needsVisibleError(page.url) };
     case "robots_disallowed":
       return { missing: "blocked", error: `robots.txt disallows ${page.url}` };
+    // Not blocked for good: the page could not be opened this time, and the next look asks again.
+    case "robots_unconfirmed":
+      return { missing: "failed", error: unconfirmedError(page.reason) };
     case "error":
       return { missing: TAKEN_DOWN(page) ? "gone" : "failed", error: page.message };
   }
