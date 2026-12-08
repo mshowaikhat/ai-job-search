@@ -74,7 +74,7 @@ export function open(path: string, repo = REPO_ROOT): Store {
   if (user_version > SCHEMA_VERSION) {
     throw new Error(`${path} has schema version ${user_version}; this code knows ${SCHEMA_VERSION}`);
   }
-  allowTitleRuns(db);
+  widenRunPurposes(db);
   addScoreYears(db);
   // One transaction: a new file is written once rather than once per statement, and an older one is brought up to
   // date whole or not at all. It locks the file only if a statement writes, so opening a current file waits on no one.
@@ -129,7 +129,7 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["source_runs", "how", "TEXT CHECK (how IS NULL OR json_valid(how))"],
   ["company_sources", "read_rung", "TEXT CHECK (read_rung IN ('plain', 'headless', 'visible'))"],
   ["company_sources", "door_verdicts", "TEXT CHECK (door_verdicts IS NULL OR json_valid(door_verdicts))"],
-  ["score_runs", "purpose", "TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose', 'titles'))"],
+  ["score_runs", "purpose", "TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose', 'titles', 'careers'))"],
   ["derived_state", "student", "INTEGER CHECK (student IN (0, 1))"],
   ["derived_state", "max_years", "INTEGER CHECK (max_years >= 0)"],
   ["linkedin_queue", "sending", "INTEGER NOT NULL DEFAULT 0 CHECK (sending IN (0, 1))"],
@@ -162,20 +162,20 @@ function widenSkipReasons(db: Database): void {
   })();
 }
 
-// A file from before the title judge: its score_runs refuses a run with purpose 'titles'. A CHECK cannot be changed in
-// place, and job_scores points at the table, so it is copied into one that allows it with foreign keys off, as SQLite's
-// own steps for changing a table say. Before the main transaction, since foreign keys cannot be switched inside one; a
-// new file has no table yet and gets schema.sql's.
-function allowTitleRuns(db: Database): void {
+// A file from before the title judge or the careers finder: its score_runs refuses a run with purpose 'titles' or
+// 'careers'. A CHECK cannot be changed in place, and job_scores points at the table, so it is copied into one that
+// allows every purpose with foreign keys off, as SQLite's own steps for changing a table say. Before the main
+// transaction, since foreign keys cannot be switched inside one; a new file has no table yet and gets schema.sql's.
+const PURPOSES = "purpose IN ('score', 'translate', 'propose', 'titles', 'careers')";
+function widenRunPurposes(db: Database): void {
   const sql = db.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'score_runs'").get()?.sql;
-  const narrow = "purpose IN ('score', 'translate', 'propose')";
-  if (!sql?.includes(narrow)) return;
+  if (!sql || sql.includes(PURPOSES) || !/purpose IN \([^)]*\)/.test(sql)) return;
   db.exec("PRAGMA foreign_keys = OFF");
   try {
     db.transaction(() => {
       // A table renamed by an earlier copy is stored as CREATE TABLE "score_runs".
-      db.exec(sql.replace(/^CREATE TABLE\s+["`[]?score_runs["`\]]?/, "CREATE TABLE score_runs_titles").replace(narrow, "purpose IN ('score', 'translate', 'propose', 'titles')"));
-      db.exec("INSERT INTO score_runs_titles SELECT * FROM score_runs; DROP TABLE score_runs; ALTER TABLE score_runs_titles RENAME TO score_runs");
+      db.exec(sql.replace(/^CREATE TABLE\s+["`[]?score_runs["`\]]?/, "CREATE TABLE score_runs_wide").replace(/purpose IN \([^)]*\)/, PURPOSES));
+      db.exec("INSERT INTO score_runs_wide SELECT * FROM score_runs; DROP TABLE score_runs; ALTER TABLE score_runs_wide RENAME TO score_runs");
     })();
   } finally {
     db.exec("PRAGMA foreign_keys = ON");
@@ -186,7 +186,7 @@ function allowTitleRuns(db: Database): void {
 // check that ties them together cannot be added in place, so the table is copied into schema.sql's, with foreign keys
 // off as SQLite's own steps for changing a table say. Every score keeps its numbers and has years_read 0. The new table
 // is made from schema.sql, never from the stored statement, so a table an earlier copy stored under a quoted name
-// (CREATE TABLE "score_runs") changes nothing here. Before the main transaction, as allowTitleRuns.
+// (CREATE TABLE "score_runs") changes nothing here. Before the main transaction, as widenRunPurposes.
 function addScoreYears(db: Database): void {
   const has = db.query<{ name: string }, []>("PRAGMA table_info(job_scores)").all().map((c) => c.name);
   if (has.length === 0 || has.includes("years_read")) return;
@@ -960,6 +960,11 @@ export function inboxGroup({ failed, score, tier, why, verdicts = null, rule = n
   return { group: "main", setAside: null };
 }
 
+// A job held back with its careers page: the page of a followed company that nothing ties to the company (a possible
+// namesake, careers_pages state 'held'). Its jobs are stored but wait out of the Inbox and out of scoring until the user
+// confirms the page or changes it. `company:` is a followed company's source (discover/company.ts sourceName).
+const HELD = `EXISTS (SELECT 1 FROM careers_pages p JOIN companies hc ON hc.id = p.company_id WHERE p.state = 'held' AND j.source = 'company:' || hc.name)`;
+
 // Jobs as the lists read them, less any merged into another. `where` picks which: the new ones (the Inbox), the ones
 // the user removed or saved, or one job by id. The lists leave each posting's text out. `unfolded` keeps the jobs
 // whose places are folded into another: every job mergeCopies would fold again.
@@ -1096,7 +1101,7 @@ export function inboxOrder(a: Ordered, b: Ordered, rankOf: (e: Ordered) => numbe
 
 // Every new job not merged into another, grouped and in list order, without its posting text.
 export function inboxEntries(store: Store, ranked: readonly string[] = []): InboxEntry[] {
-  const entries = listed(store, "s.status = 'new'").map((l) => l.entry);
+  const entries = listed(store, `s.status = 'new' AND NOT ${HELD}`).map((l) => l.entry);
   const ranks = new Map(entries.map((e) => [e.id, ranked.length > 1 ? placeRank(e, ranked) : 0]));
   const rankOf = (e: Ordered) => ranks.get(e.id) ?? 0;
   return INBOX_GROUPS.flatMap((g) => entries.filter((e) => e.group === g).sort((a, b) => inboxOrder(a, b, rankOf)));
@@ -1575,10 +1580,69 @@ export function setCompanySource(store: Store, company: string, { startUrl, meth
   if (doors) setCompanyDoors(store, company, doors);
 }
 
+// The careers page the careers finder judged for a company (schema.sql careers_pages).
+export type CareersPage = {
+  url: string;
+  state: "confirmed" | "unsure" | "held";
+  origin: "ai" | "owner";
+  by: "script" | "ai" | "no_ai" | "owner";
+  tie: string | null;
+  confirm: string | null;
+  why: string[];
+  judgedAt: string;
+};
+
+export function getCareersPage({ db }: Store, company: string): CareersPage | null {
+  type Row = Omit<CareersPage, "why"> & { why: string };
+  const row = db
+    .query<Row, [string]>(
+      `SELECT p.url, p.state, p.origin, p.by, p.tie, p.confirm, p.why, p.judged_at AS judgedAt
+       FROM careers_pages p JOIN companies c ON c.id = p.company_id WHERE c.name = ?`,
+    )
+    .get(company);
+  return row && { ...row, why: JSON.parse(row.why) as string[] };
+}
+
+// A verdict of the finder never replaces the user's own for the same page: their link, or a page they confirmed.
+export function setCareersPage(store: Store, company: string, page: Omit<CareersPage, "judgedAt">): void {
+  const before = getCareersPage(store, company);
+  if (page.origin === "ai" && before?.origin === "owner" && before.url === page.url) return;
+  store.db
+    .query(
+      `INSERT INTO careers_pages (company_id, url, state, origin, by, tie, confirm, why, judged_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (company_id) DO UPDATE SET url = excluded.url, state = excluded.state, origin = excluded.origin, by = excluded.by,
+         tie = excluded.tie, confirm = excluded.confirm, why = excluded.why, judged_at = excluded.judged_at`,
+    )
+    .run(companyId(store, company), page.url, page.state, page.origin, page.by, page.tie, page.confirm, JSON.stringify(page.why), now());
+}
+
+// The user confirms the page the finder judged: it becomes their word, and its held jobs reach the Inbox.
+export function confirmCareersPage({ db }: Store, company: string, url: string): boolean {
+  return (
+    db
+      .query(
+        `UPDATE careers_pages SET origin = 'owner', state = CASE state WHEN 'held' THEN 'unsure' ELSE state END, judged_at = ?
+         WHERE url = ? AND company_id = (SELECT id FROM companies WHERE name = ?)`,
+      )
+      .run(now(), url, company).changes > 0
+  );
+}
+
+// How many of a company's new jobs wait with its held careers page.
+export function heldJobs({ db }: Store, company: string): number {
+  return db
+    .query<{ n: number }, [string]>(
+      `SELECT count(*) AS n FROM jobs j JOIN job_status s ON s.job_id = j.id
+       WHERE s.status = 'new' AND ${HELD} AND j.source = 'company:' || ?
+         AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id)`,
+    )
+    .get(company)!.n;
+}
+
 // AI scoring (ui/server/scoring/score.ts). A run row is written before the AI
 // starts and finished after, so every run is on record. A translation and "Suggest rules" are recorded the same way,
 // under their own purpose, so every AI call's spend is in one table.
-export type AiPurpose = "score" | "translate" | "propose" | "titles";
+export type AiPurpose = "score" | "translate" | "propose" | "titles" | "careers";
 export interface ScoreRunStart {
   // "score" when left out.
   purpose?: AiPurpose;
@@ -1715,7 +1779,7 @@ export function getScore({ db }: Store, id: string): JobScore | null {
 // than MIN_POSTING_CHARS waits for text: scoring never works from a title. The rest are queued, on_target before
 // maybe, then newest first, less any whose tries have failed for good.
 export const MIN_POSTING_CHARS = 400;
-const TAKES_PART = `s.status = 'new'
+const TAKES_PART = `s.status = 'new' AND NOT ${HELD}
   AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed')
   AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id)
   AND NOT EXISTS (SELECT 1 FROM job_scores x WHERE x.job_id = j.id)`;

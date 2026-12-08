@@ -234,6 +234,27 @@ CREATE TABLE IF NOT EXISTS company_sources (
   CHECK ((kind = 'none') = (url IS NULL))
 );
 
+-- The careers page the careers finder judged for a followed company (discover/careers.ts): its careers link, remembered
+-- until the user changes the link or the page stops working. state: confirmed (tied to the company's own site, with a
+-- job list the script confirmed); unsure (tied, the list not confirmed: its jobs are shown and the row carries a quiet
+-- mark); held (nothing ties it to the company, a possible namesake: its jobs wait out of the Inbox until the user
+-- confirms the page or changes it). origin: ai for the finder's verdict; owner for a link the user gave or a page they
+-- confirmed, which no later verdict replaces and which is never held. by: who decided (script, ai, no_ai when the script
+-- judged a page today's discovery found because no AI was chosen or its call failed, owner). tie and confirm say how
+-- the page is tied and its list confirmed, NULL when it is not; why holds the check's reasons.
+CREATE TABLE IF NOT EXISTS careers_pages (
+  company_id INTEGER PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
+  url TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('confirmed', 'unsure', 'held')),
+  origin TEXT NOT NULL CHECK (origin IN ('ai', 'owner')),
+  by TEXT NOT NULL CHECK (by IN ('script', 'ai', 'no_ai', 'owner')),
+  tie TEXT,
+  confirm TEXT,
+  why TEXT NOT NULL CHECK (json_valid(why)),
+  judged_at TEXT NOT NULL,
+  CHECK (origin = 'ai' OR state <> 'held')
+);
+
 -- The doors of a company's careers site, as careers discovery last found them (ui/server/discover/doors.ts): a list of
 -- jobs, a form or a mailbox where a person registers interest by hand (`url` is the form's page, or mailto:<address>),
 -- or a door the person said no to (skipped, never opened). program is what the door is for. done_at is when the person
@@ -288,7 +309,7 @@ CREATE TABLE IF NOT EXISTS duplicate_pairs (
 );
 
 -- One AI call, recorded before the AI starts so no call is silent: a scoring batch, a posting's translation,
--- "Suggest rules", or a batch of titles judged (purpose). Every call's tokens and cost are here, so the spend is in one
+-- "Suggest rules", a batch of titles judged, or one step of the careers finder (purpose). Every call's tokens and cost are here, so the spend is in one
 -- place. outcome is NULL while the run is going, or when the process died mid-run. jobs is the jobs sent (the removals
 -- read, for "Suggest rules"; the titles, for titles); scored is the jobs scored, and NULL for the other purposes. lang
 -- is the language asked for.
@@ -311,7 +332,7 @@ CREATE TABLE IF NOT EXISTS score_runs (
   tokens_in INTEGER,
   tokens_out INTEGER,
   -- The columns below are added to an older file by db/index.ts (ADD_COLUMNS); keep the two lists alike.
-  purpose TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose', 'titles')),
+  purpose TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose', 'titles', 'careers')),
   CHECK ((outcome IS NULL) = (finished_at IS NULL)),
   CHECK ((outcome IS 'error') = (error IS NOT NULL))
 );
