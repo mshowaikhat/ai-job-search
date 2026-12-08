@@ -272,6 +272,21 @@ test("a page nothing ties to the company is followed held, until the person uses
   expect(getCareersPage(store, (resultOf(link.task, "follow").result as { name: string }).name)).toMatchObject({ origin: "owner" });
 });
 
+test("finding a careers page again keeps the link the company has unless the finder confirms another", async () => {
+  const { ws } = setup({ followed: [] });
+  const other = "https://jobs.elsewhere-sample.com/openings";
+  const api = createApi(ws, { ...fakeDeps(), careers: finder, discover: async (start) => ({ method: { kind: "list", url: "url" in start ? start.url : other, vendor: null }, trail: [] }) });
+  cleanups.push(() => api.close());
+  const app = createApp({ api: api.routes });
+  const link = "https://careers.acmesample.sa/jobs";
+  await runTask(app, { kind: "follow", query: link, name: "Acme Sample" });
+  const { task } = await runTask(app, { kind: "relink", name: "Acme Sample", careersUrl: link, find: true });
+  expect(resultOf(task, "relink").result).toMatchObject({ careersUrl: link, page: null });
+  const store = open(ws.db, ws.repo);
+  cleanups.push(() => store.db.close());
+  expect(getCareersPage(store, "Acme Sample")).toMatchObject({ url: link, origin: "owner" });
+});
+
 test("a web search turned away refuses the follow as that, not as nothing found", async () => {
   const { ws } = setup({ followed: [] });
   const api = createApi(ws, {

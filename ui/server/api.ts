@@ -835,6 +835,11 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return { kind: "followed", name: result.company.name, careersUrl: result.company.careersUrl, added: result.added, found: "none", page: null };
   };
 
+  // A failure the follow or relink goes on without, said in the log.
+  const logged = <T,>(what: string, fallback: T) => (err: unknown): T => {
+    console.error(`${what}: ${err instanceof Error ? err.message : String(err)}`);
+    return fallback;
+  };
   // Today's discovery from a start, with the person's browser settings and programme answers.
   const discoverWith = (start: DiscoverStart) => deps.discover(start, prefs().browser, prefs());
   // The finder's AI: the person's scoring AI, each call recorded as a run. Null with no AI chosen.
@@ -892,8 +897,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     if (result.added) {
       const { doors, verdicts } = await judgeOnce(result.company.name, found, prefs().scoring, deps.judgeDoors);
       setCompanySource(db(), result.company.name, { startUrl: careersUrl, method: found.method, trail: found.trail, doors, doorVerdicts: verdicts });
-      // The person's link, or the page their posting link led to, is checked all the same, so what it holds is on record.
-      // A check that fails leaves no verdict, and the link is followed all the same.
+      // The person's link, or the page their posting link led to, is checked too, so its verdict is on record. A check
+      // that fails leaves none, and the link is followed anyway.
       const origin = verdict ? "ai" : "owner";
       if (careers) verdict ??= await judgeLink(result.company.name, careersUrl, careers, { cap: false }).catch(logged("careers check", null));
       if (verdict) {
@@ -930,16 +935,10 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return { kind: "choices", query, companies: reading.companies.map((c) => ({ ...c, followed: isFollowed({ name: c.name, careersUrl: null }, list) })) };
   };
 
-  // A failure the follow or relink goes on without, said in the log.
-  const logged = <T,>(what: string, fallback: T) => (err: unknown): T => {
-    console.error(`${what}: ${err instanceof Error ? err.message : String(err)}`);
-    return fallback;
-  };
-
   // The company is read from the new link from the next check on, the way discovery finds it there. The new link is the
   // person's word: checked, never held and never replaced by the finder. The page the finder judged, sent back as it is
   // ("Use this page"), is confirmed as it stands, with nothing read again. `find` runs the finder from the company's
-  // name first ("Look again"): its page replaces the link only when the script confirmed it, and otherwise the link
+  // name first ("Find its careers page again"): its page replaces the link only when the script confirmed it, and otherwise the link
   // the company has is judged where it stands.
   const relinkWork = (name: string, careersUrl: string, find = false) => async (): Promise<Followed> => {
     const view = (company: string) => views().find((v) => v.name === company)!;
