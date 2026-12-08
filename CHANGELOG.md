@@ -15,6 +15,40 @@ To update, use "Update the app" in the app's Settings, or see
 on methodology files tell you which of your customized files a release touched, and
 `python3 tools/check_upstream_updates.py` lists them with per-file diff commands.
 
+## [1.3.0] - Saudi edition
+
+Tag `saudi-v1.3.0`.
+
+- **Your AI reads the job titles the rules cannot decide.** Every title no word list settles goes to the AI you chose
+  for scoring, which tells the work, the level and a students-only post apart. A job it sets aside says "The AI read
+  the title as another kind of role" and can be brought back. With no AI chosen, the word lists answer alone.
+- **Set a limit on years of experience.** Preferences has a Years of experience row. A scored job that asks for more
+  is set aside with that reason, and a posting that does not say how many years is kept, not counted against you.
+  "Score again" in a job's menu reads it once more.
+- **LinkedIn is asked gently and less often.** Every LinkedIn request waits in one queue, 2 s apart, and a refused
+  request is tried again a few times before the search counts as failed. After three failed searches in a row the
+  rest of that check's LinkedIn searches are left out, each with the reason. Each search looks back from its own last
+  run, a search read in the last hour is skipped, and "Read LinkedIn again" sends the skipped ones. A followed company
+  whose LinkedIn page is known is searched by that page's own id, in far fewer requests.
+- **Careers pages are confirmed before their jobs reach you.** Following by name asks the careers finder, which
+  checks the page belongs to the company. A page it is not sure of is held: its row says how many jobs wait, with
+  "Use this page" and "Change link". A link you type is yours and is never replaced.
+- **Links that are not job postings are left out.** Page numbers, buttons, category pages, sign-in links and postings
+  marked closed or filled are no longer listed as jobs, and a posting whose page says it is gone leaves your lists.
+- **Jobs are asked for in your places.** Job systems and careers pages with their own place filter are asked for the
+  places you chose, so a long worldwide list is read in part and its jobs carry the right place.
+- **A robots.txt that cannot be read is not a refusal.** The company's row says it could not be confirmed, and the
+  next check asks again.
+- **Companies is one A to Z list.** Rows sort by name and stay put when their state changes, a letter heads each run
+  of names, and a rail of letters sits at the side. "N need your attention" shows only the rows that do.
+- **Describing companies names only ones the app found.** The app searches the web for your words, reads a few of
+  the pages it finds, and suggests up to 20 companies named on them, each linked to its page, with its reason in the
+  language you wrote in. Nothing is ticked for you, and a refused search offers "Give a page instead".
+- **Look now on a second company joins the look already running,** instead of reading nothing.
+- **Register interest lists each form once,** and no longer lists a job posting or a sign-in page as a form.
+- **One followed company failing no longer turns the top bar red.** Its own row on Companies says so.
+- **A newer version is said on every start of the app** until it is installed, not only once.
+
 ## [1.2.3] - Saudi edition
 
 Tag `saudi-v1.2.3`.
