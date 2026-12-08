@@ -182,15 +182,6 @@ export function byLetter<T extends { company: Followed }>(rows: readonly T[]): {
   return groups;
 }
 
-// What the search field compares: case, accents and marks, tatweel, the hamza forms of alif, taa marbuta and alif maqsura
-// are not told apart, so "example co", "EXAMPLE CÖ" and a name typed without its hamza all find it.
-export const searchKey = (text: string): string =>
-  text.normalize("NFKD").replace(/[\p{M}ـ]/gu, "").toLowerCase().replace(/[أإآٱ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/\s+/g, " ").trim();
-
-export const matchesSearch = (name: string, typed: string): boolean => !typed.trim() || searchKey(name).includes(searchKey(typed));
-// Whether what is typed is the name of a company already followed: then there is nothing to follow.
-export const isFollowed = (names: readonly string[], typed: string): boolean => !!typed.trim() && names.some((n) => searchKey(n) === searchKey(typed));
-
 // ---- One row: two lines, one height ----
 // Line two says one thing: the company being read, what went wrong with the action that fixes it, a careers page the
 // app is not sure of, or when it was last looked at. The order below is which wins when several are true: a read under

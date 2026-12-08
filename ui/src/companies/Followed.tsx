@@ -14,7 +14,7 @@ import { Skeleton, State } from "../ui/State.tsx";
 import { InterestSection } from "./Interest.tsx";
 import { Picker, type Pick } from "./Picker.tsx";
 import {
-  asQuery, aToZ, byLetter, choicesOf, detailOf, DIGITS, endOf, failureOf, isFollowed, isLink, lineOf, matchesSearch, needsAttention, offersLinkedIn, pendingFollows, PROBLEMS, readNotes,
+  asQuery, aToZ, byLetter, choicesOf, detailOf, DIGITS, endOf, failureOf, isLink, lineOf, needsAttention, offersLinkedIn, pendingFollows, PROBLEMS, readNotes,
   relinkKey, rowState, sourceLine, summary, type Fix, type FollowTask, type Line, type RowState,
 } from "./model.ts";
 
@@ -66,50 +66,73 @@ function Trouble({ children }: { children: ReactNode }) {
   );
 }
 
-type Failed = "files" | "offline" | "stopped";
-
-// The one field over the list: what is typed finds the companies already followed, and Enter (or the offer under it)
-// follows a company not on the list, by its name, its careers link, or a description.
-function Find({ text, onText, field, failure, describedBy }: { text: string; onText: (text: string) => void; field: RefObject<HTMLInputElement | null>; failure: Failed | null; describedBy: string | undefined }) {
+// The field that follows a company by its name or by the link to its careers page. The follow itself runs in the
+// background and shows as a row at the top of the list; only a start the app refused is said here.
+// With no AI chosen, the field says that a description needs one.
+function Add({ onFollow, field, aiChosen }: { onFollow: (query: string) => Promise<unknown>; field: RefObject<HTMLInputElement | null>; aiChosen: boolean }) {
   const { t } = useLang();
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<"files" | "offline" | "stopped" | null>(null);
+  const submit = async () => {
+    const { query } = asQuery(text);
+    if (!query || busy) return;
+    setBusy(true);
+    setFailure(null);
+    try {
+      await onFollow(query);
+      setText("");
+      // The button goes disabled with the field empty: focus goes back to the field, never to the page.
+      field.current?.focus();
+    } catch (err) {
+      setFailure(err instanceof ApiError && err.code === "bad_files" ? "files" : err instanceof ApiError && err.code === "offline" ? "offline" : "stopped");
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <div className="co-find">
-      <Icon name="magnifying-glass" size={16} />
-      <input
-        ref={field}
-        className="input"
-        type="search"
-        value={text}
-        dir="auto"
-        autoComplete="off"
-        spellCheck={false}
-        enterKeyHint="go"
-        placeholder={t("companies.add.placeholder")}
-        aria-label={t("companies.add.label")}
-        aria-invalid={failure ? true : undefined}
-        aria-describedby={describedBy}
-        onChange={(e) => onText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key !== "Escape" || !text) return;
-          e.preventDefault();
-          onText("");
-        }}
-      />
-      {text && (
-        <button
-          type="button"
-          className="icon-btn co-clear"
-          aria-label={t("companies.add.clear")}
-          onClick={() => {
-            onText("");
-            field.current?.focus();
+    <form
+      className="co-add"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <div className="co-add-row">
+        <input
+          ref={field}
+          className="input"
+          value={text}
+          dir="auto"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={t("companies.add.placeholder")}
+          aria-label={t("companies.add.label")}
+          aria-invalid={failure ? true : undefined}
+          aria-describedby={[failure ? "co-add-error" : "", aiChosen ? "" : "co-add-hint"].filter(Boolean).join(" ") || undefined}
+          onChange={(e) => {
+            setText(e.target.value);
+            setFailure(null);
           }}
-          data-action="clear-search"
-        >
-          <Icon name="x" size={16} />
-        </button>
+        />
+        <Button variant="primary" icon="plus" busy={busy} busyLabel={t("companies.add.busy")} disabled={!text.trim()} onClick={() => void submit()} data-action="follow">
+          {t("companies.add.action")}
+        </Button>
+      </div>
+      {failure && (
+        <p id="co-add-error" className="field-error" role="alert">
+          {t(`companies.add.failed.${failure}`)}
+        </p>
       )}
-    </div>
+      {!aiChosen && (
+        <p id="co-add-hint" className="co-cover" data-hint="needs-ai">
+          {t("companies.add.needsAi")}{" "}
+          <TextLink href={hrefFor(SETTINGS)} onClick={onLinkClick(SETTINGS)} data-action="open-settings">
+            {t("companies.fix.openSettings")}
+          </TextLink>
+        </p>
+      )}
+    </form>
   );
 }
 
@@ -433,6 +456,7 @@ function Rail({ letters, scroller }: { letters: string[]; scroller: RefObject<HT
           tabIndex={i === focus ? 0 : -1}
           aria-label={l === DIGITS ? t("companies.rail.digits") : t("companies.rail.item", { l })}
           aria-current={i === current ? "true" : undefined}
+          lang={script(l) === "arab" ? "ar" : undefined}
           data-gap={i > 0 && script(l) !== script(letters[i - 1]!) ? "" : undefined}
           onFocus={() => setFocus(i)}
           onClick={(e) => go(i, e.detail === 0)}
@@ -460,9 +484,6 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
   const { t, count, lang } = useLang();
   const field = useRef<HTMLInputElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<Failed | null>(null);
   const [only, setOnly] = useState(false);
 
   const relinkFailed = (name: string) => {
@@ -478,12 +499,10 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
   const head = summary(all.map((r) => r.line));
   // The filter turns itself off once nothing needs the person.
   const filtering = only && !!head?.attention;
-  const typed = text.trim();
-  const rows = all.filter((r) => (!filtering || needsAttention(r.line)) && matchesSearch(r.company.name, typed));
-  const grouped = !filtering && !typed;
+  const rows = filtering ? all.filter((r) => needsAttention(r.line)) : all;
+  // The filter shows its few rows as one run, with no letters over them.
+  const grouped = !filtering;
   const groups = byLetter(rows);
-  const { query, link } = asQuery(text);
-  const offer = typed !== "" && !isFollowed(companies.map((c) => c.name), typed);
 
   // Rows stagger in once, on the first paint. After that only a company new to the list (a follow, an Undo) animates.
   const [first, setFirst] = useState(true);
@@ -492,23 +511,6 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
     return () => clearTimeout(timer);
   }, []);
   const isNew = useArrivals(companies.map((c) => c.name));
-
-  const follow = async () => {
-    if (!query || busy || !offer) return;
-    setBusy(true);
-    setFailure(null);
-    try {
-      await handlers.onFollow(query);
-      setText("");
-      field.current?.focus();
-    } catch (err) {
-      setFailure(err instanceof ApiError && err.code === "bad_files" ? "files" : err instanceof ApiError && err.code === "offline" ? "offline" : "stopped");
-    } finally {
-      setBusy(false);
-    }
-  };
-  const hint = offer && !aiChosen && !link;
-  const describedBy = [failure ? "co-add-error" : "", hint ? "co-add-hint" : ""].filter(Boolean).join(" ") || undefined;
 
   let index = 0;
   const companyRow = (row: Row) => <CompanyRow key={row.company.name} row={row} isNew={isNew(row.company.name)} index={index++} handlers={handlers} />;
@@ -527,57 +529,18 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
             head && <p>{head.n === undefined ? t(head.key) : count(head.key, head.n)}</p>
           )}
         </div>
-        <form
-          className="co-add"
-          role="search"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void follow();
-          }}
-        >
-          <Find
-            text={text}
-            onText={(next) => {
-              setText(next);
-              setFailure(null);
-            }}
-            field={field}
-            failure={failure}
-            describedBy={describedBy}
-          />
-          {failure && (
-            <p id="co-add-error" className="field-error" role="alert">
-              {t(`companies.add.failed.${failure}`)}
-            </p>
-          )}
-        </form>
+        <Add onFollow={handlers.onFollow} field={field} aiChosen={aiChosen} />
       </header>
       <div className="co-body" data-rail={grouped && groups.length > 1 ? "" : undefined}>
         {grouped && groups.length > 1 && <Rail letters={groups.map((g) => g.letter)} scroller={scroller} />}
         <Scroll ref={scroller} data-first={first ? "" : undefined}>
-          {companies.length === 0 && pending.length === 0 && !typed ? (
+          {companies.length === 0 && pending.length === 0 ? (
             <div className="co-empty">
               <State title={t("companies.empty.title")} body={t("companies.empty.body")} />
             </div>
           ) : (
             <>
-              {!typed && !filtering && <InterestSection companies={all.map((r) => r.company)} onChange={handlers.onInterest} />}
-              {offer && (
-                <div className="co-offer">
-                  {rows.length === 0 && <p className="co-none">{t("companies.add.notListed")}</p>}
-                  <Button variant="primary" size="sm" icon="plus" busy={busy} busyLabel={t("companies.add.busy")} onClick={() => void follow()} data-action="follow">
-                    {t("companies.add.follow", { q: link ? query.replace(/^https?:\/\/(?:www\.)?/i, "") : typed })}
-                  </Button>
-                  {hint && (
-                    <p id="co-add-hint" className="co-cover" data-hint="needs-ai">
-                      {t("companies.add.needsAi")}{" "}
-                      <TextLink href={hrefFor(SETTINGS)} onClick={onLinkClick(SETTINGS)} data-action="open-settings">
-                        {t("companies.fix.openSettings")}
-                      </TextLink>
-                    </p>
-                  )}
-                </div>
-              )}
+              {!filtering && <InterestSection companies={all.map((r) => r.company)} onChange={handlers.onInterest} />}
               {pending.length > 0 && !filtering && (
                 <ul className="co-rows co-pending">
                   {pending.map((task) => {
@@ -596,6 +559,7 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
                     <section key={g.letter} className="co-group" aria-labelledby={`co-letter-${g.letter}`}>
                       <h3 className="co-letter" id={`co-letter-${g.letter}`} aria-label={g.letter === DIGITS ? t("companies.rail.digits") : undefined}>
                         {g.letter}
+                        <span className="co-rule" aria-hidden="true" />
                       </h3>
                       <ul className="co-rows">{g.rows.map(companyRow)}</ul>
                     </section>

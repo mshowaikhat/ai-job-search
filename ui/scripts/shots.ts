@@ -290,6 +290,15 @@ const SETTINGS_STATES: Record<string, Def> = {
 const CO = "document.querySelector('.co-row[data-company]')";
 // Every followed company's row is the same height, whatever it says.
 const ONE_HEIGHT = "new Set([...document.querySelectorAll('.co-row[data-company]')].map(r=>r.getBoundingClientRect().height)).size===1";
+// Each letter sits on the line of its rule: the letter's text and the rule share their vertical span.
+const LETTER_ON_RULE =
+  "[...document.querySelectorAll('.co-letter')].every(h=>{const r=document.createRange();r.selectNodeContents(h.firstChild);const t=r.getBoundingClientRect(),l=h.querySelector('.co-rule').getBoundingClientRect();return l.width>40&&l.top>=t.top&&l.bottom<=t.bottom})";
+// The rail stands clear of every row's "..." button, and every letter on it has the same box.
+const RAIL_CLEAR =
+  "(()=>{const rail=document.querySelector('.co-rail');if(!rail)return true;const a=rail.getBoundingClientRect();const boxes=[...rail.querySelectorAll('button')].map(b=>b.getBoundingClientRect());" +
+  "return [...document.querySelectorAll('.co-row [data-menu-trigger]')].every(m=>{const b=m.getBoundingClientRect();return a.right<=b.left||b.right<=a.left||a.bottom<=b.top||b.bottom<=a.top})" +
+  "&&new Set(boxes.map(b=>b.height)).size===1&&new Set(boxes.map(b=>b.width)).size===1})()";
+const AZ = `${LETTER_ON_RULE}&&${RAIL_CLEAR}`;
 const has = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`;
 const task = (body: unknown) => (base: string) => post(base, "/api/tasks", body);
 // The rows rise into place on the first paint; a click aimed at one that is still moving can miss it.
@@ -306,7 +315,7 @@ const openInterest = (): Item[] => [click('[data-action="interest-fold"]'), wait
 const DESCRIPTION = "fintech companies";
 const co = (def: Omit<Def, "path">): Def => ({ ...def, path: "/companies" });
 const COMPANIES: Record<string, Def> = {
-  companies: co({ kind: "companies", ready: `${CO}&&${has(".sug-row")}` }),
+  companies: co({ kind: "companies", ready: `${CO}&&${has(".sug-row")}&&${AZ}` }),
   "companies-new": co({ kind: "companiesNew", ready: `${CO}&&${has(".sug-intro")}` }),
   "companies-problems": co({ kind: "companiesProblems", ready: has(".co-row[data-state=problem]") }),
   "companies-kinds": co({ kind: "lastFailedKinds", ready: `${has(".co-row[data-state=problem]")}&&${has("[data-detail]")}` }),
@@ -318,7 +327,7 @@ const COMPANIES: Record<string, Def> = {
   // row is one height whatever its second line says: the wait never ends otherwise, and the shot fails.
   "companies-cluster": co({
     kind: "companiesCluster",
-    ready: `${has("[data-page=held]")}&&${has("[data-page=unsure]")}&&${ONE_HEIGHT}`,
+    ready: `${has("[data-page=held]")}&&${has("[data-page=unsure]")}&&${ONE_HEIGHT}&&${AZ}`,
     steps: () => [run(`document.querySelector('[data-company="Sample Logistics"]').scrollIntoView({block:'center'})`), pause(250)],
   }),
   // Keyboard focus in a row: what sits behind its second line shows under it, and the row keeps its height.
@@ -334,8 +343,6 @@ const COMPANIES: Record<string, Def> = {
     ready: has("[data-action=attention]"),
     steps: () => [waitFor(SETTLED), click('[data-action="attention"]'), waitFor(`${has('[data-action="attention"][aria-pressed="true"]')}&&!${has(".co-rail")}&&${ONE_HEIGHT}`), pause(250)],
   }),
-  // A name typed in the field: the followed companies it finds, and the offer to follow it as a new one.
-  "companies-search": co({ kind: "companies", ready: CO, steps: () => [waitFor(SETTLED), ["fill", ".co-add input", "sample"], waitFor(`!${has(".co-letter")}&&${has("[data-action=follow]")}`), pause(250)] }),
   // Look now pressed on four companies: one answered, one failed, two still being read, in one look.
   "companies-looking-several": co({
     kind: "companiesLookingSeveral",
@@ -435,7 +442,7 @@ const COMPANIES: Record<string, Def> = {
     ready: has("[data-pending=choices]"),
     steps: () => [waitFor(SETTLED), click('[data-pick="Sample Pay"]'), click('[data-pick="Example Lending"]'), pause(200)],
   }),
-  "companies-no-ai": co({ kind: "companiesNoAi", ready: CO, steps: () => [waitFor(SETTLED), ["fill", ".co-add input", DESCRIPTION], waitFor(has("[data-hint=needs-ai]")), pause(250)] }),
+  "companies-no-ai": co({ kind: "companiesNoAi", ready: `${CO}&&${has("[data-hint=needs-ai]")}` }),
   // A name whose careers page only links to LinkedIn: the follow offers LinkedIn.
   "companies-follow-only-linkedin": co({ kind: "companiesOnlyLinkedin", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=failed]") }),
   // Every source line at once: careers page and LinkedIn, careers page only, LinkedIn only, and a LinkedIn that did not answer.
@@ -453,7 +460,7 @@ const COMPANIES: Record<string, Def> = {
   "companies-empty": co({ kind: "noSources", ready: has(".co-empty") }),
   "companies-loading": co({ kind: "loading", ready: has(".co-skeleton") }),
   "companies-error": co({ kind: "companiesFailed", ready: has(".co-solo") }),
-  "companies-large": co({ kind: "companiesLarge", ready: CO }),
+  "companies-large": co({ kind: "companiesLarge", ready: `${CO}&&${AZ}` }),
 };
 
 // The made-up job search behind the README pictures: the screens it fills, checked with every other state.

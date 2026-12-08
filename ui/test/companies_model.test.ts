@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../src/lib/api.ts";
 import {
-  asQuery, aToZ, byLetter, detailOf, doorView, endOf, failureOf, followKey, type FollowChoices, interestChange, isFollowed, letterOf, lineOf, type Line, matchesSearch, needsAttention, pendingFollows, PROBLEMS,
+  asQuery, aToZ, byLetter, detailOf, doorView, endOf, failureOf, followKey, type FollowChoices, interestChange, letterOf, lineOf, type Line, needsAttention, pendingFollows, PROBLEMS,
   readNotes, relinkKey, rowState, searchState, sourceLine, suggestionGroups, suggestionQuery, suggestionState, summary,
 } from "../src/companies/model.ts";
 
@@ -206,25 +206,6 @@ describe("the list, A to Z", () => {
   test("rows cut into groups where the first letter changes, one group per letter", () => {
     const rows = aToZ(["Beta", "Alpha", "Apex", "بنك", "أمانة", "ابتكار", "3D Co"].map((n) => company(n)), "en").map((c) => ({ company: c }));
     expect(byLetter(rows).map((g) => [g.letter, g.script, g.rows.length])).toEqual([["A", "latn", 2], ["B", "latn", 1], ["ا", "arab", 2], ["ب", "arab", 1], ["#", "other", 1]]);
-  });
-});
-
-describe("finding a followed company", () => {
-  test("matches part of a name whatever the case, accents, hamza, taa marbuta or alif maqsura", () => {
-    expect(matchesSearch("Example Co", "ample")).toBe(true);
-    expect(matchesSearch("Éclair Foods", "eclair")).toBe(true);
-    expect(matchesSearch("أمانة المدينة", "امانه")).toBe(true);
-    expect(matchesSearch("مستشفى المثال", "مستشفي")).toBe(true);
-    expect(matchesSearch("Example Co", "zzz")).toBe(false);
-    expect(matchesSearch("Example Co", "   ")).toBe(true);
-  });
-
-  test("a name already followed offers no follow; anything else does", () => {
-    const list = ["Example Co", "أمانة المدينة"];
-    expect(isFollowed(list, " example co ")).toBe(true);
-    expect(isFollowed(list, "امانة المدينة")).toBe(true);
-    expect(isFollowed(list, "Example")).toBe(false);
-    expect(isFollowed(list, "")).toBe(false);
   });
 });
 

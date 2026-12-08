@@ -74,50 +74,13 @@
     gap: 8px;
   }
 
-  /* The one field: a search mark at its start, and Clear at its end once something is typed. */
-  .co-find {
-    position: relative;
+  .co-add-row {
     display: flex;
-    align-items: center;
-  }
-
-  .co-find > .ic {
-    position: absolute;
-    inset-inline-start: 12px;
-    color: var(--muted);
-    pointer-events: none;
-  }
-
-  .co-find .input {
-    padding-inline: 36px;
-    background: var(--fill);
-  }
-
-  .co-find .input::-webkit-search-cancel-button {
-    appearance: none;
-  }
-
-  .co-clear {
-    position: absolute;
-    inset-inline-end: 2px;
-    inline-size: var(--control-h-small);
-    block-size: var(--control-h-small);
-  }
-
-  /* What typing offers when it is not a company on the list: follow it. */
-  .co-offer {
-    display: grid;
-    justify-items: start;
     gap: 10px;
-    margin-inline: var(--co-pad) calc(var(--co-pad) - 8px);
-    padding-block: 14px 18px;
-    border-block-start: 1px solid var(--line);
   }
 
-  .co-none {
-    margin: 0;
-    color: var(--muted);
-    font-size: var(--text-small);
+  .co-add .input {
+    background: var(--fill);
   }
 
   /* ---------- The list: a letter over each run of names, the letters down the far side, a hairline between rows ---------- */
@@ -298,39 +261,56 @@
     font-size: var(--text-small);
   }
 
-  /* A letter over the names that start with it. It stays at the top while its names pass under it. */
+  /* A letter over the names that start with it, on one line with a rule that runs to the rows' edge. The rule is
+     darker than the hairlines between rows, and the first row of a letter has none: the letter's rule stands for it.
+     The letter scrolls with its names, so two letters never stack at the top. */
   .co-letter {
-    position: sticky;
-    z-index: 1;
-    inset-block-start: 0;
     display: flex;
     align-items: center;
+    gap: 12px;
     block-size: 30px;
-    margin: 0;
-    padding-inline: var(--co-pad) calc(var(--co-pad) - 8px);
-    background: var(--card);
+    margin-block: 0;
+    margin-inline: var(--co-pad) calc(var(--co-pad) - 8px);
     color: var(--muted);
-    font-size: var(--text-label);
+    font-size: var(--text-meta);
     font-weight: 500;
   }
 
-  /* The letters the list has, down its far side in the gutter the rows leave, so showing them moves no row. They share
-     the height they have; a letter's target shrinks only when there are many. */
+  .co-rule {
+    flex: 1;
+    block-size: 1px;
+    background: var(--line-strong);
+  }
+
+  .co-group + .co-group {
+    margin-block-start: 10px;
+  }
+
+  /* Transparent, not removed: the row keeps its height. */
+  .co-group .co-row:first-child {
+    border-block-start-color: transparent;
+  }
+
+  /* The letters the list has, down its far side in the gutter the rows leave, clear of the rows' "..." buttons, so showing
+     them moves no row. Every letter has the same box; they shrink together only when there are many. */
   .co-rail {
     position: absolute;
     z-index: 2;
-    inset-block: 6px 20px;
-    inset-inline-end: 0;
+    inset-block: 0;
+    inset-inline-end: 2px;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    inline-size: var(--co-pad);
+    inline-size: calc(var(--co-pad) - 10px);
+    padding-block: 8px 20px;
   }
 
   .co-rail button {
-    flex: 0 1 24px;
-    inline-size: min(28px, var(--co-pad));
+    display: grid;
+    flex: 0 1 20px;
+    place-items: center;
+    inline-size: 22px;
     min-block-size: 14px;
     padding: 0;
     border: 0;
@@ -338,24 +318,26 @@
     background: none;
     color: var(--muted);
     font-size: var(--text-label);
+    font-weight: 500;
     line-height: 1;
     transition:
       color var(--dur-fast) var(--ease-hover),
       background-color var(--dur-fast) var(--ease-hover);
   }
 
-  .co-rail button:hover {
+  .co-rail button:hover,
+  .co-rail button[aria-current] {
     background: var(--fill);
     color: var(--fg);
   }
 
-  .co-rail button[aria-current] {
-    color: var(--fg);
-    font-weight: 500;
+  /* An Arabic letter's glyph is smaller than a Latin capital at one size: a step up gives it the same height in its box. */
+  .co-rail button[lang="ar"] {
+    font-size: var(--text-body);
   }
 
   .co-rail button[data-gap] {
-    margin-block-start: 8px;
+    margin-block-start: 10px;
   }
 
   .co-main,
