@@ -85,30 +85,39 @@ describe("the gate with a verdict", () => {
 });
 
 describe("reading the AI's answer", () => {
-  test("every number once: unsure is kept, a number left out is no verdict", () => {
-    expect(readVerdicts({ keep: [1], drop: [3], unsure: [4] }, 4)).toEqual(["keep", null, "drop", "keep"]);
-    expect(readVerdicts(JSON.stringify({ keep: [], drop: [2, 1], unsure: [] }), 2)).toEqual(["drop", "drop"]);
+  test("each number in order with its letter: unsure is kept, a number left out is no verdict", () => {
+    expect(readVerdicts({ verdicts: "1k 3D 4u" }, 4)).toEqual(["keep", null, "drop", "keep"]);
+    expect(readVerdicts(JSON.stringify({ verdicts: "1d, 2d" }), 2)).toEqual(["drop", "drop"]);
   });
 
   test("a misnumbered or malformed answer is no verdict at all", () => {
-    for (const bad of [{ keep: [5], drop: [], unsure: [] }, { keep: [1], drop: [1], unsure: [] }, { keep: [0], drop: [], unsure: [] }, { keep: ["1"], drop: [], unsure: [] }, { keep: 1, drop: [], unsure: [] }, "not json"]) {
-      expect(() => readVerdicts(bad, 3)).toThrow(Stop);
+    for (const verdicts of ["1k 5d", "1k 1d", "2k 1d", "0k", "1x", "1 k", "1keep"]) {
+      expect(() => readVerdicts({ verdicts }, 3)).toThrow(Stop);
     }
+    for (const bad of [{ verdicts: ["1k"] }, { keep: [1] }, "not json"]) expect(() => readVerdicts(bad, 3)).toThrow(Stop);
   });
 
   test("one tool-free call with the settings and the numbered titles, nothing else", async () => {
     const sent: BatchCall[] = [];
-    const judge = liveTitleJudge(() => async (call) => (sent.push(call), { answer: { keep: [2], drop: [1], unsure: [] }, usage: USAGE }), () => true);
+    const judge = liveTitleJudge(() => async (call) => (sent.push(call), { answer: { verdicts: "1d 2k" }, usage: USAGE }), () => true);
     const settings = { roles: ["Cloud Engineer"], levels: ["entry"], student: false, graduate_programmes: true, tamheer: null };
-    const out = await judge({ settings, titles: ["Accountant", "Cloud Support Trainee"] }, CHOICE);
+    const out = await judge({ settings, titles: ["Accountant", "Cloud  Support\nTrainee"] }, CHOICE);
     expect(out.verdicts).toEqual(["drop", "keep"]);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.schema).toBe(TITLES_SCHEMA);
+    expect(sent[0]!.input).toBe(`${JSON.stringify(settings)}\n\n1. Accountant\n2. Cloud Support Trainee`);
     // Sorting titles runs at low effort whatever scoring uses, except where effort names are the model's own.
     expect(sent[0]!.effort).toBe("low");
     await judge({ settings, titles: ["Accountant", "Cloud Support Trainee"] }, { runtime: "opencode", model: "m", effort: "high" });
     expect(sent[1]!.effort).toBe("high");
-    expect(JSON.parse(sent[0]!.input)).toEqual({ ...settings, titles: { 1: "Accountant", 2: "Cloud Support Trainee" } });
+  });
+
+  test("an answer that cannot be read is no verdict, and its cost is still recorded", async () => {
+    const { store, prefsNow, why } = setup();
+    const judge = liveTitleJudge(() => async () => ({ answer: { verdicts: "1k 1k" }, usage: USAGE }), () => true);
+    expect(await judgeTitles(store, prefsNow(), judge)).toMatchObject({ kept: 0, dropped: 0, costUsd: 0.001, problem: "parse" });
+    expect(why("Emerging Talent Trainee 2026")!.why.code).toBe("no_match");
+    expect(scoreRuns(store).map((r) => [r.outcome, "costUsd" in r ? r.costUsd : null])).toEqual([["error", 0.001]]);
   });
 });
 

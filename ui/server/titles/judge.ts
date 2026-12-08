@@ -15,9 +15,10 @@ import { studentOf, type TitleVerdict } from "../relevance.ts";
 import { batchRunnerFor, isInstalled, scoringProblem, type Runtime, type ScoringChoice } from "../scoring/runtimes.ts";
 import { answerObject, Stop, type BatchRunner, type ScoringProblem, type Usage } from "../scoring/score.ts";
 
-// Titles per call, chosen on the labelled titles: the largest of 20, 50 and 100 that lost no recall and gave no
-// skipped or misnumbered answer.
-export const TITLE_BATCH = 50;
+// Titles per call, chosen on the 361 labelled titles with Sonnet 5.5: the largest of 20, 50 and 100 that lost no recall
+// and gave no skipped or misnumbered answer. 50 and 100 each set aside 4 of the 73 titles labelled keep, 20 one (twice
+// in a row); an earlier answer to 100 numbered a title twice. 20 costs $0.046 per 500 titles, 100 $0.038.
+export const TITLE_BATCH = 20;
 // Calls in flight at once: a first look on a large profile brings a few hundred titles.
 export const TITLE_CONCURRENCY = 4;
 
@@ -33,29 +34,31 @@ export type JudgeAnswer = { verdicts: (TitleVerdict | null)[]; usage: Usage | nu
 export type TitleJudge = (input: { settings: JudgeSettings; titles: readonly string[] }, choice: ScoringChoice) => Promise<JudgeAnswer>;
 
 const PROMPT = readFileSync(join(import.meta.dir, "prompt.md"), "utf8");
-const ids = { type: "array", items: { type: "integer" } } as const;
-// The answer: each title's number in one of three lists.
+// The answer: one line of the titles' numbers in order, each with its letter (k keep, d drop, u unsure): "1k 2d 3u".
+// One slot per title, in the order they were sent, at two or three tokens each; three lists of numbers cost as little
+// but let the AI sort the titles without passing over each, and its verdicts varied from run to run.
 export const TITLES_SCHEMA = {
-  type: "object", additionalProperties: false, required: ["keep", "drop", "unsure"], properties: { keep: ids, drop: ids, unsure: ids },
+  type: "object", additionalProperties: false, required: ["verdicts"], properties: { verdicts: { type: "string" } },
 } as const;
+const LETTERS: Record<string, TitleVerdict> = { k: "keep", u: "keep", d: "drop" };
 
-// The script checks the answer itself, since not every runtime holds the AI to the schema. A list that is not one of
-// whole numbers, or a number outside the batch or given twice, makes the whole answer no verdict: the AI lost count.
-// A number left out is no verdict for that title, which waits for the next look. Unsure is kept, so a title the AI
-// cannot place is never hidden.
+// The script checks the answer itself, since not every runtime holds the AI to the schema. A piece that is not a
+// number and a letter, or a number outside the batch, given twice or out of order, makes the whole answer no verdict:
+// the AI lost count. A number left out is no verdict for that title, which waits for the next look. Unsure is kept, so
+// a title the AI cannot place is never hidden.
 export function readVerdicts(answer: unknown, count: number): (TitleVerdict | null)[] {
-  const body = answerObject(answer);
+  const line = answerObject(answer).verdicts;
+  if (typeof line !== "string") throw new Stop("parse", "the answer has no verdicts line");
   const verdicts: (TitleVerdict | null)[] = Array.from({ length: count }, () => null);
-  const seen = new Set<number>();
-  for (const [list, verdict] of [["keep", "keep"], ["unsure", "keep"], ["drop", "drop"]] as const) {
-    const numbers: unknown = body[list] ?? [];
-    if (!Array.isArray(numbers)) throw new Stop("parse", `the answer's ${list} is not a list`);
-    for (const n of numbers as unknown[]) {
-      if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || n > count) throw new Stop("parse", `the answer numbers a title ${String(n)} of ${count}`);
-      if (seen.has(n)) throw new Stop("parse", `the answer gives title ${n} twice`);
-      seen.add(n);
-      verdicts[n - 1] = verdict;
-    }
+  let last = 0;
+  for (const piece of line.trim().split(/[\s,]+/).filter(Boolean)) {
+    const m = /^(\d+)([kdu])$/i.exec(piece);
+    if (!m) throw new Stop("parse", `the answer holds "${piece.slice(0, 20)}", not a number and a letter`);
+    const n = Number(m[1]);
+    if (n < 1 || n > count) throw new Stop("parse", `the answer numbers a title ${n} of ${count}`);
+    if (n <= last) throw new Stop("parse", `the answer gives title ${n} after ${last}`);
+    last = n;
+    verdicts[n - 1] = LETTERS[m[2]!.toLowerCase()]!;
   }
   return verdicts;
 }
@@ -65,6 +68,17 @@ export function readVerdicts(answer: unknown, count: number): (TitleVerdict | nu
 // OpenCode's variants are named per model, so there the user's own choice stands.
 export const judgeEffort = (choice: ScoringChoice): string | null => (choice.runtime === "opencode" ? choice.effort : "low");
 
+// The message: the settings as JSON, then one numbered line per title, which costs fewer tokens than JSON.
+export const inputFor = (settings: JudgeSettings, titles: readonly string[]): string =>
+  `${JSON.stringify(settings)}\n\n${titles.map((t, i) => `${i + 1}. ${t.replace(/\s+/g, " ").trim()}`).join("\n")}`;
+
+// An answer that came back and could not be used: it is no verdict, but it was paid for.
+export class UnreadAnswer extends Stop {
+  constructor(message: string, readonly usage: Usage) {
+    super("parse", message);
+  }
+}
+
 // The judge that runs the AI the user chose, through the same tool-free call scoring makes: the instructions as the
 // system prompt, the settings and the numbered titles as the message.
 export function liveTitleJudge(
@@ -73,9 +87,13 @@ export function liveTitleJudge(
 ): TitleJudge {
   return async ({ settings, titles }, choice) => {
     if (!installed(choice.runtime)) throw new Stop("not_installed", `${choice.runtime} is not installed`);
-    const input = JSON.stringify({ ...settings, titles: Object.fromEntries(titles.map((t, i) => [i + 1, t])) });
+    const input = inputFor(settings, titles);
     const { answer, usage } = await runner(choice)({ system: PROMPT, input, schema: TITLES_SCHEMA, model: choice.model, effort: judgeEffort(choice) });
-    return { verdicts: readVerdicts(answer, titles.length), usage };
+    try {
+      return { verdicts: readVerdicts(answer, titles.length), usage };
+    } catch (err) {
+      throw new UnreadAnswer((err as Error).message, usage);
+    }
   };
 }
 
@@ -103,11 +121,11 @@ export async function judgeTitles(
   const hash = settingsHash(prefs);
   const settings = settingsOf(prefs);
   const batches = Array.from({ length: Math.ceil(waiting.length / batch) }, (_, i) => waiting.slice(i * batch, (i + 1) * batch));
-  const judgedIds: string[] = [];
+  let judged = 0;
   let next = 0;
   let stopped = false;
-  const worker = async () => {
-    while (next < batches.length && !stopped) {
+  const worker = async (calls = Infinity) => {
+    for (let n = 0; n < calls && next < batches.length && !stopped; n++) {
       const part = batches[next++]!;
       const runId = startScoreRun(store, { purpose: "titles", runtime: choice.runtime, model: choice.model, effort: judgeEffort(choice), lang: "en", jobs: part.length });
       const t0 = performance.now();
@@ -118,24 +136,26 @@ export async function judgeTitles(
         if (usage?.costUsd != null) report.costUsd = (report.costUsd ?? 0) + usage.costUsd;
         const said = part.flatMap((p, i) => (verdicts[i] ? [[p, verdicts[i]] as const] : []));
         saveTitleVerdicts(store, hash, said.map(([p, v]) => [p.title, v]));
-        for (const [p, v] of said) {
-          report[v === "keep" ? "kept" : "dropped"]++;
-          judgedIds.push(...p.ids);
-        }
+        // Tiered as soon as stored, so a process that ends mid-look leaves no verdict unapplied.
+        evaluateJobs(store, prefs, said.flatMap(([p]) => p.ids));
+        for (const [, v] of said) report[v === "keep" ? "kept" : "dropped"]++;
+        judged += said.length;
       } catch (err) {
         const error = err instanceof Error ? err.message : String(err);
         const problem = err instanceof Stop ? err.problem : scoringProblem(error);
-        finishScoreRun(store, runId, { outcome: "error", error: `${problem}: ${error}`, durationMs: Math.round(performance.now() - t0), usage: null });
+        const usage = err instanceof UnreadAnswer ? err.usage : null;
+        if (usage?.costUsd != null) report.costUsd = (report.costUsd ?? 0) + usage.costUsd;
+        finishScoreRun(store, runId, { outcome: "error", error: `${problem}: ${error}`, durationMs: Math.round(performance.now() - t0), usage });
         report.problem ??= problem;
         if (problem !== "parse" && problem !== "timeout") stopped = true;
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(concurrency, batches.length) }, worker));
-  if (judgedIds.length) {
-    evaluateJobs(store, prefs, judgedIds);
-    mergeCopies(store);
-  }
+  // The first call goes alone, so the runtime has the instructions in its prompt cache before the rest start: on the
+  // Claude API the rest then read them at a tenth of the price (measured: 860 of a call's tokens are the instructions).
+  await worker(1);
+  await Promise.all(Array.from({ length: Math.min(concurrency, batches.length - next) }, () => worker()));
+  if (judged) mergeCopies(store);
   report.ms = Math.round(performance.now() - started);
   return report;
 }
