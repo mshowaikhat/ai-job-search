@@ -243,6 +243,8 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
     if (detail?.kind === "slow") behind.push(t("companies.read.slow"));
     if (detail?.kind === "raw") behind.push(`${t("companies.read.detail")} ${detail.text}`);
     if (line.lastReachedAt) behind.push(t("companies.cover.lastRead", { when: formatRelative(new Date(line.lastReachedAt), now, lang) }));
+    // A company that keeps failing is read once a day (server/rotation.ts); a calm row says so on line two itself.
+    if (company.held === "failing") behind.push(t("companies.row.held.failing"));
   } else if (line.kind !== "looking") {
     behind.push(...readNotes(company).map((n) => (n.n === undefined ? t(n.key, n.vars) : count(n.key, n.n, n.vars))));
     if (line.kind !== "ok" && state.kind === "ok") behind.push(t("companies.row.looked", { when: formatRelative(new Date(state.checkedAt), now, lang) }));
@@ -349,6 +351,7 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
       <div
         className="co-line"
         data-tone={needsAttention(line) ? "attention" : undefined}
+        data-held={company.held ?? undefined}
         data-read={behind.length > 0 ? "" : undefined}
         data-detail={detail}
         data-robots-ask={line.kind === "problem" && line.fix === "allow" ? "" : undefined}
@@ -591,7 +594,7 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
                 <div className="co-groups" aria-label={t("companies.list.label")} role="group">
                   {groups.map((g) => (
                     <section key={g.letter} className="co-group" aria-labelledby={`co-letter-${g.letter}`}>
-                      <h3 className="co-letter" id={`co-letter-${g.letter}`} data-letter={g.letter} aria-label={g.letter === DIGITS ? t("companies.rail.digits") : undefined}>
+                      <h3 className="co-letter" id={`co-letter-${g.letter}`} aria-label={g.letter === DIGITS ? t("companies.rail.digits") : undefined}>
                         {g.letter}
                       </h3>
                       <ul className="co-rows">{g.rows.map(companyRow)}</ul>
