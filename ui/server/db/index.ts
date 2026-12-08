@@ -13,7 +13,10 @@ import { makeKey } from "./job_key.ts";
 import type { EmploymentType, Period, Preferences } from "../prefs.ts";
 import { isAgency } from "../agency.ts";
 import { closingDate } from "../closing.ts";
-import { programFor, requiresEnrolment, studentGate, studentOf, titleGate, type DoorKind, type ProgramKind, type Tier, type Why, type WhyCode } from "../relevance.ts";
+import {
+  JUDGED, programFor, requiresEnrolment, studentGate, studentOf, titleGate, titleKey, type DoorKind, type ProgramKind, type Tier, type TitleVerdict, type VerdictOf,
+  type Why, type WhyCode,
+} from "../relevance.ts";
 import { normalizeLocation, placeFit, workModeOf } from "../text.ts";
 import type { Method } from "../discover/ats.ts";
 import type { Door } from "../discover/doors.ts";
@@ -71,6 +74,7 @@ export function open(path: string, repo = REPO_ROOT): Store {
   if (user_version > SCHEMA_VERSION) {
     throw new Error(`${path} has schema version ${user_version}; this code knows ${SCHEMA_VERSION}`);
   }
+  allowTitleRuns(db);
   // One transaction: a new file is written once rather than once per statement, and an older one is brought up to
   // date whole or not at all. It locks the file only if a statement writes, so opening a current file waits on no one.
   db.transaction(() => {
@@ -124,7 +128,7 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["source_runs", "how", "TEXT CHECK (how IS NULL OR json_valid(how))"],
   ["company_sources", "read_rung", "TEXT CHECK (read_rung IN ('plain', 'headless', 'visible'))"],
   ["company_sources", "door_verdicts", "TEXT CHECK (door_verdicts IS NULL OR json_valid(door_verdicts))"],
-  ["score_runs", "purpose", "TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose'))"],
+  ["score_runs", "purpose", "TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose', 'titles'))"],
   ["derived_state", "student", "INTEGER CHECK (student IN (0, 1))"],
 ];
 
@@ -153,6 +157,25 @@ function widenSkipReasons(db: Database): void {
     )`);
     db.exec("INSERT INTO skip_reasons_wide SELECT job_id, reason FROM skip_reasons; DROP TABLE skip_reasons; ALTER TABLE skip_reasons_wide RENAME TO skip_reasons");
   })();
+}
+
+// A file from before the title judge: its score_runs refuses a run with purpose 'titles'. A CHECK cannot be changed in
+// place, and job_scores points at the table, so it is copied into one that allows it with foreign keys off, as SQLite's
+// own steps for changing a table say. Before the main transaction, since foreign keys cannot be switched inside one; a
+// new file has no table yet and gets schema.sql's.
+function allowTitleRuns(db: Database): void {
+  const sql = db.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'score_runs'").get()?.sql;
+  const narrow = "purpose IN ('score', 'translate', 'propose')";
+  if (!sql?.includes(narrow)) return;
+  db.exec("PRAGMA foreign_keys = OFF");
+  try {
+    db.transaction(() => {
+      db.exec(sql.replace(/^CREATE TABLE score_runs\b/, "CREATE TABLE score_runs_titles").replace(narrow, "purpose IN ('score', 'translate', 'propose', 'titles')"));
+      db.exec("INSERT INTO score_runs_titles SELECT * FROM score_runs; DROP TABLE score_runs; ALTER TABLE score_runs_titles RENAME TO score_runs");
+    })();
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON");
+  }
 }
 
 // A file from when a rule lowered scores by its strength: the column goes, and every score is the AI's own again.
@@ -567,16 +590,105 @@ export function prefsHash(prefs: Preferences): string {
   const { roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin, graduatePrograms, tamheer } = prefs;
   const basis = {
     v: DERIVED_VERSION, code: DERIVED_CODE, roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin: salaryMin ?? null, graduatePrograms: graduatePrograms ?? null,
-    tamheer: tamheer ?? null, student: studentOf(prefs),
+    tamheer: tamheer ?? null, student: studentOf(prefs), titles: settingsHash(prefs),
   };
   return createHash("sha256").update(JSON.stringify(basis)).digest("hex");
 }
 
+// The title judge's instructions, read into the settings hash: a changed prompt judges every title again.
+const JUDGE_PROMPT = (() => {
+  try {
+    return readFileSync(join(import.meta.dir, "..", "titles", "prompt.md"), "utf8");
+  } catch {
+    return "prompt unread";
+  }
+})();
+
+// The settings the title judge is given (titles/judge.ts), as a hash: an AI verdict counts only under the settings it
+// was given, so a change to any of them falls back to the word lists until the next look judges the titles again.
+export function settingsHash(prefs: Pick<Preferences, "roles" | "experience" | "student" | "graduatePrograms" | "tamheer">): string {
+  const basis = {
+    prompt: JUDGE_PROMPT, roles: prefs.roles, levels: prefs.experience, student: studentOf(prefs), graduatePrograms: prefs.graduatePrograms ?? null,
+    tamheer: prefs.tamheer ?? null,
+  };
+  return createHash("sha256").update(JSON.stringify(basis)).digest("hex");
+}
+
+// The key an owner's verdict is stored under: it counts under any settings.
+const ANY_SETTINGS = "";
+
+// The stored verdicts that count under `hash`: the AI's under those settings, the owner's under any, the owner's
+// winning.
+export function titleVerdicts({ db }: Store, hash: string): VerdictOf {
+  const rows = db
+    .query<{ title: string; verdict: TitleVerdict; origin: "ai" | "owner" }, [string, string]>(
+      "SELECT title_norm AS title, verdict, origin FROM title_verdicts WHERE settings_hash IN (?, ?) ORDER BY origin = 'owner'",
+    )
+    .all(hash, ANY_SETTINGS);
+  const map = new Map(rows.map((r) => [r.title, r.verdict]));
+  return (title) => map.get(titleKey(title)) ?? null;
+}
+
+// Stores the AI's verdicts, by title, under `hash`. An owner's verdict is never replaced: it sits under its own key.
+export function saveTitleVerdicts({ db }: Store, hash: string, verdicts: readonly (readonly [title: string, verdict: TitleVerdict])[]): void {
+  const put = db.query(
+    `INSERT INTO title_verdicts (title_norm, settings_hash, verdict, origin, at) VALUES (?, ?, ?, 'ai', ?)
+     ON CONFLICT DO UPDATE SET verdict = excluded.verdict, at = excluded.at`,
+  );
+  const at = now();
+  db.transaction(() => {
+    for (const [title, verdict] of verdicts) put.run(titleKey(title), hash, verdict, at);
+  })();
+}
+
+// "Bring back" on a title the AI set aside: the owner keeps it, under any settings, for good. `keep` false takes the
+// owner's verdict back (Undo), and the AI's, if any, counts again.
+export function ownTitle({ db }: Store, title: string, keep: boolean): void {
+  if (keep) {
+    db.query("INSERT INTO title_verdicts (title_norm, settings_hash, verdict, origin, at) VALUES (?, ?, 'keep', 'owner', ?) ON CONFLICT DO UPDATE SET verdict = 'keep', at = excluded.at")
+      .run(titleKey(title), ANY_SETTINGS, now());
+  } else {
+    db.query("DELETE FROM title_verdicts WHERE title_norm = ? AND settings_hash = ?").run(titleKey(title), ANY_SETTINGS);
+  }
+}
+
+// Every job with this title, as titleKey reads it.
+export function jobsTitled({ db }: Store, title: string): string[] {
+  const key = titleKey(title);
+  return db.query<{ id: string; title: string }, []>("SELECT id, title FROM jobs").all().filter((r) => titleKey(r.title) === key).map((r) => r.id);
+}
+
+// The new jobs whose title the judge is asked about (titles/judge.ts): listed or set aside only by the word lists'
+// guess (relevance.ts JUDGED), passing every filter, not merged into another, with no verdict under `prefs`. One entry
+// per title, with the jobs that carry it.
+export function titlesToJudge(store: Store, prefs: Preferences): { title: string; ids: string[] }[] {
+  const listed = titleGate(prefs);
+  const verdictOf = titleVerdicts(store, settingsHash(prefs));
+  const rows = store.db
+    .query<{ id: string; title: string; door: DoorKind | null }, []>(
+      `SELECT j.id, j.title, j.door FROM jobs j LEFT JOIN job_status s ON s.job_id = j.id
+       WHERE coalesce(s.status, 'new') = 'new'
+         AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id)
+         AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed')
+       ORDER BY j.first_seen, j.id`,
+    )
+    .all();
+  const out = new Map<string, { title: string; ids: string[] }>();
+  for (const { id, title, door } of rows) {
+    if (!JUDGED.has(listed(title, door).why.code) || verdictOf(title) !== null) continue;
+    const key = titleKey(title);
+    const entry = out.get(key) ?? { title, ids: [] };
+    entry.ids.push(id);
+    out.set(key, entry);
+  }
+  return [...out.values()];
+}
+
 // Recomputes the hard-filter verdict, the title gate's tier, the stated work mode and the stated closing date of `ids`
-// (every job when left out) under `prefs`.
+// (every job when left out) under `prefs`. A stored title verdict overrides the word lists' guess.
 export function evaluateJobs(store: Store, prefs: Preferences, ids?: readonly string[]): void {
   const { db } = store;
-  const gate = titleGate(prefs);
+  const gate = titleGate(prefs, titleVerdicts(store, settingsHash(prefs)));
   const postingGate = studentGate(studentOf(prefs));
   const setTier = db.query(
     `INSERT INTO job_relevance (job_id, tier, why_code, why_term) VALUES (?, ?, ?, ?)
@@ -965,7 +1077,8 @@ export function inboxDetailOf(store: Store, id: string): InboxDetail | null {
 // What the Inbox's Set aside shows that the grouping alone does not say: how many jobs the user removed are in view,
 // and which new jobs the tidy in inboxGroups takes out of view once they are set aside.
 export type AsideView = { removed: number; tidied: ReadonlySet<string> };
-export type Grouper = ((prefs: Preferences, rules: readonly Rule[]) => Map<string, InboxGroup>) & { view: AsideView };
+// `kept`: titles to count as kept by the owner, for a "Bring back" counted before it is made.
+export type Grouper = ((prefs: Preferences, rules: readonly Rule[], kept?: readonly string[]) => Map<string, InboxGroup>) & { view: AsideView };
 
 // Where every Inbox job would be listed under other preferences and rules, by the same rule as inboxEntries and
 // without writing anything: what a change would do, counted before it is made. Which places fold into one job
@@ -996,7 +1109,7 @@ export function grouper(store: Store, today = new Date()): Grouper {
   const filtered = new WeakMap<Preferences, { failed: FilterName[][]; folded: Set<string> }>();
   const [aliases, different] = [companyAliases(store), differentPairs(store)];
   const gated = new Map<string, { tier: Tier; why: Why }[]>();
-  const under = (prefs: Preferences, rules: readonly Rule[]) => {
+  const under = (prefs: Preferences, rules: readonly Rule[], kept: readonly string[] = []) => {
     let judged = filtered.get(prefs);
     if (!judged) {
       const failed = jobs.map((job) => applyFilters(job, prefs).failed);
@@ -1004,10 +1117,16 @@ export function grouper(store: Store, today = new Date()): Grouper {
       filtered.set(prefs, (judged = { failed, folded }));
     }
     const { failed, folded } = judged;
-    const reads = JSON.stringify([prefs.roles, prefs.experience, prefs.excludeTitleTerms, prefs.graduatePrograms, prefs.tamheer]);
+    const hash = settingsHash(prefs);
+    const keep = new Set(kept.map(titleKey));
+    const reads = JSON.stringify([prefs.roles, prefs.experience, prefs.excludeTitleTerms, prefs.graduatePrograms, prefs.tamheer, hash, [...keep]]);
     let gates = gated.get(reads);
     if (!gates) {
-      const gate = titleGate(prefs);
+      // The verdicts stored under these settings, and `kept` as the owner's. Under changed settings there are none yet
+      // but the owner's, so a preview counts with the word lists, as the Inbox will until the next look judges the
+      // titles: no AI is asked.
+      const stored = titleVerdicts(store, hash);
+      const gate = titleGate(prefs, (title) => (keep.has(titleKey(title)) ? "keep" : stored(title)));
       // A posting set aside for asking for a current student stays so under any roles: the text decided it.
       gated.set(reads, (gates = jobs.map((job): { tier: Tier; why: Why } => (job.whyCode === "student_only" ? { tier: "off_target", why: { code: "student_only", term: job.whyTerm } } : gate(job.title, job.door)))));
     }
@@ -1375,7 +1494,7 @@ export function setCompanySource(store: Store, company: string, { startUrl, meth
 // AI scoring (ui/server/scoring/score.ts). A run row is written before the AI
 // starts and finished after, so every run is on record. A translation and "Suggest rules" are recorded the same way,
 // under their own purpose, so every AI call's spend is in one table.
-export type AiPurpose = "score" | "translate" | "propose";
+export type AiPurpose = "score" | "translate" | "propose" | "titles";
 export interface ScoreRunStart {
   // "score" when left out.
   purpose?: AiPurpose;

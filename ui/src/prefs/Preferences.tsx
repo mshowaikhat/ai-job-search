@@ -2,7 +2,7 @@ import { useCallback, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, WORK_MODES } from "../../server/choices.ts";
 import {
-  addRule, ApiError, changeRule, getPreferences, INBOX_KEY, PREFERENCES_KEY, STATUS_KEY, type Apply, type Filters, type GroupCounts, type PreferencesView,
+  addRule, ApiError, changeRule, getPreferences, keepTitle, INBOX_KEY, PREFERENCES_KEY, STATUS_KEY, type Apply, type Filters, type GroupCounts, type PreferencesView,
   type Status,
 } from "../lib/api.ts";
 import { formatNumber } from "../lib/format.ts";
@@ -62,6 +62,14 @@ export function Preferences({ status }: { status: Status | null }) {
         refresh();
         return async () => {
           await changeRule(rule.id, { state: "rejected" });
+          refresh();
+        };
+      }
+      if ("keepTitle" in apply) {
+        await keepTitle(apply.keepTitle, true);
+        refresh();
+        return async () => {
+          await keepTitle(apply.keepTitle, false);
           refresh();
         };
       }

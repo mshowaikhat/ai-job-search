@@ -10,6 +10,10 @@
 //               ("Engineering Graduate Program") or a stage they do not look for.
 //   off_target  a left-out word, a programme of a kind the user set aside, a career stage the user does not look for,
 //               a field far from the roles (sales, marketing, media), or nothing of the roles at all.
+//
+// A verdict stored for the title (titles/judge.ts: the AI's, or the user's own "Bring back") overrides the lists'
+// answer, except where a rule decided: an event, a left-out word, a programme or a stage the user set aside, or one of
+// the roles itself. The lists still answer at once; a verdict only replaces what they guessed from words.
 import type { ExperienceLevel } from "./choices.ts";
 import type { Preferences } from "./prefs.ts";
 import { containsPhrase, containsTerm, normalize, tokens } from "./text.ts";
@@ -32,7 +36,9 @@ export type WhyCode =
   | "stage" // off_target: the title names a career stage (term) the user does not look for
   | "other_field" // off_target: a field far from the roles (term)
   | "student_only" // off_target: the posting asks for a current student (term), and the user said they are not one
-  | "no_match"; // off_target: nothing of the roles
+  | "no_match" // off_target: nothing of the roles
+  | "judged_keep" // maybe: the lists set it aside, and a stored verdict keeps it
+  | "judged_drop"; // off_target: the lists kept it, and a stored verdict sets it aside
 export type Why = { code: WhyCode; term: string | null };
 export type Relevance = { tier: Tier; why: Why };
 
@@ -255,8 +261,33 @@ function namesOwnProgram(title: string, near: (title: string) => boolean): boole
   return after.length === 0 || near(after.join(" "));
 }
 
-// Builds the gate once per preferences; the returned function tiers one title.
-export function titleGate(prefs: RelevancePrefs): (title: string, door?: DoorKind | null) => Relevance {
+// The lists' answers a stored verdict may override: the ones guessed from words. The rule codes (not_a_job, left_out,
+// program_off, tamheer_off, stage, role) and no_roles never read a verdict.
+export const JUDGED: ReadonlySet<WhyCode> = new Set(["no_match", "other_field", "kind_only", "field_only", "field_and_kind", "programme"]);
+
+export type TitleVerdict = "keep" | "drop";
+// What a verdict is stored by: the title normalized, so case, Arabic letter forms and spacing make no second title.
+export const titleKey = (title: string): string => normalize(title).replace(/\s+/g, " ").trim();
+// The stored verdict for a title, or null when there is none.
+export type VerdictOf = (title: string) => TitleVerdict | null;
+
+// Builds the gate once per preferences; the returned function tiers one title. With `verdictOf`, a stored verdict
+// overrides the lists' guess (JUDGED).
+export function titleGate(prefs: RelevancePrefs, verdictOf?: VerdictOf): (title: string, door?: DoorKind | null) => Relevance {
+  const listed = listGate(prefs);
+  if (!verdictOf) return listed;
+  return (title, door) => {
+    const answer = listed(title, door);
+    if (!JUDGED.has(answer.why.code)) return answer;
+    const verdict = verdictOf(title);
+    if (verdict === "keep" && answer.tier === "off_target") return { tier: "maybe", why: { code: "judged_keep", term: null } };
+    if (verdict === "drop" && answer.tier !== "off_target") return { tier: "off_target", why: { code: "judged_drop", term: null } };
+    return answer;
+  };
+}
+
+// The word lists alone.
+function listGate(prefs: RelevancePrefs): (title: string, door?: DoorKind | null) => Relevance {
   const roles = rolesOf(prefs.roles);
   const fields = fieldsOf(roles);
   const fieldWords = new Set(fields.flatMap((f) => f.split(" ")));
@@ -361,6 +392,8 @@ export function whyText({ code, term }: Why): string {
     case "other_field": return `${term} role, not in your target roles`;
     case "student_only": return "Asks for a current student; you are not one";
     case "no_match": return "Not one of your target roles";
+    case "judged_keep": return "Judged your kind of role, by your AI or by you";
+    case "judged_drop": return "Your AI judged it not your kind of role";
   }
 }
 

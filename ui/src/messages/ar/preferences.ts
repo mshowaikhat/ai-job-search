@@ -62,6 +62,7 @@ export const preferences: Record<keyof typeof en, string> = {
   "prefs.what.keepWord": "أوقف استبعاد {term}",
   "prefs.what.addPlace": "أضف {place} إلى أماكنك",
   "prefs.what.addRole": "ابحث أيضًا عن {role}",
+  "prefs.what.keepTitle": "أبقِ {title} من الآن",
   "prefs.what.ruleOff": "أوقف القاعدة: {rule}",
   "prefs.jobs.stage.intern": "وظائف المتدربين",
   "prefs.jobs.stage.entry": "وظائف حديثي التخرج",

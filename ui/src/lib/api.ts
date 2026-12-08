@@ -289,6 +289,11 @@ export function addRule(match: RuleMatch, jobId?: string): Promise<Rule> {
   return post<Rule>("/rules", { match, jobId });
 }
 
+// Keeps a title the AI set aside, from now on; keep false is its Undo.
+export function keepTitle(title: string, keep: boolean): Promise<null> {
+  return post<null>("/titles/keep", { title, keep });
+}
+
 // `rejected` deletes a rule; Undo sends back the state it had.
 export type RuleChange = Partial<Pick<Rule, "phrase" | "match" | "enabled">> & { state?: RuleState };
 

@@ -10,7 +10,7 @@ import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type Jo
 import {
   addRule, getJob, IllegalTransition, inboxDetailOf, inboxGroups, inboxJobs, lastCheck, lastFailures, listRules, markSeen,
   markDoorDone, markRulesSeen, markUnseen, open, redoMerge, getCompanySource, renameCompanyData, savedCount, scoreAttempts, scoreCost, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
-  textQueue, undoMerge,
+  textQueue, undoMerge, evaluateJobs, jobsTitled, mergeCopies, ownTitle,
   unreviewedSkips, updateRule, waitingForText, type Failure, type InboxDetail, type InboxEntry, type InboxGroups,
   type InboxJob, type RuleChange, type SkipReason, type Store,
 } from "./db/index.ts";
@@ -48,6 +48,7 @@ import { BadTracker, TRACKER_STATUSES, type Application, type TrackerStatus } fr
 import { trackedDetail, trackedList, trackerActions, TrackRefused, type RowRef, type TrackChange, type Tracked, type TrackedDetail, type TrackerNote } from "./tracked.ts";
 import { liveTranslator, translatePosting, type TranslateOutcome, type Translator } from "./translate.ts";
 import { judgeOnce, liveJudge, type DoorJudge } from "./discover/judge.ts";
+import { describeJudging, judgeTitles, liveTitleJudge, type TitleJudge } from "./titles/judge.ts";
 import { checkForUpdate, knownUpdate, liveLookup, updateNotice, type Lookup, type Release, type UpdateCheck, type UpdateNotice } from "./update_notice.ts";
 import { watchWorkspace, type Changed } from "./watch.ts";
 import type { Workspace } from "./workspace.ts";
@@ -260,6 +261,8 @@ export interface ApiDeps {
   describe: Describer;
   // Asks the person's AI, once at follow or relink time, about the doors discovery's rules left open; a fake in tests.
   judgeDoors: DoorJudge;
+  // Asks the person's AI, after a check, about the titles the word lists only guessed at; a fake in tests.
+  judgeTitles: TitleJudge;
   // Fetches one job's posting text after a refresh; a fake in tests, which must never reach a site.
   texts(ws: Workspace, prefs: Preferences): Fetcher;
 }
@@ -313,6 +316,7 @@ export const liveDeps: ApiDeps = {
   translate: liveTranslator(),
   describe: liveDescriber(),
   judgeDoors: liveJudge(),
+  judgeTitles: liveTitleJudge(),
   texts: (ws, prefs) => liveFetcher(ws.repo, ladderFor(prefs.browser)),
 };
 
@@ -657,6 +661,10 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     if (ok) stage = "reading";
     update({ ...refresh!, finished: { at: new Date().toISOString(), ok, error: error ?? (ok ? null : "every source failed") } });
     if (!ok) return finishCycle({ ok: false, error: error ?? "every source failed", scored: 0, problem: null });
+    // The titles the word lists only guessed at go to the AI first, so a title it keeps joins the posting texts.
+    const judged = step("titles");
+    const titles = await judgeTitles(db(), runPrefs, deps.judgeTitles).catch((err) => console.error(`titles: ${err instanceof Error ? err.message : String(err)}`));
+    judged(describeJudging(titles ?? null)[0]);
     // The posting texts the lists left out are fetched next, so scoring reads them.
     const read = step("posting texts");
     await fetchTexts(runPrefs).catch((err) => console.error(`posting texts: ${err instanceof Error ? err.message : String(err)}`));
@@ -1288,6 +1296,19 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const offer = c.req.query("offer");
     if (offer !== undefined && !(OFFERS as readonly string[]).includes(offer)) throw new Refused("bad_request", `offer must be ${OFFERS.join(" or ")}`, 400);
     return c.json<JobOptions>(jobOptions(db(), prefs(), listRules(db()), followed(), inInbox(c.req.param("id")), offer as Offer | undefined));
+  });
+
+  // Body: { title, keep: true | false }. "Bring back" on a title the AI set aside: kept by the person from now on, under
+  // any settings, and never put to the AI again. keep false is its Undo. The jobs with that title are tiered again.
+  app.post("/titles/keep", async (c) => {
+    const sent = await body(c);
+    const title = field(sent, "title");
+    const keep = typeof sent === "object" && sent !== null ? (sent as Record<string, unknown>).keep : undefined;
+    if (!title || typeof keep !== "boolean") throw new Refused("bad_request", "send { title, keep: true | false }", 400);
+    ownTitle(db(), title, keep);
+    evaluateJobs(db(), prefs(), jobsTitled(db(), title));
+    mergeCopies(db());
+    return c.body(null, 204);
   });
 
   // Body: any of { phrase, match, state: "proposed" | "approved" | "rejected", enabled }.

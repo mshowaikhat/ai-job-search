@@ -27,6 +27,7 @@ import { findUi, newPassed, notifyRun, windowsToast } from "../server/notify.ts"
 import { loadPreferences, pausedOn } from "../server/prefs.ts";
 import { DAY_OVERRIDES, refreshAll, type DaysOverride, type RunReport } from "../server/refresh.ts";
 import { enrichTexts, liveFetcher } from "../server/enrich.ts";
+import { describeJudging, judgeTitles, liveTitleJudge } from "../server/titles/judge.ts";
 import { scrapeEntries, shareFound } from "../server/seen.ts";
 import { ladderFor, planRefresh, RunError, scoreAfterRefresh, type Planned } from "../server/run.ts";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
@@ -119,6 +120,8 @@ async function main(): Promise<void> {
   const shared = await shareFound(ws.repo, scrapeEntries(store));
   if ("added" in shared) log(`seen_jobs.json: ${shared.added} added`);
   else if (!shared.error.startsWith("no ")) log(`seen_jobs.json: not written: ${shared.error}`);
+  // The titles the word lists only guessed at go to the AI first, so a title it keeps joins the posting texts.
+  for (const line of describeJudging(await judgeTitles(store, prefs, liveTitleJudge()))) log(line);
   // Everything found is stored by now; fetching the posting texts only adds to it.
   if (!values["no-text"]) {
     const deadline = Date.now() + Number(values["text-minutes"]) * 60_000;

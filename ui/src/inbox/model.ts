@@ -139,6 +139,7 @@ export function asideReason(job: Pick<InboxEntry, "setAside">): { key: MessageKe
       if (aside.why.code === "student_only") return { key: "aside.student" };
       if (aside.why.code === "program_off") return { key: "aside.program" };
       if (aside.why.code === "tamheer_off") return { key: "aside.tamheer" };
+      if (aside.why.code === "judged_drop") return { key: "aside.judged" };
       return { key: "aside.noMatch" };
   }
 }
@@ -171,6 +172,7 @@ export function asideLabel(job: InboxEntry): { key: MessageKey; vars?: Vars } | 
       if (aside.why.code === "student_only") return { key: "aside.row.student" };
       if (aside.why.code === "program_off") return { key: "aside.row.program" };
       if (aside.why.code === "tamheer_off") return { key: "aside.row.tamheer" };
+      if (aside.why.code === "judged_drop") return { key: "aside.row.judged" };
       return { key: "aside.row.noMatch" };
   }
 }

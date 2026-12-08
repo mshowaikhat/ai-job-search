@@ -61,6 +61,8 @@ export function whatWords(what: What, words: Words): string {
       return t("prefs.what.addPlace", { place: placeName(what.place, lang) });
     case "addRole":
       return t("prefs.what.addRole", { role: quoted(what.role, lang) });
+    case "keepTitle":
+      return t("prefs.what.keepTitle", { title: quoted(what.title, lang) });
     case "ruleOff":
       return t("prefs.what.ruleOff", { rule: ruleWords(what.rule.match, words) });
   }

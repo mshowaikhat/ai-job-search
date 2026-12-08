@@ -61,6 +61,7 @@ export const preferences = {
   "prefs.what.keepWord": "Stop leaving out {term}",
   "prefs.what.addPlace": "Add {place} to your places",
   "prefs.what.addRole": "Look for {role} too",
+  "prefs.what.keepTitle": "Keep {title} from now on",
   "prefs.what.ruleOff": "Switch off the rule: {rule}",
   "prefs.jobs.stage.intern": "intern and trainee jobs",
   "prefs.jobs.stage.entry": "entry-level jobs",

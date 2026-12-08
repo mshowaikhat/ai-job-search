@@ -38,12 +38,16 @@ export function effectOf(before: Groups, after: Groups, view: AsideView): Effect
   return { aside, back, after: countGroups(after, view) };
 }
 
-// A change as the page sends it to the routes that make it: preference fields to save, a rule to add, or a rule to
-// switch on or off.
-export type Apply = { filters: Partial<Filters> } | { rule: RuleMatch } | { ruleEnabled: { id: number; enabled: boolean } };
+// A change as the page sends it to the routes that make it: preference fields to save, a rule to add, a rule to
+// switch on or off, or a title to keep whatever the AI said of it (db ownTitle).
+export type Apply = { filters: Partial<Filters> } | { rule: RuleMatch } | { ruleEnabled: { id: number; enabled: boolean } } | { keepTitle: string };
 
-// The preferences and rules a change would leave. Only the fields the grouping reads are changed.
-export function withChange(prefs: Preferences, rules: readonly Rule[], apply: Apply, nextId = -1): { prefs: Preferences; rules: readonly Rule[] } {
+// The preferences and rules a change would leave, and the titles it keeps. Only the fields the grouping reads are
+// changed.
+export function withChange(
+  prefs: Preferences, rules: readonly Rule[], apply: Apply, nextId = -1,
+): { prefs: Preferences; rules: readonly Rule[]; kept?: readonly string[] } {
+  if ("keepTitle" in apply) return { prefs, rules, kept: [apply.keepTitle] };
   if ("rule" in apply) return { prefs, rules: [...rules, draftRule(nextId, apply.rule)] };
   if ("ruleEnabled" in apply) {
     const { id, enabled } = apply.ruleEnabled;
@@ -120,7 +124,9 @@ export type What =
   | { kind: "keepWord"; term: string }
   | { kind: "addPlace"; place: string }
   | { kind: "addRole"; role: string }
-  | { kind: "ruleOff"; rule: Rule };
+  | { kind: "ruleOff"; rule: Rule }
+  // Keep a title the AI set aside: the owner's word wins over the AI's from then on.
+  | { kind: "keepTitle"; title: string };
 
 export type Option = { what: What; apply: Apply; effect: Effect };
 
@@ -226,6 +232,11 @@ function backChanges(job: InboxEntry, aside: SetAside, prefs: Preferences, rules
     const stage = stageOf(job.title)?.stage;
     // An event or a list of jobs is not a role to add.
     if (code === "not_a_job") return out;
+    // The AI set the title aside: the owner keeps it, and the AI is not asked about it again.
+    if (code === "judged_drop") {
+      out.push({ what: { kind: "keepTitle", title: job.title }, apply: { keepTitle: job.title } });
+      return out;
+    }
     if (code === "left_out" && term) keepWord(term);
     else if (code === "stage" && stage) out.push({ what: { kind: "stage", stage, on: true }, apply: { filters: { experience: withValue(prefs.experience, EXPERIENCE_LEVELS, stage) } } });
     else if (job.title.length <= MAX_ROLE) out.push({ what: { kind: "addRole", role: job.title }, apply: { filters: { roles: [...prefs.roles, job.title] } } });
@@ -247,7 +258,7 @@ export function jobOptions(
   const options = changes
     .map(({ what, apply }): Option => {
       const next = withChange(prefs, rules, apply);
-      return { what, apply, effect: effectOf(now, under(next.prefs, next.rules), under.view) };
+      return { what, apply, effect: effectOf(now, under(next.prefs, next.rules, next.kept), under.view) };
     })
     // A change that would move nothing is not worth a row, and one that would set aside most of the list is not
     // "fewer like this": it is what the whole list has in common, such as the city the user lives in.

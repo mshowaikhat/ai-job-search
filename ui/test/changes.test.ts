@@ -65,6 +65,7 @@ function setup(inbox = JOBS, prefs: Record<string, unknown> = PREFS, followed: u
   const make = async ({ apply }: Option, jobId?: string) => {
     if ("filters" in apply) await call("/settings", "PUT", { filters: apply.filters });
     else if ("rule" in apply) await call("/rules", "POST", { match: apply.rule, jobId });
+    else if ("keepTitle" in apply) await call("/titles/keep", "POST", { title: apply.keepTitle, keep: true });
     else await call(`/rules/${apply.ruleEnabled.id}`, "PATCH", { enabled: apply.ruleEnabled.enabled });
     return counts();
   };
