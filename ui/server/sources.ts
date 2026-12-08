@@ -101,9 +101,23 @@ function cliError(stderr: string, code: number): string {
 
 export const DEFAULT_TIMEOUT_S = 120;
 
+// The moment a CLI sent its request (ms since the epoch), from the `{"sent": <ms>}` lines a CLI told to (linkedin.ts
+// PRINT_SENT) prints on stderr; the last one, for a CLI that tried again. Null when it printed none.
+export function sentAt(stderr: string): number | null {
+  let at: number | null = null;
+  for (const line of stderr.split("\n")) {
+    try {
+      const parsed: unknown = JSON.parse(line);
+      if (isObject(parsed) && typeof parsed.sent === "number" && Number.isFinite(parsed.sent)) at = parsed.sent;
+    } catch {}
+  }
+  return at;
+}
+
 // Runs `<cli> search <args> --format json` from `root`, where the CLI finds
-// profile/. A CLI still running after `timeoutS` seconds is killed.
-export async function runSearch(name: string, cli: string, args: string[], root: string, timeoutS: number): Promise<SourceResult> {
+// profile/. A CLI still running after `timeoutS` seconds is killed. `sent` hears when the CLI sent its request, if it
+// says (sentAt).
+export async function runSearch(name: string, cli: string, args: string[], root: string, timeoutS: number, sent: (at: number) => void = () => {}): Promise<SourceResult> {
   const proc = Bun.spawn([process.execPath, "run", cli, "search", ...args, "--format", "json"], {
     cwd: root,
     windowsHide: true,
@@ -117,6 +131,8 @@ export async function runSearch(name: string, cli: string, args: string[], root:
   }, timeoutS * 1000);
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   clearTimeout(timer);
+  const at = sentAt(stderr);
+  if (at !== null) sent(at);
   if (timedOut) return { kind: "error", message: `timed out after ${timeoutS}s` };
   return code === 0 ? parseSearchOutput(name, stdout) : { kind: "error", message: cliError(stderr, code) };
 }

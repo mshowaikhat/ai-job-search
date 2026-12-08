@@ -138,7 +138,7 @@ test("a company with its page stored is read on LinkedIn through the CLI by its 
   const paces: number[] = [];
   let n = 0;
   const barq = company("Barq", { linkedinUrl: "https://www.linkedin.com/company/barq-sa" });
-  const result = await readCompanyOnLinkedIn(cli(), root, 30, { settings: ON, company: barq, followed: [barq], pace: (_request, send) => (paces.push(n++), send()) }, { days: 7 });
+  const result = await readCompanyOnLinkedIn(cli(), root, 30, { settings: ON, company: barq, followed: [barq], pace: (_request, send) => (paces.push(n++), send(() => {})) }, { days: 7 });
   expect(result.kind === "ok" && result.postings.map((p) => p.url.split("/").at(-1))).toEqual(["1"]);
   // One request was made, and it was paced.
   const made = readFileSync(calls, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[]);

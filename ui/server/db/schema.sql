@@ -382,11 +382,13 @@ CREATE TABLE IF NOT EXISTS linkedin_requests (
 );
 
 -- The one queue every LinkedIn request of the computer waits in, the app's and `bun run refresh`'s alike: when the last
--- request started (ms since the epoch) and the gap drawn for the one after it.
+-- request started (ms since the epoch), the gap drawn for the one after it, and whether it is still under way. While it
+-- is, its start is its turn; once it ends it is the moment the request left the computer, as its CLI said.
 CREATE TABLE IF NOT EXISTS linkedin_queue (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   last_start INTEGER NOT NULL,
-  gap_ms INTEGER NOT NULL
+  gap_ms INTEGER NOT NULL,
+  sending INTEGER NOT NULL DEFAULT 0 CHECK (sending IN (0, 1))
 );
 
 -- When each LinkedIn search (linkedin.ts searchKey: kind, keywords and place) last ran without a refusal or an error,

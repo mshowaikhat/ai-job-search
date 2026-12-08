@@ -5,6 +5,8 @@ export interface DetailOpts {
   format: "json" | "plain"
   /** false with --no-retry: a 429/5xx fails at once. */
   retry?: boolean
+  /** true with --print-sent: the moment each request is sent is printed on stderr. */
+  printSent?: boolean
 }
 
 const LINKEDIN_HOST = /(^|\.)linkedin\.com$/i
@@ -52,7 +54,7 @@ export async function runDetail(opts: DetailOpts): Promise<number> {
     return 1
   }
   try {
-    const html = await htmlFetch(`${DETAIL_URL}/${id}`, opts.retry === false ? 0 : undefined)
+    const html = await htmlFetch(`${DETAIL_URL}/${id}`, opts.retry === false ? 0 : undefined, opts.printSent === true)
     if (!html) {
       writeError("Job not found", "NOT_FOUND")
       return 1

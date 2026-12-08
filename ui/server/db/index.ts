@@ -130,6 +130,7 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["company_sources", "door_verdicts", "TEXT CHECK (door_verdicts IS NULL OR json_valid(door_verdicts))"],
   ["score_runs", "purpose", "TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose', 'titles'))"],
   ["derived_state", "student", "INTEGER CHECK (student IN (0, 1))"],
+  ["linkedin_queue", "sending", "INTEGER NOT NULL DEFAULT 0 CHECK (sending IN (0, 1))"],
 ];
 
 function addColumns(db: Database): void {
@@ -763,19 +764,27 @@ export function startRun({ db }: Store, source: string): number {
   return Number(db.query("INSERT INTO source_runs (source, started_at) VALUES (?, ?)").run(source, now()).lastInsertRowid);
 }
 
-// LinkedIn's queue (linkedin.ts linkedinQueue): when the last request started and the gap drawn for the one after it;
-// null before the first.
-export function linkedinTurn({ db }: Store): { lastStart: number; gapMs: number } | null {
-  return db.query<{ lastStart: number; gapMs: number }, []>("SELECT last_start AS lastStart, gap_ms AS gapMs FROM linkedin_queue WHERE id = 1").get();
+// LinkedIn's queue (linkedin.ts linkedinQueue): when the last request started, the gap drawn for the one after it, and
+// whether it is still under way (its start is then its turn's, until it ends and says when it left); null before the
+// first.
+export function linkedinTurn({ db }: Store): { lastStart: number; gapMs: number; sending: boolean } | null {
+  const row = db.query<{ lastStart: number; gapMs: number; sending: number }, []>("SELECT last_start AS lastStart, gap_ms AS gapMs, sending FROM linkedin_queue WHERE id = 1").get();
+  return row && { ...row, sending: row.sending === 1 };
 }
 
 // Takes the next turn at `at`, if no one took it since `after` (the last start read, null before the first). False when
 // another process took it first.
 export function takeLinkedInTurn({ db }: Store, at: number, gapMs: number, after: number | null): boolean {
   const took = after === null
-    ? db.query("INSERT OR IGNORE INTO linkedin_queue (id, last_start, gap_ms) VALUES (1, ?, ?)").run(at, gapMs)
-    : db.query("UPDATE linkedin_queue SET last_start = ?, gap_ms = ? WHERE id = 1 AND last_start = ?").run(at, gapMs, after);
+    ? db.query("INSERT OR IGNORE INTO linkedin_queue (id, last_start, gap_ms, sending) VALUES (1, ?, ?, 1)").run(at, gapMs)
+    : db.query("UPDATE linkedin_queue SET last_start = ?, gap_ms = ?, sending = 1 WHERE id = 1 AND last_start = ?").run(at, gapMs, after);
   return took.changes === 1;
+}
+
+// Ends the request whose turn was at `at`: it left at `left`, which the next gap counts from. A turn another process
+// has taken since stays theirs.
+export function endLinkedInTurn({ db }: Store, at: number, left: number): void {
+  db.query("UPDATE linkedin_queue SET last_start = ?, sending = 0 WHERE id = 1 AND last_start = ? AND sending = 1").run(left, at);
 }
 
 export type LinkedInKind = "role" | "company" | "detail" | "suggest";

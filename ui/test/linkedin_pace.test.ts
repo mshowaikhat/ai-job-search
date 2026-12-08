@@ -1,17 +1,18 @@
-// Every LinkedIn request of the computer waits in one queue (linkedin.ts linkedinQueue): starts 3 to 9 s apart, one at a
+// Every LinkedIn request of the computer waits in one queue (linkedin.ts linkedinQueue): leaving 3 to 9 s apart, one at a
 // time, across the plans of one process and across processes; each start and each refusal counted. A company's careers
 // read leaves its lane and its minute while its LinkedIn part waits (refresh.ts).
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { checkRecord, linkedinCounts, open, sourceRuns, type Store } from "../server/db/index.ts";
+import { checkRecord, linkedinCounts, open, sourceRuns, takeLinkedInTurn, type Store } from "../server/db/index.ts";
 import { SLOW_ERROR } from "../server/discover/failure.ts";
 import { liveFetcher } from "../server/enrich.ts";
 import type { Runner } from "../server/fetch/ladder.ts";
 import { GAP_MS, linkedinQueue, runLinkedInSearch, type Request } from "../server/linkedin.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
 import { refreshAll, refreshSource, type Source } from "../server/refresh.ts";
+import { runSearch } from "../server/sources.ts";
 
 const PREFS = (parsePreferences({ linkedin: { enabled: true } }) as { ok: true; prefs: Preferences }).prefs;
 const ROLE: Request = { kind: "role", what: "a page" };
@@ -132,10 +133,10 @@ async function leaving(delays: number[], { says, rest = 400 }: { says: boolean; 
   const left: number[] = [];
   const pace = linkedinQueue(open(":memory:"), { gap: { min: 3_000, max: 3_000 }, clock: () => now, sleep: async (ms) => void (now += ms), log: quiet });
   for (const delay of delays) {
-    await pace(ROLE, async (sent?: (at: number) => void) => {
+    await pace(ROLE, async (sent) => {
       now += delay;
       left.push(now);
-      if (says) sent?.(now);
+      if (says) sent(now);
       now += rest;
     }, never);
   }
@@ -166,7 +167,7 @@ const pace = linkedinQueue(open(process.argv[2]), { gap: { min: 200, max: 200 },
 await pace({ kind: "detail", what: "x" }, async (sent) => {
   await Bun.sleep(600);
   const at = Date.now();
-  sent?.(at);
+  sent(at);
   console.log(at);
   await Bun.sleep(100);
 }, () => false);
@@ -183,6 +184,26 @@ await pace({ kind: "detail", what: "x" }, async (sent) => {
   expect(mine - Number(out.trim())).toBeGreaterThanOrEqual(200);
 }, 30_000);
 
+test("a request a dead process left marked as under way is taken to have left 30 s after its turn", async () => {
+  let now = 0;
+  const store = open(":memory:");
+  takeLinkedInTurn(store, now, 3_000, null); // its process died before the request ended
+  let mine = -1;
+  await linkedinQueue(store, { clock: () => now, sleep: async (ms) => void (now += ms), log: quiet })(ROLE, async () => void (mine = now), never);
+  expect(mine).toBe(33_000);
+});
+
+test("a search hears when its CLI says it sent the request, the last time it says so", async () => {
+  const cli = join(dir, "says-sent.ts");
+  writeFileSync(cli, `console.error(JSON.stringify({ sent: 1000 }));
+console.error(JSON.stringify({ sent: 2000 }));
+console.log(JSON.stringify({ meta: {}, results: [] }));`);
+  const heard: number[] = [];
+  const result = await runSearch("linkedin-search", cli, [], dir, 30, (at) => heard.push(at));
+  expect(result.kind).toBe("ok");
+  expect(heard).toEqual([2000]);
+});
+
 // ---- refusals: counted, never retried ----
 
 const NO_PAGES = {
@@ -198,7 +219,7 @@ test("a posting's text answered with LinkedIn's sign-in page is a refusal, count
   const fetch = liveFetcher("/repo", NO_PAGES, async (_skill, args) => (asked.push(args), { code: 0, stdout: signIn, stderr: "" }));
   const outcome = await fetch(job, linkedinQueue(store, { log: quiet }));
   expect(outcome.kind).toBe("blocked");
-  expect(asked).toEqual([["detail", job.url, "--no-retry", "--format", "json"]]);
+  expect(asked).toEqual([["detail", job.url, "--no-retry", "--print-sent", "--format", "json"]]);
   expect(linkedinCounts(store)).toMatchObject([{ kind: "detail", sent: 1, refused: 1 }]);
 });
 
@@ -230,6 +251,7 @@ process.exit(1);`);
   const made = readFileSync(calls, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[]);
   expect(made).toHaveLength(1);
   expect(made[0]).toContain("--no-retry");
+  expect(made[0]).toContain("--print-sent");
   expect(linkedinCounts(store)).toMatchObject([{ kind: "role", sent: 1, refused: 1 }]);
 });
 

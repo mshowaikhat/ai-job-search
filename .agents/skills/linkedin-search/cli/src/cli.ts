@@ -41,7 +41,7 @@ const HELP = `linkedin-cli — search jobs on LinkedIn (any country/region, plus
 
 USAGE
   bun run src/cli.ts search --location "<place>" [flags]
-  bun run src/cli.ts detail <id|url> [--format json|plain] [--no-retry]
+  bun run src/cli.ts detail <id|url> [--format json|plain] [--no-retry] [--print-sent]
 
 SEARCH FLAGS
   --location, -l <text>   Location to search. REQUIRED. e.g. "Mumbai, Maharashtra, India",
@@ -55,6 +55,8 @@ SEARCH FLAGS
   --format <fmt>          json (default) | table | plain.
   --no-retry              Fail on the first 429/5xx instead of retrying (search and detail), for a caller
                           that paces its own requests.
+  --print-sent            Print {"sent": <ms since the epoch>} on stderr as each request is sent (search and
+                          detail), for a caller that spaces its requests from when each one left.
 
 EXAMPLES
   bun run src/cli.ts search -q "data engineer" -l "Bengaluru, Karnataka, India" --jobage 30 --format table
@@ -71,9 +73,9 @@ Personal use only — uses LinkedIn's public pages; keep volume low (LinkedIn To
 // still prints usage.
 const KNOWN_FLAGS: Record<string, Set<string>> = {
   search: new Set([
-    "location", "query", "jobage", "jobage-minutes", "remote", "page", "limit", "format", "no-retry", "help", "h",
+    "location", "query", "jobage", "jobage-minutes", "remote", "page", "limit", "format", "no-retry", "print-sent", "help", "h",
   ]),
-  detail: new Set(["format", "no-retry", "help", "h"]),
+  detail: new Set(["format", "no-retry", "print-sent", "help", "h"]),
 }
 
 async function main(): Promise<number> {
@@ -199,6 +201,7 @@ async function main(): Promise<number> {
       limit: flags.limit ? parseInt(flags.limit as string, 10) : undefined,
       format: fmt as SearchOpts["format"],
       retry: flags["no-retry"] !== true,
+      printSent: flags["print-sent"] === true,
     }
     return runSearch(opts)
   }
@@ -220,6 +223,7 @@ async function main(): Promise<number> {
       id,
       format: fmt as DetailOpts["format"],
       retry: flags["no-retry"] !== true,
+      printSent: flags["print-sent"] === true,
     }
     return runDetail(opts)
   }

@@ -60,6 +60,27 @@ describe("htmlFetch retry/backoff", () => {
     expect(state.calls).toBe(1);
   });
 
+  test("told to (--print-sent), it prints the moment each request is sent, before it is answered", async () => {
+    const originalWrite = process.stderr.write;
+    const printed: string[] = [];
+    let before = 0;
+    globalThis.fetch = (async () => {
+      before = printed.length;
+      return new Response("<html>ok</html>", { status: 200 });
+    }) as unknown as typeof fetch;
+    process.stderr.write = ((chunk: string) => (printed.push(chunk), true)) as typeof process.stderr.write;
+    const from = Date.now();
+    try {
+      await htmlFetch("https://www.linkedin.com/x", 0, true);
+    } finally {
+      process.stderr.write = originalWrite;
+    }
+    expect(before).toBe(1);
+    const { sent } = JSON.parse(printed[0]!) as { sent: number };
+    expect(sent).toBeGreaterThanOrEqual(from);
+    expect(sent).toBeLessThanOrEqual(Date.now());
+  });
+
   test("gives up after the initial attempt plus six retries on persistent 5xx", async () => {
     instantTimers();
     const state = stubFetch([() => new Response("", { status: 500 })]);

@@ -11,7 +11,8 @@
 // - `detail` prints the card's stored description, or a made-up one long enough to be a posting.
 //
 // Each run appends a start and an end line to `linkedin_requests.jsonl` in its working folder and takes `latencyS` from
-// `linkedin_fake.json` there, which also names the corpus and how many days older the cards are (`offsetDays`).
+// `linkedin_fake.json` there, which also names the corpus and how many days older the cards are (`offsetDays`). Told
+// `--print-sent`, it prints its start on stderr as the real CLI prints the moment it sends (`{"sent": <ms>}`).
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadCards, type Card } from "../scripts/linkedin_corpus.ts";
@@ -75,13 +76,18 @@ export async function main(args: string[]): Promise<number> {
   const n = `${process.pid}-${Date.now()}`;
   const log = (line: Omit<RequestLine, "n" | "t">) => appendFileSync(join(cwd, REQUEST_LOG), JSON.stringify({ ...line, n, t: Date.now() }) + "\n");
   const [command, ...rest] = args;
+  const start = (line: Omit<RequestLine, "n" | "t" | "at">) => {
+    const t = Date.now();
+    appendFileSync(join(cwd, REQUEST_LOG), JSON.stringify({ at: "start", ...line, n, t }) + "\n");
+    if (rest.includes("--print-sent")) process.stderr.write(JSON.stringify({ sent: t }) + "\n");
+  };
   if (command === "search") {
     const location = flag(rest, "-l") ?? "";
     const keywords = flag(rest, "-q") ?? null;
     const page = Number(flag(rest, "--page") ?? "1");
     const minutes = flag(rest, "--jobage-minutes");
     const jobage = minutes ? Number(minutes) / (24 * 60) : Number(flag(rest, "--jobage") ?? "30");
-    log({ at: "start", kind: "search", location, keywords, page, jobage });
+    start({ kind: "search", location, keywords, page, jobage });
     await Bun.sleep(settings.latencyS * 1000);
     const found = searchCards(cards, location, keywords, jobage, page, settings.offsetDays);
     const today = Date.now();
@@ -95,7 +101,7 @@ export async function main(args: string[]): Promise<number> {
   }
   if (command === "detail") {
     const id = rest[0] ?? "";
-    log({ at: "start", kind: "detail", id });
+    start({ kind: "detail", id });
     await Bun.sleep(settings.latencyS * 1000);
     const card = cards.find((c) => c.url === id || c.id === id || id.endsWith(`-${c.id}`));
     log({ at: "end", kind: "detail" });
