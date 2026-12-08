@@ -28,6 +28,11 @@ export interface Reader {
   detect(url: URL): string | null
   /** Every published posting on the board, or null when the board does not exist. */
   list(board: string): Promise<Posting[] | null>
+  /**
+   * How many postings the board itself states, with no filter of the reader's own, or null when the board does not
+   * exist. Left out by a reader whose `list` is the whole board.
+   */
+  size?(board: string): Promise<number | null>
   /** One posting with its description. Readers whose `list` already carries descriptions omit it. */
   detail?(board: string, jobId: string): Promise<Posting | null>
 }

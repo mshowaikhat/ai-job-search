@@ -330,6 +330,13 @@ export const workday: Reader = {
     if (filtered === null) throw new Error(`Workday board "${b.base}" filtered page returned 404`)
     return readFrom(b, board, facets, filtered, pace, now)
   },
+  // The board's own total with only the careers URL's filters: a global board with no Saudi jobs (124 on one) is a
+  // board with jobs, not an empty one.
+  async size(board) {
+    const b = parseBoard(board)
+    const first = await searchPage(b, b.facets, 0, "", pacer())
+    return first === null ? null : parseWorkdayPage(first, board, new Date()).total
+  },
   // The detail endpoint is keyed by the job's `externalPath`, which carries a place the id does
   // not, so the path is found on the board first (without the board's filters: an id never
   // carries them).
