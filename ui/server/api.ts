@@ -16,10 +16,10 @@ import {
 } from "./db/index.ts";
 import { nameFromLink, type Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
-import { liveDescriber, siteOf, type Describer, type Fit } from "./discover/describe.ts";
-import { judgeLink, liveCareers, pageOf, pickPage, recordedAsk, type CareersDeps } from "./discover/careers_follow.ts";
+import { describeCompanies, type Fit } from "./discover/describe.ts";
+import { COUNTRY, judgeLink, liveCareers, liveDescribe, pageOf, pickPage, recordedAsk, recordedCall, type CareersDeps, type DescribeDeps } from "./discover/careers_follow.ts";
 import type { Found } from "./discover/careers.ts";
-import { liveWeb } from "./discover/careers_web.ts";
+import { liveSources, liveWeb } from "./discover/careers_web.ts";
 import { captchaOf, fromPosting, interestPage, needsVisibleOf, nextStep, viaDoors, type DiscoverStart, type Discovery } from "./discover/discover.ts";
 import { systemRunner } from "./fetch/ladder.ts";
 import { activityOf, foundBy, type Activity, type Ending, type Landed, type Stage } from "./activity.ts";
@@ -35,6 +35,7 @@ import {
 } from "./run.ts";
 import { enrichTexts, liveFetcher, type Fetcher } from "./enrich.ts";
 import { studentOf } from "./relevance.ts";
+import { pageIn } from "./text.ts";
 import { isInstalled, RUNTIMES, type Runtime } from "./scoring/runtimes.ts";
 import { install, remove, status as taskStatus, taskSpec } from "./schedule.ts";
 import { scrapeEntries, shareFound } from "./seen.ts";
@@ -137,9 +138,8 @@ export type Task = AnyTask<TaskResults>;
 // What POST /tasks takes.
 export type TaskStart =
   | { kind: "suggest" }
-  // `pick`: one of the companies a description found (FollowChoices), with its website as the AI gave it. It is followed
-  // by name with no AI call.
-  | { kind: "follow"; query: string; name?: string; linkedinOnly?: true; pick?: { site: string | null } }
+  // `pick`: one of the companies a description found (FollowChoices). It is followed by name with no description call.
+  | { kind: "follow"; query: string; name?: string; linkedinOnly?: true; pick?: true }
   // `find`: look for the company's careers page again with the finder, from its name; `careersUrl` is the link it has,
   // kept unless the finder confirms another.
   | { kind: "relink"; name: string; careersUrl: string; find?: true }
@@ -226,9 +226,9 @@ export type Followed = FollowedView;
 export type FollowedCompany = {
   kind: "followed"; name: string; careersUrl: string | null; added: boolean; found: Method["kind"]; page: { state: "unsure" | "held"; host: string } | null; fromPosting?: true;
 };
-// The companies in Saudi Arabia the AI found for a description, best fit first, for the person to pick from. `followed`:
-// already on the follow list.
-export type FollowChoices = { kind: "choices"; query: string; companies: (Fit & { followed: boolean })[] };
+// The companies the pages fetched for a description name, best fit first, each with its page, for the person to pick
+// from. Companies already followed are left out.
+export type FollowChoices = { kind: "choices"; query: string; companies: Fit[] };
 // A company taken off the follow list: its entry as the file had it and its place, which POST /companies/restore
 // takes to put it back.
 export type Unfollowed = { name: string; entry: Record<string, unknown>; at: number };
@@ -237,10 +237,13 @@ export type Unfollowed = { name: string; entry: Record<string, unknown>; at: num
 // `not_found_linkedin`: no careers page was found for a name, and LinkedIn is on, so it can be followed there instead.
 // `only_linkedin`: the same, and the company's site links only to LinkedIn.
 // `posting`: the link is one job's posting, and no careers page was found from it.
-// `no_fit`: the AI found no company for a description. `ai_failed`: the AI did not answer.
-// `search_refused`: the web search turned the app away, so nothing is known yet of where the company's jobs are.
+// `no_fit`: the search worked and the pages it found name no company that fits a description. `ai_failed`: the AI did
+// not answer. `search_refused`: the web search turned the app away, so nothing is known yet of where the company's jobs
+// are. `describe_refused`: the same while looking up a description, so nothing is known yet of which companies fit.
+// `page_unread`: the page given for a description, or every page its search found, could not be read.
 export type ApiErrorCode =
-  | "bad_files" | "not_found" | "not_found_linkedin" | "only_linkedin" | "posting" | "no_fit" | "ai_failed" | "search_refused" | "bad_request" | "changed" | "taken" | "busy";
+  | "bad_files" | "not_found" | "not_found_linkedin" | "only_linkedin" | "posting" | "no_fit" | "ai_failed" | "search_refused" | "describe_refused" | "page_unread"
+  | "bad_request" | "changed" | "taken" | "busy";
 export type { Application, TrackChange, Tracked, TrackedDetail, TrackerNote };
 export type ApiErrorBody = { error: string; code: ApiErrorCode };
 
@@ -274,8 +277,9 @@ export interface ApiDeps {
   propose: Proposer;
   // Translates a posting for Job detail; a fake in tests, which must never call a model.
   translate: Translator;
-  // Reads what was typed to follow, a name or a description; a fake in tests, which must never call a model.
-  describe: Describer;
+  // What a description is looked up with: the web it searches and reads, and the AI program it asks. Fakes in tests,
+  // which must never reach a site or a model. Null leaves what was typed to be looked up as one name.
+  describe: DescribeDeps | null;
   // Asks the person's AI, once at follow or relink time, about the doors discovery's rules left open; a fake in tests.
   judgeDoors: DoorJudge;
   // Asks the person's AI, after a check, about the titles the word lists only guessed at; a fake in tests.
@@ -332,7 +336,7 @@ export const liveDeps: ApiDeps = {
   score,
   propose: liveProposer(),
   translate: liveTranslator(),
-  describe: liveDescriber(),
+  describe: liveDescribe(() => liveSources(systemRunner)),
   judgeDoors: liveJudge(),
   judgeTitles: liveTitleJudge(),
   texts: (ws, prefs) => liveFetcher(ws.repo, ladderFor(prefs.browser)),
@@ -430,10 +434,9 @@ function taskStart(sent: unknown): TaskStart {
       const name = field(sent, "name");
       const linkedinOnly = (sent as Record<string, unknown>).linkedinOnly === true;
       if (linkedinOnly && isHttpUrl(query)) throw new Refused("bad_request", "a company followed on LinkedIn alone is sent by name, not by link", 400);
-      const sentPick = (sent as Record<string, unknown>).pick;
-      const pick = typeof sentPick === "object" && sentPick !== null ? { site: siteOf(field(sentPick, "site")) } : null;
+      const pick = (sent as Record<string, unknown>).pick === true;
       if (pick && isHttpUrl(query)) throw new Refused("bad_request", "a picked company is sent by name, not by link", 400);
-      return { kind, query, ...(name ? { name } : {}), ...(linkedinOnly ? { linkedinOnly: true as const } : {}), ...(pick ? { pick } : {}) };
+      return { kind, query, ...(name ? { name } : {}), ...(linkedinOnly ? { linkedinOnly: true as const } : {}), ...(pick ? { pick: true as const } : {}) };
     }
     case "relink": {
       const careersUrl = field(sent, "careersUrl");
@@ -910,7 +913,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       found = await discoverWith(start);
       careersUrl = pageFrom(found);
     } else {
-      const picked = await pickPage(start.name, { careers, discover: discoverWith, ask: careersAsk(careers), ...(start.site && { site: start.site }) });
+      const picked = await pickPage(start.name, { careers, discover: discoverWith, ask: careersAsk(careers) });
       found = picked.discovery;
       careersUrl = picked.kind === "page" ? picked.url : null;
       if (picked.kind === "page") verdict = picked.found;
@@ -946,26 +949,39 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     };
   };
 
-  // Text that is not a link goes to the AI the person chose for scoring, once: it names one company, followed by name
-  // from its website, or describes several, which come back for the person to pick from and are never followed here.
-  // With no AI chosen the text is looked up as a name, as it always was. A company picked from a description is followed
-  // by name with no AI call.
-  const followWork = (query: string, name: string, pick: { site: string | null } | undefined) => async (stage: (name: string) => void): Promise<FollowedCompany | FollowChoices> => {
+  // Text that is not a link goes to the AI the person chose for scoring: it names one company, followed by name, or
+  // describes several, which are looked up on the web (describe.ts) and come back for the person to pick from, each
+  // with the page that names it, and are never followed here. Words with a link among them are the companies on that
+  // page. With no AI chosen the text is looked up as a name, as it always was. A company picked from a description is
+  // followed by name with no description call.
+  const followWork = (query: string, name: string, pick: boolean) => async (stage: (name: string) => void): Promise<FollowedCompany | FollowChoices> => {
     if (isHttpUrl(query)) return followFound({ url: query }, name);
-    if (pick) return followFound({ name: query, ...(pick.site && { site: pick.site }) }, name);
     const choice = prefs().scoring;
-    if (!choice) return followFound({ name: query }, name);
+    const { describe } = deps;
+    if (pick || !choice || !describe) return followFound({ name: query }, name);
     stage("asking");
-    const reading = await deps.describe(query, choice).catch((err: unknown) => {
+    const page = pageIn(query);
+    const words = page?.words ?? query;
+    const list = followed();
+    const described = await describeCompanies(words, page?.url ?? null, {
+      web: describe.web(), ask: recordedCall(db(), choice, describe, "describe"), country: COUNTRY, followed: (n) => isFollowed({ name: n, careersUrl: null }, list),
+    }).catch((err: unknown) => {
       throw new Refused("ai_failed", err instanceof Error ? err.message : String(err), 422);
     });
-    if (reading.kind === "one") {
-      stage("finding");
-      return followFound({ name: query, ...(reading.company.site && { site: reading.company.site }) }, name);
+    if (described.kind !== "one") console.log(`describe "${words}": ${described.kind}, ${JSON.stringify(described.spent)}`);
+    switch (described.kind) {
+      case "one":
+        stage("finding");
+        return followFound({ name: query }, name);
+      case "found":
+        return { kind: "choices", query: words, companies: described.companies };
+      case "none":
+        throw new Refused("no_fit", `the pages found for "${words}" name no company that fits`, 422);
+      case "refused":
+        throw new Refused("describe_refused", `the web search turned the app away (${described.why}); try again later, or give a page that lists them`, 422);
+      case "unread":
+        throw new Refused("page_unread", `no page could be read for "${words}" (${described.why})`, 422);
     }
-    if (reading.companies.length === 0) throw new Refused("no_fit", `no company in Saudi Arabia was found for "${query}"`, 422);
-    const list = followed();
-    return { kind: "choices", query, companies: reading.companies.map((c) => ({ ...c, followed: isFollowed({ name: c.name, careersUrl: null }, list) })) };
   };
 
   // The company is read from the new link from the next check on, the way discovery finds it there. The new link is the
@@ -1007,7 +1023,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     follow: ({ query, name, linkedinOnly, pick }: Start<"follow">) => {
       followed();
       if (linkedinOnly && !linkedinCompanies()) throw new Refused("bad_request", "following on LinkedIn needs LinkedIn on in Settings, with the search of followed companies", 409);
-      const work = linkedinOnly ? followOnLinkedIn(name || query) : followWork(query, name ?? "", pick);
+      const work = linkedinOnly ? followOnLinkedIn(name || query) : followWork(query, name ?? "", pick === true);
       return tasks.start("follow", `follow:${query.toLowerCase()}`, work, name || query);
     },
     relink: ({ name, careersUrl, find }: Start<"relink">) => tasks.start("relink", `relink:${name}`, relinkWork(name, careersUrl, find), name),

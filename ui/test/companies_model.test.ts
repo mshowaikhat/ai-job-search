@@ -311,11 +311,11 @@ describe("following", () => {
   });
 
   test("a description's companies stay as a row to pick from until dismissed, and its failures are worded", () => {
-    const result: FollowChoices = { kind: "choices", query: "fintech companies", companies: [{ name: "Sample Pay", site: "samplepay.example", why: "A payments app.", followed: false }] };
+    const result: FollowChoices = { kind: "choices", query: "fintech companies", companies: [{ name: "Sample Pay", why: "A payments app.", source: { url: "https://fintech-association.example/members", title: "Members" } }] };
     const found = follow("fintech companies", { at: AT, ok: true, result });
     expect(pendingFollows([found], { suggestions: [], dismissed: new Set() }).map((t) => t.subject)).toEqual(["fintech companies"]);
     expect(pendingFollows([found], { suggestions: [], dismissed: new Set([tagOf(found)]) })).toEqual([]);
-    expect(["posting", "no_fit", "ai_failed", "busy"].map((code) => failureOf(code))).toEqual(["posting", "no_fit", "ai_failed", "stopped"]);
+    expect(["posting", "no_fit", "ai_failed", "describe_refused", "page_unread", "busy"].map((code) => failureOf(code))).toEqual(["posting", "no_fit", "ai_failed", "describe_refused", "page_unread", "stopped"]);
   });
 
   test("a follow started from a suggestion shows on that suggestion, not as a row of its own", () => {

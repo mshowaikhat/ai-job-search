@@ -8,12 +8,16 @@ import { batchRunnerFor, isInstalled, scoringProblem, type Runtime, type Scoring
 import { Stop, type BatchRunner } from "../scoring/score.ts";
 import { CAREERS_SCHEMA, findCareersPage, judgePage, session, type Ask, type Finding, type Found, type Session } from "./careers.ts";
 import type { Web } from "./careers_check.ts";
+import type { AskWith, SourceWeb } from "./describe.ts";
 import { interestPage, viaDoors, type DiscoverStart, type Discovery } from "./discover.ts";
 
 // The finder's tools: the web it searches and fetches, and the AI program it asks. Fakes in tests, which must never
 // reach a site or a model.
 export type CareersDeps = { web: () => Web; runner: (choice: ScoringChoice) => BatchRunner; installed: (r: Runtime) => boolean };
 export const liveCareers = (web: () => Web): CareersDeps => ({ web, runner: (c) => batchRunnerFor(c.runtime), installed: isInstalled });
+// What a description is looked up with (describe.ts): its own web, read whole, and the same AI program.
+export type DescribeDeps = { web: () => SourceWeb; runner: CareersDeps["runner"]; installed: CareersDeps["installed"] };
+export const liveDescribe = (web: () => SourceWeb): DescribeDeps => ({ web, runner: (c) => batchRunnerFor(c.runtime), installed: isInstalled });
 
 // The country the edition's users live in: a namesake elsewhere does not tie (careers_check.ts namesakeFilter).
 export const COUNTRY = "Saudi Arabia";
@@ -22,15 +26,16 @@ export const COUNTRY = "Saudi Arabia";
 // there the user's own choice stands.
 const effortOf = (choice: ScoringChoice): string | null => (choice.runtime === "opencode" ? choice.effort : "medium");
 
-// One AI call of the finder, recorded as a run of purpose "careers" before it starts and finished after it, failed or not.
-export function recordedAsk(store: Store, choice: ScoringChoice, deps: CareersDeps): Ask {
-  return async (system, input) => {
+// One AI call, recorded as a run of its purpose before it starts and finished after it, failed or not: a careers finder
+// step, or a description read (describe.ts).
+export function recordedCall(store: Store, choice: ScoringChoice, deps: Pick<CareersDeps, "runner" | "installed">, purpose: "careers" | "describe"): AskWith {
+  return async (system, input, schema) => {
     if (!deps.installed(choice.runtime)) throw new Stop("not_installed", `${choice.runtime} is not installed`);
     const effort = effortOf(choice);
-    const runId = startScoreRun(store, { purpose: "careers", runtime: choice.runtime, model: choice.model, effort, lang: "en", jobs: 1 });
+    const runId = startScoreRun(store, { purpose, runtime: choice.runtime, model: choice.model, effort, lang: "en", jobs: 1 });
     const t0 = performance.now();
     try {
-      const out = await deps.runner(choice)({ system, input, schema: CAREERS_SCHEMA, model: choice.model, effort });
+      const out = await deps.runner(choice)({ system, input, schema, model: choice.model, effort });
       finishScoreRun(store, runId, { outcome: "ok", durationMs: Math.round(performance.now() - t0), usage: out.usage });
       return out;
     } catch (err) {
@@ -42,13 +47,19 @@ export function recordedAsk(store: Store, choice: ScoringChoice, deps: CareersDe
   };
 }
 
+// One AI call of the finder.
+export function recordedAsk(store: Store, choice: ScoringChoice, deps: CareersDeps): Ask {
+  const call = recordedCall(store, choice, deps, "careers");
+  return (system, input) => call(system, input, CAREERS_SCHEMA);
+}
+
 // The page a company followed by name is followed at, with the finder's verdict on it and today's discovery from it.
 // `none`: no page; `refused` when a web search was turned away, which is not "nothing found".
 export type Picked = { kind: "page"; url: string; found: Found; discovery: Discovery } | { kind: "none"; discovery: Discovery; refused: boolean };
 
 export async function pickPage(
   name: string,
-  { careers, discover, ask, site }: { careers: CareersDeps; discover: (start: DiscoverStart) => Promise<Discovery>; ask: Ask | null; site?: string },
+  { careers, discover, ask }: { careers: CareersDeps; discover: (start: DiscoverStart) => Promise<Discovery>; ask: Ask | null },
 ): Promise<Picked> {
   const finding: Finding = await findCareersPage(name, { web: careers.web(), country: COUNTRY, ask });
   if (finding.kind === "found") {
@@ -56,7 +67,7 @@ export async function pickPage(
     if (!f.url) return { kind: "none", discovery: { method: { kind: "none" }, trail: [] }, refused: f.outcome === "search_refused" };
     return { kind: "page", url: f.url, found: f, discovery: await discover({ url: f.url }) };
   }
-  const d = await discover({ name, ...(site && { site }) });
+  const d = await discover({ name });
   const url = d.method.kind === "none" ? (viaDoors(d) ? interestPage(d) : null) : d.method.url;
   if (!url) return { kind: "none", discovery: d, refused: finding.session.ctx.ev.refused };
   return { kind: "page", url, found: await judgePage(finding.session, url, { cap: true, from: "discovery" }), discovery: d };

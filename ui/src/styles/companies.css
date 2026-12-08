@@ -462,7 +462,7 @@
     gap: 8px;
   }
 
-  /* The companies a description found: a box to tick, the name with its website, and why it fits. */
+  /* The companies a description found: a box to tick, the name with the page that names it, and why it fits. */
   .co-picks {
     display: grid;
     gap: 2px;
@@ -479,20 +479,16 @@
     padding-inline: 8px;
     margin-inline: -8px;
     border-radius: var(--radius-control);
-    cursor: pointer;
     transition: background-color var(--dur-fast) var(--ease-hover);
   }
 
-  .co-pick:hover {
+  .co-pick:has(input:checked) {
     background: var(--fill);
   }
 
-  .co-pick[data-followed] {
-    cursor: default;
-  }
-
-  .co-pick[data-followed]:hover {
-    background: none;
+  .co-pick input,
+  .co-pick label {
+    cursor: pointer;
   }
 
   .co-pick input {
@@ -520,10 +516,24 @@
     overflow-wrap: anywhere;
   }
 
+  /* The page that names the company: quiet, underlined as a link, opened in a new tab. */
   .co-pick-site {
+    border-radius: var(--radius-small);
     color: var(--muted);
     font-size: var(--text-meta);
     font-weight: 400;
+    text-decoration: underline;
+    text-decoration-color: var(--line-strong);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+    transition:
+      color var(--dur-fast) var(--ease-hover),
+      text-decoration-color var(--dur-fast) var(--ease-hover);
+  }
+
+  .co-pick-site:hover {
+    color: var(--fg);
+    text-decoration-color: currentColor;
   }
 
   .co-quiet {

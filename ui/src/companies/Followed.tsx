@@ -11,6 +11,7 @@ import { FIND_ICON, Icon } from "../ui/Icon.tsx";
 import { ActionMenu, type MenuAction } from "../ui/Menu.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
+import { pageIn } from "../../server/text.ts";
 import { InterestSection } from "./Interest.tsx";
 import { Picker, type Pick } from "./Picker.tsx";
 import {
@@ -68,28 +69,38 @@ function Trouble({ children }: { children: ReactNode }) {
 
 // The field that follows a company by its name or by the link to its careers page. The follow itself runs in the
 // background and shows as a row at the top of the list; only a start the app refused is said here.
-// With no AI chosen, the field says that a description needs one.
-function Add({ onFollow, field, aiChosen }: { onFollow: (query: string) => Promise<unknown>; field: RefObject<HTMLInputElement | null>; aiChosen: boolean }) {
+// With no AI chosen, the field says that a description needs one. After "Give a page instead" the words are back in the
+// field, and a line under it asks for the page's link. The list holds the text, which is what puts the words back.
+function Add({ onFollow, field, aiChosen, text, onText, askingPage }: {
+  onFollow: (query: string) => Promise<unknown>;
+  field: RefObject<HTMLInputElement | null>;
+  aiChosen: boolean;
+  text: string;
+  onText: (next: string) => void;
+  askingPage: boolean;
+}) {
   const { t } = useLang();
-  const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<"files" | "offline" | "stopped" | null>(null);
+  // What went wrong, with the words it went wrong for: it goes away as soon as the field holds other words.
+  const [failed, setFailed] = useState<{ kind: "files" | "offline" | "stopped"; text: string } | null>(null);
+  const failure = failed?.text === text ? failed.kind : null;
   const submit = async () => {
     const { query } = asQuery(text);
     if (!query || busy) return;
     setBusy(true);
-    setFailure(null);
+    setFailed(null);
     try {
       await onFollow(query);
-      setText("");
+      onText("");
       // The button goes disabled with the field empty: focus goes back to the field, never to the page.
       field.current?.focus();
     } catch (err) {
-      setFailure(err instanceof ApiError && err.code === "bad_files" ? "files" : err instanceof ApiError && err.code === "offline" ? "offline" : "stopped");
+      setFailed({ text, kind: err instanceof ApiError && err.code === "bad_files" ? "files" : err instanceof ApiError && err.code === "offline" ? "offline" : "stopped" });
     } finally {
       setBusy(false);
     }
   };
+  const pageHint = aiChosen && askingPage && !pageIn(text);
   return (
     <form
       className="co-add"
@@ -109,11 +120,8 @@ function Add({ onFollow, field, aiChosen }: { onFollow: (query: string) => Promi
           placeholder={t("companies.add.placeholder")}
           aria-label={t("companies.add.label")}
           aria-invalid={failure ? true : undefined}
-          aria-describedby={[failure ? "co-add-error" : "", aiChosen ? "" : "co-add-hint"].filter(Boolean).join(" ") || undefined}
-          onChange={(e) => {
-            setText(e.target.value);
-            setFailure(null);
-          }}
+          aria-describedby={[failure ? "co-add-error" : "", aiChosen ? "" : "co-add-hint", pageHint ? "co-page-hint" : ""].filter(Boolean).join(" ") || undefined}
+          onChange={(e) => onText(e.target.value)}
         />
         <Button variant="primary" icon="plus" busy={busy} busyLabel={t("companies.add.busy")} disabled={!text.trim()} onClick={() => void submit()} data-action="follow">
           {t("companies.add.action")}
@@ -122,6 +130,11 @@ function Add({ onFollow, field, aiChosen }: { onFollow: (query: string) => Promi
       {failure && (
         <p id="co-add-error" className="field-error" role="alert">
           {t(`companies.add.failed.${failure}`)}
+        </p>
+      )}
+      {pageHint && (
+        <p id="co-page-hint" className="co-cover" data-hint="give-page">
+          {t("companies.add.pageHint")}
         </p>
       )}
       {!aiChosen && (
@@ -136,8 +149,13 @@ function Add({ onFollow, field, aiChosen }: { onFollow: (query: string) => Promi
   );
 }
 
+// Failures a description ends in that a page the person gives can answer: the search refused, nothing it found fits, or
+// no page could be read.
+const GIVES_PAGE = new Set(["describe_refused", "no_fit", "page_unread"]);
+const RETRIES = new Set(["stopped", "ai_failed", "search_refused", "describe_refused", "page_unread"]);
+
 // A follow that is not a company yet: finding or reading its careers page, or stopped, with why and what to do.
-function Pending({ task, handlers, onUseLink }: { task: FollowTask; handlers: FollowedHandlers; onUseLink: () => void }) {
+function Pending({ task, handlers, onUseLink, onGivePage }: { task: FollowTask; handlers: FollowedHandlers; onUseLink: () => void; onGivePage: (words: string) => void }) {
   const { t, lang } = useLang();
   const subject = task.subject ?? "";
   const link = isLink(task) && /^https?:\/\//i.test(subject);
@@ -154,7 +172,7 @@ function Pending({ task, handlers, onUseLink }: { task: FollowTask; handlers: Fo
         <div className="co-more">
           <Trouble>{t(`companies.failed.${failure}`)}</Trouble>
           <div className="co-fixes">
-            {(failure === "stopped" || failure === "ai_failed" || failure === "search_refused") && (
+            {RETRIES.has(failure) && (
               <Button size="sm" onClick={() => handlers.onRetry(task)} data-action="retry">
                 {t("companies.failed.retry")}
               </Button>
@@ -162,6 +180,18 @@ function Pending({ task, handlers, onUseLink }: { task: FollowTask; handlers: Fo
             {offersLinkedIn(failure) && (
               <Button size="sm" onClick={() => handlers.onFollowLinkedIn(task)} data-action="follow-linkedin">
                 {t("companies.failed.followLinkedin")}
+              </Button>
+            )}
+            {GIVES_PAGE.has(failure) && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  handlers.onDismiss(task);
+                  onGivePage(pageIn(subject)?.words ?? subject);
+                }}
+                data-action="give-page"
+              >
+                {t("companies.failed.givePage")}
               </Button>
             )}
             {(failure === "not_found" || failure === "posting" || failure === "search_refused" || offersLinkedIn(failure)) && (
@@ -485,6 +515,9 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
   const field = useRef<HTMLInputElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [only, setOnly] = useState(false);
+  const [text, setText] = useState("");
+  // "Give a page instead" put the description back in the field: the hint under it asks for the page's link.
+  const [askingPage, setAskingPage] = useState(false);
 
   const relinkFailed = (name: string) => {
     const task = tasks.find((x) => x.key === relinkKey(name));
@@ -512,6 +545,16 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
   }, []);
   const isNew = useArrivals(companies.map((c) => c.name));
 
+  const onText = (next: string) => {
+    setText(next);
+    if (!next.trim()) setAskingPage(false);
+  };
+  const givePage = (words: string) => {
+    setText(`${words} `);
+    setAskingPage(true);
+    field.current?.focus();
+  };
+
   let index = 0;
   const companyRow = (row: Row) => <CompanyRow key={row.company.name} row={row} isNew={isNew(row.company.name)} index={index++} handlers={handlers} />;
 
@@ -529,7 +572,7 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
             head && <p>{head.n === undefined ? t(head.key) : count(head.key, head.n)}</p>
           )}
         </div>
-        <Add onFollow={handlers.onFollow} field={field} aiChosen={aiChosen} />
+        <Add onFollow={handlers.onFollow} field={field} aiChosen={aiChosen} text={text} onText={onText} askingPage={askingPage} />
       </header>
       <div className="co-body" data-rail={grouped && groups.length > 1 ? "" : undefined}>
         {grouped && groups.length > 1 && <Rail letters={groups.map((g) => g.letter)} scroller={scroller} />}
@@ -548,7 +591,7 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
                     return choices ? (
                       <Picker key={`task-${task.id}`} task={task} choices={choices} onPick={handlers.onPick} onDismiss={handlers.onDismiss} />
                     ) : (
-                      <Pending key={`task-${task.id}`} task={task} handlers={handlers} onUseLink={() => field.current?.focus()} />
+                      <Pending key={`task-${task.id}`} task={task} handlers={handlers} onUseLink={() => field.current?.focus()} onGivePage={givePage} />
                     );
                   })}
                 </ul>

@@ -12,11 +12,13 @@ import {
 } from "../server/db/index.ts";
 import { matches, type RuleMatch, type RuleState } from "../server/less.ts";
 import type { ScoringChoice } from "../server/scoring/runtimes.ts";
-import { tallyOf, type Lang, type YearsAsked } from "../server/scoring/score.ts";
+import { tallyOf, type BatchCall, type BatchRunner, type Lang, type YearsAsked } from "../server/scoring/score.ts";
 import type { Method } from "../server/discover/ats.ts";
 import type { Web } from "../server/discover/careers_check.ts";
 import { sourceName } from "../server/discover/company.ts";
-import type { Fit } from "../server/discover/describe.ts";
+import type { DescribeDeps } from "../server/discover/careers_follow.ts";
+import { READING_SCHEMA, type Fit, type Source as FitSource } from "../server/discover/describe.ts";
+import { visibleText } from "../server/fetch/detect.ts";
 import type { Door } from "../server/discover/doors.ts";
 import type { Discovery, TrailStep } from "../server/discover/discover.ts";
 import type { ReadHow } from "../server/fetch/read.ts";
@@ -114,9 +116,9 @@ export type FixtureOptions = {
   proposer?: "hang" | "fail";
   // LinkedIn searches a full check leaves out, as if each ran within the last hour (run.ts RECENT_MS); none when absent.
   leftOut?: number;
-  // What the AI makes of text typed to follow: a description with FIXTURE_FITS for an answer, or an AI that never
-  // answers. Absent, every text names one company.
-  describer?: "choices" | "hang";
+  // What a description typed to follow finds: FIXTURE_FITS on FIXTURE_SOURCE, a search the web turns away, or an AI that
+  // never answers. Absent, every text is looked up as one company's name.
+  describer?: "choices" | "refused" | "hang";
   // What Translate gets: a made-up translation per language (never a model), or an AI that never answers or fails.
   translator?: Partial<Record<Lang, string>> | "hang" | "fail";
   // Scheduled checks paused until this many days from today; not paused when absent.
@@ -337,13 +339,33 @@ export function fixtureWorkspace({
 const slug = (name: string) => name.toLowerCase().replace(/\s+/g, "-");
 
 // Discovery that finds a Greenhouse board for any name and a job list at any link.
-// What a made-up AI names for "fintech companies": one company already followed, and three that are not.
-export const FIXTURE_FITS: readonly Fit[] = [
-  { name: "Riyadh Digital Payments", site: "riyadh-payments.example", why: "Runs card and wallet payments for shops across the Kingdom." },
-  { name: "Sample Pay", site: "samplepay.example", why: "A buy now, pay later app licensed by the Saudi Central Bank." },
-  { name: "Example Lending", site: "examplelending.example", why: "Lends to small businesses online from its office in Riyadh." },
-  { name: "Gulf Example Wallet", site: null, why: "A digital wallet for paying bills and sending money at home." },
+// The made-up page a search for "fintech companies" finds, and what a made-up AI names from it: one company already
+// followed, which the script leaves out, and three that are not.
+export const FIXTURE_SOURCE: FitSource = { url: "https://fintech-association.example/members", title: "Members | Example Fintech Association" };
+export const FIXTURE_FITS: readonly Omit<Fit, "source">[] = [
+  { name: "Riyadh Digital Payments", why: "Runs card and wallet payments for shops across the Kingdom." },
+  { name: "Sample Pay", why: "A buy now, pay later app licensed by the Saudi Central Bank." },
+  { name: "Example Lending", why: "Lends to small businesses online from its office in Riyadh." },
+  { name: "Gulf Example Wallet", why: "A digital wallet for paying bills and sending money at home." },
 ];
+
+// A description looked up with no site and no model: the search finds FIXTURE_SOURCE, or is turned away, and the AI
+// names FIXTURE_FITS from it. `ask` stands in for the AI program, for a fixture whose AI never answers.
+export function fixtureDescribe(search: "results" | "refused" = "results", ask?: BatchRunner): DescribeDeps {
+  const page = `<h1>Our members</h1><ul>${FIXTURE_FITS.map((f) => `<li>${f.name}. ${f.why}</li>`).join("")}</ul>`;
+  const answer = (call: BatchCall) =>
+    call.schema === READING_SCHEMA
+      ? { kind: "many", searches: ["fintech companies in Saudi Arabia"] }
+      : { companies: FIXTURE_FITS.map((f) => ({ name: f.name, page: 1, fits: true, reason: f.why })) };
+  return {
+    web: () => ({
+      search: async () => (search === "refused" ? { kind: "refused", why: "http 202 bot challenge" } : { kind: "results", urls: [FIXTURE_SOURCE] }),
+      read: async (url) => ({ kind: "read", url, final: url, title: FIXTURE_SOURCE.title, text: visibleText(page), fetches: 1 }),
+    }),
+    runner: () => ask ?? (async (call) => ({ answer: answer(call), usage: { model: null, costUsd: null, tokensIn: null, tokensOut: null } })),
+    installed: () => true,
+  };
+}
 
 export const fakeDiscover: ApiDeps["discover"] = async (start): Promise<Discovery> =>
   "url" in start
@@ -428,8 +450,8 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
       return text;
     };
   }
-  if (options.describer === "choices") deps.describe = async () => ({ kind: "many", companies: FIXTURE_FITS.map((c) => ({ ...c })) });
-  else if (options.describer === "hang") deps.describe = () => new Promise((_, reject) => hangs.add(() => reject(new Error("stopped"))));
+  if (options.describer === "choices" || options.describer === "refused") deps.describe = fixtureDescribe(options.describer === "choices" ? "results" : "refused");
+  else if (options.describer === "hang") deps.describe = fixtureDescribe("results", () => new Promise((_, reject) => hangs.add(() => reject(new Error("stopped")))));
   if (options.proposer === "fail") deps.propose = async () => Promise.reject(new Error("the answer is not JSON: fixture"));
   if (options.task === "absent") deps.taskState = async () => ({ installed: false, nextRun: null, otherCopies: [] });
   if (options.task === "failing") deps.reschedule = async () => Promise.reject(new Error("Register-ScheduledTask: Access is denied."));
@@ -538,8 +560,8 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     translate: async () => {
       throw new Error("no translation in fixtures");
     },
-    // Never a model: every text names the one company it says.
-    describe: async (query) => ({ kind: "one", company: { name: query, site: null, why: "" } }),
+    // Never a site or a model: every text is looked up as one company's name.
+    describe: null,
     // Never a model: every door the rules left open stays out.
     judgeDoors: async () => ({}),
     // Never a model: no title gets a verdict, so the word lists answer.

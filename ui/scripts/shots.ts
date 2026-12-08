@@ -442,6 +442,16 @@ const COMPANIES: Record<string, Def> = {
     ready: has("[data-pending=choices]"),
     steps: () => [waitFor(SETTLED), click('[data-pick="Sample Pay"]'), click('[data-pick="Example Lending"]'), pause(200)],
   }),
+  // A description whose search the web turned away: Try again, or give a page, which puts the words back in the field
+  // and asks for the page's link under it.
+  "companies-describe-refused": co({ kind: "companiesDescribeRefused", before: task({ kind: "follow", query: DESCRIPTION }), ready: has("[data-pending=failed]") }),
+  "companies-give-page": co({
+    kind: "companiesDescribeRefused",
+    fresh: true,
+    before: task({ kind: "follow", query: DESCRIPTION }),
+    ready: has("[data-pending=failed]"),
+    steps: () => [waitFor(SETTLED), click("[data-action=give-page]"), waitFor(has("[data-hint=give-page]")), pause(250)],
+  }),
   "companies-no-ai": co({ kind: "companiesNoAi", ready: `${CO}&&${has("[data-hint=needs-ai]")}` }),
   // A name whose careers page only links to LinkedIn: the follow offers LinkedIn.
   "companies-follow-only-linkedin": co({ kind: "companiesOnlyLinkedin", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=failed]") }),
