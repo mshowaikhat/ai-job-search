@@ -660,29 +660,26 @@ export function jobsTitled({ db }: Store, title: string): string[] {
   return db.query<{ id: string; title: string }, []>("SELECT id, title FROM jobs").all().filter((r) => titleKey(r.title) === key).map((r) => r.id);
 }
 
-// The new jobs whose title the judge is asked about (titles/judge.ts): listed or set aside only by the word lists'
+// The titles the judge is asked about (titles/judge.ts): those of new jobs listed or set aside only by the word lists'
 // guess (relevance.ts JUDGED), passing every filter, not merged into another, with no verdict under `prefs`. One entry
-// per title, with the jobs that carry it.
+// per title, with every job that carries it (merged copies and saved jobs too), for the verdict to tier.
 export function titlesToJudge(store: Store, prefs: Preferences): { title: string; ids: string[] }[] {
   const listed = titleGate(prefs);
   const verdictOf = titleVerdicts(store, settingsHash(prefs));
   const rows = store.db
-    .query<{ id: string; title: string; door: DoorKind | null }, []>(
-      `SELECT j.id, j.title, j.door FROM jobs j LEFT JOIN job_status s ON s.job_id = j.id
-       WHERE coalesce(s.status, 'new') = 'new'
+    .query<{ id: string; title: string; door: DoorKind | null; open: number }, []>(
+      `SELECT j.id, j.title, j.door, coalesce(s.status, 'new') = 'new'
          AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id)
-         AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed')
-       ORDER BY j.first_seen, j.id`,
+         AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed') AS open
+       FROM jobs j LEFT JOIN job_status s ON s.job_id = j.id ORDER BY j.first_seen, j.id`,
     )
     .all();
   const out = new Map<string, { title: string; ids: string[] }>();
-  for (const { id, title, door } of rows) {
-    if (!JUDGED.has(listed(title, door).why.code) || verdictOf(title) !== null) continue;
+  for (const { title, door, open } of rows) {
     const key = titleKey(title);
-    const entry = out.get(key) ?? { title, ids: [] };
-    entry.ids.push(id);
-    out.set(key, entry);
+    if (open && !out.has(key) && JUDGED.has(listed(title, door).why.code) && verdictOf(title) === null) out.set(key, { title, ids: [] });
   }
+  for (const { id, title } of rows) out.get(titleKey(title))?.ids.push(id);
   return [...out.values()];
 }
 
