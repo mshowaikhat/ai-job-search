@@ -405,8 +405,9 @@ CREATE TABLE IF NOT EXISTS held_back (
 );
 
 -- LinkedIn's requests, counted by the day (local) they started and by kind: a role search page, a followed company's
--- search page, a posting's text, a page of the suggestions run. `refused` counts the ones LinkedIn turned away
--- (linkedin.ts linkedinQueue).
+-- search page, a posting's text, a page of the suggestions run. `sent` counts each try, the CLI's retries included, and
+-- `refused` each one LinkedIn turned away: every try the CLI retried, which it does only after a 429 or a 5xx, and a
+-- request still refused after its retries (linkedin.ts linkedinQueue).
 CREATE TABLE IF NOT EXISTS linkedin_requests (
   day TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('role', 'company', 'detail', 'suggest')),
@@ -416,7 +417,7 @@ CREATE TABLE IF NOT EXISTS linkedin_requests (
 );
 
 -- The one queue every LinkedIn request of the computer waits in, the app's and `bun run refresh`'s alike: when the last
--- request started (ms since the epoch), the gap drawn for the one after it, and whether it is still under way. While it
+-- request started (ms since the epoch), the gap before the one after it, and whether it is still under way. While it
 -- is, its start is its turn; once it ends it is the moment the request left the computer, as its CLI said.
 CREATE TABLE IF NOT EXISTS linkedin_queue (
   id INTEGER PRIMARY KEY CHECK (id = 1),

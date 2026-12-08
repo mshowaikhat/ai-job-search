@@ -1,6 +1,7 @@
-// Every LinkedIn request of the computer waits in one queue (linkedin.ts linkedinQueue): leaving 3 to 9 s apart, one at a
-// time, across the plans of one process and across processes; each start and each refusal counted. A company's careers
-// read leaves its lane and its minute while its LinkedIn part waits (refresh.ts).
+// Every LinkedIn request of the computer waits in one queue (linkedin.ts linkedinQueue): leaving 2 s apart, one at a
+// time, across the plans of one process and across processes; each start and each refusal counted, the 429s its CLI's
+// own retries cleared included. LinkedIn stops for the rest of a check only after searches in a row fail with their
+// retries used up. A company's careers read leaves its lane and its minute while its LinkedIn part waits (refresh.ts).
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,8 +10,9 @@ import { checkRecord, linkedinCounts, open, sourceRuns, takeLinkedInTurn, type S
 import { SLOW_ERROR } from "../server/discover/failure.ts";
 import { liveFetcher } from "../server/enrich.ts";
 import type { Runner } from "../server/fetch/ladder.ts";
-import { GAP_MS, linkedinQueue, runLinkedInSearch, type Request } from "../server/linkedin.ts";
-import { parsePreferences, type Preferences } from "../server/prefs.ts";
+import type { Company } from "../server/companies.ts";
+import { linkedinQueue, linkedinSource, readCompanyOnLinkedIn, searchKey, type Request, type Streak } from "../server/linkedin.ts";
+import { parsePreferences, type LinkedInSettings, type Preferences } from "../server/prefs.ts";
 import { refreshAll, refreshSource, type Source } from "../server/refresh.ts";
 import { runSearch } from "../server/sources.ts";
 
@@ -35,34 +37,6 @@ const fileStore = (): Store => openAt(join(dir, `jobs-${files++}.db`));
 // The start a queue's log line gives, in ms.
 const startOf = (line: string) => Date.parse(line.split(" ")[0]!);
 
-test("the gap between two starts is drawn anew each time, between 3 and 9 s", async () => {
-  let now = 1_000_000;
-  const waited: number[] = [];
-  const draws = [0, 1, 0.5];
-  const pace = linkedinQueue(open(":memory:"), {
-    random: () => draws.shift() ?? 0, clock: () => now, sleep: async (ms) => (waited.push(ms), void (now += ms)), log: quiet,
-  });
-  const send = async () => {};
-  await pace(ROLE, send, never); // the first goes at once, and draws 3 s for the next
-  await pace(ROLE, send, never); // waits 3 s, draws 9 s
-  now += 2_000; // 2 s pass doing something else
-  await pace(ROLE, send, never); // waits the 7 s left
-  await pace(ROLE, send, never); // the 6 s drawn last
-  expect(waited).toEqual([3_000, 7_000, 6_000]);
-  expect(GAP_MS).toEqual({ min: 3_000, max: 9_000 });
-});
-
-test("left to chance, every gap is in range and they differ", async () => {
-  let now = 0;
-  const starts: number[] = [];
-  const pace = linkedinQueue(open(":memory:"), { clock: () => now, sleep: async (ms) => void (now += ms), log: quiet });
-  for (let i = 0; i < 60; i++) await pace(ROLE, async () => starts.push(now), never);
-  const gaps = starts.slice(1).map((t, i) => t - starts[i]!);
-  expect(Math.min(...gaps)).toBeGreaterThanOrEqual(3_000);
-  expect(Math.max(...gaps)).toBeLessThanOrEqual(9_000);
-  expect(new Set(gaps).size).toBeGreaterThan(30);
-});
-
 // Runs `n` requests through `pace` side by side, noting the most in flight.
 async function burst(pace: ReturnType<typeof linkedinQueue>, n: number, flight: { now: number; most: number }) {
   await Promise.all(Array.from({ length: n }, () => pace(ROLE, async () => {
@@ -78,7 +52,7 @@ const gapsOf = (starts: number[]) => {
 
 test("two plans in one process, each with its own store on the same file, share one queue", async () => {
   const path = join(dir, "shared.db");
-  const gap = { min: 60, max: 60 };
+  const gap = 60;
   const lines: string[] = [];
   const log = (l: string) => lines.push(l);
   const [a, b] = [linkedinQueue(openAt(path), { gap, log }), linkedinQueue(openAt(path), { gap, log })];
@@ -96,12 +70,12 @@ test("a second process on the same file waits its turn in the same queue, and ev
   const server = resolve(import.meta.dir, "..", "server").replaceAll("\\", "/");
   writeFileSync(child, `import { open } from "${server}/db/index.ts";
 import { linkedinQueue } from "${server}/linkedin.ts";
-const pace = linkedinQueue(open(process.argv[2]), { gap: { min: 150, max: 150 } });
+const pace = linkedinQueue(open(process.argv[2]), { gap: 150 });
 for (let i = 0; i < 3; i++) await pace({ kind: "detail", what: "x" }, async () => {}, () => false);
 `);
   const proc = Bun.spawn([process.execPath, child, path], { stdout: "pipe", stderr: "pipe", windowsHide: true });
   const mine: string[] = [];
-  const pace = linkedinQueue(openAt(path), { gap: { min: 150, max: 150 }, log: (l) => mine.push(l) });
+  const pace = linkedinQueue(openAt(path), { gap: 150, log: (l) => mine.push(l) });
   // This process starts its own requests once the other has sent its first.
   const watch = openAt(path);
   while (!linkedinCounts(watch).some((c) => c.kind === "detail")) await Bun.sleep(10);
@@ -127,11 +101,12 @@ test("each start is written to the log", async () => {
 // ---- the gap holds between the moments requests leave, not their turns ----
 
 // A request leaves some time after its turn (the CLI is a process to start, slower some times than others). Each
-// `delays` entry is that time for one request, which then takes `rest` ms more to end. Returns when each left.
+// `delays` entry is that time for one request, which then takes `rest` ms more to end. Returns when each left. The queue
+// keeps the app's own gap, on a clock that moves only when it is told to.
 async function leaving(delays: number[], { says, rest = 400 }: { says: boolean; rest?: number }): Promise<number[]> {
   let now = 0;
   const left: number[] = [];
-  const pace = linkedinQueue(open(":memory:"), { gap: { min: 3_000, max: 3_000 }, clock: () => now, sleep: async (ms) => void (now += ms), log: quiet });
+  const pace = linkedinQueue(open(":memory:"), { clock: () => now, sleep: async (ms) => void (now += ms), log: quiet });
   for (const delay of delays) {
     await pace(ROLE, async (sent) => {
       now += delay;
@@ -143,16 +118,18 @@ async function leaving(delays: number[], { says, rest = 400 }: { says: boolean; 
   return left;
 }
 
-test("the gap holds between the moments requests leave, however long each took to get going", async () => {
-  const left = await leaving([600, 50, 900, 10], { says: true });
-  for (const g of gapsOf(left)) expect(g).toBeGreaterThanOrEqual(3_000);
-  // It waits no more than the delay it does not know: 3 s from when the last one left, plus this one's own start.
-  expect(gapsOf(left)).toEqual([3_050, 3_900, 3_010]);
+test("back to back, requests leave 2 s apart, not 3 s or more", async () => {
+  expect(gapsOf(await leaving([0, 0, 0, 0], { says: true, rest: 0 }))).toEqual([2_000, 2_000, 2_000]);
+});
+
+test("the 2 s hold between the moments requests leave, however long each took to get going", async () => {
+  // It waits no more than the delay it does not know: 2 s from when the last one left, plus this one's own start.
+  expect(gapsOf(await leaving([600, 50, 900, 10], { says: true }))).toEqual([2_050, 2_900, 2_010]);
 });
 
 test("a request that does not say when it left is taken to have left at its end", async () => {
   const left = await leaving([600, 50, 900, 10], { says: false });
-  for (const g of gapsOf(left)) expect(g).toBeGreaterThanOrEqual(3_000);
+  for (const g of gapsOf(left)) expect(g).toBeGreaterThanOrEqual(2_000);
 });
 
 test("a second process waits for the moment the other's request left, even while that request is still starting", async () => {
@@ -163,7 +140,7 @@ test("a second process waits for the moment the other's request left, even while
   // The other process's request leaves 600 ms after its turn and ends 100 ms later; it prints when it left.
   writeFileSync(child, `import { open } from "${server}/db/index.ts";
 import { linkedinQueue } from "${server}/linkedin.ts";
-const pace = linkedinQueue(open(process.argv[2]), { gap: { min: 200, max: 200 }, log: () => {} });
+const pace = linkedinQueue(open(process.argv[2]), { gap: 200, log: () => {} });
 await pace({ kind: "detail", what: "x" }, async (sent) => {
   await Bun.sleep(600);
   const at = Date.now();
@@ -177,23 +154,24 @@ await pace({ kind: "detail", what: "x" }, async (sent) => {
   // This process asks once the other has taken its turn, before its request has left.
   while (!linkedinCounts(watch).some((c) => c.kind === "detail")) await Bun.sleep(5);
   let mine = 0;
-  await linkedinQueue(openAt(path), { gap: { min: 200, max: 200 }, log: quiet })(ROLE, async () => void (mine = Date.now()), never);
+  await linkedinQueue(openAt(path), { gap: 200, log: quiet })(ROLE, async () => void (mine = Date.now()), never);
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   expect(err).toBe("");
   expect(code).toBe(0);
   expect(mine - Number(out.trim())).toBeGreaterThanOrEqual(200);
 }, 30_000);
 
-test("a request a dead process left marked as under way is taken to have left 30 s after its turn", async () => {
+test("a request a dead process left marked as under way is taken to have left 120 s after its turn", async () => {
   let now = 0;
   const store = open(":memory:");
-  takeLinkedInTurn(store, now, 3_000, null); // its process died before the request ended
+  takeLinkedInTurn(store, now, 2_000, null); // its process died before the request ended
   let mine = -1;
   await linkedinQueue(store, { clock: () => now, sleep: async (ms) => void (now += ms), log: quiet })(ROLE, async () => void (mine = now), never);
-  expect(mine).toBe(33_000);
+  // The app lets a CLI run 120 s, its retries and their waits included, so a request still marked then has died.
+  expect(mine).toBe(122_000);
 });
 
-test("a search hears when its CLI says it sent the request, the last time it says so", async () => {
+test("a search hears each time its CLI says it sent the request, once for each try", async () => {
   const cli = join(dir, "says-sent.ts");
   writeFileSync(cli, `console.error(JSON.stringify({ sent: 1000 }));
 console.error(JSON.stringify({ sent: 2000 }));
@@ -201,10 +179,10 @@ console.log(JSON.stringify({ meta: {}, results: [] }));`);
   const heard: number[] = [];
   const result = await runSearch("linkedin-search", cli, [], dir, 30, (at) => heard.push(at));
   expect(result.kind).toBe("ok");
-  expect(heard).toEqual([2000]);
+  expect(heard).toEqual([1000, 2000]);
 });
 
-// ---- refusals: counted, never retried ----
+// ---- refusals: retried by the CLI, and every 429 counted ----
 
 const NO_PAGES = {
   maxRung: "plain" as const,
@@ -219,13 +197,13 @@ test("a posting's text answered with LinkedIn's sign-in page is a refusal, count
   const fetch = liveFetcher("/repo", NO_PAGES, async (_skill, args) => (asked.push(args), { code: 0, stdout: signIn, stderr: "" }));
   const outcome = await fetch(job, linkedinQueue(store, { log: quiet }));
   expect(outcome.kind).toBe("blocked");
-  expect(asked).toEqual([["detail", job.url, "--no-retry", "--print-sent", "--format", "json"]]);
+  expect(asked).toEqual([["detail", job.url, "--print-sent", "--format", "json"]]);
   expect(linkedinCounts(store)).toMatchObject([{ kind: "detail", sent: 1, refused: 1 }]);
 });
 
-test("a posting's text LinkedIn answered with a 429 is blocked and counted refused; a real one is not", async () => {
+test("a posting's text LinkedIn still answered with a 429 after every retry is blocked and counted refused; a real one is not", async () => {
   const store = fileStore();
-  const pace = linkedinQueue(store, { gap: { min: 0, max: 0 }, log: quiet });
+  const pace = linkedinQueue(store, { gap: 0, log: quiet });
   const limited = liveFetcher("/repo", NO_PAGES, async () => ({ code: 1, stdout: "", stderr: JSON.stringify({ error: "Request failed: 429 Too Many Requests", code: "DETAIL_FAILED" }) }));
   expect((await limited(job, pace)).kind).toBe("blocked");
   const text = "Analyse the data the company runs on and report on it every week. ".repeat(20);
@@ -234,25 +212,94 @@ test("a posting's text LinkedIn answered with a 429 is blocked and counted refus
   expect(linkedinCounts(store)).toMatchObject([{ kind: "detail", sent: 2, refused: 1 }]);
 });
 
-test("a search page LinkedIn refused ends the search: one request, counted refused, the CLI told not to retry", async () => {
-  const root = join(dir, "refusing");
+// A linkedin-search stand-in that answers by its keywords and logs each call's arguments. "Refused ..." is a search
+// LinkedIn turned away on every try, the first and the CLI's six retries; "Flaky ..." one whose first two tries got a 429
+// that the CLI's retries cleared; any other gets one card. Told to (--print-sent), it says when each try left, as the
+// real CLI does.
+function fakeCli(name: string): { cli: string; root: string; asked: () => string[][] } {
+  const root = join(dir, name);
   const calls = join(root, "calls.log");
-  const cliDir = join(root, ".agents", "skills", "linkedin-search", "cli", "src");
-  mkdirSync(cliDir, { recursive: true });
-  writeFileSync(join(cliDir, "cli.ts"), `import { appendFileSync } from "node:fs";
-appendFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.slice(2)) + "\\n");
-process.stderr.write(JSON.stringify({ error: "Request failed: 429 Too Many Requests", code: "SEARCH_FAILED" }) + "\\n");
-process.exit(1);`);
+  const cli = join(root, "cli.ts");
+  mkdirSync(root, { recursive: true });
+  writeFileSync(cli, `import { appendFileSync } from "node:fs";
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + "\\n");
+const q = args[args.indexOf("-q") + 1] ?? "";
+const tries = q.startsWith("Refused") ? 7 : q.startsWith("Flaky") ? 3 : 1;
+if (args.includes("--print-sent")) for (let i = 0; i < tries; i++) console.error(JSON.stringify({ sent: Date.now() }));
+if (q.startsWith("Refused")) {
+  console.error(JSON.stringify({ error: "Request failed: 429 Too Many Requests", code: "SEARCH_FAILED" }));
+  process.exit(1);
+}
+const id = [...q].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 1e9, 7);
+console.log(JSON.stringify({ meta: { count: 1, page: 1 }, results: [{ id: String(id), title: q, company: "Acme", url: "https://sa.linkedin.com/jobs/view/" + id }] }));
+`);
+  return { cli, root, asked: () => readFileSync(calls, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[]) };
+}
+
+const ON: LinkedInSettings = { ...PREFS.linkedin, locations: ["Riyadh, Saudi Arabia"] };
+const key = (keywords: string) => searchKey({ location: "Riyadh, Saudi Arabia", keywords, company: null });
+
+// Runs one check's role searches through LinkedIn's queue on a clock that moves only when the queue waits, so its gaps
+// take no time. Returns what the check found, the keywords of each search sent, in order, and what the queue counted.
+async function searchRoles(name: string, roles: string[], streak?: Streak) {
+  const { cli, root, asked } = fakeCli(name);
   const store = fileStore();
-  const count = await runLinkedInSearch(join(cliDir, "cli.ts"), root, 30, { days: 7 }, { location: "Riyadh, Saudi Arabia", keywords: "Data Analyst", company: null }, [], {
-    pace: linkedinQueue(store, { log: quiet }),
-  });
-  expect(count.error).toContain("429");
-  const made = readFileSync(calls, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[]);
-  expect(made).toHaveLength(1);
-  expect(made[0]).toContain("--no-retry");
-  expect(made[0]).toContain("--print-sent");
-  expect(linkedinCounts(store)).toMatchObject([{ kind: "role", sent: 1, refused: 1 }]);
+  let now = 0;
+  const pace = linkedinQueue(store, { clock: () => now, sleep: async (ms) => void (now += ms), log: quiet });
+  const result = await linkedinSource(cli, root, 30, { settings: ON, roles, followed: [], pace, streak }).run({ days: 7 });
+  if (result.kind !== "ok") throw new Error(`the check's LinkedIn failed: ${result.message}`);
+  const args = asked();
+  return { result, args, sent: args.map((a) => a[a.indexOf("-q") + 1]), counts: linkedinCounts(store) };
+}
+
+test("a search whose 429s the CLI's own retries cleared returns its jobs, the run goes on, and each 429 is counted", async () => {
+  const { result, args, sent, counts } = await searchRoles("flaky", ["Flaky Analyst", "Data Analyst"]);
+  expect(sent).toEqual(["Flaky Analyst", "Data Analyst"]);
+  expect(result.postings.map((p) => p.title)).toEqual(["Flaky Analyst", "Data Analyst"]);
+  expect(result.searched).toEqual([key("Flaky Analyst"), key("Data Analyst")]);
+  expect(result.warnings).toEqual([]);
+  // The CLI retries on its own; the app only asks it to say when each try left.
+  for (const a of args) {
+    expect(a).not.toContain("--no-retry");
+    expect(a).toContain("--print-sent");
+  }
+  // Three tries for the first search (two 429s, then its answer) and one for the second.
+  expect(counts).toMatchObject([{ kind: "role", sent: 4, refused: 2 }]);
+});
+
+test("two searches in a row that fail after every retry do not stop LinkedIn; the third does, and the rest are not sent, with why", async () => {
+  const { result, sent, counts } = await searchRoles("stop", ["Data Analyst", "Refused A", "Refused B", "Refused C", "Data Engineer", "Data Scientist"]);
+  expect(sent).toEqual(["Data Analyst", "Refused A", "Refused B", "Refused C"]);
+  expect(result.postings.map((p) => p.title)).toEqual(["Data Analyst"]);
+  expect(result.searched).toEqual([key("Data Analyst")]);
+  expect(result.warnings).toHaveLength(5);
+  for (const w of result.warnings!.slice(0, 3)) expect(w).toContain("429");
+  for (const w of result.warnings!.slice(3)) expect(w).toMatch(/not sent.*3 searches in a row failed/);
+  // Each failed search's seven tries left and were refused.
+  expect(counts).toMatchObject([{ kind: "role", sent: 1 + 3 * 7, refused: 3 * 7 }]);
+});
+
+test("a search that succeeds between failures starts the count again", async () => {
+  const roles = ["Refused A", "Refused B", "Data Analyst", "Refused C", "Refused D", "Data Engineer", "Refused E", "Refused F", "Refused G", "Data Scientist"];
+  const { result, sent } = await searchRoles("reset", roles);
+  expect(sent).toEqual(roles.slice(0, -1));
+  expect(result.postings.map((p) => p.title)).toEqual(["Data Analyst", "Data Engineer"]);
+  expect(result.warnings!.at(-1)).toMatch(/^"Data Scientist" in Riyadh, Saudi Arabia: not sent/);
+});
+
+test("the count is the check's: role searches and a company's searches add to one count, and a stop holds for both", async () => {
+  const streak: Streak = { failed: 0 };
+  await searchRoles("shared", ["Data Analyst", "Refused A", "Refused B"], streak);
+  const { cli, root, asked } = fakeCli("shared");
+  const read = (name: string) => {
+    const company: Company = { name, aliases: [], careersUrl: null, robotsOverride: null };
+    return readCompanyOnLinkedIn(cli, root, 30, { settings: ON, company, followed: [company], streak }, { days: 7 });
+  };
+  // The third failed search in a row is a company's; the next company's search is not sent.
+  expect(await read("Refused Co")).toMatchObject({ kind: "error", message: expect.stringContaining("429") });
+  expect(await read("Acme")).toMatchObject({ kind: "error", message: expect.stringMatching(/not sent/) });
+  expect(asked().map((a) => a[a.indexOf("-q") + 1])).toEqual(["Data Analyst", "Refused A", "Refused B", "Refused Co"]);
 });
 
 // ---- a company waiting for LinkedIn holds neither its lane nor its minute ----
