@@ -48,6 +48,9 @@ Tag `saudi-v1.3.0`.
 - **Register interest lists each form once,** and no longer lists a job posting or a sign-in page as a form.
 - **One followed company failing no longer turns the top bar red.** Its own row on Companies says so.
 - **A newer version is said on every start of the app** until it is installed, not only once.
+- **Three fixes from the original project.** The posting guard catches more ways of hiding text in a posting, CV
+  bullets stay plain text in the PDF that hiring systems read, and `/rank` marks a role at a company already in your
+  tracker.
 
 ## [1.2.3] - Saudi edition
 
