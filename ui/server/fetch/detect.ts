@@ -207,6 +207,7 @@ const NOT_TITLES = new Set([
   "job alerts", "create job alert", "get job alerts", "contact us", "faq", "privacy policy", "cookies", "terms",
   "function", "location", "locations", "category", "categories", "department", "departments", "country", "city", "job family", "business unit",
   "team", "teams", "job type", "date posted", "sort by", "filter", "filters", "keyword", "keywords",
+  "forgot your password", "forgot password", "reset password", "create an account", "create account", "create a profile",
   "قدم الآن", "تقدم الآن", "قدّم الآن", "تقدّم الآن", "التقديم", "قدم", "تقديم", "اضغط هنا", "انقر هنا", "المزيد", "اقرأ المزيد", "عرض المزيد",
   "عرض", "عرض التفاصيل", "التفاصيل", "جميع الوظائف", "كل الوظائف", "الوظائف", "ابحث عن وظيفة", "البحث عن وظائف", "بحث", "تسجيل الدخول",
   "الدخول", "ملفي", "حسابي", "التسجيل", "مشاركة", "شارك", "السابق", "التالي", "الرئيسية", "الصفحة الرئيسية", "العربية", "عربي", "الإنجليزية",
@@ -236,14 +237,35 @@ export function notPosting({ url, title }: JobAnchor, listUrl: string): string |
   return null;
 }
 
+// A badge a list puts beside a posting's title to say it is no longer open. Compared whole, as NOT_TITLES are, so a
+// title or a closing date that holds one of the words is no badge.
+const CLOSED_BADGES = new Set([
+  "position filled", "filled", "closed", "expired", "job closed", "position closed", "vacancy closed", "no longer available",
+  "no longer accepting applications", "مغلقة", "مغلق", "منتهية", "تم شغل الوظيفة", "انتهى التقديم",
+]);
+// What follows a link up to the next link or the end of its list item, and no further than this.
+const AFTER_LINK = 300;
+const ITEM_END = /<a\b|<\/?(?:li|tr|article)\b/i;
+
+// Whether the text right after a link, in the same list item, is a closed badge.
+function closedBeside(html: string, from: number): boolean {
+  const rest = html.slice(from, from + AFTER_LINK);
+  const end = rest.search(ITEM_END);
+  const chunks = (end < 0 ? rest : rest.slice(0, end)).split(/<[^>]*>/);
+  return chunks.some((c) => CLOSED_BADGES.has(bare(decodeHtml(c))));
+}
+
 // The postings a rendered job list links to, titled by each link's visible
 // text. A URL keeps its first non-empty title; a posting with none is dropped, and so is a link that is not a posting
-// (notPosting).
+// (notPosting) and one the list marks as closed beside its title.
 export function jobAnchors(html: string, baseUrl: string): JobAnchor[] {
   const found = new Map<string, string>();
-  for (const [, href, inner] of html.matchAll(/<a\b[^>]*\bhref=["']([^"'#][^"']*)["'][^>]*>([\s\S]*?)<\/a\s*>/gi)) {
-    const url = jobUrl(href!, baseUrl);
-    if (url && !found.get(url)) found.set(url, decodeHtml(visibleText(inner!)).trim());
+  const closed = new Set<string>();
+  for (const m of html.matchAll(/<a\b[^>]*\bhref=["']([^"'#][^"']*)["'][^>]*>([\s\S]*?)<\/a\s*>/gi)) {
+    const url = jobUrl(m[1]!, baseUrl);
+    if (!url) continue;
+    if (!found.get(url)) found.set(url, decodeHtml(visibleText(m[2]!)).trim());
+    if (closedBeside(html, m.index + m[0].length)) closed.add(url);
   }
-  return [...found].filter(([url, title]) => title && !notPosting({ url, title }, baseUrl)).map(([url, title]) => ({ url, title }));
+  return [...found].filter(([url, title]) => title && !closed.has(url) && !notPosting({ url, title }, baseUrl)).map(([url, title]) => ({ url, title }));
 }
