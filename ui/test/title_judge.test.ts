@@ -257,16 +257,18 @@ describe("Settings", () => {
   });
 });
 
-test("a file from before the title judge takes its runs", () => {
+// A table an earlier copy renamed into place is stored as CREATE TABLE "score_runs" (the owner's own file is one).
+test.each([["as made", "score_runs"], ["renamed into place", "score_runs_old"]])("a file from before the title judge takes its runs (%s)", (_, made) => {
   const dir = mkdtempSync(join(tmpdir(), "ksa-titles-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "jobs.db");
   const old = new Database(path, { create: true });
-  old.exec(`CREATE TABLE score_runs (
+  old.exec(`CREATE TABLE ${made} (
     id INTEGER PRIMARY KEY, runtime TEXT NOT NULL CHECK (runtime IN ('claude', 'opencode')), model TEXT NOT NULL, effort TEXT,
     lang TEXT NOT NULL CHECK (lang IN ('en', 'ar')), jobs INTEGER NOT NULL, started_at TEXT NOT NULL, finished_at TEXT,
     outcome TEXT CHECK (outcome IN ('ok', 'error')), error TEXT, scored INTEGER, duration_ms INTEGER, cost_usd REAL, tokens_in INTEGER,
     tokens_out INTEGER, CHECK ((outcome IS NULL) = (finished_at IS NULL)), CHECK ((outcome IS 'error') = (error IS NOT NULL)))`);
+  if (made !== "score_runs") old.exec(`ALTER TABLE ${made} RENAME TO score_runs`);
   old.exec("ALTER TABLE score_runs ADD COLUMN purpose TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose'))");
   old.exec("INSERT INTO score_runs (runtime, model, lang, jobs, started_at) VALUES ('claude', 'sonnet', 'en', 3, '2026-12-01T00:00:00Z')");
   old.close();

@@ -170,7 +170,8 @@ function allowTitleRuns(db: Database): void {
   db.exec("PRAGMA foreign_keys = OFF");
   try {
     db.transaction(() => {
-      db.exec(sql.replace(/^CREATE TABLE score_runs\b/, "CREATE TABLE score_runs_titles").replace(narrow, "purpose IN ('score', 'translate', 'propose', 'titles')"));
+      // A table renamed by an earlier copy is stored as CREATE TABLE "score_runs".
+      db.exec(sql.replace(/^CREATE TABLE\s+["`[]?score_runs["`\]]?/, "CREATE TABLE score_runs_titles").replace(narrow, "purpose IN ('score', 'translate', 'propose', 'titles')"));
       db.exec("INSERT INTO score_runs_titles SELECT * FROM score_runs; DROP TABLE score_runs; ALTER TABLE score_runs_titles RENAME TO score_runs");
     })();
   } finally {
