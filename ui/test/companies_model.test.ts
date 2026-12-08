@@ -173,6 +173,9 @@ describe("what a row says of its last read", () => {
     // A board asked for the person's places lists far fewer than it holds, and the row says why.
     expect(keys({ via: "reader", why: "first", places: true })).toContain("companies.how.reader.places");
     expect(keys({ via: "plain", why: "remembered" })).toEqual(["companies.read.counts"]);
+    // So does a careers page asked through its own place filter, however it was read.
+    expect(keys({ via: "plain", why: "remembered", places: true })).toEqual(["companies.read.counts", "companies.how.list.places"]);
+    expect(keys({ via: "browser", why: "needs_js", places: true })).toEqual(["companies.read.counts", "companies.how.browser.needs_js", "companies.how.list.places"]);
   });
 
   test("a list that may be longer than what was read says it was read in part", () => {

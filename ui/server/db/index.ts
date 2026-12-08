@@ -129,6 +129,7 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["source_runs", "how", "TEXT CHECK (how IS NULL OR json_valid(how))"],
   ["company_sources", "read_rung", "TEXT CHECK (read_rung IN ('plain', 'headless', 'visible'))"],
   ["company_sources", "door_verdicts", "TEXT CHECK (door_verdicts IS NULL OR json_valid(door_verdicts))"],
+  ["company_sources", "place_filter", "TEXT CHECK (place_filter IS NULL OR json_valid(place_filter))"],
   ["score_runs", "purpose", "TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose', 'titles', 'careers'))"],
   ["derived_state", "student", "INTEGER CHECK (student IN (0, 1))"],
   ["derived_state", "max_years", "INTEGER CHECK (max_years >= 0)"],
@@ -1528,7 +1529,12 @@ export function heldBack({ db }: Store, source: string): Hold | null {
 export type StoredDoor = Door & { doneAt: string | null };
 // `doorVerdicts`: the AI's yes or no for each door the rules left open, asked once when the company was followed or its link
 // changed (discover/judge.ts); every later discovery reads them.
-export type CompanySource = { startUrl: string; method: Method; foundAt: string; trail: TrailStep[]; rung: Rung | null; doors?: StoredDoor[]; doorVerdicts?: DoorVerdicts };
+// `placeFilter`: the list's own filter for the person's places (fetch/place_filter.ts), looked for once per set of
+// places (`for`); `url` null when the page offers none that holds. Left out when it has not been looked for.
+export type PlaceFilter = { for: string; url: string | null };
+export type CompanySource = {
+  startUrl: string; method: Method; foundAt: string; trail: TrailStep[]; rung: Rung | null; doors?: StoredDoor[]; doorVerdicts?: DoorVerdicts; placeFilter?: PlaceFilter;
+};
 
 export function getCompanyDoors({ db }: Store, company: string): StoredDoor[] {
   return db
@@ -1565,10 +1571,11 @@ export function markDoorDone({ db }: Store, company: string, url: string, done: 
 
 export function getCompanySource(store: Store, company: string): CompanySource | null {
   const { db } = store;
-  type Row = { startUrl: string; kind: Method["kind"]; vendor: string | null; board: string | null; url: string | null; foundAt: string; trail: string; rung: Rung | null; verdicts: string | null };
+  type Row = { startUrl: string; kind: Method["kind"]; vendor: string | null; board: string | null; url: string | null; foundAt: string; trail: string; rung: Rung | null; verdicts: string | null; placeFilter: string | null };
   const row = db
     .query<Row, [string]>(
-      `SELECT s.start_url AS startUrl, s.kind, s.vendor, s.board, s.url, s.found_at AS foundAt, s.trail, s.read_rung AS rung, s.door_verdicts AS verdicts
+      `SELECT s.start_url AS startUrl, s.kind, s.vendor, s.board, s.url, s.found_at AS foundAt, s.trail, s.read_rung AS rung, s.door_verdicts AS verdicts,
+         s.place_filter AS placeFilter
        FROM company_sources s JOIN companies c ON c.id = s.company_id WHERE c.name = ?`,
     )
     .get(company);
@@ -1581,7 +1588,13 @@ export function getCompanySource(store: Store, company: string): CompanySource |
   return {
     startUrl: row.startUrl, method, foundAt: row.foundAt, trail: JSON.parse(row.trail) as TrailStep[], rung: row.rung, doors: getCompanyDoors(store, company),
     ...(row.verdicts && { doorVerdicts: JSON.parse(row.verdicts) as DoorVerdicts }),
+    ...(row.placeFilter && { placeFilter: JSON.parse(row.placeFilter) as PlaceFilter }),
   };
+}
+
+// Remembers what a company's list was found to offer for a set of places. Does nothing for a company not stored yet.
+export function setPlaceFilter({ db }: Store, company: string, filter: PlaceFilter): void {
+  db.query("UPDATE company_sources SET place_filter = ? WHERE company_id = (SELECT id FROM companies WHERE name = ?)").run(JSON.stringify(filter), company);
 }
 
 // Remembers the rung that held a company's job list. Does nothing for a company discovery has not stored yet.
@@ -1589,7 +1602,8 @@ export function setReadRung({ db }: Store, company: string, rung: Rung): void {
   db.query("UPDATE company_sources SET read_rung = ? WHERE company_id = (SELECT id FROM companies WHERE name = ?)").run(rung, company);
 }
 
-// Verdicts left out keep the ones stored: they are keyed by each door's url, so they hold for any later discovery.
+// Verdicts left out keep the ones stored: they are keyed by each door's url, so they hold for any later discovery. A
+// place filter holds for the list it was found on: a list found at another address is looked at again.
 export function setCompanySource(store: Store, company: string, { startUrl, method, trail, doors, doorVerdicts }: Omit<CompanySource, "foundAt" | "rung" | "doors"> & { doors?: readonly Door[] }): void {
   const vendor = method.kind === "none" ? null : method.vendor;
   const board = method.kind === "reader" ? method.board : null;
@@ -1599,7 +1613,8 @@ export function setCompanySource(store: Store, company: string, { startUrl, meth
       `INSERT INTO company_sources (company_id, start_url, kind, vendor, board, url, found_at, trail, door_verdicts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (company_id) DO UPDATE SET start_url = excluded.start_url, kind = excluded.kind, vendor = excluded.vendor,
          board = excluded.board, url = excluded.url, found_at = excluded.found_at, trail = excluded.trail,
-         door_verdicts = COALESCE(excluded.door_verdicts, door_verdicts)`,
+         door_verdicts = COALESCE(excluded.door_verdicts, door_verdicts),
+         place_filter = CASE WHEN excluded.url IS company_sources.url THEN company_sources.place_filter END`,
     )
     .run(companyId(store, company), startUrl, method.kind, vendor, board, url, now(), JSON.stringify(trail), doorVerdicts ? JSON.stringify(doorVerdicts) : null);
   if (doors) setCompanyDoors(store, company, doors);

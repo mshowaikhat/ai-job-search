@@ -11,6 +11,7 @@ import { refreshSource } from "../server/refresh.ts";
 import { readerArgs } from "../server/run.ts";
 import { parseSearchOutput } from "../server/sources.ts";
 import { placeTerms } from "../server/text.ts";
+import { html, listRead } from "./fake_web.ts";
 
 test("a Saudi profile's places, in every spelling the app knows, a region with its cities, and the country", () => {
   const terms = placeTerms(["Dammam", "Eastern Province", "Riyadh"], "Saudi Arabia");
@@ -83,7 +84,67 @@ test("a board asked for the places: its '2 Locations' job, now in its matched pl
   expect(placesAsked(store, ["company:Northwind", "company:Other"])).toBe(1);
 });
 
-test("the same board read whole: its '2 Locations' job fails the place filter, and nothing is read for the places", async () => {
+// A careers page with a long list, followed by a person whose places are `terms`; `filter` is what its own place filter
+// gives (fetch/place_filter.ts), null when it has none.
+const CAREERS = "https://careers.northwind-energy.example/jobs";
+const LIST: Method = { kind: "list", url: CAREERS, vendor: null };
+const FILTERED = `${CAREERS}?filter%5Bcountry%5D%5B0%5D=Saudi+Arabia`;
+function careers(filter: string | null) {
+  const store = open(":memory:");
+  setCompanySource(store, "Northwind", { startUrl: CAREERS, method: LIST, trail: [] });
+  const calls: string[] = [];
+  const page = (url: string, where: string) =>
+    listRead({ kind: "ok", html: html(`<a href="/jobs/engineer-1">Engineer</a><p>${where}</p>`), finalUrl: url, rung: "plain" } as never);
+  const deps = (terms: string[]): CompanyDeps => ({
+    discover: async () => ({ method: LIST, trail: [] }),
+    readReader: async () => ({ kind: "error", message: "no reader" }),
+    readList: async (url, _o, _s, keepQuery) => {
+      calls.push(`list ${url}${keepQuery ? " keeping its query" : ""}`);
+      return page(url, url === CAREERS ? "Houston" : "Dammam");
+    },
+    placeTerms: terms,
+    findPlaceFilter: async (url) => {
+      calls.push(`find ${url}`);
+      return filter ? { url: filter, list: page(filter, "Dammam") } : null;
+    },
+  });
+  const look = async (terms: string[]) => {
+    await refreshSource(store, followedSource(store, { name: "Northwind", careersUrl: CAREERS, robotsOverride: null }, deps(terms)), prefs({ locations: { allowed: ["Dammam"] } }));
+    return sourceRuns(store, "company:Northwind").at(-1)!;
+  };
+  return { store, calls, look };
+}
+
+test("a careers page's own place filter is looked for once per set of places, and its list read at every look after", async () => {
+  const { store, calls, look } = careers(FILTERED);
+  const saudi = placeTerms(["Dammam"], "Saudi Arabia");
+  const first = await look(saudi);
+  expect(first).toMatchObject({ outcome: "ok", how: { places: "asked" } });
+  await look(saudi);
+  expect(calls).toEqual([`find ${CAREERS}`, `list ${FILTERED} keeping its query`]);
+  const [view] = followedViews(store, [{ name: "Northwind", aliases: [], careersUrl: CAREERS, robotsOverride: null }], { inbox: [], linkedinOn: false });
+  expect(view!.read).toMatchObject({ via: "plain", places: true });
+  expect(placesAsked(store, ["company:Northwind"])).toBe(1);
+  // New places: the filter is looked for again at the next look.
+  await look(placeTerms(["Munich"], "Germany"));
+  expect(calls.at(-1)).toBe(`find ${CAREERS}`);
+});
+
+test("a careers page with no place filter that holds is read whole, and not searched for one again until the places change", async () => {
+  const { calls, look } = careers(null);
+  const saudi = placeTerms(["Dammam"], "Saudi Arabia");
+  const first = await look(saudi);
+  expect(first).toMatchObject({ outcome: "ok" });
+  expect(first.outcome === "ok" && first.how).not.toHaveProperty("places");
+  await look(saudi);
+  expect(calls).toEqual([`find ${CAREERS}`, `list ${CAREERS}`, `list ${CAREERS}`]);
+  // No places: nothing is looked for.
+  await look([]);
+  expect(calls.at(-1)).toBe(`list ${CAREERS}`);
+  expect(calls).toHaveLength(4);
+});
+
+test("the same board read whole:its '2 Locations' job fails the place filter, and nothing is read for the places", async () => {
   const { run, view, store } = await look([{ title: "Field Engineer", location: "2 Locations" }, { title: "Driller", location: "US-Texas-Houston" }], false);
   expect(run.how).not.toHaveProperty("places");
   expect(view.health).toMatchObject({ state: "working", onBoard: 2, setAside: 2 });

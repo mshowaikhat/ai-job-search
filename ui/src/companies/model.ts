@@ -102,6 +102,8 @@ export function readNotes(company: Followed): Note[] {
   const notes: Note[] = company.page?.state === "held" ? [] : [{ key: "companies.read.counts", n: health.onBoard, vars: { kept: health.openJobs, aside: health.setAside } }];
   const how = read && howNote(read);
   if (how) notes.push(how);
+  // A careers page asked for the person's places through its own filter lists only theirs: the row says why.
+  if (read?.places && read.via !== "reader") notes.push({ key: "companies.how.list.places" });
   if (read?.robots) notes.push({ key: read.robots === "company" ? "companies.robots.read.company" : "companies.robots.read.settings" });
   if (read?.capped === "partial") {
     notes.push(read.claimed != null ? { key: "companies.cap.claimed", n: read.claimed } : { key: "companies.cap.more" });

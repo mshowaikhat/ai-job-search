@@ -87,6 +87,7 @@ export const companies: Record<keyof typeof en, string> = {
   "companies.source.linkedin": "LinkedIn فقط (بلا صفحة وظائف)",
   "companies.how.reader": "تُقرأ عبر نظام الوظائف الذي تستخدمه.",
   "companies.how.reader.places": "تُقرأ عبر نظام الوظائف الذي تستخدمه، لأماكنك فقط.",
+  "companies.how.list.places": "يُطلب من موقعها وظائف أماكنك فقط.",
   "companies.how.browser.needs_js": "قائمتها تُملأ بواسطة JavaScript، لذلك يقرؤها متصفح مخفي.",
   "companies.how.browser.refused": "رفضت طلبًا عاديًا، لذلك يقرؤها متصفح مخفي.",
   "companies.how.browser.again": "يقرؤها متصفح مخفي.",

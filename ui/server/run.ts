@@ -15,6 +15,8 @@ import { skippedBy } from "./discover/doors.ts";
 import { readJobPage } from "./enrich.ts";
 import { systemRunner, type ClimbOptions, type RobotsOverride, type Rung, type Runner } from "./fetch/ladder.ts";
 import { readList } from "./fetch/list.ts";
+import { findPlaceFilter } from "./fetch/place_filter.ts";
+import { readPage } from "./fetch/read.ts";
 import { sameRuleKey } from "./learn.ts";
 import { checkProposals, type Proposer, type Rule } from "./less.ts";
 import { companySearches, LINKEDIN, linkedinQueue, linkedinSource, readCompanyOnLinkedIn, searchKey, type LeaveOut, type Pace } from "./linkedin.ts";
@@ -112,7 +114,19 @@ export function refreshSources(
     discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: `check-${n}-discover`, robotsOverride: allowance(robotsOverride), skip: skippedBy(prefs) }),
     skip: skippedBy(prefs),
     readReader: io.readReader ?? ((method) => runSearch("ats-search", atsCli(ws.repo), readerArgs(method.url, places), ws.repo, timeoutS)),
-    readList: (url, robotsOverride, start) => readList(url, { ...ladder, sessionPrefix: `check-${n}`, robotsOverride: allowance(robotsOverride), start }),
+    readList: (url, robotsOverride, start, keepQuery) => readList(url, { ...ladder, sessionPrefix: `check-${n}`, robotsOverride: allowance(robotsOverride), start, keepQuery }),
+    placeTerms: places,
+    findPlaceFilter: (url, robotsOverride, start) => {
+      const climb = { ...ladder, sessionPrefix: `check-${n}`, robotsOverride: allowance(robotsOverride) };
+      return findPlaceFilter(url, places, {
+        page: (u) => readPage(u, { ...climb, start, worth: () => true }),
+        list: (u) => readList(u, { ...climb, start, keepQuery: true }),
+        place: async (u) => {
+          const job = await readJobPage(u, climb, start);
+          return "missing" in job ? null : job.location;
+        },
+      });
+    },
     places: prefs.linkedin.locations,
     worth: (title, door) => kept(gate(title, door)),
     readPosting: (url, robotsOverride, start) => readJobPage(url, { ...ladder, sessionPrefix: `check-${n}`, robotsOverride: allowance(robotsOverride) }, start),

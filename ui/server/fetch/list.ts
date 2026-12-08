@@ -110,11 +110,20 @@ export type ListRead = {
 const hasJobs = (page: { html: string; finalUrl: string }) => jobLinks(page.html, page.finalUrl).size > 0;
 const answers = (page: { html: string; finalUrl: string }) => hasJobs(page) || emptyStatement(page.html) !== null;
 
-export type ListOptions = Omit<ReadOptions, "worth"> & { maxPages?: number; budgetMs?: number; now?: () => number };
+// `keepQuery`: the list's address carries a filter (place_filter.ts), and a site may link its next page without it, so
+// each next page gets back the fields of the first page's query it lacks.
+export type ListOptions = Omit<ReadOptions, "worth"> & { maxPages?: number; budgetMs?: number; now?: () => number; keepQuery?: boolean };
+
+// The next page's address with the fields of `first`'s query it lacks.
+function withQuery(next: string, first: string): string {
+  const u = new URL(next);
+  for (const [k, v] of new URL(first).searchParams) if (!u.searchParams.has(k)) u.searchParams.append(k, v);
+  return u.href;
+}
 
 // Reads a job list: the first page through the ladder, then every next page at the rung that worked for the first.
 export async function readList(url: string, opts: ListOptions): Promise<ListRead> {
-  const { maxPages = MAX_PAGES, budgetMs = PAGES_BUDGET_MS, now = Date.now, ...read } = opts;
+  const { maxPages = MAX_PAGES, budgetMs = PAGES_BUDGET_MS, now = Date.now, keepQuery = false, ...read } = opts;
   const first = await readPage(url, { ...read, worth: answers });
   const how: ReadHow = { ...first.how, pages: 1, claimed: null, capped: null };
   if (first.outcome.kind !== "ok") return { outcome: first.outcome, anchors: [], found: first.found, how };
@@ -141,7 +150,9 @@ export async function readList(url: string, opts: ListOptions): Promise<ListRead
   while (how.pages! < maxPages && first.found) {
     if (how.claimed !== null && all.size >= how.claimed) break;
     if (now() - started > budgetMs) break;
-    const candidates = nextPages(page.html, page.finalUrl, how.claimed !== null && all.size < how.claimed).filter((u) => !seenPages.has(u));
+    const candidates = nextPages(page.html, page.finalUrl, how.claimed !== null && all.size < how.claimed)
+      .map((u) => (keepQuery ? withQuery(u, url) : u))
+      .filter((u) => !seenPages.has(u));
     let advanced = false;
     for (const next of candidates) {
       seenPages.add(next);

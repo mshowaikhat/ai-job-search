@@ -85,6 +85,7 @@ export const companies = {
   "companies.source.linkedin": "LinkedIn only (no careers page)",
   "companies.how.reader": "Read through the job system it uses.",
   "companies.how.reader.places": "Read through the job system it uses, for your places only.",
+  "companies.how.list.places": "Its site is asked for jobs in your places only.",
   "companies.how.browser.needs_js": "Its list fills in with JavaScript, so a hidden browser reads it.",
   "companies.how.browser.refused": "It turned away a plain request, so a hidden browser reads it.",
   "companies.how.browser.again": "A hidden browser reads it.",

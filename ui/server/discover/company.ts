@@ -4,7 +4,7 @@
 import type { Company } from "../companies.ts";
 import { certainKey } from "../dedup.ts";
 import { linkedinCompanyLists } from "../linkedin.ts";
-import { getCompanySource, getJob, setCompanySource, setReadRung, textAnswer, type CompanySource, type JobInput, type Store } from "../db/index.ts";
+import { getCompanySource, getJob, setCompanySource, setPlaceFilter, setReadRung, textAnswer, type CompanySource, type JobInput, type Store } from "../db/index.ts";
 import { fillPostings, type NoPosting, type PostingFill } from "../fetch/fill.ts";
 import type { ListRead } from "../fetch/list.ts";
 import type { Outcome, RobotsOverride, Rung } from "../fetch/ladder.ts";
@@ -22,7 +22,14 @@ export type CompanyDeps = {
   // Runs the ats-search CLI on the reader's careers URL.
   readReader(method: Extract<SourceMethod, { kind: "reader" }>, window: Window): Promise<SourceResult>;
   // Reads a job list page by page through the ladder, starting at the rung that worked last time (null: the cheapest).
-  readList(url: string, robotsOverride: RobotsOverride | null, start: Rung | null): Promise<ListRead>;
+  // `keepQuery`: the address carries a filter its next pages keep (fetch/list.ts).
+  readList(url: string, robotsOverride: RobotsOverride | null, start: Rung | null, keepQuery?: boolean): Promise<ListRead>;
+  // The person's places as a site's own place filter is asked for them (text.ts placeTerms). Left out or empty, a list
+  // is read whole.
+  placeTerms?: readonly string[];
+  // Looks for a list's own filter for those places (fetch/place_filter.ts) and reads the filtered list with it; null
+  // when the list offers none that holds.
+  findPlaceFilter?(url: string, robotsOverride: RobotsOverride | null, start: Rung | null): Promise<{ url: string; list: ListRead } | null>;
   // The first filter on a list's postings: whether a title is worth opening the job's own page for (the title gate).
   // Left out, no job page is opened.
   worth?(title: string, door?: JobInput["door"]): boolean;
@@ -154,8 +161,22 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
     return !previous || !sameMethod(previous, d.method);
   }
 
+  // The list asked for the person's places through its own filter: at the address found for these places, or looked
+  // for when the places are new to it (once per set of places, so a change of places reaches it at its next look).
+  // Null when the list is read whole: no places, or no filter that holds.
+  async function readInPlaces(source: CompanySource, url: string, start: Rung | null): Promise<ListRead | null> {
+    const terms = deps.placeTerms ?? [];
+    if (terms.length === 0 || !deps.findPlaceFilter) return null;
+    const key = terms.join("|");
+    if (source.placeFilter?.for === key) return source.placeFilter.url ? deps.readList(source.placeFilter.url, company.robotsOverride, start, true) : null;
+    const found = await deps.findPlaceFilter(url, company.robotsOverride, start);
+    setPlaceFilter(store, company.name, { for: key, url: found?.url ?? null });
+    return found?.list ?? null;
+  }
+
   // The careers page's own jobs, as a source result.
-  async function readCareers({ method, trail, rung, doors = [] }: CompanySource, window: Window): Promise<SourceResult> {
+  async function readCareers(source: CompanySource, window: Window): Promise<SourceResult> {
+    const { method, trail, rung, doors = [] } = source;
     switch (method.kind) {
       case "reader": {
         const result = await deps.readReader(method, window);
@@ -171,13 +192,14 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
         const results: SourceResult[] = [];
         let found = rung;
         for (const url of lists) {
-          const listed = await deps.readList(url, company.robotsOverride, found);
+          const inPlaces = lists.length === 1 ? await readInPlaces(source, url, found) : null;
+          const listed = inPlaces ?? (await deps.readList(url, company.robotsOverride, found));
           // The rung that held the list is where the next read starts.
           if (listed.found && listed.found !== found) {
             found = listed.found;
             setReadRung(store, company.name, found);
           }
-          results.push(listPostings(name, company.name, listed));
+          results.push(listPostings(name, company.name, inPlaces ? { ...listed, how: { ...listed.how, places: "asked" } } : listed));
         }
         const result = joinLists(lists, results);
         return result.kind === "ok" ? fill(result, found) : result;
