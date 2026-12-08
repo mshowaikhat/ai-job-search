@@ -12,8 +12,8 @@
 //               a field far from the roles (sales, marketing, media), or nothing of the roles at all.
 //
 // A verdict stored for the title (titles/judge.ts: the AI's, or the user's own "Bring back") overrides the lists'
-// answer, except where a rule decided: an event, a left-out word, a programme or a stage the user set aside, or one of
-// the roles itself. The lists still answer at once; a verdict only replaces what they guessed from words.
+// answer, except where a rule decided: an event, a left-out word, a programme or a stage the user set aside. The lists
+// still answer at once, and alone with no AI chosen; a verdict replaces every answer they read from the roles.
 import type { ExperienceLevel } from "./choices.ts";
 import type { Preferences } from "./prefs.ts";
 import { containsPhrase, containsTerm, normalize, tokens } from "./text.ts";
@@ -261,9 +261,13 @@ function namesOwnProgram(title: string, near: (title: string) => boolean): boole
   return after.length === 0 || near(after.join(" "));
 }
 
-// The lists' answers a stored verdict may override: the ones guessed from words. The rule codes (not_a_job, left_out,
-// program_off, tamheer_off, stage, role) and no_roles never read a verdict.
-export const JUDGED: ReadonlySet<WhyCode> = new Set(["no_match", "other_field", "kind_only", "field_only", "field_and_kind", "programme"]);
+// The lists' answers a stored verdict may override: every one read from the roles, a role named in the title too,
+// since only the AI reads its level in words the lists lack ("Leitende Pflegefachkraft"). The rule codes never read
+// a verdict: what the user typed or set aside (left_out, program_off, tamheer_off), a career stage the title names
+// that the user does not look for (stage), an event (not_a_job), and no_roles. On 541 labelled titles of five
+// profiles no rule set aside a title labelled keep, and the AI would have kept 11 of the 17 left-out titles and 5 of
+// the 69 stage ones; on the 51 role titles it set aside 4 of the 5 labelled drops and no keep.
+export const JUDGED: ReadonlySet<WhyCode> = new Set(["role", "no_match", "other_field", "kind_only", "field_only", "field_and_kind", "programme"]);
 
 export type TitleVerdict = "keep" | "drop";
 // What a verdict is stored by: the title normalized, so case, Arabic letter forms and spacing make no second title.

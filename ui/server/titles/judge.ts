@@ -1,6 +1,6 @@
 // The title judge: whether a title is the user's kind of role, asked of the AI the user chose for scoring after a look
 // has stored what it found, never inside a save or a read. The word lists (relevance.ts) answer every title at once;
-// the titles they only guessed at (JUDGED) go to the AI in numbered batches, with the user's roles, levels, student and
+// every title no rule decided (JUDGED) goes to the AI in numbered batches, with the user's roles, levels, student and
 // programme settings and nothing else, no company and no posting. Its verdicts are stored (db title_verdicts) under a
 // hash of those settings and override the lists from then on; the jobs that carry a judged title are tiered again, so
 // a kept one joins the posting-text queue and a dropped one is set aside with its reason. Each call is recorded as a
@@ -105,7 +105,7 @@ export type JudgeReport = {
   problem: ScoringProblem | null;
 };
 
-// After a look: every title the lists only guessed at, and that has no verdict under the user's settings now, is put
+// After a look: every title no rule decided, and that has no verdict under the user's settings now, is put
 // to the AI in batches; the verdicts are stored and the jobs carrying them tiered again. With no AI chosen nothing is
 // asked. A failed call is recorded with its error and leaves its titles to the lists; a limit or a missing program
 // stops the calls still to start.

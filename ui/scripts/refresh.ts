@@ -122,7 +122,7 @@ async function main(): Promise<void> {
   const shared = await shareFound(ws.repo, scrapeEntries(store));
   if ("added" in shared) log(`seen_jobs.json: ${shared.added} added`);
   else if (!shared.error.startsWith("no ")) log(`seen_jobs.json: not written: ${shared.error}`);
-  // The titles the word lists only guessed at go to the AI first, so a title it keeps joins the posting texts.
+  // The titles no rule decided go to the AI first, so a title it keeps joins the posting texts.
   for (const line of describeJudging(await judgeTitles(store, prefs, liveTitleJudge()))) log(line);
   // Everything found is stored by now; fetching the posting texts only adds to it.
   if (!values["no-text"]) {
