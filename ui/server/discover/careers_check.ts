@@ -5,7 +5,7 @@
 import { isJobUrl } from "../fetch/detect.ts";
 import { aggregatorOf } from "./aggregators.ts";
 import { isAtsHost, matchUrl } from "./ats.ts";
-import { COUNTRIES, type Digest, hostLabels, namesCompany, nameTokens, norm, onePosting, type ReaderAnswer, regDomain } from "./careers_digest.ts";
+import { COUNTRIES, type Digest, hostLabels, hostOf, namesCompany, nameTokens, norm, onePosting, type ReaderAnswer, regDomain } from "./careers_digest.ts";
 
 // ---------- the tools the finder works through ----------
 
@@ -280,8 +280,14 @@ export async function check(ctx: Ctx, url: string | null, caller: Budget, depth 
     if (onHome(d)) tie = "same site";
     else if (ev.digests.some((x) => onHome(x) && linksBoard(x)) || ev.digests.some((x) => onHome(x) && norm(x.url) === norm(d!.linkedFrom))) tie = "company site links to it";
     else if (d.reader?.company && namesCompany({ host: "", title: d.reader.company }, name)) tie = "reader names the company";
-    // Back to the company site: an address in its raw HTML, or a link the page writes without a scheme ("//site/").
-    else if ([...(d.outDomains ?? []), ...(d.links ?? []).map(([, h]) => regDomain(new URL(h).host))].some((x) => homeSet.has(x) && !isAtsHost(x))) tie = "board links back to the company site";
+    // Back to the company site, from the board or another page on the board's own host (a portal whose home links the
+    // company's site while its list does not): an address in its raw HTML, or a link written without a scheme
+    // ("//site/"). Never another page on a job system's host, which other companies' boards share.
+    else if (
+      ev.digests.filter((x) => x === d || (/^2/.test(x.status) && !isAtsHost(hostOf(x.final ?? x.url)) && hostOf(x.final ?? x.url) === hostOf(d!.final ?? d!.url)))
+        .flatMap((x) => [...(x.outDomains ?? []), ...(x.links ?? []).map(([, h]) => regDomain(new URL(h).host))])
+        .some((x) => homeSet.has(x) && !isAtsHost(x))
+    ) tie = "board links back to the company site";
     if (!tie && homes.length) {
       // The script opens up to 3 careers pages of the company's site itself and looks for a link or redirect to the
       // board (it 6).

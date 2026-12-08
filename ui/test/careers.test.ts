@@ -151,6 +151,33 @@ describe("the check (rules 1 to 6)", () => {
     expect(await judgePage(session(name, COUNTRY, silent.web), answer, { cap: false, from: "test" })).toMatchObject({ outcome: "held", tie: null });
   });
 
+  test("a portal whose own home links the company's site ties its list; a page of another board on a job system's host does not (rule 4)", async () => {
+    const portal = "https://jobs.flportal.example/";
+    const list = "https://jobs.flportal.example/jobs";
+    const blocked = { [HOME]: { html: "", status: "robots disallowed" } };
+    const found = { [NAME]: { kind: "results", urls: [{ url: HOME, title: "Falcon Ledger" }] } } as Record<string, SearchOut>;
+    const pages: Record<string, Page> = {
+      ...blocked,
+      [portal]: { html: page("Career portal", `<a href="https://www.falconledger.sa/">Falcon Ledger</a>`) },
+      [list]: { html: page("Career portal"), rendered: page("Career portal", "<p>There are no open positions at the moment.</p>") },
+    };
+    const own = fakeWeb(pages, found);
+    const s = session(NAME, COUNTRY, own.web);
+    s.ctx.ev.digests.push({ ...(await own.web.page(portal, false)), linkedFrom: "name guess" });
+    expect(await judgePage(s, list, { cap: false, from: "test" })).toMatchObject({ outcome: "confirmed", tie: "board links back to the company site" });
+
+    const other = "https://job-boards.greenhouse.io/falconledgerksa";
+    const shared: Record<string, Page> = {
+      ...blocked,
+      [other]: { html: page("Jobs", `<a href="https://www.falconledger.sa/">Home</a>`), reader: { vendor: "greenhouse", board: "falconledgerksa", count: 2 } },
+      [BOARD]: { html: page("Jobs"), reader: { vendor: "greenhouse", board: "falconledger", count: 4 } },
+    };
+    const ats = fakeWeb(shared, found);
+    const t = session(NAME, COUNTRY, ats.web);
+    t.ctx.ev.digests.push({ ...(await ats.web.page(other, false)), linkedFrom: "name guess" });
+    expect(await judgePage(t, BOARD, { cap: false, from: "test" })).toMatchObject({ outcome: "held", tie: null });
+  });
+
   test("a reader's zero never confirms a list; the job system's own total does (rule 5)", async () => {
     const zero = fakeWeb(withBoard({ count: 0 }), FOUND);
     const s0 = session(NAME, COUNTRY, zero.web);
