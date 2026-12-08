@@ -299,6 +299,24 @@ const RAIL_CLEAR =
   "return [...document.querySelectorAll('.co-row [data-menu-trigger]')].every(m=>{const b=m.getBoundingClientRect();return a.right<=b.left||b.right<=a.left||a.bottom<=b.top||b.bottom<=a.top})" +
   "&&new Set(boxes.map(b=>b.height)).size===1&&new Set(boxes.map(b=>b.width)).size===1})()";
 const AZ = `${LETTER_ON_RULE}&&${RAIL_CLEAR}`;
+// Line two of every row says its parts whole or cuts them at their end, in the language's reading order. (1) A text of more
+// than one part (a node or an element each) is a flex row, so each part is a box of its own: parts left in one inline run
+// share letter shapes across the gap (an Arabic "ن" and the "م" after it join and both come out cut) and have nothing
+// that keeps them apart; the parts a row names `[data-parts]` also stand 8px or more apart and never overlap. (2) In a box
+// whose text is cut, the characters still shown are the first ones in reading order: a box cut at its start, or inside a
+// name set in the other direction ("...dh Digital Payments"), shows a character after one that is hidden.
+const LINE_TWO =
+  "[...document.querySelectorAll('.co-row[data-company] .co-line')].every(line=>{" +
+  "const text=line.querySelector('.co-text');if(!text)return true;" +
+  "const parts=[...text.childNodes].filter(n=>n.nodeType===1||n.textContent.trim());" +
+  "if(parts.length>1&&!getComputedStyle(text).display.includes('flex'))return false;" +
+  "const rect=n=>{if(n.nodeType===1)return n.getBoundingClientRect();const r=document.createRange();r.selectNodeContents(n);return r.getBoundingClientRect()};" +
+  "const apart=[...document.querySelectorAll('[data-parts]')].filter(g=>line.contains(g)).every(g=>{const k=[...g.childNodes].filter(n=>n.nodeType===1||n.textContent.trim()).map(rect);" +
+  "return k.every((b,i)=>i===0||Math.max(b.left-k[i-1].right,k[i-1].left-b.right)>=8)});if(!apart)return false;" +
+  "return [text,...text.querySelectorAll('*')].every(box=>{if(getComputedStyle(box).overflowX!=='hidden'||box.scrollWidth<=box.clientWidth+1)return true;" +
+  "const b=box.getBoundingClientRect(),w=document.createTreeWalker(box,NodeFilter.SHOW_TEXT);let hidden=false,n;" +
+  "while((n=w.nextNode())){for(let i=0;i<n.length;i++){if(!n.data[i].trim())continue;const r=document.createRange();r.setStart(n,i);r.setEnd(n,i+1);const c=r.getBoundingClientRect();" +
+  "const shown=c.left>=b.left-0.5&&c.right<=b.right+0.5;if(shown&&hidden)return false;if(!shown)hidden=true}}return true})})";
 const has = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`;
 const task = (body: unknown) => (base: string) => post(base, "/api/tasks", body);
 // The rows rise into place on the first paint; a click aimed at one that is still moving can miss it.
@@ -315,19 +333,19 @@ const openInterest = (): Item[] => [click('[data-action="interest-fold"]'), wait
 const DESCRIPTION = "fintech companies";
 const co = (def: Omit<Def, "path">): Def => ({ ...def, path: "/companies" });
 const COMPANIES: Record<string, Def> = {
-  companies: co({ kind: "companies", ready: `${CO}&&${has(".sug-row")}&&${AZ}` }),
+  companies: co({ kind: "companies", ready: `${CO}&&${has(".sug-row")}&&${AZ}&&${LINE_TWO}` }),
   "companies-new": co({ kind: "companiesNew", ready: `${CO}&&${has(".sug-intro")}` }),
   "companies-problems": co({ kind: "companiesProblems", ready: has(".co-row[data-state=problem]") }),
   "companies-kinds": co({ kind: "lastFailedKinds", ready: `${has(".co-row[data-state=problem]")}&&${has("[data-detail]")}` }),
   "companies-window": co({ kind: "companiesWindow", ready: `${has("[data-company=\"Example Airlines\"][data-state=problem]")}&&${has("[data-company=\"Example Airlines\"] [data-action=open-settings]")}`, steps: () => [run(`document.querySelector('[data-company="Example Airlines"]').scrollIntoView({block:'center'})`), pause(250)] }),
   "companies-robots": co({ kind: "companiesRobots", ready: `${has(".co-row[data-state=problem]")}&&${has("[data-robots-ask]")}` }),
   // A look that held companies back: one read once a day after failing, two left for a later look.
-  "companies-held": co({ kind: "companiesHeld", ready: has("[data-held=failing]") }),
+  "companies-held": co({ kind: "companiesHeld", ready: `${has("[data-held=failing]")}&&${LINE_TWO}` }),
   // Names under one letter that each ask for something: a held page, one that did not answer, one from another site. Every
   // row is one height whatever its second line says: the wait never ends otherwise, and the shot fails.
   "companies-cluster": co({
     kind: "companiesCluster",
-    ready: `${has("[data-page=held]")}&&${has("[data-page=unsure]")}&&${ONE_HEIGHT}&&${AZ}`,
+    ready: `${has("[data-page=held]")}&&${has("[data-page=unsure]")}&&${ONE_HEIGHT}&&${AZ}&&${LINE_TWO}`,
     steps: () => [run(`document.querySelector('[data-company="Sample Logistics"]').scrollIntoView({block:'center'})`), pause(250)],
   }),
   // Keyboard focus in a row: what sits behind its second line shows under it, and the row keeps its height.
@@ -427,7 +445,7 @@ const COMPANIES: Record<string, Def> = {
   // waiting.
   "companies-pages": co({
     kind: "companiesPages",
-    ready: `${has("[data-page=unsure]")}&&${has("[data-page=held]")}`,
+    ready: `${has("[data-page=unsure]")}&&${has("[data-page=held]")}&&${LINE_TWO}`,
     steps: () => [run(`document.querySelector('[data-page=held]').scrollIntoView({block:'center'})`), pause(250)],
   }),
   "companies-pages-menu": co({ kind: "companiesPages", ready: has("[data-page=held]"), steps: () => coMenu(undefined, "Riyadh Digital Payments") }),
@@ -470,7 +488,7 @@ const COMPANIES: Record<string, Def> = {
   "companies-empty": co({ kind: "noSources", ready: has(".co-empty") }),
   "companies-loading": co({ kind: "loading", ready: has(".co-skeleton") }),
   "companies-error": co({ kind: "companiesFailed", ready: has(".co-solo") }),
-  "companies-large": co({ kind: "companiesLarge", ready: `${CO}&&${AZ}` }),
+  "companies-large": co({ kind: "companiesLarge", ready: `${CO}&&${AZ}&&${LINE_TWO}` }),
 };
 
 // The made-up job search behind the README pictures: the screens it fills, checked with every other state.
