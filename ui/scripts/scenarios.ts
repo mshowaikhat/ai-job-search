@@ -491,6 +491,8 @@ export const SHOT_KINDS = [
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
   "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesWindow", "companiesEmpty", "companiesInterest", "companiesInterestMany", "companiesInterestDoors", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
   "companiesNotFound", "companiesOnlyLinkedin", "companiesFailed", "companiesLarge", "companiesLinkedinOnly", "companiesLinkedinOff", "companiesHeld",
+  // Careers pages the finder was not sure of (an unsure mark and a held page with jobs waiting), and a refused search.
+  "companiesPages", "companiesSearchRefused",
   // Following by a description: the AI reading it, the companies it found to pick from, and no AI chosen yet.
   "companiesDescribing", "companiesChoices", "companiesNoAi",
   "trackerEmpty", "trackerFailed", "programs",
@@ -682,6 +684,8 @@ const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companiesLinkedinOnly: LINKEDIN_ONLY,
   companiesLinkedinOff: { ...LINKEDIN_ONLY, linkedin: false },
   companiesHeld: HELD,
+  companiesPages: { ...WATCHING, pages: { "Sample Health": { state: "unsure" }, "Riyadh Digital Payments": { state: "held", waiting: 3 } } },
+  companiesSearchRefused: { ...WATCHING, discoverer: "refused" },
 };
 
 // A look under way from the Companies screen: the first two companies have answered, the third never does, and the

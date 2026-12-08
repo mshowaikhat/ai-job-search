@@ -54,7 +54,7 @@ function Working({ children }: { children: string }) {
 }
 
 // A line that says what went wrong, in words, with the mark that goes with it.
-function Trouble({ children }: { children: string }) {
+function Trouble({ children }: { children: ReactNode }) {
   return (
     <p className="co-trouble">
       <Icon name="warning-circle" size={16} />
@@ -338,8 +338,15 @@ function Row({ company, state, relinkFailed, isNew, index, handlers }: {
       )}
       {company.page?.state === "held" && state.kind !== "looking" && (
         <div className="co-more" data-page="held">
+          {/* Each sentence is isolated, so a count after a name in another script stays in its own sentence. */}
           <Trouble>
-            {[t("companies.page.held", { host: company.page.host, name: company.name }), ...(company.page.waiting > 0 ? [count("companies.page.waiting", company.page.waiting)] : [])].join(" ")}
+            <bdi>{t("companies.page.held", { host: company.page.host, name: company.name })}</bdi>
+            {company.page.waiting > 0 && (
+              <>
+                {" "}
+                <bdi>{count("companies.page.waiting", company.page.waiting)}</bdi>
+              </>
+            )}
           </Trouble>
           <div className="co-fixes">
             <Button size="sm" icon="check" onClick={() => handlers.onConfirm(company)} data-action="confirm">

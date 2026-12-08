@@ -7,13 +7,14 @@ import { join } from "node:path";
 import { createApi, type ApiDeps, type CompanySuggestion } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import {
-  addProposals, finishRun, finishScoreRun, markDoorDone, markRulesSeen, markSeen, open, putStatus, saveScores, saveTitleVerdicts, scoringQueue, setCompanySource, setHeldBack,
+  addProposals, finishRun, finishScoreRun, markDoorDone, markRulesSeen, markSeen, open, putStatus, saveScores, saveTitleVerdicts, scoringQueue, setCareersPage, setCompanySource, setHeldBack,
   settingsHash, skip, startRun, startScoreRun, updateRule, upsertJob, type Hold, type JobInput, type NewScore, type SkipReason, type Store,
 } from "../server/db/index.ts";
 import { matches, type RuleMatch, type RuleState } from "../server/less.ts";
 import type { ScoringChoice } from "../server/scoring/runtimes.ts";
 import { tallyOf, type Lang, type YearsAsked } from "../server/scoring/score.ts";
 import type { Method } from "../server/discover/ats.ts";
+import type { Web } from "../server/discover/careers_check.ts";
 import { sourceName } from "../server/discover/company.ts";
 import type { Fit } from "../server/discover/describe.ts";
 import type { Door } from "../server/discover/doors.ts";
@@ -64,6 +65,9 @@ export type FixtureOptions = {
   found?: Record<string, Method>;
   // The companies the last full check held back (server/rotation.ts), and why; that check began just now.
   held?: Record<string, Hold>;
+  // The careers finder's verdict on each named company's careers page when it was not sure of it (careers_follow.ts):
+  // a held page keeps `waiting` new jobs of its own out of the Inbox.
+  pages?: Record<string, { state: "unsure" | "held"; waiting?: number }>;
   trails?: Record<string, TrailStep[]>;
   // The doors discovery found on each named company's site (doors.ts); `done` marks a register-interest task done, and
   // `skipped` skips it (skipped.ts).
@@ -76,9 +80,9 @@ export type FixtureOptions = {
   suggestedHoursAgo?: number;
   // A search for companies that never answers (a search under way) or fails.
   suggester?: "hang" | "fail";
-  // Discovery that never answers (a follow under way), finds no careers page for any name, or finds none for a name but
-  // a company site that links only to LinkedIn.
-  discoverer?: "hang" | "lost" | "onlyLinkedin";
+  // Discovery that never answers (a follow under way), finds no careers page for any name, finds none for a name but
+  // a company site that links only to LinkedIn, or meets a web search that turns the careers finder away.
+  discoverer?: "hang" | "lost" | "onlyLinkedin" | "refused";
   // Inbox jobs, each with what the made-up user has seen of it and its score.
   inbox?: FixtureJob[];
   // What the made-up AI reported for the run that scored the Inbox jobs, in dollars; nothing reported when absent.
@@ -263,7 +267,7 @@ function backdate(store: Store, id: number, hoursAgo: number) {
 }
 
 export function fixtureWorkspace({
-  jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, held = {}, trails = {}, doors = {}, skippedSuggestions = [], linkedin, suggestions = FIXTURE_SUGGESTIONS, suggestedHoursAgo, inbox = [], costUsd, scoring,
+  jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, held = {}, pages = {}, trails = {}, doors = {}, skippedSuggestions = [], linkedin, suggestions = FIXTURE_SUGGESTIONS, suggestedHoursAgo, inbox = [], costUsd, scoring,
   lang = "en", tracker, skips = [], rules = [], pausedForDays, setup, prefs: more = {}, titleVerdicts = {},
 }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
   const repo = mkdtempSync(join(tmpdir(), "ksa-fixture-"));
@@ -314,6 +318,11 @@ export function fixtureWorkspace({
       const url = (followed as { name?: string; careers_url: string }[]).find((c) => c.name === company)!.careers_url;
       setCompanySource(store, company, { startUrl: url, method, trail: trails[company] ?? [], doors: doors[company] ?? [] });
       for (const d of doors[company] ?? []) if (d.done) markDoorDone(store, company, d.url, true);
+    }
+    for (const [company, { state, waiting = 0 }] of Object.entries(pages)) {
+      const url = (followed as { name?: string; careers_url: string }[]).find((c) => c.name === company)!.careers_url;
+      setCareersPage(store, company, { url, state, origin: "ai", by: "ai", tie: state === "unsure" ? "same site" : null, confirm: null, why: [] });
+      for (let n = 1; n <= waiting; n++) upsertJob(store, { source: sourceName(company), url: `${url.replace(/\/$/, "")}/job/${1000 + n}`, title: `Analyst ${n}`, company });
     }
     addInbox(store, inbox, lang, costUsd);
     const saved = loadPreferences(ws.prefs);
@@ -402,7 +411,10 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
   else if (options.suggester === "fail") deps.suggest = async () => Promise.reject(new Error("getaddrinfo ENOTFOUND www.example.com"));
   if (options.discoverer === "hang") deps.discover = () => new Promise((resolve) => hangs.add(() => resolve({ method: { kind: "none" }, trail: [] })));
   else if (options.discoverer === "lost") deps.discover = async (start, browser) => ("url" in start ? fakeDiscover(start, browser) : { method: { kind: "none" }, trail: [] });
-  else if (options.discoverer === "onlyLinkedin") {
+  else if (options.discoverer === "refused") {
+    deps.discover = async (start, browser) => ("url" in start ? fakeDiscover(start, browser) : { method: { kind: "none" }, trail: [] });
+    deps.careers = { web: refusedWeb, runner: () => async () => Promise.reject(new Error("no model in fixtures")), installed: () => false };
+  } else if (options.discoverer === "onlyLinkedin") {
     deps.discover = async (start, browser) =>
       "url" in start ? fakeDiscover(start, browser) : { method: { kind: "none" }, trail: [], linkedin: "https://www.linkedin.com/company/gulf-example-foods" };
   }
@@ -494,6 +506,16 @@ const NEWER_OUT: ApiDeps["updates"] = {
   distance: async () => ({ behind: 7, changes: ["Say why a job was set aside", "Hold student-only postings below Good"] }),
   localChanges: async () => false,
 };
+
+// The careers finder's web when the search engine turns it away: every search refused, and no page opened.
+const refusedWeb = (): Web => ({
+  search: async () => ({ kind: "refused", why: "http 403" }),
+  page: async (url) => ({ url, final: url, host: new URL(url).host, status: "not opened in fixtures" }),
+  reader: async () => null,
+  vendorTotal: async () => null,
+  render: async (url) => ({ url, final: url, status: "not opened in fixtures", links: [], buttons: [], network: [] }),
+  json: async () => null,
+});
 
 export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], suggestions = FIXTURE_SUGGESTIONS): ApiDeps {
   return {
