@@ -11,13 +11,9 @@ import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
 import { discover, type DiscoverStart, type Discovery } from "./discover/discover.ts";
 import { skippedBy } from "./discover/doors.ts";
-import { guard } from "./enrich.ts";
+import { readJobPage } from "./enrich.ts";
 import { systemRunner, type ClimbOptions, type RobotsOverride, type Rung, type Runner } from "./fetch/ladder.ts";
 import { readList } from "./fetch/list.ts";
-import { readPage } from "./fetch/read.ts";
-import type { PostingFill } from "./fetch/fill.ts";
-import { mainContent } from "./fetch/main_content.ts";
-import { pageClosesOn, postingFacts } from "./fetch/posting_page.ts";
 import { sameRuleKey } from "./learn.ts";
 import { checkProposals, type Proposer, type Rule } from "./less.ts";
 import { companySearches, LINKEDIN, linkedinQueue, linkedinSource, readCompanyOnLinkedIn, searchKey, type LeaveOut, type Pace } from "./linkedin.ts";
@@ -150,16 +146,6 @@ export function ranSince(store: Store, since: Date): LeaveOut {
     if (!decided.has(key)) decided.set(key, (lastSearched(store, key)?.getTime() ?? -Infinity) >= since.getTime());
     return decided.get(key)!;
   };
-}
-
-// A job's own page through the ladder, from `start` (the rung that read its company's list; null: the cheapest) and
-// down to the cheaper rungs when that fails: its text after the integrity gate, and the place and date it states. Null
-// when the page cannot be read, which leaves the job as its list gave it.
-export async function readJobPage(url: string, ladder: ClimbOptions, start: Rung | null = null): Promise<PostingFill | null> {
-  const { outcome: page } = await readPage(url, { ...ladder, start, worth: () => true });
-  if (page.kind !== "ok") return null;
-  const text = await guard(mainContent(page.html), "html");
-  return { text, ...postingFacts(page.html, text), closesOn: pageClosesOn(page.html) };
 }
 
 // Why LinkedIn is left out of a refresh, when it is installed but off.

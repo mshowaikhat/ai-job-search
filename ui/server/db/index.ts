@@ -234,6 +234,9 @@ export interface JobInput {
   vendorKey?: string | null;
   // The id the source's `detail` command takes, for a source that has one.
   portalId?: string | null;
+  // What the job's own page answered when it was opened at the list and gave no posting (fill.ts): stored as the text
+  // step's answer (textMissing), so a gone job leaves the lists and a blocked one says so.
+  missing?: { state: "gone" | "blocked"; error: string };
   // The internship, graduate or Tamheer door of the company's careers site the job was read from (doors.ts). The title
   // is left as the posting wrote it.
   door?: DoorKind | null;
@@ -314,10 +317,12 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
            description = coalesce(description, ?3)
          WHERE id = ?4`,
       ).run(at, job.portalId ?? null, text, id, job.door ?? null, job.closesOn ?? null);
+      if (job.missing) textMissing(store, id, job.missing.state, job.missing.error);
       return { id, created: false };
     }
     db.query("INSERT INTO job_status (job_id, status, updated_at) VALUES (?, 'new', ?)").run(id, at);
     db.query("INSERT INTO status_history (job_id, from_status, to_status, at) VALUES (?, NULL, 'new', ?)").run(id, at);
+    if (job.missing) textMissing(store, id, job.missing.state, job.missing.error);
     return { id, created: true };
   })();
 }
@@ -1101,7 +1106,7 @@ export function inboxOrder(a: Ordered, b: Ordered, rankOf: (e: Ordered) => numbe
 
 // Every new job not merged into another, grouped and in list order, without its posting text.
 export function inboxEntries(store: Store, ranked: readonly string[] = []): InboxEntry[] {
-  const entries = listed(store, `s.status = 'new' AND NOT ${HELD}`).map((l) => l.entry);
+  const entries = listed(store, `s.status = 'new' AND NOT ${HELD} AND NOT ${GONE}`).map((l) => l.entry);
   const ranks = new Map(entries.map((e) => [e.id, ranked.length > 1 ? placeRank(e, ranked) : 0]));
   const rankOf = (e: Ordered) => ranks.get(e.id) ?? 0;
   return INBOX_GROUPS.flatMap((g) => entries.filter((e) => e.group === g).sort((a, b) => inboxOrder(a, b, rankOf)));
@@ -1182,7 +1187,7 @@ export function grouper(store: Store, today = new Date()): Grouper {
   const day = localToday(today);
   const tidied = (row: Pick<InboxRow, "hasText" | "fetchState" | "closesOn" | "deadline">, since: string) =>
     (!row.hasText && row.fetchState === "gone") || closedBy(closingOf(row.closesOn, row.deadline), day) || since < cutoff;
-  const jobs = read("s.status = 'new'", true).map((row) => ({
+  const jobs = read(`s.status = 'new' AND NOT ${GONE}`, true).map((row) => ({
     ...row,
     remote: row.remote === null ? null : row.remote === 1,
     verdicts: (row.locationVerdict && row.languageGate
@@ -1334,6 +1339,11 @@ export function saveFacts({ db }: Store, id: string, { location, employmentType,
   ).run(normalizeLocation(location), employmentType ?? null, postedAt ?? null, id, closesOn ?? null);
 }
 
+// The last answer a fetch of the job's text gave when it brought none, or null when none is recorded.
+export function textAnswer({ db }: Store, id: string): "gone" | "blocked" | "failed" | "empty" | null {
+  return db.query<{ state: "gone" | "blocked" | "failed" | "empty" }, [string]>("SELECT state FROM job_enrich WHERE job_id = ?").get(id)?.state ?? null;
+}
+
 // Records a fetch that brought no text, counting the tries.
 export function textMissing({ db }: Store, id: string, state: "gone" | "blocked" | "failed" | "empty", error: string | null): void {
   db.query(
@@ -1350,7 +1360,8 @@ export function matchingJobs({ db }: Store, source: string, since: string): numb
       `SELECT count(*) AS n FROM jobs j
        WHERE j.source = ? AND j.last_seen >= ?
          AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed')
-         AND NOT EXISTS (SELECT 1 FROM job_relevance r WHERE r.job_id = j.id AND r.tier = 'off_target')`,
+         AND NOT EXISTS (SELECT 1 FROM job_relevance r WHERE r.job_id = j.id AND r.tier = 'off_target')
+         AND NOT ${GONE}`,
     )
     .get(source, since)!.n;
 }
@@ -1784,6 +1795,10 @@ const TAKES_PART = `s.status = 'new' AND NOT ${HELD}
   AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id)
   AND NOT EXISTS (SELECT 1 FROM job_scores x WHERE x.job_id = j.id)`;
 const HAS_TEXT = `length(trim(coalesce(j.description, ''))) >= ${MIN_POSTING_CHARS}`;
+// A job whose posting is gone and whose text was never read: taken down, closed by its own notice, or a page that is not
+// a posting at all (a category the list linked to). No list shows it; its row stays, so a later check knows the address
+// and never lists it as new again.
+const GONE = `(EXISTS (SELECT 1 FROM job_enrich g WHERE g.job_id = j.id AND g.state = 'gone') AND NOT ${HAS_TEXT})`;
 const NOT_FAILED = "NOT EXISTS (SELECT 1 FROM score_attempts a WHERE a.job_id = j.id AND a.failed = 1)";
 
 // Off-target titles are left to the user; a job with no relevance row yet counts as maybe.

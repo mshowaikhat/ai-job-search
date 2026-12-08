@@ -11,9 +11,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { evaluateJobs, mergeCopies, MIN_POSTING_CHARS, saveFacts, saveText, textMissing, textQueue, type Facts, type Job, type Store } from "./db/index.ts";
 import { needsVisibleError } from "./discover/failure.ts";
-import { climb, type ClimbOptions } from "./fetch/ladder.ts";
+import type { NoPosting, PostingFill } from "./fetch/fill.ts";
+import type { ClimbOptions, Outcome, Rung } from "./fetch/ladder.ts";
 import { mainContent } from "./fetch/main_content.ts";
-import { pageClosesOn } from "./fetch/posting_page.ts";
+import { closedNotice, notAPosting, pageClosesOn, postingFacts } from "./fetch/posting_page.ts";
+import { readPage } from "./fetch/read.ts";
 import { LINKEDIN, NO_RETRY, PRINT_SENT, isLinkedInPosting, isRefusal, linkedinQueue, type Pace } from "./linkedin.ts";
 import { sentAt } from "./sources.ts";
 import type { EmploymentType } from "./choices.ts";
@@ -172,6 +174,8 @@ export async function fromDetail(stdout: string, now = new Date()): Promise<Text
   if (!text) return { kind: "empty", error: "posting_guard found no posting text" };
   // A description too short to be a posting is not made one by the facts above it.
   if (text.length < MIN_POSTING_CHARS) return { kind: "empty", error: "too short to be a posting" };
+  const closed = closedNotice(text);
+  if (closed) return { kind: "gone", error: `the posting says it has closed: "${closed}"` };
   const mode = line(body.workMode);
   const type = line(body.employmentType)?.toLowerCase();
   const closes = line(body.closing_date);
@@ -201,23 +205,43 @@ export function liveFetcher(root: string, ladder: ClimbOptions, run: Cli = cliRu
       return pace ? pace({ kind: "detail", what: job.url }, read, (o) => o.kind === "blocked") : read(() => {});
     }
     if (job.portalId && ATS_ID.test(job.portalId)) return detail("ats-search", [job.portalId]);
-    const page = await climb(job.url, ladder);
-    switch (page.kind) {
-      case "ok": {
-        const text = await guard(mainContent(page.html), "html");
-        const closesOn = pageClosesOn(page.html);
-        return text ? { kind: "ok", text, via: "page", ...(closesOn && { facts: { closesOn } }) } : { kind: "empty", error: "posting_guard found no posting text" };
-      }
-      case "blocked":
-        return { kind: "blocked", error: `${page.rung}: ${page.reason}${page.status ? ` ${String(page.status)}` : ""}` };
-      case "captcha":
-        return { kind: "blocked", error: `captcha at ${page.url}` };
-      case "needs_visible":
-        return { kind: "blocked", error: needsVisibleError(page.url) };
-      case "robots_disallowed":
-        return { kind: "blocked", error: `robots.txt disallows ${page.url}` };
-      case "error":
-        return { kind: "failed", error: page.message };
-    }
+    const page = await readJobPage(job.url, ladder);
+    if ("missing" in page) return { kind: page.missing, error: page.error };
+    if (!page.text) return { kind: "empty", error: "posting_guard found no posting text" };
+    const { location, postedAt, closesOn } = page;
+    return { kind: "ok", text: page.text, via: "page", facts: { location, postedAt, closesOn } };
   };
+}
+
+// The plain fetch's own answer that a page is not there (plan F): the posting was taken down, whatever a browser would
+// show after it, so no browser is opened for it.
+const TAKEN_DOWN = (out: Outcome) => out.kind === "error" && out.rung === "plain" && /^HTTP 4(?:04|10)$/.test(out.message);
+
+// A job's own page through the ladder, from `start` (the rung that read its company's list; null: the cheapest) and down
+// to the cheaper rungs when that fails: its text after the integrity gate, and the place, date and closing day it
+// states. A page that holds no open posting is `gone`: the plain fetch's 404 or 410, a notice that the posting has
+// closed, or a page that is not a posting at all (a category or a list the job's link led to). One the site would not
+// let the app read is `blocked`, and any other failure `failed`.
+export async function readJobPage(url: string, ladder: ClimbOptions, start: Rung | null = null): Promise<PostingFill | NoPosting> {
+  const { outcome: page } = await readPage(url, { ...ladder, start, worth: () => true, settles: TAKEN_DOWN });
+  switch (page.kind) {
+    case "ok": {
+      const closed = closedNotice(page.html);
+      if (closed) return { missing: "gone", error: `the page says it has closed: "${closed}"` };
+      const list = notAPosting(page.html, page.finalUrl);
+      if (list) return { missing: "gone", error: `not a posting: ${list}` };
+      const text = await guard(mainContent(page.html), "html");
+      return { text, ...postingFacts(page.html, text), closesOn: pageClosesOn(page.html) };
+    }
+    case "blocked":
+      return { missing: "blocked", error: `${page.rung}: ${page.reason}${page.status ? ` ${String(page.status)}` : ""}` };
+    case "captcha":
+      return { missing: "blocked", error: `captcha at ${page.url}` };
+    case "needs_visible":
+      return { missing: "blocked", error: needsVisibleError(page.url) };
+    case "robots_disallowed":
+      return { missing: "blocked", error: `robots.txt disallows ${page.url}` };
+    case "error":
+      return { missing: TAKEN_DOWN(page) ? "gone" : "failed", error: page.message };
+  }
 }

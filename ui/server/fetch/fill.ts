@@ -11,6 +11,9 @@ import type { PostingFacts } from "./posting_page.ts";
 
 // `closesOn`: the last day to apply the page states, when it states one.
 export type PostingFill = PostingFacts & { text: string | null; closesOn?: string | null };
+// A job page that gave no posting: `gone` holds none that is open (a 404, a closed notice, a page that is not a posting),
+// `blocked` is one the site would not let the app read, `failed` any other failure, which says nothing of the job.
+export type NoPosting = { missing: "gone" | "blocked" | "failed"; error: string };
 
 export const FILL_MAX = 60;
 export const FILL_CONCURRENCY = 4;
@@ -18,10 +21,11 @@ export const FILL_BUDGET_MS = 120_000;
 
 export type FillOptions = {
   worth(title: string, door?: JobInput["door"]): boolean;
-  // Whether the job is already stored with its text.
+  // Whether the job is already stored with its text, or with its page's answer that it is gone or blocked.
   known(posting: JobInput): boolean;
-  // The job's own page. Null when it cannot be read, which leaves the job as the list gave it.
-  read(url: string): Promise<PostingFill | null>;
+  // The job's own page. A page that is gone or blocked is stored as that answer on the job (JobInput `missing`): a gone
+  // one leaves the lists, a blocked one says so. A failed read leaves the job as the list gave it.
+  read(url: string): Promise<PostingFill | NoPosting>;
   now?: () => number;
 };
 
@@ -49,8 +53,11 @@ export async function fillPostings(
       }
       report.tried++;
       const posting = out[i]!;
-      const got = await read(posting.url).catch(() => null);
-      if (!got) continue;
+      const got = await read(posting.url).catch((err: unknown): NoPosting => ({ missing: "failed", error: String(err) }));
+      if ("missing" in got) {
+        if (got.missing !== "failed") out[i] = { ...posting, missing: { state: got.missing, error: got.error } };
+        continue;
+      }
       const place = !posting.location && got.location;
       if (got.text) report.text++;
       if (place) report.place++;

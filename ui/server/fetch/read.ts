@@ -58,6 +58,8 @@ export type ReadOptions = {
   start?: Rung | null;
   // Whether a loaded page holds what the reader came for.
   worth: (page: { html: string; finalUrl: string }) => boolean;
+  // Whether a rung's failure is an answer that ends the climb (a job page's 404), when the reader has one.
+  settles?: (out: Outcome) => boolean;
 };
 
 export type PageRead = {
@@ -121,6 +123,7 @@ export async function readPage(url: string, opts: ReadOptions): Promise<PageRead
       return { outcome: out, found: null, how };
     }
     how.steps.push({ rung, code: out.kind === "blocked" ? "blocked" : "failed", detail: out.kind === "blocked" ? `${out.reason}${out.status ? ` ${out.status}` : ""}` : out.message });
+    if (opts.settles?.(out)) return { outcome: out, found: null, how };
   }
   if (opts.maxRung !== "visible") how.steps.push({ rung: "visible", code: "not_allowed" });
   return { outcome: loaded ?? last!, found: null, how };

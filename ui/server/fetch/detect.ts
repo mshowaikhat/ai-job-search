@@ -185,13 +185,65 @@ export function emptyStatement(html: string): string | null {
 
 export type JobAnchor = { url: string; title: string };
 
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'", ndash: "–", mdash: "—" };
+export const decodeHtml = (text: string) =>
+  text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi, (m, e: string) => {
+    if (ENTITIES[e.toLowerCase()]) return ENTITIES[e.toLowerCase()]!;
+    const code = /^#x/i.test(e) ? parseInt(e.slice(2), 16) : e.startsWith("#") ? Number(e.slice(1)) : NaN;
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
+  });
+
+// Words that are a whole link's text on careers pages and name no job: calls to action, the site's own navigation,
+// sharing, signing in, a language, and the headings of a list's filters. Compared whole, in lower case with punctuation
+// and arrows taken off, so a title that only holds one of them ("Search Engineer") is a title.
+const NOT_TITLES = new Set([
+  "apply", "apply now", "apply here", "apply online", "click here", "here", "more", "more info", "more details", "read more", "learn more",
+  "see more", "see all", "show more", "load more", "view", "view job", "view jobs", "view details", "view more", "view all", "view all jobs",
+  "see all jobs", "details", "job details", "see details", "search", "search jobs", "search all jobs", "job search", "find jobs", "find a job",
+  "browse jobs", "all jobs", "jobs", "careers", "career", "open positions", "current openings", "vacancies", "my profile", "profile", "sign in",
+  "log in", "login", "sign up", "register", "join our talent community", "join the talent community", "join talent community", "talent community",
+  "join us", "share", "share this job", "email", "e-mail", "whatsapp", "facebook", "twitter", "x", "linkedin", "telegram", "print", "back",
+  "next", "previous", "prev", "first", "last", "next page", "previous page", "home", "english", "arabic", "save", "save job", "refer a friend",
+  "job alerts", "create job alert", "get job alerts", "contact us", "faq", "privacy policy", "cookies", "terms",
+  "function", "location", "locations", "category", "categories", "department", "departments", "country", "city", "job family", "business unit",
+  "team", "teams", "job type", "date posted", "sort by", "filter", "filters", "keyword", "keywords",
+  "قدم الآن", "تقدم الآن", "قدّم الآن", "تقدّم الآن", "التقديم", "قدم", "تقديم", "اضغط هنا", "انقر هنا", "المزيد", "اقرأ المزيد", "عرض المزيد",
+  "عرض", "عرض التفاصيل", "التفاصيل", "جميع الوظائف", "كل الوظائف", "الوظائف", "ابحث عن وظيفة", "البحث عن وظائف", "بحث", "تسجيل الدخول",
+  "الدخول", "ملفي", "حسابي", "التسجيل", "مشاركة", "شارك", "السابق", "التالي", "الرئيسية", "الصفحة الرئيسية", "العربية", "عربي", "الإنجليزية",
+]);
+const bare = (title: string) => title.toLowerCase().replace(/[\p{P}\p{S}]+/gu, " ").replace(/\s+/g, " ").trim();
+// A list's own pages: the query keys a careers site pages by.
+const PAGE_KEY = /page|offset|^start|^from$|^skip$|^p$|^pg$|^limit$|^size$|^rows$/i;
+const IDS = /\d{3,}|[0-9a-f]{8}-[0-9a-f]{4}/gi;
+
+// Why a link on a job list at `listUrl` is not a posting, or null when nothing says so. Only evidence counts: the link's
+// words name no job (a number, a call to action, navigation, a filter's heading, a category with its count of jobs),
+// it is the list's own page with another page number, or the only id it carries is one the list's own address holds
+// (a board named "Z360"). A link that merely lacks proof of being a posting is kept.
+export function notPosting({ url, title }: JobAnchor, listUrl: string): string | null {
+  if (/^[\p{P}\p{S}\s]*[\d٠-٩]+[\p{P}\p{S}\s]*$/u.test(title)) return "a number";
+  if (NOT_TITLES.has(bare(title))) return "a call to action or navigation";
+  if (/\(\s*[\d٠-٩][\d٠-٩,]*\s*\)\s*$/.test(title)) return "a count of jobs";
+  const [u, list] = [new URL(url), new URL(listUrl)];
+  if (u.host === list.host && u.pathname === list.pathname) {
+    const keys = new Set([...u.searchParams.keys(), ...list.searchParams.keys()]);
+    const changed = [...keys].filter((k) => u.searchParams.get(k) !== list.searchParams.get(k));
+    if (changed.length > 0 && changed.every((k) => PAGE_KEY.test(k))) return "another page of the list";
+  }
+  const own = (list.host + list.pathname).toLowerCase();
+  const ids = (u.pathname + u.search).match(IDS) ?? [];
+  if (ids.length > 0 && ids.every((id) => own.includes(id.toLowerCase()))) return "an id from the list's own address";
+  return null;
+}
+
 // The postings a rendered job list links to, titled by each link's visible
-// text. A URL keeps its first non-empty title; a posting with none is dropped.
+// text. A URL keeps its first non-empty title; a posting with none is dropped, and so is a link that is not a posting
+// (notPosting).
 export function jobAnchors(html: string, baseUrl: string): JobAnchor[] {
   const found = new Map<string, string>();
   for (const [, href, inner] of html.matchAll(/<a\b[^>]*\bhref=["']([^"'#][^"']*)["'][^>]*>([\s\S]*?)<\/a\s*>/gi)) {
     const url = jobUrl(href!, baseUrl);
-    if (url && !found.get(url)) found.set(url, visibleText(inner!));
+    if (url && !found.get(url)) found.set(url, decodeHtml(visibleText(inner!)).trim());
   }
-  return [...found].filter(([, title]) => title).map(([url, title]) => ({ url, title }));
+  return [...found].filter(([url, title]) => title && !notPosting({ url, title }, baseUrl)).map(([url, title]) => ({ url, title }));
 }

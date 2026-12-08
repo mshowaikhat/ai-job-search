@@ -2,16 +2,8 @@
 // that matches nothing still returns pages, and one of them may hold a job list, so discovery compares the name with
 // what the site says about itself: its address, its pages' titles and site names, and the organisation a job board
 // names. No AI.
-import { visibleText } from "../fetch/detect.ts";
+import { decodeHtml, visibleText } from "../fetch/detect.ts";
 import { normalize, tokens } from "../text.ts";
-
-const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'", ndash: "–", mdash: "—" };
-const decodeHtml = (text: string) =>
-  text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi, (m, e: string) => {
-    if (ENTITIES[e.toLowerCase()]) return ENTITIES[e.toLowerCase()]!;
-    const code = /^#x/i.test(e) ? parseInt(e.slice(2), 16) : e.startsWith("#") ? Number(e.slice(1)) : NaN;
-    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
-  });
 
 // `yes`: the site carries the name. `unsure`: it carries part of it, a near spelling or its initials, or the name is
 // in a script the site does not use. `no`: nothing of the name.

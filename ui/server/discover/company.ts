@@ -4,8 +4,8 @@
 import type { Company } from "../companies.ts";
 import { certainKey } from "../dedup.ts";
 import { linkedinCompanyLists } from "../linkedin.ts";
-import { getCompanySource, getJob, setCompanySource, setReadRung, type CompanySource, type JobInput, type Store } from "../db/index.ts";
-import { fillPostings, type PostingFill } from "../fetch/fill.ts";
+import { getCompanySource, getJob, setCompanySource, setReadRung, textAnswer, type CompanySource, type JobInput, type Store } from "../db/index.ts";
+import { fillPostings, type NoPosting, type PostingFill } from "../fetch/fill.ts";
 import type { ListRead } from "../fetch/list.ts";
 import type { Outcome, RobotsOverride, Rung } from "../fetch/ladder.ts";
 import type { ReadHow } from "../fetch/read.ts";
@@ -27,8 +27,8 @@ export type CompanyDeps = {
   // Left out, no job page is opened.
   worth?(title: string, door?: JobInput["door"]): boolean;
   // Reads one job's own page: its text, place and date, starting at the rung that read the company's list last (null:
-  // the cheapest). Null when it cannot be read.
-  readPosting?(url: string, robotsOverride: RobotsOverride | null, start: Rung | null): Promise<PostingFill | null>;
+  // the cheapest), or why it gave no posting.
+  readPosting?(url: string, robotsOverride: RobotsOverride | null, start: Rung | null): Promise<PostingFill | NoPosting>;
   // The user's LinkedIn places: a company's LinkedIn jobs list is read in each of them, not worldwide.
   places?: readonly string[];
   // A kind of programme the person said no to: a door for it is never read.
@@ -222,7 +222,12 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
   async function fill(result: Extract<SourceResult, { kind: "ok" }>, rung: Rung | null): Promise<SourceResult> {
     const { worth, readPosting } = deps;
     if (!worth || !readPosting || result.postings.length === 0) return result;
-    const stored = (p: JobInput) => !!getJob(store, p.vendorKey ?? certainKey(p))?.description;
+    // A page that answered gone or blocked last time answers the same: it is not opened on every look.
+    const stored = (p: JobInput) => {
+      const id = p.vendorKey ?? certainKey(p);
+      const answer = textAnswer(store, id);
+      return !!getJob(store, id)?.description || answer === "gone" || answer === "blocked";
+    };
     const { postings, report } = await fillPostings(result.postings, {
       worth, known: stored, read: (url) => readPosting(url, company.robotsOverride, rung),
     });
