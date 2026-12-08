@@ -73,7 +73,10 @@ import { linkedinQueue } from "${server}/linkedin.ts";
 const pace = linkedinQueue(open(process.argv[2]), { gap: 150 });
 for (let i = 0; i < 3; i++) await pace({ kind: "detail", what: "x" }, async () => {}, () => false);
 `);
-  const proc = Bun.spawn([process.execPath, child, path], { stdout: "pipe", stderr: "pipe", windowsHide: true });
+  // The count's day is the local date, and `bun test` runs this process in UTC while a child would take the machine's zone.
+  // Left so, the two rows fall on different days for some hours of the night. The app's processes share one clock.
+  const env = { ...process.env, TZ: Intl.DateTimeFormat().resolvedOptions().timeZone };
+  const proc = Bun.spawn([process.execPath, child, path], { env, stdout: "pipe", stderr: "pipe", windowsHide: true });
   const mine: string[] = [];
   const pace = linkedinQueue(openAt(path), { gap: 150, log: (l) => mine.push(l) });
   // This process starts its own requests once the other has sent its first.
