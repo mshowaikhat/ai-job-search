@@ -32,13 +32,15 @@ test("the junk links of a real run are refused at the list: page numbers, calls 
   const board = "https://jobs.palm-retail.example/en/jobs";
   const page = links([
     ["/en/careers/JobDetail/Store-Colleague/310452", "Store Colleague"],
+    // A title that holds a word of the lists is still a title.
+    ["/en/careers/JobDetail/Search-Engineer/310460", "Search Engineer"],
     ["/en/careers/RedirectApply?jobId=310452", "Apply"],
     ["https://wa.me/?text=https%3A%2F%2Fjobs.palm-retail.example%2Fen%2Fcareers%2FJobDetail%2FStore-Colleague%2F310452", "WhatsApp"],
     ["/en/jobs/Login?folderId=310452", "Apply now"],
     ["/ar/jobs/Login?folderId=310452", "قدم الآن"],
     ["https://career5.successfactors.example/careers?company=C0000012345P&navBarLevel=MY_PROFILE", "My Profile"],
   ]);
-  expect(titles(page, board)).toEqual(["Store Colleague"]);
+  expect(titles(page, board)).toEqual(["Store Colleague", "Search Engineer"]);
 });
 
 test("a category or facet that ends in its count of jobs is refused, and so is a link whose only id is the board's own name", () => {
