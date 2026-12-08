@@ -172,6 +172,8 @@ const PREFERENCES_STATES: Record<string, Def> = {
     steps: () => [...whySetAside(REMOTE_JOB, ".for .item"), click('.for [data-action="apply"]'), waitFor("document.querySelector('.for [data-action=undo]')&&document.querySelector('.toast')")],
   },
   "preferences-why-fixed": { kind: "prefs", fresh: true, ready: ROWS, steps: () => whySetAside(POOR_JOB, ".for .for-note[data-quiet]") },
+  // A title the AI read as another kind of role: the one way back is to keep that title from now on.
+  "preferences-why-ai": { kind: "asideReasons", fresh: true, ready: ROWS, steps: () => whySetAside("Data Entry Analyst", ".for .item") },
   "preferences-gone": { kind: "prefs", path: "/preferences?job=gone", ready: "document.querySelector('[data-for=gone]')" },
   "preferences-changed": {
     kind: "prefs", fresh: true, path: "/preferences", ready: PREFS,
@@ -419,7 +421,8 @@ const STATES: Record<string, Def> = {
   "inbox-scored": { kind: "normal", fresh: true, ready: ROWS, steps: () => [openRow(GOOD_JOB)] },
   "inbox-lower-open": { kind: "normal", ready: ROWS, steps: () => group("lower") },
   // Set aside says why for each job in plain words: for a person who is not a student, a posting for current students, a
-  // title that is none of their roles and one in another field. The group opens and its last jobs are brought into view.
+  // title that is none of their roles, one in another field and one the AI read as another kind of role. The group opens and
+  // its last jobs are brought into view.
   "inbox-aside-reasons": {
     kind: "asideReasons", ready: ROWS,
     steps: () => [

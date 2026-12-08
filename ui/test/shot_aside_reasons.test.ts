@@ -5,7 +5,7 @@ import { createApi } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import type { InboxGroups } from "../server/db/index.ts";
 import { fakeDeps, fixtureWorkspace } from "../scripts/fixture_workspace.ts";
-import { ASIDE_REASONS, WANTS } from "../scripts/scenarios.ts";
+import { ASIDE_REASONS, ASIDE_VERDICTS, WANTS } from "../scripts/scenarios.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 async function groups(student: boolean | undefined): Promise<InboxGroups> {
-  const { ws, cleanup } = fixtureWorkspace({ inbox: ASIDE_REASONS, prefs: { ...WANTS, ...(student === undefined ? {} : { student }) } });
+  const { ws, cleanup } = fixtureWorkspace({ inbox: ASIDE_REASONS, titleVerdicts: ASIDE_VERDICTS, prefs: { ...WANTS, ...(student === undefined ? {} : { student }) } });
   const api = createApi(ws, fakeDeps());
   cleanups.push(cleanup, () => api.close());
   const res = await createApp({ api: api.routes }).request("/api/inbox/groups");
@@ -23,9 +23,9 @@ async function groups(student: boolean | undefined): Promise<InboxGroups> {
 const whyOf = (g: InboxGroups) =>
   g.setAside.map((e) => [e.title, e.setAside?.kind === "off_target" ? e.setAside.why.code : e.setAside?.kind] as const);
 
-test("a person who is not a student has the posting for students set aside beside the two other reasons", async () => {
+test("a person who is not a student has the posting for students set aside beside the three other reasons", async () => {
   const { setAside, main, lower } = await groups(false);
-  expect(whyOf({ setAside } as InboxGroups).map(([, code]) => code).sort()).toEqual(["no_match", "other_field", "student_only"]);
+  expect(whyOf({ setAside } as InboxGroups).map(([, code]) => code).sort()).toEqual(["judged_drop", "no_match", "other_field", "student_only"]);
   expect([...main, ...lower]).toHaveLength(0);
 });
 

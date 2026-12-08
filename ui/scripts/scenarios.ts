@@ -173,7 +173,10 @@ export const ASIDE_REASONS: FixtureJob[] = [
   { title: "Event Planner", company: "Sample Retail Group", location: "Riyadh", postedDaysAgo: 2, foundDaysAgo: 0, description: POSTING },
   { title: "Registered Nurse", company: "Sample Health", location: "Jeddah", postedDaysAgo: 2, foundDaysAgo: 0, description: POSTING },
   { title: "Data Analyst", company: "Sample Bank", location: "Riyadh", postedDaysAgo: 2, foundDaysAgo: 0, description: STUDENT_POSTING },
+  { title: "Data Entry Analyst", company: "Sample Retail Group", location: "Riyadh", postedDaysAgo: 2, foundDaysAgo: 0, description: POSTING },
 ];
+// The word lists keep "Data Entry Analyst"; the AI read it as another kind of role.
+export const ASIDE_VERDICTS = { "Data Entry Analyst": "drop" } as const;
 
 // A new graduate who asked for graduate programs: programs found today beside the usual list, three stating when they
 // close (in two days, in nine, and one that has closed), one whose board says it closed before its text was read, an
@@ -752,7 +755,7 @@ function prefsShots(normal: FixtureOptions): Partial<Record<ShotKind, FixtureOpt
     // The Inbox jobs were scored in a run the AI reported a cost for: the line beside "Score after each look".
     settingsCost: { ...wants, inbox: INBOX_NORMAL, costUsd: 0.42 },
     // A title that is none of the person's roles and one in another field: Set aside says why, job by job.
-    asideReasons: { ...wants, prefs: { ...WANTS, student: false }, inbox: [...INBOX_NORMAL, ...ASIDE_REASONS] },
+    asideReasons: { ...wants, prefs: { ...WANTS, student: false }, inbox: [...INBOX_NORMAL, ...ASIDE_REASONS], titleVerdicts: ASIDE_VERDICTS },
     settingsNoAi: { ...wants, scoring: undefined },
     settingsOff: { ...wants, task: "absent", prefs: { ...WANTS, schedule: { ...SCHEDULE, enabled: false } } },
     settingsPaused: { ...wants, pausedForDays: 9 },

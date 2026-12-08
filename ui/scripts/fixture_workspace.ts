@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { createApi, type ApiDeps, type CompanySuggestion } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import {
-  addProposals, finishRun, finishScoreRun, markDoorDone, markRulesSeen, markSeen, open, putStatus, saveScores, scoringQueue, setCompanySource, setHeldBack, skip, startRun, startScoreRun,
-  updateRule, upsertJob, type Hold, type JobInput, type NewScore, type SkipReason, type Store,
+  addProposals, finishRun, finishScoreRun, markDoorDone, markRulesSeen, markSeen, open, putStatus, saveScores, saveTitleVerdicts, scoringQueue, setCompanySource, setHeldBack,
+  settingsHash, skip, startRun, startScoreRun, updateRule, upsertJob, type Hold, type JobInput, type NewScore, type SkipReason, type Store,
 } from "../server/db/index.ts";
 import { matches, type RuleMatch, type RuleState } from "../server/less.ts";
 import type { ScoringChoice } from "../server/scoring/runtimes.ts";
@@ -118,6 +118,8 @@ export type FixtureOptions = {
   // More of profile/preferences.json, as /setup writes it (roles, experience, workModes, linkedin and so on), merged
   // over the made-up user's schedule and scoring choice.
   prefs?: Record<string, unknown>;
+  // What the made-up AI said of these titles under the saved preferences, as a check's title step stores it.
+  titleVerdicts?: Record<string, "keep" | "drop">;
   // What Task Scheduler says of the scheduled task; installed, running next at FIXTURE_NEXT_RUN, when absent.
   task?: "absent" | "failing";
   // An AI tool that is not on this computer; both are, when absent.
@@ -259,7 +261,7 @@ function backdate(store: Store, id: number, hoursAgo: number) {
 
 export function fixtureWorkspace({
   jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, held = {}, trails = {}, doors = {}, skippedSuggestions = [], linkedin, suggestions = FIXTURE_SUGGESTIONS, suggestedHoursAgo, inbox = [], costUsd, scoring,
-  lang = "en", tracker, skips = [], rules = [], pausedForDays, setup, prefs: more = {},
+  lang = "en", tracker, skips = [], rules = [], pausedForDays, setup, prefs: more = {}, titleVerdicts = {},
 }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
   const repo = mkdtempSync(join(tmpdir(), "ksa-fixture-"));
   const ws = workspace(repo);
@@ -311,6 +313,8 @@ export function fixtureWorkspace({
       for (const d of doors[company] ?? []) if (d.done) markDoorDone(store, company, d.url, true);
     }
     addInbox(store, inbox, lang, costUsd);
+    const saved = loadPreferences(ws.prefs);
+    if (saved.ok) saveTitleVerdicts(store, settingsHash(saved.prefs), Object.entries(titleVerdicts));
     addRules(store, skips, rules, lang);
   })();
   setHeldBack(store, Object.entries(held).map(([company, why]) => ({ source: sourceName(company), why })), new Date().toISOString());
