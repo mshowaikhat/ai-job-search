@@ -134,10 +134,19 @@
   }
 
   /* With the letters down the far side, the scroll bar gives its place to them: the box keeps those 8px as padding, so
-     the rows' far edge stays where it was. */
-  .co-body[data-rail] .scroll {
-    padding-inline-end: 8px;
-    scrollbar-width: none;
+     the rows' far edge stays where it was. Too narrow for the list to scroll on its own, the whole screen scrolls and
+     there is no fixed side for the letters to stand on: the letters over each run of names remain. */
+  @media (width >= 1000px) {
+    .co-body[data-rail] .scroll {
+      padding-inline-end: 8px;
+      scrollbar-width: none;
+    }
+  }
+
+  @media (width < 1000px) {
+    .co-body > .co-rail {
+      display: none;
+    }
   }
 
   .co-rows,
@@ -163,6 +172,36 @@
     grid-template-rows: 30px 22px;
     gap: 0 16px;
     padding-block: 9px 11px;
+  }
+
+  .co-row[data-company] {
+    position: relative;
+  }
+
+  /* What sits behind line two, shown under the row as a callout while keyboard focus is in the row, so the row keeps
+     its height. A screen reader has the same words out of sight beside it, and a pointer the line's own tip. */
+  .co-behind {
+    display: none;
+  }
+
+  .co-row[data-company]:has(:focus-visible) .co-behind {
+    position: absolute;
+    z-index: 3;
+    inset-block-start: calc(100% - 4px);
+    inset-inline-start: 0;
+    display: grid;
+    gap: 4px;
+    inline-size: max-content;
+    max-inline-size: min(62ch, 100%);
+    padding-block: 8px;
+    padding-inline: 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
+    background: var(--card);
+    box-shadow: var(--shadow-panel);
+    color: var(--fg-2);
+    line-height: 1.45;
+    white-space: normal;
   }
 
   .co-row[data-company] .co-name {
@@ -221,7 +260,8 @@
     flex: none;
   }
 
-  .co-text [data-held] {
+  .co-text [data-held],
+  .co-text > span + [data-from] {
     margin-inline-start: 12px;
   }
 
@@ -913,6 +953,11 @@
   .sug-row:focus-within .sug-actions,
   .sug-row:not([data-state="idle"]) .sug-actions {
     opacity: 1;
+  }
+
+  /* Focus from the keyboard shows them at once: a keyboard action does not animate. */
+  .sug-row:focus-within .sug-actions {
+    transition: none;
   }
 
   @media (hover: none) {

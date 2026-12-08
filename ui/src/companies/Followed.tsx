@@ -163,10 +163,12 @@ function Pending({ task, handlers, onUseLink }: { task: FollowTask; handlers: Fo
   );
 }
 
-// A small underlined action on line two, at the height of its text, so the row keeps its height.
-function Act({ children, onClick, action, describedBy }: { children: string; onClick: () => void; action: string; describedBy?: string }) {
+// A small underlined action on line two, at the height of its text, so the row keeps its height. `item` names the row
+// for a screen reader, since every row has its own "Try again".
+function Act({ children, onClick, action, item, describedBy }: { children: string; onClick: () => void; action: string; item: string; describedBy?: string }) {
+  const { t } = useLang();
   return (
-    <button type="button" className="co-act" onClick={onClick} data-action={action} aria-describedby={describedBy}>
+    <button type="button" className="co-act" onClick={onClick} data-action={action} aria-label={t("common.forItem", { action: children, title: item })} aria-describedby={describedBy}>
       {children}
     </button>
   );
@@ -187,7 +189,8 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
   const { careersUrl } = company;
   const linkedinOnly = careersUrl === null;
   const held = company.page?.state === "held";
-  const robotsAsk = `co-ask-${index}`;
+  const behindId = `co-behind-${index}`;
+  const forRow = (action: string) => t("common.forItem", { action, title: company.name });
   const menu: MenuAction[] = [
     ...(busy ? [] : [{ id: "look", label: t("companies.menu.look"), icon: FIND_ICON, onSelect: () => handlers.onLook(company) }]),
     // A held page can be kept from the menu too, when a problem has line two.
@@ -206,15 +209,15 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
     { id: "unfollow", label: t("companies.menu.unfollow"), icon: "minus", onSelect: () => handlers.onUnfollow(company) },
   ];
   const act: Record<Fix, ReactNode> = {
-    retry: <Act onClick={() => handlers.onLook(company)} action="retry">{t("companies.fix.retry")}</Act>,
-    relink: <Act onClick={() => handlers.onRelink(company)} action="relink">{t(linkedinOnly ? "companies.fix.addLink" : "companies.fix.relink")}</Act>,
+    retry: <Act item={company.name} onClick={() => handlers.onLook(company)} action="retry">{t("companies.fix.retry")}</Act>,
+    relink: <Act item={company.name} onClick={() => handlers.onRelink(company)} action="relink">{t(linkedinOnly ? "companies.fix.addLink" : "companies.fix.relink")}</Act>,
     settings: (
       <a className="co-act" href={hrefFor(SETTINGS)} onClick={onLinkClick(SETTINGS)} data-action="open-settings">
         {t(line.kind === "problem" && line.problem === "linkedin_off" ? "companies.fix.settings" : "companies.fix.openSettings")}
       </a>
     ),
     allow: (
-      <Act onClick={() => handlers.onAllowRobots(company, true)} action="allow-robots" describedBy={robotsAsk}>
+      <Act item={company.name} onClick={() => handlers.onAllowRobots(company, true)} action="allow-robots" describedBy={behindId}>
         {t("companies.fix.allow")}
       </Act>
     ),
@@ -232,6 +235,8 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
   if (source) behind.push(t(source));
   if (line.kind === "problem") {
     if (line.problem === "needs_visible") behind.push(t("companies.problem.needs_visible.how"));
+    // Reading it anyway is the person's choice, and what it risks is said before they make it.
+    if (line.fix === "allow") behind.push(t("companies.robots.ask"));
     if (PROBLEMS[line.problem].unread) behind.push(t(linkedinOnly && line.problem === "linkedin_off" ? "companies.cover.linkedinOff" : "companies.cover.none"));
     const detail = detailOf(company);
     if (detail?.kind === "http") behind.push(t("companies.read.http", { status: detail.status }));
@@ -243,6 +248,14 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
     if (line.kind !== "ok" && state.kind === "ok") behind.push(t("companies.row.looked", { when: formatRelative(new Date(state.checkedAt), now, lang) }));
   }
   const detail = line.kind === "problem" ? detailOf(company)?.kind : undefined;
+  // The sentence line two says when something asks for the person. A narrow row cuts it short, so it also leads what
+  // sits behind the line. Without a careers page, "did not answer" is LinkedIn's doing.
+  const said =
+    line.kind === "relinkFailed" ? t("companies.relink.failed")
+    : line.kind === "problem" ? t(linkedinOnly && line.problem === "no_answer" ? "companies.problem.no_answer.linkedin" : `companies.problem.${line.problem}`)
+    : line.kind === "held" ? t("companies.page.held", { host: line.host, name: company.name })
+    : null;
+  const tip = [...(said ? [said] : []), ...behind];
 
   const two = (() => {
     switch (line.kind) {
@@ -257,42 +270,36 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
         return (
           <>
             <Icon name="warning-circle" size={15} />
-            <span className="co-text">{t("companies.relink.failed")}</span>
+            <span className="co-text">{said}</span>
             {act.relink}
-            <Act onClick={() => handlers.onDismiss(relinkFailed!)} action="dismiss">{t("companies.failed.dismiss")}</Act>
+            <Act item={company.name} onClick={() => handlers.onDismiss(relinkFailed!)} action="dismiss">{t("companies.failed.dismiss")}</Act>
           </>
         );
       case "problem":
-        // Without a careers page, "did not answer" is LinkedIn's doing.
         return (
           <>
             <Icon name="warning-circle" size={15} />
-            <span className="co-text">{t(linkedinOnly && line.problem === "no_answer" ? "companies.problem.no_answer.linkedin" : `companies.problem.${line.problem}`)}</span>
+            <span className="co-text">{said}</span>
             {act[line.fix]}
-            {line.fix === "allow" && (
-              <span id={robotsAsk} hidden>
-                {t("companies.robots.ask")}
-              </span>
-            )}
           </>
         );
       case "held":
         return (
           <>
             <Icon name="warning-circle" size={15} />
-            <span className="co-text">{t("companies.page.held", { host: line.host, name: company.name })}</span>
-            <Act onClick={() => handlers.onConfirm(company)} action="confirm">{t("companies.page.use")}</Act>
-            <Act onClick={() => handlers.onRelink(company)} action="relink">{t("companies.page.change")}</Act>
+            <span className="co-text">{said}</span>
+            <Act item={company.name} onClick={() => handlers.onConfirm(company)} action="confirm">{t("companies.page.use")}</Act>
+            <Act item={company.name} onClick={() => handlers.onRelink(company)} action="relink">{t("companies.page.change")}</Act>
           </>
         );
       case "from":
         return (
           <>
             <span className="co-text">
-              {state.kind === "ok" ? `${t("companies.row.looked", { when: formatRelative(new Date(state.checkedAt), now, lang) })}, ` : ""}
-              {t("companies.page.from", { host: line.host })}
+              {state.kind === "ok" && <span>{t("companies.row.looked", { when: formatRelative(new Date(state.checkedAt), now, lang) })}</span>}
+              <span data-from="">{t("companies.page.from", { host: line.host })}</span>
             </span>
-            <Act onClick={() => handlers.onRelink(company)} action="relink">{t("companies.page.change")}</Act>
+            <Act item={company.name} onClick={() => handlers.onRelink(company)} action="relink">{t("companies.page.change")}</Act>
           </>
         );
       case "interest":
@@ -333,7 +340,7 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
         ) : end.kind === "nothing" ? (
           <span className="co-nothing">{t("companies.row.nothing")}</span>
         ) : end.kind === "look" ? (
-          <button type="button" className="co-look" onClick={() => handlers.onLook(company)} data-action="look">
+          <button type="button" className="co-look" onClick={() => handlers.onLook(company)} aria-label={forRow(t("companies.row.lookNow"))} data-action="look">
             {t("companies.row.lookNow")}
           </button>
         ) : null}
@@ -345,9 +352,23 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
         data-read={behind.length > 0 ? "" : undefined}
         data-detail={detail}
         data-robots-ask={line.kind === "problem" && line.fix === "allow" ? "" : undefined}
-        title={behind.length > 0 ? behind.join("\n") : undefined}
+        title={tip.length > 0 ? tip.join("\n") : undefined}
       >
         {two}
+        {/* The same, for the keyboard and screen readers: read in order after line two, and shown under the row while
+            focus is in it, without changing the row's height. */}
+        {tip.length > 0 && (
+          <>
+            <span className="sr-only" id={behindId}>
+              {tip.join(" ")}
+            </span>
+            <span className="co-behind" aria-hidden="true">
+              {tip.map((s) => (
+                <span key={s}>{s}</span>
+              ))}
+            </span>
+          </>
+        )}
       </div>
     </li>
   );
@@ -379,12 +400,13 @@ function Rail({ letters, scroller }: { letters: string[]; scroller: RefObject<HT
     return () => box.removeEventListener("scroll", onScroll);
   }, [scroller, letters.length]);
 
-  const go = (i: number) => {
+  // A click glides to the letter; Enter or Space jumps, as keyboard actions do not animate.
+  const go = (i: number, keyboard: boolean) => {
     // The group, not its letter: a letter held at the top is already "in view" and would not move.
     const group = scroller.current?.querySelectorAll<HTMLElement>(".co-group")[i];
     if (!group) return;
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    group.scrollIntoView({ block: "start", behavior: still ? "auto" : "smooth" });
+    group.scrollIntoView({ block: "start", behavior: still || keyboard ? "auto" : "smooth" });
     setCurrent(i);
   };
   const move = (e: KeyboardEvent) => {
@@ -410,7 +432,7 @@ function Rail({ letters, scroller }: { letters: string[]; scroller: RefObject<HT
           aria-current={i === current ? "true" : undefined}
           data-gap={i > 0 && script(l) !== script(letters[i - 1]!) ? "" : undefined}
           onFocus={() => setFocus(i)}
-          onClick={() => go(i)}
+          onClick={(e) => go(i, e.detail === 0)}
         >
           {l}
         </button>
