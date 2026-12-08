@@ -147,14 +147,15 @@ test("only a detail's NOT_FOUND closes a posting; a refusal, a rate limit, a tim
   expect(await outcome(143, "")).toBe("failed");
 });
 
-test("a job page that fails to read never closes the posting, whatever the status", async () => {
+test("a job page that fails to read never closes the posting, whatever the status, but the plain fetch's own 404 or 410", async () => {
   const read = async (status: number, html = "<p>x</p>", finalUrl?: string) => {
     const ladder = { maxRung: "plain" as const, runner: { ...NO_PAGES.runner, http: async (url: string) => ({ status, finalUrl: finalUrl ?? url, html }) } };
     return (await liveFetcher("/repo", ladder, cli(1, ""))(target({ portalId: null, source: "company:Acme" }))).kind;
   };
   for (const status of [401, 403, 429, 503]) expect(await read(status)).toBe("blocked");
-  // Not even a 404 or 410 from a page: a site may answer a script that way, and the page ladder cannot tell.
-  for (const status of [404, 410, 500]) expect(await read(status)).toBe("failed");
+  // A 404 or 410 from the plain fetch is the posting taken down (plan F, 2026-12-08); any other error is a failed read.
+  for (const status of [404, 410]) expect(await read(status)).toBe("gone");
+  expect(await read(500)).toBe("failed");
   // A challenge page, with a 403 or a 200.
   const challenge = "<html><head><title>Just a moment...</title></head><body><script>window._cf_chl_opt={}</script></body></html>";
   expect(await read(403, challenge)).toBe("blocked");
