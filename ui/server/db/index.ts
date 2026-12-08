@@ -1382,7 +1382,7 @@ export function placesAsked({ db }: Store, sources: readonly string[]): number {
     .get(...sources)!.n;
 }
 
-// When the last run finished, and whether every source's latest finished run is ok. `before` leaves out runs started
+// When the last run finished, and whether it worked as a whole (below). `before` leaves out runs started
 // at or after it, so a check still under way does not stand in for the last one that ended. `okAt` is when a read last
 // worked, which is what "Checked 2 hours ago" means after a check whose every read failed. `live` leaves out the sources
 // the user no longer follows: a company taken off the list is no part of the last check.
@@ -1399,7 +1399,15 @@ export function lastCheck({ db }: Store, before = "9999", live: (source: string)
     .all(before, before)
     .filter((r) => live(r.source));
   if (latest.length === 0) return null;
-  return { at: latest.reduce((a, r) => (r.at > a ? r.at : a), ""), ok: latest.every((r) => r.outcome !== "error"), okAt };
+  const newest = (rows: readonly { at: string }[]) => rows.reduce((a, r) => (r.at > a ? r.at : a), "");
+  // One followed company that failed is that company's problem, which its row on Companies says: the look as a whole
+  // failed only when a job board or LinkedIn's search failed, or every followed company did. Then its time is the
+  // failure's, not the newest read's.
+  const failed = latest.filter((r) => r.outcome === "error");
+  const companies = latest.filter((r) => r.source.startsWith("company:"));
+  const others = failed.filter((r) => !r.source.startsWith("company:"));
+  const all = companies.length > 0 && companies.every((r) => r.outcome === "error") ? failed : others;
+  return all.length > 0 ? { at: newest(all), ok: false, okAt } : { at: newest(latest), ok: true, okAt };
 }
 
 // What is failing now: each source whose latest finished read failed, and the AI's scoring when its latest finished run

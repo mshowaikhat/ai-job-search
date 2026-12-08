@@ -999,7 +999,8 @@ test("a failed read is listed with its source and what it said, and a later read
   const { app, json, post } = setup({ ranHoursAgo: 2, followed }, () => [flaky, fine]);
   await events(app, (e) => e.type === "refresh" && e.run.finished !== null, () => post("/refresh"));
   const first = (await json<Status>("/status")).body;
-  expect(first.lastRun!.ok).toBe(false);
+  // One company of two failing is that company's problem, said on its row: the look as a whole worked.
+  expect(first.lastRun!.ok).toBe(true);
   expect(first.failures).toMatchObject([{ kind: "source", source: "company:Bank AlJazira", error: "no job list found after 1 page" }]);
   down = false;
   await events(app, (e) => e.type === "refresh" && e.run.finished !== null && e.run.id > 1, () => post("/refresh"));
@@ -1017,12 +1018,37 @@ test("a failed read of a company the person no longer follows is neither listed 
   const { app, json, post } = setup({ ranHoursAgo: 2, followed }, () => [flaky, fine]);
   await events(app, (e) => e.type === "refresh" && e.run.finished !== null, () => post("/refresh"));
   const before = (await json<Status>("/status")).body;
-  expect(before.lastRun!.ok).toBe(false);
   expect(before.failures).toHaveLength(1);
   await json("/companies/Bank%20AlJazira", { method: "DELETE" });
   const after = (await json<Status>("/status")).body;
   expect(after.failures).toEqual([]);
   expect(after.lastRun!.ok).toBe(true);
+});
+
+// Seen on the owner's machine: the bar stayed red for days because three of 45 companies failed, and its "8 minutes ago"
+// was the newest read of any source, not the failure.
+test("the last look failed only when a board failed or every company did, and then its time is the failure's", async () => {
+  let board = true;
+  const slow = () => new Promise<void>((r) => setTimeout(r, 30));
+  const portal: Source = { name: "linkedin-search", run: async () => (board ? { kind: "ok", postings: [] } : { kind: "error", message: "HTTP 429" }) };
+  const a: Source = { name: "company:Example Co", run: async () => ({ kind: "ok", postings: [] }) };
+  const b: Source = { name: "company:Bank AlJazira", run: async () => ({ kind: "error", message: "no job list found after 1 page" }) };
+  // The board's failure comes first and a company's read after it, so the newest read is not the failure.
+  const late: Source = { name: "company:Sample Health", run: async () => (await slow(), { kind: "ok", postings: [] }) };
+  const followed = [
+    { name: "Example Co", careers_url: "https://jobs.example.com/careers" }, { name: "Bank AlJazira", careers_url: "https://careers.example-bank.sa/" },
+    { name: "Sample Health", careers_url: "https://careers.sample-health.sa/" },
+  ];
+  const { app, json, post } = setup({ ranHoursAgo: 2, followed }, () => [portal, a, b, late]);
+  await events(app, (e) => e.type === "refresh" && e.run.finished !== null, () => post("/refresh"));
+  expect((await json<Status>("/status")).body.lastRun!.ok).toBe(true);
+
+  board = false;
+  await events(app, (e) => e.type === "refresh" && e.run.finished !== null && e.run.id > 1, () => post("/refresh"));
+  const red = (await json<Status>("/status")).body;
+  expect(red.lastRun!.ok).toBe(false);
+  const failedAt = red.failures.find((f) => f.kind === "source" && f.source === "linkedin-search")!.at;
+  expect(red.lastRun!.at).toBe(failedAt);
 });
 
 test("a scoring run that failed is listed with what the AI program said until a later run works", async () => {
