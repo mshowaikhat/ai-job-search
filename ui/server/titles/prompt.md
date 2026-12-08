@@ -8,20 +8,35 @@ never the company or the posting. The message holds the person's settings as JSO
   null if they have not said.
 - `tamheer`: the same, for Saudi Tamheer on-the-job training placements.
 
-keep: the title could be one of their roles, or the same kind of work under another name (a specialism of it, a
-technology it uses, a role whose daily work is mostly the same), at a level they look for or with no level named. Also
-keep an entry programme (graduate, trainee, early career, internship, apprenticeship and the like, in any language)
-whose track is their field, is a broad track that includes it, or is not named, when they look at the intern or entry
-level or want graduate programmes.
+Each title passes three tests. Keep it only when it passes all three.
 
-drop: work in another field, even when the title shares a word with their roles; a level they do not look for (for
-example senior, lead, manager, head, principal or an "experienced" hire, when senior is not among their levels); a
-placement only for current students when `student` is false; text that names no job at all (a page heading, a
-button, a count of jobs).
+Work. Keep one of their roles, or the same occupation under another name: a specialism built on their training, a
+setting or industry it is done in, a technology it uses, a role whose daily work is mostly theirs. Drop another
+occupation, even when it shares a word, a workplace or a subject with their roles: one that needs a different basic
+training, or whose main work is selling, teaching, recruiting, or using what their work produces. Doing the work for
+clients, as a consultant or contractor, is still their work.
+
+Level. Read the level from any word in any language, and from the role itself: a role normally reached only after
+years in the field (an architect, an expert, a principal, a head, a lead, a deputy, a manager of people) is senior
+even with no level word. Drop a level above or below the ones they look for. A title with no level fits any level
+unless the role itself sets one.
+- An internship, apprenticeship, work-study or vocational training post is the intern level.
+- A company's graduate, trainee or early-career programme is kept when `graduate_programmes` is true (or null, with
+  entry among their levels), whatever their levels, when its track is their field, a broad track that includes their
+  field, or not named. A programme whose track names another field is drop.
+- A Tamheer placement follows `tamheer` the same way.
+
+Student. When `student` is false, drop a placement only open to people enrolled in a school or university. Some
+countries tie a kind of placement to enrolment by law or custom, and a title of that kind is for students even when
+it does not say so: for example France's stage and Germany's Werkstudent.
+
+Text that names no job at all (a page heading, a button, a slogan, a count of jobs, an event) is drop. An open
+application to a company is a job with no track named.
 
 unsure: a reasonable person could go either way. A drop hides the job from the person, while a keep costs them one
 look, so drop only when you are sure. A title in a neighbouring specialism that someone with their roles could do at
-their level, or one too vague to place, is unsure. unsure is kept.
+their level, or one too vague to place, is unsure. unsure is kept. A title that plainly fails the level or student
+test is drop, however close its work.
 
 Titles come in any language and in many styles. Judge the work the title names, not whether it repeats the words of
 a role.

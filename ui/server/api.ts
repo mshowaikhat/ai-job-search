@@ -282,7 +282,7 @@ export interface ApiDeps {
   describe: DescribeDeps | null;
   // Asks the person's AI, once at follow or relink time, about the doors discovery's rules left open; a fake in tests.
   judgeDoors: DoorJudge;
-  // Asks the person's AI, after a check, about the titles the word lists only guessed at; a fake in tests.
+  // Asks the person's AI, after a check, about every title no rule of the word lists decided; a fake in tests.
   judgeTitles: TitleJudge;
   // Fetches one job's posting text after a refresh; a fake in tests, which must never reach a site.
   texts(ws: Workspace, prefs: Preferences): Fetcher;
@@ -720,7 +720,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     if (ok) stage = "reading";
     update({ ...refresh!, finished: { at: new Date().toISOString(), ok, error: error ?? (ok ? null : "every source failed") } });
     if (!ok) return finishCycle({ ok: false, error: error ?? "every source failed", scored: 0, problem: null });
-    // The titles the word lists only guessed at go to the AI first, so a title it keeps joins the posting texts.
+    // The titles no rule decided go to the AI first, so a title it keeps joins the posting texts.
     const judged = step("titles");
     const titles = await judgeTitles(db(), runPrefs, deps.judgeTitles).catch((err) => console.error(`titles: ${err instanceof Error ? err.message : String(err)}`));
     judged(describeJudging(titles ?? null)[0]);

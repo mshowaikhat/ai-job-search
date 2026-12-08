@@ -691,8 +691,8 @@ export function jobsTitled({ db }: Store, title: string): string[] {
   return db.query<{ id: string; title: string }, []>("SELECT id, title FROM jobs").all().filter((r) => titleKey(r.title) === key).map((r) => r.id);
 }
 
-// The titles the judge is asked about (titles/judge.ts): those of new jobs listed or set aside only by the word lists'
-// guess (relevance.ts JUDGED), passing every filter, not merged into another, with no verdict under `prefs`. One entry
+// The titles the judge is asked about (titles/judge.ts): those of new jobs no rule of the word lists decided
+// (relevance.ts JUDGED), passing every filter, not merged into another, with no verdict under `prefs`. One entry
 // per title, with every job that carries it (merged copies and saved jobs too), for the verdict to tier.
 export function titlesToJudge(store: Store, prefs: Preferences): { title: string; ids: string[] }[] {
   const listed = titleGate(prefs);
@@ -715,7 +715,7 @@ export function titlesToJudge(store: Store, prefs: Preferences): { title: string
 }
 
 // Recomputes the hard-filter verdict, the title gate's tier, the stated work mode and the stated closing date of `ids`
-// (every job when left out) under `prefs`. A stored title verdict overrides the word lists' guess.
+// (every job when left out) under `prefs`. A stored title verdict overrides the word lists unless a rule decided.
 export function evaluateJobs(store: Store, prefs: Preferences, ids?: readonly string[]): void {
   const { db } = store;
   const gate = titleGate(prefs, titleVerdicts(store, settingsHash(prefs)));

@@ -1,5 +1,5 @@
-// The title judge (server/titles/judge.ts): after a look, the titles the word lists only guessed at go to the AI the
-// person chose, and its stored verdict overrides the lists. Every job and every answer here is made up; the AI is a
+// The title judge (server/titles/judge.ts): after a look, every title no rule of the word lists decided goes to the AI
+// the person chose, and its stored verdict overrides the lists. Every job and every answer here is made up; the AI is a
 // fake, so nothing starts a model.
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
@@ -28,7 +28,7 @@ afterEach(() => {
 const PREFS = { roles: ["Cloud Engineer"], experience: ["intern", "entry"], student: false, graduatePrograms: true, excludeTitleTerms: ["frontend"] };
 const job = (title: string, more: Partial<FixtureJob> = {}): FixtureJob => ({ title, company: "Example Co", location: "Riyadh", postedDaysAgo: 1, foundDaysAgo: 0, ...more });
 const JOBS: FixtureJob[] = [
-  job("Cloud Engineer"), // role: a rule, never judged
+  job("Cloud Engineer"), // role: judged too, since a title can hold a role at a level the lists cannot read
   job("Emerging Talent Trainee 2026"), // no_match: the lists set it aside
   job("Business Developer"), // kind_only: the lists keep it
   job("Senior Cloud Engineer"), // stage: a rule
@@ -76,11 +76,16 @@ describe("the gate with a verdict", () => {
     const asked: string[] = [];
     const verdictOf: VerdictOf = (t) => (asked.push(t), "drop");
     const gate = titleGate({ ...prefs, tamheer: false }, verdictOf);
-    const ruled = ["Cloud Engineer", "Senior Cloud Engineer", "Frontend Engineer", "Career Fair 2026", "Tamheer Program"];
-    expect(ruled.map((t) => gate(t).why.code)).toEqual(["role", "stage", "left_out", "not_a_job", "tamheer_off"]);
+    const ruled = ["Senior Cloud Engineer", "Frontend Engineer", "Career Fair 2026", "Tamheer Program"];
+    expect(ruled.map((t) => gate(t).why.code)).toEqual(["stage", "left_out", "not_a_job", "tamheer_off"]);
     expect(asked).toEqual([]);
     expect(titleGate({ ...prefs, roles: [] }, verdictOf)("Accountant").why.code).toBe("no_roles");
     expect(asked).toEqual([]);
+  });
+
+  test("a verdict can set aside a title that holds one of the roles", () => {
+    expect(titleGate(prefs, () => "drop")("Cloud Engineer")).toEqual({ tier: "off_target", why: { code: "judged_drop", term: null } });
+    expect(titleGate(prefs, () => "keep")("Cloud Engineer").why).toEqual({ code: "role", term: "Cloud Engineer" });
   });
 });
 
@@ -122,14 +127,14 @@ describe("reading the AI's answer", () => {
 });
 
 describe("after a look", () => {
-  test("only the titles the lists guessed at are sent, once each, and their verdicts apply", async () => {
+  test("every title no rule decided is sent, once each, and its verdict applies", async () => {
     const { store, prefsNow, why } = setup();
     expect(why("Emerging Talent Trainee 2026")!.tier).toBe("off_target");
     expect(why("Business Developer")!.tier).toBe("maybe");
     const judge = fakeJudge();
     const report = await judgeTitles(store, prefsNow(), judge);
-    expect(judge.sent.flat().sort()).toEqual(["Accountant", "Business Developer", "Emerging Talent Trainee 2026"]);
-    expect(report).toMatchObject({ titles: 3, kept: 1, dropped: 2, calls: 1, problem: null });
+    expect(judge.sent.flat().sort()).toEqual(["Accountant", "Business Developer", "Cloud Engineer", "Emerging Talent Trainee 2026"]);
+    expect(report).toMatchObject({ titles: 4, kept: 1, dropped: 3, calls: 1, problem: null });
     expect(why("Emerging Talent Trainee 2026")).toEqual({ tier: "maybe", why: { code: "judged_keep", term: null } });
     expect(why("Business Developer")).toEqual({ tier: "off_target", why: { code: "judged_drop", term: null } });
     expect(why("Senior Cloud Engineer")!.why.code).toBe("stage");
@@ -137,7 +142,7 @@ describe("after a look", () => {
     expect(inboxGroups(store).main.map((j) => j.title)).toContain("Emerging Talent Trainee 2026");
     // Each call is a run with its purpose, tokens and cost.
     expect(scoreRuns(store).map((r) => ({ purpose: r.purpose, jobs: r.jobs, outcome: r.outcome, costUsd: "costUsd" in r ? r.costUsd : null }))).toEqual([
-      { purpose: "titles", jobs: 3, outcome: "ok", costUsd: 0.001 },
+      { purpose: "titles", jobs: 4, outcome: "ok", costUsd: 0.001 },
     ]);
   });
 
@@ -154,6 +159,20 @@ describe("after a look", () => {
     const judge = fakeJudge();
     await judgeTitles(store, prefsNow(), judge, { batch: 3, concurrency: 2 });
     expect(judge.sent.map((b) => b.length).sort()).toEqual([1, 3, 3]);
+  });
+
+  test("the batches do not follow the order the jobs were found in", async () => {
+    const titles = Array.from({ length: 9 }, (_, i) => `Platform Trainee ${String.fromCharCode(65 + i)}`);
+    const sent = async (order: string[]) => {
+      const { store, prefsNow } = setup(PREFS, order.map((t, i) => job(t, { foundDaysAgo: i })));
+      const judge = fakeJudge();
+      await judgeTitles(store, prefsNow(), judge, { batch: 3, concurrency: 1 });
+      return judge.sent;
+    };
+    const found = await sent(titles);
+    expect(await sent([...titles].reverse())).toEqual(found);
+    expect(found.flat()).not.toEqual(titles);
+    expect(found.flat()).not.toEqual([...titles].reverse());
   });
 
   test("a roles change falls back to the lists, and the next look judges again", async () => {
@@ -190,7 +209,7 @@ describe("after a look", () => {
     };
     expect(await judgeTitles(store, prefsNow(), failing)).toMatchObject({ kept: 0, dropped: 0, problem: "limit" });
     expect(["Emerging Talent Trainee 2026", "Business Developer", "Accountant"].map(why)).toEqual(before);
-    expect(titlesToJudge(store, prefsNow())).toHaveLength(3);
+    expect(titlesToJudge(store, prefsNow())).toHaveLength(4);
     expect(scoreRuns(store).map((r) => [r.purpose, r.outcome])).toEqual([["titles", "error"]]);
   });
 
