@@ -7,6 +7,7 @@
 import { emptyStatement, jobLinks, visibleText } from "../fetch/detect.ts";
 import { allowedDespiteRobots, attempt, checkRobots, robotsOnce, RUNG_ORDER, USER_AGENT, type Outcome, type RobotsOverride, type Rung, type Runner } from "../fetch/ladder.ts";
 import { aggregatorOf } from "./aggregators.ts";
+import { searchWeb } from "./careers_web.ts";
 import { countReader, isAtsHost, isVendorMarketing, listPage, matchPage, matchUrl, nameFromLink, statedWebsite, type Method, type ReaderCount, type SourceMethod } from "./ats.ts";
 import { boardVerdict, longerSite, nameVerdict, pageNames, relatedSite, sawLine, type NameVerdict } from "./name.ts";
 import { BLOCK_ERROR, needsVisibleError, NO_LIST_ERROR, WRONG_SITE_ERROR } from "./failure.ts";
@@ -567,26 +568,8 @@ export function nextStep(company: string, d: Discovery): string {
   return `${NO_LIST_ERROR}${company} after ${tried} page${tried === 1 ? "" : "s"}${seen}${only}; run /add-ats for ${company}`;
 }
 
-const SEARCH_URL = "https://html.duckduckgo.com/html/?q=";
-// Aggregators are not here: discovery sees them (aggregators.ts) so it can say a company's jobs were seen on one.
-const NOT_EMPLOYERS = /(?:^|\.)(?:linkedin|wikipedia|facebook|x|twitter|instagram|youtube)\.com$/;
-
-// DuckDuckGo's HTML results, which its robots.txt allows. Result links wrap
-// the target in `uddg=`.
+// The web search's result addresses, paced and parsed as the careers finder's (careers_web.ts). A refusal gives none.
 export async function webSearch(query: string, runner: Runner): Promise<string[]> {
-  const url = SEARCH_URL + encodeURIComponent(query);
-  if ((await checkRobots(url, runner)).kind !== "allowed") return [];
-  let html: string;
-  try {
-    html = (await runner.http(url, { headers: { "User-Agent": USER_AGENT, Accept: "text/html" }, timeoutMs: 20_000 })).html;
-  } catch {
-    return [];
-  }
-  const out: string[] = [];
-  for (const [, href] of html.matchAll(/class="result__a"[^>]*href="([^"]+)"/g)) {
-    const target = absolute(href!, "https://duckduckgo.com/");
-    const real = target?.searchParams.get("uddg") ?? target?.href;
-    if (real && URL.canParse(real) && !isVendorMarketing(real) && !NOT_EMPLOYERS.test(new URL(real).hostname) && !out.includes(real)) out.push(real);
-  }
-  return out;
+  const found = await searchWeb(query, runner);
+  return found.kind === "results" ? found.urls.map((u) => u.url) : [];
 }

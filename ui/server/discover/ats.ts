@@ -13,7 +13,7 @@ export type SourceMethod =
 
 export type Method = SourceMethod | { kind: "none" };
 
-type Reader = { vendor: string; list(board: string): Promise<{ company?: string | null }[] | null> };
+type Reader = { vendor: string; list(board: string): Promise<{ company?: string | null }[] | null>; size?(board: string): Promise<number | null> };
 type Detect = (url: string) => { reader: Reader; board: string } | null;
 
 const READERS = join(import.meta.dir, "..", "..", "..", ".agents", "skills", "ats-search", "cli", "src", "readers", "index.ts");
@@ -140,6 +140,12 @@ export async function countReader(method: Extract<SourceMethod, { kind: "reader"
   const found = detectReader(method.url);
   if (!found) return { kind: "error", message: `no reader detects ${method.url}` };
   try {
+    // A reader that filters its list (Workday keeps Saudi Arabia) states the board's own size: a board with jobs
+    // elsewhere is a board with jobs.
+    if (found.reader.size) {
+      const size = await found.reader.size(found.board);
+      return size === null ? { kind: "error", message: "board not found" } : { kind: "ok", count: size };
+    }
     const postings = await found.reader.list(found.board);
     if (postings === null) return { kind: "error", message: "board not found" };
     return { kind: "ok", count: postings.length, company: postings.find((p) => p.company)?.company ?? null };
