@@ -4,11 +4,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RUNTIMES, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
 import {
-  BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, isDay, localDay, pausedOn, WORK_MODES, type BrowserWindow, type Cadence,
+  BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, isDay, localDay, MAX_YEARS, pausedOn, WORK_MODES, type BrowserWindow, type Cadence,
   type EmploymentType, type ExperienceLevel, type WorkMode,
 } from "./choices.ts";
 export {
-  BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, isDay, localDay, pausedOn, WORK_MODES, type BrowserWindow, type Cadence,
+  BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, isDay, localDay, MAX_YEARS, pausedOn, WORK_MODES, type BrowserWindow, type Cadence,
   type EmploymentType, type ExperienceLevel, type WorkMode,
 };
 export const PERIODS = ["month", "year"] as const;
@@ -93,6 +93,9 @@ export interface Preferences {
   workModes: WorkMode[];
   // Empty allows every type.
   employmentTypes: EmploymentType[];
+  // The most years of work experience a posting may ask for: a scored posting the AI read as asking for more is set
+  // aside. One that does not say is kept. Absent is no limit.
+  maxYearsAsked?: number;
   excludeTitleTerms: string[];
   linkedin: LinkedInSettings;
   schedule: Schedule;
@@ -165,13 +168,18 @@ function salary(v: unknown, errors: string[]): Salary | undefined {
   return { amount: amount as number, currency: (currency as string).toUpperCase(), period: period as Period };
 }
 
+export const isYears = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= MAX_YEARS;
+
 export function parsePreferences(raw: unknown): ParsedPreferences {
   if (!isObject(raw)) return { ok: false, errors: ["preferences must be a JSON object"] };
   const errors: string[] = [];
   const prefs = defaults();
   rejectUnknown(
     raw,
-    ["beginner", "salaryMin", "roles", "experience", "graduatePrograms", "tamheer", "student", "locations", "workModes", "employmentTypes", "excludeTitleTerms", "linkedin", "schedule", "browser", "scoring"],
+    [
+      "beginner", "salaryMin", "roles", "experience", "graduatePrograms", "tamheer", "student", "locations", "workModes", "employmentTypes", "maxYearsAsked", "excludeTitleTerms",
+      "linkedin", "schedule", "browser", "scoring",
+    ],
     "",
     errors,
   );
@@ -183,6 +191,10 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
   if (raw.salaryMin != null) {
     const min = salary(raw.salaryMin, errors);
     if (min) prefs.salaryMin = min;
+  }
+  if (raw.maxYearsAsked != null) {
+    if (isYears(raw.maxYearsAsked)) prefs.maxYearsAsked = raw.maxYearsAsked;
+    else errors.push(`maxYearsAsked must be a whole number of years from 0 to ${MAX_YEARS}, got ${JSON.stringify(raw.maxYearsAsked)}`);
   }
   if (raw.locations !== undefined) {
     const loc = raw.locations;

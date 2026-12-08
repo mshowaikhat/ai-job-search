@@ -67,6 +67,7 @@ export function withChange(
       excludeTitleTerms: f.excludeTitleTerms ?? prefs.excludeTitleTerms,
       locations: { allowed: f.places ?? prefs.locations.allowed },
       salaryMin: f.salaryMin === undefined ? prefs.salaryMin : f.salaryMin === null ? undefined : { amount: f.salaryMin, currency: prefs.salaryMin?.currency ?? "SAR", period: "month" },
+      maxYearsAsked: f.maxYearsAsked === undefined ? prefs.maxYearsAsked : (f.maxYearsAsked ?? undefined),
     },
   };
 }
@@ -126,7 +127,9 @@ export type What =
   | { kind: "addRole"; role: string }
   | { kind: "ruleOff"; rule: Rule }
   // Keep a title the AI set aside: the owner's word wins over the AI's from then on.
-  | { kind: "keepTitle"; title: string };
+  | { kind: "keepTitle"; title: string }
+  // Allow postings that ask for up to this many years of experience.
+  | { kind: "maxYears"; years: number };
 
 export type Option = { what: What; apply: Apply; effect: Effect };
 
@@ -215,6 +218,9 @@ function backChanges(job: InboxEntry, aside: SetAside, prefs: Preferences, rules
   if (aside.kind === "rule") {
     const rule = rules.find((r) => r.id === aside.ruleId);
     if (rule) out.push({ what: { kind: "ruleOff", rule }, apply: { ruleEnabled: { id: rule.id, enabled: false } } });
+  } else if (aside.kind === "years") {
+    // The smallest raise that brings this job back.
+    out.push({ what: { kind: "maxYears", years: aside.asked }, apply: { filters: { maxYearsAsked: aside.asked } } });
   } else if (aside.kind === "filter") {
     for (const filter of aside.filters) {
       const mode = workModeOf(job);

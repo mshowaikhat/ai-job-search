@@ -21,6 +21,8 @@ export type BrowserWindow = (typeof BROWSER_WINDOWS)[number];
 export const MAX_SKIP_NOTE = 120;
 // The most jobs one look scores by itself when the user has set no number of their own.
 export const PER_CHECK = 24;
+// The most years of experience the AI may read a posting as asking for, and the highest limit a user may set.
+export const MAX_YEARS = 60;
 
 // A local day, "YYYY-MM-DD", as schedule.pausedUntil is written.
 const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;

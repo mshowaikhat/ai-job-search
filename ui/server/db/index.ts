@@ -26,7 +26,7 @@ import type { ReadHow } from "../fetch/read.ts";
 import type { TrailStep } from "../discover/discover.ts";
 import type { SeenPosting } from "../suggest.ts";
 import type { Runtime } from "../scoring/runtimes.ts";
-import { FITS, fitOf, type Band, type FailReason, type Fit, type Lang, type ScoringProblem, type Usage, type Verdict, type Verdicts } from "../scoring/score.ts";
+import { FITS, fitOf, type Band, type FailReason, type Fit, type Lang, type ScoringProblem, type Usage, type Verdict, type Verdicts, type YearsAsked } from "../scoring/score.ts";
 import {
   setAsideBy, type MatchField, type Proposal, type Rule, type RuleHit, type RuleMatch, type RuleState,
   type SkipEvidence,
@@ -75,6 +75,7 @@ export function open(path: string, repo = REPO_ROOT): Store {
     throw new Error(`${path} has schema version ${user_version}; this code knows ${SCHEMA_VERSION}`);
   }
   allowTitleRuns(db);
+  addScoreYears(db);
   // One transaction: a new file is written once rather than once per statement, and an older one is brought up to
   // date whole or not at all. It locks the file only if a statement writes, so opening a current file waits on no one.
   db.transaction(() => {
@@ -130,6 +131,7 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["company_sources", "door_verdicts", "TEXT CHECK (door_verdicts IS NULL OR json_valid(door_verdicts))"],
   ["score_runs", "purpose", "TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose', 'titles'))"],
   ["derived_state", "student", "INTEGER CHECK (student IN (0, 1))"],
+  ["derived_state", "max_years", "INTEGER CHECK (max_years >= 0)"],
   ["linkedin_queue", "sending", "INTEGER NOT NULL DEFAULT 0 CHECK (sending IN (0, 1))"],
 ];
 
@@ -174,6 +176,27 @@ function allowTitleRuns(db: Database): void {
       // A table renamed by an earlier copy is stored as CREATE TABLE "score_runs".
       db.exec(sql.replace(/^CREATE TABLE\s+["`[]?score_runs["`\]]?/, "CREATE TABLE score_runs_titles").replace(narrow, "purpose IN ('score', 'translate', 'propose', 'titles')"));
       db.exec("INSERT INTO score_runs_titles SELECT * FROM score_runs; DROP TABLE score_runs; ALTER TABLE score_runs_titles RENAME TO score_runs");
+    })();
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON");
+  }
+}
+
+// A file from before the AI stated the years a posting asks for: its job_scores lacks the two years columns, and the
+// check that ties them together cannot be added in place, so the table is copied into schema.sql's, with foreign keys
+// off as SQLite's own steps for changing a table say. Every score keeps its numbers and has years_read 0. The new table
+// is made from schema.sql, never from the stored statement, so a table an earlier copy stored under a quoted name
+// (CREATE TABLE "score_runs") changes nothing here. Before the main transaction, as allowTitleRuns.
+function addScoreYears(db: Database): void {
+  const has = db.query<{ name: string }, []>("PRAGMA table_info(job_scores)").all().map((c) => c.name);
+  if (has.length === 0 || has.includes("years_read")) return;
+  const create = SCHEMA.match(/CREATE TABLE IF NOT EXISTS job_scores \([\s\S]*?\n\);/)![0].replace("IF NOT EXISTS job_scores", "job_scores_years");
+  const kept = has.join(", ");
+  db.exec("PRAGMA foreign_keys = OFF");
+  try {
+    db.transaction(() => {
+      db.exec(create);
+      db.exec(`INSERT INTO job_scores_years (${kept}) SELECT ${kept} FROM job_scores; DROP TABLE job_scores; ALTER TABLE job_scores_years RENAME TO job_scores`);
     })();
   } finally {
     db.exec("PRAGMA foreign_keys = ON");
@@ -589,10 +612,10 @@ const DERIVED_CODE = (() => {
 
 // The preferences the stored verdicts depend on, as a hash.
 export function prefsHash(prefs: Preferences): string {
-  const { roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin, graduatePrograms, tamheer } = prefs;
+  const { roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin, graduatePrograms, tamheer, maxYearsAsked } = prefs;
   const basis = {
     v: DERIVED_VERSION, code: DERIVED_CODE, roles, experience, excludeTitleTerms, locations, workModes, employmentTypes, salaryMin: salaryMin ?? null, graduatePrograms: graduatePrograms ?? null,
-    tamheer: tamheer ?? null, student: studentOf(prefs), titles: settingsHash(prefs),
+    tamheer: tamheer ?? null, student: studentOf(prefs), titles: settingsHash(prefs), maxYears: maxYearsAsked ?? null,
   };
   return createHash("sha256").update(JSON.stringify(basis)).digest("hex");
 }
@@ -744,8 +767,10 @@ export function syncVerdicts(store: Store, prefs: Preferences): boolean {
   evaluateJobs(store, prefs);
   mergeCopies(store);
   const student = studentOf(prefs);
-  db.query("INSERT INTO derived_state (id, prefs_hash, student) VALUES (1, ?, ?) ON CONFLICT DO UPDATE SET prefs_hash = excluded.prefs_hash, student = excluded.student")
-    .run(hash, student === null ? null : Number(student));
+  db.query(
+    `INSERT INTO derived_state (id, prefs_hash, student, max_years) VALUES (1, ?, ?, ?)
+     ON CONFLICT DO UPDATE SET prefs_hash = excluded.prefs_hash, student = excluded.student, max_years = excluded.max_years`,
+  ).run(hash, student === null ? null : Number(student), prefs.maxYearsAsked ?? null);
   return true;
 }
 
@@ -849,7 +874,8 @@ export interface InboxJob {
 
 // Where an Inbox job is listed. main: on target or maybe while unscored, and a Strong, Good or Moderate score (45 and
 // up). lower: a Weak score (30 to 44). set_aside: off target, a Poor score (under 30), a location or language FAIL,
-// hidden by a hard filter, covered by a rule the user has in use, or removed by the user. Nothing is deleted:
+// more years of experience asked than the user allows, hidden by a hard filter, covered by a rule the user has in use,
+// or removed by the user. Nothing is deleted:
 // set-aside jobs stay reachable, each with its reason, until the tidy in inboxGroups takes them out of view.
 export const INBOX_GROUPS = ["main", "lower", "set_aside"] as const;
 export type InboxGroup = (typeof INBOX_GROUPS)[number];
@@ -861,6 +887,8 @@ export type SetAside =
   | { kind: "off_target"; why: Why }
   // The AI's gate failed: the posting needs a move or a language the profile does not have. `note` quotes it.
   | { kind: "veto"; gates: ("location" | "language")[]; note: string | null }
+  // The AI read that the posting asks for `asked` years of experience, more than the user's `limit`.
+  | { kind: "years"; asked: number; limit: number }
   // The user removed it ("Not for me", or Remove in the Tracker). "Bring back" lists it as new again.
   | { kind: "removed" };
 
@@ -910,9 +938,12 @@ export type InboxDetail = InboxEntry & { description: string | null };
 export const FIT_GROUP: Record<Fit, InboxGroup> = { strong: "main", good: "main", moderate: "main", weak: "lower", poor: "set_aside" };
 
 // The group of one job, by the rule above. A hard filter wins over everything, then a rule of the user's, then a FAIL
-// from the AI's location or language gate, then the score's band, then the title's tier. The score is the AI's own.
-export function inboxGroup({ failed, score, tier, why, verdicts = null, rule = null }: {
-  failed: readonly FilterName[]; score: number | null; tier: Tier; why: Why; verdicts?: Verdicts | null; rule?: RuleHit | null;
+// from the AI's location or language gate, then the years asked, then the score's band, then the title's tier. The
+// score is the AI's own. `years` is the fewest years of experience the AI read the posting asks for, null when it does
+// not say or was not asked; `maxYears` is the user's limit, null for none. A posting that does not say is kept.
+export function inboxGroup({ failed, score, tier, why, verdicts = null, rule = null, years = null, maxYears = null }: {
+  failed: readonly FilterName[]; score: number | null; tier: Tier; why: Why; verdicts?: Verdicts | null; rule?: RuleHit | null; years?: number | null;
+  maxYears?: number | null;
 }): { group: InboxGroup; setAside: SetAside | null } {
   if (failed.length) return { group: "set_aside", setAside: { kind: "filter", filters: [...failed] } };
   if (rule) return { group: "set_aside", setAside: { kind: "rule", ...rule } };
@@ -920,6 +951,7 @@ export function inboxGroup({ failed, score, tier, why, verdicts = null, rule = n
   if (vetoed.length) return { group: "set_aside", setAside: { kind: "veto", gates: vetoed, note: verdicts!.languageNote } };
   // A posting for a current student, for a user who is not one, is set aside whatever the AI scored it.
   if (why.code === "student_only") return { group: "set_aside", setAside: { kind: "off_target", why } };
+  if (years !== null && maxYears !== null && years > maxYears) return { group: "set_aside", setAside: { kind: "years", asked: years, limit: maxYears } };
   if (score !== null) {
     const group = FIT_GROUP[fitOf(score)];
     return { group, setAside: group === "set_aside" ? { kind: "low_score", score } : null };
@@ -940,6 +972,7 @@ const entrySql = (description: "j.description" | "NULL", where: string, unfolded
     j.first_seen >= coalesce((SELECT max(r.started_at) FROM source_runs r WHERE r.source = j.source AND r.finished_at IS NOT NULL), '') AS fresh,
     EXISTS (SELECT 1 FROM job_seen v WHERE v.job_id = j.id) AS seen,
     x.score, x.ai_score AS aiScore, x.band, x.reasons, x.gaps, x.reasons_ar AS reasonsAr, x.gaps_ar AS gapsAr,
+    x.years_asked AS yearsAsked, (SELECT d.max_years FROM derived_state d) AS maxYears,
     sv.location AS locationVerdict, sv.language AS languageGate, sv.language_note AS languageNote, sv.deadline, j.closes_on AS closesOn,
     coalesce(rel.tier, 'maybe') AS tier, coalesce(rel.why_code, 'no_roles') AS whyCode, rel.why_term AS whyTerm,
     (SELECT json_group_array(f.name) FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'label') AS labels,
@@ -959,7 +992,7 @@ type InboxRow = Omit<InboxJob, "remote" | "fresh" | "seen" | "score" | "labels" 
   description: string | null; workMode: WorkMode | null; door: DoorKind | null; hasText: number; textLength: number; textSource: DescriptionSource | null; textAt: string | null;
   fetchState: Exclude<TextState, "ready" | "waiting" | "not_fetched" | "closed"> | null;
   remote: number | null; fresh: number; seen: number; score: number | null; aiScore: number | null; band: Band | null; reasons: string | null; gaps: string | null;
-  reasonsAr: string | null; gapsAr: string | null; tier: Tier; whyCode: WhyCode; whyTerm: string | null; labels: string; failed: string;
+  reasonsAr: string | null; gapsAr: string | null; yearsAsked: number | null; maxYears: number | null; tier: Tier; whyCode: WhyCode; whyTerm: string | null; labels: string; failed: string;
   salaryMin: number | null; salaryMax: number | null; salaryCurrency: string | null; salaryPeriod: Period | null;
   locationVerdict: Verdict | null; languageGate: Verdict | null; languageNote: string | null; deadline: string | null; closesOn: string | null;
   // Null once the job is tracked upstream.
@@ -971,7 +1004,7 @@ type Merged = { into: string; id: string; source: string; url: string; location:
 function inboxEntry(row: InboxRow, merged: readonly Merged[], rules: readonly Rule[]): InboxDetail {
   const {
     remote, fresh, seen, score, aiScore, band, reasons, gaps, reasonsAr, gapsAr, labels, failed, tier, whyCode, whyTerm, hasText, textLength: _length, textSource, textAt, fetchState,
-    locationVerdict, languageGate, languageNote, deadline, closesOn, status, statusAt: _at, ...rest
+    locationVerdict, languageGate, languageNote, deadline, closesOn, status, statusAt: _at, yearsAsked, maxYears, ...rest
   } = row;
   const { salaryMin, salaryMax, salaryCurrency, salaryPeriod, ...job } = rest;
   const why: Why = { code: whyCode, term: whyTerm };
@@ -980,7 +1013,7 @@ function inboxEntry(row: InboxRow, merged: readonly Merged[], rules: readonly Ru
   const { group, setAside }: ReturnType<typeof inboxGroup> =
     status === "skipped"
       ? { group: "set_aside", setAside: { kind: "removed" } }
-      : inboxGroup({ failed: JSON.parse(failed) as FilterName[], score: aiScore, tier, why, verdicts, rule: setAsideBy(rules, row) });
+      : inboxGroup({ failed: JSON.parse(failed) as FilterName[], score: aiScore, tier, why, verdicts, rule: setAsideBy(rules, row), years: yearsAsked, maxYears });
   // A job kept in the Tracker has its posting fetched whatever its group (textQueue).
   const kept = status === "saved" || status === null;
   const closes = closingOf(closesOn, deadline);
@@ -1181,7 +1214,9 @@ export function grouper(store: Store, today = new Date()): Grouper {
     }
     return new Map(
       jobs.flatMap((job, i) =>
-        folded.has(job.id) ? [] : [[job.id, inboxGroup({ failed: failed[i]!, ...gates[i]!, score: job.aiScore, verdicts: job.verdicts, rule: setAsideBy(rules, job) }).group] as const],
+        folded.has(job.id) ? [] : [[job.id, inboxGroup({
+          failed: failed[i]!, ...gates[i]!, score: job.aiScore, verdicts: job.verdicts, rule: setAsideBy(rules, job), years: job.yearsAsked, maxYears: prefs.maxYearsAsked ?? null,
+        }).group] as const],
       ),
     );
   };
@@ -1615,9 +1650,14 @@ export interface NewScore {
   lang: Lang;
   guard: string;
   verdicts?: Verdicts;
+  // The fewest years of experience the AI read the posting asks for. Absent when it was not asked (/rank's scores).
+  years?: YearsAsked;
 }
-// score is the AI's own, the same number as aiScore: a rule sets a job aside and changes no score.
-export type JobScore = Omit<NewScore, "summary" | "verdicts" | "ar"> & { score: number; band: Band; runId: number; scoredAt: string; verdicts: Verdicts | null };
+// score is the AI's own, the same number as aiScore: a rule sets a job aside and changes no score. `years` is null for a
+// score from before the AI was asked.
+export type JobScore = Omit<NewScore, "summary" | "verdicts" | "ar" | "years"> & {
+  score: number; band: Band; runId: number; scoredAt: string; verdicts: Verdicts | null; years: YearsAsked | null;
+};
 
 // Writes scores, each job's summary and verdicts, all or none, and ends each job's failed tries. Never touches a title.
 export function saveScores(store: Store, runId: number, scores: readonly NewScore[]): void {
@@ -1627,14 +1667,14 @@ export function saveScores(store: Store, runId: number, scores: readonly NewScor
     for (const s of scores) {
       if (!getJob(store, s.jobId)) throw new Error(`no job ${s.jobId}`);
       db.query(
-        `INSERT INTO job_scores (job_id, run_id, ai_score, score, reasons, gaps, reasons_ar, gaps_ar, guard, summary_lang, scored_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO job_scores (job_id, run_id, ai_score, score, reasons, gaps, reasons_ar, gaps_ar, guard, summary_lang, scored_at, years_asked, years_read)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (job_id) DO UPDATE SET run_id = excluded.run_id, ai_score = excluded.ai_score, score = excluded.score,
            reasons = excluded.reasons, gaps = excluded.gaps, reasons_ar = excluded.reasons_ar, gaps_ar = excluded.gaps_ar, guard = excluded.guard,
-           summary_lang = excluded.summary_lang, scored_at = excluded.scored_at`,
+           summary_lang = excluded.summary_lang, scored_at = excluded.scored_at, years_asked = excluded.years_asked, years_read = excluded.years_read`,
       ).run(
         s.jobId, runId, s.aiScore, s.aiScore, JSON.stringify(s.reasons), JSON.stringify(s.gaps), s.ar ? JSON.stringify(s.ar.reasons) : null,
-        s.ar ? JSON.stringify(s.ar.gaps) : null, s.guard, s.lang, at,
+        s.ar ? JSON.stringify(s.ar.gaps) : null, s.guard, s.lang, at, typeof s.years === "number" ? s.years : null, Number(s.years !== undefined),
       );
       db.query("UPDATE jobs SET summary = coalesce(?, summary) WHERE id = ?").run(s.summary, s.jobId);
       db.query("DELETE FROM score_attempts WHERE job_id = ?").run(s.jobId);
@@ -1650,21 +1690,23 @@ export function saveScores(store: Store, runId: number, scores: readonly NewScor
 }
 
 export function getScore({ db }: Store, id: string): JobScore | null {
-  type Row = Omit<JobScore, "reasons" | "gaps" | "verdicts"> & { reasons: string; gaps: string } & {
-    location: Verdict | null; language: Verdict | null; languageNote: string | null; deadline: string | null;
+  type Row = Omit<JobScore, "reasons" | "gaps" | "verdicts" | "years"> & { reasons: string; gaps: string } & {
+    location: Verdict | null; language: Verdict | null; languageNote: string | null; deadline: string | null; yearsAsked: number | null; yearsRead: number;
   };
   const row = db
     .query<Row, [string]>(
       `SELECT x.job_id AS jobId, x.run_id AS runId, x.ai_score AS aiScore, x.score, x.band, x.reasons, x.gaps, x.guard,
-         x.summary_lang AS lang, x.scored_at AS scoredAt, v.location, v.language, v.language_note AS languageNote, v.deadline
+         x.summary_lang AS lang, x.scored_at AS scoredAt, x.years_asked AS yearsAsked, x.years_read AS yearsRead, v.location, v.language,
+         v.language_note AS languageNote, v.deadline
        FROM job_scores x LEFT JOIN score_verdicts v ON v.job_id = x.job_id WHERE x.job_id = ?`,
     )
     .get(id);
   if (!row) return null;
-  const { location, language, languageNote, deadline, ...score } = row;
+  const { location, language, languageNote, deadline, yearsAsked, yearsRead, ...score } = row;
   return {
     ...score, reasons: JSON.parse(row.reasons) as string[], gaps: JSON.parse(row.gaps) as string[],
     verdicts: location && language ? { location, language, languageNote, deadline } : null,
+    years: yearsRead ? (yearsAsked ?? "not_stated") : null,
   };
 }
 
@@ -1746,14 +1788,30 @@ export function clearAttempts({ db }: Store, ids: readonly string[]): void {
   for (const id of ids) del.run(id);
 }
 
-// Whether a job the user asked for by id can be scored, whatever its tier, text or tries: one that takes part in
-// scoring (see scoringQueue), or one the user kept, which is scored whatever the filters say of it. Kept is saved,
-// or in the Tracker (a tracked job has no status row). A job with a score, or merged into another, cannot.
+// Whether a job the user asked for by id can be scored, whatever its tier, text, tries or score: one that takes part
+// in scoring (see scoringQueue), or one the user kept, which is scored whatever the filters say of it. Kept is saved,
+// or in the Tracker (a tracked job has no status row). A scored job is scored again ("Score again"). A job merged into
+// another cannot.
 export function canScore({ db }: Store, id: string): boolean {
-  const kept = `(s.status IS NULL OR s.status = 'saved')
-    AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id)
-    AND NOT EXISTS (SELECT 1 FROM job_scores x WHERE x.job_id = j.id)`;
-  return db.query(`SELECT 1 FROM jobs j LEFT JOIN job_status s ON s.job_id = j.id WHERE j.id = ? AND ((${TAKES_PART}) OR (${kept}))`).get(id) !== null;
+  const open = `s.status = 'new'
+    AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed')`;
+  const kept = "(s.status IS NULL OR s.status = 'saved')";
+  return db.query(
+    `SELECT 1 FROM jobs j LEFT JOIN job_status s ON s.job_id = j.id
+     WHERE j.id = ? AND ((${open}) OR (${kept}))
+       AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id)`,
+  ).get(id) !== null;
+}
+
+// The new jobs scored before the AI was asked the years a posting asks for: what `bun run score --again` scores again.
+export function scoredWithoutYears({ db }: Store): string[] {
+  return db
+    .query<{ id: string }, []>(
+      `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id JOIN job_scores x ON x.job_id = j.id
+       WHERE s.status = 'new' AND x.years_read = 0 AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id) ORDER BY j.id`,
+    )
+    .all()
+    .map((r) => r.id);
 }
 
 // Every job with a stored score that is still new: the ones /rank in the terminal may have scored again.

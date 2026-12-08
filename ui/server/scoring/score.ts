@@ -11,7 +11,7 @@ import {
   startScoreRun, unscoredJobs, waitingForText, type Job, type Store,
 } from "../db/index.ts";
 
-import { PER_CHECK } from "../choices.ts";
+import { MAX_YEARS, PER_CHECK } from "../choices.ts";
 import { requiresEnrolment } from "../relevance.ts";
 import { neutral } from "./neutral.ts";
 import type { ScoringChoice } from "./runtimes.ts";
@@ -81,6 +81,8 @@ export function studentHold(it: Scored, student: boolean | null): Scored {
 export const VERDICTS = ["PASS", "FAIL", "FLAG"] as const;
 export type Verdict = (typeof VERDICTS)[number];
 export type Verdicts = { location: Verdict; language: Verdict; languageNote: string | null; deadline: string | null };
+// The fewest years of work experience a posting asks for, as the AI read it, or "not_stated" when it does not say.
+export type YearsAsked = number | "not_stated";
 
 export const BATCH_SIZE = 8;
 // A job is tried this many times before it has failed for good.
@@ -148,7 +150,7 @@ export const ANSWER_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["key", "status", "scores", "location_verdict", "language_gate", "language_note", "deadline", "strengths", "gaps", "summary"],
+        required: ["key", "status", "scores", "location_verdict", "language_gate", "language_note", "deadline", "min_years", "strengths", "gaps", "summary"],
         properties: {
           key: { type: "string" },
           status: { type: "string", enum: STATUSES },
@@ -162,6 +164,7 @@ export const ANSWER_SCHEMA = {
           language_gate: VERDICT,
           language_note: { type: ["string", "null"] },
           deadline: { type: ["string", "null"] },
+          min_years: { type: ["integer", "null"], minimum: 0, maximum: MAX_YEARS },
           strengths: PHRASES,
           gaps: PHRASES,
           summary: { type: "string" },
@@ -173,9 +176,13 @@ export const ANSWER_SCHEMA = {
 
 // One job's result: a score, or the AI's word that the text is no posting. An item that breaks the contract is
 // `invalid`, with what was wrong. `strengths` and `gaps` are English; `ar` holds them in Arabic, or is null when the AI
-// gave an Arabic version that is not Arabic (the page then shows the English).
+// gave an Arabic version that is not Arabic (the page then shows the English). `years` is absent when the answer gave no
+// usable years: the score stands without them.
 export type Item =
-  | { status: "scored"; scores: Dimensions; verdicts: Verdicts; strengths: string[]; gaps: string[]; ar: { strengths: string[]; gaps: string[] } | null; summary: string }
+  | {
+    status: "scored"; scores: Dimensions; verdicts: Verdicts; strengths: string[]; gaps: string[]; ar: { strengths: string[]; gaps: string[] } | null; summary: string;
+    years?: YearsAsked;
+  }
   | { status: "not_a_posting"; summary: string }
   | { status: "invalid"; error: string };
 
@@ -221,6 +228,11 @@ function verdict(v: unknown, at: string): Verdict {
   return v as Verdict;
 }
 
+// `min_years` as stored: a whole number of years, or null for a posting that does not say. Anything else is no answer,
+// as a deadline that is not a date is none: the job keeps its score.
+const yearsOf = (v: unknown): YearsAsked | undefined =>
+  v === null ? "not_stated" : Number.isInteger(v) && (v as number) >= 0 && (v as number) <= MAX_YEARS ? (v as number) : undefined;
+
 function item(v: Obj, lang: Lang): Item {
   if (!isText(v.summary) || v.summary.length > MAX_SUMMARY) throw new Invalid(`summary must be a non-empty string under ${MAX_SUMMARY} characters`);
   if (lang === "ar" && !ARABIC.test(v.summary)) throw new Invalid("summary is not in Arabic");
@@ -230,9 +242,11 @@ function item(v: Obj, lang: Lang): Item {
   const language = verdict(v.language_gate, "language_gate");
   const strengths = phrases(v.strengths, "strengths", 1);
   const gaps = phrases(v.gaps, "gaps", 0);
+  const years = yearsOf(v.min_years);
   return {
     status: "scored", scores: dimensions(v.scores), strengths: strengths.en, gaps: gaps.en, summary,
     ar: strengths.ar && gaps.ar ? { strengths: strengths.ar, gaps: gaps.ar } : null,
+    ...(years !== undefined && { years }),
     verdicts: {
       location: verdict(v.location_verdict, "location_verdict"), language,
       languageNote: language !== "PASS" && isText(v.language_note) ? clean(v.language_note.trim().slice(0, 300), ARABIC.test(v.language_note) ? "ar" : "en", "language_note") : null,
@@ -278,8 +292,8 @@ export interface ScoreOptions {
   lang: Lang;
   // The system prompt (rubric.ts).
   rubric: string;
-  // Only these jobs, in this order, whatever their tier; tries that failed for good count again. The whole queue when
-  // absent.
+  // Only these jobs, in this order, whatever their tier; tries that failed for good count again, and a job with a score
+  // is scored again, its new score replacing the old. The whole queue when absent.
   ids?: readonly string[];
   // Jobs the user asked for while this run goes; they go first in the next batch, as `ids` do.
   asked?: () => readonly string[];
@@ -307,6 +321,18 @@ export type ScoreReport =
   | ({ outcome: "done" } & Tally)
   | ({ outcome: "cancelled" } & Tally)
   | ({ outcome: "stopped"; problem: ScoringProblem; error: string } & Tally);
+
+// A gated posting's text as it is sent: one kind of line end, at most MAX_TEXT characters.
+export const sentText = (gated: string) => gated.replace(/\r\n/g, "\n").slice(0, MAX_TEXT);
+
+// The message of one scoring call: the summaries' language, whether the candidate is a current student, and the jobs.
+export function batchInput(lang: Lang, student: boolean | null, jobs: readonly { key: string; job: Pick<Job, "title" | "company" | "location">; text: string }[]): string {
+  return JSON.stringify({
+    lang,
+    candidate: { student: student === true ? "yes" : student === false ? "no" : "unknown" },
+    jobs: jobs.map(({ job, key, text }) => ({ key, title: job.title, company: job.company, location: job.location, text })),
+  });
+}
 
 const hasText = (job: Job) => (job.description?.trim().length ?? 0) >= MIN_POSTING_CHARS;
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -356,8 +382,9 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
     tally.fromRank = taken.length;
     for (const id of taken) emit(id, "scored");
   }
-  // Jobs asked for by id, first in every batch until each is done.
+  // Jobs asked for by id, first in every batch until this run has scored each. One already scored is scored again.
   const asked: string[] = [];
+  const done = new Set<string>();
   const ask = (ids: readonly string[]) => {
     const fresh = ids.filter((id) => !asked.includes(id));
     clearAttempts(store, fresh);
@@ -368,7 +395,7 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
   const nextBatch = (): Job[] => {
     ask(opts.asked?.() ?? []);
     const failed = new Set(scoreAttempts(store).filter((a) => a.failed).map((a) => a.jobId));
-    const askedJobs = asked.filter((id) => canScore(store, id) && !failed.has(id)).map((id) => getJob(store, id)!);
+    const askedJobs = asked.filter((id) => !done.has(id) && canScore(store, id) && !failed.has(id)).map((id) => getJob(store, id)!);
     for (const job of askedJobs.filter((j) => !hasText(j))) {
       asked.splice(asked.indexOf(job.id), 1);
       tally.waitingText.push(job.id);
@@ -400,7 +427,7 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
       batch.forEach((job, i) => {
         const out = join(workDir, `${i + 1}.txt`);
         const gated = opts.gate(job.description!, out);
-        if (gated) sent.push({ job, key: String(i + 1), guard: gated.verdict, text: readFileSync(out, "utf8").replace(/\r\n/g, "\n").slice(0, MAX_TEXT) });
+        if (gated) sent.push({ job, key: String(i + 1), guard: gated.verdict, text: sentText(readFileSync(out, "utf8")) });
         else fail(job.id, "no_posting", "posting_guard found no posting text", true);
       });
     } catch (err) {
@@ -411,11 +438,7 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
     }
     if (sent.length === 0) continue;
 
-    const input = JSON.stringify({
-      lang: opts.lang,
-      candidate: { student: opts.student === true ? "yes" : opts.student === false ? "no" : "unknown" },
-      jobs: sent.map(({ job, key, text }) => ({ key, title: job.title, company: job.company, location: job.location, text })),
-    });
+    const input = batchInput(opts.lang, opts.student ?? null, sent);
     const runId = startScoreRun(store, { runtime, model, effort, lang: opts.lang, jobs: sent.length });
     const started = performance.now();
     let usage: Usage | null = null;
@@ -436,8 +459,9 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
           saveScores(store, runId, [{
             jobId: job.id, aiScore: overall(held.scores), reasons: held.strengths, gaps: held.gaps, ar: held.ar && { reasons: held.ar.strengths, gaps: held.ar.gaps },
             summary: held.summary, lang: opts.lang, guard,
-            verdicts: held.verdicts,
+            verdicts: held.verdicts, years: held.years,
           }]);
+          done.add(job.id);
           emit(job.id, "scored");
           const v = held.verdicts;
           shared.push({

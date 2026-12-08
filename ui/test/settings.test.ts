@@ -32,7 +32,7 @@ test("settings read the scoring choice, schedule, browser and filters, with noth
   expect(body.scoring).toBeNull();
   expect(body.schedule).toEqual({ cadence: "weekdays", time: "18:00", notify: true } as SettingsView["schedule"]);
   expect(body.browser).toBe("headless");
-  expect(body.filters).toEqual({ salaryMin: null, places: [], remote: true, workModes: [], employmentTypes: [], excludeTitleTerms: [], roles: [], experience: [], graduatePrograms: null, tamheer: null });
+  expect(body.filters).toEqual({ salaryMin: null, places: [], remote: true, workModes: [], employmentTypes: [], excludeTitleTerms: [], roles: [], experience: [], graduatePrograms: null, tamheer: null, maxYearsAsked: null });
   expect(body.installed).toEqual({ claude: true, opencode: true });
 });
 
@@ -48,7 +48,7 @@ test("a change is merged into preferences.json, keeping what Settings does not s
   const { status, body } = await call<SettingsView>("/settings", "PUT", change);
   expect(status).toBe(200);
   expect(body.scoring).toEqual(change.scoring as SettingsView["scoring"]);
-  expect(body.filters).toEqual({ salaryMin: 15000, places: ["Riyadh", "Jeddah"], remote: true, workModes: [], employmentTypes: ["full_time"], excludeTitleTerms: ["intern"], roles: [], experience: [], graduatePrograms: null, tamheer: null });
+  expect(body.filters).toEqual({ salaryMin: 15000, places: ["Riyadh", "Jeddah"], remote: true, workModes: [], employmentTypes: ["full_time"], excludeTitleTerms: ["intern"], roles: [], experience: [], graduatePrograms: null, tamheer: null, maxYearsAsked: null });
   const file = raw();
   expect(file.beginner).toBe(true);
   expect(file.linkedin).toEqual({ enabled: true });
@@ -67,7 +67,7 @@ test("a change is merged into preferences.json, keeping what Settings does not s
 test("a change that is not a setting, or would not parse, is refused and nothing is written", async () => {
   const { ws, call } = setup();
   const before = readFileSync(ws.prefs, "utf8");
-  for (const bad of [{}, { nationality: "x" }, { browser: "kiosk" }, { scoring: { runtime: "gpt", model: "x" } }, { filters: { salaryMin: -5 } }, { filters: { employmentTypes: ["gig"] } }, { schedule: { cadence: "hourly", time: "18:00", notify: true } }]) {
+  for (const bad of [{}, { nationality: "x" }, { browser: "kiosk" }, { scoring: { runtime: "gpt", model: "x" } }, { filters: { salaryMin: -5 } }, { filters: { maxYearsAsked: 2.5 } }, { filters: { maxYearsAsked: 61 } }, { filters: { employmentTypes: ["gig"] } }, { schedule: { cadence: "hourly", time: "18:00", notify: true } }]) {
     expect((await call("/settings", "PUT", bad)).status).toBe(400);
   }
   expect(readFileSync(ws.prefs, "utf8")).toBe(before);

@@ -1047,9 +1047,9 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.body(null, 204);
   });
 
-  // Body, optional: { lang: "en" | "ar", ids: ["<job id>", …] }. With ids, scores those jobs, whatever their tier, and
-  // tries again any that failed; during a run they go first in its next batch. Without ids, scores the whole queue, or
-  // joins the run going. `lang` is the language summaries are written in.
+  // Body, optional: { lang: "en" | "ar", ids: ["<job id>", …] }. With ids, scores those jobs, whatever their tier, tries
+  // again any that failed, and scores again any that has a score ("Score again"); during a run they go first in its next
+  // batch. Without ids, scores the whole queue, or joins the run going. `lang` is the language summaries are written in.
   app.post("/score", async (c) => {
     const sent = await body(c);
     const raw = typeof sent === "object" && sent !== null ? (sent as Record<string, unknown>).ids : undefined;

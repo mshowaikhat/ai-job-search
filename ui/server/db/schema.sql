@@ -89,7 +89,10 @@ CREATE TABLE IF NOT EXISTS derived_state (
   prefs_hash TEXT NOT NULL,
   -- The user's answer to "are you a current student" in those preferences: 1 yes, 0 no, NULL not said. A posting text
   -- fetched later is judged by it (saveText).
-  student INTEGER CHECK (student IN (0, 1))
+  student INTEGER CHECK (student IN (0, 1)),
+  -- The most years of experience a posting may ask for in those preferences, or NULL for no limit. A score that
+  -- arrives later is grouped by it (inboxEntry).
+  max_years INTEGER CHECK (max_years >= 0)
 );
 
 -- The last attempt to fetch a job's posting text, for a job whose source listed none. A job with no row and no text
@@ -316,7 +319,10 @@ CREATE TABLE IF NOT EXISTS score_runs (
 -- A job's latest AI score. score holds the same number as ai_score (band is generated from it). The summary is
 -- jobs.summary, written in summary_lang. reasons and gaps are JSON lists of plain text. reasons_ar and gaps_ar hold them
 -- in Arabic when the scorer gave both languages, and reasons and gaps are then English; when they are null, reasons and
--- gaps are in summary_lang (a score from before both were asked for) or English (/rank's).
+-- gaps are in summary_lang (a score from before both were asked for) or English (/rank's). years_read is 1 once the AI
+-- was asked the fewest years of experience the posting asks for: years_asked is then that number, or NULL when the
+-- posting does not say. A score from before that, or taken from /rank, has years_read 0. A file from before these two
+-- columns is rebuilt by db/index.ts (addScoreYears), since the check that ties them cannot be added in place.
 CREATE TABLE IF NOT EXISTS job_scores (
   job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
   run_id INTEGER NOT NULL REFERENCES score_runs(id),
@@ -329,7 +335,10 @@ CREATE TABLE IF NOT EXISTS job_scores (
   gaps_ar TEXT CHECK (json_valid(gaps_ar)),
   guard TEXT NOT NULL,
   summary_lang TEXT NOT NULL CHECK (summary_lang IN ('en', 'ar')),
-  scored_at TEXT NOT NULL
+  scored_at TEXT NOT NULL,
+  years_asked INTEGER CHECK (years_asked BETWEEN 0 AND 60),
+  years_read INTEGER NOT NULL DEFAULT 0 CHECK (years_read IN (0, 1)),
+  CHECK (years_read = 1 OR years_asked IS NULL)
 );
 
 -- A job's scoring tries that gave no score (ui/server/scoring/score.ts). attempts counts them; at the limit, or on a

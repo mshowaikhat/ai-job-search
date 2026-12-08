@@ -3,7 +3,7 @@
 // result is checked by the same parser every reader uses before anything is written.
 import { readFileSync, writeFileSync } from "node:fs";
 import {
-  BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, isDay, parsePreferences, scoringChoice, WORK_MODES, type BrowserWindow,
+  BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, isDay, isYears, MAX_YEARS, parsePreferences, scoringChoice, WORK_MODES, type BrowserWindow,
   type EmploymentType, type ExperienceLevel, type Preferences, type WorkMode,
   type Schedule,
 } from "./prefs.ts";
@@ -26,6 +26,8 @@ export type Filters = {
   // Each kind of programme: true keeps it, false sets it aside, null until the user answers.
   graduatePrograms: boolean | null;
   tamheer: boolean | null;
+  // The most years of experience a posting may ask for, or null for no limit.
+  maxYearsAsked: number | null;
 };
 
 export type SettingsView = {
@@ -66,6 +68,7 @@ export function settingsView(prefs: Preferences, installed: Record<Runtime, bool
       experience: prefs.experience,
       graduatePrograms: prefs.graduatePrograms ?? null,
       tamheer: prefs.tamheer ?? null,
+      maxYearsAsked: prefs.maxYearsAsked ?? null,
     },
   };
 }
@@ -75,7 +78,7 @@ const isObject = (v: unknown): v is Obj => typeof v === "object" && v !== null &
 
 export class BadChange extends Error {}
 
-const FILTER_KEYS = ["salaryMin", "places", "remote", "workModes", "employmentTypes", "excludeTitleTerms", "roles", "experience", "graduatePrograms", "tamheer"];
+const FILTER_KEYS = ["salaryMin", "places", "remote", "workModes", "employmentTypes", "excludeTitleTerms", "roles", "experience", "graduatePrograms", "tamheer", "maxYearsAsked"];
 
 // A change from a request body, every field checked; unknown fields are refused.
 export function parseChange(sent: unknown): SettingsChange {
@@ -128,6 +131,10 @@ export function parseChange(sent: unknown): SettingsChange {
     if ("salaryMin" in f) {
       if (f.salaryMin !== null && (typeof f.salaryMin !== "number" || !Number.isFinite(f.salaryMin) || f.salaryMin <= 0)) throw new BadChange("filters.salaryMin must be a positive number or null");
       filters.salaryMin = f.salaryMin === null ? null : Math.round(f.salaryMin as number);
+    }
+    if ("maxYearsAsked" in f) {
+      if (f.maxYearsAsked !== null && !isYears(f.maxYearsAsked)) throw new BadChange(`filters.maxYearsAsked must be a whole number of years from 0 to ${MAX_YEARS}, or null`);
+      filters.maxYearsAsked = f.maxYearsAsked;
     }
     if ("places" in f) filters.places = words(f.places, "places");
     if ("excludeTitleTerms" in f) filters.excludeTitleTerms = words(f.excludeTitleTerms, "excludeTitleTerms");
@@ -201,7 +208,7 @@ export function applyChange(path: string, change: SettingsChange): Preferences {
     if (f.experience !== undefined) raw.experience = f.experience;
     if (f.roles !== undefined) raw.roles = f.roles;
     if (f.excludeTitleTerms !== undefined) raw.excludeTitleTerms = f.excludeTitleTerms;
-    for (const key of ["graduatePrograms", "tamheer"] as const) {
+    for (const key of ["graduatePrograms", "tamheer", "maxYearsAsked"] as const) {
       if (f[key] === null) delete raw[key];
       else if (f[key] !== undefined) raw[key] = f[key];
     }
