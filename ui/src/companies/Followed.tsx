@@ -528,9 +528,8 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
       setBusy(false);
     }
   };
-  const page = pageIn(typed);
   const hint = offer && !aiChosen && !link;
-  const pageHint = offer && aiChosen && askingPage && !page;
+  const pageHint = aiChosen && askingPage && !pageIn(typed);
   const describedBy = [failure ? "co-add-error" : "", hint ? "co-add-hint" : "", pageHint ? "co-page-hint" : ""].filter(Boolean).join(" ") || undefined;
   const givePage = (words: string) => {
     setText(`${words} `);
@@ -580,6 +579,11 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
               {t(`companies.add.failed.${failure}`)}
             </p>
           )}
+          {pageHint && (
+            <p id="co-page-hint" className="co-cover" data-hint="give-page">
+              {t("companies.add.pageHint")}
+            </p>
+          )}
         </form>
       </header>
       <div className="co-body" data-rail={grouped && groups.length > 1 ? "" : undefined}>
@@ -596,15 +600,8 @@ export function FollowedList({ companies, refresh, tasks, suggestions, dismissed
                 <div className="co-offer">
                   {rows.length === 0 && <p className="co-none">{t("companies.add.notListed")}</p>}
                   <Button variant="primary" size="sm" icon="plus" busy={busy} busyLabel={t("companies.add.busy")} onClick={() => void follow()} data-action="follow">
-                    {page
-                      ? t("companies.add.fromPage", { q: page.words, host: new URL(page.url).hostname.replace(/^www\./, "") })
-                      : t("companies.add.follow", { q: link ? query.replace(/^https?:\/\/(?:www\.)?/i, "") : typed })}
+                    {t("companies.add.follow", { q: link ? query.replace(/^https?:\/\/(?:www\.)?/i, "") : typed })}
                   </Button>
-                  {pageHint && (
-                    <p id="co-page-hint" className="co-cover" data-hint="give-page">
-                      {t("companies.add.pageHint")}
-                    </p>
-                  )}
                   {hint && (
                     <p id="co-add-hint" className="co-cover" data-hint="needs-ai">
                       {t("companies.add.needsAi")}{" "}

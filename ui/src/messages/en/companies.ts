@@ -12,7 +12,6 @@ export const companies = {
   "companies.add.action": "Follow",
   "companies.add.clear": "Clear",
   "companies.add.follow": "Follow “{q}”",
-  "companies.add.fromPage": "Find “{q}” on {host}",
   "companies.add.notListed": "Not in your list",
   "companies.rail.label": "Jump to a letter",
   "companies.rail.item": "Companies starting with {l}",

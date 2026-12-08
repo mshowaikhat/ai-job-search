@@ -14,7 +14,6 @@ export const companies: Record<keyof typeof en, string> = {
   "companies.add.action": "تابع",
   "companies.add.clear": "امسح",
   "companies.add.follow": "تابع «{q}»",
-  "companies.add.fromPage": "ابحث عن «{q}» في {host}",
   "companies.add.notListed": "ليست في قائمتك",
   "companies.rail.label": "انتقل إلى حرف",
   "companies.rail.item": "الشركات التي تبدأ بحرف {l}",
