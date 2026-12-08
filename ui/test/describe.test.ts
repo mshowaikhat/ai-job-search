@@ -147,7 +147,7 @@ describe("a page the person gives", () => {
     const out = await describeCompanies("insurance companies", LIST, tools(w.web, ask));
     expect(out).toMatchObject({ kind: "found", companies: [{ name: "Dune Health Insurance", source: { url: LIST } }], spent: { searches: 0, fetches: 1, calls: 1 } });
     expect(w.searched).toEqual([]);
-    expect(inputs).toEqual([{ description: "insurance companies", country: "Saudi Arabia", pages: [{ page: 1, url: LIST, title: "Members", untrusted_text: expect.stringContaining("Dune Health Insurance") }] }]);
+    expect(inputs).toEqual([{ description: "insurance companies", country: "Saudi Arabia", reason_language: "English", pages: [{ page: 1, url: LIST, title: "Members", untrusted_text: expect.stringContaining("Dune Health Insurance") }] }]);
   });
 
   test("a page that cannot be read is said as that, and the AI is not asked", async () => {

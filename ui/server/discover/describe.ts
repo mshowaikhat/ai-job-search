@@ -8,7 +8,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { answerObject, Stop, type Usage } from "../scoring/score.ts";
-import { containsPhrase, nameKey } from "../text.ts";
+import { containsPhrase, isArabic, nameKey } from "../text.ts";
 import type { SearchOut } from "./careers_check.ts";
 
 // A page as the script read it: where it landed, its title and its visible text. `fetches` counts the requests the
@@ -46,7 +46,7 @@ export type Described =
 
 export const MAX_SEARCHES = 2;
 export const MAX_FETCHES = 4;
-export const MAX_FITS = 12;
+export const MAX_FITS = 20;
 // How much page text the AI reads in all, shared out between the pages read.
 const TEXT_SHOWN = 40_000;
 
@@ -67,7 +67,7 @@ export const PAGES_SCHEMA = {
   properties: {
     companies: {
       type: "array",
-      maxItems: 20,
+      maxItems: MAX_FITS,
       items: {
         type: "object",
         additionalProperties: false,
@@ -195,7 +195,7 @@ export async function describeCompanies(query: string, page: string | null, { we
   }
   const share = Math.floor(TEXT_SHOWN / pages.length);
   const shown = pages.map((p) => ({ ...p, text: p.text.slice(0, share) }));
-  const input = { description: query, country, pages: shown.map((p, i) => ({ page: i + 1, url: p.final, title: p.title, untrusted_text: p.text })) };
+  const input = { description: query, country, reason_language: isArabic(query) ? "Arabic" : "English", pages: shown.map((p, i) => ({ page: i + 1, url: p.final, title: p.title, untrusted_text: p.text })) };
   const companies = fitsOf(await call(PAGES_PROMPT, input, PAGES_SCHEMA), shown, followed);
   return companies.length ? { kind: "found", companies, spent: done() } : { kind: "none", spent: done() };
 }

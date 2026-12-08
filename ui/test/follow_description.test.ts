@@ -88,7 +88,7 @@ test("a description comes back as companies to pick from, each with the page tha
   expect(file()).toEqual([FIXTURE_COMPANY]);
   expect(ai.calls.map((c) => JSON.parse(c.input))).toEqual([
     { text: "fintech saudi companies", country: "Saudi Arabia" },
-    { description: "fintech saudi companies", country: "Saudi Arabia", pages: [{ page: 1, url: MEMBERS, title: "Members", untrusted_text: expect.stringContaining("Lendex Finance") }] },
+    { description: "fintech saudi companies", country: "Saudi Arabia", reason_language: "English", pages: [{ page: 1, url: MEMBERS, title: "Members", untrusted_text: expect.stringContaining("Lendex Finance") }] },
   ]);
   expect(runs()).toEqual([{ purpose: "describe", outcome: "ok" }, { purpose: "describe", outcome: "ok" }]);
 });
