@@ -812,8 +812,9 @@ function prefsShots(normal: FixtureOptions): Partial<Record<ShotKind, FixtureOpt
 export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
   const hung = new Set<() => void>();
   // The normal user's checks all worked, so the bar says "Last looked 2 hours ago"; "lastFailed" is the one whose last check
-  // had a company that failed (Riyadh Digital Payments), so the bar says it failed.
-  const failing = SCENARIO_FIXTURES.normal;
+  // read one company, Riyadh Digital Payments, and failed, so the bar says it failed (one company failing among others that
+  // were read leaves the bar calm).
+  const failing: FixtureOptions = { ...SCENARIO_FIXTURES.normal, history: { "Riyadh Digital Payments": [7, "error", "error"] } };
   const normal: FixtureOptions = { ...failing, history: { ...NORMAL_HISTORY.history, "Riyadh Digital Payments": [7, 3] } };
   const options: FixtureOptions =
     prefsShots(normal)[kind]
@@ -822,7 +823,7 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     : kind === "normal" || kind === "looking" ? normal
     : kind === "updateNotice" ? { ...normal, notice: true }
     : kind === "lastFailed" ? failing
-    : kind === "lastFailedKinds" ? { ...failing, found: { ...normal.found, "Sample Health": { kind: "none" } }, history: { ...normal.history, "Example Co": [4, { error: "HTTP 503" }], "Sample Health": [5, { error: "no job list found for Sample Health after 3 pages; run /add-ats for Sample Health" }], "Sample Retail Group": [3, { error: slowError(COMPANY_CAP_MS) }] } }
+    : kind === "lastFailedKinds" ? { ...failing, found: { ...normal.found, "Sample Health": { kind: "none" } }, history: { "Example Co": [4, { error: "HTTP 503" }], "Sample Health": [5, { error: "no job list found for Sample Health after 3 pages; run /add-ats for Sample Health" }], "Sample Retail Group": [3, { error: slowError(COMPANY_CAP_MS) }] } }
     : kind === "firstRun" ? { followed: NORMAL, scoring: CHOICE }
     : kind === "done" ? { ranHoursAgo: 2, followed: NORMAL, ...NORMAL_HISTORY, scoring: CHOICE }
     : kind === "noSources" ? SCENARIO_FIXTURES.empty
