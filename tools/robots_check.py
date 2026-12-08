@@ -48,8 +48,27 @@ Rules implemented (RFC 9309), deliberately on the cautious side:
   * the 12 s deadline is set before the local DNS lookup, so the lookup uses
     up the budget, but it has no timeout of its own
 
-Usage:  python3 tools/robots_check.py <url>
+The default reading above is for the skills that retry past a firewall (/apply,
+/rank, tools/fetch_page.py): it never loosens. The Job Search app reads the
+careers pages of companies its owner follows, and asks for the RFC 9309 reading
+with --rfc9309 (gate(url, rfc=True)). It differs in three ways and in nothing else:
+  * a robots.txt that is missing (any 4xx) or that is not a robots file (an
+    HTML page, a redirect chain that ends on one) publishes no restrictions:
+    ALLOWED. A real file is obeyed exactly as above, and is still looked for
+    under the second agent name when the first is refused or served a page
+  * a file over 500 KiB is parsed up to its first 500 KiB, cut at the last
+    whole line, and the rest is ignored (RFC 9309 section 2.5)
+  * a server error (5xx), a timeout or a network failure is asked again once,
+    after a short pause; if it fails again the answer is UNCONFIRMED with its
+    own exit status 3, so a caller can tell "could not tell" from "said no"
+    (exit 1): it does not open the site this time and remembers no refusal.
+    An answer that a second ask cannot change (a host that is not public, a
+    redirect loop, a rule that is not valid UTF-8, a URL this tool does not
+    check) is UNCONFIRMED at once, with no second ask
+
+Usage:  python3 tools/robots_check.py [--rfc9309] <url>
 Exit 0 = the retry may proceed. Exit 1 = do not retry; go to escalation step 3.
+With --rfc9309 only: exit 3 = unconfirmed, not a refusal; the next look asks again.
 """
 
 import ipaddress, os, socket, subprocess, sys, time
@@ -61,6 +80,9 @@ BROWSER = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
 MAX_ROBOTS_BYTES = 500 * 1024
 MAX_PATH = 2048
 MAX_REDIRECTS = 5
+UNCONFIRMED_EXIT = 3           # --rfc9309 only: could not tell, which is not a refusal
+RETRY_PAUSE_SECONDS = 1.0
+AGENTS = ('Claude-User', BROWSER)
 INTERNAL = 'a host on the way resolves to an internal address'
 _NAT64 = ipaddress.ip_network('64:ff9b::/96')
 _NOT_PUBLIC = [ipaddress.ip_network(n) for n in ('64:ff9b:1::/48', '::/96', '::ffff:0:0:0/96',
@@ -136,7 +158,35 @@ def route(parts):
     addrs = _public_addresses(host, port)
     return ['--resolve', f'{host}:{port}:' + ','.join(f'[{a}]' if ':' in a else a for a in addrs)], env
 
-def _fetch(url, ua):
+class Transient(RuntimeError):
+    """curl could not complete a request (no route, refused, reset, timed out).
+    Fixed text, like every message that reaches the verdict line."""
+
+def _curl_argv(url, ua, opts, remaining, *extra):
+    # "--" terminates option parsing, so a URL beginning with a dash can never
+    # be read by curl as a flag. --proto pins the request to http(s)
+    # (GHSA-h8vc-753p-wpmh); --globoff keeps {a,b} and [1-9] literal, one URL.
+    return ['curl', '-q', '-sS', '--globoff', '--proto', '=http,https', '--proto-redir', '=http,https',
+            '--max-redirs', '0', '--max-time', '%.1f' % remaining, *opts, '-A', ua,
+            '-H', 'Accept: text/plain,*/*', *extra, '--', url]
+
+def _read_prefix(url, ua, opts, env, remaining):
+    """The first MAX_ROBOTS_BYTES of a response larger than that, read as a
+    stream and abandoned, so a hostile server cannot make this process hold more."""
+    proc = subprocess.Popen(_curl_argv(url, ua, opts, remaining), stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, env=env)
+    try:
+        return proc.stdout.read(MAX_ROBOTS_BYTES)
+    finally:
+        proc.kill()
+        proc.stdout.close()
+        proc.wait()
+
+def _whole_lines(body):
+    """body without a last line the size cap cut short."""
+    return body[:max(body.rfind(b'\n'), body.rfind(b'\r')) + 1]
+
+def _fetch(url, ua, rfc=False):
     """curl, not urllib: some hosts (jobup.ch) hang urllib indefinitely while
     answering curl in under a second, and --max-time is a hard ceiling.
 
@@ -144,6 +194,9 @@ def _fetch(url, ua):
     scheme and resolved addresses are checked before curl connects to it, and
     --resolve pins curl to the addresses that were checked. Behind a proxy that
     resolves names itself, the host is only pre-screened (see route()).
+
+    A 200 body over MAX_ROBOTS_BYTES is an error, or with rfc=True its first
+    MAX_ROBOTS_BYTES, cut at the last whole line.
 
     Error messages are fixed text: a redirect target is site-controlled and
     never reaches the verdict line."""
@@ -156,23 +209,25 @@ def _fetch(url, ua):
         remaining = deadline - time.monotonic()
         if remaining < 1:
             raise TimeoutError('robots.txt fetch exceeded the time limit')
-        # "--" terminates option parsing, so a URL beginning with a dash can never
-        # be read by curl as a flag. --proto pins the request to http(s)
-        # (GHSA-h8vc-753p-wpmh); --globoff keeps {a,b} and [1-9] literal, one URL.
         r = subprocess.run(
-            ['curl', '-q', '-sS', '--globoff', '--proto', '=http,https', '--proto-redir', '=http,https',
-             '--max-redirs', '0', '--max-time', '%.1f' % remaining,
-             '--max-filesize', str(MAX_ROBOTS_BYTES), *opts, '-A', ua,
-             '-H', 'Accept: text/plain,*/*', '-w', '\n%{http_code} %{redirect_url}', '--', url],
+            _curl_argv(url, ua, opts, remaining, '--max-filesize', str(MAX_ROBOTS_BYTES),
+                       '-w', '\n%{http_code} %{redirect_url}'),
             capture_output=True, env=env, timeout=20)
         if r.returncode not in (0, 63):
-            raise RuntimeError('curl exit %d' % r.returncode)
+            raise Transient('curl exit %d' % r.returncode)
         body, _, status = r.stdout.rpartition(b'\n')
         code, _, location = status.decode('utf-8', 'replace').partition(' ')
         if r.returncode == 63 or len(body) > MAX_ROBOTS_BYTES:
-            if code == '200':
+            if code != '200':
+                body = b''
+            elif not rfc:
                 raise RuntimeError('robots.txt is larger than %d bytes' % MAX_ROBOTS_BYTES)
-            body = b''
+            else:
+                # curl stopped at the size it was told and kept no body, or an older
+                # curl read a chunked body whole: either way, parse the first 500 KiB.
+                body = body[:MAX_ROBOTS_BYTES] if len(body) > MAX_ROBOTS_BYTES else _read_prefix(
+                    url, ua, opts, env, max(deadline - time.monotonic(), 1))
+                body = _whole_lines(body)
         # robots.txt is UTF-8 (RFC 9309). Decoded as the locale's code page, Turkish
         # Windows hit bytes cp1254 leaves undefined (0x81) and tr.indeed.com read as
         # UNCONFIRMED.
@@ -323,39 +378,98 @@ def _allowed(groups, agent, path, seen):
 def allowed(text, agent, path):
     return _allowed(_groups(text), agent, path, {})
 
-def gate(url):
+def _read_policy(robots):
+    """The RFC 9309 reading of a site's robots.txt: ('rules', text),
+    ('open', why) for a site that published no restrictions, or
+    ('unconfirmed', why) when it could not be told.
+
+    A pass asks each agent in turn. A real file ends it. A 404 ends it as open.
+    Any other 4xx, or a 200 that is not a robots file, is "no restrictions", but
+    the other agent is still asked, because a firewall that refuses or fools the
+    honest agent may hand the browser the real file. A 5xx, a timeout or a network
+    failure ends the pass as transient and the pass is run once more after a
+    pause. Anything a second ask cannot change is unconfirmed at once."""
+    why = 'no attempt'
+    for attempt in (1, 2):
+        open_why, unreadable, transient = None, False, False
+        for ua in AGENTS:
+            try:
+                text, code = _fetch(robots, ua, rfc=True)
+            except (Transient, OSError, subprocess.TimeoutExpired) as e:
+                why = str(e) if type(e) is Transient else type(e).__name__
+                transient = True
+                break
+            except Exception as e:
+                return 'unconfirmed', str(e) if isinstance(e, RuntimeError) else type(e).__name__
+            if code == 404:
+                return 'open', 'no robots.txt published'
+            if code == 200:
+                if not is_robots_body(text):
+                    open_why = 'HTTP 200 but the body is not a robots.txt, so no restrictions'
+                elif has_undecodable_rule(text):
+                    why, unreadable = 'HTTP 200 but a User-agent/Allow/Disallow line is not valid UTF-8', True
+                else:
+                    return 'rules', text
+            elif 400 <= code < 500:
+                open_why = 'HTTP %d, so no restrictions' % code
+            elif 500 <= code < 600:
+                why, transient = 'HTTP %d' % code, True
+                break
+            else:
+                why, unreadable = 'HTTP %d' % code, True
+        if transient and attempt == 1:
+            time.sleep(RETRY_PAUSE_SECONDS)
+            continue
+        if transient or unreadable or open_why is None:
+            return 'unconfirmed', why
+        return 'open', open_why
+    raise AssertionError('unreachable')
+
+def gate(url, rfc=False):
+    """(exit status, verdict line). rfc=True is the RFC 9309 reading (see the
+    module docstring): the status is 0 allowed, 1 a real file disallows the path,
+    or 3 unconfirmed. Without it, 1 covers both a refusal and an unconfirmed."""
+    unconfirmed = UNCONFIRMED_EXIT if rfc else 1
     parts = urlsplit(url)  # urlsplit lower-cases the scheme
     # Only http(s) with a host is a page this tool can have a policy for; any
     # other input fails closed before curl is asked anything.
     if parts.scheme not in ('http', 'https'):
-        return 1, f'UNCONFIRMED (unsupported URL scheme {parts.scheme!r}) - do not retry, go to step 3'
+        return unconfirmed, f'UNCONFIRMED (unsupported URL scheme {parts.scheme!r}) - do not retry, go to step 3'
     if not parts.netloc:
-        return 1, 'UNCONFIRMED (no host in the URL) - do not retry, go to step 3'
+        return unconfirmed, 'UNCONFIRMED (no host in the URL) - do not retry, go to step 3'
     path = unquote(parts.path) or '/'
     if parts.query:
         path += '?' + unquote(parts.query)
     if len(path) > MAX_PATH:
-        return 1, f'UNCONFIRMED (path longer than {MAX_PATH} characters) - do not retry, go to step 3'
+        return unconfirmed, f'UNCONFIRMED (path longer than {MAX_PATH} characters) - do not retry, go to step 3'
     robots = f'{parts.scheme}://{parts.netloc}/robots.txt'
-    body, last = None, 'no attempt'
-    for ua in ('Claude-User', BROWSER):
-        try:
-            text, code = _fetch(robots, ua)
-        except Exception as e:
-            last = str(e) if type(e) is RuntimeError else type(e).__name__; continue
-        if code == 404:
-            return 0, 'ALLOWED - no robots.txt published'
-        if code == 200:
-            if not is_robots_body(text):
-                last = 'HTTP 200 but the body is not a robots.txt'
-                continue
-            if has_undecodable_rule(text):
-                last = 'HTTP 200 but a User-agent/Allow/Disallow line is not valid UTF-8'
-                continue
-            body = text; break
-        last = 'HTTP %d' % code
-    if body is None:
-        return 1, 'UNCONFIRMED (%s) - do not retry, go to step 3' % last
+    if rfc:
+        kind, value = _read_policy(robots)
+        if kind == 'open':
+            return 0, f'ALLOWED - {value}'
+        if kind == 'unconfirmed':
+            return unconfirmed, f'UNCONFIRMED ({value}) - not opened in this run, asked again next time'
+        body = value
+    else:
+        body, last = None, 'no attempt'
+        for ua in AGENTS:
+            try:
+                text, code = _fetch(robots, ua)
+            except Exception as e:
+                last = str(e) if isinstance(e, RuntimeError) else type(e).__name__; continue
+            if code == 404:
+                return 0, 'ALLOWED - no robots.txt published'
+            if code == 200:
+                if not is_robots_body(text):
+                    last = 'HTTP 200 but the body is not a robots.txt'
+                    continue
+                if has_undecodable_rule(text):
+                    last = 'HTTP 200 but a User-agent/Allow/Disallow line is not valid UTF-8'
+                    continue
+                body = text; break
+            last = 'HTTP %d' % code
+        if body is None:
+            return 1, 'UNCONFIRMED (%s) - do not retry, go to step 3' % last
     groups, seen = _groups(body), {}
     # Without a Claude-User group both checks read the same '*' rules.
     for a in ('Claude-User', '*') if 'claude-user' in groups else ('Claude-User',):
@@ -378,9 +492,13 @@ def _force_utf8_output() -> None:
 
 if __name__ == '__main__':
     _force_utf8_output()
-    if len(sys.argv) != 2:
-        print('usage: python3 tools/robots_check.py <url>', file=sys.stderr)
+    argv = sys.argv[1:]
+    rfc = argv[:1] == ['--rfc9309']
+    if rfc:
+        argv = argv[1:]
+    if len(argv) != 1:
+        print('usage: python3 tools/robots_check.py [--rfc9309] <url>', file=sys.stderr)
         sys.exit(2)
-    rc, msg = gate(sys.argv[1])
+    rc, msg = gate(argv[0], rfc=rfc)
     print(msg)
     sys.exit(rc)
