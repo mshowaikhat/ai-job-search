@@ -45,9 +45,9 @@ function useSaved(changes: Changes) {
 
 type ListField = "roles" | "places" | "excludeTitleTerms";
 
-// A list of the person's own words: job titles, places, or the title words they leave out.
-export function WordsRow({ field, label, hint, add, empty, changes }: {
-  field: ListField; label: MessageKey; hint?: MessageKey; add: MessageKey; empty?: MessageKey; changes: Changes;
+// A list of the person's own words: job titles, places, or the title words they leave out. `more` follows the hint.
+export function WordsRow({ field, label, hint, more, add, empty, changes }: {
+  field: ListField; label: MessageKey; hint?: MessageKey; more?: string; add: MessageKey; empty?: MessageKey; changes: Changes;
 }) {
   const { t, lang } = useLang();
   const [state, run] = useSave();
@@ -56,7 +56,7 @@ export function WordsRow({ field, label, hint, add, empty, changes }: {
   const send = async (next: string[], removed?: string) =>
     saved(await run(changes.save({ [field]: next })), { [field]: list }, removed !== undefined && field === "places" ? placeName(removed, lang) : removed);
   return (
-    <Row label={t(label)} hint={hint && t(hint)} save={state} data-row={field}>
+    <Row label={t(label)} hint={hint && (more ? `${t(hint)} ${more}` : t(hint))} save={state} data-row={field}>
       <Words
         label={t(label)}
         value={list}

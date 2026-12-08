@@ -158,8 +158,8 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
   async function readCareers({ method, trail, rung, doors = [] }: CompanySource, window: Window): Promise<SourceResult> {
     switch (method.kind) {
       case "reader": {
-        const how = readerHow(method.vendor);
         const result = await deps.readReader(method, window);
+        const how: ReadHow = { ...readerHow(method.vendor), ...(result.kind === "ok" && result.inPlaces && { places: "asked" as const }) };
         if (result.kind === "error") return { ...result, how };
         // One board: a board the CLI could not read is this source's error, not a warning.
         if (result.postings.length === 0 && result.warnings?.length) return { kind: "error", message: result.warnings.join("; "), how };

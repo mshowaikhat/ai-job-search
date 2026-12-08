@@ -36,6 +36,9 @@ export type ReadHow = {
   // What the job pages added to the list (fill.ts): pages opened, postings that gained their text, postings that
   // gained a place, and worth-a-look postings left for later.
   filled?: { tried: number; text: number; place: number; skipped: number };
+  // Set when the list was asked for the user's places only (a job system's filter): every job on it is in one of them,
+  // and the jobs of other places were never read, so a change of places reaches it at its next look.
+  places?: "asked";
   // Set when the page lists no jobs and says so ("Sorry, no posted jobs yet"): an empty list right now, not a page whose
   // list was not found.
   empty?: true;

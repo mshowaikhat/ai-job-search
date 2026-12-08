@@ -102,7 +102,7 @@ describe("a company's row", () => {
 describe("what a row says of its last read", () => {
   const read = (over: Partial<NonNullable<Followed["read"]>> = {}): Followed => ({
     ...company("A", { state: "working", openJobs: 0, onBoard: 12, setAside: 12, checkedAt: AT }),
-    read: { via: "plain", why: "first", pages: 1, claimed: null, capped: null, robots: null, ...over },
+    read: { via: "plain", why: "first", pages: 1, claimed: null, capped: null, robots: null, places: false, ...over },
   });
 
   test("a read says how many jobs it listed, how many are for the person and how many were set aside", () => {
@@ -170,11 +170,13 @@ describe("what a row says of its last read", () => {
     expect(keys({ via: "browser", why: "remembered" })).toContain("companies.how.browser.again");
     expect(keys({ via: "window", why: "refused" })).toContain("companies.how.window");
     expect(keys({ via: "reader", why: "first" })).toContain("companies.how.reader");
+    // A board asked for the person's places lists far fewer than it holds, and the row says why.
+    expect(keys({ via: "reader", why: "first", places: true })).toContain("companies.how.reader.places");
     expect(keys({ via: "plain", why: "remembered" })).toEqual(["companies.read.counts"]);
   });
 
-  test("a list that may be longer than what was read says so", () => {
-    expect(readNotes(read({ capped: "partial", claimed: 25 })).at(-1)).toEqual({ key: "companies.cap.claimed", n: 25, vars: { read: 12 } });
+  test("a list that may be longer than what was read says it was read in part", () => {
+    expect(readNotes(read({ capped: "partial", claimed: 25 })).at(-1)).toEqual({ key: "companies.cap.claimed", n: 25 });
     expect(readNotes(read({ capped: "partial" })).at(-1)).toEqual({ key: "companies.cap.more" });
     expect(readNotes(read({ capped: "round" })).at(-1)).toEqual({ key: "companies.cap.round", n: 12 });
   });

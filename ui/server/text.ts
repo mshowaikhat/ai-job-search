@@ -85,6 +85,22 @@ export function canonicalPlace(text: string): string | null {
   return canonicalNames.get(placeKey(text)) ?? null;
 }
 
+// The names a job board may give the user's places, for a board that can be asked for them (ats-search --place): each
+// allowed place in every spelling the app knows for it, a region with its cities in theirs, a place the app does not
+// know as the user wrote it, and the country the user lives in, which also names its "<country> - Remote" jobs. Empty
+// when the user allows every place: then no board is asked for one.
+export function placeTerms(allowed: readonly string[], country: string): string[] {
+  if (allowed.length === 0) return [];
+  const known = <E extends PlaceEntry>(want: string, entries: Record<string, E>) => Object.values(entries).find((p) => spellings(p).some((n) => placeKey(n) === placeKey(want)));
+  const terms = allowed.flatMap((want) => {
+    const region = known(want, REGIONS);
+    if (region) return [...spellings(region), ...region.cities.flatMap((c) => spellings(CITIES[c]!))];
+    const city = known(want, CITIES);
+    return city ? spellings(city) : [want];
+  });
+  return [...new Set([...terms, country])];
+}
+
 // The places a user can choose, as setup stores them: each region, then the cities in it. A city stands for itself
 // only; a region stands for every city in it.
 export const SAUDI_PLACES: readonly { region: string; cities: readonly string[] }[] = Object.values(REGIONS).map((r) => ({

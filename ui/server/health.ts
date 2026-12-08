@@ -108,6 +108,8 @@ export type ReadView = {
   via: Via; why: ViaWhy; pages: number | null; claimed: number | null; capped: "partial" | "round" | null;
   // Set when robots.txt asked tools to stay out and the page was read anyway, as the person allowed (where).
   robots: "settings" | "company" | null;
+  // The list was asked for the person's places only (ReadHow.places): it holds no job of another place.
+  places: boolean;
 };
 
 // What the last finished read says of LinkedIn, when it read it beside the careers page.
@@ -119,7 +121,9 @@ function linkedinOf(runs: readonly SourceRun[]): FollowedView["linkedin"] {
 function readOf(runs: readonly SourceRun[]): ReadView | null {
   const how = runs.findLast((r) => r.outcome !== null)?.how;
   const found = how && howOf(how);
-  return how && found ? { ...found, pages: how.pages ?? null, claimed: how.claimed ?? null, capped: how.capped ?? null, robots: how.robots?.by ?? null } : null;
+  return how && found
+    ? { ...found, pages: how.pages ?? null, claimed: how.claimed ?? null, capped: how.capped ?? null, robots: how.robots?.by ?? null, places: how.places === "asked" }
+    : null;
 }
 
 // A followed company as the Companies screen lists it. `inbox` counts the Inbox jobs that name it, whichever source

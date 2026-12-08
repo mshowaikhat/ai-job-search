@@ -61,7 +61,8 @@ export type Note = { key: MessageKey; n?: number; vars?: Record<string, string |
 function howNote(read: NonNullable<Followed["read"]>): Note | null {
   switch (read.via) {
     case "reader":
-      return { key: "companies.how.reader" };
+      // Asked for the person's places only, it lists far fewer than the board holds: the row says why.
+      return { key: read.places ? "companies.how.reader.places" : "companies.how.reader" };
     case "plain":
       return null;
     case "browser":
@@ -103,7 +104,7 @@ export function readNotes(company: Followed): Note[] {
   if (how) notes.push(how);
   if (read?.robots) notes.push({ key: read.robots === "company" ? "companies.robots.read.company" : "companies.robots.read.settings" });
   if (read?.capped === "partial") {
-    notes.push(read.claimed != null ? { key: "companies.cap.claimed", n: read.claimed, vars: { read: health.onBoard } } : { key: "companies.cap.more" });
+    notes.push(read.claimed != null ? { key: "companies.cap.claimed", n: read.claimed } : { key: "companies.cap.more" });
   } else if (read?.capped === "round") {
     notes.push({ key: "companies.cap.round", n: health.onBoard });
   }

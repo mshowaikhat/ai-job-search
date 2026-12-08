@@ -41,15 +41,19 @@ export type SettingsView = {
   // Whether pages are read although their robots.txt asks tools to stay out (a company can be allowed on its own too).
   readDespiteRobots: boolean;
   filters: Filters;
+  // How many followed companies are read for the places only (db placesAsked): a change of places reaches them at their
+  // next look, not at once.
+  placesAsked: number;
 };
 
 // A schedule as Settings sends it: pausedUntil null (or left out) resumes the checks.
 export type ScheduleChange = Omit<Schedule, "pausedUntil"> & { pausedUntil?: string | null };
 export type SettingsChange = { scoring?: ScoringChoice; schedule?: ScheduleChange; browser?: BrowserWindow; linkedin?: boolean; readDespiteRobots?: boolean; filters?: Partial<Filters> };
 
-export function settingsView(prefs: Preferences, installed: Record<Runtime, boolean>): SettingsView {
+export function settingsView(prefs: Preferences, installed: Record<Runtime, boolean>, placesAsked = 0): SettingsView {
   const salary = prefs.salaryMin;
   return {
+    placesAsked,
     scoring: prefs.scoring,
     installed,
     schedule: prefs.schedule,

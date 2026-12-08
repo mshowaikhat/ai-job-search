@@ -38,7 +38,8 @@ export interface Window {
 // out, it is the postings' count. `how` says how the source was read and why, for the run's record. `searched` keys the
 // LinkedIn searches that ended without an error, which are marked as run once their jobs are stored.
 export type SourceResult =
-  | { kind: "ok"; postings: JobInput[]; warnings?: string[]; read?: number; how?: ReadHow; searched?: string[] }
+  // `inPlaces`: the board itself was asked for the user's places, so every posting is in one of them (ats-search --place).
+  | { kind: "ok"; postings: JobInput[]; warnings?: string[]; read?: number; how?: ReadHow; searched?: string[]; inPlaces?: true }
   | { kind: "error"; message: string; how?: ReadHow };
 
 export interface Source {

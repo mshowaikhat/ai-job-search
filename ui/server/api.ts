@@ -10,7 +10,7 @@ import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type Jo
 import {
   addRule, confirmCareersPage, getCareersPage, getJob, IllegalTransition, setCareersPage, inboxDetailOf, inboxGroups, inboxJobs, lastCheck, lastFailures, listRules, markSeen,
   markDoorDone, markRulesSeen, markUnseen, open, redoMerge, getCompanySource, renameCompanyData, savedCount, scoreAttempts, scoreCost, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
-  textQueue, undoMerge, evaluateJobs, jobsTitled, mergeCopies, ownTitle,
+  textQueue, undoMerge, evaluateJobs, jobsTitled, mergeCopies, ownTitle, placesAsked,
   unreviewedSkips, updateRule, waitingForText, type Failure, type InboxDetail, type InboxEntry, type InboxGroups,
   type InboxJob, type RuleChange, type SkipReason, type Store,
 } from "./db/index.ts";
@@ -1410,7 +1410,13 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   });
 
   // Settings: the scoring choice, the schedule, the browser window, LinkedIn and the filters, as preferences.json has them.
-  app.get("/settings", (c) => c.json<SettingsView>(settingsView(prefs(), deps.installed())));
+  // The followed companies read for the person's places only (db placesAsked): a change of places reaches them at their
+  // next look. A companies file that cannot be read counts none, and Companies says what is wrong with it.
+  const readForPlaces = () => {
+    const c = loadCompanies(ws.companies, "followed");
+    return c.ok ? placesAsked(db(), c.companies.map((f) => sourceName(f.name))) : 0;
+  };
+  app.get("/settings", (c) => c.json<SettingsView>(settingsView(prefs(), deps.installed(), readForPlaces())));
 
   // Body: any of { scoring, schedule, browser, linkedin, filters } (filters may be partial). Merged into
   // preferences.json and checked before it is written; a new schedule also moves the installed scheduled task. A filter
@@ -1437,7 +1443,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     // A pause is read by the scheduled run itself, so pausing or resuming leaves Task Scheduler alone.
     if (change.schedule && !(before?.ok && sameTask(before.prefs.schedule, saved.schedule))) applySchedule();
     const effect = before?.ok && change.filters ? effectOfSave(db(), before.prefs, saved, listRules(db())) : null;
-    return c.json<SettingsSaved>({ ...settingsView(saved, deps.installed()), effect });
+    return c.json<SettingsSaved>({ ...settingsView(saved, deps.installed(), readForPlaces()), effect });
   });
 
   // Body: { lang }. The language chosen in Settings, saved where /setup keeps it so the launcher and the scheduled

@@ -118,7 +118,15 @@ export function Preferences({ status }: { status: Status | null }) {
                 <ProgramsRow kind="tamheer" changes={changes} />
                 <ChoiceRow field="workModes" all={WORK_MODES} label="prefs.mode.label" hint="prefs.unsaid" name={(v) => `work.${v}`} changes={changes} />
                 <ChoiceRow field="employmentTypes" all={EMPLOYMENT_TYPES} label="prefs.type.label" hint="prefs.unsaid" name={(v) => `type.${v}`} changes={changes} />
-                <WordsRow field="places" label="prefs.places.label" hint="prefs.places.hint" add="prefs.places.add" empty="prefs.places.any" changes={changes} />
+                <WordsRow
+                  field="places"
+                  label="prefs.places.label"
+                  hint="prefs.places.hint"
+                  more={settings?.placesAsked ? words.count("prefs.places.nextLook", settings.placesAsked) : undefined}
+                  add="prefs.places.add"
+                  empty="prefs.places.any"
+                  changes={changes}
+                />
                 <PayRow changes={changes} />
               </>
             ) : (

@@ -9,6 +9,7 @@ import {
 } from "./db/index.ts";
 import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
+import { COUNTRY } from "./discover/careers_follow.ts";
 import { discover, type DiscoverStart, type Discovery } from "./discover/discover.ts";
 import { skippedBy } from "./discover/doors.ts";
 import { readJobPage } from "./enrich.ts";
@@ -20,6 +21,7 @@ import { companySearches, LINKEDIN, linkedinQueue, linkedinSource, readCompanyOn
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import { step, type Source, type Window } from "./refresh.ts";
 import { kept, searchRoles, studentOf, titleGate } from "./relevance.ts";
+import { placeTerms } from "./text.ts";
 import { planPress } from "./rotation.ts";
 import { buildRubric } from "./scoring/rubric.ts";
 import { batchRunnerFor, isInstalled, postingGuard, scoringProblem, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
@@ -56,7 +58,13 @@ export function discoverCompany(start: DiscoverStart, browser: BrowserSettings, 
 // every stored job by the user's places and shows a job set aside for its place with that reason. Left on, a job in
 // another country vanished before it was counted: it was not in the Companies row's numbers, nor in the set-aside list,
 // and a user who allows any place never saw it.
-export const readerArgs = (boardUrl: string): string[] => ["--company", boardUrl, "-q", "", "--location", "any", "--with-description"];
+//
+// With places (text.ts placeTerms), a board that can be asked for them (Workday) is: it lists only their jobs, which are
+// in place by that fact, and the others are never read, so a change of places reaches that company at its next look.
+// With none (the user allows every place) every board is read whole.
+export const readerArgs = (boardUrl: string, places: readonly string[] = []): string[] => [
+  "--company", boardUrl, "-q", "", "--location", "any", "--with-description", ...places.flatMap((p) => ["--place", p]),
+];
 
 // A board is read whole, with no date window: "new" is decided by when a job was first seen, and the count of what
 // the board lists stays a true count. Every posting is stored; the title gate sets the ones it does not keep aside,
@@ -88,6 +96,7 @@ export function refreshSources(
 ): Source[] {
   const ladder = ladderFor(prefs.browser, runner);
   const gate = titleGate(prefs);
+  const places = placeTerms(prefs.locations.allowed, COUNTRY);
   const linkedinCli = join(ws.repo, ".agents", "skills", LINKEDIN, "cli", "src", "cli.ts");
   const fallback = linkedinFor(prefs.linkedin) && (io.readLinkedIn !== undefined || existsSync(linkedinCli));
   // One queue for every LinkedIn request: the role searches, every company's, and those of any other check or process.
@@ -102,7 +111,7 @@ export function refreshSources(
   const depsFor = (n: number, linkedin: boolean): CompanyDeps => ({
     discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: `check-${n}-discover`, robotsOverride: allowance(robotsOverride), skip: skippedBy(prefs) }),
     skip: skippedBy(prefs),
-    readReader: io.readReader ?? ((method) => runSearch("ats-search", atsCli(ws.repo), readerArgs(method.url), ws.repo, timeoutS)),
+    readReader: io.readReader ?? ((method) => runSearch("ats-search", atsCli(ws.repo), readerArgs(method.url, places), ws.repo, timeoutS)),
     readList: (url, robotsOverride, start) => readList(url, { ...ladder, sessionPrefix: `check-${n}`, robotsOverride: allowance(robotsOverride), start }),
     places: prefs.linkedin.locations,
     worth: (title, door) => kept(gate(title, door)),

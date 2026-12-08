@@ -27,6 +27,7 @@ export const preferences = {
   "prefs.unsaid": "Jobs that do not say are kept.",
   "prefs.places.label": "Places",
   "prefs.places.hint": "For on-site and hybrid jobs.",
+  "prefs.places.nextLook": "A change applies at the next look for {n} company read for your places only.|A change applies at the next look for {n} companies read for your places only.",
   "prefs.places.add": "Add a city or region",
   "prefs.places.any": "Anywhere",
   "prefs.pay.label": "Minimum pay",

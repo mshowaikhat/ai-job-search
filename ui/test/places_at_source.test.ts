@@ -1,0 +1,92 @@
+// A followed company whose job system can be asked for the person's places (ats-search --place) is asked for them: the
+// app sends the person's places in every spelling it knows, with the country they live in; a board that was asked
+// stores only jobs of those places, each in place by that fact, and says so on the Companies row and in Preferences.
+import { expect, test } from "bun:test";
+import { open, placesAsked, setCompanySource, sourceRuns, type JobInput } from "../server/db/index.ts";
+import type { Method } from "../server/discover/ats.ts";
+import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
+import { followedViews } from "../server/health.ts";
+import { parsePreferences, type Preferences } from "../server/prefs.ts";
+import { refreshSource } from "../server/refresh.ts";
+import { readerArgs } from "../server/run.ts";
+import { parseSearchOutput } from "../server/sources.ts";
+import { placeTerms } from "../server/text.ts";
+
+test("a Saudi profile's places, in every spelling the app knows, a region with its cities, and the country", () => {
+  const terms = placeTerms(["Dammam", "Eastern Province", "Riyadh"], "Saudi Arabia");
+  for (const name of ["Dammam", "الدمام", "Eastern Province", "المنطقة الشرقية", "Dhahran", "Al Khobar", "khobar", "Jubail", "Riyadh", "الرياض", "Saudi Arabia"]) {
+    expect(terms).toContain(name);
+  }
+  // A city the person did not choose, outside every region they did, is not asked for.
+  expect(terms).not.toContain("Jeddah");
+  expect(new Set(terms).size).toBe(terms.length);
+});
+
+test("a German profile's places are asked as the person wrote them, with their country; no place asks nothing", () => {
+  expect(placeTerms(["Munich", "Hamburg"], "Germany")).toEqual(["Munich", "Hamburg", "Germany"]);
+  expect(placeTerms([], "Germany")).toEqual([]);
+});
+
+test("the reader is given each place to ask for; with none its arguments are as before", () => {
+  const board = "https://acme.wd5.myworkdayjobs.com/Careers";
+  expect(readerArgs(board, ["Munich", "Germany"])).toEqual([
+    "--company", board, "-q", "", "--location", "any", "--with-description", "--place", "Munich", "--place", "Germany",
+  ]);
+  expect(readerArgs(board, [])).toEqual(readerArgs(board));
+});
+
+const output = (places: string | undefined) =>
+  JSON.stringify({ meta: { companies: [{ company: "Acme", status: "ok", count: 1, ...(places && { places }) }] }, results: [{ title: "Engineer", url: "https://acme.example/jobs/1", location: "Bavaria" }] });
+
+test("a board the CLI says it asked for the places is read in places; one read whole, or with no word, is not", () => {
+  expect(parseSearchOutput("ats-search", output("asked"))).toMatchObject({ kind: "ok", inPlaces: true });
+  expect(parseSearchOutput("ats-search", output("whole"))).not.toHaveProperty("inPlaces");
+  expect(parseSearchOutput("ats-search", output(undefined))).not.toHaveProperty("inPlaces");
+});
+
+function prefs(raw: object): Preferences {
+  const parsed = parsePreferences(raw);
+  if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+  return parsed.prefs;
+}
+
+const BOARD = "https://northwind.wd5.myworkdayjobs.com/Careers";
+const READER: Method = { kind: "reader", vendor: "workday", board: "northwind.wd5.myworkdayjobs.com/northwind/Careers", url: BOARD };
+
+// One look at a Workday company whose reader answers `postings`, asked for the places (`inPlaces`) or read whole.
+async function look(postings: { title: string; location: string }[], inPlaces: boolean) {
+  const store = open(":memory:");
+  setCompanySource(store, "Northwind", { startUrl: BOARD, method: READER, trail: [] });
+  const deps: CompanyDeps = {
+    discover: async () => ({ method: READER, trail: [] }),
+    readReader: async () => ({
+      kind: "ok",
+      postings: postings.map((p, i): JobInput => ({ source: "ats-search", url: `${BOARD}/job/${i}`, title: p.title, company: "Northwind", location: p.location })),
+      ...(inPlaces && { inPlaces: true as const }),
+    }),
+    readList: async () => ({ kind: "error", message: "no list" } as never),
+  };
+  await refreshSource(store, followedSource(store, { name: "Northwind", careersUrl: BOARD, robotsOverride: null }, deps), prefs({ locations: { allowed: ["Dammam", "Eastern Province", "Riyadh"] } }));
+  const [view] = followedViews(store, [{ name: "Northwind", aliases: [], careersUrl: BOARD, robotsOverride: null }], { inbox: [], linkedinOn: false });
+  const run = sourceRuns(store, "company:Northwind").at(-1)!;
+  if (run.outcome === null) throw new Error("the look did not finish");
+  return { store, run, view: view! };
+}
+
+test("a board asked for the places: its '2 Locations' job, now in its matched place, is for the person, and the read says how", async () => {
+  // As the CLI gives them: a job the board lists as "2 Locations" carries the value it came back from.
+  const { run, view, store } = await look([{ title: "Field Engineer", location: "Eastern Province" }, { title: "Analyst", location: "SA-DAMMAM-2ND INDUSTRIAL CITY" }], true);
+  expect(run).toMatchObject({ outcome: "ok", fetched: 2 });
+  expect(run.how).toMatchObject({ reader: "workday", places: "asked" });
+  expect(view.health).toMatchObject({ state: "working", onBoard: 2, setAside: 0 });
+  expect(view.read).toMatchObject({ via: "reader", places: true });
+  expect(placesAsked(store, ["company:Northwind", "company:Other"])).toBe(1);
+});
+
+test("the same board read whole: its '2 Locations' job fails the place filter, and nothing is read for the places", async () => {
+  const { run, view, store } = await look([{ title: "Field Engineer", location: "2 Locations" }, { title: "Driller", location: "US-Texas-Houston" }], false);
+  expect(run.how).not.toHaveProperty("places");
+  expect(view.health).toMatchObject({ state: "working", onBoard: 2, setAside: 2 });
+  expect(view.read).toMatchObject({ places: false });
+  expect(placesAsked(store, ["company:Northwind"])).toBe(0);
+});

@@ -86,7 +86,11 @@ export function parseSearchOutput(source: string, stdout: string): SourceResult 
     .filter((c) => c.status !== "ok")
     .map((c) => `${text(c.company) ?? "a company"}: ${text(c.status) ?? "unknown status"}${text(c.error) ? ` (${text(c.error)})` : ""}`);
   if (dropped) warnings.push(`${dropped} result${dropped === 1 ? "" : "s"} without a title or URL dropped`);
-  return { kind: "ok", postings, warnings };
+  // ats-search with --place says per company whether the board was asked for the places; it counts only when every
+  // board read was.
+  const read = companies.filter((c) => c.status === "ok");
+  const inPlaces = read.length > 0 && read.every((c) => c.places === "asked");
+  return { kind: "ok", postings, warnings, ...(inPlaces && { inPlaces: true as const }) };
 }
 
 // Portal CLIs print `{ "error": "...", "code": "..." }` on stderr when they fail.

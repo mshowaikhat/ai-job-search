@@ -1367,6 +1367,20 @@ export function matchingJobs({ db }: Store, source: string, since: string): numb
 }
 
 
+// How many of these sources were last read asked for the person's places only (fetch/read.ts ReadHow.places): a change
+// of places reaches them at their next look, since the jobs of other places were never read.
+export function placesAsked({ db }: Store, sources: readonly string[]): number {
+  if (sources.length === 0) return 0;
+  return db
+    .query<{ n: number }, string[]>(
+      `SELECT count(*) AS n FROM source_runs r
+       WHERE r.source IN (${sources.map(() => "?").join(", ")})
+         AND r.id = (SELECT max(id) FROM source_runs WHERE source = r.source AND outcome IS NOT NULL)
+         AND json_extract(r.how, '$.places') = 'asked'`,
+    )
+    .get(...sources)!.n;
+}
+
 // When the last run finished, and whether every source's latest finished run is ok. `before` leaves out runs started
 // at or after it, so a check still under way does not stand in for the last one that ended. `okAt` is when a read last
 // worked, which is what "Checked 2 hours ago" means after a check whose every read failed. `live` leaves out the sources
