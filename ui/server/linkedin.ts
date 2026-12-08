@@ -11,6 +11,10 @@
 // whatever it is for. The CLI makes one request per call and, run from here, never retries one LinkedIn refused: a
 // refusal is counted and the search ends there.
 //
+// Each search looks back from its own last run (refresh.ts searchHours), so a role added after a check is searched over
+// the first run's 14 days while the others look back a day past their last run. A search is marked as run only when it
+// ended without an error and its jobs are stored (refresh.ts storeResult): a refused one keeps its older time.
+//
 // Measured 2026-11-30 over 30 days: each of Riyadh, Jeddah and Dammam still had cards on page 20, so a page cap, not
 // LinkedIn, bounds a search. Measured on the first real check: 76% of the cards were ones the same check had already
 // read, because overlapping places ("Dammam" inside "Eastern Province") return the same postings. So a place another
@@ -19,7 +23,7 @@
 import { countLinkedIn, linkedinTurn, takeLinkedInTurn, type JobInput, type LinkedInKind, type Store } from "./db/index.ts";
 import { companyMatcher, linkedinCompanySlug, type Company } from "./companies.ts";
 import type { LinkedInSettings } from "./prefs.ts";
-import type { Source, SourceResult } from "./refresh.ts";
+import type { Source, SourceResult, Window } from "./refresh.ts";
 import { kept, type Relevance } from "./relevance.ts";
 import { runSearch } from "./sources.ts";
 import { coveredBy } from "./text.ts";
@@ -156,6 +160,19 @@ export function companySearches(settings: LinkedInSettings, company: Company): L
   return followedPlaces(settings.locations).map((location) => ({ location, keywords: company.name, company }));
 }
 
+// What a search is remembered by (db linkedin_searches): its kind, keywords and place, in lower case with the spaces
+// evened out, so a role saved again with other spacing or case is the same search and a new role is a new one.
+export function searchKey({ location, keywords, company }: LinkedInSearch): string {
+  const norm = (text: string | null) => (text ?? "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+  return [company ? "company" : "role", norm(keywords), norm(location)].join("|");
+}
+
+// How far back a search asks LinkedIn to look: `days`, or `hours` for a search that knows when it last ran.
+export type Age = { days: number } | { hours: number };
+const ageArgs = (age: Age): string[] => ("hours" in age ? ["--jobage-minutes", String(age.hours * 60)] : ["--jobage", String(age.days)]);
+// Each search's own age when the window knows each search's (refresh.ts Window), else the window's days.
+const ageOf = (window: Window, search: LinkedInSearch): Age => (window.hours ? { hours: window.hours(searchKey(search)) } : { days: window.days });
+
 function label({ location, keywords }: LinkedInSearch): string {
   return keywords ? `"${keywords}" in ${location}` : location;
 }
@@ -202,11 +219,11 @@ export type SearchOptions = {
 // Runs one search page by page. A failed page ends the search and keeps what
 // the earlier pages found.
 export async function runLinkedInSearch(
-  cli: string, root: string, timeoutS: number, days: number, search: LinkedInSearch, followed: readonly Company[],
+  cli: string, root: string, timeoutS: number, age: Age, search: LinkedInSearch, followed: readonly Company[],
   { firstPage = 1, maxPages = MAX_PAGES, seen = new Set(), gate, pace }: SearchOptions = {},
 ): Promise<SearchCount> {
   const count: SearchCount = { search, pages: 0, fetched: 0, kept: [], keptPerPage: [], error: null };
-  const args = ["-l", search.location, ...(search.keywords ? ["-q", search.keywords] : []), "--jobage", String(days), NO_RETRY];
+  const args = ["-l", search.location, ...(search.keywords ? ["-q", search.keywords] : []), ...ageArgs(age), NO_RETRY];
   const kind = search.company ? "company" : "role";
   for (let page = firstPage; page < firstPage + maxPages; page++) {
     const request = () => runSearch(LINKEDIN, cli, [...args, "--page", String(page)], root, timeoutS);
@@ -250,21 +267,25 @@ export function linkedinSource(cli: string, root: string, timeoutS: number, { se
   return {
     name: LINKEDIN,
     searches: searches.length,
-    async run({ days }, onSearch = () => {}) {
+    async run(window, onSearch = () => {}) {
       const postings: JobInput[] = [];
       const warnings: string[] = [];
+      const searched: string[] = [];
       const seen = new Set<string>();
       let failed = 0;
       for (const search of searches) {
-        const count = await runLinkedInSearch(cli, root, timeoutS, days, search, followed, { seen, gate, pace });
+        const count = await runLinkedInSearch(cli, root, timeoutS, ageOf(window, search), search, followed, { seen, gate, pace });
         onSearch();
         postings.push(...count.kept);
-        if (count.error === null) continue;
+        if (count.error === null) {
+          searched.push(searchKey(search));
+          continue;
+        }
         warnings.push(`${label(search)}: ${count.error}`);
         if (count.pages === 0) failed++;
       }
       if (searches.length > 0 && failed === searches.length) return { kind: "error", message: warnings[0]! };
-      return { kind: "ok", postings, warnings };
+      return { kind: "ok", postings, warnings, searched };
     },
   };
 }
@@ -273,21 +294,25 @@ export function linkedinSource(cli: string, root: string, timeoutS: number, { se
 // when it has none. Every card for the company is returned, whatever its title; the title gate sets aside what it does
 // not keep. It errors only when every search failed. `pace` spaces its requests from the check's others.
 export async function readCompanyOnLinkedIn(
-  cli: string, root: string, timeoutS: number, { settings, company, followed, pace }: { settings: LinkedInSettings; company: Company; followed: readonly Company[]; pace?: Pace }, { days }: { days: number },
+  cli: string, root: string, timeoutS: number, { settings, company, followed, pace }: { settings: LinkedInSettings; company: Company; followed: readonly Company[]; pace?: Pace }, window: Window,
 ): Promise<SourceResult> {
   const postings: JobInput[] = [];
   const warnings: string[] = [];
+  const searched: string[] = [];
   const seen = new Set<string>();
   const searches = companySearches(settings, company);
   let failed = 0;
   for (const search of searches) {
-    const count = await runLinkedInSearch(cli, root, timeoutS, days, search, followed, { seen, pace });
+    const count = await runLinkedInSearch(cli, root, timeoutS, ageOf(window, search), search, followed, { seen, pace });
     // Places that overlap return the same card: a posting is kept once.
     for (const p of count.kept) if (!postings.some((q) => q.url === p.url)) postings.push(p);
-    if (count.error === null) continue;
+    if (count.error === null) {
+      searched.push(searchKey(search));
+      continue;
+    }
     warnings.push(`${label(search)}: ${count.error}`);
     if (count.pages === 0) failed++;
   }
   if (failed === searches.length) return { kind: "error", message: warnings[0]! };
-  return { kind: "ok", postings, warnings };
+  return { kind: "ok", postings, warnings, searched };
 }

@@ -2,8 +2,8 @@
 // No AI: hard filters and dedup are code, and a broken source is flagged
 // rather than failing silently.
 import {
-  addLikelyPairs, answeredPairs, companyAliases, dedupJobs, differentPairs, evaluateJobs, finishRun, getFilterResult, inboxJobs, mergeCopies,
-  sourceRuns, startRun, syncVerdicts, upsertJob, type JobInput, type RunCounts, type SourceRun, type Store,
+  addLikelyPairs, answeredPairs, companyAliases, dedupJobs, differentPairs, evaluateJobs, finishRun, getFilterResult, inboxJobs, lastSearched,
+  markSearched, mergeCopies, sourceRuns, startRun, syncVerdicts, upsertJob, type JobInput, type RunCounts, type SourceRun, type Store,
 } from "./db/index.ts";
 import { likelyDuplicates } from "./dedup.ts";
 import { slowError } from "./discover/failure.ts";
@@ -25,16 +25,20 @@ async function within<T>(ms: number | undefined, work: Promise<T>, timeUp: () =>
   }
 }
 
-// How far back a source is asked to look.
+// How far back a source is asked to look. `hours` gives each LinkedIn search its own window by its key (linkedin.ts
+// searchKey), from when it last ran (searchHours); left out (the suggestions run, a window the person chose), every
+// search looks back `days`.
 export interface Window {
   days: number;
+  hours?: (key: string) => number;
 }
 
 // `warnings` name parts of the source that failed while the rest worked,
 // such as one company's board. `read` counts every posting the source read when it stored only some of them; left
-// out, it is the postings' count. `how` says how the source was read and why, for the run's record.
+// out, it is the postings' count. `how` says how the source was read and why, for the run's record. `searched` keys the
+// LinkedIn searches that ended without an error, which are marked as run once their jobs are stored.
 export type SourceResult =
-  | { kind: "ok"; postings: JobInput[]; warnings?: string[]; read?: number; how?: ReadHow }
+  | { kind: "ok"; postings: JobInput[]; warnings?: string[]; read?: number; how?: ReadHow; searched?: string[] }
   | { kind: "error"; message: string; how?: ReadHow };
 
 export interface Source {
@@ -106,6 +110,16 @@ export function windowFor(lastSuccess: Date | null, now: Date, override?: DaysOv
   return { days: Math.min(MAX_DAYS, Math.max(MIN_DAYS, days)) };
 }
 
+const HOUR_MS = 3_600_000;
+const OVERLAP_HOURS = 24;
+
+// One LinkedIn search's window, in whole hours: from when it last ran and its jobs were stored, a day more, up to
+// MAX_DAYS. FIRST_RUN_DAYS for a search never run, such as a role added since the last check.
+export function searchHours(lastOk: Date | null, now: Date): number {
+  if (!lastOk) return FIRST_RUN_DAYS * 24;
+  return Math.min(MAX_DAYS * 24, Math.max(0, Math.ceil((now.getTime() - lastOk.getTime()) / HOUR_MS)) + OVERLAP_HOURS);
+}
+
 const isOk = (run: SourceRun): run is Extract<SourceRun, { outcome: "ok" }> => run.outcome === "ok";
 
 // True when the last finished run errored, or found nothing where the
@@ -156,15 +170,24 @@ function storePostings(store: Store, postings: readonly JobInput[], fetched: num
   return { ...counts, likelyPairs: addLikelyPairs(store, pairs), silentMerges: silent };
 }
 
+// Stores a source's postings and marks its LinkedIn searches as run at `at`, in one transaction: a posting that fails to
+// store leaves no half-run behind, and a search is marked only once its jobs are stored.
+function storeResult(store: Store, result: Extract<SourceResult, { kind: "ok" }>, fetched: number, prefs: Preferences, at: string) {
+  return store.db.transaction(() => {
+    const stored = storePostings(store, result.postings, fetched, prefs);
+    markSearched(store, result.searched ?? [], at);
+    return stored;
+  })();
+}
+
 // `late` says the source's time ran out while it read: what it found then is not stored, since its run is already
-// recorded as one that took too long.
-async function fetchAndStore(store: Store, source: Source, window: Window, prefs: Preferences, late: () => boolean, onSearch?: () => void): Promise<Outcome> {
+// recorded as one that took too long. `at` is when the read began, which its LinkedIn searches are marked as run at.
+async function fetchAndStore(store: Store, source: Source, window: Window, prefs: Preferences, at: string, late: () => boolean, onSearch?: () => void): Promise<Outcome> {
   try {
     const result = await source.run(window, onSearch);
     if (result.kind === "error") return { outcome: "error", error: result.message, ...(result.how ? { how: result.how } : {}) };
     if (late()) return { outcome: "error", error: "ended after its time ran out" };
-    // One transaction: a posting that fails to store leaves no half-run behind.
-    const stored = store.db.transaction(() => storePostings(store, result.postings, result.read ?? result.postings.length, prefs))();
+    const stored = storeResult(store, result, result.read ?? result.postings.length, prefs, at);
     return { outcome: "ok", warnings: result.warnings ?? [], ...stored, ...(result.how ? { how: result.how } : {}) };
   } catch (err) {
     return { outcome: "error", error: err instanceof Error ? err.message : String(err) };
@@ -182,12 +205,15 @@ const noted = (careers: Outcome, found: number, error: string | null): ReadHow =
 // careers page listed: it is said on the run (`how.linkedin.error`), and the row reports it. The other way round, a
 // careers page that failed, or took too long, leaves the LinkedIn jobs, and the run says what the page said. `fetched`
 // stays the careers page's own count, so the company still shows as a page that gave nothing when it did.
-function withLinkedIn(store: Store, careers: Outcome, linkedin: SourceResult, prefs: Preferences): Outcome {
+function withLinkedIn(store: Store, careers: Outcome, linkedin: SourceResult, prefs: Preferences, at: string): Outcome {
   if (linkedin.kind === "error") return { ...careers, how: noted(careers, 0, linkedin.message) };
-  // A page that failed, with nothing from LinkedIn either, is still the page's failure.
-  if (careers.outcome === "error" && linkedin.postings.length === 0) return { ...careers, how: noted(careers, 0, null) };
+  // A page that failed, with nothing from LinkedIn either, is still the page's failure. LinkedIn's searches ran.
+  if (careers.outcome === "error" && linkedin.postings.length === 0) {
+    markSearched(store, linkedin.searched ?? [], at);
+    return { ...careers, how: noted(careers, 0, null) };
+  }
   try {
-    const added = store.db.transaction(() => storePostings(store, linkedin.postings, 0, prefs))();
+    const added = storeResult(store, linkedin, 0, prefs, at);
     const read = careers.outcome === "ok" ? careers : { outcome: "ok" as const, fetched: 0, new: 0, merged: 0, hidden: 0, likelyPairs: 0, silentMerges: 0, warnings: [] };
     return {
       ...read, new: read.new + added.new, merged: read.merged + added.merged, hidden: read.hidden + added.hidden,
@@ -208,12 +234,15 @@ export async function refreshSource(
   const earlier = sourceRuns(store, source.name);
   const lastSuccess = earlier.findLast(isOk);
   const window = windowFor(lastSuccess ? new Date(lastSuccess.startedAt) : null, now, days);
+  // A window the person chose holds for every search; else each LinkedIn search looks back from its own last run.
+  const asked: Window = days ? window : { ...window, hours: (key) => searchHours(lastSearched(store, key), now) };
+  const at = now.toISOString();
   const runId = startRun(store, source.name);
   // LinkedIn is asked as the read starts, so its turns in the queue come while the careers page loads.
-  const linkedin = source.linkedin?.(window) ?? null;
+  const linkedin = source.linkedin?.(asked) ?? null;
   let late = false;
   const read = async (): Promise<{ outcome: Outcome; rediscovered: boolean }> => {
-    let outcome = await fetchAndStore(store, source, window, prefs, () => late, onSearch);
+    let outcome = await fetchAndStore(store, source, asked, prefs, at, () => late, onSearch);
     let rediscovered = false;
     // A broken source gets one more look before it is flagged: neither attempt stored anything, since an error or an
     // empty run stores no postings. With LinkedIn still to come, the read is judged as it will be stored, with its
@@ -221,7 +250,7 @@ export async function refreshSource(
     const judged = linkedin ? { ...outcome, how: noted(outcome, 0, null) } : outcome;
     if (!late && source.rediscover && needsAttention([...earlier, { id: runId, source: source.name, startedAt: "", ...judged }])) {
       rediscovered = await source.rediscover().catch(() => false);
-      if (rediscovered) outcome = await fetchAndStore(store, source, window, prefs, () => late);
+      if (rediscovered) outcome = await fetchAndStore(store, source, asked, prefs, at, () => late);
     }
     return { outcome, rediscovered };
   };
@@ -234,7 +263,7 @@ export async function refreshSource(
   // The run's time is its own read's: LinkedIn's jobs join the run when they come, and do not move its end.
   const ended = finishRun(store, runId, own);
   onRead?.();
-  const outcome = linkedin ? withLinkedIn(store, own, await linkedin, prefs) : own;
+  const outcome = linkedin ? withLinkedIn(store, own, await linkedin, prefs, at) : own;
   if (linkedin) finishRun(store, runId, outcome, ended);
   return { source: source.name, window, needsAttention: needsAttention(sourceRuns(store, source.name)), rediscovered, ...outcome };
 }

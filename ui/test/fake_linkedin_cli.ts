@@ -4,7 +4,7 @@
 //
 // How it answers, as a model of LinkedIn's guest search:
 // - A search in a place returns the cards in that place's region (Dammam and Al Khobar return the same Eastern Province
-//   cards; a search of the country alone returns every card) posted within `--jobage` days.
+//   cards; a search of the country alone returns every card) posted within `--jobage` days or `--jobage-minutes`.
 // - Cards are ranked by how many of the keywords their title and company hold, then in a fixed order that is not by date.
 //   Cards that hold none of the keywords still fill the pages after the ones that do, as LinkedIn's results do.
 // - Ten cards a page; a page past the last card is empty.
@@ -79,7 +79,8 @@ export async function main(args: string[]): Promise<number> {
     const location = flag(rest, "-l") ?? "";
     const keywords = flag(rest, "-q") ?? null;
     const page = Number(flag(rest, "--page") ?? "1");
-    const jobage = Number(flag(rest, "--jobage") ?? "30");
+    const minutes = flag(rest, "--jobage-minutes");
+    const jobage = minutes ? Number(minutes) / (24 * 60) : Number(flag(rest, "--jobage") ?? "30");
     log({ at: "start", kind: "search", location, keywords, page, jobage });
     await Bun.sleep(settings.latencyS * 1000);
     const found = searchCards(cards, location, keywords, jobage, page, settings.offsetDays);

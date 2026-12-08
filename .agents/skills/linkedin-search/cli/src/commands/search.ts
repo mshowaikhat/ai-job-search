@@ -2,6 +2,7 @@ import {
   SEARCH_URL,
   factsLine,
   htmlFetch,
+  isSignInPage,
   parseJobCards,
   jobageToTPR,
   minutesToTPR,
@@ -61,6 +62,8 @@ export async function runSearch(opts: SearchOpts): Promise<number> {
   try {
     const html = await htmlFetch(buildUrl(opts), opts.retry === false ? 0 : undefined)
     let cards = stripInvisible(parseJobCards(html))
+    // A page with no cards that asks to sign in is LinkedIn turning the search away, not an empty result.
+    const signin = cards.length === 0 && isSignInPage(html)
     if (opts.limit !== undefined && opts.limit >= 0) cards = cards.slice(0, opts.limit)
 
     if (opts.format === "table") {
@@ -77,7 +80,7 @@ export async function runSearch(opts: SearchOpts): Promise<number> {
     } else {
       process.stdout.write(
         JSON.stringify(
-          { meta: { count: cards.length, page: opts.page }, results: cards },
+          { meta: { count: cards.length, page: opts.page, ...(signin && { signin: true }) }, results: cards },
           null,
           2,
         ) + "\n",

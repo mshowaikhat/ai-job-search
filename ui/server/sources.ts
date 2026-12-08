@@ -62,7 +62,7 @@ function toJob(source: string, r: unknown): JobInput | null {
 // The types a source reports and jobs.employment_type stores; internship and co-op are read from the title instead.
 const SOURCE_TYPES: readonly EmploymentType[] = EMPLOYMENT_TYPES.filter((t) => ["full_time", "part_time", "contract", "freelance"].includes(t));
 
-// Parses `search --format json` output: `{ meta: { companies: [{ company, status, error? }] }, results: [...] }`.
+// Parses `search --format json` output: `{ meta: { companies: [{ company, status, error? }], signin? }, results: [...] }`.
 // A result without a title or a web URL is dropped and named in a warning.
 export function parseSearchOutput(source: string, stdout: string): SourceResult {
   let body: unknown;
@@ -72,6 +72,8 @@ export function parseSearchOutput(source: string, stdout: string): SourceResult 
     return { kind: "error", message: `search printed something other than JSON: ${stdout.slice(0, 200)}` };
   }
   if (!isObject(body) || !Array.isArray(body.results)) return { kind: "error", message: "search JSON has no results list" };
+  // linkedin-search's mark for a sign-in page in place of results: a refusal (linkedin.ts isRefusal), not an empty list.
+  if (isObject(body.meta) && body.meta.signin === true) return { kind: "error", message: "answered with a sign-in page, not results" };
   const postings: JobInput[] = [];
   let dropped = 0;
   for (const r of body.results) {

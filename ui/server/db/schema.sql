@@ -389,4 +389,12 @@ CREATE TABLE IF NOT EXISTS linkedin_queue (
   gap_ms INTEGER NOT NULL
 );
 
+-- When each LinkedIn search (linkedin.ts searchKey: kind, keywords and place) last ran without a refusal or an error,
+-- written once its jobs are stored, by a check or a company's Look now, never by the suggestions run. Its next run
+-- looks back from there (refresh.ts searchHours).
+CREATE TABLE IF NOT EXISTS linkedin_searches (
+  key TEXT PRIMARY KEY,
+  last_ok TEXT NOT NULL
+);
+
 PRAGMA user_version = 1;

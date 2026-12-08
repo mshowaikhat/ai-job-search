@@ -58,4 +58,22 @@ describe("runSearch", () => {
     expect(code).toBe(0);
     expect(capturedUrl).toContain("f_TPR=r1800");
   });
+
+  async function searchMeta(body: string): Promise<Record<string, unknown>> {
+    globalThis.fetch = (async () => new Response(body)) as typeof fetch;
+    let stdout = "";
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      stdout += chunk.toString();
+      return true;
+    }) as typeof process.stdout.write;
+    expect(await runSearch({ location: "Riyadh, Saudi Arabia", jobage: 9999, page: 1, format: "json" })).toBe(0);
+    return JSON.parse(stdout).meta;
+  }
+
+  test("a sign-in page with no cards is marked in meta; an empty answer and a page of cards are not", async () => {
+    const authwall = `<html><head><title>Sign Up | LinkedIn</title></head><body><a href="https://www.linkedin.com/login">Sign in</a></body></html>`;
+    expect(await searchMeta(authwall)).toEqual({ count: 0, page: 1, signin: true });
+    expect(await searchMeta("")).toEqual({ count: 0, page: 1 });
+    expect(await searchMeta(searchCard("123456", "Engineer") + `<a>Sign in</a>`)).toEqual({ count: 1, page: 1 });
+  });
 });

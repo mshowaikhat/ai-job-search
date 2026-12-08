@@ -23,8 +23,9 @@
 // It also prints the requests the app counted itself, the careers job pages the companies opened, the shortest time
 // between two LinkedIn starts, and, with --judge, what a title judge that answers from a file of verdicts (tab-separated,
 // with `title` and `verdict` columns, keep or drop; a title the file lacks is kept, as the real judge's "unsure" is) was
-// asked. The careers part is timed by the company runs; an app whose run ends with its careers read, LinkedIn's jobs
-// joining it later, leaves the wait for LinkedIn out of it.
+// asked, and the widest window the added role and the other roles were searched over. The careers part is timed by the
+// company runs; an app whose run ends with its careers read, LinkedIn's jobs joining it later, leaves the wait for
+// LinkedIn out of it.
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -95,6 +96,8 @@ export type Report = {
   lookNow: string | null;
   // With --judge: the titles put to it, and of them the ones the file kept, dropped, and did not hold (kept).
   judged: { asked: number; keep: number; drop: number; unknown: number } | null;
+  // The widest window, in days, the --add-role searches and the other role searches were sent with; null for none sent.
+  windowDays: { added: number | null; others: number | null };
 };
 
 const FILLER = "The team builds and runs the services behind the product and owns its work in production. ".repeat(6);
@@ -198,6 +201,7 @@ function age(dbPath: string, minutes: number): void {
   back("source_runs", ["started_at", "finished_at"]);
   back("held_back", ["at"]);
   back("jobs", ["first_seen", "last_seen"]);
+  if (has(store, "linkedin_searches")) back("linkedin_searches", ["last_ok"]);
   store.db.close();
 }
 
@@ -240,9 +244,11 @@ export function readVerdicts(path: string): Map<string, "keep" | "drop"> {
 
 // The LinkedIn requests the app counted itself (db linkedin_requests), all days and kinds; null for a copy of the app
 // that keeps no count.
+const has = (store: Store, table: string): boolean =>
+  store.db.query<{ n: number }, [string]>("SELECT count(*) AS n FROM sqlite_master WHERE name = ?").get(table)!.n > 0;
+
 function counted(store: Store): number | null {
-  const kept = store.db.query<{ n: number }, []>("SELECT count(*) AS n FROM sqlite_master WHERE name = 'linkedin_requests'").get()!.n;
-  return kept ? (store.db.query<{ sent: number | null }, []>("SELECT sum(sent) AS sent FROM linkedin_requests").get()!.sent ?? 0) : null;
+  return has(store, "linkedin_requests") ? (store.db.query<{ sent: number | null }, []>("SELECT sum(sent) AS sent FROM linkedin_requests").get()!.sent ?? 0) : null;
 }
 
 // The busiest minute: the most starts within 60 s of one another.
@@ -339,6 +345,8 @@ async function runScenario(scenario: Scenario, o: HarnessOptions, careers: reado
   const pages = count(searches);
   const detail = starts.filter((l) => l.kind === "detail").length;
   const round = (n: number) => Math.round(n * 10) / 10;
+  const widest = (ls: RequestLine[]) => (ls.length ? round(Math.max(...ls.map((l) => l.jobage ?? 0))) : null);
+  const roleSearches = searches.filter(isRole);
   return {
     scenario,
     planned: planned(prefs.prefs, loaded.companies),
@@ -356,6 +364,7 @@ async function runScenario(scenario: Scenario, o: HarnessOptions, careers: reado
     companiesTooLong: runs.filter(tooLong).length,
     lookNow,
     judged,
+    windowDays: { added: widest(roleSearches.filter((l) => l.keywords === o.addRole)), others: widest(roleSearches.filter((l) => l.keywords !== o.addRole)) },
   };
 }
 
@@ -391,10 +400,10 @@ export async function runHarness(scenarios: readonly Scenario[], o: HarnessOptio
 
 export function table(reports: readonly Report[]): string {
   const rows = reports.map((r) =>
-    `| ${r.scenario} | ${r.planned.role} / ${r.planned.company} | ${r.searches.role} / ${r.searches.company} | ${r.requests.role} | ${r.requests.company} | ${r.requests.detail} | ${r.requests.total} | ${r.counted ?? "-"} | ${r.startsPerMinute.busiest} / ${r.startsPerMinute.busiestSearches} / ${r.startsPerMinute.mean} | ${r.minGapS ?? "-"} | ${r.afterCheck} | ${r.checkS} | ${r.careersS} | ${r.textsS} | ${r.companiesTooLong} of ${r.companiesChecked} | ${r.jobPages} |`);
+    `| ${r.scenario} | ${r.planned.role} / ${r.planned.company} | ${r.searches.role} / ${r.searches.company} | ${r.requests.role} | ${r.requests.company} | ${r.requests.detail} | ${r.requests.total} | ${r.counted ?? "-"} | ${r.startsPerMinute.busiest} / ${r.startsPerMinute.busiestSearches} / ${r.startsPerMinute.mean} | ${r.minGapS ?? "-"} | ${r.afterCheck} | ${r.checkS} | ${r.careersS} | ${r.textsS} | ${r.companiesTooLong} of ${r.companiesChecked} | ${r.jobPages} | ${r.windowDays.added ?? "-"} / ${r.windowDays.others ?? "-"} |`);
   return [
-    "| Scenario | Planned searches role / company | Searches run | Role pages | Company pages | Texts | Requests | Counted by the app | Starts a minute: busiest, busiest of searches, mean | Shortest gap s | Search pages after the check | Check s | Careers s | Texts s | Companies past their minute | Careers job pages |",
-    "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    "| Scenario | Planned searches role / company | Searches run | Role pages | Company pages | Texts | Requests | Counted by the app | Starts a minute: busiest, busiest of searches, mean | Shortest gap s | Search pages after the check | Check s | Careers s | Texts s | Companies past their minute | Careers job pages | Window d: added role / other roles |",
+    "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ...rows,
   ].join("\n");
 }

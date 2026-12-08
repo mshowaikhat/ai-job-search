@@ -789,6 +789,18 @@ export function linkedinCounts({ db }: Store): LinkedInCount[] {
   return db.query<LinkedInCount, []>("SELECT day, kind, sent, refused FROM linkedin_requests ORDER BY day, kind").all();
 }
 
+// When the LinkedIn search `key` last ran and its jobs were stored (linkedin_searches); null for one never run.
+export function lastSearched({ db }: Store, key: string): Date | null {
+  const row = db.query<{ at: string }, [string]>("SELECT last_ok AS at FROM linkedin_searches WHERE key = ?").get(key);
+  return row ? new Date(row.at) : null;
+}
+
+// A check that began before a Look now and ends after it leaves the later time.
+export function markSearched({ db }: Store, keys: readonly string[], at: string): void {
+  const set = db.query("INSERT INTO linkedin_searches (key, last_ok) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET last_ok = max(last_ok, excluded.last_ok)");
+  for (const key of keys) set.run(key, at);
+}
+
 // Returns the run's end. `at` keeps an end already stored when the run's outcome is written again (a company's LinkedIn
 // jobs, which join its run after its careers read ended).
 export function finishRun({ db }: Store, id: number, run: RunOutcome, at = now()): string {

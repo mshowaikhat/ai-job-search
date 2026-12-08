@@ -163,7 +163,7 @@ appendFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.slice(2)) +
 process.stderr.write(JSON.stringify({ error: "Request failed: 429 Too Many Requests", code: "SEARCH_FAILED" }) + "\\n");
 process.exit(1);`);
   const store = fileStore();
-  const count = await runLinkedInSearch(join(cliDir, "cli.ts"), root, 30, 7, { location: "Riyadh, Saudi Arabia", keywords: "Data Analyst", company: null }, [], {
+  const count = await runLinkedInSearch(join(cliDir, "cli.ts"), root, 30, { days: 7 }, { location: "Riyadh, Saudi Arabia", keywords: "Data Analyst", company: null }, [], {
     pace: linkedinQueue(store, { log: quiet }),
   });
   expect(count.error).toContain("429");

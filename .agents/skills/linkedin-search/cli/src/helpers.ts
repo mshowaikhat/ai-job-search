@@ -380,6 +380,14 @@ function workModeOf(text: string | null): JobDetail["workMode"] {
   return null
 }
 
+/**
+ * True for LinkedIn's sign-in page (its "authwall"), which it may send with a 200 in place of search results. An empty
+ * answer, which is how the search says it has no more results, is not one.
+ */
+export function isSignInPage(html: string): boolean {
+  return /authwall|\bsign[ -]?in\b|\blog[ -]?in\b/i.test(html)
+}
+
 /** Convert a job-age in days to LinkedIn's f_TPR seconds value. */
 export function jobageToTPR(days: number): string | null {
   if (!days || days <= 0 || days >= 9999) return null
