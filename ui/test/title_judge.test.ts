@@ -104,6 +104,10 @@ describe("reading the AI's answer", () => {
     expect(out.verdicts).toEqual(["drop", "keep"]);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.schema).toBe(TITLES_SCHEMA);
+    // Sorting titles runs at low effort whatever scoring uses, except where effort names are the model's own.
+    expect(sent[0]!.effort).toBe("low");
+    await judge({ settings, titles: ["Accountant", "Cloud Support Trainee"] }, { runtime: "opencode", model: "m", effort: "high" });
+    expect(sent[1]!.effort).toBe("high");
     expect(JSON.parse(sent[0]!.input)).toEqual({ ...settings, titles: { 1: "Accountant", 2: "Cloud Support Trainee" } });
   });
 });
@@ -164,7 +168,9 @@ describe("after a look", () => {
     for (const changed of [{ ...p, student: true }, { ...p, graduatePrograms: false }, { ...p, tamheer: true }, { ...p, experience: ["entry" as const] }]) {
       expect(settingsHash(changed)).not.toBe(settingsHash(p));
     }
-    expect(settingsHash({ ...p, excludeTitleTerms: ["sales"] })).toBe(settingsHash(p));
+    // Left-out words decide by rule, before any verdict is read, so they are not part of it.
+    const withWord: Preferences = { ...p, excludeTitleTerms: ["sales"] };
+    expect(settingsHash(withWord)).toBe(settingsHash(p));
   });
 
   test("a failed call changes nothing and is recorded", async () => {

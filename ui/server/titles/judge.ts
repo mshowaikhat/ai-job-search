@@ -60,6 +60,11 @@ export function readVerdicts(answer: unknown, count: number): (TitleVerdict | nu
   return verdicts;
 }
 
+// The effort a title call runs at. Sorting one-line titles needs no long thinking, and the user's scoring effort would
+// buy it: measured on 100 labelled titles with Sonnet 5.5, "high" wrote 2,437 tokens and cost 4 times "low" (220).
+// OpenCode's variants are named per model, so there the user's own choice stands.
+export const judgeEffort = (choice: ScoringChoice): string | null => (choice.runtime === "opencode" ? choice.effort : "low");
+
 // The judge that runs the AI the user chose, through the same tool-free call scoring makes: the instructions as the
 // system prompt, the settings and the numbered titles as the message.
 export function liveTitleJudge(
@@ -69,7 +74,7 @@ export function liveTitleJudge(
   return async ({ settings, titles }, choice) => {
     if (!installed(choice.runtime)) throw new Stop("not_installed", `${choice.runtime} is not installed`);
     const input = JSON.stringify({ ...settings, titles: Object.fromEntries(titles.map((t, i) => [i + 1, t])) });
-    const { answer, usage } = await runner(choice)({ system: PROMPT, input, schema: TITLES_SCHEMA, model: choice.model, effort: choice.effort });
+    const { answer, usage } = await runner(choice)({ system: PROMPT, input, schema: TITLES_SCHEMA, model: choice.model, effort: judgeEffort(choice) });
     return { verdicts: readVerdicts(answer, titles.length), usage };
   };
 }
@@ -104,7 +109,7 @@ export async function judgeTitles(
   const worker = async () => {
     while (next < batches.length && !stopped) {
       const part = batches[next++]!;
-      const runId = startScoreRun(store, { purpose: "titles", runtime: choice.runtime, model: choice.model, effort: choice.effort, lang: "en", jobs: part.length });
+      const runId = startScoreRun(store, { purpose: "titles", runtime: choice.runtime, model: choice.model, effort: judgeEffort(choice), lang: "en", jobs: part.length });
       const t0 = performance.now();
       report.calls++;
       try {
