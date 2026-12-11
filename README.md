@@ -95,18 +95,21 @@ This edition is built on [AI Job Search](https://github.com/ai-job-search-dev/ai
 
 You need Windows 10 or 11 with winget (the App Installer from the Microsoft Store, already there on current Windows), and an AI agent: [Claude Code](https://claude.com/claude-code) or [OpenCode](https://opencode.ai). Claude Code needs a Claude subscription or Anthropic API credits. `install.ps1` does not install the agent. It tells you if none is found.
 
-**1. Install.** One script installs what is missing among Git, Python (through uv), Bun and agent-browser, for your user only and with no admin rights. It clones this repo into `ai-job-search` in your user folder, installs the privacy check and builds the app. On a clean PC it takes about a minute and a half. Install it either way:
+**1. Install.** One script installs what is missing among Git, Python (through uv), Bun and agent-browser, for your user only and with no admin rights. It clones this repo into `ai-job-search` in your user folder, installs the privacy check and builds the app. On a clean PC with a fast connection it takes about a minute and a half. Install it either way:
 
-- **Ask your AI agent.** In Claude Code or OpenCode, say: *Install AI Job Search from https://github.com/mshowaikhat/ai-job-search by running its install.ps1.*
-- **Run the script yourself.** Download [install.ps1](install.ps1), then in PowerShell, in the folder you saved it to:
+- **Run the script yourself.** Open Windows PowerShell from the Start menu, paste this line and press Enter:
 
   ```powershell
-  powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
+  irm https://raw.githubusercontent.com/mshowaikhat/ai-job-search/master/install.ps1 -OutFile "$env:TEMP\install.ps1"; powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\install.ps1"
   ```
+
+- **Ask your AI agent**, if it runs in its own terminal window: in Claude Code or OpenCode, say: *Install AI Job Search from https://github.com/mshowaikhat/ai-job-search by running its install.ps1.* This does not work from the Claude desktop app: Windows keeps what is installed from inside an app in that app's own folder, where AI Job Search cannot use it. There the script stops at once and gives you the line above to run in Windows PowerShell.
+
+The last step downloads the browser agent-browser drives, about 300 MB. On a slow connection it takes a while and shows its progress: leave the window open, since a failed download is tried again by itself. If it still fails, everything else is installed and `/setup` works. The script then says what is missing and that `agent-browser install` downloads it later.
 
 Running it again only checks. It changes nothing that is already set up.
 
-**2. Run `/setup`.** Open Claude Code or OpenCode in the `ai-job-search` folder and type `/setup`. In about 15 minutes it builds your profile from your CV and asks what the app needs, in short groups of questions with a recommended answer for each (say "one at a time" if you prefer them singly). That is the roles and stage you want, cities or whole regions (a region covers its cities), work mode, job types, the companies to follow (it finds their careers pages itself), LinkedIn, which AI scores jobs, the schedule and whether you want a desktop shortcut. It ends by opening the app on your Inbox. Until setup is done the app has nothing to show, so install does not open it.
+**2. Run `/setup`.** Open Claude Code or OpenCode in the `ai-job-search` folder and type `/setup`. In about 15 minutes it builds your profile from your CV and asks what the app needs, in short groups of questions with a recommended answer for each (say "one at a time" if you prefer them singly). That is the roles and stage you want, cities or whole regions (a region covers its cities), work mode, job types, the companies to follow (it finds their careers pages itself), LinkedIn and which AI scores jobs. The last choices (the schedule, the browser, a desktop shortcut) come as one summary of defaults to accept or change. It reads your language from your first message, and it leaves the questions about how you work to `/apply`. It ends by opening the app on your Inbox. Until setup is done the app has nothing to show, so install does not open it.
 
 **Your personal data stays out of git.** `/setup` writes your profile to a private copy under `profile/`, which git ignores, and a check installed with the app refuses any commit that holds it. You do not need a fork, and a fork of this repo would be public. Keep any copy of your profile somewhere private. [SETUP.md, section 8](SETUP.md#8-updates-and-keeping-your-data-private) has the details.
 

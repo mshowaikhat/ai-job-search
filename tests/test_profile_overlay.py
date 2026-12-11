@@ -158,10 +158,13 @@ class TestRegistry(unittest.TestCase):
             # Exec form: no shell parses the launcher, so bash, cmd and PowerShell (which
             # strips double quotes from a raw -Command string) all run the same argv.
             self.assertEqual(set(hook), {"type", "command", "args"})
-            self.assertEqual(hook["command"], "python")
-            self.assertEqual(hook["args"][0], "-c")
+            # bun, not python: exec form needs a real .exe on Windows, and `python` there
+            # can be the Microsoft Store alias, which exits 49 (ui/server/python.ts).
+            self.assertEqual(hook["command"], "bun")
+            self.assertEqual(hook["args"][0], "-e")
             self.assertEqual(hook["args"][2:], [mode])
             self.assertIn("ui/scripts/profile_overlay.py", hook["args"][1])
+            self.assertIn("ui/scripts/pyrun.ts", hook["args"][1])
             # The launcher reads the variable itself; a shell variable would expand to
             # nothing in PowerShell.
             self.assertNotIn("$", hook["args"][1])
@@ -180,12 +183,14 @@ class TestLauncher(unittest.TestCase):
             (self.project / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(REPO / rel, self.project / rel)
         shutil.copytree(SCRIPT_DIR, self.project / "ui" / "scripts")
+        (self.project / "ui" / "server").mkdir()
+        shutil.copyfile(REPO / "ui" / "server" / "python.ts", self.project / "ui" / "server" / "python.ts")
         git(self.project, "init", "-q")
         git(self.project, "add", "-A")
         git(self.project, "commit", "-q", "-m", "init")
         self.path = os.pathsep.join([str(Path(sys.executable).parent), os.environ.get("PATH", "")])
-        if shutil.which("python", path=self.path) is None:
-            self.skipTest("no `python` on PATH, which is what the hook command calls")
+        if shutil.which("bun", path=self.path) is None:
+            self.skipTest("no `bun` on PATH, which is what the hook command calls")
 
     def argv(self, event):
         hooks = json.loads((REPO / ".claude" / "settings.json").read_text(encoding="utf-8"))["hooks"]
@@ -228,6 +233,21 @@ class TestLauncher(unittest.TestCase):
         result = self.run_command("PreToolUse", None, self.project / "ui" / "scripts", self.read_event())
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("updatedInput", result.stdout)
+
+    def test_a_first_python_that_exits_49_does_not_stop_the_redirect(self):
+        # The Microsoft Store alias comes first on some Windows PATHs, exits 49 and prints nothing.
+        stub = self.tmp / "stub"
+        entry = self.tmp / "exit49.ts"
+        entry.write_text("process.exit(49)", encoding="utf-8")
+        for name in ("python.exe", "python3.exe") if sys.platform == "win32" else ("python3", "python"):
+            built = subprocess.run(["bun", "build", "--compile", "--outfile", str(stub / name), str(entry)],
+                                   capture_output=True, env={**os.environ, "PATH": self.path})
+            self.assertEqual(built.returncode, 0, built.stderr)
+        self.path = os.pathsep.join([str(stub), self.path])
+        result = self.run_command("PreToolUse", self.project, self.empty, self.read_event())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        updated = json.loads(result.stdout)["hookSpecificOutput"]["updatedInput"]["file_path"]
+        self.assertEqual(Path(updated), (self.project / REGISTRY["root"] / CV).resolve())
 
     def test_project_dir_with_the_script_still_redirects(self):
         result = self.run_command("PreToolUse", self.project, self.empty, self.read_event())

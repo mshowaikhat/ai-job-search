@@ -15,6 +15,56 @@ To update, use "Update the app" in the app's Settings, or see
 on methodology files tell you which of your customized files a release touched, and
 `python3 tools/check_upstream_updates.py` lists them with per-file diff commands.
 
+## [1.4.0] - Saudi edition
+
+Tag `saudi-v1.4.0`.
+
+- **One press of "Find new jobs" reads every company.** Companies that need the app's browser are no longer left for
+  a second press, a company that waited for a free browser is not counted as too slow, and one that timed out is
+  tried once more alone at the end of the same check. The posting texts and the scoring a check started are finished
+  after a restart of the app, and scoring sends two batches to your AI at a time.
+- **Only jobs in your places are stored.** With places chosen, a job outside them is not stored, listed or scored.
+  A company's row says "5 jobs on its board, 2 in your places", and a board with jobs but none in your places reads
+  as working. A job whose place is not known waits until its posting page says where it is, and a page that says a place
+  outside yours is opened once, not at every check. At the first check after
+  this update, stored jobs outside your places that you never saved, removed, tracked, scored or wrote a note on are
+  taken out. Before jobs are taken out, a copy of the jobs file is kept at
+  `profile/backup/jobs.before-places.<date and time>.db`, at most one a day, the newest three kept.
+- **A careers page read in the browser gives real postings with their place.** Buttons, headings, category and
+  department links, articles, sign-in pages and links to other sites are no longer stored as jobs, and a page that
+  only lists further jobs is not taken for a posting. A job's place is read from its row, its posting page, its
+  address or the end of its title.
+- **More job systems are asked for your country.** Oracle and SuccessFactors boards are asked for the country, and
+  Eightfold boards are now read, so a worldwide board is read in part.
+- **Set aside opens fast with thousands of jobs.** The Inbox loads Set aside 50 jobs at a time when you open it, and
+  search still finds every job. With 3,000 jobs set aside the Inbox list answers in about 45 ms where it took about
+  470 ms.
+- **The Inbox and Companies follow a check without a reload.** New jobs, texts and scores appear as each step ends.
+  A company row says when it waits for the next check, when the app was busy, and when its careers page took too
+  long.
+- **Setup is shorter.** It reads your language from your first message and no longer asks for it again, the
+  questions about how you work moved to `/apply`, where they are used, and the last choices are shown as one summary
+  of defaults to accept or change. Setup checks each careers page it finds against the company's own site, and
+  `setup_companies.ts --url` takes a link you already know.
+- **Agents have the app's own actions.** `bun run app <verb>` in `ui/` follows, unfollows and relinks a company,
+  switches it to LinkedIn only, changes your places, checks one company, says why a company fails (`why`), checks
+  the install (`doctor`), imports jobs the agent read in its own browser (`import`) and saves scores the agent gave
+  (`queue`, `scores`). `.claude/rules/job-search-app.md` tells agents to use these and never edit the jobs file by
+  hand. A company's menu has "Read on LinkedIn only".
+- **The Windows installer finishes when the browser download fails.** The browser is installed last and a failure
+  there is reported as "Not done:" with the command to run later. The installer sets the window to UTF-8 so Arabic
+  prints, finds the tools it just installed without a new window, and stops with the command to use when it is
+  started from a place that cannot install.
+- **Python is found where it is.** The app looks for `python3`, `python` and `py -3` and says which one it uses, so
+  a computer where `python` opens the Microsoft Store no longer fails without a reason. The two privacy hooks are
+  started through Bun.
+- **Fewer wrong careers pages.** News, press, investor and fraud-warning pages are no longer taken for a
+  careers page, a captcha on one page no longer ends the search, a page for another country scores lower, and a
+  certificate error is named. Seven companies were added to the suggestions, and three whose job systems are closed
+  to readers were taken out.
+- **Fixes to the setup scripts.** A link with `&` in it can be given as `@file`, a confirmed company is no longer
+  marked as unsure, the scripts print what each company is doing, and a CV section named "Core Skills" is read.
+
 ## [1.3.0] - Saudi edition
 
 Tag `saudi-v1.3.0`.

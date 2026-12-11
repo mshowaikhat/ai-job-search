@@ -6,14 +6,17 @@ import { compareNames, type Lang } from "../lib/format.ts";
 import type { MessageKey } from "../messages/index.ts";
 
 type Health = Followed["health"];
+type Hold = Followed["held"];
 export type FollowTask = Extract<Task, { kind: "follow" }>;
 export type RelinkTask = Extract<Task, { kind: "relink" }>;
 
 // Why a company's careers page gives the app no jobs: it keeps the app out (robots, captcha, refused), it checks for a
 // real browser and the Browser window setting does not allow one the person can see (needs_visible), no list of jobs
 // was found at the link, the list came back empty after it had jobs, or the page did not answer. A company with no
-// careers page has one problem of its own: LinkedIn, the only place it is read, is off.
-export type Problem = "robots" | "captcha" | "needs_visible" | "refused" | "no_page" | "found_none" | "no_answer" | "linkedin_off";
+// careers page has one problem of its own: LinkedIn, the only place it is read, is off. A read that ran out of time is
+// `slow` when the app read it alone, and `busy` when it read other companies beside it, which may have been what was slow.
+// The next check reads either again.
+export type Problem = "robots" | "captcha" | "needs_visible" | "refused" | "no_page" | "found_none" | "no_answer" | "slow" | "busy" | "linkedin_off";
 // The ways out of a problem: read it again, give the app another link, open the page and look by hand, or change a
 // setting (the Browser window, or LinkedIn on in Settings).
 export type Fix = "retry" | "relink" | "open" | "allow" | "settings";
@@ -38,8 +41,15 @@ export const PROBLEMS: Record<Problem, { fixes: readonly [Fix, ...Fix[]]; unread
   no_page: { fixes: ["relink"], unread: true },
   found_none: { fixes: ["relink", "retry"], unread: false },
   no_answer: { fixes: ["retry", "relink"], unread: true },
+  slow: { fixes: ["retry", "relink"], unread: false },
+  busy: { fixes: ["retry"], unread: false },
   linkedin_off: { fixes: ["settings", "relink"], unread: true },
 };
+
+// The problems of a careers page that turns the app's browser away, or never answers it, which the person's AI agent can
+// still read in its own browser and hand over (bun run app import). Not robots.txt: reading against it is the person's
+// own choice, which the row asks for first.
+export const AGENT_CAN_READ: ReadonlySet<Problem> = new Set(["captcha", "refused", "no_answer"]);
 
 function problemOf(health: Health): Extract<RowState, { kind: "problem" }> | null {
   switch (health.state) {
@@ -47,8 +57,10 @@ function problemOf(health: Health): Extract<RowState, { kind: "problem" }> | nul
       return { kind: "problem", problem: health.why, lastReachedAt: health.lastReachedAt };
     case "needs_look":
       return { kind: "problem", problem: health.reason === "no_jobs_page" ? "no_page" : health.reason === "linkedin_off" ? "linkedin_off" : "found_none", lastReachedAt: null };
-    case "cant_reach":
-      return { kind: "problem", problem: "no_answer", lastReachedAt: health.lastReachedAt };
+    case "cant_reach": {
+      const what = failureWhat(health.error);
+      return { kind: "problem", problem: what.kind !== "slow" ? "no_answer" : what.busy ? "busy" : "slow", lastReachedAt: health.lastReachedAt };
+    }
     default:
       return null;
   }
@@ -71,6 +83,18 @@ export function sourceLine(company: Followed): MessageKey | null {
   return company.source.linkedin ? null : "companies.source.careers";
 }
 
+// How many jobs a read found and what became of them. With places chosen, only the jobs in them are kept: the row
+// gives the board's own count beside them when it is known, and a board with jobs, none in the places, says just that.
+// LinkedIn has no board: it gives the jobs in the places only.
+function countsNote(health: Extract<Health, { state: "working" }>, onLinkedIn: boolean): Note {
+  const vars = { kept: health.openJobs, aside: health.setAside };
+  if (health.inPlaces === null) return { key: "companies.read.counts", n: health.onBoard, vars };
+  if (onLinkedIn) return health.inPlaces === 0 ? { key: "companies.read.empty.linkedin" } : { key: "companies.read.places", n: health.inPlaces, vars };
+  if (health.inPlaces === 0) return { key: "companies.read.nonePlaces", n: health.board ?? health.onBoard };
+  if (health.board === null) return { key: "companies.read.places", n: health.inPlaces, vars };
+  return { key: "companies.read.board", n: health.board, vars: { ...vars, places: health.inPlaces } };
+}
+
 // What a row can tell of its last read, for whoever asks (the status line's tooltip): how many jobs it listed and what
 // became of them, how it was read when that matters, whether the list may be longer than what was read, and that
 // LinkedIn did not answer. Problem rows say theirs in their own words, so they have none here.
@@ -83,13 +107,13 @@ export function readNotes(company: Followed): Note[] {
   if (company.careersUrl === null) {
     if (health.state === "empty") return [{ key: "companies.read.empty.linkedin" }];
     if (health.state !== "working") return [];
-    return [{ key: "companies.read.counts", n: health.onBoard, vars: { kept: health.openJobs, aside: health.setAside } }];
+    return [countsNote(health, true)];
   }
   // A careers page that says it lists no jobs is calm: the row says so.
   if (health.state === "empty") return [{ key: "companies.read.empty" }, ...linkedin];
   if (health.state !== "working") return [];
   // A held page's jobs wait out of the Inbox: none is for the person yet.
-  const notes: Note[] = company.page?.state === "held" ? [] : [{ key: "companies.read.counts", n: health.onBoard, vars: { kept: health.openJobs, aside: health.setAside } }];
+  const notes: Note[] = company.page?.state === "held" ? [] : [countsNote(health, false)];
   const how = read && howNote(read);
   if (how) notes.push(how);
   // A careers page asked for the person's places through its own filter lists only theirs: the row says why.
@@ -107,13 +131,12 @@ export function readNotes(company: Followed): Note[] {
 // engine writes its errors in its own English ("run /add-ats for X"), so a known one is never shown as it is: the row
 // already says what it means, and a status from the site is told in a plain sentence. Only an error no sentence is
 // true of is shown as it came, labelled as technical detail and not as what the page said.
-export type Detail = { kind: "http"; status: number } | { kind: "slow" } | { kind: "raw"; text: string };
+export type Detail = { kind: "http"; status: number } | { kind: "raw"; text: string };
 export function detailOf(company: Followed): Detail | null {
   const error = "error" in company.health ? company.health.error : null;
   if (!error) return null;
   const { kind, status } = failureWhat(error);
   if (kind === "http") return { kind, status: status! };
-  if (kind === "slow") return { kind };
   return kind === "other" ? { kind: "raw", text: error } : null;
 }
 
@@ -193,8 +216,10 @@ export type Line =
   | { kind: "held"; host: string }
   | { kind: "from"; host: string }
   | { kind: "interest" }
-  | { kind: "new"; failing: boolean }
-  | { kind: "ok"; checkedAt: string; failing: boolean };
+  // `held`: why the last full check left it out (server/rotation.ts). "later" waits for the next check; "failing" is read
+  // once a day.
+  | { kind: "new"; held: Hold }
+  | { kind: "ok"; checkedAt: string; held: Hold };
 
 export function lineOf(company: Followed, state: RowState, relinkFailed: boolean): Line {
   if (state.kind === "looking") return state;
@@ -205,14 +230,17 @@ export function lineOf(company: Followed, state: RowState, relinkFailed: boolean
   }
   if (company.page?.state === "held") return { kind: "held", host: company.page.host };
   if (company.page?.state === "unsure") return { kind: "from", host: company.page.host };
-  const failing = company.held === "failing";
   if (state.kind === "interest") return { kind: "interest" };
-  if (state.kind === "new") return { kind: "new", failing };
-  return { kind: "ok", checkedAt: state.checkedAt, failing };
+  if (state.kind === "new") return { kind: "new", held: company.held };
+  return { kind: "ok", checkedAt: state.checkedAt, held: company.held };
 }
 
-// The rows that ask the person for something: a problem, a page held back, a new link that failed.
-export const needsAttention = (line: Line): boolean => line.kind === "problem" || line.kind === "held" || line.kind === "relinkFailed";
+// The rows that ask the person for something: a problem, a page held back, a new link that failed. A company the app was
+// too busy to read asks nothing of them: the next check reads it.
+export const needsAttention = (line: Line): boolean => (line.kind === "problem" && line.problem !== "busy") || line.kind === "held" || line.kind === "relinkFailed";
+
+// The rows the next check reads with nothing asked of the person: left out of the last check, or one it had no time for.
+const waits = (line: Line): boolean => ((line.kind === "new" || line.kind === "ok") && line.held === "later") || (line.kind === "problem" && line.problem === "busy");
 
 // What sits at the end of line one, before the "..." menu: the company's jobs in the Inbox, "nothing for you" for one read
 // well with none, or Look now for one never looked at. A held page's jobs are kept out of the Inbox, so it says nothing
@@ -225,11 +253,14 @@ export function endOf(company: Followed, state: RowState): End {
 }
 
 // The line beside the count, from what the rows say: how many companies need the person (it can be pressed to show only
-// them), how many were never looked at, or that all is well. Nothing while every other row is still being read.
+// them), how many wait for the next check, how many were never looked at, or that all is well. Nothing while every other
+// row is still being read.
 export function summary(lines: readonly Line[]): { key: MessageKey; n?: number; attention?: true } | null {
   if (lines.length === 0) return null;
   const attention = lines.filter(needsAttention).length;
   if (attention) return { key: "companies.summary.problems", n: attention, attention: true };
+  const later = lines.filter(waits).length;
+  if (later) return { key: "companies.summary.later", n: later };
   const fresh = lines.filter((l) => l.kind === "new").length;
   if (fresh) return { key: "companies.summary.new", n: fresh };
   return lines.some((l) => l.kind === "looking") ? null : { key: "companies.summary.ok" };

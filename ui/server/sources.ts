@@ -87,10 +87,15 @@ export function parseSearchOutput(source: string, stdout: string): SourceResult 
     .map((c) => `${text(c.company) ?? "a company"}: ${text(c.status) ?? "unknown status"}${text(c.error) ? ` (${text(c.error)})` : ""}`);
   if (dropped) warnings.push(`${dropped} result${dropped === 1 ? "" : "s"} without a title or URL dropped`);
   // ats-search with --place says per company whether the board was asked for the places; it counts only when every
-  // board read was.
+  // board read was. A board asked for the places or their country states its whole size (`board_total`) when the site
+  // does: its jobs are that many, whatever the user's places hold.
   const read = companies.filter((c) => c.status === "ok");
   const inPlaces = read.length > 0 && read.every((c) => c.places === "asked");
-  return { kind: "ok", postings, warnings, ...(inPlaces && { inPlaces: true as const }) };
+  const askedOf = (c: (typeof read)[number]) => c.places === "asked" || c.places === "country";
+  const asked = read.some(askedOf);
+  const sizes = read.map((c) => (askedOf(c) ? c.board_total : c.count));
+  const board = sizes.every((n) => typeof n === "number") ? sizes.reduce<number>((sum, n) => sum + (n as number), 0) : null;
+  return { kind: "ok", postings, warnings, ...(inPlaces && { inPlaces: true as const }), ...(asked && { board }) };
 }
 
 // Portal CLIs print `{ "error": "...", "code": "..." }` on stderr when they fail.

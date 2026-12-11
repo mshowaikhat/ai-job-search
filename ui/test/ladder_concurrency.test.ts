@@ -4,6 +4,7 @@ import { expect, test } from "bun:test";
 import { attempt, BROWSERS_AT_ONCE, robotsOnce, type Proc, type Runner } from "../server/fetch/ladder.ts";
 import { readList } from "../server/fetch/list.ts";
 import { readPage } from "../server/fetch/read.ts";
+import { PYTHON } from "../server/python.ts";
 
 const HTML = `<html><body><p>${"We hire across the Kingdom. ".repeat(12)}</p><a href="/job/Riyadh-Analyst/10012345/">Analyst</a></body></html>`;
 
@@ -17,7 +18,7 @@ function slowBrowser() {
   const ok = (data: object): Proc => ({ code: 0, stdout: JSON.stringify({ success: true, data, error: null }), stderr: "" });
   const runner: Runner = {
     async exec(cmd) {
-      if (cmd[0] === "python" || cmd[0] === "python3") return { code: 0, stdout: "ALLOWED", stderr: "" };
+      if (cmd[0] === PYTHON) return { code: 0, stdout: "ALLOWED", stderr: "" };
       const session = cmd[cmd.indexOf("--session") + 1]!;
       await new Promise((r) => setTimeout(r, 5));
       if (cmd.includes("open")) {

@@ -67,9 +67,61 @@ test("01-candidate-profile gets its tables and experience block from the same fi
   expect(text).toContain("| Arabic | Native |  |\n| English | C1 | studied in English |");
   expect(text).toContain("| BSc in Computer Science | 2021-2026 | Example University | databases, statistics |");
   expect(text).toContain("### Data Intern - Example Co (Jun 2025 - Aug 2025)\nRiyadh\n- Built weekly sales dashboards in Power BI\n- Cleaned order data with SQL");
-  expect(text).toContain("### Programming & ML\n- SQL\n- Python\n- Power BI");
+  expect(text).toContain("### Core Skills\n- SQL\n- Python\n- Power BI");
   expect(text).not.toContain("[JOB_TITLE]");
   expect(text).not.toContain("[DEGREE]");
+});
+
+test("the skills go under a heading that fits any field, also in a copy made when the heading was Programming & ML", () => {
+  const nurse: Facts = { skills: { primary: ["Wound care", "Patient assessment"] } };
+  const path = `${SKILLS}/01-candidate-profile.md`;
+  expect(fillProfile(path, template(path), nurse)).toContain("### Core Skills\n- Wound care\n- Patient assessment\n");
+  const old = template(path).replace(/### Core Skills\n.*\n/, "### Programming & ML\n- **[LANGUAGE]** ([PROFICIENCY]): [FRAMEWORKS_AND_LIBRARIES]\n");
+  const filled = fillProfile(path, old, nurse);
+  expect(filled).toContain("### Core Skills\n- Wound care\n- Patient assessment\n");
+  expect(filled).not.toContain("Programming & ML");
+  expect(template(path)).not.toMatch(/Programming|FRAMEWORKS/);
+});
+
+test("a LaTeX section the user has nothing for goes whole, and the CV guide's own headings stay", () => {
+  const empty: Facts = { sections: { Publications: [], Awards: [] } };
+  const cv = fillProfile("cv/main_example.tex", template("cv/main_example.tex"), empty);
+  expect(cv).not.toContain("\\section{Publications}");
+  expect(cv).not.toContain("\\href{[DOI_URL]}");
+  expect(cv).not.toContain("PUBLICATIONS (optional)");
+  // "Awards" is the CV's "Honors and Awards".
+  expect(cv).not.toContain("\\section{Honors and Awards}");
+  expect(cv).not.toContain("[Award Name]");
+  expect(cv).toContain("\\section{Languages}");
+  expect(cv).toContain("\\section{References}\n\\vspace{1pt}\n\\begin{itemize}\n\\item{Available upon request.}\n\\end{itemize}\n\n\\end{document}");
+  expect(cv).not.toMatch(/\n\n\n/);
+  // A section with items keeps its block for /apply to fill.
+  expect(fillProfile("cv/main_example.tex", template("cv/main_example.tex"), { sections: { Publications: ["A paper"] } })).toContain("\\section{Publications}");
+  // The CV guide is Markdown about LaTeX: its Publications advice is not the user's list.
+  const guide = fillProfile(`${SKILLS}/05-cv-templates.md`, template(`${SKILLS}/05-cv-templates.md`), empty);
+  expect(guide).toContain("### Publications\n- Include Google Scholar link if applicable");
+  expect(guide).toContain("### Honors and Awards");
+});
+
+test("once no draft can come, an optional section still all placeholders goes, and one the user filled stays", () => {
+  const path = `${SKILLS}/01-candidate-profile.md`;
+  const during = fillProfile(path, template(path), facts, answers);
+  expect(during).toContain("[PROJECT_NAME]");
+  const last = fillProfile(path, template(path), facts, answers, { final: true });
+  expect(last).not.toContain("## Independent Projects");
+  expect(last).not.toContain("## References");
+  expect(placeholdersIn(last)).toEqual([]);
+  expect(last).toContain("## Awards\n- Second place, university hackathon (2025)");
+  // Placeholders filled through tokens are the user's own entries.
+  const projects = { ...facts, tokens: { PROJECT_NAME: "Arabic OCR", DESCRIPTION: "reads scanned forms" } };
+  expect(fillProfile(path, template(path), projects, answers, { final: true })).toContain("## Independent Projects\n- **Arabic OCR**: reads scanned forms");
+  // The example CV: the publications and awards examples go, the references line has no placeholder and stays.
+  const cv = fillProfile("cv/main_example.tex", template("cv/main_example.tex"), {}, {}, { final: true });
+  expect(cv).not.toContain("\\section{Publications}");
+  expect(cv).not.toContain("\\section{Honors and Awards}");
+  expect(cv).toContain("\\section{References}");
+  expect(cv).toContain("\\section{Professional Experience}");
+  expect(fillProfile(path, last, facts, answers, { final: true })).toBe(last);
 });
 
 test("the contact block of the CV and cover letter templates is filled, with no github link left dangling", () => {
@@ -150,6 +202,20 @@ test("a verb at the start of a bullet, a word the CV says another way, and the t
   const draft = "## Professional Experience\n- Building dashboards, cleaning data\n- Led a team of Example Co interns\n## Education\n| Degree | Period | Institution | Key Topics |\n|---|---|---|---|\n| BSc in Computer Science | 2021-2026 | Example University | SQL |\n";
   const found = unsupported(draft, [cv + " Led the intern team. BSc Computer Science 2021-2026."]).map((f) => f.term);
   expect(found).toEqual([]);
+});
+
+test("a line as the template ships it and a field label that leads a line are not flagged, a word the setup wrote still is", () => {
+  const guidePath = `${SKILLS}/05-cv-templates.md`;
+  const guide = fill(guidePath);
+  expect(unsupported(guide, [cv], [], template(guidePath))).toEqual([]);
+  const withThesis: Facts = { ...facts, education: [{ degree: "BSc in Computer Science", years: "2021-2026", institution: "Example University", thesis: "Order data", topics: "SQL" }] };
+  const claude = fillProfile("CLAUDE.md", template("CLAUDE.md"), withThesis, answers);
+  const terms = unsupported(claude, [cv + " Thesis on order data."], [], template("CLAUDE.md")).map((f) => f.term);
+  expect(terms).not.toContain("Thesis");
+  expect(terms).not.toContain("Topics");
+  expect(terms).toContain("Retail");
+  // A line the setup wrote under a heading the template also has is still checked.
+  expect(unsupported("## Education\n- Built Kubernetes operators\n", [cv], [], "## Education\n- Built 5-7 dashboards\n").map((f) => f.term)).toEqual(["Kubernetes"]);
 });
 
 test("only the headings that state facts about the person are checked, so the template's own prose is not", () => {

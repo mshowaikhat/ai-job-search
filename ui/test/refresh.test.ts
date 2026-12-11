@@ -120,18 +120,18 @@ test("one title at one company posted in two cities is two new jobs", async () =
   expect(jobCount(store)).toBe(2);
 });
 
-test("a filtered-out job is stored, hidden by the filters it failed, with its labels", async () => {
+test("a filtered-out job in the user's places is stored, hidden by the filters it failed, with its labels", async () => {
   const store = open(":memory:");
   const prefs = (parsePreferences({ locations: { allowed: ["Riyadh"], remote: false }, excludeTitleTerms: ["Intern"], employmentTypes: ["full_time"] }) as
     { ok: true; prefs: Preferences }).prefs;
-  const source = scripted([ok([posting(1, { title: "Data Intern", location: "Jeddah" }), posting(2, { employmentType: "full_time" })])]);
+  const source = scripted([ok([posting(1, { title: "Data Intern", location: "Riyadh" }), posting(2, { employmentType: "full_time" })])]);
 
   expect(await refreshSource(store, source, prefs)).toMatchObject({ new: 2, hidden: 1 });
   const [hidden, shown] = ["greenhouse:1001", "greenhouse:1002"];
   expect(getJob(store, hidden)).not.toBeNull();
   // "Intern" in the title makes it an internship, which full time only leaves out; remote off picks on-site and
   // hybrid, which neither posting states.
-  expect(getFilterResult(store, hidden)).toEqual({ failed: ["employment_type", "location", "title_terms"], labels: ["work_mode_not_stated"] });
+  expect(getFilterResult(store, hidden)).toEqual({ failed: ["employment_type", "title_terms"], labels: ["work_mode_not_stated"] });
   expect(getFilterResult(store, shown)).toEqual({ failed: [], labels: ["work_mode_not_stated"] });
 });
 

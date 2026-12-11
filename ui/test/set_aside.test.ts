@@ -42,7 +42,7 @@ test("the tidy: a removed job leaves the view after TIDY_DAYS or when its postin
 
   expect(inboxGroups(store).setAside.map((j) => j.title)).toEqual(["Recent Role"]);
   // The same posting, found again by a later check: still the job the user removed, not a new one.
-  expect(upsertJob(store, old)).toEqual({ id: stale, created: false });
+  expect(upsertJob(store, old)).toEqual({ id: stale, created: false, moved: false });
   const groups = inboxGroups(store);
   expect([...groups.main, ...groups.lower, ...groups.setAside].map((j) => j.title)).toEqual(["Recent Role"]);
   expect(store.db.query<{ n: number }, []>("SELECT count(*) AS n FROM jobs").get()!.n).toBe(3);

@@ -102,13 +102,15 @@ test("a company with its page and id stored: one search by id for the country, r
   expect(result.kind === "ok" && result.searched).toEqual([searchKey({ location: "Saudi Arabia", keywords: null, company: NAHLA, companyId: "7001" })]);
 });
 
-test("the place rule other sources use sets aside the jobs outside the user's places, and keeps the ones in them", async () => {
+test("the place rule other sources use keeps the jobs in the user's places and stores none outside them", async () => {
   const fake = fakeLinkedIn({ "nahla-foods-sa": "7001" });
   const s = store();
   setLinkedInCompanyId(s, "nahla-foods-sa", { id: "7001", error: null });
   const source: Source = { name: "company:Nahla Foods", run: async () => ({ kind: "ok", postings: [] }), linkedin: (window) => read(fake, s, NAHLA, window) };
   const report = await refreshSource(s, source, prefsWith(["Riyadh, Saudi Arabia"]));
-  expect(report).toMatchObject({ outcome: "ok", new: 15, hidden: 3 });
+  // LinkedIn found 15; the 3 outside Riyadh are not stored.
+  expect(report).toMatchObject({ outcome: "ok", new: 12, hidden: 0, how: { linkedin: { found: 15 } } });
+  expect(s.db.query<{ n: number }, []>("SELECT count(*) AS n FROM jobs").get()!.n).toBe(12);
   const listed = inboxJobs(s);
   expect(listed).toHaveLength(12);
   expect(listed.every((j) => j.location?.startsWith("Riyadh"))).toBe(true);

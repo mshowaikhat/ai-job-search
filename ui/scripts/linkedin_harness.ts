@@ -44,6 +44,7 @@ import { ladderFor, planRefresh, type CheckIo } from "../server/run.ts";
 import { linkedinFor } from "../server/source_choice.ts";
 import type { TitleJudge } from "../server/titles/judge.ts";
 import { workspace, type Workspace } from "../server/workspace.ts";
+import { PYTHON } from "../server/python.ts";
 import { FAKE_SETTINGS, REQUEST_LOG, type FakeSettings, type RequestLine } from "../test/fake_linkedin_cli.ts";
 import { fakeDeps } from "./fixture_workspace.ts";
 import { CORPUS, corpusFiles, loadCareers, type Careers, type CareersJob } from "./linkedin_corpus.ts";
@@ -119,7 +120,7 @@ function careersWeb(careers: readonly Careers[], opened: { jobPages: number }): 
   const current = new Map<string, string>();
   return {
     async exec(cmd) {
-      if (cmd[0]?.startsWith("python")) return { code: 0, stdout: "ALLOWED", stderr: "" };
+      if (cmd[0] === PYTHON) return { code: 0, stdout: "ALLOWED", stderr: "" };
       const session = cmd[cmd.indexOf("--session") + 1] ?? "";
       if (cmd.includes("open")) {
         const url = cmd.at(-1)!;

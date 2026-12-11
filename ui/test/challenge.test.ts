@@ -12,7 +12,7 @@ import { readList } from "../server/fetch/list.ts";
 import { healthOf } from "../server/health.ts";
 import { MESSAGES } from "../src/messages/index.ts";
 import { PROBLEMS, rowState } from "../src/companies/model.ts";
-import { answerOf, findCompany, readFlagged } from "../scripts/setup_companies.ts";
+import { answerOf, findCompany, readPage } from "../scripts/setup_companies.ts";
 import { CAPTCHA, CF_CHALLENGE, fakeWeb, html, RECAPTCHA, TURNSTILE_SHELL } from "./fake_web.ts";
 
 const JOBS = `<a href="/job/Riyadh-Analyst/10012345/">Analyst</a><a href="/job/Jeddah-Engineer/10012346/">Engineer</a>`;
@@ -74,7 +74,7 @@ describe("a page that needs a window the person can see", () => {
   test("the retry reads the flagged page in the window and never searches again from the name", async () => {
     const web = fakeWeb(site(STC));
     const search = (): never => { throw new Error("the retry must not search from the name"); };
-    const r = await readFlagged("stc Channels", STC, [], (url) =>
+    const r = await readPage("stc Channels", STC, [], (url) =>
       discover({ url }, { runner: web.runner, maxRung: "visible", minRung: "visible", profileDir: "p", search }));
     expect(r).toMatchObject({ name: "stc Channels", careersUrl: STC });
     // Only the flagged page was asked for, and only in the visible window: no plain request, no search page, no other site.
@@ -84,14 +84,14 @@ describe("a page that needs a window the person can see", () => {
 
   test("the retry keeps a doubt the first find had, so the site is still asked about", async () => {
     const web = fakeWeb(site(STC));
-    const r = await readFlagged("stc Channels", STC, ["STC Group"], (url) => discover({ url }, { runner: web.runner, maxRung: "visible", minRung: "visible", profileDir: "p" }));
+    const r = await readPage("stc Channels", STC, ["STC Group"], (url) => discover({ url }, { runner: web.runner, maxRung: "visible", minRung: "visible", profileDir: "p" }));
     expect(r).toMatchObject({ careersUrl: STC, doubt: ["STC Group"] });
     expect(answerOf(["stc Channels"], [r]).confirm).toEqual([expect.objectContaining({ name: "stc Channels", doubt: ["STC Group"] })]);
   });
 
   test("a check still standing in the window is a captcha: the real flow, handed to the person", async () => {
     const web = fakeWeb({ [STC]: { plain: CF_CHALLENGE, status: 403, browser: CF_CHALLENGE } });
-    const r = await readFlagged("Acme", STC, [], (url) => discover({ url }, { runner: web.runner, maxRung: "visible", minRung: "visible", profileDir: "p" }));
+    const r = await readPage("Acme", STC, [], (url) => discover({ url }, { runner: web.runner, maxRung: "visible", minRung: "visible", profileDir: "p" }));
     expect(r).toMatchObject({ captcha: STC });
   });
 
@@ -105,7 +105,7 @@ describe("a page that needs a window the person can see", () => {
     // The retry command's own read, as main() runs it.
     const again = fakeWeb(pages);
     const search = (): never => { throw new Error("the retry must not search from the name"); };
-    const r = await readFlagged("Qamar Lighting", entry.url, [], (url) =>
+    const r = await readPage("Qamar Lighting", entry.url, [], (url) =>
       discover({ url }, { runner: again.runner, maxRung: "visible", minRung: "visible", profileDir: "p", search }));
     expect(r).toMatchObject({ careersUrl: GATE });
     expect(again.fetched).toEqual([]);

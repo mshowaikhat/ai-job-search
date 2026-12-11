@@ -429,6 +429,13 @@ const COMPANIES: Record<string, Def> = {
     ready: CO,
     steps: () => [...coMenu("linkedin-off"), waitFor(has('.co-row[data-company="Example Co"][data-state]')), pause(300)],
   }),
+  // "Read on LinkedIn only" chosen from the row menu: the careers link goes, the row says LinkedIn only, and Undo is offered.
+  "companies-linkedin-only-chosen": co({
+    kind: "companies",
+    fresh: true,
+    ready: CO,
+    steps: () => [...coMenu("linkedin-only"), waitFor(has(".toast")), pause(300)],
+  }),
   "companies-relink": co({ kind: "companies", ready: CO, steps: () => [...coMenu("relink"), waitFor(has(".dialog"))] }),
   "companies-rename": co({ kind: "companies", ready: CO, steps: () => [...coMenu("rename"), waitFor(has(".dialog"))] }),
   "companies-unfollowed": co({ kind: "companies", fresh: true, ready: CO, steps: () => [...coMenu("unfollow"), waitFor(has(".toast"))] }),

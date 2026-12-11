@@ -1,8 +1,9 @@
 // Whether a page is one job's posting. A posting is never a careers page nor a door: its apply form takes a CV for that
 // one job, not a profile for later, and following it would read one job forever. Discovery reads on from it to the
 // company's careers page instead. No AI.
-import { isJobUrl, jobLinks, visibleText } from "../fetch/detect.ts";
+import { APPLY, isJobUrl, jobLinks, visibleText } from "../fetch/detect.ts";
 import { jobPostings } from "../fetch/posting_page.ts";
+import { safeDecode } from "./url.ts";
 
 // Headings a posting has and a careers page does not, in English and Arabic.
 const SECTIONS = [
@@ -17,13 +18,11 @@ const SECTIONS = [
 
 // A path that names one job by its title under a careers folder: /sa/careers/junior-erp-sales-executive-saudi-arabia.
 function titledPath(url: URL): boolean {
-  const parts = url.pathname.split("/").filter(Boolean).map((p) => decodeURIComponent(p));
+  const parts = url.pathname.split("/").filter(Boolean).map(safeDecode);
   const at = parts.findIndex((p) => /^(?:careers?|jobs?|vacanc(?:y|ies)|openings?|positions?|opportunities)$/i.test(p));
   const last = parts.at(-1);
   return at >= 0 && at < parts.length - 1 && !!last && last.split(/[-_]+/).filter((w) => /\p{L}/u.test(w)).length >= 3;
 }
-
-const APPLY = /\bapply\b|قدم|تقدم|التقديم/i;
 
 // A posting's page without its ways to apply for that job (its Apply links and buttons, and its forms), so what is left
 // to follow leads on to the careers page and not into that job's application.

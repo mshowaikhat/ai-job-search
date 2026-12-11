@@ -5,14 +5,14 @@ import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
-import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompany, setCareersUrl, setLinkedIn, setRobotsAllowed, unfollowCompany, type ListChange } from "./companies.ts";
+import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompany, setCareersUrl, setLinkedIn, setLinkedInOnly, setRobotsAllowed, unfollowCompany, type ListChange } from "./companies.ts";
 import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
-  addRule, confirmCareersPage, getCareersPage, getJob, IllegalTransition, setCareersPage, inboxDetailOf, inboxGroups, inboxJobs, lastCheck, lastFailures, listRules, markSeen,
+  addRule, confirmCareersPage, getCareersPage, getJob, IllegalTransition, setCareersPage, inboxDetailOf, inboxJobs, inboxTally, inboxView, asidePage, ASIDE_PAGE, MAX_ASIDE_PAGE, PROGRAM_ONLY, lastCheck, lastFailures, listRules, markSeen,
   markDoorDone, markRulesSeen, markUnseen, open, redoMerge, getCompanySource, renameCompanyData, savedCount, scoreAttempts, scoreCost, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
   textQueue, undoMerge, evaluateJobs, jobsTitled, mergeCopies, ownTitle, placesAsked,
   unreviewedSkips, updateRule, waitingForText, type Failure, type InboxDetail, type InboxEntry, type InboxGroups,
-  type InboxJob, type RuleChange, type SkipReason, type Store,
+  type AsideCount, type AsidePage, type InboxView, type InboxJob, type RuleChange, type SkipReason, type Store,
 } from "./db/index.ts";
 import { nameFromLink, type Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
@@ -42,7 +42,7 @@ import { scrapeEntries, shareFound } from "./seen.ts";
 import { linkedinFor } from "./source_choice.ts";
 import { rankedEntries } from "./scoring/shared.ts";
 import { taskRunner, type AnyTask } from "./tasks.ts";
-import { markerPath, saveLanguage, setupState, type SetupState } from "./setup_marker.ts";
+import { markerPath, readMarker, saveLanguage, setupState, type SetupState } from "./setup_marker.ts";
 import { applyChange, BadChange, parseChange, settingsView, type SettingsView } from "./settings.ts";
 import { listModelsLive, type ModelOption } from "../scripts/models.ts";
 import { autoScoring, LANGS, takeRanked, type FailReason, type JobState, type Lang, type ScoringProblem } from "./scoring/score.ts";
@@ -69,10 +69,14 @@ export type SourceProgress = { source: string; searches: { done: number; of: num
 // that connects mid-run needs nothing earlier. `ok` is false only when every
 // source failed, or the refresh could not start. `leftOut` counts the LinkedIn searches a full check left out because
 // each ran within the last hour. "Read again" sends those and counts none: what it leaves out ran in the check before it.
+// `held` names the followed companies the check did not read, and why (rotation.ts): "failing" when its last two reads
+// failed within the last 20 hours, "later" when a scheduled check left it for the next. A check the person starts holds
+// none "later". A company's report says `retried` when its read ran out of time beside others and was read again alone.
 export type RefreshRun = {
   id: number;
   startedAt: string;
   leftOut: number;
+  held: Planned["held"];
   sources: SourceProgress[];
   finished: { at: string; ok: boolean; error: string | null } | null;
 };
@@ -209,7 +213,7 @@ export type StatusChange =
   | { status: "skipped"; reasons: [SkipReason, ...SkipReason[]]; note?: string; asking?: boolean };
 
 export type {
-  Activity, FailReason, InboxDetail, InboxEntry, InboxGroups, InboxJob, JobState, ScoringProblem, SkipReason,
+  Activity, AsideCount, AsidePage, FailReason, InboxDetail, InboxEntry, InboxGroups, InboxJob, InboxView, JobState, ScoringProblem, SkipReason,
   TranslateOutcome,
 };
 
@@ -289,7 +293,7 @@ export interface ApiDeps {
 }
 
 const SUGGESTIONS_SHOWN = 20;
-// How long the posting-text fetch after a check may run; jobs left over wait for the next check.
+// How long the posting-text fetch after a check, or resumed at startup, may run; jobs left over wait for the next one.
 const TEXT_MINUTES = 15;
 const PING_MS = 5000;
 // Asking Task Scheduler takes about a second, so it is read in the background this often, and after every change.
@@ -516,10 +520,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // Where the jobs the last check found are now.
   const landed = (found: number): Landed => {
     if (found === 0) return { main: 0, lower: 0, setAside: 0, notListed: 0 };
-    const groups = inboxGroups(judged());
-    const mine = (list: readonly { firstSeen: string }[]) => list.filter((j) => j.firstSeen >= cycle.since).length;
-    const at = { main: mine(groups.main), lower: mine(groups.lower), setAside: mine(groups.setAside) };
-    return { ...at, notListed: Math.max(0, found - at.main - at.lower - at.setAside) };
+    const { main, lower, setAside } = inboxTally(judged(), { since: cycle.since });
+    return { main, lower, setAside, notListed: Math.max(0, found - main - lower - setAside) };
   };
   const publishActivity = () => publish({ type: "activity", activity: activity() });
   const setStage = (next: Stage) => {
@@ -532,6 +534,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   };
 
   let runs = 0;
+  // The last check that reached its scoring step: a resume that a check overtook leaves the scoring to it (resumeTexts).
+  let scoredCheck = 0;
   let refresh: RefreshRun | null = null;
   const update = (next: RefreshRun) => {
     refresh = next;
@@ -635,7 +639,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     // "Read again" sends what the check before it left out: the searches that last ran before that check began. A
     // window the person chose reads every search.
     const since = days ? null : again && refresh ? new Date(refresh.startedAt) : undefined;
-    const base = { id: ++runs, startedAt: new Date().toISOString(), leftOut: 0 };
+    const base = { id: ++runs, startedAt: new Date().toISOString(), leftOut: 0, held: [] };
     cycle = { found: 0, read: 0, since: base.startedAt };
     let plan: Planned;
     try {
@@ -649,6 +653,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     update({
       ...base,
       leftOut: again ? 0 : plan.leftOut,
+      held: plan.held,
       sources: plan.sources.map((s) => ({ source: s.name, state: "waiting", searches: { done: 0, of: s.searches ?? 1 } })),
       finished: null,
     });
@@ -733,10 +738,14 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const shared = await shareFound(ws.repo, scrapeEntries(db()));
     wrote("added" in shared ? `${shared.added} added` : shared.error);
     if ("error" in shared && !shared.error.startsWith("no ")) console.error(`seen_jobs.json: ${shared.error}`);
-    // The rule `bun run refresh` follows: with scoring.auto on, scoring starts on its own once per check, after the
-    // posting texts are in, in the language the check was asked in, for at most scoring.perCheck jobs. A scoring run
-    // the user started during the check is this check's scoring step.
-    const auto = autoScoring(prefs().scoring);
+    scoredCheck = refresh!.id;
+    scoreAfterTexts(lang, autoScoring(prefs().scoring));
+  }
+
+  // The rule `bun run refresh` follows: with scoring.auto on, scoring starts on its own once the posting texts are in,
+  // in the language the check was asked in, for at most scoring.perCheck jobs. A scoring run the user started meanwhile
+  // is this scoring step.
+  function scoreAfterTexts(lang: Lang, auto: { on: boolean; perCheck: number }) {
     if (scoring && !scoring.finished) return setStage("scoring");
     if (auto.on && scoringQueue(db()).length > 0) {
       setStage("scoring");
@@ -746,8 +755,44 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     finishCycle({ ok: true, error: null, scored: 0, problem: null });
   }
 
+  // At startup, the posting texts a stopped app left waiting are read without another press, and scored after, as the
+  // check that queued them would have done: in the app's language, for at most scoring.perCheck jobs. The texts are read
+  // whatever the scoring setting; scoring follows only with scoring after checks on. Only while nothing else runs. A
+  // check pressed meanwhile reads the rest and scores after; one that ended before its scoring step (its plan or every
+  // source failed) leaves the scoring to this. It never rejects: it runs at startup with no one to answer.
+  async function resumeTexts() {
+    let checks: number | null = null;
+    try {
+      const p = loadPreferences(ws.prefs);
+      if (!p.ok || stage !== "idle") return;
+      const auto = autoScoring(p.prefs.scoring);
+      if (textQueue(db()).length === 0) return;
+      checks = runs;
+      cycle = { found: 0, read: 0, since: new Date().toISOString() };
+      setStage("reading");
+      const read = step("posting texts left from before the app started");
+      await fetchTexts(p.prefs).catch((err) => console.error(`posting texts: ${err instanceof Error ? err.message : String(err)}`));
+      read(texts ? `${texts.fetched} of ${texts.jobs} fetched` : undefined);
+      const lang = readMarker(markerPath(ws))?.language ?? "en";
+      if (runs === checks) scoreAfterTexts(lang, auto);
+      else if (refresh?.finished && scoredCheck <= checks && auto.on && scoringQueue(db()).length > 0) startScoring(lang, { limit: auto.perCheck });
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      console.error(`posting texts left from before the app started: ${error}`);
+      if (checks !== null && runs === checks && stage === "reading") finishCycle({ ok: false, error, scored: 0, problem: null });
+    }
+  }
+
+  // One text step at a time: a check's waits for the one going (resumed at startup), then takes the jobs still waiting.
+  let reading: Promise<void> = Promise.resolve();
+  function fetchTexts(p: Preferences): Promise<void> {
+    const next = reading.then(() => readTexts(p));
+    reading = next.catch(() => {});
+    return next;
+  }
+
   // Sets the step's run before anything else, so the first "reading" a page sees already counts the jobs.
-  async function fetchTexts(p: Preferences) {
+  async function readTexts(p: Preferences) {
     const jobs = textQueue(db()).length;
     setTexts({ startedAt: new Date().toISOString(), jobs, done: 0, fetched: 0, finished: jobs === 0 ? new Date().toISOString() : null });
     if (jobs === 0) return;
@@ -827,7 +872,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const list = followed();
     const store = judged();
     const p = loadPreferences(ws.prefs);
-    return followedViews(store, list, { inbox: inboxJobs(store), linkedinOn: p.ok && linkedinFor(p.prefs.linkedin), skipped: new Set(loadSkipped(ws.skipped).interest) });
+    return followedViews(store, list, { inbox: inboxTally(store).companies.map((company) => ({ company })), linkedinOn: p.ok && linkedinFor(p.prefs.linkedin), skipped: new Set(loadSkipped(ws.skipped).interest) });
   };
 
   // A company already followed is never suggested, whatever found the suggestions and whenever it was followed; nor is
@@ -1092,12 +1137,12 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const p = prefs();
     const store = judged();
     relearn();
-    const listed = inboxJobs(store);
+    const listed = inboxTally(store);
     return c.json<Status>({
       followedCompanies: followed().length,
       linkedin: p.linkedin.enabled,
-      newJobs: listed.length,
-      freshJobs: listed.filter((j) => j.fresh).length,
+      newJobs: listed.main + listed.lower,
+      freshJobs: listed.fresh,
       lessOfThis: lessOfThis(),
       lastRun: lastCheck(db(), refresh && !refresh.finished ? refresh.startedAt : undefined, stillRead()),
       failures: failures(),
@@ -1118,8 +1163,25 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // The main and lower groups as one list, for the screens that read one list.
   app.get("/inbox", (c) => c.json<InboxJob[]>(inboxJobs(judged(), rankedPlaces())));
 
-  // The Inbox read model: main, lower matches and set aside, each set-aside job with its reason.
-  app.get("/inbox/groups", (c) => c.json<InboxGroups>(inboxGroups(judged(), new Date(), rankedPlaces())));
+  // The Inbox read model: main and lower matches in full, set aside counted.
+  app.get("/inbox/groups", (c) => c.json<InboxView>(inboxView(judged(), new Date(), rankedPlaces())));
+
+  // ?offset=&limit=&q=&only=graduate|tamheer|programs. A page of set aside, each job with its reason, narrowed by the
+  // Inbox's search and its programmes filter.
+  app.get("/inbox/aside", (c) => {
+    const count = (name: string, fallback: number, max: number) => {
+      const text = c.req.query(name);
+      if (text === undefined || text === "") return fallback;
+      const n = Number(text);
+      if (!Number.isInteger(n) || n < 0 || n > max) throw new Refused("bad_request", `${name} must be a whole number from 0 to ${max}`, 400);
+      return n;
+    };
+    const asked = c.req.query("only") || null;
+    const only = PROGRAM_ONLY.find((o) => o === asked) ?? null;
+    if (asked !== null && only === null) throw new Refused("bad_request", `only must be one of ${PROGRAM_ONLY.join(", ")}`, 400);
+    const ask = { query: c.req.query("q") ?? "", only, offset: count("offset", 0, Number.MAX_SAFE_INTEGER), limit: count("limit", ASIDE_PAGE, MAX_ASIDE_PAGE) };
+    return c.json<AsidePage>(asidePage(judged(), ask, new Date(), rankedPlaces()));
+  });
 
   // Undoes a silent merge (a copy merged as identical, or a city grouped into one job): the job is listed on its own
   // again and is not merged with that job again.
@@ -1295,6 +1357,21 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     if (company.careersUrl === null) throw new Refused("bad_request", `${name} has no careers page, so LinkedIn is the only place it is read`, 400);
     changed(setLinkedIn(ws.companies, name, read), name);
     return c.json<Followed>(views().find((v) => v.name === name)!);
+  });
+
+  // Reads this one company on LinkedIn only from the next check on: its careers link goes (companies.ts setLinkedInOnly).
+  // For a careers page the app cannot use. Refused without LinkedIn on for followed companies, as a follow on LinkedIn
+  // alone is. `before` is what POST /companies/restore takes, after DELETE ?undo=1, to put the careers link back.
+  app.post("/companies/:name/linkedin-only", (c) => {
+    const name = c.req.param("name");
+    const company = followed().find((f) => f.name === name);
+    if (!company) throw new Refused("not_found", `${name} is not followed`, 404);
+    if (company.careersUrl === null) throw new Refused("bad_request", `${name} is already read on LinkedIn only`, 400);
+    if (!linkedinCompanies()) throw new Refused("bad_request", "reading on LinkedIn needs LinkedIn on in Settings, with the search of followed companies", 409);
+    const result = setLinkedInOnly(ws.companies, name);
+    changed(result, name);
+    const { entry, at } = result as Extract<ListChange, { ok: true }>;
+    return c.json<{ company: Followed; before: Unfollowed }>({ company: views().find((v) => v.name === name)!, before: { name, entry, at } });
   });
 
   // Body: { allow: true | false }. Allows (or stops allowing) reading this one company's pages although its robots.txt
@@ -1556,6 +1633,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
 
   return {
     routes: app,
+    resume: resumeTexts,
     close() {
       stopWatching();
       clearInterval(scheduleTimer);

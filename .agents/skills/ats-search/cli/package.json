@@ -1,7 +1,7 @@
 {
   "name": "ats-search-cli",
   "version": "1.0.0",
-  "description": "CLI that reads the public job boards (Greenhouse, Workable, SmartRecruiters, Pinpoint, Lever, Ashby, SAP SuccessFactors, Oracle Recruiting Cloud, Workday, Breezy HR, Recruitee, Teamtailor, Rippling) of the companies you follow - no authentication, zero runtime dependencies.",
+  "description": "CLI that reads the public job boards (Greenhouse, Workable, SmartRecruiters, Pinpoint, Lever, Ashby, SAP SuccessFactors, Oracle Recruiting Cloud, Workday, Breezy HR, Recruitee, Teamtailor, Rippling, Eightfold) of the companies you follow - no authentication, zero runtime dependencies.",
   "type": "module",
   "main": "src/cli.ts",
   "bin": {

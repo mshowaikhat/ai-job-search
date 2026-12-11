@@ -22,8 +22,7 @@
   { "name": "Saudi Central Bank", "aliases": ["SAMA", "Saudi Arabian Monetary Authority", "البنك المركزي السعودي"], "careers_url": "https://careers.sama.gov.sa/?company=saudiara03" },
   { "name": "Mobily", "aliases": ["Etihad Etisalat", "موبايلي"], "careers_url": "https://careers.mobily.com.sa/en/sites/opportunities/jobs?sortBy=POSTING_DATES_DESC", "sector": "telecom", "city": "riyadh" },
   { "name": "Zain KSA", "aliases": ["Zain Saudi Arabia", "زين السعودية"], "careers_url": "https://krb-sjobs.brassring.com/TGnewUI/Search/Home/Home?partnerid=30195&siteid=5160", "sector": "telecom", "city": "riyadh" },
-  { "name": "Solutions by stc", "aliases": ["stc solutions", "سلوشنز"], "careers_url": "https://career23.sapsf.com/career?company=stcsstcsol" },
-  { "name": "Saudi Electricity Company", "aliases": ["Saudi Energy", "الشركة السعودية للكهرباء"], "careers_url": "https://jobs.se.com.sa/?company=1210296P" },
+  { "name": "Saudi Electricity Company", "aliases": ["Saudi Electricity", "Saudi Energy", "الشركة السعودية للكهرباء"], "careers_url": "https://jobs.se.com.sa/?company=1210296P" },
   { "name": "National Water Company", "aliases": ["NWC", "الشركة الوطنية للمياه"], "careers_url": "https://fa-esst-saasfaprod1.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1" },
   { "name": "Marafiq", "aliases": ["مرافق"], "careers_url": "https://career.marafiq.com.sa/?company=marafiqpow" },
   { "name": "Saudi Post", "aliases": ["SPL", "Saudi Post and Logistics", "سبل", "البريد السعودي"], "careers_url": "https://career.splonline.com.sa/" },
@@ -43,11 +42,16 @@
   { "name": "ROSHN", "aliases": ["روشن"], "careers_url": "https://fa-epph-saasfaprod1.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/jobs" },
   { "name": "Elm", "aliases": ["Elm Company", "علم"], "careers_url": "https://career.elm.sa/?company=ALELM" },
   { "name": "Ma'aden", "aliases": ["Maaden", "Saudi Arabian Mining Company", "معادن"], "careers_url": "https://careers.maaden.com/gb/en/search-results" },
-  { "name": "Almarai", "aliases": ["المراعي"], "careers_url": "https://career5.successfactors.eu/career?company=AlMaraiP" },
   { "name": "ACWA Power", "aliases": ["ACWA", "أكوا"], "careers_url": "https://careers.acwapower.com/?company=acwapowerc" },
   { "name": "Saudia", "aliases": ["Saudi Arabian Airlines"], "careers_url": "https://careers.saudia.com/?company=C0003931957P" },
   { "name": "Qiddiya", "aliases": ["Qiddiya Investment Company", "القدية"], "careers_url": "https://apply.workable.com/qiddiya-investment-company-1/" },
   { "name": "Diriyah Company", "aliases": ["Diriyah", "الدرعية"], "careers_url": "https://www.diriyahcompany.sa/en/careers" },
   { "name": "Sadara", "aliases": ["Sadara Chemical Company", "صدارة"], "careers_url": "https://careers.sadara.com/?company=SadaraProd" },
-  { "name": "SATORP", "aliases": ["Saudi Aramco Total Refining and Petrochemical Company", "Aramco Total Refining", "ساتورب"], "careers_url": "https://career-sa20.hr.cloud.sap/career?company=SATORPPROD" }
+  { "name": "Aramco", "aliases": ["Saudi Aramco"], "careers_url": "https://careers.aramco.com/search/?q=", "sector": "dtv" },
+  { "name": "Technip Energies", "careers_url": "https://hcxg.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/jobs" },
+  { "name": "Air Products Qudra", "careers_url": "https://airproducts.wd5.myworkdayjobs.com/en-US/AP0001?locationCountry=50423b5190ad49bb89e94cd58dfaad69" },
+  { "name": "Honeywell", "careers_url": "https://ibqbjb.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/jobs", "sector": "dtv" },
+  { "name": "Yokogawa", "careers_url": "https://wd3.myworkdaysite.com/recruiting/yokogawa/yokogawa-career-site", "sector": "dtv" },
+  { "name": "ERM", "careers_url": "https://erm.wd3.myworkdayjobs.com/ERM_Careers", "sector": "environmental" },
+  { "name": "WSP", "careers_url": "https://emit.fa.ca3.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_2001/jobs", "sector": "environmental" }
 ]

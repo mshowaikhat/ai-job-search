@@ -6,6 +6,7 @@ import { createApp } from "../server/app.ts";
 import type { InboxGroups } from "../server/db/index.ts";
 import { fakeDeps, fixtureWorkspace } from "../scripts/fixture_workspace.ts";
 import { ASIDE_REASONS, ASIDE_VERDICTS, WANTS } from "../scripts/scenarios.ts";
+import { readGroups } from "./inbox_read.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -17,8 +18,8 @@ async function groups(student: boolean | undefined, maxYearsAsked: number | null
   const { ws, cleanup } = fixtureWorkspace({ inbox: ASIDE_REASONS, titleVerdicts: ASIDE_VERDICTS, prefs });
   const api = createApi(ws, fakeDeps());
   cleanups.push(cleanup, () => api.close());
-  const res = await createApp({ api: api.routes }).request("/api/inbox/groups");
-  return (await res.json()) as InboxGroups;
+  const app = createApp({ api: api.routes });
+  return readGroups(async (path) => (await app.request(`/api${path}`)).json());
 }
 
 const whyOf = (g: InboxGroups) =>

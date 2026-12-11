@@ -12,7 +12,7 @@ import { RUNTIMES, type Runtime } from "../choices.ts";
 export { RUNTIMES, type Runtime };
 
 const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
-const PYTHON = process.platform === "win32" ? "python" : "python3";
+import { PYTHON } from "../python.ts";
 
 // The AI the user chose for scoring. Effort is the runtime's own level
 // (claude --effort, opencode --variant); null leaves the runtime's default.

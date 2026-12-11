@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { memo, useEffect, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { useArrivals } from "../lib/arrivals.ts";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import type { InboxEntry, InboxGroups, ScoringQueue, ScoringRun } from "../lib/api.ts";
@@ -9,15 +9,15 @@ import { useLang } from "../lib/i18n.tsx";
 import { useNow } from "../lib/now.ts";
 import { placeName } from "../lib/places.ts";
 import { textLang } from "../lib/posting.ts";
-import { IconButton, Tip } from "../ui/Button.tsx";
+import { Button, IconButton, Tip } from "../ui/Button.tsx";
 import { FitMark } from "../ui/FitMark.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { ActionMenu, type MenuAction } from "../ui/Menu.tsx";
 import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton } from "../ui/State.tsx";
 import { dayOf } from "../tracker/model.ts";
-import { asideLabel, closing, isRemoved, PROGRAM_ONLY, scoreState, sections, type ProgramOnly } from "./model.ts";
-import { revealGroup } from "./motion.ts";
+import { asideLabel, closing, isRemoved, PROGRAM_ONLY, scoreState, sections, type ProgramOnly, type ScoreState } from "./model.ts";
+import { ms, revealGroup } from "./motion.ts";
 
 // Latin text inside the Arabic page keeps Latin spacing and face, so it is tagged with its own language.
 export const langOf = (text: string, page: Lang) => (textLang(text) === page ? undefined : textLang(text));
@@ -73,11 +73,10 @@ function RowDate({ job }: { job: InboxEntry }) {
 }
 
 // The end of a row's second line: the fit as a word and a mark, where its scoring stands, or why it was set aside.
-function Match({ job, queue, run }: { job: InboxEntry; queue: ScoringQueue | undefined; run: ScoringRun | null | undefined }) {
+function Match({ job, state }: { job: InboxEntry; state: ScoreState }) {
   const { t } = useLang();
   const aside = asideLabel(job);
   if (aside && job.setAside?.kind !== "low_score") return <span className="match">{t(aside.key, aside.vars)}</span>;
-  const state = scoreState(job, queue, run);
   switch (state.kind) {
     case "scored":
       return (
@@ -96,7 +95,8 @@ function Match({ job, queue, run }: { job: InboxEntry; queue: ScoringQueue | und
     case "queued":
       return <span className="match">{t("row.queued")}</span>;
     case "waiting_text":
-      return <span className="match">{t("row.waitingText")}</span>;
+      // Text not fetched yet comes with the next check; text a fetch could not get does not.
+      return <span className="match">{t(job.text.state === "waiting" ? "row.textNext" : "row.waitingText")}</span>;
     case "failed":
       return <span className="match">{t("row.failed")}</span>;
     case "none":
@@ -111,9 +111,17 @@ export type RowHandlers = {
   menuFor: (job: InboxEntry) => MenuAction[];
 };
 
-function Row({ job, index, selected, isNew, queue, run, handlers }: {
-  job: InboxEntry; index: number; selected: boolean; isNew: boolean; queue: ScoringQueue | undefined; run: ScoringRun | null | undefined; handlers: RowHandlers;
-}) {
+type RowProps = { job: InboxEntry; index: number; selected: boolean; isNew: boolean; score: ScoreState; handlers: RowHandlers };
+
+// Where a row's score stands is worked out for every row on every status event; the row draws again only when it moved.
+const sameScore = (a: ScoreState, b: ScoreState) => {
+  const keys = Object.keys(a) as (keyof ScoreState)[];
+  return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
+};
+const sameRow = (a: RowProps, b: RowProps) =>
+  a.job === b.job && a.index === b.index && a.selected === b.selected && a.isNew === b.isNew && a.handlers === b.handlers && sameScore(a.score, b.score);
+
+const Row = memo(function Row({ job, index, selected, isNew, score, handlers }: RowProps) {
   const { t, lang } = useLang();
   return (
     <li
@@ -142,7 +150,7 @@ function Row({ job, index, selected, isNew, queue, run, handlers }: {
           {job.agency && <AgencyMark row />}
           <Place job={job} />
         </span>
-        <Match job={job} queue={queue} run={run} />
+        <Match job={job} state={score} />
       </button>
       <div className="row-actions">
         <ActionMenu label={t("action.menu", { title: job.title })} actions={handlers.menuFor(job)} />
@@ -154,7 +162,7 @@ function Row({ job, index, selected, isNew, queue, run, handlers }: {
       </div>
     </li>
   );
-}
+}, sameRow);
 
 // The programmes filter: the kinds it offers (those the list holds or the person asked for), the one shown now, and how
 // many of each there are.
@@ -220,10 +228,15 @@ function ProgramsButton({ programs }: { programs: ProgramFilter }) {
   );
 }
 
+// Set aside as the list draws it: how many jobs it holds (null while a search of it is under way), how many the next
+// page brings (0 once every page is loaded), and the press that loads it.
+export type AsideRows = { total: number | null; next: number; loading: boolean; onMore: () => void };
+
 type ListProps = {
   groups: InboxGroups;
   // Every job, before the search narrowed the list: what the head counts.
   all: InboxGroups;
+  aside: AsideRows;
   selected: string | null;
   query: string;
   onQuery: (query: string) => void;
@@ -238,14 +251,14 @@ type ListProps = {
   scroller: RefObject<HTMLDivElement | null>;
 };
 
-export function List({ groups, all, selected, query, onQuery, programs, open, onToggle, queue, run, handlers, note, empty, scroller }: ListProps) {
+export function List({ groups, all, aside, selected, query, onQuery, programs, open, onToggle, queue, run, handlers, note, empty, scroller }: ListProps) {
   const { t, count } = useLang();
   const now = useNow();
   useRovingRows(scroller, selected);
   const { today, earlier } = sections(groups.main, now);
   const unread = all.main.filter((j) => !j.seen).length;
   const searching = query.trim() !== "" || programs.only !== null;
-  const found = groups.main.length + groups.lower.length + groups.setAside.length;
+  const found = groups.main.length + groups.lower.length + (aside.total ?? groups.setAside.length);
 
   // Rows stagger in once, on the first paint. After that only a row new to the list (a new job, an Undo) animates.
   const [first, setFirst] = useState(true);
@@ -255,32 +268,44 @@ export function List({ groups, all, selected, query, onQuery, programs, open, on
   }, []);
   const isNew = useArrivals([...all.main, ...all.lower, ...all.setAside].map((j) => j.id));
 
-  // An opened group scrolls up to the top of the list once it has grown.
+  // An opened group scrolls up to the top of the list once it has grown. A closed group draws no rows, once it has
+  // finished closing: Set aside can hold thousands.
+  const [closing, setClosing] = useState<"lower" | "setAside" | null>(null);
   const toggle = (key: "lower" | "setAside") => {
     const opening = !open[key];
     onToggle(key);
-    if (opening) revealGroup(scroller.current, key);
+    if (opening) return revealGroup(scroller.current, key);
+    setClosing(key);
+    setTimeout(() => setClosing((c) => (c === key ? null : c)), ms("--dur-slide"));
   };
 
   let i = 0;
   const rows = (list: InboxEntry[], staggered: boolean) =>
     list.map((job) => (
-      <Row key={job.id} job={job} index={staggered ? i++ : 99} selected={job.id === selected} isNew={isNew(job.id)} queue={queue} run={run} handlers={handlers} />
+      <Row key={job.id} job={job} index={staggered ? i++ : 99} selected={job.id === selected} isNew={isNew(job.id)} score={scoreState(job, queue, run)} handlers={handlers} />
     ));
-  const group = (key: "lower" | "setAside", label: string, list: InboxEntry[]) => {
+  const group = (key: "lower" | "setAside", label: string, list: InboxEntry[], total: number, more = 0) => {
     // A search opens every group that holds a result.
     const shown = searching ? list.length > 0 : open[key];
     if (searching && list.length === 0) return null;
+    const drawn = shown || closing === key;
     return (
       <>
         <button type="button" className="group-head" data-group={key} aria-expanded={shown} onClick={() => toggle(key)}>
           <Icon name="caret-down" size={14} className="caret" />
           <span>{label}</span>
-          <span className="count">{list.length}</span>
+          <span className="count">{total}</span>
         </button>
         <div className="group-body" data-open={shown ? "" : undefined}>
           <ul className="rows" inert={!shown}>
-            {rows(list, false)}
+            {drawn && rows(list, false)}
+            {drawn && more > 0 && (
+              <li className="rows-more">
+                <Button size="sm" busy={aside.loading} onClick={aside.onMore} data-action="aside-more">
+                  {count("inbox.aside.more", more)}
+                </Button>
+              </li>
+            )}
           </ul>
         </div>
       </>
@@ -333,8 +358,8 @@ export function List({ groups, all, selected, query, onQuery, programs, open, on
           </>
         )}
         <div className="list-end" />
-        {group("lower", t("inbox.group.lower"), groups.lower)}
-        {group("setAside", t("inbox.group.aside"), groups.setAside)}
+        {group("lower", t("inbox.group.lower"), groups.lower, groups.lower.length)}
+        {group("setAside", t("inbox.group.aside"), groups.setAside, aside.total ?? groups.setAside.length, aside.next)}
       </Scroll>
     </>
   );

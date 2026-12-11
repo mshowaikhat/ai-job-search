@@ -14,6 +14,7 @@ export const inbox: Record<keyof typeof en, string> = {
   "inbox.sect.earlier": "وُجدت سابقًا",
   "inbox.group.lower": "تطابق أقل",
   "inbox.group.aside": "مستبعدة",
+  "inbox.aside.more": "اعرض المزيد|اعرض وظيفة أخرى|اعرض وظيفتين أخريين|اعرض {n} وظائف أخرى|اعرض {n} وظيفة أخرى|اعرض {n} وظيفة أخرى",
   "inbox.programs": "البرامج",
   "inbox.programs.show": "اعرض البرامج فقط",
   "inbox.programs.clear": "اعرض كل الوظائف",
@@ -38,6 +39,7 @@ export const inbox: Record<keyof typeof en, string> = {
 
   "row.notScored": "لم تُقيَّم",
   "row.waitingText": "بلا نصّ إعلان",
+  "row.textNext": "النصّ مع البحث القادم",
   "row.queued": "في الانتظار",
   "row.scoring": "جارٍ التقييم",
   "row.failed": "تعذّر التقييم",

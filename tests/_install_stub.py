@@ -14,11 +14,13 @@ from pathlib import Path
 
 STATE = Path(os.environ["STUB_STATE"])
 BIN = Path(os.environ["STUB_BIN"])
-BUN_BIN = Path(os.environ["STUB_BUN_BIN"])
 REPO_SOURCE = Path(os.environ["STUB_REPO_SOURCE"])
 HEAD = "0123456789abcdef0123456789abcdef01234567"
 WINGET_IDS = {"Git.Git": "git", "astral-sh.uv": "uv", "Oven-sh.Bun": "bun"}
-UV_BIN = BUN_BIN.parent / "uvbin"
+# Where uv puts its Python and Bun its global commands, as the real tools do.
+HOME = Path(os.environ["USERPROFILE"])
+UV_BIN = HOME / ".local" / "bin"
+BUN_BIN = HOME / ".bun" / "bin"
 
 
 def write_stub(folder: Path, name: str) -> None:
@@ -61,9 +63,6 @@ def main(name: str, args: list[str]) -> int:
                 return 2
             write_stub(UV_BIN, "python")
             return 0
-        if args == ["python", "dir", "--bin"]:
-            print(UV_BIN)
-            return 0
     if name in ("py", "python3"):
         # A launcher answers with the real python it found, as sys.executable.
         print(os.environ["STUB_PYTHON_TARGET"])
@@ -103,9 +102,6 @@ def main(name: str, args: list[str]) -> int:
         if args[:2] == ["add", "-g"]:
             write_stub(BUN_BIN, "agent-browser")
             return 0
-        if args[:3] == ["pm", "bin", "-g"]:
-            print(BUN_BIN)
-            return 0
         if args[:1] == ["install"]:
             Path("node_modules").mkdir(exist_ok=True)
             return 0
@@ -128,7 +124,8 @@ def main(name: str, args: list[str]) -> int:
         if tries < int(os.environ.get("STUB_BROWSER_FAILS", "0")):
             print("Error: error sending request for url (https://googlechromelabs.github.io/): os error 10054")
             return 1
-        chrome = Path(os.environ["USERPROFILE"], ".agent-browser", "browsers", "chrome-1", "chrome.exe")
+        print("Downloading Chrome for Testing: 314.2 MB of 314.2 MB")
+        chrome = Path(HOME, ".agent-browser", "browsers", "chrome-1", "chrome.exe")
         chrome.parent.mkdir(parents=True, exist_ok=True)
         chrome.touch()
         return 0

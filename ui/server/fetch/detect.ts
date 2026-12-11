@@ -1,4 +1,6 @@
 // Page judgements shared by every ladder rung. Pure: HTML in, verdict out.
+import { isAtsHost, matchUrl } from "../discover/ats.ts";
+import { arabicPlace, canonicalPlace, countryName } from "../text.ts";
 
 export type Page = { status: number | null; finalUrl: string; html: string };
 
@@ -183,7 +185,9 @@ export function emptyStatement(html: string): string | null {
   return lines.find((l) => l.length > 0 && l.length <= MAX_EMPTY_LINE && EMPTY_STATEMENTS.some((re) => re.test(l))) ?? null;
 }
 
-export type JobAnchor = { url: string; title: string };
+// A row of a job list: the posting's address, its title, and the place the row states beside the title, when it states
+// one.
+export type JobAnchor = { url: string; title: string; place?: string };
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'", ndash: "–", mdash: "—" };
 export const decodeHtml = (text: string) =>
@@ -217,23 +221,134 @@ const bare = (title: string) => title.toLowerCase().replace(/[\p{P}\p{S}]+/gu, "
 const PAGE_KEY = /page|offset|^start|^from$|^skip$|^p$|^pg$|^limit$|^size$|^rows$/i;
 const IDS = /\d{3,}|[0-9a-f]{8}-[0-9a-f]{4}/gi;
 
-// Why a link on a job list at `listUrl` is not a posting, or null when nothing says so. Only evidence counts: the link's
-// words name no job (a number, a call to action, navigation, a filter's heading, a category with its count of jobs),
-// it is the list's own page with another page number, or the only id it carries is one the list's own address holds
-// (a board named "Z360"). A link that merely lacks proof of being a posting is kept.
+// A link's words that ask the reader to act or point at more jobs, and name no one job: "Go to job", "Explore
+// opportunities", "See all benefits", "Apply to opportunities in fixed networks".
+const BUTTON = /^(?:go to|view|see|find|discover|explore|browse|learn|read|click|visit|meet|apply (?:now|here|online|today|to|for))\b|^(?:اذهب|انتقل|اكتشف|استكشف|تصفح|شاهد|اطلع|تعرف|اعرف)\s/i;
+// A heading over jobs rather than one job: "OUR JOB OFFERS", "Engineering jobs", "Jobs in Riyadh", "الوظائف المتاحة".
+const JOBS = String.raw`(?:jobs|job offers|job openings|vacancies|openings|opportunities|positions|careers|internships|roles)`;
+const HEADING = new RegExp(
+  String.raw`^(?:our|all|current|latest|open|new|available|featured|other|similar|more)\b.*\b${JOBS}$|^(?:\S+\s+){0,2}${JOBS}(?:\s+(?:in|at|for|with)\b.*)?$|^(?:وظائفنا|الوظائف\s+\S+|فرص\s+(?:العمل|وظيفية))$`,
+  "i",
+);
+// A screen reader's note some lists add to each link's words.
+const NEW_WINDOW = /\s*[(\[]?\s*opens? in (?:a )?new (?:window|tab)\s*[)\]]?\s*$/i;
+
+// Parts of an address that are not a posting: signing in or making an account, and a site's articles.
+const ACCOUNT = /^(?:log-?in|log-?on|sign-?in|sign-?up|register|registration|my-?profile|my-?account|forgot-?password)$/i;
+const EDITORIAL = /^(?:blogs?|news|newsroom|articles?|stor(?:y|ies)|insights?|press|media|events?|podcasts?|webinars?|magazine)$/i;
+// A list's own address: its last part names a list or a search, and nothing in it names one posting.
+const LIST_PART = /(?:jobs|careers|vacancies|openings|positions|opportunities|search|results|listings?)$/i;
+const POSTING_KEY = /^(?:id|jobid|job_id|jid|gh_jid|req|reqid|req_id|requisitionid|postingid|vacancyid|record|folderid|pid)$/i;
+const ID_IN_PATH = /\d{3,}|[0-9a-f]{8}/i;
+const parts = (u: URL) => u.pathname.split("/").filter(Boolean).map((p) => p.replace(/\.\w+$/, ""));
+
+// The registrable name of a host without its suffix, near enough without a suffix list: careers.acme.com.sa, acme.jobs
+// and jobs.acme.com are all "acme".
+function siteName(host: string): string {
+  const labels = host.toLowerCase().replace(/^www\./, "").split(".");
+  const country = labels.length >= 3 && /^[a-z]{2}$/.test(labels.at(-1)!) && /^(?:com|co|net|org|gov|edu|ac|sch|med)$/.test(labels.at(-2)!);
+  return labels.at(country ? -3 : -2) ?? host;
+}
+// Whether two hosts are one company's site: the same name, or one name that starts with the other (acme-jobs.com and
+// careers.acme.com).
+function sameSite(a: string, b: string): boolean {
+  const [short, long] = [siteName(a), siteName(b)].sort((x, y) => x.length - y.length) as [string, string];
+  return short === long || (short.length >= 4 && long.startsWith(short));
+}
+
+// Why a link on a job list at `listUrl` is not a posting, or null when nothing says so. The link's words name no job
+// (a number, a call to action, navigation, a button, a heading, a filter's heading, a category with its count of jobs),
+// or its address is not one posting's: another site that no job system's reader knows, a sign-in or an article, the
+// list itself or another of its pages, a search or a filter of it, or a page whose only id is one the list's own
+// address holds (a board named "Z360"). Whether its address has the list's postings' shape is judged with the others
+// (jobAnchors).
 export function notPosting({ url, title }: JobAnchor, listUrl: string): string | null {
   if (/^[\p{P}\p{S}\s]*[\d٠-٩]+[\p{P}\p{S}\s]*$/u.test(title)) return "a number";
   if (NOT_TITLES.has(bare(title))) return "a call to action or navigation";
+  if (BUTTON.test(title)) return "a button";
+  if (HEADING.test(title)) return "a heading";
   if (/\(\s*[\d٠-٩][\d٠-٩,]*\s*\)\s*$/.test(title)) return "a count of jobs";
   const [u, list] = [new URL(url), new URL(listUrl)];
+  if (!sameSite(u.hostname, list.hostname) && !isAtsHost(u.hostname) && !matchUrl(url)) return "a link off the list's site";
+  if (parts(u).some((p) => ACCOUNT.test(p))) return "a sign-in or account page";
+  if (parts(u).some((p) => EDITORIAL.test(p)) || EDITORIAL.test(u.hostname.split(".")[0]!)) return "an article";
   if (u.host === list.host && u.pathname === list.pathname) {
     const keys = new Set([...u.searchParams.keys(), ...list.searchParams.keys()]);
     const changed = [...keys].filter((k) => u.searchParams.get(k) !== list.searchParams.get(k));
     if (changed.length > 0 && changed.every((k) => PAGE_KEY.test(k))) return "another page of the list";
   }
+  const last = parts(u).at(-1);
+  if (last && LIST_PART.test(last) && !ID_IN_PATH.test(u.pathname) && ![...u.searchParams.keys()].some((k) => POSTING_KEY.test(k))) return "a search or filter of a list";
   const own = (list.host + list.pathname).toLowerCase();
   const ids = (u.pathname + u.search).match(IDS) ?? [];
   if (ids.length > 0 && ids.every((id) => own.includes(id.toLowerCase()))) return "an id from the list's own address";
+  return null;
+}
+
+// The shape of a posting's address, which the postings of one list share and its category, filter and navigation links
+// do not: the host, then each part of the path as an id (`#`), a part that names jobs as written ("job", "JobDetail"),
+// or any other words (`w`: a title, a place, a locale), then the query's keys bar tracking and language ones.
+const ID_PART = /^[a-z]{0,4}[-_]?(?:\d{3,}|[0-9a-f]{8,}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:[-_](?:[a-z]{2}(?:[-_][a-z]{2})?|\d{1,3}))?$/i;
+const JOBS_PART = /^(?:[a-z]+[-_]?)?(?:jobs?|careers?|vacanc(?:y|ies)|positions?|openings?|postings?|requisitions?|opportunit(?:y|ies))(?:[-_]?[a-z]+)?$/i;
+const QUIET_KEY = /^(?:utm_\w+|source|src|ref|from|locale|lang|language|gclid|fbclid|mc_\w+)$/i;
+function shapeOf(url: string): string {
+  const u = new URL(url);
+  const path = parts(u).map((p) => (ID_PART.test(p) ? "#" : JOBS_PART.test(p) ? p.toLowerCase() : "w"));
+  const keys = [...new Set(u.searchParams.keys())].filter((k) => !QUIET_KEY.test(k)).sort();
+  return `${u.hostname.replace(/^www\./, "")}/${path.join("/")}?${keys.join("&")}`;
+}
+
+// Words that name a role, in the languages careers pages are seen in, and endings that make one ("-ist", "-ian",
+// "-eer", "-tor"; not "-ment", which names a department). A title of three words or more is taken for a role: a
+// category or a department is a word or two ("Water", "Operations", "Information Technology").
+const ROLES = new Set([
+  "engineer", "manager", "analyst", "officer", "lead", "leader", "head", "chief", "director", "consultant", "advisor", "adviser",
+  "coordinator", "assistant", "associate", "executive", "representative", "administrator", "supervisor", "developer", "designer",
+  "architect", "scientist", "researcher", "intern", "internship", "trainee", "apprentice", "apprenticeship", "accountant", "auditor",
+  "controller", "welder", "mechanic", "driver", "chef", "cook", "nurse", "physician", "doctor", "therapist", "teacher", "lecturer",
+  "professor", "tutor", "clerk", "agent", "partner", "owner", "planner", "buyer", "merchandiser", "promoter", "inspector", "surveyor",
+  "foreman", "fitter", "machinist", "programmer", "tester", "writer", "editor", "copywriter", "translator", "interpreter", "recruiter",
+  "counsel", "lawyer", "attorney", "paralegal", "secretary", "receptionist", "guard", "steward", "attendant", "pilot", "captain",
+  "worker", "helper", "handler", "picker", "packer", "colleague", "staff", "expert", "strategist", "artist", "producer", "coach",
+  "trainer", "instructor", "fellow", "student", "volunteer", "president", "vp", "ceo", "cfo", "cto", "coo", "cio", "ciso", "operator",
+  "labourer", "laborer", "plumber", "carpenter", "painter", "cleaner", "porter", "waiter", "waitress", "barista", "bartender", "host",
+  "server", "cashier", "teller", "banker", "broker", "dealer", "trader", "underwriter", "actuary", "economist", "scheduler",
+  "dispatcher", "estimator", "superintendent", "ambassador", "balancer", "specialist", "technician",
+  "مهندس", "مهندسة", "مدير", "مديرة", "أخصائي", "اخصائي", "أخصائية", "اخصائية", "محاسب", "محاسبة", "فني", "فنية", "مشرف", "مشرفة", "محلل",
+  "محللة", "مستشار", "مستشارة", "منسق", "منسقة", "مساعد", "مساعدة", "رئيس", "رئيسة", "مطور", "مطورة", "مصمم", "مصممة", "ممثل", "ممثلة",
+  "موظف", "موظفة", "متدرب", "متدربة", "باحث", "باحثة", "سائق", "طبيب", "طبيبة", "ممرض", "ممرضة", "صيدلي", "صيدلانية", "كاتب", "مسؤول",
+  "مسئول", "مسؤولة", "قائد", "خبير", "خبيرة", "مراجع", "مدقق", "أمين", "امين", "مندوب", "مندوبة", "بائع", "كاشير", "استشاري", "استشارية",
+  "تنفيذي", "متخصص", "متخصصة", "معلم", "معلمة", "محامي", "مترجم", "مبرمج", "وكيل", "نائب", "عامل", "حارس",
+]);
+const ROLE_ENDING = /(?:ist|ian|eer|ant|eur|euse|tor|dor|ero|era|ista|ier|ière)$/;
+const NOT_ROLES = new Set(["career", "sector", "plant"]);
+function namesRole(title: string): boolean {
+  const words = title.split(/\s+/).filter((w) => /\p{L}/u.test(w));
+  if (words.length >= 3 || /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{3}/u.test(title)) return true;
+  return words.some((w) => {
+    const word = w.toLowerCase().replace(/[^\p{L}]+/gu, "").replace(/^ال/, "");
+    return ROLES.has(word) || (ROLE_ENDING.test(word) && !NOT_ROLES.has(word));
+  });
+}
+
+// The name of the place a short text is, and nothing more: a country (its English name), a Saudi or Gulf city or region
+// the app knows, or remote work. Null for anything else: "Saudi National" and "Houston Office" are no place.
+export function placeName(text: string): string | null {
+  const trimmed = text.trim();
+  if (/^(?:remote|عن بعد)$/i.test(trimmed)) return "Remote";
+  return countryName(trimmed) ?? canonicalPlace(trimmed) ?? (arabicPlace(trimmed) ? trimmed : null);
+}
+
+// The place a list row states beside its title ("Riyadh, Saudi Arabia", then a middle dot and "Full-time"; "Location: Dubai, UAE"): the
+// first of the row's texts with a comma-separated part that is a place, as the row writes it. Null when none has one,
+// so a row that names only a city the app does not know stays without a place.
+function rowPlace(texts: readonly string[]): string | null {
+  for (const text of texts) {
+    for (const piece of text.replace(/^(?:job )?locations?\s*[:：]\s*/i, "").split(/\s[-–—]\s|[\xb7\u2022|]/)) {
+      const named = piece.split(/\s*[,،]\s*/).map((p) => p.trim()).filter(Boolean);
+      if (piece.length <= 80 && named.some((p) => placeName(p) !== null)) return named.join(", ");
+    }
+  }
   return null;
 }
 
@@ -246,26 +361,56 @@ const CLOSED_BADGES = new Set([
 // What follows a link up to the next link or the end of its list item, and no further than this.
 const AFTER_LINK = 300;
 const ITEM_END = /<a\b|<\/?(?:li|tr|article)\b/i;
+const textsOf = (html: string) => html.split(/<[^>]*>/).map((c) => decodeHtml(c).replace(/\s+/g, " ").trim()).filter(Boolean);
 
-// Whether the text right after a link, in the same list item, is a closed badge.
-function closedBeside(html: string, from: number): boolean {
+// The texts right after a link, in the same list item.
+function beside(html: string, from: number): string[] {
   const rest = html.slice(from, from + AFTER_LINK);
   const end = rest.search(ITEM_END);
-  const chunks = (end < 0 ? rest : rest.slice(0, end)).split(/<[^>]*>/);
-  return chunks.some((c) => CLOSED_BADGES.has(bare(decodeHtml(c))));
+  return textsOf(end < 0 ? rest : rest.slice(0, end));
 }
 
-// The postings a rendered job list links to, titled by each link's visible
-// text. A URL keeps its first non-empty title; a posting with none is dropped, and so is a link that is not a posting
-// (notPosting) and one the list marks as closed beside its title.
+type Row = JobAnchor & { closed: boolean };
+
+// The postings a rendered job list links to, titled by each link's visible text, with the place its row states. A URL
+// keeps its first non-empty title; a posting with none is dropped, and so is a link that is not a posting (notPosting)
+// and one the list marks as closed beside its title. A posting also has to look like the list's others: the links are
+// grouped by the shape of their address, and two or more that share a shape go when fewer than half their titles name
+// a role, so a list's categories and departments go even when their addresses carry ids. One such link alone is left
+// to its own page (fill.ts): an internship list may name its one posting by its field. When the list has a shape that
+// three postings or more share, a link alone in a shape of its own goes too.
 export function jobAnchors(html: string, baseUrl: string): JobAnchor[] {
-  const found = new Map<string, string>();
-  const closed = new Set<string>();
+  const rows = new Map<string, Row>();
   for (const m of html.matchAll(/<a\b[^>]*\bhref=["']([^"'#][^"']*)["'][^>]*>([\s\S]*?)<\/a\s*>/gi)) {
     const url = jobUrl(m[1]!, baseUrl);
     if (!url) continue;
-    if (!found.get(url)) found.set(url, decodeHtml(visibleText(m[2]!)).trim());
-    if (closedBeside(html, m.index + m[0].length)) closed.add(url);
+    const row = rows.get(url) ?? { url, title: "", closed: false };
+    const after = beside(html, m.index + m[0].length);
+    if (!row.title) row.title = decodeHtml(visibleText(m[2]!)).replace(NEW_WINDOW, "").trim();
+    // The link's own texts after its first (a card that wraps the title and its details), then the ones after it.
+    row.place ??= rowPlace([...textsOf(m[2]!).slice(1), ...after]) ?? undefined;
+    if (after.some((c) => CLOSED_BADGES.has(bare(c)))) row.closed = true;
+    rows.set(url, row);
   }
-  return [...found].filter(([url, title]) => title && !closed.has(url) && !notPosting({ url, title }, baseUrl)).map(([url, title]) => ({ url, title }));
+  const kept = [...rows.values()].filter((r) => r.title && !r.closed && !notPosting(r, baseUrl));
+  const shapes = Map.groupBy(kept, (r) => shapeOf(r.url));
+  const labels = (group: readonly Row[]) => group.length >= 2 && group.filter((r) => namesRole(r.title)).length * 2 < group.length;
+  const postings = [...shapes.values()].filter((group) => !labels(group));
+  const shared = Math.max(0, ...postings.map((g) => g.length)) >= 3;
+  const keep = new Set(postings.filter((g) => !shared || g.length > 1).flat());
+  return kept.filter((r) => keep.has(r)).map(({ url, title, place }) => ({ url, title, ...(place && { place }) }));
+}
+
+// Words on a control that sends an application, in the languages careers pages are seen in.
+export const APPLY = /\bapply\b|\bapplication\b|\bpostuler\b|\bbewerb|\bcandidat|\baplicar\b|\bsolicitar\b|قدم|تقدم|التقديم/i;
+const FILTERS = /\bfilters?\b|تصفية/i;
+
+// Whether a page offers a way to apply: a link or button whose words or attributes are an application (not a list's
+// "Apply filters"), or a form that posts one.
+export function applyPath(html: string): boolean {
+  for (const [, , attrs, inner] of html.matchAll(/<(a|button)\b([^>]*)>([\s\S]*?)<\/\1\s*>/gi)) {
+    const words = `${visibleText(inner!)} ${attrs}`;
+    if (APPLY.test(words) && !FILTERS.test(words)) return true;
+  }
+  return /<(?:form|input)\b[^>]*\b(?:action|value)=["'][^"']*(?:apply|application|candidat)[^"']*["']/i.test(html);
 }

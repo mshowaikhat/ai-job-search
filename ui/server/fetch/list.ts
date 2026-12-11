@@ -128,12 +128,12 @@ export async function readList(url: string, opts: ListOptions): Promise<ListRead
   const how: ReadHow = { ...first.how, pages: 1, claimed: null, capped: null };
   if (first.outcome.kind !== "ok") return { outcome: first.outcome, anchors: [], found: first.found, how };
 
-  const all = new Map<string, string>();
+  const all = new Map<string, JobAnchor>();
   const take = (page: Extract<Outcome, { kind: "ok" }>): number => {
     let fresh = 0;
     for (const a of jobAnchors(page.html, page.finalUrl)) {
       if (all.has(a.url)) continue;
-      all.set(a.url, a.title);
+      all.set(a.url, a);
       fresh++;
     }
     return fresh;
@@ -147,9 +147,11 @@ export async function readList(url: string, opts: ListOptions): Promise<ListRead
   let page: Extract<Outcome, { kind: "ok" }> = first.outcome;
   // The rung that worked for the first page reads the others; a page that fails there ends the list, with what it has.
   const start = first.found ?? undefined;
+  // A company's read in a check whose time is up keeps the pages it has (refresh.ts).
+  const stopped = () => read.runner.read?.signal.aborted === true;
   while (how.pages! < maxPages && first.found) {
     if (how.claimed !== null && all.size >= how.claimed) break;
-    if (now() - started > budgetMs) break;
+    if (now() - started > budgetMs || stopped()) break;
     const candidates = nextPages(page.html, page.finalUrl, how.claimed !== null && all.size < how.claimed)
       .map((u) => (keepQuery ? withQuery(u, url) : u))
       .filter((u) => !seenPages.has(u));
@@ -167,10 +169,11 @@ export async function readList(url: string, opts: ListOptions): Promise<ListRead
     }
     if (!advanced) break;
   }
-  // The list may be longer than what was read: the page says so, or the page budget ran out while more pages were left.
-  const more = how.claimed !== null ? all.size < how.claimed : how.pages! >= maxPages || now() - started > budgetMs;
+  // The list may be longer than what was read: the page says so, or the page budget or the read's time ran out while
+  // more pages were left.
+  const more = how.claimed !== null ? all.size < how.claimed : how.pages! >= maxPages || now() - started > budgetMs || stopped();
   if (more) how.capped = "partial";
   // A list of exactly a page's worth, with no way found to a second page and no stated total, may be one page of many.
   if (how.capped === null && how.pages === 1 && how.claimed === null && ROUND.has(all.size)) how.capped = "round";
-  return { outcome: first.outcome, anchors: [...all].map(([u, title]) => ({ url: u, title })), found: first.found, how };
+  return { outcome: first.outcome, anchors: [...all.values()], found: first.found, how };
 }

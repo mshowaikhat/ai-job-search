@@ -1,0 +1,80 @@
+{
+  "status": 200,
+  "error": {
+    "message": "",
+    "body": ""
+  },
+  "data": {
+    "positions": [
+      {
+        "id": 1133917376272,
+        "displayJobId": "VAD01FY",
+        "name": "Project Engineer",
+        "locations": [
+          "Vadodara, Gujarat, India",
+          "IN Navi Mumbai - Gigaplex Estate",
+          "IN Kolkata",
+          "AU - Perth - 240 St Georges Terrace",
+          "SA - WAS Site - Maaden Phosphate"
+        ],
+        "standardizedLocations": [
+          "Vadodara, GJ, IN",
+          "Navi Mumbai, MH, IN",
+          "Kolkata, WB, IN"
+        ],
+        "postedTs": 1796897271,
+        "solrScore": null,
+        "stars": 0,
+        "department": "Project Engineering",
+        "creationTs": 1796821214,
+        "isHot": 0,
+        "workLocationOption": "onsite",
+        "locationFlexibility": null,
+        "atsJobId": "VAD01FY",
+        "positionUrl": "/careers/job/1133917376272"
+      },
+      {
+        "id": 1133917366542,
+        "displayJobId": "HOU04IV",
+        "name": "Senior Expeditor",
+        "locations": [
+          "Houston, Texas, United States",
+          "CA - Calgary - 49 Quarry Park",
+          "US - LA - Works from home",
+          "IN Navi Mumbai - Gigaplex Estate",
+          "SA - Dammam - Maaden Phosphate"
+        ],
+        "standardizedLocations": [
+          "Houston, TX, US",
+          "Calgary, AB, CA",
+          "Los Angeles, CA, US"
+        ],
+        "postedTs": 1796859476,
+        "solrScore": null,
+        "stars": 0,
+        "department": "Expediting",
+        "creationTs": 1796858626,
+        "isHot": 0,
+        "workLocationOption": "onsite",
+        "locationFlexibility": null,
+        "atsJobId": "HOU04IV",
+        "positionUrl": "/careers/job/1133917366542"
+      }
+    ],
+    "count": 2,
+    "sortBy": "timestamp",
+    "appliedFilters": {
+      "includeRemote": [
+        "1"
+      ],
+      "includeRelocation": [
+        "0"
+      ]
+    },
+    "resultsMetaData": {
+      "usedFuzzSearch": false,
+      "mocTitle": null
+    }
+  },
+  "metadata": null
+}

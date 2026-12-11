@@ -15,7 +15,7 @@ import { pageIn } from "../../server/text.ts";
 import { InterestSection } from "./Interest.tsx";
 import { Picker, type Pick } from "./Picker.tsx";
 import {
-  asQuery, aToZ, byLetter, choicesOf, detailOf, DIGITS, endOf, failureOf, isLink, lineOf, needsAttention, offersLinkedIn, pendingFollows, PROBLEMS, readNotes,
+  AGENT_CAN_READ, asQuery, aToZ, byLetter, choicesOf, detailOf, DIGITS, endOf, failureOf, isLink, lineOf, needsAttention, offersLinkedIn, pendingFollows, PROBLEMS, readNotes,
   relinkKey, rowState, sourceLine, summary, type Fix, type FollowTask, type Line, type RowState,
 } from "./model.ts";
 
@@ -39,6 +39,8 @@ export type FollowedHandlers = {
   onInterest: (company: Followed, task: Followed["interest"][number], next: Followed["interest"][number]["state"]) => void;
   // Reads this company on LinkedIn too (true) or on its careers page only (false), from the next check on.
   onLinkedIn: (company: Followed, read: boolean) => void;
+  // Reads this company on LinkedIn only from the next check on: for a careers page the app cannot use.
+  onLinkedInOnly: (company: Followed) => void;
   onRetry: (task: Task) => void;
   // Follows the companies ticked among the ones a description found, each by name, and puts the list away.
   onPick: (task: FollowTask, picks: Pick[]) => void;
@@ -277,6 +279,8 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
     ...(busy || careersUrl === null ? [] : company.source.linkedin
       ? [{ id: "linkedin-off", label: t("companies.menu.linkedinOff"), icon: "eye-slash" as const, onSelect: () => handlers.onLinkedIn(company, false) }]
       : company.source.optedOut ? [{ id: "linkedin-on", label: t("companies.menu.linkedinOn"), icon: "eye" as const, onSelect: () => handlers.onLinkedIn(company, true) }] : []),
+    // Dropping the careers page for LinkedIn alone, for a page the app cannot use; also only while LinkedIn is on.
+    ...(busy || careersUrl === null || !(company.source.linkedin || company.source.optedOut) ? [] : [{ id: "linkedin-only", label: t("companies.menu.linkedinOnly"), icon: "globe" as const, onSelect: () => handlers.onLinkedInOnly(company) }]),
     ...(busy ? [] : [{ id: "relink", label: t(linkedinOnly ? "companies.menu.addLink" : "companies.menu.relink"), icon: "link-simple" as const, onSelect: () => handlers.onRelink(company) }]),
     // The careers finder looks again from the company's name, for a page the app is not sure of.
     ...(busy || !company.page ? [] : [{ id: "find", label: t("companies.menu.find"), icon: FIND_ICON, onSelect: () => handlers.onFind(company) }]),
@@ -315,9 +319,10 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
     // Reading it anyway is the person's choice, and what it risks is said before they make it.
     if (line.fix === "allow") behind.push(t("companies.robots.ask"));
     if (PROBLEMS[line.problem].unread) behind.push(t(linkedinOnly && line.problem === "linkedin_off" ? "companies.cover.linkedinOff" : "companies.cover.none"));
+    // A site that keeps the app's browser out can still be read by the person's AI agent, in its own browser.
+    if (!linkedinOnly && AGENT_CAN_READ.has(line.problem)) behind.push(t("companies.ask.agent"));
     const detail = detailOf(company);
     if (detail?.kind === "http") behind.push(t("companies.read.http", { status: detail.status }));
-    if (detail?.kind === "slow") behind.push(t("companies.read.slow"));
     if (detail?.kind === "raw") behind.push(`${t("companies.read.detail")} ${detail.text}`);
     if (line.lastReachedAt) behind.push(t("companies.cover.lastRead", { when: formatRelative(new Date(line.lastReachedAt), now, lang) }));
     // A company that keeps failing is read once a day (server/rotation.ts); a calm row says so on line two itself.
@@ -357,7 +362,7 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
       case "problem":
         return (
           <>
-            <Icon name="warning-circle" size={15} />
+            {line.problem !== "busy" && <Icon name="warning-circle" size={15} />}
             <span className="co-text">{said}</span>
             {act[line.fix]}
           </>
@@ -384,12 +389,12 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
       case "interest":
         return <span className="co-text">{t("companies.row.interest")}</span>;
       case "new":
-        return <span className="co-text">{t("companies.row.new")}</span>;
+        return <span className="co-text">{t(line.held === "later" ? "companies.row.held.later" : "companies.row.new")}</span>;
       case "ok":
         return (
           <span className="co-text" data-parts="">
             <span>{t("companies.row.looked", { when: formatRelative(new Date(line.checkedAt), now, lang) })}</span>
-            {line.failing && <span data-held="failing">{t("companies.row.held.failing")}</span>}
+            {line.held && <span data-held={line.held}>{t(`companies.row.held.${line.held}`)}</span>}
           </span>
         );
     }

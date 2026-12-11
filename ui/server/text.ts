@@ -180,7 +180,63 @@ export function isRemote(job: { location: string | null; remote?: boolean | null
 // The country itself, for a posting that names no city ("Saudi Arabia", "KSA").
 // Not in CITIES: two postings would then read as one place for sharing a country.
 const SAUDI_ARABIA = ["saudi", "ksa", "السعودية", "saudi arabia", "kingdom of saudi arabia"];
-const namesCountry = (text: string) => SAUDI_ARABIA.some((name) => containsPhrase(text, name));
+// A job system's two-letter country code as the last part of a place ("Jubail Plant, sa"). Only the last part: in
+// "Adelaide, SA, AU" the SA is South Australia, as the ats-search readers read it.
+const SAUDI_CODE = /(?:^|[,،])\s*sa\s*$/i;
+const namesCountry = (text: string) => SAUDI_ARABIA.some((name) => containsPhrase(text, name)) || SAUDI_CODE.test(text);
+
+// The countries, by every name the runtime knows for them in English and Arabic and the short names postings write,
+// each with its English name.
+const NOT_COUNTRIES = new Set(["EU", "EZ", "UN", "QO", "XA", "XB", "ZZ"]);
+const fold = (text: string) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+let countries: { names: Map<string, string>; codes: Set<string> } | null = null;
+function countryTable() {
+  if (!countries) {
+    const names = new Map<string, string>();
+    const codes = new Set<string>();
+    const english = new Intl.DisplayNames(["en"], { type: "region" });
+    const arabic = new Intl.DisplayNames(["ar"], { type: "region" });
+    const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    for (const code of [...letters].flatMap((a) => [...letters].map((b) => a + b))) {
+      const name = english.of(code);
+      if (NOT_COUNTRIES.has(code) || !name || name === code) continue;
+      codes.add(code);
+      for (const other of [name, arabic.of(code)]) if (other) names.set(fold(other), name);
+    }
+    for (const [short, code] of [["usa", "US"], ["uk", "GB"], ["uae", "AE"], ["ksa", "SA"], ["turkey", "TR"], ["czech republic", "CZ"]] as const) {
+      names.set(short, english.of(code)!);
+    }
+    countries = { names, codes };
+  }
+  return countries;
+}
+// The English name of the country a short text is, and nothing more; null for anything else.
+export const countryName = (text: string): string | null => countryTable().names.get(fold(text)) ?? null;
+
+// A job system's two-letter country code as the last part of a place ("Adelaide, SA, AU"), as SAUDI_CODE reads Saudi's,
+// or as the first part of its site code ("US-TX-HOUSTON-4101 OATES RD"). Saudi's own site codes ("SA-RUH-01") do not
+// say where in the country the job is, so they are left to the rest of the text.
+const LAST_CODE = /[,،]\s*([a-z]{2})\s*$/i;
+const SITE_CODE = /^([A-Z]{2})-[A-Z]/;
+
+// Whether a place text names a place at all: a city or region of this module, a country by name or by a job system's
+// code, or a Gulf place abroad the app knows (SHOWN_ONLY). A site's own name for a place ("KAFD", "Head Office",
+// "SA-RUH-01") names none: nobody can tell from it whether the job is in the user's places.
+export function namesPlace(text: string): boolean {
+  if ([...places(text)].some((p) => p !== "remote") || namesCountry(text)) return true;
+  if (SHOWN_ONLY.some(({ names, ar }) => [...names, ar].some((n) => containsPhrase(text, n)))) return true;
+  const code = (LAST_CODE.exec(text)?.[1] ?? SITE_CODE.exec(text.trim())?.[1])?.toUpperCase();
+  if (code && code !== "SA" && countryTable().codes.has(code)) return true;
+  return text.split(/[,،;|/\xb7\u2022()]|\s[-–—]\s/).some((part) => {
+    const words = part.trim().split(/\s+/);
+    return words.some((_, from) => countryName(words.slice(from).join(" ")) !== null);
+  });
+}
+
+// Whether a place text says where the job is. No text does not, and neither does a count of places ("2 Locations",
+// "Multiple locations"), which a board writes for a job open in several: nobody can tell from it where they are.
+const PLACE_COUNT = /^(?:\d+|multiple|several|various|many)\s+(?:locations?|places|sites|offices)$|^(?:مواقع متعددة|عدة مواقع)$/i;
+export const statesPlace = (text: string | null | undefined): text is string => !!text?.trim() && !PLACE_COUNT.test(text.trim());
 
 // Every city and region in this module is Saudi.
 export function inSaudiArabia(text: string): boolean {
@@ -191,11 +247,12 @@ export function inSaudiArabia(text: string): boolean {
 //   yes:   it names an allowed city, or an allowed region or a city in one.
 //   broad: it names only a region or only the country, and the user allows a place inside it. It cannot be judged
 //          closer, so it passes with a label rather than being hidden.
-//   no:    anything else.
+//   no:    it names a place (namesPlace) and none of the above.
+//   unknown: it names no place the app can read ("KAFD", "Head Office"), so where the job is is not known from it.
 // A country in the allowed list ("Saudi Arabia") stands for the whole country only when the list names no city or
 // region; beside cities it only lets the country-only postings through, as `broad`. So "Riyadh, Saudi Arabia" never
 // makes Jeddah pass.
-export function placeFit(location: string, allowed: readonly string[]): "yes" | "broad" | "no" {
+export function placeFit(location: string, allowed: readonly string[]): "yes" | "broad" | "no" | "unknown" {
   const here = places(location);
   const wanted = allowed.flatMap((want) => [...places(want)].filter((p) => p !== "remote"));
   const countryOnly = allowed.filter((want) => namesCountry(want) && ![...places(want)].some((p) => p !== "remote"));
@@ -211,7 +268,8 @@ export function placeFit(location: string, allowed: readonly string[]): "yes" | 
     if (hereRegions.some((r) => wanted.includes(r))) return "yes";
     return hereRegions.some((r) => citiesOf(r).some((c) => wantedCities.has(c))) ? "broad" : "no";
   }
-  return namesCountry(location) && (narrow || countryOnly.length) ? "broad" : "no";
+  if (namesCountry(location) && (narrow || countryOnly.length)) return "broad";
+  return namesPlace(location) ? "no" : "unknown";
 }
 
 // True when every place `inner` names lies in a region `outer` names, so a search of `outer` already covers `inner`
@@ -220,6 +278,16 @@ export function coveredBy(inner: string, outer: string): boolean {
   const cities = [...places(inner)].filter((p) => p !== "remote").flatMap(citiesOf);
   const around = new Set([...places(outer)].filter(isRegion).flatMap(citiesOf));
   return cities.length > 0 && around.size > 0 && cities.every((c) => around.has(c)) && ![...places(inner)].some(isRegion);
+}
+
+// True when `next` says less of where a job is than `old`: it names no city, and only the region or the country around
+// the place `old` names ("Saudi Arabia" after "Riyadh, Saudi Arabia"). A list that gives a job only the place its filter
+// asked for does not undo the city its own page gave.
+export function saysLess(next: string, old: string): boolean {
+  const said = [...places(next)].filter((p) => p !== "remote");
+  const had = [...places(old)].filter((p) => p !== "remote").flatMap(citiesOf);
+  if (said.some(isCity) || had.length === 0) return false;
+  return said.length === 0 ? namesCountry(next) : said.every((r) => citiesOf(r).some((c) => had.includes(c)));
 }
 
 // Two place texts that can be one posting's place: the same city, one side naming only a region that holds the

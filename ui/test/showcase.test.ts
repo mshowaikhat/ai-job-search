@@ -3,6 +3,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { serveFixture } from "../scripts/fixture_workspace.ts";
 import { SHOWCASE, SHOWCASE_JOBS, showcaseFirstRun, showcaseManyJobs } from "../scripts/showcase_data.ts";
+import { readGroups } from "./inbox_read.ts";
 
 const servers = (["en", "ar"] as const).map((lang) => serveFixture({ ...SHOWCASE, lang }));
 afterAll(() => servers.forEach((s) => s.stop()));
@@ -16,7 +17,7 @@ test("fifteen to thirty jobs, in both scripts, every reason written in both lang
 });
 
 test("every Inbox group has jobs, and the scores spread over every band", async () => {
-  const groups = await get<{ main: { score: { score: number } | null }[]; lower: unknown[]; setAside: unknown[] }>(servers[0]!.base, "/api/inbox/groups");
+  const groups = await readGroups((path) => get(servers[0]!.base, `/api${path}`));
   expect(groups.main.length).toBeGreaterThanOrEqual(8);
   expect(groups.lower.length).toBeGreaterThanOrEqual(2);
   expect(groups.setAside.length).toBeGreaterThanOrEqual(3);

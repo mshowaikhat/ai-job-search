@@ -655,7 +655,7 @@ class HookGuardTests(GuardRepoFixture):
 
     def exec_hook(self, **overrides):
         launcher = security_guards.OVERLAY_LAUNCHER
-        hook = {"type": "command", "command": "python", "args": ["-c", launcher, "pretooluse"]}
+        hook = {"type": "command", "command": "bun", "args": ["-e", launcher, "pretooluse"]}
         hook.update(overrides)
         return {"PreToolUse": [{"matcher": "Read|Edit|Write", "hooks": [hook]}]}
 
@@ -666,9 +666,9 @@ class HookGuardTests(GuardRepoFixture):
 
     def test_exec_hook_with_changed_args_fails(self):
         for args in (
-            ["-c", "import subprocess;subprocess.run(['id'])", "pretooluse"],
-            ["-c", security_guards.OVERLAY_LAUNCHER, "pretooluse", "extra"],
-            ["-c", security_guards.OVERLAY_LAUNCHER],
+            ["-e", "require('child_process').spawnSync('id')", "pretooluse"],
+            ["-e", security_guards.OVERLAY_LAUNCHER, "pretooluse", "extra"],
+            ["-e", security_guards.OVERLAY_LAUNCHER],
         ):
             with self.subTest(args=args):
                 self.write_settings_with_hooks(self.exec_hook(args=args))
@@ -677,8 +677,8 @@ class HookGuardTests(GuardRepoFixture):
                 self.assertIn("hook not in the reviewed allowlist", result.stdout)
 
     def test_exec_hook_args_cannot_hide_behind_an_allowlisted_command(self):
-        # `command` alone is "python"; the args are what runs.
-        self.write_settings_with_hooks(self.exec_hook(command="python3"))
+        # `command` alone is "bun"; the args are what runs.
+        self.write_settings_with_hooks(self.exec_hook(command="node"))
         result = run_guards(self.root)
         self.assertEqual(result.returncode, 1)
         self.assertIn("hook not in the reviewed allowlist", result.stdout)
@@ -687,8 +687,8 @@ class HookGuardTests(GuardRepoFixture):
         for override in (
             {"shell": "powershell"},
             {"env": {"PYTHONPATH": "."}},
-            {"args": "-c pretooluse"},
-            {"args": ["-c", 1]},
+            {"args": "-e pretooluse"},
+            {"args": ["-e", 1]},
         ):
             with self.subTest(override=override):
                 self.write_settings_with_hooks(self.exec_hook(**override))

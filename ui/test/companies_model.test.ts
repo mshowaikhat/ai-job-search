@@ -1,14 +1,17 @@
 // The Companies screen's rules as a person meets them: what a company's row says, which way out a problem offers,
 // which companies come first, where a follow under way is shown, and what the suggestions panel shows.
 import { describe, expect, test } from "bun:test";
+import { busyError, slowError } from "../server/discover/failure.ts";
+import { companies as ar } from "../src/messages/ar/companies.ts";
+import { companies as en } from "../src/messages/en/companies.ts";
 import { tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../src/lib/api.ts";
 import {
-  asQuery, aToZ, byLetter, detailOf, doorView, endOf, failureOf, followKey, type FollowChoices, interestChange, letterOf, lineOf, type Line, needsAttention, pendingFollows, PROBLEMS,
+  AGENT_CAN_READ, asQuery, aToZ, byLetter, detailOf, doorView, endOf, failureOf, followKey, type FollowChoices, interestChange, letterOf, lineOf, type Line, needsAttention, pendingFollows, PROBLEMS,
   readNotes, relinkKey, rowState, searchState, sourceLine, suggestionGroups, suggestionQuery, suggestionState, summary,
 } from "../src/companies/model.ts";
 
 const AT = "2026-12-02T08:00:00.000Z";
-const company = (name: string, health: Followed["health"] = { state: "working", openJobs: 3, onBoard: 9, setAside: 6, checkedAt: AT }): Followed => ({
+const company = (name: string, health: Followed["health"] = { state: "working", openJobs: 3, onBoard: 9, board: 9, inPlaces: null, setAside: 6, checkedAt: AT }): Followed => ({
   name, careersUrl: `https://jobs.example.com/${name}`, health, inbox: 0, source: { why: "listed", careers: true, linkedin: false, optedOut: false }, read: null, page: null,
   robotsAllowed: false, interest: [], linkedinUrl: null, linkedin: null, held: null,
 });
@@ -19,7 +22,7 @@ const follow = (query: string, finished: Extract<Task, { kind: "follow" }>["fini
   id: nextId++, kind: "follow", key: followKey(query), subject: query, startedAt: AT, finished,
 });
 const failedWith = (code: string | null) => ({ at: AT, ok: false, error: "it stopped", code }) as const;
-const look = (sources: RefreshRun["sources"], finished: RefreshRun["finished"] = null): RefreshRun => ({ id: 1, startedAt: AT, leftOut: 0, sources, finished });
+const look = (sources: RefreshRun["sources"], finished: RefreshRun["finished"] = null): RefreshRun => ({ id: 1, startedAt: AT, leftOut: 0, held: [], sources, finished });
 const none = { refresh: null, tasks: [] };
 
 describe("a register-interest task", () => {
@@ -92,14 +95,41 @@ describe("a company's row", () => {
     expect(PROBLEMS.no_page.fixes).toEqual(["relink"]);
   });
 
-  test("only a page that was read and listed nothing still counts as read", () => {
-    expect(Object.entries(PROBLEMS).filter(([, p]) => !p.unread).map(([name]) => name)).toEqual(["found_none"]);
+  test("a page that turns the app's browser away or never answers it is one the person's AI agent can read; robots.txt stays the person's choice", () => {
+    expect([...AGENT_CAN_READ].sort()).toEqual(["captcha", "no_answer", "refused"]);
+  });
+
+  test("only a page that was read and listed nothing, or one the next check reads, is not said to give no jobs", () => {
+    expect(Object.entries(PROBLEMS).filter(([, p]) => !p.unread).map(([name]) => name)).toEqual(["found_none", "slow", "busy"]);
+  });
+
+  test("a read that ran out of time beside others blames the app being busy, never the page, and asks only for a retry", () => {
+    const busy = company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: AT, error: busyError(60_000) });
+    expect(rowState(busy, none)).toEqual({ kind: "problem", problem: "busy", lastReachedAt: AT });
+    expect(detailOf(busy)).toBeNull();
+    expect(PROBLEMS.busy.fixes).toEqual(["retry"]);
+  });
+
+  test("a read that ran out of time alone says the page took too long, and offers a new link after a retry", () => {
+    const slow = company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: AT, error: slowError(60_000) });
+    expect(rowState(slow, none)).toEqual({ kind: "problem", problem: "slow", lastReachedAt: AT });
+    expect(detailOf(slow)).toBeNull();
+    expect(PROBLEMS.slow.fixes).toEqual(["retry", "relink"]);
+    expect(needsAttention(lineOf(slow, rowState(slow, none), false))).toBe(true);
+  });
+
+  test("the busy and the slow row read differently, in both languages", () => {
+    for (const lang of [en, ar]) {
+      expect(lang["companies.problem.slow"]).not.toBe(lang["companies.problem.busy"]);
+    }
+    expect(en["companies.problem.slow"]).toContain("took too long");
+    expect(en["companies.problem.busy"]).toContain("busy");
   });
 });
 
 describe("what a row says of its last read", () => {
   const read = (over: Partial<NonNullable<Followed["read"]>> = {}): Followed => ({
-    ...company("A", { state: "working", openJobs: 0, onBoard: 12, setAside: 12, checkedAt: AT }),
+    ...company("A", { state: "working", openJobs: 0, onBoard: 12, board: 12, inPlaces: null, setAside: 12, checkedAt: AT }),
     read: { via: "plain", why: "first", pages: 1, claimed: null, capped: null, robots: null, places: false, ...over },
   });
 
@@ -219,14 +249,19 @@ describe("a row in two lines", () => {
   const searches = { done: 0, of: 1 };
 
   test("read well: when it was last looked at, then its jobs in the Inbox, or that there is nothing for the person", () => {
-    expect(row(company("A"))).toEqual({ line: { kind: "ok", checkedAt: AT, failing: false }, end: { kind: "nothing" } });
-    expect(row({ ...company("A"), inbox: 4 })).toEqual({ line: { kind: "ok", checkedAt: AT, failing: false }, end: { kind: "jobs", n: 4 } });
+    expect(row(company("A"))).toEqual({ line: { kind: "ok", checkedAt: AT, held: null }, end: { kind: "nothing" } });
+    expect(row({ ...company("A"), inbox: 4 })).toEqual({ line: { kind: "ok", checkedAt: AT, held: null }, end: { kind: "jobs", n: 4 } });
     expect(row(company("A", { state: "empty", checkedAt: AT })).line).toMatchObject({ kind: "ok" });
-    expect(row({ ...company("A"), held: "failing" }).line).toEqual({ kind: "ok", checkedAt: AT, failing: true });
+    expect(row({ ...company("A"), held: "failing" }).line).toEqual({ kind: "ok", checkedAt: AT, held: "failing" });
   });
 
   test("never looked at: says so, with Look now at the end", () => {
-    expect(row(company("A", { state: "unchecked" }))).toEqual({ line: { kind: "new", failing: false }, end: { kind: "look" } });
+    expect(row(company("A", { state: "unchecked" }))).toEqual({ line: { kind: "new", held: null }, end: { kind: "look" } });
+  });
+
+  test("left out of the last check: the line carries why, read or not before", () => {
+    expect(row({ ...company("A", { state: "unchecked" }), held: "later" })).toEqual({ line: { kind: "new", held: "later" }, end: { kind: "look" } });
+    expect(row({ ...company("A"), held: "later" }).line).toEqual({ kind: "ok", checkedAt: AT, held: "later" });
   });
 
   test("a company that only takes a profile: a calm line and nothing at the end", () => {
@@ -271,21 +306,29 @@ describe("a row in two lines", () => {
   test("only a problem, a held page or a failed new link asks for the person", () => {
     const kinds: Line[] = [
       { kind: "problem", problem: "robots", fix: "allow", lastReachedAt: null }, { kind: "held", host: "x" }, { kind: "relinkFailed" },
-      { kind: "from", host: "x" }, { kind: "new", failing: false }, { kind: "interest" }, { kind: "ok", checkedAt: AT, failing: false }, { kind: "looking", what: "look" },
+      { kind: "from", host: "x" }, { kind: "new", held: null }, { kind: "interest" }, { kind: "ok", checkedAt: AT, held: null }, { kind: "looking", what: "look" },
     ];
     expect(kinds.map(needsAttention)).toEqual([true, true, true, false, false, false, false, false]);
+    expect(needsAttention({ kind: "problem", problem: "busy", fix: "retry", lastReachedAt: null })).toBe(false);
   });
 });
 
 describe("the line beside the count", () => {
-  const ok: Line = { kind: "ok", checkedAt: AT, failing: false };
+  const ok: Line = { kind: "ok", checkedAt: AT, held: null };
   const problem: Line = { kind: "problem", problem: "robots", fix: "allow", lastReachedAt: null };
 
   test("names those that need the person first, as the filter, then companies never read, then says all is well", () => {
     expect(summary([])).toBeNull();
-    expect(summary([ok, problem, { kind: "new", failing: false }, { kind: "held", host: "x" }])).toEqual({ key: "companies.summary.problems", n: 2, attention: true });
-    expect(summary([ok, { kind: "new", failing: false }])).toEqual({ key: "companies.summary.new", n: 1 });
+    expect(summary([ok, problem, { kind: "new", held: null }, { kind: "held", host: "x" }])).toEqual({ key: "companies.summary.problems", n: 2, attention: true });
+    expect(summary([ok, { kind: "new", held: null }])).toEqual({ key: "companies.summary.new", n: 1 });
     expect(summary([ok, ok])).toEqual({ key: "companies.summary.ok" });
+  });
+
+  test("companies the next check reads are counted as waiting, never as not looked at or as all well", () => {
+    const busy: Line = { kind: "problem", problem: "busy", fix: "retry", lastReachedAt: null };
+    expect(summary([ok, { kind: "new", held: "later" }, { ...ok, held: "later" }, busy])).toEqual({ key: "companies.summary.later", n: 3 });
+    expect(summary([ok, busy, problem])).toEqual({ key: "companies.summary.problems", n: 1, attention: true });
+    expect(summary([ok, { ...ok, held: "failing" }])).toEqual({ key: "companies.summary.ok" });
   });
 
   test("it does not say all is well while a company is still being read", () => {

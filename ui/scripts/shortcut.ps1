@@ -22,7 +22,11 @@ $repo = Split-Path $ui -Parent
 $link = Join-Path $Folder 'AI Job Search.lnk'
 $oldLink = Join-Path $Folder 'Job Search.lnk'
 
+# UTF-8 for setup_apply.ts, which reads this output, so a desktop path in, say, Arabic letters arrives whole.
+# The console's own setting comes back at the end.
+$consoleEncoding = [Console]::OutputEncoding
 try {
+  [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
   $powershell = Join-Path $PSHOME 'powershell.exe'
   $start = Join-Path $PSScriptRoot 'start.ps1'
   $arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$start`" -PauseOnError"
@@ -68,4 +72,6 @@ try {
 } catch {
   Write-Host "Desktop shortcut: could not be made. $($_.Exception.Message)"
   exit 1
+} finally {
+  [Console]::OutputEncoding = $consoleEncoding
 }

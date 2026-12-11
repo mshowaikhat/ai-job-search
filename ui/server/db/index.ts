@@ -1,8 +1,8 @@
 // The Saudi edition's local store. All SQL lives in this module and schema.sql.
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { writeDrafted, type TrackerFields } from "../../scripts/tracker_write.ts";
 import type { WorkMode } from "../choices.ts";
 import {
@@ -13,13 +13,15 @@ import { makeKey } from "./job_key.ts";
 import type { EmploymentType, Period, Preferences } from "../prefs.ts";
 import { isAgency } from "../agency.ts";
 import { closingDate } from "../closing.ts";
+import { matches } from "../search.ts";
 import {
   JUDGED, programFor, requiresEnrolment, studentGate, studentOf, titleGate, titleKey, type DoorKind, type ProgramKind, type Tier, type TitleVerdict, type VerdictOf,
   type Why, type WhyCode,
 } from "../relevance.ts";
-import { normalizeLocation, placeFit, workModeOf } from "../text.ts";
+import { namesPlace, normalizeLocation, placeFit, saysLess, statesPlace, workModeOf } from "../text.ts";
 import type { Method } from "../discover/ats.ts";
 import type { Door } from "../discover/doors.ts";
+import { timedOut } from "../discover/failure.ts";
 import type { DoorVerdicts } from "../discover/judge.ts";
 import type { Rung } from "../fetch/ladder.ts";
 import type { ReadHow } from "../fetch/read.ts";
@@ -134,6 +136,9 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["derived_state", "student", "INTEGER CHECK (student IN (0, 1))"],
   ["derived_state", "max_years", "INTEGER CHECK (max_years >= 0)"],
   ["linkedin_queue", "sending", "INTEGER NOT NULL DEFAULT 0 CHECK (sending IN (0, 1))"],
+  ["jobs", "spans_places", "INTEGER NOT NULL DEFAULT 0 CHECK (spans_places IN (0, 1))"],
+  ["source_runs", "board", "INTEGER"],
+  ["source_runs", "in_places", "INTEGER"],
 ];
 
 function addColumns(db: Database): void {
@@ -145,6 +150,8 @@ function addColumns(db: Database): void {
     // stored has been seen, so none lights the Preferences dot.
     if (table === "less_rules" && column === "origin") db.exec("UPDATE less_rules SET origin = 'ai' WHERE reasons <> '[]'");
     if (table === "less_rules" && column === "seen_at") db.exec("UPDATE less_rules SET seen_at = updated_at");
+    // Before it, every followed company's board was read whole: a job of one that states no place may be anywhere.
+    if (table === "jobs" && column === "spans_places") db.exec("UPDATE jobs SET spans_places = 1 WHERE source LIKE 'company:%'");
   }
 }
 
@@ -245,6 +252,8 @@ export interface JobInput {
   // A LinkedIn card's own link to its company's page. Read by the LinkedIn searches to tell companies of one name
   // apart (linkedin.ts keepMatching), then dropped: it is never stored.
   companyUrl?: string;
+  // The source lists jobs of any place, not only the user's (jobs.spans_places). Left out: it lists only theirs.
+  spansPlaces?: boolean;
 }
 
 export type DescriptionSource = "list" | "detail" | "page";
@@ -275,6 +284,7 @@ export interface Job {
   summary: string | null;
   firstSeen: string;
   lastSeen: string;
+  spansPlaces: boolean;
 }
 
 const now = () => new Date().toISOString();
@@ -284,64 +294,73 @@ function companyId({ db }: Store, name: string): number {
   return db.query<{ id: number }, [string]>("SELECT id FROM companies WHERE name = ?").get(name)!.id;
 }
 
+// The id a posting is stored under: its source's own key, else its certain key.
+export const jobId = (job: JobInput): string => job.vendorKey ?? certainKey(job);
+
 // Inserts a job as `new`, under its certain key. A job already stored under
 // that key is the same posting: it is marked as seen again, an empty description
-// or detail id is filled in from this reading, and `created` is false.
-export function upsertJob(store: Store, job: JobInput): { id: string; created: boolean } {
+// or detail id is filled in from this reading, and `created` is false. Its place is the one this reading states, unless
+// that says less than the stored one (text.ts saysLess), states none, or names no place the app can read where the
+// stored one does (text.ts namesPlace); `moved` says the place changed.
+export function upsertJob(store: Store, job: JobInput): { id: string; created: boolean; moved: boolean } {
   const { db } = store;
-  const id = job.vendorKey ?? certainKey(job);
+  const id = jobId(job);
   const at = now();
   const text = job.description?.trim() ? job.description.trim() : null;
+  const place = normalizeLocation(job.location);
   return db.transaction(() => {
     const inserted = db
       .query(
         `INSERT INTO jobs (id, upstream_key, source, url, url_clean, company_id, title, location, remote, posted_at, salary_text,
            salary_min, salary_max, salary_currency, salary_period, employment_type, description, description_source, description_at,
-           portal_id, work_mode, door, first_seen, last_seen, ends_on, closes_on)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+           portal_id, work_mode, door, first_seen, last_seen, ends_on, closes_on, spans_places)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
       )
       .run(
         id, makeKey(job.company, job.title, job.url), job.source, job.url, cleanUrl(job.url),
-        job.company ? companyId(store, job.company) : null, job.title, normalizeLocation(job.location),
+        job.company ? companyId(store, job.company) : null, job.title, place,
         job.remote == null ? null : job.remote ? 1 : 0, job.postedAt ?? null,
         job.salaryText ?? null, job.salaryMin ?? null, job.salaryMax ?? null, job.salaryCurrency ?? null,
         job.salaryPeriod ?? null, job.employmentType ?? null, text, text ? (job.descriptionSource ?? "list") : null, text ? at : null,
         job.portalId ?? null, workModeOf({ remote: job.remote, location: job.location ?? null, title: job.title, description: text }), job.door ?? null, at, at,
-        job.closesOn ?? null, job.closesOn ?? null,
+        job.closesOn ?? null, job.closesOn ?? null, job.spansPlaces ? 1 : 0,
       );
     if (inserted.changes === 0) {
-      // A closing date the source states again replaces the stored one: a board may extend a posting.
+      const stored = db.query<{ location: string | null }, [string]>("SELECT location FROM jobs WHERE id = ?").get(id)!.location;
+      const moved = statesPlace(place) && place !== stored && !(statesPlace(stored) && (saysLess(place, stored) || (namesPlace(stored) && !namesPlace(place))));
+      // A closing date the source states again replaces the stored one: a board may extend a posting. A source that
+      // lists only the user's places says the job is in them.
       db.query(
         `UPDATE jobs SET last_seen = ?1, portal_id = coalesce(portal_id, ?2), door = coalesce(door, ?5),
            ends_on = coalesce(?6, ends_on), closes_on = coalesce(?6, closes_on),
            description_source = CASE WHEN description IS NULL AND ?3 IS NOT NULL THEN 'list' ELSE description_source END,
            description_at = CASE WHEN description IS NULL AND ?3 IS NOT NULL THEN ?1 ELSE description_at END,
-           description = coalesce(description, ?3)
+           description = coalesce(description, ?3), location = coalesce(?7, location), spans_places = min(spans_places, ?8)
          WHERE id = ?4`,
-      ).run(at, job.portalId ?? null, text, id, job.door ?? null, job.closesOn ?? null);
+      ).run(at, job.portalId ?? null, text, id, job.door ?? null, job.closesOn ?? null, moved ? place : null, job.spansPlaces ? 1 : 0);
       if (job.missing) textMissing(store, id, job.missing.state, job.missing.error);
-      return { id, created: false };
+      return { id, created: false, moved };
     }
     db.query("INSERT INTO job_status (job_id, status, updated_at) VALUES (?, 'new', ?)").run(id, at);
     db.query("INSERT INTO status_history (job_id, from_status, to_status, at) VALUES (?, NULL, 'new', ?)").run(id, at);
     if (job.missing) textMissing(store, id, job.missing.state, job.missing.error);
-    return { id, created: true };
+    return { id, created: true, moved: false };
   })();
 }
 
 export function getJob({ db }: Store, id: string): Job | null {
   const row = db
-    .query<Omit<Job, "remote"> & { remote: number | null }, [string]>(
+    .query<Omit<Job, "remote" | "spansPlaces"> & { remote: number | null; spansPlaces: number }, [string]>(
       `SELECT j.id, j.upstream_key AS upstreamKey, j.source, j.url, j.url_clean AS urlClean, c.name AS company, j.title, j.location, j.remote,
          j.posted_at AS postedAt, j.salary_text AS salaryText, j.salary_min AS salaryMin, j.salary_max AS salaryMax,
          j.salary_currency AS salaryCurrency, j.salary_period AS salaryPeriod,
          j.employment_type AS employmentType, j.description, j.description_source AS descriptionSource,
          j.description_at AS descriptionAt, j.portal_id AS portalId, j.work_mode AS workMode, j.door, j.summary,
-         j.first_seen AS firstSeen, j.last_seen AS lastSeen
+         j.first_seen AS firstSeen, j.last_seen AS lastSeen, j.spans_places AS spansPlaces
        FROM jobs j LEFT JOIN companies c ON c.id = j.company_id WHERE j.id = ?`,
     )
     .get(id);
-  return row && { ...row, remote: row.remote === null ? null : row.remote === 1 };
+  return row && { ...row, remote: row.remote === null ? null : row.remote === 1, spansPlaces: row.spansPlaces === 1 };
 }
 
 // The pre-application status, or null once the job is tracked upstream.
@@ -732,12 +751,15 @@ export function evaluateJobs(store: Store, prefs: Preferences, ids?: readonly st
     for (const id of all) {
       const job = getJob(store, id);
       if (!job) continue;
-      setFilterResult(store, id, applyFilters(job, prefs));
+      const filtered = applyFilters(job, prefs);
+      setFilterResult(store, id, filtered);
       const titled = gate(job.title, job.door);
       // A title already off target keeps its own reason; otherwise a posting that asks for a current student, for a user
       // who is not one, sets the job aside.
       const { tier, why } = titled.tier === "off_target" ? titled : (postingGate(job.description) ?? titled);
-      setTier.run(id, tier, why.code, why.term);
+      // A job that may be anywhere is not on target until its place is read (filters.ts location_unknown).
+      const waits = tier === "on_target" && filtered.labels.includes("location_unknown");
+      setTier.run(id, waits ? "maybe" : tier, why.code, why.term);
       const mode = workModeOf(job);
       if (mode !== job.workMode) setMode.run(mode, id);
       setCloses.run(closingDate(job.description, job.postedAt ?? job.firstSeen), id);
@@ -781,12 +803,22 @@ export function syncVerdicts(store: Store, prefs: Preferences): boolean {
   return true;
 }
 
+// `fetched` is every posting the source read. `board` is how many jobs the board itself lists: the read's count for a
+// board read whole, the count the board states for one asked for the places or their country, null when that is not
+// known. `inPlaces` is how many of the postings read are in the user's places (filters.ts placeVerdict), null when the
+// user chose none. Both are left out by a run from before they were counted (source_runs.board, in_places).
 export interface RunCounts {
   fetched: number;
   new: number;
   merged: number;
   hidden: number;
+  board?: number | null;
+  inPlaces?: number | null;
 }
+
+// How many jobs a read found on the board, in the user's places or not: a board that lists jobs, none of them in the
+// places, is not a board that lists none.
+export const boardSize = (run: RunCounts): number => Math.max(run.fetched, run.board ?? 0);
 // `how` says how the source was read and why (fetch/read.ts); a source with nothing to say about it leaves it out.
 export type RunOutcome = ({ outcome: "ok" } & RunCounts & { how?: ReadHow }) | { outcome: "error"; error: string; how?: ReadHow };
 // `outcome: null` is a run that never finished: the process died mid-run.
@@ -858,8 +890,8 @@ export function setLinkedInCompanyId({ db }: Store, slug: string, { id, error }:
 // Returns the run's end. `at` keeps an end already stored when the run's outcome is written again (a company's LinkedIn
 // jobs, which join its run after its careers read ended).
 export function finishRun({ db }: Store, id: number, run: RunOutcome, at = now()): string {
-  const counts = run.outcome === "ok" ? [run.fetched, run.new, run.merged, run.hidden] : [null, null, null, null];
-  db.query("UPDATE source_runs SET finished_at = ?, outcome = ?, error = ?, fetched = ?, new = ?, merged = ?, hidden = ?, how = ? WHERE id = ?")
+  const counts = run.outcome === "ok" ? [run.fetched, run.new, run.merged, run.hidden, run.board ?? null, run.inPlaces ?? null] : [null, null, null, null, null, null];
+  db.query("UPDATE source_runs SET finished_at = ?, outcome = ?, error = ?, fetched = ?, new = ?, merged = ?, hidden = ?, board = ?, in_places = ?, how = ? WHERE id = ?")
     .run(at, run.outcome, run.outcome === "error" ? run.error : null, ...counts, run.how ? JSON.stringify(run.how) : null, id);
   return at;
 }
@@ -1026,28 +1058,55 @@ type InboxRow = Omit<InboxJob, "remote" | "fresh" | "seen" | "score" | "labels" 
 
 type Merged = { into: string; id: string; source: string; url: string; location: string | null; kind: MergeKind };
 
-function inboxEntry(row: InboxRow, merged: readonly Merged[], rules: readonly Rule[]): InboxDetail {
-  const {
-    remote, fresh, seen, score, aiScore, band, reasons, gaps, reasonsAr, gapsAr, labels, failed, tier, whyCode, whyTerm, hasText, textLength: _length, textSource, textAt, fetchState,
-    locationVerdict, languageGate, languageNote, deadline, closesOn, status, statusAt: _at, yearsAsked, maxYears, ...rest
-  } = row;
-  const { salaryMin, salaryMax, salaryCurrency, salaryPeriod, ...job } = rest;
-  const why: Why = { code: whyCode, term: whyTerm };
+// A stored job sorted into its group, before its list entry is built: everything the lists count, order and tidy by.
+type Sorted = { row: InboxRow; group: InboxGroup; setAside: SetAside | null; text: TextState; closesOn: string | null };
+
+function sortRow(row: InboxRow, rules: readonly Rule[]): Sorted {
+  const { failed, aiScore, tier, whyCode, whyTerm, hasText, fetchState, locationVerdict, languageGate, languageNote, deadline, status, yearsAsked, maxYears } = row;
   const verdicts: Verdicts | null = locationVerdict && languageGate ? { location: locationVerdict, language: languageGate, languageNote, deadline } : null;
   // A job the user removed is set aside for that reason, whatever else is true of it.
   const { group, setAside }: ReturnType<typeof inboxGroup> =
     status === "skipped"
       ? { group: "set_aside", setAside: { kind: "removed" } }
-      : inboxGroup({ failed: JSON.parse(failed) as FilterName[], score: aiScore, tier, why, verdicts, rule: setAsideBy(rules, row), years: yearsAsked, maxYears });
+      : inboxGroup({ failed: JSON.parse(failed) as FilterName[], score: aiScore, tier, why: { code: whyCode, term: whyTerm }, verdicts, rule: setAsideBy(rules, row), years: yearsAsked, maxYears });
   // A job kept in the Tracker has its posting fetched whatever its group (textQueue).
   const kept = status === "saved" || status === null;
-  const closes = closingOf(closesOn, deadline);
+  const closesOn = closingOf(row.closesOn, deadline);
   // A posting taken down says so; one whose closing date has passed is not fetched again, whatever an earlier try found.
-  const state: TextState = hasText ? "ready"
+  const text: TextState = hasText ? "ready"
     : fetchState === "gone" ? "gone"
-    : closedBy(closes) ? "closed"
+    : closedBy(closesOn) ? "closed"
     : (fetchState ?? (group === "set_aside" && !kept ? "not_fetched" : "waiting"));
-  const mine = merged.filter((m) => m.into === row.id);
+  return { row, group, setAside, text, closesOn };
+}
+
+// What a title and a company name say of a job, read from their words alone: its kind of programme, and whether its
+// employer is an agency. These reads cost far more than the rest of a list entry, and the same names come back on every
+// read of the lists, so each name is read once.
+const once = <V>(read: (key: string) => V) => {
+  const seen = new Map<string, V>();
+  return (key: string): V => {
+    if (seen.has(key)) return seen.get(key)!;
+    if (seen.size >= 50_000) seen.clear();
+    const value = read(key);
+    seen.set(key, value);
+    return value;
+  };
+};
+const programKind = once((key) => {
+  const cut = key.indexOf("\n");
+  return programFor(key.slice(cut + 1), (key.slice(0, cut) || null) as DoorKind | null)?.kind ?? null;
+});
+const programOfRow = (row: Pick<InboxRow, "title" | "door">) => programKind(`${row.door ?? ""}\n${row.title}`);
+const agencyOf = once((company) => isAgency(company));
+
+function inboxEntry({ row, group, setAside, text, closesOn }: Sorted, mine: readonly Merged[]): InboxDetail {
+  const {
+    remote, fresh, seen, score, aiScore: _ai, band, reasons, gaps, reasonsAr, gapsAr, labels, failed: _failed, tier, whyCode, whyTerm, hasText, textLength: _length, textSource, textAt,
+    fetchState: _fetch, locationVerdict, languageGate, languageNote, deadline, closesOn: _closes, status: _status, statusAt: _at, yearsAsked: _years, maxYears: _max, ...rest
+  } = row;
+  const { salaryMin, salaryMax, salaryCurrency, salaryPeriod, ...job } = rest;
+  const verdicts: Verdicts | null = locationVerdict && languageGate ? { location: locationVerdict, language: languageGate, languageNote, deadline } : null;
   return {
     ...job,
     salary: salaryMin === null && salaryMax === null ? null : { min: salaryMin, max: salaryMax, currency: salaryCurrency, period: salaryPeriod },
@@ -1059,30 +1118,36 @@ function inboxEntry(row: InboxRow, merged: readonly Merged[], rules: readonly Ru
       ar: reasonsAr && gapsAr ? { reasons: JSON.parse(reasonsAr) as string[], gaps: JSON.parse(gapsAr) as string[] } : null, verdicts,
     },
     labels: JSON.parse(labels) as Label[],
-    program: programFor(row.title, row.door)?.kind ?? null,
-    agency: isAgency(row.company),
-    closesOn: closes,
+    program: programOfRow(row),
+    agency: agencyOf(row.company ?? ""),
+    closesOn,
     group,
     tier,
-    why,
+    why: { code: whyCode, term: whyTerm },
     setAside,
-    text: { state, source: hasText ? textSource : null, at: hasText ? textAt : null },
-    places: [...new Set(mine.filter((m) => m.kind === "places" && m.location).map((m) => m.location!))],
+    text: { state: text, source: hasText ? textSource : null, at: hasText ? textAt : null },
+    places: placesOf(mine),
     copies: mine.filter((m) => m.kind === "identical").map(({ id, source, url }) => ({ id, source, url })),
     merged: mine.filter((m) => m.kind !== "user").map(({ id, kind }) => ({ id, kind: kind as SilentMerge })),
   };
 }
 
-function mergedInto({ db }: Store): Merged[] {
-  return db
-    .query<Merged, []>(
-      `SELECT m.into_id AS "into", j.id, j.source, j.url, j.location, m.kind FROM merged_jobs m JOIN jobs j ON j.id = m.job_id ORDER BY j.id`,
-    )
-    .all();
+const placesOf = (mine: readonly Merged[]) => [...new Set(mine.filter((m) => m.kind === "places" && m.location).map((m) => m.location!))];
+
+// Every job merged into another, by the job it was merged into.
+function mergedInto({ db }: Store): Map<string, Merged[]> {
+  const by = new Map<string, Merged[]>();
+  const rows = db.query<Merged, []>(`SELECT m.into_id AS "into", j.id, j.source, j.url, j.location, m.kind FROM merged_jobs m JOIN jobs j ON j.id = m.job_id ORDER BY j.id`).all();
+  for (const m of rows) {
+    const list = by.get(m.into);
+    if (list) list.push(m);
+    else by.set(m.into, [m]);
+  }
+  return by;
 }
 
 const TIER_RANK: Record<Tier, number> = { on_target: 0, maybe: 1, off_target: 2 };
-type Ordered = Pick<InboxEntry, "id" | "tier" | "fresh" | "score" | "postedAt" | "firstSeen"> & Partial<Pick<InboxEntry, "agency">>;
+type Ordered = Pick<InboxEntry, "id" | "tier" | "fresh" | "postedAt" | "firstSeen"> & { score: { score: number } | null } & Partial<Pick<InboxEntry, "agency">>;
 const dated = (e: Ordered) => e.postedAt ?? e.firstSeen;
 
 // How early the user ranked the place a job is in: 0 for the first place they listed (`locations.allowed` is in order
@@ -1094,7 +1159,7 @@ export function placeRank(job: Pick<InboxEntry, "location" | "places">, ranked: 
     if (!where) continue;
     ranked.forEach((place, i) => {
       const fit = placeFit(where, [place]);
-      if (fit !== "no") best = Math.min(best, fit === "yes" ? i : i + 0.5);
+      if (fit === "yes" || fit === "broad") best = Math.min(best, fit === "yes" ? i : i + 0.5);
     });
   }
   return best;
@@ -1119,25 +1184,55 @@ export function inboxOrder(a: Ordered, b: Ordered, rankOf: (e: Ordered) => numbe
   );
 }
 
+// The jobs `where` picks, each sorted into its group.
+function sorted(store: Store, where: string): Sorted[] {
+  const rules = listRules(store);
+  return store.db.query<InboxRow, []>(entrySql("NULL", where)).all().map((row) => sortRow(row, rules));
+}
+
+// A job's list entry, without its posting text.
+function entryOf(job: Sorted, merged: ReadonlyMap<string, readonly Merged[]>): InboxEntry {
+  const { description: _, ...entry } = inboxEntry(job, merged.get(job.row.id) ?? []);
+  return entry;
+}
+
+// The new jobs the Inbox lists: none held back with its careers page, none whose posting was taken down.
+const listedWhere = () => `s.status = 'new' AND NOT ${HELD} AND NOT ${GONE}`;
+
+// `jobs` grouped and in list order.
+function inOrder(jobs: readonly Sorted[], merged: ReadonlyMap<string, readonly Merged[]>, ranked: readonly string[]): Sorted[] {
+  // Most jobs share a handful of places, so each set of places is ranked once.
+  const placeRanks = new Map<string, number>();
+  const keyed = jobs.map((job) => {
+    const { row } = job;
+    let rank = 0;
+    if (ranked.length > 1) {
+      const places = placesOf(merged.get(row.id) ?? []);
+      const key = [row.location, ...places].join("\n");
+      rank = placeRanks.get(key) ?? placeRank({ location: row.location, places }, ranked);
+      placeRanks.set(key, rank);
+    }
+    const order: Ordered = {
+      id: row.id, tier: row.tier, fresh: row.fresh === 1, score: row.score === null ? null : { score: row.score }, postedAt: row.postedAt, firstSeen: row.firstSeen,
+      agency: agencyOf(row.company ?? ""),
+    };
+    return { job, order, rank };
+  });
+  const ranks = new Map(keyed.map((k) => [k.order.id, k.rank]));
+  const rankOf = (e: Ordered) => ranks.get(e.id) ?? 0;
+  return INBOX_GROUPS.flatMap((g) => keyed.filter((k) => k.job.group === g).sort((a, b) => inboxOrder(a.order, b.order, rankOf)).map((k) => k.job));
+}
+
 // Every new job not merged into another, grouped and in list order, without its posting text.
 export function inboxEntries(store: Store, ranked: readonly string[] = []): InboxEntry[] {
-  const entries = listed(store, `s.status = 'new' AND NOT ${HELD} AND NOT ${GONE}`).map((l) => l.entry);
-  const ranks = new Map(entries.map((e) => [e.id, ranked.length > 1 ? placeRank(e, ranked) : 0]));
-  const rankOf = (e: Ordered) => ranks.get(e.id) ?? 0;
-  return INBOX_GROUPS.flatMap((g) => entries.filter((e) => e.group === g).sort((a, b) => inboxOrder(a, b, rankOf)));
+  const merged = mergedInto(store);
+  return inOrder(sorted(store, listedWhere()), merged, ranked).map((job) => entryOf(job, merged));
 }
 
 // The jobs `where` picks, without their posting text, each with when its status was last set.
 function listed(store: Store, where: string): { entry: InboxEntry; at: string | null }[] {
   const merged = mergedInto(store);
-  const rules = listRules(store);
-  return store.db
-    .query<InboxRow, []>(entrySql("NULL", where))
-    .all()
-    .map((row) => {
-      const { description: _, ...entry } = inboxEntry(row, merged, rules);
-      return { entry, at: row.statusAt };
-    });
+  return sorted(store, where).map((job) => ({ entry: entryOf(job, merged), at: job.row.statusAt }));
 }
 
 const newestFirst = (a: { at: string; id: string }, b: { at: string; id: string }) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? -1 : 1);
@@ -1148,37 +1243,97 @@ const KEPT = "(s.status = 'saved' OR s.job_id IS NULL)";
 // How long a job stays in view under Set aside.
 export const TIDY_DAYS = 60;
 
-// The Inbox read model: the three groups the page renders. Set aside holds the jobs the user removed, the latest
-// first, then the ones the app set aside. It is tidied as it is read: a job whose posting has closed, or that was
-// removed (for one the app set aside, found) more than TIDY_DAYS ago, leaves the view. Its row stays in the DB, so a
-// later check knows the posting and never lists it as new again.
-export function inboxGroups(store: Store, today = new Date(), ranked: readonly string[] = []): InboxGroups {
-  const entries = inboxEntries(store, ranked);
+// The three groups the Inbox renders, each in list order, before any list entry is built: building one costs far more
+// than sorting the job into its group, so each read builds only the entries it sends (`entry`). Set aside holds the jobs
+// the user removed, the latest first, then the ones the app set aside. It is tidied as it is read: a job whose posting
+// has closed, or that was removed (for one the app set aside, found) more than TIDY_DAYS ago, leaves the view. Its row
+// stays in the DB, so a later check knows the posting and never lists it as new again.
+function inboxRead(store: Store, today: Date, ranked: readonly string[]): Record<keyof InboxGroups, Sorted[]> & { entry: (job: Sorted) => InboxEntry } {
+  const merged = mergedInto(store);
+  const listedJobs = inOrder(sorted(store, listedWhere()), merged, ranked);
   const cutoff = new Date(today.getTime() - TIDY_DAYS * 86_400_000).toISOString();
   const day = localToday(today);
-  const inView = (e: InboxEntry, since: string) => e.text.state !== "gone" && !closedBy(e.closesOn, day) && since >= cutoff;
-  const removed = listed(store, "s.status = 'skipped'")
-    .map((l) => ({ entry: l.entry, at: l.at!, id: l.entry.id }))
-    .filter((l) => inView(l.entry, l.at))
-    .sort(newestFirst);
+  const inView = (job: Sorted, since: string) => job.text !== "gone" && !closedBy(job.closesOn, day) && since >= cutoff;
+  const removed = sorted(store, "s.status = 'skipped'")
+    .map((job) => ({ job, at: job.row.statusAt!, id: job.row.id }))
+    .filter((l) => inView(l.job, l.at))
+    .sort(newestFirst)
+    .map((l) => l.job);
   return {
-    main: entries.filter((e) => e.group === "main"),
-    lower: entries.filter((e) => e.group === "lower"),
-    setAside: [...removed.map((l) => l.entry), ...entries.filter((e) => e.group === "set_aside" && inView(e, e.firstSeen))],
+    main: listedJobs.filter((job) => job.group === "main"),
+    lower: listedJobs.filter((job) => job.group === "lower"),
+    setAside: [...removed, ...listedJobs.filter((job) => job.group === "set_aside" && inView(job, job.row.firstSeen))],
+    entry: (job) => entryOf(job, merged),
+  };
+}
+
+// The Inbox read model in full: every group with every entry.
+export function inboxGroups(store: Store, today = new Date(), ranked: readonly string[] = []): InboxGroups {
+  const read = inboxRead(store, today, ranked);
+  return { main: read.main.map(read.entry), lower: read.lower.map(read.entry), setAside: read.setAside.map(read.entry) };
+}
+
+// Set aside as the Inbox first shows it, closed: how many jobs it holds, and how many of each kind of programme, for the
+// programmes filter's counts.
+export type AsideCount = { count: number; programs: Record<ProgramKind, number> };
+// The Inbox as the page first reads it: the main and lower groups in full, and Set aside counted. Its jobs come by the
+// page (asidePage) once it is opened or searched, so a store with thousands of jobs set aside answers as fast as one with
+// none.
+export type InboxView = Omit<InboxGroups, "setAside"> & { setAside: AsideCount };
+export function inboxView(store: Store, today = new Date(), ranked: readonly string[] = []): InboxView {
+  const read = inboxRead(store, today, ranked);
+  const programs: Record<ProgramKind, number> = { graduate: 0, tamheer: 0 };
+  for (const job of read.setAside) {
+    const kind = programOfRow(job.row);
+    if (kind) programs[kind]++;
+  }
+  return { main: read.main.map(read.entry), lower: read.lower.map(read.entry), setAside: { count: read.setAside.length, programs } };
+}
+
+// One page of Set aside, in its order: the jobs a search (`query`, as the Inbox's search box reads it) and the
+// programmes filter (`only`) leave, and how many they leave in all.
+export type ProgramOnly = ProgramKind | "programs";
+export const PROGRAM_ONLY: readonly ProgramOnly[] = ["graduate", "tamheer", "programs"];
+export type AsideAsk = { query?: string; only?: ProgramOnly | null; offset?: number; limit?: number };
+export type AsidePage = { total: number; jobs: InboxEntry[] };
+export const ASIDE_PAGE = 50;
+export const MAX_ASIDE_PAGE = 200;
+export function asidePage(store: Store, { query = "", only = null, offset = 0, limit = ASIDE_PAGE }: AsideAsk = {}, today = new Date(), ranked: readonly string[] = []): AsidePage {
+  const read = inboxRead(store, today, ranked);
+  const isOnly = (kind: ProgramKind | null) => only === null || (only === "programs" ? kind !== null : kind === only);
+  const hits = read.setAside.filter((job) => matches(job.row, query) && isOnly(programOfRow(job.row)));
+  return { total: hits.length, jobs: hits.slice(offset, offset + limit).map(read.entry) };
+}
+
+// The Inbox counted, without building a list entry: how many jobs each group lists, how many of the main and lower ones
+// the latest check found, and the company of each of those, for the status line, the Companies screen and where a
+// check's jobs landed. `since` counts only the jobs first seen since then.
+export type InboxTally = { main: number; lower: number; setAside: number; fresh: number; companies: (string | null)[] };
+export function inboxTally(store: Store, { today = new Date(), since = "" }: { today?: Date; since?: string } = {}): InboxTally {
+  const read = inboxRead(store, today, []);
+  const mine = (jobs: readonly Sorted[]) => jobs.filter((job) => job.row.firstSeen >= since);
+  const listedJobs = mine([...read.main, ...read.lower]);
+  return {
+    main: mine(read.main).length,
+    lower: mine(read.lower).length,
+    setAside: mine(read.setAside).length,
+    fresh: listedJobs.filter((job) => job.row.fresh === 1).length,
+    companies: listedJobs.map((job) => job.row.company),
   };
 }
 
 // The Inbox as one list, as the screens before the groups read it: the main group, then the lower matches. Set-aside
 // jobs are left out, as hidden jobs always were.
 export function inboxJobs(store: Store, ranked: readonly string[] = []): InboxEntry[] {
-  return inboxEntries(store, ranked).filter((e) => e.group !== "set_aside");
+  const read = inboxRead(store, new Date(), ranked);
+  return [...read.main, ...read.lower].map(read.entry);
 }
 
 // One job the Inbox lists (new, or removed by the user) with its posting text, or null when there is none or it was
 // merged into another.
 export function inboxDetailOf(store: Store, id: string): InboxDetail | null {
   const row = store.db.query<InboxRow, [string]>(`${entrySql("j.description", "s.status IN ('new', 'skipped')")} AND j.id = ?`).get(id);
-  return row && inboxEntry(row, mergedInto(store), listRules(store));
+  return row && inboxEntry(sortRow(row, listRules(store)), mergedInto(store).get(id) ?? []);
 }
 
 // What the Inbox's Set aside shows that the grouping alone does not say: how many jobs the user removed are in view,
@@ -1251,7 +1406,7 @@ export function grouper(store: Store, today = new Date()): Grouper {
 // Any job by id, whatever its status, with its posting text: what the Tracker opens.
 export function jobDetailOf(store: Store, id: string): InboxDetail | null {
   const row = store.db.query<InboxRow, [string]>(entrySql("j.description", "j.id = ?")).get(id);
-  return row && inboxEntry(row, mergedInto(store), listRules(store));
+  return row && inboxEntry(sortRow(row, listRules(store)), mergedInto(store).get(id) ?? []);
 }
 
 // The jobs saved from the Inbox with no application started yet, the latest saved first: the Tracker's "To review".
@@ -1293,23 +1448,30 @@ export function savedCount({ db }: Store): number {
 
 // What the Inbox lists: the main group and the lower matches.
 export function inboxCount(store: Store): number {
-  return inboxJobs(store).length;
+  const { main, lower } = inboxTally(store);
+  return main + lower;
 }
 
 // Jobs whose posting text the enrich step fetches next: kept in the Tracker, or listed in the Inbox's main or lower
-// group, with no text, and not given up on (a posting taken down or past its closing date, a refusal, or a failure tried
+// group, with no text or with only a list's text and no place yet (PLACE_WAITS: the page is where it is said), and not
+// given up on (a posting taken down or past its closing date, a refusal, or a failure tried
 // `maxTries` times). A rate limit is not an answer: it is tried once more, on a later run. The kept ones first (the user
 // chose them), then on target, then the newest.
 export const TEXT_TRIES = 3;
 const RATE_LIMITED = /\b429\b|too many requests/i;
+// A job that may be anywhere and states no place yet (filters.ts location_unknown); PLACE_WAITS, one of those whose
+// page was not read yet (its text is the list's), on `jobs` itself.
+const PLACE_UNREAD = "EXISTS (SELECT 1 FROM filter_results u WHERE u.job_id = j.id AND u.name = 'location_unknown')";
+const PLACE_WAITS = "description_source = 'list' AND id IN (SELECT job_id FROM filter_results WHERE name = 'location_unknown')";
 export function textQueue(store: Store, { maxTries = TEXT_TRIES } = {}): Pick<Job, "id" | "source" | "url" | "portalId" | "title">[] {
   const tries = new Map(
     store.db.query<{ id: string; state: string; error: string | null; tries: number }, []>("SELECT job_id AS id, state, error, tries FROM job_enrich").all().map((r) => [r.id, r]),
   );
   const kept = new Set(listed(store, KEPT).map((l) => l.entry));
   const rank = (e: InboxEntry) => (kept.has(e) ? -1 : TIER_RANK[e.tier]);
+  const placeWaits = new Set(store.db.query<{ id: string }, []>(`SELECT id FROM jobs WHERE ${PLACE_WAITS}`).all().map((r) => r.id));
   return [...kept, ...inboxJobs(store)]
-    .filter((e) => e.text.state !== "ready" && e.text.state !== "closed")
+    .filter((e) => (e.text.state !== "ready" || placeWaits.has(e.id)) && e.text.state !== "closed")
     .filter((e) => {
       const t = tries.get(e.id);
       return !t || (t.state === "failed" && t.tries < maxTries) || (t.state === "blocked" && t.tries < 2 && RATE_LIMITED.test(t.error ?? ""));
@@ -1325,12 +1487,13 @@ const postedOn = (db: Database, id: string) =>
   db.query<{ day: string }, [string]>("SELECT coalesce(posted_at, first_seen) AS day FROM jobs WHERE id = ?").get(id)?.day ?? now();
 
 // Stores a fetched posting text. A job that already has enough text to score keeps it; a list's short excerpt gives
-// way to the full posting.
+// way to the full posting, and so does a list's text of a job whose place waits for its page (PLACE_WAITS), so the
+// page is read once.
 export function saveText({ db }: Store, id: string, text: string, source: Exclude<DescriptionSource, "list">): void {
   db.transaction(() => {
     db.query(
       `UPDATE jobs SET description = ?, description_source = ?, description_at = ?
-       WHERE id = ? AND length(trim(coalesce(description, ''))) < ${MIN_POSTING_CHARS}`,
+       WHERE id = ? AND (length(trim(coalesce(description, ''))) < ${MIN_POSTING_CHARS} OR ${PLACE_WAITS})`,
     ).run(text, source, now(), id);
     db.query("UPDATE jobs SET closes_on = coalesce(ends_on, ?1) WHERE id = ?2 AND description = ?3").run(closingDate(text, postedOn(db, id)), id, text);
     // A user who is not a student does not see a posting that asks for one: the text decides it only now it is here.
@@ -1342,16 +1505,19 @@ export function saveText({ db }: Store, id: string, text: string, source: Exclud
 }
 
 // What a fetched posting states of the job itself, kept where the job has none: its place, the kind of employment and
-// the day it was posted. The source's own value is never replaced. The work mode is read from the text by
-// evaluateJobs, so it is not stored here. A closing date the posting states is the newest word on it, so it replaces
-// the stored one.
+// the day it was posted. The source's own value is never replaced, except a place that says no place ("2 Locations",
+// text.ts statesPlace) or names none the app can read ("KAFD", text.ts namesPlace): the posting's own is where the
+// job is. The work mode is read from the text by evaluateJobs, so it is not stored here. A closing date the posting
+// states is the newest word on it, so it replaces the stored one.
 export type Facts = { location?: string | null; employmentType?: EmploymentType | null; postedAt?: string | null; closesOn?: string | null };
 export function saveFacts({ db }: Store, id: string, { location, employmentType, postedAt, closesOn }: Facts): void {
+  const stored = db.query<{ location: string | null }, [string]>("SELECT location FROM jobs WHERE id = ?").get(id)?.location ?? null;
+  const place = normalizeLocation(location);
   db.query(
-    `UPDATE jobs SET location = coalesce(location, ?1), employment_type = coalesce(employment_type, ?2), posted_at = coalesce(posted_at, ?3),
+    `UPDATE jobs SET location = coalesce(?1, location), employment_type = coalesce(employment_type, ?2), posted_at = coalesce(posted_at, ?3),
        ends_on = coalesce(?5, ends_on), closes_on = coalesce(?5, closes_on)
      WHERE id = ?4`,
-  ).run(normalizeLocation(location), employmentType ?? null, postedAt ?? null, id, closesOn ?? null);
+  ).run(statesPlace(place) && (!statesPlace(stored) || (!namesPlace(stored) && namesPlace(place))) ? place : null, employmentType ?? null, postedAt ?? null, id, closesOn ?? null);
 }
 
 // The last answer a fetch of the job's text gave when it brought none, or null when none is recorded.
@@ -1368,7 +1534,8 @@ export function textMissing({ db }: Store, id: string, state: "gone" | "blocked"
 }
 
 // A followed company's open jobs as the user sees them: the jobs its last good read listed (`since`, when that read
-// started) that pass the hard filters and the title gate.
+// started) that pass the hard filters and the title gate, less the ones whose place is still to be read, which are not
+// counted in the user's places either.
 export function matchingJobs({ db }: Store, source: string, since: string): number {
   return db
     .query<{ n: number }, [string, string]>(
@@ -1376,9 +1543,90 @@ export function matchingJobs({ db }: Store, source: string, since: string): numb
        WHERE j.source = ? AND j.last_seen >= ?
          AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed')
          AND NOT EXISTS (SELECT 1 FROM job_relevance r WHERE r.job_id = j.id AND r.tier = 'off_target')
-         AND NOT ${GONE}`,
+         AND NOT ${GONE} AND NOT ${PLACE_UNREAD}`,
     )
     .get(source, since)!.n;
+}
+
+
+
+// The jobs a check no longer keeps: outside the user's places (the location filter failed them) and never acted on.
+// A job the user saved, removed, brought back, tracked, wrote a note on or answered a duplicate question about stays,
+// set aside for its place, and so does a job with a score; the rest go, as if never stored, and a later check that
+// finds them in the places stores them again as new. Returns how many went.
+const OUT_OF_PLACE = `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id
+       WHERE s.status = 'new'
+         AND EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.name = 'location' AND f.outcome = 'failed')
+         AND NOT EXISTS (SELECT 1 FROM status_history h WHERE h.job_id = j.id AND h.from_status IS NOT NULL)
+         AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.job_id = j.id)
+         AND NOT EXISTS (SELECT 1 FROM job_scores x WHERE x.job_id = j.id)
+         AND NOT EXISTS (SELECT 1 FROM duplicate_pairs p WHERE p.answer IS NOT NULL AND j.id IN (p.job_a, p.job_b))
+         AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.kind = 'user' AND j.id IN (m.job_id, m.into_id))`;
+
+// Before jobs go for their place, a store on disk is copied beside it under backup/ as it was, so a place rule that
+// read a place wrong costs nothing that cannot be had back: `jobs.before-places.<UTC time>.db`, at most one a day, the
+// newest PLACES_BACKUPS_KEPT kept. A copy is written under a temporary name and renamed, so one cut short never counts.
+export const PLACES_BACKUP = /^jobs\.before-places\.(\d{4}-\d\d-\d\dT\d\d-\d\d-\d\dZ)\.db$/;
+export const PLACES_BACKUPS_KEPT = 3;
+const BACKUP_EVERY_MS = 24 * 60 * 60 * 1000;
+const backupTime = (name: string) => Date.parse(PLACES_BACKUP.exec(name)![1]!.replace(/T(\d\d)-(\d\d)-(\d\d)Z$/, "T$1:$2:$3Z"));
+
+function placesBackup(db: Database): void {
+  if (!db.filename || db.filename === ":memory:") return;
+  const folder = join(dirname(db.filename), "backup");
+  mkdirSync(folder, { recursive: true });
+  const copies = readdirSync(folder).filter((n) => PLACES_BACKUP.test(n)).sort().reverse();
+  const at = Date.now();
+  if (copies[0] && at - backupTime(copies[0]) < BACKUP_EVERY_MS) return;
+  const name = `jobs.before-places.${new Date(at).toISOString().slice(0, 19).replace(/:/g, "-")}Z.db`;
+  const part = join(folder, `${name}.part`);
+  try {
+    writeFileSync(part, db.serialize());
+    renameSync(part, join(folder, name));
+  } finally {
+    rmSync(part, { force: true });
+  }
+  for (const old of [name, ...copies.filter((c) => c !== name)].slice(PLACES_BACKUPS_KEPT)) rmSync(join(folder, old), { force: true });
+}
+
+// The jobs that go with their page's text are remembered as seen outside `allowed`, the places they were judged against
+// (rememberOutside).
+export function dropOutOfPlace(store: Store, allowed: readonly string[]): number {
+  const { db } = store;
+  const going = db.query<{ id: string }, []>(OUT_OF_PLACE).all().map((j) => j.id);
+  if (going.length === 0) return 0;
+  const read = going.filter((id) => !!getJob(store, id)?.description);
+  // No copy, no drop: the jobs stay until a later check can keep one.
+  try {
+    placesBackup(db);
+  } catch (err) {
+    console.error(`jobs outside your places kept: no copy of the jobs file could be written (${err instanceof Error ? err.message : String(err)})`);
+    return 0;
+  }
+  const gone = db.query(`DELETE FROM jobs WHERE id IN (${OUT_OF_PLACE})`).run().changes;
+  rememberOutside(store, read, allowed);
+  return gone;
+}
+
+// A row of seen_outside not seen again for this long goes.
+export const SEEN_OUTSIDE_DAYS = 30;
+
+// The places a job is judged against, as a key: other places, or a change to the code that reads them, is another key.
+const placesKey = (allowed: readonly string[]) =>
+  createHash("sha256").update(JSON.stringify({ v: DERIVED_VERSION, code: DERIVED_CODE, allowed: [...allowed].sort() })).digest("hex");
+
+// Remembers jobs a check saw outside `allowed` and did not keep, and forgets the ones not seen for SEEN_OUTSIDE_DAYS.
+export function rememberOutside({ db }: Store, ids: readonly string[], allowed: readonly string[]): void {
+  const key = placesKey(allowed);
+  const at = new Date();
+  const put = db.query("INSERT INTO seen_outside (job_id, places, seen_at) VALUES (?, ?, ?) ON CONFLICT (job_id) DO UPDATE SET places = excluded.places, seen_at = excluded.seen_at");
+  for (const id of ids) put.run(id, key, at.toISOString());
+  db.query("DELETE FROM seen_outside WHERE seen_at < ?").run(new Date(at.getTime() - SEEN_OUTSIDE_DAYS * 86_400_000).toISOString());
+}
+
+// Whether a check saw the job outside these same places.
+export function seenOutside({ db }: Store, id: string, allowed: readonly string[]): boolean {
+  return db.query("SELECT 1 FROM seen_outside WHERE job_id = ? AND places = ?").get(id, placesKey(allowed)) !== null;
 }
 
 
@@ -1473,17 +1721,17 @@ export function scoreCost({ db }: Store, days = 7, today = new Date()): { days: 
 // Oldest first.
 export function sourceRuns({ db }: Store, source: string): SourceRun[] {
   type Row = { id: number; source: string; startedAt: string; outcome: "ok" | "error" | null; error: string | null; how: string | null } & {
-    [K in keyof RunCounts]: number | null;
+    [K in keyof RunCounts]-?: number | null;
   };
   return db
     .query<Row, [string]>(
-      `SELECT id, source, started_at AS startedAt, outcome, error, fetched, new, merged, hidden, how
+      `SELECT id, source, started_at AS startedAt, outcome, error, fetched, new, merged, hidden, board, in_places AS inPlaces, how
        FROM source_runs WHERE source = ? ORDER BY id`,
     )
     .all(source)
-    .map(({ id, source, startedAt, outcome, error, fetched, new: added, merged, hidden, how }): SourceRun => {
+    .map(({ id, source, startedAt, outcome, error, fetched, new: added, merged, hidden, board, inPlaces, how }): SourceRun => {
       const base = { id, source, startedAt, ...(how ? { how: JSON.parse(how) as ReadHow } : {}) };
-      if (outcome === "ok") return { ...base, outcome, fetched: fetched!, new: added!, merged: merged!, hidden: hidden! };
+      if (outcome === "ok") return { ...base, outcome, fetched: fetched!, new: added!, merged: merged!, hidden: hidden!, board, inPlaces };
       if (outcome === "error") return { ...base, outcome, error: error ?? "" };
       return { ...base, outcome };
     });
@@ -1510,19 +1758,20 @@ export function renameCompanyData({ db }: Store, company: { from: string; to: st
 }
 
 // What a check needs to know of a source's last finished checks: when the last began, how long it took, and whether the
-// last two both failed.
+// last two both failed. A read that ran out of its time is not a failure here: it says the check was slow or busy, not
+// that the site is down, and is not held back a day for it.
 export type CheckRecord = { lastAt: string | null; lastMs: number | null; failedTwice: boolean };
 export function checkRecord({ db }: Store, source: string): CheckRecord {
   const runs = db
-    .query<{ startedAt: string; finishedAt: string; outcome: "ok" | "error" }, [string]>(
-      "SELECT started_at AS startedAt, finished_at AS finishedAt, outcome FROM source_runs WHERE source = ? AND outcome IS NOT NULL ORDER BY id DESC LIMIT 2",
+    .query<{ startedAt: string; finishedAt: string; outcome: "ok" | "error"; error: string | null }, [string]>(
+      "SELECT started_at AS startedAt, finished_at AS finishedAt, outcome, error FROM source_runs WHERE source = ? AND outcome IS NOT NULL ORDER BY id DESC LIMIT 2",
     )
     .all(source);
   const last = runs[0];
   return {
     lastAt: last?.startedAt ?? null,
     lastMs: last ? Date.parse(last.finishedAt) - Date.parse(last.startedAt) : null,
-    failedTwice: runs.length === 2 && runs.every((r) => r.outcome === "error"),
+    failedTwice: runs.length === 2 && runs.every((r) => r.outcome === "error" && !timedOut(r.error ?? "")),
   };
 }
 
@@ -1837,12 +2086,13 @@ export function getScore({ db }: Store, id: string): JobScore | null {
   };
 }
 
-// Scoring's queue. A job takes part while it is new, passed the filters, is not merged into another and has no score.
+// Scoring's queue. A job takes part while it is new, passed the filters, states where it is (or comes from a source
+// that lists only the user's places), is not merged into another and has no score.
 // Of those, a job whose relevance tier is off_target is left to the user, and one whose stored posting text is shorter
 // than MIN_POSTING_CHARS waits for text: scoring never works from a title. The rest are queued, on_target before
 // maybe, then newest first, less any whose tries have failed for good.
 export const MIN_POSTING_CHARS = 400;
-const TAKES_PART = `s.status = 'new' AND NOT ${HELD}
+const TAKES_PART = `s.status = 'new' AND NOT ${HELD} AND NOT ${PLACE_UNREAD}
   AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed')
   AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id)
   AND NOT EXISTS (SELECT 1 FROM job_scores x WHERE x.job_id = j.id)`;

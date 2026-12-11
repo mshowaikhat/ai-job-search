@@ -15,3 +15,5 @@ const server = Bun.serve({
   idleTimeout: 255,
 });
 console.log(`UI on ${server.url}`);
+// Posting texts a stop of the app left waiting are read now, and scored after, with no press of Find new jobs.
+void api.resume();

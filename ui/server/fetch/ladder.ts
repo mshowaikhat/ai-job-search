@@ -7,6 +7,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { certError } from "../discover/failure.ts";
 import { judgePage, type BlockReason, type Page } from "./detect.ts";
 
 export type Rung = "plain" | "headless" | "visible";
@@ -35,11 +36,17 @@ export type Outcome =
 
 export type Proc = { code: number; stdout: string; stderr: string };
 
+// A followed company's read in a check (refresh.ts): `signal` stops it when its time is up, and the read says when it
+// waits for one of the hidden browsers and when it holds one, so its time counts the read and not the queue.
+export type ReadTime = { signal: AbortSignal; waiting(): () => void; holding(): () => void };
+
+// `signal` ends the command or request early. `read` is set on the runner a company's read in a check runs on.
 export interface Runner {
-  exec(cmd: string[], timeoutMs: number): Promise<Proc>;
-  http(url: string, init: { headers: Record<string, string>; timeoutMs: number }): Promise<Page>;
+  exec(cmd: string[], timeoutMs: number, signal?: AbortSignal): Promise<Proc>;
+  http(url: string, init: { headers: Record<string, string>; timeoutMs: number; signal?: AbortSignal }): Promise<Page>;
   // The agent-browser daemon the session's pid file names now, or null when there is none.
   daemonPid(session: string): number | null;
+  read?: ReadTime;
 }
 
 // `unconfirmed`: the site's robots.txt could not be loaded (a server error twice, a timeout, a network failure). It is
@@ -77,7 +84,7 @@ const SETTLE_MS = 4_000;
 // running past it. Longer than BROWSER_TIMEOUT_MS, though a command in flight never counts as idle.
 const IDLE_TIMEOUT = "2m";
 const ROBOTS_SCRIPT = join(import.meta.dir, "..", "..", "..", "tools", "robots_check.py");
-const PYTHON = process.platform === "win32" ? "python" : "python3";
+import { PYTHON } from "../python.ts";
 const TERMINAL: ReadonlySet<Outcome["kind"]> = new Set(["ok", "captcha", "robots_disallowed", "robots_unconfirmed"]);
 
 const READ_PAGE_JS =
@@ -129,16 +136,38 @@ function exclusive<T>(key: string, work: () => Promise<T>): Promise<T> {
 
 // At most this many hidden browsers are open at once, whoever opens them: each holds a Chrome's memory. A check's
 // browser lane reads as many companies at once (refresh.ts AT_ONCE), so a company the light lane reads that turns out to
-// need the browser waits for one.
+// need the browser waits for one. A company's read stopped at its time leaves the queue, or gives its browser back once
+// the page is closed.
 export const BROWSERS_AT_ONCE = 3;
 let browsersOpen = 0;
 const browserTurns: (() => void)[] = [];
-async function oneOfTheBrowsers<T>(work: () => Promise<T>): Promise<T> {
+async function oneOfTheBrowsers<T>(work: () => Promise<T>, read?: ReadTime): Promise<T> {
+  read?.signal.throwIfAborted();
   if (browsersOpen < BROWSERS_AT_ONCE) browsersOpen++;
-  else await new Promise<void>((turn) => browserTurns.push(turn));
+  else {
+    const waited = read?.waiting();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const stop = () => {
+          browserTurns.splice(browserTurns.indexOf(turn), 1);
+          reject(read!.signal.reason);
+        };
+        const turn = () => {
+          read?.signal.removeEventListener("abort", stop);
+          resolve();
+        };
+        browserTurns.push(turn);
+        read?.signal.addEventListener("abort", stop, { once: true });
+      });
+    } finally {
+      waited?.();
+    }
+  }
+  const held = read?.holding();
   try {
     return await work();
   } finally {
+    held?.();
     const next = browserTurns.shift();
     if (next) next();
     else browsersOpen--;
@@ -160,8 +189,22 @@ const readPage: PageReader<Page> = async (ab, url, landed) => {
 
 function browse<T>(url: string, ctx: RungContext, launchFlags: string[], read: PageReader<T>): Promise<T> {
   const profile = launchFlags.includes("--profile") ? launchFlags[launchFlags.indexOf("--profile") + 1] : undefined;
-  if (profile) return exclusive(`profile:${profile}`, () => browseNow(url, ctx, launchFlags, read));
-  return exclusive(`session:${sessionName(url, ctx.sessionPrefix)}`, () => oneOfTheBrowsers(() => browseNow(url, ctx, launchFlags, read)));
+  const time = ctx.runner.read;
+  if (profile) {
+    // The one window is every company's queue, as the hidden browsers are.
+    const waited = time?.waiting();
+    return exclusive(`profile:${profile}`, async () => {
+      waited?.();
+      time?.signal.throwIfAborted();
+      const held = time?.holding();
+      try {
+        return await browseNow(url, ctx, launchFlags, read);
+      } finally {
+        held?.();
+      }
+    });
+  }
+  return exclusive(`session:${sessionName(url, ctx.sessionPrefix)}`, () => oneOfTheBrowsers(() => browseNow(url, ctx, launchFlags, read), time));
 }
 
 // Every address a rendered page shows or loaded, for the careers finder's hub pass (discover/careers_check.ts): its
@@ -203,8 +246,11 @@ async function browseNow<T>(url: string, { runner, sessionPrefix }: RungContext,
   // daemon and browser and forgets the old pair. `close` reaches only the newest, and when it cannot connect it
   // reports closed and forgets that one too.
   const daemons = new Set<number>();
+  // A read stopped at its time ends at its next command, or kills the one under way. Closing the page still runs.
+  const signal = runner.read?.signal;
   const ab = async (...args: string[]) => {
-    const proc = await runner.exec(["agent-browser", "--session", session, "--json", "--idle-timeout", IDLE_TIMEOUT, ...args], BROWSER_TIMEOUT_MS);
+    signal?.throwIfAborted();
+    const proc = await runner.exec(["agent-browser", "--session", session, "--json", "--idle-timeout", IDLE_TIMEOUT, ...args], BROWSER_TIMEOUT_MS, signal);
     const pid = runner.daemonPid(session);
     if (pid !== null) daemons.add(pid);
     return parseAgentJson(proc);
@@ -230,7 +276,7 @@ const RUNGS: readonly { rung: Rung; gatedByRobots: boolean; fetch: (url: string,
     rung: "plain",
     gatedByRobots: false,
     fetch: (url, { runner }) =>
-      runner.http(url, { headers: { "User-Agent": USER_AGENT, Accept: "text/html,application/xhtml+xml" }, timeoutMs: PLAIN_TIMEOUT_MS }),
+      runner.http(url, { headers: { "User-Agent": USER_AGENT, Accept: "text/html,application/xhtml+xml" }, timeoutMs: PLAIN_TIMEOUT_MS, signal: runner.read?.signal }),
   },
   { rung: "headless", gatedByRobots: true, fetch: (url, ctx) => browse(url, ctx, [], readPage) },
   {
@@ -250,7 +296,7 @@ export const RUNG_ORDER: readonly Rung[] = RUNGS.map((r) => r.rung);
 // confirm. The time is room for the tool's own second ask: two reads of up to 12 s each and a pause.
 const ROBOTS_TIMEOUT_MS = 45_000;
 export async function checkRobots(url: string, runner: Runner): Promise<RobotsVerdict> {
-  const proc = await runner.exec([PYTHON, ROBOTS_SCRIPT, "--rfc9309", url], ROBOTS_TIMEOUT_MS);
+  const proc = await runner.exec([PYTHON, ROBOTS_SCRIPT, "--rfc9309", url], ROBOTS_TIMEOUT_MS, runner.read?.signal);
   if (proc.code === 0) return { kind: "allowed" };
   if (proc.code === 1) return { kind: "disallowed", reason: proc.stdout.trim() };
   if (proc.code === 3) return { kind: "unconfirmed", reason: proc.stdout.trim() };
@@ -304,7 +350,7 @@ async function runRung(entry: (typeof RUNGS)[number], url: string, ctx: RungCont
   try {
     page = await entry.fetch(url, ctx);
   } catch (e) {
-    return { kind: "error", rung, message: e instanceof Error ? e.message : String(e) };
+    return { kind: "error", rung, message: certError(e) ?? (e instanceof Error ? e.message : String(e)) };
   }
   const verdict = judgePage(page);
   switch (verdict.kind) {
@@ -355,19 +401,20 @@ const executables = new Map<string, string>();
 const SESSION_DIR = process.env.AGENT_BROWSER_SOCKET_DIR ?? join(homedir(), ".agent-browser");
 
 export const systemRunner: Runner = {
-  async exec([name = "", ...args], timeoutMs) {
+  async exec([name = "", ...args], timeoutMs, signal) {
     try {
       const exe = executables.get(name) ?? resolveExecutable(name);
       executables.set(name, exe);
-      const proc = Bun.spawn([exe, ...args], { stdout: "pipe", stderr: "pipe", timeout: timeoutMs, windowsHide: true });
+      const proc = Bun.spawn([exe, ...args], { stdout: "pipe", stderr: "pipe", timeout: timeoutMs, windowsHide: true, ...(signal && { signal }) });
       const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
       return { code, stdout, stderr };
     } catch (e) {
       return { code: -1, stdout: "", stderr: e instanceof Error ? e.message : String(e) };
     }
   },
-  async http(url, { headers, timeoutMs }) {
-    const res = await fetch(url, { headers, redirect: "follow", signal: AbortSignal.timeout(timeoutMs) });
+  async http(url, { headers, timeoutMs, signal }) {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const res = await fetch(url, { headers, redirect: "follow", signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
     return { status: res.status, finalUrl: res.url, html: await res.text() };
   },
   daemonPid(session) {

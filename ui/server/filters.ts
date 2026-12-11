@@ -10,7 +10,11 @@
 // labelled when the user allows only some modes.
 //
 // Location: a remote job ignores places. Any other job must name an allowed place (text.ts placeFit): a city, a
-// region holding one, or, labelled, only a region or only the country around an allowed place.
+// region holding one, or, labelled, only a region or only the country around an allowed place. A job that states no
+// place (text.ts statesPlace), or names none the app can read (text.ts namesPlace), passes, labelled: `location_not_stated` when its source lists only jobs of the places
+// (in place by that fact), `location_unknown` when its source lists jobs anywhere. The second waits for its place: it is
+// not scored and not on target until its posting's page or text says where it is (db scoringQueue, evaluateJobs).
+// The same verdict decides what a check stores (refresh.ts): a job outside the places is not kept.
 //
 // Employment type: the source's type, else the title's ("Intern" is an internship, "Co-op" a co-op), else the door the job
 // was read from (an internship door's jobs are internships).
@@ -21,14 +25,14 @@
 import { WORK_MODES, type EmploymentType } from "./choices.ts";
 import type { Job } from "./db/index.ts";
 import type { Period, Preferences } from "./prefs.ts";
-import { containsPhrase, containsTerm, placeFit, workModeOf } from "./text.ts";
+import { containsPhrase, containsTerm, placeFit, statesPlace, workModeOf } from "./text.ts";
 
 export type FilterJob = Pick<Job, "title" | "location" | "salaryMin" | "salaryMax" | "salaryCurrency"> &
-  Partial<Pick<Job, "salaryPeriod" | "employmentType" | "remote" | "description" | "door">>;
+  Partial<Pick<Job, "salaryPeriod" | "employmentType" | "remote" | "description" | "door" | "spansPlaces">>;
 
 export type Label =
-  | "salary_not_stated" | "salary_not_comparable" | "location_not_stated" | "location_not_specific" | "employment_type_not_stated"
-  | "work_mode_not_stated";
+  | "salary_not_stated" | "salary_not_comparable" | "location_not_stated" | "location_unknown" | "location_not_specific"
+  | "employment_type_not_stated" | "work_mode_not_stated";
 type Outcome = { pass: true; label?: Label } | { pass: false };
 
 const PASS: Outcome = { pass: true };
@@ -53,11 +57,28 @@ function workMode(job: FilterJob, { workModes }: Preferences): Outcome {
   return workModes.includes(mode) ? PASS : FAIL;
 }
 
-function location(job: FilterJob, { locations: { allowed } }: Preferences): Outcome {
-  if (allowed.length === 0 || workModeOf(job) === "remote") return PASS;
-  if (!job.location) return label("location_not_stated");
+// Where a job stands against the user's places: in them, in only the region or country around one (`broad`), outside
+// them, or `unknown` when it states no place or names none the app can read ("KAFD"). Only a text that names a place
+// is ever out: a check deletes what is out (refresh.ts). Every job is in when the user chose none.
+export type PlaceVerdict = "in" | "broad" | "out" | "unknown";
+export function placeVerdict(job: Pick<FilterJob, "title" | "location" | "remote" | "description">, allowed: readonly string[]): PlaceVerdict {
+  if (allowed.length === 0 || workModeOf(job) === "remote") return "in";
+  if (!statesPlace(job.location)) return "unknown";
   const fit = placeFit(job.location, allowed);
-  return fit === "yes" ? PASS : fit === "broad" ? label("location_not_specific") : FAIL;
+  return fit === "yes" ? "in" : fit === "broad" ? "broad" : fit === "no" ? "out" : "unknown";
+}
+
+function location(job: FilterJob, { locations: { allowed } }: Preferences): Outcome {
+  switch (placeVerdict(job, allowed)) {
+    case "in":
+      return PASS;
+    case "broad":
+      return label("location_not_specific");
+    case "out":
+      return FAIL;
+    case "unknown":
+      return label(job.spansPlaces ? "location_unknown" : "location_not_stated");
+  }
 }
 
 const COOP = ["co op", "coop", "تدريب تعاوني", "تعاوني"];

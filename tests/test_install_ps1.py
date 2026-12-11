@@ -1,8 +1,8 @@
 """install.ps1 end to end, with every program it runs replaced by tests/_install_stub.py.
 
 The script runs in a real Windows PowerShell with a PATH that holds only the stubs and Windows
-itself. Only the two functions that read and write the user's PATH in the registry are replaced,
-so a test never sees the real tools or changes the real PATH.
+itself. Only the two functions that read and write PATH in the registry are replaced, so a test
+never sees the real tools or changes the real PATH.
 """
 import http.server
 import json
@@ -23,15 +23,19 @@ ROOT = Path(__file__).resolve().parent.parent
 STUB = ROOT / "tests" / "_install_stub.py"
 WINDOWS = os.environ.get("SystemRoot", r"C:\Windows")
 POWERSHELL = Path(WINDOWS, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-# user-path.txt stands in for the user's PATH in the registry: a new window starts with it.
+# user-path.txt stands in for the user's PATH in the registry, one folder a line: a new window starts with it.
+# The machine's PATH in the registry is empty. path-first.txt lists the folders added ahead of the rest.
 DRIVER = """
 . '{script}' -Path '{repo}'
 $saved = Join-Path $env:STUB_STATE 'user-path.txt'
-function Update-SessionPath {{ if (Test-Path $saved) {{ $env:Path = "$env:Path;" + ((Get-Content $saved) -join ';') }} }}
+function Get-SavedPath([string]$scope) {{ if ($scope -eq 'User' -and (Test-Path $saved)) {{ (Get-Content $saved -Encoding UTF8) -join ';' }} }}
+function Set-UserPath([string]$value) {{ Set-Content $saved ($value -split ';') -Encoding UTF8 }}
+$addUserPath = ${{function:Add-UserPath}}
 function Add-UserPath([string]$dir, [switch]$First) {{
-  Add-Content $saved $dir; Update-SessionPath
-  if ($First) {{ Add-Content (Join-Path $env:STUB_STATE 'path-first.txt') $dir; $env:Path = "$dir;$env:Path" }}
+  & $addUserPath $dir -First:$First
+  if ($First) {{ Add-Content (Join-Path $env:STUB_STATE 'path-first.txt') $dir -Encoding UTF8 }}
 }}
+if ($env:TEST_PACKAGED_APP) {{ function Test-PackagedApp {{ $true }} }}
 if ($env:TEST_HEARTBEAT_SECONDS) {{ $HeartbeatSeconds = [double]$env:TEST_HEARTBEAT_SECONDS }}
 if ($env:TEST_STEP_TIMEOUT_MINUTES) {{ $StepTimeoutMinutes = [double]$env:TEST_STEP_TIMEOUT_MINUTES }}
 # Waits between tries of a failed download, in seconds: short, so a test does not sleep for a minute.
@@ -39,7 +43,7 @@ $RetryDelaysSeconds = @(0.05, 0.05, 0.05)
 # A test whose python is a real one must not run pip against the network.
 if ($env:TEST_NO_PYPDF) {{ function Install-Pypdf {{ param($python) Say 'pypdf' 'left out by this test'; $false }} }}
 Update-SessionPath
-Invoke-Install
+{command}
 """
 TRACE_MARKERS = ("CategoryInfo", "FullyQualifiedErrorId", "At line:", "+ ~")
 
@@ -79,7 +83,7 @@ def machine(tmp_path):
             "PORT": str(free_port()),
             "JOB_SEARCH_SERVER_WINDOW": "Hidden",
             "STUB_STATE": str(tmp_path / "state"), "STUB_BIN": str(bin_dir),
-            "STUB_BUN_BIN": str(tmp_path / "bunbin"), "STUB_REPO_SOURCE": str(source),
+            "STUB_REPO_SOURCE": str(source),
         }
 
         def has(self, *names, folder=bin_dir):
@@ -91,14 +95,33 @@ def machine(tmp_path):
         def put_first_on_path(self):
             """The folders install.ps1 put ahead of everything else on the user's PATH."""
             first = tmp_path / "state" / "path-first.txt"
-            return first.read_text(encoding="utf-8").splitlines() if first.exists() else []
+            return first.read_text(encoding="utf-8-sig").splitlines() if first.exists() else []
 
-        def run(self, **extra_env):
+        def user_path(self):
+            """The folders install.ps1 saved on the user's PATH."""
+            saved = tmp_path / "state" / "user-path.txt"
+            return saved.read_text(encoding="utf-8-sig").splitlines() if saved.exists() else []
+
+        def move_home(self, name):
+            """Gives the user a home folder called `name`, with the repo going into it."""
+            home = tmp_path / name
+            home.mkdir()
+            self.env.update(USERPROFILE=str(home), LOCALAPPDATA=str(home / "AppData" / "Local"),
+                            APPDATA=str(home / "AppData" / "Roaming"))
+            self.repo = home / "ai-job-search"
+            return home
+
+        def uv_bin(self):
+            return Path(self.env["USERPROFILE"], ".local", "bin")
+
+        def run(self, command="Invoke-Install", **extra_env):
+            """Runs the install, or `command` in its place with the script loaded."""
             (tmp_path / "state" / "calls.log").write_text("", encoding="utf-8")
-            driver = DRIVER.format(script=ROOT / "install.ps1", repo=self.repo)
+            driver = DRIVER.format(script=ROOT / "install.ps1", repo=self.repo, command=command)
             done = subprocess.run(
                 [str(POWERSHELL), "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", driver],
-                env={**self.env, **extra_env}, cwd=tmp_path, capture_output=True, text=True, timeout=120)
+                env={**self.env, **extra_env}, cwd=tmp_path, capture_output=True, encoding="utf-8", errors="replace",
+                timeout=120)
             lines = (tmp_path / "state" / "calls.log").read_text(encoding="utf-8").splitlines()
             return done.returncode, done.stdout + done.stderr, [json.loads(line) for line in lines]
 
@@ -123,7 +146,7 @@ def test_fresh_machine_installs_everything_and_points_at_setup(machine):
     assert ["uv", "python", "install", "3.13", "--default"] in calls
     # uv's VC++ runtime dependency has no per-user installer, so winget would refuse uv without this.
     assert [("--skip-dependencies" in c) for c in calls if c[0] == "winget"] == [False, True, False]
-    assert machine.put_first_on_path() == [str(machine.root / "uvbin")]
+    assert machine.put_first_on_path() == [str(machine.uv_bin())]
     assert all("--scope" in c and c[c.index("--scope") + 1] == "user" for c in calls if c[0] == "winget")
     assert ["bun", "add", "-g", "agent-browser", "--ignore-scripts", "--minimum-release-age=604800"] in calls
     assert ["agent-browser", "install"] in calls
@@ -140,6 +163,94 @@ def test_fresh_machine_installs_everything_and_points_at_setup(machine):
     for line in ("Git: installing... done", "agent-browser: installing... done", "App: building, about a minute... done"):
         assert line in out.splitlines()
     assert "Nothing changed" not in out
+
+
+def test_the_browser_comes_last_with_its_progress_shown_and_a_warning_not_to_cancel(machine):
+    """Nothing else needs the browser, and its download is the slowest step: on a slow line it must not hold the rest."""
+    machine.has("winget")
+    code, out, calls = machine.run()
+    assert code == 0, out
+    order = [calls.index(c) for c in (
+        ["python", "-m", "pip", "install", "--disable-pip-version-check", "--quiet", "pypdf"],
+        ["git", "clone", "https://github.com/mshowaikhat/ai-job-search.git", str(machine.repo)],
+        ["bun", "run", "build"],
+        ["bun", "add", "-g", "agent-browser", "--ignore-scripts", "--minimum-release-age=604800"])]
+    assert order == sorted(order), calls
+    assert calls[-1] == ["agent-browser", "install"]
+    # The download writes its own progress to the window, after the line that says not to stop it.
+    lines = out.splitlines()
+    warning = lines.index("  Do not close this window or press Ctrl+C: a failed download is tried again by itself.")
+    assert lines.index("Downloading Chrome for Testing: 314.2 MB of 314.2 MB") > warning
+
+
+# A given name in Arabic letters: a Windows user name that is not in the console's code page.
+ARABIC_NAME = "\u0645\u062d\u0645\u062f"
+
+
+def test_a_home_folder_in_arabic_letters_gets_working_path_entries(machine):
+    home = machine.move_home(ARABIC_NAME)
+    machine.has("winget")
+    code, out, calls = machine.run()
+    assert code == 0, out
+    assert "Python: installing... done" in out.splitlines()
+    saved = machine.user_path()
+    assert str(home / ".local" / "bin") in saved and str(home / ".bun" / "bin") in saved, saved
+    assert all(Path(folder).is_dir() for folder in saved), saved
+    assert ["git", "clone", "https://github.com/mshowaikhat/ai-job-search.git", str(home / "ai-job-search")] in calls
+
+
+def test_the_console_code_page_and_python_encoding_are_given_back(machine):
+    machine.has("git", "python", "bun", "agent-browser")
+    code, out, _ = machine.run(
+        "$before = [Console]::OutputEncoding.CodePage; Invoke-Install; "
+        "\"code page kept: $($before -eq [Console]::OutputEncoding.CodePage), python: [$env:PYTHONIOENCODING]\"")
+    assert code == 0, out
+    assert out.splitlines()[-1] == "code page kept: True, python: []", out
+
+
+def test_a_folder_that_is_not_there_is_never_put_on_path(machine):
+    code, out, _ = machine.run(f"try {{ Add-UserPath '{machine.root / 'missing'}' -First }} "
+                               "catch { Write-Host $_.Exception.Message; exit 1 }")
+    assert code == 1
+    assert f"INSTALL:{machine.root / 'missing'} does not exist, so it was not added to PATH." in out
+    assert machine.user_path() == []
+
+
+def test_inside_a_packaged_app_it_stops_before_installing_anything_and_gives_the_command_to_run(machine):
+    machine.has("winget")
+    code, out, calls = machine.run(TEST_PACKAGED_APP="1")
+    assert code == 1
+    assert calls == []
+    assert ("Stopped: This window runs inside an app (such as the Claude desktop app), and Windows keeps what is "
+            "installed from there in that app's own folder, where AI Job Search cannot use it. Open Windows PowerShell "
+            "from the Start menu and run: irm https://raw.githubusercontent.com/mshowaikhat/ai-job-search/master/"
+            "install.ps1 -OutFile \"$env:TEMP\\install.ps1\"; powershell -NoProfile -ExecutionPolicy Bypass -File "
+            "\"$env:TEMP\\install.ps1\"") in out.splitlines()
+    assert not any(marker in out for marker in TRACE_MARKERS), out
+
+
+def test_the_command_for_a_packaged_app_is_the_one_the_readme_shows():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    script = (ROOT / "install.ps1").read_text(encoding="utf-8")
+    command = next(line for line in script.splitlines() if line.startswith("$InstallCommand = "))
+    assert command.split("= ", 1)[1].strip("'") in readme
+
+
+def test_a_normal_window_is_not_taken_for_a_packaged_app(machine):
+    code, out, _ = machine.run("Test-PackagedApp")
+    assert (code, out.strip()) == (0, "False"), out
+
+
+def test_a_window_in_constrained_language_mode_is_not_taken_for_a_packaged_app(machine):
+    # Constrained Language Mode refuses Add-Type, which the check for a packaged app needs: the install must go on.
+    command = (f"$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'; "
+               f". '{ROOT / 'install.ps1'}' -Path '{machine.repo}'; Test-PackagedApp")
+    done = subprocess.run([str(POWERSHELL), "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+                          env=machine.env, cwd=machine.root, capture_output=True, encoding="utf-8", errors="replace",
+                          timeout=120)
+    out = done.stdout + done.stderr
+    assert (done.returncode, done.stdout.strip()) == (0, "False"), out
+    assert not any(marker in out for marker in TRACE_MARKERS), out
 
 
 def test_second_run_changes_nothing_and_says_so(machine):
@@ -212,6 +323,7 @@ def real_exe(folder: Path, name: str) -> Path:
 
 
 @pytest.mark.parametrize("base, folder", [
+    ("USERPROFILE", r".local\bin"),
     ("LOCALAPPDATA", r"Programs\Python\Python312"),
     ("ProgramFiles", "Python313"),
     ("USERPROFILE", "miniconda3"),
@@ -261,7 +373,7 @@ def test_store_python_alias_is_skipped_and_the_real_one_goes_ahead_of_it(machine
     code, out, calls = machine.run()
     assert code == 0, out
     assert winget_ids(calls) == ["astral-sh.uv"]
-    assert machine.put_first_on_path() == [str(machine.root / "uvbin")]
+    assert machine.put_first_on_path() == [str(machine.uv_bin())]
 
 
 def test_python_comes_from_an_installed_uv_without_winget_for_it(machine):
@@ -374,17 +486,20 @@ def test_the_launcher_opens_its_own_running_app_and_refuses_another_copys(machin
 
     def launch():
         return subprocess.run([str(POWERSHELL), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(launcher), "-NoBrowser"],
-                              env=machine.env, cwd=machine.root, capture_output=True, text=True, timeout=120)
+                              env=machine.env, cwd=machine.root, capture_output=True, encoding="utf-8", errors="replace",
+                              timeout=120)
     try:
         answer.update(ok=True, copy=str(machine.repo))
         mine = launch()
         assert mine.returncode == 0, mine.stdout + mine.stderr
         assert "App: already running" in mine.stdout
 
-        answer.update(copy=str(machine.root / "another-copy"))
+        # The other copy's folder name is in Arabic letters, and reaches whoever reads the output whole.
+        answer.update(copy=str(machine.root / ARABIC_NAME / "ai-job-search"))
         other = launch()
         assert other.returncode == 1
-        assert f"Stopped: Another copy of AI Job Search is already running from {machine.root / 'another-copy'}." in other.stdout
+        assert (f"Stopped: Another copy of AI Job Search is already running from {machine.root / ARABIC_NAME / 'ai-job-search'}."
+                in other.stdout)
 
         # A copy from before health named its folder.
         del answer["copy"]
@@ -404,19 +519,42 @@ def test_a_dropped_browser_download_is_tried_again_and_the_install_goes_on(machi
     code, out, calls = machine.run(STUB_BROWSER_FAILS="2")
     assert code == 0, out
     assert len(browser_downloads(calls)) == 3
-    assert out.count("Browser for agent-browser: failed (") == 2
-    assert "os error 10054). Trying again in 0.05 s, try 2 of 4." in out
-    assert "Browser for agent-browser: downloading... done" in out.splitlines()
+    # The download's own error line shows above each retry.
+    assert out.count("os error 10054") == 2
+    assert "Browser for agent-browser: failed. Trying again in 0.05 s, try 2 of 4." in out.splitlines()
+    assert "Browser for agent-browser: done" in out.splitlines()
 
 
-def test_a_browser_download_that_keeps_failing_stops_after_four_tries_with_a_next_step(machine):
-    machine.has("winget", "git", "python", "bun", "agent-browser")
+def test_a_browser_download_that_keeps_failing_leaves_the_rest_installed_and_says_how_to_finish(machine):
+    machine.has("winget")
     code, out, calls = machine.run(STUB_BROWSER_FAILS="9")
-    assert code == 1
+    assert code == 0, out
     assert len(browser_downloads(calls)) == 4
-    assert "Stopped: agent-browser could not download its browser after 4 tries" in out
-    assert "Check your internet connection, then run this script again." in out
+    assert pip_calls(calls) and (machine.repo / "ui" / "dist" / "index.html").exists()
+    assert (machine.root / "state" / "hook-installed").exists()
+    assert ("Not done: agent-browser could not download its browser after 4 tries. Without it, the app skips company "
+            "careers pages that show their jobs only to a real browser. Everything else works. "
+            "To download it later, run: agent-browser install") in out.splitlines()
+    assert "  2. Type /setup and press Enter." in out.splitlines()
     assert not any(marker in out for marker in TRACE_MARKERS), out
+    # Nothing else changes on the next run, but the browser is still missing, so it is not "all set up".
+    code, out, calls = machine.run(STUB_BROWSER_FAILS="99")
+    assert code == 0, out
+    assert "Nothing changed" not in out
+
+
+def test_agent_browser_failing_to_install_leaves_the_rest_installed(machine):
+    machine.has("winget", "git", "python", "bun")
+    (machine.root / "bin" / "bun.cmd").write_text(
+        '@if "%1"=="add" (echo error: GET https://registry.npmjs.org/agent-browser - 503& exit /b 1)\r\n'
+        f'@"{sys.executable}" "{STUB}" bun %*\r\n', encoding="ascii")
+    code, out, calls = machine.run()
+    assert code == 0, out
+    assert (machine.repo / "ui" / "dist" / "index.html").exists()
+    assert browser_downloads(calls) == []
+    assert ("Not done: Bun could not install agent-browser (error: GET https://registry.npmjs.org/agent-browser - 503). "
+            "Without it, the app skips company careers pages") in out
+    assert not any(str(machine.root / "home" / ".bun") in folder for folder in machine.user_path())
 
 
 def pip_calls(calls):

@@ -100,6 +100,8 @@ export const BOARD_FIXTURES: Record<string, string> = {
   "https://careers.nototal.example/search/?q=&locationsearch=&locale=en_US&startrow=5": "successfactors-nototal-page3.html",
   "https://careers.sab.com/search/?q=&locationsearch=&locale=en_US&startrow=0": "successfactors-sab-search.html",
   "https://careers.mobily.com.sa/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;siteNumber=CX_4002,limit=200,offset=0,sortBy=POSTING_DATES_DESC": "oracle-mobily-search.json",
+  "https://jobs.worley.com/api/pcsx/search?domain=worley.com&query=&start=0&sort_by=timestamp": "eightfold-worley-search-all.json",
+  "https://jobs.worley.com/api/pcsx/position_details?position_id=1133917376272&domain=worley.com": "eightfold-worley-job.json",
   "https://careers.mobily.com.sa/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?onlyData=true&expand=secondaryLocations&finder=ById;Id=%222105%22,siteNumber=CX_4002": "oracle-mobily-job.json",
   "https://eeho.fa.us2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;siteNumber=CX_45001,limit=200,offset=0,sortBy=POSTING_DATES_DESC": "oracle-oracle-search-page1.json",
   "https://eeho.fa.us2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;siteNumber=CX_45001,limit=200,offset=3,sortBy=POSTING_DATES_DESC": "oracle-oracle-search-page2.json",

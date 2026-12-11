@@ -43,6 +43,27 @@ Read the evaluation framework:
 - `.claude/skills/job-application-assistant/04-job-evaluation.md`
 - `.claude/skills/job-application-assistant/01-candidate-profile.md`
 
+**First application: how you work (asked once).** `/setup` does not ask how the user likes to work; this step offers it once, at the first application. Read `.claude/skills/job-application-assistant/02-behavioral-profile.md`. When it still holds its `[PROFILE_TYPE]` placeholder (nobody has written it) and `documents/applications/` has no application folder yet, this is the first application: before the evaluation, send this one message in the user's language, then go on with Step 1 whatever the answer.
+
+> **Before I judge the fit: four short questions about how you like to work. They help me judge whether a team or a role suits you, and keep your cover letters in your own voice. Answer them, or say skip.**
+> 1. Where do you do your best work?
+> 2. What drains your energy at work?
+> 3. How do you like to work with a team?
+> 4. How do you make decisions?
+>
+> If you have a PI, DISC, Myers-Briggs or StrengthsFinder result, you can paste it instead.
+
+> **قبل أن أحكم على مدى مناسبة الوظيفة: أربعة أسئلة قصيرة عن طريقتك في العمل. تساعدني على معرفة ما إذا كان الفريق أو الدور يناسبك، وتُبقي خطابات التقديم بصوتك أنت. أجب عنها، أو قل «تخطَّ».**
+> 1. في أي بيئة تقدّم أفضل ما لديك؟
+> 2. ما الذي يستنزف طاقتك في العمل؟
+> 3. كيف تحب أن تعمل مع الفريق؟
+> 4. كيف تتخذ قراراتك؟
+>
+> إن كانت لديك نتيجة اختبار مثل PI أو DISC أو Myers-Briggs أو StrengthsFinder فيمكنك لصقها بدلًا من ذلك.
+
+Write what they answer into `02-behavioral-profile.md` in the same turn, the way the standing rule above updates `01-candidate-profile.md`: their own words in the sections they cover ("How You Work Best", "Strongest Behaviors", "Management Style Preferences"), and nothing else. **Nothing is inferred when skipped**: a question they skip, or all four, leaves its lines as they are, and no trait, strength or way of working is guessed from the CV or their other answers. Do not offer again in this run. Later runs do not offer it either, because the first application's folder exists by then; the user can still ask to add it at any time.
+
+
 Using the framework from `04-job-evaluation.md`, evaluate the job posting against the candidate's profile. If the salary lookup tool is configured, run:
 
 > **Windows:** run these tools as `python`, not `python3`. A python.org install ships no `python3`, so that name reaches the Microsoft Store alias, which either exits 49 with no output (#669) or starts a separate Store Python without the packages `pip` installed (such as pypdf). `.claude/settings.json` allows both spellings.
@@ -74,7 +95,7 @@ Present the evaluation to the user with:
 1. **Source host verification** - installed portal board, official ATS, or ⚠ unverified source host (named plainly)
 2. **Skills match** - which required/preferred skills match vs. gaps
 3. **Experience match** - how work history maps to the role
-4. **Behavioral/culture match** - how behavioral profile fits the role/company culture
+4. **Behavioral/culture match** - how behavioral profile fits the role/company culture; when `02-behavioral-profile.md` is still unwritten, say in one line that this is not judged, and never guess it
 5. **Salary benchmark** - salary index for the company (if available)
 6. **Overall fit score** and recommendation (strong fit / moderate fit / weak fit)
 

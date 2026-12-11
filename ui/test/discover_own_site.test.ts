@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { aggregatorOf } from "../server/discover/aggregators.ts";
 import { candidates, discover, nameDoubt, nextStep, ownSiteFirst, type Discovery } from "../server/discover/discover.ts";
-import { answerOf, findCompany, known, NAME_ONLY, SETUP_SECTORS } from "../scripts/setup_companies.ts";
+import { answerOf, findCompany, known, NAME_ONLY, setupSectors } from "../scripts/setup_companies.ts";
 import { loadCompanies } from "../server/companies.ts";
 import { nextPages, readList } from "../server/fetch/list.ts";
 import { fakeWeb, html, type FakePage } from "./fake_web.ts";
@@ -175,7 +175,8 @@ describe("a board that states its company's website shows it beside the link", (
 
 describe("the sector lists", () => {
   test("digital banks, the stc group and the Dhahran Techno Valley are named, and dtv is a sector setup accepts", () => {
-    expect(SETUP_SECTORS).toContain("dtv");
+    const seed = loadCompanies(join(import.meta.dir, "..", "scripts", "suggest_seed.json"), "seed");
+    expect(setupSectors(seed.ok ? seed.companies : [])).toContain("dtv");
     expect(NAME_ONLY.banking).toEqual(expect.arrayContaining(["STC Bank", "Vision Bank"]));
     expect(NAME_ONLY.telecom).toEqual(expect.arrayContaining(["stc solutions", "stc Channels", "Sirar by stc", "center3", "Tawal"]));
     expect(NAME_ONLY.dtv!.length).toBeGreaterThan(0);
@@ -183,10 +184,11 @@ describe("the sector lists", () => {
     expect(new Set(all.map((n) => n.toLowerCase())).size).toBe(all.length);
   });
 
-  test("D360 Bank and stc solutions are in the seed under their usual names, so they are found at once", () => {
+  test("D360 Bank is in the seed under its usual name, so it is found at once; stc solutions, whose link was on a host closed to apps, is searched for", () => {
     const seed = loadCompanies(join(import.meta.dir, "..", "scripts", "suggest_seed.json"), "seed");
     const lists = [{ label: "known careers page", companies: seed.ok ? seed.companies : [] }];
-    for (const name of ["D360 Bank", "stc solutions", "Solutions by stc"]) expect(known(name, lists), name).not.toBeNull();
+    expect(known("D360 Bank", lists)).not.toBeNull();
+    for (const name of ["stc solutions", "Solutions by stc"]) expect(known(name, lists), name).toBeNull();
   });
 });
 
