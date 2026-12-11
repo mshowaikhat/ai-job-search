@@ -11,7 +11,7 @@ import { SLOW_ERROR } from "../server/discover/failure.ts";
 import { liveFetcher } from "../server/enrich.ts";
 import type { Runner } from "../server/fetch/ladder.ts";
 import type { Company } from "../server/companies.ts";
-import { linkedinQueue, linkedinSource, readCompanyOnLinkedIn, searchKey, type Request, type Streak } from "../server/linkedin.ts";
+import { linkedinQueue, linkedinSource, NETWORK_TRIES, readCompanyOnLinkedIn, searchKey, type Request, type Streak } from "../server/linkedin.ts";
 import { parsePreferences, type LinkedInSettings, type Preferences } from "../server/prefs.ts";
 import { refreshAll, refreshSource, type Source } from "../server/refresh.ts";
 import { runSearch } from "../server/sources.ts";
@@ -224,7 +224,7 @@ function fakeCli(name: string): { cli: string; root: string; asked: () => string
   const calls = join(root, "calls.log");
   const cli = join(root, "cli.ts");
   mkdirSync(root, { recursive: true });
-  writeFileSync(cli, `import { appendFileSync } from "node:fs";
+  writeFileSync(cli, `import { appendFileSync, readFileSync } from "node:fs";
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + "\\n");
 const q = args[args.indexOf("-q") + 1] ?? "";
@@ -232,6 +232,12 @@ const tries = q.startsWith("Refused") ? 7 : q.startsWith("Flaky") ? 3 : 1;
 if (args.includes("--print-sent")) for (let i = 0; i < tries; i++) console.error(JSON.stringify({ sent: Date.now() }));
 if (q.startsWith("Refused")) {
   console.error(JSON.stringify({ error: "Request failed: 429 Too Many Requests", code: "SEARCH_FAILED" }));
+  process.exit(1);
+}
+// "Offline ..." never reaches LinkedIn; "Blip ..." does not on its first call, as a home connection that drops a moment.
+const calledBefore = readFileSync(${JSON.stringify(calls)}, "utf8").split("\\n").filter((l) => l && JSON.parse(l).includes(q)).length > 1;
+if (q.startsWith("Offline") || (q.startsWith("Blip") && !calledBefore)) {
+  console.error(JSON.stringify({ error: "getaddrinfo ENOTFOUND www.linkedin.com", code: "SEARCH_FAILED" }));
   process.exit(1);
 }
 const id = [...q].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 1e9, 7);
@@ -289,6 +295,25 @@ test("a search that succeeds between failures starts the count again", async () 
   expect(sent).toEqual(roles.slice(0, -1));
   expect(result.postings.map((p) => p.title)).toEqual(["Data Analyst", "Data Engineer"]);
   expect(result.warnings!.at(-1)).toMatch(/^"Data Scientist" in Riyadh, Saudi Arabia: not sent/);
+});
+
+test("a search whose page did not reach LinkedIn once (ENOTFOUND) is asked again in its turn and returns its cards, and does not count toward the stop", async () => {
+  const streak: Streak = { failed: 2 };
+  const { result, sent, counts } = await searchRoles("blip", ["Blip Analyst"], streak);
+  expect(sent).toEqual(["Blip Analyst", "Blip Analyst"]);
+  expect(result.postings.map((p) => p.title)).toEqual(["Blip Analyst"]);
+  expect(result.searched).toEqual([key("Blip Analyst")]);
+  expect(result.warnings).toEqual([]);
+  expect(streak.failed).toBe(0);
+  // Each try waited its turn in the queue and was counted as sent; a network failure is not LinkedIn refusing.
+  expect(counts).toMatchObject([{ kind: "role", sent: 2, refused: 0 }]);
+});
+
+test("searches that never reach LinkedIn, each after its tries, do not stop LinkedIn for the check", async () => {
+  const { result, sent } = await searchRoles("offline", ["Offline A", "Offline B", "Offline C", "Data Analyst"]);
+  expect(sent).toEqual([...["Offline A", "Offline B", "Offline C"].flatMap((q) => Array<string>(NETWORK_TRIES).fill(q)), "Data Analyst"]);
+  expect(result.postings.map((p) => p.title)).toEqual(["Data Analyst"]);
+  for (const w of result.warnings!) expect(w).toContain("ENOTFOUND");
 });
 
 test("the count is the check's: role searches and a company's searches add to one count, and a stop holds for both", async () => {
