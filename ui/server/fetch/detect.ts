@@ -344,7 +344,7 @@ export function placeName(text: string): string | null {
 // so a row that names only a city the app does not know stays without a place.
 function rowPlace(texts: readonly string[]): string | null {
   for (const text of texts) {
-    for (const piece of text.replace(/^(?:job )?locations?\s*[:：]\s*/i, "").split(/\s[-–—]\s|[\u00b7\u2022|]/)) {
+    for (const piece of text.replace(/^(?:job )?locations?\s*[:：]\s*/i, "").split(/\s[-–—]\s|[\xb7\u2022|]/)) {
       const named = piece.split(/\s*[,،]\s*/).map((p) => p.trim()).filter(Boolean);
       if (piece.length <= 80 && named.some((p) => placeName(p) !== null)) return named.join(", ");
     }

@@ -227,7 +227,7 @@ export function namesPlace(text: string): boolean {
   if (SHOWN_ONLY.some(({ names, ar }) => [...names, ar].some((n) => containsPhrase(text, n)))) return true;
   const code = (LAST_CODE.exec(text)?.[1] ?? SITE_CODE.exec(text.trim())?.[1])?.toUpperCase();
   if (code && code !== "SA" && countryTable().codes.has(code)) return true;
-  return text.split(/[,،;|/\u00b7\u2022()]|\s[-–—]\s/).some((part) => {
+  return text.split(/[,،;|/\xb7\u2022()]|\s[-–—]\s/).some((part) => {
     const words = part.trim().split(/\s+/);
     return words.some((_, from) => countryName(words.slice(from).join(" ")) !== null);
   });
