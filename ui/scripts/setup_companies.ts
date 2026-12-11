@@ -154,7 +154,7 @@ const withDoubt = (d: Discovery, doubt: string[]): Discovery =>
 
 // One page read for one company, and discovery goes on from there: the page that was flagged, again in the window the
 // person allowed (`--visible-url`), or a page the /setup agent found on the company's own site (`--url`). It never
-// searches again from the name, which can end on another company's site (stc Channels came back as its parent group).
+// searches again from the name, which can end on another company's site.
 // `doubt` carries over what the first find was unsure of.
 const FLAGGED = "read in a window you can see, from the page that was flagged";
 export const CHECKED = "read from the page found on the company's own site";
