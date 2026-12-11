@@ -1,9 +1,12 @@
 // The Inbox's rules as a person meets them: what is listed under Today, what a search finds, what a row says about
 // its score, why a job was set aside, and which job opens next.
 import { describe, expect, test } from "bun:test";
-import type { InboxEntry, InboxGroups, ScoringQueue, ScoringRun } from "../src/lib/api.ts";
+import type { InboxEntry, InboxGroups, InboxView, ScoringQueue, ScoringRun } from "../src/lib/api.ts";
 import { inboxOrder, placeRank } from "../server/db/index.ts";
-import { asideLabel, asideReason, closing, foundOn, holdOf, holdOrder, matches, nextAfter, programsOnly, scoreState, search, sections, without, withSeen } from "../src/inbox/model.ts";
+import {
+  asideLabel, asideReason, closing, foundOn, holdOf, holdOrder, matches, nextAfter, pagesRemoved, pagesSeen, pagesWithout, programsOnly, scoreState, search, sections, viewRemoved,
+  viewSeen, viewWithout, type AsidePages,
+} from "../src/inbox/model.ts";
 
 const job = (over: Partial<InboxEntry> = {}): InboxEntry => ({
   id: "a", title: "Data Engineer", company: "Example Co", location: "Riyadh", remote: null, postedAt: "2026-11-30", firstSeen: "2026-12-02T08:00:00.000Z",
@@ -48,11 +51,36 @@ describe("the list", () => {
     expect(nextAfter(["a"], "a")).toBeNull();
   });
 
-  test("a job is taken out of, or marked read in, whichever group holds it", () => {
-    const g = groups([job({ id: "a" })], [job({ id: "b" })]);
-    expect(without(g, "b").lower).toEqual([]);
-    expect(withSeen(g, "b", true).lower[0]!.seen).toBe(true);
-    expect(withSeen(g, "b", true).main[0]!.seen).toBe(false);
+  // The page holds the main and lower groups, Set aside counted, and the pages of Set aside it has loaded.
+  const aside = (id: string, over: Partial<InboxEntry> = {}) => job({ id, title: "Registered Nurse", group: "set_aside", setAside: { kind: "low_score", score: 20 }, ...over });
+  const view = (): InboxView => ({ main: [job({ id: "a" })], lower: [job({ id: "b" })], setAside: { count: 2, programs: { graduate: 1, tamheer: 0 } } });
+  const pages = (): AsidePages => ({ pages: [{ total: 2, jobs: [aside("g", { program: "graduate" }), aside("h")] }], pageParams: [0] });
+  const ids = (p: AsidePages) => p.pages.flatMap((page) => page.jobs.map((j) => j.id));
+
+  test("a job is taken out of, or marked read in, whichever group holds it, Set aside's loaded pages and count included", () => {
+    expect(viewWithout(view(), view().lower[0]!).lower).toEqual([]);
+    expect(viewSeen(view(), "b", true).lower[0]!.seen).toBe(true);
+    expect(viewSeen(view(), "b", true).main[0]!.seen).toBe(false);
+    // Saved out of Set aside: it leaves the count, its programme's count and the pages.
+    expect(viewWithout(view(), pages().pages[0]!.jobs[0]!).setAside).toEqual({ count: 1, programs: { graduate: 0, tamheer: 0 } });
+    expect(pagesWithout(pages(), "g").pages[0]).toMatchObject({ total: 1, jobs: [{ id: "h" }] });
+    expect(pagesWithout(pages(), "a")).toEqual(pages());
+    expect(pagesSeen(pages(), "h", true).pages[0]!.jobs[1]!.seen).toBe(true);
+  });
+
+  test("Not for me puts a job at the head of Set aside, counted once, and in a search's pages only when the search finds it", () => {
+    const a = view().main[0]!;
+    expect(viewRemoved(view(), a)).toEqual({ main: [], lower: view().lower, setAside: { count: 3, programs: { graduate: 1, tamheer: 0 } } });
+    const all = pagesRemoved(pages(), a, { query: "", only: null });
+    expect([ids(all), all.pages[0]!.total]).toEqual([["a", "g", "h"], 3]);
+    expect(all.pages[0]!.jobs[0]).toMatchObject({ group: "set_aside", setAside: { kind: "removed" }, seen: true });
+    expect(pagesRemoved(pages(), a, { query: "nurse", only: null })).toEqual(pages());
+    expect(pagesRemoved(pages(), a, { query: "", only: "graduate" })).toEqual(pages());
+    // A job the app set aside, removed by the user, moves to the head and is not counted twice.
+    const g = pages().pages[0]!.jobs[0]!;
+    expect(viewRemoved(view(), g).setAside.count).toBe(2);
+    const moved = pagesRemoved(pages(), g, { query: "", only: null });
+    expect([ids(moved), moved.pages[0]!.total, moved.pages[0]!.jobs[0]!.setAside]).toEqual([["g", "h"], 2, { kind: "removed" }]);
   });
 });
 

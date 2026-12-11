@@ -4,8 +4,9 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeDeps, fixtureWorkspace, type FixtureApplication, type FixtureJob } from "../scripts/fixture_workspace.ts";
-import { createApi, type ApiErrorBody, type InboxGroups, type TrackChange, type Tracked, type TrackedDetail } from "../server/api.ts";
+import { createApi, type ApiErrorBody, type TrackChange, type Tracked, type TrackedDetail } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
+import { readGroups } from "./inbox_read.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -29,7 +30,7 @@ function setup(tracker?: FixtureApplication[]) {
     return { status: res.status, body: (res.status === 204 ? null : await res.json()) as T & ApiErrorBody };
   };
   const csvPath = join(ws.repo, "job_search_tracker.csv");
-  const inbox = async () => (await call<InboxGroups>("GET", "/inbox/groups")).body;
+  const inbox = () => readGroups(async (path) => (await call("GET", path)).body);
   return {
     call,
     inbox,

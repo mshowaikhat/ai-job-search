@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fakeDeps, fakeDiscover, fixtureJob, fixtureWorkspace, FIXTURE_COMPANY, type FixtureJob } from "../scripts/fixture_workspace.ts";
 import { writeDrafted } from "../scripts/tracker_write.ts";
 import {
-  createApi, type Followed, type InboxGroups, type InboxJob, type LiveEvent, type RefreshRun, type ScoringQueue, type ScoringRun, type Status, type SuggestionsView, type Task,
+  createApi, type Followed, type InboxJob, type InboxView, type LiveEvent, type RefreshRun, type ScoringQueue, type ScoringRun, type Status, type SuggestionsView, type Task,
   type TaskStart, type Unfollowed,
 } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
@@ -24,6 +24,7 @@ import type { SourceChoice } from "../server/source_choice.ts";
 import { score } from "../server/run.ts";
 import type { Workspace } from "../server/workspace.ts";
 import { listRead } from "./fake_web.ts";
+import { readGroups } from "./inbox_read.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -691,7 +692,7 @@ test("a renamed company keeps its place, its link, what was read from it and its
   const patch = <T>(name: string, to: unknown) =>
     json<T>(`/companies/${encodeURIComponent(name)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: to }) });
   const before = (await json<Followed[]>("/companies")).body;
-  const jobs = (await json<InboxGroups>("/inbox/groups")).body.main.length;
+  const jobs = (await json<InboxView>("/inbox/groups")).body.main.length;
   expect(before[1]!.inbox).toBe(jobs);
 
   const renamed = await patch<Followed>("First", "  الأولى ");
@@ -702,7 +703,7 @@ test("a renamed company keeps its place, its link, what was read from it and its
   // The company the jobs came from: they show its new name, and its row still counts them.
   const company = await patch<Followed>("Example Co", "Example Company");
   expect(company.body).toEqual({ ...before[1]!, name: "Example Company" });
-  const inbox = (await json<InboxGroups>("/inbox/groups")).body.main;
+  const inbox = (await json<InboxView>("/inbox/groups")).body.main;
   expect([inbox.length, [...new Set(inbox.map((j) => j.company))]]).toEqual([jobs, ["Example Company"]]);
 
   // Named back, it still answers to the name in between. A name in use, an empty one or an unknown company is refused.
@@ -880,7 +881,7 @@ test("each job's state reaches the page, ids score one job, and a stop names its
 test("the Inbox groups move when Settings change the roles, and a set-aside job says why", async () => {
   const { json } = setup({ jobs: 3, ranHoursAgo: 2 });
   const put = (filters: object) => json("/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filters }) });
-  const groups = async () => (await json<InboxGroups>("/inbox/groups")).body;
+  const groups = () => readGroups(async (path) => (await json(path)).body);
   expect((await groups()).main).toHaveLength(3);
 
   expect((await put({ roles: ["Cloud Engineer"] })).status).toBe(200);

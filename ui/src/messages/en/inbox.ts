@@ -13,6 +13,7 @@ export const inbox = {
   "inbox.sect.earlier": "Found earlier",
   "inbox.group.lower": "Lower matches",
   "inbox.group.aside": "Set aside",
+  "inbox.aside.more": "Show {n} more|Show {n} more",
   "inbox.programs": "Programs",
   "inbox.programs.show": "Show programs only",
   "inbox.programs.clear": "Show all jobs",

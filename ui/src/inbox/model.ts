@@ -3,8 +3,10 @@
 import type { EmploymentType } from "../../server/choices.ts";
 import { employmentTypeOf } from "../../server/filters.ts";
 import { stageOf } from "../../server/relevance.ts";
+import { fold, matches } from "../../server/search.ts";
 import { nameKey, placeOf, samePlaceName } from "../../server/text.ts";
-import type { FailReason, Filters, InboxEntry, InboxGroups, ScoringQueue, ScoringRun, SkipReason } from "../lib/api.ts";
+import type { InfiniteData } from "@tanstack/react-query";
+import type { AsideCount, AsideFilter, AsidePage, FailReason, Filters, InboxEntry, InboxGroups, InboxView, ScoringQueue, ScoringRun, SkipReason } from "../lib/api.ts";
 import type { Vars } from "../lib/i18n.tsx";
 import type { MessageKey } from "../messages/index.ts";
 import { daysUntil } from "../tracker/model.ts";
@@ -47,24 +49,7 @@ export function holdOrder(groups: InboxGroups, held: HeldOrder | null): InboxGro
   return { main: keep(groups.main), lower: keep(groups.lower), setAside: keep(groups.setAside) };
 }
 
-// Letters as a search compares them: case, Arabic marks and the forms of alef, yeh and teh marbuta make no difference.
-export const fold = (text: string) =>
-  text
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[̀-ًͯ-ٰٟـ]/g, "")
-    .replace(/[أإآٱ]/g, "ا")
-    .replace(/ى/g, "ي")
-    .replace(/ة/g, "ه")
-    .trim();
-
-// A job matches a search when every word of it is in the title or the company.
-export function matches(job: Pick<InboxEntry, "title" | "company">, query: string): boolean {
-  const words = fold(query).split(/\s+/).filter(Boolean);
-  if (!words.length) return true;
-  const hay = fold(`${job.title} ${job.company ?? ""}`);
-  return words.every((w) => hay.includes(w));
-}
+export { fold, matches };
 
 // What the programmes filter shows: one kind of programme, or both.
 export type ProgramOnly = NonNullable<InboxEntry["program"]> | "programs";
@@ -202,26 +187,47 @@ export function nextAfter(ids: readonly string[], id: string): string | null {
   return ids[i + 1] ?? ids[i - 1] ?? null;
 }
 
-export const without = (groups: InboxGroups, id: string): InboxGroups => ({
-  main: groups.main.filter((j) => j.id !== id),
-  lower: groups.lower.filter((j) => j.id !== id),
-  setAside: groups.setAside.filter((j) => j.id !== id),
+// The list as the page shows it: the main and lower groups as first read, and the set-aside jobs loaded so far.
+export const groupsOf = (view: Pick<InboxView, "main" | "lower">, setAside: InboxEntry[]): InboxGroups => ({ main: view.main, lower: view.lower, setAside });
+
+// The loaded pages of Set aside, under the filter they were read with.
+export type AsidePages = InfiniteData<AsidePage, number>;
+
+const dropped = (list: InboxEntry[], id: string) => list.filter((j) => j.id !== id);
+const marked = (list: InboxEntry[], id: string, seen: boolean) => list.map((j) => (j.id === id && j.seen !== seen ? { ...j, seen } : j));
+// Set aside counted with `job` in it (`by` 1) or out of it (-1).
+const counted = (aside: AsideCount, job: Pick<InboxEntry, "program">, by: 1 | -1): AsideCount => ({
+  count: aside.count + by,
+  programs: job.program ? { ...aside.programs, [job.program]: aside.programs[job.program] + by } : aside.programs,
 });
+const removed = (job: InboxEntry): InboxEntry => ({ ...job, group: "set_aside", setAside: { kind: "removed" }, seen: true });
+
+// A job saved out of the list leaves whichever group held it.
+export const viewWithout = (view: InboxView, job: InboxEntry): InboxView => ({
+  main: dropped(view.main, job.id), lower: dropped(view.lower, job.id), setAside: job.group === "set_aside" ? counted(view.setAside, job, -1) : view.setAside,
+});
+export function pagesWithout(pages: AsidePages, id: string): AsidePages {
+  const had = pages.pages.some((p) => p.jobs.some((j) => j.id === id));
+  return had ? { ...pages, pages: pages.pages.map((p) => ({ total: p.total - 1, jobs: dropped(p.jobs, id) })) } : pages;
+}
 
 // "Not for me": the job leaves where it was and heads Set aside, as removed by the user, where it can be found again.
-export function removedTo(groups: InboxGroups, id: string): InboxGroups {
-  const job = allJobs(groups).find((j) => j.id === id);
-  const rest = without(groups, id);
-  return job ? { ...rest, setAside: [{ ...job, group: "set_aside", setAside: { kind: "removed" }, seen: true }, ...rest.setAside] } : rest;
+export const viewRemoved = (view: InboxView, job: InboxEntry): InboxView => ({
+  main: dropped(view.main, job.id), lower: dropped(view.lower, job.id), setAside: job.group === "set_aside" ? view.setAside : counted(view.setAside, job, 1),
+});
+export function pagesRemoved(pages: AsidePages, job: InboxEntry, { query, only }: AsideFilter): AsidePages {
+  const rest = pagesWithout(pages, job.id);
+  const [first, ...later] = rest.pages;
+  const found = matches(job, query) && (only === null || isOnly(job, only));
+  if (!first || !found) return rest;
+  return { ...rest, pages: [{ total: first.total + 1, jobs: [removed(job), ...first.jobs] }, ...later.map((p) => ({ ...p, total: p.total + 1 }))] };
 }
+
+export const viewSeen = (view: InboxView, id: string, seen: boolean): InboxView => ({ ...view, main: marked(view.main, id, seen), lower: marked(view.lower, id, seen) });
+export const pagesSeen = (pages: AsidePages, id: string, seen: boolean): AsidePages => ({ ...pages, pages: pages.pages.map((p) => ({ ...p, jobs: marked(p.jobs, id, seen) })) });
 
 // Whether the user removed this job: it offers "Bring back" where other jobs offer Save and "Not for me".
 export const isRemoved = (job: Pick<InboxEntry, "setAside">) => job.setAside?.kind === "removed";
-
-export const withSeen = (groups: InboxGroups, id: string, seen: boolean): InboxGroups => {
-  const mark = (list: InboxEntry[]) => list.map((j) => (j.id === id && j.seen !== seen ? { ...j, seen } : j));
-  return { main: mark(groups.main), lower: mark(groups.lower), setAside: mark(groups.setAside) };
-};
 
 export const allJobs = (groups: InboxGroups): InboxEntry[] => [...groups.main, ...groups.lower, ...groups.setAside];
 

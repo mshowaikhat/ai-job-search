@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ApiError, COMPANIES_KEY, getCompanies, getInbox, INBOX_KEY, joinMerged, markSeen, markUnseen, setJobStatus, splitMerged, startRefresh, STATUS_KEY, type InboxEntry,
-  type InboxGroups, type Status,
+  ApiError, ASIDE_KEY, asideKey, COMPANIES_KEY, getAside, getCompanies, getInbox, INBOX_KEY, joinMerged, markSeen, markUnseen, setJobStatus, splitMerged, startRefresh,
+  STATUS_KEY, type AsideFilter, type InboxEntry, type InboxView, type Status,
 } from "../lib/api.ts";
 import { MAX_SKIP_NOTE } from "../../server/choices.ts";
 import { useLang } from "../lib/i18n.tsx";
@@ -17,13 +17,16 @@ import { Frame, OpenSpace, Panel } from "../ui/Frame.tsx";
 import type { MenuAction } from "../ui/Menu.tsx";
 import { State } from "../ui/State.tsx";
 import { toast } from "../ui/Toast.tsx";
-import { List, ListSkeleton, type ProgramFilter } from "./List.tsx";
-import { allJobs, holdOf, holdOrder, isRemoved, nextAfter, PROGRAM_ONLY, programsOnly, removedTo, removeReasons, search, sections, without, withSeen, type HeldOrder } from "./model.ts";
+import { List, ListSkeleton, type AsideRows, type ProgramFilter, type RowHandlers } from "./List.tsx";
+import {
+  allJobs, groupsOf, holdOf, holdOrder, isRemoved, nextAfter, pagesRemoved, pagesSeen, pagesWithout, PROGRAM_ONLY, programsOnly, removeReasons, search, sections, viewRemoved,
+  viewSeen, viewWithout, type AsidePages, type HeldOrder,
+} from "./model.ts";
 import { leaveRow, rowOf } from "./motion.ts";
 import { stopWords } from "../shell/findStatus.ts";
 import { Pane, PaneSkeleton } from "./Pane.tsx";
 
-const EMPTY: InboxGroups = { main: [], lower: [], setAside: [] };
+const NONE: InboxEntry[] = [];
 
 export function Inbox({ status }: { status: Status | null }) {
   const words = useLang();
@@ -41,7 +44,7 @@ export function Inbox({ status }: { status: Status | null }) {
   // last scores are in it, and then re-sorted.
   const [held, setHeld] = useState<HeldOrder | null>(null);
   useEffect(() => {
-    if (!held && inbox.data) setHeld(holdOf(inbox.data));
+    if (!held && inbox.data) setHeld(holdOf(groupsOf(inbox.data, NONE)));
   }, [held, inbox.data]);
   const ended = run?.finished ? run.id : null;
   const lastEnded = useRef(ended);
@@ -50,7 +53,6 @@ export function Inbox({ status }: { status: Status | null }) {
     lastEnded.current = ended;
     void client.refetchQueries({ queryKey: INBOX_KEY }).then(() => setHeld(null));
   }, [client, ended]);
-  const all = useMemo(() => (inbox.data ? holdOrder(inbox.data, held) : EMPTY), [held, inbox.data]);
   // The search is the address's ?q=, so a link from another screen opens the list already searched ("3 jobs in your
   // Inbox" on a company does), a reload keeps it, and the address never names a search the field no longer holds.
   const query = useParam("q") ?? "";
@@ -60,18 +62,51 @@ export function Inbox({ status }: { status: Status | null }) {
   // offered while the list holds it or the person asked for it, never after they set it aside.
   const onlyParam = useParam("only");
   const only = PROGRAM_ONLY.find((o) => o === onlyParam) ?? null;
+  // A search or the programmes filter narrows the list, and opens every group that holds a result.
+  const searching = query.trim() !== "" || only !== null;
+
+  // Set aside comes a page at a time: it can hold thousands of jobs. Its first page is read beside the list, so the group
+  // opens with its rows, and drawn only once it is opened; "Show more" reads the next. The server searches it, so a
+  // search finds a set-aside job that no page loaded so far holds.
+  const filter = useMemo((): AsideFilter => ({ query: query.trim(), only }), [only, query]);
+  const aside = useInfiniteQuery({
+    queryKey: asideKey(filter),
+    queryFn: ({ pageParam }) => getAside(filter, pageParam),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => {
+      const loaded = pages.reduce((n, p) => n + p.jobs.length, 0);
+      return loaded < last.total ? loaded : undefined;
+    },
+    enabled: !!inbox.data && (inbox.data.setAside.count > 0 || searching),
+    placeholderData: keepPreviousData,
+  });
+  const asideJobs = useMemo(() => aside.data?.pages.flatMap((p) => p.jobs) ?? NONE, [aside.data]);
+  const view = inbox.data;
+  const all = useMemo(() => holdOrder(groupsOf(view ?? { main: NONE, lower: NONE }, asideJobs), held), [asideJobs, held, view]);
+  // How many jobs Set aside holds: all of them, or as many as the search leaves (unknown until the server answers).
+  const asideTotal = searching ? (aside.isPlaceholderData ? undefined : aside.data?.pages[0]?.total) : view?.setAside.count;
+  const { fetchNextPage, hasNextPage, isFetchingNextPage } = aside;
+  const asideRows = useMemo(
+    (): AsideRows => {
+      // The next page is as long as the first, or what is left.
+      const page = aside.data?.pages[0]?.jobs.length ?? 0;
+      const next = hasNextPage && asideTotal !== undefined ? Math.min(page, asideTotal - asideJobs.length) : 0;
+      return { total: asideTotal ?? null, next, loading: isFetchingNextPage, onMore: () => void fetchNextPage() };
+    },
+    [aside.data, asideJobs.length, asideTotal, fetchNextPage, hasNextPage, isFetchingNextPage],
+  );
+
   const filters = useSettings().settings?.filters;
   const programs = useMemo((): ProgramFilter => {
-    const jobs = allJobs(all);
-    const counts = { graduate: 0, tamheer: 0, programs: 0 };
-    for (const j of jobs) if (j.program) (counts[j.program]++, counts.programs++);
+    // Set aside's programmes are counted by the server: few of its jobs are loaded.
+    const counts = { ...(view?.setAside.programs ?? { graduate: 0, tamheer: 0 }), programs: 0 };
+    counts.programs = counts.graduate + counts.tamheer;
+    for (const j of [...all.main, ...all.lower]) if (j.program) (counts[j.program]++, counts.programs++);
     const asked = { graduate: filters?.graduatePrograms ?? null, tamheer: filters?.tamheer ?? null };
     const kinds = (["graduate", "tamheer"] as const).filter((k) => only === k || only === "programs" || (asked[k] !== false && (asked[k] === true || counts[k] > 0)));
     return { kinds, only, counts, onChange: (next) => setParam("only", next ?? "") };
-  }, [all, filters?.graduatePrograms, filters?.tamheer, only]);
+  }, [all, filters?.graduatePrograms, filters?.tamheer, only, view]);
   const groups = useMemo(() => search(only ? programsOnly(all, only) : all, query), [all, only, query]);
-  // A search or the programmes filter narrows the list, and opens every group that holds a result.
-  const searching = query.trim() !== "" || only !== null;
 
   // The rows a person can reach, in the order they are drawn.
   const visible = useMemo(() => {
@@ -86,7 +121,16 @@ export function Inbox({ status }: { status: Status | null }) {
   const job = useMemo(() => allJobs(all).find((j) => j.id === selected) ?? null, [all, selected]);
   const pane = useOnePane();
 
-  const patchInbox = useCallback((change: (groups: InboxGroups) => InboxGroups) => client.setQueryData<InboxGroups>(INBOX_KEY, (g) => g && change(g)), [client]);
+  // A change made here is laid into what the page holds at once: the first read, and every loaded run of set-aside pages.
+  const patchInbox = useCallback(
+    (change: (view: InboxView) => InboxView, pages: (pages: AsidePages, filter: AsideFilter) => AsidePages) => {
+      client.setQueryData<InboxView>(INBOX_KEY, (v) => v && change(v));
+      for (const [key, data] of client.getQueriesData<AsidePages>({ queryKey: ASIDE_KEY })) {
+        if (data) client.setQueryData<AsidePages>(key, pages(data, key[2] as AsideFilter));
+      }
+    },
+    [client],
+  );
   const failed = useCallback(() => {
     toast({ title: t("error.action"), icon: "warning-circle" });
     void client.invalidateQueries();
@@ -95,7 +139,7 @@ export function Inbox({ status }: { status: Status | null }) {
   // Opening a job marks it read, as opening an email does.
   const read = useCallback(
     (id: string) => {
-      patchInbox((g) => withSeen(g, id, true));
+      patchInbox((v) => viewSeen(v, id, true), (p) => pagesSeen(p, id, true));
       markSeen(id).catch(() => {});
     },
     [patchInbox],
@@ -134,7 +178,8 @@ export function Inbox({ status }: { status: Status | null }) {
     async (j: InboxEntry, to: "saved" | "removed") => {
       const next = j.id === selected ? nextAfter(visible.map((v) => v.id), j.id) : selected;
       await leaveRow(rowOf(j.id), to);
-      patchInbox((g) => (to === "saved" ? without(g, j.id) : removedTo(g, j.id)));
+      if (to === "saved") patchInbox((v) => viewWithout(v, j), (p) => pagesWithout(p, j.id));
+      else patchInbox((v) => viewRemoved(v, j), (p, f) => pagesRemoved(p, j, f));
       if (to === "saved") client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, savedJobs: (s.savedJobs ?? 0) + 1 });
       // The next job opens but stays unread: the removal moved onto it, the person did not choose it.
       if (j.id === selected) {
@@ -238,7 +283,7 @@ export function Inbox({ status }: { status: Status | null }) {
 
   const setRead = useCallback(
     (j: InboxEntry, seen: boolean) => {
-      patchInbox((g) => withSeen(g, j.id, seen));
+      patchInbox((v) => viewSeen(v, j.id, seen), (p) => pagesSeen(p, j.id, seen));
       (seen ? markSeen(j.id) : markUnseen(j.id)).catch(failed);
     },
     [failed, patchInbox],
@@ -269,21 +314,46 @@ export function Inbox({ status }: { status: Status | null }) {
     [client, failed, t],
   );
 
+  // The rows' actions keep one identity for the life of the page, each calling the latest version of what it does, so a
+  // status event or another job opening re-renders only the rows it changes.
+  const openJob = (j: InboxEntry) => {
+    select(j.id);
+    pane.open();
+  };
+  const latest = useRef({ moveOut, bringBack, setRead, score, split, openJob });
+  useLayoutEffect(() => {
+    latest.current = { moveOut, bringBack, setRead, score, split, openJob };
+  });
+  const act = useMemo(
+    () => ({
+      moveOut: (j: InboxEntry, to: "saved" | "removed") => void latest.current.moveOut(j, to),
+      bringBack: (j: InboxEntry) => void latest.current.bringBack(j),
+      setRead: (j: InboxEntry, seen: boolean) => latest.current.setRead(j, seen),
+      score: (ids: string[]) => latest.current.score(ids),
+      split: (j: InboxEntry) => void latest.current.split(j),
+      openJob: (j: InboxEntry) => latest.current.openJob(j),
+    }),
+    [],
+  );
   const menuFor = useCallback(
     (j: InboxEntry): MenuAction[] => [
-      ...(isRemoved(j) ? ([{ id: "bring-back", label: t("action.bringBack"), icon: "arrow-u-up-left", onSelect: () => void bringBack(j) }] as MenuAction[]) : []),
-      { id: "save", label: t("action.save"), icon: "bookmark-simple", onSelect: () => void moveOut(j, "saved") },
-      ...(isRemoved(j) ? [] : ([{ id: "not-for-me", label: t("action.notForMe"), icon: "x", onSelect: () => void moveOut(j, "removed") }] as MenuAction[])),
+      ...(isRemoved(j) ? ([{ id: "bring-back", label: t("action.bringBack"), icon: "arrow-u-up-left", onSelect: () => act.bringBack(j) }] as MenuAction[]) : []),
+      { id: "save", label: t("action.save"), icon: "bookmark-simple", onSelect: () => act.moveOut(j, "saved") },
+      ...(isRemoved(j) ? [] : ([{ id: "not-for-me", label: t("action.notForMe"), icon: "x", onSelect: () => act.moveOut(j, "removed") }] as MenuAction[])),
       "separator",
       { id: "open", label: t("action.open"), icon: "arrow-square-out", onSelect: () => window.open(j.url, "_blank", "noopener,noreferrer") },
       j.seen
-        ? { id: "unread", label: t("action.markUnread"), icon: "envelope-simple", onSelect: () => setRead(j, false) }
-        : { id: "read", label: t("action.markRead"), icon: "check", onSelect: () => setRead(j, true) },
+        ? { id: "unread", label: t("action.markUnread"), icon: "envelope-simple", onSelect: () => act.setRead(j, false) }
+        : { id: "read", label: t("action.markRead"), icon: "check", onSelect: () => act.setRead(j, true) },
       { id: "fewer", label: t("action.fewer"), icon: "sliders-horizontal", onSelect: () => navigate(`/preferences?job=${encodeURIComponent(j.id)}`) },
-      ...(j.score ? ([{ id: "score-again", label: t("action.scoreAgain"), icon: "arrows-clockwise", onSelect: () => score([j.id]) }] as MenuAction[]) : []),
-      ...(j.merged.length ? (["separator", { id: "split", label: t("action.split"), icon: "arrows-split", onSelect: () => void split(j) }] as MenuAction[]) : []),
+      ...(j.score ? ([{ id: "score-again", label: t("action.scoreAgain"), icon: "arrows-clockwise", onSelect: () => act.score([j.id]) }] as MenuAction[]) : []),
+      ...(j.merged.length ? (["separator", { id: "split", label: t("action.split"), icon: "arrows-split", onSelect: () => act.split(j) }] as MenuAction[]) : []),
     ],
-    [bringBack, moveOut, score, setRead, split, t],
+    [act, t],
+  );
+  const handlers = useMemo(
+    (): RowHandlers => ({ onOpen: act.openJob, onRemove: (j) => act.moveOut(j, "removed"), onBringBack: act.bringBack, menuFor }),
+    [act, menuFor],
   );
 
   const find = () => startRefresh().catch(failed);
@@ -317,7 +387,7 @@ export function Inbox({ status }: { status: Status | null }) {
     );
   }
 
-  const total = all.main.length + all.lower.length + all.setAside.length;
+  const total = all.main.length + all.lower.length + (view?.setAside.count ?? 0);
   const looking = status ? status.activity.phase === "checking" || status.activity.phase === "reading" : false;
   const noSources = status ? status.followedCompanies === 0 && !status.linkedin : false;
   // Where "Find new jobs" looks, as the person set it up: LinkedIn only when it is on.
@@ -387,15 +457,17 @@ export function Inbox({ status }: { status: Status | null }) {
       <p className="list-note">{count("inbox.waitingText", waitingText)}</p>
     ) : null;
 
-  const found = groups.main.length + groups.lower.length + groups.setAside.length;
+  const found = groups.main.length + groups.lower.length + (asideTotal ?? groups.setAside.length);
+  // A search says it found nothing only once the server has searched Set aside too.
+  const settled = !searching || (aside.data !== undefined && !aside.isPlaceholderData);
   const empty =
-    only && found === 0 ? (
+    only && settled && found === 0 ? (
       <div className="list-empty">
         <State title={t("empty.programs.title")} body={t("empty.programs.body")}>
           <Button onClick={() => programs.onChange(null)}>{t("inbox.programs.clear")}</Button>
         </State>
       </div>
-    ) : searching && found === 0 ? (
+    ) : searching && settled && found === 0 ? (
       <div className="list-empty">
         <State title={t("empty.search.title", { query: query.trim() })} body={t("empty.search.body")}>
           <Button onClick={() => setQuery("")}>{t("inbox.search.clear")}</Button>
@@ -417,6 +489,7 @@ export function Inbox({ status }: { status: Status | null }) {
         <List
           groups={groups}
           all={all}
+          aside={asideRows}
           selected={selected}
           query={query}
           onQuery={setQuery}
@@ -425,10 +498,7 @@ export function Inbox({ status }: { status: Status | null }) {
           onToggle={(key) => setOpen((o) => ({ ...o, [key]: !o[key] }))}
           queue={queue}
           run={run}
-          handlers={{ onOpen: (j) => {
-              select(j.id);
-              pane.open();
-            }, onRemove: (j) => void moveOut(j, "removed"), onBringBack: (j) => void bringBack(j), menuFor }}
+          handlers={handlers}
           note={note}
           empty={empty}
           scroller={scroller}
