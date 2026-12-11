@@ -44,7 +44,7 @@ If you prefer a package manager, `winget install Oven-sh.Bun` also works on Wind
 
 ### agent-browser (recommended)
 
-Some company career pages show their jobs only to a real browser. The app reads those with agent-browser, a headless browser you never see. Without it those pages are skipped. `install.ps1` installs it. To install it yourself:
+Some company career pages show their jobs only to a real browser. The app reads those with agent-browser, a headless browser you never see. Without it those pages are skipped. `install.ps1` installs it as its last step, so a slow or failed browser download does not hold up the rest; run `agent-browser install` later to finish it. To install it yourself:
 
 ```bash
 bun add -g agent-browser --ignore-scripts

@@ -3,11 +3,13 @@
 Installs AI Job Search on Windows, ready for /setup.
 
 .DESCRIPTION
-Installs whatever is missing among Git, Python, Bun and agent-browser (with winget, for this user
-only, no admin rights) and the pypdf package, clones the repo, installs its privacy git hook and builds
-the app. It says whether LaTeX is here, which /apply needs for PDFs, and ends by saying how to run
-/setup, which asks what jobs you want, offers a desktop shortcut and opens the app.
-Running it again changes nothing that is already set up.
+Installs whatever is missing among Git, Python and Bun (with winget, for this user only, no admin rights)
+and the pypdf package, clones the repo, installs its privacy git hook and builds the app. Last come
+agent-browser and the browser it downloads, the slowest step; if they fail, the rest is still set up and
+the script says how to add them later. It says whether LaTeX is here, which /apply needs for PDFs, and
+ends by saying how to run /setup, which asks what jobs you want, offers a desktop shortcut and opens the app.
+Running it again changes nothing that is already set up. It stops at once inside a packaged app such as
+the Claude desktop app, and says what to run in Windows PowerShell instead.
 
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
@@ -53,16 +55,20 @@ function ConvertTo-Argument([string]$value) {
 
 # For a step that can take minutes: prints a line every $HeartbeatSeconds so the window never looks stuck,
 # and stops the step (with everything it started) after $StepTimeoutMinutes.
-function Invoke-Slow([string]$step, [string]$doing, [string]$exe, [string[]]$arguments, [string]$whenStuck) {
+# -Show lets the program write to this window itself, for a download that draws its own progress; its output
+# is then not kept, so the result's Last is empty.
+function Invoke-Slow([string]$step, [string]$doing, [string]$exe, [string[]]$arguments, [string]$whenStuck, [switch]$Show) {
   $info = New-Object Diagnostics.ProcessStartInfo $exe
   $info.Arguments = ($arguments | ForEach-Object { ConvertTo-Argument $_ }) -join ' '
   $info.UseShellExecute = $false
-  $info.RedirectStandardOutput = $true
-  $info.RedirectStandardError = $true
-  $info.CreateNoWindow = $true
+  $info.RedirectStandardOutput = -not $Show
+  $info.RedirectStandardError = -not $Show
+  $info.CreateNoWindow = -not $Show
   $process = [Diagnostics.Process]::Start($info)
-  $stdout = $process.StandardOutput.ReadToEndAsync()
-  $stderr = $process.StandardError.ReadToEndAsync()
+  if (-not $Show) {
+    $stdout = $process.StandardOutput.ReadToEndAsync()
+    $stderr = $process.StandardError.ReadToEndAsync()
+  }
   $started = Get-Date
   $next = $HeartbeatSeconds
   while (-not $process.WaitForExit(250)) {
@@ -71,46 +77,53 @@ function Invoke-Slow([string]$step, [string]$doing, [string]$exe, [string[]]$arg
       & taskkill.exe /PID $process.Id /T /F 2>&1 | Out-Null
       Stop-Install "$step was still $doing after $StepTimeoutMinutes minutes, so this script stopped it. $whenStuck"
     }
-    if ($elapsed -ge $next) {
+    if (-not $Show -and $elapsed -ge $next) {
       if ($script:lineOpen) { Write-Host ''; $script:lineOpen = $false }
       Write-Host ('{0}: still {1}, {2} min {3:d2} s so far' -f $step, $doing, [int][math]::Floor($elapsed / 60), [int][math]::Floor($elapsed % 60))
       $next += $HeartbeatSeconds
     }
   }
   $process.WaitForExit()
-  $out = @("$($stdout.Result)`n$($stderr.Result)" -split '\r?\n|\r' | Where-Object { $_.Trim() })
+  $out = @(if (-not $Show) { "$($stdout.Result)`n$($stderr.Result)" -split '\r?\n|\r' | Where-Object { $_.Trim() } })
   [pscustomobject]@{ Code = $process.ExitCode; Output = $out; Last = ($out | Select-Object -Last 1) }
 }
 
 # Invoke-Slow, tried again after each wait in $RetryDelaysSeconds while it fails. Returns the last result.
 # A refusal a second try cannot change (pip on a Python another tool manages) is returned at once.
-function Invoke-SlowWithRetry([string]$step, [string]$doing, [string]$exe, [string[]]$arguments, [string]$whenStuck) {
+function Invoke-SlowWithRetry([string]$step, [string]$doing, [string]$exe, [string[]]$arguments, [string]$whenStuck, [switch]$Show) {
   $tries = $RetryDelaysSeconds.Count + 1
   for ($try = 1; ; $try++) {
-    $result = Invoke-Slow $step $doing $exe $arguments $whenStuck
+    $result = Invoke-Slow $step $doing $exe $arguments $whenStuck -Show:$Show
     if ($result.Code -eq 0 -or $try -ge $tries -or ($result.Output -join ' ') -match 'externally-managed') { return $result }
     $wait = $RetryDelaysSeconds[$try - 1]
     if ($script:lineOpen) { Write-Host ''; $script:lineOpen = $false }
-    Write-Host ("{0}: failed ({1}). Trying again in {2} s, try {3} of {4}." -f $step, $result.Last, $wait, ($try + 1), $tries)
+    $why = if ($result.Last) { " ($($result.Last))" } else { '' }
+    Write-Host ("{0}: failed{1}. Trying again in {2} s, try {3} of {4}." -f $step, $why, $wait, ($try + 1), $tries)
     Start-Sleep -Milliseconds ([int]($wait * 1000))
-    Start-Step $step $doing
+    if (-not $Show) { Start-Step $step $doing }
   }
 }
 
+# The PATH saved in the registry, for 'User' or 'Machine'. The tests replace these two with a file.
+function Get-SavedPath([string]$scope) { [Environment]::GetEnvironmentVariable('Path', $scope) }
+function Set-UserPath([string]$value) { [Environment]::SetEnvironmentVariable('Path', $value, 'User') }
+
 # A winget install updates PATH in the registry, not in this window, so read it back.
 function Update-SessionPath {
-  $dirs = @($env:Path -split ';') +
-    @([Environment]::GetEnvironmentVariable('Path', 'User') -split ';') +
-    @([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';')
+  $dirs = @($env:Path -split ';') + @((Get-SavedPath 'User') -split ';') + @((Get-SavedPath 'Machine') -split ';')
   $env:Path = ($dirs | Where-Object { $_ } | Select-Object -Unique) -join ';'
 }
 
 # -First puts the folder ahead of the rest, so it wins over the Microsoft Store's python alias.
+# A folder that is not there is refused: on PATH it would only hide that the tool is missing.
 function Add-UserPath([string]$dir, [switch]$First) {
-  $user = [Environment]::GetEnvironmentVariable('Path', 'User')
+  if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
+    Stop-Install "$dir does not exist, so it was not added to PATH. Run this script again; if it stops here again, send this line to whoever shared the app with you."
+  }
+  $user = Get-SavedPath 'User'
   $others = @($user -split ';' | Where-Object { $_ -and $_ -ne $dir })
   $wanted = $(if ($First) { @($dir) + $others } else { $others + @($dir) }) -join ';'
-  if ($wanted -ne $user) { [Environment]::SetEnvironmentVariable('Path', $wanted, 'User') }
+  if ($wanted -ne $user) { Set-UserPath $wanted }
   Update-SessionPath
   if ($First) { $env:Path = (@($dir) + @($env:Path -split ';' | Where-Object { $_ -and $_ -ne $dir })) -join ';' }
 }
@@ -146,11 +159,18 @@ function Find-Bun {
     $env:LOCALAPPDATA, 'Microsoft\WinGet\Packages\Oven-sh.Bun_*\bun-windows-x64\bun.exe'))
 }
 
-# Any Python 3.10 or newer: on PATH, through the py launcher or python3, or in a usual python.org or Conda
+# uv puts the Python it installs here (python.exe and python3.exe), and Bun its global commands, agent-browser among them.
+# Built from the user folder, not read from `uv python dir --bin` or `bun pm bin -g`: Windows PowerShell can decode
+# their output in the console's code page, which garbles a user folder name in, say, Arabic letters.
+$UvBin = Join-Path $env:USERPROFILE '.local\bin'
+$BunBin = Join-Path $env:USERPROFILE '.bun\bin'
+
+# Any Python 3.10 or newer: on PATH, through the py launcher or python3, or in uv's, python.org's or Conda's usual
 # folder. The Microsoft Store alias in WindowsApps is not a real Python. Returns sys.executable.
 $PythonCheck = @('-c', 'import sys; print(sys.executable); sys.exit(sys.version_info < (3, 10))')
 function Find-Python {
   $places = Get-Places @(
+    $UvBin, 'python.exe',
     $env:LOCALAPPDATA, 'Programs\Python\Python3*\python.exe', $env:ProgramFiles, 'Python3*\python.exe',
     $env:CONDA_PREFIX, 'python.exe',
     $env:USERPROFILE, 'miniconda3\python.exe', $env:USERPROFILE, 'anaconda3\python.exe', $env:USERPROFILE, 'miniforge3\python.exe',
@@ -212,8 +232,7 @@ function Install-Python {
   if ($result.Code -ne 0) {
     Stop-Install "uv could not install Python ($($result.Last)). Check your internet connection, then run this script again. If it stops here again, install Python from $page."
   }
-  $bin = (Invoke-Tool $uv @('python', 'dir', '--bin')).Last
-  if ($bin) { Add-UserPath $bin.Trim() -First }
+  Add-UserPath $UvBin -First
   $result
 }
 
@@ -281,11 +300,71 @@ function Show-Latex {
   Write-Host '  /apply also offers to install TinyTeX the first time it needs LaTeX.'
 }
 
+# Inside a packaged (MSIX) app, such as the Claude desktop app, Windows keeps what is written under AppData in the
+# app's private folder. uv's Python and Bun's tools would land there, out of reach of the app started from its shortcut.
+function Test-PackagedApp {
+  if (-not ('AiJobSearch.AppModel' -as [type])) {
+    Add-Type -Namespace AiJobSearch -Name AppModel -MemberDefinition (
+      '[DllImport("kernel32.dll")] public static extern int GetCurrentPackageFullName(ref uint length, System.Text.StringBuilder name);')
+  }
+  $length = [uint32]0
+  # 15700 is APPMODEL_ERROR_NO_PACKAGE: this window belongs to no packaged app.
+  [AiJobSearch.AppModel]::GetCurrentPackageFullName([ref]$length, $null) -ne 15700
+}
+$InstallCommand = 'irm https://raw.githubusercontent.com/mshowaikhat/ai-job-search/master/install.ps1 -OutFile "$env:TEMP\install.ps1"; powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\install.ps1"'
+
+# agent-browser reads the careers pages that show their jobs only to a real browser. It comes last, and a failure
+# stops only this step: nothing else needs it, and its browser is the biggest download. Returns how many parts it added.
+$WithoutBrowser = 'Without it, the app skips company careers pages that show their jobs only to a real browser. Everything else works.'
+function Install-AgentBrowser([string]$bun) {
+  $added = 0
+  if (Find-Command agent-browser) {
+    Say 'agent-browser' 'already installed'
+  } else {
+    Start-Step 'agent-browser' 'installing'
+    # Same rules as ui/bunfig.toml: no install scripts, nothing published in the last 7 days.
+    $result = Invoke-Slow 'agent-browser' 'installing' $bun @('add', '-g', 'agent-browser', '--ignore-scripts',
+      '--minimum-release-age=604800') "$WithoutBrowser To add it later, run this script again."
+    if ($result.Code -eq 0 -and (Test-Path -LiteralPath $BunBin)) { Add-UserPath $BunBin }
+    if (-not (Find-Command agent-browser)) {
+      Stop-Install "Bun could not install agent-browser ($($result.Last)). $WithoutBrowser To add it later, run this script again."
+    }
+    Say 'agent-browser' 'done'
+    $added++
+  }
+
+  $browsers = Join-Path $env:USERPROFILE '.agent-browser\browsers'
+  if (Get-ChildItem $browsers -Filter chrome.exe -Recurse -Depth 2 -ErrorAction SilentlyContinue) {
+    Say 'Browser for agent-browser' 'already downloaded'
+    return $added
+  }
+  $later = "$WithoutBrowser To download it later, run: agent-browser install"
+  Write-Host 'Browser for agent-browser: downloading, about 300 MB, which can take a while on a slow connection.'
+  Write-Host '  Do not close this window or press Ctrl+C: a failed download is tried again by itself.'
+  # The download server drops connections now and then; a plain second try usually works, so the script makes it.
+  $result = Invoke-SlowWithRetry 'Browser for agent-browser' 'downloading' (Find-Command agent-browser) @('install') $later -Show
+  if ($result.Code -ne 0) {
+    Stop-Install "agent-browser could not download its browser after $($RetryDelaysSeconds.Count + 1) tries. $later"
+  }
+  Say 'Browser for agent-browser' 'done'
+  $added + 1
+}
+
 function Invoke-Install {
   $started = Get-Date
   $changed = 0
+  $skipped = $false
+  $consoleEncoding = [Console]::OutputEncoding
+  $pythonEncoding = $env:PYTHONIOENCODING
   try {
+    # Git, uv, Bun and Python (told so here) write UTF-8, and Windows PowerShell reads a program's output in the
+    # console's code page unless told otherwise, which garbles a user folder name in, say, Arabic letters.
+    [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
+    $env:PYTHONIOENCODING = 'utf-8'
     if ($env:OS -ne 'Windows_NT') { Stop-Install 'This script is for Windows. On other systems, follow SETUP.md.' }
+    if (Test-PackagedApp) {
+      Stop-Install "This window runs inside an app (such as the Claude desktop app), and Windows keeps what is installed from there in that app's own folder, where AI Job Search cannot use it. Open Windows PowerShell from the Start menu and run: $InstallCommand"
+    }
     # A window opened before an earlier install may not see that tool yet.
     Update-SessionPath
 
@@ -293,37 +372,6 @@ function Invoke-Install {
     $git = Find-Git
     $bun = Find-Bun
     $python = Find-Python
-
-    if (Find-Command agent-browser) {
-      Say 'agent-browser' 'already installed'
-    } else {
-      Start-Step 'agent-browser' 'installing'
-      # Same rules as ui/bunfig.toml: no install scripts, nothing published in the last 7 days.
-      $result = Invoke-Slow 'agent-browser' 'installing' $bun @('add', '-g', 'agent-browser', '--ignore-scripts',
-        '--minimum-release-age=604800') 'Check your internet connection, then run this script again.'
-      $bin = (Invoke-Tool $bun @('pm', 'bin', '-g')).Last
-      if ($bin) { Add-UserPath $bin.Trim() }
-      if (-not (Find-Command agent-browser)) {
-        Stop-Install "Bun could not install agent-browser ($($result.Last)). Check your internet connection, then run this script again."
-      }
-      Say 'agent-browser' 'done'
-      $changed++
-    }
-
-    $browsers = Join-Path $env:USERPROFILE '.agent-browser\browsers'
-    if (Get-ChildItem $browsers -Filter chrome.exe -Recurse -Depth 2 -ErrorAction SilentlyContinue) {
-      Say 'Browser for agent-browser' 'already downloaded'
-    } else {
-      Start-Step 'Browser for agent-browser' 'downloading'
-      # The download server drops connections now and then; a plain second try usually works, so the script makes it.
-      $result = Invoke-SlowWithRetry 'Browser for agent-browser' 'downloading' (Find-Command agent-browser) @('install') (
-        'Check your internet connection, then run this script again.')
-      if ($result.Code -ne 0) {
-        Stop-Install "agent-browser could not download its browser after $($RetryDelaysSeconds.Count + 1) tries ($($result.Last)). Check your internet connection, then run this script again."
-      }
-      Say 'Browser for agent-browser' 'done'
-      $changed++
-    }
 
     if (Install-Pypdf $python) { $changed++ }
 
@@ -370,8 +418,16 @@ function Invoke-Install {
     if ($LASTEXITCODE -ne 0) { Stop-Install 'The app could not be built. The line above says why.' }
     if ($built -match 'building') { $changed++ }
 
+    try { $changed += Install-AgentBrowser $bun } catch {
+      $message = "$($_.Exception.Message)"
+      if (-not $message.StartsWith('INSTALL:')) { throw }
+      if ($script:lineOpen) { Write-Host 'failed'; $script:lineOpen = $false }
+      Write-Host "Not done: $($message.Substring(8))"
+      $skipped = $true
+    }
+
     $took = (Get-Date) - $started
-    $summary = if ($changed -eq 0) { ' Nothing changed: everything was already set up.' } else { '' }
+    $summary = if ($changed -eq 0 -and -not $skipped) { ' Nothing changed: everything was already set up.' } else { '' }
     Write-Host ("Done in {0}m {1:d2}s.{2}" -f [int][math]::Floor($took.TotalMinutes), $took.Seconds, $summary)
     # /setup and scoring run in an AI agent this script does not install, so say which one is here, or that none is.
     $agents = @(@{ Name = 'Claude Code'; Command = 'claude' }, @{ Name = 'OpenCode'; Command = 'opencode' } |
@@ -395,6 +451,9 @@ function Invoke-Install {
       Write-Host "Stopped: $message. Run this script again; if it stops at the same place, send this line to whoever shared the app with you."
     }
     exit 1
+  } finally {
+    [Console]::OutputEncoding = $consoleEncoding
+    $env:PYTHONIOENCODING = $pythonEncoding
   }
 }
 
