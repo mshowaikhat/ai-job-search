@@ -44,6 +44,11 @@ export const PROBLEMS: Record<Problem, { fixes: readonly [Fix, ...Fix[]]; unread
   linkedin_off: { fixes: ["settings", "relink"], unread: true },
 };
 
+// The problems of a careers page that turns the app's browser away, or never answers it, which the person's AI agent can
+// still read in its own browser and hand over (bun run app import). Not robots.txt: reading against it is the person's
+// own choice, which the row asks for first.
+export const AGENT_CAN_READ: ReadonlySet<Problem> = new Set(["captcha", "refused", "no_answer"]);
+
 function problemOf(health: Health): Extract<RowState, { kind: "problem" }> | null {
   switch (health.state) {
     case "blocked":

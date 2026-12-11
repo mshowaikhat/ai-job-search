@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { slowError } from "../server/discover/failure.ts";
 import { tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../src/lib/api.ts";
 import {
-  asQuery, aToZ, byLetter, detailOf, doorView, endOf, failureOf, followKey, type FollowChoices, interestChange, letterOf, lineOf, type Line, needsAttention, pendingFollows, PROBLEMS,
+  AGENT_CAN_READ, asQuery, aToZ, byLetter, detailOf, doorView, endOf, failureOf, followKey, type FollowChoices, interestChange, letterOf, lineOf, type Line, needsAttention, pendingFollows, PROBLEMS,
   readNotes, relinkKey, rowState, searchState, sourceLine, suggestionGroups, suggestionQuery, suggestionState, summary,
 } from "../src/companies/model.ts";
 
@@ -91,6 +91,10 @@ describe("a company's row", () => {
     expect(PROBLEMS.captcha.fixes).toEqual(["relink", "open"]);
     expect(PROBLEMS.no_answer.fixes[0]).toBe("retry");
     expect(PROBLEMS.no_page.fixes).toEqual(["relink"]);
+  });
+
+  test("a page that turns the app's browser away or never answers it is one the person's AI agent can read; robots.txt stays the person's choice", () => {
+    expect([...AGENT_CAN_READ].sort()).toEqual(["captcha", "no_answer", "refused"]);
   });
 
   test("only a page that was read and listed nothing, or one the next check reads, is not said to give no jobs", () => {

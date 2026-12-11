@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
-import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompany, setCareersUrl, setLinkedIn, setRobotsAllowed, unfollowCompany, type ListChange } from "./companies.ts";
+import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompany, setCareersUrl, setLinkedIn, setLinkedInOnly, setRobotsAllowed, unfollowCompany, type ListChange } from "./companies.ts";
 import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
   addRule, confirmCareersPage, getCareersPage, getJob, IllegalTransition, setCareersPage, inboxDetailOf, inboxGroups, inboxJobs, lastCheck, lastFailures, listRules, markSeen,
@@ -1295,6 +1295,21 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     if (company.careersUrl === null) throw new Refused("bad_request", `${name} has no careers page, so LinkedIn is the only place it is read`, 400);
     changed(setLinkedIn(ws.companies, name, read), name);
     return c.json<Followed>(views().find((v) => v.name === name)!);
+  });
+
+  // Reads this one company on LinkedIn only from the next check on: its careers link goes (companies.ts setLinkedInOnly).
+  // For a careers page the app cannot use. Refused without LinkedIn on for followed companies, as a follow on LinkedIn
+  // alone is. `before` is what POST /companies/restore takes, after DELETE ?undo=1, to put the careers link back.
+  app.post("/companies/:name/linkedin-only", (c) => {
+    const name = c.req.param("name");
+    const company = followed().find((f) => f.name === name);
+    if (!company) throw new Refused("not_found", `${name} is not followed`, 404);
+    if (company.careersUrl === null) throw new Refused("bad_request", `${name} is already read on LinkedIn only`, 400);
+    if (!linkedinCompanies()) throw new Refused("bad_request", "reading on LinkedIn needs LinkedIn on in Settings, with the search of followed companies", 409);
+    const result = setLinkedInOnly(ws.companies, name);
+    changed(result, name);
+    const { entry, at } = result as Extract<ListChange, { ok: true }>;
+    return c.json<{ company: Followed; before: Unfollowed }>({ company: views().find((v) => v.name === name)!, before: { name, entry, at } });
   });
 
   // Body: { allow: true | false }. Allows (or stops allowing) reading this one company's pages although its robots.txt

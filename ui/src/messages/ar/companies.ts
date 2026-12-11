@@ -109,6 +109,7 @@ export const companies: Record<keyof typeof en, string> = {
   "companies.fix.open": "افتح صفحة الوظائف لديها",
   "companies.fix.openSettings": "افتح الإعدادات",
   "companies.fix.allow": "اقرأها على أي حال",
+  "companies.ask.agent": "يمكنك أن تطلب من مساعدك الذكي قراءة هذا الموقع في متصفحه وإضافة وظائفه هنا.",
   "companies.robots.ask": "يطلب الموقع من التطبيقات ألا تدخل هذه الصفحة. قراءتها رغم ذلك قرارك، وقد يحجبك الموقع لفترة.",
   "companies.robots.read.company": "قُرئت رغم أن الموقع يطلب من التطبيقات ألا تدخلها، كما سمحت لهذه الشركة.",
   "companies.robots.read.settings": "قُرئت رغم أن الموقع يطلب من التطبيقات ألا تدخلها، كما سمحت في الإعدادات.",
@@ -128,6 +129,7 @@ export const companies: Record<keyof typeof en, string> = {
   "companies.menu.robotsOff": "أوقف قراءتها رغم الطلب",
   "companies.menu.linkedinOff": "لا تقرأها على LinkedIn",
   "companies.menu.linkedinOn": "اقرأها على LinkedIn أيضًا",
+  "companies.menu.linkedinOnly": "اقرأها على LinkedIn فقط",
 
   "companies.relink.title": "رابط الوظائف لدى {name}",
   "companies.relink.label": "رابط الصفحة التي تعرض وظائفها",
@@ -166,6 +168,7 @@ export const companies: Record<keyof typeof en, string> = {
   "companies.toast.open": "افتح الشركات",
   "companies.toast.why": "اعرف السبب",
   "companies.toast.lookFailed": "تعذّر بدء البحث. حاول مرة أخرى",
+  "companies.toast.linkedinOnly": "ستُقرأ على LinkedIn فقط من البحث القادم",
   "companies.toast.robotsOff": "لن تُقرأ بعد الآن رغم طلب الموقع",
   "companies.toast.robotsBusy": "التطبيق يبحث عن وظائف الآن. حاول بعد أن ينتهي.",
   "companies.toast.robotsFailed": "تعذّر التغيير. حاول مرة أخرى",
