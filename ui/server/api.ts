@@ -69,10 +69,14 @@ export type SourceProgress = { source: string; searches: { done: number; of: num
 // that connects mid-run needs nothing earlier. `ok` is false only when every
 // source failed, or the refresh could not start. `leftOut` counts the LinkedIn searches a full check left out because
 // each ran within the last hour. "Read again" sends those and counts none: what it leaves out ran in the check before it.
+// `held` names the followed companies the check did not read, and why (rotation.ts): "failing" when its last two reads
+// failed within the last 20 hours, "later" when a scheduled check left it for the next. A check the person starts holds
+// none "later". A company's report says `retried` when its read ran out of time beside others and was read again alone.
 export type RefreshRun = {
   id: number;
   startedAt: string;
   leftOut: number;
+  held: Planned["held"];
   sources: SourceProgress[];
   finished: { at: string; ok: boolean; error: string | null } | null;
 };
@@ -635,7 +639,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     // "Read again" sends what the check before it left out: the searches that last ran before that check began. A
     // window the person chose reads every search.
     const since = days ? null : again && refresh ? new Date(refresh.startedAt) : undefined;
-    const base = { id: ++runs, startedAt: new Date().toISOString(), leftOut: 0 };
+    const base = { id: ++runs, startedAt: new Date().toISOString(), leftOut: 0, held: [] };
     cycle = { found: 0, read: 0, since: base.startedAt };
     let plan: Planned;
     try {
@@ -649,6 +653,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     update({
       ...base,
       leftOut: again ? 0 : plan.leftOut,
+      held: plan.held,
       sources: plan.sources.map((s) => ({ source: s.name, state: "waiting", searches: { done: 0, of: s.searches ?? 1 } })),
       finished: null,
     });

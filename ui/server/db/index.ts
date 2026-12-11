@@ -20,6 +20,7 @@ import {
 import { normalizeLocation, placeFit, workModeOf } from "../text.ts";
 import type { Method } from "../discover/ats.ts";
 import type { Door } from "../discover/doors.ts";
+import { timedOut } from "../discover/failure.ts";
 import type { DoorVerdicts } from "../discover/judge.ts";
 import type { Rung } from "../fetch/ladder.ts";
 import type { ReadHow } from "../fetch/read.ts";
@@ -1510,19 +1511,20 @@ export function renameCompanyData({ db }: Store, company: { from: string; to: st
 }
 
 // What a check needs to know of a source's last finished checks: when the last began, how long it took, and whether the
-// last two both failed.
+// last two both failed. A read that ran out of its time is not a failure here: it says the check was slow or busy, not
+// that the site is down, and is not held back a day for it.
 export type CheckRecord = { lastAt: string | null; lastMs: number | null; failedTwice: boolean };
 export function checkRecord({ db }: Store, source: string): CheckRecord {
   const runs = db
-    .query<{ startedAt: string; finishedAt: string; outcome: "ok" | "error" }, [string]>(
-      "SELECT started_at AS startedAt, finished_at AS finishedAt, outcome FROM source_runs WHERE source = ? AND outcome IS NOT NULL ORDER BY id DESC LIMIT 2",
+    .query<{ startedAt: string; finishedAt: string; outcome: "ok" | "error"; error: string | null }, [string]>(
+      "SELECT started_at AS startedAt, finished_at AS finishedAt, outcome, error FROM source_runs WHERE source = ? AND outcome IS NOT NULL ORDER BY id DESC LIMIT 2",
     )
     .all(source);
   const last = runs[0];
   return {
     lastAt: last?.startedAt ?? null,
     lastMs: last ? Date.parse(last.finishedAt) - Date.parse(last.startedAt) : null,
-    failedTwice: runs.length === 2 && runs.every((r) => r.outcome === "error"),
+    failedTwice: runs.length === 2 && runs.every((r) => r.outcome === "error" && !timedOut(r.error ?? "")),
   };
 }
 

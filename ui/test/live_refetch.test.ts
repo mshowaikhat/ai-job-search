@@ -9,7 +9,7 @@ const source = (name: string, state: "waiting" | "running" | "done") =>
   ({ source: name, searches: { done: 0, of: 1 }, state, ...(state === "done" ? { report: {} } : {}) }) as RefreshRun["sources"][number];
 const refresh = (states: ("waiting" | "running" | "done")[], finished = false): LiveEvent => ({
   type: "refresh",
-  run: { id: 1, startedAt: AT, leftOut: 0, sources: states.map((s, i) => source(`company:C${i}`, s)), finished: finished ? { at: AT, ok: true, error: null } : null },
+  run: { id: 1, startedAt: AT, leftOut: 0, held: [], sources: states.map((s, i) => source(`company:C${i}`, s)), finished: finished ? { at: AT, ok: true, error: null } : null },
 });
 const activity = (phase: "idle" | "checking" | "reading" | "scoring" | "done") => ({ type: "activity", activity: { phase } }) as LiveEvent;
 

@@ -16,7 +16,9 @@
 // whatever it is for. The CLI retries a 429 or a 5xx on its own, up to six times, waiting 0.5 s and doubling up to 8 s; a
 // measured probe saw every 429 cleared that way within three retries. Every refused try is counted, the ones a retry
 // cleared included (`linkedinQueue`). A search whose retries are used up fails and the check goes on to the next; only
-// FAILED_IN_A_ROW failed searches in a row stop LinkedIn for the rest of the check (`Streak`).
+// FAILED_IN_A_ROW failed searches in a row stop LinkedIn for the rest of the check (`Streak`). A page that never reached
+// LinkedIn (a network or name-lookup error) is asked again in its turn, and a search that fails that way is not counted
+// toward the stop (isNetworkError).
 //
 // Each search looks back from its own last run (refresh.ts searchHours), so a role added after a check is searched over
 // the first run's 14 days while the others look back a day past their last run. A search is marked as run only when it
@@ -56,6 +58,12 @@ export type Pace = <T>(request: Request, send: (sent: (at: number) => void) => P
 // How LinkedIn says no through the CLI once its retries are used up: a 429 or a 999, a 403, or a sign-in page.
 const REFUSAL = /\b(429|403|999)\b|too many requests|forbidden|authwall|\bsign[ -]?in\b/i;
 export const isRefusal = (message: string): boolean => REFUSAL.test(message);
+// A request that never reached LinkedIn: the computer's network or its name lookup failed (a home connection that drops
+// for a moment). It says nothing of LinkedIn, so the page is asked again, up to NETWORK_TRIES in all, and a search that
+// still fails this way does not count toward the stop (Streak).
+const NETWORK = /\b(ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|ENETDOWN)\b|getaddrinfo|socket hang up|fetch failed|unable to connect/i;
+export const isNetworkError = (message: string): boolean => NETWORK.test(message);
+export const NETWORK_TRIES = 3;
 // Tells the CLI to print the moment it sends each try (sources.ts sentTimes).
 export const PRINT_SENT = "--print-sent";
 
@@ -291,7 +299,9 @@ export async function runLinkedInSearch(
   const names = search.company && !search.companyId ? companyMatcher([search.company]) : null;
   for (let page = firstPage; page < firstPage + maxPages; page++) {
     const request = (sent: (at: number) => void) => runSearch(LINKEDIN, cli, [...args, "--page", String(page)], root, timeoutS, sent);
-    const result = await (pace ? pace({ kind, what: `${label(search)}, page ${page}` }, request, (r) => r.kind === "error" && isRefusal(r.message)) : request(() => {}));
+    const ask = () => (pace ? pace({ kind, what: `${label(search)}, page ${page}` }, request, (r) => r.kind === "error" && isRefusal(r.message)) : request(() => {}));
+    let result = await ask();
+    for (let tries = 1; tries < NETWORK_TRIES && result.kind === "error" && isNetworkError(result.message); tries++) result = await ask();
     if (result.kind === "error") {
       count.error = result.message;
       break;
@@ -313,7 +323,8 @@ export async function runLinkedInSearch(
     if (fresh.length === 0) break;
     if (!search.company && gate && !fresh.some((p) => kept(gate(p.title)))) break;
   }
-  streak.failed = count.error === null ? 0 : streak.failed + 1;
+  if (count.error === null) streak.failed = 0;
+  else if (!isNetworkError(count.error)) streak.failed++;
   return count;
 }
 
