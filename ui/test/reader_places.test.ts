@@ -1,10 +1,11 @@
 // A followed company's board, read by ats-search, is read whole. The CLI's own default place filter (Saudi Arabia, remote
 // or unplaced) used to drop a job in another country before the app counted it, so the Companies row's numbers did not
-// add up to the board and a user who allows any place never saw it. The app's place filter decides, and says why.
+// add up to the board and a user who allows any place never saw it. The app's place rule decides: a user who chose
+// places has only the jobs in them stored, and the row counts the board and the jobs in the places.
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { open, setCompanySource, sourceRuns, type JobInput } from "../server/db/index.ts";
+import { open, setCompanySource, sourceRuns, type JobInput, type Store } from "../server/db/index.ts";
 import type { Method } from "../server/discover/ats.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
 import { followedViews } from "../server/health.ts";
@@ -32,7 +33,7 @@ const cliKeeps = (args: string[], jobs: Posting[]) => {
   return jobs.filter((p) => locationMatches(p, location));
 };
 
-test("the app asks for the whole board: the CLI's default would have dropped the jobs in other countries", () => {
+test("the app asks for the whole board, and decides by its own rule: the CLI's default would have dropped the jobs in other countries", () => {
   expect(cliKeeps(["--company", BOARD, "-q", ""], BOARD_JOBS).map((p) => p.job_id)).toEqual(["1", "4", "5"]);
   expect(cliKeeps(readerArgs(BOARD), BOARD_JOBS).map((p) => p.job_id)).toEqual(["1", "2", "3", "4", "5"]);
   expect(readerArgs(BOARD)).toEqual(["--company", BOARD, "-q", "", "--location", "any", "--with-description"]);
@@ -63,16 +64,21 @@ async function lookAt(allowed: string[], args: (url: string) => string[]) {
   return { store, run: sourceRuns(store, "company:Acme").at(-1)!, health: view!.health };
 }
 
-test("a user who allows Riyadh sees the whole board counted, and the other places set aside for their place", async () => {
-  const { health, run } = await lookAt(["Riyadh, Saudi Arabia"], readerArgs);
-  expect(run).toMatchObject({ outcome: "ok", fetched: 5 });
-  // Riyadh, the remote one and the one that states no place are for the user; Dubai and Berlin are set aside.
-  expect(health).toMatchObject({ state: "working", onBoard: 5, openJobs: 3, setAside: 2 });
+const stored = (store: Store) => store.db.query<{ location: string | null }, []>("SELECT location FROM jobs").all().map((j) => j.location ?? "(none)").sort();
+
+test("a user who allows Riyadh sees the whole board counted, and only its jobs in Riyadh and its placeless one stored", async () => {
+  const { health, run, store } = await lookAt(["Riyadh, Saudi Arabia"], readerArgs);
+  expect(run).toMatchObject({ outcome: "ok", fetched: 5, board: 5, inPlaces: 2 });
+  // Dubai and Berlin are not stored. The one that states no place may be anywhere on a board read whole: it is kept,
+  // waiting for its place, and not counted in the places until its posting says where it is.
+  expect(stored(store)).toEqual(["(none)", "Remote", "Riyadh, Saudi Arabia"]);
+  expect(health).toMatchObject({ state: "working", onBoard: 5, board: 5, inPlaces: 2, openJobs: 2, setAside: 0 });
 });
 
 test("a user who allows any place sees every job on the board", async () => {
-  const { health } = await lookAt([], readerArgs);
-  expect(health).toMatchObject({ state: "working", onBoard: 5, openJobs: 5, setAside: 0 });
+  const { health, store } = await lookAt([], readerArgs);
+  expect(stored(store)).toHaveLength(5);
+  expect(health).toMatchObject({ state: "working", onBoard: 5, inPlaces: null, openJobs: 5, setAside: 0 });
 });
 
 test("with the CLI's default filter on, the row said three jobs for a board of five: the failure this fixes", async () => {

@@ -194,13 +194,13 @@ const AT = "2026-12-02T08:00:00.000Z";
 test("the row of a company with no careers page has the source line that says LinkedIn is all there is, in every state it is read", () => {
   const none = { refresh: null, tasks: [] };
   const key = (c: Followed) => readNotes(c).map((n) => n.key);
-  for (const health of [{ state: "unchecked" }, { state: "working", openJobs: 2, onBoard: 5, setAside: 3, checkedAt: AT }, { state: "empty", checkedAt: AT }] as const) {
+  for (const health of [{ state: "unchecked" }, { state: "working", openJobs: 2, onBoard: 5, board: 5, inPlaces: null, setAside: 3, checkedAt: AT }, { state: "empty", checkedAt: AT }] as const) {
     expect(sourceLine(asRow(null, health, true))).toBe("companies.source.linkedin");
   }
   expect(key(asRow(null, { state: "unchecked" }, true))).toEqual([]);
-  expect(key(asRow(null, { state: "working", openJobs: 2, onBoard: 5, setAside: 3, checkedAt: AT }, true))).toEqual(["companies.read.counts"]);
+  expect(key(asRow(null, { state: "working", openJobs: 2, onBoard: 5, board: 5, inPlaces: null, setAside: 3, checkedAt: AT }, true))).toEqual(["companies.read.counts"]);
   expect(key(asRow(null, { state: "empty", checkedAt: AT }, true))).toEqual(["companies.read.empty.linkedin"]);
-  expect(rowState(asRow(null, { state: "working", openJobs: 2, onBoard: 5, setAside: 3, checkedAt: AT }, true), none)).toEqual({ kind: "ok", checkedAt: AT });
+  expect(rowState(asRow(null, { state: "working", openJobs: 2, onBoard: 5, board: 5, inPlaces: null, setAside: 3, checkedAt: AT }, true), none)).toEqual({ kind: "ok", checkedAt: AT });
   // A company with a careers page, with LinkedIn off, is read from its page only.
   expect(sourceLine(asRow("https://barq.example/careers", { state: "unchecked" }, false))).toBe("companies.source.careers");
 });

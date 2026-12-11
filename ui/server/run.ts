@@ -55,23 +55,27 @@ export function discoverCompany(start: DiscoverStart, browser: BrowserSettings, 
 // `company:<name>`, read the way discovery found. These replace the ats-search
 // portal's own pass over the follow list.
 //
-// How a followed company's board is read by ats-search: all of it. The CLI's own place filter (its default keeps only
-// Saudi Arabia, remote and unplaced jobs) is turned off with `--location any`, because the app's place filter judges
-// every stored job by the user's places and shows a job set aside for its place with that reason. Left on, a job in
-// another country vanished before it was counted: it was not in the Companies row's numbers, nor in the set-aside list,
-// and a user who allows any place never saw it.
+// How a followed company's board is read by ats-search. The CLI's own place filter (its default keeps only Saudi
+// Arabia, remote and unplaced jobs) is turned off with `--location any`: one rule decides where a job is, the app's
+// (filters.ts placeVerdict), and a second one in the CLI dropped a job before the app could count it.
 //
-// With places (text.ts placeTerms), a board that can be asked for them (Workday) is: it lists only their jobs, which are
-// in place by that fact, and the others are never read, so a change of places reaches that company at its next look.
-// With none (the user allows every place) every board is read whole.
+// With places (text.ts placeTerms), a board that can be asked for them is: asked for the places themselves (Workday),
+// it lists only their jobs, and a job of it that states no place is in place by that fact; asked for their country
+// (Oracle, SuccessFactors, Eightfold), it may list a few elsewhere. A board that cannot be asked is read whole. Either
+// way the check stores only the jobs the app's rule puts in the places (refresh.ts storePostings): a global board's
+// thousands of jobs abroad are never stored, listed or scored. The company keeps two true numbers per read: the jobs on
+// the board (the count the board states when it was asked, else what was read) and the jobs in the places, so a board
+// with jobs, none in the places, reads as that and not as a board that lists none. A job never stored is read again at
+// every look, so a change of places brings it in at the company's next look. With no places (the user allows every
+// place) every board is read whole and every job stored.
 export const readerArgs = (boardUrl: string, places: readonly string[] = []): string[] => [
   "--company", boardUrl, "-q", "", "--location", "any", "--with-description", ...places.flatMap((p) => ["--place", p]),
 ];
 
 // A board is read whole, with no date window: "new" is decided by when a job was first seen, and the count of what
-// the board lists stays a true count. Every posting is stored; the title gate sets the ones it does not keep aside,
-// with its reason, where the person can look at them. The jobs the gate keeps get their own page read, for their text,
-// place and date. LinkedIn is searched for every followed company beside its careers page when the person allows it
+// the board lists stays a true count. Every posting in the user's places is stored; the title gate sets the ones it
+// does not keep aside, with its reason, where the person can look at them. The jobs the gate keeps get their own page
+// read, for their text, place and date. LinkedIn is searched for every followed company beside its careers page when the person allows it
 // (source_choice.ts), in the person's places, its requests waiting their turn in LinkedIn's queue (linkedin.ts
 // linkedinQueue) after its careers read has ended, if need be.
 //

@@ -1,7 +1,9 @@
 // How well each followed company is being read, from what the store already records: how discovery last found it
 // (company_sources) and the company's refresh runs (source_runs). Read-only.
 import { companyMatcher, type Company } from "./companies.ts";
-import { getCareersPage, getCompanySource, heldBack, heldJobs, matchingJobs, sourceRuns, type CompanySource, type Hold, type SourceRun, type Store } from "./db/index.ts";
+import {
+  boardSize, getCareersPage, getCompanySource, heldBack, heldJobs, matchingJobs, sourceRuns, type CompanySource, type Hold, type SourceRun, type Store,
+} from "./db/index.ts";
 import { blockOf, blockOfTrail, sourceName, type Block } from "./discover/company.ts";
 import { nameDoubt } from "./discover/discover.ts";
 import { formKey, isInterest, type Program } from "./discover/doors.ts";
@@ -16,13 +18,17 @@ import { chooseSource, type CareersState, type SourceChoice } from "./source_cho
 // search of followed companies, is off is `needs_look` with the reason `linkedin_off`. Times are ISO strings: when that read started. `error` is what the last read said when it
 // failed, so the page can show it.
 //
-// A read is counted three ways. `onBoard` is every posting it read, and is what health is judged on: boards are read
-// whole, with no date window, so a zero means the page listed nothing, which on the first read or the tenth is a page
-// the app cannot use. `openJobs` is the ones that pass the user's hard filters and the title gate: what the user would
-// see. `setAside` is the rest, which are stored and listed in the Inbox's set-aside list with their reason.
+// A read is counted these ways. `onBoard` is every posting it read. `board` is how many jobs the board lists in all
+// (db boardSize's own figure: the read's count for a board read whole, the count a board asked for the places states),
+// null when that is not known. Health is judged on the larger of the two: boards are read with no date window, so a zero
+// means the page listed nothing, which on the first read or the tenth is a page the app cannot use, while a board with
+// jobs, none in the user's places, is a page that works. `inPlaces` is how many of the postings read are in the user's
+// places (db RunCounts); null when the user chose none, or the read is from before it was counted, and then it is every
+// posting read. `openJobs` is the ones of those that pass the user's hard filters and the title gate: what the user
+// would see. `setAside` is the rest, listed in the Inbox's set-aside list with their reason.
 export type CompanyHealth =
   | { state: "unchecked" }
-  | { state: "working"; openJobs: number; onBoard: number; setAside: number; checkedAt: string }
+  | { state: "working"; openJobs: number; onBoard: number; board: number | null; inPlaces: number | null; setAside: number; checkedAt: string }
   | { state: "empty"; checkedAt: string }
   // The site has no job list, only a form or a mailbox to register interest: no problem, a task for the person (`interest`).
   | { state: "interest" }
@@ -66,13 +72,15 @@ export function healthOf(source: CompanySource | null, runs: readonly SourceRun[
   // on the first read as much as on the tenth.
   // The page itself says it lists no jobs (a "no posted jobs yet" line): an empty list, which is not a page the app
   // cannot use.
-  if (last.fetched === 0 && last.how?.empty) return { state: "empty", checkedAt: last.startedAt };
-  if (last.fetched === 0) {
+  if (boardSize(last) === 0 && last.how?.empty) return { state: "empty", checkedAt: last.startedAt };
+  if (boardSize(last) === 0) {
     const said = last.how?.linkedin?.error;
     return { state: "needs_look", reason: "found_none", checkedAt: last.startedAt, error: said ? shown(said) : null };
   }
-  const openJobs = Math.min(last.fetched, matching ? matching(last.startedAt) : last.fetched);
-  return { state: "working", openJobs, onBoard: last.fetched, setAside: last.fetched - openJobs, checkedAt: last.startedAt };
+  const inPlaces = last.inPlaces ?? null;
+  const stored = inPlaces ?? last.fetched;
+  const openJobs = Math.min(stored, matching ? matching(last.startedAt) : stored);
+  return { state: "working", openJobs, onBoard: last.fetched, board: last.board ?? null, inPlaces, setAside: stored - openJobs, checkedAt: last.startedAt };
 }
 
 // A company with no careers page has no discovery to speak of: whatever the store holds under its name is from an
