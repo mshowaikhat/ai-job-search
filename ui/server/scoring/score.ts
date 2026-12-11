@@ -114,13 +114,15 @@ export interface Usage {
 }
 
 // One tool-free AI call (runtimes.ts): the system prompt, the message (a JSON object), and the answer's JSON Schema.
-// Scoring sends the rubric and a batch; translation and suggested rules send their own.
+// Scoring sends the rubric and a batch; translation and suggested rules send their own. `jobs` says which job each key
+// of a scoring batch is; the AI never sees it, an agent's own answers are matched to their jobs by it (scripts/app.ts).
 export interface BatchCall {
   system: string;
   input: string;
   schema: object;
   model: string;
   effort: string | null;
+  jobs?: readonly { key: string; id: string }[];
 }
 // `answer` is the structured output when the runtime gives one, else the answer's text. A call that fails throws Stop.
 export type BatchRunner = (call: BatchCall) => Promise<{ answer: unknown; usage: Usage }>;
@@ -455,7 +457,7 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
     const started = performance.now();
     let usage: Usage | null = null;
     try {
-      const reply = await opts.runner({ system, input, schema: ANSWER_SCHEMA, model, effort });
+      const reply = await opts.runner({ system, input, schema: ANSWER_SCHEMA, model, effort, jobs: sent.map(({ key, job }) => ({ key, id: job.id })) });
       usage = reply.usage;
       const items = parseBatch(reply.answer, sent.map((s) => s.key), opts.lang);
       const shared: RankResult[] = [];

@@ -11,7 +11,7 @@ import {
   claudeBatchArgs, cliEnv, opencodeBatchArgs, opencodeBatchConfig, OPENCODE_AGENT, parseClaudeBatch, parseOpencode, postingGuard, scoringProblem,
 } from "../server/scoring/runtimes.ts";
 import {
-  ANSWER_SCHEMA, autoScoring, bandOf, fitOf, MAX_TRIES, overall, PER_CHECK, scoreJobs, Stop, WEIGHTS, type BatchRunner, type Gate, type JobState, type Lang,
+  ANSWER_SCHEMA, autoScoring, bandOf, fitOf, MAX_TRIES, overall, PER_CHECK, scoreJobs, Stop, WEIGHTS, type BatchCall, type BatchRunner, type Gate, type JobState, type Lang,
   type ScoreOptions,
 } from "../server/scoring/score.ts";
 import { rankedEntries, shareWithRank } from "../server/scoring/shared.ts";
@@ -362,16 +362,16 @@ test("each reason is stored in English and Arabic, whatever language the job was
   expect(phrase).toEqual({ type: "object", additionalProperties: false, required: ["en", "ar"], properties: { en: { type: "string" }, ar: { type: "string" } } });
 });
 
-test("the runner gets the rubric as its system prompt, the chosen model and effort, and the answer schema", async () => {
-  const { store } = setup(1);
-  const calls: { system: string; model: string; effort: string | null; schema: object }[] = [];
+test("the runner gets the rubric as its system prompt, the chosen model and effort, the answer schema, and each key's job", async () => {
+  const { store, ids } = setup(1);
+  const calls: Omit<BatchCall, "input">[] = [];
   const runner: BatchRunner = async ({ input, ...call }) => {
     calls.push(call);
     const b = JSON.parse(input) as Batch;
     return { answer: JSON.stringify({ results: b.jobs.map((j) => scored(j.key, "en")) }), usage: { model: null, costUsd: null, tokensIn: null, tokensOut: null } };
   };
   await scoreJobs(store, { choice: { runtime: "opencode", model: "opencode/m", effort: null }, runner, gate: fakeGate, lang: "en", rubric: "THE RUBRIC" });
-  expect(calls).toEqual([{ system: "THE RUBRIC", model: "opencode/m", effort: null, schema: ANSWER_SCHEMA }]);
+  expect(calls).toEqual([{ system: "THE RUBRIC", model: "opencode/m", effort: null, schema: ANSWER_SCHEMA, jobs: [{ key: "1", id: ids[0]! }] }]);
   expect(scoreRuns(store)[0]).toMatchObject({ runtime: "opencode", model: "opencode/m", outcome: "ok", scored: 1 });
 });
 

@@ -18,13 +18,14 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
 import { parseCli, urlArg } from "./args.ts";
 import { pypdfStatus } from "./setup_checks.ts";
 import { createApi, liveDeps, type ApiDeps, type FollowChoices, type FollowedCompany, type RefreshRun, type SettingsSaved, type Status, type Task, type Unfollowed } from "../server/api.ts";
 import type { SettingsView } from "../server/settings.ts";
 import { companyMatcher, loadCompanies, type Company } from "../server/companies.ts";
 import {
-  canScore, getCareersPage, getCompanySource, getJob, inboxGroups, open, scoringQueue, sourceRuns, type InboxEntry, type JobInput, type SetAside, type Store,
+  getCareersPage, getCompanySource, getJob, getScore, getStatus, inboxGroups, open, scoringQueue, sourceRuns, type InboxEntry, type JobInput, type SetAside, type Store,
 } from "../server/db/index.ts";
 import { certainKey } from "../server/dedup.ts";
 import { sourceName } from "../server/discover/company.ts";
@@ -394,10 +395,15 @@ an agent. A result that fails the check is not saved, and the answer says why.`,
       const items = parseBatch(answer, keys, lang);
       const refused: { key: string; why: string }[] = [];
       const ids: string[] = [];
+      // Only a job in the scoring queue takes an agent's score: never one that has a score, or one the person acted on.
+      const queued = new Set(scoringQueue(store).map((j) => j.id));
       for (const key of new Set(keys)) {
         const item = items.get(key)!;
+        const status = getStatus(store, key);
         if (!getJob(store, key)) refused.push({ key, why: "no such job" });
-        else if (!canScore(store, key)) refused.push({ key, why: "not waiting for a score: set aside, merged into another job, or removed" });
+        else if (getScore(store, key)) refused.push({ key, why: "already scored: a score is never replaced this way" });
+        else if (status !== null && status !== "new") refused.push({ key, why: `the person acted on it (${status}): it is theirs, not the queue's` });
+        else if (!queued.has(key)) refused.push({ key, why: "not waiting for a score: set aside, merged into another job, waiting for its place or text, or its tries failed" });
         else if (item.status === "invalid") refused.push({ key, why: item.error });
         else ids.push(key);
       }
@@ -535,26 +541,18 @@ function gated(jobs: readonly NonNullable<ReturnType<typeof getJob>>[]) {
 }
 
 // The agent's results go through the app's own scoring run (score.ts scoreJobs), its answer taking the place of the AI
-// call: the batch's jobs are the ones scoreJobs says it is scoring, and each gets the agent's result under the key the
-// batch gives it. So every rule of a score holds as it does for the app's scorer: the checks, the overall score from
-// the dimensions, the hold on student-only postings, the gate's verdict, the record of the run and /rank's copy.
+// call: each job the batch sends gets the agent's result for that job, under the key the batch gives it (BatchCall
+// jobs). So every rule of a score holds as it does for the app's scorer: the checks, the overall score from the
+// dimensions, the hold on student-only postings, the gate's verdict, the record of the run and /rank's copy.
 async function saveAgentScores(store: Store, ids: string[], results: readonly Record<string, unknown>[], prefs: Preferences, lang: Lang) {
   const byId = new Map(results.filter((r) => typeof r.key === "string").map((r) => [r.key as string, r]));
-  let batch: string[] = [];
-  const runner: BatchRunner = async () => {
-    const keys = batch;
-    batch = [];
-    return {
-      answer: { results: keys.flatMap((id, i) => (byId.has(id) ? [{ ...byId.get(id)!, key: String(i + 1) }] : [])) },
-      usage: { model: null, costUsd: null, tokensIn: null, tokensOut: null },
-    };
-  };
+  const runner: BatchRunner = async ({ jobs = [] }) => ({
+    answer: { results: jobs.flatMap(({ key, id }) => (byId.has(id) ? [{ ...byId.get(id)!, key }] : [])) },
+    usage: { model: null, costUsd: null, tokensIn: null, tokensOut: null },
+  });
   return scoreJobs(store, {
     choice: { runtime: prefs.scoring?.runtime ?? "claude", model: AGENT_MODEL, effort: null },
     runner, gate: postingGuard, lang, rubric: buildRubric(store.repo).text, ids, student: studentOf(prefs),
-    onJob: (id, state) => {
-      if (state === "scoring") batch.push(id);
-    },
     shared: { ranked: () => rankedEntries(store.repo), write: (r) => shareWithRank(store.repo, r) },
   });
 }
@@ -649,8 +647,9 @@ export async function main(argv: string[], deps: ApiDeps = { ...liveDeps, taskSt
     console.log(verb.usage);
     return 0;
   }
-  const at = rest.indexOf("--root");
-  const root = at >= 0 ? rest[at + 1] : undefined;
+  // Read as each verb's own parser reads it, so `--root <dir>` and `--root=<dir>` name the same folder.
+  const given = parseArgs({ args: rest, options: ROOT, strict: false, allowPositionals: true }).values.root;
+  const root = typeof given === "string" ? given : undefined;
   if (root !== undefined && !existsSync(root)) {
     console.error(`--root ${root}: no such folder`);
     return 2;
