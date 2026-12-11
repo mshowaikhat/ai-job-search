@@ -47,11 +47,11 @@
   { "name": "Qiddiya", "aliases": ["Qiddiya Investment Company", "القدية"], "careers_url": "https://apply.workable.com/qiddiya-investment-company-1/" },
   { "name": "Diriyah Company", "aliases": ["Diriyah", "الدرعية"], "careers_url": "https://www.diriyahcompany.sa/en/careers" },
   { "name": "Sadara", "aliases": ["Sadara Chemical Company", "صدارة"], "careers_url": "https://careers.sadara.com/?company=SadaraProd" },
-  { "name": "Aramco", "aliases": ["Saudi Aramco"], "careers_url": "https://careers.aramco.com/search/?q=" },
+  { "name": "Aramco", "aliases": ["Saudi Aramco"], "careers_url": "https://careers.aramco.com/search/?q=", "sector": "dtv" },
   { "name": "Technip Energies", "careers_url": "https://hcxg.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/jobs" },
   { "name": "Air Products Qudra", "careers_url": "https://airproducts.wd5.myworkdayjobs.com/en-US/AP0001?locationCountry=50423b5190ad49bb89e94cd58dfaad69" },
-  { "name": "Honeywell", "careers_url": "https://ibqbjb.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/jobs" },
-  { "name": "Yokogawa", "careers_url": "https://wd3.myworkdaysite.com/recruiting/yokogawa/yokogawa-career-site" },
-  { "name": "ERM", "careers_url": "https://erm.wd3.myworkdayjobs.com/ERM_Careers" },
-  { "name": "WSP", "careers_url": "https://emit.fa.ca3.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_2001/jobs" }
+  { "name": "Honeywell", "careers_url": "https://ibqbjb.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/jobs", "sector": "dtv" },
+  { "name": "Yokogawa", "careers_url": "https://wd3.myworkdaysite.com/recruiting/yokogawa/yokogawa-career-site", "sector": "dtv" },
+  { "name": "ERM", "careers_url": "https://erm.wd3.myworkdayjobs.com/ERM_Careers", "sector": "environmental" },
+  { "name": "WSP", "careers_url": "https://emit.fa.ca3.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_2001/jobs", "sector": "environmental" }
 ]

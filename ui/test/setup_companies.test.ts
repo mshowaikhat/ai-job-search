@@ -4,11 +4,13 @@ import { describe, expect, test } from "bun:test";
 import { closeForPerson, openForPerson } from "../server/discover/captcha.ts";
 import { captchaOf, discover, type Discovery, type TrailStep } from "../server/discover/discover.ts";
 import type { Proc, Runner } from "../server/fetch/ladder.ts";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadCompanies } from "../server/companies.ts";
+import { loadCompanies, parseCompanies, type Company } from "../server/companies.ts";
 import { isVendorMarketing } from "../server/discover/ats.ts";
 import { nameKey } from "../server/text.ts";
-import { answerOf, compactTrail, findCompany, known } from "../scripts/setup_companies.ts";
+import { answerOf, CHECKED, compactTrail, findCompany, known, NAME_ONLY, readPage, sectorLines, setupSectors } from "../scripts/setup_companies.ts";
 import { parseAnswers } from "../scripts/setup_apply.ts";
 import { CAPTCHA, fakeWeb, html } from "./fake_web.ts";
 
@@ -139,5 +141,108 @@ describe("the known-company list", () => {
     }
     expect(companies.filter((c) => c.sector === "banking").length).toBeGreaterThanOrEqual(10);
     expect(companies.filter((c) => c.sector === "telecom").length).toBeGreaterThanOrEqual(3);
+  });
+});
+
+const UI = join(import.meta.dir, "..");
+const shipped = (() => {
+  const seed = loadCompanies(join(UI, "scripts", "suggest_seed.json"), "seed");
+  return seed.ok ? seed.companies : [];
+})();
+const row = (name: string, aliases: string[] = [], sectorSlug?: string): Company =>
+  ({ name, aliases, careersUrl: `https://careers.${nameKey(name).replace(/\W/g, "")}.example/`, robotsOverride: null, ...(sectorSlug && { sectorSlug }) });
+
+describe("a name that differs from a known one only by company, co, group, corporation or holding", () => {
+  const seed = [row("Gulf Power Company"), row("Noor Holding", ["نور القابضة"]), row("Delta Group"), row("Delta Company"), row("Acme"), row("Acme Group")];
+  const lists = [{ label: "known careers page", companies: seed }];
+
+  test("is the one seed company of that name, in English and in Arabic", () => {
+    for (const typed of ["Gulf Power", "Gulf Power Co.", "gulf power corporation", "Gulf Power Group Holding"]) {
+      expect(known(typed, lists), typed).toMatchObject({ name: "Gulf Power Company", how: "known careers page" });
+    }
+    for (const typed of ["Noor", "شركة نور", "مجموعة نور القابضة"]) expect(known(typed, lists), typed).toMatchObject({ name: "Noor Holding" });
+  });
+
+  test("is not guessed when two companies share the rest, nor when another word differs, and an exact name still wins", () => {
+    expect(known("Delta", lists)).toBeNull();
+    expect(known("Gulf Power Solutions", lists)).toBeNull();
+    expect(known("Power Company", lists)).toBeNull();
+    expect(known("Acme Group", lists)).toMatchObject({ name: "Acme Group" });
+  });
+
+  test("keeps the name the person typed beside the known one", async () => {
+    const out = answerOf(["Gulf Power"], [await findCompany("Gulf Power", lists, async () => { throw new Error("no search for a known company"); })]);
+    expect(out.follow).toEqual([expect.objectContaining({ name: "Gulf Power Company", named: "Gulf Power" })]);
+  });
+});
+
+describe("sectors come from the data", () => {
+  test("a sector a seed company names is one setup takes, with its companies, and needs no code change", () => {
+    const parsed = parseCompanies([{ name: "Rock Co", careers_url: "https://rock.example/jobs", sector: "mining" }], "seed");
+    const seed = parsed.ok ? parsed.companies : [];
+    expect(setupSectors(seed)).toContain("mining");
+    expect(sectorLines("mining", seed)).toEqual(["Known mining companies: Rock Co"]);
+    expect(sectorLines("quarrying", seed)).toBeNull();
+  });
+
+  test("every sector setup takes lists a company, and no name-only company is one the seed already knows", () => {
+    for (const sector of setupSectors(shipped)) expect(sectorLines(sector, shipped)!.join(" "), sector).toMatch(/Known .+ companies: |by name/);
+    const lists = [{ label: "known careers page", companies: shipped }];
+    for (const name of Object.values(NAME_ONLY).flat()) expect(known(name, lists), name).toBeNull();
+  });
+
+  test("the command line lists a sector's known companies, and names the sectors when given one it does not take", () => {
+    const run = (...args: string[]) => spawnSync(process.execPath, [join("scripts", "setup_companies.ts"), ...args], { cwd: UI, encoding: "utf8", windowsHide: true });
+    const dtv = run("--sector", "dtv");
+    expect(dtv.status).toBe(0);
+    expect(dtv.stdout).toMatch(/^Known dtv companies: \S/m);
+    const bad = run("--sector", "no_such_sector");
+    expect(bad.status).toBe(1);
+    expect(bad.stderr).toContain("environmental");
+  });
+});
+
+describe("what the robots.txt says reaches the person in words", () => {
+  for (const [robots, words] of [["disallowed", "Pages closed to apps"], ["unconfirmed", "could not be read"]] as const) {
+    test(robots, () => {
+      const r = { name: "Acme", careersUrl: "https://careers.acme.sa/jobs", how: "found by searching", found: { ...ok("https://careers.acme.sa/jobs"), robots } };
+      expect(answerOf(["Acme"], [r]).follow[0]!.robots).toContain(words);
+    });
+  }
+
+  test("a page with no robots answer carries none", () => {
+    const r = { name: "Acme", careersUrl: "https://careers.acme.sa/jobs", how: "found by searching", found: ok("https://careers.acme.sa/jobs") };
+    expect(answerOf(["Acme"], [r]).follow[0]).not.toHaveProperty("robots");
+  });
+});
+
+describe("a page the /setup agent found on the company's own site", () => {
+  test("is read from that page with no window, and is a follow that says where it came from", async () => {
+    const starts: string[] = [];
+    const r = await readPage("Acme", "https://acme.sa/careers", [], async (url) => (starts.push(url), ok("https://careers.acme.sa/jobs")), CHECKED);
+    expect(starts).toEqual(["https://acme.sa/careers"]);
+    expect(answerOf(["Acme"], [r]).follow).toEqual([expect.objectContaining({ careersUrl: "https://careers.acme.sa/jobs", how: CHECKED })]);
+  });
+
+  test("a page argument that is not an address is refused before anything is read", () => {
+    const r = spawnSync(process.execPath, [join("scripts", "setup_companies.ts"), "--json", "--url", "not-an-address", "Acme"], { cwd: UI, encoding: "utf8", windowsHide: true });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("--url needs");
+  });
+});
+
+describe("/setup's companies question", () => {
+  const SETUP = readFileSync(join(UI, "..", ".claude", "commands", "setup.md"), "utf8").replace(/\r\n/g, "\n");
+  const companies = SETUP.slice(SETUP.indexOf("### 17. Companies"), SETUP.indexOf("### 18."));
+
+  test("has the agent check each page found by searching on the official site, and correct it with --url", () => {
+    expect(companies).toContain("Check every page found by searching, yourself");
+    expect(companies).toContain("./ui/scripts/bunrun.cmd scripts/setup_companies.ts --json --url \"<page>\" \"<name>\"");
+    expect(companies).toContain("never move one into `follow` yourself");
+  });
+
+  test("passes the robots words on, and leaves the sector list to the script", () => {
+    expect(companies).toContain("`robots`");
+    expect(companies).not.toContain("fintech, banking, telecom");
   });
 });
