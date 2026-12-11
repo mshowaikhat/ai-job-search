@@ -119,6 +119,16 @@ CREATE TABLE IF NOT EXISTS filter_results (
   PRIMARY KEY (job_id, name)
 );
 
+-- Jobs a check saw outside the user's places and did not keep (refresh.ts storePostings, db/index.ts dropOutOfPlace),
+-- by the job's id: no text, only when it was last seen and the places it was judged against (placesKey). A job page is
+-- not opened again for a job seen outside these places (discover/company.ts). A row under other places does not apply;
+-- one not seen for SEEN_OUTSIDE_DAYS goes.
+CREATE TABLE IF NOT EXISTS seen_outside (
+  job_id TEXT PRIMARY KEY,
+  places TEXT NOT NULL,
+  seen_at TEXT NOT NULL
+);
+
 -- A row exists only while the job is pre-application.
 CREATE TABLE IF NOT EXISTS job_status (
   job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,

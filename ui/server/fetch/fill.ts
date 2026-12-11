@@ -27,7 +27,8 @@ export const FILL_CONCURRENCY = 4;
 
 export type FillOptions = {
   worth(title: string, door?: JobInput["door"]): boolean;
-  // Whether the job is already stored with its text, or with its page's answer that it is gone or blocked.
+  // Whether the job is already stored with its text, or with its page's answer that it is gone or blocked, or is
+  // outside the person's places.
   known(posting: JobInput): boolean;
   // The job's own page. A page that is gone or blocked is stored as that answer on the job (JobInput `missing`): a gone
   // one leaves the lists, a blocked one says so. A failed read leaves the job as the list gave it. An AbortError ends

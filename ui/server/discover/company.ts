@@ -9,7 +9,7 @@ import { fillPostings, placed, type NoPosting, type PostingFill } from "../fetch
 import type { ListRead } from "../fetch/list.ts";
 import { unconfirmedError, type Outcome, type RobotsOverride, type Rung } from "../fetch/ladder.ts";
 import type { ReadHow } from "../fetch/read.ts";
-import type { Lane, Source, SourceResult, Window } from "../refresh.ts";
+import { seenOut, type Lane, type Source, type SourceResult, type Window } from "../refresh.ts";
 import { matchUrl, type SourceMethod } from "./ats.ts";
 import { doorOf, isInterest, type Program } from "./doors.ts";
 import { nameDoubt, nextStep, sameMethod, type DiscoverStart, type Discovery, type TrailStep } from "./discover.ts";
@@ -30,6 +30,9 @@ export type CompanyDeps = {
   // Looks for a list's own filter for those places (fetch/place_filter.ts) and reads the filtered list with it; null
   // when the list offers none that holds.
   findPlaceFilter?(url: string, robotsOverride: RobotsOverride | null, start: Rung | null): Promise<{ url: string; place: string; list: ListRead } | null>;
+  // The person's places, as the place rule judges a job against them (filters.ts placeVerdict). Left out or empty, every
+  // place is in.
+  allowed?: readonly string[];
   // The first filter on a list's postings: whether a title is worth opening the job's own page for (the title gate).
   // Left out, no job page is opened.
   worth?(title: string, door?: JobInput["door"]): boolean;
@@ -211,7 +214,7 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
         }
         const result = joinLists(lists, results);
         if (result.kind !== "ok") return result;
-        const filled = await fill(result, found);
+        const filled = await fill(result, found, asked !== null);
         // A job the filter returned is in the place it asked for, when its own page did not say where.
         return asked === null || filled.kind !== "ok" ? filled : { ...filled, postings: filled.postings.map((p) => (p.location ? p : { ...p, location: asked })) };
       }
@@ -256,21 +259,23 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
 
   // A list gives a title, a link and sometimes a place. For the postings worth a look, the job's own page gives the
   // text, the place and the date, so the filters and the score judge the job on what it says; every other job has the
-  // place its address or title names (fill.ts). A job already stored with its text is not opened again.
+  // place its address or title names (fill.ts). A job already stored with its text is not opened again, and neither is
+  // one whose page an earlier check read and found outside the person's places (refresh.ts seenOut). A row that names
+  // a place outside them is still opened that once: its page may say the job is remote.
   // Its pages start at `rung`, the one the list needed: a site whose list needs the browser serves its job pages the
   // same way, and a plain request first would only come back empty.
-  async function fill(result: Extract<SourceResult, { kind: "ok" }>, rung: Rung | null): Promise<SourceResult> {
-    const { worth, readPosting } = deps;
+  async function fill(result: Extract<SourceResult, { kind: "ok" }>, rung: Rung | null, inPlaces = false): Promise<SourceResult> {
+    const { worth, readPosting, allowed = [] } = deps;
     if (result.postings.length === 0) return result;
     if (!worth || !readPosting) return { ...result, postings: result.postings.map(placed) };
     // A page that answered gone or blocked last time answers the same: it is not opened on every look.
-    const stored = (p: JobInput) => {
+    const known = (p: JobInput) => {
       const id = p.vendorKey ?? certainKey(p);
       const answer = textAnswer(store, id);
-      return !!getJob(store, id)?.description || answer === "gone" || answer === "blocked";
+      return !!getJob(store, id)?.description || answer === "gone" || answer === "blocked" || seenOut(store, placed(p), allowed, inPlaces);
     };
     const { postings, report } = await fillPostings(result.postings, {
-      worth, known: stored, read: (url) => readPosting(url, company.robotsOverride, rung),
+      worth, known, read: (url) => readPosting(url, company.robotsOverride, rung),
     });
     return { ...result, postings, ...(result.how && { how: { ...result.how, filled: report } }) };
   }
