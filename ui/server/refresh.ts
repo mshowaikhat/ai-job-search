@@ -3,14 +3,14 @@
 // rather than failing silently.
 import {
   addLikelyPairs, answeredPairs, boardSize, companyAliases, dedupJobs, differentPairs, dropOutOfPlace, evaluateJobs, finishRun, getFilterResult, getJob,
-  inboxJobs, jobId, lastSearched, markSearched, mergeCopies, sourceRuns, startRun, syncVerdicts, upsertJob, type JobInput, type RunCounts,
+  inboxJobs, jobId, lastSearched, markSearched, mergeCopies, rememberOutside, seenOutside, sourceRuns, startRun, syncVerdicts, upsertJob, type JobInput, type RunCounts,
   type SourceRun, type Store,
 } from "./db/index.ts";
 import { likelyDuplicates } from "./dedup.ts";
 import { busyError, slowError } from "./discover/failure.ts";
 import { BROWSERS_AT_ONCE, type ReadTime } from "./fetch/ladder.ts";
 import type { ReadHow } from "./fetch/read.ts";
-import { placeVerdict } from "./filters.ts";
+import { placeVerdict, type PlaceVerdict } from "./filters.ts";
 import type { Preferences } from "./prefs.ts";
 
 // A read's time against its cap (Source.capMs). It runs while the read works and stands still while the read only waits
@@ -186,6 +186,16 @@ type Outcome =
 // at the end of the check; the outcome is that second read's.
 export type RunReport = { source: string; window: Window; needsAttention: boolean; rediscovered: boolean; retried?: true } & Outcome;
 
+// Where a posting stands against the places (filters.ts placeVerdict). One whose own place says nothing, from a source
+// that does not list only jobs of the places, is out when a check saw it outside these same places and did not keep it
+// (db seenOutside): its page is then not opened again (discover/company.ts), and it is not stored.
+export function placeOf(store: Store, posting: JobInput, allowed: readonly string[], inPlaces: boolean): PlaceVerdict {
+  const verdict = placeVerdict({ ...posting, location: posting.location ?? null }, allowed);
+  if (verdict !== "unknown" || inPlaces) return verdict;
+  const id = jobId(posting);
+  return !getJob(store, id) && seenOutside(store, id, allowed) ? "out" : verdict;
+}
+
 // Stores a source's postings, judges the new ones and the ones whose place moved, merges the copies no one needs to be
 // asked about, and queues the pairs that stay uncertain. `fetched` counts what the source read, before it left out
 // postings the gate sets aside.
@@ -205,13 +215,17 @@ function storePostings(
   const seen = new Set<string>();
   const added: string[] = [];
   const moved: string[] = [];
+  const outside: string[] = [];
   const counts = { fetched, new: 0, merged: 0, hidden: 0, inPlaces: allowed.length ? 0 : null };
   for (const posting of postings) {
-    const verdict = placeVerdict({ ...posting, location: posting.location ?? null }, allowed);
+    const verdict = placeOf(store, posting, allowed, inPlaces);
     const kept = verdict !== "out";
     // A job outside the places is stored only when it is stored already: its place is refreshed, and it is kept if the
-    // user acted on it.
-    if (!kept && !getJob(store, jobId(posting))) continue;
+    // user acted on it. One not stored is remembered, so its page is not opened again (discover/company.ts).
+    if (!kept && !getJob(store, jobId(posting))) {
+      outside.push(jobId(posting));
+      continue;
+    }
     const { id, created, moved: placeMoved } = upsertJob(store, { ...posting, spansPlaces: !inPlaces });
     if (placeMoved) moved.push(id);
     if (!kept) continue;
@@ -221,7 +235,8 @@ function storePostings(
     else counts.merged++;
   }
   evaluateJobs(store, prefs, [...added, ...moved]);
-  dropOutOfPlace(store);
+  rememberOutside(store, outside, allowed);
+  dropOutOfPlace(store, allowed);
   counts.new = added.length;
   counts.hidden = added.filter((id) => getFilterResult(store, id).failed.length > 0).length;
   const silent = mergeCopies(store);

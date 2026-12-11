@@ -1589,9 +1589,11 @@ function placesBackup(db: Database): void {
   for (const old of [name, ...copies.filter((c) => c !== name)].slice(PLACES_BACKUPS_KEPT)) rmSync(join(folder, old), { force: true });
 }
 
-export function dropOutOfPlace({ db }: Store): number {
-  const going = db.query<{ n: number }, []>(`SELECT count(*) AS n FROM (${OUT_OF_PLACE})`).get()!.n;
-  if (going === 0) return 0;
+// The jobs that go are remembered as seen outside `allowed`, the places they were judged against (rememberOutside).
+export function dropOutOfPlace(store: Store, allowed: readonly string[]): number {
+  const { db } = store;
+  const going = db.query<{ id: string }, []>(OUT_OF_PLACE).all().map((j) => j.id);
+  if (going.length === 0) return 0;
   // No copy, no drop: the jobs stay until a later check can keep one.
   try {
     placesBackup(db);
@@ -1599,7 +1601,30 @@ export function dropOutOfPlace({ db }: Store): number {
     console.error(`jobs outside your places kept: no copy of the jobs file could be written (${err instanceof Error ? err.message : String(err)})`);
     return 0;
   }
-  return db.query(`DELETE FROM jobs WHERE id IN (${OUT_OF_PLACE})`).run().changes;
+  const gone = db.query(`DELETE FROM jobs WHERE id IN (${OUT_OF_PLACE})`).run().changes;
+  rememberOutside(store, going, allowed);
+  return gone;
+}
+
+// A row of seen_outside not seen again for this long goes.
+export const SEEN_OUTSIDE_DAYS = 30;
+
+// The places a job is judged against, as a key: other places, or a change to the code that reads them, is another key.
+const placesKey = (allowed: readonly string[]) =>
+  createHash("sha256").update(JSON.stringify({ v: DERIVED_VERSION, code: DERIVED_CODE, allowed: [...allowed].sort() })).digest("hex");
+
+// Remembers jobs a check saw outside `allowed` and did not keep, and forgets the ones not seen for SEEN_OUTSIDE_DAYS.
+export function rememberOutside({ db }: Store, ids: readonly string[], allowed: readonly string[]): void {
+  const key = placesKey(allowed);
+  const at = new Date();
+  const put = db.query("INSERT INTO seen_outside (job_id, places, seen_at) VALUES (?, ?, ?) ON CONFLICT (job_id) DO UPDATE SET places = excluded.places, seen_at = excluded.seen_at");
+  for (const id of ids) put.run(id, key, at.toISOString());
+  db.query("DELETE FROM seen_outside WHERE seen_at < ?").run(new Date(at.getTime() - SEEN_OUTSIDE_DAYS * 86_400_000).toISOString());
+}
+
+// Whether a check saw the job outside these same places.
+export function seenOutside({ db }: Store, id: string, allowed: readonly string[]): boolean {
+  return db.query("SELECT 1 FROM seen_outside WHERE job_id = ? AND places = ?").get(id, placesKey(allowed)) !== null;
 }
 
 

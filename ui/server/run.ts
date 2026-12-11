@@ -150,6 +150,7 @@ export function refreshSources(
         });
       },
       places: prefs.linkedin.locations,
+      allowed: prefs.locations.allowed,
       worth: (title, door) => kept(gate(title, door)),
       // A job page is not opened once the read is out of time: the fill ends there (fill.ts).
       readPosting: async (url, robotsOverride, start) => {
