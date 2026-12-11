@@ -51,9 +51,9 @@ Tag `saudi-v1.4.0`.
   (`queue`, `scores`). `.claude/rules/job-search-app.md` tells agents to use these and never edit the jobs file by
   hand. A company's menu has "Read on LinkedIn only".
 - **The Windows installer finishes when the browser download fails.** The browser is installed last and a failure
-  there is reported as "Not done:" with the command to run later. The installer sets the window to UTF-8 so Arabic prints, finds the
-  tools it just installed without a new window, and stops with the command to use when it is started from a place
-  that cannot install.
+  there is reported as "Not done:" with the command to run later. The installer sets the window to UTF-8 so Arabic
+  prints, finds the tools it just installed without a new window, and stops with the command to use when it is
+  started from a place that cannot install.
 - **Python is found where it is.** The app looks for `python3`, `python` and `py -3` and says which one it uses, so
   a computer where `python` opens the Microsoft Store no longer fails without a reason. The two privacy hooks are
   started through Bun.
