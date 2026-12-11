@@ -17,7 +17,7 @@ Failure example: answering in Arabic "افتح Preferences" for a user whose pag
    - `bun run app queue` lists the jobs waiting for a score with the rubric the app scores by; `bun run app scores <file>` saves the scores you made by it
    - `bun run app doctor` says what works on this computer and the fix for what does not
    Each prints one JSON answer, and `bun run app <verb> --help` says what it takes. For what the command does not cover, run `/setup --section <name>` or point the user to the app's Preferences, Settings or Companies screen.
-   Failure example: the user says "also look in Jeddah" and you edit `profile/preferences.json`, or "stop reading SLB on its site" and you change `profile/followed_companies.json`. Right: `bun run app places add Jeddah`, `bun run app linkedin-only SLB`.
+   Failure example: the user says "also look in Jeddah" and you edit `profile/preferences.json`, or "stop reading Example Co on its site" and you change `profile/followed_companies.json`. Right: `bun run app places add Jeddah`, `bun run app linkedin-only "Example Co"`.
 
 3. The user's real profile is the copy under `profile/`: `profile/CLAUDE.md`, `profile/.claude/skills/job-application-assistant/01-candidate-profile.md` and so on for every path in `ui/scripts/profile_overlay.json`. The files at those paths outside `profile/` are placeholder templates. Claude Code swaps the copy in by a hook when you read or edit one of those paths. A runtime without that hook, such as OpenCode, must read and edit the copy under `profile/` itself whenever it exists.
    Failure example: in OpenCode, reading `CLAUDE.md` and addressing the user as `[YOUR_NAME]`, or writing their details into the tracked `CLAUDE.md`. Right: read `profile/CLAUDE.md`.
