@@ -78,7 +78,7 @@ const SETTLE_MS = 4_000;
 // running past it. Longer than BROWSER_TIMEOUT_MS, though a command in flight never counts as idle.
 const IDLE_TIMEOUT = "2m";
 const ROBOTS_SCRIPT = join(import.meta.dir, "..", "..", "..", "tools", "robots_check.py");
-const PYTHON = process.platform === "win32" ? "python" : "python3";
+import { PYTHON } from "../python.ts";
 const TERMINAL: ReadonlySet<Outcome["kind"]> = new Set(["ok", "captcha", "robots_disallowed", "robots_unconfirmed"]);
 
 const READ_PAGE_JS =

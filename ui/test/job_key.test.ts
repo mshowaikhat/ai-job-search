@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { makeKey } from "../server/db/job_key.ts";
+import { PYTHON } from "../server/python.ts";
 
 const CASES: [string | null, string, string][] = [
   ["Acme Corp", "SOC Analyst (L2)", ""],
@@ -28,7 +29,7 @@ test("makeKey matches tools/job_key.py", () => {
     "cases = json.loads(sys.stdin.buffer.read().decode('utf-8'))",
     "print(json.dumps([make_key(c, t, u) for c, t, u in cases]))",
   ].join("\n");
-  const run = Bun.spawnSync(["python", "-I", "-c", code], { windowsHide: true, stdin: Buffer.from(JSON.stringify(CASES)) });
+  const run = Bun.spawnSync([PYTHON, "-I", "-c", code], { windowsHide: true, stdin: Buffer.from(JSON.stringify(CASES)) });
   expect(run.stderr.toString()).toBe("");
   expect(CASES.map(([c, t, u]) => makeKey(c, t, u))).toEqual(JSON.parse(run.stdout.toString()));
 }, 30000);

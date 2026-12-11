@@ -11,6 +11,7 @@ import { checkRobots, renderAll, robotsOnce, unconfirmedError, type Outcome, typ
 import { readList } from "../server/fetch/list.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
 import { refreshSource } from "../server/refresh.ts";
+import { PYTHON } from "../server/python.ts";
 import { fakeWeb, html, listRead, SHELL } from "./fake_web.ts";
 
 const NO_FILTERS = (parsePreferences({}) as { ok: true; prefs: Preferences }).prefs;
@@ -78,7 +79,7 @@ test("nothing is remembered: the next read asks again and opens the site when th
   const runner: Runner = {
     ...web.runner,
     exec: async (cmd) => {
-      if (cmd[0] === "python" || cmd[0] === "python3") return ++asked === 1 ? { code: 3, stdout: "UNCONFIRMED (timed out)", stderr: "" } : { code: 0, stdout: "ALLOWED", stderr: "" };
+      if (cmd[0] === PYTHON) return ++asked === 1 ? { code: 3, stdout: "UNCONFIRMED (timed out)", stderr: "" } : { code: 0, stdout: "ALLOWED", stderr: "" };
       return web.runner.exec(cmd, 1000);
     },
   };
@@ -96,7 +97,7 @@ test("one read asks once, however many rungs would", async () => {
   const web = fakeWeb({ [LIST]: { plain: SHELL, browser: JOBS } });
   const runner: Runner = {
     ...web.runner,
-    exec: async (cmd) => (cmd[0] === "python" ? (asked++, { code: 3, stdout: "UNCONFIRMED (HTTP 500)", stderr: "" }) : web.runner.exec(cmd, 1000)),
+    exec: async (cmd) => (cmd[0] === PYTHON ? (asked++, { code: 3, stdout: "UNCONFIRMED (HTTP 500)", stderr: "" }) : web.runner.exec(cmd, 1000)),
   };
   await readList(LIST, { runner, maxRung: "visible", profileDir: "C:/p" });
   expect(asked).toBe(1);
@@ -119,7 +120,7 @@ test("rendering a page for the careers finder says why it did not", async () => 
 test("the careers finder's page read says unconfirmed, apart from disallowed, and the next finder asks again", async () => {
   const web = fakeWeb({ [LIST]: { plain: SHELL, unconfirmed: true } });
   let asked = 0;
-  const runner: Runner = { ...web.runner, exec: async (cmd, ms) => (cmd[0] === "python" ? (asked++, web.runner.exec(cmd, ms)) : web.runner.exec(cmd, ms)) };
+  const runner: Runner = { ...web.runner, exec: async (cmd, ms) => (cmd[0] === PYTHON ? (asked++, web.runner.exec(cmd, ms)) : web.runner.exec(cmd, ms)) };
   expect(await liveWeb(runner).page(LIST, false)).toMatchObject({ status: "robots unconfirmed" });
   expect(await liveWeb(runner).page(LIST, false)).toMatchObject({ status: "robots unconfirmed" });
   expect(asked).toBe(2);

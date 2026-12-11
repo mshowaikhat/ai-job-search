@@ -35,6 +35,7 @@ import type { Proc, Runner } from "../server/fetch/ladder.ts";
 import type { Source } from "../server/refresh.ts";
 import { COMPANY_CAP_MS, planRefresh, type CheckIo } from "../server/run.ts";
 import { tallyOf } from "../server/scoring/score.ts";
+import { PYTHON } from "../server/python.ts";
 import { fakeDeps, fixtureWorkspace } from "./fixture_workspace.ts";
 
 type Kind = "reader" | "headless" | "failing" | "slow";
@@ -123,7 +124,7 @@ function web(companies: readonly Fake[], sleep: (s: number) => Promise<void>, co
   const current = new Map<string, string>();
   return {
     async exec(cmd) {
-      if (cmd[0]?.startsWith("python")) return { code: 0, stdout: "ALLOWED", stderr: "" };
+      if (cmd[0] === PYTHON) return { code: 0, stdout: "ALLOWED", stderr: "" };
       const session = cmd[cmd.indexOf("--session") + 1]!;
       if (cmd.includes("open")) {
         const url = cmd.at(-1)!;

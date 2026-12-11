@@ -81,7 +81,7 @@ export async function enrichTexts(
 }
 
 const REPO_ROOT = join(import.meta.dir, "..", "..");
-const PYTHON = process.platform === "win32" ? "python" : "python3";
+import { PYTHON } from "./python.ts";
 const ATS_ID = /^[a-z]+:[^:]+:[^:]+$/;
 
 // The integrity gate's cleaned text, or null when the input holds no posting text. Throws when the gate cannot run. The

@@ -287,7 +287,7 @@ function run(cmd: string[], cwd: string, input?: string, env?: Record<string, st
   return { ok: r.status === 0, out: out || (r.error ? r.error.message : `exit ${r.status}`) };
 }
 
-const PYTHON = process.platform === "win32" ? "python" : "python3";
+import { PYTHON } from "../server/python.ts";
 const powershell = (script: string, args: string[]) =>
   ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(import.meta.dir, script), ...args];
 

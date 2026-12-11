@@ -937,7 +937,7 @@ Then check what `/apply` needs and setup cannot install:
 ./ui/scripts/bunrun.cmd scripts/setup_checks.ts latex
 ```
 
-It prints whether LaTeX is here (`lualatex` makes the CV, `xelatex` the cover letter) and, when something is missing, what to install (TinyTeX or Basic MiKTeX, with the address). Pass that on in the closing message below. PDF text extraction needs no check: `install.ps1` installs `pypdf`, and `/apply` falls back to `pdftotext` when it is not there.
+It prints whether LaTeX is here (`lualatex` makes the CV, `xelatex` the cover letter) and, when something is missing, what to install (TinyTeX or Basic MiKTeX, with the address). It also prints whether the Python the app runs has `pypdf`, which `/apply` reads a CV's text with, and the exact command that adds it when it is missing. Pass on what is missing in the closing message below.
 
 Then tell the user, in their language. Lead with the app and what to do next, keep it this short, and use the app's own names for its screens and buttons (see "How to ask"):
 

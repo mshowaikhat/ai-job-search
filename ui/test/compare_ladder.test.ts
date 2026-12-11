@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { collectSite, diffSite, disagrees, formatComparison, type RungLinks } from "../scripts/compare_ladder.ts";
 import type { Page } from "../server/fetch/detect.ts";
 import type { Outcome, Proc, Rung, Runner } from "../server/fetch/ladder.ts";
+import { PYTHON } from "../server/python.ts";
 
 const SITE = { name: "Example", url: "https://careers.example.sa/jobs" };
 const filler = `<p>${"We are hiring across Riyadh and Jeddah. ".repeat(10)}</p>`;
@@ -17,7 +18,7 @@ function fakeRunner(pages: Partial<Record<Rung, Page>>, robots = 0) {
   const ok = (data: object): Proc => ({ code: 0, stdout: JSON.stringify({ success: true, data, error: null }), stderr: "" });
   const runner: Runner = {
     async exec(cmd) {
-      if (cmd[0]!.startsWith("python")) return { code: robots, stdout: robots ? "DISALLOWED" : "ALLOWED", stderr: "" };
+      if (cmd[0] === PYTHON) return { code: robots, stdout: robots ? "DISALLOWED" : "ALLOWED", stderr: "" };
       if (cmd.includes("open")) {
         opens.push(cmd);
         mode = cmd.includes("--headed") ? "visible" : "headless";
