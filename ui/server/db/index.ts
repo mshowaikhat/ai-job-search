@@ -1,8 +1,8 @@
 // The Saudi edition's local store. All SQL lives in this module and schema.sql.
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { writeDrafted, type TrackerFields } from "../../scripts/tracker_write.ts";
 import type { WorkMode } from "../choices.ts";
 import {
@@ -1553,17 +1553,30 @@ export function matchingJobs({ db }: Store, source: string, since: string): numb
 // A job the user saved, removed, brought back, tracked, wrote a note on or answered a duplicate question about stays,
 // set aside for its place; the rest go, as if never stored, and a later check that finds them in the places stores
 // them again as new. Returns how many went.
+// The copy kept before the first time this takes jobs out of a store on disk: the store as it was, beside it under
+// backup/, so a place rule that read a place wrong costs nothing that cannot be had back. Made once.
+export const BEFORE_PLACES_BACKUP = "jobs.before-places.db";
+
+const OUT_OF_PLACE = `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id
+       WHERE s.status = 'new'
+         AND EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.name = 'location' AND f.outcome = 'failed')
+         AND NOT EXISTS (SELECT 1 FROM status_history h WHERE h.job_id = j.id AND h.from_status IS NOT NULL)
+         AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.job_id = j.id)
+         AND NOT EXISTS (SELECT 1 FROM duplicate_pairs p WHERE p.answer IS NOT NULL AND j.id IN (p.job_a, p.job_b))
+         AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.kind = 'user' AND j.id IN (m.job_id, m.into_id))`;
+
 export function dropOutOfPlace({ db }: Store): number {
-  return db.query(
-    `DELETE FROM jobs WHERE id IN (
-       SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id
-       WHERE s.status = 'new'
-         AND EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.name = 'location' AND f.outcome = 'failed')
-         AND NOT EXISTS (SELECT 1 FROM status_history h WHERE h.job_id = j.id AND h.from_status IS NOT NULL)
-         AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.job_id = j.id)
-         AND NOT EXISTS (SELECT 1 FROM duplicate_pairs p WHERE p.answer IS NOT NULL AND j.id IN (p.job_a, p.job_b))
-         AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.kind = 'user' AND j.id IN (m.job_id, m.into_id)))`,
-  ).run().changes;
+  const going = db.query<{ n: number }, []>(`SELECT count(*) AS n FROM (${OUT_OF_PLACE})`).get()!.n;
+  if (going === 0) return 0;
+  if (db.filename && db.filename !== ":memory:") {
+    const folder = join(dirname(db.filename), "backup");
+    const copy = join(folder, BEFORE_PLACES_BACKUP);
+    if (!existsSync(copy)) {
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(copy, db.serialize());
+    }
+  }
+  return db.query(`DELETE FROM jobs WHERE id IN (${OUT_OF_PLACE})`).run().changes;
 }
 
 
