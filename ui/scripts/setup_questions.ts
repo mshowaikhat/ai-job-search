@@ -1,31 +1,33 @@
-// The questions /setup asks, in the order it asks them, and the preference fields each answers. setup.md has one
+// The questions /setup answers, in the order it settles them, the preference fields each answers, and how each is
+// settled: "asked" is put to the user, "first message" is read from the user's first message and confirmed in the
+// welcome, "default" is not asked but shown in one summary of defaults the user may change. setup.md has one
 // "### <n>. <title> (`<id>`)" heading per question, setup_apply.ts reads answers keyed by these ids, and a test fails
 // when the app's preference parser reads a field that no question here answers.
 export const QUESTIONS = [
-  { id: "language", fields: [] },
-  { id: "beginner", fields: ["beginner"] },
-  { id: "profile", fields: [] },
-  { id: "cvLocation", fields: [] },
-  { id: "careerGoals", fields: [] },
-  { id: "roles", fields: ["roles"] },
-  { id: "experience", fields: ["experience"] },
-  { id: "student", fields: ["student"] },
-  { id: "graduatePrograms", fields: ["graduatePrograms"] },
-  { id: "tamheer", fields: ["tamheer"] },
-  { id: "places", fields: ["locations.allowed"] },
-  { id: "workModes", fields: ["workModes"] },
-  { id: "employmentTypes", fields: ["employmentTypes"] },
-  { id: "pay", fields: ["salaryMin.amount", "salaryMin.currency", "salaryMin.period"] },
-  { id: "leaveOut", fields: ["excludeTitleTerms"] },
-  { id: "linkedin", fields: ["linkedin.enabled", "linkedin.followedCompanies", "linkedin.locations"] },
-  { id: "companies", fields: [] },
-  { id: "scoring", fields: ["scoring.runtime", "scoring.model", "scoring.effort"] },
-  { id: "scheduledScoring", fields: ["scoring.auto", "scoring.perCheck"] },
-  { id: "schedule", fields: ["schedule.enabled", "schedule.cadence", "schedule.time", "schedule.notify"] },
-  { id: "browser", fields: ["browser.maxRung"] },
-  { id: "browseExtension", fields: ["browser.browseExtension"] },
-  { id: "shortcut", fields: [] },
-] as const satisfies readonly { id: string; fields: readonly string[] }[];
+  { id: "language", how: "first message", fields: [] },
+  { id: "beginner", how: "asked", fields: ["beginner"] },
+  { id: "profile", how: "asked", fields: [] },
+  { id: "cvLocation", how: "asked", fields: [] },
+  { id: "careerGoals", how: "asked", fields: [] },
+  { id: "roles", how: "asked", fields: ["roles"] },
+  { id: "experience", how: "asked", fields: ["experience"] },
+  { id: "student", how: "asked", fields: ["student"] },
+  { id: "graduatePrograms", how: "asked", fields: ["graduatePrograms"] },
+  { id: "tamheer", how: "asked", fields: ["tamheer"] },
+  { id: "places", how: "asked", fields: ["locations.allowed"] },
+  { id: "workModes", how: "asked", fields: ["workModes"] },
+  { id: "employmentTypes", how: "asked", fields: ["employmentTypes"] },
+  { id: "pay", how: "asked", fields: ["salaryMin.amount", "salaryMin.currency", "salaryMin.period"] },
+  { id: "leaveOut", how: "asked", fields: ["excludeTitleTerms"] },
+  { id: "linkedin", how: "asked", fields: ["linkedin.enabled", "linkedin.followedCompanies", "linkedin.locations"] },
+  { id: "companies", how: "asked", fields: [] },
+  { id: "scoring", how: "asked", fields: ["scoring.runtime", "scoring.model", "scoring.effort"] },
+  { id: "scheduledScoring", how: "default", fields: ["scoring.auto", "scoring.perCheck"] },
+  { id: "schedule", how: "default", fields: ["schedule.enabled", "schedule.cadence", "schedule.time", "schedule.notify"] },
+  { id: "browser", how: "default", fields: ["browser.maxRung"] },
+  { id: "browseExtension", how: "default", fields: ["browser.browseExtension"] },
+  { id: "shortcut", how: "default", fields: [] },
+] as const satisfies readonly { id: string; how: "asked" | "first message" | "default"; fields: readonly string[] }[];
 
 export type QuestionId = (typeof QUESTIONS)[number]["id"];
 export const QUESTION_IDS: readonly QuestionId[] = QUESTIONS.map((q) => q.id);

@@ -146,14 +146,161 @@ test("setup says groups are the default and offers the other two ways in one lin
   const section = grouping();
   const offer = section.split("\n").filter((l) => l.startsWith("> "));
   expect(offer.length).toBe(2);
-  expect(offer[0]).toContain("six short groups");
+  expect(offer[0]).toContain("five short groups");
+  expect(offer[0]).toContain("defaults you can change");
   expect(offer[0]).toContain('"all at once"');
   expect(offer[0]).toContain('"one at a time"');
+  expect(offer[1]).toContain("خمس مجموعات");
   expect(offer[1]).toContain("دفعة واحدة");
   expect(offer[1]).toContain("سؤالًا سؤالًا");
   // The old default, a choice between two modes, is gone, and "one topic per message" names its exception.
   expect(section).not.toContain("How would you like to answer the next questions?");
   expect(SETUP).toContain("except in a group of related questions");
+});
+
+// One question's section, from its numbered heading to the next "### " heading.
+const questionSection = (id: string) => {
+  const start = SETUP.search(new RegExp(`^### \\d+\\. [^\\n]*\\(\`${id}\`\\)$`, "m"));
+  return SETUP.slice(start, SETUP.indexOf("\n### ", start + 1));
+};
+const ARABIC = /[؀-ۿ]{3}/;
+// The fenced blocks of a text, with their language; a fence may be indented under a list item.
+function fences(text: string): { lang: string; body: string }[] {
+  const blocks: { lang: string; body: string }[] = [];
+  let open: { lang: string; lines: string[] } | null = null;
+  for (const line of text.split("\n")) {
+    const fence = /^\s*```(\S*)[^`]*$/.exec(line);
+    if (!fence) open?.lines.push(line.trim());
+    else if (open) {
+      blocks.push({ lang: open.lang, body: open.lines.join("\n").trim() });
+      open = null;
+    } else open = { lang: fence[1]!, lines: [] };
+  }
+  return blocks;
+}
+
+test("the language is read from the first message and confirmed in the welcome, and never asked as a choice", () => {
+  expect(QUESTIONS.find((q) => q.id === "language")!.how).toBe("first message");
+  const q1 = questionSection("language");
+  // A confirmation in both languages, with no numbered choices to pick from.
+  expect(q1).toContain("Not a question");
+  expect(q1).not.toMatch(/^> \d\./m);
+  expect(q1).toMatch(/^> I'll talk with you in English/m);
+  expect(q1).toMatch(/^> سأتحدث معك بالعربية/m);
+  expect(SETUP).toContain("the one line that confirms that language");
+  // The other two language questions are gone: the CV language is a default, and the languages they work in come
+  // from the CV.
+  expect(SETUP).not.toContain("Which language should we use");
+  expect(SETUP).not.toMatch(/Should your CVs be in English/);
+  expect(SETUP).toContain("**CV language is not a question.**");
+  expect(SETUP).toContain('Save `"cvLanguage": "English"`');
+  expect(SETUP).toContain("**The languages they work in come from the CV.**");
+});
+
+test("setup asks nothing about how the user works, and /apply offers it once, at the first application, skippable", () => {
+  // Nothing the user is shown or asked (a quoted line or a list item) is about how they work.
+  const toUser = SETUP.split("\n").filter((l) => /^(> |- |\d+\. )/.test(l));
+  for (const asked of [/drain/i, /thrive/i, /make decisions/i, /in teams/i, /يستنزف/]) expect(toUser.filter((l) => asked.test(l))).toEqual([]);
+  expect(SETUP).not.toMatch(/Behavioral Profile \(optional\)|Offer the behavioral questions|Path C Section 6/);
+  expect(SETUP).toContain("**No questions about how they work.**");
+  const answers = answerBlocks[0] as { profile: { facts: { skipped: string[] } } };
+  expect(answers.profile.facts.skipped).toContain("behavioral");
+  const apply = readFileSync(join(UI, "..", ".claude", "commands", "apply.md"), "utf8").replace(/\r\n/g, "\n");
+  const offer = apply.slice(apply.indexOf("**First application: how you work (asked once).**"), apply.indexOf("Using the framework from"));
+  expect(offer.length).toBeGreaterThan(100);
+  expect(offer).toContain("documents/applications/");
+  expect(offer).toContain("[PROFILE_TYPE]");
+  expect(offer).toContain("Answer them, or say skip.");
+  expect(offer).toContain("What drains your energy at work?");
+  expect(offer).toContain("ما الذي يستنزف طاقتك في العمل؟");
+  expect(offer).toContain("**Nothing is inferred when skipped**");
+});
+
+test("questions 19 to 23 are defaults in one summary that names what it adds to the computer, and the defaults are valid answers", () => {
+  const defaults = QUESTIONS.filter((q) => q.how === "default").map((q) => q.id);
+  expect(defaults).toEqual(["scheduledScoring", "schedule", "browser", "browseExtension", "shortcut"]);
+  // Group 6 holds exactly these, and is not asked.
+  const group6 = grouping().split("\n").find((l) => l.startsWith("- **Group 6, "))!;
+  expect([...group6.matchAll(/`(\w+)`/g)].map((m) => m[1])).toEqual(defaults);
+  expect(grouping()).toContain("Group 6 is not asked");
+  const summary = SETUP.slice(SETUP.indexOf("### The defaults (questions 19 to 23)"), SETUP.indexOf("### 19."));
+  // The table gives one default per question; the first value in each row is a valid answer.
+  const rows = [...summary.matchAll(/^\| \d+\. `(\w+)` \| `([^`]+)`/gm)].map((m) => [m[1]!, JSON.parse(m[2]!)] as const);
+  expect(rows.map(([id]) => id)).toEqual(defaults);
+  const parsed = parseAnswers(Object.fromEntries(rows));
+  if (!parsed.ok) throw new Error(parsed.errors.join("\n"));
+  // Each default is the answer its question recommends.
+  for (const [id, value] of rows) {
+    const recommended = questionSection(id);
+    expect(recommended).toContain("Shown as a default in the summary above");
+    expect(recommended).toContain("*(recommended)*");
+    void value;
+  }
+  // One summary in each language, five numbered lines, "change any?", and the two that add something to the computer
+  // say so plainly.
+  const en = summary.split("\n").filter((l) => /^> \d\. /.test(l) && !ARABIC.test(l));
+  const ar = summary.split("\n").filter((l) => /^> \d\. /.test(l) && ARABIC.test(l));
+  expect(en).toHaveLength(5);
+  expect(ar).toHaveLength(5);
+  expect(summary).toContain("Change any?");
+  expect(en[1]).toContain("adds a scheduled task to Windows on this computer");
+  expect(en[4]).toContain("shortcut on your desktop");
+  expect(ar[1]).toContain("مهمة مجدولة");
+  expect(ar[4]).toContain("اختصارًا");
+  expect(en[0]).toContain("uses part of your AI plan");
+  // The closing read-back carries the summary, so it costs no extra turn.
+  expect(grouping()).toContain("the final values read back, then the defaults summary");
+});
+
+test("career goals offer example goals in English and Arabic, and the user's own words", () => {
+  const goals = questionSection("careerGoals");
+  const choices = goals.split("\n").filter((l) => /^> \d\. /.test(l));
+  const en = choices.filter((l) => !ARABIC.test(l));
+  const ar = choices.filter((l) => ARABIC.test(l));
+  // Four or five examples, then own words and skip.
+  expect(en.length).toBeGreaterThanOrEqual(6);
+  expect(en.length).toBeLessThanOrEqual(7);
+  expect(ar).toHaveLength(en.length);
+  expect(en.at(-2)).toContain("In my own words");
+  expect(ar.at(-2)).toContain("بكلماتي");
+  expect(goals).toContain("There is no recommended answer");
+});
+
+test("roles are about 3 to 8 with more kept on request, each a LinkedIn search in every place, and a title with no level is kept", () => {
+  const roles = questionSection("roles");
+  expect(roles).toContain("about 3 to 8 in all; keep more if the user wants them");
+  expect(roles).toContain("each title is one LinkedIn search in every place you pick");
+  expect(roles).toMatch(/كل مسمى بحثٌ مستقل في LinkedIn في كل مكان تختاره/);
+  const experience = questionSection("experience");
+  expect(experience).toContain("A title that names no level");
+  expect(experience).toContain("is kept whatever levels you pick");
+  expect(experience).toContain("المسمى الذي لا يذكر مستوى");
+});
+
+test("scoring covers the desktop-app-only user: what works, the install as a block, and the choice saved until sign-in", () => {
+  const scoring = questionSection("scoring");
+  expect(scoring).toContain("**Only the Claude desktop app, no `claude` command.**");
+  expect(scoring).toContain("Finding jobs works without it");
+  expect(scoring).toContain("Scoring does not work yet");
+  expect(scoring).toContain("switched on by itself once the sign-in passes");
+  const blocks = fences(scoring);
+  expect(blocks).toContainEqual({ lang: "powershell", body: "irm https://claude.ai/install.ps1 | iex" });
+  expect(blocks).toContainEqual({ lang: "powershell", body: "claude auth login" });
+  // setup_apply saves a signed-out choice as waiting and exits 0; it no longer refuses it.
+  expect(scoring).not.toMatch(/refuses to save/);
+  expect(scoring).toContain("saves a signed-out choice as waiting");
+  expect(scoring).toContain("exits 0");
+});
+
+test("every command setup tells the user to run themselves is a one-line powershell block", () => {
+  // Commands the user runs: the installer, the Claude Code install and sign-in, and the browse extension's.
+  for (const cmd of ["powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1", "irm https://claude.ai/install.ps1 | iex", "claude auth login", "irm https://opencode.ai/browse/install.ps1 | iex", "browse install", "browse pair"]) {
+    expect(fences(SETUP)).toContainEqual({ lang: "powershell", body: cmd });
+  }
+  for (const block of fences(SETUP).filter((b) => b.lang === "powershell")) expect(block.body.split("\n")).toHaveLength(1);
+  // None of them is left inline in a sentence.
+  expect(SETUP).not.toMatch(/in PowerShell: `irm /);
+  expect(SETUP).not.toMatch(/Run `browse install`/);
 });
 
 test("each question this setup added is held in English and in Arabic, and says what it saves", () => {
