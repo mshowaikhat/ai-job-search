@@ -1,6 +1,7 @@
 // One press of Find new jobs ends with every result ready, even when the app was stopped during the text step: at
 // startup, posting texts still waiting are read and then scored, as the check would have done, without another press.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import { mkdirSync, rmSync } from "node:fs";
 import { createApi, type Status } from "../server/api.ts";
 import { textQueue, open, scoringQueue } from "../server/db/index.ts";
 import type { Source } from "../server/refresh.ts";
@@ -91,6 +92,47 @@ test("startup does not resume beside a check that is running, and the check read
   await s.settled();
   expect(s.fetched).toHaveLength(3);
   expect(s.scored).toHaveLength(1);
+});
+
+test("a check pressed during the resume that fails before its scoring step leaves the resumed texts to be scored", async () => {
+  const { ws, cleanup } = fixtureWorkspace({ jobs: 3, scoring: CHOICE });
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  const scored: number[] = [];
+  const api = createApi(ws, {
+    ...fakeDeps(() => []),
+    plan: () => {
+      throw new Error("the followed companies file is broken");
+    },
+    texts: () => async () => (await held, { kind: "ok", text: TEXT, via: "page" }),
+    score: async (store) => {
+      scored.push(scoringQueue(store).length);
+      return { runtime: "claude", report: { outcome: "done", ...tallyOf({ scored: 0 }) } };
+    },
+  });
+  cleanups.push(cleanup, () => api.close());
+  const resumed = api.resume();
+  await api.routes.request("/refresh", { method: "POST" });
+  release();
+  await resumed;
+  for (let i = 0; i < 200 && scored.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+  expect(scored).toEqual([3]);
+});
+
+test("a resume that cannot open the jobs file says so and does not reject", async () => {
+  const { ws, cleanup } = fixtureWorkspace({ jobs: 1, scoring: CHOICE });
+  // A folder where the jobs file should be: opening it throws before the resume's own steps begin.
+  rmSync(ws.db, { force: true });
+  mkdirSync(ws.db);
+  const api = createApi(ws, fakeDeps(() => []));
+  cleanups.push(cleanup, () => api.close());
+  const said = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await api.resume();
+    expect(said.mock.calls.flat().join(" ")).toContain("posting texts left from before the app started");
+  } finally {
+    said.mockRestore();
+  }
 });
 
 test("a resume never runs twice at once, and a check pressed during it reads only what is left", async () => {

@@ -534,6 +534,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   };
 
   let runs = 0;
+  // The last check that reached its scoring step: a resume that a check overtook leaves the scoring to it (resumeTexts).
+  let scoredCheck = 0;
   let refresh: RefreshRun | null = null;
   const update = (next: RefreshRun) => {
     refresh = next;
@@ -736,6 +738,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const shared = await shareFound(ws.repo, scrapeEntries(db()));
     wrote("added" in shared ? `${shared.added} added` : shared.error);
     if ("error" in shared && !shared.error.startsWith("no ")) console.error(`seen_jobs.json: ${shared.error}`);
+    scoredCheck = refresh!.id;
     scoreAfterTexts(lang, autoScoring(prefs().scoring));
   }
 
@@ -754,19 +757,30 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
 
   // At startup, the posting texts a stopped app left waiting are read without another press, and scored after, as the
   // check that queued them would have done: in the app's language, for at most scoring.perCheck jobs. The texts are read
-  // whatever the scoring setting; scoring follows only with scoring after checks on. Only while nothing else runs. A check pressed meanwhile reads the rest and scores after.
+  // whatever the scoring setting; scoring follows only with scoring after checks on. Only while nothing else runs. A
+  // check pressed meanwhile reads the rest and scores after; one that ended before its scoring step (its plan or every
+  // source failed) leaves the scoring to this. It never rejects: it runs at startup with no one to answer.
   async function resumeTexts() {
-    const p = loadPreferences(ws.prefs);
-    if (!p.ok || stage !== "idle") return;
-    const auto = autoScoring(p.prefs.scoring);
-    if (textQueue(db()).length === 0) return;
-    const checks = runs;
-    cycle = { found: 0, read: 0, since: new Date().toISOString() };
-    setStage("reading");
-    const read = step("posting texts left from before the app started");
-    await fetchTexts(p.prefs).catch((err) => console.error(`posting texts: ${err instanceof Error ? err.message : String(err)}`));
-    read(texts ? `${texts.fetched} of ${texts.jobs} fetched` : undefined);
-    if (runs === checks) scoreAfterTexts(readMarker(markerPath(ws))?.language ?? "en", auto);
+    let checks: number | null = null;
+    try {
+      const p = loadPreferences(ws.prefs);
+      if (!p.ok || stage !== "idle") return;
+      const auto = autoScoring(p.prefs.scoring);
+      if (textQueue(db()).length === 0) return;
+      checks = runs;
+      cycle = { found: 0, read: 0, since: new Date().toISOString() };
+      setStage("reading");
+      const read = step("posting texts left from before the app started");
+      await fetchTexts(p.prefs).catch((err) => console.error(`posting texts: ${err instanceof Error ? err.message : String(err)}`));
+      read(texts ? `${texts.fetched} of ${texts.jobs} fetched` : undefined);
+      const lang = readMarker(markerPath(ws))?.language ?? "en";
+      if (runs === checks) scoreAfterTexts(lang, auto);
+      else if (refresh?.finished && scoredCheck <= checks && auto.on && scoringQueue(db()).length > 0) startScoring(lang, { limit: auto.perCheck });
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      console.error(`posting texts left from before the app started: ${error}`);
+      if (checks !== null && runs === checks && stage === "reading") finishCycle({ ok: false, error, scored: 0, problem: null });
+    }
   }
 
   // One text step at a time: a check's waits for the one going (resumed at startup), then takes the jobs still waiting.
