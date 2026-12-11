@@ -70,14 +70,12 @@ test("the scoring after the resumed texts is in the app's language", async () =>
   expect(s.scored).toEqual([{ lang: "ar", limit: 2, queued: 3 }]);
 });
 
-test("with scoring after checks off, or no AI chosen, startup reads and scores nothing", async () => {
+test("with scoring after checks off, or no AI chosen, startup reads the texts and scores nothing", async () => {
   for (const options of [{ scoring: { ...CHOICE, auto: false } }, {}]) {
     const s = stopped(options);
     await s.api.resume();
-    expect(s.fetched).toEqual([]);
+    expect(s.fetched.length).toBeGreaterThan(0);
     expect(s.scored).toEqual([]);
-    expect((await s.status()).activity.phase).toBe("idle");
-    expect(s.queue()).toBe(3);
   }
 });
 

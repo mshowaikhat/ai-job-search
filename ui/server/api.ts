@@ -753,13 +753,13 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   }
 
   // At startup, the posting texts a stopped app left waiting are read without another press, and scored after, as the
-  // check that queued them would have done: in the app's language, for at most scoring.perCheck jobs. Only with scoring
-  // after checks on, and only while nothing else runs. A check pressed meanwhile reads the rest and scores after.
+  // check that queued them would have done: in the app's language, for at most scoring.perCheck jobs. The texts are read
+  // whatever the scoring setting; scoring follows only with scoring after checks on. Only while nothing else runs. A check pressed meanwhile reads the rest and scores after.
   async function resumeTexts() {
     const p = loadPreferences(ws.prefs);
     if (!p.ok || stage !== "idle") return;
     const auto = autoScoring(p.prefs.scoring);
-    if (!auto.on || textQueue(db()).length === 0) return;
+    if (textQueue(db()).length === 0) return;
     const checks = runs;
     cycle = { found: 0, read: 0, since: new Date().toISOString() };
     setStage("reading");
