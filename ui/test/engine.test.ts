@@ -36,7 +36,7 @@ const once = (postings: JobInput[], name = "fixture"): Source => {
 const check = (store: Store, postings: JobInput[], p = OWNER, name?: string) => refreshSource(store, once(postings, name), p);
 const titles = (list: { title: string }[]) => list.map((j) => j.title).sort();
 
-test("the Inbox groups: relevant jobs in main, middling scores lower, the rest set aside with a reason, nothing deleted", async () => {
+test("the Inbox groups: relevant jobs in main, middling scores lower, the rest set aside with a reason, none outside the places kept", async () => {
   const store = open(":memory:");
   await check(store, [
     posting("Cloud Engineer"), posting("Java Developer"), posting("Sales Executive"), posting("Senior Cloud Engineer"),
@@ -55,23 +55,28 @@ test("the Inbox groups: relevant jobs in main, middling scores lower, the rest s
   expect(reasons).toEqual({
     "Sales Executive": { kind: "off_target", why: { code: "other_field", term: "sales" } },
     "Senior Cloud Engineer": { kind: "filter", filters: ["title_terms"] },
-    "Python Developer": { kind: "filter", filters: ["location"] },
     "DevOps Engineer": { kind: "low_score", score: 12 },
   });
+  // Jeddah is outside the places: the job was never stored.
+  expect(store.db.query("SELECT 1 FROM jobs WHERE title = 'Python Developer'").all()).toEqual([]);
   // The one-list Inbox the older screens read is main then lower; a set-aside job still opens.
   expect(inboxJobs(store).map((j) => j.title)).toEqual(["Cloud Engineer", "Java Developer", "Software Engineer"]);
   expect(inboxDetailOf(store, ids["Sales Executive"]!)).toMatchObject({ group: "set_aside", description: null });
 });
 
-test("a Settings change applies to the jobs already stored", async () => {
+test("a Settings change applies to the jobs already stored, and the next check brings the ones now in the places", async () => {
   const store = open(":memory:");
-  await check(store, [posting("Data Analyst"), posting("Cloud Engineer", { location: "Jeddah, Saudi Arabia" })]);
+  const jeddah = posting("Cloud Engineer", { location: "Jeddah, Saudi Arabia" });
+  await check(store, [posting("Data Analyst"), jeddah]);
   expect(inboxJobs(store)).toHaveLength(0);
   const wider = prefs({ ...OWNER, roles: [...OWNER.roles, "Data Analyst"], locations: { allowed: ["Riyadh", "Jeddah"] } });
   expect(syncVerdicts(store, wider)).toBe(true);
-  expect(titles(inboxJobs(store))).toEqual(["Cloud Engineer", "Data Analyst"]);
+  expect(titles(inboxJobs(store))).toEqual(["Data Analyst"]);
   // The same preferences again recompute nothing.
   expect(syncVerdicts(store, wider)).toBe(false);
+  // The Jeddah job was never stored: the next check that lists it stores it, as new.
+  await check(store, [jeddah], wider);
+  expect(titles(inboxJobs(store))).toEqual(["Cloud Engineer", "Data Analyst"]);
 });
 
 test("one remote job posted in several countries is one row of Set aside, and a Settings change folds its places again", async () => {
@@ -201,7 +206,8 @@ test("a company's open jobs are the ones the user would see, and its health is j
   };
   await refreshSource(store, board, OWNER);
   const runs = sourceRuns(store, source);
-  expect(healthOf(null, runs, (since) => matchingJobs(store, source, since))).toMatchObject({ state: "working", openJobs: 1, onBoard: 40, setAside: 39 });
+  // Of the 40 on the board, the two it gave are in the places; one is for the user, one set aside for its title.
+  expect(healthOf(null, runs, (since) => matchingJobs(store, source, since))).toMatchObject({ state: "working", openJobs: 1, onBoard: 40, board: 40, inPlaces: 2, setAside: 1 });
 });
 
 test("a page that lists no jobs needs a look on the first read as much as on the tenth, and says what it said", () => {

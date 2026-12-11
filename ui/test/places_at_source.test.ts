@@ -1,8 +1,9 @@
 // A followed company whose job system can be asked for the person's places (ats-search --place) is asked for them: the
 // app sends the person's places in every spelling it knows, with the country they live in; a board that was asked
-// stores only jobs of those places, each in place by that fact, and says so on the Companies row and in Preferences.
+// lists only jobs of those places, and one that states no place is in place by that fact. Whatever a board answers,
+// the app's own place rule decides what is stored, and the Companies row and Preferences say how it was read.
 import { expect, test } from "bun:test";
-import { open, placesAsked, setCompanySource, sourceRuns, type JobInput } from "../server/db/index.ts";
+import { getFilterResult, open, placesAsked, setCompanySource, sourceRuns, type JobInput, type Store } from "../server/db/index.ts";
 import type { Method } from "../server/discover/ats.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
 import { followedViews } from "../server/health.ts";
@@ -45,6 +46,16 @@ test("a board the CLI says it asked for the places is read in places; one read w
   expect(parseSearchOutput("ats-search", output(undefined))).not.toHaveProperty("inPlaces");
 });
 
+test("a board asked for the places or their country gives its whole size when it states one; one read whole gives none", () => {
+  const sized = (places: string, total?: number) =>
+    JSON.stringify({ meta: { companies: [{ company: "Acme", status: "ok", count: 0, places, ...(total !== undefined && { board_total: total }) }] }, results: [] });
+  expect(parseSearchOutput("ats-search", sized("country", 762))).toMatchObject({ kind: "ok", postings: [], board: 762 });
+  expect(parseSearchOutput("ats-search", sized("asked", 40))).toMatchObject({ kind: "ok", inPlaces: true, board: 40 });
+  // Asked, with no size stated: the board's size is not known.
+  expect(parseSearchOutput("ats-search", sized("country"))).toMatchObject({ kind: "ok", board: null });
+  expect(parseSearchOutput("ats-search", sized("whole"))).not.toHaveProperty("board");
+});
+
 function prefs(raw: object): Preferences {
   const parsed = parsePreferences(raw);
   if (!parsed.ok) throw new Error(parsed.errors.join("; "));
@@ -52,6 +63,7 @@ function prefs(raw: object): Preferences {
 }
 
 const BOARD = "https://northwind.wd5.myworkdayjobs.com/Careers";
+const getJobs = (store: Store) => store.db.query<{ id: string }, []>("SELECT id FROM jobs").all().map((j) => j.id);
 const READER: Method = { kind: "reader", vendor: "workday", board: "northwind.wd5.myworkdayjobs.com/northwind/Careers", url: BOARD };
 
 // One look at a Workday company whose reader answers `postings`, asked for the places (`inPlaces`) or read whole.
@@ -77,9 +89,10 @@ async function look(postings: { title: string; location: string }[], inPlaces: b
 test("a board asked for the places: its '2 Locations' job, now in its matched place, is for the person, and the read says how", async () => {
   // As the CLI gives them: a job the board lists as "2 Locations" carries the value it came back from.
   const { run, view, store } = await look([{ title: "Field Engineer", location: "Eastern Province" }, { title: "Analyst", location: "SA-DAMMAM-2ND INDUSTRIAL CITY" }], true);
-  expect(run).toMatchObject({ outcome: "ok", fetched: 2 });
+  expect(run).toMatchObject({ outcome: "ok", fetched: 2, inPlaces: 2 });
   expect(run.how).toMatchObject({ reader: "workday", places: "asked" });
-  expect(view.health).toMatchObject({ state: "working", onBoard: 2, setAside: 0 });
+  // The board stated no size of its own here, so the row gives the jobs in the places alone.
+  expect(view.health).toMatchObject({ state: "working", onBoard: 2, board: null, inPlaces: 2, setAside: 0 });
   expect(view.read).toMatchObject({ via: "reader", places: true });
   expect(placesAsked(store, ["company:Northwind", "company:Other"])).toBe(1);
 });
@@ -156,10 +169,12 @@ test("a careers page with no place filter that holds is read whole, and not sear
   expect(calls).toHaveLength(4);
 });
 
-test("the same board read whole:its '2 Locations' job fails the place filter, and nothing is read for the places", async () => {
+test("the same board read whole: its '2 Locations' job waits for its place, its Houston job is not stored, and none is in the places", async () => {
   const { run, view, store } = await look([{ title: "Field Engineer", location: "2 Locations" }, { title: "Driller", location: "US-Texas-Houston" }], false);
   expect(run.how).not.toHaveProperty("places");
-  expect(view.health).toMatchObject({ state: "working", onBoard: 2, setAside: 2 });
+  expect(store.db.query("SELECT title, location FROM jobs").all()).toEqual([{ title: "Field Engineer", location: "2 Locations" }]);
+  expect(getFilterResult(store, getJobs(store)[0]!)).toMatchObject({ failed: [], labels: expect.arrayContaining(["location_unknown"]) });
+  expect(view.health).toMatchObject({ state: "working", onBoard: 2, board: 2, inPlaces: 0, openJobs: 0, setAside: 0 });
   expect(view.read).toMatchObject({ places: false });
   expect(placesAsked(store, ["company:Northwind"])).toBe(0);
 });

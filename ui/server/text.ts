@@ -180,7 +180,15 @@ export function isRemote(job: { location: string | null; remote?: boolean | null
 // The country itself, for a posting that names no city ("Saudi Arabia", "KSA").
 // Not in CITIES: two postings would then read as one place for sharing a country.
 const SAUDI_ARABIA = ["saudi", "ksa", "السعودية", "saudi arabia", "kingdom of saudi arabia"];
-const namesCountry = (text: string) => SAUDI_ARABIA.some((name) => containsPhrase(text, name));
+// A job system's two-letter country code as the last part of a place ("Jubail Plant, sa"). Only the last part: in
+// "Adelaide, SA, AU" the SA is South Australia, as the ats-search readers read it.
+const SAUDI_CODE = /(?:^|[,،])\s*sa\s*$/i;
+const namesCountry = (text: string) => SAUDI_ARABIA.some((name) => containsPhrase(text, name)) || SAUDI_CODE.test(text);
+
+// Whether a place text says where the job is. No text does not, and neither does a count of places ("2 Locations",
+// "Multiple locations"), which a board writes for a job open in several: nobody can tell from it where they are.
+const PLACE_COUNT = /^(?:\d+|multiple|several|various|many)\s+(?:locations?|places|sites|offices)$|^(?:مواقع متعددة|عدة مواقع)$/i;
+export const statesPlace = (text: string | null | undefined): text is string => !!text?.trim() && !PLACE_COUNT.test(text.trim());
 
 // Every city and region in this module is Saudi.
 export function inSaudiArabia(text: string): boolean {
@@ -220,6 +228,16 @@ export function coveredBy(inner: string, outer: string): boolean {
   const cities = [...places(inner)].filter((p) => p !== "remote").flatMap(citiesOf);
   const around = new Set([...places(outer)].filter(isRegion).flatMap(citiesOf));
   return cities.length > 0 && around.size > 0 && cities.every((c) => around.has(c)) && ![...places(inner)].some(isRegion);
+}
+
+// True when `next` says less of where a job is than `old`: it names no city, and only the region or the country around
+// the place `old` names ("Saudi Arabia" after "Riyadh, Saudi Arabia"). A list that gives a job only the place its filter
+// asked for does not undo the city its own page gave.
+export function saysLess(next: string, old: string): boolean {
+  const said = [...places(next)].filter((p) => p !== "remote");
+  const had = [...places(old)].filter((p) => p !== "remote").flatMap(citiesOf);
+  if (said.some(isCity) || had.length === 0) return false;
+  return said.length === 0 ? namesCountry(next) : said.every((r) => citiesOf(r).some((c) => had.includes(c)));
 }
 
 // Two place texts that can be one posting's place: the same city, one side naming only a region that holds the

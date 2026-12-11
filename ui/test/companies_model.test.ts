@@ -11,7 +11,7 @@ import {
 } from "../src/companies/model.ts";
 
 const AT = "2026-12-02T08:00:00.000Z";
-const company = (name: string, health: Followed["health"] = { state: "working", openJobs: 3, onBoard: 9, setAside: 6, checkedAt: AT }): Followed => ({
+const company = (name: string, health: Followed["health"] = { state: "working", openJobs: 3, onBoard: 9, board: 9, inPlaces: null, setAside: 6, checkedAt: AT }): Followed => ({
   name, careersUrl: `https://jobs.example.com/${name}`, health, inbox: 0, source: { why: "listed", careers: true, linkedin: false, optedOut: false }, read: null, page: null,
   robotsAllowed: false, interest: [], linkedinUrl: null, linkedin: null, held: null,
 });
@@ -129,7 +129,7 @@ describe("a company's row", () => {
 
 describe("what a row says of its last read", () => {
   const read = (over: Partial<NonNullable<Followed["read"]>> = {}): Followed => ({
-    ...company("A", { state: "working", openJobs: 0, onBoard: 12, setAside: 12, checkedAt: AT }),
+    ...company("A", { state: "working", openJobs: 0, onBoard: 12, board: 12, inPlaces: null, setAside: 12, checkedAt: AT }),
     read: { via: "plain", why: "first", pages: 1, claimed: null, capped: null, robots: null, places: false, ...over },
   });
 

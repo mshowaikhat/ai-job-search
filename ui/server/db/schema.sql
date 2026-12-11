@@ -57,6 +57,10 @@ CREATE TABLE IF NOT EXISTS jobs (
   -- The last day to apply the source itself states (a board's end date field, a page's JSON-LD validThrough),
   -- YYYY-MM-DD; NULL when it states none.
   ends_on TEXT,
+  -- 1 when no source that read the job lists only jobs of the user's places (a board read whole or asked for the
+  -- country, a list read whole): a job of it that states no place may be anywhere, and waits for its place
+  -- (filters.ts location_unknown). 0 once a source asked for the places lists it.
+  spans_places INTEGER NOT NULL DEFAULT 0 CHECK (spans_places IN (0, 1)),
   CHECK (salary_min IS NULL OR salary_max IS NULL OR salary_min <= salary_max)
 );
 CREATE INDEX IF NOT EXISTS jobs_url_clean ON jobs(url_clean);
@@ -207,7 +211,14 @@ CREATE TABLE IF NOT EXISTS source_runs (
   merged INTEGER,
   hidden INTEGER,
   -- How the source was read and why: the rung that read a careers page and what led to it (fetch/read.ts ReadHow).
-  how TEXT CHECK (how IS NULL OR json_valid(how))
+  how TEXT CHECK (how IS NULL OR json_valid(how)),
+  -- Set when outcome is 'ok', and NULL in a run from before they were counted. board: how many jobs the board itself
+  -- lists (what was read, for a board read whole; the count the board states, for one asked for the places), NULL when
+  -- that is not known. in_places: of the jobs read, how many are in the user's places by the app's place rule
+  -- (filters.ts placeVerdict); a job that states no place counts only when the source lists only jobs of the places.
+  -- NULL when the user chose no places.
+  board INTEGER,
+  in_places INTEGER
 );
 CREATE INDEX IF NOT EXISTS source_runs_source ON source_runs(source, id);
 

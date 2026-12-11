@@ -2,13 +2,15 @@
 // No AI: hard filters and dedup are code, and a broken source is flagged
 // rather than failing silently.
 import {
-  addLikelyPairs, answeredPairs, companyAliases, dedupJobs, differentPairs, evaluateJobs, finishRun, getFilterResult, inboxJobs, lastSearched,
-  markSearched, mergeCopies, sourceRuns, startRun, syncVerdicts, upsertJob, type JobInput, type RunCounts, type SourceRun, type Store,
+  addLikelyPairs, answeredPairs, boardSize, companyAliases, dedupJobs, differentPairs, dropOutOfPlace, evaluateJobs, finishRun, getFilterResult, getJob,
+  inboxJobs, jobId, lastSearched, markSearched, mergeCopies, sourceRuns, startRun, syncVerdicts, upsertJob, type JobInput, type RunCounts,
+  type SourceRun, type Store,
 } from "./db/index.ts";
 import { likelyDuplicates } from "./dedup.ts";
 import { busyError, slowError } from "./discover/failure.ts";
 import { BROWSERS_AT_ONCE, type ReadTime } from "./fetch/ladder.ts";
 import type { ReadHow } from "./fetch/read.ts";
+import { placeVerdict } from "./filters.ts";
 import type { Preferences } from "./prefs.ts";
 
 // A read's time against its cap (Source.capMs). It runs while the read works and stands still while the read only waits
@@ -70,8 +72,10 @@ export interface Window {
 // out, it is the postings' count. `how` says how the source was read and why, for the run's record. `searched` keys the
 // LinkedIn searches that ended without an error, which are marked as run once their jobs are stored.
 export type SourceResult =
-  // `inPlaces`: the board itself was asked for the user's places, so every posting is in one of them (ats-search --place).
-  | { kind: "ok"; postings: JobInput[]; warnings?: string[]; read?: number; how?: ReadHow; searched?: string[]; inPlaces?: true }
+  // `inPlaces`: the board itself was asked for the user's places, so a posting that states no place is in one of them
+  // (ats-search --place). `board`: how many jobs the board lists in all, when it was asked for the places or their
+  // country: the count it states, or null when it states none. Left out for a board read whole: what was read is it.
+  | { kind: "ok"; postings: JobInput[]; warnings?: string[]; read?: number; how?: ReadHow; searched?: string[]; inPlaces?: true; board?: number | null }
   | { kind: "error"; message: string; how?: ReadHow };
 
 export interface Source {
@@ -158,7 +162,8 @@ export function searchHours(lastOk: Date | null, now: Date): number {
 const isOk = (run: SourceRun): run is Extract<SourceRun, { outcome: "ok" }> => run.outcome === "ok";
 
 // True when the last finished run errored, or found nothing where the
-// successful run before it found something. `runs` is oldest first.
+// successful run before it found something. `runs` is oldest first. A board with jobs, none of them in the user's
+// places, found something (boardSize).
 export function needsAttention(runs: readonly SourceRun[]): boolean {
   const finished = runs.filter((r) => r.outcome !== null);
   const last = finished.at(-1);
@@ -169,8 +174,8 @@ export function needsAttention(runs: readonly SourceRun[]): boolean {
   if (last.how?.empty) return false;
   const previous = finished.slice(0, -1).findLast(isOk);
   // A read where LinkedIn gave the jobs and the careers page none is a careers page that gave nothing.
-  if (isOk(last) && last.how?.linkedin && last.fetched === 0) return true;
-  return isOk(last) && last.fetched === 0 && previous !== undefined && previous.fetched > 0;
+  if (isOk(last) && last.how?.linkedin && boardSize(last) === 0) return true;
+  return isOk(last) && boardSize(last) === 0 && previous !== undefined && boardSize(previous) > 0;
 }
 
 // `likelyPairs` counts the pairs this run queued for the user; `silentMerges` the jobs it merged without asking.
@@ -181,21 +186,41 @@ type Outcome =
 // at the end of the check; the outcome is that second read's.
 export type RunReport = { source: string; window: Window; needsAttention: boolean; rediscovered: boolean; retried?: true } & Outcome;
 
-// Stores a source's postings, judges the new ones, merges the copies no one needs to be asked about, and queues the
-// pairs that stay uncertain. `fetched` counts what the source read, before it left out postings the gate sets aside.
-function storePostings(store: Store, postings: readonly JobInput[], fetched: number, prefs: Preferences): RunCounts & { likelyPairs: number; silentMerges: number } {
+// Stores a source's postings, judges the new ones and the ones whose place moved, merges the copies no one needs to be
+// asked about, and queues the pairs that stay uncertain. `fetched` counts what the source read, before it left out
+// postings the gate sets aside.
+//
+// With places chosen, the app's place rule (filters.ts placeVerdict) decides what is kept: a posting outside the places
+// is not stored, and a stored job now outside them goes unless the user acted on it (db dropOutOfPlace), so a global
+// board's jobs abroad never fill the store. A posting that states no place is kept: in place when `inPlaces` (the source
+// lists only jobs of the places), else waiting for its place (filters.ts location_unknown). `inPlaces` in the counts is
+// how many postings are in the places; with none chosen every posting is kept, as before.
+function storePostings(
+  store: Store, postings: readonly JobInput[], fetched: number, prefs: Preferences, inPlaces: boolean,
+): RunCounts & { likelyPairs: number; silentMerges: number } {
   // A Settings change since the last run applies to the stored jobs first.
   syncVerdicts(store, prefs);
+  const { allowed } = prefs.locations;
   const seen = new Set<string>();
   const added: string[] = [];
-  const counts = { fetched, new: 0, merged: 0, hidden: 0 };
+  const moved: string[] = [];
+  const counts = { fetched, new: 0, merged: 0, hidden: 0, inPlaces: allowed.length ? 0 : null };
   for (const posting of postings) {
-    const { id, created } = upsertJob(store, posting);
+    const verdict = placeVerdict({ ...posting, location: posting.location ?? null }, allowed);
+    const kept = verdict !== "out";
+    // A job outside the places is stored only when it is stored already: its place is refreshed, and it is kept if the
+    // user acted on it.
+    if (!kept && !getJob(store, jobId(posting))) continue;
+    const { id, created, moved: placeMoved } = upsertJob(store, { ...posting, spansPlaces: !inPlaces });
+    if (placeMoved) moved.push(id);
+    if (!kept) continue;
+    if (counts.inPlaces !== null && (verdict !== "unknown" || inPlaces)) counts.inPlaces++;
     seen.add(id);
     if (created) added.push(id);
     else counts.merged++;
   }
-  evaluateJobs(store, prefs, added);
+  evaluateJobs(store, prefs, [...added, ...moved]);
+  dropOutOfPlace(store);
   counts.new = added.length;
   counts.hidden = added.filter((id) => getFilterResult(store, id).failed.length > 0).length;
   const silent = mergeCopies(store);
@@ -209,11 +234,15 @@ function storePostings(store: Store, postings: readonly JobInput[], fetched: num
 
 // Stores a source's postings and marks its LinkedIn searches as run at `at`, in one transaction: a posting that fails to
 // store leaves no half-run behind, and a search is marked only once its jobs are stored.
+// A source asked for the places, by the CLI or by the site's own filter (fetch/read.ts ReadHow.places), lists only
+// theirs; the board's size is then the one it states, if any.
 function storeResult(store: Store, result: Extract<SourceResult, { kind: "ok" }>, fetched: number, prefs: Preferences, at: string) {
+  const inPlaces = result.inPlaces === true || result.how?.places === "asked";
+  const board = result.board !== undefined ? result.board : inPlaces ? null : fetched;
   return store.db.transaction(() => {
-    const stored = storePostings(store, result.postings, fetched, prefs);
+    const stored = storePostings(store, result.postings, fetched, prefs, inPlaces);
     markSearched(store, result.searched ?? [], at);
-    return stored;
+    return { ...stored, board };
   })();
 }
 

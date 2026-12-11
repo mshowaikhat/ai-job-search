@@ -18,7 +18,7 @@ import {
   JUDGED, programFor, requiresEnrolment, studentGate, studentOf, titleGate, titleKey, type DoorKind, type ProgramKind, type Tier, type TitleVerdict, type VerdictOf,
   type Why, type WhyCode,
 } from "../relevance.ts";
-import { normalizeLocation, placeFit, workModeOf } from "../text.ts";
+import { normalizeLocation, placeFit, saysLess, statesPlace, workModeOf } from "../text.ts";
 import type { Method } from "../discover/ats.ts";
 import type { Door } from "../discover/doors.ts";
 import { timedOut } from "../discover/failure.ts";
@@ -136,6 +136,9 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["derived_state", "student", "INTEGER CHECK (student IN (0, 1))"],
   ["derived_state", "max_years", "INTEGER CHECK (max_years >= 0)"],
   ["linkedin_queue", "sending", "INTEGER NOT NULL DEFAULT 0 CHECK (sending IN (0, 1))"],
+  ["jobs", "spans_places", "INTEGER NOT NULL DEFAULT 0 CHECK (spans_places IN (0, 1))"],
+  ["source_runs", "board", "INTEGER"],
+  ["source_runs", "in_places", "INTEGER"],
 ];
 
 function addColumns(db: Database): void {
@@ -147,6 +150,8 @@ function addColumns(db: Database): void {
     // stored has been seen, so none lights the Preferences dot.
     if (table === "less_rules" && column === "origin") db.exec("UPDATE less_rules SET origin = 'ai' WHERE reasons <> '[]'");
     if (table === "less_rules" && column === "seen_at") db.exec("UPDATE less_rules SET seen_at = updated_at");
+    // Before it, every followed company's board was read whole: a job of one that states no place may be anywhere.
+    if (table === "jobs" && column === "spans_places") db.exec("UPDATE jobs SET spans_places = 1 WHERE source LIKE 'company:%'");
   }
 }
 
@@ -247,6 +252,8 @@ export interface JobInput {
   // A LinkedIn card's own link to its company's page. Read by the LinkedIn searches to tell companies of one name
   // apart (linkedin.ts keepMatching), then dropped: it is never stored.
   companyUrl?: string;
+  // The source lists jobs of any place, not only the user's (jobs.spans_places). Left out: it lists only theirs.
+  spansPlaces?: boolean;
 }
 
 export type DescriptionSource = "list" | "detail" | "page";
@@ -277,6 +284,7 @@ export interface Job {
   summary: string | null;
   firstSeen: string;
   lastSeen: string;
+  spansPlaces: boolean;
 }
 
 const now = () => new Date().toISOString();
@@ -286,64 +294,72 @@ function companyId({ db }: Store, name: string): number {
   return db.query<{ id: number }, [string]>("SELECT id FROM companies WHERE name = ?").get(name)!.id;
 }
 
+// The id a posting is stored under: its source's own key, else its certain key.
+export const jobId = (job: JobInput): string => job.vendorKey ?? certainKey(job);
+
 // Inserts a job as `new`, under its certain key. A job already stored under
 // that key is the same posting: it is marked as seen again, an empty description
-// or detail id is filled in from this reading, and `created` is false.
-export function upsertJob(store: Store, job: JobInput): { id: string; created: boolean } {
+// or detail id is filled in from this reading, and `created` is false. Its place is the one this reading states, unless
+// that says less than the stored one (text.ts saysLess) or states none; `moved` says the place changed.
+export function upsertJob(store: Store, job: JobInput): { id: string; created: boolean; moved: boolean } {
   const { db } = store;
-  const id = job.vendorKey ?? certainKey(job);
+  const id = jobId(job);
   const at = now();
   const text = job.description?.trim() ? job.description.trim() : null;
+  const place = normalizeLocation(job.location);
   return db.transaction(() => {
     const inserted = db
       .query(
         `INSERT INTO jobs (id, upstream_key, source, url, url_clean, company_id, title, location, remote, posted_at, salary_text,
            salary_min, salary_max, salary_currency, salary_period, employment_type, description, description_source, description_at,
-           portal_id, work_mode, door, first_seen, last_seen, ends_on, closes_on)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+           portal_id, work_mode, door, first_seen, last_seen, ends_on, closes_on, spans_places)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
       )
       .run(
         id, makeKey(job.company, job.title, job.url), job.source, job.url, cleanUrl(job.url),
-        job.company ? companyId(store, job.company) : null, job.title, normalizeLocation(job.location),
+        job.company ? companyId(store, job.company) : null, job.title, place,
         job.remote == null ? null : job.remote ? 1 : 0, job.postedAt ?? null,
         job.salaryText ?? null, job.salaryMin ?? null, job.salaryMax ?? null, job.salaryCurrency ?? null,
         job.salaryPeriod ?? null, job.employmentType ?? null, text, text ? (job.descriptionSource ?? "list") : null, text ? at : null,
         job.portalId ?? null, workModeOf({ remote: job.remote, location: job.location ?? null, title: job.title, description: text }), job.door ?? null, at, at,
-        job.closesOn ?? null, job.closesOn ?? null,
+        job.closesOn ?? null, job.closesOn ?? null, job.spansPlaces ? 1 : 0,
       );
     if (inserted.changes === 0) {
-      // A closing date the source states again replaces the stored one: a board may extend a posting.
+      const stored = db.query<{ location: string | null }, [string]>("SELECT location FROM jobs WHERE id = ?").get(id)!.location;
+      const moved = statesPlace(place) && place !== stored && !(statesPlace(stored) && saysLess(place, stored));
+      // A closing date the source states again replaces the stored one: a board may extend a posting. A source that
+      // lists only the user's places says the job is in them.
       db.query(
         `UPDATE jobs SET last_seen = ?1, portal_id = coalesce(portal_id, ?2), door = coalesce(door, ?5),
            ends_on = coalesce(?6, ends_on), closes_on = coalesce(?6, closes_on),
            description_source = CASE WHEN description IS NULL AND ?3 IS NOT NULL THEN 'list' ELSE description_source END,
            description_at = CASE WHEN description IS NULL AND ?3 IS NOT NULL THEN ?1 ELSE description_at END,
-           description = coalesce(description, ?3)
+           description = coalesce(description, ?3), location = coalesce(?7, location), spans_places = min(spans_places, ?8)
          WHERE id = ?4`,
-      ).run(at, job.portalId ?? null, text, id, job.door ?? null, job.closesOn ?? null);
+      ).run(at, job.portalId ?? null, text, id, job.door ?? null, job.closesOn ?? null, moved ? place : null, job.spansPlaces ? 1 : 0);
       if (job.missing) textMissing(store, id, job.missing.state, job.missing.error);
-      return { id, created: false };
+      return { id, created: false, moved };
     }
     db.query("INSERT INTO job_status (job_id, status, updated_at) VALUES (?, 'new', ?)").run(id, at);
     db.query("INSERT INTO status_history (job_id, from_status, to_status, at) VALUES (?, NULL, 'new', ?)").run(id, at);
     if (job.missing) textMissing(store, id, job.missing.state, job.missing.error);
-    return { id, created: true };
+    return { id, created: true, moved: false };
   })();
 }
 
 export function getJob({ db }: Store, id: string): Job | null {
   const row = db
-    .query<Omit<Job, "remote"> & { remote: number | null }, [string]>(
+    .query<Omit<Job, "remote" | "spansPlaces"> & { remote: number | null; spansPlaces: number }, [string]>(
       `SELECT j.id, j.upstream_key AS upstreamKey, j.source, j.url, j.url_clean AS urlClean, c.name AS company, j.title, j.location, j.remote,
          j.posted_at AS postedAt, j.salary_text AS salaryText, j.salary_min AS salaryMin, j.salary_max AS salaryMax,
          j.salary_currency AS salaryCurrency, j.salary_period AS salaryPeriod,
          j.employment_type AS employmentType, j.description, j.description_source AS descriptionSource,
          j.description_at AS descriptionAt, j.portal_id AS portalId, j.work_mode AS workMode, j.door, j.summary,
-         j.first_seen AS firstSeen, j.last_seen AS lastSeen
+         j.first_seen AS firstSeen, j.last_seen AS lastSeen, j.spans_places AS spansPlaces
        FROM jobs j LEFT JOIN companies c ON c.id = j.company_id WHERE j.id = ?`,
     )
     .get(id);
-  return row && { ...row, remote: row.remote === null ? null : row.remote === 1 };
+  return row && { ...row, remote: row.remote === null ? null : row.remote === 1, spansPlaces: row.spansPlaces === 1 };
 }
 
 // The pre-application status, or null once the job is tracked upstream.
@@ -734,12 +750,15 @@ export function evaluateJobs(store: Store, prefs: Preferences, ids?: readonly st
     for (const id of all) {
       const job = getJob(store, id);
       if (!job) continue;
-      setFilterResult(store, id, applyFilters(job, prefs));
+      const filtered = applyFilters(job, prefs);
+      setFilterResult(store, id, filtered);
       const titled = gate(job.title, job.door);
       // A title already off target keeps its own reason; otherwise a posting that asks for a current student, for a user
       // who is not one, sets the job aside.
       const { tier, why } = titled.tier === "off_target" ? titled : (postingGate(job.description) ?? titled);
-      setTier.run(id, tier, why.code, why.term);
+      // A job that may be anywhere is not on target until its place is read (filters.ts location_unknown).
+      const waits = tier === "on_target" && filtered.labels.includes("location_unknown");
+      setTier.run(id, waits ? "maybe" : tier, why.code, why.term);
       const mode = workModeOf(job);
       if (mode !== job.workMode) setMode.run(mode, id);
       setCloses.run(closingDate(job.description, job.postedAt ?? job.firstSeen), id);
@@ -783,12 +802,22 @@ export function syncVerdicts(store: Store, prefs: Preferences): boolean {
   return true;
 }
 
+// `fetched` is every posting the source read. `board` is how many jobs the board itself lists: the read's count for a
+// board read whole, the count the board states for one asked for the places or their country, null when that is not
+// known. `inPlaces` is how many of the postings read are in the user's places (filters.ts placeVerdict), null when the
+// user chose none. Both are left out by a run from before they were counted (source_runs.board, in_places).
 export interface RunCounts {
   fetched: number;
   new: number;
   merged: number;
   hidden: number;
+  board?: number | null;
+  inPlaces?: number | null;
 }
+
+// How many jobs a read found on the board, in the user's places or not: a board that lists jobs, none of them in the
+// places, is not a board that lists none.
+export const boardSize = (run: RunCounts): number => Math.max(run.fetched, run.board ?? 0);
 // `how` says how the source was read and why (fetch/read.ts); a source with nothing to say about it leaves it out.
 export type RunOutcome = ({ outcome: "ok" } & RunCounts & { how?: ReadHow }) | { outcome: "error"; error: string; how?: ReadHow };
 // `outcome: null` is a run that never finished: the process died mid-run.
@@ -860,8 +889,8 @@ export function setLinkedInCompanyId({ db }: Store, slug: string, { id, error }:
 // Returns the run's end. `at` keeps an end already stored when the run's outcome is written again (a company's LinkedIn
 // jobs, which join its run after its careers read ended).
 export function finishRun({ db }: Store, id: number, run: RunOutcome, at = now()): string {
-  const counts = run.outcome === "ok" ? [run.fetched, run.new, run.merged, run.hidden] : [null, null, null, null];
-  db.query("UPDATE source_runs SET finished_at = ?, outcome = ?, error = ?, fetched = ?, new = ?, merged = ?, hidden = ?, how = ? WHERE id = ?")
+  const counts = run.outcome === "ok" ? [run.fetched, run.new, run.merged, run.hidden, run.board ?? null, run.inPlaces ?? null] : [null, null, null, null, null, null];
+  db.query("UPDATE source_runs SET finished_at = ?, outcome = ?, error = ?, fetched = ?, new = ?, merged = ?, hidden = ?, board = ?, in_places = ?, how = ? WHERE id = ?")
     .run(at, run.outcome, run.outcome === "error" ? run.error : null, ...counts, run.how ? JSON.stringify(run.how) : null, id);
   return at;
 }
@@ -1423,19 +1452,25 @@ export function inboxCount(store: Store): number {
 }
 
 // Jobs whose posting text the enrich step fetches next: kept in the Tracker, or listed in the Inbox's main or lower
-// group, with no text, and not given up on (a posting taken down or past its closing date, a refusal, or a failure tried
+// group, with no text or with only a list's text and no place yet (PLACE_WAITS: the page is where it is said), and not
+// given up on (a posting taken down or past its closing date, a refusal, or a failure tried
 // `maxTries` times). A rate limit is not an answer: it is tried once more, on a later run. The kept ones first (the user
 // chose them), then on target, then the newest.
 export const TEXT_TRIES = 3;
 const RATE_LIMITED = /\b429\b|too many requests/i;
+// A job that may be anywhere and states no place yet (filters.ts location_unknown); PLACE_WAITS, one of those whose
+// page was not read yet (its text is the list's), on `jobs` itself.
+const PLACE_UNREAD = "EXISTS (SELECT 1 FROM filter_results u WHERE u.job_id = j.id AND u.name = 'location_unknown')";
+const PLACE_WAITS = "description_source = 'list' AND id IN (SELECT job_id FROM filter_results WHERE name = 'location_unknown')";
 export function textQueue(store: Store, { maxTries = TEXT_TRIES } = {}): Pick<Job, "id" | "source" | "url" | "portalId" | "title">[] {
   const tries = new Map(
     store.db.query<{ id: string; state: string; error: string | null; tries: number }, []>("SELECT job_id AS id, state, error, tries FROM job_enrich").all().map((r) => [r.id, r]),
   );
   const kept = new Set(listed(store, KEPT).map((l) => l.entry));
   const rank = (e: InboxEntry) => (kept.has(e) ? -1 : TIER_RANK[e.tier]);
+  const placeWaits = new Set(store.db.query<{ id: string }, []>(`SELECT id FROM jobs WHERE ${PLACE_WAITS}`).all().map((r) => r.id));
   return [...kept, ...inboxJobs(store)]
-    .filter((e) => e.text.state !== "ready" && e.text.state !== "closed")
+    .filter((e) => (e.text.state !== "ready" || placeWaits.has(e.id)) && e.text.state !== "closed")
     .filter((e) => {
       const t = tries.get(e.id);
       return !t || (t.state === "failed" && t.tries < maxTries) || (t.state === "blocked" && t.tries < 2 && RATE_LIMITED.test(t.error ?? ""));
@@ -1451,12 +1486,13 @@ const postedOn = (db: Database, id: string) =>
   db.query<{ day: string }, [string]>("SELECT coalesce(posted_at, first_seen) AS day FROM jobs WHERE id = ?").get(id)?.day ?? now();
 
 // Stores a fetched posting text. A job that already has enough text to score keeps it; a list's short excerpt gives
-// way to the full posting.
+// way to the full posting, and so does a list's text of a job whose place waits for its page (PLACE_WAITS), so the
+// page is read once.
 export function saveText({ db }: Store, id: string, text: string, source: Exclude<DescriptionSource, "list">): void {
   db.transaction(() => {
     db.query(
       `UPDATE jobs SET description = ?, description_source = ?, description_at = ?
-       WHERE id = ? AND length(trim(coalesce(description, ''))) < ${MIN_POSTING_CHARS}`,
+       WHERE id = ? AND (length(trim(coalesce(description, ''))) < ${MIN_POSTING_CHARS} OR ${PLACE_WAITS})`,
     ).run(text, source, now(), id);
     db.query("UPDATE jobs SET closes_on = coalesce(ends_on, ?1) WHERE id = ?2 AND description = ?3").run(closingDate(text, postedOn(db, id)), id, text);
     // A user who is not a student does not see a posting that asks for one: the text decides it only now it is here.
@@ -1468,16 +1504,19 @@ export function saveText({ db }: Store, id: string, text: string, source: Exclud
 }
 
 // What a fetched posting states of the job itself, kept where the job has none: its place, the kind of employment and
-// the day it was posted. The source's own value is never replaced. The work mode is read from the text by
+// the day it was posted. The source's own value is never replaced, except a place that says no place ("2 Locations",
+// text.ts statesPlace): the posting's own is where the job is. The work mode is read from the text by
 // evaluateJobs, so it is not stored here. A closing date the posting states is the newest word on it, so it replaces
 // the stored one.
 export type Facts = { location?: string | null; employmentType?: EmploymentType | null; postedAt?: string | null; closesOn?: string | null };
 export function saveFacts({ db }: Store, id: string, { location, employmentType, postedAt, closesOn }: Facts): void {
+  const stored = db.query<{ location: string | null }, [string]>("SELECT location FROM jobs WHERE id = ?").get(id)?.location ?? null;
+  const place = normalizeLocation(location);
   db.query(
-    `UPDATE jobs SET location = coalesce(location, ?1), employment_type = coalesce(employment_type, ?2), posted_at = coalesce(posted_at, ?3),
+    `UPDATE jobs SET location = coalesce(?1, location), employment_type = coalesce(employment_type, ?2), posted_at = coalesce(posted_at, ?3),
        ends_on = coalesce(?5, ends_on), closes_on = coalesce(?5, closes_on)
      WHERE id = ?4`,
-  ).run(normalizeLocation(location), employmentType ?? null, postedAt ?? null, id, closesOn ?? null);
+  ).run(statesPlace(place) && !statesPlace(stored) ? place : null, employmentType ?? null, postedAt ?? null, id, closesOn ?? null);
 }
 
 // The last answer a fetch of the job's text gave when it brought none, or null when none is recorded.
@@ -1494,7 +1533,8 @@ export function textMissing({ db }: Store, id: string, state: "gone" | "blocked"
 }
 
 // A followed company's open jobs as the user sees them: the jobs its last good read listed (`since`, when that read
-// started) that pass the hard filters and the title gate.
+// started) that pass the hard filters and the title gate, less the ones whose place is still to be read, which are not
+// counted in the user's places either.
 export function matchingJobs({ db }: Store, source: string, since: string): number {
   return db
     .query<{ n: number }, [string, string]>(
@@ -1502,9 +1542,28 @@ export function matchingJobs({ db }: Store, source: string, since: string): numb
        WHERE j.source = ? AND j.last_seen >= ?
          AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed')
          AND NOT EXISTS (SELECT 1 FROM job_relevance r WHERE r.job_id = j.id AND r.tier = 'off_target')
-         AND NOT ${GONE}`,
+         AND NOT ${GONE} AND NOT ${PLACE_UNREAD}`,
     )
     .get(source, since)!.n;
+}
+
+
+
+// The jobs a check no longer keeps: outside the user's places (the location filter failed them) and never acted on.
+// A job the user saved, removed, brought back, tracked, wrote a note on or answered a duplicate question about stays,
+// set aside for its place; the rest go, as if never stored, and a later check that finds them in the places stores
+// them again as new. Returns how many went.
+export function dropOutOfPlace({ db }: Store): number {
+  return db.query(
+    `DELETE FROM jobs WHERE id IN (
+       SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id
+       WHERE s.status = 'new'
+         AND EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.name = 'location' AND f.outcome = 'failed')
+         AND NOT EXISTS (SELECT 1 FROM status_history h WHERE h.job_id = j.id AND h.from_status IS NOT NULL)
+         AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.job_id = j.id)
+         AND NOT EXISTS (SELECT 1 FROM duplicate_pairs p WHERE p.answer IS NOT NULL AND j.id IN (p.job_a, p.job_b))
+         AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.kind = 'user' AND j.id IN (m.job_id, m.into_id)))`,
+  ).run().changes;
 }
 
 
@@ -1599,17 +1658,17 @@ export function scoreCost({ db }: Store, days = 7, today = new Date()): { days: 
 // Oldest first.
 export function sourceRuns({ db }: Store, source: string): SourceRun[] {
   type Row = { id: number; source: string; startedAt: string; outcome: "ok" | "error" | null; error: string | null; how: string | null } & {
-    [K in keyof RunCounts]: number | null;
+    [K in keyof RunCounts]-?: number | null;
   };
   return db
     .query<Row, [string]>(
-      `SELECT id, source, started_at AS startedAt, outcome, error, fetched, new, merged, hidden, how
+      `SELECT id, source, started_at AS startedAt, outcome, error, fetched, new, merged, hidden, board, in_places AS inPlaces, how
        FROM source_runs WHERE source = ? ORDER BY id`,
     )
     .all(source)
-    .map(({ id, source, startedAt, outcome, error, fetched, new: added, merged, hidden, how }): SourceRun => {
+    .map(({ id, source, startedAt, outcome, error, fetched, new: added, merged, hidden, board, inPlaces, how }): SourceRun => {
       const base = { id, source, startedAt, ...(how ? { how: JSON.parse(how) as ReadHow } : {}) };
-      if (outcome === "ok") return { ...base, outcome, fetched: fetched!, new: added!, merged: merged!, hidden: hidden! };
+      if (outcome === "ok") return { ...base, outcome, fetched: fetched!, new: added!, merged: merged!, hidden: hidden!, board, inPlaces };
       if (outcome === "error") return { ...base, outcome, error: error ?? "" };
       return { ...base, outcome };
     });
@@ -1964,12 +2023,13 @@ export function getScore({ db }: Store, id: string): JobScore | null {
   };
 }
 
-// Scoring's queue. A job takes part while it is new, passed the filters, is not merged into another and has no score.
+// Scoring's queue. A job takes part while it is new, passed the filters, states where it is (or comes from a source
+// that lists only the user's places), is not merged into another and has no score.
 // Of those, a job whose relevance tier is off_target is left to the user, and one whose stored posting text is shorter
 // than MIN_POSTING_CHARS waits for text: scoring never works from a title. The rest are queued, on_target before
 // maybe, then newest first, less any whose tries have failed for good.
 export const MIN_POSTING_CHARS = 400;
-const TAKES_PART = `s.status = 'new' AND NOT ${HELD}
+const TAKES_PART = `s.status = 'new' AND NOT ${HELD} AND NOT ${PLACE_UNREAD}
   AND NOT EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'failed')
   AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.job_id = j.id)
   AND NOT EXISTS (SELECT 1 FROM job_scores x WHERE x.job_id = j.id)`;
