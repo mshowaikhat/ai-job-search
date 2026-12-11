@@ -4,7 +4,7 @@
 // fixture's fakes for those.
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getJob, getScore, open, scoreRuns, scoringQueue, upsertJob } from "../server/db/index.ts";
 import { BLOCK_ERROR } from "../server/discover/failure.ts";
@@ -65,6 +65,10 @@ describe("the command line", () => {
     expect(wrong.status).toBe(2);
     expect(wrong.stderr).toContain("--nope");
     expect(wrong.stderr).not.toMatch(/TypeError|at .*\.ts:\d+/);
+    // A mistyped --root makes no folder of its own.
+    const nowhere = join(ws.repo, "no-such-folder");
+    const lost = spawnSync(process.execPath, [join("scripts", "app.ts"), "places", "--root", nowhere], { cwd: UI, encoding: "utf8", windowsHide: true });
+    expect([lost.status, existsSync(nowhere)]).toEqual([2, false]);
   });
 
   test("a company it does not follow is refused with the ones it does, exit 1", () => {

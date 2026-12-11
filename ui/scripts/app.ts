@@ -15,7 +15,7 @@
 // here does not show as running on the page, and the server's check does not stop one started here. Reading the same
 // company twice at once stores nothing twice, since a job is stored once under its key.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseCli, urlArg } from "./args.ts";
@@ -649,6 +649,10 @@ export async function main(argv: string[], deps: ApiDeps = { ...liveDeps, taskSt
   }
   const at = rest.indexOf("--root");
   const root = at >= 0 ? rest[at + 1] : undefined;
+  if (root !== undefined && !existsSync(root)) {
+    console.error(`--root ${root}: no such folder`);
+    return 2;
+  }
   const ws = workspace(root ? resolve(root) : undefined);
   let api: Api | null = null;
   let store: Store | null = null;
