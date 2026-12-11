@@ -416,7 +416,10 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
   };
   const end = <R extends ScoreReport>(report: R): R => ({ ...report, remaining: scoringQueue(store).length });
 
+  // A job deleted while its batch was with the AI (a check took it out for its place) has nothing left to save.
+  const gone = (id: string) => getJob(store, id) === null;
   const fail = (id: string, reason: FailReason, detail: string | null, final = false) => {
+    if (gone(id)) return;
     if (recordAttempt(store, id, reason, detail, { limit: MAX_TRIES, final })) {
       tally.failed.push({ id, reason, detail });
       emit(id, "failed");
@@ -458,6 +461,7 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
       const shared: RankResult[] = [];
       for (const { job, key, guard } of sent) {
         const it = items.get(key);
+        if (gone(job.id)) continue;
         if (!it) fail(job.id, "missing", "the answer left this job out");
         else if (it.status === "invalid") fail(job.id, "invalid", it.error);
         else if (it.status === "not_a_posting") fail(job.id, "no_posting", it.summary.slice(0, 200), true);

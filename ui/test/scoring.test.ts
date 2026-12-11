@@ -81,6 +81,24 @@ test("a batch that answers for 5 of its 8 jobs keeps those 5, tries the other 3 
   expect(scoreRuns(fresh.store).map((r) => r.outcome === "ok" && r.scored)).toEqual([2, 0]);
 });
 
+test("a job deleted while its batch is with the AI is skipped, and the rest of the batch and the run go on", async () => {
+  const { store, ids } = setup(3);
+  // A check takes one job out for its place (db dropOutOfPlace) while the AI scores it.
+  const { runner } = fakeRunner((b) => {
+    store.db.query("DELETE FROM jobs WHERE id = ?").run(ids[0]!);
+    return { results: b.jobs.map((j) => scored(j.key, b.lang)) };
+  });
+  expect(await run(store, runner)).toMatchObject({ outcome: "done", scored: 2, failed: [] });
+  expect([getJob(store, ids[0]!), getScore(store, ids[1]!) !== null, getScore(store, ids[2]!) !== null]).toEqual([null, true, true]);
+  // An answer that leaves a deleted job out records no try for it.
+  const other = setup(2);
+  const leavesOut = fakeRunner((b) => {
+    other.store.db.query("DELETE FROM jobs WHERE id = ?").run(other.ids[0]!);
+    return { results: b.jobs.filter((j) => j.title !== POSTINGS[0]!.title).map((j) => scored(j.key, b.lang)) };
+  });
+  expect(await run(other.store, leavesOut.runner)).toMatchObject({ outcome: "done", scored: 1, failed: [] });
+});
+
 test("one bad item costs no other job its score, and is tried again", async () => {
   const { store, ids } = setup(3);
   const { runner } = fakeRunner((b, call) => ({
