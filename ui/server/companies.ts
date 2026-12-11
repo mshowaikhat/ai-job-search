@@ -3,8 +3,9 @@
 // `[{ name?, aliases?, careers_url, robots_override? }]`. A company with no name
 // is named after its careers host, as ats-search does. A followed company with no careers page at all is written
 // `{ name, linkedin_only: true }` with no careers_url: it is read on LinkedIn and nowhere else. A seed company may also say
-// its `sector` and `city`, from a fixed list, only where they are certain; the
-// Companies screen shows them on its suggestion card.
+// its `sector` and `city`, only where they are certain. A sector is any lower-case word: setup lists the seed's companies
+// by it, so a new one needs no code change. The Companies screen's suggestion card shows a sector it has words for
+// (SECTORS) and a city from CITIES.
 //
 // Two optional LinkedIn fields. `linkedin_url` is the company's LinkedIn page (https://www.linkedin.com/company/<slug>),
 // stored when it is known, by discovery or by a check whose cards under the company's name all link one page
@@ -23,6 +24,7 @@ import { dirname } from "node:path";
 import type { RobotsOverride } from "./fetch/ladder.ts";
 import { nameKey } from "./text.ts";
 
+// The sectors the Companies screen has words for. The seed may name others (`sectorSlug`); the card shows none for them.
 export const SECTORS = ["fintech", "banking", "telecom", "software", "ecommerce", "ai", "automotive", "food_delivery"] as const;
 export const CITIES = ["riyadh", "jeddah", "dubai"] as const;
 export type Sector = (typeof SECTORS)[number];
@@ -35,6 +37,8 @@ export interface Company {
   careersUrl: string | null;
   robotsOverride: RobotsOverride | null;
   sector?: Sector;
+  // The sector as the file names it, any lower-case word ("dtv", "environmental"). `sector` is set too when it is one of SECTORS.
+  sectorSlug?: string;
   city?: City;
   // The company's LinkedIn page, as https://www.linkedin.com/company/<slug>, when it is known.
   linkedinUrl?: string;
@@ -58,6 +62,8 @@ export function linkedinCompanySlug(url: string): string | null {
 }
 
 export const linkedinPage = (slug: string): string => `https://www.linkedin.com/company/${encodeURIComponent(slug)}`;
+
+const SLUG = /^[a-z][a-z0-9_]*$/;
 
 const oneOf = <T extends string>(list: readonly T[], value: unknown): T | undefined =>
   typeof value === "string" && (list as readonly string[]).includes(value) ? (value as T) : undefined;
@@ -136,13 +142,13 @@ export function parseCompanies(raw: unknown, list: CompanyList): ParsedCompanies
     }
     const aliases = Array.isArray(c.aliases) ? c.aliases.filter((a): a is string => typeof a === "string" && !!a.trim()) : [];
     const override = linkedinOnly ? null : robotsOverride(c.robots_override, url!, `[${i}] ${name}: robots_override`, errors);
-    for (const [field, list] of [["sector", SECTORS], ["city", CITIES]] as const) {
-      if (c[field] !== undefined && !oneOf(list, c[field])) errors.push(`[${i}] ${name}: ${field} must be one of ${list.join(", ")}`);
-    }
-    const sector = oneOf(SECTORS, c.sector);
+    const slug = typeof c.sector === "string" && SLUG.test(c.sector) ? c.sector : undefined;
+    const sector = oneOf(SECTORS, slug);
     const city = oneOf(CITIES, c.city);
+    if (c.sector !== undefined && !slug) errors.push(`[${i}] ${name}: sector must be one lower-case word such as banking or food_delivery`);
+    if (c.city !== undefined && !city) errors.push(`[${i}] ${name}: city must be one of ${CITIES.join(", ")}`);
     companies.push({
-      name, aliases, careersUrl: linkedinOnly ? null : url!, robotsOverride: override, ...(sector && { sector }), ...(city && { city }),
+      name, aliases, careersUrl: linkedinOnly ? null : url!, robotsOverride: override, ...(sector && { sector }), ...(slug && { sectorSlug: slug }), ...(city && { city }),
       ...(linkedinSlug && { linkedinUrl: linkedinPage(linkedinSlug) }), ...(c.linkedin === false && { linkedinOff: true as const }),
     });
   });

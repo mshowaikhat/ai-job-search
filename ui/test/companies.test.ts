@@ -71,12 +71,15 @@ test("a company name matches by name or alias, whole, on either side of LinkedIn
   for (const text of ["stc pay", "stc Bahrain", "", null]) expect(match(text)).toBeUndefined();
 });
 
-test("a seed company may say its sector and city from the fixed lists, and the shipped seed parses", () => {
-  const parsed = parseCompanies([{ ...ACME, name: "B", sector: "mining" }], "seed");
-  expect(parsed.ok ? [] : parsed.errors).toEqual([expect.stringContaining("B: sector must be one of")]);
-  expect(parseCompanies([{ ...ACME, sector: "telecom", city: "riyadh" }], "seed")).toEqual({
+test("a seed company may name any sector and a city from the fixed list; the card's sector is set only for one it has words for", () => {
+  const parsed = parseCompanies([{ ...ACME, name: "B", sector: "Mining!" }, { ...ACME, name: "C", city: "cairo" }], "seed");
+  expect(parsed.ok ? [] : parsed.errors).toEqual([expect.stringContaining("B: sector must be one lower-case word"), expect.stringContaining("C: city must be one of")]);
+  expect(parseCompanies([{ ...ACME, sector: "telecom", city: "riyadh" }, { ...ACME, name: "M", sector: "mining" }], "seed")).toEqual({
     ok: true,
-    companies: [{ name: "Acme", aliases: [], careersUrl: ACME.careers_url, robotsOverride: null, sector: "telecom", city: "riyadh" }],
+    companies: [
+      { name: "Acme", aliases: [], careersUrl: ACME.careers_url, robotsOverride: null, sector: "telecom", sectorSlug: "telecom", city: "riyadh" },
+      { name: "M", aliases: [], careersUrl: ACME.careers_url, robotsOverride: null, sectorSlug: "mining" },
+    ],
   });
   const seed = loadCompanies(join(import.meta.dir, "..", "scripts", "suggest_seed.json"), "seed");
   expect(seed.ok && seed.companies.find((c) => c.name === "stc")).toMatchObject({ sector: "telecom", city: "riyadh" });

@@ -1,0 +1,6 @@
+{
+  "banking": ["STC Bank", "Vision Bank"],
+  "telecom": ["stc solutions", "stc Channels", "Sirar by stc", "center3", "Tawal"],
+  "dtv": ["Dhahran Techno Valley Company", "SLB", "Baker Hughes", "Halliburton", "Sinopec", "Schneider Electric", "Sipchem", "NESR"],
+  "environmental": ["AECOM", "Jacobs", "Ramboll", "Veolia", "SIRC", "Bureau Veritas", "SGS"]
+}
