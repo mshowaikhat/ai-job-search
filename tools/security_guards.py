@@ -289,20 +289,25 @@ ALLOWED_HOOKS: set[str] = set()
 # Each hook is in exec form (`command` plus `args`, no shell), so the launcher
 # never passes through bash, cmd or PowerShell, whose quoting rules differ (a
 # raw `powershell -Command <string>` strips double quotes and then parses the
-# Python body as PowerShell). `python -c` runs ui/scripts/profile_overlay.py from
-# CLAUDE_PROJECT_DIR, or from the working folder and its parents when that points
-# at a folder without it (a desktop session that moved its folder), and does
-# nothing when none has it, so a missing script never blocks a tool.
+# body as PowerShell). The command is `bun`, a real .exe on Windows, which exec
+# form needs, and never the Microsoft Store `python` alias. `bun -e` finds
+# ui/scripts/profile_overlay.py from CLAUDE_PROJECT_DIR, or from the working
+# folder and its parents when that points at a folder without it (a desktop
+# session that moved its folder), and runs it through ui/scripts/pyrun.ts with
+# the Python ui/server/python.ts finds. It does nothing when no folder has the
+# script, so a missing script never blocks a tool.
 OVERLAY_LAUNCHER = (
-    "import os,runpy,pathlib as P;p='ui/scripts/profile_overlay.py';"
-    "c=[P.Path(os.environ.get('CLAUDE_PROJECT_DIR') or '.'),P.Path.cwd(),*P.Path.cwd().parents];"
-    "d=next((x for x in c if (x/p).is_file()),None);"
-    "d and (os.environ.update(CLAUDE_PROJECT_DIR=str(d)),runpy.run_path(str(d/p),run_name='__main__'))"
+    'const f=require("fs"),P=require("path"),p="ui/scripts/profile_overlay.py";'
+    'const c=[process.env.CLAUDE_PROJECT_DIR||".",process.cwd()];'
+    'for(let d=process.cwd();P.dirname(d)!=d;)c.push(d=P.dirname(d));'
+    'const d=c.find(x=>f.statSync(P.join(x,p),{throwIfNoEntry:false})?.isFile());'
+    'if(d){process.env.CLAUDE_PROJECT_DIR=P.resolve(d);'
+    'process.exitCode=require(P.resolve(d,"ui/scripts/pyrun.ts")).pyrun([P.resolve(d,p),process.argv[1]])}'
 )
 
 
 def _exec_hook(event: str, mode: str) -> str:
-    return f"{event}:exec " + json.dumps(["python", "-c", OVERLAY_LAUNCHER, mode])
+    return f"{event}:exec " + json.dumps(["bun", "-e", OVERLAY_LAUNCHER, mode])
 
 
 ALLOWED_HOOKS |= {

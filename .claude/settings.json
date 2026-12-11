@@ -73,10 +73,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python",
+            "command": "bun",
             "args": [
-              "-c",
-              "import os,runpy,pathlib as P;p='ui/scripts/profile_overlay.py';c=[P.Path(os.environ.get('CLAUDE_PROJECT_DIR') or '.'),P.Path.cwd(),*P.Path.cwd().parents];d=next((x for x in c if (x/p).is_file()),None);d and (os.environ.update(CLAUDE_PROJECT_DIR=str(d)),runpy.run_path(str(d/p),run_name='__main__'))",
+              "-e",
+              "const f=require(\"fs\"),P=require(\"path\"),p=\"ui/scripts/profile_overlay.py\";const c=[process.env.CLAUDE_PROJECT_DIR||\".\",process.cwd()];for(let d=process.cwd();P.dirname(d)!=d;)c.push(d=P.dirname(d));const d=c.find(x=>f.statSync(P.join(x,p),{throwIfNoEntry:false})?.isFile());if(d){process.env.CLAUDE_PROJECT_DIR=P.resolve(d);process.exitCode=require(P.resolve(d,\"ui/scripts/pyrun.ts\")).pyrun([P.resolve(d,p),process.argv[1]])}",
               "pretooluse"
             ]
           }
@@ -88,10 +88,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python",
+            "command": "bun",
             "args": [
-              "-c",
-              "import os,runpy,pathlib as P;p='ui/scripts/profile_overlay.py';c=[P.Path(os.environ.get('CLAUDE_PROJECT_DIR') or '.'),P.Path.cwd(),*P.Path.cwd().parents];d=next((x for x in c if (x/p).is_file()),None);d and (os.environ.update(CLAUDE_PROJECT_DIR=str(d)),runpy.run_path(str(d/p),run_name='__main__'))",
+              "-e",
+              "const f=require(\"fs\"),P=require(\"path\"),p=\"ui/scripts/profile_overlay.py\";const c=[process.env.CLAUDE_PROJECT_DIR||\".\",process.cwd()];for(let d=process.cwd();P.dirname(d)!=d;)c.push(d=P.dirname(d));const d=c.find(x=>f.statSync(P.join(x,p),{throwIfNoEntry:false})?.isFile());if(d){process.env.CLAUDE_PROJECT_DIR=P.resolve(d);process.exitCode=require(P.resolve(d,\"ui/scripts/pyrun.ts\")).pyrun([P.resolve(d,p),process.argv[1]])}",
               "session-start"
             ]
           }
