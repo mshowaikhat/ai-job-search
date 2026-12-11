@@ -74,6 +74,18 @@ export function sourceLine(company: Followed): MessageKey | null {
   return company.source.linkedin ? null : "companies.source.careers";
 }
 
+// How many jobs a read found and what became of them. With places chosen, only the jobs in them are kept: the row
+// gives the board's own count beside them when it is known, and a board with jobs, none in the places, says just that.
+// LinkedIn has no board: it gives the jobs in the places only.
+function countsNote(health: Extract<Health, { state: "working" }>, onLinkedIn: boolean): Note {
+  const vars = { kept: health.openJobs, aside: health.setAside };
+  if (health.inPlaces === null) return { key: "companies.read.counts", n: health.onBoard, vars };
+  if (onLinkedIn) return health.inPlaces === 0 ? { key: "companies.read.empty.linkedin" } : { key: "companies.read.places", n: health.inPlaces, vars };
+  if (health.inPlaces === 0) return { key: "companies.read.nonePlaces", n: health.board ?? health.onBoard };
+  if (health.board === null) return { key: "companies.read.places", n: health.inPlaces, vars };
+  return { key: "companies.read.board", n: health.board, vars: { ...vars, places: health.inPlaces } };
+}
+
 // What a row can tell of its last read, for whoever asks (the status line's tooltip): how many jobs it listed and what
 // became of them, how it was read when that matters, whether the list may be longer than what was read, and that
 // LinkedIn did not answer. Problem rows say theirs in their own words, so they have none here.
@@ -86,13 +98,13 @@ export function readNotes(company: Followed): Note[] {
   if (company.careersUrl === null) {
     if (health.state === "empty") return [{ key: "companies.read.empty.linkedin" }];
     if (health.state !== "working") return [];
-    return [{ key: "companies.read.counts", n: health.onBoard, vars: { kept: health.openJobs, aside: health.setAside } }];
+    return [countsNote(health, true)];
   }
   // A careers page that says it lists no jobs is calm: the row says so.
   if (health.state === "empty") return [{ key: "companies.read.empty" }, ...linkedin];
   if (health.state !== "working") return [];
   // A held page's jobs wait out of the Inbox: none is for the person yet.
-  const notes: Note[] = company.page?.state === "held" ? [] : [{ key: "companies.read.counts", n: health.onBoard, vars: { kept: health.openJobs, aside: health.setAside } }];
+  const notes: Note[] = company.page?.state === "held" ? [] : [countsNote(health, false)];
   const how = read && howNote(read);
   if (how) notes.push(how);
   // A careers page asked for the person's places through its own filter lists only theirs: the row says why.
