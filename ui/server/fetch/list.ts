@@ -128,12 +128,12 @@ export async function readList(url: string, opts: ListOptions): Promise<ListRead
   const how: ReadHow = { ...first.how, pages: 1, claimed: null, capped: null };
   if (first.outcome.kind !== "ok") return { outcome: first.outcome, anchors: [], found: first.found, how };
 
-  const all = new Map<string, string>();
+  const all = new Map<string, JobAnchor>();
   const take = (page: Extract<Outcome, { kind: "ok" }>): number => {
     let fresh = 0;
     for (const a of jobAnchors(page.html, page.finalUrl)) {
       if (all.has(a.url)) continue;
-      all.set(a.url, a.title);
+      all.set(a.url, a);
       fresh++;
     }
     return fresh;
@@ -175,5 +175,5 @@ export async function readList(url: string, opts: ListOptions): Promise<ListRead
   if (more) how.capped = "partial";
   // A list of exactly a page's worth, with no way found to a second page and no stated total, may be one page of many.
   if (how.capped === null && how.pages === 1 && how.claimed === null && ROUND.has(all.size)) how.capped = "round";
-  return { outcome: first.outcome, anchors: [...all].map(([u, title]) => ({ url: u, title })), found: first.found, how };
+  return { outcome: first.outcome, anchors: [...all.values()], found: first.found, how };
 }

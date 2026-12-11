@@ -116,8 +116,8 @@ test("a page that says it lists no jobs, or that is a list with a stated total, 
   expect(notAPosting(category, "https://careers.najm-telecom.example/go/Early-Career/6600123/")).not.toBeNull();
   const list = html(`<p>Showing 1 - 2 of 42 jobs</p><a href="/job/Analyst/2001/">Analyst</a><a href="/job/Engineer/2002/">Engineer</a>`);
   expect(notAPosting(list, "https://jobs.example.org/job/Analyst/2000/")).not.toBeNull();
-  // A posting with links to similar jobs is still a posting, and its own JobPosting data settles it.
-  const similar = posting(`<h2>Similar jobs</h2><a href="/job/Analyst/2001/">Analyst</a><a href="/job/Engineer/2002/">Engineer</a>`);
+  // A posting with links to similar jobs beside its Apply is still a posting, and its own JobPosting data settles it.
+  const similar = posting(`<a href="/job/Network/2000/apply">Apply now</a><h2>Similar jobs</h2><a href="/job/Analyst/2001/">Analyst</a><a href="/job/Engineer/2002/">Engineer</a>`);
   expect(notAPosting(similar, "https://jobs.example.org/job/Network/2000/")).toBeNull();
   const ld = `<script type="application/ld+json">{"@type":"JobPosting","title":"Analyst"}</script>`;
   expect(notAPosting(category.replace("</body>", `${ld}</body>`), "https://jobs.example.org/job/1/")).toBeNull();

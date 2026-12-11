@@ -5,7 +5,7 @@ import type { Company } from "../companies.ts";
 import { certainKey } from "../dedup.ts";
 import { linkedinCompanyLists } from "../linkedin.ts";
 import { getCompanySource, getJob, setCompanySource, setPlaceFilter, setReadRung, textAnswer, type CompanySource, type JobInput, type Store } from "../db/index.ts";
-import { fillPostings, type NoPosting, type PostingFill } from "../fetch/fill.ts";
+import { fillPostings, placed, type NoPosting, type PostingFill } from "../fetch/fill.ts";
 import type { ListRead } from "../fetch/list.ts";
 import { unconfirmedError, type Outcome, type RobotsOverride, type Rung } from "../fetch/ladder.ts";
 import type { ReadHow } from "../fetch/read.ts";
@@ -74,7 +74,7 @@ export function blockOfTrail(trail: readonly TrailStep[]): Block | null {
 function listPostings(source: string, company: string, { outcome: out, anchors, how }: ListRead): SourceResult {
   switch (out.kind) {
     case "ok":
-      return { kind: "ok", postings: anchors.map((a): JobInput => ({ source, url: a.url, title: a.title, company })), how };
+      return { kind: "ok", postings: anchors.map((a): JobInput => ({ source, url: a.url, title: a.title, company, ...(a.place && { location: a.place }) })), how };
     case "captcha":
       return { kind: "error", message: `${BLOCK_ERROR.captcha}${out.url}; open it and solve it yourself`, how };
     case "needs_visible":
@@ -254,13 +254,15 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
     return { ...result, postings, ...(said.length ? { warnings: said } : {}) };
   }
 
-  // A list gives a title and a link. For the postings worth a look, the job's own page gives the text, the place and
-  // the date, so the filters and the score judge the job on what it says. A job already stored with its text is left.
+  // A list gives a title, a link and sometimes a place. For the postings worth a look, the job's own page gives the
+  // text, the place and the date, so the filters and the score judge the job on what it says; every other job has the
+  // place its address or title names (fill.ts). A job already stored with its text is not opened again.
   // Its pages start at `rung`, the one the list needed: a site whose list needs the browser serves its job pages the
   // same way, and a plain request first would only come back empty.
   async function fill(result: Extract<SourceResult, { kind: "ok" }>, rung: Rung | null): Promise<SourceResult> {
     const { worth, readPosting } = deps;
-    if (!worth || !readPosting || result.postings.length === 0) return result;
+    if (result.postings.length === 0) return result;
+    if (!worth || !readPosting) return { ...result, postings: result.postings.map(placed) };
     // A page that answered gone or blocked last time answers the same: it is not opened on every look.
     const stored = (p: JobInput) => {
       const id = p.vendorKey ?? certainKey(p);
