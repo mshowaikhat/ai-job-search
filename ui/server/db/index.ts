@@ -1,7 +1,7 @@
 // The Saudi edition's local store. All SQL lives in this module and schema.sql.
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeDrafted, type TrackerFields } from "../../scripts/tracker_write.ts";
 import type { WorkMode } from "../choices.ts";
@@ -1552,30 +1552,52 @@ export function matchingJobs({ db }: Store, source: string, since: string): numb
 
 // The jobs a check no longer keeps: outside the user's places (the location filter failed them) and never acted on.
 // A job the user saved, removed, brought back, tracked, wrote a note on or answered a duplicate question about stays,
-// set aside for its place; the rest go, as if never stored, and a later check that finds them in the places stores
-// them again as new. Returns how many went.
-// The copy kept before the first time this takes jobs out of a store on disk: the store as it was, beside it under
-// backup/, so a place rule that read a place wrong costs nothing that cannot be had back. Made once.
-export const BEFORE_PLACES_BACKUP = "jobs.before-places.db";
-
-const OUT_OF_PLACE = `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id
-       WHERE s.status = 'new'
-         AND EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.name = 'location' AND f.outcome = 'failed')
-         AND NOT EXISTS (SELECT 1 FROM status_history h WHERE h.job_id = j.id AND h.from_status IS NOT NULL)
-         AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.job_id = j.id)
-         AND NOT EXISTS (SELECT 1 FROM duplicate_pairs p WHERE p.answer IS NOT NULL AND j.id IN (p.job_a, p.job_b))
+// set aside for its place, and so does a job with a score; the rest go, as if never stored, and a later check that
+// finds them in the places stores them again as new. Returns how many went.
+const OUT_OF_PLACE = `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id
+       WHERE s.status = 'new'
+         AND EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.name = 'location' AND f.outcome = 'failed')
+         AND NOT EXISTS (SELECT 1 FROM status_history h WHERE h.job_id = j.id AND h.from_status IS NOT NULL)
+         AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.job_id = j.id)
+         AND NOT EXISTS (SELECT 1 FROM job_scores x WHERE x.job_id = j.id)
+         AND NOT EXISTS (SELECT 1 FROM duplicate_pairs p WHERE p.answer IS NOT NULL AND j.id IN (p.job_a, p.job_b))
          AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.kind = 'user' AND j.id IN (m.job_id, m.into_id))`;
+
+// Before jobs go for their place, a store on disk is copied beside it under backup/ as it was, so a place rule that
+// read a place wrong costs nothing that cannot be had back: `jobs.before-places.<UTC time>.db`, at most one a day, the
+// newest PLACES_BACKUPS_KEPT kept. A copy is written under a temporary name and renamed, so one cut short never counts.
+export const PLACES_BACKUP = /^jobs\.before-places\.(\d{4}-\d\d-\d\dT\d\d-\d\d-\d\dZ)\.db$/;
+export const PLACES_BACKUPS_KEPT = 3;
+const BACKUP_EVERY_MS = 24 * 60 * 60 * 1000;
+const backupTime = (name: string) => Date.parse(PLACES_BACKUP.exec(name)![1]!.replace(/T(\d\d)-(\d\d)-(\d\d)Z$/, "T$1:$2:$3Z"));
+
+function placesBackup(db: Database): void {
+  if (!db.filename || db.filename === ":memory:") return;
+  const folder = join(dirname(db.filename), "backup");
+  mkdirSync(folder, { recursive: true });
+  const copies = readdirSync(folder).filter((n) => PLACES_BACKUP.test(n)).sort().reverse();
+  const at = Date.now();
+  if (copies[0] && at - backupTime(copies[0]) < BACKUP_EVERY_MS) return;
+  const name = `jobs.before-places.${new Date(at).toISOString().slice(0, 19).replace(/:/g, "-")}Z.db`;
+  const part = join(folder, `${name}.part`);
+  try {
+    writeFileSync(part, db.serialize());
+    renameSync(part, join(folder, name));
+  } finally {
+    rmSync(part, { force: true });
+  }
+  for (const old of [name, ...copies.filter((c) => c !== name)].slice(PLACES_BACKUPS_KEPT)) rmSync(join(folder, old), { force: true });
+}
 
 export function dropOutOfPlace({ db }: Store): number {
   const going = db.query<{ n: number }, []>(`SELECT count(*) AS n FROM (${OUT_OF_PLACE})`).get()!.n;
   if (going === 0) return 0;
-  if (db.filename && db.filename !== ":memory:") {
-    const folder = join(dirname(db.filename), "backup");
-    const copy = join(folder, BEFORE_PLACES_BACKUP);
-    if (!existsSync(copy)) {
-      mkdirSync(folder, { recursive: true });
-      writeFileSync(copy, db.serialize());
-    }
+  // No copy, no drop: the jobs stay until a later check can keep one.
+  try {
+    placesBackup(db);
+  } catch (err) {
+    console.error(`jobs outside your places kept: no copy of the jobs file could be written (${err instanceof Error ? err.message : String(err)})`);
+    return 0;
   }
   return db.query(`DELETE FROM jobs WHERE id IN (${OUT_OF_PLACE})`).run().changes;
 }
