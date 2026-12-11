@@ -241,6 +241,18 @@ def test_a_normal_window_is_not_taken_for_a_packaged_app(machine):
     assert (code, out.strip()) == (0, "False"), out
 
 
+def test_a_window_in_constrained_language_mode_is_not_taken_for_a_packaged_app(machine):
+    # Constrained Language Mode refuses Add-Type, which the check for a packaged app needs: the install must go on.
+    command = (f"$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'; "
+               f". '{ROOT / 'install.ps1'}' -Path '{machine.repo}'; Test-PackagedApp")
+    done = subprocess.run([str(POWERSHELL), "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+                          env=machine.env, cwd=machine.root, capture_output=True, encoding="utf-8", errors="replace",
+                          timeout=120)
+    out = done.stdout + done.stderr
+    assert (done.returncode, done.stdout.strip()) == (0, "False"), out
+    assert not any(marker in out for marker in TRACE_MARKERS), out
+
+
 def test_second_run_changes_nothing_and_says_so(machine):
     machine.has("winget")
     assert machine.run()[0] == 0

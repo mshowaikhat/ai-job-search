@@ -302,14 +302,20 @@ function Show-Latex {
 
 # Inside a packaged (MSIX) app, such as the Claude desktop app, Windows keeps what is written under AppData in the
 # app's private folder. uv's Python and Bun's tools would land there, out of reach of the app started from its shortcut.
+# A window that cannot ask (Constrained Language Mode refuses Add-Type) is taken as no packaged app, and the install
+# goes on: stopping there would install nothing for anyone whose computer locks PowerShell down.
 function Test-PackagedApp {
-  if (-not ('AiJobSearch.AppModel' -as [type])) {
-    Add-Type -Namespace AiJobSearch -Name AppModel -MemberDefinition (
-      '[DllImport("kernel32.dll")] public static extern int GetCurrentPackageFullName(ref uint length, System.Text.StringBuilder name);')
+  try {
+    if (-not ('AiJobSearch.AppModel' -as [type])) {
+      Add-Type -Namespace AiJobSearch -Name AppModel -MemberDefinition (
+        '[DllImport("kernel32.dll")] public static extern int GetCurrentPackageFullName(ref uint length, System.Text.StringBuilder name);')
+    }
+    $length = [uint32]0
+    # 15700 is APPMODEL_ERROR_NO_PACKAGE: this window belongs to no packaged app.
+    [AiJobSearch.AppModel]::GetCurrentPackageFullName([ref]$length, $null) -ne 15700
+  } catch {
+    $false
   }
-  $length = [uint32]0
-  # 15700 is APPMODEL_ERROR_NO_PACKAGE: this window belongs to no packaged app.
-  [AiJobSearch.AppModel]::GetCurrentPackageFullName([ref]$length, $null) -ne 15700
 }
 $InstallCommand = 'irm https://raw.githubusercontent.com/mshowaikhat/ai-job-search/master/install.ps1 -OutFile "$env:TEMP\install.ps1"; powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\install.ps1"'
 
