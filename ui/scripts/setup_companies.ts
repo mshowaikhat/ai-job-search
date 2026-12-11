@@ -27,8 +27,8 @@
 // --sector lists the seed companies in that sector, and companies of it that are known by name only, whose careers page is
 // searched for (for turning "banks in general" into names the user confirms). `dtv` is the Dhahran Techno Valley.
 // A company found with an ATS board that states its website has `site` beside its link, so the user can tell whose board it is.
-import { resolve } from "node:path";
-import { parseArgs } from "node:util";
+import { dirname, join, resolve } from "node:path";
+import { cmdUrl, parseCli, urlArg } from "./args.ts";
 import { loadCompanies, SECTORS, type Company } from "../server/companies.ts";
 import { closeForPerson, openForPerson } from "../server/discover/captcha.ts";
 import { captchaOf, interestOnly, interestPage, nameDoubt, needsVisibleOf, nextStep, viaDoors, type Discovery } from "../server/discover/discover.ts";
@@ -134,8 +134,11 @@ const OPEN = "./ui/scripts/bunrun.cmd scripts/setup_companies.ts --open-captcha"
 // flagged is read again in the visible window, and never found again from the name. (`--visible "<name>"` still works
 // for a caller that has it, and searches from the name; nothing in setup.md uses it.)
 const READ_VISIBLE = "./ui/scripts/bunrun.cmd scripts/setup_companies.ts --json --visible-url";
-const retryFor = (name: string, url: string, doubt: string[] = []) =>
-  `${READ_VISIBLE} "${url}"${doubt.map((d) => ` --doubt "${d}"`).join("")} "${name}"`;
+// `url` is how a URL is written in a printed command: quoted, or as `@file` when cmd.exe would split it (args.ts).
+type UrlArg = (url: string) => string;
+const quoted: UrlArg = (url) => `"${url}"`;
+const retryFor = (name: string, url: string, doubt: string[] = [], arg: UrlArg = quoted) =>
+  `${READ_VISIBLE} ${arg(url)}${doubt.map((d) => ` --doubt "${d}"`).join("")} "${name}"`;
 
 // The trail without its page-by-page detail: the search, the doubt, a captcha or background check, and the page that
 // ended the search.
@@ -145,7 +148,7 @@ export function compactTrail(d: Discovery): Discovery {
   return trail.length === d.trail.length ? d : { ...d, trail };
 }
 
-export function answerOf(named: string[], results: Found[], fullTrail = false) {
+export function answerOf(named: string[], results: Found[], fullTrail = false, arg: UrlArg = quoted) {
   const shown = (d: Discovery) => (fullTrail ? d : compactTrail(d));
   const base = (r: Extract<Found, { careersUrl: string }>) => ({
     name: r.name, careersUrl: r.careersUrl, how: r.how, ...(r.found?.site && { site: r.found.site }), ...(r.named && { named: r.named }),
@@ -164,20 +167,33 @@ export function answerOf(named: string[], results: Found[], fullTrail = false) {
     captcha: results.flatMap((r) =>
       "captcha" in r
         ? [{ name: r.name, url: r.captcha, reason: r.reason, ...(r.doubt && { doubt: r.doubt }), ...(r.named && { named: r.named }),
-            open: `${OPEN} "${r.captcha}"`, retry: retryFor(r.name, r.captcha, r.doubt) }]
+            open: `${OPEN} ${arg(r.captcha)}`, retry: retryFor(r.name, r.captcha, r.doubt, arg) }]
         : []),
     needsVisible: results.flatMap((r) =>
       "needsVisible" in r
         ? [{ name: r.name, url: r.needsVisible, reason: r.reason, ...(r.doubt && { doubt: r.doubt }), ...(r.named && { named: r.named }),
-            retry: retryFor(r.name, r.needsVisible, r.doubt) }]
+            retry: retryFor(r.name, r.needsVisible, r.doubt, arg) }]
         : []),
     notFollowed: results.flatMap((r) =>
       "reason" in r && !("captcha" in r) && !("needsVisible" in r) ? [{ name: r.name, reason: r.reason, ...(r.linkedinUrl && { linkedinUrl: r.linkedinUrl, onlyLinkedin: true as const }) }] : []),
   };
 }
 
+// What one company came to, in the words of the plain output and the progress line.
+const outcomeOf = (r: Found) =>
+  "captcha" in r ? "captcha" : "needsVisible" in r ? "needs a window you can see" : "interest" in r ? "register interest by hand"
+    : "careersUrl" in r ? ("doubt" in r ? "not sure" : "found") : "not found";
+
+const USAGE = `usage:
+  bun scripts/setup_companies.ts [--root <dir>] [--sector <sector>] [--json [--full-trail]] [--visible] "<company>" ["<company>" ...]
+  bun scripts/setup_companies.ts [--root <dir>] --json --visible-url <url> [--doubt <name>]... "<company>"
+  bun scripts/setup_companies.ts --open-captcha <url>
+
+Finds the careers page of each company named. A <url> may be @<file>, a file holding the URL (for a URL with an &).
+Prints a line per company on stderr as each one is done, and the result on stdout.`;
+
 async function main(): Promise<void> {
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = parseCli(USAGE, {
     allowPositionals: true,
     options: {
       root: { type: "string" },
@@ -192,9 +208,9 @@ async function main(): Promise<void> {
   });
 
   if (values["open-captcha"]) {
-    const url = values["open-captcha"];
-    if (!URL.canParse(url) || !/^https?:/.test(url)) {
-      console.error("--open-captcha needs the page's http(s) address");
+    const url = urlArg(values["open-captcha"]);
+    if (!url) {
+      console.error("--open-captcha needs the page's http(s) address, or @<file> holding it");
       process.exit(1);
     }
     const opened = await openForPerson(url, BROWSER_PROFILE, systemRunner);
@@ -226,7 +242,7 @@ async function main(): Promise<void> {
     if (!positionals.length) return;
   }
   if (!positionals.length) {
-    console.error('usage: bun scripts/setup_companies.ts [--sector <sector>] [--json [--full-trail]] [--visible | --visible-url <url> [--doubt <name>]...] "<company>" ...');
+    console.error(USAGE);
     process.exit(1);
   }
 
@@ -240,31 +256,38 @@ async function main(): Promise<void> {
   // Three at a time: each discovery opens a few pages, some in a browser. Pages that need one browser profile or one
   // host are read one at a time by the ladder, so this never opens two windows at once.
   const results: Found[] = [];
-  const flagged = values["visible-url"];
-  if (flagged) {
-    if (!URL.canParse(flagged) || !/^https?:/.test(flagged) || positionals.length !== 1) {
-      console.error("--visible-url needs the flagged page's http(s) address and the one company it belongs to");
+  // A search of many companies takes minutes: each one is reported on stderr as it ends, so stdout stays the answer.
+  let ended = 0;
+  const report = (r: Found) => {
+    console.error(`[${++ended}/${positionals.length}] ${r.name}: ${outcomeOf(r)}`);
+    return r;
+  };
+  if (values["visible-url"] !== undefined) {
+    const flagged = urlArg(values["visible-url"]);
+    if (!flagged || positionals.length !== 1) {
+      console.error("--visible-url needs the flagged page's http(s) address (or @<file> holding it) and the one company it belongs to");
       process.exit(1);
     }
-    results.push(await readFlagged(positionals[0]!, flagged, values.doubt ?? [], (url) => discoverCompany({ url }, { ...browser, maxRung: "visible" }, "visible")));
+    results.push(report(await readFlagged(positionals[0]!, flagged, values.doubt ?? [], (url) => discoverCompany({ url }, { ...browser, maxRung: "visible" }, "visible"))));
   } else {
-    for (let i = 0; i < positionals.length; i += 3) results.push(...(await Promise.all(positionals.slice(i, i + 3).map((n) => findCompany(n, lists, search)))));
+    for (let i = 0; i < positionals.length; i += 3) results.push(...(await Promise.all(positionals.slice(i, i + 3).map(async (n) => report(await findCompany(n, lists, search))))));
   }
 
-  const answer = answerOf(positionals, results, values["full-trail"]);
+  const answer = answerOf(positionals, results, values["full-trail"], (url) => cmdUrl(url, join(dirname(ws.prefs), "urls")));
   if (values.json) {
     console.log(JSON.stringify(answer, null, 2));
     return;
   }
   for (const r of results) {
-    if ("captcha" in r) console.log(`captcha: ${r.name}: ${r.reason}\n  ${r.captcha}`);
-    else if ("needsVisible" in r) console.log(`needs a window you can see: ${r.name}: ${r.reason}\n  ${r.needsVisible}`);
-    else if ("interest" in r) console.log(`register interest by hand: ${r.name} (${r.how})\n  ${r.interest.map((d) => d.url).join("\n  ")}`);
+    const said = outcomeOf(r);
+    if ("captcha" in r) console.log(`${said}: ${r.name}: ${r.reason}\n  ${r.captcha}`);
+    else if ("needsVisible" in r) console.log(`${said}: ${r.name}: ${r.reason}\n  ${r.needsVisible}`);
+    else if ("interest" in r) console.log(`${said}: ${r.name} (${r.how})\n  ${r.interest.map((d) => d.url).join("\n  ")}`);
     else if ("careersUrl" in r) {
       const tasks = ("found" in r && r.found ? r.found.doors ?? [] : []).filter(isInterest);
-      console.log(`${"doubt" in r ? "not sure" : "found"}: ${r.name} (${r.how})\n  ${r.careersUrl}${tasks.length ? `\n  also register interest by hand: ${tasks.map((d) => d.url).join(", ")}` : ""}`);
+      console.log(`${said}: ${r.name} (${r.how})\n  ${r.careersUrl}${tasks.length ? `\n  also register interest by hand: ${tasks.map((d) => d.url).join(", ")}` : ""}`);
     }
-    else console.log(`not found: ${r.name}: ${r.reason}${r.linkedinUrl ? `\n  only on LinkedIn: ${r.linkedinUrl}` : ""}`);
+    else console.log(`${said}: ${r.name}: ${r.reason}${r.linkedinUrl ? `\n  only on LinkedIn: ${r.linkedinUrl}` : ""}`);
   }
 }
 

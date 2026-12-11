@@ -643,7 +643,7 @@ Include companies the user already named earlier in the conversation; do not ask
    > 1. **نعم، اقرأها** *(موصى به)*
    > 2. تخطَّ هذه الشركة
 
-   On yes, run the entry's `retry` command exactly as printed (`./ui/scripts/bunrun.cmd scripts/setup_companies.ts --json --visible-url "<url>" "<name>"`). It reads that exact page in the window and goes on from there. It never searches again from the name, so never replace it with a search by name: that can end on another company's site (stc Channels came back as its parent group). Do not click, type or scroll in the window. Use the company's entry in the printed answer like any other. If it reports `captcha`, the window did show a check for a person: handle it as a captcha below. When the user declines (choice 2), keep the company in `notFollowed` with the reason "its careers page shows its jobs only in a window you can see and you chose not to open one".
+   On yes, run the entry's `retry` command exactly as printed (`./ui/scripts/bunrun.cmd scripts/setup_companies.ts --json --visible-url "<url>" "<name>"`; a URL with an `&` is printed as `@<file>`, a file holding it, because the command window would split it). It reads that exact page in the window and goes on from there. It never searches again from the name, so never replace it with a search by name: that can end on another company's site (stc Channels came back as its parent group). Do not click, type or scroll in the window. Use the company's entry in the printed answer like any other. If it reports `captcha`, the window did show a check for a person: handle it as a captcha below. When the user declines (choice 2), keep the company in `notFollowed` with the reason "its careers page shows its jobs only in a window you can see and you chose not to open one".
 
    **A captcha is not "no page".** When the output reports a company with the outcome `captcha` (an entry in `captcha`: `name`, `url`, `reason`, and the two ready commands `open` and `retry`), its careers page exists but showed a captcha or bot check, and its `url` field is that page. Never treat it as "no careers page was found", and never try to pass the check yourself: in this project the AI never solves a captcha. Ask once for each such company, as its own message:
 
@@ -657,7 +657,7 @@ Include companies the user already named earlier in the conversation; do not ask
    > 1. **نعم، افتحها** *(موصى به)*
    > 2. تخطَّ هذه الشركة
 
-   On yes, run the entry's `open` command exactly as printed (`./ui/scripts/bunrun.cmd scripts/setup_companies.ts --open-captcha "<url>"`). It opens the page in the app's own visible browser window and profile; never open the page any other way. Tell the user the window is open and ask them to complete the check themselves and say "done". Do not click, type or scroll in that window. After "done", run the entry's `retry` command exactly as printed (`./ui/scripts/bunrun.cmd scripts/setup_companies.ts --json --visible-url "<url>" "<name>"`). It closes that window, reads that exact page again in the profile that remembers the pass, and prints that company's answer: use its result like any other. It never searches again from the name, so never replace it with a search by name (that can end on another company's site). If it reports `captcha` again, say so once and offer to try once more or to skip.
+   On yes, run the entry's `open` command exactly as printed (`./ui/scripts/bunrun.cmd scripts/setup_companies.ts --open-captcha "<url>"`, or `@<file>` in place of a URL with an `&`). It opens the page in the app's own visible browser window and profile; never open the page any other way. Tell the user the window is open and ask them to complete the check themselves and say "done". Do not click, type or scroll in that window. After "done", run the entry's `retry` command exactly as printed (`./ui/scripts/bunrun.cmd scripts/setup_companies.ts --json --visible-url "<url>" "<name>"`). It closes that window, reads that exact page again in the profile that remembers the pass, and prints that company's answer: use its result like any other. It never searches again from the name, so never replace it with a search by name (that can end on another company's site). If it reports `captcha` again, say so once and offer to try once more or to skip.
 
    When the user declines to open the page (choice 2), keep the company in `notFollowed` with the reason "its careers page is behind a captcha and you chose not to open it". When they opened it and the check was not passed, and they then choose to skip, the reason is "its careers page is behind a captcha and the check was not passed". Keep "no careers page was found and you chose to skip it" for pages that do not exist, and never use it for a captcha.
 
@@ -679,7 +679,7 @@ Include companies the user already named earlier in the conversation; do not ask
 
 A `notFollowed` reason that says "jobs seen on <host>" means the only page found was a job aggregator's, which is never a careers page: say in one line that the company hires, and ask for its own careers link.
 
-Save the `companies` answer with `named`, `follow`, `interest` and `notFollowed` only: an `interest` entry goes into `interest` as printed, with its `found`, and a `confirm` entry the user said yes to goes into `follow` as printed, without its `doubt`, and no `confirm`, `captcha` or `needsVisible` list is saved. setup_apply.ts refuses an answer that leaves a named company out of both lists, and its output names every company not followed and why: pass that on.
+Save the `companies` answer with `named`, `follow`, `interest` and `notFollowed` only: an `interest` entry goes into `interest` as printed, with its `found`, and a `confirm` entry the user said yes to goes into `follow` as printed, without its `doubt`, and no `confirm`, `captcha` or `needsVisible` list is saved. Every entry in `follow` is one the user accepted: setup_apply.ts stores it with no doubt about whose page it is, so the Companies screen does not ask again. setup_apply.ts refuses an answer that leaves a named company out of both lists, and its output names every company not followed and why: pass that on.
 
 ### 18. Scoring (`scoring`)
 
@@ -855,14 +855,14 @@ The facts, all optional, each left as the template has it when absent:
   "education": [{ "degree": "...", "years": "2021-2026", "institution": "...", "topics": "...", "thesis": "..." }],
   "experience": [{ "title": "...", "company": "...", "start": "...", "end": "...", "location": "...", "bullets": ["..."] }],
   "skills": { "primary": [], "secondary": [], "domain": [], "tools": [], "lacking": [] },
-  "sections": { "Certifications": [], "Publications": [], "Awards": ["..."] },
+  "sections": { "Independent Projects": [], "Certifications": [], "Publications": [], "Awards": ["..."], "References": [] },
   "tokens": { "SOME_OTHER_PLACEHOLDER": "text, or null to leave its line out" },
   "skipped": ["behavioral"],
   "confirmed": ["a word the user says is true that their CV text does not contain"]
 }
 ```
 
-`null`, or an empty list, means the user left it out: the line, and a section with nothing left, go. **Never write a guess.** If the user did not say it and the CV text does not, it is not in the facts. A `sections` entry with items fills that section; with `[]` it removes it.
+`null`, or an empty list, means the user left it out: the line, and a section with nothing left, go. **Never write a guess.** If the user did not say it and the CV text does not, it is not in the facts. A `sections` entry with items fills that section; with `[]` it removes it, the `\section` block of the same name in `cv/main_example.tex` too ("Awards" is its "Honors and Awards"). A projects, certifications, publications, awards or references section still all placeholders is left out once its draft is written or setup finishes.
 
 **Check against the CV text.** `profile.sources` lists the text files the profile was built from (the CV text and what the user said). After every write `setup_apply.ts` lists each name, acronym and number in the written profile that those files do not contain, with the file and line. For each one: remove it, or ask the user once ("Your CV does not mention Flutter. Is it true?") and, if they say yes, add the word to `facts.confirmed`. It cannot catch a true word put in a false sentence, so also reread the prose you wrote against the CV. Never confirm a word for the user.
 

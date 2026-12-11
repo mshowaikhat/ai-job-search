@@ -21,7 +21,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { parseArgs } from "node:util";
 import { followCompany, linkedinCompanySlug, loadCompanies } from "../server/companies.ts";
 import { getCompanySource, open as openStore, setCompanySource } from "../server/db/index.ts";
 import { nameDoubt, type Discovery } from "../server/discover/discover.ts";
@@ -32,6 +31,7 @@ import { BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, WORK_MO
 import { markerPath, readMarker, type SetupMarker } from "../server/setup_marker.ts";
 import { canonicalPlace } from "../server/text.ts";
 import { workspace } from "../server/workspace.ts";
+import { parseCli } from "./args.ts";
 import { fillProfile, unsupported, type Facts } from "./profile_facts.ts";
 import { claudeSignIn } from "./setup_checks.ts";
 import { QUESTION_IDS, type QuestionId } from "./setup_questions.ts";
@@ -339,15 +339,26 @@ export async function apply(repo: string, given: Answers, { finish = false, open
   const problems: string[] = [];
   const rel = (p: string) => relative(repo, p).replace(/\\/g, "/");
 
-  // Scoring with Claude Code is saved only when Claude Code is signed in: otherwise every score would fail with "Not
-  // logged in" and the user would not know why. The choice stays unanswered, so setup says it is still to ask.
+  const path = markerPath(ws);
+  const before: SetupMarker = readMarker(path) ?? { version: 1, answered: [] };
+
+  // Scoring with Claude Code is switched on only when Claude Code is signed in: otherwise every score would fail with
+  // "Not logged in" and the user would not know why. Until then the choice waits in the marker, and the first run that
+  // finds Claude Code signed in switches it on. A new scoring answer replaces a waiting one.
   let answers = given;
-  if (answers.scoring?.runtime === "claude") {
+  const waitingScoring = answers.scoring === undefined ? (before.pending?.scoring as Answers["scoring"]) : undefined;
+  const chosen = waitingScoring ?? answers.scoring;
+  let scoringWaits = false;
+  if (chosen?.runtime === "claude") {
     const check = (signIn ?? (system ? claudeSignIn : () => ({ ok: true, message: "" })))();
-    if (!check.ok) {
-      const { scoring: _unsaved, ...rest } = answers;
+    if (check.ok) {
+      answers = { ...answers, scoring: chosen };
+      if (waitingScoring) done.push("Claude Code is signed in now, so scoring with it is on.");
+    } else {
+      const { scoring: _waits, ...rest } = answers;
       answers = rest;
-      problems.push(`scoring was not saved. ${check.message}`);
+      scoringWaits = true;
+      done.push(`Saved Claude Code for scoring; it is switched on once Claude Code is signed in. ${check.message}`);
     }
   }
 
@@ -362,8 +373,6 @@ export async function apply(repo: string, given: Answers, { finish = false, open
     }
   }
   // An answer on scoring after checks given before any AI was chosen waits in the marker until one is.
-  const path = markerPath(ws);
-  const before: SetupMarker = readMarker(path) ?? { version: 1, answered: [] };
   const waiting = before.pending?.scheduledScoring as Answers["scheduledScoring"];
   const prefs = preferencesFrom(current, answers.scoring && !answers.scheduledScoring && waiting ? { ...answers, scheduledScoring: waiting } : answers);
   if (prefs.errors.length) return { done, problems: prefs.errors.map((e) => `preferences: ${e}; nothing was written`) };
@@ -380,8 +389,7 @@ export async function apply(repo: string, given: Answers, { finish = false, open
     const settings = parsePreferences(prefs.raw);
     const linkedinOn = settings.ok && linkedinFor(settings.prefs.linkedin);
     // What discovery found is stored as the app's own follow stores it, so the first check reads the company the way
-    // it was found and a doubt about whose site it is shows on the Companies screen. A link the user gave instead of
-    // the one found has nothing found to store.
+    // it was found. A link the user gave instead of the one found has nothing found to store.
     const store = [...follow, ...interest].some((c) => "found" in c && c.found) ? openStore(ws.db, repo) : null;
     // The forms and mailboxes the person registers interest at by hand, once: company, then each link.
     const register: string[] = [];
@@ -406,14 +414,18 @@ export async function apply(repo: string, given: Answers, { finish = false, open
           const method = c.found?.method;
           // What was found is stored when it is the page being followed, or, with no job list, the doors it showed.
           const usable = method && (method.kind !== "none" ? method.url === c.careersUrl : !!c.found?.doors?.some((d) => d.how === "list" || isInterest(d)));
-          const found = usable ? c.found! : null;
-          if (store && found && (r.added || !getCompanySource(store, r.company.name))) {
+          // A page discovery was not sure of reaches these lists only with the user's yes (setup.md moves it from
+          // `confirm`), so the doubt that led its trail is answered and is not stored.
+          const found = usable ? { ...c.found!, trail: nameDoubt(c.found!.trail) ? c.found!.trail.slice(1) : c.found!.trail } : null;
+          const stored = store && found ? getCompanySource(store, r.company.name) : null;
+          // A source an earlier run stored with that doubt is stored again without it.
+          const doubted = stored?.startUrl === c.careersUrl && nameDoubt(stored.trail) !== null;
+          if (store && found && (r.added || !stored || doubted)) {
             setCompanySource(store, r.company.name, { startUrl: c.careersUrl, method: found.method, trail: found.trail, doors: found.doors ?? [] });
           }
           const tasks = (found?.doors ?? []).filter(isInterest).map((d) => d.url);
           if (tasks.length) register.push(`${c.name}: ${tasks.join(", ")}`);
           else if (interest.includes(c as (typeof interest)[number])) register.push(`${c.name}: ${c.careersUrl}`);
-          if (found && nameDoubt(found.trail)) done.push(`Not sure ${c.careersUrl} is ${c.name}'s careers page: the Companies screen says so until it is checked there.`);
         }
       }
     } finally {
@@ -437,7 +449,8 @@ export async function apply(repo: string, given: Answers, { finish = false, open
     const same: string[] = [];
     const { files = {}, facts, sources = [] } = answers.profile;
     const fromAnswers = { cvLocation: answers.cvLocation, careerGoals: answers.careerGoals };
-    const texts = new Map<string, string>();
+    // Each file's text as written, with its template, whose own lines are never the user's claims.
+    const texts = new Map<string, { text: string; template: string }>();
     // Every file the profile touches: the drafts listed, and, when facts are given, the files whose placeholders hold facts.
     const targets = new Map<string, string | null>();
     for (const [path, draft] of Object.entries(files)) {
@@ -455,7 +468,7 @@ export async function apply(repo: string, given: Answers, { finish = false, open
       // A finished setup removed its drafts once they were written: the private copy is the file now.
       if (from && !existsSync(from) && before.completedAt && existsSync(copy)) {
         same.push(listed);
-        texts.set(listed, readFileSync(copy, "utf8"));
+        texts.set(listed, { text: readFileSync(copy, "utf8"), template });
         continue;
       }
       if (from && !existsSync(from)) {
@@ -465,8 +478,10 @@ export async function apply(repo: string, given: Answers, { finish = false, open
       try {
         // The text the fields are filled into: the draft, else the private copy as it is, else the template.
         const base = from ? lf(readFileSync(from, "utf8")).replace(/\n/g, eol) : existsSync(copy) ? readFileSync(copy, "utf8") : template;
-        const text = fillProfile(listed, base, facts ?? {}, fromAnswers);
-        texts.set(listed, text);
+        // A draft is the last word on its file, and so is the text once setup finishes: an optional section still all
+        // placeholders then goes.
+        const text = fillProfile(listed, base, facts ?? {}, fromAnswers, { final: !!from || finish || !!before.completedAt });
+        texts.set(listed, { text, template });
         // With nothing to fill and no private copy there is nothing to keep private: the template is the file.
         if (!from && !existsSync(copy) && text === template) continue;
         (writeIfChanged(privateCopy(repo, listed), text) ? written : same).push(listed);
@@ -485,15 +500,15 @@ export async function apply(repo: string, given: Answers, { finish = false, open
 
     // Every name and number in the written profile must be in the text the profile was built from.
     if (texts.size) {
-      const read = sources.flatMap((s) => {
-        const at = resolve(repo, s);
-        if (existsSync(at)) return [readFileSync(at, "utf8")];
-        problems.push(`the source text ${s} is missing, so the profile could not be checked against it`);
-        return [];
-      });
+      // A finished setup removed the drafts its sources were in, and its profile was checked then: a later run (to change
+      // one answer) has nothing to check it against, which is not a problem.
+      const gone = sources.filter((s) => !existsSync(resolve(repo, s)));
+      if (gone.length && before.completedAt) done.push(`Not checked against your CV text again: setup removed ${gone.join(", ")} when it finished.`);
+      else for (const s of gone) problems.push(`the source text ${s} is missing, so the profile could not be checked against it`);
+      const read = sources.filter((s) => !gone.includes(s)).map((s) => readFileSync(resolve(repo, s), "utf8"));
       if (!sources.length) done.push("No source text was listed in profile.sources, so nothing was checked against your CV. List the CV text and your own words there.");
       else if (read.length) {
-        const flagged = [...texts].flatMap(([path, text]) => unsupported(text, read, facts?.confirmed).map((f) => ({ path, ...f })));
+        const flagged = [...texts].flatMap(([path, { text, template }]) => unsupported(text, read, facts?.confirmed, template).map((f) => ({ path, ...f })));
         if (!flagged.length) done.push("Checked the profile against your CV text: every name and number in it is there.");
         else {
           done.push(`Not found in your CV text (${flagged.length}). Fix the line or say it is true by adding the word to facts.confirmed:`);
@@ -536,10 +551,13 @@ export async function apply(repo: string, given: Answers, { finish = false, open
     }
   }
 
-  // The marker: answered ids in first-saved order, the language, answers the app cannot hold yet, and completion.
-  const answered = [...before.answered, ...QUESTION_IDS.filter((id) => id in answers && !before.answered.includes(id))];
-  const pending = { ...before.pending, ...prefs.pending };
+  // The marker: answered ids in first-saved order, the language, answers the app cannot hold yet, and completion. A
+  // scoring choice waiting for a sign-in is answered: setup can finish, and the choice is not asked again.
+  const answered = [...before.answered, ...QUESTION_IDS.filter((id) => (id in answers || (id === "scoring" && scoringWaits)) && !before.answered.includes(id))];
+  const pending: Obj = { ...before.pending, ...prefs.pending };
   if (isObject(prefs.raw.scoring) && "auto" in (prefs.raw.scoring as Obj)) delete pending.scheduledScoring;
+  if (scoringWaits) pending.scoring = chosen;
+  else if (answers.scoring !== undefined) delete pending.scoring;
   const missing = QUESTION_IDS.filter((id) => !answered.includes(id));
   if (finish && missing.length) problems.push(`setup is not complete: still to ask ${missing.join(", ")}`);
   // The companies left out stay on record for "What's new", minus any this answer follows or reports again.
@@ -576,8 +594,15 @@ export async function apply(repo: string, given: Answers, { finish = false, open
   return { done, problems };
 }
 
+const USAGE = `usage: bun scripts/setup_apply.ts [--answers <file>] [--root <dir>] [--finish] [--open] [--no-system]
+
+Writes every file the app reads from the answers /setup collected (default <root>/profile/setup-answers.json).
+  --finish     mark setup complete; refused while a question is unanswered
+  --open       then start the app and open the Inbox
+  --no-system  skip the scheduled task, the shortcut and --open, and say what they would have done`;
+
 async function main(): Promise<void> {
-  const { values } = parseArgs({
+  const { values } = parseCli(USAGE, {
     options: {
       answers: { type: "string" }, root: { type: "string" }, finish: { type: "boolean", default: false },
       open: { type: "boolean", default: false }, "no-system": { type: "boolean", default: false },
