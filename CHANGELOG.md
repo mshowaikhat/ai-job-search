@@ -25,7 +25,8 @@ Tag `saudi-v1.4.0`.
   after a restart of the app, and scoring sends two batches to your AI at a time.
 - **Only jobs in your places are stored.** With places chosen, a job outside them is not stored, listed or scored.
   A company's row says "5 jobs on its board, 2 in your places", and a board with jobs but none in your places reads
-  as working. A job whose place is not known waits until its posting page says where it is. At the first check after
+  as working. A job whose place is not known waits until its posting page says where it is, and a page that says a place
+  outside yours is opened once, not at every check. At the first check after
   this update, stored jobs outside your places that you never saved, removed, tracked, scored or wrote a note on are
   taken out. Before jobs are taken out, a copy of the jobs file is kept at
   `profile/backup/jobs.before-places.<date and time>.db`, at most one a day, the newest three kept.
