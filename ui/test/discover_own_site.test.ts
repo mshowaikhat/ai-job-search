@@ -183,10 +183,11 @@ describe("the sector lists", () => {
     expect(new Set(all.map((n) => n.toLowerCase())).size).toBe(all.length);
   });
 
-  test("D360 Bank and stc solutions are in the seed under their usual names, so they are found at once", () => {
+  test("D360 Bank is in the seed under its usual name, so it is found at once; stc solutions, whose link was on a host closed to apps, is searched for", () => {
     const seed = loadCompanies(join(import.meta.dir, "..", "scripts", "suggest_seed.json"), "seed");
     const lists = [{ label: "known careers page", companies: seed.ok ? seed.companies : [] }];
-    for (const name of ["D360 Bank", "stc solutions", "Solutions by stc"]) expect(known(name, lists), name).not.toBeNull();
+    expect(known("D360 Bank", lists)).not.toBeNull();
+    for (const name of ["stc solutions", "Solutions by stc"]) expect(known(name, lists), name).toBeNull();
   });
 });
 
