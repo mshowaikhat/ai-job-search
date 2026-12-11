@@ -3,7 +3,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkOrigin, claudeSignIn, githubRepo, LATEX_PLACES, latexStatus, originLine, SIGN_IN_FIX, type Fetch, type Run } from "../scripts/setup_checks.ts";
+import { checkOrigin, claudeSignIn, githubRepo, LATEX_PLACES, latexStatus, originLine, pypdfStatus, SIGN_IN_FIX, type Fetch, type Run } from "../scripts/setup_checks.ts";
 
 const said = (code: number | null, out: string): Run => () => ({ code, out });
 
@@ -108,4 +108,21 @@ test("with the API unreachable, git ls-remote without credentials decides: reada
 test("an origin that is not on GitHub is checked with git alone", async () => {
   const got = await checkOrigin("x", git("https://git.example.com/me/repo.git", { code: 0, out: "abc\tHEAD" }), offline);
   expect(got).toEqual({ kind: "public", where: "https://git.example.com/me/repo.git", fork: null });
+});
+
+test("pypdf missing from the app's Python names the command that adds it to that Python", () => {
+  const python = "C:\\Users\\Someone\\.local\\bin\\python.exe";
+  let asked: string[] = [];
+  const out = pypdfStatus(python, (cmd) => ((asked = cmd), { code: 1, out: "ModuleNotFoundError: No module named 'pypdf'" }));
+  expect(asked).toEqual([python, "-c", "import pypdf"]);
+  expect(out.ok).toBe(false);
+  expect(out.message).toContain(`run: ${python} -m pip install pypdf`);
+  const spaced = "C:\\Program Files\\Python313\\python.exe";
+  const quoted = process.platform === "win32" ? `& "${spaced}"` : `"${spaced}"`;
+  expect(pypdfStatus(spaced, said(1, "")).message).toContain(`run: ${quoted} -m pip install pypdf`);
+  expect(pypdfStatus(python, said(0, "")).ok).toBe(true);
+  // No Python at all: say how to get one, never a command that runs the Store alias.
+  const none = pypdfStatus(null);
+  expect(none.ok).toBe(false);
+  expect(none.message).toContain("install.ps1");
 });

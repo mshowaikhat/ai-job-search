@@ -4,13 +4,15 @@
 // thing is broken:
 //   claude   whether the `claude` CLI is signed in, so a user who picks Claude Code for scoring is not left with every
 //            scoring run failing with "Not logged in" (exit 1 with the exact fix when it is not)
-//   latex    whether lualatex and xelatex are here, which /apply needs for PDFs, and what to install when not
+//   latex    whether lualatex and xelatex are here, which /apply needs for PDFs, and whether the Python the app runs
+//            has pypdf, which /apply reads a CV's text with; for each one missing, what to install
 //   origin   whether this folder's git `origin` is a public repository, with no sign-in needed (the GitHub API without a
 //            token, then `git ls-remote` without stored credentials); prints one warning line when it is, else nothing
 // setup_apply.ts runs the claude check itself when the answers choose Claude Code for scoring.
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { findPython } from "../server/python.ts";
 
 export type Run = (cmd: string[], opts?: { cwd?: string; env?: Record<string, string>; timeoutMs?: number }) => { code: number | null; out: string };
 
@@ -70,6 +72,18 @@ export function latexStatus(env: Record<string, string | undefined> = process.en
   };
 }
 
+// pypdf in the Python the app runs (server/python.ts), named in the fix, since another Python on the same PC can have it
+// while this one does not.
+export function pypdfStatus(python: string | null, runIt: Run = run): { ok: boolean; message: string } {
+  if (!python) {
+    return { ok: false, message: "No Python 3.10 or newer was found, so the app cannot run its Python tools and /apply cannot read a CV's text with pypdf. On Windows, run install.ps1 again, which installs Python and pypdf. Elsewhere, install Python from https://www.python.org/downloads/, then run: python3 -m pip install pypdf" };
+  }
+  if (runIt([python, "-c", "import pypdf"]).code === 0) return { ok: true, message: "pypdf is here, so /apply can read a CV's text." };
+  // A path with a space needs quotes, and PowerShell runs a quoted path only after `&`.
+  const command = !python.includes(" ") ? python : process.platform === "win32" ? `& "${python}"` : `"${python}"`;
+  return { ok: false, message: `pypdf is missing from the Python the app runs (${python}), so /apply reads a CV's text with pdftotext, or by eye when that is missing too. To add it, run: ${command} -m pip install pypdf` };
+}
+
 // owner/repo of a GitHub remote, from an https or ssh address; null for any other host.
 export function githubRepo(url: string): { owner: string; repo: string } | null {
   const m = /^(?:https?:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(url.trim());
@@ -126,6 +140,7 @@ async function main(): Promise<void> {
     process.exit(r.ok ? 0 : 1);
   } else if (what === "latex") {
     console.log(latexStatus().message);
+    console.log(pypdfStatus(findPython()).message);
   } else if (what === "origin") {
     const line = originLine(await checkOrigin(repo));
     if (line) console.log(line);
