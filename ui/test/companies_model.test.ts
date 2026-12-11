@@ -1,7 +1,9 @@
 // The Companies screen's rules as a person meets them: what a company's row says, which way out a problem offers,
 // which companies come first, where a follow under way is shown, and what the suggestions panel shows.
 import { describe, expect, test } from "bun:test";
-import { slowError } from "../server/discover/failure.ts";
+import { busyError, slowError } from "../server/discover/failure.ts";
+import { companies as ar } from "../src/messages/ar/companies.ts";
+import { companies as en } from "../src/messages/en/companies.ts";
 import { tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../src/lib/api.ts";
 import {
   asQuery, aToZ, byLetter, detailOf, doorView, endOf, failureOf, followKey, type FollowChoices, interestChange, letterOf, lineOf, type Line, needsAttention, pendingFollows, PROBLEMS,
@@ -94,14 +96,30 @@ describe("a company's row", () => {
   });
 
   test("only a page that was read and listed nothing, or one the next check reads, is not said to give no jobs", () => {
-    expect(Object.entries(PROBLEMS).filter(([, p]) => !p.unread).map(([name]) => name)).toEqual(["found_none", "busy"]);
+    expect(Object.entries(PROBLEMS).filter(([, p]) => !p.unread).map(([name]) => name)).toEqual(["found_none", "slow", "busy"]);
   });
 
-  test("a read the check ran out of time for blames the app being busy, never the page, and asks only for a retry", () => {
-    const slow = company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: AT, error: slowError(60_000) });
-    expect(rowState(slow, none)).toEqual({ kind: "problem", problem: "busy", lastReachedAt: AT });
-    expect(detailOf(slow)).toBeNull();
+  test("a read that ran out of time beside others blames the app being busy, never the page, and asks only for a retry", () => {
+    const busy = company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: AT, error: busyError(60_000) });
+    expect(rowState(busy, none)).toEqual({ kind: "problem", problem: "busy", lastReachedAt: AT });
+    expect(detailOf(busy)).toBeNull();
     expect(PROBLEMS.busy.fixes).toEqual(["retry"]);
+  });
+
+  test("a read that ran out of time alone says the page took too long, and offers a new link after a retry", () => {
+    const slow = company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: AT, error: slowError(60_000) });
+    expect(rowState(slow, none)).toEqual({ kind: "problem", problem: "slow", lastReachedAt: AT });
+    expect(detailOf(slow)).toBeNull();
+    expect(PROBLEMS.slow.fixes).toEqual(["retry", "relink"]);
+    expect(needsAttention(lineOf(slow, rowState(slow, none), false))).toBe(true);
+  });
+
+  test("the busy and the slow row read differently, in both languages", () => {
+    for (const lang of [en, ar]) {
+      expect(lang["companies.problem.slow"]).not.toBe(lang["companies.problem.busy"]);
+    }
+    expect(en["companies.problem.slow"]).toContain("took too long");
+    expect(en["companies.problem.busy"]).toContain("busy");
   });
 });
 

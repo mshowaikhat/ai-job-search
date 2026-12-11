@@ -13,9 +13,10 @@ export type RelinkTask = Extract<Task, { kind: "relink" }>;
 // Why a company's careers page gives the app no jobs: it keeps the app out (robots, captcha, refused), it checks for a
 // real browser and the Browser window setting does not allow one the person can see (needs_visible), no list of jobs
 // was found at the link, the list came back empty after it had jobs, or the page did not answer. A company with no
-// careers page has one problem of its own: LinkedIn, the only place it is read, is off. `busy` is no fault of the page: the
-// check ran out of time for it because the app had too much going at once, and the next check reads it again.
-export type Problem = "robots" | "captcha" | "needs_visible" | "refused" | "no_page" | "found_none" | "no_answer" | "busy" | "linkedin_off";
+// careers page has one problem of its own: LinkedIn, the only place it is read, is off. A read that ran out of time is
+// `slow` when the app read it alone, and `busy` when it read other companies beside it, which may have been what was slow.
+// The next check reads either again.
+export type Problem = "robots" | "captcha" | "needs_visible" | "refused" | "no_page" | "found_none" | "no_answer" | "slow" | "busy" | "linkedin_off";
 // The ways out of a problem: read it again, give the app another link, open the page and look by hand, or change a
 // setting (the Browser window, or LinkedIn on in Settings).
 export type Fix = "retry" | "relink" | "open" | "allow" | "settings";
@@ -40,6 +41,7 @@ export const PROBLEMS: Record<Problem, { fixes: readonly [Fix, ...Fix[]]; unread
   no_page: { fixes: ["relink"], unread: true },
   found_none: { fixes: ["relink", "retry"], unread: false },
   no_answer: { fixes: ["retry", "relink"], unread: true },
+  slow: { fixes: ["retry", "relink"], unread: false },
   busy: { fixes: ["retry"], unread: false },
   linkedin_off: { fixes: ["settings", "relink"], unread: true },
 };
@@ -50,8 +52,10 @@ function problemOf(health: Health): Extract<RowState, { kind: "problem" }> | nul
       return { kind: "problem", problem: health.why, lastReachedAt: health.lastReachedAt };
     case "needs_look":
       return { kind: "problem", problem: health.reason === "no_jobs_page" ? "no_page" : health.reason === "linkedin_off" ? "linkedin_off" : "found_none", lastReachedAt: null };
-    case "cant_reach":
-      return { kind: "problem", problem: failureWhat(health.error).kind === "slow" ? "busy" : "no_answer", lastReachedAt: health.lastReachedAt };
+    case "cant_reach": {
+      const what = failureWhat(health.error);
+      return { kind: "problem", problem: what.kind !== "slow" ? "no_answer" : what.busy ? "busy" : "slow", lastReachedAt: health.lastReachedAt };
+    }
     default:
       return null;
   }

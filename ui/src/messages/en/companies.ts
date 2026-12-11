@@ -81,6 +81,7 @@ export const companies = {
   "companies.problem.found_none": "Its careers page listed no jobs the last time, so it may have moved",
   "companies.problem.no_answer": "Its careers page did not answer",
   "companies.problem.no_answer.linkedin": "LinkedIn did not answer for it",
+  "companies.problem.slow": "Its careers page took too long, so it is tried again on the next check",
   "companies.problem.busy": "The app was busy, so it is tried again on the next check",
   "companies.problem.linkedin_off": "It has no careers page and LinkedIn is off, so it is not read",
   "companies.read.counts": "Read {n} job. {kept} for you, {aside} set aside.|Read {n} jobs. {kept} for you, {aside} set aside.",
