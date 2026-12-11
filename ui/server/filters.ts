@@ -11,7 +11,7 @@
 //
 // Location: a remote job ignores places. Any other job must name an allowed place (text.ts placeFit): a city, a
 // region holding one, or, labelled, only a region or only the country around an allowed place. A job that states no
-// place (text.ts statesPlace) passes, labelled: `location_not_stated` when its source lists only jobs of the places
+// place (text.ts statesPlace), or names none the app can read (text.ts namesPlace), passes, labelled: `location_not_stated` when its source lists only jobs of the places
 // (in place by that fact), `location_unknown` when its source lists jobs anywhere. The second waits for its place: it is
 // not scored and not on target until its posting's page or text says where it is (db scoringQueue, evaluateJobs).
 // The same verdict decides what a check stores (refresh.ts): a job outside the places is not kept.
@@ -58,13 +58,14 @@ function workMode(job: FilterJob, { workModes }: Preferences): Outcome {
 }
 
 // Where a job stands against the user's places: in them, in only the region or country around one (`broad`), outside
-// them, or `unknown` when it states no place. Every job is in when the user chose none.
+// them, or `unknown` when it states no place or names none the app can read ("KAFD"). Only a text that names a place
+// is ever out: a check deletes what is out (refresh.ts). Every job is in when the user chose none.
 export type PlaceVerdict = "in" | "broad" | "out" | "unknown";
 export function placeVerdict(job: Pick<FilterJob, "title" | "location" | "remote" | "description">, allowed: readonly string[]): PlaceVerdict {
   if (allowed.length === 0 || workModeOf(job) === "remote") return "in";
   if (!statesPlace(job.location)) return "unknown";
   const fit = placeFit(job.location, allowed);
-  return fit === "yes" ? "in" : fit === "broad" ? "broad" : "out";
+  return fit === "yes" ? "in" : fit === "broad" ? "broad" : fit === "no" ? "out" : "unknown";
 }
 
 function location(job: FilterJob, { locations: { allowed } }: Preferences): Outcome {

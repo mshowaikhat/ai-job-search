@@ -192,7 +192,8 @@ export type RunReport = { source: string; window: Window; needsAttention: boolea
 //
 // With places chosen, the app's place rule (filters.ts placeVerdict) decides what is kept: a posting outside the places
 // is not stored, and a stored job now outside them goes unless the user acted on it (db dropOutOfPlace), so a global
-// board's jobs abroad never fill the store. A posting that states no place is kept: in place when `inPlaces` (the source
+// board's jobs abroad never fill the store. A posting that states no place, or names none the app can read ("KAFD"),
+// is kept: in place when `inPlaces` (the source
 // lists only jobs of the places), else waiting for its place (filters.ts location_unknown). `inPlaces` in the counts is
 // how many postings are in the places; with none chosen every posting is kept, as before.
 function storePostings(

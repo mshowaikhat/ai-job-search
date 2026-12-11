@@ -18,7 +18,7 @@ import {
   JUDGED, programFor, requiresEnrolment, studentGate, studentOf, titleGate, titleKey, type DoorKind, type ProgramKind, type Tier, type TitleVerdict, type VerdictOf,
   type Why, type WhyCode,
 } from "../relevance.ts";
-import { normalizeLocation, placeFit, saysLess, statesPlace, workModeOf } from "../text.ts";
+import { namesPlace, normalizeLocation, placeFit, saysLess, statesPlace, workModeOf } from "../text.ts";
 import type { Method } from "../discover/ats.ts";
 import type { Door } from "../discover/doors.ts";
 import { timedOut } from "../discover/failure.ts";
@@ -300,7 +300,8 @@ export const jobId = (job: JobInput): string => job.vendorKey ?? certainKey(job)
 // Inserts a job as `new`, under its certain key. A job already stored under
 // that key is the same posting: it is marked as seen again, an empty description
 // or detail id is filled in from this reading, and `created` is false. Its place is the one this reading states, unless
-// that says less than the stored one (text.ts saysLess) or states none; `moved` says the place changed.
+// that says less than the stored one (text.ts saysLess), states none, or names no place the app can read where the
+// stored one does (text.ts namesPlace); `moved` says the place changed.
 export function upsertJob(store: Store, job: JobInput): { id: string; created: boolean; moved: boolean } {
   const { db } = store;
   const id = jobId(job);
@@ -326,7 +327,7 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
       );
     if (inserted.changes === 0) {
       const stored = db.query<{ location: string | null }, [string]>("SELECT location FROM jobs WHERE id = ?").get(id)!.location;
-      const moved = statesPlace(place) && place !== stored && !(statesPlace(stored) && saysLess(place, stored));
+      const moved = statesPlace(place) && place !== stored && !(statesPlace(stored) && (saysLess(place, stored) || (namesPlace(stored) && !namesPlace(place))));
       // A closing date the source states again replaces the stored one: a board may extend a posting. A source that
       // lists only the user's places says the job is in them.
       db.query(
@@ -1158,7 +1159,7 @@ export function placeRank(job: Pick<InboxEntry, "location" | "places">, ranked: 
     if (!where) continue;
     ranked.forEach((place, i) => {
       const fit = placeFit(where, [place]);
-      if (fit !== "no") best = Math.min(best, fit === "yes" ? i : i + 0.5);
+      if (fit === "yes" || fit === "broad") best = Math.min(best, fit === "yes" ? i : i + 0.5);
     });
   }
   return best;
@@ -1505,9 +1506,9 @@ export function saveText({ db }: Store, id: string, text: string, source: Exclud
 
 // What a fetched posting states of the job itself, kept where the job has none: its place, the kind of employment and
 // the day it was posted. The source's own value is never replaced, except a place that says no place ("2 Locations",
-// text.ts statesPlace): the posting's own is where the job is. The work mode is read from the text by
-// evaluateJobs, so it is not stored here. A closing date the posting states is the newest word on it, so it replaces
-// the stored one.
+// text.ts statesPlace) or names none the app can read ("KAFD", text.ts namesPlace): the posting's own is where the
+// job is. The work mode is read from the text by evaluateJobs, so it is not stored here. A closing date the posting
+// states is the newest word on it, so it replaces the stored one.
 export type Facts = { location?: string | null; employmentType?: EmploymentType | null; postedAt?: string | null; closesOn?: string | null };
 export function saveFacts({ db }: Store, id: string, { location, employmentType, postedAt, closesOn }: Facts): void {
   const stored = db.query<{ location: string | null }, [string]>("SELECT location FROM jobs WHERE id = ?").get(id)?.location ?? null;
@@ -1516,7 +1517,7 @@ export function saveFacts({ db }: Store, id: string, { location, employmentType,
     `UPDATE jobs SET location = coalesce(?1, location), employment_type = coalesce(employment_type, ?2), posted_at = coalesce(posted_at, ?3),
        ends_on = coalesce(?5, ends_on), closes_on = coalesce(?5, closes_on)
      WHERE id = ?4`,
-  ).run(statesPlace(place) && !statesPlace(stored) ? place : null, employmentType ?? null, postedAt ?? null, id, closesOn ?? null);
+  ).run(statesPlace(place) && (!statesPlace(stored) || (!namesPlace(stored) && namesPlace(place))) ? place : null, employmentType ?? null, postedAt ?? null, id, closesOn ?? null);
 }
 
 // The last answer a fetch of the job's text gave when it brought none, or null when none is recorded.
