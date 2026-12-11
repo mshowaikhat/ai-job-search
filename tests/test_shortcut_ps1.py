@@ -16,7 +16,7 @@ POWERSHELL = Path(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "Wind
 def shortcut(script: Path, action: str, desktop: Path) -> str:
     done = subprocess.run(
         [str(POWERSHELL), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), action, "-Folder", str(desktop)],
-        capture_output=True, text=True, timeout=60)
+        capture_output=True, encoding="utf-8", errors="replace", timeout=60)
     assert done.returncode == 0, done.stdout + done.stderr
     return done.stdout.strip()
 
@@ -40,6 +40,17 @@ def test_a_no_removes_this_copys_shortcut_and_leaves_another_copys(tmp_path):
     shortcut(other_copy, "install", desktop)
     assert shortcut(this_copy, "remove", desktop).startswith("Desktop shortcut: left as it is, it opens another copy")
     assert link.exists()
+
+
+def test_a_desktop_path_outside_ascii_is_printed_whole(tmp_path):
+    """setup_apply.ts reads this output as UTF-8 and shows it; a user folder name outside ASCII must not turn into "??".
+    The name is one Windows' shortcut maker can save under any code page; an Arabic one fails to save on a PC whose
+    code page has no Arabic letters, and the output is the same either way."""
+    desktop = tmp_path / "Zo\u00eb" / "Desktop"
+    desktop.mkdir(parents=True)
+    this_copy = ROOT / "ui" / "scripts" / "shortcut.ps1"
+    assert shortcut(this_copy, "install", desktop) == f"Desktop shortcut: created ({desktop / 'AI Job Search.lnk'})"
+    assert (desktop / "AI Job Search.lnk").exists()
 
 
 def old_link(desktop: Path, script: Path) -> Path:

@@ -61,7 +61,11 @@ function Find-Exe([string]$name) {
   $found.Source
 }
 
+# UTF-8 for whoever reads this window's output (setup_apply.ts, install.ps1), so a folder name in, say, Arabic letters
+# arrives whole. The console's own setting comes back at the end.
+$consoleEncoding = [Console]::OutputEncoding
 try {
+  [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
   $running = if (-not $BuildOnly) { Get-Running }
   if ($running) {
     # Another copy of the app on this port would open with its own jobs and settings. A copy from before health
@@ -128,4 +132,6 @@ try {
     [Windows.Forms.MessageBox]::Show("AI Job Search could not start.`n`n$($_.Exception.Message)", 'AI Job Search', 'OK', 'Warning') | Out-Null
   }
   exit 1
+} finally {
+  [Console]::OutputEncoding = $consoleEncoding
 }
