@@ -143,11 +143,13 @@ const HEADING = /^(#{1,6})\s+(.*?)\s*$/;
 const hasToken = (line: string) => new RegExp(TOKEN.source).test(outsideCodeText(line));
 const outsideCodeText = (line: string) => line.replace(/`[^`\n]*`/g, "");
 
+const headingKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9& ]/g, "").trim();
+
 // The lines of the section under the heading named `name` (any level): [start of body, end of body).
 function sectionOf(lines: string[], name: string): { head: number; from: number; to: number; level: number } | null {
   const head = lines.findIndex((l) => {
     const m = HEADING.exec(l);
-    return m !== null && m[2]!.toLowerCase().replace(/[^a-z0-9& ]/g, "") === name.toLowerCase().replace(/[^a-z0-9& ]/g, "");
+    return m !== null && headingKey(m[2]!) === headingKey(name);
   });
   if (head < 0) return null;
   const level = HEADING.exec(lines[head]!)![1]!.length;
@@ -176,6 +178,50 @@ function dropSection(lines: string[], name: string): boolean {
   if (!sec) return false;
   lines.splice(sec.head, sec.to - sec.head);
   return true;
+}
+
+// A LaTeX `\section{...}` block named `name`, or one whose title ends with it ("Honors and Awards" for "Awards"), with
+// the `%` banner above it: [start, end). The banner and blank lines before the next section belong to that section.
+const LATEX_SECTION = /^\s*\\section\*?\{([^}]*)\}/;
+const isLatexComment = (l: string) => /^\s*%/.test(l);
+function latexSectionOf(lines: string[], name: string): { start: number; from: number; to: number } | null {
+  const key = headingKey(name);
+  const head = lines.findIndex((l) => {
+    const m = LATEX_SECTION.exec(l);
+    return m !== null && (headingKey(m[1]!) === key || headingKey(m[1]!).endsWith(` ${key}`));
+  });
+  if (head < 0) return null;
+  let to = lines.findIndex((l, i) => i > head && (LATEX_SECTION.test(l) || /^\s*\\end\{document\}/.test(l)));
+  if (to < 0) to = lines.length;
+  while (to > head + 1 && (!lines[to - 1]!.trim() || isLatexComment(lines[to - 1]!))) to--;
+  let start = head;
+  for (let i = head - 1; i >= 0 && (!lines[i]!.trim() || isLatexComment(lines[i]!)); i--) if (isLatexComment(lines[i]!)) start = i;
+  // One blank line is left between the sections on either side.
+  if (start > 0 && !lines[start - 1]!.trim() && to < lines.length && !lines[to]!.trim()) start--;
+  return { start, from: head + 1, to };
+}
+
+// The section named `name` in a profile file: its heading's block in Markdown, its \section block in LaTeX.
+function blockOf(lines: string[], name: string, latex: boolean): { start: number; from: number; to: number } | null {
+  if (latex) return latexSectionOf(lines, name);
+  const sec = sectionOf(lines, name);
+  return sec && { start: sec.head, from: sec.from, to: sec.to };
+}
+
+// The template's own example text in a LaTeX file ("[Author(s)]", "[Year]"), not an option such as [11pt] or [mobile].
+const LATEX_PLACEHOLDER = /(?<![\\A-Za-z])\[[A-Z][^\]\n]*\]/;
+const OPTIONAL_SECTIONS = ["Independent Projects", "Certifications", "Publications", "Awards", "References"];
+
+// Leaves out an optional section (projects, certifications, publications, awards, references) whose every list item
+// is still the template's placeholder: the user gave none, and setup is past the point where a draft could add them.
+function dropUnfilled(lines: string[], latex: boolean): void {
+  const isItem = latex ? (l: string) => /^\s*\\item\b/.test(l) : (l: string) => /^\s*([-*] |\d+\. |\|)/.test(l) && !/^\s*\|[\s|:-]*\|\s*$/.test(l);
+  const placeholder = latex ? (l: string) => LATEX_PLACEHOLDER.test(l) || hasToken(l) : hasToken;
+  for (const name of OPTIONAL_SECTIONS) {
+    const sec = blockOf(lines, name, latex);
+    const items = sec ? lines.slice(sec.from, sec.to).filter(isItem) : [];
+    if (sec && items.length && items.every(placeholder)) lines.splice(sec.start, sec.to - sec.start);
+  }
 }
 
 // A table row for each item, with as many cells as the template row had.
@@ -210,7 +256,7 @@ function renderExperience(lines: string[], items: Experience[]): void {
 }
 
 function renderLanguages(lines: string[], items: Language[]): void {
-  const at = lines.findIndex((l) => TABLE_ROW(l) && /\[LANGUAGE\]/.test(l) && !/\bPROFICIENCY\]/.test(l));
+  const at = lines.findIndex((l) => TABLE_ROW(l) && /\[LANGUAGE\]/.test(l));
   if (at >= 0) lines.splice(at, 1, ...rows(lines[at]!, items.map((l) => [l.language, l.level, l.notes ?? ""])));
 }
 
@@ -231,13 +277,19 @@ const EXAMPLE_CV_MARKS: readonly (readonly [string, string])[] = [
   ["[your.email@example.com]", "[YOUR_EMAIL]"], ["[https://linkedin.com/in/your-profile]", "[YOUR_LINKEDIN_URL]"], ["[https://github.com/your-username]", "[YOUR_GITHUB_URL]"],
 ];
 
-// The profile file at `path` with what the facts say filled in. The file's own line endings are kept.
-export function fillProfile(path: string, text: string, facts: Facts, answers: FromAnswers = {}): string {
+// The profile file at `path` with what the facts say filled in. The file's own line endings are kept. `final` says no
+// draft will come after this one (it is the draft, or setup is finishing): an optional section the user gave nothing
+// for is then left out instead of keeping its placeholders.
+export function fillProfile(path: string, text: string, facts: Facts, answers: FromAnswers = {}, { final = false } = {}): string {
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   let lines = stripSetupComments(text).split(/\r?\n/);
   // The example CV marks its contact block in its own words; they are the same facts as the other files' tokens.
   if (/main_example\.tex$/i.test(path)) lines = lines.map((l) => EXAMPLE_CV_MARKS.reduce((out, [mark, token]) => out.replaceAll(mark, token), l));
   const latex = isLatexFile(path);
+  // A LaTeX document's sections are \section blocks. The CV and cover letter guides are Markdown about LaTeX: their
+  // headings are the guide's, never the user's lists.
+  const document = /\.tex$/i.test(path);
+  const guide = latex && !document;
   const isClaude = /(^|\/)CLAUDE\.md$/i.test(path);
   const is01 = /01-candidate-profile\.md$/i.test(path);
 
@@ -251,12 +303,21 @@ export function fillProfile(path: string, text: string, facts: Facts, answers: F
     if (bullets.length) replaceTemplate(lines, "Technical Skills", bullets);
   } else if (s && is01) {
     const bullets = (v: string[] | undefined) => (v ?? []).map((x) => `- ${x}`);
-    if (s.primary?.length || s.secondary?.length) replaceTemplate(lines, "Programming & ML", bullets([...(s.primary ?? []), ...(s.secondary ?? [])]));
+    if (s.primary?.length || s.secondary?.length) {
+      // Copies made before the heading was "Core Skills" still say "Programming & ML", which fits few people.
+      const old = sectionOf(lines, "Programming & ML");
+      if (!sectionOf(lines, "Core Skills") && old && lines.slice(old.from, old.to).some(hasToken)) lines[old.head] = `${"#".repeat(old.level)} Core Skills`;
+      replaceTemplate(lines, "Core Skills", bullets([...(s.primary ?? []), ...(s.secondary ?? [])]));
+    }
     if (s.domain?.length) replaceTemplate(lines, "Domain Expertise", bullets(s.domain));
     if (s.tools?.length) replaceTemplate(lines, "Software & Tools", bullets(s.tools));
   }
-  for (const [name, items] of Object.entries(facts.sections ?? {})) {
-    if (items.length) replaceTemplate(lines, name, items.map((x) => `- ${x}`));
+  for (const [name, items] of Object.entries(guide ? {} : facts.sections ?? {})) {
+    // A LaTeX section with items keeps its block for /apply to write; one with none goes whole.
+    const sec = document && !items.length ? latexSectionOf(lines, name) : null;
+    if (sec) lines.splice(sec.start, sec.to - sec.start);
+    else if (document) continue;
+    else if (items.length) replaceTemplate(lines, name, items.map((x) => `- ${x}`));
     else dropSection(lines, name);
   }
 
@@ -268,6 +329,7 @@ export function fillProfile(path: string, text: string, facts: Facts, answers: F
     if (filled === null) left = true;
     else out.push(filled);
   }
+  if (final && !guide) dropUnfilled(out, document);
   // A heading with nothing left under it is a fact the user left out; one the template left empty stays.
   return (left ? dropEmptySections(out) : out).join(eol);
 }
@@ -278,12 +340,15 @@ export function fillProfile(path: string, text: string, facts: Facts, answers: F
 // catch is a true word put in a false sentence ("worked in English at X" when the CV only lists English as a language).
 export type Unsupported = { term: string; line: number; text: string };
 
-const CLAIM_HEADINGS = /^(education|professional experience|independent projects|technical skills|certifications|publications|awards|programming & ml|domain expertise|software & tools|profile statement)/i;
+const CLAIM_HEADINGS = /^(education|professional experience|independent projects|technical skills|certifications|publications|awards|core skills|programming & ml|domain expertise|software & tools|profile statement)/i;
 const COMMON = new Set(["the", "and", "for", "with", "from", "this", "that", "english", "arabic", "saudi", "arabia", "riyadh", "present", "current", "bachelor", "master", "university", "college", "company", "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]);
 const IRREGULAR_VERBS = new Set(["led", "built", "ran", "wrote", "drove", "won", "made", "took", "set", "cut", "taught", "sold", "kept", "grew", "began", "spoke", "chose", "got", "found", "gave", "held", "met", "put", "read", "saw", "sent", "spent", "wrote", "developing", "building", "leading", "managing", "analysing", "analyzing", "creating", "writing", "working"]);
 const fold = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
-export function unsupported(text: string, sources: string[], confirmed: string[] = []): Unsupported[] {
+// `template` is the file as shipped: a line that reads exactly as it does there is the template's own words (a guide's
+// advice, an example), not a claim the setup wrote.
+export function unsupported(text: string, sources: string[], confirmed: string[] = [], template = ""): Unsupported[] {
+  const shipped = new Set(stripSetupComments(template).split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
   const source = fold(sources.join("\n"));
   const words = new Set(source.match(/[a-z0-9+#.]+|[\u0600-\u06ff]+/g) ?? []);
   const stems = new Set([...words].map((w) => w.slice(0, 4)));
@@ -299,10 +364,11 @@ export function unsupported(text: string, sources: string[], confirmed: string[]
   stripSetupComments(text).split(/\r?\n/).forEach((raw, i) => {
     const h = HEADING.exec(raw);
     if (h) { inClaims = CLAIM_HEADINGS.test(h[2]!); return; }
-    if (!inClaims || !raw.trim() || hasToken(raw) || /^\s*\|[\s|:-]*\|\s*$/.test(raw)) return;
+    if (!inClaims || !raw.trim() || shipped.has(raw.trim()) || hasToken(raw) || /^\s*\|[\s|:-]*\|\s*$/.test(raw)) return;
     // Table header words (Degree, Period) are the template's.
     if (/^\s*\|\s*(degree|language)\b/i.test(raw)) return;
-    const body = raw.replace(/^\s*(?:[-*]\s+|\d+\.\s+|>\s*)/, "").replace(/\*\*[^*]+:\*\*/g, " ").replace(/`/g, "");
+    // A field label that leads the line ("Thesis:", "Key topics:") names the field, it is not a claim.
+    const body = raw.replace(/^\s*(?:[-*]\s+|\d+\.\s+|>\s*)/, "").replace(/^[A-Z][a-z]+(?: [a-z]+)?:\s/, " ").replace(/\*\*[^*]+:\*\*/g, " ").replace(/`/g, "");
     // A bullet often starts with a verb ("Built", "Led"): that is style, not a claim.
     const lead = /^\s*([A-Za-z]+)/.exec(body)?.[1] ?? "";
     const startsWithVerb = /^[A-Z][a-z]+ed$/.test(lead) || IRREGULAR_VERBS.has(lead.toLowerCase());

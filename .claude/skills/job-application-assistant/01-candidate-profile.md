@@ -57,8 +57,8 @@ a hard no, not a gap to smooth over. -->
 
 ## Technical Skills
 
-### Programming & ML
-- **[LANGUAGE]** ([PROFICIENCY]): [FRAMEWORKS_AND_LIBRARIES]
+### Core Skills
+- **[SKILL]** ([LEVEL]): [DETAILS]
 - [OTHER_SKILLS]
 
 ### Domain Expertise

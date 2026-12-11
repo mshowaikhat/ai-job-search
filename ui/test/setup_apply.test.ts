@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { loadCompanies } from "../server/companies.ts";
-import { open, placeRank } from "../server/db/index.ts";
+import { open, placeRank, setCompanySource } from "../server/db/index.ts";
 import { followedViews } from "../server/health.ts";
 import { loadPreferences } from "../server/prefs.ts";
 import { readMarker, setupState } from "../server/setup_marker.ts";
@@ -217,15 +217,20 @@ test("profile drafts land in the private copies with the template's line endings
   const again = await apply(repo, { profile: { files: { "CLAUDE.md": "profile/drafts/CLAUDE.md" } } }, { system: false });
   expect(again.done).toContain("Unchanged profile files: CLAUDE.md.");
 
-  // A clean finish removes the drafts; the same answers again find the profile written, not a draft missing.
-  const all = { ...persona(), profile: { files: { "CLAUDE.md": "profile/drafts/CLAUDE.md" } } };
+  // A clean finish removes the drafts and the source texts in them; the same answers again find the profile written,
+  // not a draft or a source missing, with or without --finish.
+  writeFileSync(join(repo, "profile", "drafts", "cv-text.txt"), "Sara Example");
+  const all = { ...persona(), profile: { files: { "CLAUDE.md": "profile/drafts/CLAUDE.md" }, sources: ["profile/drafts/cv-text.txt"] } };
   const finished = await apply(repo, all, { system: false, finish: true });
   expect(finished.problems).toEqual([]);
   expect(existsSync(join(repo, "profile", "drafts"))).toBe(false);
   expect(readFileSync(join(repo, "profile", "CLAUDE.md"), "utf8")).toContain("Sara Example");
-  const rerun = await apply(repo, all, { system: false, finish: true });
-  expect(rerun.problems).toEqual([]);
-  expect(rerun.done).toContain("Unchanged profile files: CLAUDE.md.");
+  for (const finish of [true, false]) {
+    const rerun = await apply(repo, { ...all, browser: "visible" }, { system: false, finish });
+    expect(rerun.problems).toEqual([]);
+    expect(rerun.done).toContain("Unchanged profile files: CLAUDE.md.");
+    expect(rerun.done).toContain("Not checked against your CV text again: setup removed profile/drafts/cv-text.txt when it finished.");
+  }
 }, 30000);
 
 test("a setup that ends with problems keeps its drafts", async () => {
@@ -235,22 +240,34 @@ test("a setup that ends with problems keeps its drafts", async () => {
   expect(existsSync(join(repo, "profile", "drafts"))).toBe(true);
 });
 
-test("a careers page setup was not sure of is marked unsure on the Companies screen, as its own follow marks one", async () => {
+test("a careers page setup was not sure of and the user confirmed is stored without the doubt, also over an earlier run's", async () => {
   const url = "https://careers.acme-samples.com/jobs";
-  const found = {
-    method: { kind: "list", url, vendor: null },
-    trail: [{ url, depth: 0, result: "name_unsure", names: ["Acme Samples"] }, { url: "https://www.example.com/search", depth: 0, result: "search" }],
-  };
+  const doubt = { url, depth: 0, result: "name_unsure" as const, names: ["Acme Samples"] };
+  const search = { url: "https://www.example.com/search", depth: 0, result: "search" as const };
+  const found = { method: { kind: "list", url, vendor: null }, trail: [doubt, search] };
+  // A `confirm` entry the user said yes to, moved into `follow` as setup.md says: its `found` still opens with the doubt.
   const answers = { companies: { named: ["Acme Sample"], follow: [{ name: "Acme Sample", careersUrl: url, how: "found by searching, not sure", found }], notFollowed: [] } };
   const parsed = parseAnswers(answers);
   if (!parsed.ok) throw new Error(parsed.errors.join("\n"));
+  const page = () => {
+    const store = open(workspace(repo).db, repo);
+    const views = followedViews(store, [{ name: "Acme Sample", aliases: [], careersUrl: url, robotsOverride: null }], { inbox: [], linkedinOn: false });
+    store.db.close();
+    return views[0]!.page;
+  };
   const r = await apply(repo, parsed.answers, { system: false });
   expect(r.problems).toEqual([]);
-  expect(r.done).toContain(`Not sure ${url} is Acme Sample's careers page: the Companies screen says so until it is checked there.`);
+  expect(r.done.join("\n")).not.toContain("Not sure");
+  expect(page()?.state).not.toBe("unsure");
+
+  // A source an earlier version stored with the doubt is stored again without it on the next run.
   const store = open(workspace(repo).db, repo);
-  const views = followedViews(store, [{ name: "Acme Sample", aliases: [], careersUrl: url, robotsOverride: null }], { inbox: [], linkedinOn: false });
+  setCompanySource(store, "Acme Sample", { startUrl: url, method: { kind: "list", url, vendor: null }, trail: [doubt, search] });
   store.db.close();
-  expect(views[0]!.page).toEqual({ state: "unsure", host: "careers.acme-samples.com", waiting: 0 });
+  expect(page()).toEqual({ state: "unsure", host: "careers.acme-samples.com", waiting: 0 });
+  const again = await apply(repo, parsed.answers, { system: false });
+  expect(again.problems).toEqual([]);
+  expect(page()?.state).not.toBe("unsure");
   expect(parseAnswers({ companies: { ...answers.companies, follow: [{ name: "Acme Sample", careersUrl: url, found: { method: "list" } }] } }).ok).toBe(false);
 });
 
@@ -279,19 +296,33 @@ test("a company with no job list, only a form, is listed with its task and the p
   expect(lost).toEqual({ ok: false, errors: ["companies: NESR Sample was named but is neither followed nor reported in notFollowed with a reason"] });
 });
 
-test("Claude Code is chosen for scoring only when it is signed in, and the fix is in the message", async () => {
-  const claude = { scoring: { runtime: "claude", model: "sonnet", effort: null } };
-  const refused = await apply(repo, claude, { system: false, signIn: () => ({ ok: false, message: "Claude Code is not signed in. Fix: run claude auth login." }) });
-  expect(refused.problems).toEqual(["scoring was not saved. Claude Code is not signed in. Fix: run claude auth login."]);
+test("Claude Code chosen before it is signed in waits, and the first run that finds it signed in switches it on", async () => {
+  const claude = { scoring: { runtime: "claude", model: "sonnet", effort: null }, scheduledScoring: { auto: true, perCheck: 10 } };
+  const out = () => ({ ok: false, message: "Claude Code is not signed in. Fix: run claude auth login." });
+  const marker = () => readMarker(join(repo, "profile", "setup.json"))!;
+  const waits = await apply(repo, claude, { system: false, signIn: out });
+  expect(waits.problems).toEqual([]);
+  expect(waits.done).toContain("Saved Claude Code for scoring; it is switched on once Claude Code is signed in. Claude Code is not signed in. Fix: run claude auth login.");
   const prefsPath = workspace(repo).prefs;
   expect(JSON.parse(readFileSync(prefsPath, "utf8")).scoring).toBeUndefined();
-  // The choice is still open, so setup does not call itself finished.
-  expect(readMarker(join(repo, "profile", "setup.json"))!.answered).not.toContain("scoring");
+  // The choice is made, so setup can finish; it waits in the marker with the answer on scoring after checks.
+  expect(marker().answered).toContain("scoring");
+  expect(marker().pending).toEqual({ scoring: claude.scoring, scheduledScoring: claude.scheduledScoring });
 
-  const signedIn = await apply(repo, claude, { system: false, signIn: () => ({ ok: true, message: "" }) });
+  // A run for another answer, still signed out, keeps it waiting.
+  expect((await apply(repo, { browser: "headless" }, { system: false, signIn: out })).problems).toEqual([]);
+  expect(marker().pending).toMatchObject({ scoring: claude.scoring });
+
+  const signedIn = await apply(repo, { browser: "headless" }, { system: false, signIn: () => ({ ok: true, message: "" }) });
   expect(signedIn.problems).toEqual([]);
-  expect(JSON.parse(readFileSync(prefsPath, "utf8")).scoring).toMatchObject({ runtime: "claude", model: "sonnet" });
-  expect(readMarker(join(repo, "profile", "setup.json"))!.answered).toContain("scoring");
+  expect(signedIn.done).toContain("Claude Code is signed in now, so scoring with it is on.");
+  expect(JSON.parse(readFileSync(prefsPath, "utf8")).scoring).toEqual({ runtime: "claude", model: "sonnet", effort: null, auto: true, perCheck: 10 });
+  expect(marker().pending).toBeUndefined();
+
+  // A new answer replaces a waiting one.
+  await apply(repo, claude, { system: false, signIn: out });
+  expect((await apply(repo, { scoring: null }, { system: false, signIn: out })).problems).toEqual([]);
+  expect(marker().pending).toBeUndefined();
 
   // Another AI, or deciding later, never asks Claude Code anything.
   const never = () => {
@@ -400,6 +431,9 @@ test("a name or number the CV text does not say is listed, and a word the user c
   const lines = flagged.done.filter((l) => l.startsWith("  CLAUDE.md line"));
   expect(lines.some((l) => l.includes("Python"))).toBe(true);
   expect(flagged.done.some((l) => l.startsWith("Not found in your CV text"))).toBe(true);
+  // The templates' own advice and labels are not claims: only what the facts wrote is listed.
+  expect(flagged.done.filter((l) => l.startsWith("  ") && !l.startsWith("  and ")).every((l) => l.startsWith("  CLAUDE.md line") || l.startsWith("  .claude/skills/job-application-assistant/01-candidate-profile.md line") || l.startsWith("  .claude/skills/job-application-assistant/04-job-evaluation.md line"))).toBe(true);
+  expect(flagged.done.join("\n")).not.toMatch(/05-cv-templates\.md line|: (Write|Focus|When|Thesis|Topics) in/);
 
   const confirmed = await apply(repo, { profile: { facts: { ...LAYLA, confirmed: ["Python"] }, sources: ["profile/drafts/cv-text.txt"] } }, { system: false });
   expect(confirmed.done.filter((l) => l.includes("Python"))).toEqual([]);
