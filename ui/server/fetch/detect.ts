@@ -339,12 +339,12 @@ export function placeName(text: string): string | null {
   return countryName(trimmed) ?? canonicalPlace(trimmed) ?? (arabicPlace(trimmed) ? trimmed : null);
 }
 
-// The place a list row states beside its title ("Riyadh, Saudi Arabia · Full-time", "Location: Dubai, UAE"): the
+// The place a list row states beside its title ("Riyadh, Saudi Arabia", then a middle dot and "Full-time"; "Location: Dubai, UAE"): the
 // first of the row's texts with a comma-separated part that is a place, as the row writes it. Null when none has one,
 // so a row that names only a city the app does not know stays without a place.
 function rowPlace(texts: readonly string[]): string | null {
   for (const text of texts) {
-    for (const piece of text.replace(/^(?:job )?locations?\s*[:：]\s*/i, "").split(/\s[-–—]\s|[·•|]/)) {
+    for (const piece of text.replace(/^(?:job )?locations?\s*[:：]\s*/i, "").split(/\s[-–—]\s|[\u00b7\u2022|]/)) {
       const named = piece.split(/\s*[,،]\s*/).map((p) => p.trim()).filter(Boolean);
       if (piece.length <= 80 && named.some((p) => placeName(p) !== null)) return named.join(", ");
     }

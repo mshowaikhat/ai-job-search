@@ -95,13 +95,13 @@ test("a row's place is read beside its title or inside its card, and a city the 
   const list = "https://careers.sadeem-telecom.example/jobs";
   const page = html(`<ul>
     <li><a href="/job/51001">Network Engineer</a><span>Riyadh, Saudi Arabia</span></li>
-    <li><a href="/job/51002"><h3>Cloud Architect</h3><p>Dubai, United Arab Emirates · Full-time</p></a></li>
+    <li><a href="/job/51002"><h3>Cloud Architect</h3><p>Dubai, United Arab Emirates \u00b7 Full-time</p></a></li>
     <li><a href="/job/51003">Sales Manager</a><span>Houston</span></li>
     <li><a href="/job/51004"><p>BAHRAIN</p><h3>UI Designer</h3><ul><li>Egypt</li><li>Remote</li></ul></a></li>
   </ul>`);
   expect(jobAnchors(page, list).map((a) => [a.title, a.place ?? null])).toEqual([
     ["Network Engineer", "Riyadh, Saudi Arabia"],
-    ["Cloud Architect Dubai, United Arab Emirates · Full-time", "Dubai, United Arab Emirates"],
+    ["Cloud Architect Dubai, United Arab Emirates \u00b7 Full-time", "Dubai, United Arab Emirates"],
     ["Sales Manager", null],
     // The card's first text is its team, never read as its place.
     ["BAHRAIN UI Designer Egypt Remote", "Egypt"],

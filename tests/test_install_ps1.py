@@ -183,7 +183,7 @@ def test_the_browser_comes_last_with_its_progress_shown_and_a_warning_not_to_can
     assert lines.index("Downloading Chrome for Testing: 314.2 MB of 314.2 MB") > warning
 
 
-# "Mohammed" in Arabic letters: a Windows user name that is not in the console's code page.
+# A given name in Arabic letters: a Windows user name that is not in the console's code page.
 ARABIC_NAME = "\u0645\u062d\u0645\u062f"
 
 
