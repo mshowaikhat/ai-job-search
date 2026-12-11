@@ -591,6 +591,11 @@
     opacity: 1;
   }
 
+  .rows-more {
+    padding-block: 10px 4px;
+    padding-inline: var(--row-inset);
+  }
+
   .list-empty {
     padding-block: 20px 28px;
     padding-inline: 14px 16px;

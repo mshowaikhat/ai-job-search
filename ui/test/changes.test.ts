@@ -3,12 +3,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fakeDeps, fixtureWorkspace, type FixtureJob } from "../scripts/fixture_workspace.ts";
-import { createApi, type InboxGroups, type JobOptions, type PreferencesView, type SettingsSaved, type SettingsView } from "../server/api.ts";
+import { createApi, type JobOptions, type PreferencesView, type SettingsSaved, type SettingsView } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import { countGroups, effectOf, titleTerms, type Option } from "../server/changes.ts";
 import { addProposals, grouper, inboxEntries, listRules, open } from "../server/db/index.ts";
 import type { Rule } from "../server/less.ts";
 import { loadPreferences } from "../server/prefs.ts";
+import { readGroups } from "./inbox_read.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -51,7 +52,7 @@ function setup(inbox = JOBS, prefs: Record<string, unknown> = PREFS, followed: u
     const res = await app.request(`/api${path}`, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: res.status, body: (res.status === 204 ? null : await res.json()) as T };
   };
-  const groups = async () => (await call<InboxGroups>("/inbox/groups")).body;
+  const groups = () => readGroups(async (path) => (await call(path)).body);
   const counts = async () => {
     const g = await groups();
     return { main: g.main.length, lower: g.lower.length, setAside: g.setAside.length };

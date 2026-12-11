@@ -8,11 +8,11 @@ import { streamSSE } from "hono/streaming";
 import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompany, setCareersUrl, setLinkedIn, setRobotsAllowed, unfollowCompany, type ListChange } from "./companies.ts";
 import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
-  addRule, confirmCareersPage, getCareersPage, getJob, IllegalTransition, setCareersPage, inboxDetailOf, inboxGroups, inboxJobs, lastCheck, lastFailures, listRules, markSeen,
+  addRule, confirmCareersPage, getCareersPage, getJob, IllegalTransition, setCareersPage, inboxDetailOf, inboxJobs, inboxTally, inboxView, asidePage, ASIDE_PAGE, MAX_ASIDE_PAGE, PROGRAM_ONLY, lastCheck, lastFailures, listRules, markSeen,
   markDoorDone, markRulesSeen, markUnseen, open, redoMerge, getCompanySource, renameCompanyData, savedCount, scoreAttempts, scoreCost, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
   textQueue, undoMerge, evaluateJobs, jobsTitled, mergeCopies, ownTitle, placesAsked,
   unreviewedSkips, updateRule, waitingForText, type Failure, type InboxDetail, type InboxEntry, type InboxGroups,
-  type InboxJob, type RuleChange, type SkipReason, type Store,
+  type AsideCount, type AsidePage, type InboxView, type InboxJob, type RuleChange, type SkipReason, type Store,
 } from "./db/index.ts";
 import { nameFromLink, type Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
@@ -213,7 +213,7 @@ export type StatusChange =
   | { status: "skipped"; reasons: [SkipReason, ...SkipReason[]]; note?: string; asking?: boolean };
 
 export type {
-  Activity, FailReason, InboxDetail, InboxEntry, InboxGroups, InboxJob, JobState, ScoringProblem, SkipReason,
+  Activity, AsideCount, AsidePage, FailReason, InboxDetail, InboxEntry, InboxGroups, InboxJob, InboxView, JobState, ScoringProblem, SkipReason,
   TranslateOutcome,
 };
 
@@ -520,10 +520,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // Where the jobs the last check found are now.
   const landed = (found: number): Landed => {
     if (found === 0) return { main: 0, lower: 0, setAside: 0, notListed: 0 };
-    const groups = inboxGroups(judged());
-    const mine = (list: readonly { firstSeen: string }[]) => list.filter((j) => j.firstSeen >= cycle.since).length;
-    const at = { main: mine(groups.main), lower: mine(groups.lower), setAside: mine(groups.setAside) };
-    return { ...at, notListed: Math.max(0, found - at.main - at.lower - at.setAside) };
+    const { main, lower, setAside } = inboxTally(judged(), { since: cycle.since });
+    return { main, lower, setAside, notListed: Math.max(0, found - main - lower - setAside) };
   };
   const publishActivity = () => publish({ type: "activity", activity: activity() });
   const setStage = (next: Stage) => {
@@ -832,7 +830,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const list = followed();
     const store = judged();
     const p = loadPreferences(ws.prefs);
-    return followedViews(store, list, { inbox: inboxJobs(store), linkedinOn: p.ok && linkedinFor(p.prefs.linkedin), skipped: new Set(loadSkipped(ws.skipped).interest) });
+    return followedViews(store, list, { inbox: inboxTally(store).companies.map((company) => ({ company })), linkedinOn: p.ok && linkedinFor(p.prefs.linkedin), skipped: new Set(loadSkipped(ws.skipped).interest) });
   };
 
   // A company already followed is never suggested, whatever found the suggestions and whenever it was followed; nor is
@@ -1097,12 +1095,12 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const p = prefs();
     const store = judged();
     relearn();
-    const listed = inboxJobs(store);
+    const listed = inboxTally(store);
     return c.json<Status>({
       followedCompanies: followed().length,
       linkedin: p.linkedin.enabled,
-      newJobs: listed.length,
-      freshJobs: listed.filter((j) => j.fresh).length,
+      newJobs: listed.main + listed.lower,
+      freshJobs: listed.fresh,
       lessOfThis: lessOfThis(),
       lastRun: lastCheck(db(), refresh && !refresh.finished ? refresh.startedAt : undefined, stillRead()),
       failures: failures(),
@@ -1123,8 +1121,25 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // The main and lower groups as one list, for the screens that read one list.
   app.get("/inbox", (c) => c.json<InboxJob[]>(inboxJobs(judged(), rankedPlaces())));
 
-  // The Inbox read model: main, lower matches and set aside, each set-aside job with its reason.
-  app.get("/inbox/groups", (c) => c.json<InboxGroups>(inboxGroups(judged(), new Date(), rankedPlaces())));
+  // The Inbox read model: main and lower matches in full, set aside counted.
+  app.get("/inbox/groups", (c) => c.json<InboxView>(inboxView(judged(), new Date(), rankedPlaces())));
+
+  // ?offset=&limit=&q=&only=graduate|tamheer|programs. A page of set aside, each job with its reason, narrowed by the
+  // Inbox's search and its programmes filter.
+  app.get("/inbox/aside", (c) => {
+    const count = (name: string, fallback: number, max: number) => {
+      const text = c.req.query(name);
+      if (text === undefined || text === "") return fallback;
+      const n = Number(text);
+      if (!Number.isInteger(n) || n < 0 || n > max) throw new Refused("bad_request", `${name} must be a whole number from 0 to ${max}`, 400);
+      return n;
+    };
+    const asked = c.req.query("only") || null;
+    const only = PROGRAM_ONLY.find((o) => o === asked) ?? null;
+    if (asked !== null && only === null) throw new Refused("bad_request", `only must be one of ${PROGRAM_ONLY.join(", ")}`, 400);
+    const ask = { query: c.req.query("q") ?? "", only, offset: count("offset", 0, Number.MAX_SAFE_INTEGER), limit: count("limit", ASIDE_PAGE, MAX_ASIDE_PAGE) };
+    return c.json<AsidePage>(asidePage(judged(), ask, new Date(), rankedPlaces()));
+  });
 
   // Undoes a silent merge (a copy merged as identical, or a city grouped into one job): the job is listed on its own
   // again and is not merged with that job again.

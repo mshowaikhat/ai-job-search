@@ -13,6 +13,7 @@ import { makeKey } from "./job_key.ts";
 import type { EmploymentType, Period, Preferences } from "../prefs.ts";
 import { isAgency } from "../agency.ts";
 import { closingDate } from "../closing.ts";
+import { matches } from "../search.ts";
 import {
   JUDGED, programFor, requiresEnrolment, studentGate, studentOf, titleGate, titleKey, type DoorKind, type ProgramKind, type Tier, type TitleVerdict, type VerdictOf,
   type Why, type WhyCode,
@@ -1027,28 +1028,55 @@ type InboxRow = Omit<InboxJob, "remote" | "fresh" | "seen" | "score" | "labels" 
 
 type Merged = { into: string; id: string; source: string; url: string; location: string | null; kind: MergeKind };
 
-function inboxEntry(row: InboxRow, merged: readonly Merged[], rules: readonly Rule[]): InboxDetail {
-  const {
-    remote, fresh, seen, score, aiScore, band, reasons, gaps, reasonsAr, gapsAr, labels, failed, tier, whyCode, whyTerm, hasText, textLength: _length, textSource, textAt, fetchState,
-    locationVerdict, languageGate, languageNote, deadline, closesOn, status, statusAt: _at, yearsAsked, maxYears, ...rest
-  } = row;
-  const { salaryMin, salaryMax, salaryCurrency, salaryPeriod, ...job } = rest;
-  const why: Why = { code: whyCode, term: whyTerm };
+// A stored job sorted into its group, before its list entry is built: everything the lists count, order and tidy by.
+type Sorted = { row: InboxRow; group: InboxGroup; setAside: SetAside | null; text: TextState; closesOn: string | null };
+
+function sortRow(row: InboxRow, rules: readonly Rule[]): Sorted {
+  const { failed, aiScore, tier, whyCode, whyTerm, hasText, fetchState, locationVerdict, languageGate, languageNote, deadline, status, yearsAsked, maxYears } = row;
   const verdicts: Verdicts | null = locationVerdict && languageGate ? { location: locationVerdict, language: languageGate, languageNote, deadline } : null;
   // A job the user removed is set aside for that reason, whatever else is true of it.
   const { group, setAside }: ReturnType<typeof inboxGroup> =
     status === "skipped"
       ? { group: "set_aside", setAside: { kind: "removed" } }
-      : inboxGroup({ failed: JSON.parse(failed) as FilterName[], score: aiScore, tier, why, verdicts, rule: setAsideBy(rules, row), years: yearsAsked, maxYears });
+      : inboxGroup({ failed: JSON.parse(failed) as FilterName[], score: aiScore, tier, why: { code: whyCode, term: whyTerm }, verdicts, rule: setAsideBy(rules, row), years: yearsAsked, maxYears });
   // A job kept in the Tracker has its posting fetched whatever its group (textQueue).
   const kept = status === "saved" || status === null;
-  const closes = closingOf(closesOn, deadline);
+  const closesOn = closingOf(row.closesOn, deadline);
   // A posting taken down says so; one whose closing date has passed is not fetched again, whatever an earlier try found.
-  const state: TextState = hasText ? "ready"
+  const text: TextState = hasText ? "ready"
     : fetchState === "gone" ? "gone"
-    : closedBy(closes) ? "closed"
+    : closedBy(closesOn) ? "closed"
     : (fetchState ?? (group === "set_aside" && !kept ? "not_fetched" : "waiting"));
-  const mine = merged.filter((m) => m.into === row.id);
+  return { row, group, setAside, text, closesOn };
+}
+
+// What a title and a company name say of a job, read from their words alone: its kind of programme, and whether its
+// employer is an agency. These reads cost far more than the rest of a list entry, and the same names come back on every
+// read of the lists, so each name is read once.
+const once = <V>(read: (key: string) => V) => {
+  const seen = new Map<string, V>();
+  return (key: string): V => {
+    if (seen.has(key)) return seen.get(key)!;
+    if (seen.size >= 50_000) seen.clear();
+    const value = read(key);
+    seen.set(key, value);
+    return value;
+  };
+};
+const programKind = once((key) => {
+  const cut = key.indexOf("\n");
+  return programFor(key.slice(cut + 1), (key.slice(0, cut) || null) as DoorKind | null)?.kind ?? null;
+});
+const programOfRow = (row: Pick<InboxRow, "title" | "door">) => programKind(`${row.door ?? ""}\n${row.title}`);
+const agencyOf = once((company) => isAgency(company));
+
+function inboxEntry({ row, group, setAside, text, closesOn }: Sorted, mine: readonly Merged[]): InboxDetail {
+  const {
+    remote, fresh, seen, score, aiScore: _ai, band, reasons, gaps, reasonsAr, gapsAr, labels, failed: _failed, tier, whyCode, whyTerm, hasText, textLength: _length, textSource, textAt,
+    fetchState: _fetch, locationVerdict, languageGate, languageNote, deadline, closesOn: _closes, status: _status, statusAt: _at, yearsAsked: _years, maxYears: _max, ...rest
+  } = row;
+  const { salaryMin, salaryMax, salaryCurrency, salaryPeriod, ...job } = rest;
+  const verdicts: Verdicts | null = locationVerdict && languageGate ? { location: locationVerdict, language: languageGate, languageNote, deadline } : null;
   return {
     ...job,
     salary: salaryMin === null && salaryMax === null ? null : { min: salaryMin, max: salaryMax, currency: salaryCurrency, period: salaryPeriod },
@@ -1060,30 +1088,36 @@ function inboxEntry(row: InboxRow, merged: readonly Merged[], rules: readonly Ru
       ar: reasonsAr && gapsAr ? { reasons: JSON.parse(reasonsAr) as string[], gaps: JSON.parse(gapsAr) as string[] } : null, verdicts,
     },
     labels: JSON.parse(labels) as Label[],
-    program: programFor(row.title, row.door)?.kind ?? null,
-    agency: isAgency(row.company),
-    closesOn: closes,
+    program: programOfRow(row),
+    agency: agencyOf(row.company ?? ""),
+    closesOn,
     group,
     tier,
-    why,
+    why: { code: whyCode, term: whyTerm },
     setAside,
-    text: { state, source: hasText ? textSource : null, at: hasText ? textAt : null },
-    places: [...new Set(mine.filter((m) => m.kind === "places" && m.location).map((m) => m.location!))],
+    text: { state: text, source: hasText ? textSource : null, at: hasText ? textAt : null },
+    places: placesOf(mine),
     copies: mine.filter((m) => m.kind === "identical").map(({ id, source, url }) => ({ id, source, url })),
     merged: mine.filter((m) => m.kind !== "user").map(({ id, kind }) => ({ id, kind: kind as SilentMerge })),
   };
 }
 
-function mergedInto({ db }: Store): Merged[] {
-  return db
-    .query<Merged, []>(
-      `SELECT m.into_id AS "into", j.id, j.source, j.url, j.location, m.kind FROM merged_jobs m JOIN jobs j ON j.id = m.job_id ORDER BY j.id`,
-    )
-    .all();
+const placesOf = (mine: readonly Merged[]) => [...new Set(mine.filter((m) => m.kind === "places" && m.location).map((m) => m.location!))];
+
+// Every job merged into another, by the job it was merged into.
+function mergedInto({ db }: Store): Map<string, Merged[]> {
+  const by = new Map<string, Merged[]>();
+  const rows = db.query<Merged, []>(`SELECT m.into_id AS "into", j.id, j.source, j.url, j.location, m.kind FROM merged_jobs m JOIN jobs j ON j.id = m.job_id ORDER BY j.id`).all();
+  for (const m of rows) {
+    const list = by.get(m.into);
+    if (list) list.push(m);
+    else by.set(m.into, [m]);
+  }
+  return by;
 }
 
 const TIER_RANK: Record<Tier, number> = { on_target: 0, maybe: 1, off_target: 2 };
-type Ordered = Pick<InboxEntry, "id" | "tier" | "fresh" | "score" | "postedAt" | "firstSeen"> & Partial<Pick<InboxEntry, "agency">>;
+type Ordered = Pick<InboxEntry, "id" | "tier" | "fresh" | "postedAt" | "firstSeen"> & { score: { score: number } | null } & Partial<Pick<InboxEntry, "agency">>;
 const dated = (e: Ordered) => e.postedAt ?? e.firstSeen;
 
 // How early the user ranked the place a job is in: 0 for the first place they listed (`locations.allowed` is in order
@@ -1120,25 +1154,55 @@ export function inboxOrder(a: Ordered, b: Ordered, rankOf: (e: Ordered) => numbe
   );
 }
 
+// The jobs `where` picks, each sorted into its group.
+function sorted(store: Store, where: string): Sorted[] {
+  const rules = listRules(store);
+  return store.db.query<InboxRow, []>(entrySql("NULL", where)).all().map((row) => sortRow(row, rules));
+}
+
+// A job's list entry, without its posting text.
+function entryOf(job: Sorted, merged: ReadonlyMap<string, readonly Merged[]>): InboxEntry {
+  const { description: _, ...entry } = inboxEntry(job, merged.get(job.row.id) ?? []);
+  return entry;
+}
+
+// The new jobs the Inbox lists: none held back with its careers page, none whose posting was taken down.
+const listedWhere = () => `s.status = 'new' AND NOT ${HELD} AND NOT ${GONE}`;
+
+// `jobs` grouped and in list order.
+function inOrder(jobs: readonly Sorted[], merged: ReadonlyMap<string, readonly Merged[]>, ranked: readonly string[]): Sorted[] {
+  // Most jobs share a handful of places, so each set of places is ranked once.
+  const placeRanks = new Map<string, number>();
+  const keyed = jobs.map((job) => {
+    const { row } = job;
+    let rank = 0;
+    if (ranked.length > 1) {
+      const places = placesOf(merged.get(row.id) ?? []);
+      const key = [row.location, ...places].join("\n");
+      rank = placeRanks.get(key) ?? placeRank({ location: row.location, places }, ranked);
+      placeRanks.set(key, rank);
+    }
+    const order: Ordered = {
+      id: row.id, tier: row.tier, fresh: row.fresh === 1, score: row.score === null ? null : { score: row.score }, postedAt: row.postedAt, firstSeen: row.firstSeen,
+      agency: agencyOf(row.company ?? ""),
+    };
+    return { job, order, rank };
+  });
+  const ranks = new Map(keyed.map((k) => [k.order.id, k.rank]));
+  const rankOf = (e: Ordered) => ranks.get(e.id) ?? 0;
+  return INBOX_GROUPS.flatMap((g) => keyed.filter((k) => k.job.group === g).sort((a, b) => inboxOrder(a.order, b.order, rankOf)).map((k) => k.job));
+}
+
 // Every new job not merged into another, grouped and in list order, without its posting text.
 export function inboxEntries(store: Store, ranked: readonly string[] = []): InboxEntry[] {
-  const entries = listed(store, `s.status = 'new' AND NOT ${HELD} AND NOT ${GONE}`).map((l) => l.entry);
-  const ranks = new Map(entries.map((e) => [e.id, ranked.length > 1 ? placeRank(e, ranked) : 0]));
-  const rankOf = (e: Ordered) => ranks.get(e.id) ?? 0;
-  return INBOX_GROUPS.flatMap((g) => entries.filter((e) => e.group === g).sort((a, b) => inboxOrder(a, b, rankOf)));
+  const merged = mergedInto(store);
+  return inOrder(sorted(store, listedWhere()), merged, ranked).map((job) => entryOf(job, merged));
 }
 
 // The jobs `where` picks, without their posting text, each with when its status was last set.
 function listed(store: Store, where: string): { entry: InboxEntry; at: string | null }[] {
   const merged = mergedInto(store);
-  const rules = listRules(store);
-  return store.db
-    .query<InboxRow, []>(entrySql("NULL", where))
-    .all()
-    .map((row) => {
-      const { description: _, ...entry } = inboxEntry(row, merged, rules);
-      return { entry, at: row.statusAt };
-    });
+  return sorted(store, where).map((job) => ({ entry: entryOf(job, merged), at: job.row.statusAt }));
 }
 
 const newestFirst = (a: { at: string; id: string }, b: { at: string; id: string }) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? -1 : 1);
@@ -1149,37 +1213,97 @@ const KEPT = "(s.status = 'saved' OR s.job_id IS NULL)";
 // How long a job stays in view under Set aside.
 export const TIDY_DAYS = 60;
 
-// The Inbox read model: the three groups the page renders. Set aside holds the jobs the user removed, the latest
-// first, then the ones the app set aside. It is tidied as it is read: a job whose posting has closed, or that was
-// removed (for one the app set aside, found) more than TIDY_DAYS ago, leaves the view. Its row stays in the DB, so a
-// later check knows the posting and never lists it as new again.
-export function inboxGroups(store: Store, today = new Date(), ranked: readonly string[] = []): InboxGroups {
-  const entries = inboxEntries(store, ranked);
+// The three groups the Inbox renders, each in list order, before any list entry is built: building one costs far more
+// than sorting the job into its group, so each read builds only the entries it sends (`entry`). Set aside holds the jobs
+// the user removed, the latest first, then the ones the app set aside. It is tidied as it is read: a job whose posting
+// has closed, or that was removed (for one the app set aside, found) more than TIDY_DAYS ago, leaves the view. Its row
+// stays in the DB, so a later check knows the posting and never lists it as new again.
+function inboxRead(store: Store, today: Date, ranked: readonly string[]): Record<keyof InboxGroups, Sorted[]> & { entry: (job: Sorted) => InboxEntry } {
+  const merged = mergedInto(store);
+  const listedJobs = inOrder(sorted(store, listedWhere()), merged, ranked);
   const cutoff = new Date(today.getTime() - TIDY_DAYS * 86_400_000).toISOString();
   const day = localToday(today);
-  const inView = (e: InboxEntry, since: string) => e.text.state !== "gone" && !closedBy(e.closesOn, day) && since >= cutoff;
-  const removed = listed(store, "s.status = 'skipped'")
-    .map((l) => ({ entry: l.entry, at: l.at!, id: l.entry.id }))
-    .filter((l) => inView(l.entry, l.at))
-    .sort(newestFirst);
+  const inView = (job: Sorted, since: string) => job.text !== "gone" && !closedBy(job.closesOn, day) && since >= cutoff;
+  const removed = sorted(store, "s.status = 'skipped'")
+    .map((job) => ({ job, at: job.row.statusAt!, id: job.row.id }))
+    .filter((l) => inView(l.job, l.at))
+    .sort(newestFirst)
+    .map((l) => l.job);
   return {
-    main: entries.filter((e) => e.group === "main"),
-    lower: entries.filter((e) => e.group === "lower"),
-    setAside: [...removed.map((l) => l.entry), ...entries.filter((e) => e.group === "set_aside" && inView(e, e.firstSeen))],
+    main: listedJobs.filter((job) => job.group === "main"),
+    lower: listedJobs.filter((job) => job.group === "lower"),
+    setAside: [...removed, ...listedJobs.filter((job) => job.group === "set_aside" && inView(job, job.row.firstSeen))],
+    entry: (job) => entryOf(job, merged),
+  };
+}
+
+// The Inbox read model in full: every group with every entry.
+export function inboxGroups(store: Store, today = new Date(), ranked: readonly string[] = []): InboxGroups {
+  const read = inboxRead(store, today, ranked);
+  return { main: read.main.map(read.entry), lower: read.lower.map(read.entry), setAside: read.setAside.map(read.entry) };
+}
+
+// Set aside as the Inbox first shows it, closed: how many jobs it holds, and how many of each kind of programme, for the
+// programmes filter's counts.
+export type AsideCount = { count: number; programs: Record<ProgramKind, number> };
+// The Inbox as the page first reads it: the main and lower groups in full, and Set aside counted. Its jobs come by the
+// page (asidePage) once it is opened or searched, so a store with thousands of jobs set aside answers as fast as one with
+// none.
+export type InboxView = Omit<InboxGroups, "setAside"> & { setAside: AsideCount };
+export function inboxView(store: Store, today = new Date(), ranked: readonly string[] = []): InboxView {
+  const read = inboxRead(store, today, ranked);
+  const programs: Record<ProgramKind, number> = { graduate: 0, tamheer: 0 };
+  for (const job of read.setAside) {
+    const kind = programOfRow(job.row);
+    if (kind) programs[kind]++;
+  }
+  return { main: read.main.map(read.entry), lower: read.lower.map(read.entry), setAside: { count: read.setAside.length, programs } };
+}
+
+// One page of Set aside, in its order: the jobs a search (`query`, as the Inbox's search box reads it) and the
+// programmes filter (`only`) leave, and how many they leave in all.
+export type ProgramOnly = ProgramKind | "programs";
+export const PROGRAM_ONLY: readonly ProgramOnly[] = ["graduate", "tamheer", "programs"];
+export type AsideAsk = { query?: string; only?: ProgramOnly | null; offset?: number; limit?: number };
+export type AsidePage = { total: number; jobs: InboxEntry[] };
+export const ASIDE_PAGE = 50;
+export const MAX_ASIDE_PAGE = 200;
+export function asidePage(store: Store, { query = "", only = null, offset = 0, limit = ASIDE_PAGE }: AsideAsk = {}, today = new Date(), ranked: readonly string[] = []): AsidePage {
+  const read = inboxRead(store, today, ranked);
+  const isOnly = (kind: ProgramKind | null) => only === null || (only === "programs" ? kind !== null : kind === only);
+  const hits = read.setAside.filter((job) => matches(job.row, query) && isOnly(programOfRow(job.row)));
+  return { total: hits.length, jobs: hits.slice(offset, offset + limit).map(read.entry) };
+}
+
+// The Inbox counted, without building a list entry: how many jobs each group lists, how many of the main and lower ones
+// the latest check found, and the company of each of those, for the status line, the Companies screen and where a
+// check's jobs landed. `since` counts only the jobs first seen since then.
+export type InboxTally = { main: number; lower: number; setAside: number; fresh: number; companies: (string | null)[] };
+export function inboxTally(store: Store, { today = new Date(), since = "" }: { today?: Date; since?: string } = {}): InboxTally {
+  const read = inboxRead(store, today, []);
+  const mine = (jobs: readonly Sorted[]) => jobs.filter((job) => job.row.firstSeen >= since);
+  const listedJobs = mine([...read.main, ...read.lower]);
+  return {
+    main: mine(read.main).length,
+    lower: mine(read.lower).length,
+    setAside: mine(read.setAside).length,
+    fresh: listedJobs.filter((job) => job.row.fresh === 1).length,
+    companies: listedJobs.map((job) => job.row.company),
   };
 }
 
 // The Inbox as one list, as the screens before the groups read it: the main group, then the lower matches. Set-aside
 // jobs are left out, as hidden jobs always were.
 export function inboxJobs(store: Store, ranked: readonly string[] = []): InboxEntry[] {
-  return inboxEntries(store, ranked).filter((e) => e.group !== "set_aside");
+  const read = inboxRead(store, new Date(), ranked);
+  return [...read.main, ...read.lower].map(read.entry);
 }
 
 // One job the Inbox lists (new, or removed by the user) with its posting text, or null when there is none or it was
 // merged into another.
 export function inboxDetailOf(store: Store, id: string): InboxDetail | null {
   const row = store.db.query<InboxRow, [string]>(`${entrySql("j.description", "s.status IN ('new', 'skipped')")} AND j.id = ?`).get(id);
-  return row && inboxEntry(row, mergedInto(store), listRules(store));
+  return row && inboxEntry(sortRow(row, listRules(store)), mergedInto(store).get(id) ?? []);
 }
 
 // What the Inbox's Set aside shows that the grouping alone does not say: how many jobs the user removed are in view,
@@ -1252,7 +1376,7 @@ export function grouper(store: Store, today = new Date()): Grouper {
 // Any job by id, whatever its status, with its posting text: what the Tracker opens.
 export function jobDetailOf(store: Store, id: string): InboxDetail | null {
   const row = store.db.query<InboxRow, [string]>(entrySql("j.description", "j.id = ?")).get(id);
-  return row && inboxEntry(row, mergedInto(store), listRules(store));
+  return row && inboxEntry(sortRow(row, listRules(store)), mergedInto(store).get(id) ?? []);
 }
 
 // The jobs saved from the Inbox with no application started yet, the latest saved first: the Tracker's "To review".
@@ -1294,7 +1418,8 @@ export function savedCount({ db }: Store): number {
 
 // What the Inbox lists: the main group and the lower matches.
 export function inboxCount(store: Store): number {
-  return inboxJobs(store).length;
+  const { main, lower } = inboxTally(store);
+  return main + lower;
 }
 
 // Jobs whose posting text the enrich step fetches next: kept in the Tracker, or listed in the Inbox's main or lower

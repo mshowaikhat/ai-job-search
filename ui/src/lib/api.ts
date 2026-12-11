@@ -3,12 +3,12 @@
 // from anywhere else, and carries refresh progress.
 import type { QueryClient } from "@tanstack/react-query";
 import type {
-  Activity, ApiErrorBody, ApiErrorCode, CompanySuggestion, FailReason, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, JobState, LiveEvent,
+  Activity, ApiErrorBody, ApiErrorCode, AsideCount, AsidePage, CompanySuggestion, FailReason, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, InboxView, JobState, LiveEvent,
   ModelList, ModelOption, RefreshRun, ScoringProblem, ScoringQueue, ScoringRun, SettingsSaved, SettingsView, SkipReason, Status, StatusChange, SuggestionsView, Task,
   TaskStart, TrackChange, Tracked, TrackedDetail, TrackerNote, TranslateOutcome, Unfollowed, UpdateCheck, UpdateNotice,
 } from "../../server/api.ts";
 import type { Apply, Effect, GroupCounts, JobOptions, Offer, Option, PreferencesView, RuleView, What } from "../../server/changes.ts";
-import type { Failure, SetAside, SilentMerge, TextState } from "../../server/db/index.ts";
+import type { Failure, ProgramOnly, SetAside, SilentMerge, TextState } from "../../server/db/index.ts";
 import type { Ending, HistoryEntry, Stage, TrackerStatus } from "../../server/tracker.ts";
 import type { Filters, SettingsChange } from "../../server/settings.ts";
 import type { Runtime } from "../../server/scoring/runtimes.ts";
@@ -17,7 +17,7 @@ import type { ProposeOutcome } from "../../server/run.ts";
 import type { Lang } from "./format.ts";
 
 export type {
-  Activity, CompanySuggestion, FailReason, Failure, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, JobState, RefreshRun, ScoringProblem, ScoringQueue,
+  Activity, AsideCount, AsidePage, CompanySuggestion, FailReason, Failure, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, InboxView, JobState, RefreshRun, ScoringProblem, ScoringQueue,
   ScoringRun, SetAside, SilentMerge, SkipReason, Status, StatusChange, SuggestionsView, Task, TaskStart, TextState, TranslateOutcome, Unfollowed,
 };
 export type { Filters, ModelList, ModelOption, Runtime, SettingsChange, SettingsSaved, SettingsView, UpdateCheck, UpdateNotice };
@@ -105,11 +105,24 @@ export function refollowCompany({ entry, at }: Unfollowed): Promise<Followed> {
   return post<Followed>("/companies/restore", { entry, at });
 }
 
-// The Inbox read model: main, lower matches and set aside.
+// The Inbox read model: main and lower matches, and how many jobs are set aside.
 export const INBOX_KEY = ["inbox"] as const;
 
-export function getInbox(): Promise<InboxGroups> {
-  return call<InboxGroups>("/inbox/groups");
+export function getInbox(): Promise<InboxView> {
+  return call<InboxView>("/inbox/groups");
+}
+
+// Set aside, a page at a time, narrowed as the list is by the search and the programmes filter. Under INBOX_KEY, so
+// whatever makes the Inbox stale makes its pages stale too.
+export const ASIDE_KEY = [...INBOX_KEY, "aside"] as const;
+export type AsideFilter = { query: string; only: ProgramOnly | null };
+export const asideKey = (filter: AsideFilter) => [...ASIDE_KEY, filter] as const;
+
+export function getAside({ query, only }: AsideFilter, offset: number): Promise<AsidePage> {
+  const ask = new URLSearchParams({ offset: String(offset) });
+  if (query.trim()) ask.set("q", query.trim());
+  if (only) ask.set("only", only);
+  return call<AsidePage>(`/inbox/aside?${ask}`);
 }
 
 const jobPath = (id: string) => `/jobs/${encodeURIComponent(id)}`;
