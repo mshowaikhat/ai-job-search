@@ -1,6 +1,6 @@
 // Page judgements shared by every ladder rung. Pure: HTML in, verdict out.
 import { isAtsHost, matchUrl } from "../discover/ats.ts";
-import { arabicPlace, canonicalPlace } from "../text.ts";
+import { arabicPlace, canonicalPlace, countryName } from "../text.ts";
 
 export type Page = { status: number | null; finalUrl: string; html: string };
 
@@ -329,30 +329,6 @@ function namesRole(title: string): boolean {
     const word = w.toLowerCase().replace(/[^\p{L}]+/gu, "").replace(/^ال/, "");
     return ROLES.has(word) || (ROLE_ENDING.test(word) && !NOT_ROLES.has(word));
   });
-}
-
-// The countries, by every name the runtime knows for them in English and Arabic and the short names postings write,
-// each with its English name.
-const NOT_COUNTRIES = new Set(["EU", "EZ", "UN", "QO", "XA", "XB", "ZZ"]);
-const fold = (text: string) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-let countries: Map<string, string> | null = null;
-function countryName(text: string): string | null {
-  if (!countries) {
-    const known = new Map<string, string>();
-    const english = new Intl.DisplayNames(["en"], { type: "region" });
-    const arabic = new Intl.DisplayNames(["ar"], { type: "region" });
-    const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    for (const code of [...letters].flatMap((a) => [...letters].map((b) => a + b))) {
-      const name = english.of(code);
-      if (NOT_COUNTRIES.has(code) || !name || name === code) continue;
-      for (const other of [name, arabic.of(code)]) if (other) known.set(fold(other), name);
-    }
-    for (const [short, code] of [["usa", "US"], ["uk", "GB"], ["uae", "AE"], ["ksa", "SA"], ["turkey", "TR"], ["czech republic", "CZ"]] as const) {
-      known.set(short, english.of(code)!);
-    }
-    countries = known;
-  }
-  return countries.get(fold(text)) ?? null;
 }
 
 // The name of the place a short text is, and nothing more: a country (its English name), a Saudi or Gulf city or region

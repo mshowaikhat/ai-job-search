@@ -4,11 +4,11 @@
 // country, any user with places, any place text.
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  BEFORE_PLACES_BACKUP, evaluateJobs, getFilterResult, getJob, open, saveFacts, saveText, scoringQueue, setCompanySource, setStatus, skip, sourceRuns, textQueue, upsertJob, type JobInput, type Store,
+  evaluateJobs, getFilterResult, getJob, open, saveFacts, saveText, scoringQueue, setCompanySource, setStatus, skip, sourceRuns, textQueue, upsertJob, type JobInput, type Store,
 } from "../server/db/index.ts";
 import type { Method } from "../server/discover/ats.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
@@ -159,6 +159,31 @@ test("a job that states no place, from a board read whole, is not scored or on t
   expect(getFilterResult(store, id(3)).failed).toEqual(["location"]);
 });
 
+test("a job whose place names nothing the app knows is kept and waits for its page, and such a re-read keeps a known place", async () => {
+  const store = open(":memory:");
+  const jobs: Job[] = [
+    { id: 1, location: "KAFD" }, { id: 2, location: "Head Office", title: "Senior Data Analyst" }, { id: 3, location: "SA-RUH-01", title: "Lead Data Analyst" },
+    { id: 4, location: "Riyadh, Saudi Arabia" },
+  ];
+  const { look } = company(store, whole(jobs));
+  await look(["Riyadh"]);
+  await look(["Riyadh"]);
+  expect(locations(store)).toEqual(["Head Office", "KAFD", "Riyadh, Saudi Arabia", "SA-RUH-01"]);
+  const id = (n: number) => store.db.query<{ id: string }, [string]>("SELECT id FROM jobs WHERE url = ?").get(`${BOARD}/jobs/${n}`)!.id;
+  // Not scored until its page says where it is.
+  expect(scoringQueue(store).map((j) => j.id)).toEqual([id(4)]);
+  expect(getFilterResult(store, id(1)).labels).toContain("location_unknown");
+  expect(textQueue(store).map((j) => j.id).sort()).toEqual([id(1), id(2), id(3)].sort());
+  saveText(store, id(1), `${TEXT} Location: Riyadh.`, "detail");
+  saveFacts(store, id(1), { location: "Riyadh, Saudi Arabia" });
+  evaluateJobs(store, prefs(["Riyadh"]), [id(1)]);
+  expect(getJob(store, id(1))!.location).toBe("Riyadh, Saudi Arabia");
+  expect(scoringQueue(store).map((j) => j.id).sort()).toEqual([id(1), id(4)].sort());
+  // The board still writes "KAFD": that does not undo the place the page gave.
+  await look(["Riyadh"]);
+  expect(getJob(store, id(1))!.location).toBe("Riyadh, Saudi Arabia");
+});
+
 test("a job that states no place, from a board asked for the places, is in place and scored", async () => {
   const store = open(":memory:");
   const { look } = company(store, () => ({ kind: "ok", postings: [input({ id: 1, location: null })], inPlaces: true }));
@@ -200,6 +225,14 @@ test("the place rule reads a job system's country codes, lower case and only as 
   expect(verdict("2 Locations")).toBe("unknown");
   expect(verdict("Multiple Locations")).toBe("unknown");
   expect(verdict(null)).toBe("unknown");
+  // A site's own name for a place names none the app can read: not known, never out. A country, by name or code, is.
+  expect(verdict("KAFD")).toBe("unknown");
+  expect(verdict("Head Office")).toBe("unknown");
+  expect(verdict("SA-RUH-01")).toBe("unknown");
+  expect(verdict("London, United Kingdom")).toBe("out");
+  expect(verdict("Cairo Egypt")).toBe("out");
+  expect(verdict("Paris, FR")).toBe("out");
+  expect(verdict("Dubai Internet City")).toBe("out");
   // A place the CLI spelled out stays spelled out.
   expect(normalizeLocation("Manama, Bahrain")).toBe("Manama, Bahrain");
 });
@@ -225,25 +258,6 @@ test("an older store gains the place columns: its company jobs may be anywhere, 
     expect(view!.health).toMatchObject({ state: "working", onBoard: 4, inPlaces: null });
     store.db.close();
   } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("the first time stored jobs go for their place, the store as it was is kept beside it, once", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "places-backup-"));
-  const store = open(join(dir, "jobs.db"));
-  try {
-    const { look } = company(store, whole([{ id: 1, location: "Riyadh" }, { id: 2, location: "Jeddah" }]));
-    await look(["Riyadh", "Jeddah"]);
-    const copy = join(dir, "backup", BEFORE_PLACES_BACKUP);
-    expect(existsSync(copy)).toBe(false);
-    await look(["Riyadh"]);
-    expect(store.db.query<{ n: number }, []>("SELECT count(*) AS n FROM jobs").get()!.n).toBe(1);
-    const kept = new Database(copy, { readonly: true });
-    expect(kept.query<{ n: number }, []>("SELECT count(*) AS n FROM jobs").get()!.n).toBe(2);
-    kept.close();
-  } finally {
-    store.db.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

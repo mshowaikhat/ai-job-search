@@ -11,7 +11,7 @@ import {
   claudeBatchArgs, cliEnv, opencodeBatchArgs, opencodeBatchConfig, OPENCODE_AGENT, parseClaudeBatch, parseOpencode, postingGuard, scoringProblem,
 } from "../server/scoring/runtimes.ts";
 import {
-  ANSWER_SCHEMA, autoScoring, bandOf, fitOf, MAX_TRIES, overall, PER_CHECK, scoreJobs, Stop, WEIGHTS, type BatchRunner, type Gate, type JobState, type Lang,
+  ANSWER_SCHEMA, autoScoring, bandOf, fitOf, MAX_TRIES, overall, PER_CHECK, scoreJobs, Stop, WEIGHTS, type BatchCall, type BatchRunner, type Gate, type JobState, type Lang,
   type ScoreOptions,
 } from "../server/scoring/score.ts";
 import { rankedEntries, shareWithRank } from "../server/scoring/shared.ts";
@@ -79,6 +79,24 @@ test("a batch that answers for 5 of its 8 jobs keeps those 5, tries the other 3 
   expect(scoreAttempts(fresh.store)).toMatchObject([{ jobId: fresh.ids[0], attempts: MAX_TRIES, reason: "missing", failed: true }]);
   expect(scoringQueue(fresh.store)).toEqual([]);
   expect(scoreRuns(fresh.store).map((r) => r.outcome === "ok" && r.scored)).toEqual([2, 0]);
+});
+
+test("a job deleted while its batch is with the AI is skipped, and the rest of the batch and the run go on", async () => {
+  const { store, ids } = setup(3);
+  // A check takes one job out for its place (db dropOutOfPlace) while the AI scores it.
+  const { runner } = fakeRunner((b) => {
+    store.db.query("DELETE FROM jobs WHERE id = ?").run(ids[0]!);
+    return { results: b.jobs.map((j) => scored(j.key, b.lang)) };
+  });
+  expect(await run(store, runner)).toMatchObject({ outcome: "done", scored: 2, failed: [] });
+  expect([getJob(store, ids[0]!), getScore(store, ids[1]!) !== null, getScore(store, ids[2]!) !== null]).toEqual([null, true, true]);
+  // An answer that leaves a deleted job out records no try for it.
+  const other = setup(2);
+  const leavesOut = fakeRunner((b) => {
+    other.store.db.query("DELETE FROM jobs WHERE id = ?").run(other.ids[0]!);
+    return { results: b.jobs.filter((j) => j.title !== POSTINGS[0]!.title).map((j) => scored(j.key, b.lang)) };
+  });
+  expect(await run(other.store, leavesOut.runner)).toMatchObject({ outcome: "done", scored: 1, failed: [] });
 });
 
 test("one bad item costs no other job its score, and is tried again", async () => {
@@ -344,16 +362,16 @@ test("each reason is stored in English and Arabic, whatever language the job was
   expect(phrase).toEqual({ type: "object", additionalProperties: false, required: ["en", "ar"], properties: { en: { type: "string" }, ar: { type: "string" } } });
 });
 
-test("the runner gets the rubric as its system prompt, the chosen model and effort, and the answer schema", async () => {
-  const { store } = setup(1);
-  const calls: { system: string; model: string; effort: string | null; schema: object }[] = [];
+test("the runner gets the rubric as its system prompt, the chosen model and effort, the answer schema, and each key's job", async () => {
+  const { store, ids } = setup(1);
+  const calls: Omit<BatchCall, "input">[] = [];
   const runner: BatchRunner = async ({ input, ...call }) => {
     calls.push(call);
     const b = JSON.parse(input) as Batch;
     return { answer: JSON.stringify({ results: b.jobs.map((j) => scored(j.key, "en")) }), usage: { model: null, costUsd: null, tokensIn: null, tokensOut: null } };
   };
   await scoreJobs(store, { choice: { runtime: "opencode", model: "opencode/m", effort: null }, runner, gate: fakeGate, lang: "en", rubric: "THE RUBRIC" });
-  expect(calls).toEqual([{ system: "THE RUBRIC", model: "opencode/m", effort: null, schema: ANSWER_SCHEMA }]);
+  expect(calls).toEqual([{ system: "THE RUBRIC", model: "opencode/m", effort: null, schema: ANSWER_SCHEMA, jobs: [{ key: "1", id: ids[0]! }] }]);
   expect(scoreRuns(store)[0]).toMatchObject({ runtime: "opencode", model: "opencode/m", outcome: "ok", scored: 1 });
 });
 

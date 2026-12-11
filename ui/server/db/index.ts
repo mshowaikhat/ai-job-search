@@ -1,7 +1,7 @@
 // The Saudi edition's local store. All SQL lives in this module and schema.sql.
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeDrafted, type TrackerFields } from "../../scripts/tracker_write.ts";
 import type { WorkMode } from "../choices.ts";
@@ -18,7 +18,7 @@ import {
   JUDGED, programFor, requiresEnrolment, studentGate, studentOf, titleGate, titleKey, type DoorKind, type ProgramKind, type Tier, type TitleVerdict, type VerdictOf,
   type Why, type WhyCode,
 } from "../relevance.ts";
-import { normalizeLocation, placeFit, saysLess, statesPlace, workModeOf } from "../text.ts";
+import { namesPlace, normalizeLocation, placeFit, saysLess, statesPlace, workModeOf } from "../text.ts";
 import type { Method } from "../discover/ats.ts";
 import type { Door } from "../discover/doors.ts";
 import { timedOut } from "../discover/failure.ts";
@@ -300,7 +300,8 @@ export const jobId = (job: JobInput): string => job.vendorKey ?? certainKey(job)
 // Inserts a job as `new`, under its certain key. A job already stored under
 // that key is the same posting: it is marked as seen again, an empty description
 // or detail id is filled in from this reading, and `created` is false. Its place is the one this reading states, unless
-// that says less than the stored one (text.ts saysLess) or states none; `moved` says the place changed.
+// that says less than the stored one (text.ts saysLess), states none, or names no place the app can read where the
+// stored one does (text.ts namesPlace); `moved` says the place changed.
 export function upsertJob(store: Store, job: JobInput): { id: string; created: boolean; moved: boolean } {
   const { db } = store;
   const id = jobId(job);
@@ -326,7 +327,7 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
       );
     if (inserted.changes === 0) {
       const stored = db.query<{ location: string | null }, [string]>("SELECT location FROM jobs WHERE id = ?").get(id)!.location;
-      const moved = statesPlace(place) && place !== stored && !(statesPlace(stored) && saysLess(place, stored));
+      const moved = statesPlace(place) && place !== stored && !(statesPlace(stored) && (saysLess(place, stored) || (namesPlace(stored) && !namesPlace(place))));
       // A closing date the source states again replaces the stored one: a board may extend a posting. A source that
       // lists only the user's places says the job is in them.
       db.query(
@@ -1158,7 +1159,7 @@ export function placeRank(job: Pick<InboxEntry, "location" | "places">, ranked: 
     if (!where) continue;
     ranked.forEach((place, i) => {
       const fit = placeFit(where, [place]);
-      if (fit !== "no") best = Math.min(best, fit === "yes" ? i : i + 0.5);
+      if (fit === "yes" || fit === "broad") best = Math.min(best, fit === "yes" ? i : i + 0.5);
     });
   }
   return best;
@@ -1505,9 +1506,9 @@ export function saveText({ db }: Store, id: string, text: string, source: Exclud
 
 // What a fetched posting states of the job itself, kept where the job has none: its place, the kind of employment and
 // the day it was posted. The source's own value is never replaced, except a place that says no place ("2 Locations",
-// text.ts statesPlace): the posting's own is where the job is. The work mode is read from the text by
-// evaluateJobs, so it is not stored here. A closing date the posting states is the newest word on it, so it replaces
-// the stored one.
+// text.ts statesPlace) or names none the app can read ("KAFD", text.ts namesPlace): the posting's own is where the
+// job is. The work mode is read from the text by evaluateJobs, so it is not stored here. A closing date the posting
+// states is the newest word on it, so it replaces the stored one.
 export type Facts = { location?: string | null; employmentType?: EmploymentType | null; postedAt?: string | null; closesOn?: string | null };
 export function saveFacts({ db }: Store, id: string, { location, employmentType, postedAt, closesOn }: Facts): void {
   const stored = db.query<{ location: string | null }, [string]>("SELECT location FROM jobs WHERE id = ?").get(id)?.location ?? null;
@@ -1516,7 +1517,7 @@ export function saveFacts({ db }: Store, id: string, { location, employmentType,
     `UPDATE jobs SET location = coalesce(?1, location), employment_type = coalesce(employment_type, ?2), posted_at = coalesce(posted_at, ?3),
        ends_on = coalesce(?5, ends_on), closes_on = coalesce(?5, closes_on)
      WHERE id = ?4`,
-  ).run(statesPlace(place) && !statesPlace(stored) ? place : null, employmentType ?? null, postedAt ?? null, id, closesOn ?? null);
+  ).run(statesPlace(place) && (!statesPlace(stored) || (!namesPlace(stored) && namesPlace(place))) ? place : null, employmentType ?? null, postedAt ?? null, id, closesOn ?? null);
 }
 
 // The last answer a fetch of the job's text gave when it brought none, or null when none is recorded.
@@ -1551,30 +1552,52 @@ export function matchingJobs({ db }: Store, source: string, since: string): numb
 
 // The jobs a check no longer keeps: outside the user's places (the location filter failed them) and never acted on.
 // A job the user saved, removed, brought back, tracked, wrote a note on or answered a duplicate question about stays,
-// set aside for its place; the rest go, as if never stored, and a later check that finds them in the places stores
-// them again as new. Returns how many went.
-// The copy kept before the first time this takes jobs out of a store on disk: the store as it was, beside it under
-// backup/, so a place rule that read a place wrong costs nothing that cannot be had back. Made once.
-export const BEFORE_PLACES_BACKUP = "jobs.before-places.db";
-
-const OUT_OF_PLACE = `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id
-       WHERE s.status = 'new'
-         AND EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.name = 'location' AND f.outcome = 'failed')
-         AND NOT EXISTS (SELECT 1 FROM status_history h WHERE h.job_id = j.id AND h.from_status IS NOT NULL)
-         AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.job_id = j.id)
-         AND NOT EXISTS (SELECT 1 FROM duplicate_pairs p WHERE p.answer IS NOT NULL AND j.id IN (p.job_a, p.job_b))
+// set aside for its place, and so does a job with a score; the rest go, as if never stored, and a later check that
+// finds them in the places stores them again as new. Returns how many went.
+const OUT_OF_PLACE = `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id
+       WHERE s.status = 'new'
+         AND EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.name = 'location' AND f.outcome = 'failed')
+         AND NOT EXISTS (SELECT 1 FROM status_history h WHERE h.job_id = j.id AND h.from_status IS NOT NULL)
+         AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.job_id = j.id)
+         AND NOT EXISTS (SELECT 1 FROM job_scores x WHERE x.job_id = j.id)
+         AND NOT EXISTS (SELECT 1 FROM duplicate_pairs p WHERE p.answer IS NOT NULL AND j.id IN (p.job_a, p.job_b))
          AND NOT EXISTS (SELECT 1 FROM merged_jobs m WHERE m.kind = 'user' AND j.id IN (m.job_id, m.into_id))`;
+
+// Before jobs go for their place, a store on disk is copied beside it under backup/ as it was, so a place rule that
+// read a place wrong costs nothing that cannot be had back: `jobs.before-places.<UTC time>.db`, at most one a day, the
+// newest PLACES_BACKUPS_KEPT kept. A copy is written under a temporary name and renamed, so one cut short never counts.
+export const PLACES_BACKUP = /^jobs\.before-places\.(\d{4}-\d\d-\d\dT\d\d-\d\d-\d\dZ)\.db$/;
+export const PLACES_BACKUPS_KEPT = 3;
+const BACKUP_EVERY_MS = 24 * 60 * 60 * 1000;
+const backupTime = (name: string) => Date.parse(PLACES_BACKUP.exec(name)![1]!.replace(/T(\d\d)-(\d\d)-(\d\d)Z$/, "T$1:$2:$3Z"));
+
+function placesBackup(db: Database): void {
+  if (!db.filename || db.filename === ":memory:") return;
+  const folder = join(dirname(db.filename), "backup");
+  mkdirSync(folder, { recursive: true });
+  const copies = readdirSync(folder).filter((n) => PLACES_BACKUP.test(n)).sort().reverse();
+  const at = Date.now();
+  if (copies[0] && at - backupTime(copies[0]) < BACKUP_EVERY_MS) return;
+  const name = `jobs.before-places.${new Date(at).toISOString().slice(0, 19).replace(/:/g, "-")}Z.db`;
+  const part = join(folder, `${name}.part`);
+  try {
+    writeFileSync(part, db.serialize());
+    renameSync(part, join(folder, name));
+  } finally {
+    rmSync(part, { force: true });
+  }
+  for (const old of [name, ...copies.filter((c) => c !== name)].slice(PLACES_BACKUPS_KEPT)) rmSync(join(folder, old), { force: true });
+}
 
 export function dropOutOfPlace({ db }: Store): number {
   const going = db.query<{ n: number }, []>(`SELECT count(*) AS n FROM (${OUT_OF_PLACE})`).get()!.n;
   if (going === 0) return 0;
-  if (db.filename && db.filename !== ":memory:") {
-    const folder = join(dirname(db.filename), "backup");
-    const copy = join(folder, BEFORE_PLACES_BACKUP);
-    if (!existsSync(copy)) {
-      mkdirSync(folder, { recursive: true });
-      writeFileSync(copy, db.serialize());
-    }
+  // No copy, no drop: the jobs stay until a later check can keep one.
+  try {
+    placesBackup(db);
+  } catch (err) {
+    console.error(`jobs outside your places kept: no copy of the jobs file could be written (${err instanceof Error ? err.message : String(err)})`);
+    return 0;
   }
   return db.query(`DELETE FROM jobs WHERE id IN (${OUT_OF_PLACE})`).run().changes;
 }

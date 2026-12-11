@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { getJob, getScore, open, scoreRuns, scoringQueue, upsertJob } from "../server/db/index.ts";
+import { getJob, getScore, open, scoreRuns, scoringQueue, setStatus, upsertJob } from "../server/db/index.ts";
 import { BLOCK_ERROR } from "../server/discover/failure.ts";
 import { AGENT_MODEL, VERB_NAMES } from "../scripts/app.ts";
 import { fixtureWorkspace, type FixtureOptions } from "../scripts/fixture_workspace.ts";
@@ -252,6 +252,57 @@ describe("scores an agent makes", () => {
     } finally {
       store.db.close();
     }
+  });
+
+  test("a job already scored, or one the person saved, is refused with why, and its score is left as it was", () => {
+    const { ws, id } = waiting();
+    const file = join(ws.repo, "scores.json");
+    writeFileSync(file, JSON.stringify({ results: [result(id)] }));
+    expect(app(ws.repo, "scores", file).answer.scored).toBe(1);
+    const store = open(ws.db, ws.repo);
+    const saved = upsertJob(store, { source: "company:Example Co", url: "https://jobs.example.com/careers/8", company: "Example Co", title: "BI Analyst", location: "Riyadh, Saudi Arabia", description: text("BI Analyst") }).id;
+    setStatus(store, saved, "saved");
+    store.db.close();
+    writeFileSync(file, JSON.stringify({ results: [result(id, 10), result(saved)] }));
+    const again = app(ws.repo, "scores", file);
+    expect(again.answer).toMatchObject({ ok: false, scored: 0 });
+    expect(again.answer.refused).toEqual([
+      { key: id, why: expect.stringContaining("already scored") }, { key: saved, why: expect.stringContaining("acted on it (saved)") },
+    ]);
+    const after = open(ws.db, ws.repo);
+    try {
+      expect([getScore(after, id)!.aiScore, getScore(after, saved)]).toEqual([73, null]);
+    } finally {
+      after.db.close();
+    }
+  });
+
+  test("a batch whose every text the gate refuses does not move the next batch's results onto other jobs", () => {
+    const { ws, id } = waiting();
+    // Eight jobs, one batch, whose text is only invisible characters: the posting gate finds no posting in any.
+    const store = open(ws.db, ws.repo);
+    const empty = Array.from({ length: 8 }, (_, i) =>
+      upsertJob(store, { source: "company:Example Co", url: `https://jobs.example.com/careers/${20 + i}`, company: "Example Co", title: `Analyst ${i}`, location: "Riyadh, Saudi Arabia", description: "​".repeat(450) }).id);
+    store.db.close();
+    const file = join(ws.repo, "scores.json");
+    writeFileSync(file, JSON.stringify({ results: [...empty.map((k) => result(k, 10)), result(id, 80)] }));
+    const r = app(ws.repo, "scores", file);
+    expect(r.answer.scored).toBe(1);
+    const after = open(ws.db, ws.repo);
+    try {
+      expect(getScore(after, id)).toMatchObject({ aiScore: 73 });
+      expect(empty.map((k) => getScore(after, k))).toEqual(empty.map(() => null));
+    } finally {
+      after.db.close();
+    }
+  });
+});
+
+describe("--root", () => {
+  test("--root=<dir> names the same folder as --root <dir>", () => {
+    const ws = user();
+    const r = spawnSync(process.execPath, [join("scripts", "app.ts"), "why", "Example Co", `--root=${ws.repo}`], { cwd: UI, encoding: "utf8", windowsHide: true, timeout: 60_000 });
+    expect(JSON.parse(r.stdout)).toMatchObject({ ok: true, company: { name: "Example Co" } });
   });
 });
 

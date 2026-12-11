@@ -26,8 +26,9 @@ Tag `saudi-v1.4.0`.
 - **Only jobs in your places are stored.** With places chosen, a job outside them is not stored, listed or scored.
   A company's row says "5 jobs on its board, 2 in your places", and a board with jobs but none in your places reads
   as working. A job whose place is not known waits until its posting page says where it is. At the first check after
-  this update, stored jobs outside your places that you never saved, removed, tracked or wrote a note on are taken
-  out, and the jobs file as it was is kept once at `profile/backup/jobs.before-places.db`.
+  this update, stored jobs outside your places that you never saved, removed, tracked, scored or wrote a note on are
+  taken out. Before jobs are taken out, a copy of the jobs file is kept at
+  `profile/backup/jobs.before-places.<date and time>.db`, at most one a day, the newest three kept.
 - **A careers page read in the browser gives real postings with their place.** Buttons, headings, category and
   department links, articles, sign-in pages and links to other sites are no longer stored as jobs, and a page that
   only lists further jobs is not taken for a posting. A job's place is read from its row, its posting page, its
