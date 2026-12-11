@@ -3,6 +3,7 @@
 // company's careers page instead. No AI.
 import { isJobUrl, jobLinks, visibleText } from "../fetch/detect.ts";
 import { jobPostings } from "../fetch/posting_page.ts";
+import { safeDecode } from "./url.ts";
 
 // Headings a posting has and a careers page does not, in English and Arabic.
 const SECTIONS = [
@@ -17,7 +18,7 @@ const SECTIONS = [
 
 // A path that names one job by its title under a careers folder: /sa/careers/junior-erp-sales-executive-saudi-arabia.
 function titledPath(url: URL): boolean {
-  const parts = url.pathname.split("/").filter(Boolean).map((p) => decodeURIComponent(p));
+  const parts = url.pathname.split("/").filter(Boolean).map(safeDecode);
   const at = parts.findIndex((p) => /^(?:careers?|jobs?|vacanc(?:y|ies)|openings?|positions?|opportunities)$/i.test(p));
   const last = parts.at(-1);
   return at >= 0 && at < parts.length - 1 && !!last && last.split(/[-_]+/).filter((w) => /\p{L}/u.test(w)).length >= 3;

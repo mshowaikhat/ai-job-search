@@ -3,7 +3,7 @@
 // one query per 8 s on this machine, and a refusal is said as one.
 import { judgePage, visibleText } from "../fetch/detect.ts";
 import { attempt, checkRobots, renderAll, robotsOnce, unconfirmedError, USER_AGENT, type RobotsVerdict, type Runner } from "../fetch/ladder.ts";
-import { countReader, isVendorMarketing, matchPage, matchUrl, type SourceMethod } from "./ats.ts";
+import { countReader, isVendorMarketing, matchPage, matchUrl, oracleSiteNumber, type SourceMethod } from "./ats.ts";
 import { digestHtml, type Digest, type ReaderAnswer } from "./careers_digest.ts";
 import type { Hub, SearchOut, Web } from "./careers_check.ts";
 import type { Read, SourceWeb } from "./describe.ts";
@@ -155,7 +155,7 @@ export function liveWeb(runner: Runner, sessionPrefix = "careers"): Web {
       if (!site && /oraclecloud/.test(u.host) && /\/sites\//.test(u.pathname) && (await allowed(url))) {
         // A site addressed by name carries its number in the page's settings.
         const page = await serial(u.host, () => runner.http(url, { headers: { "User-Agent": USER_AGENT }, timeoutMs: 20_000 }).catch(() => null));
-        site = page ? (/site_?number["']?\s*[:=]\s*["']?(CX_\d+)/i.exec(page.html)?.[1] ?? null) : null;
+        site = page ? oracleSiteNumber(page.html) : null;
       }
       if (!site || !(/oraclecloud/.test(u.host) || /hcmUI|CandidateExperience/.test(u.pathname))) return null;
       const body = await serial(u.host, () => getJson(`https://${u.host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&finder=findReqs;siteNumber=${site},limit=2,offset=0`));

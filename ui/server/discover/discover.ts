@@ -8,12 +8,14 @@ import { emptyStatement, jobLinks, visibleText } from "../fetch/detect.ts";
 import { allowedDespiteRobots, attempt, checkRobots, robotsOnce, RUNG_ORDER, unconfirmedError, USER_AGENT, type Outcome, type RobotsOverride, type Rung, type Runner } from "../fetch/ladder.ts";
 import { aggregatorOf } from "./aggregators.ts";
 import { searchWeb } from "./careers_web.ts";
-import { countReader, isAtsHost, isVendorMarketing, listPage, matchPage, matchUrl, nameFromLink, statedWebsite, type Method, type ReaderCount, type SourceMethod } from "./ats.ts";
+import { countReader, isAtsHost, isVendorMarketing, listPage, matchPage, matchUrl, nameFromLink, refreshReaders, statedWebsite, type Method, type ReaderCount, type SourceMethod } from "./ats.ts";
 import { boardVerdict, longerSite, nameVerdict, pageNames, relatedSite, sawLine, type NameVerdict } from "./name.ts";
-import { BLOCK_ERROR, needsVisibleError, NO_LIST_ERROR, WRONG_SITE_ERROR } from "./failure.ts";
-import { findDoors, isInterest, type FindDoors, type FoundDoors, type Door, type Program, type SeenPage, type Undecided } from "./doors.ts";
+import { BLOCK_ERROR, CERT_ERROR, needsVisibleError, NO_LIST_ERROR, WRONG_SITE_ERROR } from "./failure.ts";
+import { countryOf, EDITION, forCountry, type Country } from "./country.ts";
+import { findDoors, isInterest, programOfLink, type FindDoors, type FoundDoors, type Door, type Program, type SeenPage, type Undecided } from "./doors.ts";
 import { LinkedInLinks } from "./linkedin_page.ts";
 import { postingPage, underPosting, withoutApply } from "./posting.ts";
+import { offTopic, safeDecode } from "./url.ts";
 
 // One page or link discovery looked at. `matched`: a link recognised as an ATS
 // without being opened. `jobLinks` counts links to single postings on the page.
@@ -35,6 +37,8 @@ export type TrailStep = {
   empty?: true;
   // The page is one job's posting (posting.ts): never a list or a door, only a way on to the careers page.
   posting?: true;
+  // The page is news, press, investor relations or a notice about fake job offers (url.ts): the same, only a way on.
+  offTopic?: true;
 };
 
 // `captcha`: the address of a page of this company that asked for a person to pass a check, when that is why no job
@@ -49,10 +53,17 @@ export type TrailStep = {
 // registers interest by hand. A site with no list and an interest door is a register-interest company, not an unfound one.
 // `undecided`: the addresses and links the door rules leave open, which become doors only by the AI's verdict (judge.ts).
 //
+// `robots`: what the robots.txt of the job list's site says of it, when it is not a yes. `disallowed`: it asks apps to
+// stay out, so the app opens the page in a browser only with "Pages closed to apps" on. `unconfirmed`: it could not be
+// loaded, so the app does not open the page in a browser this time and asks again at the next look.
+//
 // `linkedin`: the company's LinkedIn page (https://www.linkedin.com/company/<slug>), when the pages read link to it.
 // With `method: none` it says the company's site links to LinkedIn and to no job list of its own: the company posts on
 // LinkedIn alone (Sirar by stc, center3), and it can be followed there.
-export type Discovery = { method: Method; trail: TrailStep[]; captcha?: string; needsVisible?: string; site?: string; doors?: Door[]; undecided?: Undecided[]; linkedin?: string };
+export type Discovery = {
+  method: Method; trail: TrailStep[]; captcha?: string; needsVisible?: string; site?: string; doors?: Door[]; undecided?: Undecided[]; linkedin?: string;
+  robots?: "disallowed" | "unconfirmed";
+};
 
 // A discovery that found no main list but a door: a list behind an internship door, or a form or a mailbox.
 export const viaDoors = (d: Pick<Discovery, "method" | "doors">): boolean => d.method.kind === "none" && !!d.doors?.some((x) => x.how === "list" || isInterest(x));
@@ -62,12 +73,12 @@ export const interestOnly = (d: Pick<Discovery, "method" | "doors">): boolean =>
 
 // The page to follow such a company at: where the search began, else the first way in it found.
 export const interestPage = (d: Pick<Discovery, "trail" | "doors">): string | null =>
-  d.trail.find((s) => s.result === "ok" && s.depth === 0 && !s.posting)?.url ?? d.doors?.find((x) => isInterest(x) && /^https?:/.test(x.url))?.url ?? null;
+  d.trail.find((s) => s.result === "ok" && s.depth === 0 && !s.posting && !s.offTopic)?.url ?? d.doors?.find((x) => isInterest(x) && /^https?:/.test(x.url))?.url ?? null;
 
-// A discovery read back from the database has no `captcha`, but its trail still ends at the page.
+// A discovery read back from the database has no `captcha`, but its trail still holds the page: the first one met, since
+// the search goes on past a captcha and keeps it only when no list turns up.
 export function captchaOf(d: Pick<Discovery, "method" | "trail" | "captcha">): string | null {
-  const last = d.trail.at(-1);
-  return d.captcha ?? (d.method.kind === "none" && last?.result === "captcha" ? last.url : null);
+  return d.captcha ?? (d.method.kind === "none" ? (d.trail.find((s) => s.result === "captcha")?.url ?? null) : null);
 }
 
 export function needsVisibleOf(d: Pick<Discovery, "method" | "trail" | "needsVisible">): string | null {
@@ -107,6 +118,9 @@ export type DiscoverOptions = {
   count?: (method: Extract<SourceMethod, { kind: "reader" }>) => Promise<ReaderCount>;
   // A kind of programme the person said no to: its door is noted, and never opened.
   skip?: (program: Program) => boolean;
+  // The person's country (country.ts), the edition's when not given: its regional pages come first, and a mailbox for
+  // another country is not offered. Every place a person picks is in it, so the places add nothing an address shows.
+  country?: string;
 };
 
 export const MAX_DEPTH = 3;
@@ -125,11 +139,17 @@ const LIST_URL = /search|jobs|vacanc|opening|opportunit|results/i;
 const SKIP = /^(?:mailto|tel|javascript):|\.(?:pdf|jpe?g|png|gif|svg|webp|mp4|zip|docx?)(?:[?#]|$)/i;
 const ATS_BONUS = 5;
 
-// A regional site of the company ("yokogawa.com/mea/...") is the company's own. Of several, the one that covers Saudi
-// Arabia is the one to follow: a region named for the Middle East or the Kingdom, not "sa-es" (South America) or another. "/ar/" is a language, not a region.
-const SAUDI_REGION = /^(?:mea|me|middle-?east|gcc|saudi(?:-arabia)?|ksa|sa)$/i;
+// A regional site of the company ("acme.com/mea/...", "acme.com/en-me/...?country=SA") is the company's own. Of
+// several, the one that covers the person's country is the one to follow (country.ts forCountry).
 const REGION_BONUS = 2;
-const regionBonus = (url: URL) => (SAUDI_REGION.test(url.pathname.split("/").filter(Boolean)[0] ?? "") ? REGION_BONUS : 0);
+const countryIn = (opts: Pick<DiscoverOptions, "country">): Country | null => (opts.country ? countryOf(opts.country) : EDITION);
+// A link to an internship, graduate or Tamheer programme (doors.ts) is followed after the general links: the
+// programme's own list is a door, and the main list is the one to find.
+const PROGRAMME_SCORE = 1;
+const programmeLink = (text: string, url: URL) => {
+  const p = programOfLink(text, url);
+  return p !== null && p !== "jobs";
+};
 
 export type Candidate = { url: string; score: number };
 
@@ -157,25 +177,26 @@ const ARABIC_MARKS = /[ً-ٰٟـ]/g;
 
 // A sign-in or sign-up page of an ATS is the way in to the job list, not the list.
 const ACCOUNT_PAGE = /login_ns=register|\b(?:log-?in|sign-?in|register|sign-?up|create-?account)\b/i;
-const accountPage = (url: string) => ACCOUNT_PAGE.test(decodeURIComponent(new URL(url).pathname + new URL(url).search));
+const accountPage = (url: string) => ACCOUNT_PAGE.test(safeDecode(new URL(url).pathname + new URL(url).search));
 
 function score(text: string, url: URL): number {
   const byText = TERMS.find(([re]) => re.test(text.replace(ARABIC_MARKS, "")))?.[1] ?? 0;
-  const byPath = PATH_TERMS.test(decodeURIComponent(url.pathname + url.search)) ? 1 : 0;
+  const byPath = PATH_TERMS.test(safeDecode(url.pathname + url.search)) ? 1 : 0;
   return byText + byPath + (isAtsHost(url.hostname) ? ATS_BONUS : 0);
 }
 
 const attr = (tag: string, name: string) => new RegExp(`\\b${name}\\s*=\\s*["']([^"']*)["']`, "i").exec(tag)?.[1];
 
 // Links, buttons that carry a URL, and GET search forms that look like a way to
-// the jobs, best first. Links off the company's sites and known ATS hosts drop out.
-export function candidates(html: string, pageUrl: string, sites: ReadonlySet<string>): Candidate[] {
+// the jobs, best first. Links off the company's sites and known ATS hosts drop out, and so do news and fraud notices.
+export function candidates(html: string, pageUrl: string, sites: ReadonlySet<string>, country: Country | null = EDITION): Candidate[] {
   const best = new Map<string, number>();
   const add = (href: string | undefined, text: string) => {
     const u = href ? absolute(href, pageUrl) : null;
-    if (!u || !(sites.has(siteOf(u.hostname)) || isAtsHost(u.hostname)) || isVendorMarketing(u.href)) return;
+    if (!u || !(sites.has(siteOf(u.hostname)) || isAtsHost(u.hostname)) || isVendorMarketing(u.href) || offTopic(u)) return;
     const s = score(text, u);
-    const total = s > 0 ? s + regionBonus(u) : 0;
+    const ranked = s > 0 && programmeLink(text, u) ? Math.min(s, PROGRAMME_SCORE) : s;
+    const total = ranked > 0 ? ranked + (country && forCountry(u, country) ? REGION_BONUS : 0) : 0;
     if (total > 0 && total > (best.get(u.href) ?? 0)) best.set(u.href, total);
   };
   for (const [, tag, inner] of html.matchAll(/<(a\b[^>]*)>([\s\S]*?)<\/a\s*>/gi)) {
@@ -232,11 +253,12 @@ type Queued = { url: string; depth: number; score: number };
 // An address that names careers or jobs, in its path or at the start of its host (careers.acme.sa, jobs.acme.com).
 const careersLike = (url: string): boolean => {
   const u = new URL(url);
-  return PATH_TERMS.test(decodeURIComponent(u.pathname)) || /^(?:careers?|jobs?|talent|recruit\w*)\./i.test(u.hostname.replace(/^www\./, ""));
+  return PATH_TERMS.test(safeDecode(u.pathname)) || /^(?:careers?|jobs?|talent|recruit\w*)\./i.test(u.hostname.replace(/^www\./, ""));
 };
 
 export async function discover(start: DiscoverStart, opts: DiscoverOptions): Promise<Discovery> {
-  if ("url" in start) return crawl(start.url, opts);
+  await refreshReaders();
+  if ("url" in start) return withRobots(await crawl(start.url, opts), opts);
   const trail: TrailStep[] = [];
   // Each result is followed on its own, and the site it leads to is checked against the name: the first that carries
   // the name wins, else the first that may, else none, with what each one called itself. A site that ends at a captcha
@@ -245,7 +267,14 @@ export async function discover(start: DiscoverStart, opts: DiscoverOptions): Pro
   // The LinkedIn page of a site that has no job list, when it carries the name: the company links to LinkedIn only.
   let linkedinOnly: string | undefined;
   for await (const seed of seedsFor(start, opts, trail)) {
-    const d = await crawl(seed, opts, start.name);
+    // One result that breaks the search (an address no step can read) is noted, and the next result is tried.
+    let d: Discovery;
+    try {
+      d = await crawl(seed, opts, start.name);
+    } catch (e) {
+      trail.push({ url: seed, depth: 0, result: "error", note: e instanceof Error ? e.message : String(e) });
+      continue;
+    }
     const found = d.method.kind !== "none" ? d.method.url : (d.captcha ?? d.needsVisible ?? (viaDoors(d) ? interestPage(d) : null));
     if (!found) {
       trail.push(...d.trail);
@@ -253,7 +282,7 @@ export async function discover(start: DiscoverStart, opts: DiscoverOptions): Pro
       continue;
     }
     const { verdict, seen } = judge(start.name, seed, found, d.method, d.trail);
-    if (verdict === "yes") return withSite({ ...d, trail: [...trail, ...d.trail] }, opts.runner);
+    if (verdict === "yes") return withRobots(await withSite({ ...d, trail: [...trail, ...d.trail] }, opts.runner), opts);
     // Another company's captcha is not this company's blocked page: the step that met it is kept as a name mismatch.
     const mine = verdict === "unsure" ? d.trail : d.trail.filter((s) => s.result !== "captcha" && s.result !== "needs_visible");
     trail.push(...mine);
@@ -266,7 +295,21 @@ export async function discover(start: DiscoverStart, opts: DiscoverOptions): Pro
   }
   // The doubt leads the trail, so whoever keeps it can tell the find was not sure.
   if (!unsure) return { method: { kind: "none" }, trail, ...(linkedinOnly && { linkedin: linkedinOnly }) };
-  return withSite({ ...unsure.d, trail: [unsure.step, ...trail.filter((s) => s !== unsure!.step)] }, opts.runner);
+  return withRobots(await withSite({ ...unsure.d, trail: [unsure.step, ...trail.filter((s) => s !== unsure!.step)] }, opts.runner), opts);
+}
+
+// A job list read as a page is opened in a browser only where its robots.txt allows it, so the answer says when it does
+// not, the person's allowance to read despite it aside (ladder.ts checkRobots, the check every browser rung makes). A list
+// discovery read is settled: a plain read is not gated, and a browser read passed the check. One it only recognised by
+// its address (an ATS with no reader) is asked. A reader's board is read through its vendor's API, which the reader keeps to.
+async function withRobots(d: Discovery, opts: DiscoverOptions): Promise<Discovery> {
+  if (d.method.kind !== "list") return d;
+  const url = d.method.url;
+  if (d.trail.some((s) => s.result === "ok" && (s.url === url || s.note?.split("; ")[0] === `landed on ${url}`))) return d;
+  const verdict = await checkRobots(url, opts.runner);
+  const robots = { robots: () => Promise.resolve(verdict), robotsOverride: opts.robotsOverride };
+  if (verdict.kind === "disallowed" && !(await allowedDespiteRobots(url, robots))) return { ...d, robots: "disallowed" };
+  return verdict.kind === "unconfirmed" ? { ...d, robots: "unconfirmed" } : d;
 }
 
 // The pages to look for a company's careers from: its own website when it is known, then the web search's results, which
@@ -275,14 +318,16 @@ async function* seedsFor(start: { name: string; site?: string }, opts: DiscoverO
   if (start.site) yield `https://${start.site}/`;
   const query = `${start.name} careers`;
   const search = opts.search ?? ((q) => webSearch(q, opts.runner));
-  let results = await search(query);
+  // A result that is no web address, or a news page or a fraud notice (url.ts), is no place to start.
+  const usable = (urls: string[]) => urls.filter((u) => URL.canParse(u) && /^https?:$/.test(new URL(u).protocol) && !offTopic(u));
+  let results = usable(await search(query));
   // The plain name finds the company's own site when "careers" brings up only job boards and aggregators.
-  if (!results.some((u) => !aggregatorOf(u) && !isAtsHost(new URL(u).hostname))) results = [...new Set([...results, ...(await search(start.name))])];
+  if (!results.some((u) => !aggregatorOf(u) && !isAtsHost(new URL(u).hostname))) results = [...new Set([...results, ...usable(await search(start.name))])];
   results = results.filter((u) => !isVendorMarketing(u) && (!start.site || siteOf(hostOf(u)) !== siteOf(start.site)));
-  const seeds = ownSiteFirst(start.name, results.filter((u) => !aggregatorOf(u))).slice(0, MAX_SEEDS);
+  const seeds = ownSiteFirst(start.name, results.filter((u) => !aggregatorOf(u)), countryIn(opts)).slice(0, MAX_SEEDS);
   trail.push({ url: query, depth: 0, result: "search", note: seeds.length ? `${seeds.length} results` : "no results; give the careers URL" });
   // An aggregator is never a careers page. A page of it that is about this company only shows the company hires.
-  for (const host of new Set(results.flatMap((u) => (aggregatorOf(u) && relatedSite(start.name, decodeURIComponent(new URL(u).pathname)) ? [aggregatorOf(u)!] : [])))) {
+  for (const host of new Set(results.flatMap((u) => (aggregatorOf(u) && relatedSite(start.name, safeDecode(new URL(u).pathname)) ? [aggregatorOf(u)!] : [])))) {
     trail.push({ url: host, depth: 0, result: "aggregator", note: `jobs seen on ${host}` });
   }
   yield* seeds;
@@ -292,10 +337,16 @@ const hostOf = (url: string) => new URL(url).hostname.replace(/^www\./, "");
 const siteName = (host: string) => siteOf(host).split(".")[0]!;
 
 // The company's own site first: a result whose address is the name, then the job boards (the ATS a company may use), then
-// any other site. The company's own careers link, and one more hop from it, are tried before a board is guessed.
-export function ownSiteFirst(name: string, urls: readonly string[]): string[] {
+// any other site. The company's own careers link, and one more hop from it, are tried before a board is guessed. Of one
+// kind, a programme's page (early careers, graduates, internships) comes after the others, and a page for the person's
+// country before them.
+export function ownSiteFirst(name: string, urls: readonly string[], country: Country | null = EDITION): string[] {
   const rank = (u: string) => (isAtsHost(new URL(u).hostname) ? 1 : relatedSite(name, siteName(hostOf(u))) ? 0 : 2);
-  return urls.map((u, i) => ({ u, i })).sort((a, b) => rank(a.u) - rank(b.u) || a.i - b.i).map((x) => x.u);
+  const programme = (u: string) => Number(programmeLink("", new URL(u)));
+  const regional = (u: string) => Number(!!country && forCountry(new URL(u), country));
+  return urls.map((u, i) => ({ u, i }))
+    .sort((a, b) => rank(a.u) - rank(b.u) || programme(a.u) - programme(b.u) || regional(b.u) - regional(a.u) || a.i - b.i)
+    .map((x) => x.u);
 }
 
 // What a site found from `seed` says it is: the names its pages and board gave, and the names its addresses carry.
@@ -351,9 +402,9 @@ async function crawl(seed: string, opts: DiscoverOptions, name?: string): Promis
 
 // The doors the pages the search read show, with the door links on the company's own sites and known job systems opened
 // through `open`.
-export function siteDoors(pages: readonly SeenPage[], method: Method, open: FindDoors["open"], skip?: (program: Program) => boolean): Promise<FoundDoors> {
+export function siteDoors(pages: readonly SeenPage[], method: Method, open: FindDoors["open"], skip?: (program: Program) => boolean, country: Country | null = EDITION): Promise<FoundDoors> {
   const sites = new Set(pages.map((p) => siteOf(new URL(p.finalUrl).hostname)));
-  return findDoors({ pages, method, skip, open, allowed: (u) => sites.has(siteOf(u.hostname)) || isAtsHost(u.hostname) });
+  return findDoors({ pages, method, skip, open, country, allowed: (u) => sites.has(siteOf(u.hostname)) || isAtsHost(u.hostname) });
 }
 
 // The search for a job list, then the doors the pages it read show (doors.ts): a list found nowhere else may be behind
@@ -366,7 +417,7 @@ async function crawlDoors(seed: string, opts: DiscoverOptions, onLinkedIn: Linke
     const out = await render(url, opts, () => true);
     // A door that opens on one job's posting is no door.
     return out.kind === "ok" && !postingPage(out.html, out.finalUrl || url) ? { finalUrl: out.finalUrl || url, html: out.html } : null;
-  }, opts.skip);
+  }, opts.skip, countryIn(opts));
   // A list behind a door of the company's jobs stands in for the main list when the search found none.
   const list = found.method.kind === "none" ? doors.find((d) => d.how === "list" && d.program === "jobs") : undefined;
   const method: Method = list ? (matchUrl(list.url) ?? { kind: "list", url: list.url, vendor: null }) : found.method;
@@ -378,6 +429,7 @@ async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPag
   const maxDepth = opts.maxDepth ?? MAX_DEPTH;
   const maxPages = opts.maxPages ?? MAX_PAGES;
   const count = opts.count ?? countReader;
+  const country = countryIn(opts);
   const trail: TrailStep[] = [];
   const seeds = [seed];
   const sites = new Set(seeds.flatMap((s) => (URL.canParse(s) ? [siteOf(new URL(s).hostname)] : [])));
@@ -418,6 +470,9 @@ async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPag
     enqueue({ url, depth: 0, score: 0 });
   }
 
+  // A captcha is noted and the search goes on: it may stand on a page off the way to the list (a form to report a fake
+  // job offer). It is the answer only when no list turns up.
+  let captcha: string | undefined;
   let pages = 0;
   while (queue.length && pages < maxPages) {
     const { url, depth } = queue.shift()!;
@@ -427,10 +482,10 @@ async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPag
     // A page that says it lists no jobs is an answer as it is, and is not opened again in a browser.
     const out = await render(url, opts, (p) =>
       jobLinks(p.html, p.finalUrl).size > 0 || emptyStatement(p.html) !== null
-      || (!LIST_URL.test(new URL(p.finalUrl).pathname) && candidates(p.html, p.finalUrl, sites).length > 0));
+      || (!LIST_URL.test(new URL(p.finalUrl).pathname) && candidates(p.html, p.finalUrl, sites, country).length > 0));
     if (out.kind !== "ok") {
       trail.push({ url, depth, result: out.kind, ...("rung" in out ? { rung: out.rung } : {}), note: note(out) });
-      if (out.kind === "captcha") return { method: { kind: "none" }, trail, captcha: out.url };
+      if (out.kind === "captcha") captcha ??= out.url;
       if (out.kind === "needs_visible") return { method: { kind: "none" }, trail, needsVisible: out.url };
       continue;
     }
@@ -445,16 +500,19 @@ async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPag
     trail.push(step);
     onLinkedIn.add(out.html);
     // One job's posting is no list and no door: only its links on to the careers page are followed. A posting on a job
-    // board with a reader is that board's, which is the company's list.
+    // board with a reader is that board's, which is the company's list. A news page or a fraud notice is only a way on,
+    // whatever it holds.
     const posting = postingPage(out.html, finalUrl);
+    const aside = !posting && offTopic(finalUrl);
     if (posting) step.posting = true;
+    else if (aside) step.offTopic = true;
     else seenPages.push({ finalUrl, html: out.html });
 
-    const here = matchUrl(finalUrl) ?? matchPage(out.html, finalUrl);
+    const here = aside ? null : (matchUrl(finalUrl) ?? matchPage(out.html, finalUrl));
     if (here && (!posting || here.kind === "reader") && !(emptyReader && sameMethod(here, emptyReader)) && (await settle(here, step))) return { method: here, trail };
     // One posting link makes a list only on a page whose URL says it is one:
     // elsewhere a lone match is usually an Apply button or a language switch.
-    if (!posting && links >= (LIST_URL.test(new URL(finalUrl).pathname) ? 1 : 2)) {
+    if (!posting && !aside && links >= (LIST_URL.test(new URL(finalUrl).pathname) ? 1 : 2)) {
       // A company page that lists its jobs as links to one ATS board is read through that board's reader, which knows
       // each job's title and place apart; the page's link text runs them together.
       const board = boardOfLinks(jobLinks(out.html, finalUrl));
@@ -468,8 +526,8 @@ async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPag
     // A page with no job on it that says it has none is the careers list, empty right now: it is kept as the list, so
     // every look reads this one page (and finds the jobs when they come) instead of crawling the site again. The home
     // page of a company says it only by chance, so there it counts only when the address or the host is a careers one.
-    const said = links === 0 && !here && !posting ? emptyStatement(out.html) : null;
-    if (said && (depth > 0 || careersLike(finalUrl) || candidates(out.html, finalUrl, sites).length === 0)) {
+    const said = links === 0 && !here && !posting && !aside ? emptyStatement(out.html) : null;
+    if (said && (depth > 0 || careersLike(finalUrl) || candidates(out.html, finalUrl, sites, country).length === 0)) {
       step.empty = true;
       step.note = [step.note, `the page says: ${said}`].filter(Boolean).join("; ");
       return { method: { kind: "list", url: finalUrl, vendor: null }, trail };
@@ -477,12 +535,13 @@ async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPag
     if (depth >= maxDepth) continue;
 
     const next = posting
-      ? candidates(withoutApply(out.html), finalUrl, sites).filter((c) => !underPosting(c.url, finalUrl))
-      : candidates(out.html, finalUrl, sites);
-    // A link to an ATS ends the search: a reader first, then one without.
+      ? candidates(withoutApply(out.html), finalUrl, sites, country).filter((c) => !underPosting(c.url, finalUrl))
+      : candidates(out.html, finalUrl, sites, country);
+    // A link to an ATS ends the search: a reader first, then one without; of each, the best link first, so a programme's
+    // board comes after the main one.
     const matched = next.flatMap((c) => (seen.has(c.url) ? [] : [{ c, m: matchUrl(c.url) }]))
       .filter((x): x is { c: Candidate; m: SourceMethod } => x.m !== null)
-      .sort((a, b) => Number(b.m.kind === "reader") - Number(a.m.kind === "reader"));
+      .sort((a, b) => Number(b.m.kind === "reader") - Number(a.m.kind === "reader") || b.c.score - a.c.score);
     for (const { c, m } of matched) {
       seen.add(c.url);
       if (emptyReader && sameMethod(m, emptyReader)) continue;
@@ -497,6 +556,7 @@ async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPag
     }
     for (const c of next) enqueue({ url: c.url, depth: depth + 1, score: c.score });
   }
+  if (!emptyReader && captcha) return { method: { kind: "none" }, trail, captcha };
   return { method: emptyReader ?? { kind: "none" }, trail };
 }
 
@@ -567,7 +627,10 @@ export function nextStep(company: string, d: Discovery): string {
   }
   const tried = d.trail.filter((s) => s.result !== "search" && s.result !== "aggregator").length;
   const only = d.linkedin ? `; its site links only to LinkedIn (${d.linkedin}), so it can be followed there` : "";
-  return `${NO_LIST_ERROR}${company} after ${tried} page${tried === 1 ? "" : "s"}${seen}${only}; run /add-ats for ${company}`;
+  // A page whose site's certificate is not valid was not read: a person's browser warns about it too.
+  const cert = d.trail.find((s) => s.result === "error" && s.note?.startsWith(CERT_ERROR));
+  const unsafe = cert ? `; ${new URL(cert.url).hostname} has a security certificate that is not valid, so its pages were not read` : "";
+  return `${NO_LIST_ERROR}${company} after ${tried} page${tried === 1 ? "" : "s"}${seen}${only}${unsafe}; run /add-ats for ${company}`;
 }
 
 // The web search's result addresses, paced and parsed as the careers finder's (careers_web.ts). A refusal gives none.

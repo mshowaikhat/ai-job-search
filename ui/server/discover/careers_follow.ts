@@ -9,6 +9,7 @@ import { Stop, type BatchRunner } from "../scoring/score.ts";
 import { CAREERS_SCHEMA, findCareersPage, judgePage, session, type Ask, type Finding, type Found, type Session } from "./careers.ts";
 import type { Web } from "./careers_check.ts";
 import type { AskWith, SourceWeb } from "./describe.ts";
+import { EDITION } from "./country.ts";
 import { interestPage, viaDoors, type DiscoverStart, type Discovery } from "./discover.ts";
 
 // The finder's tools: the web it searches and fetches, and the AI program it asks. Fakes in tests, which must never
@@ -20,7 +21,7 @@ export type DescribeDeps = { web: () => SourceWeb; runner: CareersDeps["runner"]
 export const liveDescribe = (web: () => SourceWeb): DescribeDeps => ({ web, runner: (c) => batchRunnerFor(c.runtime), installed: isInstalled });
 
 // The country the edition's users live in: a namesake elsewhere does not tie (careers_check.ts namesakeFilter).
-export const COUNTRY = "Saudi Arabia";
+export const COUNTRY = EDITION.name;
 
 // The effort a finder step runs at: choosing a page needs no long thinking. OpenCode's variants are named per model, so
 // there the user's own choice stands.

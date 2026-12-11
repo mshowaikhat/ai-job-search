@@ -14,6 +14,17 @@ export const NO_LIST_ERROR = "no job list found for ";
 export const SLOW_ERROR = "took too long: ";
 export const slowError = (ms: number) => `${SLOW_ERROR}no answer within ${Math.round(ms / 1000)}s, so the check went on without it`;
 export const WRONG_SITE_ERROR = "no careers page for ";
+// A page whose site's TLS certificate is expired, self-signed or for another name: not a page that is down, and not one
+// the app should read past. The ladder writes it (ladder.ts runRung) with what the connection said.
+export const CERT_ERROR = "the site's security certificate is not valid: ";
+// Node and Bun name the failure in `code` (CERT_HAS_EXPIRED, ERR_TLS_CERT_ALTNAME_INVALID), Chrome in its net error
+// (net::ERR_CERT_DATE_INVALID), Windows in its own (SEC_E_CERT_EXPIRED).
+const CERT_FAILURE = /CERT_|certificate|SEC_E_UNTRUSTED_ROOT|SSL_ERROR_BAD_CERT/i;
+export function certError(error: unknown): string | null {
+  const message = error instanceof Error ? error.message : String(error);
+  const code = (error as { code?: unknown } | null)?.code;
+  return CERT_FAILURE.test(`${typeof code === "string" ? code : ""} ${message}`) ? `${CERT_ERROR}${message}` : null;
+}
 
 // `no_list`: discovery found no job list. `wrong_site`: the link led to a site that does not look like the company.
 // `captcha`, `robots`, `refused`: the page turned the app away. `needs_visible`: the page checks for a real browser in
