@@ -85,6 +85,12 @@ export type Verdicts = { location: Verdict; language: Verdict; languageNote: str
 export type YearsAsked = number | "not_stated";
 
 export const BATCH_SIZE = 8;
+// How many batches are with the AI at once. The AI plan's rate limit bounds it: batches side by side spend no more of the
+// plan in total, but they spend it faster, and a plan spent faster reaches its rate limit sooner, which stops the run.
+// Two halve the wait at twice one call's rate. A third saves only a further sixth of the first wait, for half again the
+// rate and a third AI program running on the computer. A constant, not a setting: the app cannot see a plan's rate, so
+// no person could choose it well.
+export const PARALLEL_BATCHES = 2;
 // A job is tried this many times before it has failed for good.
 export const MAX_TRIES = 2;
 // Posting text past this many characters is cut before it is sent.
@@ -392,10 +398,12 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
   };
   if (opts.ids) ask(opts.ids);
 
+  // Jobs in a batch that is with the AI: the DB still queues them until their results are saved, so no other batch takes them.
+  const inFlight = new Set<string>();
   const nextBatch = (): Job[] => {
     ask(opts.asked?.() ?? []);
     const failed = new Set(scoreAttempts(store).filter((a) => a.failed).map((a) => a.jobId));
-    const askedJobs = asked.filter((id) => !done.has(id) && canScore(store, id) && !failed.has(id)).map((id) => getJob(store, id)!);
+    const askedJobs = asked.filter((id) => !done.has(id) && !inFlight.has(id) && canScore(store, id) && !failed.has(id)).map((id) => getJob(store, id)!);
     for (const job of askedJobs.filter((j) => !hasText(j))) {
       asked.splice(asked.indexOf(job.id), 1);
       tally.waitingText.push(job.id);
@@ -403,7 +411,7 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
     }
     // Jobs asked for by id are outside the run's limit.
     const mine = askedJobs.filter(hasText);
-    const queue = opts.ids ? [] : scoringQueue(store).filter((j) => !asked.includes(j.id)).slice(0, Math.max(0, budget));
+    const queue = opts.ids ? [] : scoringQueue(store).filter((j) => !asked.includes(j.id) && !inFlight.has(j.id)).slice(0, Math.max(0, budget));
     return [...mine, ...queue].slice(0, size);
   };
   const end = <R extends ScoreReport>(report: R): R => ({ ...report, remaining: scoringQueue(store).length });
@@ -415,11 +423,12 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
     } else emit(id, "queued");
   };
 
-  // A stop the user asked for is read between batches: null is a run that ends there.
-  let batch: Job[] | null;
-  while ((batch = opts.stopped?.() ? null : nextBatch()) && batch.length) {
-    tally.batches++;
-    budget -= batch.filter((j) => !asked.includes(j.id)).length;
+  // The first stop ends the run: no batch starts after it, and a batch already with the AI is saved as usual.
+  type Halt = { problem: ScoringProblem; error: string };
+  const ended: { halted: Halt | null; cancelled: boolean } = { halted: null, cancelled: false };
+
+  // Sends one batch and saves what comes back. Returns the stop it ran into, if any.
+  async function send(batch: Job[]): Promise<Halt | null> {
     for (const job of batch) emit(job.id, "scoring");
     const workDir = mkdtempSync(join(tmpdir(), "ksa-score-"));
     const sent: { job: Job; key: string; guard: string; text: string }[] = [];
@@ -432,11 +441,11 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
       });
     } catch (err) {
       for (const { id } of batch) emit(id, "queued");
-      return end({ outcome: "stopped", problem: "failed", error: message(err), ...tally });
+      return { problem: "failed", error: message(err) };
     } finally {
       rmSync(workDir, { recursive: true, force: true });
     }
-    if (sent.length === 0) continue;
+    if (sent.length === 0) return null;
 
     const input = batchInput(opts.lang, opts.student ?? null, sent);
     const runId = startScoreRun(store, { runtime, model, effort, lang: opts.lang, jobs: sent.length });
@@ -473,6 +482,7 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
       tally.scored += shared.length;
       finishScoreRun(store, runId, { outcome: "ok", scored: shared.length, durationMs: elapsed(started), usage });
       if (opts.shared && shared.length) tally.notShared = opts.shared.write(shared) ?? tally.notShared;
+      return null;
     } catch (err) {
       const stop = err instanceof Stop ? err : new Stop("failed", message(err));
       finishScoreRun(store, runId, { outcome: "error", error: `${stop.problem}: ${stop.message}`, durationMs: elapsed(started), usage });
@@ -480,10 +490,35 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
         if (stop.aboutJobs) fail(job.id, stop.problem as FailReason, stop.message.slice(0, 200));
         else emit(job.id, "queued");
       }
-      return end({ outcome: "stopped", problem: stop.problem, error: stop.message, ...tally });
+      return { problem: stop.problem, error: stop.message };
     }
   }
-  if (batch === null) return end({ outcome: "cancelled", ...tally });
+
+  // One lane: takes the next batch, in the queue's order, until the queue is empty, the run stopped, or the user asked
+  // it to stop (read between batches). A batch is taken and counted with no wait in between, so two lanes never take
+  // the same job.
+  async function lane() {
+    while (!ended.halted) {
+      if (opts.stopped?.()) {
+        ended.cancelled = true;
+        return;
+      }
+      const batch = nextBatch();
+      if (batch.length === 0) return;
+      tally.batches++;
+      budget -= batch.filter((j) => !asked.includes(j.id)).length;
+      for (const job of batch) inFlight.add(job.id);
+      try {
+        ended.halted = (await send(batch)) ?? ended.halted;
+      } finally {
+        for (const job of batch) inFlight.delete(job.id);
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: PARALLEL_BATCHES }, lane));
+
+  if (ended.halted) return end({ outcome: "stopped", ...ended.halted, ...tally });
+  if (ended.cancelled) return end({ outcome: "cancelled", ...tally });
   if (tally.batches === 0) return end({ outcome: "nothing", ...tally, waitingText: opts.ids ? tally.waitingText : waitingForText(store) });
   return end({ outcome: "done", ...tally });
 }
