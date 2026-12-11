@@ -1,7 +1,7 @@
 // SAP SuccessFactors Recruiting Marketing (RMK) career sites, read as plain HTML. No
 // authentication; see url-reference.md.
-import { ATTRS, MAX_PAGES, clean, closeTag, decodeHtmlEntities, htmlFetch, htmlPage, htmlToText, morePages, saysRemote, text, visibleHtml } from "../helpers.js"
-import { postingId, type Posting, type Reader } from "../posting.js"
+import { ATTRS, MAX_PAGES, clean, closeTag, countryOf, decodeHtmlEntities, htmlFetch, htmlPage, htmlToText, morePages, saysRemote, text, visibleHtml, withCountryName } from "../helpers.js"
+import { postingId, type InPlaces, type Posting, type Reader } from "../posting.js"
 
 // A board is `<rmk host>/<company id>`: the host is the company's own career-site domain and
 // the company id is the SuccessFactors tenant the site serves, which job ids belong to.
@@ -56,15 +56,6 @@ function plain(html: string | null): string | null {
   return html === null ? null : text(clean(html))
 }
 
-const COUNTRY = new Intl.DisplayNames(["en"], { type: "region" })
-
-/** RMK prints the country as its ISO code (`SA`, `Riyadh, SA`); codes become names, repeats are dropped. */
-function place(raw: string | null): string | null {
-  const parts = (raw ?? "").split(",").map((p) => p.trim()).filter(Boolean)
-  const named = parts.map((p) => (/^[A-Z]{2}$/.test(p) ? COUNTRY.of(p) ?? p : p))
-  return [...new Set(named)].join(", ") || null
-}
-
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 
 /** YYYY-MM-DD from an English month abbreviation, a day and a year; null for an unknown month. */
@@ -108,7 +99,7 @@ function parseRow(row: string, board: string): Posting | null {
   const jobId = href ? JOB_HREF.exec(href)?.[1] : undefined
   const title = link ? plain(link[2]) : null
   if (!jobId || !title) return null
-  const location = place(plain(element(row, hasExactClass("jobLocation"))))
+  const location = withCountryName(plain(element(row, hasExactClass("jobLocation"))))
   return {
     id: postingId("successfactors", board, jobId),
     title,
@@ -159,7 +150,7 @@ export function parseSuccessFactorsJob(html: string, board: string, jobId: strin
   const canonical = tagAttrs(page, "link").find((m) => attr(m, "rel") === "canonical")
   const href = canonical ? attr(canonical, "href") : null
   const url = href && URL.canParse(href) && new URL(href).hostname === host ? href : `https://${host}/job/-/${jobId}/`
-  const location = place(meta("streetAddress"))
+  const location = withCountryName(meta("streetAddress"))
   const body = element(shell, hasItemprop("description"))
   return {
     id: postingId("successfactors", board, jobId),
@@ -177,39 +168,62 @@ export function parseSuccessFactorsJob(html: string, board: string, jobId: strin
   }
 }
 
+const searchUrl = (host: string, where: string, startrow: number) =>
+  `https://${host}/search/?q=&locationsearch=${encodeURIComponent(where)}&locale=en_US&startrow=${startrow}`
+
+/** One search page, checked: a board is empty only when its page says so. */
+function readPage(html: string, board: string, startrow: number) {
+  const page = parseSuccessFactorsPage(html, board)
+  // A Career Site Builder page loads its rows by script from an address robots.txt disallows, and a page with no rows
+  // that says nothing is that, not an empty board.
+  if (startrow === 0 && page.size === 0 && !statesNoPositions(html)) {
+    throw new Error(`${splitBoard(board).host} search page is unreadable: it shows no rows and does not say it has none (its rows may load by script)`)
+  }
+  return page
+}
+
+/** The postings of one location search (`where` empty: the whole board), from its first page on. */
+async function readFrom(board: string, where: string, firstHtml: string): Promise<Posting[]> {
+  const { host } = splitBoard(board)
+  const postings: Posting[] = []
+  const seen = new Set<string>()
+  let html: string | null = firstHtml
+  let startrow = 0
+  for (let n = 0; n < MAX_PAGES; n++) {
+    const page = readPage(html, board, startrow)
+    const fresh = page.postings.filter((p) => !seen.has(p.id))
+    for (const p of fresh) seen.add(p.id)
+    postings.push(...fresh)
+    startrow += page.size
+    if (!morePages(page, startrow, fresh.length)) break
+    html = await htmlFetch(searchUrl(host, where, startrow))
+    if (html === null) {
+      // Past the last page a site that never stated its total may answer with a redirect: that is its end.
+      if (page.total === 0) break
+      throw new Error(`${host} search page at startrow ${startrow} returned 404 or a redirect`)
+    }
+  }
+  return postings
+}
+
 export const successfactors: Reader = {
   vendor: "successfactors",
   boardPattern: BOARD,
   detect,
-  async list(board) {
+  // With the user's places, a board bigger than its first page is asked for their country through the site's own
+  // location search (`locationsearch`). That search matches text and may answer jobs elsewhere, so the list is
+  // `country`, judged by place in the app; the first page, read whole, gives the board's total.
+  list: (async (board: string, places?: readonly string[]): Promise<Posting[] | InPlaces | null> => {
     const { host } = splitBoard(board)
-    const postings: Posting[] = []
-    const seen = new Set<string>()
-    let startrow = 0
-    let totalKnown = false
-    for (let n = 0; n < MAX_PAGES; n++) {
-      const html = await htmlFetch(`https://${host}/search/?q=&locationsearch=&locale=en_US&startrow=${startrow}`)
-      if (html === null) {
-        if (startrow === 0) return null
-        // Past the last page a site that never stated its total may answer with a redirect: that is its end.
-        if (!totalKnown) break
-        throw new Error(`${host} search page at startrow ${startrow} returned 404 or a redirect`)
-      }
-      const page = parseSuccessFactorsPage(html, board)
-      // A board is empty only when its page says so. A Career Site Builder page loads its rows by script from an
-      // address robots.txt disallows, and a page with no rows that says nothing is that, not an empty board.
-      if (startrow === 0 && page.size === 0 && !statesNoPositions(html)) {
-        throw new Error(`${host} search page is unreadable: it shows no rows and does not say it has none (its rows may load by script)`)
-      }
-      totalKnown = page.total > 0
-      const fresh = page.postings.filter((p) => !seen.has(p.id))
-      for (const p of fresh) seen.add(p.id)
-      postings.push(...fresh)
-      startrow += page.size
-      if (!morePages(page, startrow, fresh.length)) break
-    }
-    return postings
-  },
+    const first = await htmlFetch(searchUrl(host, "", 0))
+    if (first === null) return null
+    const country = places?.length ? countryOf(places) : null
+    const whole = readPage(first, board, 0)
+    if (country === null || !morePages(whole, whole.size, whole.postings.length)) return readFrom(board, "", first)
+    const filtered = await htmlFetch(searchUrl(host, country, 0))
+    if (filtered === null) throw new Error(`${host} search for ${country} returned 404 or a redirect`)
+    return { inPlaces: await readFrom(board, country, filtered), asked: "country", total: whole.total || null }
+  }) as Reader["list"],
   async detail(board, jobId) {
     const { host } = splitBoard(board)
     // RMK ignores the title slug in a job URL but needs one there; `-` stands in for it.

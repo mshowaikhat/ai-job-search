@@ -402,10 +402,11 @@ export const workday: Reader = {
     if (places?.length) {
       const page = parseWorkdayPage(first, board, now)
       const { any, matched } = placeValues(page.facets, places)
-      if (any && matched.length === 0) return { inPlaces: [] }
+      const total = page.total || null
+      if (any && matched.length === 0) return { inPlaces: [], asked: "places", total }
       if (any && 1 + matched.length <= Math.ceil(page.total / PAGE_SIZE)) {
         const inPlaces = await readInPlaces(b, board, matched, places, pace, now)
-        if (inPlaces) return { inPlaces }
+        if (inPlaces) return { inPlaces, asked: "places", total }
       }
       return readFrom(b, board, b.facets, first, pace, now)
     }

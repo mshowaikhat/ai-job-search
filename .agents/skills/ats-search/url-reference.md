@@ -206,7 +206,7 @@ Response: `{ "jobs": [...] }`.
 ## SAP SuccessFactors (`readers/successfactors.ts`)
 
 ```
-GET https://<rmk host>/search/?q=&locationsearch=&locale=en_US&startrow=<n>
+GET https://<rmk host>/search/?q=&locationsearch=<country, or empty>&locale=en_US&startrow=<n>
 GET https://<rmk host>/job/-/<job_id>/
 ```
 
@@ -225,6 +225,9 @@ GET https://<rmk host>/job/-/<job_id>/
 - Paging: the reader steps `startrow` by the number of rows each page held and stops at
   the total in the `Results 1 – 10 of N` label or an empty page. `locale=en_US` pins the
   date format and the postings: stc's `ar_SA` search page lists none of its English postings.
+- With `--place`, a board bigger than its first page is searched again with `locationsearch=<country>`, the country
+  among the places by its English name. The site matches it as text, so the answer may hold jobs elsewhere: the
+  company's report says `places: "country"`, and the first page's `Results ... of N` is its `board_total`.
 - Every RMK page carries the tenant in its `j2w.init({ "ssoCompanyId" : '<id>' })`
   settings. The reader checks it against the board's company on every read, so a wrong
   company id or a site that is not RMK is a `fetch_error` naming the right id, not an
@@ -254,7 +257,7 @@ dropped from the page.
 |-------|---------|
 | `a.jobTitle-link` `href` (`/job/<slug>/<id>/`, or `/<brand>/job/<slug>/<id>/` on a multi-brand site) | `job_id` (the last path part, digits only) and `url` |
 | `a.jobTitle-link` text | `title` |
-| `span.jobLocation` | `location`; a bare ISO country code (`SA`) becomes its English name (`Saudi Arabia`), repeated parts dropped; `remote` when it says remote |
+| `span.jobLocation` | `location`; an ISO country code in the last comma part, in either case (`Riyadh, SA`, `Manama, bh`), becomes its English name; a code before it is a state (`Adelaide, SA, AU` is South Australia); repeated parts dropped; `remote` when it says remote |
 | `span.jobDate` (`Nov 28, 2026`) | `date` |
 
 Posting page: the `schema.org/JobPosting` block.
@@ -274,7 +277,7 @@ unless the followed entry has a `name`, and `employment_type` is always `null`.
 ## Oracle Recruiting Cloud (`readers/oracle.ts`)
 
 ```
-GET https://<host>/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;siteNumber=<site>,limit=200,offset=<n>,sortBy=POSTING_DATES_DESC
+GET https://<host>/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;siteNumber=<site>,limit=200,offset=<n>,sortBy=POSTING_DATES_DESC[,location=<country>]
 GET https://<host>/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?onlyData=true&expand=secondaryLocations&finder=ById;Id="<job_id>",siteNumber=<site>
 ```
 
@@ -298,6 +301,10 @@ GET https://<host>/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails
   not read. The reader steps `offset` by the number of requisitions each page held and
   stops at the total or an empty page. Mobily had 2 postings (one request); Oracle had
   2,879 (15 requests, about a minute).
+- With `--place`, a board bigger than its first page is searched again with the finder's `location=<country>`, the
+  country among the places by its English name, as the site's own search box sends it. One global site answered 105
+  jobs for its country instead of 3,923, but another let 7 jobs in the UK and the US through: the company's report
+  says `places: "country"`, and the first page's `TotalJobsCount` is its `board_total`.
 - **The site number is not checked by the server**: an unknown one (`CX_9999`, or a site
   code such as `opportunities`) answers 200 with the tenant's default postings. `detect`
   accepts only `CX_<digits>`, so a site code in the URL reads as `no_reader` instead of
@@ -322,7 +329,7 @@ The details response is `{ "items": [ <one requisition> ] }`.
 |-------|---------|
 | `Id` | `job_id` (digits) |
 | `Title` | `title` |
-| `PrimaryLocation`, `secondaryLocations[].Name` | `location`, joined with `; `, repeats dropped |
+| `PrimaryLocation`, `secondaryLocations[].Name` | `location`, joined with `; `, repeats dropped; with `--place`, only the ones that name a place (all when none does) |
 | `PostedDate` (list), `ExternalPostedStartDate` (details) | `date` |
 | `WorkplaceTypeCode` | `remote` when `ORA_REMOTE`; every live posting had `null` (Oracle's facet shows only `ORA_ON_SITE`), so `ORA_REMOTE` is inferred from that code's pattern and was not seen live; a location that says remote also sets it |
 | `JobSchedule` (details) | `employment_type` (`Full time` → `full_time`, `Part time` → `part_time`); `null` on list pages |
@@ -549,9 +556,44 @@ Careers URLs `detect` accepts: `ats.rippling.com/[<lang>/]<board>[/jobs[/<uuid>]
 | `companyName` (job) | `company` |
 | `description.company` + `description.role` (job) | `description`, in that order |
 
+## Eightfold (`readers/eightfold.ts`)
+
+```
+GET https://<careers host>/api/pcsx/search?domain=<tenant domain>&query=[&location=<country>]&start=<n>&sort_by=timestamp
+GET https://<careers host>/api/pcsx/position_details?position_id=<job_id>&domain=<tenant domain>
+```
+
+- The public JSON an Eightfold "PCS" career site's own page calls; no sign-in. The search pages 10 positions at a
+  time, `data.count` is the total and `data.positions[]` the page. The older `/api/apply/v2/jobs` answered 403 ("Not
+  authorized for PCSX") on the site checked.
+- **`robots.txt`** on the site checked (2026-12-10) is `Disallow: /` with `Allow: /careers` and `Allow: /api/pcsx`,
+  so both endpoints are allowed.
+- With `--place`, a board bigger than its first page is searched again with `location=<country>`, the country among
+  the places by its English name (one site: 90 roles instead of 1,126). A role open in many countries comes back when
+  one of its offices is there: the company's report says `places: "country"`, and the first page's `data.count` is
+  its `board_total`.
+
+Careers URLs `detect` accepts: `https://<host>/careers[/...]?domain=<tenant domain>` with no port. A plain `/careers`
+page says nothing of its vendor, so the `domain` parameter is required; a careers link without it is not detected
+(the domain is in the page's own API calls; discovery does not read it yet). The board is `<host>/<tenant domain>`.
+
+| Field | Used as |
+|-------|---------|
+| `id` | `job_id` (digits) |
+| `name` | `title` |
+| `locations[]` (or `location`) | `location`, joined with `; `; a leading country code (`SA - Dammam - Plant 2`, `IN Kolkata`) gets the country's name added; with `--place`, only the offices that name a place (all when none does) |
+| `postedTs`, else `creationTs` (Unix seconds) | `date` |
+| `workLocationOption` | `remote` when `remote`; a location that says remote also sets it |
+| `jobDescription` (`position_details`) | `description`, cleaned HTML |
+
+`url` is `https://<host>/careers/job/<id>`. The search carries no company name or employment type: `company` is `null`
+unless the followed entry has a `name`, and `employment_type` is always `null`.
+
 ## Notes
 
 - Greenhouse, Workable, Pinpoint, Lever, Ashby, Breezy, Recruitee and Rippling return the whole board in one
-  request; SmartRecruiters, SuccessFactors, Oracle, Workday and Teamtailor page it. No server-side search, location or date parameter is in
-  use. All filtering is client-side.
+  request; SmartRecruiters, SuccessFactors, Oracle, Workday, Eightfold and Teamtailor page it. Without `--place` no
+  server-side search, location or date parameter is in use and all filtering is client-side. With `--place`, Workday
+  asks its place facets, and Oracle, SuccessFactors and Eightfold ask their location search for the places' country;
+  the app still judges each posting by its place.
 - 429 and 5xx are retried with exponential backoff and jitter, up to 6 times.

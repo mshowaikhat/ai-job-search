@@ -137,7 +137,7 @@ describe("Workday asked for the user's places", () => {
 
   test("a board whose place facets name none of the places has none of their jobs: one request, nothing listed", async () => {
     const asked = serve()
-    expect(inPlaces(await workday.list(BOARD, ["Osaka", "Japan"]))).toEqual([])
+    expect(await workday.list(BOARD, ["Osaka", "Japan"])).toEqual({ inPlaces: [], asked: "places", total: WHOLE })
     expect(asked).toHaveLength(1)
   })
 
@@ -161,7 +161,7 @@ describe("search --place", () => {
       process.stdout.write = write
     }
     const { meta, results } = JSON.parse(out.join(""))
-    expect(meta.companies).toEqual([expect.objectContaining({ status: "ok", count: 4, places: "asked" })])
+    expect(meta.companies).toEqual([expect.objectContaining({ status: "ok", count: 4, places: "asked", board_total: WHOLE })])
     expect(results.map((r: { location: string }) => r.location)).toContain("Bavaria")
   })
 })

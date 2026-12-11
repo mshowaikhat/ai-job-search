@@ -1,0 +1,87 @@
+{
+  "status": 200,
+  "error": {
+    "message": "",
+    "body": ""
+  },
+  "data": {
+    "positions": [
+      {
+        "id": 1133916843557,
+        "displayJobId": "LIM00PE",
+        "name": "Graduate Procurement (Supply Chain, Compras, Administración de Contratos) | Programa de Graduados",
+        "locations": [
+          "Lima, Lima Province, Peru"
+        ],
+        "standardizedLocations": [
+          "Lima, Callao Region, PE"
+        ],
+        "postedTs": 1796905848,
+        "solrScore": null,
+        "stars": 0,
+        "department": "Supply Chain Management",
+        "creationTs": 1794414693,
+        "isHot": 0,
+        "workLocationOption": "onsite",
+        "locationFlexibility": null,
+        "atsJobId": "LIM00PE",
+        "positionUrl": "/careers/job/1133916843557"
+      },
+      {
+        "id": 1133915791880,
+        "displayJobId": "BOG01JD",
+        "name": "Digital Solutions Consultant II (Legal)",
+        "locations": [
+          "Bogotá, Capital District, Colombia"
+        ],
+        "standardizedLocations": [
+          "Bogotá, Bogota, CO"
+        ],
+        "postedTs": 1796904470,
+        "solrScore": null,
+        "stars": 0,
+        "department": "Digital Solutions",
+        "creationTs": 1788951990,
+        "isHot": 0,
+        "workLocationOption": "onsite",
+        "locationFlexibility": null,
+        "atsJobId": "BOG01JD",
+        "positionUrl": "/careers/job/1133915791880"
+      },
+      {
+        "id": 1133917376272,
+        "displayJobId": "VAD01FY",
+        "name": "Project Engineer",
+        "locations": [
+          "Vadodara, Gujarat, India",
+          "IN Navi Mumbai - Gigaplex Estate",
+          "IN Kolkata",
+          "SA - WAS Site - Maaden Phosphate"
+        ],
+        "standardizedLocations": [
+          "Vadodara, GJ, IN",
+          "Navi Mumbai, MH, IN",
+          "Kolkata, WB, IN"
+        ],
+        "postedTs": 1796897271,
+        "solrScore": null,
+        "stars": 0,
+        "department": "Project Engineering",
+        "creationTs": 1796821214,
+        "isHot": 0,
+        "workLocationOption": "onsite",
+        "locationFlexibility": null,
+        "atsJobId": "VAD01FY",
+        "positionUrl": "/careers/job/1133917376272"
+      }
+    ],
+    "count": 3,
+    "sortBy": "timestamp",
+    "appliedFilters": {},
+    "resultsMetaData": {
+      "usedFuzzSearch": false,
+      "mocTitle": null
+    }
+  },
+  "metadata": null
+}

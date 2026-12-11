@@ -160,3 +160,23 @@ is expected to.
 | `workday-acme-page1.json` | tenant `acme`, no filter | 3 jobs (Dubai, Riyadh, Cairo) and a facet tree with no country facet |
 | `workday-acme-uae-page1.json` | tenant `acme`, a UAE country id | 1 job (Dubai) |
 | `workday-globex-page1.json` | tenant `globex`, no filter | 2 jobs (Tokyo, Singapore) and a country facet with no Saudi Arabia value |
+
+## Eightfold (Worley)
+
+Captured on 2026-12-10 with `curl` and this CLI's User-Agent, trimmed and re-serialised as indented JSON. Each
+position's `locations` list was cut to its first entries plus one Saudi entry where it had one, and
+`standardizedLocations` to three; the search pages' `filterDef`, `debug` and `savedSearchMetadata` were dropped and
+`count` set to the positions kept. The job's description was cut to its first 1,500 characters. No email addresses
+or phone numbers (scanned).
+
+| File | Request | Kept |
+|------|---------|------|
+| `eightfold-worley-search-all.json` | `GET https://jobs.worley.com/api/pcsx/search?domain=worley.com&query=&start=0&sort_by=timestamp` | 3 of 1,126: Lima (Peru), Bogotá (Colombia), and a role whose places include a Saudi site |
+| `eightfold-worley-search.json` | `GET https://jobs.worley.com/api/pcsx/search?domain=worley.com&query=&location=Saudi%20Arabia&start=0&sort_by=timestamp` | 2 of 90, both listing Saudi sites |
+| `eightfold-worley-job.json` | `GET https://jobs.worley.com/api/pcsx/position_details?position_id=1133917376272&domain=worley.com` | the position's own fields only (`positionExtraDetails` and per-user fields dropped) |
+
+SHA-256 of the untrimmed Eightfold captures:
+
+- `eightfold-worley-search-all.json`: `a4a553ae5836782c2b2bd6a97e6c6bbf606ed41c85e8fc045c1a60ce005e9531`
+- `eightfold-worley-search.json`: `31260dea6cf3db0ae93a4061b66ba1571d354bb00d5e26f2c397fa1ce4fd9efb`
+- `eightfold-worley-job.json`: `cc567094c9cbfa90743f921ed031deb15533c6b198d3d76850525beddd493fab`
