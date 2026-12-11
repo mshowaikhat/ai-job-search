@@ -101,6 +101,12 @@ export function setLinkedInRead(name: string, read: boolean): Promise<Followed> 
   return post<Followed>(`/companies/${encodeURIComponent(name)}/linkedin`, { read });
 }
 
+// Reads one company on LinkedIn only from the next check on: its careers link goes. `before` puts it back as it was,
+// through unfollowCompany(name, { undo: true }) then refollowCompany(before).
+export function setLinkedInOnly(name: string): Promise<{ company: Followed; before: Unfollowed }> {
+  return post<{ company: Followed; before: Unfollowed }>(`/companies/${encodeURIComponent(name)}/linkedin-only`, {});
+}
+
 export function refollowCompany({ entry, at }: Unfollowed): Promise<Followed> {
   return post<Followed>("/companies/restore", { entry, at });
 }

@@ -640,6 +640,31 @@ test("a company can be told not to be read on LinkedIn and told to be read there
   expect((await post("Nobody", { read: false })).status).toBe(404);
 });
 
+test("a company can be read on LinkedIn only, which drops its careers link, and Undo puts it back as it was", async () => {
+  const works = { ...careers("Works", "a.example"), aliases: ["Works Arabia"], linkedin: false, robots_override: { on_since: "2026-11-30T09:00:00Z" } };
+  const list = [works, careers("Paged", "b.example")];
+  const { ws, json, post } = setup({ followed: list });
+  const only = (name: string) => post<{ company: Followed; before: Unfollowed }>(`/companies/${encodeURIComponent(name)}/linkedin-only`, {});
+  // Without LinkedIn on for followed companies it is refused, as a follow on LinkedIn alone is, and nothing changes.
+  expect((await only("Works")).status).toBe(409);
+  addPrefs(ws, { linkedin: { enabled: true } });
+  const before = (await json<Followed[]>("/companies")).body;
+
+  const done = await only("Works");
+  expect(done.status).toBe(200);
+  expect(done.body.company).toMatchObject({ name: "Works", careersUrl: null, source: { careers: false, linkedin: true } });
+  expect(done.body.before).toEqual({ name: "Works", entry: works, at: 0 });
+  expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toEqual([{ name: "Works", aliases: ["Works Arabia"], linkedin_only: true }, list[1]]);
+  expect((await only("Works")).status).toBe(400);
+  expect((await only("Nobody")).status).toBe(404);
+
+  // Undo, as the page does it: the company comes off the list without being remembered as unfollowed, then back as it was.
+  expect((await json<Unfollowed>("/companies/Works?undo=1", { method: "DELETE" })).status).toBe(200);
+  expect((await post<Followed>("/companies/restore", done.body.before)).status).toBe(200);
+  expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toEqual(list);
+  expect((await json<Followed[]>("/companies")).body).toEqual(before);
+});
+
 test("fixing a company's link keeps its name, reads it from the new link, and leaves every other entry as written", async () => {
   const other = { careers_url: "https://other.example/jobs", aliases: ["Other"] };
   const { ws, app } = setup({ followed: [other, careers("No Page", "c.example")], found: { "No Page": { kind: "none" } } });

@@ -100,6 +100,7 @@ automatically from your Languages table above - don't duplicate them here. -->
 - `cover_letters/` - LaTeX cover letters (custom cover.cls template)
 - `.claude/skills/` - AI skill definitions for the application workflow
 - `.agents/skills/` - Job portal CLIs: `ats-search` and `linkedin-search` ship here, others are copied in from community-portals
+- `ui/` - the local app. Change what it holds only with its own command, `bun run app <verb>` in `ui/` (follow, unfollow, relink, linkedin-only, linkedin, places, check, import, queue, scores, why, doctor; `--help` on each), never by editing `profile/jobs.db` or its settings files by hand. `.claude/rules/job-search-app.md` lists the verbs and how to bring in the jobs of a site the app's browser cannot open.
 
 ## Workflow for New Job Applications
 1. User provides a job posting (URL or text)

@@ -108,6 +108,7 @@ export const companies = {
   "companies.fix.open": "Open its careers page",
   "companies.fix.openSettings": "Open Settings",
   "companies.fix.allow": "Read anyway",
+  "companies.ask.agent": "You can ask your AI agent to read this site in its own browser and add its jobs here.",
   "companies.robots.ask": "The site asks apps to stay out of this page. Reading it anyway is your choice, and the site may block you for a while.",
   "companies.robots.read.company": "Read although the site asks apps to stay out, as you allowed for this company.",
   "companies.robots.read.settings": "Read although the site asks apps to stay out, as you allowed in Settings.",
@@ -127,6 +128,7 @@ export const companies = {
   "companies.menu.robotsOff": "Stop reading it anyway",
   "companies.menu.linkedinOff": "Don't read on LinkedIn",
   "companies.menu.linkedinOn": "Read on LinkedIn too",
+  "companies.menu.linkedinOnly": "Read on LinkedIn only",
 
   "companies.relink.title": "Careers link for {name}",
   "companies.relink.label": "Link to the page that lists its jobs",
@@ -166,6 +168,7 @@ export const companies = {
   "companies.toast.open": "Open Companies",
   "companies.toast.why": "See why",
   "companies.toast.lookFailed": "Could not start looking. Try again",
+  "companies.toast.linkedinOnly": "Read on LinkedIn only from the next check",
   "companies.toast.robotsOff": "No longer read against the site's request",
   "companies.toast.robotsBusy": "The app is looking for jobs right now. Try again when that is done.",
   "companies.toast.robotsFailed": "Could not change that. Try again",

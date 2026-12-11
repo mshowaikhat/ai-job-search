@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { leaveRow } from "../inbox/motion.ts";
 import {
-  allowRobots, ApiError, COMPANIES_KEY, getCompanies, getSuggestions, markInterest, refollowCompany, renameCompany, setLinkedInRead, skipSuggestion, startRefresh, STATUS_KEY, SUGGESTIONS_KEY, unfollowCompany,
+  allowRobots, ApiError, COMPANIES_KEY, getCompanies, getSuggestions, markInterest, refollowCompany, renameCompany, setLinkedInOnly, setLinkedInRead, skipSuggestion, startRefresh, STATUS_KEY, SUGGESTIONS_KEY, unfollowCompany,
   type CompanySuggestion, type Followed, type Status, type SuggestionsView, type Task,
 } from "../lib/api.ts";
 import { useLang } from "../lib/i18n.tsx";
@@ -150,6 +150,27 @@ export function Companies({ status }: { status: Status | null }) {
     [client, failed],
   );
 
+  // "Read on LinkedIn only": the careers link goes, the row shows LinkedIn as its one source at once, and the toast's Undo
+  // puts the company back as it was, careers link and place in the list included.
+  const linkedinOnly = useCallback(
+    async (company: Followed) => {
+      try {
+        const { company: changed, before } = await setLinkedInOnly(company.name);
+        client.setQueryData<Followed[]>(COMPANIES_KEY, (list) => list?.map((c) => (c.name === company.name ? changed : c)));
+        const undo = () => {
+          unfollowCompany(company.name, { undo: true })
+            .then(() => refollowCompany(before))
+            .then(() => client.invalidateQueries())
+            .catch(failed);
+        };
+        toast({ title: t("companies.toast.linkedinOnly"), what: company.name, icon: "check", actions: [{ label: t("common.undo"), onAction: undo }] });
+      } catch {
+        failed();
+      }
+    },
+    [client, failed, t],
+  );
+
   const follow = useCallback(
     (query: string, name?: string, linkedinOnly?: true) => begin(client, { kind: "follow", query, ...(name ? { name } : {}), ...(linkedinOnly ? { linkedinOnly } : {}) }),
     [client],
@@ -199,7 +220,7 @@ export function Companies({ status }: { status: Status | null }) {
         tasks={tasks}
         suggestions={suggestions}
         dismissed={dismissed}
-        handlers={{ onFollow: follow, onUnfollow: (c) => void unfollow(c), onLook: (c) => void look(c), onRelink: setRelinking, onConfirm: (c) => c.careersUrl && begin(client, { kind: "relink", name: c.name, careersUrl: c.careersUrl }), onFind: (c) => c.careersUrl && begin(client, { kind: "relink", name: c.name, careersUrl: c.careersUrl, find: true }), onRename: setRenaming, onAllowRobots: (c, allow) => void robots(c, allow), onInterest: (c, task, next) => void interest(c, task, next), onLinkedIn: (c, read) => void linkedin(c, read), onRetry: retry, onFollowLinkedIn: (task) => void followOnLinkedIn(task), onPick: followPicks, onDismiss: dismiss }}
+        handlers={{ onFollow: follow, onUnfollow: (c) => void unfollow(c), onLook: (c) => void look(c), onRelink: setRelinking, onConfirm: (c) => c.careersUrl && begin(client, { kind: "relink", name: c.name, careersUrl: c.careersUrl }), onFind: (c) => c.careersUrl && begin(client, { kind: "relink", name: c.name, careersUrl: c.careersUrl, find: true }), onRename: setRenaming, onAllowRobots: (c, allow) => void robots(c, allow), onInterest: (c, task, next) => void interest(c, task, next), onLinkedIn: (c, read) => void linkedin(c, read), onLinkedInOnly: (c) => void linkedinOnly(c), onRetry: retry, onFollowLinkedIn: (task) => void followOnLinkedIn(task), onPick: followPicks, onDismiss: dismiss }}
         aiChosen={status?.scoring.chosen ?? true}
       />
       <ToastSlot />

@@ -302,6 +302,18 @@ export function setLinkedIn(path: string, name: string, read: boolean): ListChan
   });
 }
 
+// Reads a followed company on LinkedIn only from now on: its careers link goes, and with it the robots allowance and
+// the LinkedIn opt-out that only mean something beside a careers page. Its name, aliases and LinkedIn page stay. A
+// company already read on LinkedIn only is left as it is. The answer's `entry` and `at` put the company back as it was
+// (refollowCompany), the careers link included.
+export function setLinkedInOnly(path: string, name: string): ListChange {
+  return rewriteEntry(path, name, (raw) => {
+    if (raw.linkedin_only === true) return raw;
+    const { careers_url: _url, robots_override: _robots, linkedin: _linkedin, ...rest } = raw;
+    return { ...rest, name: typeof raw.name === "string" ? raw.name : name, linkedin_only: true };
+  });
+}
+
 // Gives a followed company with no LinkedIn page the one a check found for it (linkedin.ts readCompanyOnLinkedIn). A page
 // already stored stays: the file does not say whether the person typed it or discovery found it.
 export function fillLinkedInUrl(path: string, name: string, url: string): ListChange {
