@@ -1,6 +1,7 @@
 // Which ATS a URL or a rendered page belongs to. Readers come from the
 // ats-search portal CLI, loaded at runtime so its looser tsconfig stays its own,
 // and typed here by the little this module uses.
+import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 // How refresh reads one followed company. `reader`: an ats-search reader and its
@@ -16,10 +17,33 @@ export type Method = SourceMethod | { kind: "none" };
 type Reader = { vendor: string; list(board: string): Promise<{ company?: string | null }[] | null>; size?(board: string): Promise<number | null> };
 type Detect = (url: string) => { reader: Reader; board: string } | null;
 
-const READERS = join(import.meta.dir, "..", "..", "..", ".agents", "skills", "ats-search", "cli", "src", "readers", "index.ts");
-const mod: unknown = await import(READERS);
-if (typeof (mod as { detect?: unknown }).detect !== "function") throw new Error(`${READERS} exports no detect()`);
-const detectReader = (mod as { detect: Detect }).detect;
+// The readers folder's detect(), loaded again when the folder changes: a reader /add-ats writes while the app runs is
+// used from the next discovery on, with no restart. A changed index.ts is loaded anew, and with it any reader file it
+// imports for the first time; a reader file already loaded keeps its first version until the app restarts.
+export async function readersIn(dir: string) {
+  const index = join(dir, "index.ts");
+  const stamp = () => readdirSync(dir).map((f) => `${f}:${statSync(join(dir, f)).mtimeMs}`).sort().join("|");
+  const load = async (version: string): Promise<Detect> => {
+    const mod: unknown = await import(version ? `${index}?v=${encodeURIComponent(version)}` : index);
+    if (typeof (mod as { detect?: unknown }).detect !== "function") throw new Error(`${index} exports no detect()`);
+    return (mod as { detect: Detect }).detect;
+  };
+  let loaded = stamp();
+  let detect = await load("");
+  return {
+    detect: (url: string) => detect(url),
+    async refresh(): Promise<void> {
+      const now = stamp();
+      if (now === loaded) return;
+      detect = await load(now);
+      loaded = now;
+    },
+  };
+}
+
+const readers = await readersIn(join(import.meta.dir, "..", "..", "..", ".agents", "skills", "ats-search", "cli", "src", "readers"));
+const detectReader: Detect = readers.detect;
+export const refreshReaders = readers.refresh;
 
 // ATS hosts with no reader yet. A link here is the company's job list, read
 // through the ladder until /add-ats writes a reader for it.
@@ -114,15 +138,24 @@ export function statedWebsite(html: string): string | null {
   return url && URL.canParse(url) ? new URL(url).hostname.replace(/^www\./, "") : null;
 }
 
-// A SuccessFactors career site names its tenant in every page's `j2w.init`
-// settings, though its URLs carry none. The reader takes it as `?company=`.
+// The site number an Oracle candidate experience page carries in its settings (`siteNumber=CX_1`), whatever name its
+// address gives the site.
+export const oracleSiteNumber = (html: string): string | null => /site_?number["']?\s*[:=]\s*["']?(CX_\d+)/i.exec(html)?.[1] ?? null;
+
+// The board a page names in its own markup when its address does not. A SuccessFactors career site names its tenant in
+// every page's `j2w.init` settings; the reader takes it as `?company=`. An Oracle site addressed by name
+// (/sites/Acme/jobs) names its number; the reader takes the address with the number (/sites/CX_1/jobs).
 export function matchPage(html: string, pageUrl: string): SourceMethod | null {
-  const company = /["']ssoCompanyId["']\s*:\s*["']([A-Za-z0-9_-]+)["']/.exec(html)?.[1];
   const page = parse(pageUrl);
-  if (!company || !page) return null;
-  const url = `${page.origin}/?company=${company}`;
-  const found = detectReader(url);
-  return found ? { kind: "reader", vendor: found.reader.vendor, board: found.board, url } : null;
+  if (!page) return null;
+  const company = /["']ssoCompanyId["']\s*:\s*["']([A-Za-z0-9_-]+)["']/.exec(html)?.[1];
+  const site = oracleSiteNumber(html);
+  const named = /^(\/hcmUI\/CandidateExperience\/[^/]+\/sites\/)[^/]+/;
+  const url = company ? `${page.origin}/?company=${company}`
+    : site && named.test(page.pathname) ? `${page.origin}${page.pathname.replace(named, `$1${site}`)}`
+    : null;
+  const found = url ? detectReader(url) : null;
+  return found ? { kind: "reader", vendor: found.reader.vendor, board: found.board, url: url! } : null;
 }
 
 // The page where a person sees the board's jobs, for a reader that lists none:

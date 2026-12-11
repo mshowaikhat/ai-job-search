@@ -173,20 +173,22 @@ describe("discover", () => {
     expect(web.opened).toEqual([]);
   });
 
-  test("a captcha ends discovery and hands the page back", async () => {
+  test("a captcha with no list anywhere else hands the page back", async () => {
     const { web, result } = run(
       {
         "https://www.acme.sa/": { plain: html(`<a href="/careers">Careers</a><a href="/jobs">Jobs</a>`) },
         "https://www.acme.sa/jobs": { plain: CAPTCHA },
-        "https://www.acme.sa/careers": { plain: html(JOBS) },
+        "https://www.acme.sa/careers": { plain: html("<p>Life at Acme</p>") },
       },
       "https://www.acme.sa/",
     );
     const d = await result;
     expect(d.method).toEqual({ kind: "none" });
-    expect(d.trail.at(-1)).toMatchObject({ url: "https://www.acme.sa/jobs", result: "captcha" });
+    expect(d.captcha).toBe("https://www.acme.sa/jobs");
+    expect(d.trail).toContainEqual(expect.objectContaining({ url: "https://www.acme.sa/jobs", result: "captcha" }));
     expect(nextStep("Acme", d)).toContain("solve it yourself");
-    expect(web.fetched).not.toContain("https://www.acme.sa/careers");
+    // The search went on past the captcha: the list may have been elsewhere.
+    expect(web.fetched).toContain("https://www.acme.sa/careers");
   });
 
   test("depth and page budgets bound the search", async () => {

@@ -7,6 +7,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { certError } from "../discover/failure.ts";
 import { judgePage, type BlockReason, type Page } from "./detect.ts";
 
 export type Rung = "plain" | "headless" | "visible";
@@ -304,7 +305,7 @@ async function runRung(entry: (typeof RUNGS)[number], url: string, ctx: RungCont
   try {
     page = await entry.fetch(url, ctx);
   } catch (e) {
-    return { kind: "error", rung, message: e instanceof Error ? e.message : String(e) };
+    return { kind: "error", rung, message: certError(e) ?? (e instanceof Error ? e.message : String(e)) };
   }
   const verdict = judgePage(page);
   switch (verdict.kind) {

@@ -7,7 +7,9 @@ import { emptyStatement, jobLinks, jobUrl, visibleText } from "../fetch/detect.t
 import type { DoorKind } from "../relevance.ts";
 import { normalize } from "../text.ts";
 import { matchPage, matchUrl, type Method } from "./ats.ts";
+import { EDITION, otherCountryMailbox, type Country } from "./country.ts";
 import { postingPage } from "./posting.ts";
+import { safeDecode } from "./url.ts";
 
 // What a door is for. `jobs` is the company's own jobs, or a general "future opportunities" door; the others are the
 // kinds of entry programme a person answers yes or no to in setup.
@@ -90,7 +92,8 @@ const formText = (html: string): string =>
 // only might mean jobs (hr, people, join) or a sentence that is merely about jobs leaves it open: the AI the person chose
 // is asked once, at follow time (judge.ts). An address in a sentence about unsubscribing, privacy, fraud or an
 // accommodation never counts (Ericsson's postings end with hr.direct.americas@ for disability accommodations), nor one in
-// data the page carries as text (an Eightfold site prints its signed-in user, import@, in JSON), nor a placeholder's.
+// data the page carries as text (an Eightfold site prints its signed-in user, import@, in JSON), nor a placeholder's,
+// nor one for another country than the person's (country.ts: emiratization.cv@ for a person in Saudi Arabia).
 const CAREERS_STEMS = ["career", "recruit", "talent", "hiring", "vacanc", "resume", "employment", "tawzeef", "tawzif", "tawdheef", "wazaef", "wazayef", "wadhaif", "wathaif", "توظيف", "وظائف", "وظيف"];
 const CAREERS_TOKENS = new Set(["job", "jobs", "cv", "cvs"]);
 const MAYBE_TOKENS = new Set(["hr", "hrd", "ta", "people", "work", "apply", "join", "joinus", "humanresources", "personnel", "الموارد", "البشريه"]);
@@ -143,14 +146,11 @@ type Address = { address: string; sentence: string };
 // The addresses of a page that count, and the ones its words leave open, each with its sentence. A link's address, with
 // its label and subject, is read as if it were written in the text around it. "Send your CV to:" in one block carries to
 // the address in the next.
-function addressesOn(html: string): { yes: Address[]; open: Address[] } {
+function addressesOn(html: string, country: Country | null): { yes: Address[]; open: Address[] } {
   const text = html
     .replace(/<(a|span)\b[^>]*\bdata-cfemail\s*=\s*["']([0-9a-f]+)["'][^>]*>[\s\S]*?<\/\1\s*>/gi, (_, __, hex: string) => ` ${unprotected(hex)} `)
     .replace(/<a\b[^>]*\bhref\s*=\s*["']mailto:([^"'?]+)\??([^"']*)["'][^>]*>([\s\S]*?)<\/a\s*>/gi, (_, to: string, query: string, label: string) => {
-      let address = to.replace(/&amp;/g, "&");
-      try {
-        address = decodeURIComponent(address);
-      } catch {}
+      const address = safeDecode(to.replace(/&amp;/g, "&"));
       const subject = new URLSearchParams(query.replace(/&amp;/g, "&")).get("subject") ?? "";
       return ` ${visibleText(label)} ${subject} ${address} `;
     });
@@ -168,6 +168,7 @@ function addressesOn(html: string): { yes: Address[]; open: Address[] } {
         const a = address.toLowerCase().replace(/\.$/, "");
         const local = a.split("@")[0]!;
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a) || PLACEHOLDER.test(local) || PLACEHOLDER.test(a)) continue;
+        if (country && otherCountryMailbox(a, localTokens(local), country)) continue;
         const context = sentence.slice(0, MAX_CONTEXT);
         if (asked || careersWord(local)) yes.set(a, yes.get(a) ?? context);
         else if (maybeCareersWord(local) || ABOUT_JOBS.test(words)) open.set(a, open.get(a) ?? context);
@@ -208,12 +209,12 @@ export function formKey(url: string): string {
 // which following the company already puts in front of the person: stc's and Unilever's careers homes carry a talent
 // network sign-up. The address of a form is the page that holds it. One job's posting is no form: its apply form is for
 // that job. A sign-in with no other form is none either ("Post your CV" leading to an account's login).
-export function interestOn(html: string, pageUrl: string, jobSite: string | null = null): { doors: Interest[]; undecided: Undecided[] } {
+export function interestOn(html: string, pageUrl: string, jobSite: string | null = null, country: Country | null = EDITION): { doors: Interest[]; undecided: Undecided[] } {
   const posting = postingPage(html, pageUrl);
   const form = posting ? null : formOn(html);
   const apart = new URL(pageUrl).hostname !== jobSite;
   const list = isListPage(html, pageUrl);
-  const { yes, open } = addressesOn(html);
+  const { yes, open } = addressesOn(html, country);
   const doors = [...((form === "cv" || (form === "profile" && !list)) && apart ? [{ how: "form" as const, url: pageUrl, label: titleOf(html) || new URL(pageUrl).hostname }] : []), ...yes.map(mailbox)];
   const undecided: Undecided[] = open.map((a) => ({ ...mailbox(a), program: "jobs", context: a.sentence }));
   // A page whose title invites a profile and shows no form a reader can see: its form is drawn by script, or not at all.
@@ -231,7 +232,7 @@ const DOOR_TERMS: readonly [Program, RegExp | ((words: string) => boolean)][] = 
   ["jobs", invites],
 ];
 
-const linkWords = (text: string, url: URL) => normalize(`${text} ${decodeURIComponent(url.pathname)}`.replace(/[-_/]+/g, " "));
+const linkWords = (text: string, url: URL) => normalize(`${text} ${safeDecode(url.pathname)}`.replace(/[-_/]+/g, " "));
 
 // The kind of door a link's words or address name, or null for an ordinary link.
 export function programOfLink(text: string, url: URL): Program | null {
@@ -294,6 +295,8 @@ export type FindDoors = {
   skip?: (program: Program) => boolean;
   // How many door pages are opened on top of the ones the search already read.
   budget?: number;
+  // The person's country: a mailbox for another is not offered. The edition's when not given.
+  country?: Country | null;
 };
 
 const DOOR_BUDGET = 4;
@@ -307,7 +310,7 @@ export type FoundDoors = { doors: Door[]; undecided: Undecided[] };
 // talent-network sign-up, and the door that link names is the early-careers jobs. A link whose own words invite a profile ("Join Talent Network") is a form at
 // its page even when that page shows none: a job system draws its form by script (Ericsson's Eightfold site). When only
 // its address invites one (PepsiCo's "Join Today" to /join/talentcommunity/form), it is left open.
-export async function findDoors({ pages, method, allowed, open, skip, budget = DOOR_BUDGET }: FindDoors): Promise<FoundDoors> {
+export async function findDoors({ pages, method, allowed, open, skip, budget = DOOR_BUDGET, country = EDITION }: FindDoors): Promise<FoundDoors> {
   const doors = new Map<string, Door>();
   const undecided = new Map<string, Undecided>();
   const add = (d: Door) => {
@@ -321,7 +324,7 @@ export async function findDoors({ pages, method, allowed, open, skip, budget = D
   const jobSite = method.kind === "none" ? null : new URL(method.url).hostname;
   if (method.kind !== "none") add({ program: "jobs", how: "list", url: method.url, label: titleOf(pages.find((p) => p.finalUrl === method.url)?.html ?? "") || new URL(method.url).hostname });
   for (const page of pages) {
-    const found = interestOn(page.html, page.finalUrl, jobSite);
+    const found = interestOn(page.html, page.finalUrl, jobSite, country);
     for (const d of found.doors) add({ program: "jobs", ...d });
     found.undecided.forEach(leave);
   }
@@ -346,7 +349,7 @@ export async function findDoors({ pages, method, allowed, open, skip, budget = D
     // One job's posting behind a link that invites a profile is no door: its apply form is for that job.
     if (postingPage(page.html, url)) continue;
     const form = formOn(page.html);
-    const { yes, open: maybe } = addressesOn(page.html);
+    const { yes, open: maybe } = addressesOn(page.html, country);
     if ((form === "cv" && (linkInvites || new URL(url).hostname !== jobSite)) || (form === "profile" && linkInvites)) add({ program: link.program, how: "form", url, label: link.label });
     for (const a of yes) add({ program: link.program, ...mailbox(a), label: link.label });
     for (const a of maybe) leave({ ...mailbox(a), program: link.program, context: a.sentence });
