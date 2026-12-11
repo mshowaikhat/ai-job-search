@@ -13,7 +13,8 @@ applyLang(lang);
 startTheme();
 keepFocus();
 
-// The event stream says when data changes, so nothing refetches on a timer or on focus.
+// The event stream says when data changes, so nothing refetches on a timer or on focus; a page shown again after it was
+// hidden refetches once (connectLive), for what it may have missed.
 const queries = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, refetchOnWindowFocus: false, retry: false } } });
 connectLive(queries);
 

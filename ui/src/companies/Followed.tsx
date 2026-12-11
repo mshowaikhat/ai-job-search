@@ -317,7 +317,6 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
     if (PROBLEMS[line.problem].unread) behind.push(t(linkedinOnly && line.problem === "linkedin_off" ? "companies.cover.linkedinOff" : "companies.cover.none"));
     const detail = detailOf(company);
     if (detail?.kind === "http") behind.push(t("companies.read.http", { status: detail.status }));
-    if (detail?.kind === "slow") behind.push(t("companies.read.slow"));
     if (detail?.kind === "raw") behind.push(`${t("companies.read.detail")} ${detail.text}`);
     if (line.lastReachedAt) behind.push(t("companies.cover.lastRead", { when: formatRelative(new Date(line.lastReachedAt), now, lang) }));
     // A company that keeps failing is read once a day (server/rotation.ts); a calm row says so on line two itself.
@@ -357,7 +356,7 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
       case "problem":
         return (
           <>
-            <Icon name="warning-circle" size={15} />
+            {line.problem !== "busy" && <Icon name="warning-circle" size={15} />}
             <span className="co-text">{said}</span>
             {act[line.fix]}
           </>
@@ -384,12 +383,12 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
       case "interest":
         return <span className="co-text">{t("companies.row.interest")}</span>;
       case "new":
-        return <span className="co-text">{t("companies.row.new")}</span>;
+        return <span className="co-text">{t(line.held === "later" ? "companies.row.held.later" : "companies.row.new")}</span>;
       case "ok":
         return (
           <span className="co-text" data-parts="">
             <span>{t("companies.row.looked", { when: formatRelative(new Date(line.checkedAt), now, lang) })}</span>
-            {line.failing && <span data-held="failing">{t("companies.row.held.failing")}</span>}
+            {line.held && <span data-held={line.held}>{t(`companies.row.held.${line.held}`)}</span>}
           </span>
         );
     }

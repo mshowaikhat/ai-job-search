@@ -96,7 +96,8 @@ function Match({ job, queue, run }: { job: InboxEntry; queue: ScoringQueue | und
     case "queued":
       return <span className="match">{t("row.queued")}</span>;
     case "waiting_text":
-      return <span className="match">{t("row.waitingText")}</span>;
+      // Text not fetched yet comes with the next check; text a fetch could not get does not.
+      return <span className="match">{t(job.text.state === "waiting" ? "row.textNext" : "row.waitingText")}</span>;
     case "failed":
       return <span className="match">{t("row.failed")}</span>;
     case "none":
