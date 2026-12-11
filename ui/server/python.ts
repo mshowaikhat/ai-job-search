@@ -69,7 +69,9 @@ export function findPython(env: Env = process.env, windows = process.platform ==
     const key = argv.join(" ").toLowerCase();
     if (tried.has(key) || !isFile(argv[0]!) || STORE.test(argv[0]!)) continue;
     tried.add(key);
-    const r = spawnSync(argv[0]!, [...argv.slice(1), "-c", CHECK], { env, encoding: "utf8", windowsHide: true, timeout: 15_000 });
+    // UTF-8 on the pipe, as every other Python spawn of the app: a path in a user folder named in Arabic letters does
+    // not fit Windows' legacy code page, and printing it would fail.
+    const r = spawnSync(argv[0]!, [...argv.slice(1), "-c", CHECK], { env: { ...env, PYTHONIOENCODING: "utf-8" }, encoding: "utf8", windowsHide: true, timeout: 15_000 });
     const exe = r.status === 0 ? r.stdout.trim().split(/\r?\n/).at(-1)?.trim() : undefined;
     if (exe && isFile(exe) && !STORE.test(exe)) return exe;
   }

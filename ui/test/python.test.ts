@@ -33,6 +33,15 @@ test.skipIf(!real)("a PATH whose first python exits 49 gets the working Python b
   expect(PYTHON).toBe(real!);
 });
 
+// A Python under a folder named in Arabic letters, as a user folder can be: its path comes back through a pipe, which
+// Windows encodes in its legacy code page unless Python is told to write UTF-8.
+test.skipIf(!windows || !real)("a Python under a folder named in Arabic letters is found by its real path", () => {
+  const venv = join(root, "بايثون");
+  expect(Bun.spawnSync([real!, "-m", "venv", "--without-pip", venv], { windowsHide: true }).success).toBe(true);
+  const plain = Object.fromEntries(Object.entries(homes).filter(([k]) => !/^PYTHON(UTF8|IOENCODING)$/i.test(k)));
+  expect(findPython({ ...plain, PATH: join(venv, "Scripts") })).toBe(join(venv, "Scripts", "python.exe"));
+}, 60_000);
+
 // macOS and Linux also look in fixed folders such as /usr/local/bin, which this test cannot empty.
 test.skipIf(!windows)("with only the stand-in to run, there is no Python, so callers can say what to install", () => {
   expect(findPython({ ...homes, PATH: stub })).toBeNull();
