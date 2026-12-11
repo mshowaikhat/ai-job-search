@@ -8,7 +8,7 @@
 //   sole_city:  the posting's text names exactly one known city and no other, so that city is where it is. Weakest, and
 //               used only when nothing above answered.
 import { cityLabel, inSaudiArabia, places, postedDay } from "../text.ts";
-import { emptyStatement, jobLinks } from "./detect.ts";
+import { applyPath, emptyStatement, jobLinks } from "./detect.ts";
 import { claimedTotal } from "./list.ts";
 
 export type PlaceFrom = "structured" | "labelled" | "sole_city";
@@ -115,15 +115,17 @@ function labelledPlace(rows: readonly string[]): string | null {
 }
 
 // Why a job's own page is not a posting, or null when nothing says so. Evidence only: the page says it lists no jobs
-// (a category or search page reached from a list), or it states a total of jobs and links to several (a list). A page
-// with the site's own JobPosting data is a posting whatever else it shows, and a posting's "similar jobs" carry no total.
+// (a category or search page reached from a list), it states a total of jobs and links to several (a list), or it
+// links to several jobs and offers no way to apply (a category or a department reached from a list). A page with the
+// site's own JobPosting data is a posting whatever else it shows, and a posting's "similar jobs" sit beside its Apply.
 export function notAPosting(html: string, finalUrl: string): string | null {
   if (jobPostings(html).length) return null;
   const empty = emptyStatement(html);
   if (empty) return `the page says it lists no jobs: "${empty}"`;
   const total = claimedTotal(html);
   const listed = [...jobLinks(html, finalUrl)].filter((u) => u !== finalUrl).length;
-  return total !== null && listed >= 2 ? `a job list of ${total} jobs` : null;
+  if (total !== null && listed >= 2) return `a job list of ${total} jobs`;
+  return listed >= 2 && !applyPath(html) ? `a list of ${listed} jobs with no way to apply` : null;
 }
 
 const CLOSED: readonly RegExp[] = [
