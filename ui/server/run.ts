@@ -13,7 +13,7 @@ import { COUNTRY } from "./discover/careers_follow.ts";
 import { discover, type DiscoverStart, type Discovery } from "./discover/discover.ts";
 import { skippedBy } from "./discover/doors.ts";
 import { readJobPage } from "./enrich.ts";
-import { systemRunner, type ClimbOptions, type RobotsOverride, type Rung, type Runner } from "./fetch/ladder.ts";
+import { systemRunner, type ClimbOptions, type ReadTime, type RobotsOverride, type Rung, type Runner } from "./fetch/ladder.ts";
 import { readList } from "./fetch/list.ts";
 import { findPlaceFilter } from "./fetch/place_filter.ts";
 import { readPage } from "./fetch/read.ts";
@@ -24,7 +24,7 @@ import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs
 import { step, type Source, type Window } from "./refresh.ts";
 import { kept, searchRoles, studentOf, titleGate } from "./relevance.ts";
 import { placeTerms } from "./text.ts";
-import { planPress } from "./rotation.ts";
+import { planPress, type PressPlan } from "./rotation.ts";
 import { buildRubric } from "./scoring/rubric.ts";
 import { batchRunnerFor, isInstalled, postingGuard, scoringProblem, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
 import { autoScoring, scoreJobs, Stop, tallyOf, type Lang, type ScoreOptions, type ScoreReport, type Usage } from "./scoring/score.ts";
@@ -75,8 +75,9 @@ export const readerArgs = (boardUrl: string, places: readonly string[] = []): st
 // (source_choice.ts), in the person's places, its requests waiting their turn in LinkedIn's queue (linkedin.ts
 // linkedinQueue) after its careers read has ended, if need be.
 //
-// A company's careers read in a check, its second look included, may take COMPANY_CAP_MS; past it the check goes on
-// without it. Its LinkedIn part does not count against the minute.
+// A company's careers read in a check, its second look included, may take COMPANY_CAP_MS of its own time: the time it
+// waits for one of the hidden browsers does not count (refresh.ts readClock). Past it the read is stopped and keeps the
+// list it has read; with none, the check goes on without it. Its LinkedIn part does not count against the minute.
 // Measured on the owner's 12 companies: 10 took 8 to 34 s, Mobily 51 s (it climbs to the headless browser and lists
 // jobs) and Arab National Bank 82 s for no jobs. A minute keeps Mobily's jobs and stops waiting on a read like the
 // bank's.
@@ -90,13 +91,21 @@ export const COMPANY_CAP_MS = 60_000;
 // LinkedIn), for the press's replay (scripts/measure_check.ts); everything else reads through `runner`. `gap` replaces
 // the time between LinkedIn's requests, in ms, for a replay that counts requests and need not wait them out.
 export type CheckIo = Partial<Pick<CompanyDeps, "readReader" | "readLinkedIn"> & { gap: number }>;
+
+// The runner one company's read runs on: `base`, carrying the read's time (ladder.ts ReadTime).
+const readOn = (base: Runner, read: ReadTime): Runner => ({
+  exec: (cmd, timeoutMs, signal) => base.exec(cmd, timeoutMs, signal),
+  http: (url, init) => base.http(url, init),
+  daemonPid: (session) => base.daemonPid(session),
+  read,
+});
 // `leaveOut` names the LinkedIn searches this check does not send (ranSince). A company whose every LinkedIn search is
 // left out is read on its careers page alone, or, with none, not read: its source says it makes no search.
 export function refreshSources(
   ws: Workspace, store: Store, prefs: Preferences, followed: readonly Company[], timeoutS = DEFAULT_TIMEOUT_S, runner: Runner = systemRunner, io: CheckIo = {},
   leaveOut?: LeaveOut,
 ): Source[] {
-  const ladder = ladderFor(prefs.browser, runner);
+  const shared = ladderFor(prefs.browser, runner);
   const gate = titleGate(prefs);
   const places = placeTerms(prefs.locations.allowed, COUNTRY);
   const linkedinCli = join(ws.repo, ".agents", "skills", LINKEDIN, "cli", "src", "cli.ts");
@@ -106,7 +115,7 @@ export function refreshSources(
   // The check's failed searches in a row, role and company searches alike: enough of them stop LinkedIn for the check.
   const streak: Streak = { failed: 0 };
   // The Settings switch covers every page; without it, the company's own allowance does.
-  const allowance = (company: RobotsOverride | null) => ladder.robotsOverride ?? company ?? undefined;
+  const allowance = (company: RobotsOverride | null) => shared.robotsOverride ?? company ?? undefined;
   // How many of a company's LinkedIn searches this check leaves out, of how many it would make: by its LinkedIn id when
   // that is kept, else by name (linkedin.ts readCompanyOnLinkedIn).
   const leftOf = (c: Company) => {
@@ -115,35 +124,44 @@ export function refreshSources(
     const all = fallback && (c.careersUrl === null || !c.linkedinOff) ? companySearches(prefs.linkedin, c, id) : [];
     return { all: all.length, left: leaveOut ? all.filter(leaveOut).length : 0 };
   };
-  const depsFor = (n: number, linkedin: boolean): CompanyDeps => ({
-    discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: `check-${n}-discover`, robotsOverride: allowance(robotsOverride), skip: skippedBy(prefs) }),
-    skip: skippedBy(prefs),
-    readReader: io.readReader ?? ((method) => runSearch("ats-search", atsCli(ws.repo), readerArgs(method.url, places), ws.repo, timeoutS)),
-    readList: (url, robotsOverride, start, keepQuery) => readList(url, { ...ladder, sessionPrefix: `check-${n}`, robotsOverride: allowance(robotsOverride), start, keepQuery }),
-    placeTerms: places,
-    findPlaceFilter: (url, robotsOverride, start) => {
-      const climb = { ...ladder, sessionPrefix: `check-${n}`, robotsOverride: allowance(robotsOverride) };
-      return findPlaceFilter(url, places, {
-        page: (u) => readPage(u, { ...climb, start, worth: () => true }),
-        list: (u) => readList(u, { ...climb, start, keepQuery: true }),
-        place: async (u) => {
-          const job = await readJobPage(u, climb, start);
-          return "missing" in job ? null : job.location;
-        },
-      });
-    },
-    places: prefs.linkedin.locations,
-    worth: (title, door) => kept(gate(title, door)),
-    readPosting: (url, robotsOverride, start) => readJobPage(url, { ...ladder, sessionPrefix: `check-${n}`, robotsOverride: allowance(robotsOverride) }, start),
-    ...(fallback && linkedin && {
-      readLinkedIn: io.readLinkedIn ?? ((name: string, window: Window) => {
-        const company = followed.find((c) => c.name === name)!;
-        // A page its cards taught joins the follow list, where discovery puts the one it finds.
-        const learnPage = (url: string) => void fillLinkedInUrl(ws.companies, company.name, url);
-        return readCompanyOnLinkedIn(linkedinCli, ws.repo, timeoutS, { settings: prefs.linkedin, company, followed, store, pace, streak, leaveOut, learnPage }, window);
+  // `read`: the time of the one read these deps serve (refresh.ts refreshSource). Every page it opens runs on a runner
+  // that carries it, so the read stops when its time is up and its time stops while it waits for a browser.
+  const depsFor = (n: number, linkedin: boolean, read?: ReadTime): CompanyDeps => {
+    const ladder = read ? { ...shared, runner: readOn(shared.runner, read) } : shared;
+    return {
+      discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: `check-${n}-discover`, robotsOverride: allowance(robotsOverride), skip: skippedBy(prefs) }),
+      skip: skippedBy(prefs),
+      readReader: io.readReader ?? ((method) => runSearch("ats-search", atsCli(ws.repo), readerArgs(method.url, places), ws.repo, timeoutS)),
+      readList: (url, robotsOverride, start, keepQuery) => readList(url, { ...ladder, sessionPrefix: `check-${n}`, robotsOverride: allowance(robotsOverride), start, keepQuery }),
+      placeTerms: places,
+      findPlaceFilter: (url, robotsOverride, start) => {
+        const climb = { ...ladder, sessionPrefix: `check-${n}`, robotsOverride: allowance(robotsOverride) };
+        return findPlaceFilter(url, places, {
+          page: (u) => readPage(u, { ...climb, start, worth: () => true }),
+          list: (u) => readList(u, { ...climb, start, keepQuery: true }),
+          place: async (u) => {
+            const job = await readJobPage(u, climb, start);
+            return "missing" in job ? null : job.location;
+          },
+        });
+      },
+      places: prefs.linkedin.locations,
+      worth: (title, door) => kept(gate(title, door)),
+      // A job page is not opened once the read is out of time: the fill ends there (fill.ts).
+      readPosting: async (url, robotsOverride, start) => {
+        read?.signal.throwIfAborted();
+        return readJobPage(url, { ...ladder, sessionPrefix: `check-${n}`, robotsOverride: allowance(robotsOverride) }, start);
+      },
+      ...(fallback && linkedin && {
+        readLinkedIn: io.readLinkedIn ?? ((name: string, window: Window) => {
+          const company = followed.find((c) => c.name === name)!;
+          // A page its cards taught joins the follow list, where discovery puts the one it finds.
+          const learnPage = (url: string) => void fillLinkedInUrl(ws.companies, company.name, url);
+          return readCompanyOnLinkedIn(linkedinCli, ws.repo, timeoutS, { settings: prefs.linkedin, company, followed, store, pace, streak, leaveOut, learnPage }, window);
+        }),
       }),
-    }),
-  });
+    };
+  };
   // The followed companies' boards first, then the portals; the check reads the portals beside the companies
   // (refresh.ts refreshAll), so this is the order the progress lists them in.
   return [
@@ -151,8 +169,16 @@ export function refreshSources(
     ...followed.map((c, n): Source => {
       const { all, left } = leftOf(c);
       const none = all > 0 && left === all;
+      const source = followedSource(store, c, depsFor(n, !none));
+      // A read with a time runs on deps of its own, so one stopped at its time reaches nothing of the read after it.
+      let current = source;
       return {
-        ...followedSource(store, c, depsFor(n, !none)),
+        ...source,
+        run(window, onSearch, read) {
+          current = read ? followedSource(store, c, depsFor(n, !none, read)) : source;
+          return current.run(window, onSearch);
+        },
+        ...(source.rediscover && { rediscover: () => current.rediscover!() }),
         ...(c.careersUrl !== null && { capMs: COMPANY_CAP_MS }),
         ...(left > 0 && { leftOut: left }),
         ...(none && c.careersUrl === null && { searches: 0 }),
@@ -187,18 +213,20 @@ function linkedinOffNote(ws: Workspace, prefs: Preferences): string | null {
 
 export class RunError extends Error {}
 
-// `leftOut` counts the LinkedIn searches the check leaves out (RECENT_MS).
-export type Planned = { store: Store; prefs: Preferences; sources: Source[]; leftOut: number };
+// `leftOut` counts the LinkedIn searches the check leaves out (RECENT_MS). `held` names the followed companies a full
+// check does not read, and why (rotation.ts planPress).
+export type Planned = { store: Store; prefs: Preferences; sources: Source[]; leftOut: number; held: PressPlan<Source>["held"] };
 
 // Everything a refresh needs: the user's files read and checked, the DB open,
 // and the sources to run (only `only` when given). Throws RunError with the
 // fix when a file is broken or there is nothing to run. A full check leaves out the LinkedIn searches whose last run
 // began at or after `since` (by default an hour before `now`; null leaves none out). A source left with nothing to read
-// is not run.
+// is not run. `scheduled` is the check the scheduled task runs (scripts/refresh.ts --notify): only it leaves browser
+// companies for a later check.
 export function planRefresh(
   ws: Workspace,
-  { only, timeoutS = DEFAULT_TIMEOUT_S, runner = systemRunner, io, now = new Date(), since = new Date(now.getTime() - RECENT_MS) }: {
-    only?: string; timeoutS?: number; runner?: Runner; io?: CheckIo; now?: Date; since?: Date | null;
+  { only, timeoutS = DEFAULT_TIMEOUT_S, runner = systemRunner, io, now = new Date(), since = new Date(now.getTime() - RECENT_MS), scheduled = false }: {
+    only?: string; timeoutS?: number; runner?: Runner; io?: CheckIo; now?: Date; since?: Date | null; scheduled?: boolean;
   } = {},
 ): Planned {
   const prefs = loadPreferences(ws.prefs);
@@ -213,7 +241,7 @@ export function planRefresh(
   syncVerdicts(store, prefs.prefs);
   const all = refreshSources(ws, store, prefs.prefs, loaded.companies, timeoutS, runner, io, only || !since ? undefined : ranSince(store, since));
   // A check of one source (a company's "Look now") reads it whatever the rotation says; a full check reads what it picks.
-  const plan = only ? null : planPress(all, (source) => checkRecord(store, source), now);
+  const plan = only ? null : planPress(all, (source) => checkRecord(store, source), now, { scheduled });
   if (plan) setHeldBack(store, plan.held, now.toISOString());
   const check = plan ? plan.check : all.filter((s) => s.name === only);
   if (plan && check.length === 0 && all.length > 0) {
@@ -227,7 +255,7 @@ export function planRefresh(
     const found = all.length ? `installed: ${all.map((s) => s.name).join(", ")}` : "none installed under .agents/skills/*/cli";
     throw new RunError([only ? `no source named ${only} (${found})` : `no job sources: ${found}`, off].filter(Boolean).join("\n"));
   }
-  return { store, prefs: prefs.prefs, sources, leftOut };
+  return { store, prefs: prefs.prefs, sources, leftOut, held: plan?.held ?? [] };
 }
 
 export type ScoreOutcome = { runtime: Runtime | null; report: ScoreReport | { outcome: "not_chosen" } };

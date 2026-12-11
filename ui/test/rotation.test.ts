@@ -1,8 +1,10 @@
-// Which followed companies a full check reads (rotation.ts): every light-lane company each time, the browser lane's
-// companies checked longest ago first up to the check's target, a company that keeps failing once a day, and none of
-// them left behind for good.
+// Which followed companies a full check reads (rotation.ts): a check the person starts reads every company; a scheduled
+// one reads every light-lane company each time and the browser lane's companies checked longest ago first up to the
+// check's target; a company that keeps failing is read once a day, a read that ran out of time is not a failure, and
+// none is left behind for good.
 import { afterEach, expect, test } from "bun:test";
 import { checkRecord, finishRun, open, startRun, type CheckRecord, type Store } from "../server/db/index.ts";
+import { busyError, slowError } from "../server/discover/failure.ts";
 import { COMPANY_CAP_MS, planRefresh, RunError } from "../server/run.ts";
 import { AT_ONCE, type Lane, type Source } from "../server/refresh.ts";
 import { FAILING_GAP_MS, planPress, PRESS_TARGET_MS } from "../server/rotation.ts";
@@ -18,6 +20,7 @@ const BROWSER: Lane = { kind: "browser", host: null };
 const company = (name: string, lane: Lane): Pick<Source, "name" | "lane" | "capMs"> => ({ name: `company:${name}`, lane, capMs: COMPANY_CAP_MS });
 const checked = (lastAt: string | null, lastMs: number | null = 30_000, failedTwice = false): CheckRecord => ({ lastAt, lastMs, failedTwice });
 const names = (list: readonly { name: string }[]) => list.map((s) => s.name.replace("company:", ""));
+const SCHEDULED = { scheduled: true };
 
 test("every light-lane company and every source outside the lanes is read on every check, however many there are", () => {
   const light = Array.from({ length: 150 }, (_, i) => company(`L${i}`, LIGHT));
@@ -31,7 +34,7 @@ test("the browser lane takes the companies checked longest ago first, until thei
   // Each took its whole minute last time: the lane's three browsers for five minutes hold fifteen.
   const browser = Array.from({ length: 30 }, (_, i) => company(`B${i}`, BROWSER));
   const lastAt = (name: string) => ago((Number(name.replace("company:B", "")) + 1) * HOUR);
-  const plan = planPress(browser, (name) => checked(lastAt(name), COMPANY_CAP_MS), NOW);
+  const plan = planPress(browser, (name) => checked(lastAt(name), COMPANY_CAP_MS), NOW, SCHEDULED);
   const budget = AT_ONCE.browser * PRESS_TARGET_MS / COMPANY_CAP_MS;
   expect(budget).toBe(15);
   expect(names(plan.check)).toEqual(Array.from({ length: 15 }, (_, i) => `B${i + 15}`));
@@ -40,18 +43,18 @@ test("the browser lane takes the companies checked longest ago first, until thei
 
 test("browser companies that took less last time let more into the check", () => {
   const browser = Array.from({ length: 60 }, (_, i) => company(`B${i}`, BROWSER));
-  const plan = planPress(browser, () => checked(ago(HOUR), 20_000), NOW);
+  const plan = planPress(browser, () => checked(ago(HOUR), 20_000), NOW, SCHEDULED);
   expect(plan.check).toHaveLength(AT_ONCE.browser * PRESS_TARGET_MS / 20_000);
 });
 
 test("a company never checked goes before every company that was, and the oldest is read even when it alone fills the lane", () => {
   // Fifteen fit: the new one and the fourteen checked longest ago.
   const browser = [...Array.from({ length: 16 }, (_, i) => company(`B${i}`, BROWSER)), company("New", BROWSER)];
-  const plan = planPress(browser, (name) => (name === "company:New" ? checked(null, null) : checked(ago((Number(name.slice(9)) + 1) * HOUR), COMPANY_CAP_MS)), NOW);
+  const plan = planPress(browser, (name) => (name === "company:New" ? checked(null, null) : checked(ago((Number(name.slice(9)) + 1) * HOUR), COMPANY_CAP_MS)), NOW, SCHEDULED);
   expect(names(plan.check)).toContain("New");
   expect(plan.held).toEqual([{ source: "company:B1", why: "later" }, { source: "company:B0", why: "later" }]);
   const huge = { ...company("Huge", BROWSER), capMs: 10 * PRESS_TARGET_MS };
-  const alone = planPress([huge, company("Next", BROWSER)], (name) => checked(name === "company:Huge" ? ago(48 * HOUR) : ago(HOUR), 10 * PRESS_TARGET_MS), NOW);
+  const alone = planPress([huge, company("Next", BROWSER)], (name) => checked(name === "company:Huge" ? ago(48 * HOUR) : ago(HOUR), 10 * PRESS_TARGET_MS), NOW, SCHEDULED);
   expect(names(alone.check)).toEqual(["Huge"]);
   expect(alone.held).toEqual([{ source: "company:Next", why: "later" }]);
 });
@@ -73,9 +76,9 @@ test("a company whose last two checks failed is held back until a day has passed
 // A store and a clock for a run of checks, each check recorded the way refreshSource records it.
 function presses(store: Store) {
   const back = store.db.query("UPDATE source_runs SET started_at = ?, finished_at = ? WHERE id = ?");
-  return (source: string, at: Date, ms: number, ok: boolean) => {
+  return (source: string, at: Date, ms: number, ok: boolean, error = "HTTP 503") => {
     const id = startRun(store, source);
-    finishRun(store, id, ok ? { outcome: "ok", fetched: 1, new: 0, merged: 1, hidden: 0 } : { outcome: "error", error: "HTTP 503" });
+    finishRun(store, id, ok ? { outcome: "ok", fetched: 1, new: 0, merged: 1, hidden: 0 } : { outcome: "error", error });
     back.run(at.toISOString(), new Date(at.getTime() + ms).toISOString(), id);
   };
 }
@@ -96,7 +99,7 @@ test("no company starves: over 30 days of checks every three hours, each browser
   const PRESSES = 30 * 8;
   for (let p = 0; p < PRESSES; p++) {
     const at = new Date(start + p * 3 * HOUR);
-    const plan = planPress(sources, (name) => checkRecord(store, name), at);
+    const plan = planPress(sources, (name) => checkRecord(store, name), at, SCHEDULED);
     for (const s of plan.check) {
       record(s.name, at, took(s.name), !s.name.startsWith("company:F"));
       checks.set(s.name, [...(checks.get(s.name) ?? []), p]);
@@ -150,7 +153,7 @@ test("a full check records whom it held back and why, the Companies rows say it,
   // Down failed its last two checks this morning; the sites were never read, so each waits in the browser lane.
   record("company:Down", new Date(NOW.getTime() - 30 * HOUR), 9_000, false);
   record("company:Down", new Date(NOW.getTime() - 6 * HOUR), 9_000, false);
-  const plan = planRefresh(ws, { now: NOW });
+  const plan = planRefresh(ws, { now: NOW, scheduled: true });
   plan.store.db.close();
   const list = loadCompanies(ws.companies, "followed");
   if (!list.ok) throw new Error("the fixture's list did not load");
@@ -179,4 +182,40 @@ test("a full check with every company held back for failing says so, and reads n
   record("company:Down", new Date(NOW.getTime() - 6 * HOUR), 9_000, false);
   expect(() => planRefresh(ws, { now: NOW })).toThrow(RunError);
   expect(() => planRefresh(ws, { now: NOW })).toThrow(/failed its last two checks/);
+});
+
+// Twenty companies never read: each waits in the browser lane, since finding its list may take the browser.
+const twenty = Array.from({ length: 20 }, (_, i) => ({ name: `Site ${i}`, careers_url: `https://careers.site${i}.example/jobs` }));
+
+test("a check the person starts reads every followed company, twenty never read in the browser lane included, and holds none back", () => {
+  const { ws, cleanup } = fixtureWorkspace({ followed: twenty });
+  cleanups.push(cleanup);
+  const plan = planRefresh(ws, { now: NOW });
+  plan.store.db.close();
+  expect(plan.sources.filter((s) => s.lane?.kind === "browser")).toHaveLength(20);
+  expect(plan.held).toEqual([]);
+});
+
+test("a scheduled check still reads the browser lane by turns, and says whom it left for the next", () => {
+  const { ws, cleanup } = fixtureWorkspace({ followed: twenty });
+  cleanups.push(cleanup);
+  const plan = planRefresh(ws, { now: NOW, scheduled: true });
+  plan.store.db.close();
+  const budget = AT_ONCE.browser * PRESS_TARGET_MS / COMPANY_CAP_MS;
+  expect(plan.sources).toHaveLength(budget);
+  expect(plan.held).toHaveLength(20 - budget);
+  expect(plan.held.every((h) => h.why === "later")).toBe(true);
+});
+
+test("a read that ran out of its time, alone or beside others, is not a failure: two in a row do not hold a company back a day", () => {
+  const store = open(":memory:");
+  const record = presses(store);
+  record("company:Slow", new Date(NOW.getTime() - 6 * HOUR), COMPANY_CAP_MS, false, busyError(COMPANY_CAP_MS));
+  record("company:Slow", new Date(NOW.getTime() - HOUR), COMPANY_CAP_MS, false, slowError(COMPANY_CAP_MS));
+  record("company:Down", new Date(NOW.getTime() - 6 * HOUR), 9_000, false);
+  record("company:Down", new Date(NOW.getTime() - HOUR), 9_000, false);
+  expect(checkRecord(store, "company:Slow").failedTwice).toBe(false);
+  const plan = planPress([company("Slow", BROWSER), company("Down", BROWSER)], (name) => checkRecord(store, name), NOW);
+  expect(names(plan.check)).toEqual(["Slow"]);
+  expect(plan.held).toEqual([{ source: "company:Down", why: "failing" }]);
 });

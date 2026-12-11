@@ -19,7 +19,9 @@
 // notification when new jobs passed the filters, per the schedule in the
 // preferences, and appends its output to <root>/profile/schedule.log. While
 // the schedule is paused (Settings: pause until a day) it logs that and reads
-// nothing; a check run without --notify is the user's own and always runs.
+// nothing; a check run without --notify is the user's own and always runs. Only
+// the scheduled run leaves some browser-read companies for its next run
+// (server/rotation.ts); the user's own reads every followed company.
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -106,7 +108,7 @@ async function main(): Promise<void> {
   let plan: Planned;
   try {
     // --days reads every LinkedIn search over that window, those run within the last hour too.
-    plan = planRefresh(ws, { only: values.source, timeoutS: timeout, ...(days && { since: null }) });
+    plan = planRefresh(ws, { only: values.source, timeoutS: timeout, scheduled: values.notify, ...(days && { since: null }) });
   } catch (err) {
     if (err instanceof RunError) fail(err.message);
     throw err;

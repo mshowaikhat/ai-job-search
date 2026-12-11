@@ -544,7 +544,7 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     plan(ws, only) {
       const prefs = loadPreferences(ws.prefs);
       if (!prefs.ok) throw new Error(prefs.errors.join("\n"));
-      return { store: open(ws.db, ws.repo), prefs: prefs.prefs, sources: sources(ws).filter((s) => !only || s.name === only), leftOut: 0 };
+      return { store: open(ws.db, ws.repo), prefs: prefs.prefs, sources: sources(ws).filter((s) => !only || s.name === only), leftOut: 0, held: [] };
     },
     discover: fakeDiscover,
     // Never a site or a model: a follow runs the fake discovery alone.

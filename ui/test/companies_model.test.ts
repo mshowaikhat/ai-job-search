@@ -20,7 +20,7 @@ const follow = (query: string, finished: Extract<Task, { kind: "follow" }>["fini
   id: nextId++, kind: "follow", key: followKey(query), subject: query, startedAt: AT, finished,
 });
 const failedWith = (code: string | null) => ({ at: AT, ok: false, error: "it stopped", code }) as const;
-const look = (sources: RefreshRun["sources"], finished: RefreshRun["finished"] = null): RefreshRun => ({ id: 1, startedAt: AT, leftOut: 0, sources, finished });
+const look = (sources: RefreshRun["sources"], finished: RefreshRun["finished"] = null): RefreshRun => ({ id: 1, startedAt: AT, leftOut: 0, held: [], sources, finished });
 const none = { refresh: null, tasks: [] };
 
 describe("a register-interest task", () => {
