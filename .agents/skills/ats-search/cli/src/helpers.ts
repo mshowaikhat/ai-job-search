@@ -270,6 +270,52 @@ export function countryName(code: string | null | undefined): string | null {
   }
 }
 
+/**
+ * A place with a country code in its last comma part spelled out, in either case (`Riyadh, SA` and `Manama, bh` name
+ * their countries). Only the last part is a country: a code before it is a state (`Adelaide, SA, AU` is South
+ * Australia, `Houston, TX, US`). Repeated parts are dropped; null for an empty place.
+ */
+export function withCountryName(raw: string | null): string | null {
+  const parts = (raw ?? "").split(",").map((p) => p.trim()).filter(Boolean)
+  const last = parts.length - 1
+  const named = parts.map((p, i) => (i === last ? countryName(p) ?? p : p))
+  return [...new Set(named)].join(", ") || null
+}
+
+// Every region code with a name, keyed by its English and Arabic names folded.
+const COUNTRY_CODES = (() => {
+  const arabic = new Intl.DisplayNames(["ar"], { type: "region" })
+  const byName = new Map<string, string>()
+  for (const a of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+    for (const b of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+      const name = countryName(a + b)
+      if (!name) continue
+      byName.set(fold(name), a + b)
+      const ar = arabic.of(a + b)
+      if (ar && ar !== a + b) byName.set(fold(ar), a + b)
+    }
+  }
+  return byName
+})()
+
+/**
+ * The country among the user's places (the app passes it as one of the `--place` terms), as its English name, the
+ * way a site's location search takes it; null when no term is a country's name.
+ */
+export function countryOf(places: readonly string[]): string | null {
+  const code = places.map((p) => COUNTRY_CODES.get(fold(p))).find((c) => c !== undefined)
+  return code ? countryName(code) : null
+}
+
+/**
+ * The offices of a many-office posting that name one of the places, or all of them when none does: a role open in
+ * ten countries is shown and judged by the office the user would work in.
+ */
+export function officesIn(offices: readonly string[], places: readonly string[]): string[] {
+  const near = offices.filter((o) => namedPlace(o, places) !== null)
+  return near.length > 0 ? near : [...offices]
+}
+
 export type WorkMode = "remote" | "hybrid" | "on-site"
 
 /**

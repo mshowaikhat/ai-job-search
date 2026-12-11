@@ -650,3 +650,34 @@ describe("argument errors exit 1 with a JSON error on stderr", () => {
     expect(errorOf(result.stderr).code).toBe("BAD_COMPANIES");
   });
 });
+
+describe("Eightfold sites end to end", () => {
+  const WORLEY = "https://jobs.worley.com/careers?domain=worley.com";
+  const SEARCH = "https://jobs.worley.com/api/pcsx/search?domain=worley.com&query=&start=0&sort_by=timestamp";
+
+  test("a whole board is read, and the default filter keeps the Saudi role", async () => {
+    const { result, requests } = await runWithBoards(["search", "--company", WORLEY]);
+    const out = parseJSON<Output>(result);
+    expect(requests).toEqual([SEARCH]);
+    expect(out.meta.companies[0]).toMatchObject({ vendor: "eightfold", board: "jobs.worley.com/worley.com", status: "ok", count: 3 });
+    expect(out.results.map((r) => r.title)).toEqual(["Project Engineer"]);
+  });
+
+  test("with places, a board that fits its first page is read whole, and a many-office role keeps the offices in them", async () => {
+    const { result, requests } = await runWithBoards(["search", "--company", WORLEY, "--location", "any", "--place", "Dammam", "--place", "Saudi Arabia"]);
+    const out = parseJSON<Output>(result);
+    expect(requests).toEqual([SEARCH]);
+    expect(out.meta.companies[0]).toMatchObject({ status: "ok", count: 3, places: "whole" });
+    expect(out.meta.companies[0]).not.toHaveProperty("board_total");
+    expect(out.results.find((r) => r.title === "Project Engineer")?.location).toBe("SA - WAS Site - Maaden Phosphate, Saudi Arabia");
+  });
+
+  test("detail returns the position, and an unknown one is NOT_FOUND", async () => {
+    const { result } = await runWithBoards(["detail", "eightfold:jobs.worley.com/worley.com:1133917376272", "--format", "plain"]);
+    expect(result.stdout).toContain("Project Engineer");
+    const missing = await runWithBoards(["detail", "eightfold:jobs.worley.com/worley.com:42"], {
+      status: { "https://jobs.worley.com/api/pcsx/position_details?position_id=42&domain=worley.com": 404 },
+    });
+    expect(errorOf(missing.result.stderr).code).toBe("NOT_FOUND");
+  });
+});

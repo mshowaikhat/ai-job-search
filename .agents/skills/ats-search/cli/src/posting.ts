@@ -20,12 +20,20 @@ export interface Posting {
 }
 
 /**
- * A list the board itself filtered to the user's places: every posting came back from a filter for one of them, and
- * one whose own place names none of them carries the filter's value as its place ("2 Locations" reads "Eastern
- * Province").
+ * A list the board itself filtered for the user's places. `asked` says what the board was asked for:
+ * - `places`: each of the places, as the board's own filter values name them. Every posting came back from a filter for
+ *   one of them, and one whose own place names none of them carries the filter's value as its place ("2 Locations"
+ *   reads "Eastern Province").
+ * - `country`: the places' country, through the site's own location search. That search may also answer jobs elsewhere
+ *   (a radius around the country, a loose text match), so each posting is still to be judged by its own place.
+ *
+ * `total` is how many postings the whole board states, with no place filter (the careers link's own filters kept), or
+ * null when the site states none: a board with none of its jobs in the places is not an empty board.
  */
 export interface InPlaces {
   inPlaces: Posting[]
+  asked: "places" | "country"
+  total: number | null
 }
 
 /** One ATS vendor's public job board. The CLI talks to vendors only through this. */
@@ -39,7 +47,8 @@ export interface Reader {
   list(board: string): Promise<Posting[] | null>
   /**
    * With the user's places (names as a posting may write them, the country among them): the board's postings in
-   * those places, asked of the board itself, or the whole board, as without places, when the reader cannot filter.
+   * those places or their country, asked of the board itself, or the whole board, as without places, when the reader
+   * cannot filter or the board is no bigger than the request that would filter it.
    */
   list(board: string, places: readonly string[]): Promise<Posting[] | InPlaces | null>
   /**

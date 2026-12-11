@@ -1,0 +1,56 @@
+{
+  "status": 200,
+  "error": {
+    "message": "",
+    "body": ""
+  },
+  "data": {
+    "id": 1133917376272,
+    "displayJobId": "VAD01FY",
+    "name": "Project Engineer",
+    "locations": [
+      "Vadodara, Gujarat, India",
+      "IN Navi Mumbai - Gigaplex Estate",
+      "IN Kolkata",
+      "SA - Dammam - MPP Onshore"
+    ],
+    "standardizedLocations": [
+      "Vadodara, GJ, IN",
+      "Navi Mumbai, MH, IN",
+      "Kolkata, WB, IN",
+      "West Perth, WA, AU",
+      "Hyderabad, TS, IN",
+      "Calgary, AB, CA",
+      "Muscat, Muscat Governorate, OM",
+      "sa - was site - maaden phosphate",
+      "Vadodara, GJ, IN",
+      "Abu Dhabi, Abu Dhabi, AE",
+      "Bogotá, Bogota, CO",
+      "Mumbai, MH, IN",
+      "Kuala Lumpur, Federal Territory of Kuala Lumpur, MY",
+      "Wellington, Wellington Region, NZ",
+      "Perth, WA, AU",
+      "Dammam, Eastern Province, SA",
+      "Edmonton, AB, CA",
+      "กทม, Bangkok, TH",
+      "West Perth, WA, AU",
+      "Santiago, Santiago Metropolitan Region, CL",
+      "Dammam, Eastern Province, SA",
+      "Vancouver, BC, CA",
+      "New Plymouth, Taranaki Region, NZ",
+      "México D.F., CDMX, MX",
+      "México D.F., CDMX, MX",
+      "Al Khobar, Eastern Province, SA"
+    ],
+    "postedTs": 1796897271,
+    "department": "Project Engineering",
+    "creationTs": 1796821214,
+    "jobDescription": "<p style=\"margin-bottom:0px;\"><span style=\"font-family:Verdana, Geneva, sans-serif;font-size:12px;\"><strong>About us</strong> </span></p><p style=\"margin-top:0px;\"><span style=\"font-family:Verdana, Geneva, sans-serif;font-size:12px;\">Worley is a global company of energy, chemicals and resources experts headquartered in Australia. We partner with our customers to deliver projects and create value across the life of their assets. We specialize in consulting, engineering, procurement and construction across the project lifecycle, with services extending through to operations and decommissioning. Leveraging extensive experience and AI-enabled delivery, we support customers in navigating complexity as they meet today's needs and transition to more sustainable solutions. </span></p><p><br><span style=\"font-family:Verdana, Geneva, sans-serif;font-size:12px;\"><strong>The Role</strong></span></p><p><span style=\"font-family:Verdana, Geneva, sans-serif;font-size:12px;\"><i><strong>As a Project Engineer with Worley, </strong></i>you will work closely with our existing team to deliver projects for our clients while continuing to develop your skills and experience etc. </span></p><ul><li><span style=\"font-family:Verdana, Geneva, sans-serif;font-size:12px;\">Ability to assist the Project Manager for various Project Management activities.</span></li><li><span style=\"font-family:Verdana, Geneva, sans-serif;font-size:12px;\">Organize and manage the project team, for successfully achieving Project</p>",
+    "location": "Vadodara, Gujarat, India",
+    "workLocationOption": "onsite",
+    "atsJobId": "VAD01FY",
+    "positionUrl": "/careers/job/1133917376272",
+    "publicUrl": "https://jobs.worley.com/careers/job/1133917376272"
+  },
+  "metadata": null
+}

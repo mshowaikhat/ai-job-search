@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { eightfold, eightfoldPlace, parseEightfoldPage, parseEightfoldPosting } from "../src/readers/eightfold";
 import { parseGreenhouseJob, parseGreenhouseJobs } from "../src/readers/greenhouse";
 import { parseWorkableJobs } from "../src/readers/workable";
 import { parseSmartRecruitersPage, parseSmartRecruitersPosting } from "../src/readers/smartrecruiters";
@@ -10,7 +12,7 @@ import { parseBreezyDescription, parseBreezyPostings } from "../src/readers/bree
 import { parseRecruiteeOffer, parseRecruiteeOffers } from "../src/readers/recruitee";
 import { parseTeamtailorFeed, rssDate } from "../src/readers/teamtailor";
 import { parseRipplingJob, parseRipplingJobs } from "../src/readers/rippling";
-import { morePages } from "../src/helpers";
+import { countryOf, morePages, withCountryName } from "../src/helpers";
 import { parseSuccessFactorsJob, parseSuccessFactorsPage } from "../src/readers/successfactors";
 import { parseOraclePage, parseOraclePosting } from "../src/readers/oracle";
 import { parseWorkdayDetail, parseWorkdayPage, parseWorkdayPosting, postedDate, saudiCountry } from "../src/readers/workday";
@@ -770,5 +772,114 @@ describe("Workday reader on hand-made responses in the shape of the public searc
     expect(changed({ title: "" })).toBeNull();
     expect(parseWorkdayDetail({}, BOARD, path)).toBeNull();
     expect(parseWorkdayDetail(raw, BOARD, "/job/../x")).toBeNull();
+  });
+});
+
+describe("Eightfold", () => {
+  const BOARD = "jobs.worley.com/worley.com";
+  const fixture = (name: string) => JSON.parse(readFileSync(join(import.meta.dir, "fixtures", name), "utf8"));
+
+  test("a search page parses to the contract fields, every place joined", () => {
+    const page = parseEightfoldPage(fixture("eightfold-worley-search-all.json"), BOARD);
+    expect(page.size).toBe(3);
+    expect(page.total).toBe(3);
+    const [lima, , engineer] = page.postings;
+    expect(lima).toMatchObject({
+      id: `eightfold:${BOARD}:1133916843557`,
+      location: "Lima, Lima Province, Peru",
+      url: "https://jobs.worley.com/careers/job/1133916843557",
+      vendor: "eightfold",
+      job_id: "1133916843557",
+      remote: false,
+      employment_type: null,
+      description: null,
+    });
+    expect(lima.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(engineer.location).toContain("SA - WAS Site - Maaden Phosphate, Saudi Arabia");
+  });
+
+  test("with the user's places, a many-country role shows only the offices in them", () => {
+    const page = parseEightfoldPage(fixture("eightfold-worley-search-all.json"), BOARD, ["Dammam", "Saudi Arabia"]);
+    const [lima, , engineer] = page.postings;
+    expect(engineer.location).toBe("SA - WAS Site - Maaden Phosphate, Saudi Arabia");
+    expect(lima.location).toBe("Lima, Lima Province, Peru");
+    // Another profile's places pick that profile's offices from the same role.
+    const india = parseEightfoldPage(fixture("eightfold-worley-search-all.json"), BOARD, ["Kolkata", "India"]).postings[2];
+    expect(india.location).toBe("Vadodara, Gujarat, India; IN Navi Mumbai - Gigaplex Estate, India; IN Kolkata, India");
+    // The site's answer to a search for the country: each role is open there among many countries, and shows only that.
+    const asked = parseEightfoldPage(fixture("eightfold-worley-search.json"), BOARD, ["Dammam", "Eastern Province", "Saudi Arabia"]);
+    expect(asked.postings.map((p) => p.location)).toEqual([
+      "SA - WAS Site - Maaden Phosphate, Saudi Arabia",
+      "SA - Dammam - Maaden Phosphate, Saudi Arabia",
+    ]);
+  });
+
+  test("a leading country code is spelled out, other places are left alone", () => {
+    expect(eightfoldPlace("SA - Dammam - MPP Onshore")).toBe("SA - Dammam - MPP Onshore, Saudi Arabia");
+    expect(eightfoldPlace("IN Kolkata")).toBe("IN Kolkata, India");
+    expect(eightfoldPlace("SG Singapore")).toBe("SG Singapore");
+    expect(eightfoldPlace("Cairo, Cairo, Egypt")).toBe("Cairo, Cairo, Egypt");
+    expect(eightfoldPlace("DOHA")).toBe("DOHA");
+  });
+
+  test("a malformed position is skipped and markup never reaches the text", () => {
+    expect(parseEightfoldPosting({ id: "x1", name: "Engineer" }, BOARD)).toBeNull();
+    expect(parseEightfoldPosting({ id: 7, name: "  " }, BOARD)).toBeNull();
+    const job = parseEightfoldPosting(fixture("eightfold-worley-job.json").data, BOARD)!;
+    expect(job.title).toBe("Project Engineer");
+    expect(job.description).not.toMatch(/<[a-z]/i);
+    expect(() => parseEightfoldPage({ data: {} }, BOARD)).toThrow();
+  });
+
+  test("detect takes /careers with a domain parameter and rejects look-alikes", () => {
+    const d = (u: string) => eightfold.detect(new URL(u));
+    expect(d("https://jobs.worley.com/careers?domain=worley.com")).toBe(BOARD);
+    expect(d("https://jobs.worley.com/careers?location=Saudi%20Arabia&domain=Worley.com")).toBe(BOARD);
+    expect(d("https://acme.eightfold.ai/careers?domain=acme.com&pid=1")).toBe("acme.eightfold.ai/acme.com");
+    expect(d("https://jobs.worley.com/careers?location=Saudi%20Arabia")).toBeNull();
+    expect(d("https://jobs.worley.com/jobs?domain=worley.com")).toBeNull();
+    expect(d("https://jobs.worley.com:8443/careers?domain=worley.com")).toBeNull();
+    expect(d("https://jobs.worley.com/careers?domain=../evil")).toBeNull();
+  });
+});
+
+describe("place strings", () => {
+  test("only the last part is a country code: a state code before it stays a state", () => {
+    expect(withCountryName("Riyadh, SA")).toBe("Riyadh, Saudi Arabia");
+    expect(withCountryName("SA")).toBe("Saudi Arabia");
+    expect(withCountryName("Adelaide, SA, AU")).toBe("Adelaide, SA, Australia");
+    expect(withCountryName("Houston, TX, US")).toBe("Houston, TX, United States");
+    expect(withCountryName("Riyadh, Riyadh, SA")).toBe("Riyadh, Saudi Arabia");
+    expect(withCountryName("  ")).toBeNull();
+  });
+
+  test("a lower-case ISO code is a code", () => {
+    expect(withCountryName("Manama, bh")).toBe("Manama, Bahrain");
+    expect(withCountryName("Dubai, ae")).toBe("Dubai, United Arab Emirates");
+    expect(withCountryName("Perth, WA, au")).toBe("Perth, WA, Australia");
+  });
+
+  test("a SuccessFactors row reads its place by the same rule", () => {
+    const row = (place: string) =>
+      `<html><head><script>var s = {"ssoCompanyId":"acme"};</script></head><body><table><tr class="data-row"><td>` +
+      `<a class="jobTitle-link" href="/job/Role/1/">Role</a></td><td><span class="jobLocation">${place}</span></td></tr></table></body></html>`;
+    const at = (place: string) => parseSuccessFactorsPage(row(place), "careers.acme.example/acme").postings[0]!.location;
+    expect(at("Adelaide, SA, AU")).toBe("Adelaide, SA, Australia");
+    expect(at("Manama, bh")).toBe("Manama, Bahrain");
+  });
+
+  test("the country among the places is found by its name, whichever country it is", () => {
+    expect(countryOf(["Dammam", "Eastern Province", "Saudi Arabia"])).toBe("Saudi Arabia");
+    expect(countryOf(["Munich", "germany"])).toBe("Germany");
+    expect(countryOf(["الدمام", "المملكة العربية السعودية"])).toBe("Saudi Arabia");
+    expect(countryOf(["Munich", "Bavaria"])).toBeNull();
+    expect(countryOf([])).toBeNull();
+  });
+
+  test("an Oracle requisition in many places shows the ones in the user's places, all when none is", () => {
+    const raw = { Id: "9", Title: "Engineer", PrimaryLocation: "Houston, Texas, United States", secondaryLocations: [{ Name: "Al Khobar, Eastern Province, Saudi Arabia" }, { Name: "Doha, Qatar" }] };
+    expect(parseOraclePosting(raw, "careers.acme.example/CX_1", ["Al Khobar", "Saudi Arabia"])!.location).toBe("Al Khobar, Eastern Province, Saudi Arabia");
+    expect(parseOraclePosting(raw, "careers.acme.example/CX_1", ["Tokyo", "Japan"])!.location).toBe("Houston, Texas, United States; Al Khobar, Eastern Province, Saudi Arabia; Doha, Qatar");
+    expect(parseOraclePosting(raw, "careers.acme.example/CX_1")!.location).toBe("Houston, Texas, United States; Al Khobar, Eastern Province, Saudi Arabia; Doha, Qatar");
   });
 });

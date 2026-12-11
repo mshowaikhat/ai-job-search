@@ -27,8 +27,17 @@ interface CompanyReport {
   board?: string
   count?: number
   error?: string
-  /** With --place: `asked` when the board itself was asked for the places, `whole` when it was read whole. */
-  places?: "asked" | "whole"
+  /**
+   * With --place, how the board was read. `asked`: the board was asked for the places themselves, and every posting it
+   * answered is in one of them. `country`: the board was asked for the places' country through the site's own search,
+   * which may answer jobs elsewhere, so each posting is to be judged by its place. `whole`: the board was read whole.
+   */
+  places?: "asked" | "country" | "whole"
+  /**
+   * With `places` asked or country: how many postings the whole board states, with no place filter. Left out when the
+   * site states none. A board with none of its jobs in the places has `count` 0 and a `board_total` above 0.
+   */
+  board_total?: number
 }
 
 /** The search output contract: a posting without its description. */
@@ -62,7 +71,11 @@ async function readCompany(entry: FollowedCompany, places: readonly string[]): P
     const read = places.length ? await reader.list(board, places) : await reader.list(board)
     if (read === null) return { report: { ...base, status: "board_not_found" }, postings: [] }
     const postings = Array.isArray(read) ? read : read.inPlaces
-    const asked = places.length ? { places: Array.isArray(read) ? ("whole" as const) : ("asked" as const) } : {}
+    const asked = !places.length
+      ? {}
+      : Array.isArray(read)
+        ? { places: "whole" as const }
+        : { places: read.asked === "places" ? ("asked" as const) : ("country" as const), ...(read.total !== null && { board_total: read.total }) }
     const named = entry.name ? postings.map((p) => ({ ...p, company: entry.name })) : postings
     return { report: { ...base, status: "ok", count: postings.length, ...asked }, postings: named }
   } catch (e) {

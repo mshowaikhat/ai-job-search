@@ -5,7 +5,7 @@ description: >
   Use this skill to read the careers pages of the companies the user follows, in
   Saudi Arabia (KSA) and the GCC, straight from their applicant tracking system
   (Greenhouse, Workable, SmartRecruiters, Pinpoint, Lever, Ashby, SAP SuccessFactors, Oracle Recruiting Cloud, Workday,
-  Breezy HR, Recruitee, Teamtailor, Rippling). Invoke for open roles at a
+  Breezy HR, Recruitee, Teamtailor, Rippling, Eightfold). Invoke for open roles at a
   followed company, new postings on a company's own job board, or the full text
   of one of those postings. Trigger phrases: jobs at <company>, is <company> hiring, open roles
   at the companies I follow, company careers page, followed companies, Saudi
@@ -21,14 +21,14 @@ Reads the public job boards of the companies you follow, through each company's
 applicant tracking system (ATS). One reader per ATS vendor lives in
 `cli/src/readers/`; this version ships **Greenhouse**, **Workable**,
 **SmartRecruiters**, **Pinpoint**, **Lever**, **Ashby**, **SAP SuccessFactors**, **Oracle Recruiting Cloud**, **Workday**,
-**Breezy HR**, **Recruitee**, **Teamtailor** and **Rippling** career sites. No
+**Breezy HR**, **Recruitee**, **Teamtailor**, **Rippling** and **Eightfold** career sites. No
 authentication, no API key and **zero runtime dependencies**: it runs with `bun`.
 
 Unlike a job-board search, this reads every posting a followed company publishes and
 filters client-side, so a run costs one request per company, whatever the query
 (SmartRecruiters: one per 100 postings; SuccessFactors: one per search results page;
 Oracle: one per 200 postings; Workday: one per 20 postings, of the Saudi Arabia ones when the portal
-has a country facet; Teamtailor: one per 100 postings).
+has a country facet; Teamtailor: one per 100 postings; Eightfold: one per 10 postings).
 
 ## ⚠️ SmartRecruiters: personal use only
 
@@ -101,7 +101,7 @@ Key flags:
 - `--limit <n>` / `-n <n>` — cap results emitted.
 - `--format json|table|plain` — default `json`.
 - `--companies <file>` / `--company <careers_url>` (repeatable) — see Setup.
-- `--place <text>` (repeatable) — a place to ask the board itself for, the country among them. A reader that can filter (Workday) lists only the postings the board gives for those places; the others read the whole board. `meta.companies` then says `places: "asked"` or `"whole"` per company. Without it every reader behaves as before.
+- `--place <text>` (repeatable) — a place to ask the board itself for, the country among them. `meta.companies` then says per company how its board was read: `places: "asked"` (Workday: each place asked of the portal's place facets; every posting is in one of them), `"country"` (Oracle, SuccessFactors, Eightfold: the site's own location search asked for the places' country; it may answer jobs elsewhere, so judge each posting by its `location`) or `"whole"` (a reader that cannot filter, places that name no country, or a board that fits its first page). With `asked` or `country`, `board_total` is how many postings the whole board states, left out when the site states none: `count: 0` with a `board_total` above 0 is a board with none of its jobs in the places, not an empty one. A many-office posting (Oracle, Eightfold) keeps only the offices that name a place, all of them when none does. Without `--place` every reader behaves as before.
 
 ### Fetch one posting's full text
 
@@ -113,7 +113,8 @@ bun run .agents/skills/ats-search/cli/src/cli.ts detail <id> [--format json|plai
 `greenhouse:tamara:5047640101`; a SuccessFactors board is `<host>/<company id>`, as in
 `successfactors:careers.stc.com.sa/stc:857465923`, and an Oracle board is `<host>/CX_<n>`, as in
 `oracle:careers.mobily.com.sa/CX_4002:2105`; a Workday board is `<host>/<tenant>/<site>`, as in
-`workday:wd3.myworkdaysite.com/yokogawa/yokogawa-career-site:R-100234`. A URL is not accepted: a Workable job URL does not
+`workday:wd3.myworkdaysite.com/yokogawa/yokogawa-career-site:R-100234`; an Eightfold board is `<host>/<tenant domain>`, as
+in `eightfold:jobs.worley.com/worley.com:1133917376272`. A URL is not accepted: a Workable job URL does not
 always name its board.
 
 ## Usage examples
@@ -195,8 +196,9 @@ failed to load.
   to 4 boards are read at once. The CLI retries 429/5xx with exponential backoff.
 - SuccessFactors search pages carry no description, company name or employment type:
   `detail` reads the posting page, `company` is the followed entry's `name`, and
-  `employment_type` is `null`. A bare country code location (`SA`) is printed as its
-  name (`Saudi Arabia`). SAB's site (`careers.sab.com`) listed no open positions on
+  `employment_type` is `null`. A country code in the location's last part, in either case
+  (`SA`, `Riyadh, SA`, `Manama, bh`), is printed as its name; a code before it is a state
+  (`Adelaide, SA, AU` is South Australia). SAB's site (`careers.sab.com`) listed no open positions on
   2026-11-30, so it reads as `ok` with `count: 0`.
 - Oracle Recruiting Cloud does not check the site number: an unknown one answers with the
   tenant's default postings, so copy `sitenumber` from the site's page source. The short
@@ -264,6 +266,12 @@ failed to load.
   joined by `; `. The list has no date, company, employment type or description: Rippling postings in
   `search` have `date: null` (they sort last and always pass `--jobage`), and `detail` reads all four from
   the job endpoint.
+- Eightfold career sites are read through the JSON their page calls (`/api/pcsx/search`, `/api/pcsx/position_details`).
+  The careers URL must carry the tenant's `domain` parameter (`<host>/careers?domain=<tenant domain>`): a plain
+  `/careers` page says nothing of its vendor. The search has no company name or employment type; `detail` reads the
+  description. A site may write an office as `SA - Dammam - Plant 2`; the reader adds the country's name.
+- Oracle, SuccessFactors and Eightfold with `--place`: the first page is read whole, which gives the board's total; a
+  board that fits it is read whole, and a bigger one is searched again for the places' country (see `--place`).
 - Adding a vendor: run `/add-ats`. It copies `cli/src/readers/_template.ts` to
   `cli/src/readers/<vendor>.ts` (a `Reader`: `vendor`, `detect`, `list`, optional `detail`,
   and `boardPattern` when its board ids are not plain slugs) and lists it in
