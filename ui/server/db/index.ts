@@ -1589,11 +1589,13 @@ function placesBackup(db: Database): void {
   for (const old of [name, ...copies.filter((c) => c !== name)].slice(PLACES_BACKUPS_KEPT)) rmSync(join(folder, old), { force: true });
 }
 
-// The jobs that go are remembered as seen outside `allowed`, the places they were judged against (rememberOutside).
+// The jobs that go with their page's text are remembered as seen outside `allowed`, the places they were judged against
+// (rememberOutside).
 export function dropOutOfPlace(store: Store, allowed: readonly string[]): number {
   const { db } = store;
   const going = db.query<{ id: string }, []>(OUT_OF_PLACE).all().map((j) => j.id);
   if (going.length === 0) return 0;
+  const read = going.filter((id) => !!getJob(store, id)?.description);
   // No copy, no drop: the jobs stay until a later check can keep one.
   try {
     placesBackup(db);
@@ -1602,7 +1604,7 @@ export function dropOutOfPlace(store: Store, allowed: readonly string[]): number
     return 0;
   }
   const gone = db.query(`DELETE FROM jobs WHERE id IN (${OUT_OF_PLACE})`).run().changes;
-  rememberOutside(store, going, allowed);
+  rememberOutside(store, read, allowed);
   return gone;
 }
 

@@ -52,12 +52,31 @@ test("a row with no place whose page names a place outside the user's places has
   expect(stored(store)).toEqual([]);
 });
 
-test("a row that states a place outside the user's places has no page opened, and is not stored", async () => {
+test("a row that states a place outside the user's places has its page opened once, and is not stored", async () => {
   const store = open(":memory:");
   const { look, opened } = company(store, () => [{ url: URL_1, title: "Data Analyst", place: "Dubai, United Arab Emirates" }], { [URL_1]: page("Dubai, United Arab Emirates") });
   expect(await look(["Riyadh"])).toMatchObject({ outcome: "ok", fetched: 1, new: 0 });
-  expect(opened).toEqual([]);
+  await look(["Riyadh"]);
+  await look(["Riyadh"]);
+  expect(opened).toEqual([URL_1]);
   expect(stored(store)).toEqual([]);
+});
+
+test("a row that states a place outside the user's places is kept when its page says the job is remote", async () => {
+  const store = open(":memory:");
+  const remote: PostingFill = { text: `${TEXT} This is a fully remote position.`, location: "Dubai, United Arab Emirates", locationFrom: "structured", postedAt: null };
+  const { look, opened } = company(store, () => [{ url: URL_1, title: "Data Analyst", place: "Dubai, United Arab Emirates" }], { [URL_1]: remote });
+  expect(await look(["Riyadh"])).toMatchObject({ new: 1 });
+  expect(opened).toEqual([URL_1]);
+  expect(stored(store)).toHaveLength(1);
+});
+
+test("a job page that could not be read is tried again at the next check", async () => {
+  const store = open(":memory:");
+  const { look, opened } = company(store, () => [{ url: URL_1, title: "Data Analyst", place: "Dubai, United Arab Emirates" }], {});
+  await look(["Riyadh"]);
+  await look(["Riyadh"]);
+  expect(opened).toEqual([URL_1, URL_1]);
 });
 
 test("a job a check took out for its place has its page opened no more at the checks after", async () => {

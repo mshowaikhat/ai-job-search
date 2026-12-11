@@ -196,6 +196,12 @@ export function placeOf(store: Store, posting: JobInput, allowed: readonly strin
   return !getJob(store, id) && seenOutside(store, id, allowed) ? "out" : verdict;
 }
 
+// Whether an earlier check read this posting's page and left the job out for these same places, and nothing the list
+// says now puts it in them.
+export function seenOut(store: Store, posting: JobInput, allowed: readonly string[], inPlaces: boolean): boolean {
+  return seenOutside(store, jobId(posting), allowed) && placeOf(store, posting, allowed, inPlaces) === "out";
+}
+
 // Stores a source's postings, judges the new ones and the ones whose place moved, merges the copies no one needs to be
 // asked about, and queues the pairs that stay uncertain. `fetched` counts what the source read, before it left out
 // postings the gate sets aside.
@@ -221,9 +227,10 @@ function storePostings(
     const verdict = placeOf(store, posting, allowed, inPlaces);
     const kept = verdict !== "out";
     // A job outside the places is stored only when it is stored already: its place is refreshed, and it is kept if the
-    // user acted on it. One not stored is remembered, so its page is not opened again (discover/company.ts).
+    // user acted on it. One not stored whose page was read is remembered, so the page is not opened again
+    // (discover/company.ts); one whose page was not read yet may still turn out remote.
     if (!kept && !getJob(store, jobId(posting))) {
-      outside.push(jobId(posting));
+      if (posting.description || posting.missing) outside.push(jobId(posting));
       continue;
     }
     const { id, created, moved: placeMoved } = upsertJob(store, { ...posting, spansPlaces: !inPlaces });

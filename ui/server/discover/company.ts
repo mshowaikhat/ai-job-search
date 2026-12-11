@@ -9,7 +9,7 @@ import { fillPostings, placed, type NoPosting, type PostingFill } from "../fetch
 import type { ListRead } from "../fetch/list.ts";
 import { unconfirmedError, type Outcome, type RobotsOverride, type Rung } from "../fetch/ladder.ts";
 import type { ReadHow } from "../fetch/read.ts";
-import { placeOf, type Lane, type Source, type SourceResult, type Window } from "../refresh.ts";
+import { seenOut, type Lane, type Source, type SourceResult, type Window } from "../refresh.ts";
 import { matchUrl, type SourceMethod } from "./ats.ts";
 import { doorOf, isInterest, type Program } from "./doors.ts";
 import { nameDoubt, nextStep, sameMethod, type DiscoverStart, type Discovery, type TrailStep } from "./discover.ts";
@@ -260,8 +260,8 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
   // A list gives a title, a link and sometimes a place. For the postings worth a look, the job's own page gives the
   // text, the place and the date, so the filters and the score judge the job on what it says; every other job has the
   // place its address or title names (fill.ts). A job already stored with its text is not opened again, and neither is
-  // one outside the person's places, as the check would judge it unopened (refresh.ts placeOf): its row says so, or its
-  // page said so at an earlier check. A list asked for the places (`inPlaces`) lists only jobs in them.
+  // one whose page an earlier check read and found outside the person's places (refresh.ts seenOut). A row that names
+  // a place outside them is still opened that once: its page may say the job is remote.
   // Its pages start at `rung`, the one the list needed: a site whose list needs the browser serves its job pages the
   // same way, and a plain request first would only come back empty.
   async function fill(result: Extract<SourceResult, { kind: "ok" }>, rung: Rung | null, inPlaces = false): Promise<SourceResult> {
@@ -272,7 +272,7 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
     const known = (p: JobInput) => {
       const id = p.vendorKey ?? certainKey(p);
       const answer = textAnswer(store, id);
-      return !!getJob(store, id)?.description || answer === "gone" || answer === "blocked" || placeOf(store, placed(p), allowed, inPlaces) === "out";
+      return !!getJob(store, id)?.description || answer === "gone" || answer === "blocked" || seenOut(store, placed(p), allowed, inPlaces);
     };
     const { postings, report } = await fillPostings(result.postings, {
       worth, known, read: (url) => readPosting(url, company.robotsOverride, rung),
