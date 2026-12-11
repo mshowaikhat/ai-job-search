@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getHistory, getJob, getSkip, getStatus, IllegalTransition, open, setStatus, skip, upsertJob, type Store } from "../server/db/index.ts";
+import { PYTHON } from "../server/python.ts";
 import { TRACKER_HEADER, writeDrafted } from "../scripts/tracker_write.ts";
 
 const repos: string[] = [];
@@ -214,7 +215,7 @@ test("upstream's Python readers accept what the writer produced", () => {
     "assert len(tracker_pairs(repo / 'job_search_tracker.csv')) == 1",
     "print('ok')",
   ].join("\n");
-  const run = Bun.spawnSync(["python", "-I", "-c", code, repo], { windowsHide: true });
+  const run = Bun.spawnSync([PYTHON, "-I", "-c", code, repo], { windowsHide: true });
   expect(run.stderr.toString()).toBe("");
   expect(run.stdout.toString().trim()).toBe("ok");
 }, 30000);

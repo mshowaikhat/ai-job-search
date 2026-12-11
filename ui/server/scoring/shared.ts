@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { VERDICTS, type Dimensions, type Verdict, type Verdicts } from "./score.ts";
 
-const PYTHON = process.platform === "win32" ? "python" : "python3";
+import { PYTHON } from "../python.ts";
 const RANK_STATE = join(import.meta.dir, "..", "..", "..", "tools", "rank_state.py");
 
 // One job's result in the shape rank_state.py apply takes (rank.md Step 2).

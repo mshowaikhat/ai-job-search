@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ESLint } from "eslint";
 import stylelint from "stylelint";
-import { lintSource, lintTree, type LintRule } from "../scripts/lint_ui.ts";
+import { lintPython, lintPythonTree, lintSource, lintTree, type LintRule } from "../scripts/lint_ui.ts";
 
 const UI = join(import.meta.dir, "..");
 
@@ -116,6 +116,29 @@ describe("lint_ui", () => {
 
   test("src/ is clean", () => {
     expect(lintTree()).toEqual([]);
+  });
+
+  // The fixtures spell python as \x70ython so that this file does not trip the rule it tests.
+  const commands = [
+    `const PYTHON = process.platform === "win32" ? "\x70ython" : "\x70ython3";`,
+    `Bun.spawnSync(["\x70ython", "-c", code], { windowsHide: true });`,
+    `spawnSync('\x70ython3', args);`,
+    `if (cmd[0] === "\x70ython.exe") return ok;`,
+  ];
+  for (const code of commands) {
+    test(`flags the Python command in ${code}`, () => {
+      expect(lintPython("server/fixture.ts", code).map((f) => f.rule)).toContain("python-command");
+    });
+  }
+
+  test("python as a word, PYTHON from the finder, and the finder itself pass", () => {
+    expect(lintPython("server/relevance.ts", `const WORDS = ["sre", "\x70ython", "java"];`)).toEqual([]);
+    expect(lintPython("server/seen.ts", `Bun.spawn([PYTHON, tool], { windowsHide: true });`)).toEqual([]);
+    expect(lintPython("server/python.ts", `return "\x70ython";`)).toEqual([]);
+  });
+
+  test("ui/ names no Python command outside server/python.ts", () => {
+    expect(lintPythonTree()).toEqual([]);
   });
 });
 

@@ -3,6 +3,7 @@ import { hasCaptcha, jobLinks, judgePage, type Page } from "../server/fetch/dete
 import { climb, USER_AGENT, type Proc, type Runner } from "../server/fetch/ladder.ts";
 import { parsePreferences } from "../server/prefs.ts";
 import { BROWSER_PROFILE, ladderFor } from "../server/run.ts";
+import { PYTHON } from "../server/python.ts";
 import { CAPTCHA, CF_CHALLENGE, RECAPTCHA, TURNSTILE_SHELL } from "./fake_web.ts";
 
 const URL_ = "https://careers.example.sa/jobs";
@@ -46,7 +47,7 @@ function fakeRunner(s: Script) {
   const runner: Runner = {
     async exec(cmd) {
       calls.push(cmd);
-      if (cmd[0] === "python" || cmd[0] === "python3") {
+      if (cmd[0] === PYTHON) {
         return { code: s.robots ?? 0, stdout: s.robots ? "DISALLOWED for * - do not retry" : "ALLOWED", stderr: "" };
       }
       if (cmd[0] !== "agent-browser") {
@@ -182,7 +183,7 @@ describe("climb", () => {
     const f = fakeRunner({ plain: new Error("timeout"), browser: { visible: page(LISTING) } });
     expect(await climb(URL_, { maxRung: "visible", runner: f.runner, profileDir: "C:/p" })).toMatchObject({ kind: "ok", rung: "visible" });
     expect(f.browserOpens()[1]).toEqual(expect.arrayContaining(["--headed", "--profile", "C:/p"]));
-    expect(f.calls.filter((c) => c[0]!.startsWith("python"))).toHaveLength(1);
+    expect(f.calls.filter((c) => c[0] === PYTHON)).toHaveLength(1);
   });
 
   // The SNB-read-Elm case: the visible rung opened one site and read a page from the site before it.

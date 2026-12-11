@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { jobAnchors, type Page } from "../server/fetch/detect.ts";
 import type { Outcome, Proc, Runner } from "../server/fetch/ladder.ts";
 import type { ListRead } from "../server/fetch/list.ts";
+import { PYTHON } from "../server/python.ts";
 
 // A list read as the ladder answers it, for a test that scripts the answer: the page's own job links, read at the rung
 // the outcome names.
@@ -44,7 +45,7 @@ export function fakeWeb(site: Record<string, FakePage>) {
   let headed = false;
   const runner: Runner = {
     async exec(cmd) {
-      if (cmd[0] === "python" || cmd[0] === "python3") {
+      if (cmd[0] === PYTHON) {
         const url = cmd.at(-1)!;
         if (site[url]?.unconfirmed) return { code: 3, stdout: "UNCONFIRMED (HTTP 503) - not opened in this run", stderr: "" };
         return site[url]?.disallowed ? { code: 1, stdout: "DISALLOWED for * - do not retry", stderr: "" } : { code: 0, stdout: "ALLOWED", stderr: "" };

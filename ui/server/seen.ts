@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { Store } from "./db/index.ts";
 import { isLinkedInPosting, LINKEDIN } from "./linkedin.ts";
 
-const PYTHON = process.platform === "win32" ? "python" : "python3";
+import { PYTHON } from "./python.ts";
 const UPSTREAM_TYPES = ["full_time", "part_time", "contract", "freelance"];
 const day = (iso: string | null) => (iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10) : null);
 
