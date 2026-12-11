@@ -38,6 +38,7 @@ export const inbox: Record<keyof typeof en, string> = {
 
   "row.notScored": "لم تُقيَّم",
   "row.waitingText": "بلا نصّ إعلان",
+  "row.textNext": "النصّ مع البحث القادم",
   "row.queued": "في الانتظار",
   "row.scoring": "جارٍ التقييم",
   "row.failed": "تعذّر التقييم",

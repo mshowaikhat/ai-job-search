@@ -37,6 +37,7 @@ export const inbox = {
 
   "row.notScored": "Not scored",
   "row.waitingText": "No posting text",
+  "row.textNext": "Text on next check",
   "row.queued": "Queued",
   "row.scoring": "Scoring",
   "row.failed": "Could not score",
