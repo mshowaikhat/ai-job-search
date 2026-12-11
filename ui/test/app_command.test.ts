@@ -147,20 +147,20 @@ describe("import", () => {
     { title: "", url: "https://careers.blocked.example/job/104" },
   ];
 
-  test("stores the jobs as a check does: stamped with the company, one outside the places set aside with why, a hostile text kept out", () => {
+  test("stores the jobs as a check does: stamped with the company, one outside the places counted and not stored, a hostile text kept out", () => {
     const ws = user();
     const file = join(ws.repo, "jobs.json");
     writeFileSync(file, JSON.stringify({ meta: { companies: [] }, results }));
     const r = app(ws.repo, "import", "Blocked Company", file);
     expect(r.status).toBe(0);
-    expect(r.answer).toMatchObject({ ok: true, company: "Blocked Co", read: 3, new: 3, alreadyStored: 0, inbox: 2, notListed: 0 });
-    expect(r.answer.setAside).toEqual([expect.objectContaining({ title: "Data Engineer", reason: { kind: "filter", filters: ["location"] }, why: expect.stringContaining("location") })]);
+    expect(r.answer).toMatchObject({ ok: true, company: "Blocked Co", read: 3, new: 2, alreadyStored: 0, inbox: 2, outsidePlaces: 1, notListed: 0 });
+    expect(r.answer.setAside).toEqual([]);
     expect(r.answer.textNotStored).toEqual([{ title: "BI Developer", url: "https://careers.blocked.example/job/103", why: expect.stringContaining("posting_guard: ⚠") }]);
     expect(r.answer.dropped).toEqual(["1 result without a title or URL dropped"]);
     const store = open(ws.db, ws.repo);
     try {
       const jobs = store.db.query<{ id: string }, []>("SELECT id FROM jobs").all().map(({ id }) => getJob(store, id)!);
-      expect(jobs).toHaveLength(3);
+      expect(jobs).toHaveLength(2);
       expect(jobs.every((j) => j.company === "Blocked Co" && j.source === "company:Blocked Co")).toBe(true);
       expect(jobs.find((j) => j.title === "BI Developer")!.description).toBeNull();
       expect(jobs.find((j) => j.title === "Data Analyst")!.description).toContain("dashboards in SQL");
@@ -168,19 +168,19 @@ describe("import", () => {
       store.db.close();
     }
     // The company's row counts them, as after a check of its own.
-    expect(app(ws.repo, "why", "Blocked Co").answer.company.health).toMatchObject({ state: "working", onBoard: 3, openJobs: 2, setAside: 1 });
+    expect(app(ws.repo, "why", "Blocked Co").answer.company.health).toMatchObject({ state: "working", board: 3, inPlaces: 2, openJobs: 2, setAside: 0 });
   });
 
   test("the same file again changes nothing, and a bare list of results reads the same", () => {
     const ws = user();
     const file = join(ws.repo, "jobs.json");
     writeFileSync(file, JSON.stringify(results));
-    expect(app(ws.repo, "import", "Blocked Co", file).answer.new).toBe(3);
+    expect(app(ws.repo, "import", "Blocked Co", file).answer.new).toBe(2);
     const again = app(ws.repo, "import", "Blocked Co", file);
-    expect(again.answer).toMatchObject({ ok: true, read: 3, new: 0, alreadyStored: 3, inbox: 2 });
+    expect(again.answer).toMatchObject({ ok: true, read: 3, new: 0, alreadyStored: 2, inbox: 2, outsidePlaces: 1 });
     const store = open(ws.db, ws.repo);
     try {
-      expect(store.db.query<{ n: number }, []>("SELECT count(*) AS n FROM jobs").get()!.n).toBe(3);
+      expect(store.db.query<{ n: number }, []>("SELECT count(*) AS n FROM jobs").get()!.n).toBe(2);
     } finally {
       store.db.close();
     }

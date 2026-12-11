@@ -333,10 +333,12 @@ title and url are needed; the rest when known. id, vendor and job_id together na
       const report = await refreshSource(ctx.store(), { name: source, run: async () => ({ kind: "ok", postings, warnings: parsed.warnings }) }, prefs);
       if (report.outcome === "error") throw new Refusal("failed", report.error);
       const landed = where(ctx.store(), postings.map((p) => p.vendorKey ?? certainKey(p)), prefs);
-      ctx.say(`${company.name}: ${report.fetched} read, ${report.new} new, ${landed.setAside.length} set aside${refused.length ? `, ${refused.length} texts not stored` : ""}`);
+      // With places chosen, a job outside them is not stored (refresh.ts storePostings), so it is counted here, not listed.
+      const outsidePlaces = report.inPlaces == null ? 0 : report.fetched - report.inPlaces;
+      ctx.say(`${company.name}: ${report.fetched} read, ${report.new} new, ${outsidePlaces} outside your places and not stored, ${landed.setAside.length} set aside${refused.length ? `, ${refused.length} texts not stored` : ""}`);
       return {
         ok: true, company: company.name, read: report.fetched, new: report.new, alreadyStored: report.merged,
-        inbox: landed.inbox, setAside: landed.setAside, notListed: landed.notListed, textNotStored: refused, dropped: report.warnings,
+        inbox: landed.inbox, outsidePlaces, setAside: landed.setAside, notListed: landed.notListed - outsidePlaces, textNotStored: refused, dropped: report.warnings,
         next: landed.inbox > 0 ? "The new jobs wait for a score: bun run app queue, then bun run app scores <file>; or the app scores them at the next check." : null,
       };
     },
