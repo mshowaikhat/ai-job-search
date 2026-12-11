@@ -114,20 +114,22 @@ test("a run the user stops ends after the batch in flight is saved, and the next
 
 test("a stopped run keeps what it saved, and the next run resumes without sending a saved job again", async () => {
   const { store, ids } = setup(8);
+  // The first batch hits the limit while the second is with the AI: the second is saved, and no third is sent.
   const limited = fakeRunner((b, call) => {
-    if (call === 2) throw new Stop("limit", "claude: success: 429: Claude AI usage limit reached");
+    if (call === 1) throw new Stop("limit", "claude: success: 429: Claude AI usage limit reached");
     return { results: b.jobs.map((j) => scored(j.key, b.lang)) };
   });
   const first = await run(store, limited.runner, { batchSize: 3 });
+  expect(limited.sent).toHaveLength(2);
   expect(first).toMatchObject({ outcome: "stopped", problem: "limit", scored: 3, remaining: 5 });
   // A limit says nothing about the jobs: none of them counts a try.
   expect(scoreAttempts(store)).toEqual([]);
-  expect(scoreRuns(store).map((r) => r.outcome)).toEqual(["ok", "error"]);
-  expect(scoreRuns(store)[1]).toMatchObject({ error: "limit: claude: success: 429: Claude AI usage limit reached" });
+  expect(scoreRuns(store).map((r) => r.outcome)).toEqual(["error", "ok"]);
+  expect(scoreRuns(store)[0]).toMatchObject({ error: "limit: claude: success: 429: Claude AI usage limit reached" });
 
   const resumed = allScored();
   expect(await run(store, resumed.runner, { batchSize: 3 })).toMatchObject({ outcome: "done", scored: 5, remaining: 0 });
-  const firstTitles = new Set(limited.sent[0]!.jobs.map((j) => j.title));
+  const firstTitles = new Set(limited.sent[1]!.jobs.map((j) => j.title));
   expect(resumed.sent.flatMap((b) => b.jobs.map((j) => j.title)).some((t) => firstTitles.has(t))).toBe(false);
   expect(ids.every((id) => getScore(store, id) !== null)).toBe(true);
 });

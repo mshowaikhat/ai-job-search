@@ -42,7 +42,7 @@ import { scrapeEntries, shareFound } from "./seen.ts";
 import { linkedinFor } from "./source_choice.ts";
 import { rankedEntries } from "./scoring/shared.ts";
 import { taskRunner, type AnyTask } from "./tasks.ts";
-import { markerPath, saveLanguage, setupState, type SetupState } from "./setup_marker.ts";
+import { markerPath, readMarker, saveLanguage, setupState, type SetupState } from "./setup_marker.ts";
 import { applyChange, BadChange, parseChange, settingsView, type SettingsView } from "./settings.ts";
 import { listModelsLive, type ModelOption } from "../scripts/models.ts";
 import { autoScoring, LANGS, takeRanked, type FailReason, type JobState, type Lang, type ScoringProblem } from "./scoring/score.ts";
@@ -293,7 +293,7 @@ export interface ApiDeps {
 }
 
 const SUGGESTIONS_SHOWN = 20;
-// How long the posting-text fetch after a check may run; jobs left over wait for the next check.
+// How long the posting-text fetch after a check, or resumed at startup, may run; jobs left over wait for the next one.
 const TEXT_MINUTES = 15;
 const PING_MS = 5000;
 // Asking Task Scheduler takes about a second, so it is read in the background this often, and after every change.
@@ -736,10 +736,13 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const shared = await shareFound(ws.repo, scrapeEntries(db()));
     wrote("added" in shared ? `${shared.added} added` : shared.error);
     if ("error" in shared && !shared.error.startsWith("no ")) console.error(`seen_jobs.json: ${shared.error}`);
-    // The rule `bun run refresh` follows: with scoring.auto on, scoring starts on its own once per check, after the
-    // posting texts are in, in the language the check was asked in, for at most scoring.perCheck jobs. A scoring run
-    // the user started during the check is this check's scoring step.
-    const auto = autoScoring(prefs().scoring);
+    scoreAfterTexts(lang, autoScoring(prefs().scoring));
+  }
+
+  // The rule `bun run refresh` follows: with scoring.auto on, scoring starts on its own once the posting texts are in,
+  // in the language the check was asked in, for at most scoring.perCheck jobs. A scoring run the user started meanwhile
+  // is this scoring step.
+  function scoreAfterTexts(lang: Lang, auto: { on: boolean; perCheck: number }) {
     if (scoring && !scoring.finished) return setStage("scoring");
     if (auto.on && scoringQueue(db()).length > 0) {
       setStage("scoring");
@@ -749,8 +752,33 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     finishCycle({ ok: true, error: null, scored: 0, problem: null });
   }
 
+  // At startup, the posting texts a stopped app left waiting are read without another press, and scored after, as the
+  // check that queued them would have done: in the app's language, for at most scoring.perCheck jobs. Only with scoring
+  // after checks on, and only while nothing else runs. A check pressed meanwhile reads the rest and scores after.
+  async function resumeTexts() {
+    const p = loadPreferences(ws.prefs);
+    if (!p.ok || stage !== "idle") return;
+    const auto = autoScoring(p.prefs.scoring);
+    if (!auto.on || textQueue(db()).length === 0) return;
+    const checks = runs;
+    cycle = { found: 0, read: 0, since: new Date().toISOString() };
+    setStage("reading");
+    const read = step("posting texts left from before the app started");
+    await fetchTexts(p.prefs).catch((err) => console.error(`posting texts: ${err instanceof Error ? err.message : String(err)}`));
+    read(texts ? `${texts.fetched} of ${texts.jobs} fetched` : undefined);
+    if (runs === checks) scoreAfterTexts(readMarker(markerPath(ws))?.language ?? "en", auto);
+  }
+
+  // One text step at a time: a check's waits for the one going (resumed at startup), then takes the jobs still waiting.
+  let reading: Promise<void> = Promise.resolve();
+  function fetchTexts(p: Preferences): Promise<void> {
+    const next = reading.then(() => readTexts(p));
+    reading = next.catch(() => {});
+    return next;
+  }
+
   // Sets the step's run before anything else, so the first "reading" a page sees already counts the jobs.
-  async function fetchTexts(p: Preferences) {
+  async function readTexts(p: Preferences) {
     const jobs = textQueue(db()).length;
     setTexts({ startedAt: new Date().toISOString(), jobs, done: 0, fetched: 0, finished: jobs === 0 ? new Date().toISOString() : null });
     if (jobs === 0) return;
@@ -1576,6 +1604,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
 
   return {
     routes: app,
+    resume: resumeTexts,
     close() {
       stopWatching();
       clearInterval(scheduleTimer);

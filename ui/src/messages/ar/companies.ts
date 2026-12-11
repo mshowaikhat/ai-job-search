@@ -83,6 +83,7 @@ export const companies: Record<keyof typeof en, string> = {
   "companies.problem.found_none": "لم تعرض صفحة الوظائف لديها أي وظيفة في آخر مرة، فربما انتقلت",
   "companies.problem.no_answer": "صفحة الوظائف لديها لم تستجب",
   "companies.problem.no_answer.linkedin": "لم يستجب LinkedIn عند البحث عن وظائفها",
+  "companies.problem.slow": "استغرقت صفحة الوظائف لديها وقتًا طويلًا، وسيحاول التطبيق قراءتها مجددًا في البحث القادم",
   "companies.problem.busy": "كان التطبيق مشغولًا، وسيحاول قراءتها مجددًا في البحث القادم",
   "companies.problem.linkedin_off": "ليست لديها صفحة وظائف وLinkedIn مغلق، لذلك لا تُقرأ",
   "companies.read.counts": "لم تُقرأ أي وظيفة.|قُرئت وظيفة واحدة. منها {kept} لك و{aside} وُضعت جانبًا.|قُرئت وظيفتان. منهما {kept} لك و{aside} وُضعت جانبًا.|قُرئت {n} وظائف. منها {kept} لك و{aside} وُضعت جانبًا.|قُرئت {n} وظيفة. منها {kept} لك و{aside} وُضعت جانبًا.|قُرئت {n} وظيفة. منها {kept} لك و{aside} وُضعت جانبًا.",
