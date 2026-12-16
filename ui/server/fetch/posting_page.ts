@@ -8,7 +8,7 @@
 //   sole_city:  the posting's text names exactly one known city and no other, so that city is where it is. Weakest, and
 //               used only when nothing above answered.
 import { cityLabel, inSaudiArabia, places, postedDay } from "../text.ts";
-import { applyPath, emptyStatement, jobLinks } from "./detect.ts";
+import { applyPath, emptyStatement, jobLinks, plainTitle } from "./detect.ts";
 import { claimedTotal } from "./list.ts";
 
 export type PlaceFrom = "structured" | "labelled" | "sole_city";
@@ -156,6 +156,13 @@ function soleCity(text: string): string | null {
   const named = [...places(text)].filter((p) => p !== "remote");
   const cities = named.filter((p) => cityLabel(p) !== null);
   return cities.length === 1 && cities.length === named.length ? cityLabel(cities[0]!) : null;
+}
+
+// The job's title as the page's own JobPosting data states it, or null. A page's <title> and headings often name the
+// site or the list instead ("Careers | Company"), so they are not read.
+export function postingTitle(html: string): string | null {
+  const title = jobPostings(html).map((p) => asText(p.title)).find(Boolean);
+  return title ? plainTitle(title).replace(/\s+/g, " ").trim().slice(0, 200) || null : null;
 }
 
 // `text` is the posting's cleaned text when the caller has it: the weakest answer reads it, never the whole page,

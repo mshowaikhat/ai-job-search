@@ -61,6 +61,9 @@ CREATE TABLE IF NOT EXISTS jobs (
   -- country, a list read whole): a job of it that states no place may be anywhere, and waits for its place
   -- (filters.ts location_unknown). 0 once a source asked for the places lists it.
   spans_places INTEGER NOT NULL DEFAULT 0 CHECK (spans_places IN (0, 1)),
+  -- 1 while the title is only the kind of offer a Telegram post named ("Internship Program", telegram-search's row with
+  -- no role): the posting's own title replaces it once, when the enrich step reads one (db saveTitle).
+  title_from_kind INTEGER NOT NULL DEFAULT 0 CHECK (title_from_kind IN (0, 1)),
   CHECK (salary_min IS NULL OR salary_max IS NULL OR salary_min <= salary_max)
 );
 CREATE INDEX IF NOT EXISTS jobs_url_clean ON jobs(url_clean);
