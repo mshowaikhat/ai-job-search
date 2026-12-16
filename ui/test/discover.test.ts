@@ -290,6 +290,20 @@ describe("discover", () => {
       expect(matchUrl(home)).toBeNull();
     }
   });
+  test("a page that links to itself with a fresh session state in its address is opened once", async () => {
+    // A framework page (Oracle ADF here) writes its session state into every link it draws (`_adf.ctrl-state`,
+    // `_afrLoop`), so each visit links to the same page at a new address. Opened anew each time in the browser, it took
+    // most of a check's minute on the owner's install.
+    const portal = (state: string) => `https://www.acme.com.sa/portal/faces/Register?org=7&_adf.ctrl-state=${state}&_afrLoop=${state.length}`;
+    const { web, result } = run({
+      "https://www.acme.com.sa/careers": { plain: html(`<a href="${portal("a1")}">Search jobs</a>`) },
+      [portal("a1")]: { plain: SHELL, browser: html(`<a href="${portal("b22")}">Search jobs</a>`) },
+      [portal("b22")]: { plain: SHELL, browser: html(`<a href="${portal("c333")}">Search jobs</a>`) },
+      [portal("c333")]: { plain: SHELL, browser: html(`<a href="${portal("d4444")}">Search jobs</a>`) },
+    }, "https://www.acme.com.sa/careers");
+    expect((await result).method).toEqual({ kind: "none" });
+    expect(web.opened).toEqual([portal("a1")]);
+  });
 });
 
 describe("candidates", () => {
