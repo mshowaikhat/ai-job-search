@@ -4,8 +4,8 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { open } from "../server/db/index.ts";
-import { liveFetcher } from "../server/enrich.ts";
+import { open, textQueue } from "../server/db/index.ts";
+import { enrichTexts, liveFetcher } from "../server/enrich.ts";
 import type { Runner } from "../server/fetch/ladder.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
 import { refreshSource, type Source, type SourceResult } from "../server/refresh.ts";
@@ -128,9 +128,29 @@ test("a channel job is read from its apply page, never through ats-search's deta
     http: async (url: string) => ({ status: 200, finalUrl: url, html: `<html><body><main><h1>Marketing Intern</h1><p>${text}</p></main></body></html>` }),
     daemonPid: () => null,
   };
-  const fetched = await liveFetcher("/repo", { maxRung: "plain", runner }, cli)({
+  const fetched = await liveFetcher("/repo", { maxRung: "plain", runner }, { linkedin: true, run: cli })({
     id: "greenhouse:5551234", source: TELEGRAM, url: "https://job-boards.greenhouse.io/acmetrading/jobs/5551234", portalId: null, title: "Marketing - Internship Program",
   });
   expect(calls).toEqual([]);
   expect(fetched).toMatchObject({ kind: "ok", via: "page" });
+});
+
+test("with LinkedIn off, a channel job whose apply link is on LinkedIn makes no request, and waits for LinkedIn to be on", async () => {
+  const calls: string[] = [];
+  const cli = async (skill: string) => (calls.push(skill), { code: 1, stdout: "", stderr: "" });
+  const runner: Runner = {
+    exec: () => Promise.reject(new Error("no exec")),
+    http: async (url: string) => (calls.push(url), { status: 200, finalUrl: url, html: "<p>x</p>" }),
+    daemonPid: () => null,
+  };
+  const store = open(":memory:");
+  await refreshSource(store, fixed(TELEGRAM, CHANNEL_OUTPUT), NO_FILTERS);
+  const before = store.db.query<{ title: string; location: string | null; company_id: number | null }, []>("SELECT title, location, company_id FROM jobs WHERE id = 'linkedin:1111111111'").get();
+  const report = await enrichTexts(store, liveFetcher("/repo", { maxRung: "plain", runner }, { linkedin: false, run: cli }));
+  expect(calls.filter((c) => c === "linkedin-search" || /linkedin\.com/.test(c))).toEqual([]);
+  expect(report.missing.blocked).toBeGreaterThanOrEqual(1);
+  // The job keeps what the post said, and is asked for again on the next run.
+  expect(store.db.query("SELECT title, location, company_id FROM jobs WHERE id = 'linkedin:1111111111'").get()).toEqual(before);
+  expect(textQueue(store).some((j) => j.id === "linkedin:1111111111")).toBe(true);
+  store.db.close();
 });

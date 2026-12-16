@@ -343,7 +343,7 @@ export const liveDeps: ApiDeps = {
   describe: liveDescribe(() => liveSources(systemRunner)),
   judgeDoors: liveJudge(),
   judgeTitles: liveTitleJudge(),
-  texts: (ws, prefs) => liveFetcher(ws.repo, ladderFor(prefs.browser)),
+  texts: (ws, prefs) => liveFetcher(ws.repo, ladderFor(prefs.browser), { linkedin: prefs.linkedin.enabled }),
 };
 
 class Refused extends Error {

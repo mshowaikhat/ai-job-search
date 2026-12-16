@@ -1461,6 +1461,9 @@ export function inboxCount(store: Store): number {
 // chose them), then on target, then the newest.
 export const TEXT_TRIES = 3;
 const RATE_LIMITED = /\b429\b|too many requests/i;
+// The answer for a LinkedIn posting while LinkedIn is off (enrich.ts): asked again on every run, at no cost, so the
+// posting is read once the user turns LinkedIn on.
+export const LINKEDIN_OFF = "LinkedIn is off in Settings, so the app does not open LinkedIn's pages";
 // A job that may be anywhere and states no place yet (filters.ts location_unknown); PLACE_WAITS, one of those whose
 // page was not read yet (its text is the list's), on `jobs` itself.
 const PLACE_UNREAD = "EXISTS (SELECT 1 FROM filter_results u WHERE u.job_id = j.id AND u.name = 'location_unknown')";
@@ -1476,7 +1479,7 @@ export function textQueue(store: Store, { maxTries = TEXT_TRIES } = {}): Pick<Jo
     .filter((e) => (e.text.state !== "ready" || placeWaits.has(e.id)) && e.text.state !== "closed")
     .filter((e) => {
       const t = tries.get(e.id);
-      return !t || (t.state === "failed" && t.tries < maxTries) || (t.state === "blocked" && t.tries < 2 && RATE_LIMITED.test(t.error ?? ""));
+      return !t || (t.state === "failed" && t.tries < maxTries) || (t.state === "blocked" && t.tries < 2 && RATE_LIMITED.test(t.error ?? "")) || t.error === LINKEDIN_OFF;
     })
     .sort((a, b) => rank(a) - rank(b) || (a.firstSeen < b.firstSeen ? 1 : a.firstSeen > b.firstSeen ? -1 : 0))
     .map((e) => {

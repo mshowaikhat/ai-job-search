@@ -197,7 +197,7 @@ test("a posting's text answered with LinkedIn's sign-in page is a refusal, count
   const store = fileStore();
   const asked: string[][] = [];
   const signIn = JSON.stringify({ id: "4101", title: "(untitled)", company: null, location: null, description: null, isActive: true });
-  const fetch = liveFetcher("/repo", NO_PAGES, async (_skill, args) => (asked.push(args), { code: 0, stdout: signIn, stderr: "" }));
+  const fetch = liveFetcher("/repo", NO_PAGES, { linkedin: true, run: async (_skill, args) => (asked.push(args), { code: 0, stdout: signIn, stderr: "" }) });
   const outcome = await fetch(job, linkedinQueue(store, { log: quiet }));
   expect(outcome.kind).toBe("blocked");
   expect(asked).toEqual([["detail", job.url, "--print-sent", "--format", "json"]]);
@@ -207,10 +207,10 @@ test("a posting's text answered with LinkedIn's sign-in page is a refusal, count
 test("a posting's text LinkedIn still answered with a 429 after every retry is blocked and counted refused; a real one is not", async () => {
   const store = fileStore();
   const pace = linkedinQueue(store, { gap: 0, log: quiet });
-  const limited = liveFetcher("/repo", NO_PAGES, async () => ({ code: 1, stdout: "", stderr: JSON.stringify({ error: "Request failed: 429 Too Many Requests", code: "DETAIL_FAILED" }) }));
+  const limited = liveFetcher("/repo", NO_PAGES, { linkedin: true, run: async () => ({ code: 1, stdout: "", stderr: JSON.stringify({ error: "Request failed: 429 Too Many Requests", code: "DETAIL_FAILED" }) }) });
   expect((await limited(job, pace)).kind).toBe("blocked");
   const text = "Analyse the data the company runs on and report on it every week. ".repeat(20);
-  const real = liveFetcher("/repo", NO_PAGES, async () => ({ code: 0, stdout: JSON.stringify({ title: "Data Analyst", company: "Tabby", description: text }), stderr: "" }));
+  const real = liveFetcher("/repo", NO_PAGES, { linkedin: true, run: async () => ({ code: 0, stdout: JSON.stringify({ title: "Data Analyst", company: "Tabby", description: text }), stderr: "" }) });
   expect((await real(job, pace)).kind).toBe("ok");
   expect(linkedinCounts(store)).toMatchObject([{ kind: "detail", sent: 2, refused: 1 }]);
 });

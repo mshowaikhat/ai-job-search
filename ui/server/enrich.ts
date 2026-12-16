@@ -9,7 +9,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { evaluateJobs, mergeCopies, MIN_POSTING_CHARS, saveFacts, saveText, textMissing, textQueue, type Facts, type Job, type Store } from "./db/index.ts";
+import { evaluateJobs, LINKEDIN_OFF, mergeCopies, MIN_POSTING_CHARS, saveFacts, saveText, textMissing, textQueue, type Facts, type Job, type Store } from "./db/index.ts";
 import { needsVisibleError } from "./discover/failure.ts";
 import type { NoPosting, PostingFill } from "./fetch/fill.ts";
 import { unconfirmedError, type ClimbOptions, type Outcome, type Rung } from "./fetch/ladder.ts";
@@ -188,8 +188,9 @@ export async function fromDetail(stdout: string, now = new Date()): Promise<Text
   };
 }
 
-// The live fetcher: a portal CLI's detail where the job has one, else the page through the ladder.
-export function liveFetcher(root: string, ladder: ClimbOptions, run: Cli = cliRunner(root)): Fetcher {
+// The live fetcher: a portal CLI's detail where the job has one, else the page through the ladder. `linkedin` is the
+// user's LinkedIn switch: off, no LinkedIn page is opened for any job, whichever source listed it.
+export function liveFetcher(root: string, ladder: ClimbOptions, { linkedin, run = cliRunner(root) }: { linkedin: boolean; run?: Cli }): Fetcher {
   const detail = async (skill: string, args: string[], sent: (at: number) => void = () => {}): Promise<TextFetch> => {
     const { code, stdout, stderr } = await run(skill, ["detail", ...args, "--format", "json"]);
     for (const at of sentTimes(stderr)) sent(at);
@@ -200,6 +201,8 @@ export function liveFetcher(root: string, ladder: ClimbOptions, run: Cli = cliRu
     // too): the page itself is mostly the site's own chrome, in the language of the visitor's country. It waits its
     // turn in LinkedIn's queue, and the CLI retries a 429 on its own.
     if (job.source === LINKEDIN || isLinkedInPosting(job.url)) {
+      // A Telegram post's LinkedIn link, with LinkedIn off: the job keeps what the post said.
+      if (!linkedin) return { kind: "blocked", error: LINKEDIN_OFF };
       const read = (sent: (at: number) => void) => detail(LINKEDIN, [job.url, PRINT_SENT], sent);
       return pace ? pace({ kind: "detail", what: job.url }, read, (o) => o.kind === "blocked") : read(() => {});
     }
