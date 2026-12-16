@@ -337,9 +337,9 @@ const coMenu = (action?: string, name = "Example Co"): Item[] => [
   ...(action ? [click(`.menu-item[data-action="${action}"]`)] : []),
 ];
 const NEW_COMPANY = "Gulf Example Foods";
-// Opens the register-interest section and waits for it to stop growing: a click on a row that moves under the pointer
-// lands on its neighbour.
-const openInterest = (): Item[] => [click('[data-action="interest-fold"]'), waitFor(has(".co-fold-body[data-open]")), pause(450)];
+// The register-interest section starts open; this waits for the rows to settle: a click on a row that moves under the
+// pointer lands on its neighbour.
+const openInterest = (): Item[] => [waitFor(has(".co-fold-body[data-open]")), waitFor(SETTLED)];
 const DESCRIPTION = "fintech companies";
 const co = (def: Omit<Def, "path">): Def => ({ ...def, path: "/companies" });
 const COMPANIES: Record<string, Def> = {
@@ -385,19 +385,16 @@ const COMPANIES: Record<string, Def> = {
   // The pointer on a suggestion: Skip and Follow over the row's end.
   "companies-suggest-hover": co({ kind: "companies", ready: has(".sug-row"), steps: () => [waitFor(SETTLED), ["hover", ".sug-row"], pause(250)] }),
   "companies-empty-list": co({ kind: "companiesEmpty", ready: has("[data-company=\"Sample Retail Group\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Sample Retail Group"]').scrollIntoView({block:'center'})`), pause(250)] }),
-  // The register-interest section: folded (the way it starts), opened, with one task marked done and the done ones shown,
-  // and among eight companies.
-  "companies-interest": co({ kind: "companiesInterest", ready: has("[data-interest]") }),
-  "companies-interest-open": co({ kind: "companiesInterest", ready: has("[data-interest]"), steps: () => [click('[data-action="interest-fold"]'), waitFor(has(".co-fold-body[data-open]")), pause(450)] }),
+  // The register-interest section: open (the way it starts), folded by the person, with one task marked done and the done
+  // ones shown, and among eight companies.
+  "companies-interest": co({ kind: "companiesInterest", ready: has("[data-interest]"), steps: () => [...openInterest()] }),
+  "companies-interest-folded": co({ kind: "companiesInterest", ready: has("[data-interest]"), steps: () => [...openInterest(), click('[data-action="interest-fold"]'), waitFor(`!${has(".co-fold-body[data-open]")}`), pause(450)] }),
   "companies-interest-done": co({
     kind: "companiesInterest",
     fresh: true,
     ready: has("[data-interest]"),
     steps: () => [
-      click('[data-action="interest-fold"]'),
-      waitFor(has(".co-fold-body[data-open]")),
-      // The fold is still growing here; a click on a row that moves under the pointer lands on its neighbour.
-      pause(450),
+      ...openInterest(),
       click('[data-task="Sample Retail Group"] [data-action=interest-done]'),
       waitFor(has('[data-action="interest-show-done"]')),
       pause(450),
@@ -422,7 +419,7 @@ const COMPANIES: Record<string, Def> = {
   }),
   "companies-suggest-skip": co({ kind: "companies", fresh: true, ready: has(".sug-row"), steps: () => [click(".sug-row [data-action=skip-suggestion]"), waitFor(has(".toast"))] }),
   "companies-suggest-skipped": co({ kind: "companiesInterestDoors", ready: has(".sug-row"), steps: () => [click('[data-action="show-skipped"]'), waitFor(has("[data-skipped]"))] }),
-  "companies-interest-many": co({ kind: "companiesInterestMany", ready: has("[data-interest]"), steps: () => [click('[data-action="interest-fold"]'), waitFor(has(".co-fold-body[data-open]")), pause(450)] }),
+  "companies-interest-many": co({ kind: "companiesInterestMany", ready: has("[data-interest]"), steps: () => [...openInterest()] }),
   // Companies with no careers page, read on LinkedIn alone: with LinkedIn on, and with it off.
   "companies-linkedin-only": co({ kind: "companiesLinkedinOnly", ready: has("[data-company=\"Example Studio\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Example Studio"]').scrollIntoView({block:'center'})`), pause(250)] }),
   "companies-linkedin-off": co({ kind: "companiesLinkedinOff", ready: has("[data-company=\"Example Studio\"][data-state=problem]"), steps: () => [run(`document.querySelector('[data-company="Example Studio"]').scrollIntoView({block:'center'})`), pause(250)] }),
