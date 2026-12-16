@@ -4,7 +4,8 @@
 // own settings. It reads the version the user last saw from profile/whats_new.json (none means before every entry), takes
 // the entries newer than it up to the current release, and keeps those whose condition holds now, that no newer entry
 // supersedes and that the user did not refuse. At most five come back, lowest rank first, with a count of the rest.
-// It also prints one line for each release skipped and the link to it. It changes nothing except that state file.
+// It also prints one line for each release skipped and the link to it. It changes nothing except that state file, and
+// that only when no question comes back: it then saves the current version as seen, since nothing waits for an answer.
 //
 //   --answer <id>=yes|later|never  records the answer. A "later" is asked again at the next update, a "never" never.
 //   --seen <version>               saves the version as seen. "current" is the release this copy belongs to. Questions that
@@ -75,6 +76,9 @@ export function cli(args: Cli, ws: Workspace, manifestPath = MANIFEST_PATH): { o
     return { out: args.json ? JSON.stringify({ recorded, state }, null, 2) : recorded.join("\n"), code: 0 };
   }
   const found = whatsNew(manifest, state, loadFacts(ws), { all: args.all });
+  // A list with no question is the end of the update's steps: nothing waits for an answer, so the version is saved here,
+  // or the next update lists these releases again.
+  if (!found.questions.length && state.seen !== manifest.current) saveState(path, markSeen(state, manifest.current));
   if (args.json) return { out: JSON.stringify(found, null, 2), code: 0 };
   return { out: render(found, args.lang ?? readMarker(markerPath(ws))?.language ?? "en"), code: 0 };
 }
