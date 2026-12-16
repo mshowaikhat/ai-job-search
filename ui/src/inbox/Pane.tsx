@@ -293,7 +293,7 @@ export function Posting({ job }: { job: InboxDetail }) {
       )}
       {job.picture && (
         // A link to the saved file, so the picture opens larger in its own tab; its room is kept before it loads.
-        <a className="post-picture" href={picturePath(job.id)} target="_blank" rel="noreferrer">
+        <a className="post-picture" href={picturePath(job.id)} target="_blank" rel="noreferrer" style={{ "--w": job.picture.width, "--h": job.picture.height } as CSSProperties}>
           <img src={picturePath(job.id)} width={job.picture.width} height={job.picture.height} alt={t("posting.picture")} />
         </a>
       )}
