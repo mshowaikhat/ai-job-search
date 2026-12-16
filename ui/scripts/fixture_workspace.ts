@@ -103,8 +103,9 @@ export type FixtureOptions = {
   // Settings saves that never answer, or fail (the Settings screen's saving and save-failed states).
   save?: "hang" | "fail";
   // The check for updates: one that never answers, one that cannot reach the releases page, one that finds a newer version
-  // (with or without local changes to tracked files). Absent is a copy that no release is known for.
-  update?: "hang" | "fail" | "newer" | "newerClean";
+  // (with or without local changes to tracked files), one that finds this copy is the newest. Absent is a copy that no
+  // release is known for.
+  update?: "hang" | "fail" | "newer" | "newerClean" | "current";
   // A newer release of the app is out, so the bar says so (update_notice.ts); "told" is one the toast already said, which
   // Settings and the dot on it still show. Absent is a copy with nothing newer.
   notice?: boolean | "told";
@@ -521,6 +522,7 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
   if (options.update === "hang") deps.updates = { ...NEWER_OUT, latest: () => new Promise((resolve) => hangs.add(() => resolve(null))) };
   else if (options.update === "fail") deps.updates = { ...NEWER_OUT, latest: async () => null };
   else if (options.update === "newer" || options.update === "newerClean") deps.updates = { ...NEWER_OUT, localChanges: async () => options.update === "newer" };
+  else if (options.update === "current") deps.updates = { ...NEWER_OUT, current: async () => NEWER_RELEASE.tag };
   if (options.notice) deps.updates = NEWER_OUT;
   if (options.notice === "told") writeFileSync(fixture.ws.updateNotice, JSON.stringify({ checkedAt: new Date().toISOString(), latest: NEWER_RELEASE, told: NEWER_RELEASE.tag }));
   const fetch = (req: Request) => {

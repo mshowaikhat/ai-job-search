@@ -281,7 +281,7 @@ const SETTINGS_STATES: Record<string, Def> = {
   // Check for updates: nothing newer (the made-up copy is up to date), a newer version with the sentence for the AI agent and
   // a note that local changes are kept, and the same without local changes.
   "settings-update-current": {
-    kind: "prefs", fresh: true, path: "/settings", ready: SETTINGS,
+    kind: "settingsUpdateCurrent", fresh: true, path: "/settings", ready: SETTINGS,
     steps: () => [click('[data-action="update"]'), waitFor("document.querySelector('[data-row=update] [data-note=current]:not([aria-hidden])')"), ...show("update")],
   },
   "settings-update-newer": {

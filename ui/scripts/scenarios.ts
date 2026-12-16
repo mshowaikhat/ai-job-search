@@ -387,11 +387,12 @@ function refreshBreak(kind: RefreshBreak, hung: Set<() => void>) {
 }
 
 // Settings while a save is under way, after a save failed, while the check for updates runs, when it could not reach the
-// releases page, when it finds a newer version (with local changes, and without), and when the app's own look already
-// found one and the toast said so.
+// releases page, when it finds a newer version (with local changes, and without), when it finds this copy is the newest,
+// and when the app's own look already found one and the toast said so.
 const SETTINGS_STATES = {
   saving: { save: "hang" }, saveFailed: { save: "fail" }, updating: { update: "hang" }, updateFailed: { update: "fail" },
-  updateNewer: { update: "newer" }, updateNewerClean: { update: "newerClean" }, updateKnown: { notice: "told" },
+  updateNewer: { update: "newer" }, updateNewerClean: { update: "newerClean" }, updateCurrent: { update: "current" },
+  updateKnown: { notice: "told" },
 } as const;
 
 // One server per scenario and language (the user scored in the language they read in), plus one whose refresh is
@@ -494,7 +495,7 @@ export function serveScenarios() {
 // fresh one), serving the page built into `dist`. Each kind is a real server state, never a switch inside the UI.
 export const SHOT_KINDS = [
   "normal", "updateNotice", "lastFailed", "lastFailedKinds", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
-  "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed", "settingsUpdateNewer", "settingsUpdateNewerClean", "settingsUpdateKnown", "settingsCost", "asideReasons",
+  "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed", "settingsUpdateNewer", "settingsUpdateNewerClean", "settingsUpdateCurrent", "settingsUpdateKnown", "settingsCost", "asideReasons",
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
   "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesWindow", "companiesEmpty", "companiesInterest", "companiesInterestMany", "companiesInterestDoors", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
   "companiesNotFound", "companiesOnlyLinkedin", "companiesFailed", "companiesLarge", "companiesLinkedinOnly", "companiesLinkedinOff", "companiesHeld",
@@ -811,6 +812,7 @@ function prefsShots(normal: FixtureOptions): Partial<Record<ShotKind, FixtureOpt
     settingsUpdateFailed: { ...wants, ...SETTINGS_STATES.updateFailed },
     settingsUpdateNewer: { ...wants, ...SETTINGS_STATES.updateNewer },
     settingsUpdateNewerClean: { ...wants, ...SETTINGS_STATES.updateNewerClean },
+    settingsUpdateCurrent: { ...wants, ...SETTINGS_STATES.updateCurrent },
     settingsUpdateKnown: { ...wants, ...SETTINGS_STATES.updateKnown },
     // The Inbox jobs were scored in a run the AI reported a cost for: the line beside "Score after each look".
     settingsCost: { ...wants, inbox: INBOX_NORMAL, costUsd: 0.42 },
