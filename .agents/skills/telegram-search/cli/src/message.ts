@@ -37,9 +37,14 @@ export interface ChannelPage {
   before: number | null
 }
 
+// A channel encodes some links twice ("?a=1&amp;amp;b=2"): decoded until it stops changing, the link opens the page
+// it names and keys the same as another source's copy.
 const attr = (tag: string, name: string): string | null => {
   const m = new RegExp(`\\s${name}="([^"]*)"`).exec(tag)
-  return m ? decodeHtmlEntities(m[1]!) : null
+  if (!m) return null
+  let value = m[1]!
+  for (let next = decodeHtmlEntities(value); next !== value; next = decodeHtmlEntities(value)) value = next
+  return value
 }
 
 /** The caption markup as lines, and the links in it with the line each sits on. */

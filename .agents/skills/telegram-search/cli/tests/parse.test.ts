@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { parsePage } from "../src/message.ts"
+import { captionOf, parsePage } from "../src/message.ts"
 import { CHANNEL, fixture } from "./helpers.ts"
 
 const page = parsePage(fixture("channel-newest.html"), CHANNEL)
@@ -28,6 +28,11 @@ test("replies, forwards, edits, service rows and pictures with no words are told
   expect(post(2004)).toMatchObject({ lines: [], photos: 1 })
   expect(post(2006).forwardedFrom).toBe(`https://t.me/${CHANNEL}/2001`)
   expect(post(2009).edited).toBe(true)
+})
+
+test("a link the channel encoded twice is decoded until it stops changing", () => {
+  const { links } = captionOf(`Apply: <a href="https://jobs.example/careers?query=Gen&amp;amp;start=0&amp;amp;sort=new">Apply Now</a>`)
+  expect(links.map((l) => l.url)).toEqual(["https://jobs.example/careers?query=Gen&start=0&sort=new"])
 })
 
 test("hidden text never reaches the caption", () => {
