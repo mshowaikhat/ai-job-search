@@ -33,6 +33,8 @@ const APPLY = /\b(apply|register|registration|sign up)\b|التسجيل|سجل|�
 const READ_MORE = /\b(learn more|read more|about|details)\b|المزيد|التفاصيل/
 const SOON = /\bsoon\b|🔜|قريبا/
 const HEADER = /^(.{2,80}?)\s+\|\s+(.{2,80})$/
+// Bullet lines that say something of the offer, not which role it is.
+const NOT_A_ROLE = /^(employment potential|general apply|multiple roles|((fresh )?grad(uate)?s?|students?)(\s*[/&,]\s*((fresh )?grad(uate)?s?|students?))*)$/i
 
 export const postUrl = (m: Pick<ChannelMessage, "channel" | "id">) => `https://t.me/${m.channel}/${m.id}`
 const isTelegram = (url: string) => /^https?:\/\/(www\.)?(t\.me|telegram\.me)\//i.test(url)
@@ -108,16 +110,23 @@ export function rowsOf(m: ChannelMessage, channelTitle: string | null): Omit<Res
       rows.push({ id: null, title, company: header?.company ?? null, location, url: cleanLink(link.url), post, missing: null })
     }
     if (applies.length) role = null
-    else if (header && !field && !/^[-•]/.test(text)) {
-      role = bare(text) || role
-      if (role) roles.push(role)
+    else if (header && !field) {
+      // A bullet names the role only when no line above it did ("- Human Resources"); a note about the offer or who
+      // may apply ("- Employment Potential", "- Students") is no role.
+      const name = bare(text)
+      const bullet = /^[-•]/.test(text)
+      if (name && (!bullet || (role === null && !NOT_A_ROLE.test(name)))) {
+        role = name
+        roles.push(role)
+      }
     }
   }
   if (rows.length) return rows
   if (m.links.length && m.links.every((l) => isTelegram(l.url))) return "cross_channel"
   if (SOON.test(plain(m.lines.join(" ")))) return "soon"
   const head = first as Header | null
-  const title = roles.length ? roles.join(", ") : (head?.kind ?? opening)
+  const kind = head && !/^career opportunit/i.test(head.kind) ? head.kind : null
+  const title = roles.length ? (kind ? `${roles.join(", ")} - ${kind}` : roles.join(", ")) : (head?.kind ?? opening)
   return [{ id: null, title, company: head?.company ?? null, location, url: post, post, missing: null }]
 }
 

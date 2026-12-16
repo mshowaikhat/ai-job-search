@@ -48,3 +48,17 @@ test("an edited post is read as it reads now", () => {
     { id: null, title: "Data Analyst - Delta GDP", company: "Delta Energy", location: null, date: "2026-12-14", url: "https://lnkd.in/sample1", post: `https://t.me/${CHANNEL}/2009`, missing: null },
   ])
 })
+
+test("a role written only as a bullet under the kind line is read as the role; labels and notes are not", () => {
+  const post = (lines: string[], links: ChannelMessage["links"] = []): ChannelMessage => ({
+    channel: CHANNEL, id: 3001, date: "2026-12-14T09:00:00+00:00", edited: false, lines, links, photos: 1, replyTo: null, forwardedFrom: null, service: false,
+  })
+  const apply = (line: number) => [{ label: "Apply Now", url: "https://jobs.example/1", line }]
+  const title = (m: ChannelMessage) => toResults([m]).results[0]!.title
+  expect(title(post(["Tamheer Program | Sample Org", "- Human Resources", "- Location: Riyadh", "- Registration: Apply Now"], apply(3)))).toBe("Human Resources - Tamheer Program")
+  expect(title(post(["Tamheer Program | Sample Org", "- Human Resources", "- Location: Riyadh", "- Registration: by code 123"]))).toBe("Human Resources - Tamheer Program")
+  // A line above already named the role: the bullet under it is a note.
+  expect(title(post(["Internship Program | Sample Org", "Consulting Intern", "- Engineering", "- Registration: Apply Now"], apply(3)))).toBe("Consulting Intern - Internship Program")
+  expect(title(post(["Internship Program | Sample Org", "- Employment Potential", "- Registration: Apply Now"], apply(2)))).toBe("Internship Program")
+  expect(title(post(["Internship Program | Sample Org", "- Grads / Students", "- Registration: Apply Now"], apply(2)))).toBe("Internship Program")
+})
