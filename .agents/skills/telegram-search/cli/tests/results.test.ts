@@ -1,0 +1,50 @@
+import { expect, test } from "bun:test"
+import { parsePage, type ChannelMessage } from "../src/message.ts"
+import { toResults } from "../src/results.ts"
+import { CHANNEL, fixture } from "./helpers.ts"
+
+const newest = parsePage(fixture("channel-newest.html"), CHANNEL)
+const older = parsePage(fixture("channel-before-2001.html"), CHANNEL)
+const all: ChannelMessage[] = [...newest.messages, ...older.messages.filter((m) => m.id === 1990)]
+const { results, dropped } = toResults(all, newest.title)
+const byUrl = (url: string) => results.filter((r) => r.url === url)
+
+test("a post that lists several roles gives one row per apply link, titled by the role and its programme", () => {
+  expect(byUrl("https://www.linkedin.com/jobs/view/1111111111/")).toEqual([
+    // The forward of 2001 (2006) is newer and carries the same link: the job is one row, from the newest post.
+    { id: null, title: "Accounting - Internship Program", company: "Acme Trading", location: null, date: "2026-12-13", url: "https://www.linkedin.com/jobs/view/1111111111/", post: `https://t.me/${CHANNEL}/2006`, missing: null },
+  ])
+  expect(byUrl("https://job-boards.greenhouse.io/acmetrading/jobs/5551234")[0]).toMatchObject({ title: "Marketing - Internship Program", company: "Acme Trading" })
+  // "Learn More" is about the programme, not a way to apply.
+  expect(byUrl("https://acme.example/programme")).toEqual([])
+})
+
+test("an Updated reply gives no row, and the post it answers takes the reply's day", () => {
+  expect(byUrl("https://apply.workable.com/gamma-labs/j/ABC123DEF4/")).toEqual([
+    { id: null, title: "Cloud Engineer", company: "Gamma Labs", location: null, date: "2026-12-11", url: "https://apply.workable.com/gamma-labs/j/ABC123DEF4/", post: `https://t.me/${CHANNEL}/1990`, missing: null },
+  ])
+  expect(dropped.ping).toBe(1)
+})
+
+test("a picture with no words is one row on the post's own link, marked as a picture", () => {
+  expect(byUrl(`https://t.me/${CHANNEL}/2004`)).toEqual([
+    { id: null, title: "Sample Graduate Jobs, 2026-12-12", company: null, location: null, date: "2026-12-12", url: `https://t.me/${CHANNEL}/2004`, post: `https://t.me/${CHANNEL}/2004`, missing: "picture" },
+  ])
+})
+
+test("an offer with no apply link is one row on the post's own link, naming its roles and place", () => {
+  expect(byUrl(`https://t.me/${CHANNEL}/2005`)).toEqual([
+    { id: null, title: "Site Engineer, Safety Officer", company: "Beta Co", location: "Riyadh", date: "2026-12-12", url: `https://t.me/${CHANNEL}/2005`, post: `https://t.me/${CHANNEL}/2005`, missing: null },
+  ])
+})
+
+test("pins, SOON offers and bare links to another channel give no row, and are counted", () => {
+  expect(dropped).toEqual({ service: 1, ping: 1, soon: 1, cross_channel: 1, empty: 0, repeat: 1 })
+  expect(results.map((r) => r.post)).not.toContain(`https://t.me/${CHANNEL}/2007`)
+})
+
+test("an edited post is read as it reads now", () => {
+  expect(byUrl("https://lnkd.in/sample1")).toEqual([
+    { id: null, title: "Data Analyst - Delta GDP", company: "Delta Energy", location: null, date: "2026-12-14", url: "https://lnkd.in/sample1", post: `https://t.me/${CHANNEL}/2009`, missing: null },
+  ])
+})
