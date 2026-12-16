@@ -33,10 +33,14 @@ export class ApiError extends Error {
   }
 }
 
+// Reads under way are given up when the page is left (connectLive), as the stream is closed: Chrome keeps a page left
+// for Back with its requests open, and a server that does not answer would hold the connections the next page loads on.
+let reads = new AbortController();
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`/api${path}`, init);
+    res = await fetch(`/api${path}`, init?.method ? init : { ...init, signal: reads.signal });
   } catch (err) {
     throw new ApiError("offline", String(err));
   }
@@ -446,10 +450,19 @@ export function connectLive(client: QueryClient): () => void {
   resumed.add(refetch);
   const shown = () => document.visibilityState === "visible" && refetch();
   document.addEventListener("visibilitychange", shown);
+  // The queries go back to how they were before they asked, so a page restored from Back shows them loading, not failed,
+  // and asks again (resumed).
+  const left = () => {
+    void client.cancelQueries();
+    reads.abort();
+    reads = new AbortController();
+  };
+  window.addEventListener("pagehide", left);
   return () => {
     stop();
     resumed.delete(refetch);
     document.removeEventListener("visibilitychange", shown);
+    window.removeEventListener("pagehide", left);
   };
 }
 
