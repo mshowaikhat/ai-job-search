@@ -3,7 +3,8 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App } from "./App.tsx";
 import {
-  COMPANIES_KEY, connectLive, getCompanies, getInbox, getPreferences, getSettings, getStatus, INBOX_KEY, PREFERENCES_KEY, SETTINGS_KEY, STATUS_KEY, type Status,
+  COMPANIES_KEY, connectLive, getCompanies, getInbox, getJobOptions, getPreferences, getSettings, getStatus, getSuggestions, getTasks, INBOX_KEY, jobOptionsKey,
+  PREFERENCES_KEY, SETTINGS_KEY, STATUS_KEY, SUGGESTIONS_KEY, TASKS_KEY, type Status,
 } from "./lib/api.ts";
 import { keepFocus } from "./lib/focus.ts";
 import { applyLang, initialLang, LangProvider } from "./lib/i18n.tsx";
@@ -12,8 +13,10 @@ import { type ScreenId, screenForPath } from "./screens.ts";
 import "./styles/app.css";
 
 // How long the first paint waits for the app's first answer and its fonts. The server is on this machine and answers in
-// a few dozen ms; one slower than this gets the loading screens, which fill in as it answers.
-const FIRST_ANSWER_MS = 1000;
+// a few dozen ms, but a busy machine has been seen to take over a second, and a paint before the answer moves when it
+// lands (the Settings sheet 600 px, the bar's links sideways). A server slower than this gets the loading screens, which
+// fill in as it answers.
+const FIRST_ANSWER_MS = 3000;
 
 const lang = initialLang();
 applyLang(lang);
@@ -30,12 +33,25 @@ connectLive(queries);
 // until its face loads (font-display: block), so waiting for the faces shows nothing later than before. Both scripts in
 // either language: an English page still shows Arabic job titles, places and words the person typed.
 const faces = ['400 1em "IBM Plex Sans Arabic"', '500 1em "IBM Plex Sans Arabic"', "500 1em Geist"];
-// The data the screen opened on paints with, where its skeleton is not the height of what replaces it: Companies stacks
-// its list over the suggestions below a 1000 px window, and the Settings and Preferences sheets hold many rows.
-const opening: Partial<Record<ScreenId, () => Promise<void>>> = {
-  companies: () => queries.prefetchQuery({ queryKey: COMPANIES_KEY, queryFn: getCompanies }),
+// The data the screen opened on paints with, where its skeleton is not the height of what replaces it: every answer the
+// screen's first paint reads. Companies stacks its list over the suggestions below a 1000 px window, with a follow or a
+// search under way (a task) above the list; the Preferences sheet's rows are the settings, and the job it was opened
+// from (?job=) heads its second sheet; the Settings sheets hold many rows.
+const opening: Partial<Record<ScreenId, () => Promise<unknown>>> = {
+  companies: () => Promise.all([
+    queries.prefetchQuery({ queryKey: COMPANIES_KEY, queryFn: getCompanies }),
+    queries.prefetchQuery({ queryKey: SUGGESTIONS_KEY, queryFn: getSuggestions }),
+    queries.prefetchQuery({ queryKey: TASKS_KEY, queryFn: getTasks }),
+  ]),
   settings: () => queries.prefetchQuery({ queryKey: SETTINGS_KEY, queryFn: getSettings }),
-  preferences: () => queries.prefetchQuery({ queryKey: PREFERENCES_KEY, queryFn: getPreferences }),
+  preferences: () => {
+    const job = new URLSearchParams(location.search).get("job");
+    return Promise.all([
+      queries.prefetchQuery({ queryKey: PREFERENCES_KEY, queryFn: getPreferences }),
+      queries.prefetchQuery({ queryKey: SETTINGS_KEY, queryFn: getSettings }),
+      job && queries.prefetchQuery({ queryKey: jobOptionsKey(job), queryFn: () => getJobOptions(job) }),
+    ]);
+  },
 };
 // The Inbox is asked for once the app has answered, as the bar does: a server that does not answer then holds one
 // connection, not two, and the browser has few to spare for the page's own files.
