@@ -231,8 +231,11 @@ function Learned({ rules, changes, skips, canSuggest }: { rules: RuleView[]; cha
     markRulesSeen().then(() => client.invalidateQueries({ queryKey: STATUS_KEY }), () => {});
   }, [client, unseen]);
 
-  // One change with its way back: the list shows it at once, and a toast says what moved.
+  // One change with its way back: the list shows it at once, and a toast says what moved. A read of the list already under
+  // way (the one Preferences makes as it opens) is dropped first: it would answer with the list from before the change and
+  // put the rule back where it was until the next read.
   const act = async (rule: RuleView, to: Parameters<typeof changeRule>[1], from: Parameters<typeof changeRule>[1], title: string, moved: "aside" | "back" | null) => {
+    await client.cancelQueries({ queryKey: PREFERENCES_KEY });
     patch((list) => (to.state === "rejected" ? list.filter((r) => r.id !== rule.id) : list.map((r) => (r.id === rule.id ? { ...r, ...to } : r))));
     try {
       await changeRule(rule.id, to);
