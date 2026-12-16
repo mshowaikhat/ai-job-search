@@ -155,7 +155,7 @@ test("the plain fetch's own 404 or 410 is a posting taken down, with no browser 
     const web = fakeWeb({ "https://jobs.acme.example/job/1": { status, plain: "<html>Not found</html>", browser: posting() } });
     const ladder = { runner: web.runner, maxRung: "headless" as const };
     expect(await readJobPage("https://jobs.acme.example/job/1", ladder)).toMatchObject({ missing: "gone" });
-    expect((await liveFetcher("/repo", ladder, NO_CLI)(target("https://jobs.acme.example/job/1"))).kind).toBe("gone");
+    expect((await liveFetcher("/repo", ladder, { linkedin: true, run: NO_CLI })(target("https://jobs.acme.example/job/1"))).kind).toBe("gone");
     expect(web.opened).toEqual([]);
   }
 });
@@ -167,7 +167,7 @@ test("the text step closes a posting whose page says it is closed, and hides a p
     "https://jobs.acme.example/job/open": { plain: posting() },
   });
   const ladder = { runner: web.runner, maxRung: "plain" as const };
-  const fetch = liveFetcher("/repo", ladder, NO_CLI);
+  const fetch = liveFetcher("/repo", ladder, { linkedin: true, run: NO_CLI });
   expect((await fetch(target("https://jobs.acme.example/job/closed"))).kind).toBe("gone");
   expect((await fetch(target("https://jobs.acme.example/go/Early-Career/6600123/"))).kind).toBe("gone");
   expect((await fetch(target("https://jobs.acme.example/job/open"))).kind).toBe("ok");
@@ -224,6 +224,6 @@ test("a stored job whose text step finds it closed leaves every group", async ()
   const { id } = upsertJob(store, job);
   evaluateJobs(store, NO_FILTERS, [id]);
   expect(inboxEntries(store).map((e) => e.id)).toContain(id);
-  await enrichTexts(store, liveFetcher("/repo", { runner: web.runner, maxRung: "plain" }, NO_CLI), { prefs: NO_FILTERS });
+  await enrichTexts(store, liveFetcher("/repo", { runner: web.runner, maxRung: "plain" }, { linkedin: true, run: NO_CLI }), { prefs: NO_FILTERS });
   expect(inboxEntries(store).map((e) => e.id)).not.toContain(id);
 });

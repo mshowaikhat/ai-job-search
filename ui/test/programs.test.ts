@@ -12,6 +12,8 @@ describe("a programme is known as one, and by its kind", () => {
     "Graduate Development Program", "Graduate Development Program (GDP) 2027", "Leadership Development Program", "Professional Development Programme",
     "Management Trainee", "Fresh Graduates Program", "برنامج تطوير الخريجين", "برنامج الخريجين 2027", "التدريب المنتهي بالتوظيف",
     "Network Security Trainee", "Early Career Trainee - Data Engineering",
+    // How channels shorten a graduate development programme.
+    "Assurance - Acme GDP", "Future Talent GDP", "Software Engineer - Sample GDP",
   ])("%s is a graduate programme", (title) => {
     expect(programOf(title)?.kind).toBe("graduate");
   });
@@ -31,6 +33,8 @@ describe("a programme is known as one, and by its kind", () => {
     "Software Engineering Intern", "Senior Manager - PlayPath Development Programs", "Head of Graduate Programs",
     // Co-op training is a job type, not a kind of programme, so it is never marked twice.
     "Co-op Training Program", "تدريب تعاوني - علوم الحاسب", "Co-op Trainee - Data", "Trainee Program Coordinator",
+    // GDP as a word on its own, staffed or inside another word.
+    "GDP Program Coordinator", "GDPR Compliance Analyst",
   ])("%s is not a programme", (title) => {
     expect(programOf(title)).toBeNull();
   });

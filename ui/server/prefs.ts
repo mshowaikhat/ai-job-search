@@ -29,6 +29,14 @@ export interface LinkedInSettings {
   locations: string[];
 }
 
+export interface TelegramSettings {
+  // Public channel usernames (the part after t.me/) whose posts are read for jobs. Empty: Telegram is not read.
+  channels: string[];
+}
+
+// A Telegram channel username: 5 to 32 letters, digits and underscores, starting with a letter.
+export const TELEGRAM_CHANNEL = /^[A-Za-z][A-Za-z0-9_]{4,31}$/;
+
 // How often a scheduled refresh runs. "weekdays" is the Saudi working week,
 // Sunday to Thursday; "weekly" runs on Thursday and its notification is a
 // digest of the week. The schedule exists only once the user installs it
@@ -98,6 +106,7 @@ export interface Preferences {
   maxYearsAsked?: number;
   excludeTitleTerms: string[];
   linkedin: LinkedInSettings;
+  telegram: TelegramSettings;
   schedule: Schedule;
   browser: BrowserSettings;
   // Null until the user chooses an AI for scoring; until then nothing is scored.
@@ -120,6 +129,7 @@ const defaults = (): Preferences => ({
     followedCompanies: true,
     locations: ["Riyadh, Saudi Arabia", "Jeddah, Saudi Arabia", "Dammam, Saudi Arabia"],
   },
+  telegram: { channels: [] },
   schedule: { cadence: "weekdays", time: "18:00" as TimeOfDay, notify: true },
   browser: { maxRung: "headless", browseExtension: false, readDespiteRobots: false },
   scoring: null,
@@ -178,7 +188,7 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
     raw,
     [
       "beginner", "salaryMin", "roles", "experience", "graduatePrograms", "tamheer", "student", "locations", "workModes", "employmentTypes", "maxYearsAsked", "excludeTitleTerms",
-      "linkedin", "schedule", "browser", "scoring",
+      "linkedin", "telegram", "schedule", "browser", "scoring",
     ],
     "",
     errors,
@@ -225,6 +235,7 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
     const keywords = linkedin(raw.linkedin, prefs.linkedin, errors);
     if (raw.roles === undefined) prefs.roles = unique(keywords);
   }
+  if (raw.telegram !== undefined) telegram(raw.telegram, prefs.telegram, errors);
   if (raw.schedule !== undefined) schedule(raw.schedule, prefs.schedule, errors);
   if (raw.browser !== undefined) browser(raw.browser, prefs.browser, errors);
   if (raw.scoring != null) prefs.scoring = scoringChoice(raw.scoring, "scoring.", errors);
@@ -261,6 +272,20 @@ function linkedin(v: unknown, into: LinkedInSettings, errors: string[]): string[
     else into.locations = locations;
   }
   return v.keywords === undefined ? [] : strings(v.keywords, "linkedin.keywords", errors);
+}
+
+function telegram(v: unknown, into: TelegramSettings, errors: string[]): void {
+  if (!isObject(v)) {
+    errors.push("telegram must be an object with channels");
+    return;
+  }
+  rejectUnknown(v, ["channels"], "telegram.", errors);
+  if (v.channels === undefined) return;
+  const channels = strings(v.channels, "telegram.channels", errors).map((c) => c.replace(/^@/, ""));
+  const bad = channels.filter((c) => !TELEGRAM_CHANNEL.test(c));
+  if (bad.length) errors.push(`telegram.channels must be channel usernames (the part after t.me/), got ${bad.map((c) => JSON.stringify(c)).join(", ")}`);
+  // Usernames are not case sensitive: the first spelling of each is kept.
+  else into.channels = channels.filter((c, i) => channels.findIndex((d) => d.toLowerCase() === c.toLowerCase()) === i);
 }
 
 function schedule(v: unknown, into: Schedule, errors: string[]): void {

@@ -470,4 +470,18 @@ CREATE TABLE IF NOT EXISTS linkedin_company_ids (
   CHECK (id IS NULL OR error IS NULL)
 );
 
+-- A Telegram post's picture (telegram-search's `picture`): its link on Telegram's file host, which expires within hours,
+-- and its shape as the post lays it out, so the page keeps its room before it loads. `file` is its name under
+-- profile/pictures once pictures.ts saved it, which it does only for a job listed and not set aside; `error` says why a
+-- save failed. The row goes with its job, and pictures.ts removes a file no row names.
+CREATE TABLE IF NOT EXISTS job_pictures (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  url TEXT NOT NULL,
+  width INTEGER NOT NULL CHECK (width > 0),
+  height INTEGER NOT NULL CHECK (height > 0),
+  file TEXT,
+  type TEXT,
+  error TEXT
+);
+
 PRAGMA user_version = 1;

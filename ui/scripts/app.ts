@@ -14,6 +14,7 @@
 // watcher sees every change made here and the open page reads it again. What is not shared is memory: a check started
 // here does not show as running on the page, and the server's check does not stop one started here. Reading the same
 // company twice at once stores nothing twice, since a job is stored once under its key.
+import { channelName, checkLines, type ChannelCheck } from "../server/telegram.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -276,6 +277,56 @@ listed now, and the answer's "effect" says how. No places means any place.`,
       return { ok: true, places: saved.filters.places, effect: saved.effect };
     },
   },
+  telegram: {
+    usage: `usage: bun run app telegram [add <channel> ... | remove <channel> ... | check <channel> ...] [--root <dir>]
+
+Shows the Telegram channels the app reads for jobs, or adds or removes some. A channel is its username, the part after
+t.me/ (a link or an @ in front is fine). No channels means Telegram is not read.
+
+check reads a channel's newest posts (about 60) and reports what they give: jobs, apply links, companies and roles
+read, pictures with no words, the posts that gave no job and why, and sample rows. add runs the same check first and
+prints it; a name Telegram shows no public page for (a group, a private channel) is refused, since the app can never
+read it. A channel whose posts give few jobs is added: read its report, and adapt the reader (the telegram-search
+skill, "When a channel reads poorly").`,
+    async run(ctx, argv) {
+      const { positionals } = parseCli(this.usage, { options: ROOT, allowPositionals: true }, argv);
+      const [how, ...named] = positionals;
+      const now = (await call<SettingsView>(ctx, "GET", "/settings")).telegram;
+      const say = (list: string[]) => ctx.say(list.length ? `telegram: ${list.join(", ")}` : "telegram: no channels, so Telegram is not read");
+      if (how === undefined) {
+        say(now);
+        return { ok: true, channels: now };
+      }
+      if ((how !== "add" && how !== "remove" && how !== "check") || named.length === 0) {
+        throw new Refusal("bad_request", "telegram add <channel> ..., telegram remove <channel> ... or telegram check <channel> ...");
+      }
+      const asked = named.map((c) => channelName(c));
+      const bad = named.filter((_, i) => asked[i] === null);
+      if (bad.length) throw new Refusal("bad_request", `not a channel username (5 to 32 letters, digits or _, the part after t.me/): ${bad.join(", ")}`);
+      const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+      const names = (asked as string[]).filter((c, i, all) => all.findIndex((d) => same(d, c)) === i);
+      if (how === "remove") {
+        const unknown = names.filter((c) => !now.some((n) => same(n, c)));
+        if (unknown.length) throw new Refusal("not_found", `not among the channels (${now.join(", ") || "none"}): ${unknown.join(", ")}`);
+        const saved = await call<SettingsSaved>(ctx, "PUT", "/settings", { telegram: now.filter((n) => !names.some((c) => same(n, c))) });
+        say(saved.telegram);
+        return { ok: true, channels: saved.telegram };
+      }
+      const checks: ChannelCheck[] = [];
+      for (const channel of names) {
+        const report = await call<ChannelCheck>(ctx, "POST", "/settings/telegram/check", { channel });
+        for (const line of checkLines(report)) ctx.say(line);
+        checks.push(report);
+      }
+      if (how === "check") return { ok: true, checks };
+      const closed = checks.filter((r) => r.status === "not_public").map((r) => r.channel);
+      if (closed.length) throw new Refusal("not_found", `Telegram shows no public page for ${closed.join(", ")}: the app reads public channels only, not groups or private channels`);
+      const added = names.filter((c) => !now.some((n) => same(n, c)));
+      const saved = await call<SettingsSaved>(ctx, "PUT", "/settings", { telegram: [...now, ...added] });
+      say(saved.telegram);
+      return { ok: true, channels: saved.telegram, checks };
+    },
+  },
   check: {
     usage: `usage: bun run app check <company> [--lang en|ar] [--root <dir>]
 
@@ -464,6 +515,7 @@ const USAGE = `usage: bun run app <verb> [arguments] [--root <dir>]    (bun run 
   linkedin-only <company>       read it on LinkedIn only
   linkedin <company> on|off     read it on LinkedIn too, or not
   places [add|remove <place>]   the places jobs are wanted in
+  telegram [add|remove|check]   the Telegram channels read for jobs, checked before one is added
   check <company>               read one company now
   import <company> <file>       hand the app jobs you read from its site yourself
   queue                         the jobs waiting for a score, with the rubric

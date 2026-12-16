@@ -202,6 +202,13 @@ What you will learn
 - Present what you found to managers, in Arabic and English.
 
 ${closing}`;
+// Two jobs from a Telegram channel: a flyer above a short post, and a post that is only a picture.
+const TELEGRAM_EXTRA: FixtureJob[] = [
+  { title: "Data Analyst - Graduate Program", company: "Example Energy Co", location: "Dhahran", postedDaysAgo: 0, foundDaysAgo: 0, telegram: "picture",
+    description: PROGRAM_POSTING("Apply through the link in the post.") },
+  { title: "Sample Graduate Jobs, 2026-12-15", company: "Sample Graduate Jobs", postedDaysAgo: 0, foundDaysAgo: 0, telegram: "pictureOnly" },
+];
+
 const PROGRAMS_EXTRA: FixtureJob[] = [
   { title: "Graduate Development Program 2027", company: "Example Energy Co", location: "Dhahran", postedDaysAgo: 1, foundDaysAgo: 0, employmentType: "full_time",
     score: fits(78, [said("Rotations in data and cloud, the work you studied", "تنقّل بين فرق البيانات والسحابة، وهو ما درسته")], [said("Asks for a GPA you have not listed", "يطلب معدلًا لم تذكره")]),
@@ -499,6 +506,8 @@ export const SHOT_KINDS = [
   // away, and no AI chosen yet.
   "companiesDescribing", "companiesChoices", "companiesDescribeRefused", "companiesNoAi",
   "trackerEmpty", "trackerFailed", "programs",
+  // Jobs from a Telegram channel listed in Settings, with their posts' pictures.
+  "telegram",
   // A scoring run that ends once asked to stop; one whose AI program is not signed in; a check that finds three jobs.
   "scoringStops", "scoringSignedOut", "found",
   // The same check, whose scoring stops at its per-check limit with jobs left to score.
@@ -851,6 +860,7 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     // Jobs in the Inbox and nothing tracked yet; and a tracker file the app cannot read.
     : kind === "trackerEmpty" ? { ...normal, inbox: INBOX_NORMAL, tracker: undefined }
     : kind === "trackerFailed" ? { ...normal, failRoutes: ["/api/tracker"] }
+    : kind === "telegram" ? { ...normal, inbox: [...TELEGRAM_EXTRA, ...(normal.inbox ?? [])], prefs: { telegram: { channels: ["SampleGradJobs", "Sample_Coop_Jobs"] } } }
     : kind === "programs" ? { ...normal, inbox: [...PROGRAMS_EXTRA, ...(normal.inbox ?? []), PROGRAMS_SAVED], prefs: { graduatePrograms: true, tamheer: true } }
     : { ...normal, setup: "needed" });
   const sources = kind === "looking" ? () => lookingSources(hung) : kind === "companiesLooking" ? () => companiesLooking(hung) : kind === "companiesLookingSeveral" ? () => companiesLookingSeveral(hung) : kind === "found" || kind === "foundLimit" || kind === "readAgain" ? () => FOUND : undefined;

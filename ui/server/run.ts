@@ -191,7 +191,7 @@ export function refreshSources(
         ...(none && c.careersUrl === null && { searches: 0 }),
       };
     }),
-    ...discoverSources(ws.repo, { linkedin: prefs.linkedin, roles: searchRoles(prefs), followed, gate, timeoutS, pace, streak, leaveOut, pages: evidence })
+    ...discoverSources(ws.repo, { linkedin: prefs.linkedin, telegram: prefs.telegram, roles: searchRoles(prefs), followed, gate, timeoutS, pace, streak, leaveOut, pages: evidence })
       .filter((s) => !(followed.length && s.name === "ats-search")),
   ];
 }

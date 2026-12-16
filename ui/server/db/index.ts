@@ -248,7 +248,7 @@ export interface JobInput {
   portalId?: string | null;
   // What the job's own page answered when it was opened at the list and gave no posting (fill.ts): stored as the text
   // step's answer (textMissing), so a gone job leaves the lists and a blocked one says so.
-  missing?: { state: "gone" | "blocked"; error: string };
+  missing?: { state: "gone" | "blocked" | "empty"; error: string };
   // The internship, graduate or Tamheer door of the company's careers site the job was read from (doors.ts). The title
   // is left as the posting wrote it.
   door?: DoorKind | null;
@@ -257,6 +257,8 @@ export interface JobInput {
   companyUrl?: string;
   // The source lists jobs of any place, not only the user's (jobs.spans_places). Left out: it lists only theirs.
   spansPlaces?: boolean;
+  // A Telegram post's first picture: kept in job_pictures and saved by pictures.ts.
+  picture?: { url: string; width: number; height: number };
 }
 
 export type DescriptionSource = "list" | "detail" | "page";
@@ -344,13 +346,24 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
          WHERE id = ?4`,
       ).run(at, job.portalId ?? null, text, id, job.door ?? null, job.closesOn ?? null, moved ? place : null, job.spansPlaces ? 1 : 0, job.title);
       if (job.missing) textMissing(store, id, job.missing.state, job.missing.error);
+      if (job.picture) keepPicture(store, id, job.picture);
       return { id, created: false, moved };
     }
     db.query("INSERT INTO job_status (job_id, status, updated_at) VALUES (?, 'new', ?)").run(id, at);
     db.query("INSERT INTO status_history (job_id, from_status, to_status, at) VALUES (?, NULL, 'new', ?)").run(id, at);
     if (job.missing) textMissing(store, id, job.missing.state, job.missing.error);
+    if (job.picture) keepPicture(store, id, job.picture);
     return { id, created: true, moved: false };
   })();
+}
+
+// A post's picture for a job. A picture already saved stays; one still waiting takes the newer link, which has not
+// expired yet, and is tried again.
+function keepPicture({ db }: Store, id: string, { url, width, height }: { url: string; width: number; height: number }): void {
+  db.query(
+    `INSERT INTO job_pictures (job_id, url, width, height) VALUES (?1, ?2, ?3, ?4)
+     ON CONFLICT (job_id) DO UPDATE SET url = ?2, width = ?3, height = ?4, error = NULL WHERE file IS NULL`,
+  ).run(id, url, width, height);
 }
 
 export function getJob({ db }: Store, id: string): Job | null {
@@ -913,6 +926,8 @@ export interface InboxJob {
   postedAt: string | null;
   firstSeen: string;
   url: string;
+  // The source that stored it first: a portal CLI's name ("linkedin-search", "telegram-search") or "company:<name>".
+  source: string;
   // The pay as the posting wrote it, and as numbers when a source could read them, so the page can say it in its own
   // language. `salary` is null when no amount was read.
   salaryText: string | null;
@@ -989,7 +1004,20 @@ export interface InboxEntry extends InboxJob {
 }
 export type SilentMerge = Exclude<MergeKind, "user">;
 export type InboxGroups = { [G in InboxGroup as G extends "set_aside" ? "setAside" : G]: InboxEntry[] };
-export type InboxDetail = InboxEntry & { description: string | null };
+// `picture`: the shape of the Telegram post's saved picture (pictures.ts), served at /jobs/<id>/picture; `pictureOnly`:
+// the post is a picture with no words.
+export type InboxDetail = InboxEntry & { description: string | null; picture: { width: number; height: number } | null; pictureOnly: boolean };
+
+// telegram-search's mark for a post that is a picture with no words, kept as the text step's answer (sources.ts).
+export const PICTURE_ONLY = "the post is a picture with no words; open it in Telegram to read it";
+
+// A job's detail with what its Telegram post adds.
+function withPost(store: Store, detail: (InboxEntry & { description: string | null }) | null): InboxDetail | null {
+  if (!detail) return null;
+  const picture = store.db.query<{ width: number; height: number }, [string]>("SELECT width, height FROM job_pictures WHERE job_id = ? AND file IS NOT NULL").get(detail.id) ?? null;
+  const said = store.db.query<{ error: string | null }, [string]>("SELECT error FROM job_enrich WHERE job_id = ?").get(detail.id)?.error;
+  return { ...detail, picture, pictureOnly: !detail.description && said === PICTURE_ONLY };
+}
 
 // Each fit band's group, as upstream /rank reads its bands: Strong, Good and Moderate are worth a look, Weak is
 // "probably skip", Poor is "skip".
@@ -1027,7 +1055,7 @@ const HELD = `EXISTS (SELECT 1 FROM careers_pages p JOIN companies hc ON hc.id =
 // the user removed or saved, or one job by id. The lists leave each posting's text out. `unfolded` keeps the jobs
 // whose places are folded into another: every job mergeCopies would fold again.
 const entrySql = (description: "j.description" | "NULL", where: string, unfolded = false) => `
-  SELECT j.id, j.title, c.name AS company, j.location, j.remote, j.posted_at AS postedAt, j.first_seen AS firstSeen, j.url,
+  SELECT j.id, j.title, c.name AS company, j.location, j.remote, j.posted_at AS postedAt, j.first_seen AS firstSeen, j.url, j.source,
     j.salary_text AS salaryText, j.salary_min AS salaryMin, j.salary_max AS salaryMax, j.salary_currency AS salaryCurrency,
     j.salary_period AS salaryPeriod, j.employment_type AS employmentType, j.summary, ${description} AS description,
     j.work_mode AS workMode, j.door, length(trim(coalesce(j.description, ''))) >= ${MIN_POSTING_CHARS} AS hasText, j.description_source AS textSource, j.description_at AS textAt,
@@ -1106,7 +1134,7 @@ const programKind = once((key) => {
 const programOfRow = (row: Pick<InboxRow, "title" | "door">) => programKind(`${row.door ?? ""}\n${row.title}`);
 const agencyOf = once((company) => isAgency(company));
 
-function inboxEntry({ row, group, setAside, text, closesOn }: Sorted, mine: readonly Merged[]): InboxDetail {
+function inboxEntry({ row, group, setAside, text, closesOn }: Sorted, mine: readonly Merged[]): InboxEntry & { description: string | null } {
   const {
     remote, fresh, seen, score, aiScore: _ai, band, reasons, gaps, reasonsAr, gapsAr, labels, failed: _failed, tier, whyCode, whyTerm, hasText, textLength: _length, textSource, textAt,
     fetchState: _fetch, locationVerdict, languageGate, languageNote, deadline, closesOn: _closes, status: _status, statusAt: _at, yearsAsked: _years, maxYears: _max, ...rest
@@ -1339,7 +1367,7 @@ export function inboxJobs(store: Store, ranked: readonly string[] = []): InboxEn
 // merged into another.
 export function inboxDetailOf(store: Store, id: string): InboxDetail | null {
   const row = store.db.query<InboxRow, [string]>(`${entrySql("j.description", "s.status IN ('new', 'skipped')")} AND j.id = ?`).get(id);
-  return row && inboxEntry(sortRow(row, listRules(store)), mergedInto(store).get(id) ?? []);
+  return withPost(store, row && inboxEntry(sortRow(row, listRules(store)), mergedInto(store).get(id) ?? []));
 }
 
 // What the Inbox's Set aside shows that the grouping alone does not say: how many jobs the user removed are in view,
@@ -1412,7 +1440,7 @@ export function grouper(store: Store, today = new Date()): Grouper {
 // Any job by id, whatever its status, with its posting text: what the Tracker opens.
 export function jobDetailOf(store: Store, id: string): InboxDetail | null {
   const row = store.db.query<InboxRow, [string]>(entrySql("j.description", "j.id = ?")).get(id);
-  return row && inboxEntry(sortRow(row, listRules(store)), mergedInto(store).get(id) ?? []);
+  return withPost(store, row && inboxEntry(sortRow(row, listRules(store)), mergedInto(store).get(id) ?? []));
 }
 
 // The jobs saved from the Inbox with no application started yet, the latest saved first: the Tracker's "To review".
@@ -1465,6 +1493,9 @@ export function inboxCount(store: Store): number {
 // chose them), then on target, then the newest.
 export const TEXT_TRIES = 3;
 const RATE_LIMITED = /\b429\b|too many requests/i;
+// The answer for a LinkedIn posting while LinkedIn is off (enrich.ts): asked again on every run, at no cost, so the
+// posting is read once the user turns LinkedIn on.
+export const LINKEDIN_OFF = "LinkedIn is off in Settings, so the app does not open LinkedIn's pages";
 // A job that may be anywhere and states no place yet (filters.ts location_unknown); PLACE_WAITS, one of those whose
 // page was not read yet (its text is the list's), on `jobs` itself.
 const PLACE_UNREAD = "EXISTS (SELECT 1 FROM filter_results u WHERE u.job_id = j.id AND u.name = 'location_unknown')";
@@ -1480,7 +1511,7 @@ export function textQueue(store: Store, { maxTries = TEXT_TRIES } = {}): Pick<Jo
     .filter((e) => (e.text.state !== "ready" || placeWaits.has(e.id)) && e.text.state !== "closed")
     .filter((e) => {
       const t = tries.get(e.id);
-      return !t || (t.state === "failed" && t.tries < maxTries) || (t.state === "blocked" && t.tries < 2 && RATE_LIMITED.test(t.error ?? ""));
+      return !t || (t.state === "failed" && t.tries < maxTries) || (t.state === "blocked" && t.tries < 2 && RATE_LIMITED.test(t.error ?? "")) || t.error === LINKEDIN_OFF;
     })
     .sort((a, b) => rank(a) - rank(b) || (a.firstSeen < b.firstSeen ? 1 : a.firstSeen > b.firstSeen ? -1 : 0))
     .map((e) => {

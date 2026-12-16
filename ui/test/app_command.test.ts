@@ -139,6 +139,32 @@ describe("places", () => {
   });
 });
 
+describe("telegram", () => {
+  test("shows, adds and removes the channels read for jobs, a link or an @ taken as the name", () => {
+    const ws = user();
+    expect(app(ws.repo, "telegram").answer).toMatchObject({ ok: true, channels: [] });
+    expect(fake(ws.repo, "telegram", "add", "https://t.me/s/SampleGradJobs", "@SampleCoopJobs", "samplegradjobs").answer).toMatchObject({ ok: true, channels: ["SampleGradJobs", "SampleCoopJobs"] });
+    expect(JSON.parse(readFileSync(ws.prefs, "utf8")).telegram).toEqual({ channels: ["SampleGradJobs", "SampleCoopJobs"] });
+    expect(app(ws.repo, "telegram", "add", "not a channel")).toMatchObject({ status: 1, answer: { ok: false, code: "bad_request" } });
+    expect(app(ws.repo, "telegram", "remove", "SampleOtherJobs")).toMatchObject({ status: 1, answer: { ok: false, code: "not_found" } });
+    expect(app(ws.repo, "telegram", "remove", "samplecoopjobs").answer.channels).toEqual(["SampleGradJobs"]);
+  });
+
+  test("add checks the channel first: one whose posts give few jobs is added, a name with no public page is refused", () => {
+    const ws = user();
+    const quiet = fake(ws.repo, "telegram", "add", "SampleQuietJobs");
+    expect(quiet.answer).toMatchObject({ ok: true, channels: ["SampleQuietJobs"], checks: [{ status: "ok", posts: 60, jobs: 4 }] });
+    expect(quiet.stderr).toContain("SampleQuietJobs (Sample Graduate Jobs): 60 posts read, 22 from the last 14 days, 4 jobs");
+    const group = fake(ws.repo, "telegram", "add", "SampleGroupChat");
+    expect(group).toMatchObject({ status: 1, answer: { ok: false, code: "not_found" } });
+    expect(group.answer.error).toContain("public channels only");
+    expect(JSON.parse(readFileSync(ws.prefs, "utf8")).telegram).toEqual({ channels: ["SampleQuietJobs"] });
+    // check reports and changes nothing.
+    expect(fake(ws.repo, "telegram", "check", "SampleGradJobs").answer).toMatchObject({ ok: true, checks: [{ channel: "SampleGradJobs", jobs: 52 }] });
+    expect(JSON.parse(readFileSync(ws.prefs, "utf8")).telegram).toEqual({ channels: ["SampleQuietJobs"] });
+  });
+});
+
 describe("import", () => {
   const results = [
     { title: "Data Analyst", url: "https://careers.blocked.example/job/101", location: "Riyadh, Saudi Arabia", company: "Someone Else", description: text("Data Analyst"), id: "successfactors:careers.blocked.example/blocked:101", vendor: "successfactors", job_id: "101" },

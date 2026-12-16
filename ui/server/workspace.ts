@@ -6,6 +6,8 @@ export interface Workspace {
   // The repo whose .agents/skills, tracker CSV and job_scraper/ are used.
   repo: string;
   db: string;
+  // Telegram posts' pictures, one file per job (pictures.ts).
+  pictures: string;
   prefs: string;
   companies: string;
   // What the last "suggest companies" search found (suggestions.ts).
@@ -23,6 +25,8 @@ export function workspace(repo = REPO_ROOT): Workspace {
   return {
     repo,
     db: join(repo, "profile", "jobs.db"),
+    // Telegram posts' pictures, one file per job, named by its id (pictures.ts).
+    pictures: join(repo, "profile", "pictures"),
     prefs: join(repo, "profile", "preferences.json"),
     companies: join(repo, "profile", "followed_companies.json"),
     suggestions: join(repo, "profile", "suggestions.json"),

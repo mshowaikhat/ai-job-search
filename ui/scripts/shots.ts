@@ -232,6 +232,16 @@ const SETTINGS_STATES: Record<string, Def> = {
   "settings-time": { kind: "prefs", path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="schedule"] .select'), waitFor("document.querySelector('.select-item')")] },
   "settings-saving": { kind: "settingsSaving", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="browser"] [data-value="visible"]'), mark("browser", "saving")] },
   "settings-save-failed": { kind: "settingsSaveFailed", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="browser"] [data-value="visible"]'), mark("browser", "failed")] },
+  // Telegram channels: the list, a channel added with what its posts gave, and a group refused.
+  "settings-telegram": { kind: "telegram", path: "/settings", ready: `${SETTINGS}&&document.querySelector('[data-row=telegram] .tg-item')`, steps: () => show("telegram") },
+  "settings-telegram-added": {
+    kind: "telegram", fresh: true, path: "/settings", ready: SETTINGS,
+    steps: () => [...show("telegram"), ["fill", "[data-row=telegram] .input", "t.me/SampleQuietJobs"], click('[data-action="add-channel"]'), waitFor("document.querySelectorAll('[data-row=telegram] .tg-item').length===3"), mark("telegram", "idle")],
+  },
+  "settings-telegram-refused": {
+    kind: "telegram", fresh: true, path: "/settings", ready: SETTINGS,
+    steps: () => [...show("telegram"), ["fill", "[data-row=telegram] .input", "SampleGroupChat"], click('[data-action="add-channel"]'), waitFor("document.querySelector('[data-row=telegram] .sheet-note[data-tone=error]')")],
+  },
   "settings-off": { kind: "settingsOff", path: "/settings", ready: "document.querySelector('.settings [data-row=schedule] [data-value=off][aria-checked=true]')" },
   "settings-paused": { kind: "settingsPaused", path: "/settings", ready: "document.querySelector('.settings [data-action=resume]')" },
   "settings-pause-menu": { kind: "prefs", path: "/settings", ready: PAUSABLE, steps: () => [click('[data-row="schedule"] [data-action="pause"]'), waitFor("document.querySelector('.calendar.pause')"), pause(350)] },
@@ -557,6 +567,9 @@ const STATES: Record<string, Def> = {
     kind: "lastFailedKinds", ready: `${ROWS}&&document.querySelector('[data-action=problems]')`,
     steps: () => [click('[data-action="problems"]'), waitFor("document.querySelectorAll('.problems .problem').length>=1"), pause(350)],
   },
+  // A Telegram job: its post's picture above the posting text; and a post that is only a picture.
+  "inbox-telegram": { kind: "telegram", ready: ROWS, steps: () => [openRow("Data Analyst - Graduate Program"), waitFor("document.querySelector('.post-picture img')?.complete"), pause(250)] },
+  "inbox-telegram-picture-only": { kind: "telegram", ready: ROWS, steps: () => [openRow("Sample Graduate Jobs"), waitFor("document.querySelector('.post-picture img')?.complete"), pause(250)] },
   "inbox-empty": { kind: "firstRun", ready: "document.querySelector('[data-empty=first]')" },
   "inbox-done": { kind: "done", ready: "document.querySelector('[data-empty=done]')" },
   "inbox-no-sources": { kind: "noSources", ready: "document.querySelector('[data-empty=no-sources]')" },

@@ -99,6 +99,7 @@ export const inbox = {
   "pane.foundOn.linkedin": "Found on LinkedIn",
   "pane.foundOn.company": "Found on the company's careers page",
   "pane.foundOn.both": "Found on LinkedIn and the company's careers page",
+  "pane.foundOn.telegram": "Found in a Telegram channel",
   "pane.where": "Where",
   "pane.posted": "Posted",
   "pane.found": "Found",
@@ -165,6 +166,9 @@ export const inbox = {
   "posting.none.failed": "The posting could not be read.",
   "posting.none.empty": "The posting has no text.",
   "posting.readThere": "Read it on the site",
+  "posting.picture": "The picture from the Telegram post",
+  "posting.none.picture": "This post is a picture with no words.",
+  "posting.openPost": "Open the post in Telegram",
 
   "action.save": "Save",
   "action.bringBack": "Bring back",

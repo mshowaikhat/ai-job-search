@@ -1,13 +1,16 @@
 // A made-up user in a temp folder, for tests and shots.ts: the real profile is never read or written. Its sources and
 // discovery are fakes, so nothing reaches the network.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { deflateSync } from "node:zlib";
+import { pictureName } from "../server/pictures.ts";
+import type { ChannelCheck } from "../server/telegram.ts";
 import { parseClaudeHelp, parseOpencodeModels } from "./models.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApi, type ApiDeps, type CompanySuggestion } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import {
-  addProposals, finishRun, finishScoreRun, markDoorDone, markRulesSeen, markSeen, open, putStatus, saveScores, saveTitleVerdicts, scoringQueue, setCareersPage, setCompanySource, setHeldBack,
+  addProposals, finishRun, PICTURE_ONLY, finishScoreRun, markDoorDone, markRulesSeen, markSeen, open, putStatus, saveScores, saveTitleVerdicts, scoringQueue, setCareersPage, setCompanySource, setHeldBack,
   settingsHash, skip, startRun, startScoreRun, updateRule, upsertJob, type Hold, type JobInput, type NewScore, type SkipReason, type Store,
 } from "../server/db/index.ts";
 import { matches, type RuleMatch, type RuleState } from "../server/less.ts";
@@ -170,18 +173,58 @@ export type FixtureJob = {
   closesInDays?: number;
   // Found on LinkedIn, not on the company's own careers page.
   linkedin?: boolean;
+  // Found in a Telegram channel, with the post's picture saved (a made-up flyer), or a post that is only a picture.
+  telegram?: "picture" | "pictureOnly";
 };
+
+// A made-up flyer, drawn here so no real picture is shipped: a pale card with a band and a few bars of "text".
+export function fixtureFlyer(width = 800, height = 500): Uint8Array {
+  const rows: number[] = [];
+  for (let y = 0; y < height; y++) {
+    rows.push(0);
+    for (let x = 0; x < width; x++) {
+      const band = y < height * 0.22;
+      const bar = !band && x > width * 0.08 && [0.34, 0.44, 0.54, 0.7, 0.78].some((at, i) => y > height * at && y < height * at + 14 && x < width * (0.9 - i * 0.12));
+      const [r, g, b] = band ? [38, 70, 83] : bar ? [120, 128, 132] : [244, 241, 234];
+      rows.push(r, g, b);
+    }
+  }
+  const crc = (bytes: Uint8Array) => {
+    let c = ~0;
+    for (const byte of bytes) {
+      c ^= byte;
+      for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+    }
+    return ~c >>> 0;
+  };
+  const chunk = (type: string, data: Uint8Array) => {
+    const out = Buffer.alloc(12 + data.length);
+    out.writeUInt32BE(data.length, 0);
+    out.write(type, 4, "ascii");
+    out.set(data, 8);
+    out.writeUInt32BE(crc(out.subarray(4, 8 + data.length)), 8 + data.length);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width, 0);
+  head.writeUInt32BE(height, 4);
+  head.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", deflateSync(Buffer.from(rows))), chunk("IEND", Buffer.alloc(0))]);
+}
 
 const DAY_MS = 86_400_000;
 
 // Stores the jobs and returns their ids, in order.
-function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang, costUsd?: number): string[] {
+function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang, costUsd: number | undefined, pictures: string): string[] {
   const ago = (days: number, hours = 0) => new Date(Date.now() - days * DAY_MS - hours * 3_600_000).toISOString();
   const scored: NewScore[] = [];
   const ids = jobs.map((j, n) => {
+    const post = `https://t.me/SampleGradJobs/${2000 + n}`;
     const { id } = upsertJob(store, {
-      source: j.linkedin ? "linkedin-search" : sourceName(j.company),
-      url: j.linkedin ? `https://www.linkedin.com/jobs/view/${3_800_000_000 + n + 1}` : `https://jobs.example.com/postings/${n + 1}`,
+      source: j.telegram ? "telegram-search" : j.linkedin ? "linkedin-search" : sourceName(j.company),
+      url: j.telegram === "pictureOnly" ? post : j.linkedin ? `https://www.linkedin.com/jobs/view/${3_800_000_000 + n + 1}` : `https://jobs.example.com/postings/${n + 1}`,
+      ...(j.telegram && { picture: { url: `https://cdn1.telesco.pe/file/sample${n}.png`, width: 800, height: 500 } }),
+      ...(j.telegram === "pictureOnly" && { missing: { state: "empty" as const, error: PICTURE_ONLY } }),
       company: j.company,
       title: j.title,
       location: j.location ?? null,
@@ -197,6 +240,12 @@ function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang, costUsd
       description: j.description ?? null,
       closesOn: j.closesInDays === undefined ? null : new Date(Date.now() + j.closesInDays * DAY_MS).toISOString().slice(0, 10),
     });
+    if (j.telegram) {
+      mkdirSync(pictures, { recursive: true });
+      const file = pictureName(id, "png");
+      writeFileSync(join(pictures, file), fixtureFlyer());
+      store.db.query("UPDATE job_pictures SET file = ?, type = 'image/png' WHERE job_id = ?").run(file, id);
+    }
     // Found in the latest check: after its source's last run started. Earlier: days before it.
     store.db.query("UPDATE jobs SET first_seen = ?, last_seen = ? WHERE id = ?").run(ago(j.foundDaysAgo, j.foundDaysAgo ? 0 : 1), ago(0, 1), id);
     if (j.seen) markSeen(store, id);
@@ -328,7 +377,7 @@ export function fixtureWorkspace({
       });
       for (let n = 1; n <= waiting; n++) upsertJob(store, { source: sourceName(company), url: `${url.replace(/\/$/, "")}/job/${1000 + n}`, title: `Analyst ${n}`, company });
     }
-    addInbox(store, inbox, lang, costUsd);
+    addInbox(store, inbox, lang, costUsd, ws.pictures);
     const saved = loadPreferences(ws.prefs);
     if (saved.ok) saveTitleVerdicts(store, settingsHash(saved.prefs), Object.entries(titleVerdicts));
     addRules(store, skips, rules, lang);
@@ -542,6 +591,17 @@ const refusedWeb = (): Web => ({
   json: async () => null,
 });
 
+export function fixtureChannelCheck(channel: string): ChannelCheck {
+  const none = { title: null, posts: 0, recent: 0, jobs: 0, applyLink: 0, withCompany: 0, withRole: 0, kindOnly: 0, pictureOnly: 0, dropped: {}, samples: [] };
+  if (/group/i.test(channel)) return { channel, status: "not_public", error: `${channel} has no public preview page (it may be a group or private)`, ...none };
+  const quiet = /quiet/i.test(channel);
+  return {
+    ...none, channel, status: "ok", error: null, title: "Sample Graduate Jobs", posts: 60, recent: 22, jobs: quiet ? 4 : 52, applyLink: quiet ? 1 : 49,
+    withCompany: quiet ? 0 : 50, withRole: quiet ? 0 : 38, kindOnly: quiet ? 4 : 14, pictureOnly: 0, dropped: quiet ? { empty: 50, ping: 6 } : { ping: 4, repeat: 4 },
+    samples: [{ title: "Data Analyst - Graduate Program", company: quiet ? null : "Example Energy Co", host: "jobs.example.com" }],
+  };
+}
+
 export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], suggestions = FIXTURE_SUGGESTIONS): ApiDeps {
   return {
     plan(ws, only) {
@@ -578,5 +638,11 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     updates: { latest: async () => null, current: async () => null, distance: async () => null, localChanges: async () => false },
     // Never a site: every posting text fetch fails, and the job keeps waiting for the next try.
     texts: () => async () => ({ kind: "failed", error: "no posting texts in fixtures" }),
+    // Never Telegram: a name with "Group" in it has no public page, one with "Quiet" gives few jobs, any other reads well.
+    channelCheck: () => async (channel) => fixtureChannelCheck(channel),
+    // Never a site: every picture fetch fails.
+    picture: async () => {
+      throw new Error("no pictures in fixtures");
+    },
   };
 }
