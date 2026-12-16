@@ -235,7 +235,7 @@ test("a site discovery doubted by its name, with no finder verdict, is marked un
   const { task } = await runTask(app, { kind: "follow", query: "Acme Sample" });
   expect(resultOf(task, "follow").result).toMatchObject({ name: "Acme Sample", added: true, page: null });
   const listed = async () => ((await (await app.request("/api/companies")).json()) as Followed[])[0]!.page;
-  expect(await listed()).toEqual({ state: "unsure", host: "acmesamples.com", waiting: 0 });
+  expect(await listed()).toEqual({ state: "unsure", host: "acmesamples.com", waiting: 0, doubt: null });
   // "It's the right page" reads the same link again as one the person gave.
   await runTask(app, { kind: "relink", name: "Acme Sample", careersUrl: url });
   expect(await listed()).toBeNull();
@@ -261,7 +261,7 @@ test("a page nothing ties to the company is followed held, until the person uses
   const { task } = await runTask(app, { kind: "follow", query: "Acme Sample" });
   expect(resultOf(task, "follow").result).toMatchObject({ added: true, careersUrl: url, page: { state: "held", host: "acmesamples.com" } });
   const listed = async (i = 0) => ((await (await app.request("/api/companies")).json()) as Followed[])[i]!.page;
-  expect(await listed()).toEqual({ state: "held", host: "acmesamples.com", waiting: 0 });
+  expect(await listed()).toEqual({ state: "held", host: "acmesamples.com", waiting: 0, doubt: { kind: "untied", site: null } });
   // "Use this page" sends the same link back: the page becomes the person's word, with nothing read again.
   await runTask(app, { kind: "relink", name: "Acme Sample", careersUrl: url });
   expect(await listed()).toBeNull();
@@ -281,7 +281,7 @@ test("a check judges a stored careers page with no verdict once, and the row hol
   const page = async () => ((await (await app.request("/api/companies")).json()) as Followed[])[0]!.page;
   expect(await page()).toBeNull();
   await events(app, (e) => e.type === "activity" && e.activity.phase === "done", () => app.request("/api/refresh", { method: "POST" }));
-  expect(await page()).toMatchObject({ state: "held", host: "jobs.example.com", waiting: 0 });
+  expect(await page()).toEqual({ state: "held", host: "jobs.example.com", waiting: 0, doubt: { kind: "untied", site: null } });
 });
 
 test("finding a careers page again keeps the link the company has unless the finder confirms another", async () => {

@@ -670,7 +670,7 @@ const CLUSTER: FixtureOptions = {
   ...WATCHING,
   followed: [...NORMAL, company("Sample Logistics", "careers.sample-logistics.example"), company("Sample Pharma", "jobs.example-pharma.example"), company("Sample Steel", "steel-jobs.example")],
   history: { ...WATCHING.history, "Sample Logistics": [3, "error", "error"], "Sample Pharma": [6], "Sample Steel": [2] },
-  pages: { "Sample Pharma": { state: "held", waiting: 2 }, "Sample Steel": { state: "unsure" } },
+  pages: { "Sample Pharma": { state: "held", waiting: 2, doubt: { kind: "signin" } }, "Sample Steel": { state: "unsure" } },
 };
 const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companiesCluster: CLUSTER,
@@ -702,7 +702,7 @@ const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companiesLinkedinOff: { ...LINKEDIN_ONLY, linkedin: false },
   companiesHeld: HELD,
   // The held company's two Inbox jobs and one more wait: the 3 its last read listed.
-  companiesPages: { ...WATCHING, pages: { "Sample Health": { state: "unsure" }, "Riyadh Digital Payments": { state: "held", waiting: 1 } } },
+  companiesPages: { ...WATCHING, pages: { "Sample Health": { state: "unsure" }, "Riyadh Digital Payments": { state: "held", waiting: 1, doubt: { kind: "untied", site: "riyadhdigitalpay.sa" } } } },
   companiesSearchRefused: { ...WATCHING, discoverer: "refused" },
 };
 

@@ -264,7 +264,7 @@ test("a careers page setup was not sure of and the user confirmed is stored with
   const store = open(workspace(repo).db, repo);
   setCompanySource(store, "Acme Sample", { startUrl: url, method: { kind: "list", url, vendor: null }, trail: [doubt, search] });
   store.db.close();
-  expect(page()).toEqual({ state: "unsure", host: "careers.acme-samples.com", waiting: 0 });
+  expect(page()).toEqual({ state: "unsure", host: "careers.acme-samples.com", waiting: 0, doubt: null });
   const again = await apply(repo, parsed.answers, { system: false });
   expect(again.problems).toEqual([]);
   expect(page()?.state).not.toBe("unsure");

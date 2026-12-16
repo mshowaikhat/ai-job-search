@@ -4,6 +4,7 @@ import { tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Tas
 import { failureWhat } from "../../server/discover/failure.ts";
 import { compareNames, type Lang } from "../lib/format.ts";
 import type { MessageKey } from "../messages/index.ts";
+import type { Doubt } from "../../server/discover/careers_check.ts";
 
 type Health = Followed["health"];
 type Hold = Followed["held"];
@@ -213,7 +214,8 @@ export type Line =
   | { kind: "looking"; what: "look" | "relink" }
   | { kind: "relinkFailed" }
   | { kind: "problem"; problem: Problem; fix: Fix; lastReachedAt: string | null }
-  | { kind: "held"; host: string }
+  // `doubt`: what the check doubts of the page, said on line two; null for a verdict from before doubts were kept.
+  | { kind: "held"; host: string; doubt: Doubt | null }
   | { kind: "from"; host: string }
   | { kind: "interest" }
   // `held`: why the last full check left it out (server/rotation.ts). "later" waits for the next check; "failing" is read
@@ -228,7 +230,7 @@ export function lineOf(company: Followed, state: RowState, relinkFailed: boolean
     const fixes = PROBLEMS[state.problem].fixes.filter((f) => f !== "allow" || !company.robotsAllowed);
     return { kind: "problem", problem: state.problem, fix: fixes[0] ?? "relink", lastReachedAt: state.lastReachedAt };
   }
-  if (company.page?.state === "held") return { kind: "held", host: company.page.host };
+  if (company.page?.state === "held") return { kind: "held", host: company.page.host, doubt: company.page.doubt };
   if (company.page?.state === "unsure") return { kind: "from", host: company.page.host };
   if (state.kind === "interest") return { kind: "interest" };
   if (state.kind === "new") return { kind: "new", held: company.held };
@@ -237,6 +239,26 @@ export function lineOf(company: Followed, state: RowState, relinkFailed: boolean
 
 // The rows that ask the person for something: a problem, a page held back, a new link that failed. A company the app was
 // too busy to read asks nothing of them: the next check reads it.
+// What a held page's row says, which site it doubts and why: line two's sentence and the fuller one behind it (`why`),
+// and the names they carry (`site` the company's own site, `owner` the name a job site gives itself).
+type DoubtKey = "untied" | "noSite" | "linkedin" | "owner" | "language" | "signin" | "board" | "programme";
+export function doubtSaid(doubt: Doubt | null): { key: MessageKey; why: MessageKey | null; vars: { site?: string; owner?: string } } {
+  const said = (k: DoubtKey, vars: { site?: string; owner?: string } = {}) => ({ key: `companies.page.doubt.${k}` as const, why: `companies.page.why.${k}` as const, vars });
+  if (!doubt) return { key: "companies.page.held", why: null, vars: {} };
+  switch (doubt.kind) {
+    case "untied":
+      return doubt.site ? said("untied", { site: doubt.site }) : said("noSite");
+    case "linkedin":
+      return said("linkedin", { site: doubt.site });
+    case "owner":
+      return doubt.owner ? said("owner", { owner: doubt.owner }) : said("language");
+    case "signin":
+    case "board":
+    case "programme":
+      return said(doubt.kind);
+  }
+}
+
 export const needsAttention = (line: Line): boolean => (line.kind === "problem" && line.problem !== "busy") || line.kind === "held" || line.kind === "relinkFailed";
 
 // The rows the next check reads with nothing asked of the person: left out of the last check, or one it had no time for.
