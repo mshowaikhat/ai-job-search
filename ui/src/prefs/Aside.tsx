@@ -406,14 +406,23 @@ function Suggest({ skips, canSuggest, refresh }: { skips: number; canSuggest: bo
           {count("prefs.suggest.action", running ? about : skips)}
         </Button>
       )}
-      {asked && note && (
-        <p className="for-note" data-quiet="" role="status" data-tone={note === "failed" ? "error" : undefined}>
-          {t(`prefs.suggest.${note}`)}{" "}
-          {note === "notChosen" && (
-            <a className="link" href={hrefFor("/settings")} onClick={onLinkClick("/settings")}>
-              {t("prefs.suggest.choose")}
-            </a>
-          )}
+      {asked && note === "notChosen" && (
+        <p className="for-note" data-quiet="" role="status">
+          {t("prefs.suggest.notChosen")}{" "}
+          <a className="link" href={hrefFor("/settings")} onClick={onLinkClick("/settings")}>
+            {t("prefs.suggest.choose")}
+          </a>
+        </p>
+      )}
+      {/* What the AI's answer says, in the room the longer of its two sentences needs, kept while it works: the answer
+          lands when it lands, and the words under the list stay where they are. */}
+      {asked && (running || note === "failed" || note === "nothing") && (
+        <p className="for-note sheet-notes" data-quiet="" role="status" data-tone={note === "failed" ? "error" : undefined}>
+          {(["failed", "nothing"] as const).map((key) => (
+            <span key={key} aria-hidden={key === note ? undefined : true}>
+              {t(`prefs.suggest.${key}`)}
+            </span>
+          ))}
         </p>
       )}
     </div>
