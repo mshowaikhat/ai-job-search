@@ -801,10 +801,11 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
 
   // Sets the step's run before anything else, so the first "reading" a page sees already counts the jobs.
   async function readTexts(p: Preferences) {
-    // Telegram's picture links expire within hours: the pictures go first, and a failure never holds the texts up.
-    await savePictures(db(), ws.pictures, deps.picture).catch((err: unknown) => console.error(`pictures: ${err instanceof Error ? err.message : String(err)}`));
     const jobs = textQueue(db()).length;
     setTexts({ startedAt: new Date().toISOString(), jobs, done: 0, fetched: 0, finished: jobs === 0 ? new Date().toISOString() : null });
+    // Telegram's picture links expire within hours: the pictures are saved beside the texts, never waited on, and a
+    // failure never holds the texts up.
+    void savePictures(db(), ws.pictures, deps.picture).catch((err: unknown) => console.error(`pictures: ${err instanceof Error ? err.message : String(err)}`));
     if (jobs === 0) return;
     // Each stored text changes the DB file, and the watcher tells open pages, which re-read the status and this run.
     await enrichTexts(db(), deps.texts(ws, p), {
