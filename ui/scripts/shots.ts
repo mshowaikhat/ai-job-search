@@ -16,7 +16,7 @@ import { join, resolve } from "node:path";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
 import { FIT_JS, OVERFLOW_JS } from "./overflow.ts";
 import { serveShot, SEVERAL_LOOKS, type ShotKind } from "./scenarios.ts";
-import { SHIFT_BAR, SHIFT_INIT_JS, SHIFT_READ_JS, type ShiftRead } from "./shift.ts";
+import { SHIFT_ACTED_JS, SHIFT_BAR, SHIFT_INIT_JS, SHIFT_READ_JS, type ShiftRead } from "./shift.ts";
 
 const UI = resolve(import.meta.dir, "..");
 const OUT = join(UI, ".shots");
@@ -52,9 +52,15 @@ const waitFor = (js: string): Item => ["wait", "--fn", `!!(${js})`];
 const pause = (ms: number): Item => ["wait", String(ms)];
 const click = (selector: string): Item => ["click", selector];
 const run = (js: string): Item => ["eval", js];
+// A click made from script, as a person's click on it: the shift check gives it the browser's window for input.
+const act = (js: string): Item => run(`${SHIFT_ACTED_JS};${js}`);
+// The CLI's steps that are a person's input (clicks, keys, typing, Tab to a control); each is marked for the shift check as
+// it is taken. A hover is not input to the browser either, and what it moves counts.
+const INPUT = new Set(["click", "dblclick", "fill", "type", "press", "focus", "check", "uncheck", "select"]);
+const asInput = (steps: Item[]): Item[] => steps.flatMap((step) => (INPUT.has(step[0]!) ? [run(SHIFT_ACTED_JS), step] : [step]));
 // The list row whose text has `text` in it, opened as a click on it does.
 const rowWith = (text: string) => `[...document.querySelectorAll('li.row')].find(r=>r.textContent.includes(${JSON.stringify(text)}))`;
-const openRow = (text: string): Item => run(`${rowWith(text)}.querySelector('.row-btn').click()`);
+const openRow = (text: string): Item => act(`${rowWith(text)}.querySelector('.row-btn').click()`);
 
 // Rows by the job they show: the English posting first in the list, an Arabic one, and a scored job of middling fit.
 const ENGLISH_JOB = "Senior Data Analyst";
@@ -92,7 +98,7 @@ const TOAST = "document.querySelector('.toast')";
 const NOTED = "document.querySelector('.toast-noted:not([data-off])')";
 // A narrow window shows the list alone until a job is opened (src/lib/onePane.ts): the open one is opened as a click on
 // its row does, so its pane's buttons can be pressed. A wide window has it open already.
-const SHOW_OPEN = run("matchMedia('(width < 1000px)').matches&&document.querySelector('li.row[data-selected] .row-btn').click()");
+const SHOW_OPEN = run(`matchMedia('(width < 1000px)').matches&&(${SHIFT_ACTED_JS},document.querySelector('li.row[data-selected] .row-btn').click())`);
 const removeThenOther = (): Item[] => [
   SHOW_OPEN,
   click('footer.actions [data-action="not-for-me"]'),
@@ -109,7 +115,7 @@ const group = (key: "lower" | "setAside" | "ended"): Item[] => [
   click(`button.group-head[data-group="${key}"]`),
   pause(350),
   waitFor(scrolled(key)),
-  run(`document.querySelector('button.group-head[data-group="${key}"] + .group-body li.row .row-btn').click()`),
+  act(`document.querySelector('button.group-head[data-group="${key}"] + .group-body li.row .row-btn').click()`),
 ];
 
 // ---------------------------------------------------------------- Preferences and Settings
@@ -144,10 +150,10 @@ const whySetAside = (title: string, ready: string): Item[] => [
   waitFor(scrolled("setAside")),
   // The jobs the user removed head the group; one of them may have this title too, so the last such row is the one
   // the app set aside.
-  run(`[...document.querySelectorAll('li.row')].filter(r=>r.textContent.includes(${JSON.stringify(title)})).at(-1).querySelector('.row-btn').click()`),
+  act(`[...document.querySelectorAll('li.row')].filter(r=>r.textContent.includes(${JSON.stringify(title)})).at(-1).querySelector('.row-btn').click()`),
   waitFor("document.querySelector('.score-status .link')"),
   // A link that wraps over two lines (a narrow pane) has its centre between them, so a click aimed there misses it.
-  run("document.querySelector('.score-status .link').click()"),
+  act("document.querySelector('.score-status .link').click()"),
   waitFor(`document.querySelector('${ready}')`),
 ];
 // A job in the made-up person's list, one set aside by a preference, and one only the AI's reading set aside.
@@ -594,7 +600,7 @@ const STATES: Record<string, Def> = {
     fresh: true,
     before: (base, lang) => post(base, "/api/score", { lang }),
     ready: `${ROWS}&&document.querySelector('li.row .spin')`,
-    steps: () => [run("document.querySelector('li.row .spin').closest('li.row').querySelector('.row-btn').click()")],
+    steps: () => [act("document.querySelector('li.row .spin').closest('li.row').querySelector('.row-btn').click()")],
   },
   // Scoring asked to stop: the batch in flight is still being read, so the run is stopping.
   "inbox-scoring-stopping": {
@@ -822,7 +828,7 @@ async function shootState(name: string, session: string, opts: ReturnType<typeof
                 ...(def.hangs ? [["open", "about:blank"]] : []),
                 ["open", url],
                 waitFor(def.ready),
-                ...(def.steps?.(lang) ?? []),
+                ...asInput(def.steps?.(lang) ?? []),
                 pause(120),
                 waitFor(def.hangs ? SETTLED_NO_ART : SETTLED),
                 run(OVERFLOW_JS),
