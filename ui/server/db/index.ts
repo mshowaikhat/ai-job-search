@@ -144,6 +144,7 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["source_runs", "in_places", "INTEGER"],
   ["linkedin_requests", "server_failed", "INTEGER NOT NULL DEFAULT 0"],
   ["careers_pages", "doubt", "TEXT CHECK (doubt IS NULL OR json_valid(doubt))"],
+  ["jobs", "title_from_kind", "INTEGER NOT NULL DEFAULT 0 CHECK (title_from_kind IN (0, 1))"],
 ];
 
 function addColumns(db: Database): void {
@@ -261,6 +262,8 @@ export interface JobInput {
   spansPlaces?: boolean;
   // A Telegram post's first picture: kept in job_pictures and saved by pictures.ts.
   picture?: { url: string; width: number; height: number };
+  // The title is only the kind of offer a Telegram post named: the posting's own title replaces it once (saveTitle).
+  titleFromKind?: true;
 }
 
 export type DescriptionSource = "list" | "detail" | "page";
@@ -320,8 +323,8 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
       .query(
         `INSERT INTO jobs (id, upstream_key, source, url, url_clean, company_id, title, location, remote, posted_at, salary_text,
            salary_min, salary_max, salary_currency, salary_period, employment_type, description, description_source, description_at,
-           portal_id, work_mode, door, first_seen, last_seen, ends_on, closes_on, spans_places)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+           portal_id, work_mode, door, first_seen, last_seen, ends_on, closes_on, spans_places, title_from_kind)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
       )
       .run(
         id, makeKey(job.company, job.title, job.url), job.source, job.url, cleanUrl(job.url),
@@ -330,7 +333,7 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
         job.salaryText ?? null, job.salaryMin ?? null, job.salaryMax ?? null, job.salaryCurrency ?? null,
         job.salaryPeriod ?? null, job.employmentType ?? null, text, text ? (job.descriptionSource ?? "list") : null, text ? at : null,
         job.portalId ?? null, workModeOf({ remote: job.remote, location: job.location ?? null, title: job.title, description: text }), job.door ?? null, at, at,
-        job.closesOn ?? null, job.closesOn ?? null, job.spansPlaces ? 1 : 0,
+        job.closesOn ?? null, job.closesOn ?? null, job.spansPlaces ? 1 : 0, job.titleFromKind ? 1 : 0,
       );
     if (inserted.changes === 0) {
       const stored = db.query<{ location: string | null }, [string]>("SELECT location FROM jobs WHERE id = ?").get(id)!.location;
@@ -1007,8 +1010,9 @@ export interface InboxEntry extends InboxJob {
 export type SilentMerge = Exclude<MergeKind, "user">;
 export type InboxGroups = { [G in InboxGroup as G extends "set_aside" ? "setAside" : G]: InboxEntry[] };
 // `picture`: the shape of the Telegram post's saved picture (pictures.ts), served at /jobs/<id>/picture; `pictureOnly`:
-// the post is a picture with no words.
-export type InboxDetail = InboxEntry & { description: string | null; picture: { width: number; height: number } | null; pictureOnly: boolean };
+// the post is a picture with no words; `linkedinOff`: the posting is on LinkedIn, which is off, so the job holds only
+// what its source said (enrich.ts).
+export type InboxDetail = InboxEntry & { description: string | null; picture: { width: number; height: number } | null; pictureOnly: boolean; linkedinOff: boolean };
 
 // telegram-search's mark for a post that is a picture with no words, kept as the text step's answer (sources.ts).
 export const PICTURE_ONLY = "the post is a picture with no words; open it in Telegram to read it";
@@ -1018,7 +1022,7 @@ function withPost(store: Store, detail: (InboxEntry & { description: string | nu
   if (!detail) return null;
   const picture = store.db.query<{ width: number; height: number }, [string]>("SELECT width, height FROM job_pictures WHERE job_id = ? AND file IS NOT NULL").get(detail.id) ?? null;
   const said = store.db.query<{ error: string | null }, [string]>("SELECT error FROM job_enrich WHERE job_id = ?").get(detail.id)?.error;
-  return { ...detail, picture, pictureOnly: !detail.description && said === PICTURE_ONLY };
+  return { ...detail, picture, pictureOnly: !detail.description && said === PICTURE_ONLY, linkedinOff: !detail.description && said === LINKEDIN_OFF };
 }
 
 // Each fit band's group, as upstream /rank reads its bands: Strong, Good and Moderate are worth a look, Weak is
@@ -1564,6 +1568,12 @@ export function saveFacts({ db }: Store, id: string, { location, employmentType,
        ends_on = coalesce(?5, ends_on), closes_on = coalesce(?5, closes_on)
      WHERE id = ?4`,
   ).run(statesPlace(place) && (!statesPlace(stored) || (!namesPlace(stored) && namesPlace(place))) ? place : null, employmentType ?? null, postedAt ?? null, id, closesOn ?? null);
+}
+
+// The posting's own title, for a job whose title is only the kind of offer its Telegram post named; once, and for no
+// other job.
+export function saveTitle({ db }: Store, id: string, title: string): void {
+  db.query("UPDATE jobs SET title = ?, title_from_kind = 0 WHERE id = ? AND title_from_kind = 1").run(title, id);
 }
 
 // The last answer a fetch of the job's text gave when it brought none, or null when none is recorded.

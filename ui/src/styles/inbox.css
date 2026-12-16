@@ -914,22 +914,19 @@
     color: var(--faint);
   }
 
-  /* A post's picture: as wide as the text, at most as tall as a short window allows, its shape kept from the stored size
-     so nothing moves when it loads. */
+  /* A post's picture: as wide as the text, at most its own width and at most 480px tall, its shape kept from the stored
+     size (--w, --h) so its room is there before it loads and nothing moves when it does. */
   .post-picture {
     display: block;
-    inline-size: fit-content;
-    max-inline-size: min(100%, 68ch);
+    inline-size: min(100%, 68ch, calc(var(--w) * 1px), calc(480px * var(--w) / var(--h)));
     margin-block-end: 16px;
     border-radius: var(--radius-panel);
   }
 
   .post-picture img {
     display: block;
-    inline-size: auto;
-    max-inline-size: 100%;
+    inline-size: 100%;
     block-size: auto;
-    max-block-size: 480px;
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
     background: var(--line);

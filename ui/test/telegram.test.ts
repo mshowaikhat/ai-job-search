@@ -4,8 +4,8 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { open, PICTURE_ONLY, textQueue } from "../server/db/index.ts";
-import { enrichTexts, liveFetcher } from "../server/enrich.ts";
+import { inboxDetailOf, open, PICTURE_ONLY, textQueue } from "../server/db/index.ts";
+import { enrichTexts, fromDetail, liveFetcher } from "../server/enrich.ts";
 import type { Runner } from "../server/fetch/ladder.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
 import { refreshSource, type Source, type SourceResult } from "../server/refresh.ts";
@@ -135,6 +135,47 @@ test("a channel job is read from its apply page, never through ats-search's deta
   expect(fetched).toMatchObject({ kind: "ok", via: "page" });
 });
 
+test("a channel job titled only by its kind of offer takes the posting's own title once; no other title changes", async () => {
+  const store = open(":memory:");
+  const channel = {
+    meta: { channels: [] },
+    results: [
+      { id: null, title: "Internship Program", role: null, company: "Acme Trading", url: "https://acme.example/jobs/1", post: "https://t.me/SampleGradJobs/3001", missing: null },
+      { id: null, title: "Marketing - Internship Program", role: "Marketing", company: "Acme Trading", url: "https://acme.example/jobs/2", post: "https://t.me/SampleGradJobs/3002", missing: null },
+    ],
+  };
+  const company = { meta: { companies: [] }, results: [{ title: "Sales Lead", company: "Acme Trading", url: "https://acme.example/jobs/3" }] };
+  await refreshSource(store, fixed(TELEGRAM, channel), NO_FILTERS);
+  await refreshSource(store, fixed("company:Acme Trading", company), NO_FILTERS);
+  const text = `About the role. ${"You will learn how the team plans its work and help run it. ".repeat(20)}`;
+  const titles = () => Object.fromEntries(store.db.query<{ url: string; title: string }, []>("SELECT url, title FROM jobs ORDER BY url").all().map((r) => [r.url.slice(-1), r.title]));
+  await enrichTexts(store, async () => ({ kind: "ok", text, via: "page", title: "Graduate Analyst Intern" }), { prefs: NO_FILTERS });
+  expect(titles()).toEqual({ "1": "Graduate Analyst Intern", "2": "Marketing - Internship Program", "3": "Sales Lead" });
+  // Once: the next posting read and the next refresh leave it.
+  store.db.query("UPDATE jobs SET description = NULL").run();
+  await enrichTexts(store, async () => ({ kind: "ok", text, via: "page", title: "Something Else" }));
+  await refreshSource(store, fixed(TELEGRAM, channel), NO_FILTERS);
+  expect(titles()["1"]).toBe("Graduate Analyst Intern");
+  store.db.close();
+});
+
+test("the page's own JobPosting title and LinkedIn's title card reach the enrich step", async () => {
+  const text = `Graduate analyst at Acme Trading. ${"You will plan and run reports with the team. ".repeat(20)}`;
+  const ld = JSON.stringify({ "@context": "https://schema.org", "@type": "JobPosting", title: "Graduate Analyst &amp; Intern", description: "x" });
+  const page = (head: string) => `<html><head>${head}<title>Careers | Acme</title></head><body><main><h1>Careers</h1><p>${text}</p></main></body></html>`;
+  const read = (html: string) => {
+    const runner: Runner = { exec: () => Promise.reject(new Error("no exec")), http: async (url: string) => ({ status: 200, finalUrl: url, html }), daemonPid: () => null };
+    return liveFetcher("/repo", { maxRung: "plain", runner }, { linkedin: true, run: async () => ({ code: 1, stdout: "", stderr: "" }) })({
+      id: "acme", source: TELEGRAM, url: "https://acme.example/jobs/1", portalId: null, title: "Internship Program",
+    });
+  };
+  expect(await read(page(`<script type="application/ld+json">${ld}</script>`))).toMatchObject({ kind: "ok", title: "Graduate Analyst & Intern" });
+  // The page's <title> and headings name the site, not the job: no title is taken from them.
+  expect((await read(page(""))) as { title?: unknown }).toMatchObject({ kind: "ok", title: null });
+  const detail = JSON.stringify({ title: "Graduate Analyst", company: "Acme Trading", description: text });
+  expect(await fromDetail(detail)).toMatchObject({ kind: "ok", title: "Graduate Analyst" });
+});
+
 test("with LinkedIn off, a channel job whose apply link is on LinkedIn makes no request, and waits for LinkedIn to be on", async () => {
   const calls: string[] = [];
   const cli = async (skill: string) => (calls.push(skill), { code: 1, stdout: "", stderr: "" });
@@ -152,5 +193,9 @@ test("with LinkedIn off, a channel job whose apply link is on LinkedIn makes no 
   // The job keeps what the post said, and is asked for again on the next run.
   expect(store.db.query("SELECT title, location, company_id FROM jobs WHERE id = 'linkedin:1111111111'").get()).toEqual(before);
   expect(textQueue(store).some((j) => j.id === "linkedin:1111111111")).toBe(true);
+  // The posting pane says why: LinkedIn is off, not a site that refused the app.
+  expect(inboxDetailOf(store, "linkedin:1111111111")).toMatchObject({ linkedinOff: true, pictureOnly: false });
+  const other = store.db.query<{ id: string }, []>("SELECT id FROM jobs WHERE url LIKE '%greenhouse%'").get()!.id;
+  expect(inboxDetailOf(store, other)).toMatchObject({ linkedinOff: false });
   store.db.close();
 });

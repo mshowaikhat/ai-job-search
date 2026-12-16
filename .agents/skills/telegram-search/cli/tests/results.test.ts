@@ -62,3 +62,23 @@ test("a role written only as a bullet under the kind line is read as the role; l
   expect(title(post(["Internship Program | Sample Org", "- Employment Potential", "- Registration: Apply Now"], apply(2)))).toBe("Internship Program")
   expect(title(post(["Internship Program | Sample Org", "- Grads / Students", "- Registration: Apply Now"], apply(2)))).toBe("Internship Program")
 })
+
+test("a line with a bar right under the kind line is the role and its team, not a second kind line", () => {
+  const post = (lines: string[], links: ChannelMessage["links"]): ChannelMessage => ({
+    channel: CHANNEL, id: 3002, date: "2026-12-14T09:00:00+00:00", edited: false, lines, links, photos: 1, picture: null, replyTo: null, forwardedFrom: null, service: false,
+  })
+  const apply = (line: number, n: number) => ({ label: "Apply Now", url: `https://jobs.example/${n}`, line })
+  const rows = (m: ChannelMessage) => toResults([m]).results.map(({ title, role, company }) => ({ title, role, company }))
+  expect(rows(post(
+    ["Internship Program | Sample Audit", "External Audit | Audit & Assurance", "- Registration: Apply Now", "IT Audit | Audit & Assurance", "- Registration: Apply Now"],
+    [apply(2, 1), apply(4, 2)],
+  ))).toEqual([
+    { title: "External Audit, Audit & Assurance - Internship Program", role: "External Audit, Audit & Assurance", company: "Sample Audit" },
+    { title: "IT Audit, Audit & Assurance - Internship Program", role: "IT Audit, Audit & Assurance", company: "Sample Audit" },
+  ])
+  // A kind line after a link starts the next offer, as before.
+  expect(rows(post(["Elite GDP | Sample Telecom", "- Registration: Apply Now", "COOP Program | Sample Telecom", "- Registration: Apply Now"], [apply(1, 3), apply(3, 4)]))).toEqual([
+    { title: "Elite GDP", role: null, company: "Sample Telecom" },
+    { title: "COOP Program", role: null, company: "Sample Telecom" },
+  ])
+})

@@ -180,7 +180,8 @@ export function Score({ job, queue, run, status, onScore, kept = false }: {
   const says =
     state.kind === "scoring" ? t("score.reading")
     : state.kind === "queued" ? t("score.queued")
-    : state.kind === "waiting_text" ? t("score.waitingText")
+    // Only a text not tried yet is read on the next check; one the app tried and did not get waits on something else.
+    : state.kind === "waiting_text" ? t(job.text.state === "waiting" ? "score.waitingText" : "score.noText")
     : state.kind === "failed" && state.reason === "failed" ? t("score.failed.cause", { cause: t(`cause.${causeOf(failedSaid ?? "")}`) })
     : state.kind === "failed" ? t(`score.failed.${state.reason}`)
     : stopped ? stopped.text
@@ -292,7 +293,7 @@ export function Posting({ job }: { job: InboxDetail }) {
       )}
       {job.picture && (
         // A link to the saved file, so the picture opens larger in its own tab; its room is kept before it loads.
-        <a className="post-picture" href={picturePath(job.id)} target="_blank" rel="noreferrer">
+        <a className="post-picture" href={picturePath(job.id)} target="_blank" rel="noreferrer" style={{ "--w": job.picture.width, "--h": job.picture.height } as CSSProperties}>
           <img src={picturePath(job.id)} width={job.picture.width} height={job.picture.height} alt={t("posting.picture")} />
         </a>
       )}
@@ -303,6 +304,13 @@ export function Posting({ job }: { job: InboxDetail }) {
           {t("posting.none.picture")}{" "}
           <a className="link" href={job.url} target="_blank" rel="noreferrer">
             {t("posting.openPost")}
+          </a>
+        </p>
+      ) : job.linkedinOff ? (
+        <p className="prose" data-empty="">
+          {t("posting.none.linkedinOff")}{" "}
+          <a className="link" href={hrefFor("/settings")} onClick={onLinkClick("/settings")} data-action="open-settings">
+            {t("posting.linkedinOn")}
           </a>
         </p>
       ) : (

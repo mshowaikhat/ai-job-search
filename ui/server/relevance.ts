@@ -108,12 +108,13 @@ const PROGRAMS: readonly [ProgramKind, readonly string[]][] = [
   ]],
 ];
 // A programme's staff, not its trainees: "Graduate Program Coordinator", "مدير برنامج تمهير". English names the job
-// after the programme, Arabic before it; hiring work names it anywhere.
+// after the programme, Arabic before it; hiring work names it anywhere. Human resources is not hiring work: it is a
+// field a trainee is placed in, like finance ("Human Resources - Tamheer Program").
 const STAFF_AFTER = new Set(["manager", "managers", "coordinator", "officer", "director", "administrator", "advisor", "adviser", "lead", "head", "supervisor", "specialist", "partner"]);
 const STAFF_BEFORE = new Set(["مدير", "منسق", "مشرف", "مسؤول", "مسئول", "اخصائي", "رئيس"]);
 // Co-op training is a job type, so a co-op trainee is never also a programme.
 const CO_OP = ["co op","coop", "تدريب تعاوني", "تعاوني"];
-const HIRING = ["recruiter","recruitment", "talent acquisition", "human resources", "hr", "توظيف", "موارد بشريه"];
+const HIRING = ["recruiter", "recruitment", "talent acquisition", "توظيف"];
 
 // The programme a title names, its kind and the term that says so, or null: "Graduate Development Program" is one,
 // "Program Manager" and "Graduate Studies Coordinator" are not.

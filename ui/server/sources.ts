@@ -61,6 +61,8 @@ function toJob(source: string, r: unknown): JobInput | null {
     // telegram-search's mark for a post that is a picture with no words: there is no text to read, here or anywhere.
     ...(r.missing === "picture" && { missing: { state: "empty" as const, error: PICTURE_ONLY } }),
     ...(pictureOf(r.picture) && { picture: pictureOf(r.picture)! }),
+    // telegram-search's row with no role: its title is only the post's kind of offer ("Internship Program").
+    ...(source === TELEGRAM && r.role === null && r.missing !== "picture" && { titleFromKind: true as const }),
   };
 }
 

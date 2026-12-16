@@ -22,6 +22,14 @@ describe("a programme is known as one, and by its kind", () => {
     expect(programOf(title)?.kind).toBe("tamheer");
   });
 
+  // Human resources is a field a trainee is placed in, like finance; a programme's staff are told by their staff words.
+  test.each(["Human Resources - Tamheer Program", "HR - Graduate Development Program", "الموارد البشرية - برنامج تمهير"])("%s is a programme in HR", (title) => {
+    expect(programOf(title)).not.toBeNull();
+  });
+  test.each(["HR Graduate Program Manager", "مدير الموارد البشرية - برنامج تمهير", "Talent Acquisition Specialist - Tamheer Program"])("%s is the programme's staff", (title) => {
+    expect(programOf(title)).toBeNull();
+  });
+
   test("a title that names both is Tamheer: the placement is paid as training, not employment", () => {
     expect(programOf("Tamheer - Graduate Development Program")?.kind).toBe("tamheer");
     expect(programOf("برنامج تطوير الخريجين (تمهير)")?.kind).toBe("tamheer");

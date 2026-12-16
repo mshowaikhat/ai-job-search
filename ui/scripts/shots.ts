@@ -570,6 +570,8 @@ const STATES: Record<string, Def> = {
   // A Telegram job: its post's picture above the posting text; and a post that is only a picture.
   "inbox-telegram": { kind: "telegram", ready: ROWS, steps: () => [openRow("Data Analyst - Graduate Program"), waitFor("document.querySelector('.post-picture img')?.complete"), pause(250)] },
   "inbox-telegram-picture-only": { kind: "telegram", ready: ROWS, steps: () => [openRow("Sample Graduate Jobs"), waitFor("document.querySelector('.post-picture img')?.complete"), pause(250)] },
+  // A post whose apply link is on LinkedIn while LinkedIn is off: the pane says so and offers to turn it on.
+  "inbox-telegram-linkedin-off": { kind: "telegram", ready: ROWS, steps: () => [openRow("Accounting - Internship Program"), waitFor("document.querySelector('.post-picture img')?.complete&&document.querySelector('[data-action=open-settings]')"), pause(250)] },
   "inbox-empty": { kind: "firstRun", ready: "document.querySelector('[data-empty=first]')" },
   "inbox-done": { kind: "done", ready: "document.querySelector('[data-empty=done]')" },
   "inbox-no-sources": { kind: "noSources", ready: "document.querySelector('[data-empty=no-sources]')" },

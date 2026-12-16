@@ -9,12 +9,12 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { evaluateJobs, LINKEDIN_OFF, mergeCopies, MIN_POSTING_CHARS, saveFacts, saveText, textMissing, textQueue, type Facts, type Job, type Store } from "./db/index.ts";
+import { evaluateJobs, LINKEDIN_OFF, mergeCopies, MIN_POSTING_CHARS, saveFacts, saveText, saveTitle, textMissing, textQueue, type Facts, type Job, type Store } from "./db/index.ts";
 import { needsVisibleError } from "./discover/failure.ts";
 import type { NoPosting, PostingFill } from "./fetch/fill.ts";
 import { unconfirmedError, type ClimbOptions, type Outcome, type Rung } from "./fetch/ladder.ts";
 import { mainContent } from "./fetch/main_content.ts";
-import { closedNotice, notAPosting, pageClosesOn, postingFacts } from "./fetch/posting_page.ts";
+import { closedNotice, notAPosting, pageClosesOn, postingFacts, postingTitle } from "./fetch/posting_page.ts";
 import { readPage } from "./fetch/read.ts";
 import { LINKEDIN, PRINT_SENT, isLinkedInPosting, isRefusal, linkedinQueue, type Pace } from "./linkedin.ts";
 import { sentTries, type Sent } from "./sources.ts";
@@ -24,8 +24,9 @@ import { agoDay } from "./text.ts";
 
 export type TextTarget = Pick<Job, "id" | "source" | "url" | "portalId" | "title">;
 export type Missing = "gone" | "blocked" | "failed" | "empty";
-// `facts` are what the posting states of the job itself, kept where the job has none (db saveFacts).
-export type TextFetch = { kind: "ok"; text: string; via: "detail" | "page"; facts?: Facts } | { kind: Missing; error: string | null };
+// `facts` are what the posting states of the job itself, kept where the job has none (db saveFacts). `title` is the
+// posting's own title, which replaces only a title made from a Telegram post's kind of offer (db saveTitle).
+export type TextFetch = { kind: "ok"; text: string; via: "detail" | "page"; facts?: Facts; title?: string | null } | { kind: Missing; error: string | null };
 // `pace` is LinkedIn's queue for this store (linkedin.ts linkedinQueue): a LinkedIn posting's text waits its turn there.
 export type Fetcher = (job: TextTarget, pace?: Pace) => Promise<TextFetch>;
 export type EnrichReport = { tried: number; fetched: number; missing: Record<Missing, number>; left: number };
@@ -62,6 +63,7 @@ export async function enrichTexts(
       if (outcome.kind === "ok") {
         saveText(store, job.id, outcome.text, outcome.via);
         if (outcome.facts) saveFacts(store, job.id, outcome.facts);
+        if (outcome.title) saveTitle(store, job.id, outcome.title);
         stored.push(job.id);
         report.fetched++;
       } else {
@@ -180,7 +182,7 @@ export async function fromDetail(stdout: string, now = new Date()): Promise<Text
   const type = line(body.employmentType)?.toLowerCase();
   const closes = line(body.closing_date);
   return {
-    kind: "ok", via: "detail", text: linkedinText({ ...body, workMode: mode ? (MODE_WORDS[mode] ?? null) : null }, text),
+    kind: "ok", via: "detail", text: linkedinText({ ...body, workMode: mode ? (MODE_WORDS[mode] ?? null) : null }, text), title: body.title === NO_TOP_CARD ? null : line(body.title, 200),
     facts: {
       location: line(body.location), employmentType: type ? (STORED_TYPES[type] ?? null) : null, postedAt: agoDay(line(body.posted), now),
       ...(closes && /^\d{4}-\d{2}-\d{2}$/.test(closes) && { closesOn: closes }),
@@ -211,7 +213,7 @@ export function liveFetcher(root: string, ladder: ClimbOptions, { linkedin, run 
     if ("missing" in page) return { kind: page.missing, error: page.error };
     if (!page.text) return { kind: "empty", error: "posting_guard found no posting text" };
     const { location, postedAt, closesOn } = page;
-    return { kind: "ok", text: page.text, via: "page", facts: { location, postedAt, closesOn } };
+    return { kind: "ok", text: page.text, via: "page", facts: { location, postedAt, closesOn }, title: page.title ?? null };
   };
 }
 
@@ -233,7 +235,7 @@ export async function readJobPage(url: string, ladder: ClimbOptions, start: Rung
       const list = notAPosting(page.html, page.finalUrl);
       if (list) return { missing: "gone", error: `not a posting: ${list}` };
       const text = await guard(mainContent(page.html), "html");
-      return { text, ...postingFacts(page.html, text), closesOn: pageClosesOn(page.html) };
+      return { text, ...postingFacts(page.html, text), closesOn: pageClosesOn(page.html), title: postingTitle(page.html) };
     }
     case "blocked":
       return { missing: "blocked", error: `${page.rung}: ${page.reason}${page.status ? ` ${String(page.status)}` : ""}` };
