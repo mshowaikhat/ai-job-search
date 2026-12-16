@@ -6,12 +6,19 @@ import { stageOf } from "../../server/relevance.ts";
 import { fold, matches } from "../../server/search.ts";
 import { nameKey, placeOf, samePlaceName } from "../../server/text.ts";
 import type { InfiniteData } from "@tanstack/react-query";
-import type { AsideCount, AsideFilter, AsidePage, FailReason, Filters, InboxEntry, InboxGroups, InboxView, ScoringQueue, ScoringRun, SkipReason } from "../lib/api.ts";
+import type { Activity, AsideCount, AsideFilter, AsidePage, FailReason, Filters, InboxEntry, InboxGroups, InboxView, ScoringQueue, ScoringRun, SkipReason } from "../lib/api.ts";
 import type { Vars } from "../lib/i18n.tsx";
 import type { MessageKey } from "../messages/index.ts";
 import { daysUntil } from "../tracker/model.ts";
 
 export type Fit = NonNullable<InboxEntry["score"]>["fit"];
+
+// What the line over the list calls the jobs still to score. A Find that scored up to its per-check limit and left some
+// queued ended well, so the rest are more waiting to be scored; otherwise they are not scored yet.
+export function toScoreKey(activity: Activity | undefined): "inbox.moreWaiting" | "inbox.notScored" {
+  const limited = activity?.phase === "done" && activity.ok && !activity.stopped && activity.scored > 0 && activity.remaining > 0;
+  return limited ? "inbox.moreWaiting" : "inbox.notScored";
+}
 export type GroupKey = keyof InboxGroups;
 
 const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();

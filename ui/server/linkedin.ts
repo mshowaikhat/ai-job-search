@@ -35,8 +35,9 @@ import {
 import { companyMatcher, linkedinCompanySlug, linkedinPage, type Company } from "./companies.ts";
 import type { LinkedInSettings } from "./prefs.ts";
 import type { Source, SourceResult, Window } from "./refresh.ts";
+import { linkedinNotSentError } from "./discover/failure.ts";
 import { kept, type Relevance } from "./relevance.ts";
-import { runCli, runSearch } from "./sources.ts";
+import { runCli, runSearch, type Sent } from "./sources.ts";
 import { coveredBy, inSaudiArabia } from "./text.ts";
 
 export const LINKEDIN = "linkedin-search";
@@ -53,18 +54,20 @@ export const FAILED_IN_A_ROW = 3;
 export type Request = { kind: LinkedInKind; what: string };
 // Sends one LinkedIn request in its turn and says whether LinkedIn turned it away after its CLI's retries. `send` calls
 // `sent` with the moment each try left the computer, when its CLI says (PRINT_SENT).
-export type Pace = <T>(request: Request, send: (sent: (at: number) => void) => Promise<T>, refused: (answer: T) => boolean) => Promise<T>;
+export type Pace = <T>(request: Request, send: (sent: Sent) => Promise<T>, refused: (answer: T) => boolean) => Promise<T>;
 
 // How LinkedIn says no through the CLI once its retries are used up: a 429 or a 999, a 403, or a sign-in page.
 const REFUSAL = /\b(429|403|999)\b|too many requests|forbidden|authwall|\bsign[ -]?in\b/i;
 export const isRefusal = (message: string): boolean => REFUSAL.test(message);
+// A retry after LinkedIn's server failed (a 5xx) says nothing of whether LinkedIn turned the app away.
+const serverError = (status: number | null): boolean => status !== null && status >= 500 && status <= 599;
 // A request that never reached LinkedIn: the computer's network or its name lookup failed (a home connection that drops
 // for a moment). It says nothing of LinkedIn, so the page is asked again, up to NETWORK_TRIES in all, and a search that
 // still fails this way does not count toward the stop (Streak).
 const NETWORK = /\b(ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|ENETDOWN)\b|getaddrinfo|socket hang up|fetch failed|unable to connect/i;
 export const isNetworkError = (message: string): boolean => NETWORK.test(message);
 export const NETWORK_TRIES = 3;
-// Tells the CLI to print the moment it sends each try (sources.ts sentTimes).
+// Tells the CLI to print the moment it sends each try, and what the try before a retry answered (sources.ts sentTries).
 export const PRINT_SENT = "--print-sent";
 
 // A request still marked as under way this long after its turn died with its process, having left by then at the latest:
@@ -89,7 +92,9 @@ const dayOf = (ms: number): string => {
 // when a request left, not from its turn: the CLI is a process to start, which takes longer some times than others, so
 // two turns 2 s apart can send two requests under 2 s apart. A request leaves when its CLI last says (PRINT_SENT), else by
 // its end. Each turn is counted and written to the log. Each try the CLI says it sent after the first is a retry, which it
-// makes only after a 429 or a 5xx: it is counted as sent and as refused, as is a request still refused after its retries.
+// makes only after a 429, a 999 or a 5xx, and says which: it is counted as sent, and as refused after a 429 or a 999 (or
+// when the CLI does not say), or apart as LinkedIn's server failing after a 5xx. A request still refused after its
+// retries is counted as refused too.
 // `gap`, `clock` and `sleep` are injected for tests.
 export function linkedinQueue(
   store: Store,
@@ -117,16 +122,19 @@ export function linkedinQueue(
   };
   return async (request, send, refused) => {
     let at = 0;
-    let tries = 0;
+    // What the try before each retry answered (sources.ts Sent).
+    const retried: (number | null)[] = [];
     const turn = (turns.get(key) ?? Promise.resolve()).then(async () => {
       at = await claim();
       countLinkedIn(store, dayOf(at), request.kind, "sent");
       log(`${new Date(at).toISOString()} linkedin: ${request.kind} ${request.what}`);
       let left: number | null = null;
       try {
-        return await send((t) => {
+        let first = true;
+        return await send((t, after) => {
           left = t;
-          tries++;
+          if (!first) retried.push(after);
+          first = false;
         });
       } finally {
         // The request left after its turn and by its end at the latest, whatever its CLI says.
@@ -136,9 +144,10 @@ export function linkedinQueue(
     });
     turns.set(key, turn.catch(() => {}));
     const answer = await turn;
-    const retries = Math.max(0, tries - 1);
-    countLinkedIn(store, dayOf(at), request.kind, "sent", retries);
-    countLinkedIn(store, dayOf(at), request.kind, "refused", retries + (refused(answer) ? 1 : 0));
+    const serverFailed = retried.filter(serverError).length;
+    countLinkedIn(store, dayOf(at), request.kind, "sent", retried.length);
+    countLinkedIn(store, dayOf(at), request.kind, "refused", retried.length - serverFailed + (refused(answer) ? 1 : 0));
+    countLinkedIn(store, dayOf(at), request.kind, "server_failed", serverFailed);
     return answer;
   };
 }
@@ -283,7 +292,7 @@ export type SearchOptions = {
 // How many of a check's LinkedIn searches in a row have failed, in the order they ended: shared by all of them, role and
 // company searches alike (run.ts refreshSources). A search that ends without an error sets it back to 0.
 export type Streak = { failed: number };
-const STOPPED = `not sent: ${FAILED_IN_A_ROW} searches in a row failed after their retries, so LinkedIn is not asked again in this check`;
+const STOPPED = linkedinNotSentError(FAILED_IN_A_ROW);
 
 // Runs one search page by page. A failed page, its CLI's retries used up, ends the search and keeps what the earlier
 // pages found. Once FAILED_IN_A_ROW searches in a row have failed, a search is not sent and says why.
@@ -298,7 +307,7 @@ export async function runLinkedInSearch(
   const kind = search.company ? "company" : "role";
   const names = search.company && !search.companyId ? companyMatcher([search.company]) : null;
   for (let page = firstPage; page < firstPage + maxPages; page++) {
-    const request = (sent: (at: number) => void) => runSearch(LINKEDIN, cli, [...args, "--page", String(page)], root, timeoutS, sent);
+    const request = (sent: Sent) => runSearch(LINKEDIN, cli, [...args, "--page", String(page)], root, timeoutS, sent);
     const ask = () => (pace ? pace({ kind, what: `${label(search)}, page ${page}` }, request, (r) => r.kind === "error" && isRefusal(r.message)) : request(() => {}));
     let result = await ask();
     for (let tries = 1; tries < NETWORK_TRIES && result.kind === "error" && isNetworkError(result.message); tries++) result = await ask();
@@ -410,7 +419,7 @@ async function companyIdFor(
     return { id: null, note: `no LinkedIn id on ${page} when it was read on ${last.lookedAt.slice(0, 10)}, so it is searched by name` };
   }
   if (streak.failed >= FAILED_IN_A_ROW) return { id: null, note: null };
-  const send = (sent: (at: number) => void) => runCli(cli, ["company", page, PRINT_SENT], root, timeoutS, sent).then(idAnswer);
+  const send = (sent: Sent) => runCli(cli, ["company", page, PRINT_SENT], root, timeoutS, sent).then(idAnswer);
   const refused = (r: IdRead) => r.error !== null && isRefusal(r.error);
   const read = await (pace ? pace({ kind: "company", what: `${company.name}'s LinkedIn id` }, send, refused) : send(() => {}));
   setLinkedInCompanyId(store, slug, read);

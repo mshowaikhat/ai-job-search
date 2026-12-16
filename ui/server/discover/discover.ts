@@ -481,7 +481,7 @@ async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPag
     // with JavaScript, so it climbs on too.
     // A page that says it lists no jobs is an answer as it is, and is not opened again in a browser.
     const out = await render(url, opts, (p) =>
-      jobLinks(p.html, p.finalUrl).size > 0 || emptyStatement(p.html) !== null
+      jobLinks(p.html, p.finalUrl).size > 0 || emptyStatement(p.html, p.rung !== "plain") !== null
       || (!LIST_URL.test(new URL(p.finalUrl).pathname) && candidates(p.html, p.finalUrl, sites, country).length > 0));
     if (out.kind !== "ok") {
       trail.push({ url, depth, result: out.kind, ...("rung" in out ? { rung: out.rung } : {}), note: note(out) });
@@ -526,7 +526,7 @@ async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPag
     // A page with no job on it that says it has none is the careers list, empty right now: it is kept as the list, so
     // every look reads this one page (and finds the jobs when they come) instead of crawling the site again. The home
     // page of a company says it only by chance, so there it counts only when the address or the host is a careers one.
-    const said = links === 0 && !here && !posting && !aside ? emptyStatement(out.html) : null;
+    const said = links === 0 && !here && !posting && !aside ? emptyStatement(out.html, out.rung !== "plain") : null;
     if (said && (depth > 0 || careersLike(finalUrl) || candidates(out.html, finalUrl, sites, country).length === 0)) {
       step.empty = true;
       step.note = [step.note, `the page says: ${said}`].filter(Boolean).join("; ");

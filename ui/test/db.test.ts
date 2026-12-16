@@ -31,6 +31,9 @@ const JOB = {
 };
 
 const read = (path: string) => readFileSync(path, "utf8");
+// The local day, as the tracker writes it. Read before and after a write, it brackets the row's date even when midnight
+// falls between them.
+const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const jobCount = (store: Store) => store.db.query<{ n: number }, []>("SELECT count(*) AS n FROM jobs").get()!.n;
 
 test("the schema applies twice without error", () => {
@@ -87,13 +90,15 @@ test("existing tracker rows, seen_jobs entries and CRLF endings survive", () => 
   writeFileSync(seen, (JSON.stringify(existing, null, 2) + "\n").replace(/\n/g, "\r\n"));
 
   const id = upsertJob(store, JOB).id;
+  const before = localDay();
   setStatus(store, id, "drafted");
+  const after = localDay();
 
   const csv = read(tracker);
   expect(csv.replace(/\r\n/g, "")).not.toContain("\n");
   const lines = csv.split("\r\n");
   expect(lines.slice(0, 3)).toEqual([legacyHeader + ",deadline", ...rows]);
-  expect(lines[3]).toStartWith(new Date().getFullYear().toString());
+  expect([before, after]).toContain(lines[3]!.slice(0, 10));
   expect(lines[3]).toContain(",Acme Riyadh,,Data Analyst,,,drafted,");
   expect(lines[4]).toBe("");
 

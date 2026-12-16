@@ -17,13 +17,15 @@ const UA = "Mozilla/5.0 (compatible; linkedin-search-cli/1.0)"
 /**
  * Fetch HTML with exponential backoff on 429/5xx. Returns "" on a 404.
  * `printSent` (`--print-sent`) prints `{"sent": <ms since the epoch>}` on stderr as each request is sent: a caller that
- * spaces requests counts from when one left, not from when it started this process.
+ * spaces requests counts from when one left, not from when it started this process. A retry's line also says the status
+ * the try before it answered (`"after": 429`), so a caller can tell a refusal (429, 999) from a server error (5xx).
  */
 export async function htmlFetch(url: string, printSent = false): Promise<string> {
   const maxRetries = 6
   let delay = 500
+  let after: number | null = null
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    if (printSent) process.stderr.write(JSON.stringify({ sent: Date.now() }) + "\n")
+    if (printSent) process.stderr.write(JSON.stringify(after === null ? { sent: Date.now() } : { sent: Date.now(), after }) + "\n")
     const response = await fetch(url, {
       headers: {
         "User-Agent": UA,
@@ -38,6 +40,7 @@ export async function htmlFetch(url: string, printSent = false): Promise<string>
       if (attempt === maxRetries) {
         throw new Error(`Request failed: ${response.status} ${response.statusText}`)
       }
+      after = response.status
       const jitter = Math.floor(Math.random() * 500)
       await new Promise((r) => setTimeout(r, delay + jitter))
       delay = Math.min(delay * 2, 8000)

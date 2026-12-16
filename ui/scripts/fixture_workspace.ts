@@ -375,10 +375,11 @@ export const fakeDiscover: ApiDeps["discover"] = async (start): Promise<Discover
         trail: [{ url: `${start.name} careers`, depth: 0, result: "search", note: "1 results" }],
       };
 
-// Scores the queued jobs the table knows, one after another, as a real run does, each as the table says.
+// Scores the queued jobs the table knows, one after another, as a real run does, each as the table says, up to the run's
+// limit (a check's per-check limit) when it has one.
 function scriptedScorer({ delayMs, scores }: ScriptedScores): ApiDeps["score"] {
-  return async (store, _choice, { lang, onJob }) => {
-    const queue = scoringQueue(store).filter((j) => scores[j.title]);
+  return async (store, _choice, { lang, onJob, limit }) => {
+    const queue = scoringQueue(store).filter((j) => scores[j.title]).slice(0, limit);
     const run = startScoreRun(store, { runtime: "claude", model: "fixture", effort: null, lang, jobs: queue.length });
     for (const job of queue) onJob?.(job.id, "queued");
     for (const job of queue) {

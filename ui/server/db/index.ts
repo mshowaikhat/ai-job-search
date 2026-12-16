@@ -139,6 +139,7 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["jobs", "spans_places", "INTEGER NOT NULL DEFAULT 0 CHECK (spans_places IN (0, 1))"],
   ["source_runs", "board", "INTEGER"],
   ["source_runs", "in_places", "INTEGER"],
+  ["linkedin_requests", "server_failed", "INTEGER NOT NULL DEFAULT 0"],
 ];
 
 function addColumns(db: Database): void {
@@ -329,15 +330,17 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
       const stored = db.query<{ location: string | null }, [string]>("SELECT location FROM jobs WHERE id = ?").get(id)!.location;
       const moved = statesPlace(place) && place !== stored && !(statesPlace(stored) && (saysLess(place, stored) || (namesPlace(stored) && !namesPlace(place))));
       // A closing date the source states again replaces the stored one: a board may extend a posting. A source that
-      // lists only the user's places says the job is in them.
+      // lists only the user's places says the job is in them. A title stored with an entity in it, from before titles
+      // were decoded where they enter (fetch/detect.ts plainTitle), takes this reading's.
       db.query(
         `UPDATE jobs SET last_seen = ?1, portal_id = coalesce(portal_id, ?2), door = coalesce(door, ?5),
            ends_on = coalesce(?6, ends_on), closes_on = coalesce(?6, closes_on),
            description_source = CASE WHEN description IS NULL AND ?3 IS NOT NULL THEN 'list' ELSE description_source END,
            description_at = CASE WHEN description IS NULL AND ?3 IS NOT NULL THEN ?1 ELSE description_at END,
-           description = coalesce(description, ?3), location = coalesce(?7, location), spans_places = min(spans_places, ?8)
+           description = coalesce(description, ?3), location = coalesce(?7, location), spans_places = min(spans_places, ?8),
+           title = CASE WHEN title GLOB '*&*;*' THEN ?9 ELSE title END
          WHERE id = ?4`,
-      ).run(at, job.portalId ?? null, text, id, job.door ?? null, job.closesOn ?? null, moved ? place : null, job.spansPlaces ? 1 : 0);
+      ).run(at, job.portalId ?? null, text, id, job.door ?? null, job.closesOn ?? null, moved ? place : null, job.spansPlaces ? 1 : 0, job.title);
       if (job.missing) textMissing(store, id, job.missing.state, job.missing.error);
       return { id, created: false, moved };
     }
@@ -852,15 +855,16 @@ export function endLinkedInTurn({ db }: Store, at: number, left: number): void {
 }
 
 export type LinkedInKind = "role" | "company" | "detail" | "suggest";
-export type LinkedInCount = { day: string; kind: LinkedInKind; sent: number; refused: number };
+// `serverFailed`: retries after LinkedIn's server failed (a 5xx), kept apart from the refusals (a 429, a 999, a sign-in page).
+export type LinkedInCount = { day: string; kind: LinkedInKind; sent: number; refused: number; serverFailed: number };
 
-export function countLinkedIn({ db }: Store, day: string, kind: LinkedInKind, what: "sent" | "refused", n = 1): void {
+export function countLinkedIn({ db }: Store, day: string, kind: LinkedInKind, what: "sent" | "refused" | "server_failed", n = 1): void {
   if (n === 0) return;
   db.query(`INSERT INTO linkedin_requests (day, kind, ${what}) VALUES (?, ?, ?) ON CONFLICT (day, kind) DO UPDATE SET ${what} = ${what} + ?`).run(day, kind, n, n);
 }
 
 export function linkedinCounts({ db }: Store): LinkedInCount[] {
-  return db.query<LinkedInCount, []>("SELECT day, kind, sent, refused FROM linkedin_requests ORDER BY day, kind").all();
+  return db.query<LinkedInCount, []>("SELECT day, kind, sent, refused, server_failed AS serverFailed FROM linkedin_requests ORDER BY day, kind").all();
 }
 
 // When the LinkedIn search `key` last ran and its jobs were stored (linkedin_searches); null for one never run.

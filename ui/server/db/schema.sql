@@ -426,14 +426,16 @@ CREATE TABLE IF NOT EXISTS held_back (
 );
 
 -- LinkedIn's requests, counted by the day (local) they started and by kind: a role search page, a followed company's
--- search page, a posting's text, a page of the suggestions run. `sent` counts each try, the CLI's retries included, and
--- `refused` each one LinkedIn turned away: every try the CLI retried, which it does only after a 429 or a 5xx, and a
--- request still refused after its retries (linkedin.ts linkedinQueue).
+-- search page, a posting's text, a page of the suggestions run. `sent` counts each try, the CLI's retries included;
+-- `refused` each one LinkedIn turned away: every try the CLI retried after a 429 or a 999, and a request still refused
+-- after its retries; `server_failed` each try the CLI retried after LinkedIn's server failed (a 5xx)
+-- (linkedin.ts linkedinQueue).
 CREATE TABLE IF NOT EXISTS linkedin_requests (
   day TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('role', 'company', 'detail', 'suggest')),
   sent INTEGER NOT NULL DEFAULT 0,
   refused INTEGER NOT NULL DEFAULT 0,
+  server_failed INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (day, kind)
 );
 

@@ -108,7 +108,8 @@ export type ListRead = {
 // A page is a complete answer when it lists jobs, or says it lists none: a plain page that states it is empty is not
 // opened again in a browser on every look.
 const hasJobs = (page: { html: string; finalUrl: string }) => jobLinks(page.html, page.finalUrl).size > 0;
-const answers = (page: { html: string; finalUrl: string }) => hasJobs(page) || emptyStatement(page.html) !== null;
+const emptySaid = (page: { html: string; rung: Rung }) => emptyStatement(page.html, page.rung !== "plain") !== null;
+const answers = (page: { html: string; finalUrl: string; rung: Rung }) => hasJobs(page) || emptySaid(page);
 
 // `keepQuery`: the list's address carries a filter (place_filter.ts), and a site may link its next page without it, so
 // each next page gets back the fields of the first page's query it lacks.
@@ -140,7 +141,7 @@ export async function readList(url: string, opts: ListOptions): Promise<ListRead
   };
   take(first.outcome);
   // A page that lists no job and says so is an empty list, with nothing after it to read.
-  if (all.size === 0 && emptyStatement(first.outcome.html) !== null) return { outcome: first.outcome, anchors: [], found: first.found, how: { ...how, empty: true } };
+  if (all.size === 0 && emptySaid(first.outcome)) return { outcome: first.outcome, anchors: [], found: first.found, how: { ...how, empty: true } };
   how.claimed = claimedTotal(first.outcome.html);
   const started = now();
   const seenPages = new Set([first.outcome.finalUrl]);

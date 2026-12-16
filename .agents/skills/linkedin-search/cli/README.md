@@ -61,4 +61,4 @@ See `../SKILL.md` for the full flag reference and the Terms-of-Service note.
 | `--page` | | 1-indexed page (10 results/page). |
 | `--limit` | `-n` | Cap results emitted. |
 | `--format` | | `json` \| `table` \| `plain`. |
-| `--print-sent` | | Print `{"sent": <ms>}` on stderr as each request is sent (also on `detail`). |
+| `--print-sent` | | Print `{"sent": <ms>}` on stderr as each request is sent (also on `detail`). A retry adds `"after"`: the status the try before it answered. |

@@ -26,6 +26,7 @@ export const inbox = {
   "inbox.only.both": "Both",
 
   "inbox.notScored": "{n} not scored yet|{n} not scored yet",
+  "inbox.moreWaiting": "{n} more waiting to be scored|{n} more waiting to be scored",
   "inbox.scoreMore": "Score {n} more|Score {n} more",
   "inbox.waitingText": "{n} waiting for its posting text|{n} waiting for their posting text",
   "inbox.chooseAi": "Choose an AI in Settings to score jobs",
