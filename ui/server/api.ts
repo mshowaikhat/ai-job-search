@@ -1,6 +1,7 @@
 // The UI's server API, mounted at /api. State is read and written through the
 // existing modules only (db, companies, prefs, refresh, discovery), and every
 // change to the user's files reaches open pages over one server-sent event stream.
+import { channelName, liveChannelCheck, type ChannelCheck, type CheckChannel } from "./telegram.ts";
 import { livePictureGet, pictureFile, savePictures, type PictureGet } from "./pictures.ts";
 import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -293,6 +294,8 @@ export interface ApiDeps {
   texts(ws: Workspace, prefs: Preferences): Fetcher;
   // Fetches a Telegram post's picture after a refresh; a fake in tests, which must never reach a site.
   picture: PictureGet;
+  // Reads a Telegram channel's newest posts before it is added (telegram-search check); a fake in tests.
+  channelCheck(ws: Workspace): CheckChannel;
 }
 
 const SUGGESTIONS_SHOWN = 20;
@@ -348,6 +351,7 @@ export const liveDeps: ApiDeps = {
   judgeTitles: liveTitleJudge(),
   texts: (ws, prefs) => liveFetcher(ws.repo, ladderFor(prefs.browser), { linkedin: prefs.linkedin.enabled }),
   picture: livePictureGet,
+  channelCheck: (ws) => liveChannelCheck(ws.repo),
 };
 
 class Refused extends Error {
@@ -1560,6 +1564,14 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // Body: any of { scoring, schedule, browser, linkedin, telegram, filters } (filters may be partial). Merged into
   // preferences.json and checked before it is written; a new schedule also moves the installed scheduled task. A filter
   // change answers with what it did to the jobs listed now.
+  // Body: { channel } (a username or a t.me link). What the channel's newest posts give, before it is added; adding is
+  // the PUT below, which the page and the agent's command send unless the channel cannot be read at all.
+  app.post("/settings/telegram/check", async (c) => {
+    const name = channelName(field(await body(c), "channel"));
+    if (!name) throw new Refused("bad_request", "send { \"channel\": \"<username or t.me link>\" }: a channel username is 5 to 32 letters, digits or _", 400);
+    return c.json<ChannelCheck>(await deps.channelCheck(ws)(name));
+  });
+
   app.put("/settings", async (c) => {
     let change;
     try {

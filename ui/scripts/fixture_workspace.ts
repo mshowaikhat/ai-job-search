@@ -3,6 +3,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { pictureName } from "../server/pictures.ts";
+import type { ChannelCheck } from "../server/telegram.ts";
 import { parseClaudeHelp, parseOpencodeModels } from "./models.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -587,6 +588,17 @@ const refusedWeb = (): Web => ({
   json: async () => null,
 });
 
+export function fixtureChannelCheck(channel: string): ChannelCheck {
+  const none = { title: null, posts: 0, recent: 0, jobs: 0, applyLink: 0, withCompany: 0, withRole: 0, kindOnly: 0, pictureOnly: 0, dropped: {}, samples: [] };
+  if (/group/i.test(channel)) return { channel, status: "not_public", error: `${channel} has no public preview page (it may be a group or private)`, ...none };
+  const quiet = /quiet/i.test(channel);
+  return {
+    ...none, channel, status: "ok", error: null, title: "Sample Graduate Jobs", posts: 60, recent: 22, jobs: quiet ? 4 : 52, applyLink: quiet ? 1 : 49,
+    withCompany: quiet ? 0 : 50, withRole: quiet ? 0 : 38, kindOnly: quiet ? 4 : 14, pictureOnly: 0, dropped: quiet ? { empty: 50, ping: 6 } : { ping: 4, repeat: 4 },
+    samples: [{ title: "Data Analyst - Graduate Program", company: quiet ? null : "Example Energy Co", host: "jobs.example.com" }],
+  };
+}
+
 export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], suggestions = FIXTURE_SUGGESTIONS): ApiDeps {
   return {
     plan(ws, only) {
@@ -623,6 +635,8 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     updates: { latest: async () => null, current: async () => null, distance: async () => null, localChanges: async () => false },
     // Never a site: every posting text fetch fails, and the job keeps waiting for the next try.
     texts: () => async () => ({ kind: "failed", error: "no posting texts in fixtures" }),
+    // Never Telegram: a name with "Group" in it has no public page, one with "Quiet" gives few jobs, any other reads well.
+    channelCheck: () => async (channel) => fixtureChannelCheck(channel),
     // Never a site: every picture fetch fails.
     picture: async () => {
       throw new Error("no pictures in fixtures");
