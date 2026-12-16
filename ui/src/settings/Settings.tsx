@@ -2,8 +2,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DatePicker, DatePickerContent, DatePickerPreset, DatePickerTrigger } from "@ui-sdk/react/date-picker";
 import { CADENCES, pausedOn, RUNTIMES, type BrowserWindow, type Cadence, type Runtime } from "../../server/choices.ts";
-import { ApiError, checkUpdate, getModels, modelsKey, saveLanguage, UPDATE_NOTICE_KEY, type SettingsView, type Status, type UpdateCheck, type UpdateNotice } from "../lib/api.ts";
-import { dayAhead, formatDay, formatLongDate, formatTime } from "../lib/format.ts";
+import { ApiError, checkChannel, checkUpdate, getModels, modelsKey, saveLanguage, UPDATE_NOTICE_KEY, type SettingsView, type Status, type UpdateCheck, type UpdateNotice } from "../lib/api.ts";
+import { dayAhead, formatDay, formatLongDate, formatNumber, formatTime } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useNow } from "../lib/now.ts";
 import { useSettings } from "../lib/settings.ts";
@@ -16,6 +16,7 @@ import { Scroll } from "../ui/Scroll.tsx";
 import { Select } from "../ui/Select.tsx";
 import { Note, OnOff, Row, Section, useSave } from "../ui/Sheet.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
+import { toast } from "../ui/Toast.tsx";
 import { useKnownUpdate } from "../shell/useUpdateToast.ts";
 import { Month, useCalendarLocale } from "../tracker/DayPicker.tsx";
 import { costWords, firstPauseEnd, pauseEnd, PAUSES, perCheckOf, scheduleChoice, timeChoices, withSchedule, type ScheduleChoice } from "./model.ts";
@@ -58,11 +59,12 @@ export function Settings({ status }: { status: Status | null }) {
               <>
                 <ScheduleRow settings={settings} status={status} change={change} />
                 <LinkedInRow settings={settings} change={change} />
+                <TelegramRow settings={settings} change={change} />
                 <BrowserRow settings={settings} change={change} />
                 <RobotsRow settings={settings} change={change} />
               </>
             ) : (
-              <RowsSkeleton rows={4} />
+              <RowsSkeleton rows={5} />
             )}
           </Section>
           <Section title={t("settings.score.title")}>
@@ -255,6 +257,112 @@ function LinkedInRow({ settings, change }: { settings: SettingsView; change: Cha
         <OnOff on={settings.linkedin} />
       </span>
       <p className="sheet-note">{t("settings.linkedin.hint")}</p>
+    </Row>
+  );
+}
+
+// The public Telegram channels read for jobs. A channel is read before it is added, so a name the app can never read
+// (a group, a private channel) is refused at once, and the person sees what its newest posts gave.
+type Added = { kind: "read"; channel: string; posts: number; jobs: number } | { kind: "unchecked"; channel: string };
+type Refusal = "name" | "closed" | "failed";
+function TelegramRow({ settings, change }: { settings: SettingsView; change: Change }) {
+  const { t, lang } = useLang();
+  const [save, run] = useSave();
+  const fieldId = useId();
+  const field = useRef<HTMLInputElement>(null);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<{ why: Refusal; name: string } | null>(null);
+  const [added, setAdded] = useState<Added | null>(null);
+  const channels = settings.telegram;
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const keep = (telegram: string[]) => run(change((s) => ({ ...s, telegram }), { telegram }));
+
+  const add = async () => {
+    const typed = text.trim();
+    if (!typed || busy) return;
+    setBusy(true);
+    setRefused(null);
+    setAdded(null);
+    try {
+      const report = await checkChannel(typed);
+      if (report.status === "not_public") {
+        setRefused({ why: "closed", name: report.channel });
+        return;
+      }
+      if (!channels.some((c) => same(c, report.channel))) await keep([...channels, report.channel]);
+      setAdded(report.status === "ok" ? { kind: "read", channel: report.channel, posts: report.posts, jobs: report.jobs } : { kind: "unchecked", channel: report.channel });
+      setText("");
+      field.current?.focus();
+    } catch (err) {
+      setRefused({ why: err instanceof ApiError && err.code === "bad_request" ? "name" : "failed", name: typed });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = (channel: string) => {
+    const before = channels;
+    setAdded(null);
+    void keep(channels.filter((c) => c !== channel)).then((saved) => {
+      if (!saved) return;
+      toast({ title: t("settings.telegram.removed"), what: channel, icon: "minus", actions: [{ label: t("common.undo"), onAction: () => void keep(before) }] });
+    });
+    field.current?.focus();
+  };
+
+  return (
+    <Row label={t("settings.telegram.label")} labelFor={fieldId} save={save} data-row="telegram">
+      {channels.length > 0 ? (
+        <ul className="tg-list" aria-label={t("settings.telegram.label")}>
+          {channels.map((c) => (
+            <li key={c} className="tg-item">
+              <bdi dir="ltr">{c}</bdi>
+              <button type="button" className="link" data-action="remove-channel" aria-label={t("common.forItem", { action: t("settings.telegram.remove"), title: c })} onClick={() => remove(c)}>
+                {t("settings.telegram.remove")}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="sheet-note">{t("settings.telegram.none")}</p>
+      )}
+      <form
+        className="tg-add"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void add();
+        }}
+      >
+        <input
+          ref={field}
+          id={fieldId}
+          className="input"
+          value={text}
+          dir="auto"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={t("settings.telegram.placeholder")}
+          aria-invalid={refused ? true : undefined}
+          aria-describedby={`${fieldId}-note`}
+          onChange={(e) => {
+            setText(e.target.value);
+            setRefused(null);
+          }}
+        />
+        <Button icon="plus" busy={busy} busyLabel={t("settings.telegram.checking")} disabled={!text.trim()} onClick={() => void add()} data-action="add-channel">
+          {t("settings.telegram.add")}
+        </Button>
+      </form>
+      <p id={`${fieldId}-note`} className="sheet-note" role={refused ? "alert" : "status"} data-tone={refused ? "error" : undefined}>
+        {refused
+          ? t(`settings.telegram.refused.${refused.why}`, { channel: refused.name })
+          : added?.kind === "read"
+            ? t("settings.telegram.added", { channel: added.channel, posts: formatNumber(added.posts, lang), jobs: formatNumber(added.jobs, lang) })
+            : added
+              ? t("settings.telegram.addedUnchecked", { channel: added.channel })
+              : t("settings.telegram.hint")}
+      </p>
     </Row>
   );
 }

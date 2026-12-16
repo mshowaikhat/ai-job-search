@@ -1,6 +1,7 @@
 // The UI's only door to the server. Reads go through TanStack Query; one event
 // stream tells the query cache when the user's files change, from this page or
 // from anywhere else, and carries refresh progress.
+import type { ChannelCheck } from "../../server/telegram.ts";
 import type { QueryClient } from "@tanstack/react-query";
 import type {
   Activity, ApiErrorBody, ApiErrorCode, AsideCount, AsidePage, CompanySuggestion, FailReason, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, InboxView, JobState, LiveEvent,
@@ -256,6 +257,11 @@ export function getSettings(): Promise<SettingsView> {
 // The page's language, saved for the launcher and the scheduled check as well as this browser.
 export function saveLanguage(lang: "en" | "ar"): Promise<{ saved: boolean }> {
   return call<{ saved: boolean }>("/language", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang }) });
+}
+
+// What a Telegram channel's newest posts give, before it is added.
+export function checkChannel(channel: string): Promise<ChannelCheck> {
+  return post<ChannelCheck>("/settings/telegram/check", { channel });
 }
 
 export function saveSettings(change: SettingsChange): Promise<SettingsSaved> {

@@ -164,6 +164,43 @@
     margin-inline-start: 12px;
   }
 
+  /* The Telegram channels: one per line with its Remove, then the field that adds one. */
+  .tg-list {
+    display: grid;
+    gap: 4px;
+    min-inline-size: 240px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .tg-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-block-size: 32px;
+    padding-inline: 12px 10px;
+    border-radius: var(--radius-control);
+    background: var(--fill);
+    color: var(--fg);
+    font-size: var(--text-ui);
+  }
+
+  .tg-item .link {
+    font-size: var(--text-meta);
+  }
+
+  .tg-add {
+    display: flex;
+    gap: 10px;
+  }
+
+  .tg-add .input {
+    inline-size: 260px;
+    background: var(--fill);
+  }
+
   .sheet-note {
     max-inline-size: 62ch;
     margin: 0;
