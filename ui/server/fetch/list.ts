@@ -97,6 +97,18 @@ export function nextPages(html: string, pageUrl: string, claimedMore: boolean): 
   return out;
 }
 
+// The address whose page numbers a list page may be asked for. A careers site on Bayt's Talentera lists its jobs at
+// /<lang>/job-search-results/, and its robots.txt disallows that address with any query, so the page numbers cannot be
+// asked there. The same list, of every place, is at /<lang>/international/jobs/, which robots.txt allows and which
+// takes ?page=N. Any other page's own address.
+const TALENTERA_LIST = /^\/([a-z]{2})\/job-search-results\/$/;
+export function pagedAddress(pageUrl: string, html: string): string {
+  const u = new URL(pageUrl);
+  const lang = TALENTERA_LIST.exec(u.pathname)?.[1];
+  if (!lang || !/\.b8cdn\.com\/|a Product of Bayt\.com/i.test(html)) return pageUrl;
+  return new URL(`/${lang}/international/jobs/${u.search}`, u).href;
+}
+
 export type ListRead = {
   outcome: Outcome;
   anchors: JobAnchor[];
@@ -153,7 +165,7 @@ export async function readList(url: string, opts: ListOptions): Promise<ListRead
   while (how.pages! < maxPages && first.found) {
     if (how.claimed !== null && all.size >= how.claimed) break;
     if (now() - started > budgetMs || stopped()) break;
-    const candidates = nextPages(page.html, page.finalUrl, how.claimed !== null && all.size < how.claimed)
+    const candidates = nextPages(page.html, pagedAddress(page.finalUrl, page.html), how.claimed !== null && all.size < how.claimed)
       .map((u) => (keepQuery ? withQuery(u, url) : u))
       .filter((u) => !seenPages.has(u));
     let advanced = false;
