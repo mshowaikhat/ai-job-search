@@ -262,7 +262,8 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
     const none = { ...careers, how: { ...careers.how!, lookedAgain: { jobs: 0 } } };
     if (d.method.kind === "none") return none;
     const at = d.method.url;
-    const rung = d.trail.findLast((s) => s.url === at && s.rung)?.rung ?? null;
+    // The browser at least: from a plain request the page would say it is empty again.
+    const rung = d.trail.findLast((s) => s.url === at && s.rung && s.rung !== "plain")?.rung ?? "headless";
     const read = await readCareers({ ...stored, method: d.method, trail: d.trail, rung, placeFilter: undefined }, window, false);
     if (read.kind !== "ok" || read.postings.length === 0) return none;
     setCompanySource(store, company.name, { startUrl: company.careersUrl, method: d.method, trail: d.trail });

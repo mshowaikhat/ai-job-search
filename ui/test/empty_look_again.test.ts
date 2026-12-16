@@ -30,12 +30,14 @@ function deps(looks: (Method | null)[]) {
   const d: CompanyDeps = {
     discover: async () => ({ method: LIST, trail: [{ url: LIST.url, depth: 0, result: "ok", rung: "plain", jobLinks: 0, empty: true }] }),
     readReader: async () => ({ kind: "error", message: "no reader" }),
-    readList: async (url) => (url === PORTAL.url ? listRead({ kind: "ok", rung: "headless", html: JOBS, finalUrl: url }) : emptyAtPlain(url)),
+    // The list shows its jobs in the browser only; a plain request gets the page saying it has none.
+    readList: async (url, _robots, start) => (url === PORTAL.url && start !== null && start !== "plain" ? listRead({ kind: "ok", rung: "headless", html: JOBS, finalUrl: url }) : emptyAtPlain(url)),
     async lookAgain(url) {
       looked.push(url);
       const method = looks.length ? looks.shift()! : { kind: "none" as const };
       if (method === null) return null;
-      const trail = method.kind === "list" ? [{ url: method.url, depth: 1, result: "ok" as const, rung: "headless" as const, jobLinks: 2 }] : [];
+      // The list was found on a page that landed on its address, so no step names it: its rung is the browser's.
+      const trail = method.kind === "list" ? [{ url: ACME.careersUrl, depth: 0, result: "ok" as const, rung: "headless" as const, jobLinks: 2 }] : [];
       return { method, trail } satisfies Discovery;
     },
   };
