@@ -181,6 +181,25 @@ describe("an Oracle site addressed by name", () => {
   });
 });
 
+describe("an Elevatus portal on the company's own host", () => {
+  const COMPANY = "0b8f6d2e-3c41-4a5b-9e7d-1f2a3b4c5d6e";
+  const data = (layout: unknown) => `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { portalLayout: layout } })}</script>`;
+  const portal = `<html><head><link rel="icon" href="https://me-cdnp.elevatus.io/career_portal/a.png"/></head><body>${data({ company_uuid: { id: COMPANY, name: "Acme Bank" } })}</body></html>`;
+
+  test("is read by the Elevatus reader for the company its page names", () => {
+    const url = "https://careers.acmebank.example/jobs";
+    expect(matchUrl(url)).toBeNull();
+    expect(matchPage(portal, url)).toEqual({
+      kind: "reader", vendor: "elevatus", board: `careers.acmebank.example/${COMPANY}`, url: `https://careers.acmebank.example/jobs?company_uuid=${COMPANY}`,
+    });
+  });
+
+  test("a Next.js page that is not Elevatus's is not", () => {
+    expect(matchPage(portal.replace("elevatus.io", "cdn.example"), "https://careers.acmebank.example/jobs")).toBeNull();
+    expect(matchPage(`<html>${data({ company_uuid: { id: "acme" } })} elevatus.io</html>`, "https://careers.acmebank.example/jobs")).toBeNull();
+  });
+});
+
 describe("robots.txt at pick time", () => {
   const CLOSED = "https://career-sa20.hr.cloud.sap/career?company=ACMEPROD";
 

@@ -1,0 +1,69 @@
+{
+  "statusCode": 200,
+  "message": "success",
+  "results": {
+    "uuid": "2c9e4b17-8d3a-4e6f-a1b0-7c5d2e9f8a34",
+    "title": "Senior Auditor",
+    "company_uuid": "0b8f6d2e-3c41-4a5b-9e7d-1f2a3b4c5d6e",
+    "url": "https://careers.acmebank.example/jobs/senior-auditor-1784000002",
+    "is_top": false,
+    "gpa": 0,
+    "years_of_experience": [],
+    "geolocation": {
+      "latitude": 0,
+      "longitude": 0
+    },
+    "willing_to_travel": false,
+    "willing_to_relocate": false,
+    "owns_a_car": false,
+    "visa_sponsorship": false,
+    "salary": {
+      "min": 0,
+      "max": 0
+    },
+    "gender": null,
+    "description": "<p fr-original-style=\"\" style=\"font-size: 14px;\">Support technology audits.</p>",
+    "requirements": "<ul><li>10 years in audit.</li></ul>",
+    "skills": [],
+    "uri": "senior-auditor-1784000002",
+    "posted_at": "2026-07-26 12:15:51",
+    "job_type": [
+      "Full Time"
+    ],
+    "degree": [],
+    "industry": [],
+    "major": [],
+    "nationality": [],
+    "career_level": [],
+    "languages": [],
+    "location": {
+      "city": "Riyadh",
+      "country": null
+    },
+    "category": [
+      "Experienced"
+    ],
+    "translations": [],
+    "end_schedule_date": null,
+    "score": 0,
+    "is_applied": false,
+    "applied_at": null,
+    "outside": false,
+    "has_profile": false,
+    "outside_key": null,
+    "hidden_columns": [],
+    "mark_as_course": false,
+    "price": 0,
+    "course_start_date": null,
+    "can_request_refund": false,
+    "is_withdrawn": false,
+    "withdrawn_at": null,
+    "is_reapplied": false,
+    "reapplied_at": null
+  },
+  "dateTime": {
+    "date": "2026-12-16 15:00:00.000000",
+    "timezone_type": 3,
+    "timezone": "UTC"
+  }
+}

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { elevatus, elevatusApiHost, parseElevatusPage, parseElevatusPortal, parseElevatusPosting } from "../src/readers/elevatus";
 import { eightfold, eightfoldPlace, parseEightfoldPage, parseEightfoldPosting } from "../src/readers/eightfold";
 import { parseGreenhouseJob, parseGreenhouseJobs } from "../src/readers/greenhouse";
 import { parseWorkableJobs } from "../src/readers/workable";
@@ -530,6 +531,9 @@ describe("reader registry", () => {
     ["https://ats.rippling.com/fluidai-medical-careers/jobs", "rippling", "fluidai-medical-careers"],
     ["https://ats.rippling.com/en-GB/fluidai-medical-careers/jobs/83033c4a-5bbe-4dec-b82f-7d49a50d88f6", "rippling", "fluidai-medical-careers"],
     ["https://api.rippling.com/platform/api/ats/v1/board/fluidai-medical-careers/jobs", "rippling", "fluidai-medical-careers"],
+    // Elevatus: a portal on the company's own host, named by the company id its page carries.
+    ["https://careers.acmebank.example/jobs?company_uuid=0b8f6d2e-3c41-4a5b-9e7d-1f2a3b4c5d6e", "elevatus", "careers.acmebank.example/0b8f6d2e-3c41-4a5b-9e7d-1f2a3b4c5d6e"],
+    ["https://Careers.AcmeBank.example/ar/jobs?company_uuid=0B8F6D2E-3C41-4A5B-9E7D-1F2A3B4C5D6E", "elevatus", "careers.acmebank.example/0b8f6d2e-3c41-4a5b-9e7d-1f2a3b4c5d6e"],
   ];
   for (const [url, vendor, board] of cases) {
     test(`${url} -> ${vendor}/${board}`, () => {
@@ -561,7 +565,10 @@ describe("reader registry", () => {
     "https://teamtailor.com/", "https://www.teamtailor.com/en/", "https://app.teamtailor.com/", "https://samirgroup.teamtailor.com.evil.example/jobs", "https://careers.chalhoubgroup.com/jobs",
     // Rippling: no board, a language only, the internal path, another API path, a look-alike, and Rippling's own site.
     "https://ats.rippling.com/", "https://ats.rippling.com/en-GB/", "https://ats.rippling.com/internal/x", "https://api.rippling.com/platform/api/other/v1/board/x/jobs",
-    "https://ats.rippling.com.evil.example/x/jobs", "https://www.rippling.com/careers"]) {
+    "https://ats.rippling.com.evil.example/x/jobs", "https://www.rippling.com/careers",
+    // Elevatus: no company id, one that is not a UUID, a port, and a single-label host.
+    "https://careers.acmebank.example/jobs", "https://careers.acmebank.example/jobs?company_uuid=../x",
+    "https://careers.acmebank.example:8443/jobs?company_uuid=0b8f6d2e-3c41-4a5b-9e7d-1f2a3b4c5d6e", "https://localhost/jobs?company_uuid=0b8f6d2e-3c41-4a5b-9e7d-1f2a3b4c5d6e"]) {
     test(`${url} has no reader`, () => expect(detect(url)).toBeNull());
   }
 
@@ -881,5 +888,54 @@ describe("place strings", () => {
     expect(parseOraclePosting(raw, "careers.acme.example/CX_1", ["Al Khobar", "Saudi Arabia"])!.location).toBe("Al Khobar, Eastern Province, Saudi Arabia");
     expect(parseOraclePosting(raw, "careers.acme.example/CX_1", ["Tokyo", "Japan"])!.location).toBe("Houston, Texas, United States; Al Khobar, Eastern Province, Saudi Arabia; Doha, Qatar");
     expect(parseOraclePosting(raw, "careers.acme.example/CX_1")!.location).toBe("Houston, Texas, United States; Al Khobar, Eastern Province, Saudi Arabia; Doha, Qatar");
+  });
+});
+
+describe("Elevatus", () => {
+  const COMPANY = "0b8f6d2e-3c41-4a5b-9e7d-1f2a3b4c5d6e";
+  const BOARD = `careers.acmebank.example/${COMPANY}`;
+
+  test("the portal page names its company, and its script the API host", async () => {
+    expect(parseElevatusPortal(await html("elevatus-acme-portal.html"))).toEqual({
+      company: COMPANY, name: "Acme Bank", script: "/_next/static/chunks/pages/_app-4f2a9c1d7e3b5a60.js",
+    });
+    expect(parseElevatusPortal("<html><body>no portal</body></html>")).toBeNull();
+    expect(elevatusApiHost(await html("elevatus-acme-app.js"))).toBe("dammam-core-api.elevatus.io");
+    expect(elevatusApiHost('let r="https://evil.example/core-api.elevatus.io"')).toBeNull();
+  });
+
+  test("a jobs page parses to the contract fields", async () => {
+    const page = parseElevatusPage(await fixture("elevatus-acme-jobs-page0.json"), BOARD);
+    expect(page.size).toBe(2);
+    expect(page.total).toBe(3);
+    const [analyst, auditor] = page.postings;
+    expect(analyst).toMatchObject({
+      id: `elevatus:${BOARD}:credit-risk-analyst-1781000001`,
+      title: "Credit Risk Analyst",
+      location: "Jeddah",
+      date: "2026-06-10",
+      url: "https://careers.acmebank.example/jobs/credit-risk-analyst-1781000001",
+      vendor: "elevatus",
+      job_id: "credit-risk-analyst-1781000001",
+      remote: false,
+      employment_type: null,
+      closing_date: null,
+    });
+    expect(analyst.description).toBe("Assess the credit risk of corporate\nportfolios.\nBachelor's degree in Finance.");
+    expect(auditor).toMatchObject({ location: "Riyadh", employment_type: "full_time" });
+    const [noPlace] = parseElevatusPage(await fixture("elevatus-acme-jobs-page1.json"), BOARD).postings;
+    expect(noPlace.location).toBeNull();
+  });
+
+  test("a malformed job is skipped and a response with no jobs is an error", () => {
+    expect(parseElevatusPosting({ uri: "a-1" }, BOARD)).toBeNull();
+    expect(parseElevatusPosting({ uri: "../x", title: "Engineer" }, BOARD)).toBeNull();
+    expect(() => parseElevatusPage({ results: {} }, BOARD)).toThrow();
+  });
+
+  test("detect takes a host with a company_uuid and nothing else", () => {
+    const d = (u: string) => elevatus.detect(new URL(u));
+    expect(d(`https://careers.acmebank.example/jobs?company_uuid=${COMPANY}`)).toBe(BOARD);
+    expect(d("https://careers.acmebank.example/jobs?company=acme")).toBeNull();
   });
 });

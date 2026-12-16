@@ -1,0 +1,107 @@
+{
+  "statusCode": 200,
+  "message": "success",
+  "results": {
+    "jobs": [
+      {
+        "uuid": "6a1d0c55-2b7e-4f0a-9c3d-5e8f7a6b4c21",
+        "title": "Credit Risk Analyst",
+        "company_uuid": "0b8f6d2e-3c41-4a5b-9e7d-1f2a3b4c5d6e",
+        "url": "https://careers.acmebank.example/jobs/credit-risk-analyst-1781000001",
+        "is_top": true,
+        "gpa": 0,
+        "years_of_experience": [],
+        "geolocation": {
+          "latitude": 0,
+          "longitude": 0
+        },
+        "willing_to_travel": false,
+        "willing_to_relocate": false,
+        "owns_a_car": false,
+        "visa_sponsorship": false,
+        "salary": {
+          "min": 0,
+          "max": 0
+        },
+        "gender": null,
+        "description": "<p fr-original-style=\"\" style=\"font-size: 14px;\">Assess the credit risk of corporate&nbsp;</p><p fr-original-style=\"\" style=\"font-size: 14px;\">portfolios.</p>",
+        "requirements": "<ul><li>Bachelor's degree in Finance.</li></ul>",
+        "skills": [],
+        "uri": "credit-risk-analyst-1781000001",
+        "posted_at": "2026-06-10 12:32:35",
+        "job_type": [],
+        "degree": [],
+        "industry": [],
+        "major": [],
+        "nationality": [],
+        "career_level": [],
+        "languages": [],
+        "location": {
+          "uuid": "4e1f8a2b-6c3d-4b5a-9e8f-0d1c2b3a4f5e",
+          "name": {
+            "en": "Jeddah",
+            "ar": "جدة"
+          },
+          "status": true,
+          "city": null,
+          "country": null
+        },
+        "category": [
+          "Experienced"
+        ]
+      },
+      {
+        "uuid": "2c9e4b17-8d3a-4e6f-a1b0-7c5d2e9f8a34",
+        "title": "Senior Auditor",
+        "company_uuid": "0b8f6d2e-3c41-4a5b-9e7d-1f2a3b4c5d6e",
+        "url": "https://careers.acmebank.example/jobs/senior-auditor-1784000002",
+        "is_top": false,
+        "gpa": 0,
+        "years_of_experience": [],
+        "geolocation": {
+          "latitude": 0,
+          "longitude": 0
+        },
+        "willing_to_travel": false,
+        "willing_to_relocate": false,
+        "owns_a_car": false,
+        "visa_sponsorship": false,
+        "salary": {
+          "min": 0,
+          "max": 0
+        },
+        "gender": null,
+        "description": "<p fr-original-style=\"\" style=\"font-size: 14px;\">Support technology audits.</p>",
+        "requirements": "<ul><li>10 years in audit.</li></ul>",
+        "skills": [],
+        "uri": "senior-auditor-1784000002",
+        "posted_at": "2026-07-26 12:15:51",
+        "job_type": [
+          "Full Time"
+        ],
+        "degree": [],
+        "industry": [],
+        "major": [],
+        "nationality": [],
+        "career_level": [],
+        "languages": [],
+        "location": {
+          "city": "Riyadh",
+          "country": null
+        },
+        "category": [
+          "Experienced"
+        ]
+      }
+    ],
+    "total": 3,
+    "limit": 20,
+    "page": 1,
+    "pages": 1
+  },
+  "dateTime": {
+    "date": "2026-12-16 15:00:00.000000",
+    "timezone_type": 3,
+    "timezone": "UTC"
+  }
+}

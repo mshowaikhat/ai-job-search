@@ -589,10 +589,46 @@ page says nothing of its vendor, so the `domain` parameter is required; a career
 `url` is `https://<host>/careers/job/<id>`. The search carries no company name or employment type: `company` is `null`
 unless the followed entry has a `name`, and `employment_type` is always `null`.
 
+## Elevatus (`readers/elevatus.ts`)
+
+```
+GET https://<portal host>/jobs
+GET https://<portal host>/_next/static/chunks/pages/_app-<hash>.js
+GET https://<region>-core-api.elevatus.io/api/v1/jobs?category_uuid=&limit=20&page=<n>     (Accept-Company: <company uuid>)
+GET https://<region>-core-api.elevatus.io/api/v1/jobs/uri?uri=<job_id>                     (Accept-Company: <company uuid>)
+```
+
+- The public JSON an Elevatus career portal's own page calls; no sign-in. The portal is a Next.js app whose jobs are
+  cards with buttons and no links, so a page read finds no job on it. The API answers 406 "Accept-Company not found"
+  without the company's id, which the page carries as `portalLayout.company_uuid.id` in its `__NEXT_DATA__`.
+- The API host is per Elevatus region (`dammam-core-api.elevatus.io` on the portal checked, 2026-12-16); only the
+  portal's `_app` script names it, so each read opens the jobs page (which also checks the company id) and that
+  script, as a visitor's browser does. `core-api.elevatus.io` without a region does not resolve.
+- Pages count from 0 (`page=0` answers `"page": 1`); `results.total` is the total and `results.jobs[]` the page. The
+  reader steps `page` until it has read the total or a page brings nothing new.
+- **`robots.txt`** (2026-12-16): the API host's is `User-agent: *` with an empty `Disallow`, and the portal host serves its
+  404 page, not a robots file, which RFC 9309 reads as allowing.
+- A closed job's `jobs/uri` answers 404 ("the job is no longer available").
+
+Careers URLs `detect` accepts: `https://<host>/<any path>?company_uuid=<uuid>` with no port. The app's discovery
+(ui/server/discover/ats.ts `matchPage`) builds it from a page that loads Elevatus's files and names its company. The
+board is `<host>/<company uuid>`.
+
+| Field | Used as |
+|-------|---------|
+| `uri` | `job_id`, and `url` (`https://<host>/jobs/<uri>`, the address the API's own `url` gives) |
+| `title` | `title` |
+| `location.name.en`, else `location.city`; `location.country` when it is text | `location` (none of the 6 live jobs had a country; 1 had no place at all) |
+| `posted_at` (`2026-06-10 12:32:35`) | `date` |
+| `end_schedule_date` | `closing_date`, when it starts with a date (all were `null` live) |
+| `job_type[]` (`Full Time`) | `employment_type` |
+| `description` + `requirements` | `description`, cleaned HTML, in that order |
+| `portalLayout.company_uuid.name` (page) | `company` |
+
 ## Notes
 
 - Greenhouse, Workable, Pinpoint, Lever, Ashby, Breezy, Recruitee and Rippling return the whole board in one
-  request; SmartRecruiters, SuccessFactors, Oracle, Workday, Eightfold and Teamtailor page it. Without `--place` no
+  request; SmartRecruiters, SuccessFactors, Oracle, Workday, Eightfold, Elevatus and Teamtailor page it. Without `--place` no
   server-side search, location or date parameter is in use and all filtering is client-side. With `--place`, Workday
   asks its place facets, and Oracle, SuccessFactors and Eightfold ask their location search for the places' country;
   the app still judges each posting by its place.
