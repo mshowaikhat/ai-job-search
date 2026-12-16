@@ -8,15 +8,17 @@ import { fakeDeps, fixtureWorkspace } from "../scripts/fixture_workspace.ts";
 import { answerOf, findCompany } from "../scripts/setup_companies.ts";
 import { createApi, type Followed } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
-import { getCompanyDoors, getCompanySource, getJob, inboxEntries, markDoorDone, open, setCompanyDoors, setCompanySource, upsertJob } from "../server/db/index.ts";
+import { doorsDue, getCompanyDoors, getCompanySource, getJob, inboxEntries, markDoorDone, open, setCompanyDoors, setCompanySource, upsertJob } from "../server/db/index.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
 import { discover, interestOnly, interestPage, viaDoors } from "../server/discover/discover.ts";
 import { doorLinks, doorOf, findDoors, formKey, interestOn, skippedBy, type Door } from "../server/discover/doors.ts";
 import { employmentTypeOf } from "../server/filters.ts";
 import { followedViews, healthOf } from "../server/health.ts";
 import { programFor, titleGate } from "../server/relevance.ts";
-import { parsePreferences, type Preferences } from "../server/prefs.ts";
+import { loadPreferences, parsePreferences, type Preferences } from "../server/prefs.ts";
 import { refreshSource } from "../server/refresh.ts";
+import { refreshSources } from "../server/run.ts";
+import { loadCompanies } from "../server/companies.ts";
 import { removeReasons } from "../src/inbox/model.ts";
 import { fakeWeb, html, listRead } from "./fake_web.ts";
 
@@ -408,6 +410,92 @@ describe("a job from a programme door is marked as one", () => {
     const report = await refreshSource(store, followedSource(store, ACME, deps(read)), NO_FILTERS);
     expect(report).toMatchObject({ outcome: "ok", fetched: 1 });
     expect(read).toEqual([INTERN]);
+  });
+});
+
+// Seen on a real install: register-interest rows changed only when a company was followed or its link changed, so a
+// way to register interest the site added later never showed, and one it took down stayed.
+describe("a check looks at the ways to register interest again", () => {
+  const ACME = { name: "Acme", careersUrl: "https://www.acme.sa/careers", robotsOverride: null };
+  const MAIN = "https://www.acme.sa/careers/jobs/";
+  const form = (path: string, label: string): Door => ({ program: "jobs", how: "form", url: `https://www.acme.sa${path}`, label });
+  const [GONE, USED, DISMISSED, KEPT, NEW] = [form("/old-form", "Old form"), form("/used-form", "Used form"), form("/dismissed-form", "Dismissed form"), form("/talent", "Talent network"), form("/future", "Future opportunities")];
+  const NO_FILTERS = (parsePreferences({}) as { ok: true; prefs: Preferences }).prefs;
+  const stored = () => {
+    const store = open(":memory:");
+    setCompanySource(store, "Acme", { startUrl: ACME.careersUrl, method: { kind: "list", url: MAIN, vendor: null }, trail: [], doors: [{ program: "jobs", how: "list", url: MAIN, label: "Jobs" }, GONE, USED, DISMISSED, KEPT] });
+    markDoorDone(store, "Acme", USED.url, true);
+    return store;
+  };
+  const deps = (looked: string[], answered = true, lookDoors = true): CompanyDeps => ({
+    discover: async ({ url }: { url: string }) => {
+      looked.push(url);
+      return { method: { kind: "list", url: MAIN, vendor: null }, trail: [{ url, depth: 0, result: answered ? "ok" : "error" }], doors: answered ? [{ program: "jobs", how: "list", url: MAIN, label: "Jobs" }, KEPT, NEW] : [] };
+    },
+    readReader: async () => ({ kind: "error", message: "no reader" }),
+    readList: async (url) => listRead({ kind: "ok", rung: "plain", html: html(`<a href="/job/Riyadh-Analyst/80001/">Data Analyst</a>`), finalUrl: url }),
+    ...(lookDoors && { lookDoors: { keep: (url: string) => url === DISMISSED.url } }),
+  });
+  const urls = (store: ReturnType<typeof open>) => getCompanyDoors(store, "Acme").filter((d) => d.how === "form").map((d) => d.url).sort();
+
+  test("finds a new one and drops one gone, keeping the ones the person marked done or skipped", async () => {
+    const store = stored();
+    const looked: string[] = [];
+    expect(await refreshSource(store, followedSource(store, ACME, deps(looked)), NO_FILTERS)).toMatchObject({ outcome: "ok" });
+    expect(looked).toEqual([ACME.careersUrl]);
+    expect(urls(store)).toEqual([DISMISSED.url, NEW.url, KEPT.url, USED.url].sort());
+    expect(getCompanyDoors(store, "Acme").find((d) => d.url === USED.url)!.doneAt).not.toBeNull();
+  });
+
+  test("a look whose careers page did not answer changes nothing, and a company not chosen for this check is not looked at", async () => {
+    const before = urls(stored());
+    for (const [answered, lookDoors] of [[false, true], [true, false]] as const) {
+      const store = stored();
+      const looked: string[] = [];
+      await refreshSource(store, followedSource(store, ACME, deps(looked, answered, lookDoors)), NO_FILTERS);
+      expect(urls(store)).toEqual(before);
+      expect(looked.length).toBe(lookDoors ? 1 : 0);
+    }
+  });
+
+  test("each check looks at the companies looked at longest ago and not lately, up to its cap", async () => {
+    const store = open(":memory:");
+    for (const name of ["A", "B", "C"]) setCompanySource(store, name, { startUrl: `https://${name}.example/careers`, method: { kind: "none" }, trail: [] });
+    const later = new Date(Date.now() + 60_000);
+    expect(doorsDue(store, ["A", "B", "C"], 2, later)).toEqual(["A", "B"]);
+    // A company followed just now was looked at just now.
+    expect(doorsDue(store, ["A", "B", "C"], 2, new Date(Date.now() - 60_000))).toEqual([]);
+    await Bun.sleep(5);
+    setCompanyDoors(store, "A", [NEW]);
+    expect(doorsDue(store, ["A", "B", "C"], 2, later)).toEqual(["B", "C"]);
+    expect(doorsDue(store, ["C", "Unfollowed"], 5, later)).toEqual(["C"]);
+  });
+
+  test("a check looks again at a company whose doors were found more than a week ago, and not at one found lately", async () => {
+    const BOARD = "https://careers.beta.sa/jobs";
+    const site = {
+      [BOARD]: { plain: html(`<a href="/jobs/20001">Data Analyst</a><a href="/jobs/20002">BI Developer</a><a href="/talent-network">Join our talent network</a>`) },
+      "https://careers.beta.sa/talent-network": { plain: html(`<h1>Talent network</h1><form method="post"><input type="text" name="name"><input type="file" name="cv"></form>`) },
+    };
+    const check = async (daysAgo: number) => {
+      const { ws, cleanup } = fixtureWorkspace({ followed: [{ name: "Beta", careers_url: BOARD }] });
+      const store = open(ws.db, ws.repo);
+      try {
+        setCompanySource(store, "Beta", { startUrl: BOARD, method: { kind: "list", url: BOARD, vendor: null }, trail: [], doors: [{ program: "jobs", how: "form", url: "https://careers.beta.sa/old-form", label: "Old form" }] });
+        store.db.query("UPDATE company_sources SET doors_at = ?").run(new Date(Date.now() - daysAgo * 86_400_000).toISOString());
+        const prefs = loadPreferences(ws.prefs);
+        const followed = loadCompanies(ws.companies, "followed");
+        if (!prefs.ok || !followed.ok) throw new Error("the fixture's files did not load");
+        const [source] = refreshSources(ws, store, prefs.prefs, followed.companies, 5, fakeWeb(site).runner);
+        await refreshSource(store, source!, prefs.prefs);
+        return getCompanyDoors(store, "Beta").filter((d) => d.how === "form").map((d) => d.url);
+      } finally {
+        store.db.close();
+        cleanup();
+      }
+    };
+    expect(await check(8)).toEqual(["https://careers.beta.sa/talent-network"]);
+    expect(await check(1)).toEqual(["https://careers.beta.sa/old-form"]);
   });
 });
 

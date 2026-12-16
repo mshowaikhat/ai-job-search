@@ -4,7 +4,7 @@
 import type { Company } from "../companies.ts";
 import { certainKey } from "../dedup.ts";
 import { linkedinCompanyLists } from "../linkedin.ts";
-import { getCompanySource, getJob, setCompanySource, setPlaceFilter, setReadRung, textAnswer, type CompanySource, type JobInput, type Store } from "../db/index.ts";
+import { getCompanySource, getJob, setCompanyDoors, setCompanySource, setPlaceFilter, setReadRung, textAnswer, type CompanySource, type JobInput, type Store } from "../db/index.ts";
 import { fillPostings, placed, type NoPosting, type PostingFill } from "../fetch/fill.ts";
 import type { ListRead } from "../fetch/list.ts";
 import { unconfirmedError, type Outcome, type RobotsOverride, type Rung } from "../fetch/ladder.ts";
@@ -47,6 +47,10 @@ export type CompanyDeps = {
   // none): source_choice.ts. Left out when LinkedIn is off or not installed, and then the careers page is the only
   // source. Its requests wait their turn in LinkedIn's queue (linkedin.ts linkedinQueue).
   readLinkedIn?(company: string, window: Window): Promise<SourceResult>;
+  // Given to the few companies a check chose to look at the ways to register interest on again (run.ts doorsDue):
+  // discovery runs from the careers link after the read, and the doors it finds replace the stored ones. `keep`: a form
+  // or mailbox the person skipped, kept when it is not found again (one marked done always is).
+  lookDoors?: { keep(url: string): boolean };
 };
 
 // A followed company's source is named for it: `company:<name>`.
@@ -183,6 +187,15 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
     return found;
   }
 
+  // A check's look at the ways to register interest: discovery from the careers link, whose doors replace the stored
+  // ones when it read the careers page and found the way to read the jobs that is stored. Anything else (the page down,
+  // a new way to read it) leaves the doors as they are: changing the way to read is a rediscovery's work.
+  async function lookDoors(before: CompanySource, keep: (url: string) => boolean): Promise<void> {
+    const d = await deps.discover({ url: company.careersUrl }, company.robotsOverride).catch(() => null);
+    if (!d || !d.trail.some((s) => s.depth === 0 && s.result === "ok") || !sameMethod(before.method, d.method)) return;
+    setCompanyDoors(store, company.name, judgedDoors(d, before.doorVerdicts ?? {}), keep);
+  }
+
   // The careers page's own jobs, as a source result.
   async function readCareers(source: CompanySource, window: Window): Promise<SourceResult> {
     const { method, trail, rung, doors = [] } = source;
@@ -293,7 +306,10 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
         await find(null);
         stored = getCompanySource(store, company.name)!;
       }
-      return readDoors(stored, await readCareers(stored, window), window);
+      const result = await readDoors(stored, await readCareers(stored, window), window);
+      // A read that failed is looked at again by rediscovery, which finds the doors too.
+      if (deps.lookDoors && !discovered && result.kind === "ok") await lookDoors(stored, deps.lookDoors.keep);
+      return result;
     },
     ...(deps.readLinkedIn && !company.linkedinOff && {
       linkedin: (window: Window) => deps.readLinkedIn!(company.name, window).catch(failed),

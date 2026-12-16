@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { companyMatcher, fillLinkedInUrl, isFollowed, linkedinCompanySlug, loadCompanies, replaceLinkedInUrl, type Company, type CompanyList } from "./companies.ts";
 import {
-  addProposals, checkRecord, companyJobs, finishScoreRun, lastSearched, leftOutCompanies, linkedinCompanyId, listRules, open, scoringQueue, setHeldBack, startScoreRun, syncVerdicts, unreviewedSkips, type Store,
+  addProposals, checkRecord, companyJobs, doorsDue, finishScoreRun, lastSearched, leftOutCompanies, linkedinCompanyId, listRules, open, scoringQueue, setHeldBack, startScoreRun, syncVerdicts, unreviewedSkips, type Store,
 } from "./db/index.ts";
 import { certainKey } from "./dedup.ts";
 import { followedSource, type CompanyDeps } from "./discover/company.ts";
@@ -32,6 +32,7 @@ import { batchRunnerFor, isInstalled, postingGuard, scoringProblem, type Runtime
 import { autoScoring, scoreJobs, Stop, tallyOf, type Lang, type ScoreOptions, type ScoreReport, type Usage } from "./scoring/score.ts";
 import { rankedEntries, shareWithRank, type RankResult } from "./scoring/shared.ts";
 import { DEFAULT_TIMEOUT_S, discoverSources, runSearch } from "./sources.ts";
+import { loadSkipped } from "./skipped.ts";
 import { linkedinFor } from "./source_choice.ts";
 import { MAX_AGE_DAYS, seenCandidates, suggest, worthSuggesting, type Candidate, type SeenPosting, type Suggestion } from "./suggest.ts";
 import type { Workspace } from "./workspace.ts";
@@ -89,6 +90,13 @@ export const readerArgs = (boardUrl: string, places: readonly string[] = []): st
 // bank's.
 export const COMPANY_CAP_MS = 60_000;
 
+// A check looks again at the ways to register interest on a few companies' sites (discover/company.ts lookDoors): those
+// last looked at a week or more ago, longest ago first, at most DOOR_LOOKS of them. The look is a discovery from the
+// careers link after the read, inside the company's minute; a look the minute cuts short changes nothing. Three a check
+// goes round 43 companies in about 15 checks.
+export const DOOR_LOOKS = 3;
+export const DOOR_LOOK_AGE_MS = 7 * 24 * 60 * 60_000;
+
 // Companies are read side by side (refresh.ts refreshAll), so each one's browser pages run under session names of its
 // own (`check-<n>-<host>`): two companies on one host (two boards on one job system) never share a browser daemon. The
 // visible window stays one page at a time whoever asks (ladder.ts exclusive): its profile is one Chrome user folder.
@@ -130,6 +138,8 @@ export function refreshSources(
     const all = fallback && (c.careersUrl === null || !c.linkedinOff) ? companySearches(prefs.linkedin, c, id) : [];
     return { all: all.length, left: leaveOut ? all.filter(leaveOut).length : 0 };
   };
+  const looks = new Set(doorsDue(store, followed.filter((c) => c.careersUrl !== null).map((c) => c.name), DOOR_LOOKS, new Date(Date.now() - DOOR_LOOK_AGE_MS)));
+  const skippedTasks = new Set(loadSkipped(ws.skipped).interest);
   // `read`: the time of the one read these deps serve (refresh.ts refreshSource). Every page it opens runs on a runner
   // that carries it, so the read stops when its time is up and its time stops while it waits for a browser.
   const depsFor = (n: number, linkedin: boolean, read?: ReadTime): CompanyDeps => {
@@ -153,6 +163,7 @@ export function refreshSources(
       },
       places: prefs.linkedin.locations,
       allowed: prefs.locations.allowed,
+      ...(looks.has(followed[n]!.name) && { lookDoors: { keep: (url: string) => skippedTasks.has(url) } }),
       worth: (title, door) => kept(gate(title, door)),
       // A job page is not opened once the read is out of time: the fill ends there (fill.ts).
       readPosting: async (url, robotsOverride, start) => {
