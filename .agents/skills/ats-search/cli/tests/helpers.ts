@@ -45,7 +45,18 @@ const YOKO = ["wd3.myworkdaysite.com", "yokogawa", "yokogawa-career-site"] as co
 const SAUDI = { locationCountry: [WD_SA, WD_SA_AR] };
 
 /** The vendor endpoints the CLI may call in tests, each served from a saved response. */
+// Elevatus: the career portal's own page, the script that names its API host, then the API, which answers only with the
+// portal's company in an Accept-Company header (the loopback server answers 406 without it, as the API does).
+const ELEVATUS = "careers.acmebank.example";
+export const ELEVATUS_COMPANY = "0b8f6d2e-3c41-4a5b-9e7d-1f2a3b4c5d6e";
+const ELEVATUS_API = "https://dammam-core-api.elevatus.io/api/v1";
+
 export const BOARD_FIXTURES: Record<string, string> = {
+  [`https://${ELEVATUS}/jobs`]: "elevatus-acme-portal.html",
+  [`https://${ELEVATUS}/_next/static/chunks/pages/_app-4f2a9c1d7e3b5a60.js`]: "elevatus-acme-app.js",
+  [`${ELEVATUS_API}/jobs?category_uuid=&limit=20&page=0`]: "elevatus-acme-jobs-page0.json",
+  [`${ELEVATUS_API}/jobs?category_uuid=&limit=20&page=1`]: "elevatus-acme-jobs-page1.json",
+  [`${ELEVATUS_API}/jobs/uri?uri=senior-auditor-1784000002`]: "elevatus-acme-job.json",
   // Workday: a POST search per page. Yokogawa's board has 5 jobs, 3 of them in Saudi Arabia; the
   // unfiltered read is 3 + 2 and the Saudi one 2 + 1 (the later page states no total, as Workday does).
   [workdaySearch(...YOKO, {}, 0)]: "workday-yokogawa-page1.json",
@@ -133,6 +144,9 @@ export async function runWithBoards(
       const original = request.method === "POST" ? post(url, JSON.parse(await request.text())) : url;
       if (!allowed.includes(original)) return new Response("unexpected", { status: 500 });
       requests.push(original);
+      if (url.includes("core-api.elevatus.io") && request.headers.get("Accept-Company") !== ELEVATUS_COMPANY) {
+        return new Response(JSON.stringify({ statusCode: 406, message: "Accept-Company not found" }), { status: 406 });
+      }
       if (status[original]) return new Response("{}", { status: status[original] });
       return new Response(Bun.file(join(FIXTURES, BOARD_FIXTURES[original])), {
         headers: { "Content-Type": "application/json" },

@@ -5,7 +5,7 @@ description: >
   Use this skill to read the careers pages of the companies the user follows, in
   Saudi Arabia (KSA) and the GCC, straight from their applicant tracking system
   (Greenhouse, Workable, SmartRecruiters, Pinpoint, Lever, Ashby, SAP SuccessFactors, Oracle Recruiting Cloud, Workday,
-  Breezy HR, Recruitee, Teamtailor, Rippling, Eightfold). Invoke for open roles at a
+  Breezy HR, Recruitee, Teamtailor, Rippling, Eightfold, Elevatus). Invoke for open roles at a
   followed company, new postings on a company's own job board, or the full text
   of one of those postings. Trigger phrases: jobs at <company>, is <company> hiring, open roles
   at the companies I follow, company careers page, followed companies, Saudi
@@ -21,14 +21,14 @@ Reads the public job boards of the companies you follow, through each company's
 applicant tracking system (ATS). One reader per ATS vendor lives in
 `cli/src/readers/`; this version ships **Greenhouse**, **Workable**,
 **SmartRecruiters**, **Pinpoint**, **Lever**, **Ashby**, **SAP SuccessFactors**, **Oracle Recruiting Cloud**, **Workday**,
-**Breezy HR**, **Recruitee**, **Teamtailor**, **Rippling** and **Eightfold** career sites. No
+**Breezy HR**, **Recruitee**, **Teamtailor**, **Rippling**, **Eightfold** and **Elevatus** career sites. No
 authentication, no API key and **zero runtime dependencies**: it runs with `bun`.
 
 Unlike a job-board search, this reads every posting a followed company publishes and
 filters client-side, so a run costs one request per company, whatever the query
 (SmartRecruiters: one per 100 postings; SuccessFactors: one per search results page;
 Oracle: one per 200 postings; Workday: one per 20 postings, of the Saudi Arabia ones when the portal
-has a country facet; Teamtailor: one per 100 postings; Eightfold: one per 10 postings).
+has a country facet; Teamtailor: one per 100 postings; Eightfold: one per 10 postings; Elevatus: two for the portal, then one per 20 postings).
 
 ## ⚠️ SmartRecruiters: personal use only
 
@@ -114,7 +114,8 @@ bun run .agents/skills/ats-search/cli/src/cli.ts detail <id> [--format json|plai
 `successfactors:careers.stc.com.sa/stc:857465923`, and an Oracle board is `<host>/CX_<n>`, as in
 `oracle:careers.mobily.com.sa/CX_4002:2105`; a Workday board is `<host>/<tenant>/<site>`, as in
 `workday:wd3.myworkdaysite.com/yokogawa/yokogawa-career-site:R-100234`; an Eightfold board is `<host>/<tenant domain>`, as
-in `eightfold:jobs.worley.com/worley.com:1133917376272`. A URL is not accepted: a Workable job URL does not
+in `eightfold:jobs.worley.com/worley.com:1133917376272`; an Elevatus board is `<host>/<company uuid>`, as in
+`elevatus:careers.acme.example/0b8f6d2e-3c41-4a5b-9e7d-1f2a3b4c5d6e:senior-auditor-1784000002`. A URL is not accepted: a Workable job URL does not
 always name its board.
 
 ## Usage examples
@@ -270,6 +271,11 @@ failed to load.
   The careers URL must carry the tenant's `domain` parameter (`<host>/careers?domain=<tenant domain>`): a plain
   `/careers` page says nothing of its vendor. The search has no company name or employment type; `detail` reads the
   description. A site may write an office as `SA - Dammam - Plant 2`; the reader adds the country's name.
+- Elevatus career portals are read through the JSON their page calls (`<region>-core-api.elevatus.io/api/v1/jobs`).
+  The portal sits on the company's own host and its address says nothing of its vendor, so the careers URL carries the
+  company's id from the page's data: `<host>/jobs?company_uuid=<uuid>` (the app finds it). Each read opens the portal's
+  jobs page and its script first, for the API host; a page that names another company is a `fetch_error` naming the
+  URL to follow. The list carries the whole text and no place filter; a job's place is its city, often with no country.
 - Oracle, SuccessFactors and Eightfold with `--place`: the first page is read whole, which gives the board's total; a
   board that fits it is read whole, and a bigger one is searched again for the places' country (see `--place`).
 - Adding a vendor: run `/add-ats`. It copies `cli/src/readers/_template.ts` to
