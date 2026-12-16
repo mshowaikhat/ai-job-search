@@ -20,7 +20,7 @@ import {
 } from "../relevance.ts";
 import { namesPlace, normalizeLocation, placeFit, saysLess, statesPlace, workModeOf } from "../text.ts";
 import type { Method } from "../discover/ats.ts";
-import type { Door } from "../discover/doors.ts";
+import { counts, isInterest, type Door } from "../discover/doors.ts";
 import type { Doubt } from "../discover/careers_check.ts";
 import { timedOut } from "../discover/failure.ts";
 import type { DoorVerdicts } from "../discover/judge.ts";
@@ -1845,13 +1845,16 @@ export type CompanySource = {
   startUrl: string; method: Method; foundAt: string; trail: TrailStep[]; rung: Rung | null; doors?: StoredDoor[]; doorVerdicts?: DoorVerdicts; placeFilter?: PlaceFilter;
 };
 
+// A stored form or mailbox is judged again by the door rules of this version (doors.ts counts): a row an older version
+// stored that they drop is not given back, unless the person marked it done.
 export function getCompanyDoors({ db }: Store, company: string): StoredDoor[] {
   return db
     .query<StoredDoor, [string]>(
       `SELECT d.program, d.how, d.url, d.label, d.done_at AS doneAt FROM company_doors d JOIN companies c ON c.id = d.company_id
        WHERE c.name = ? ORDER BY d.rowid`,
     )
-    .all(company);
+    .all(company)
+    .filter((d) => !isInterest(d) || d.doneAt !== null || counts(d, { company }));
 }
 
 // The doors discovery found now replace the ones before it; a door found again keeps its done mark.

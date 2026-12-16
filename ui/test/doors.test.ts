@@ -513,6 +513,37 @@ describe("one task per form", () => {
     expect(found).toEqual({ doors: [], undecided: [] });
   });
 
+  // Seen on a real install: rows stored by an older version stayed on the Companies screen after the rules that drop
+  // them landed, because nothing judged a stored row again.
+  test("a stored row that is no way to register interest is not listed: a posting, another region's mailbox, a page named only for the company", () => {
+    const store = open(":memory:");
+    const row = (how: "form" | "mailbox", url: string, label: string): Door => ({ program: "jobs", how, url, label });
+    const good = [
+      row("form", `${BASE}/en/talent-network`, "Talent network"),
+      row("form", `${BASE}/en/careers/employment-application-form`, "Explore career opportunities"),
+      row("form", `${BASE}/web/guest/job-application`, "Example Bank"),
+      row("mailbox", "mailto:careers@example-bank.sa", "careers@example-bank.sa"),
+    ];
+    const bad = [
+      row("form", `${BASE}/sa/careers/senior-widget-engineer-riyadh`, "Senior Widget Engineer Job, Riyadh | Example Bank"),
+      row("form", "https://jobs.example-ats.com/example-bank/jobs/48213", "Widget Analyst"),
+      row("mailbox", "mailto:hr.direct.americas@example-bank.sa", "hr.direct.americas@example-bank.sa"),
+      row("mailbox", "mailto:careers.canada@example-bank.sa", "careers.canada@example-bank.sa"),
+      row("mailbox", "mailto:accommodations@example-bank.sa", "accommodations@example-bank.sa"),
+      row("form", `${BASE}/`, "Example Bank"),
+    ];
+    setCompanySource(store, "Example Bank", { startUrl: `${BASE}/`, method: { kind: "none" }, trail: [], doors: [...good, ...bad] });
+    // A row the person already marked done stays: it is their record of what they did.
+    markDoorDone(store, "Example Bank", "mailto:careers.canada@example-bank.sa", true);
+    const [view] = followedViews(store, [{ name: "Example Bank", careersUrl: `${BASE}/`, aliases: [], robotsOverride: null }], { inbox: [], linkedinOn: false });
+    expect(view!.interest.map((t) => t.url)).toEqual([...good.map((d) => d.url), "mailto:careers.canada@example-bank.sa"]);
+  });
+
+  test("a mailbox for another region is not a door when discovery finds it, whatever its sentence says", async () => {
+    const page = html(`<h1>Careers</h1><p>Send your CV to careers@example-bank.sa.</p><p>In the Americas, send your CV to careers.americas@example-bank.sa.</p>`);
+    expect(interestOn(page, `${BASE}/careers`).doors.map((d) => d.url)).toEqual(["mailto:careers@example-bank.sa"]);
+  });
+
   test("doors stored before this are listed once per form, done when either was marked done", () => {
     const store = open(":memory:");
     const form = (url: string): Door => ({ program: "jobs", how: "form", url, label: "Talent network" });
