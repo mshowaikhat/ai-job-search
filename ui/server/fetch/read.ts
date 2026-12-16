@@ -60,7 +60,7 @@ export type ReadOptions = {
   // The rung that worked last time for this page's company; the climb begins there.
   start?: Rung | null;
   // Whether a loaded page holds what the reader came for.
-  worth: (page: { html: string; finalUrl: string }) => boolean;
+  worth: (page: { html: string; finalUrl: string; rung: Rung }) => boolean;
   // Whether a rung's failure is an answer that ends the climb (a job page's 404), when the reader has one.
   settles?: (out: Outcome) => boolean;
 };

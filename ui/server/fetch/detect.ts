@@ -169,11 +169,18 @@ const EMPTY_STATEMENTS: readonly RegExp[] = [
   new RegExp(String.raw`\bwe\s+(?:do\s+not|don['’]t)\s+have\s+any\s+(?:open\s+)?${THING}\b`, "i"),
   /لا\s+(?:توجد|يوجد|تتوفر|يتوفر)\s+(?:حال[يى]ً?ا\s+|حاليًا\s+)?(?:أي\s+|اي\s+)?(?:وظائف|وظيفة|شواغر|فرص)/,
 ];
+// A job system's search that found nothing says so in a line of its own ("No Results Found", "لا توجد نتائج"). A plain
+// page may hold that line before its script fills the list in, so it counts only on a page the browser rendered, and
+// only as the whole line: a filter's search box says "No results found for ..." beside a full list.
+const RENDERED_EMPTY: readonly RegExp[] = [
+  /^(?:sorry,?\s*)?no\s+results\s+(?:were\s+)?found[.!]?$/i,
+  /^(?:لا\s+توجد\s+نتائج|لم\s+يتم\s+العثور\s+على\s+(?:أي\s+)?نتائج)[.!]?$/,
+];
 const MAX_EMPTY_LINE = 160;
 const LINE_BREAKS = /<\/?(?:p|div|li|ul|ol|tr|td|th|table|section|article|header|footer|main|aside|h[1-6]|dt|dd|dl|br|form|label|button)\b[^>]*>/gi;
 
-// The line of the page that says it lists no jobs, or null when no line does.
-export function emptyStatement(html: string): string | null {
+// The line of the page that says it lists no jobs, or null when no line does. `rendered`: the page is the browser's.
+export function emptyStatement(html: string, rendered = false): string | null {
   const lines = html
     .replace(/<!--[\s\S]*?-->/g, " ")
     .replace(/<(script|style|noscript|template|svg)\b[\s\S]*?<\/\1\s*>/gi, " ")
@@ -182,7 +189,8 @@ export function emptyStatement(html: string): string | null {
     .replace(/&nbsp;|&#160;/gi, " ")
     .split("\n")
     .map((l) => l.replace(/\s+/g, " ").trim());
-  return lines.find((l) => l.length > 0 && l.length <= MAX_EMPTY_LINE && EMPTY_STATEMENTS.some((re) => re.test(l))) ?? null;
+  const says = rendered ? [...EMPTY_STATEMENTS, ...RENDERED_EMPTY] : EMPTY_STATEMENTS;
+  return lines.find((l) => l.length > 0 && l.length <= MAX_EMPTY_LINE && says.some((re) => re.test(l))) ?? null;
 }
 
 // A row of a job list: the posting's address, its title, and the place the row states beside the title, when it states
