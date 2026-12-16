@@ -31,7 +31,7 @@ names it as an error and reads the other channels.
 - **Title and company** come from the caption's header line (`<kind> | <company>`) and the role line above each link:
   `Accounting - Internship Program`. "Career Opportunity" is left out of the title, since it says nothing.
 - **No apply link** (apply by email, by a phone number): one row whose `url` is the post's own `t.me` link.
-- **A picture with no words**: one row on the post's link with `missing: "picture"`; the picture is not read.
+- **A picture with no words**: one row on the post's link with `missing: "picture"`; the picture is not read, only carried as `picture`.
 - **Edited posts** are read as they read now, at every search inside the window.
 - **"Updated" replies** give no row. The post they answer is read again, even when it is older than the window, and its
   row takes the reply's day.
@@ -91,7 +91,7 @@ bun run .agents/skills/telegram-search/cli/src/cli.ts detail https://t.me/Sample
 | `table` | Scanning the rows |
 | `plain` | Reading rows with the post each came from |
 
-JSON: `{ "meta": { "count", "page": 1, "channels": [{ "channel", "status", "error"?, "pages", "messages", "results", "dropped" }] }, "results": [{ "id": null, "title", "company", "location", "date", "url", "post", "missing" }] }`.
+JSON: `{ "meta": { "count", "page": 1, "channels": [{ "channel", "status", "error"?, "pages", "messages", "results", "dropped" }] }, "results": [{ "id": null, "title", "company", "location", "date", "url", "post", "missing", "picture" }] }`. `picture` is the post's first picture, `{ "url", "width", "height" }` (its shape as the page lays it out), or null. Its link expires within hours: save the file, never link to it.
 `date` is the day posted (UTC), or the day of a later "Updated" reply. `location` is set only when the post has a
 `Location:` line.
 

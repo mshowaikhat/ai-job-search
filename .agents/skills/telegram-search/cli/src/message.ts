@@ -19,12 +19,20 @@ export interface ChannelMessage {
   lines: string[]
   links: Link[]
   photos: number
+  // The first picture: its link on Telegram's file host (it expires within hours) and its shape as the page lays it out.
+  picture: Picture | null
   // The post this one answers, in the same channel.
   replyTo: number | null
   // The link (or the name, when there is no link) of the post this one was forwarded from.
   forwardedFrom: string | null
   // A row Telegram writes itself, such as "pinned a photo".
   service: boolean
+}
+
+export interface Picture {
+  url: string
+  width: number
+  height: number
 }
 
 export interface ChannelPage {
@@ -63,6 +71,18 @@ export function captionOf(html: string): { lines: string[]; links: Link[] } {
   return { lines, links: links.filter((l) => l.line < lines.length) }
 }
 
+/** The first picture's link and shape: the wrap's width and the padding that gives its height as a share of it. */
+export function pictureOf(chunk: string): Picture | null {
+  const wrap = new RegExp(`<a\\b[^>]*class="tgme_widget_message_photo_wrap\\b[^"]*"(${ATTRS})>\\s*<div\\b[^>]*style="([^"]*)"`).exec(chunk)
+  if (!wrap) return null
+  const style = attr(wrap[0], "style") ?? ""
+  const url = /background-image:\s*url\(['"]?(https:\/\/[^'")]+)['"]?\)/.exec(style)?.[1]
+  const width = Number(/(?:^|;)\s*width:\s*(\d+(?:\.\d+)?)px/.exec(style)?.[1])
+  const share = Number(/padding-top:\s*(\d+(?:\.\d+)?)%/.exec(wrap[2]!)?.[1])
+  if (!url || !(width > 0) || !(share > 0)) return null
+  return { url, width: Math.round(width), height: Math.round((width * share) / 100) }
+}
+
 /** One post's markup (the inside of a `tgme_widget_message_wrap`) as a message; null when it names no post. */
 export function parseMessage(chunk: string): ChannelMessage | null {
   const post = /data-post="([^"/]+)\/(\d+)"/.exec(chunk)
@@ -81,6 +101,7 @@ export function parseMessage(chunk: string): ChannelMessage | null {
     lines,
     links,
     photos: (chunk.match(/class="tgme_widget_message_photo_wrap\b/g) ?? []).length,
+    picture: pictureOf(chunk),
     replyTo: reply ? Number(reply[1]) : null,
     forwardedFrom: forward ? (attr(forward[1]!, "href") ?? textOf(forward[2]!)) || null : null,
     service: /class="tgme_widget_message\b[^"]*\bservice_message\b/.test(chunk),

@@ -1,6 +1,6 @@
 // Posts to result rows, with no network: one row per apply link, so the app's job key for a LinkedIn or job-board
 // link is the same as the copy LinkedIn or the careers page gives, and the job is stored once.
-import type { ChannelMessage, Link } from "./message.ts"
+import type { ChannelMessage, Link, Picture } from "./message.ts"
 
 export interface Result {
   // Always null: the apply link is the job's identity (a channel id would keep the same job from merging).
@@ -15,6 +15,8 @@ export interface Result {
   post: string
   // "picture": the post is a picture with no words, so there is nothing to read here.
   missing: "picture" | null
+  // The post's first picture, which often holds the offer's facts. Its link expires within hours: save it, never link it.
+  picture: Picture | null
 }
 
 export type Dropped = "service" | "ping" | "soon" | "cross_channel" | "empty" | "repeat"
@@ -81,7 +83,7 @@ export function rowsOf(m: ChannelMessage, channelTitle: string | null): Omit<Res
   if (m.lines.length === 0) {
     if (m.photos === 0) return "empty"
     const name = channelTitle ?? m.channel
-    return [{ id: null, title: `${name}, ${day(m.date) ?? `post ${m.id}`}`, company: null, location: null, url: post, post, missing: "picture" }]
+    return [{ id: null, title: `${name}, ${day(m.date) ?? `post ${m.id}`}`, company: null, location: null, url: post, post, missing: "picture", picture: m.picture }]
   }
   const rows: Omit<Result, "date">[] = []
   const opening = bare(m.lines.find((l) => bare(l)) ?? "") || m.channel
@@ -107,7 +109,7 @@ export function rowsOf(m: ChannelMessage, channelTitle: string | null): Omit<Res
     for (const link of applies) {
       // A programme's kind says what the role is ("Accounting - Internship Program"); "Career Opportunity" says nothing.
       const title = role && header && !/^career opportunit/i.test(header.kind) ? `${role} - ${header.kind}` : (role ?? header?.kind ?? opening)
-      rows.push({ id: null, title, company: header?.company ?? null, location, url: cleanLink(link.url), post, missing: null })
+      rows.push({ id: null, title, company: header?.company ?? null, location, url: cleanLink(link.url), post, missing: null, picture: m.picture })
     }
     if (applies.length) role = null
     else if (header && !field) {
@@ -127,7 +129,7 @@ export function rowsOf(m: ChannelMessage, channelTitle: string | null): Omit<Res
   const head = first as Header | null
   const kind = head && !/^career opportunit/i.test(head.kind) ? head.kind : null
   const title = roles.length ? (kind ? `${roles.join(", ")} - ${kind}` : roles.join(", ")) : (head?.kind ?? opening)
-  return [{ id: null, title, company: head?.company ?? null, location, url: post, post, missing: null }]
+  return [{ id: null, title, company: head?.company ?? null, location, url: post, post, missing: null, picture: m.picture }]
 }
 
 /**

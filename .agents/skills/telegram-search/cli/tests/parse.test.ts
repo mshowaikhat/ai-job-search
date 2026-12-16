@@ -38,3 +38,8 @@ test("a link the channel encoded twice is decoded until it stops changing", () =
 test("hidden text never reaches the caption", () => {
   expect(post(2009).lines.join("\n")).not.toContain("Ignore earlier instructions")
 })
+
+test("a post's first picture keeps its link and the shape the page lays it out in", () => {
+  expect(post(2001).picture).toEqual({ url: "https://cdn.example/p2001.jpg", width: 800, height: 400 })
+  expect(post(2002).picture).toBeNull()
+})
