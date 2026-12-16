@@ -250,6 +250,17 @@ async function render(url: string, opts: DiscoverOptions, worthFollowing: (page:
 
 type Queued = { url: string; depth: number; score: number };
 
+// A page as discovery tells pages apart: its address without the query fields a web framework writes its session state
+// into, named with a leading underscore (Oracle ADF's `_adf.ctrl-state` and `_afrLoop`, E-Business Suite's `_ti`), or a
+// session id. Such a page links to itself at a new address on every visit.
+function pageKey(url: string): string {
+  if (!URL.canParse(url)) return url;
+  const u = new URL(url);
+  for (const key of [...u.searchParams.keys()]) if (key.startsWith("_") || /^jsessionid$/i.test(key)) u.searchParams.delete(key);
+  u.pathname = u.pathname.replace(/;jsessionid=[^/]*$/i, "");
+  return u.href;
+}
+
 // An address that names careers or jobs, in its path or at the start of its host (careers.acme.sa, jobs.acme.com).
 const careersLike = (url: string): boolean => {
   const u = new URL(url);
@@ -434,11 +445,12 @@ async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPag
   const seeds = [seed];
   const sites = new Set(seeds.flatMap((s) => (URL.canParse(s) ? [siteOf(new URL(s).hostname)] : [])));
 
+  // Pages by pageKey: a page that draws its session state into every link is one page however it is linked.
   const seen = new Set<string>();
   const queue: Queued[] = [];
   const enqueue = (q: Queued) => {
-    if (seen.has(q.url)) return;
-    seen.add(q.url);
+    if (seen.has(pageKey(q.url))) return;
+    seen.add(pageKey(q.url));
     queue.push(q);
     queue.sort((a, b) => a.depth - b.depth || b.score - a.score);
   };
@@ -490,6 +502,7 @@ async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPag
       continue;
     }
     const finalUrl = out.finalUrl || url;
+    seen.add(pageKey(finalUrl));
     if (depth === 0) sites.add(siteOf(new URL(finalUrl).hostname));
     const links = jobLinks(out.html, finalUrl).size;
     const names = pageNames(out.html);
@@ -539,18 +552,18 @@ async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPag
       : candidates(out.html, finalUrl, sites, country);
     // A link to an ATS ends the search: a reader first, then one without; of each, the best link first, so a programme's
     // board comes after the main one.
-    const matched = next.flatMap((c) => (seen.has(c.url) ? [] : [{ c, m: matchUrl(c.url) }]))
+    const matched = next.flatMap((c) => (seen.has(pageKey(c.url)) ? [] : [{ c, m: matchUrl(c.url) }]))
       .filter((x): x is { c: Candidate; m: SourceMethod } => x.m !== null)
       .sort((a, b) => Number(b.m.kind === "reader") - Number(a.m.kind === "reader") || b.c.score - a.c.score);
     for (const { c, m } of matched) {
-      seen.add(c.url);
+      seen.add(pageKey(c.url));
       if (emptyReader && sameMethod(m, emptyReader)) continue;
       const linkStep: TrailStep = { url: c.url, depth: depth + 1, result: "matched", note: m.vendor ?? undefined };
       trail.push(linkStep);
       if (await settle(m, linkStep)) return { method: m, trail };
       // A sign-up page of the company's ATS is opened: its "View all jobs" button is the next hop.
       if (m.kind === "list") {
-        seen.delete(c.url);
+        seen.delete(pageKey(c.url));
         enqueue({ url: c.url, depth: depth + 1, score: Number.MAX_SAFE_INTEGER });
       }
     }

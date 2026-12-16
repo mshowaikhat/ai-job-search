@@ -136,6 +136,10 @@ export function refreshSources(
     const ladder = read ? { ...shared, runner: readOn(shared.runner, read) } : shared;
     return {
       discover: (start, robotsOverride) => discover(start, { ...ladder, sessionPrefix: `check-${n}-discover`, robotsOverride: allowance(robotsOverride), skip: skippedBy(prefs) }),
+      lookAgain: async (url, robotsOverride) => {
+        const d = await discover({ url }, { ...ladder, sessionPrefix: `check-${n}-discover`, robotsOverride: allowance(robotsOverride), skip: skippedBy(prefs), minRung: "headless" });
+        return read?.signal.aborted ? null : d;
+      },
       skip: skippedBy(prefs),
       readReader: io.readReader ?? ((method) => runSearch("ats-search", atsCli(ws.repo), readerArgs(method.url, places), ws.repo, timeoutS)),
       readList: (url, robotsOverride, start, keepQuery) => readList(url, { ...ladder, sessionPrefix: `check-${n}`, robotsOverride: allowance(robotsOverride), start, keepQuery }),

@@ -4,11 +4,11 @@
 import type { Company } from "../companies.ts";
 import { certainKey } from "../dedup.ts";
 import { linkedinCompanyLists } from "../linkedin.ts";
-import { getCompanySource, getJob, setCompanySource, setPlaceFilter, setReadRung, textAnswer, type CompanySource, type JobInput, type Store } from "../db/index.ts";
+import { getCompanySource, getJob, setCompanySource, setPlaceFilter, setReadRung, sourceRuns, textAnswer, type CompanySource, type JobInput, type SourceRun, type Store } from "../db/index.ts";
 import { fillPostings, placed, type NoPosting, type PostingFill } from "../fetch/fill.ts";
 import type { ListRead } from "../fetch/list.ts";
 import { unconfirmedError, type Outcome, type RobotsOverride, type Rung } from "../fetch/ladder.ts";
-import type { ReadHow } from "../fetch/read.ts";
+import { howOf, type ReadHow } from "../fetch/read.ts";
 import { seenOut, type Lane, type Source, type SourceResult, type Window } from "../refresh.ts";
 import { matchUrl, type SourceMethod } from "./ats.ts";
 import { doorOf, isInterest, type Program } from "./doors.ts";
@@ -19,6 +19,9 @@ import { judgedDoors } from "./judge.ts";
 export type CompanyDeps = {
   // Both ladder uses get the company's robots override, null when it is off.
   discover(start: DiscoverStart, robotsOverride: RobotsOverride | null): Promise<Discovery>;
+  // Discovery from the careers link through the hidden browser and up, for a list a plain request keeps reading as empty
+  // (EMPTY_LOOKS); null when the read's time ran out before it ended. Left out when the person allows no browser.
+  lookAgain?(careersUrl: string, robotsOverride: RobotsOverride | null): Promise<Discovery | null>;
   // Runs the ats-search CLI on the reader's careers URL.
   readReader(method: Extract<SourceMethod, { kind: "reader" }>, window: Window): Promise<SourceResult>;
   // Reads a job list page by page through the ladder, starting at the rung that worked last time (null: the cheapest).
@@ -106,6 +109,29 @@ function joinLists(lists: readonly string[], results: readonly SourceResult[]): 
   return { kind: "ok", postings, ...(warnings.length ? { warnings } : {}), ...(how && { how }) };
 }
 
+// A list a plain request reads as a page that says it has no jobs is trusted as empty, and a page that fills its list
+// with JavaScript may say just that to a plain request. After this many such reads in a row, the check's own read
+// included, the list is looked for again once from the careers link through the hidden browser. Checks run once a day
+// by default (schedule.ts), so it is a week of empty days, or three weeks on the every-three-days schedule: long enough
+// that a bank with no openings costs one browser look a week at most, short enough that a list the plain request cannot
+// see is found within a week. The look is recorded on its run (ReadHow.lookedAgain), and an empty streak that holds
+// one is not looked at again: the next look waits for the list to give jobs and then go empty for as long again.
+export const EMPTY_LOOKS = 7;
+
+const emptyAtPlain = (r: SourceResult): boolean => r.kind === "ok" && r.postings.length === 0 && !!r.how?.empty && howOf(r.how)?.via === "plain";
+
+// Whether the list is due its look: the runs before this one end in EMPTY_LOOKS - 1 empty plain reads, none looked again.
+function dueLook(runs: readonly SourceRun[]): boolean {
+  let streak = 0;
+  for (const run of runs.toReversed()) {
+    if (run.outcome === null) continue;
+    if (run.outcome !== "ok" || run.fetched > 0 || !run.how?.empty || howOf(run.how)?.via !== "plain") break;
+    if (run.how.lookedAgain) return false;
+    if (++streak >= EMPTY_LOOKS - 1) return true;
+  }
+  return false;
+}
+
 // What an ats-search reader's read says about how it was read: no page, no rung.
 const readerHow = (vendor: string): ReadHow => ({ reader: vendor, start: "plain", remembered: false, steps: [] });
 
@@ -183,8 +209,9 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
     return found;
   }
 
-  // The careers page's own jobs, as a source result.
-  async function readCareers(source: CompanySource, window: Window): Promise<SourceResult> {
+  // The careers page's own jobs, as a source result. `kept` false: the source is a look again's, which may not be kept, so
+  // its list is read whole and nothing of it is written to the stored source.
+  async function readCareers(source: CompanySource, window: Window, kept = true): Promise<SourceResult> {
     const { method, trail, rung, doors = [] } = source;
     switch (method.kind) {
       case "reader": {
@@ -202,15 +229,15 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
         let found = rung;
         let asked: string | null = null;
         for (const url of lists) {
-          const inPlaces = lists.length === 1 ? await readInPlaces(source, url, found) : null;
-          if (inPlaces) asked = inPlaces.place;
-          const listed = inPlaces?.list ?? (await deps.readList(url, company.robotsOverride, found));
+          const filtered = kept && lists.length === 1 ? await readInPlaces(source, url, found) : null;
+          if (filtered) asked = filtered.place;
+          const listed = filtered?.list ?? (await deps.readList(url, company.robotsOverride, found));
           // The rung that held the list is where the next read starts.
           if (listed.found && listed.found !== found) {
             found = listed.found;
-            setReadRung(store, company.name, found);
+            if (kept) setReadRung(store, company.name, found);
           }
-          results.push(listPostings(name, company.name, inPlaces ? { ...listed, how: { ...listed.how, places: "asked" } } : listed));
+          results.push(listPostings(name, company.name, filtered ? { ...listed, how: { ...listed.how, places: "asked" } } : listed));
         }
         const result = joinLists(lists, results);
         if (result.kind !== "ok") return result;
@@ -224,6 +251,25 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
         if (doors.some((d) => d.how === "list" || isInterest(d))) return { kind: "ok", postings: [], how: { start: "plain", remembered: false, steps: [] } };
         return { kind: "error", message: nextStep(company.name, { method, trail }) };
     }
+  }
+
+  // The look EMPTY_LOOKS asks for. A way it finds that lists jobs replaces the stored one, its list read from then on at
+  // the rung that held it; else the stored way stays and the run says the look found none. A look the read's time cut
+  // short says nothing, so the next check looks again.
+  async function lookAgain(stored: CompanySource, careers: SourceResult, window: Window): Promise<SourceResult> {
+    const d = await deps.lookAgain!(company.careersUrl, company.robotsOverride);
+    if (d === null) return careers;
+    const none = { ...careers, how: { ...careers.how!, lookedAgain: { jobs: 0 } } };
+    if (d.method.kind === "none") return none;
+    const at = d.method.url;
+    // The browser at least: from a plain request the page would say it is empty again.
+    const rung = d.trail.findLast((s) => s.url === at && s.rung && s.rung !== "plain")?.rung ?? "headless";
+    const read = await readCareers({ ...stored, method: d.method, trail: d.trail, rung, placeFilter: undefined }, window, false);
+    if (read.kind !== "ok" || read.postings.length === 0) return none;
+    setCompanySource(store, company.name, { startUrl: company.careersUrl, method: d.method, trail: d.trail });
+    const held = read.how?.steps.find((s) => s.code === "found")?.rung ?? rung;
+    if (held) setReadRung(store, company.name, held);
+    return { ...read, how: { ...(read.how ?? readerHow(d.method.vendor ?? "")), lookedAgain: { jobs: read.postings.length } } };
   }
 
   // The jobs behind the other doors with a list, an internship or a graduate programme among them, join the main list.
@@ -293,7 +339,10 @@ function pageSource(store: Store, company: Pick<Company, "name" | "robotsOverrid
         await find(null);
         stored = getCompanySource(store, company.name)!;
       }
-      return readDoors(stored, await readCareers(stored, window), window);
+      const careers = await readCareers(stored, window);
+      if (!deps.lookAgain || !emptyAtPlain(careers) || !dueLook(sourceRuns(store, name))) return readDoors(stored, careers, window);
+      const looked = await lookAgain(stored, careers, window);
+      return readDoors(getCompanySource(store, company.name)!, looked, window);
     },
     ...(deps.readLinkedIn && !company.linkedinOff && {
       linkedin: (window: Window) => deps.readLinkedIn!(company.name, window).catch(failed),

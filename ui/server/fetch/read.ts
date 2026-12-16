@@ -42,6 +42,9 @@ export type ReadHow = {
   // Set when the page lists no jobs and says so ("Sorry, no posted jobs yet"): an empty list right now, not a page whose
   // list was not found.
   empty?: true;
+  // Set when a list a plain request read as empty check after check was looked for again from the careers link through
+  // the hidden browser (discover/company.ts EMPTY_LOOKS): how many jobs that look found.
+  lookedAgain?: { jobs: number };
   // Set when robots.txt asked tools to stay out of the page and it was read anyway, because the person allowed it:
   // `by` says where (the Settings switch, or this company), `reason` is what robots.txt said.
   robots?: { by: "settings" | "company"; reason: string };
