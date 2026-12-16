@@ -168,7 +168,7 @@
   .tg-list {
     display: grid;
     gap: 4px;
-    min-inline-size: 240px;
+    inline-size: min(100%, 300px);
     margin: 0;
     padding: 0;
     list-style: none;
@@ -193,11 +193,14 @@
 
   .tg-add {
     display: flex;
+    flex-wrap: wrap;
     gap: 10px;
+    max-inline-size: 100%;
   }
 
   .tg-add .input {
-    inline-size: 260px;
+    flex: 0 1 260px;
+    min-inline-size: 0;
     background: var(--fill);
   }
 

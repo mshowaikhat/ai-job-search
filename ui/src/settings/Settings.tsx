@@ -339,7 +339,6 @@ function TelegramRow({ settings, change }: { settings: SettingsView; change: Cha
           id={fieldId}
           className="input"
           value={text}
-          dir="auto"
           autoComplete="off"
           spellCheck={false}
           placeholder={t("settings.telegram.placeholder")}
