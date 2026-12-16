@@ -37,6 +37,8 @@ const APPLY = /\b(apply|register|registration|sign up)\b|التسجيل|سجل|�
 const READ_MORE = /\b(learn more|read more|about|details)\b|المزيد|التفاصيل/
 const SOON = /\bsoon\b|🔜|قريبا/
 const HEADER = /^(.{2,80}?)\s+\|\s+(.{2,80})$/
+// The left side of a kind line: a kind of offer, not a role.
+const KIND = /\b(program(me)?s?|gdp|opportunit(y|ies)|co-?op|internships?|tamheer|training|hiring|graduates?|trainees?|academy|bootcamp|fellowship|scholarship)\b|برنامج|برامج|تمهير|تدريب|فرص/i
 // Bullet lines that say something of the offer, not which role it is.
 const NOT_A_ROLE = /^(employment potential|general apply|multiple roles|((fresh )?grad(uate)?s?|students?)(\s*[/&,]\s*((fresh )?grad(uate)?s?|students?))*)$/i
 
@@ -130,15 +132,30 @@ function captionRows(m: ChannelMessage, headers: boolean): Read {
   let location: string | null = null
   // A programme's kind says what the role is ("Accounting - Internship Program"); "Career Opportunity" says nothing.
   const titled = (named: string, kind: Header | null) => (kind && !/^career opportunit/i.test(kind.kind) ? `${named} - ${kind.kind}` : named)
+  // What the last line with a bar was read as: a kind line, a role with its team ("External Audit | Audit & Assurance"),
+  // or none yet. `under` is true while no other line came after the kind line.
+  let bar: "kind" | "role" | null = null
+  let under = false
   for (const [i, line] of m.lines.entries()) {
     const text = line.trim()
     if (!text) continue
     const head = headers ? HEADER.exec(text) : null
     const field = label(text)
-    if (head && !text.startsWith("-")) {
+    // A bar line that names no kind of offer, right under the kind line or under another such line, is the role.
+    const teamRole = head && header && !KIND.test(head[1]!) && (under || bar === "role")
+    if (head && !text.startsWith("-") && !teamRole) {
       header = { kind: bare(head[1]!), company: bare(head[2]!) }
       first ??= header
       role = null
+      bar = "kind"
+      under = true
+      continue
+    }
+    under = false
+    if (teamRole) {
+      bar = "role"
+      role = text.split(/\s+\|\s+/).map(bare).join(", ")
+      roles.push(role)
       continue
     }
     if (field && /^(location|الموقع|المدينة)$/.test(plain(field[1]!).trim())) location = bare(field[2]!) || location
