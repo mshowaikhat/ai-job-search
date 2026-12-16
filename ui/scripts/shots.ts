@@ -135,12 +135,14 @@ const SHEET_LOADING = "document.querySelector('.sheet-skeleton')";
 const show = (row: string): Item[] => [run(`document.querySelector('[data-row=${row}]').scrollIntoView({block:'center'})`), pause(150)];
 const mark = (row: string, state: string) => waitFor(`document.querySelector('[data-row=${row}] .save-mark[data-state=${state}]')`);
 // The ways a person reaches Preferences from a job: "Fewer like this" in a row's menu, and "Change what gets set
-// aside" in a set-aside job.
+// aside" in a set-aside job. The rows and the menu rise into place, and a pointer aimed at one still moving can land on
+// its neighbour, so each waits for them to stop.
 const fewerLikeThis = (title: string, ready = ".for .item"): Item[] => [
+  waitFor(SETTLED),
   run(`(()=>{const r=${rowWith(title)};r.id='shot-row';r.scrollIntoView({block:'center'})})()`),
   ["hover", "#shot-row"],
   click("#shot-row [data-menu-trigger]"),
-  waitFor("document.querySelector('.menu-item[data-action=fewer]')"),
+  waitFor(`document.querySelector('.menu-item[data-action=fewer]')&&${STILL}`),
   click('.menu-item[data-action="fewer"]'),
   waitFor(`document.querySelector('${ready}')`),
 ];
