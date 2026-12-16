@@ -15,6 +15,8 @@ export interface Workspace {
   // When the app last looked for a newer version and what it found (update_notice.ts).
   updateNotice: string;
   seed: string;
+  // The folder of the master CV and the CVs tailored from it (cv/store.ts).
+  cv: string;
 }
 
 const REPO_ROOT = join(import.meta.dir, "..", "..");
@@ -30,5 +32,6 @@ export function workspace(repo = REPO_ROOT): Workspace {
     updateNotice: join(repo, "profile", "update_notice.json"),
     // The seed ships with this code, whichever repo holds the user's files.
     seed: join(import.meta.dir, "..", "scripts", "suggest_seed.json"),
+    cv: join(repo, "profile", "cv"),
   };
 }

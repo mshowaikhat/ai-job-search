@@ -32,7 +32,7 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
+export async function call<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`/api${path}`, init);
@@ -45,7 +45,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   throw new ApiError(body?.code ?? "bad_request", body?.error ?? `${res.status} ${res.statusText}`);
 }
 
-const post = <T>(path: string, body?: unknown) =>
+export const post = <T>(path: string, body?: unknown) =>
   call<T>(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
 
 export const STATUS_KEY = ["status"] as const;

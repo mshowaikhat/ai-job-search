@@ -115,7 +115,8 @@ export function Inbox({ status }: { status: Status | null }) {
     return [...today, ...earlier, ...(shown("lower") ? groups.lower : []), ...(shown("setAside") ? groups.setAside : [])];
   }, [groups, open, searching]);
 
-  const [selected, setSelected] = useState<string | null>(null);
+  // Back from a job's CV, that job is open again (?job=).
+  const [selected, setSelected] = useState<string | null>(useParam("job"));
   const [from, setFrom] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
   const job = useMemo(() => allJobs(all).find((j) => j.id === selected) ?? null, [all, selected]);

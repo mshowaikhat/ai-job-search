@@ -68,6 +68,26 @@ export function pushParam(name: string, value: string) {
   changed();
 }
 
+// A job's CV opens over the list it was opened from: ?cv=<job>. The entry it leaves behind names the job (?job=), so
+// the list comes back with that job open, by the CV's own Back or the browser's.
+function jobStep(name: "cv" | "job", id: string): URL {
+  const url = new URL(location.href);
+  for (const key of ["cv", "job"]) url.searchParams.delete(key);
+  url.searchParams.set(name, id);
+  return url;
+}
+
+export function openCv(id: string) {
+  history.replaceState(history.state, "", jobStep("job", id));
+  history.pushState(null, "", jobStep("cv", id));
+  changed();
+}
+
+export function closeCv() {
+  history.pushState(null, "", jobStep("job", new URLSearchParams(location.search).get("cv") ?? ""));
+  changed();
+}
+
 // For an <a href>: a plain left click moves inside the app; anything else (a new tab, a middle click) is the browser's.
 export function onLinkClick(to: string) {
   return (event: MouseEvent<HTMLAnchorElement>) => {

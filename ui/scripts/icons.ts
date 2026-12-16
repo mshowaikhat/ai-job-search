@@ -5,10 +5,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const NAMES = [
-  "arrow-left", "arrow-right", "arrow-square-out", "arrow-u-up-left", "arrows-clockwise", "arrows-split",
+  "arrow-left", "arrow-right", "arrow-square-out", "arrow-u-up-left", "arrow-up", "arrows-clockwise", "arrows-split",
   "bookmark-simple", "bookmark-simple-fill", "buildings", "calendar-blank", "caret-down", "caret-left", "caret-right", "caret-up",
   "check", "check-circle", "check-circle-fill", "circle", "circle-notch", "clock", "cloud-slash", "copy-simple",
-  "dots-three", "envelope-simple", "eye", "eye-slash", "funnel-simple", "gear-six", "globe", "graduation-cap", "info", "link-simple",
+  "dots-three", "download-simple", "envelope-simple", "eye", "eye-slash", "file-text", "funnel-simple", "gear-six", "globe", "graduation-cap", "info", "link-simple",
   "magnifying-glass", "map-pin", "minus", "moon", "pencil-simple", "plus", "question", "sliders-horizontal", "sparkle", "stop",
   "sun", "terminal-window", "translate", "tray-arrow-down", "trash", "warning", "warning-circle", "x",
 ] as const;

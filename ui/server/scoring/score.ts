@@ -123,6 +123,8 @@ export interface BatchCall {
   model: string;
   effort: string | null;
   jobs?: readonly { key: string; id: string }[];
+  // The CLI's own tools the call may use; none unless named. Only researching a role on the web names any.
+  tools?: readonly string[];
 }
 // `answer` is the structured output when the runtime gives one, else the answer's text. A call that fails throws Stop.
 export type BatchRunner = (call: BatchCall) => Promise<{ answer: unknown; usage: Usage }>;

@@ -8,7 +8,8 @@ export type Finding = { file: string; line: number; rule: LintRule; text: string
 
 const SRC = join(import.meta.dir, "..", "src");
 // The token stylesheets, where literal colours live, and the icon paths generated from Phosphor's files.
-const TOKEN_FILES = ["styles/tokens.css", "styles/art.css"];
+// cv-page.css is the CV's paper, white in every theme.
+const TOKEN_FILES = ["styles/tokens.css", "styles/art.css", "styles/cv-page.css"];
 const GENERATED = "icon-paths.ts";
 // Start of a class token: line start, whitespace, a quote or backtick, or the end of a variant (`md:`, `!`).
 const B = "(?<=^|[\\s\"'`:!])";

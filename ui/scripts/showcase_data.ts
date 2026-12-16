@@ -6,6 +6,8 @@
 import type { Method } from "../server/discover/ats.ts";
 import type { FixtureApplication,FixtureJob, FixtureOptions, FixtureRule, FixtureScore, FixtureSkip, FixtureSuggestion, Said } from "./fixture_workspace.ts";
 import type { Source } from "../server/refresh.ts";
+import { sampleCv, sampleJob, TAILORED } from "../server/cv/sample.ts";
+import type { Lang } from "../server/scoring/score.ts";
 
 const said = (en: string, ar: string): Said => ({ en, ar });
 const fit = (score: number, summary: Said, reasons: Said[], gaps: Said[] = []): FixtureScore => ({ score, reasons, gaps, summary });
@@ -445,6 +447,39 @@ export const SHOWCASE: FixtureOptions = {
   // Marked all seen yesterday, so the New group is the five found by the latest look.
   prefs: WANTS,
 };
+
+// ---------------------------------------------------------------- Tailor CV
+
+// Tailor CV on one more job, for the made-up person of server/cv/sample.ts: the first CV, a change asked for in the chat,
+// then one question of the interview with its answer waiting to be saved. CV_SAID is what the person writes.
+const CV_JOB = sampleJob();
+export const CV_JOB_ID = "url:https://jobs.example.com/postings/1";
+export const CV_SAID: Record<Lang, [string, string]> = {
+  en: ["Make it shorter", "Yes, I packaged and deployed my BudgetBuddy app with it"],
+  ar: ["اجعلها أقصر", "نعم، جهّزت به تطبيقي BudgetBuddy ونشرته"],
+};
+const CV_REPLIES: Record<Lang, [string, string, string, string]> = {
+  en: ["I shortened the summary.", "Happy to.", "This job asks for Docker and CI/CD. Have you used Docker, at work or on a project of your own?", "Good, that counts. I wrote it down for you to check."],
+  ar: ["اختصرت النبذة.", "بكل سرور.", "تطلب هذه الوظيفة Docker وCI/CD. هل استخدمت Docker في عمل أو في مشروع خاص بك؟", "جيد، هذا يُحسب لك. كتبته لتراجعه."],
+};
+
+export function showcaseCv(lang: Lang): FixtureOptions {
+  const [shorter, sure, question, noted] = CV_REPLIES[lang];
+  const none = { reply: "", changes: [], facts: [], question: "" };
+  const turns = [
+    { ...none, reply: shorter, changes: [{ do: "summary", section: "", id: "", text: "Software engineer with 4 years of experience building React and TypeScript web applications.", items: [], groups: [], choice: "auto", remember: false }] },
+    { ...none, reply: sure, question },
+    { ...none, reply: noted, facts: [{ kind: "bullet", section: "projects", id: "p1", field: "", category: "", text: "Packaged and deployed the app with Docker", fields: [] }] },
+  ];
+  return {
+    ...SHOWCASE,
+    inbox: [{ title: CV_JOB.title, company: CV_JOB.company, location: CV_JOB.location, description: CV_JOB.description, employmentType: "full_time", ...postedAgo(1), foundDaysAgo: 0 }, ...SHOWCASE_JOBS],
+    cv: async ({ system }) => ({
+      answer: system.startsWith("You convert") ? sampleCv() : system.includes("You help a candidate") ? (turns.shift() ?? none) : TAILORED,
+      usage: { model: "fake", costUsd: 0, tokensIn: 0, tokensOut: 0 },
+    }),
+  };
+}
 
 // ---------------------------------------------------------------- the walkthrough
 

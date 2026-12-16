@@ -42,7 +42,7 @@ AI Job Search, Saudi edition is for people looking for work in Saudi Arabia, inc
 - **The app learns from what you remove.** On the toast after you remove a job you can say why. When several removals share something, Preferences proposes a rule under "Learned from you". Nothing is set aside until you accept it.
 - **You can stop scoring** while it runs, with Stop, and **pause scheduled checks** from Settings for a week, two weeks, a month or until a day you pick.
 
-Your profile, jobs and tracker are files on your computer. There is no account and no server run by this project. Three things leave the computer. The app reads the career pages of the companies you follow, and LinkedIn if you turn it on. It sends the name of a company you ask it to find to DuckDuckGo, to look for the company's careers page. And it sends each job's text and your profile to the AI agent you chose, in order to score it.
+Your profile, jobs and tracker are files on your computer. There is no account and no server run by this project. Four things leave the computer. The app reads the career pages of the companies you follow, and LinkedIn if you turn it on. It sends the name of a company you ask it to find to DuckDuckGo, to look for the company's careers page. And it sends each job's text and your profile to the AI agent you chose, in order to score it. When you tailor a CV or use the chat beside it, your profile, the job and your messages go to Claude Code; for a job with no posting, Claude searches the web for the role if you ask it to.
 
 <p align="center">
   <img src="assets/showcase/walkthrough.gif" alt="AI Job Search, Saudi edition, in 21 seconds: Find new jobs, the jobs fill in with scores, one job opens to show why it fits and what is missing, it is saved, and it moves through its stages in the Tracker." width="100%">
@@ -80,7 +80,7 @@ This edition is built on [AI Job Search](https://github.com/ai-job-search-dev/ai
 
 **Added by this edition.**
 
-- The local app in `ui/`: Inbox, Tracker, Companies, Preferences and Settings, in English and Arabic.
+- The local app in `ui/`: Inbox, Tracker, Companies, Preferences and Settings, in English and Arabic, with a one-page CV for any job and a chat to change it.
 - `install.ps1`, which sets up everything on Windows with one script.
 - A reader for company careers pages, `ats-search`, with `/add-ats` to add a reader for another applicant tracking system.
 - LinkedIn as an opt-in job source. See [LinkedIn](#linkedin).
@@ -159,6 +159,23 @@ The chat commands are the original project's, kept as they are. `/setup`, `/scra
 | `/reset` | Wipes profile data or documents. See [Customization](#customization) |
 
 Each command's steps are written in `.claude/commands/<name>.md` (`/scrape` and `/upskill` are skills under `.claude/skills/`). The [original README](https://github.com/ai-job-search-dev/ai-job-search#commands) describes each command in full.
+
+### Tailor CV
+
+Press **Tailor CV** on a job in the Inbox or Tracker. Claude writes a one-page CV for that job from your `/setup` profile, picking and rewording what suits it and never adding what is not there. Beside it is a chat: ask for any change in your own words, or click a sentence on the CV and type over it. The **ATS score** tab shows what the job asks for and your CV does not say, and **Interview me** has Claude ask you about it, one question at a time. A new fact is shown to you first, and only **Save** writes it to your profile. Download the result as a PDF. The CV is always in English, and this needs Claude Code; Settings has the chat's model.
+
+Use it for a quick one-page CV. Use `/apply` for a full application: fit evaluation, a two-page LaTeX CV, a cover letter and interview preparation.
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><a href="assets/showcase/cv.webp"><img src="assets/showcase/cv.webp" alt="Tailor CV: a one-page CV for a frontend job on the left, and the chat beside it, where the person asked for a shorter CV and a new fact waits for Save or Skip." width="420"></a><br><sub>The CV and its chat. A new fact is saved only when you press Save.</sub></td>
+    <td width="50%" valign="top"><a href="assets/showcase/cv-score.webp"><img src="assets/showcase/cv-score.webp" alt="The ATS score tab: 69, the terms the job asks for and the CV does not say, with the Interview me button, then the terms found and the page checks." width="420"></a><br><sub>ATS score. What is missing, and Interview me to fill it.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><a href="assets/showcase/cv-ar.webp"><img src="assets/showcase/cv-ar.webp" alt="The ATS score tab in Arabic, right to left, with the chat in Arabic on the left." width="420"></a><br><sub>In Arabic, right to left. The CV stays in English.</sub></td>
+    <td width="50%" valign="top"><a href="assets/showcase/cv-dark.webp"><img src="assets/showcase/cv-dark.webp" alt="The CV and its chat in dark mode, with the CV page itself still white." width="420"></a><br><sub>Dark mode. The page stays white, as it prints.</sub></td>
+  </tr>
+</table>
 
 ### How `/apply` works
 

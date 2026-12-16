@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path";
 import type { Lang } from "../server/scoring/score.ts";
 import { serveFixture } from "./fixture_workspace.ts";
-import { SHOWCASE, showcaseFirstRun, showcaseManyJobs } from "./showcase_data.ts";
+import { CV_JOB_ID, CV_SAID, SHOWCASE, showcaseCv, showcaseFirstRun, showcaseManyJobs } from "./showcase_data.ts";
 
 const UI = resolve(import.meta.dir, "..");
 const OUT = join(UI, ".shots", "showcase");
@@ -66,7 +66,7 @@ async function build() {
 
 // ---------------------------------------------------------------- stills
 
-type Still = { name: string; path: string; lang: Lang; theme: "neutral" | "linen"; mode: "light" | "dark"; ready: string; steps?: Item[] };
+type Still = { name: string; path: string; lang: Lang; theme: "neutral" | "linen"; mode: "light" | "dark"; ready: string; steps?: Item[]; cv?: true };
 
 // The job's menu, then "Fewer like this": the Preferences screen opens beside the choices that job offers.
 const fewerLikeThis = (title: string): Item[] => [
@@ -87,7 +87,29 @@ const showPrograms = (title: string): Item[] => [
   openRow(title),
 ];
 
+// Tailors the made-up CV and has the chat of CV_SAID before the page opens, through the app's own tasks.
+async function tailorFirst(base: string, lang: Lang) {
+  const [change, answer] = CV_SAID[lang];
+  const json = async (path: string, body?: object) =>
+    (await (await fetch(`${base}/api/tasks${path}`, body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json()) as { id: string; finished: { ok: boolean } | null };
+  for (const start of [{ kind: "cvTailor" }, { kind: "cvChat", text: change }, { kind: "cvChat", interview: true }, { kind: "cvChat", text: answer }]) {
+    let task = await json("", { ...start, id: CV_JOB_ID });
+    while (!task.finished) {
+      await Bun.sleep(100);
+      task = await json(`/${task.id}`);
+    }
+    if (!task.finished.ok) throw new Error(`Tailor CV: ${JSON.stringify(task.finished)}`);
+  }
+}
+const CV_PATH = `/?cv=${encodeURIComponent(CV_JOB_ID)}`;
+const CV_READY = "document.querySelector('.cv-chat .cv-fact, .cv-chat [data-action=save-fact]')&&/\\d/.test(document.querySelector('[data-value=score]')?.textContent)";
+const showScore: Item[] = [run("document.querySelector('[data-value=score]').click()"), waitFor("document.querySelector('[data-action=interview]')")];
+
 const STILLS: Still[] = [
+  { name: "cv", path: CV_PATH, lang: "en", theme: "neutral", mode: "light", ready: CV_READY, cv: true },
+  { name: "cv-score", path: CV_PATH, lang: "en", theme: "neutral", mode: "light", ready: CV_READY, steps: showScore, cv: true },
+  { name: "cv-ar", path: CV_PATH, lang: "ar", theme: "neutral", mode: "light", ready: CV_READY, steps: showScore, cv: true },
+  { name: "cv-dark", path: CV_PATH, lang: "en", theme: "neutral", mode: "dark", ready: CV_READY, cv: true },
   { name: "inbox", path: "/", lang: "en", theme: "neutral", mode: "light", ready: ROWS, steps: [openRow("AI Engineer, Applied LLMs")] },
   { name: "inbox-ar", path: "/", lang: "ar", theme: "neutral", mode: "light", ready: ROWS, steps: [openRow("مهندس برمجيات")] },
   { name: "programs", path: "/", lang: "en", theme: "neutral", mode: "light", ready: ROWS, steps: showPrograms("Graduate Program") },
@@ -101,7 +123,8 @@ async function stills(names: string[]) {
   const picked = STILLS.filter((s) => !names.length || names.includes(s.name));
   mkdirSync(OUT, { recursive: true });
   for (const s of picked) {
-    const server = serveFixture({ ...SHOWCASE, lang: s.lang, dist: DIST });
+    const server = serveFixture({ ...(s.cv ? showcaseCv(s.lang) : SHOWCASE), lang: s.lang, dist: DIST });
+    if (s.cv) await tailorFirst(server.base, s.lang);
     const png = join(OUT, `${s.name}.png`).replaceAll("\\", "/");
     rmSync(png, { force: true });
     const url = `${server.base}${s.path}${s.path.includes("?") ? "&" : "?"}lang=${s.lang}&theme=${s.theme}&mode=${s.mode}`;

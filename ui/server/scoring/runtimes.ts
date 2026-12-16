@@ -169,13 +169,13 @@ export function scoringProblem(error: string): Exclude<ScoringProblem, "parse"> 
 // How long one call may take. A call with no tools is one model turn.
 const BATCH_LIMITS: Limits = { timeoutMs: 5 * 60_000, retryWaitMs: 2 * 60_000 };
 
-// One call to claude: no tools, no skills, hooks, CLAUDE.md, MCP or plugins of the user's (--safe-mode keeps the plan
+// One call to claude: no tools unless the call names some, no skills, hooks, CLAUDE.md, MCP or plugins of the user's (--safe-mode keeps the plan
 // login, which --bare does not), `system` as the whole system prompt, the answer checked against `schema`. No
 // --max-budget-usd: what is sent bounds what a call costs.
-export const claudeBatchArgs = ({ system, schema, model, effort }: Omit<BatchCall, "input">): string[] => [
-  "claude", "-p", "--safe-mode", "--strict-mcp-config", "--tools", "", "--disable-slash-commands", "--no-session-persistence",
+export const claudeBatchArgs = ({ system, schema, model, effort, tools = [] }: Omit<BatchCall, "input">): string[] => [
+  "claude", "-p", "--safe-mode", "--strict-mcp-config", "--tools", tools.join(","), "--disable-slash-commands", "--no-session-persistence",
   "--output-format", "json", "--json-schema", JSON.stringify(schema), "--system-prompt", system,
-  "--model", model, ...(effort ? ["--effort", effort] : []),
+  "--model", model, ...(effort ? ["--effort", effort] : []), ...(tools.length ? ["--allowedTools", tools.join(",")] : []),
 ];
 
 // The API's answers that refuse a request for what it holds (malformed, or too long), as against the ones that say the

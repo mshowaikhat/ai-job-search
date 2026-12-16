@@ -102,6 +102,8 @@ export interface Preferences {
   browser: BrowserSettings;
   // Null until the user chooses an AI for scoring; until then nothing is scored.
   scoring: ScoringChoice | null;
+  // The Claude model the CV chat uses; left out for the app's own choice.
+  cvChat?: { model: string; effort: string | null } | null;
 }
 
 export type ParsedPreferences = { ok: true; prefs: Preferences } | { ok: false; errors: string[] };
@@ -178,7 +180,7 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
     raw,
     [
       "beginner", "salaryMin", "roles", "experience", "graduatePrograms", "tamheer", "student", "locations", "workModes", "employmentTypes", "maxYearsAsked", "excludeTitleTerms",
-      "linkedin", "schedule", "browser", "scoring",
+      "linkedin", "schedule", "browser", "scoring", "cvChat",
     ],
     "",
     errors,
@@ -228,6 +230,7 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
   if (raw.schedule !== undefined) schedule(raw.schedule, prefs.schedule, errors);
   if (raw.browser !== undefined) browser(raw.browser, prefs.browser, errors);
   if (raw.scoring != null) prefs.scoring = scoringChoice(raw.scoring, "scoring.", errors);
+  if (raw.cvChat != null) prefs.cvChat = chatChoice(raw.cvChat, errors);
   return errors.length ? { ok: false, errors } : { ok: true, prefs };
 }
 
@@ -332,6 +335,20 @@ export function scoringChoice(v: unknown, at: string, errors: string[]): Scoring
     runtime: runtime as Runtime, model: (model as string).trim(), effort: effort === null ? null : (effort as string).trim(),
     ...(auto !== undefined && { auto: auto as boolean }), ...(perCheck !== undefined && { perCheck: perCheck as number }),
   };
+}
+
+// The CV chat's model and effort. It always runs on Claude Code.
+export function chatChoice(v: unknown, errors: string[]): NonNullable<Preferences["cvChat"]> | null {
+  if (!isObject(v)) {
+    errors.push("cvChat must be an object with model and effort");
+    return null;
+  }
+  const before = errors.length;
+  rejectUnknown(v, ["model", "effort"], "cvChat.", errors);
+  const { model, effort = null } = v;
+  if (typeof model !== "string" || !model.trim()) errors.push(`cvChat.model must be a model name, got ${JSON.stringify(model)}`);
+  if (effort !== null && (typeof effort !== "string" || !effort.trim())) errors.push(`cvChat.effort must be an effort level or null, got ${JSON.stringify(effort)}`);
+  return errors.length > before ? null : { model: (model as string).trim(), effort: effort === null ? null : (effort as string).trim() };
 }
 
 // A missing file means no filtering.
