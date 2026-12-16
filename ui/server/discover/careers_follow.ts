@@ -80,9 +80,11 @@ export function judgeLink(name: string, url: string, careers: CareersDeps, { cap
   return judgePage(from, url, { cap, from: "the company's link" });
 }
 
-// What is stored of a verdict on the page at `url`, the company's careers link. The user's word is never held: its
-// jobs are theirs to see.
+// What is stored of a verdict on the page at `url`, the company's careers link. A page the app picked is held when nothing
+// ties it to the company or the check doubts it for another reason (a sign-in page, a job board, a programme's site,
+// another owner's job site). The user's word is never held: its jobs are theirs to see.
 export function pageOf(url: string, found: Found, origin: CareersPage["origin"]): Omit<CareersPage, "judgedAt"> {
-  const state = found.outcome === "confirmed" ? "confirmed" : found.outcome === "held" && origin === "ai" ? "held" : "unsure";
-  return { url, state, origin, by: origin === "owner" ? "owner" : found.by, tie: found.tie, confirm: found.confirm, why: found.why };
+  const doubted = found.outcome === "held" || found.doubt !== null;
+  const state = doubted ? (origin === "ai" ? "held" : "unsure") : found.outcome === "confirmed" ? "confirmed" : "unsure";
+  return { url, state, origin, by: origin === "owner" ? "owner" : found.by, tie: found.tie, confirm: found.confirm, why: found.why, doubt: found.doubt };
 }

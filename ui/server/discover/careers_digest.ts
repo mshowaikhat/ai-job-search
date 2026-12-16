@@ -36,6 +36,8 @@ export type Digest = {
   outDomains?: string[];
   // An Oracle candidate-experience site number the page's settings name.
   oracleSite?: string | null;
+  // [link words, address] of its links to a LinkedIn company page, which `links` leaves out with the other social sites.
+  linkedin?: [string, string][];
 };
 
 const clean = (s: string) =>
@@ -53,6 +55,7 @@ export function digestHtml(html: string, finalUrl: string): Omit<Digest, "url" |
   const text = visibleText(html).replace(/\s+/g, " ").trim();
   const seen = new Set<string>();
   const links: [string, string][] = [];
+  const linkedin: [string, string][] = [];
   for (const m of body.matchAll(/<a\b[^>]*?href\s*=\s*["']([^"'#][^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
     let href: string;
     try {
@@ -60,8 +63,10 @@ export function digestHtml(html: string, finalUrl: string): Omit<Digest, "url" |
     } catch {
       continue;
     }
-    if (!/^https?:/.test(href) || NOISE.test(href) || seen.has(href)) continue;
+    if (!/^https?:/.test(href) || seen.has(href)) continue;
     seen.add(href);
+    if (/^https?:\/\/(?:[a-z]{2,3}\.|www\.)?linkedin\.com\/company\//i.test(href)) linkedin.push([clean(m[2]!).slice(0, 60), href]);
+    if (NOISE.test(href)) continue;
     links.push([clean(m[2]!).slice(0, 60), href]);
   }
   const jobby = ([t, h]: [string, string]) => JOBWORD.test(t) || JOBWORD.test(new URL(h).pathname) || isAtsHost(new URL(h).hostname);
@@ -101,6 +106,7 @@ export function digestHtml(html: string, finalUrl: string): Omit<Digest, "url" |
     jsonLdPostings: (html.match(/"@type"\s*:\s*"JobPosting"/g) ?? []).length,
     outDomains: outDomains(html),
     oracleSite: ORACLE_SITE.exec(html)?.[1] ?? null,
+    linkedin: linkedin.slice(0, 10),
   };
 }
 

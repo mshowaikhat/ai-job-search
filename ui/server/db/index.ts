@@ -21,6 +21,7 @@ import {
 import { namesPlace, normalizeLocation, placeFit, saysLess, statesPlace, workModeOf } from "../text.ts";
 import type { Method } from "../discover/ats.ts";
 import type { Door } from "../discover/doors.ts";
+import type { Doubt } from "../discover/careers_check.ts";
 import { timedOut } from "../discover/failure.ts";
 import type { DoorVerdicts } from "../discover/judge.ts";
 import type { Rung } from "../fetch/ladder.ts";
@@ -139,6 +140,7 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["jobs", "spans_places", "INTEGER NOT NULL DEFAULT 0 CHECK (spans_places IN (0, 1))"],
   ["source_runs", "board", "INTEGER"],
   ["source_runs", "in_places", "INTEGER"],
+  ["careers_pages", "doubt", "TEXT CHECK (doubt IS NULL OR json_valid(doubt))"],
 ];
 
 function addColumns(db: Database): void {
@@ -1901,18 +1903,20 @@ export type CareersPage = {
   tie: string | null;
   confirm: string | null;
   why: string[];
+  // What the check doubts of the page (careers_check.ts Doubt); null for a verdict from before doubts were kept.
+  doubt: Doubt | null;
   judgedAt: string;
 };
 
 export function getCareersPage({ db }: Store, company: string): CareersPage | null {
-  type Row = Omit<CareersPage, "why"> & { why: string };
+  type Row = Omit<CareersPage, "why" | "doubt"> & { why: string; doubt: string | null };
   const row = db
     .query<Row, [string]>(
-      `SELECT p.url, p.state, p.origin, p.by, p.tie, p.confirm, p.why, p.judged_at AS judgedAt
+      `SELECT p.url, p.state, p.origin, p.by, p.tie, p.confirm, p.why, p.doubt, p.judged_at AS judgedAt
        FROM careers_pages p JOIN companies c ON c.id = p.company_id WHERE c.name = ?`,
     )
     .get(company);
-  return row && { ...row, why: JSON.parse(row.why) as string[] };
+  return row && { ...row, why: JSON.parse(row.why) as string[], doubt: row.doubt === null ? null : (JSON.parse(row.doubt) as Doubt) };
 }
 
 // A verdict of the finder never replaces the user's own for the same page: their link, or a page they confirmed.
@@ -1921,11 +1925,11 @@ export function setCareersPage(store: Store, company: string, page: Omit<Careers
   if (page.origin === "ai" && before?.origin === "owner" && before.url === page.url) return;
   store.db
     .query(
-      `INSERT INTO careers_pages (company_id, url, state, origin, by, tie, confirm, why, judged_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO careers_pages (company_id, url, state, origin, by, tie, confirm, why, doubt, judged_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (company_id) DO UPDATE SET url = excluded.url, state = excluded.state, origin = excluded.origin, by = excluded.by,
-         tie = excluded.tie, confirm = excluded.confirm, why = excluded.why, judged_at = excluded.judged_at`,
+         tie = excluded.tie, confirm = excluded.confirm, why = excluded.why, doubt = excluded.doubt, judged_at = excluded.judged_at`,
     )
-    .run(companyId(store, company), page.url, page.state, page.origin, page.by, page.tie, page.confirm, JSON.stringify(page.why), now());
+    .run(companyId(store, company), page.url, page.state, page.origin, page.by, page.tie, page.confirm, JSON.stringify(page.why), page.doubt && JSON.stringify(page.doubt), now());
 }
 
 // The user confirms the page the finder judged: it becomes their word, and its held jobs reach the Inbox.

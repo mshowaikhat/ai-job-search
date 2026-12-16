@@ -266,7 +266,8 @@ CREATE TABLE IF NOT EXISTS company_sources (
 -- confirms the page or changes it). origin: ai for the finder's verdict; owner for a link the user gave or a page they
 -- confirmed, which no later verdict replaces and which is never held. by: who decided (script, ai, no_ai when the script
 -- judged a page today's discovery found because no AI was chosen or its call failed, owner). tie and confirm say how
--- the page is tied and its list confirmed, NULL when it is not; why holds the check's reasons.
+-- the page is tied and its list confirmed, NULL when it is not; why holds the check's reasons. doubt is what the check
+-- doubts of the page, as JSON (careers_check.ts Doubt): a page the finder picked with a doubt is held.
 CREATE TABLE IF NOT EXISTS careers_pages (
   company_id INTEGER PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
   url TEXT NOT NULL,
@@ -277,6 +278,7 @@ CREATE TABLE IF NOT EXISTS careers_pages (
   confirm TEXT,
   why TEXT NOT NULL CHECK (json_valid(why)),
   judged_at TEXT NOT NULL,
+  doubt TEXT CHECK (doubt IS NULL OR json_valid(doubt)),
   CHECK (origin = 'ai' OR state <> 'held')
 );
 

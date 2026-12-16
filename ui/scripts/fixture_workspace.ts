@@ -14,7 +14,7 @@ import { matches, type RuleMatch, type RuleState } from "../server/less.ts";
 import type { ScoringChoice } from "../server/scoring/runtimes.ts";
 import { tallyOf, type BatchCall, type BatchRunner, type Lang, type YearsAsked } from "../server/scoring/score.ts";
 import type { Method } from "../server/discover/ats.ts";
-import type { Web } from "../server/discover/careers_check.ts";
+import type { Doubt, Web } from "../server/discover/careers_check.ts";
 import { sourceName } from "../server/discover/company.ts";
 import type { DescribeDeps } from "../server/discover/careers_follow.ts";
 import { READING_SCHEMA, type Fit, type Source as FitSource } from "../server/discover/describe.ts";
@@ -69,7 +69,7 @@ export type FixtureOptions = {
   held?: Record<string, Hold>;
   // The careers finder's verdict on each named company's careers page when it was not sure of it (careers_follow.ts):
   // a held page keeps `waiting` new jobs of its own out of the Inbox.
-  pages?: Record<string, { state: "unsure" | "held"; waiting?: number }>;
+  pages?: Record<string, { state: "unsure" | "held"; waiting?: number; doubt?: Doubt }>;
   trails?: Record<string, TrailStep[]>;
   // The doors discovery found on each named company's site (doors.ts); `done` marks a register-interest task done, and
   // `skipped` skips it (skipped.ts).
@@ -321,9 +321,11 @@ export function fixtureWorkspace({
       setCompanySource(store, company, { startUrl: url, method, trail: trails[company] ?? [], doors: doors[company] ?? [] });
       for (const d of doors[company] ?? []) if (d.done) markDoorDone(store, company, d.url, true);
     }
-    for (const [company, { state, waiting = 0 }] of Object.entries(pages)) {
+    for (const [company, { state, waiting = 0, doubt }] of Object.entries(pages)) {
       const url = (followed as { name?: string; careers_url: string }[]).find((c) => c.name === company)!.careers_url;
-      setCareersPage(store, company, { url, state, origin: "ai", by: "ai", tie: state === "unsure" ? "same site" : null, confirm: null, why: [] });
+      setCareersPage(store, company, {
+        url, state, origin: "ai", by: "ai", tie: state === "unsure" ? "same site" : null, confirm: null, why: [], doubt: doubt ?? (state === "held" ? { kind: "untied", site: null } : null),
+      });
       for (let n = 1; n <= waiting; n++) upsertJob(store, { source: sourceName(company), url: `${url.replace(/\/$/, "")}/job/${1000 + n}`, title: `Analyst ${n}`, company });
     }
     addInbox(store, inbox, lang, costUsd);
