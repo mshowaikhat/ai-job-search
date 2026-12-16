@@ -2,12 +2,13 @@
 // the AI calls it made, each recorded as a run with its purpose, tokens and cost. Today's discovery still reads the
 // chosen page for the way to read its jobs, its doors and its LinkedIn page; with no AI chosen, or a failed call, it
 // also chooses the page, which is then unsure at best unless the script first confirmed one.
+import type { Company } from "../companies.ts";
 import type { CareersPage, Store } from "../db/index.ts";
-import { finishScoreRun, startScoreRun } from "../db/index.ts";
+import { finishScoreRun, getCareersPage, setCareersPage, startScoreRun } from "../db/index.ts";
 import { batchRunnerFor, isInstalled, scoringProblem, type Runtime, type ScoringChoice } from "../scoring/runtimes.ts";
 import { Stop, type BatchRunner } from "../scoring/score.ts";
 import { CAREERS_SCHEMA, findCareersPage, judgePage, session, type Ask, type Finding, type Found, type Session } from "./careers.ts";
-import type { Web } from "./careers_check.ts";
+import { linkedinOnlyOf, type Web } from "./careers_check.ts";
 import type { AskWith, SourceWeb } from "./describe.ts";
 import { EDITION } from "./country.ts";
 import { interestPage, viaDoors, type DiscoverStart, type Discovery } from "./discover.ts";
@@ -56,22 +57,35 @@ export function recordedAsk(store: Store, choice: ScoringChoice, deps: CareersDe
 
 // The page a company followed by name is followed at, with the finder's verdict on it and today's discovery from it.
 // `none`: no page; `refused` when a web search was turned away, which is not "nothing found".
+// A company whose own site sends job seekers to LinkedIn, or has no careers link and links its LinkedIn page, ends with no
+// page when the finder found none of its own: none, or one held as possibly another organisation's. Its `discovery`
+// then carries that LinkedIn page, which the follow offers (careers_check.ts linkedinOnlyOf).
 export type Picked = { kind: "page"; url: string; found: Found; discovery: Discovery } | { kind: "none"; discovery: Discovery; refused: boolean };
 
 export async function pickPage(
   name: string,
   { careers, discover, ask }: { careers: CareersDeps; discover: (start: DiscoverStart) => Promise<Discovery>; ask: Ask | null },
 ): Promise<Picked> {
-  const finding: Finding = await findCareersPage(name, { web: careers.web(), country: COUNTRY, ask });
+  const s = session(name, COUNTRY, careers.web());
+  const finding: Finding = await findCareersPage(name, { web: s.ctx.web, country: COUNTRY, ask }, s);
+  const onLinkedIn = (f: Found | null, d: Discovery): Picked | null => {
+    if (f && f.outcome !== "held" && f.outcome !== "none") return null;
+    const linkedin = linkedinOnlyOf(s.ctx.ev, name, COUNTRY);
+    return linkedin ? { kind: "none", discovery: { method: { kind: "none" }, trail: d.trail, linkedin }, refused: false } : null;
+  };
+  const none: Discovery = { method: { kind: "none" }, trail: [] };
   if (finding.kind === "found") {
     const f = finding.found;
-    if (!f.url) return { kind: "none", discovery: { method: { kind: "none" }, trail: [] }, refused: f.outcome === "search_refused" };
+    const alone = onLinkedIn(f, none);
+    if (alone) return alone;
+    if (!f.url) return { kind: "none", discovery: none, refused: f.outcome === "search_refused" };
     return { kind: "page", url: f.url, found: f, discovery: await discover({ url: f.url }) };
   }
   const d = await discover({ name });
   const url = d.method.kind === "none" ? (viaDoors(d) ? interestPage(d) : null) : d.method.url;
-  if (!url) return { kind: "none", discovery: d, refused: finding.session.ctx.ev.refused };
-  return { kind: "page", url, found: await judgePage(finding.session, url, { cap: true, from: "discovery" }), discovery: d };
+  if (!url) return onLinkedIn(null, d) ?? { kind: "none", discovery: d, refused: s.ctx.ev.refused };
+  const found = await judgePage(s, url, { cap: true, from: "discovery" });
+  return onLinkedIn(found, d) ?? { kind: "page", url, found, discovery: d };
 }
 
 // The script's check on the link a company is followed at, with no AI: the user's own link (never held, never
@@ -80,9 +94,47 @@ export function judgeLink(name: string, url: string, careers: CareersDeps, { cap
   return judgePage(from, url, { cap, from: "the company's link" });
 }
 
-// What is stored of a verdict on the page at `url`, the company's careers link. The user's word is never held: its
-// jobs are theirs to see.
+// What is stored of a verdict on the page at `url`, the company's careers link. A page the app picked is held when nothing
+// ties it to the company or the check doubts it for another reason (a sign-in page, a job board, a programme's site,
+// another owner's job site). The user's word is never held: its jobs are theirs to see.
 export function pageOf(url: string, found: Found, origin: CareersPage["origin"]): Omit<CareersPage, "judgedAt"> {
-  const state = found.outcome === "confirmed" ? "confirmed" : found.outcome === "held" && origin === "ai" ? "held" : "unsure";
-  return { url, state, origin, by: origin === "owner" ? "owner" : found.by, tie: found.tie, confirm: found.confirm, why: found.why };
+  const doubted = found.outcome === "held" || found.doubt !== null;
+  const state = doubted ? (origin === "ai" ? "held" : "unsure") : found.outcome === "confirmed" ? "confirmed" : "unsure";
+  return { url, state, origin, by: origin === "owner" ? "owner" : found.by, tie: found.tie, confirm: found.confirm, why: found.why, doubt: found.doubt };
 }
+
+// A followed company's careers link that has no verdict: stored before the finder existed, or changed in the follow list
+// by hand. A check judges up to PASS_PER_CHECK of them in list order, with the script's check alone, the same check a
+// follow by name runs on the finder's pick: it needs no AI, only the web search for the company's name and the pages it
+// opens. The verdict is stored as the app's, but a doubted page is kept unsure, never held: an update never holds back
+// jobs it already showed (health.ts PageMark). Its row says what the check doubts. The page is not judged again until
+// its link changes. A check that fails, or whose web search was turned away (the tie to the
+// company's site cannot be known then), stores nothing: the page is judged at a later check.
+export const PASS_PER_CHECK = 3;
+
+export type Pass = { judged: { name: string; state: CareersPage["state"] }[]; left: number; fetches: number; searches: number; ms: number };
+
+export async function judgeStoredPages(store: Store, followed: readonly Company[], careers: CareersDeps, limit = PASS_PER_CHECK): Promise<Pass> {
+  const pending = followed.filter((c): c is Company & { careersUrl: string } => c.careersUrl !== null && getCareersPage(store, c.name)?.url !== c.careersUrl);
+  const pass: Pass = { judged: [], left: pending.length, fetches: 0, searches: 0, ms: 0 };
+  for (const c of pending.slice(0, limit)) {
+    const s = session(c.name, COUNTRY, careers.web());
+    const found = await judgePage(s, c.careersUrl, { cap: false, from: "the company's link" }).catch((err: unknown) => {
+      console.error(`careers page of ${c.name}: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    });
+    pass.fetches += s.budget.fetches;
+    pass.searches += s.searches;
+    pass.ms += Date.now() - s.started;
+    if (!found || s.ctx.ev.refused) continue;
+    const judged = pageOf(c.careersUrl, found, "ai");
+    const page = judged.state === "held" ? { ...judged, state: "unsure" as const } : judged;
+    setCareersPage(store, c.name, page);
+    pass.judged.push({ name: c.name, state: page.state });
+    pass.left--;
+  }
+  return pass;
+}
+
+export const describePass = (p: Pass): string =>
+  `${p.judged.length} judged (${p.judged.map((j) => `${j.name}: ${j.state}`).join(", ") || "none"}), ${p.left} left, ${p.fetches} fetches, ${p.searches} searches, ${Math.round(p.ms / 1000)} s`;

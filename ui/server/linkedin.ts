@@ -287,7 +287,38 @@ export type SearchOptions = {
   seen?: Set<string>;
   gate?: Gate;
   streak?: Streak;
+  // What the check's cards say of followed companies' LinkedIn pages (PageEvidence); shared across its searches.
+  pages?: PageEvidence;
 };
+
+// What a check's LinkedIn cards say of each followed company's own page, by the company's name: the page each card under
+// its name links (null for a card with no link), from searches by name or by role; and how many cards a search by its
+// stored page's id found name it. A stored page that is another company's (a parent's) is replaced from it
+// (betterLinkedInPage).
+export type PageEvidence = Map<string, { named: (string | null)[]; byId: number }>;
+
+function noteCards(pages: PageEvidence, postings: readonly JobInput[], search: LinkedInSearch, followed: readonly Company[]): void {
+  const whose = companyMatcher(search.companyId && search.company ? [search.company] : followed);
+  for (const p of postings) {
+    const c = whose(p.company);
+    if (!c) continue;
+    const e = pages.get(c.name) ?? { named: [], byId: 0 };
+    pages.set(c.name, e);
+    if (search.companyId) e.byId++;
+    else e.named.push(p.companyUrl ? linkedinCompanySlug(p.companyUrl) : null);
+  }
+}
+
+// The page to store instead of a followed company's LinkedIn page: every card under its name in the check links one
+// other page, two cards at least, and no card its stored page's id search found names it. Null otherwise: a page right
+// for the company finds cards that name it, and one check's cards that split between pages say nothing.
+export function betterLinkedInPage(company: Company, pages: PageEvidence): string | null {
+  const stored = company.linkedinUrl ? linkedinCompanySlug(company.linkedinUrl) : null;
+  const e = pages.get(company.name);
+  if (!stored || !e || e.byId > 0 || e.named.length < 2) return null;
+  const [only, ...rest] = new Set(e.named);
+  return only && rest.length === 0 && only !== stored ? linkedinPage(only) : null;
+}
 
 // How many of a check's LinkedIn searches in a row have failed, in the order they ended: shared by all of them, role and
 // company searches alike (run.ts refreshSources). A search that ends without an error sets it back to 0.
@@ -298,7 +329,7 @@ const STOPPED = linkedinNotSentError(FAILED_IN_A_ROW);
 // pages found. Once FAILED_IN_A_ROW searches in a row have failed, a search is not sent and says why.
 export async function runLinkedInSearch(
   cli: string, root: string, timeoutS: number, age: Age, search: LinkedInSearch, followed: readonly Company[],
-  { firstPage = 1, maxPages = MAX_PAGES, seen = new Set(), gate, pace, streak = { failed: 0 } }: SearchOptions = {},
+  { firstPage = 1, maxPages = MAX_PAGES, seen = new Set(), gate, pace, streak = { failed: 0 }, pages }: SearchOptions = {},
 ): Promise<SearchCount> {
   const count: SearchCount = { search, pages: 0, fetched: 0, kept: [], keptPerPage: [], namedPages: [], error: null };
   if (streak.failed >= FAILED_IN_A_ROW) return { ...count, error: STOPPED };
@@ -323,6 +354,7 @@ export async function runLinkedInSearch(
     count.kept.push(...keep);
     count.keptPerPage.push(keep.length);
     if (names) for (const p of result.postings) if (names(p.company)) count.namedPages.push(p.companyUrl ? linkedinCompanySlug(p.companyUrl) : null);
+    if (pages) noteCards(pages, result.postings, search, followed);
     if (result.postings.length < PAGE_SIZE) break;
     // The company's own cards come first in LinkedIn's results (measured, see
     // above), so a page without one ends a search by its name.
@@ -348,6 +380,7 @@ export type LinkedInPlan = {
   streak?: Streak;
   // The searches this check does not send (run.ts ranSince).
   leaveOut?: LeaveOut;
+  pages?: PageEvidence;
 };
 
 // Whether a check leaves a search out.
@@ -355,7 +388,7 @@ export type LeaveOut = (search: LinkedInSearch) => boolean;
 
 // One source for every search, run one after another to keep the volume low.
 // It errors only when every search failed; a failed search is a warning.
-export function linkedinSource(cli: string, root: string, timeoutS: number, { settings, roles, followed, gate, pace, streak, leaveOut }: LinkedInPlan): Source {
+export function linkedinSource(cli: string, root: string, timeoutS: number, { settings, roles, followed, gate, pace, streak, leaveOut, pages }: LinkedInPlan): Source {
   const all = linkedinSearches(settings, roles);
   const searches = leaveOut ? all.filter((s) => !leaveOut(s)) : all;
   return {
@@ -370,7 +403,7 @@ export function linkedinSource(cli: string, root: string, timeoutS: number, { se
       const inARow = streak ?? { failed: 0 };
       let failed = 0;
       for (const search of searches) {
-        const count = await runLinkedInSearch(cli, root, timeoutS, ageOf(window, search), search, followed, { seen, gate, pace, streak: inARow });
+        const count = await runLinkedInSearch(cli, root, timeoutS, ageOf(window, search), search, followed, { seen, gate, pace, streak: inARow, pages });
         onSearch();
         postings.push(...count.kept);
         if (count.error === null) {
@@ -435,9 +468,9 @@ async function companyIdFor(
 // it through `learnPage`.
 export async function readCompanyOnLinkedIn(
   cli: string, root: string, timeoutS: number,
-  { settings, company, followed, store, pace, streak = { failed: 0 }, leaveOut, learnPage }: {
+  { settings, company, followed, store, pace, streak = { failed: 0 }, leaveOut, learnPage, evidence }: {
     settings: LinkedInSettings; company: Company; followed: readonly Company[]; store: Store; pace?: Pace; streak?: Streak; leaveOut?: LeaveOut;
-    learnPage?: (url: string) => void;
+    learnPage?: (url: string) => void; evidence?: PageEvidence;
   },
   window: Window,
 ): Promise<SourceResult> {
@@ -451,7 +484,7 @@ export async function readCompanyOnLinkedIn(
   const searches = companySearches(settings, company, id).filter((s) => !leaveOut?.(s));
   let failed = 0;
   for (const search of searches) {
-    const count = await runLinkedInSearch(cli, root, timeoutS, ageOf(window, search), search, followed, { seen, pace, streak });
+    const count = await runLinkedInSearch(cli, root, timeoutS, ageOf(window, search), search, followed, { seen, pace, streak, pages: evidence });
     // Places that overlap return the same card: a posting is kept once.
     for (const p of count.kept) if (!postings.some((q) => q.url === p.url)) postings.push(p);
     for (const slug of count.namedPages) pages.add(slug);

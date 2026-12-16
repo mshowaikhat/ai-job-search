@@ -6,9 +6,10 @@ import { companies as ar } from "../src/messages/ar/companies.ts";
 import { companies as en } from "../src/messages/en/companies.ts";
 import { tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../src/lib/api.ts";
 import {
-  AGENT_CAN_READ, asQuery, aToZ, byLetter, detailOf, doorView, endOf, failureOf, followKey, type FollowChoices, interestChange, letterOf, lineOf, type Line, needsAttention, pendingFollows, PROBLEMS,
+  AGENT_CAN_READ, asQuery, aToZ, byLetter, detailOf, doorView, doubtSaid, endOf, failureOf, followKey, type FollowChoices, interestChange, letterOf, lineOf, type Line, needsAttention, pendingFollows, PROBLEMS,
   readNotes, relinkKey, rowState, searchState, sourceLine, suggestionGroups, suggestionQuery, suggestionState, summary,
 } from "../src/companies/model.ts";
+import type { Doubt } from "../server/discover/careers_check.ts";
 
 const AT = "2026-12-02T08:00:00.000Z";
 const company = (name: string, health: Followed["health"] = { state: "working", openJobs: 3, onBoard: 9, board: 9, inPlaces: null, setAside: 6, checkedAt: AT }): Followed => ({
@@ -138,7 +139,7 @@ describe("what a row says of its last read", () => {
   });
 
   test("a held page's row counts no job as for the person", () => {
-    const held: Followed = { ...read(), page: { state: "held", host: "jobs.example.test", waiting: 3 } };
+    const held: Followed = { ...read(), page: { state: "held", host: "jobs.example.test", waiting: 3, doubt: null } };
     expect(readNotes(held)).toEqual([]);
     expect(readNotes({ ...held, read: { ...held.read!, via: "reader" } })).toEqual([]);
   });
@@ -307,19 +308,35 @@ describe("a row in two lines", () => {
   });
 
   test("a held page: not sure it is the company's, with nothing at the end; a problem still wins line two", () => {
-    const held: Followed = { ...company("A"), page: { state: "held", host: "jobs.example.test", waiting: 3 } };
-    expect(row(held)).toEqual({ line: { kind: "held", host: "jobs.example.test" }, end: { kind: "none" } });
+    const held: Followed = { ...company("A"), page: { state: "held", host: "jobs.example.test", waiting: 3, doubt: { kind: "untied", site: "example.sa" } } };
+    expect(row(held)).toEqual({ line: { kind: "held", host: "jobs.example.test", doubt: { kind: "untied", site: "example.sa" } }, end: { kind: "none" } });
     expect(row({ ...held, health: blocked("captcha").health }).line).toMatchObject({ kind: "problem" });
   });
 
   test("a page from another site the app was not sure of says where it is from", () => {
-    expect(row({ ...company("A"), page: { state: "unsure", host: "careers.example.test", waiting: 0 } }).line).toEqual({ kind: "from", host: "careers.example.test" });
+    expect(row({ ...company("A"), page: { state: "unsure", host: "careers.example.test", waiting: 0, doubt: null } }).line).toEqual({ kind: "from", host: "careers.example.test", doubt: null });
+  });
+
+  test("a page the person already read that the check doubts says what it doubts, with its jobs still counted", () => {
+    const doubted: Followed = { ...company("A"), inbox: 4, page: { state: "unsure", host: "jobs.example.test", waiting: 0, doubt: { kind: "board" } } };
+    expect(row(doubted)).toEqual({ line: { kind: "from", host: "jobs.example.test", doubt: { kind: "board" } }, end: { kind: "jobs", n: 4 } });
+  });
+
+  test("a held page says which site it doubts and why: the company's own site, the job site's owner, or the kind of page it is", () => {
+    expect(doubtSaid({ kind: "untied", site: "example.sa" })).toEqual({ key: "companies.page.doubt.untied", why: "companies.page.why.untied", vars: { site: "example.sa" } });
+    expect(doubtSaid({ kind: "untied", site: null }).key).toBe("companies.page.doubt.noSite");
+    expect(doubtSaid({ kind: "linkedin", site: "example.sa" })).toMatchObject({ key: "companies.page.doubt.linkedin", vars: { site: "example.sa" } });
+    expect(doubtSaid({ kind: "owner", owner: "Other Holding", lang: "en" })).toMatchObject({ key: "companies.page.doubt.owner", vars: { owner: "Other Holding" } });
+    expect(doubtSaid({ kind: "owner", owner: null, lang: "tr" }).key).toBe("companies.page.doubt.language");
+    expect(["signin", "board", "programme"].map((kind) => doubtSaid({ kind } as Doubt).key)).toEqual(["companies.page.doubt.signin", "companies.page.doubt.board", "companies.page.doubt.programme"]);
+    // A verdict from before doubts were kept says what it always said.
+    expect(doubtSaid(null)).toEqual({ key: "companies.page.held", why: null, vars: {} });
   });
 
   test("only a problem, a held page or a failed new link asks for the person", () => {
     const kinds: Line[] = [
-      { kind: "problem", problem: "robots", fix: "allow", lastReachedAt: null }, { kind: "held", host: "x" }, { kind: "relinkFailed" },
-      { kind: "from", host: "x" }, { kind: "new", held: null }, { kind: "interest" }, { kind: "ok", checkedAt: AT, held: null }, { kind: "looking", what: "look" },
+      { kind: "problem", problem: "robots", fix: "allow", lastReachedAt: null }, { kind: "held", host: "x", doubt: null }, { kind: "relinkFailed" },
+      { kind: "from", host: "x", doubt: null }, { kind: "new", held: null }, { kind: "interest" }, { kind: "ok", checkedAt: AT, held: null }, { kind: "looking", what: "look" },
     ];
     expect(kinds.map(needsAttention)).toEqual([true, true, true, false, false, false, false, false]);
     expect(needsAttention({ kind: "problem", problem: "busy", fix: "retry", lastReachedAt: null })).toBe(false);
@@ -332,7 +349,7 @@ describe("the line beside the count", () => {
 
   test("names those that need the person first, as the filter, then companies never read, then says all is well", () => {
     expect(summary([])).toBeNull();
-    expect(summary([ok, problem, { kind: "new", held: null }, { kind: "held", host: "x" }])).toEqual({ key: "companies.summary.problems", n: 2, attention: true });
+    expect(summary([ok, problem, { kind: "new", held: null }, { kind: "held", host: "x", doubt: null }])).toEqual({ key: "companies.summary.problems", n: 2, attention: true });
     expect(summary([ok, { kind: "new", held: null }])).toEqual({ key: "companies.summary.new", n: 1 });
     expect(summary([ok, ok])).toEqual({ key: "companies.summary.ok" });
   });

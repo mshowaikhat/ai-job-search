@@ -6,12 +6,14 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { fillLinkedInUrl, loadCompanies, type Company } from "../server/companies.ts";
+import { fillLinkedInUrl, loadCompanies, replaceLinkedInUrl, type Company } from "../server/companies.ts";
 import { inboxJobs, linkedinCompanyId, linkedinCounts, markSearched, open, setLinkedInCompanyId, type Store } from "../server/db/index.ts";
-import { companySearches, linkedinQueue, readCompanyOnLinkedIn, searchKey, type LinkedInSearch } from "../server/linkedin.ts";
+import {
+  betterLinkedInPage, companySearches, linkedinQueue, readCompanyOnLinkedIn, runLinkedInSearch, searchKey, type LinkedInSearch, type PageEvidence,
+} from "../server/linkedin.ts";
 import { parsePreferences, type LinkedInSettings, type Preferences } from "../server/prefs.ts";
 import { refreshSource, type Source, type Window } from "../server/refresh.ts";
-import { planRefresh } from "../server/run.ts";
+import { learnLinkedInPages, planRefresh } from "../server/run.ts";
 import type { Workspace } from "../server/workspace.ts";
 import { fixtureWorkspace } from "../scripts/fixture_workspace.ts";
 import type { Card } from "../scripts/linkedin_corpus.ts";
@@ -240,6 +242,43 @@ test("cards with the company's name that link two pages teach no page", async ()
   expect(learned).toEqual([]);
   await read(fakeLinkedIn(), s, sadeem, { days: 14 }, { learnPage: (url) => learned.push(url) });
   expect(learned).toEqual(["https://www.linkedin.com/company/sadeem-labs"]);
+});
+
+// ---- a stored page that is another company's (item 4) ----
+
+test("a stored page that is another company's is replaced by the one every card under the company's name links", async () => {
+  const group = (id: string) => card(id, "Nahla Group", "nahla-group", "Riyadh, Saudi Arabia");
+  const fake = fakeLinkedIn({ "nahla-group": "7100" }, [...CARDS, group("601"), group("602")]);
+  const s = store();
+  const wrong: Company = { ...NAHLA, linkedinUrl: "https://www.linkedin.com/company/nahla-group" };
+  const evidence: PageEvidence = new Map();
+  const pace = linkedinQueue(s, { gap: 0, log: () => {} });
+  // Its id search finds the group's cards only: none names the company, and none names another page.
+  await readCompanyOnLinkedIn(fake.cli, fake.root, 30, { settings: ON, company: wrong, followed: [wrong], store: s, pace, evidence }, { days: 14 });
+  expect(betterLinkedInPage(wrong, evidence)).toBeNull();
+  // A role search's cards under the company's name all link its own page.
+  const role: LinkedInSearch = { location: "Riyadh, Saudi Arabia", keywords: "Analyst", company: null };
+  await runLinkedInSearch(fake.cli, fake.root, 30, { days: 14 }, role, [wrong], { pace, pages: evidence });
+  expect(betterLinkedInPage(wrong, evidence)).toBe(NAHLA_PAGE);
+  // A page right for the company finds cards that name it; cards that split, or one card, say nothing.
+  expect(betterLinkedInPage(wrong, new Map([["Nahla Foods", { named: ["nahla-foods-sa", "nahla-foods-sa"], byId: 2 }]]))).toBeNull();
+  expect(betterLinkedInPage(wrong, new Map([["Nahla Foods", { named: ["nahla-foods-sa", null], byId: 0 }]]))).toBeNull();
+  expect(betterLinkedInPage(wrong, new Map([["Nahla Foods", { named: ["nahla-foods-sa"], byId: 0 }]]))).toBeNull();
+});
+
+test("after a check, the replaced page is kept in the company's entry", () => {
+  const { ws, cleanup } = fixtureWorkspace({ followed: [{ name: "Nahla Foods", careers_url: "https://nahla.example/careers", linkedin_url: "https://www.linkedin.com/company/nahla-group" }] });
+  cleanups.push(cleanup);
+  const evidence: PageEvidence = new Map([["Nahla Foods", { named: ["nahla-foods-sa", "nahla-foods-sa"], byId: 0 }]]);
+  expect(learnLinkedInPages(ws, evidence)).toHaveLength(1);
+  expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toEqual([
+    { name: "Nahla Foods", careers_url: "https://nahla.example/careers", linkedin_url: NAHLA_PAGE, linkedin_before: ["https://www.linkedin.com/company/nahla-group"] },
+  ]);
+  expect(loadCompanies(ws.companies, "followed")).toMatchObject({ ok: true, companies: [{ linkedinUrl: NAHLA_PAGE }] });
+  // Twice is the same: the page is already the one the cards link.
+  expect(learnLinkedInPages(ws, evidence)).toEqual([]);
+  expect(replaceLinkedInUrl(ws.companies, "Nahla Foods", NAHLA_PAGE)).toMatchObject({ ok: true });
+  expect(JSON.parse(readFileSync(ws.companies, "utf8"))[0].linkedin_before).toEqual(["https://www.linkedin.com/company/nahla-group"]);
 });
 
 test("a page is only filled in: a page already stored, whoever wrote it, stays", () => {

@@ -3,8 +3,10 @@
 // address; its own "sure" decides nothing, and page text can never raise an answer to sure. Each rule names the failure
 // it prevents, from the 75 companies the finder was measured on.
 import { isJobUrl } from "../fetch/detect.ts";
+import { linkedinCompanySlug, linkedinPage } from "../companies.ts";
 import { aggregatorOf } from "./aggregators.ts";
 import { isAtsHost, matchUrl } from "./ats.ts";
+import { slugCarriesName } from "./linkedin_page.ts";
 import { COUNTRIES, type Digest, hostLabels, hostOf, namesCompany, nameTokens, norm, onePosting, type ReaderAnswer, regDomain } from "./careers_digest.ts";
 
 // ---------- the tools the finder works through ----------
@@ -202,6 +204,19 @@ async function samplesOk(ctx: Ctx, samples: string[], budget: Budget, from: stri
 
 // ---------- the check ----------
 
+// Why the app doubts a page, as the Companies row says it to the person. `untied`: nothing ties it to the company's own
+// site (`site`, null when none was found), so it may be another organisation's; `linkedin`: the same, and the company's
+// own site sends job seekers to LinkedIn. The rest are pages the check can tell are not the company's job list: the job
+// site's own title names another owner (`owner`, or null with the site set up in another language, `lang`), a candidate
+// sign-in page, a general job board, or one training programme's site. Any doubt holds a page the app picked.
+export type Doubt =
+  | { kind: "untied"; site: string | null }
+  | { kind: "linkedin"; site: string }
+  | { kind: "owner"; owner: string | null; lang: string | null }
+  | { kind: "signin" }
+  | { kind: "board" }
+  | { kind: "programme" };
+
 export type Verdict = {
   url: string | null;
   sure: boolean;
@@ -209,6 +224,7 @@ export type Verdict = {
   tie: string | null;
   confirm: string | null;
   why: string[];
+  doubt: Doubt | null;
 };
 
 // Whether an address is in the evidence: a page opened, a link on one, a search result, or the same reader board under
@@ -225,8 +241,8 @@ export function inEvidence(url: string, ev: Evidence): boolean {
 export async function check(ctx: Ctx, url: string | null, caller: Budget, depth = 0): Promise<Verdict> {
   const { ev, name, country } = ctx;
   const why: string[] = [];
-  if (!url) return { url: null, sure: false, tie: null, confirm: null, why: ["none is never sure"] };
-  if (!URL.canParse(url) || !inEvidence(url, ev)) return { url: null, sure: false, tie: null, confirm: null, why: ["answer not in evidence: dropped"] };
+  if (!url) return { url: null, sure: false, tie: null, confirm: null, why: ["none is never sure"], doubt: null };
+  if (!URL.canParse(url) || !inEvidence(url, ev)) return { url: null, sure: false, tie: null, confirm: null, why: ["answer not in evidence: dropped"], doubt: null };
   let signin = false;
   if (SIGNIN.test(new URL(url).pathname)) {
     const list = url.replace(SIGNIN, "");
@@ -327,10 +343,13 @@ export async function check(ctx: Ctx, url: string | null, caller: Budget, depth 
       why.push(homes.length ? "page not tied to the company's site" : "no company site known and no tie");
     }
     const anchorTexts = ev.digests.flatMap((x) => (x.links ?? []).filter(([, h]) => boards.some((b) => norm(h) === norm(b))).map(([t]) => t));
-    if (PROGRAMME.test([d.title, ...(d.headings ?? []).slice(0, 1)].join(" ")) || anchorTexts.some((t) => PROGRAMME.test(t)) || PROGRAMME.test(answer)) {
+    const programme = PROGRAMME.test([d.title, ...(d.headings ?? []).slice(0, 1)].join(" ")) || anchorTexts.some((t) => PROGRAMME.test(t)) || PROGRAMME.test(answer);
+    if (programme) {
       sure = false;
       why.push("titled or linked as a programme, not the job list");
     }
+    const doubt = doubtOf({ d, answer, name, tie, homes, ev, signin, programme });
+    if (doubt) why.push(`doubt: ${JSON.stringify(doubt)}`);
 
     // ---- a confirmed list (rule 5) ----
     let confirm: string | null = null;
@@ -382,10 +401,64 @@ export async function check(ctx: Ctx, url: string | null, caller: Budget, depth 
       sure = false;
       why.push("list not confirmed");
     }
-    return { url: answer, sure, tie, confirm, why };
+    return { url: answer, sure, tie, confirm, why, doubt };
   } finally {
     caller.fetches += budget.fetches;
   }
+}
+
+// ---------- doubts ----------
+
+// A candidate sign-in page by its title or first heading (a job system's own address is SIGNIN).
+const SIGNIN_TITLE = /\b(?:sign[ -]?in|log[ -]?in|candidate (?:home|login|portal|profile)|my (?:profile|applications))\b|تسجيل الدخول/i;
+// Words a job site's title uses for itself, never its owner's name.
+const SITE_WORDS = /\b(?:careers?|jobs?|job search|vacanc(?:y|ies)|openings?|opportunities|join (?:us|our team)|work(?:ing)? (?:with|at) us|candidate experience|recruiting|recruitment|talent|search|home|en|ar|at|with|kariyer|karriere|empleo|emplois?|carri[eè]res?|oracle|hcm|cloud)\b|[|:–—-]/gi;
+// An Oracle candidate-experience site: /hcmUI/CandidateExperience/<language>/sites/<site>.
+const ORACLE_PATH = /\/CandidateExperience\/([a-z]{2}(?:-[a-z]{2})?)\/sites\//i;
+
+// The company's own site sends job seekers to LinkedIn: a link to its LinkedIn page worded as careers or jobs, or to
+// the page's jobs.
+const careersToLinkedIn = (d: Digest) => (d.linkedin ?? []).some(([t, h]) => JOBISH.test(t) || /\/company\/[^/]+\/jobs/i.test(h));
+const JOBISH = /career|job|join|vacanc|opening|work with us|وظ|توظيف/i;
+
+// What the check doubts of a page, most specific first. An Oracle site's own title is compared with the company only when
+// the company's site does not link it: a group's site may carry its companies' lists.
+function doubtOf({ d, answer, name, tie, homes, ev, signin, programme }: {
+  d: Digest; answer: string; name: string; tie: string | null; homes: Evidence["homes"]; ev: Evidence; signin: boolean; programme: boolean;
+}): Doubt | null {
+  const head = [d.title, ...(d.headings ?? []).slice(0, 1)].join(" ");
+  if (signin || (SIGNIN_TITLE.test(head) && (d.postingLinks ?? 0) < 2)) return { kind: "signin" };
+  const host = new URL(d.final ?? answer).host.toLowerCase();
+  if (aggregatorOf(answer) || aggregatorOf(d.final ?? answer) || NOT_LISTS.test("." + host)) return { kind: "board" };
+  if (programme) return { kind: "programme" };
+  const linked = !!tie && /^(?:same site|company )/.test(tie);
+  if (!linked && /\.oraclecloud\.com$/.test(host)) {
+    const lang = ORACLE_PATH.exec(new URL(d.final ?? answer).pathname)?.[1]?.toLowerCase() ?? null;
+    const owner = [d.siteName, d.title].map((t) => (t ?? "").replace(SITE_WORDS, " ").replace(/\s+/g, " ").trim()).find((t) => t.length >= 3) ?? null;
+    if (owner && !namesCompany({ host: "", title: owner }, name)) return { kind: "owner", owner, lang };
+    if (!owner && lang && !/^(?:en|ar)\b/.test(lang)) return { kind: "owner", owner: null, lang };
+  }
+  if (tie) return null;
+  const site = homes[0]?.host.replace(/^www\./, "") ?? null;
+  const onSite = (x: Digest) => homes.some((h) => regDomain(h.host) === regDomain(x.final ? new URL(x.final).host : x.host));
+  if (site && ev.digests.some((x) => onSite(x) && careersToLinkedIn(x))) return { kind: "linkedin", site };
+  return { kind: "untied", site };
+}
+
+// The company's LinkedIn page, when its own site says its jobs are there (the finder then ends with no careers page, and
+// the company is offered to follow on LinkedIn): its careers link goes to LinkedIn, or none of its pages the finder
+// opened has a careers link and one links a LinkedIn page carrying the company's name. Null otherwise, and when no
+// page of the company's own site was read.
+export function linkedinOnlyOf(ev: Evidence, name: string, country: string): string | null {
+  const homes = namesakeFilter(homesOf(ev, name, country), ev, country);
+  const own = ev.digests.filter((d) => /^2/.test(d.status) && homes.some((h) => regDomain(h.host) === regDomain(hostOf(d.final ?? d.url))));
+  const page = (url: string) => linkedinPage(linkedinCompanySlug(url)!);
+  const careers = own.flatMap((d) => (d.linkedin ?? []).filter(([t, h]) => JOBISH.test(t) || /\/company\/[^/]+\/jobs/i.test(h)));
+  if (careers[0]) return page(careers[0][1]);
+  const jobLinks = own.some((d) => JOBISH.test(new URL(d.final ?? d.url).pathname) || (d.links ?? []).some(([t, h]) => JOBISH.test(t + " " + new URL(h).pathname)));
+  if (!own.length || jobLinks) return null;
+  const mine = own.flatMap((d) => d.linkedin ?? []).find(([, h]) => slugCarriesName(linkedinCompanySlug(h) ?? "", name));
+  return mine ? page(mine[1]) : null;
 }
 
 // ---------- the hub pass (rule 9, it 27) ----------

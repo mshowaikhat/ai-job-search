@@ -6,6 +6,7 @@ import {
 } from "./db/index.ts";
 import { blockOf, blockOfTrail, sourceName, type Block } from "./discover/company.ts";
 import { nameDoubt } from "./discover/discover.ts";
+import type { Doubt } from "./discover/careers_check.ts";
 import { formKey, isInterest, type Program } from "./discover/doors.ts";
 import { howOf, type Via, type ViaWhy } from "./fetch/read.ts";
 import { chooseSource, type CareersState, type SourceChoice } from "./source_choice.ts";
@@ -164,17 +165,19 @@ export type FollowedView = {
 // on it was confirmed; its jobs are shown. `held`: nothing ties it to the company, so it may be a namesake's; its new
 // jobs (`waiting`) stay out of the Inbox until the user confirms the page or changes it. A page the finder confirmed, or
 // the user's own link, has no mark. A company followed before the finder whose page discovery doubted by its name is
-// marked unsure: an update never holds back jobs it already showed.
-export type PageMark = { state: "unsure" | "held"; host: string; waiting: number };
+// marked unsure: an update never holds back jobs it already showed, so a page judged after it was followed is unsure
+// even when the check doubts it. `doubt` is what the check doubts of the page, which its row says in words; null when
+// nothing is doubted, and for a verdict from before doubts were kept.
+export type PageMark = { state: "unsure" | "held"; host: string; waiting: number; doubt: Doubt | null };
 
 export function pageMark(store: Store, name: string, careersUrl: string, source: CompanySource | null): PageMark | null {
   const host = new URL(careersUrl).host.replace(/^www\./, "");
   const page = getCareersPage(store, name);
   if (page && page.url === careersUrl) {
     if (page.origin === "owner" || page.state === "confirmed") return null;
-    return { state: page.state, host, waiting: page.state === "held" ? heldJobs(store, name) : 0 };
+    return page.state === "held" ? { state: "held", host, waiting: heldJobs(store, name), doubt: page.doubt } : { state: "unsure", host, waiting: 0, doubt: page.doubt };
   }
-  return source && nameDoubt(source.trail) ? { state: "unsure", host, waiting: 0 } : null;
+  return source && nameDoubt(source.trail) ? { state: "unsure", host, waiting: 0, doubt: null } : null;
 }
 
 // `url` is the form's page, or `mailto:<address>` for a mailbox. `state`: still to do, marked done, or skipped (the

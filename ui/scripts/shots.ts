@@ -448,14 +448,15 @@ const COMPANIES: Record<string, Def> = {
   "companies-following": co({ kind: "companiesFollowing", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=working]") }),
   "companies-follow-failed": co({ kind: "companiesNotFound", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=failed]") }),
   "companies-search-refused": co({ kind: "companiesSearchRefused", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=failed]") }),
-  // A careers page the finder was not sure of: the quiet mark on one tied to the company, and a held one with its jobs
-  // waiting.
+  // A careers page the finder was not sure of: the quiet mark on one tied to the company, a held one with its jobs
+  // waiting, and one judged after it was followed that the check doubts, its jobs still in the Inbox.
   "companies-pages": co({
     kind: "companiesPages",
-    ready: `${has("[data-page=unsure]")}&&${has("[data-page=held]")}&&${LINE_TWO}`,
+    ready: `${has("[data-page=unsure]")}&&${has("[data-page=held]")}&&${has("[data-page=unsure] [data-action=open]")}&&${LINE_TWO}`,
     steps: () => [run(`document.querySelector('[data-page=held]').scrollIntoView({block:'center'})`), pause(250)],
   }),
   "companies-pages-menu": co({ kind: "companiesPages", ready: has("[data-page=held]"), steps: () => coMenu(undefined, "Riyadh Digital Payments") }),
+  "companies-pages-doubt-menu": co({ kind: "companiesPages", ready: has("[data-page=unsure] [data-action=open]"), steps: () => coMenu() }),
   // A description typed to follow: the AI reading it, then the companies it found, to tick and follow; and the field's
   // word that a description needs an AI, before one is chosen.
   "companies-describing": co({ kind: "companiesDescribing", before: task({ kind: "follow", query: DESCRIPTION }), ready: has("[data-pending=working]") }),

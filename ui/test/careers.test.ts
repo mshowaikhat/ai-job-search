@@ -11,7 +11,7 @@ import {
 import { aiLoop, findCareersPage, judgePage, readStep, session, stateOf, STEPS, type Ask, type Found } from "../server/discover/careers.ts";
 import { check, PER_HOST, PROGRAMME, type Hub, type SearchOut, type Web } from "../server/discover/careers_check.ts";
 import { digestHtml, type ReaderAnswer } from "../server/discover/careers_digest.ts";
-import { pageOf, pickPage, type CareersDeps } from "../server/discover/careers_follow.ts";
+import { judgeStoredPages, pageOf, pickPage, type CareersDeps } from "../server/discover/careers_follow.ts";
 import { parseSearch } from "../server/discover/careers_web.ts";
 
 const COUNTRY = "Saudi Arabia";
@@ -239,6 +239,57 @@ describe("the check (rules 1 to 6)", () => {
   });
 });
 
+describe("what the check doubts of a page, said on the row (items 2, 5 and 6)", () => {
+  const judge = async (pages: Record<string, Page>, url: string, results = FOUND, totals: Record<string, number> = {}) =>
+    judgePage(session(NAME, COUNTRY, fakeWeb(pages, results, totals).web), url, { cap: false, from: "the company's link" });
+  const OTHER = "https://jobs.anatolia-ledger.com/";
+  const other = { [OTHER]: { html: page("Jobs at Anatolia Ledger"), reader: { vendor: "greenhouse", board: "anatolia", count: 3 } } };
+
+  test("a page nothing ties to the company names the company's own site it is not linked from, or that none was found", async () => {
+    expect(await judge({ ...SITE, ...other }, OTHER)).toMatchObject({ outcome: "held", doubt: { kind: "untied", site: "falconledger.sa" } });
+    expect(await judge(other, OTHER, {})).toMatchObject({ outcome: "held", doubt: { kind: "untied", site: null } });
+  });
+
+  test("an untied page of a company whose own site sends job seekers to LinkedIn says so", async () => {
+    const home = page("Falcon Ledger | Payments", `<h1>Falcon Ledger</h1><a href="https://www.linkedin.com/company/falconledger/jobs/">Careers</a>`);
+    expect(await judge({ [HOME]: { html: home }, ...other }, OTHER)).toMatchObject({ outcome: "held", doubt: { kind: "linkedin", site: "falconledger.sa" } });
+  });
+
+  test("a sign-in page, a general job board and one programme's site are the wrong page of the right company", async () => {
+    const login = "https://www.falconledger.sa/candidate";
+    const grads = "https://www.falconledger.sa/careers/graduates";
+    const bayt = "https://www.bayt.com/en/company/falcon-ledger-1234/jobs/";
+    const linked = {
+      ...SITE,
+      [CAREERS]: { html: page("Careers at Falcon Ledger", `<a href="${login}">Apply</a><a href="${grads}">Graduate programme</a><a href="${bayt}">Our jobs</a>`) },
+      [login]: { html: page("Candidate Login | Falcon Ledger") },
+      [grads]: { html: page("Graduate Programme | Falcon Ledger") },
+      [bayt]: { html: page("Falcon Ledger jobs | Bayt") },
+    };
+    expect((await judge(linked, login)).doubt).toEqual({ kind: "signin" });
+    expect((await judge(linked, bayt)).doubt).toEqual({ kind: "board" });
+    expect((await judge(linked, grads)).doubt).toEqual({ kind: "programme" });
+    expect((await judge({ ...withBoard({ count: 4 }) }, BOARD)).doubt).toBeNull();
+  });
+
+  test("an Oracle job site's own title names its owner, compared with the company when its site does not link it", async () => {
+    const oracle = (lang: string, site = "CX_2001") => `https://ekzy.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/${lang}/sites/${site}`;
+    const at = (title: string, lang = "en") => ({ [oracle(lang)]: { html: page(title) } });
+    expect((await judge({ ...SITE, ...at("Anatolia Sigorta Kariyer") }, oracle("en"))).doubt).toEqual({ kind: "owner", owner: "Anatolia Sigorta", lang: "en" });
+    expect((await judge({ ...SITE, ...at("Careers", "tr") }, oracle("tr"))).doubt).toEqual({ kind: "owner", owner: null, lang: "tr" });
+    expect((await judge({ ...SITE, ...at("Falcon Ledger Careers") }, oracle("en"))).doubt).toEqual({ kind: "untied", site: "falconledger.sa" });
+    const linked = { ...SITE, [CAREERS]: { html: page("Careers at Falcon Ledger", `<a href="${oracle("en")}">Open roles</a>`) }, ...at("Falcon Group Careers") };
+    expect((await judge(linked, oracle("en"))).doubt).toBeNull();
+  });
+
+  test("a page the app picked is held for any doubt; the person's own link never is", () => {
+    const f = (outcome: Found["outcome"], doubt: Found["doubt"]): Found => ({ outcome, url: BOARD, tie: "same site", confirm: null, why: [], doubt, by: "no_ai", calls: 0, costUsd: null, fetches: 1, searches: 1, ms: 1 });
+    expect(pageOf(BOARD, f("unsure", { kind: "programme" }), "ai")).toMatchObject({ state: "held", doubt: { kind: "programme" } });
+    expect(pageOf(BOARD, f("unsure", { kind: "signin" }), "owner")).toMatchObject({ state: "unsure", origin: "owner" });
+    expect(pageOf(BOARD, f("unsure", null), "ai")).toMatchObject({ state: "unsure", doubt: null });
+  });
+});
+
 describe("the AI's loop", () => {
   test("each turn is one step the script performs, and the AI's answer is checked by the script", async () => {
     const { web, searched, opened } = fakeWeb(withBoard({ count: 4 }), { ...FOUND, "Falcon Ledger careers": { kind: "results", urls: [{ url: CAREERS, title: "Careers" }] } });
@@ -288,8 +339,23 @@ describe("a follow by name (careers_follow.ts)", () => {
     expect(discovered).toBe(0);
   });
 
+  test("a company whose own site sends job seekers to LinkedIn, or has no careers link, ends LinkedIn only with that page (item 3)", async () => {
+    const OTHER = "https://jobs.anatolia-ledger.com/";
+    const other = { [OTHER]: { html: page("Jobs at Anatolia Ledger"), reader: { vendor: "greenhouse", board: "anatolia", count: 3 } } };
+    const results = { ...FOUND, "Falcon Ledger jobs": { kind: "results" as const, urls: [{ url: OTHER, title: "Falcon Ledger jobs" }] } };
+    const pick = (home: string, ...steps: unknown[]) =>
+      pickPage(NAME, { careers: deps(fakeWeb({ [HOME]: { html: home }, ...other }, results).web), ask: answers(...steps), discover: async () => ({ method: { kind: "none" }, trail: [] }) });
+    const toLinkedIn = page("Falcon Ledger", `<h1>Falcon Ledger</h1><a href="/about">About</a><a href="https://www.linkedin.com/company/falcon-ledger/jobs/">Careers</a>`);
+    expect(await pick(toLinkedIn, look(["Falcon Ledger jobs"]), answer(OTHER))).toMatchObject({ kind: "none", discovery: { linkedin: "https://www.linkedin.com/company/falcon-ledger" } });
+    const noCareers = page("Falcon Ledger", `<h1>Falcon Ledger</h1><a href="/about">About</a><a href="https://sa.linkedin.com/company/falconledger">Follow us</a>`);
+    expect(await pick(noCareers, answer(null))).toMatchObject({ kind: "none", discovery: { linkedin: "https://www.linkedin.com/company/falconledger" } });
+    // A site with a careers link of its own keeps the finder's verdict: the page elsewhere is held for the person.
+    const ownCareers = page("Falcon Ledger", `<h1>Falcon Ledger</h1><a href="/careers">Careers</a><a href="https://www.linkedin.com/company/falconledger">LinkedIn</a>`);
+    expect(await pick(ownCareers, look(["Falcon Ledger jobs"]), answer(OTHER))).toMatchObject({ kind: "page", url: OTHER, found: { outcome: "held" } });
+  });
+
   test("the user's own link is never held, and the finder's verdict never overwrites it", () => {
-    const held: Found = { outcome: "held", url: BOARD, tie: null, confirm: null, why: [], by: "ai", calls: 1, costUsd: 0, fetches: 1, searches: 1, ms: 1 };
+    const held: Found = { outcome: "held", url: BOARD, tie: null, confirm: null, why: [], doubt: { kind: "untied", site: null }, by: "ai", calls: 1, costUsd: 0, fetches: 1, searches: 1, ms: 1 };
     expect(pageOf(BOARD, held, "owner")).toMatchObject({ state: "unsure", origin: "owner", by: "owner" });
     expect(pageOf(BOARD, held, "ai")).toMatchObject({ state: "held", origin: "ai", by: "ai" });
     expect(stateOf({ url: BOARD, sure: false, tie: "same site" }, { refused: false })).toBe("unsure");
@@ -299,7 +365,7 @@ describe("a follow by name (careers_follow.ts)", () => {
 describe("a held page in the store", () => {
   const store = (): Store => open(":memory:");
   const job = (s: Store, n: number) => upsertJob(s, { source: `company:${NAME}`, url: `${BOARD}/jobs/${n}`, title: `Analyst ${n}`, company: NAME });
-  const held: Omit<CareersPage, "judgedAt"> = { url: BOARD, state: "held", origin: "ai", by: "ai", tie: null, confirm: null, why: [] };
+  const held: Omit<CareersPage, "judgedAt"> = { url: BOARD, state: "held", origin: "ai", by: "ai", tie: null, confirm: null, why: [], doubt: { kind: "untied", site: "falconledger.sa" } };
 
   test("its jobs wait out of the Inbox, counted, until the user confirms the page", () => {
     const s = store();
@@ -308,6 +374,7 @@ describe("a held page in the store", () => {
     setCareersPage(s, NAME, held);
     expect(inboxJobs(s)).toEqual([]);
     expect(heldJobs(s, NAME)).toBe(2);
+    expect(getCareersPage(s, NAME)?.doubt).toEqual({ kind: "untied", site: "falconledger.sa" });
     expect(confirmCareersPage(s, NAME, BOARD)).toBe(true);
     expect(getCareersPage(s, NAME)).toMatchObject({ state: "unsure", origin: "owner" });
     expect(inboxJobs(s).length).toBe(2);
@@ -341,6 +408,40 @@ describe("a held page in the store", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("one pass over stored pages with no verdict (item 1)", () => {
+  const OTHER = "https://jobs.anatolia-ledger.com/";
+  const pages = { ...withBoard({ count: 4 }), [OTHER]: { html: page("Jobs at Anatolia Ledger"), reader: { vendor: "greenhouse", board: "anatolia", count: 3 } } };
+  const company = (name: string, careersUrl: string) => ({ name, aliases: [], careersUrl, robotsOverride: null });
+  const deps = (web: Web): CareersDeps => ({ web: () => web, runner: () => async () => { throw new Error("no model in tests"); }, installed: () => true });
+
+  test("a check judges at most its cap, stores each verdict as the app's, and never judges a page twice until its link changes", async () => {
+    const s = open(":memory:");
+    const { web, searched } = fakeWeb(pages, FOUND);
+    const list = [company(NAME, OTHER), company("Falcon Ledger Pay", BOARD), { ...company("On LinkedIn", BOARD), careersUrl: null }];
+    setCareersPage(s, "Falcon Ledger Pay", { url: BOARD, state: "confirmed", origin: "ai", by: "script", tie: "same site", confirm: "x", why: [], doubt: null });
+    const first = await judgeStoredPages(s, list, deps(web), 1);
+    // A page the person already reads is never held by an update: the doubt is kept, and the page stays unsure.
+    expect(first.judged).toEqual([{ name: NAME, state: "unsure" }]);
+    expect(first.left).toBe(0);
+    expect(getCareersPage(s, NAME)).toMatchObject({ url: OTHER, state: "unsure", origin: "ai", by: "no_ai", doubt: { kind: "untied", site: "falconledger.sa" } });
+    // The finder's own pick with the same doubt, at follow time, is held.
+    expect(pageOf(OTHER, await judgePage(session(NAME, COUNTRY, web), OTHER, { cap: false, from: "the finder" }), "ai").state).toBe("held");
+    const before = searched.length;
+    expect((await judgeStoredPages(s, list, deps(web), 1)).judged).toEqual([]);
+    expect(searched.length).toBe(before);
+    const relinked = [company(NAME, BOARD)];
+    expect((await judgeStoredPages(s, relinked, deps(web), 1)).judged).toEqual([{ name: NAME, state: "confirmed" }]);
+  });
+
+  test("a page whose web search was turned away keeps no verdict, and is judged at a later check", async () => {
+    const s = open(":memory:");
+    const { web } = fakeWeb(pages, { [NAME]: { kind: "refused", why: "captcha" } });
+    const pass = await judgeStoredPages(s, [company(NAME, OTHER)], deps(web));
+    expect(pass).toMatchObject({ judged: [], left: 1 });
+    expect(getCareersPage(s, NAME)).toBeNull();
   });
 });
 
