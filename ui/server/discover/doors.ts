@@ -235,10 +235,26 @@ const DOOR_TERMS: readonly [Program, RegExp | ((words: string) => boolean)][] = 
 
 const linkWords = (text: string, url: URL) => normalize(`${text} ${safeDecode(url.pathname)}`.replace(/[-_/]+/g, " "));
 
+// The address a job system gives every company's way to register interest, whatever the link to it says ("Sign Up",
+// "Connect", "Create an account"): Workday's introduceYourself, Teamtailor's Connect, Pinpoint's register your interest,
+// SuccessFactors' talent community sign-up and Eightfold's careers/join (both also on the company's own domain).
+const JOIN_SHAPES: readonly [host: RegExp, path: RegExp][] = [
+  [/\.myworkdayjobs\.com$/i, /\/introduceyourself\/?$/i],
+  [/\.teamtailor\.com$/i, /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?connect\/?$/i],
+  [/\.pinpointhq\.com$/i, /\/register-your-interest(?:\/new)?\/?$/i],
+  [/./, /^\/talentcommunity\/subscribe\/?$/i],
+  [/./, /^\/careers\/join\/?$/i],
+];
+// A posting that is a job system's talent community, by its own address (/jobs/1234567-talent-community). An address
+// that names an application ("/job-application/?jb_id=1100092359") is one job's.
+const TALENT_POSTING = /talent (?:network|community|pool)|(?:general|open|spontaneous) application|future opportunit/;
+export const talentPosting = (url: URL): boolean => TALENT_POSTING.test(linkWords("", url));
+export const joinShape = (url: URL): boolean => JOIN_SHAPES.some(([host, path]) => host.test(url.hostname) && path.test(url.pathname));
+
 // The kind of door a link's words or address name, or null for an ordinary link.
 export function programOfLink(text: string, url: URL): Program | null {
   const words = linkWords(text, url);
-  return DOOR_TERMS.find(([, term]) => (typeof term === "function" ? term(words) : term.test(words)))?.[0] ?? null;
+  return DOOR_TERMS.find(([, term]) => (typeof term === "function" ? term(words) : term.test(words)))?.[0] ?? (joinShape(url) ? "jobs" : null);
 }
 
 // The address and inner markup of each link, and of each button that carries an address (data-href, data-url, or an
@@ -253,7 +269,9 @@ function linksOf(html: string): [href: string | undefined, inner: string][] {
 }
 
 // Links and buttons of a page that look like a door, on the company's own site or a known job system's. A link to a
-// single posting is never one, whatever its title says ("AI Lead Engineer | Early Career Program").
+// single posting is never one, whatever its title says ("AI Lead Engineer | Early Career Program"), unless its own
+// address invites a profile: a job system that has no other way lists its talent community as a posting
+// (/jobs/1234567-talent-community).
 export function doorLinks(html: string, pageUrl: string, allowed: (u: URL) => boolean): { url: string; program: Program; label: string }[] {
   const out = new Map<string, { url: string; program: Program; label: string }>();
   for (const [href, inner] of linksOf(html)) {
@@ -267,7 +285,7 @@ export function doorLinks(html: string, pageUrl: string, allowed: (u: URL) => bo
       continue;
     }
     u.hash = "";
-    if (!/^https?:$/.test(u.protocol) || !allowed(u) || /\.(?:pdf|jpe?g|png|gif|svg|webp|zip|docx?)$/i.test(u.pathname) || jobUrl(u.href, pageUrl)) continue;
+    if (!/^https?:$/.test(u.protocol) || !allowed(u) || /\.(?:pdf|jpe?g|png|gif|svg|webp|zip|docx?)$/i.test(u.pathname) || (jobUrl(u.href, pageUrl) && !talentPosting(u))) continue;
     const program = programOfLink(label, u);
     if (program && !out.has(u.href) && u.href !== new URL(pageUrl).href) out.set(u.href, { url: u.href, program, label });
   }
@@ -371,14 +389,15 @@ export async function findDoors({ pages, method, allowed, open, skip, budget = D
     const page = await open(link.url).catch(() => null);
     if (!page) continue;
     const url = page.finalUrl || link.url;
-    const linkInvites = invites(link.label) || invites(linkWords("", new URL(link.url)));
+    const linkInvites = invites(link.label) || invites(linkWords("", new URL(link.url))) || joinShape(new URL(link.url));
     // A link that invites a profile leads to a sign-up, whatever job links the page's frame carries.
     if (!linkInvites && isListPage(page.html, url)) {
       add({ program: link.program, how: "list", url, label: link.label });
       continue;
     }
-    // One job's posting behind a link that invites a profile is no door: its apply form is for that job.
-    if (postingPage(page.html, url)) continue;
+    // One job's posting behind a link that invites a profile is no door: its apply form is for that job. A posting whose
+    // own address invites one is the job system's talent community.
+    if (postingPage(page.html, url) && !talentPosting(new URL(link.url))) continue;
     const form = formOn(page.html);
     const { yes, open: maybe } = addressesOn(page.html);
     if ((form === "cv" && (linkInvites || new URL(url).hostname !== jobSite)) || (form === "profile" && linkInvites)) add({ program: link.program, how: "form", url, label: link.label });
@@ -390,9 +409,12 @@ export async function findDoors({ pages, method, allowed, open, skip, budget = D
     if (form && !counted && new URL(url).hostname !== jobSite) {
       leave({ how: "form", url, label: link.label, program: link.program, context: `${link.label} | ${new URL(link.url).pathname} | ${titleOf(page.html)} | ${formText(page.html)}` });
     }
-    // A sign-in with no form to leave a profile in is an account's login, whatever the link said ("Post your CV").
-    if (form || yes.length || PASSWORD.test(page.html)) continue;
-    if (invites(link.label)) add({ program: link.program, how: "form", url, label: link.label });
+    // A sign-in with no form to leave a profile in is an account's login, whatever the link said ("Post your CV"). At a
+    // job system's own address for it, a password field is the sign-up that makes the profile (SuccessFactors' talent
+    // community asks for one).
+    const shaped = joinShape(new URL(link.url));
+    if (form || yes.length || (PASSWORD.test(page.html) && !shaped)) continue;
+    if (invites(link.label) || shaped) add({ program: link.program, how: "form", url, label: link.label });
     else if (linkInvites) leave({ how: "form", url, label: link.label, program: link.program, context: `${link.label} | ${new URL(link.url).pathname} | ${titleOf(page.html)}` });
   }
   const found = [...doors.values()];

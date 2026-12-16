@@ -472,6 +472,54 @@ describe("the route behind the Done button", () => {
   });
 });
 
+// Seen in an audit of real careers sites: job systems give every company a way to register interest at a fixed address,
+// linked with words that say nothing about it ("Sign Up", "Connect", "Create an account"), and often drawn by script.
+describe("a job system's own way to register interest", () => {
+  const HOME = "https://careers.acme-example.sa/";
+  const shell = html(`<title>Acme Careers</title><div id="root"></div><script src="/app.js"></script>`);
+  const doorsFrom = async (links: string, pages: Record<string, string> = {}) =>
+    (await findDoors({ pages: [{ finalUrl: HOME, html: html(links) }], method: { kind: "none" }, allowed: () => true, budget: 10, open: async (u) => ({ finalUrl: u, html: pages[u] ? html(pages[u]) : shell }) })).doors
+      .filter((d) => d.how === "form").map((d) => d.url);
+
+  test("Workday's introduceYourself, Teamtailor's Connect, Pinpoint's register your interest, SuccessFactors' talent community and Eightfold's careers/join are forms", async () => {
+    const links = [
+      `<a href="https://acme.wd3.myworkdayjobs.com/en-US/Acme_External/introduceYourself">Sign Up</a>`,
+      `<a href="https://acme.teamtailor.com/connect">Connect</a>`,
+      `<a href="https://acme.pinpointhq.com/register-your-interest/new">Register Your Interest</a>`,
+      `<a href="/talentcommunity/subscribe/?locale=en_US" title="Create an account">Create an account</a>`,
+      `<a href="/careers/join?domain=acme-example.sa">Join</a>`,
+    ];
+    // SuccessFactors' sign-up makes an account: its page asks for a password.
+    const signUp = { [`${HOME}talentcommunity/subscribe/?locale=en_US`]: `<form method="post"><input type="email" name="email"><input type="password" name="password"></form>` };
+    expect(await doorsFrom(links.join(""), signUp)).toEqual([
+      "https://acme.wd3.myworkdayjobs.com/en-US/Acme_External/introduceYourself",
+      "https://acme.teamtailor.com/connect",
+      "https://acme.pinpointhq.com/register-your-interest/new",
+      `${HOME}talentcommunity/subscribe/?locale=en_US`,
+      `${HOME}careers/join?domain=acme-example.sa`,
+    ]);
+  });
+
+  test("their sign-ins and one job's apply step are not", async () => {
+    const links = [
+      `<a href="https://acme.teamtailor.com/connect/login">Log in to Connect</a>`,
+      `<a href="/talentcommunity/apply/114491/?locale=en_US">Apply now</a>`,
+      `<a href="https://acme.wd3.myworkdayjobs.com/en-US/Acme_External">Sign Up</a>`,
+    ];
+    expect(await doorsFrom(links.join(""))).toEqual([]);
+  });
+
+  test("a Teamtailor posting for the talent community is a form, an ordinary posting is not", async () => {
+    const TALENT = "https://acme.teamtailor.com/jobs/1234567-talent-community";
+    const posting = (title: string) => `<title>${title} - Acme</title><script type="application/ld+json">{"@type":"JobPosting","title":"${title}"}</script><h1>${title}</h1><form method="post"><input type="text" name="name"><input type="file" name="cv"></form>`;
+    const links = `<a href="${TALENT}">Talent Community</a><a href="https://acme.teamtailor.com/jobs/7654321-widget-engineer">Widget Engineer</a>`;
+    expect(await doorsFrom(links, { [TALENT]: posting("Talent Community"), "https://acme.teamtailor.com/jobs/7654321-widget-engineer": posting("Widget Engineer") })).toEqual([TALENT]);
+    // The same through discovery, which opens each door's page itself.
+    const { d } = await run(HOME, { [HOME]: { plain: html(`<h1>Careers at Acme</h1>${links}`) }, [TALENT]: { plain: html(posting("Talent Community")) }, "https://acme.teamtailor.com/jobs/7654321-widget-engineer": { plain: html(posting("Widget Engineer")) } });
+    expect(d.doors?.filter((x) => x.how === "form").map((x) => x.url)).toEqual([TALENT]);
+  });
+});
+
 // Seen on a real check: one bank's talent form was listed three times (its English, Arabic and plain addresses), another
 // company's "form" was one job's posting with and without ?apply=true, and a "Post your CV" link led to a sign-in.
 describe("one task per form", () => {
