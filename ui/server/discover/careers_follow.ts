@@ -106,8 +106,9 @@ export function pageOf(url: string, found: Found, origin: CareersPage["origin"])
 // A followed company's careers link that has no verdict: stored before the finder existed, or changed in the follow list
 // by hand. A check judges up to PASS_PER_CHECK of them in list order, with the script's check alone, the same check a
 // follow by name runs on the finder's pick: it needs no AI, only the web search for the company's name and the pages it
-// opens. The verdict is stored as the app's, so a doubted page is held for the person to decide, and the page is not
-// judged again until its link changes. A check that fails, or whose web search was turned away (the tie to the
+// opens. The verdict is stored as the app's, but a doubted page is kept unsure, never held: an update never holds back
+// jobs it already showed (health.ts PageMark). Its row says what the check doubts. The page is not judged again until
+// its link changes. A check that fails, or whose web search was turned away (the tie to the
 // company's site cannot be known then), stores nothing: the page is judged at a later check.
 export const PASS_PER_CHECK = 3;
 
@@ -126,7 +127,8 @@ export async function judgeStoredPages(store: Store, followed: readonly Company[
     pass.searches += s.searches;
     pass.ms += Date.now() - s.started;
     if (!found || s.ctx.ev.refused) continue;
-    const page = pageOf(c.careersUrl, found, "ai");
+    const judged = pageOf(c.careersUrl, found, "ai");
+    const page = judged.state === "held" ? { ...judged, state: "unsure" as const } : judged;
     setCareersPage(store, c.name, page);
     pass.judged.push({ name: c.name, state: page.state });
     pass.left--;

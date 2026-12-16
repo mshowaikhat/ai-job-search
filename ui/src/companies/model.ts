@@ -216,7 +216,9 @@ export type Line =
   | { kind: "problem"; problem: Problem; fix: Fix; lastReachedAt: string | null }
   // `doubt`: what the check doubts of the page, said on line two; null for a verdict from before doubts were kept.
   | { kind: "held"; host: string; doubt: Doubt | null }
-  | { kind: "from"; host: string }
+  // A page from another site, its jobs shown. `doubt`: what the check doubts of a page judged after it was followed,
+  // said on line two like a held page's; null when nothing is doubted.
+  | { kind: "from"; host: string; doubt: Doubt | null }
   | { kind: "interest" }
   // `held`: why the last full check left it out (server/rotation.ts). "later" waits for the next check; "failing" is read
   // once a day.
@@ -231,7 +233,7 @@ export function lineOf(company: Followed, state: RowState, relinkFailed: boolean
     return { kind: "problem", problem: state.problem, fix: fixes[0] ?? "relink", lastReachedAt: state.lastReachedAt };
   }
   if (company.page?.state === "held") return { kind: "held", host: company.page.host, doubt: company.page.doubt };
-  if (company.page?.state === "unsure") return { kind: "from", host: company.page.host };
+  if (company.page?.state === "unsure") return { kind: "from", host: company.page.host, doubt: company.page.doubt };
   if (state.kind === "interest") return { kind: "interest" };
   if (state.kind === "new") return { kind: "new", held: company.held };
   return { kind: "ok", checkedAt: state.checkedAt, held: company.held };

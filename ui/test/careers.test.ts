@@ -423,9 +423,12 @@ describe("one pass over stored pages with no verdict (item 1)", () => {
     const list = [company(NAME, OTHER), company("Falcon Ledger Pay", BOARD), { ...company("On LinkedIn", BOARD), careersUrl: null }];
     setCareersPage(s, "Falcon Ledger Pay", { url: BOARD, state: "confirmed", origin: "ai", by: "script", tie: "same site", confirm: "x", why: [], doubt: null });
     const first = await judgeStoredPages(s, list, deps(web), 1);
-    expect(first.judged).toEqual([{ name: NAME, state: "held" }]);
+    // A page the person already reads is never held by an update: the doubt is kept, and the page stays unsure.
+    expect(first.judged).toEqual([{ name: NAME, state: "unsure" }]);
     expect(first.left).toBe(0);
-    expect(getCareersPage(s, NAME)).toMatchObject({ url: OTHER, state: "held", origin: "ai", by: "no_ai", doubt: { kind: "untied", site: "falconledger.sa" } });
+    expect(getCareersPage(s, NAME)).toMatchObject({ url: OTHER, state: "unsure", origin: "ai", by: "no_ai", doubt: { kind: "untied", site: "falconledger.sa" } });
+    // The finder's own pick with the same doubt, at follow time, is held.
+    expect(pageOf(OTHER, await judgePage(session(NAME, COUNTRY, web), OTHER, { cap: false, from: "the finder" }), "ai").state).toBe("held");
     const before = searched.length;
     expect((await judgeStoredPages(s, list, deps(web), 1)).judged).toEqual([]);
     expect(searched.length).toBe(before);

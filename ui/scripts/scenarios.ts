@@ -701,8 +701,9 @@ const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companiesLinkedinOnly: LINKEDIN_ONLY,
   companiesLinkedinOff: { ...LINKEDIN_ONLY, linkedin: false },
   companiesHeld: HELD,
-  // The held company's two Inbox jobs and one more wait: the 3 its last read listed.
-  companiesPages: { ...WATCHING, pages: { "Sample Health": { state: "unsure" }, "Riyadh Digital Payments": { state: "held", waiting: 1, doubt: { kind: "untied", site: "riyadhdigitalpay.sa" } } } },
+  // The held company's two Inbox jobs and one more wait: the 3 its last read listed. Example Co's page was judged after it
+  // was followed: the check doubts it, and its jobs stay in the Inbox.
+  companiesPages: { ...WATCHING, pages: { "Example Co": { state: "unsure", doubt: { kind: "owner", owner: "Example Holdings", lang: "en" } }, "Sample Health": { state: "unsure" }, "Riyadh Digital Payments": { state: "held", waiting: 1, doubt: { kind: "untied", site: "riyadhdigitalpay.sa" } } } },
   companiesSearchRefused: { ...WATCHING, discoverer: "refused" },
 };
 

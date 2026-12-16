@@ -165,8 +165,9 @@ export type FollowedView = {
 // on it was confirmed; its jobs are shown. `held`: nothing ties it to the company, so it may be a namesake's; its new
 // jobs (`waiting`) stay out of the Inbox until the user confirms the page or changes it. A page the finder confirmed, or
 // the user's own link, has no mark. A company followed before the finder whose page discovery doubted by its name is
-// marked unsure: an update never holds back jobs it already showed. `doubt` is what the check doubts of a held page,
-// which its row says in words; null for an unsure page, and for a verdict from before doubts were kept.
+// marked unsure: an update never holds back jobs it already showed, so a page judged after it was followed is unsure
+// even when the check doubts it. `doubt` is what the check doubts of the page, which its row says in words; null when
+// nothing is doubted, and for a verdict from before doubts were kept.
 export type PageMark = { state: "unsure" | "held"; host: string; waiting: number; doubt: Doubt | null };
 
 export function pageMark(store: Store, name: string, careersUrl: string, source: CompanySource | null): PageMark | null {
@@ -174,7 +175,7 @@ export function pageMark(store: Store, name: string, careersUrl: string, source:
   const page = getCareersPage(store, name);
   if (page && page.url === careersUrl) {
     if (page.origin === "owner" || page.state === "confirmed") return null;
-    return page.state === "held" ? { state: "held", host, waiting: heldJobs(store, name), doubt: page.doubt } : { state: "unsure", host, waiting: 0, doubt: null };
+    return page.state === "held" ? { state: "held", host, waiting: heldJobs(store, name), doubt: page.doubt } : { state: "unsure", host, waiting: 0, doubt: page.doubt };
   }
   return source && nameDoubt(source.trail) ? { state: "unsure", host, waiting: 0, doubt: null } : null;
 }

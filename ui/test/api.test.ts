@@ -273,15 +273,25 @@ test("a page nothing ties to the company is followed held, until the person uses
   expect(getCareersPage(store, (resultOf(link.task, "follow").result as { name: string }).name)).toMatchObject({ origin: "owner" });
 });
 
-test("a check judges a stored careers page with no verdict once, and the row holds it with what it doubts", async () => {
-  const { ws, cleanup } = fixtureWorkspace({ followed: [FIXTURE_COMPANY] });
-  const api = createApi(ws, { ...fakeDeps(), careers: finder });
+test("a check judges a stored careers page with no verdict once; a doubt leaves it unsure, its jobs shown, and says what it doubts", async () => {
+  const { ws, cleanup } = fixtureWorkspace({ followed: [FIXTURE_COMPANY], jobs: 2 });
+  let next = 7;
+  const reads: Source = { name: "company:Example Co", run: async () => ({ kind: "ok", postings: [fixtureJob(next++)] }) };
+  const api = createApi(ws, { ...fakeDeps(() => [reads]), careers: finder });
   cleanups.push(cleanup, () => api.close());
   const app = createApp({ api: api.routes });
-  const page = async () => ((await (await app.request("/api/companies")).json()) as Followed[])[0]!.page;
-  expect(await page()).toBeNull();
-  await events(app, (e) => e.type === "activity" && e.activity.phase === "done", () => app.request("/api/refresh", { method: "POST" }));
-  expect(await page()).toEqual({ state: "held", host: "jobs.example.com", waiting: 0, doubt: { kind: "untied", site: null } });
+  const row = async () => ((await (await app.request("/api/companies")).json()) as Followed[])[0]!;
+  const check = () => events(app, (e) => e.type === "activity" && e.activity.phase === "done", () => app.request("/api/refresh", { method: "POST" }));
+  const before = await row();
+  expect(before.page).toBeNull();
+  expect(before.inbox).toBeGreaterThan(0);
+  await check();
+  const after = await row();
+  // An update never holds back jobs it already showed: the jobs stay, the new one arrives, and the row says the doubt.
+  expect(after.page).toEqual({ state: "unsure", host: "jobs.example.com", waiting: 0, doubt: { kind: "untied", site: null } });
+  expect(after.inbox).toBe(before.inbox + 1);
+  await check();
+  expect((await row()).inbox).toBe(before.inbox + 2);
 });
 
 test("finding a careers page again keeps the link the company has unless the finder confirms another", async () => {

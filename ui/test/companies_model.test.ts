@@ -301,7 +301,12 @@ describe("a row in two lines", () => {
   });
 
   test("a page from another site the app was not sure of says where it is from", () => {
-    expect(row({ ...company("A"), page: { state: "unsure", host: "careers.example.test", waiting: 0, doubt: null } }).line).toEqual({ kind: "from", host: "careers.example.test" });
+    expect(row({ ...company("A"), page: { state: "unsure", host: "careers.example.test", waiting: 0, doubt: null } }).line).toEqual({ kind: "from", host: "careers.example.test", doubt: null });
+  });
+
+  test("a page the person already read that the check doubts says what it doubts, with its jobs still counted", () => {
+    const doubted: Followed = { ...company("A"), inbox: 4, page: { state: "unsure", host: "jobs.example.test", waiting: 0, doubt: { kind: "board" } } };
+    expect(row(doubted)).toEqual({ line: { kind: "from", host: "jobs.example.test", doubt: { kind: "board" } }, end: { kind: "jobs", n: 4 } });
   });
 
   test("a held page says which site it doubts and why: the company's own site, the job site's owner, or the kind of page it is", () => {
@@ -318,7 +323,7 @@ describe("a row in two lines", () => {
   test("only a problem, a held page or a failed new link asks for the person", () => {
     const kinds: Line[] = [
       { kind: "problem", problem: "robots", fix: "allow", lastReachedAt: null }, { kind: "held", host: "x", doubt: null }, { kind: "relinkFailed" },
-      { kind: "from", host: "x" }, { kind: "new", held: null }, { kind: "interest" }, { kind: "ok", checkedAt: AT, held: null }, { kind: "looking", what: "look" },
+      { kind: "from", host: "x", doubt: null }, { kind: "new", held: null }, { kind: "interest" }, { kind: "ok", checkedAt: AT, held: null }, { kind: "looking", what: "look" },
     ];
     expect(kinds.map(needsAttention)).toEqual([true, true, true, false, false, false, false, false]);
     expect(needsAttention({ kind: "problem", problem: "busy", fix: "retry", lastReachedAt: null })).toBe(false);
