@@ -1,7 +1,13 @@
 {
-  "current": "1.4.0",
+  "current": "1.5.0",
   "releaseUrl": "https://github.com/mshowaikhat/ai-job-search/releases/tag/saudi-v{version}",
   "releases": {
+    "1.5.0": {
+      "summary": {
+        "en": "Reads job offers from public Telegram channels, says why it doubts a careers page and keeps the jobs of pages it already showed, reads more pages of long job lists, keeps the ways to register interest current, and suggests 88 companies instead of 55.",
+        "ar": "يقرأ عروض الوظائف من قنوات تيليجرام العامة، ويوضّح سبب شكّه في صفحة الوظائف ويُبقي وظائف الصفحات التي عرضها من قبل، ويقرأ صفحات أكثر من قوائم الوظائف الطويلة، ويُبقي طرق تسجيل الاهتمام محدّثة، ويقترح 88 شركة بدلًا من 55."
+      }
+    },
     "1.4.0": {
       "summary": {
         "en": "Reads every company in one press, stores only the jobs in your places, opens Set aside fast, shortens setup, finishes the Windows install when the browser download fails, and gives AI agents the app's own actions.",

@@ -15,6 +15,63 @@ To update, use "Update the app" in the app's Settings, or see
 on methodology files tell you which of your customized files a release touched, and
 `python3 tools/check_upstream_updates.py` lists them with per-file diff commands.
 
+## [1.5.0] - Saudi edition
+
+Tag `saudi-v1.5.0`.
+
+- **Telegram channels are a new source of jobs.** Settings has "Telegram channels" under "Looking for jobs". Type a
+  channel's name, an @ or a t.me link and press Add. The app reads the channel's last 60 posts first and says how many
+  jobs they gave. It reads public channels only, so a group or a private channel is refused. Each check then reads
+  the recent posts of every channel you added, at most 200 a channel. Agents use `bun run app telegram` in `ui/`,
+  with `add`, `remove` and `check <channel>`.
+- **A job posted in a channel is listed once.** Each apply link in a post is one job, so a job that is also on
+  LinkedIn or on the company's careers page is not listed twice. A post with no apply link becomes one job that links
+  to the post. A job found only in a channel says "Found in a Telegram channel". While LinkedIn is off, the app opens
+  no LinkedIn page for a channel's job and keeps the title, company and place the post gave.
+- **The open job shows the post's picture.** Many posts are a flyer with the details in the picture. The picture of a
+  listed job that is not set aside is saved soon after the check, up to 2 MB, and shown above the posting text. Click
+  it to open it larger. A post that is only a picture says so, with a link to open the post in Telegram.
+- **The app says why it doubts a careers page.** The row names the site and the reason: its company's own site does
+  not link to it, no own site was found to check it, the own site sends job seekers to LinkedIn, the job site names
+  another owner or another language, it is a sign-in page, a job board for many companies or one programme's page.
+  "Open its careers page" and "Use another link" sit on the row, and "Use this page" in its menu. A page the app finds
+  when you follow a company is still held until you decide.
+- **Older careers pages are checked too, and keep their jobs.** Pages stored before the careers finder existed, or
+  changed by hand, are checked up to 3 on each check. One the app doubts is marked not sure, with the same reason on
+  its row. Its jobs stay in the Inbox, new ones keep coming, and it does not count as needing your attention.
+- **A company whose own site sends you to LinkedIn is offered on LinkedIn.** When following by name finds no careers
+  page, or only a doubted one, and the company's own site points job seekers to LinkedIn, the app offers to follow it
+  there when LinkedIn is on.
+- **Job lists are read more fully.** Talentera careers sites are read past their first page, where only the first
+  10 jobs were read. A list that shows "No Results Found" in the browser counts as empty, not as a page with no list.
+  A page that a plain request reads as empty 7 times in a row (a week of daily checks) is looked at once more in the
+  app's browser, and if the browser finds jobs, it is read that way from then on. A careers page that linked to itself
+  at a new address on every visit is opened once, so its company no longer runs out of time.
+- **Register interest is cleaner and stays current.** Every row is judged by the same rules, rows from older versions
+  included. A mailbox for another country or region or for something other than jobs, a form for one job's posting,
+  and a "Post Your CV" that opens a sign-in are taken out. A row you marked done stays. Talent community sign-ups on
+  Workday, Teamtailor, Pinpoint, SuccessFactors and Eightfold are found even when their link says only "Sign Up".
+  Each check looks again at up to 3 companies whose ways were last looked at a week ago or more, so a new way shows
+  and one taken down goes. The section starts open on every visit.
+- **88 known companies, up from 55.** The companies the app suggests and setup offers grow by 33. Each new one's
+  careers page was read by the app when it was added and had at least one job in Saudi Arabia. Insurance is a new
+  sector.
+- **A staffing agency you follow is ordered by fit.** Its jobs sit among the others by fit and score, not below every
+  named employer. An agency you do not follow still goes below. Its jobs keep the Agency mark.
+- **Smaller fixes.** After a check that reached its scoring limit, the Inbox says "27 more waiting to be scored". A
+  company whose LinkedIn search was skipped says LinkedIn was not searched for it, not that LinkedIn did not answer. A
+  stored LinkedIn page that a check's results show is another company's is replaced, and the old one is kept in
+  `linkedin_before`. A job title with codes such as `&amp;` in it shows as plain text, and a stored one is fixed the
+  next time a check reads it. "GDP" is read as a graduate development programme. Describing companies no longer stops
+  short of its four pages when robots.txt keeps the browser out. After an update with no question to ask, the version
+  is saved, so the next update does not list every release again. A posting text is no longer read twice when a check
+  starts while another is resuming.
+- **Fixes from the original project.** A job a web search found with no company name no longer stops the job
+  scraper's whole batch. The example CV's entries no longer run past the right margin. The CV rules fit the 2-page
+  budget, with references as one line. A cover letter to an unknown reader opens with "Dear Hiring Manager". SETUP.md
+  starts from a private copy and forks only to contribute, and says what Python is for. The license credits the
+  original project's contributors.
+
 ## [1.4.0] - Saudi edition
 
 Tag `saudi-v1.4.0`.
