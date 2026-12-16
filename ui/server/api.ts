@@ -32,7 +32,7 @@ import { runPowerShell } from "./powershell.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import { DAY_OVERRIDES, refreshAll, step, type DaysOverride, type RunReport } from "./refresh.ts";
 import {
-  describeScoring, discoverCompany, findSuggestions, ladderFor, leftOutNames, planRefresh, proposeRules, RunError, score, scoringProblem, type Planned,
+  describeScoring, discoverCompany, findSuggestions, ladderFor, learnLinkedInPages, leftOutNames, planRefresh, proposeRules, RunError, score, scoringProblem, type Planned,
   type ProposeOutcome,
 } from "./run.ts";
 import { enrichTexts, liveFetcher, type Fetcher } from "./enrich.ts";
@@ -726,6 +726,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     // The next step is set before the check reads as finished, so no page sees a gap between the two.
     if (ok) stage = "reading";
     update({ ...refresh!, finished: { at: new Date().toISOString(), ok, error: error ?? (ok ? null : "every source failed") } });
+    // A stored LinkedIn page the check's cards showed is another company's is replaced (run.ts learnLinkedInPages).
+    if (plan.linkedinPages) for (const line of learnLinkedInPages(ws, plan.linkedinPages)) console.log(line);
     if (!ok) return finishCycle({ ok: false, error: error ?? "every source failed", scored: 0, problem: null });
     // Careers pages with no verdict are judged a few at a time (careers_follow.ts judgeStoredPages); a company's own look
     // judges its page alone.

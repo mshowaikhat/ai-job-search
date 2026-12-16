@@ -31,7 +31,7 @@ import { DAY_OVERRIDES, refreshAll, type DaysOverride, type RunReport } from "..
 import { enrichTexts, liveFetcher } from "../server/enrich.ts";
 import { describeJudging, judgeTitles, liveTitleJudge } from "../server/titles/judge.ts";
 import { scrapeEntries, shareFound } from "../server/seen.ts";
-import { ladderFor, planRefresh, RunError, scoreAfterRefresh, type Planned } from "../server/run.ts";
+import { ladderFor, learnLinkedInPages, planRefresh, RunError, scoreAfterRefresh, type Planned } from "../server/run.ts";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
 import { markerPath, readMarker } from "../server/setup_marker.ts";
 import { DEFAULT_TIMEOUT_S } from "../server/sources.ts";
@@ -125,6 +125,8 @@ async function main(): Promise<void> {
   };
   if (leftOut) log(`linkedin: ${leftOut} search(es) left out, each run within the last hour`);
   const reports: RunReport[] = await refreshAll(store, sources, prefs, { days, log, onDone: (_i, report) => summary(report).forEach((line) => log(line)) });
+  // A stored LinkedIn page the check's cards showed is another company's is replaced (run.ts learnLinkedInPages).
+  if (plan.linkedinPages) for (const line of learnLinkedInPages(ws, plan.linkedinPages)) log(line);
   // What the check found is known to /scrape and /rank too, through upstream's own writer.
   const shared = await shareFound(ws.repo, scrapeEntries(store));
   if ("added" in shared) log(`seen_jobs.json: ${shared.added} added`);
