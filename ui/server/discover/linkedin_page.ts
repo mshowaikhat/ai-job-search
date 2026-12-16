@@ -8,6 +8,13 @@ type Seen = { slug: string; jobs: boolean; n: number; order: number };
 
 const letters = (text: string) => text.replace(/[^\p{L}\p{N}]/gu, "");
 
+// Whether a LinkedIn page's slug carries the company's name, whole or as its first letters ("falconledger",
+// "falcon-ledger-sa" and "falconl" for Falcon Ledger): a page whose slug does not is some other company's.
+export function slugCarriesName(slug: string, name: string): boolean {
+  const key = letters(nameKey(name));
+  return letters(slug).includes(key) || (letters(slug).length >= 4 && key.startsWith(letters(slug)));
+}
+
 // The LinkedIn company links of the pages one crawl read.
 export class LinkedInLinks {
   private readonly seen = new Map<string, Seen>();
@@ -32,8 +39,7 @@ export class LinkedInLinks {
   // For a company searched by name, a page whose slug does not carry the name is some other company's (a parent's or a
   // partner's logo in a footer) and is left out.
   best(name?: string): string | null {
-    const key = name ? letters(nameKey(name)) : "";
-    const mine = [...this.seen.values()].filter((s) => !key || letters(s.slug).includes(key) || (letters(s.slug).length >= 4 && key.startsWith(letters(s.slug))));
+    const mine = [...this.seen.values()].filter((s) => !name || slugCarriesName(s.slug, name));
     const [found] = mine.sort((a, b) => Number(b.jobs) - Number(a.jobs) || b.n - a.n || a.order - b.order);
     return found ? linkedinPage(found.slug) : null;
   }

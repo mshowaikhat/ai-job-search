@@ -3,8 +3,10 @@
 // address; its own "sure" decides nothing, and page text can never raise an answer to sure. Each rule names the failure
 // it prevents, from the 75 companies the finder was measured on.
 import { isJobUrl } from "../fetch/detect.ts";
+import { linkedinCompanySlug, linkedinPage } from "../companies.ts";
 import { aggregatorOf } from "./aggregators.ts";
 import { isAtsHost, matchUrl } from "./ats.ts";
+import { slugCarriesName } from "./linkedin_page.ts";
 import { COUNTRIES, type Digest, hostLabels, hostOf, namesCompany, nameTokens, norm, onePosting, type ReaderAnswer, regDomain } from "./careers_digest.ts";
 
 // ---------- the tools the finder works through ----------
@@ -441,6 +443,22 @@ function doubtOf({ d, answer, name, tie, homes, ev, signin, programme }: {
   const onSite = (x: Digest) => homes.some((h) => regDomain(h.host) === regDomain(x.final ? new URL(x.final).host : x.host));
   if (site && ev.digests.some((x) => onSite(x) && careersToLinkedIn(x))) return { kind: "linkedin", site };
   return { kind: "untied", site };
+}
+
+// The company's LinkedIn page, when its own site says its jobs are there (the finder then ends with no careers page, and
+// the company is offered to follow on LinkedIn): its careers link goes to LinkedIn, or none of its pages the finder
+// opened has a careers link and one links a LinkedIn page carrying the company's name. Null otherwise, and when no
+// page of the company's own site was read.
+export function linkedinOnlyOf(ev: Evidence, name: string, country: string): string | null {
+  const homes = namesakeFilter(homesOf(ev, name, country), ev, country);
+  const own = ev.digests.filter((d) => /^2/.test(d.status) && homes.some((h) => regDomain(h.host) === regDomain(hostOf(d.final ?? d.url))));
+  const page = (url: string) => linkedinPage(linkedinCompanySlug(url)!);
+  const careers = own.flatMap((d) => (d.linkedin ?? []).filter(([t, h]) => JOBISH.test(t) || /\/company\/[^/]+\/jobs/i.test(h)));
+  if (careers[0]) return page(careers[0][1]);
+  const jobLinks = own.some((d) => JOBISH.test(new URL(d.final ?? d.url).pathname) || (d.links ?? []).some(([t, h]) => JOBISH.test(t + " " + new URL(h).pathname)));
+  if (!own.length || jobLinks) return null;
+  const mine = own.flatMap((d) => d.linkedin ?? []).find(([, h]) => slugCarriesName(linkedinCompanySlug(h) ?? "", name));
+  return mine ? page(mine[1]) : null;
 }
 
 // ---------- the hub pass (rule 9, it 27) ----------

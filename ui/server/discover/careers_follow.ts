@@ -8,7 +8,7 @@ import { finishScoreRun, getCareersPage, setCareersPage, startScoreRun } from ".
 import { batchRunnerFor, isInstalled, scoringProblem, type Runtime, type ScoringChoice } from "../scoring/runtimes.ts";
 import { Stop, type BatchRunner } from "../scoring/score.ts";
 import { CAREERS_SCHEMA, findCareersPage, judgePage, session, type Ask, type Finding, type Found, type Session } from "./careers.ts";
-import type { Web } from "./careers_check.ts";
+import { linkedinOnlyOf, type Web } from "./careers_check.ts";
 import type { AskWith, SourceWeb } from "./describe.ts";
 import { EDITION } from "./country.ts";
 import { interestPage, viaDoors, type DiscoverStart, type Discovery } from "./discover.ts";
@@ -57,22 +57,35 @@ export function recordedAsk(store: Store, choice: ScoringChoice, deps: CareersDe
 
 // The page a company followed by name is followed at, with the finder's verdict on it and today's discovery from it.
 // `none`: no page; `refused` when a web search was turned away, which is not "nothing found".
+// A company whose own site sends job seekers to LinkedIn, or has no careers link and links its LinkedIn page, ends with no
+// page when the finder found none of its own: none, or one held as possibly another organisation's. Its `discovery`
+// then carries that LinkedIn page, which the follow offers (careers_check.ts linkedinOnlyOf).
 export type Picked = { kind: "page"; url: string; found: Found; discovery: Discovery } | { kind: "none"; discovery: Discovery; refused: boolean };
 
 export async function pickPage(
   name: string,
   { careers, discover, ask }: { careers: CareersDeps; discover: (start: DiscoverStart) => Promise<Discovery>; ask: Ask | null },
 ): Promise<Picked> {
-  const finding: Finding = await findCareersPage(name, { web: careers.web(), country: COUNTRY, ask });
+  const s = session(name, COUNTRY, careers.web());
+  const finding: Finding = await findCareersPage(name, { web: s.ctx.web, country: COUNTRY, ask }, s);
+  const onLinkedIn = (f: Found | null, d: Discovery): Picked | null => {
+    if (f && f.outcome !== "held" && f.outcome !== "none") return null;
+    const linkedin = linkedinOnlyOf(s.ctx.ev, name, COUNTRY);
+    return linkedin ? { kind: "none", discovery: { method: { kind: "none" }, trail: d.trail, linkedin }, refused: false } : null;
+  };
+  const none: Discovery = { method: { kind: "none" }, trail: [] };
   if (finding.kind === "found") {
     const f = finding.found;
-    if (!f.url) return { kind: "none", discovery: { method: { kind: "none" }, trail: [] }, refused: f.outcome === "search_refused" };
+    const alone = onLinkedIn(f, none);
+    if (alone) return alone;
+    if (!f.url) return { kind: "none", discovery: none, refused: f.outcome === "search_refused" };
     return { kind: "page", url: f.url, found: f, discovery: await discover({ url: f.url }) };
   }
   const d = await discover({ name });
   const url = d.method.kind === "none" ? (viaDoors(d) ? interestPage(d) : null) : d.method.url;
-  if (!url) return { kind: "none", discovery: d, refused: finding.session.ctx.ev.refused };
-  return { kind: "page", url, found: await judgePage(finding.session, url, { cap: true, from: "discovery" }), discovery: d };
+  if (!url) return onLinkedIn(null, d) ?? { kind: "none", discovery: d, refused: s.ctx.ev.refused };
+  const found = await judgePage(s, url, { cap: true, from: "discovery" });
+  return onLinkedIn(found, d) ?? { kind: "page", url, found, discovery: d };
 }
 
 // The script's check on the link a company is followed at, with no AI: the user's own link (never held, never

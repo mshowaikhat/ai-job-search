@@ -339,6 +339,21 @@ describe("a follow by name (careers_follow.ts)", () => {
     expect(discovered).toBe(0);
   });
 
+  test("a company whose own site sends job seekers to LinkedIn, or has no careers link, ends LinkedIn only with that page (item 3)", async () => {
+    const OTHER = "https://jobs.anatolia-ledger.com/";
+    const other = { [OTHER]: { html: page("Jobs at Anatolia Ledger"), reader: { vendor: "greenhouse", board: "anatolia", count: 3 } } };
+    const results = { ...FOUND, "Falcon Ledger jobs": { kind: "results" as const, urls: [{ url: OTHER, title: "Falcon Ledger jobs" }] } };
+    const pick = (home: string, ...steps: unknown[]) =>
+      pickPage(NAME, { careers: deps(fakeWeb({ [HOME]: { html: home }, ...other }, results).web), ask: answers(...steps), discover: async () => ({ method: { kind: "none" }, trail: [] }) });
+    const toLinkedIn = page("Falcon Ledger", `<h1>Falcon Ledger</h1><a href="/about">About</a><a href="https://www.linkedin.com/company/falcon-ledger/jobs/">Careers</a>`);
+    expect(await pick(toLinkedIn, look(["Falcon Ledger jobs"]), answer(OTHER))).toMatchObject({ kind: "none", discovery: { linkedin: "https://www.linkedin.com/company/falcon-ledger" } });
+    const noCareers = page("Falcon Ledger", `<h1>Falcon Ledger</h1><a href="/about">About</a><a href="https://sa.linkedin.com/company/falconledger">Follow us</a>`);
+    expect(await pick(noCareers, answer(null))).toMatchObject({ kind: "none", discovery: { linkedin: "https://www.linkedin.com/company/falconledger" } });
+    // A site with a careers link of its own keeps the finder's verdict: the page elsewhere is held for the person.
+    const ownCareers = page("Falcon Ledger", `<h1>Falcon Ledger</h1><a href="/careers">Careers</a><a href="https://www.linkedin.com/company/falconledger">LinkedIn</a>`);
+    expect(await pick(ownCareers, look(["Falcon Ledger jobs"]), answer(OTHER))).toMatchObject({ kind: "page", url: OTHER, found: { outcome: "held" } });
+  });
+
   test("the user's own link is never held, and the finder's verdict never overwrites it", () => {
     const held: Found = { outcome: "held", url: BOARD, tie: null, confirm: null, why: [], doubt: { kind: "untied", site: null }, by: "ai", calls: 1, costUsd: 0, fetches: 1, searches: 1, ms: 1 };
     expect(pageOf(BOARD, held, "owner")).toMatchObject({ state: "unsure", origin: "owner", by: "owner" });

@@ -381,6 +381,26 @@ test("a name whose site only links to LinkedIn is refused as such, and following
   expect((await runTask(lostApp(off.ws, { method: { kind: "none" }, trail: [], linkedin: page }), { kind: "follow", query: "Sirar by stc" })).task?.finished).toMatchObject({ ok: false, code: "not_found" });
 });
 
+test("a name whose own site's Careers link goes to LinkedIn is offered on LinkedIn with that page, though the finder held a page elsewhere", async () => {
+  const { ws } = setup({ linkedin: true });
+  const home = "https://www.sirarsample.sa/";
+  const elsewhere = "https://jobs.other-sirar.com/";
+  const web: Web = {
+    ...quietWeb(),
+    search: async (q) => ({ kind: "results", urls: [{ url: q === "Sirar Sample" ? home : elsewhere, title: "Sirar Sample" }] }),
+    page: async (url) => ({
+      url, status: "200", rung: "plain", reader: null,
+      ...digestHtml(url === home ? `<title>Sirar Sample</title><h1>Sirar Sample</h1><a href="https://www.linkedin.com/company/sirar-sample/jobs/">Careers</a>` : "<title>Open roles</title>", url),
+    }),
+  };
+  const api = createApi(ws, { ...fakeDeps(), careers: { ...finder, web: () => web }, discover: async () => ({ method: { kind: "list", url: elsewhere, vendor: null }, trail: [] }) });
+  cleanups.push(() => api.close());
+  const app = createApp({ api: api.routes });
+  expect((await runTask(app, { kind: "follow", query: "Sirar Sample" })).task?.finished).toMatchObject({ ok: false, code: "only_linkedin" });
+  await runTask(app, { kind: "follow", query: "Sirar Sample", linkedinOnly: true });
+  expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toContainEqual({ name: "Sirar Sample", linkedin_only: true, linkedin_url: "https://www.linkedin.com/company/sirar-sample" });
+});
+
 test("a company is followed on LinkedIn alone by name, with no careers discovery, once LinkedIn is on", async () => {
   const { ws } = setup({ linkedin: true });
   const api = createApi(ws, { ...fakeDeps(), discover: async () => { throw new Error("discovery must not run for a company with no careers page"); } });
