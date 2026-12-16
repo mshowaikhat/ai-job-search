@@ -907,6 +907,8 @@ export interface InboxJob {
   postedAt: string | null;
   firstSeen: string;
   url: string;
+  // The source that stored it first: a portal CLI's name ("linkedin-search", "telegram-search") or "company:<name>".
+  source: string;
   // The pay as the posting wrote it, and as numbers when a source could read them, so the page can say it in its own
   // language. `salary` is null when no amount was read.
   salaryText: string | null;
@@ -1021,7 +1023,7 @@ const HELD = `EXISTS (SELECT 1 FROM careers_pages p JOIN companies hc ON hc.id =
 // the user removed or saved, or one job by id. The lists leave each posting's text out. `unfolded` keeps the jobs
 // whose places are folded into another: every job mergeCopies would fold again.
 const entrySql = (description: "j.description" | "NULL", where: string, unfolded = false) => `
-  SELECT j.id, j.title, c.name AS company, j.location, j.remote, j.posted_at AS postedAt, j.first_seen AS firstSeen, j.url,
+  SELECT j.id, j.title, c.name AS company, j.location, j.remote, j.posted_at AS postedAt, j.first_seen AS firstSeen, j.url, j.source,
     j.salary_text AS salaryText, j.salary_min AS salaryMin, j.salary_max AS salaryMax, j.salary_currency AS salaryCurrency,
     j.salary_period AS salaryPeriod, j.employment_type AS employmentType, j.summary, ${description} AS description,
     j.work_mode AS workMode, j.door, length(trim(coalesce(j.description, ''))) >= ${MIN_POSTING_CHARS} AS hasText, j.description_source AS textSource, j.description_at AS textAt,

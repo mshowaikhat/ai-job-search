@@ -98,6 +98,7 @@ export const inbox = {
   "pane.foundOn.linkedin": "Found on LinkedIn",
   "pane.foundOn.company": "Found on the company's careers page",
   "pane.foundOn.both": "Found on LinkedIn and the company's careers page",
+  "pane.foundOn.telegram": "Found in a Telegram channel",
   "pane.where": "Where",
   "pane.posted": "Posted",
   "pane.found": "Found",

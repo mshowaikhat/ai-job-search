@@ -10,7 +10,7 @@ import {
 
 const job = (over: Partial<InboxEntry> = {}): InboxEntry => ({
   id: "a", title: "Data Engineer", company: "Example Co", location: "Riyadh", remote: null, postedAt: "2026-11-30", firstSeen: "2026-12-02T08:00:00.000Z",
-  url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: false, score: null, labels: [],
+  url: "https://jobs.example.com/1", source: "ats-search", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: false, score: null, labels: [],
   group: "main", tier: "on_target", why: { code: "role", term: "Data Engineer" }, setAside: null, workMode: null,
   text: { state: "ready", source: "list", at: null }, places: [], copies: [], merged: [], program: null, door: null, agency: false, closesOn: null, ...over,
 });
@@ -262,6 +262,9 @@ test("where a job was found comes from its link and its merged copies", () => {
   expect(foundOn(job({ url: "https://sa.linkedin.com/jobs/view/1" }))).toBe("linkedin");
   expect(foundOn(job())).toBe("company");
   expect(foundOn(job({ copies: [{ id: "x", source: "linkedin-search", url: "https://www.linkedin.com/jobs/view/2" }] }))).toBe("both");
+  // A channel post's apply link is often a LinkedIn or careers link: the job is still one only Telegram gave.
+  expect(foundOn(job({ source: "telegram-search", url: "https://www.linkedin.com/jobs/view/3" }))).toBe("telegram");
+  expect(foundOn(job({ source: "telegram-search", copies: [{ id: "y", source: "company:Example Co", url: "https://jobs.example.com/9" }] }))).toBe("company");
 });
 
 test("the programmes filter shows one kind, or both, in every group", () => {

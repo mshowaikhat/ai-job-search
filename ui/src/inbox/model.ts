@@ -167,8 +167,9 @@ export function asideLabel(job: InboxEntry): { key: MessageKey; vars?: Vars } | 
   }
 }
 
-// Where a job was found, from its own link and the copies merged into it.
-export function foundOn(job: Pick<InboxEntry, "url" | "copies">): "linkedin" | "company" | "both" {
+// Where a job was found, from its own link and the copies merged into it. A job only Telegram channels gave says so;
+// otherwise the channels' links are left out, and the rest says LinkedIn, the careers page, or both.
+export function foundOn(job: Pick<InboxEntry, "url" | "source" | "copies">): "linkedin" | "company" | "both" | "telegram" {
   const isLinkedIn = (url: string) => {
     try {
       return /(^|\.)linkedin\.com$/.test(new URL(url).hostname);
@@ -176,7 +177,9 @@ export function foundOn(job: Pick<InboxEntry, "url" | "copies">): "linkedin" | "
       return false;
     }
   };
-  const all = [job.url, ...job.copies.map((c) => c.url)].map(isLinkedIn);
+  const elsewhere = [job, ...job.copies].filter((c) => c.source !== "telegram-search");
+  if (elsewhere.length === 0) return "telegram";
+  const all = elsewhere.map((c) => isLinkedIn(c.url));
   return all.every(Boolean) ? "linkedin" : all.some(Boolean) ? "both" : "company";
 }
 

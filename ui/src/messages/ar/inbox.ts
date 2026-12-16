@@ -99,6 +99,7 @@ export const inbox: Record<keyof typeof en, string> = {
   "pane.foundOn.linkedin": "من LinkedIn",
   "pane.foundOn.company": "من صفحة وظائف الشركة",
   "pane.foundOn.both": "من LinkedIn وصفحة وظائف الشركة",
+  "pane.foundOn.telegram": "من قناة في تيليجرام",
   "pane.where": "المكان",
   "pane.posted": "تاريخ النشر",
   "pane.found": "وُجدت",
