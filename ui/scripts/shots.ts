@@ -556,6 +556,9 @@ const STATES: Record<string, Def> = {
     kind: "lastFailedKinds", ready: `${ROWS}&&document.querySelector('[data-action=problems]')`,
     steps: () => [click('[data-action="problems"]'), waitFor("document.querySelectorAll('.problems .problem').length>=1"), pause(350)],
   },
+  // A Telegram job: its post's picture above the posting text; and a post that is only a picture.
+  "inbox-telegram": { kind: "telegram", ready: ROWS, steps: () => [openRow("Data Analyst - Graduate Program"), waitFor("document.querySelector('.post-picture img')?.complete"), pause(250)] },
+  "inbox-telegram-picture-only": { kind: "telegram", ready: ROWS, steps: () => [openRow("Sample Graduate Jobs"), waitFor("document.querySelector('.post-picture img')?.complete"), pause(250)] },
   "inbox-empty": { kind: "firstRun", ready: "document.querySelector('[data-empty=first]')" },
   "inbox-done": { kind: "done", ready: "document.querySelector('[data-empty=done]')" },
   "inbox-no-sources": { kind: "noSources", ready: "document.querySelector('[data-empty=no-sources]')" },

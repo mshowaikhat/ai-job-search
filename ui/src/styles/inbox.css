@@ -914,6 +914,27 @@
     color: var(--faint);
   }
 
+  /* A post's picture: as wide as the text, at most as tall as a short window allows, its shape kept from the stored size
+     so nothing moves when it loads. */
+  .post-picture {
+    display: block;
+    inline-size: fit-content;
+    max-inline-size: min(100%, 68ch);
+    margin-block-end: 16px;
+    border-radius: var(--radius-panel);
+  }
+
+  .post-picture img {
+    display: block;
+    inline-size: auto;
+    max-inline-size: 100%;
+    block-size: auto;
+    max-block-size: 480px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-panel);
+    background: var(--line);
+  }
+
   .prose[data-empty] {
     max-inline-size: 56ch;
     margin: 0;

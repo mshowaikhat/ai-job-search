@@ -134,6 +134,9 @@ export function getAside({ query, only }: AsideFilter, offset: number): Promise<
 const jobPath = (id: string) => `/jobs/${encodeURIComponent(id)}`;
 export const jobKey = (id: string) => ["job", id] as const;
 
+// A Telegram job's saved picture, served by the app (never Telegram's own link).
+export const picturePath = (id: string) => `/api${jobPath(id)}/picture`;
+
 export function getJob(id: string): Promise<InboxDetail> {
   return call<InboxDetail>(jobPath(id));
 }

@@ -165,6 +165,9 @@ export const inbox = {
   "posting.none.failed": "The posting could not be read.",
   "posting.none.empty": "The posting has no text.",
   "posting.readThere": "Read it on the site",
+  "posting.picture": "The picture from the Telegram post",
+  "posting.none.picture": "This post is a picture with no words.",
+  "posting.openPost": "Open the post in Telegram",
 
   "action.save": "Save",
   "action.bringBack": "Bring back",

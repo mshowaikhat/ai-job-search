@@ -166,6 +166,9 @@ export const inbox: Record<keyof typeof en, string> = {
   "posting.none.failed": "تعذّرت قراءة الإعلان.",
   "posting.none.empty": "الإعلان بلا نصّ.",
   "posting.readThere": "اقرأه في الموقع",
+  "posting.picture": "الصورة المنشورة في منشور تيليجرام",
+  "posting.none.picture": "هذا المنشور صورة بلا نصّ.",
+  "posting.openPost": "افتح المنشور في تيليجرام",
 
   "action.bringBack": "أعِدها",
   "action.save": "حفظ",
