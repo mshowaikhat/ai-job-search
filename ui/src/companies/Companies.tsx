@@ -23,7 +23,9 @@ const NO_SUGGESTIONS: CompanySuggestion[] = [];
 export function Companies({ status }: { status: Status | null }) {
   const { t } = useLang();
   const client = useQueryClient();
-  const companies = useQuery({ queryKey: COMPANIES_KEY, queryFn: getCompanies });
+  // The list the page opened with (main.tsx) is shown as it answered, a failure included: asking again on mount would show
+  // the skeleton for one more round trip and then the same failure. Retry asks again.
+  const companies = useQuery({ queryKey: COMPANIES_KEY, queryFn: getCompanies, retryOnMount: false });
   const found = useQuery({ queryKey: SUGGESTIONS_KEY, queryFn: getSuggestions });
   const tasks = useTasks();
   const dismissed = useDismissed();

@@ -114,7 +114,7 @@ async function leaving(delays: number[], { says, rest = 400 }: { says: boolean; 
     await pace(ROLE, async (sent) => {
       now += delay;
       left.push(now);
-      if (says) sent(now);
+      if (says) sent(now, null);
       now += rest;
     }, never);
   }
@@ -197,7 +197,7 @@ test("a posting's text answered with LinkedIn's sign-in page is a refusal, count
   const store = fileStore();
   const asked: string[][] = [];
   const signIn = JSON.stringify({ id: "4101", title: "(untitled)", company: null, location: null, description: null, isActive: true });
-  const fetch = liveFetcher("/repo", NO_PAGES, async (_skill, args) => (asked.push(args), { code: 0, stdout: signIn, stderr: "" }));
+  const fetch = liveFetcher("/repo", NO_PAGES, { linkedin: true, run: async (_skill, args) => (asked.push(args), { code: 0, stdout: signIn, stderr: "" }) });
   const outcome = await fetch(job, linkedinQueue(store, { log: quiet }));
   expect(outcome.kind).toBe("blocked");
   expect(asked).toEqual([["detail", job.url, "--print-sent", "--format", "json"]]);
@@ -207,18 +207,19 @@ test("a posting's text answered with LinkedIn's sign-in page is a refusal, count
 test("a posting's text LinkedIn still answered with a 429 after every retry is blocked and counted refused; a real one is not", async () => {
   const store = fileStore();
   const pace = linkedinQueue(store, { gap: 0, log: quiet });
-  const limited = liveFetcher("/repo", NO_PAGES, async () => ({ code: 1, stdout: "", stderr: JSON.stringify({ error: "Request failed: 429 Too Many Requests", code: "DETAIL_FAILED" }) }));
+  const limited = liveFetcher("/repo", NO_PAGES, { linkedin: true, run: async () => ({ code: 1, stdout: "", stderr: JSON.stringify({ error: "Request failed: 429 Too Many Requests", code: "DETAIL_FAILED" }) }) });
   expect((await limited(job, pace)).kind).toBe("blocked");
   const text = "Analyse the data the company runs on and report on it every week. ".repeat(20);
-  const real = liveFetcher("/repo", NO_PAGES, async () => ({ code: 0, stdout: JSON.stringify({ title: "Data Analyst", company: "Tabby", description: text }), stderr: "" }));
+  const real = liveFetcher("/repo", NO_PAGES, { linkedin: true, run: async () => ({ code: 0, stdout: JSON.stringify({ title: "Data Analyst", company: "Tabby", description: text }), stderr: "" }) });
   expect((await real(job, pace)).kind).toBe("ok");
   expect(linkedinCounts(store)).toMatchObject([{ kind: "detail", sent: 2, refused: 1 }]);
 });
 
 // A linkedin-search stand-in that answers by its keywords and logs each call's arguments. "Refused ..." is a search
 // LinkedIn turned away on every try, the first and the CLI's six retries; "Flaky ..." one whose first two tries got a 429
-// that the CLI's retries cleared; any other gets one card. Told to (--print-sent), it says when each try left, as the
-// real CLI does.
+// that the CLI's retries cleared; "Busy ..." one whose first two tries met LinkedIn's server failing (a 503); any other
+// gets one card. Told to (--print-sent), it says when each try left and, on a retry, what the try before it answered, as
+// the real CLI does.
 function fakeCli(name: string): { cli: string; root: string; asked: () => string[][] } {
   const root = join(dir, name);
   const calls = join(root, "calls.log");
@@ -228,8 +229,9 @@ function fakeCli(name: string): { cli: string; root: string; asked: () => string
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + "\\n");
 const q = args[args.indexOf("-q") + 1] ?? "";
-const tries = q.startsWith("Refused") ? 7 : q.startsWith("Flaky") ? 3 : 1;
-if (args.includes("--print-sent")) for (let i = 0; i < tries; i++) console.error(JSON.stringify({ sent: Date.now() }));
+const tries = q.startsWith("Refused") ? 7 : q.startsWith("Flaky") || q.startsWith("Busy") ? 3 : 1;
+const status = q.startsWith("Busy") ? 503 : 429;
+if (args.includes("--print-sent")) for (let i = 0; i < tries; i++) console.error(JSON.stringify(i ? { sent: Date.now(), after: status } : { sent: Date.now() }));
 if (q.startsWith("Refused")) {
   console.error(JSON.stringify({ error: "Request failed: 429 Too Many Requests", code: "SEARCH_FAILED" }));
   process.exit(1);
@@ -275,6 +277,12 @@ test("a search whose 429s the CLI's own retries cleared returns its jobs, the ru
   }
   // Three tries for the first search (two 429s, then its answer) and one for the second.
   expect(counts).toMatchObject([{ kind: "role", sent: 4, refused: 2 }]);
+});
+
+test("a retry after LinkedIn's server failed (a 5xx) is counted apart, not as a refusal", async () => {
+  const { result, counts } = await searchRoles("busy", ["Busy Analyst", "Flaky Analyst"]);
+  expect(result.postings.map((p) => p.title)).toEqual(["Busy Analyst", "Flaky Analyst"]);
+  expect(counts).toMatchObject([{ kind: "role", sent: 6, refused: 2, serverFailed: 2 }]);
 });
 
 test("two searches in a row that fail after every retry do not stop LinkedIn; the third does, and the rest are not sent, with why", async () => {

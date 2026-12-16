@@ -1,16 +1,16 @@
 // The Inbox's rules as a person meets them: what is listed under Today, what a search finds, what a row says about
 // its score, why a job was set aside, and which job opens next.
 import { describe, expect, test } from "bun:test";
-import type { InboxEntry, InboxGroups, InboxView, ScoringQueue, ScoringRun } from "../src/lib/api.ts";
+import type { Activity, InboxEntry, InboxGroups, InboxView, ScoringQueue, ScoringRun } from "../src/lib/api.ts";
 import { inboxOrder, placeRank } from "../server/db/index.ts";
 import {
   asideLabel, asideReason, closing, foundOn, holdOf, holdOrder, matches, nextAfter, pagesRemoved, pagesSeen, pagesWithout, programsOnly, scoreState, search, sections, viewRemoved,
-  viewSeen, viewWithout, type AsidePages,
+  toScoreKey, viewSeen, viewWithout, type AsidePages,
 } from "../src/inbox/model.ts";
 
 const job = (over: Partial<InboxEntry> = {}): InboxEntry => ({
   id: "a", title: "Data Engineer", company: "Example Co", location: "Riyadh", remote: null, postedAt: "2026-11-30", firstSeen: "2026-12-02T08:00:00.000Z",
-  url: "https://jobs.example.com/1", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: false, score: null, labels: [],
+  url: "https://jobs.example.com/1", source: "ats-search", salaryText: null, salary: null, employmentType: null, summary: null, fresh: true, seen: false, score: null, labels: [],
   group: "main", tier: "on_target", why: { code: "role", term: "Data Engineer" }, setAside: null, workMode: null,
   text: { state: "ready", source: "list", at: null }, places: [], copies: [], merged: [], program: null, door: null, agency: false, closesOn: null, ...over,
 });
@@ -262,6 +262,9 @@ test("where a job was found comes from its link and its merged copies", () => {
   expect(foundOn(job({ url: "https://sa.linkedin.com/jobs/view/1" }))).toBe("linkedin");
   expect(foundOn(job())).toBe("company");
   expect(foundOn(job({ copies: [{ id: "x", source: "linkedin-search", url: "https://www.linkedin.com/jobs/view/2" }] }))).toBe("both");
+  // A channel post's apply link is often a LinkedIn or careers link: the job is still one only Telegram gave.
+  expect(foundOn(job({ source: "telegram-search", url: "https://www.linkedin.com/jobs/view/3" }))).toBe("telegram");
+  expect(foundOn(job({ source: "telegram-search", copies: [{ id: "y", source: "company:Example Co", url: "https://jobs.example.com/9" }] }))).toBe("company");
 });
 
 test("the programmes filter shows one kind, or both, in every group", () => {
@@ -279,4 +282,22 @@ test("a row names a closing date two weeks off or nearer, says when it has passe
   expect(closing(job({ closesOn: "2026-12-01" }), now)).toEqual({ kind: "closed" });
   expect(closing(job({ closesOn: "2026-12-30" }), now)).toBeNull();
   expect(closing(job(), now)).toBeNull();
+});
+
+// The line over the list says what is still to score. After a Find whose scoring stopped at its per-check limit with jobs
+// left, it says more are waiting to be scored, so the person knows the rest were not forgotten.
+test("the jobs a Find's per-check limit left queued are said as waiting to be scored", () => {
+  const done = (over: Partial<Extract<Activity, { phase: "done" }>> = {}): Activity => ({
+    phase: "done", at: "2026-12-09T08:00:00.000Z", ok: true, error: null, found: 50, read: 40, scored: 24, problem: null, stopped: false,
+    remaining: 27, waitingText: 0, landed: { main: 30, lower: 10, setAside: 10, notListed: 0 }, ...over,
+  });
+  expect(toScoreKey(done())).toBe("inbox.moreWaiting");
+  // Scoring off, or nothing scored: the jobs were never started on.
+  expect(toScoreKey(done({ scored: 0 }))).toBe("inbox.notScored");
+  // Stopped by the person, or on a problem: the line says that instead.
+  expect(toScoreKey(done({ stopped: true }))).toBe("inbox.notScored");
+  expect(toScoreKey(done({ ok: false, problem: "limit" }))).toBe("inbox.notScored");
+  expect(toScoreKey(done({ remaining: 0 }))).toBe("inbox.notScored");
+  expect(toScoreKey({ phase: "idle" })).toBe("inbox.notScored");
+  expect(toScoreKey(undefined)).toBe("inbox.notScored");
 });

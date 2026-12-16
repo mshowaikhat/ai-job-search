@@ -1,6 +1,8 @@
 // The UI's server API, mounted at /api. State is read and written through the
 // existing modules only (db, companies, prefs, refresh, discovery), and every
 // change to the user's files reaches open pages over one server-sent event stream.
+import { channelName, liveChannelCheck, type ChannelCheck, type CheckChannel } from "./telegram.ts";
+import { livePictureGet, pictureFile, savePictures, type PictureGet } from "./pictures.ts";
 import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { Hono, type Context } from "hono";
@@ -12,12 +14,14 @@ import {
   markDoorDone, markRulesSeen, markUnseen, open, redoMerge, getCompanySource, renameCompanyData, savedCount, scoreAttempts, scoreCost, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
   textQueue, undoMerge, evaluateJobs, jobsTitled, mergeCopies, ownTitle, placesAsked,
   unreviewedSkips, updateRule, waitingForText, type Failure, type InboxDetail, type InboxEntry, type InboxGroups,
-  type AsideCount, type AsidePage, type InboxView, type InboxJob, type RuleChange, type SkipReason, type Store,
+  type AsideCount, type AsidePage, type InboxView, type InboxJob, type ListOrder, type RuleChange, type SkipReason, type Store,
 } from "./db/index.ts";
 import { nameFromLink, type Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
 import { describeCompanies, type Fit } from "./discover/describe.ts";
-import { COUNTRY, judgeLink, liveCareers, liveDescribe, pageOf, pickPage, recordedAsk, recordedCall, type CareersDeps, type DescribeDeps } from "./discover/careers_follow.ts";
+import {
+  COUNTRY, describePass, judgeLink, judgeStoredPages, liveCareers, liveDescribe, pageOf, pickPage, recordedAsk, recordedCall, type CareersDeps, type DescribeDeps,
+} from "./discover/careers_follow.ts";
 import type { Found } from "./discover/careers.ts";
 import { liveSources, liveWeb } from "./discover/careers_web.ts";
 import { captchaOf, fromPosting, interestPage, needsVisibleOf, nextStep, viaDoors, type DiscoverStart, type Discovery } from "./discover/discover.ts";
@@ -30,7 +34,7 @@ import { runPowerShell } from "./powershell.ts";
 import { loadPreferences, type BrowserSettings, type Preferences } from "./prefs.ts";
 import { DAY_OVERRIDES, refreshAll, step, type DaysOverride, type RunReport } from "./refresh.ts";
 import {
-  describeScoring, discoverCompany, findSuggestions, ladderFor, leftOutNames, planRefresh, proposeRules, RunError, score, scoringProblem, type Planned,
+  describeScoring, discoverCompany, findSuggestions, ladderFor, learnLinkedInPages, leftOutNames, planRefresh, proposeRules, RunError, score, scoringProblem, type Planned,
   type ProposeOutcome,
 } from "./run.ts";
 import { enrichTexts, liveFetcher, type Fetcher } from "./enrich.ts";
@@ -290,6 +294,10 @@ export interface ApiDeps {
   judgeTitles: TitleJudge;
   // Fetches one job's posting text after a refresh; a fake in tests, which must never reach a site.
   texts(ws: Workspace, prefs: Preferences): Fetcher;
+  // Fetches a Telegram post's picture after a refresh; a fake in tests, which must never reach a site.
+  picture: PictureGet;
+  // Reads a Telegram channel's newest posts before it is added (telegram-search check); a fake in tests.
+  channelCheck(ws: Workspace): CheckChannel;
 }
 
 const SUGGESTIONS_SHOWN = 20;
@@ -343,7 +351,9 @@ export const liveDeps: ApiDeps = {
   describe: liveDescribe(() => liveSources(systemRunner)),
   judgeDoors: liveJudge(),
   judgeTitles: liveTitleJudge(),
-  texts: (ws, prefs) => liveFetcher(ws.repo, ladderFor(prefs.browser)),
+  texts: (ws, prefs) => liveFetcher(ws.repo, ladderFor(prefs.browser), { linkedin: prefs.linkedin.enabled }),
+  picture: livePictureGet,
+  channelCheck: (ws) => liveChannelCheck(ws.repo),
 };
 
 class Refused extends Error {
@@ -493,10 +503,12 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     if (!p.ok) throw new Refused("bad_files", p.errors.join("\n"), 409);
     return p.prefs;
   };
-  // The user's places, first choice first, for the Inbox order. A broken preferences file leaves the order by score alone.
-  const rankedPlaces = () => {
+  // What the Inbox orders by: the user's places, first choice first, and the companies they follow. A broken file leaves
+  // its part out of the order (by score alone, or every agency below the named employers).
+  const listOrder = (): ListOrder => {
     const p = loadPreferences(ws.prefs);
-    return p.ok ? p.prefs.locations.allowed : [];
+    const c = loadCompanies(ws.companies, "followed");
+    return { places: p.ok ? p.prefs.locations.allowed : [], followed: c.ok ? c.companies : [] };
   };
   const followed = () => {
     const c = loadCompanies(ws.companies, "followed");
@@ -659,7 +671,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     });
     setStage("checking");
     const started = refresh!;
-    void runAll(plan, lang, days);
+    void runAll(plan, lang, days, only);
     return started;
   }
 
@@ -706,7 +718,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     joined.push(readPart(plan, at));
   }
 
-  async function runAll(plan: Planned, lang: Lang, days?: DaysOverride) {
+  async function runAll(plan: Planned, lang: Lang, days?: DaysOverride, only?: string) {
     const runPrefs = plan.prefs;
     const checked = step("check");
     joined = [];
@@ -724,7 +736,18 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     // The next step is set before the check reads as finished, so no page sees a gap between the two.
     if (ok) stage = "reading";
     update({ ...refresh!, finished: { at: new Date().toISOString(), ok, error: error ?? (ok ? null : "every source failed") } });
+    // A stored LinkedIn page the check's cards showed is another company's is replaced (run.ts learnLinkedInPages).
+    if (plan.linkedinPages) for (const line of learnLinkedInPages(ws, plan.linkedinPages)) console.log(line);
     if (!ok) return finishCycle({ ok: false, error: error ?? "every source failed", scored: 0, problem: null });
+    // Careers pages with no verdict are judged a few at a time (careers_follow.ts judgeStoredPages); a company's own look
+    // judges its page alone.
+    if (deps.careers && (!only || only.startsWith("company:"))) {
+      const judging = step("careers pages");
+      const { careers } = deps;
+      const pass = await (async () => judgeStoredPages(db(), followed().filter((c) => !only || sourceName(c.name) === only), careers))()
+        .catch((err: unknown) => console.error(`careers pages: ${err instanceof Error ? err.message : String(err)}`));
+      judging(pass ? describePass(pass) : undefined);
+    }
     // The titles no rule decided go to the AI first, so a title it keeps joins the posting texts.
     const judged = step("titles");
     const titles = await judgeTitles(db(), runPrefs, deps.judgeTitles).catch((err) => console.error(`titles: ${err instanceof Error ? err.message : String(err)}`));
@@ -795,6 +818,9 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   async function readTexts(p: Preferences) {
     const jobs = textQueue(db()).length;
     setTexts({ startedAt: new Date().toISOString(), jobs, done: 0, fetched: 0, finished: jobs === 0 ? new Date().toISOString() : null });
+    // Telegram's picture links expire within hours: the pictures are saved beside the texts, never waited on, and a
+    // failure never holds the texts up.
+    void savePictures(db(), ws.pictures, deps.picture).catch((err: unknown) => console.error(`pictures: ${err instanceof Error ? err.message : String(err)}`));
     if (jobs === 0) return;
     // Each stored text changes the DB file, and the watcher tells open pages, which re-read the status and this run.
     await enrichTexts(db(), deps.texts(ws, p), {
@@ -1161,10 +1187,10 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   });
 
   // The main and lower groups as one list, for the screens that read one list.
-  app.get("/inbox", (c) => c.json<InboxJob[]>(inboxJobs(judged(), rankedPlaces())));
+  app.get("/inbox", (c) => c.json<InboxJob[]>(inboxJobs(judged(), listOrder())));
 
   // The Inbox read model: main and lower matches in full, set aside counted.
-  app.get("/inbox/groups", (c) => c.json<InboxView>(inboxView(judged(), new Date(), rankedPlaces())));
+  app.get("/inbox/groups", (c) => c.json<InboxView>(inboxView(judged(), new Date(), listOrder())));
 
   // ?offset=&limit=&q=&only=graduate|tamheer|programs. A page of set aside, each job with its reason, narrowed by the
   // Inbox's search and its programmes filter.
@@ -1180,7 +1206,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const only = PROGRAM_ONLY.find((o) => o === asked) ?? null;
     if (asked !== null && only === null) throw new Refused("bad_request", `only must be one of ${PROGRAM_ONLY.join(", ")}`, 400);
     const ask = { query: c.req.query("q") ?? "", only, offset: count("offset", 0, Number.MAX_SAFE_INTEGER), limit: count("limit", ASIDE_PAGE, MAX_ASIDE_PAGE) };
-    return c.json<AsidePage>(asidePage(judged(), ask, new Date(), rankedPlaces()));
+    return c.json<AsidePage>(asidePage(judged(), ask, new Date(), listOrder()));
   });
 
   // Undoes a silent merge (a copy merged as identical, or a city grouped into one job): the job is listed on its own
@@ -1207,6 +1233,13 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   };
 
   app.get("/jobs/:id", (c) => c.json<InboxDetail>(inInbox(c.req.param("id"))));
+
+  // A Telegram job's saved picture, from the app's own folder: the page never loads Telegram's link.
+  app.get("/jobs/:id/picture", (c) => {
+    const file = pictureFile(db(), ws.pictures, c.req.param("id"));
+    if (!file) throw new Refused("not_found", `${c.req.param("id")} has no picture`, 404);
+    return c.body(new Uint8Array(file.bytes), 200, { "Content-Type": file.type, "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff" });
+  });
 
   // The job was opened. It stays seen.
   app.post("/jobs/:id/seen", (c) => {
@@ -1544,9 +1577,17 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   };
   app.get("/settings", (c) => c.json<SettingsView>(settingsView(prefs(), deps.installed(), readForPlaces())));
 
-  // Body: any of { scoring, schedule, browser, linkedin, filters } (filters may be partial). Merged into
+  // Body: any of { scoring, schedule, browser, linkedin, telegram, filters } (filters may be partial). Merged into
   // preferences.json and checked before it is written; a new schedule also moves the installed scheduled task. A filter
   // change answers with what it did to the jobs listed now.
+  // Body: { channel } (a username or a t.me link). What the channel's newest posts give, before it is added; adding is
+  // the PUT below, which the page and the agent's command send unless the channel cannot be read at all.
+  app.post("/settings/telegram/check", async (c) => {
+    const name = channelName(field(await body(c), "channel"));
+    if (!name) throw new Refused("bad_request", "send { \"channel\": \"<username or t.me link>\" }: a channel username is 5 to 32 letters, digits or _", 400);
+    return c.json<ChannelCheck>(await deps.channelCheck(ws)(name));
+  });
+
   app.put("/settings", async (c) => {
     let change;
     try {

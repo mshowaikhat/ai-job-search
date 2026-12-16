@@ -1,0 +1,58 @@
+{
+  "statusCode": 200,
+  "message": "success",
+  "results": {
+    "jobs": [
+      {
+        "uuid": "9f3b6a28-1e4c-4d7b-8a95-3b2c1d0e6f57",
+        "title": "Retail Operations Specialist",
+        "company_uuid": "0b8f6d2e-3c41-4a5b-9e7d-1f2a3b4c5d6e",
+        "url": "https://careers.acmebank.example/jobs/retail-operations-specialist-1797000003",
+        "is_top": false,
+        "gpa": 0,
+        "years_of_experience": [],
+        "geolocation": {
+          "latitude": 0,
+          "longitude": 0
+        },
+        "willing_to_travel": false,
+        "willing_to_relocate": false,
+        "owns_a_car": false,
+        "visa_sponsorship": false,
+        "salary": {
+          "min": 0,
+          "max": 0
+        },
+        "gender": null,
+        "description": "<p fr-original-style=\"\" style=\"font-size: 14px;\">Run branch operations.</p>",
+        "requirements": "",
+        "skills": [],
+        "uri": "retail-operations-specialist-1797000003",
+        "posted_at": "2026-12-15 08:04:30",
+        "job_type": [],
+        "degree": [],
+        "industry": [],
+        "major": [],
+        "nationality": [],
+        "career_level": [],
+        "languages": [],
+        "location": {
+          "city": null,
+          "country": null
+        },
+        "category": [
+          "Experienced"
+        ]
+      }
+    ],
+    "total": 3,
+    "limit": 20,
+    "page": 2,
+    "pages": 1
+  },
+  "dateTime": {
+    "date": "2026-12-16 15:00:00.000000",
+    "timezone_type": 3,
+    "timezone": "UTC"
+  }
+}

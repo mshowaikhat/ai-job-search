@@ -17,7 +17,7 @@ const SECTIONS = [
 ];
 
 // A path that names one job by its title under a careers folder: /sa/careers/junior-erp-sales-executive-saudi-arabia.
-function titledPath(url: URL): boolean {
+export function titledPath(url: URL): boolean {
   const parts = url.pathname.split("/").filter(Boolean).map(safeDecode);
   const at = parts.findIndex((p) => /^(?:careers?|jobs?|vacanc(?:y|ies)|openings?|positions?|opportunities)$/i.test(p));
   const last = parts.at(-1);

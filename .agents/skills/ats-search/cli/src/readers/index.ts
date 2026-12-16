@@ -1,6 +1,7 @@
 import { ashby } from "./ashby.js"
 import { breezy } from "./breezy.js"
 import { eightfold } from "./eightfold.js"
+import { elevatus } from "./elevatus.js"
 import { greenhouse } from "./greenhouse.js"
 import { lever } from "./lever.js"
 import { oracle } from "./oracle.js"
@@ -18,7 +19,7 @@ import type { Reader } from "../posting.js"
 // readers that recognise their vendor's own hosts or paths get the URL first.
 export const READERS: Reader[] = [
   greenhouse, workable, smartrecruiters, pinpoint, lever, ashby, oracle, workday,
-  breezy, recruitee, teamtailor, rippling, eightfold,
+  breezy, recruitee, teamtailor, rippling, eightfold, elevatus,
   successfactors,
 ]
 

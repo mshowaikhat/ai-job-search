@@ -142,17 +142,27 @@ export function statedWebsite(html: string): string | null {
 // address gives the site.
 export const oracleSiteNumber = (html: string): string | null => /site_?number["']?\s*[:=]\s*["']?(CX_\d+)/i.exec(html)?.[1] ?? null;
 
+// The company an Elevatus career portal names in its page data (`portalLayout.company_uuid.id`), on a page that loads
+// Elevatus's files: its jobs are cards with buttons, no links, and its API answers only for that company.
+const elevatusCompany = (html: string): string | null =>
+  /\belevatus\.io\b/.test(html) && html.includes('"portalLayout"')
+    ? (/"company_uuid"\s*:\s*\{\s*"id"\s*:\s*"([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})"/i.exec(html)?.[1]?.toLowerCase() ?? null)
+    : null;
+
 // The board a page names in its own markup when its address does not. A SuccessFactors career site names its tenant in
 // every page's `j2w.init` settings; the reader takes it as `?company=`. An Oracle site addressed by name
-// (/sites/Acme/jobs) names its number; the reader takes the address with the number (/sites/CX_1/jobs).
+// (/sites/Acme/jobs) names its number; the reader takes the address with the number (/sites/CX_1/jobs). An Elevatus
+// portal names its company id; the reader takes it as `?company_uuid=` on the portal's jobs page.
 export function matchPage(html: string, pageUrl: string): SourceMethod | null {
   const page = parse(pageUrl);
   if (!page) return null;
   const company = /["']ssoCompanyId["']\s*:\s*["']([A-Za-z0-9_-]+)["']/.exec(html)?.[1];
   const site = oracleSiteNumber(html);
   const named = /^(\/hcmUI\/CandidateExperience\/[^/]+\/sites\/)[^/]+/;
+  const elevatus = elevatusCompany(html);
   const url = company ? `${page.origin}/?company=${company}`
     : site && named.test(page.pathname) ? `${page.origin}${page.pathname.replace(named, `$1${site}`)}`
+    : elevatus ? `${page.origin}/jobs?company_uuid=${elevatus}`
     : null;
   const found = url ? detectReader(url) : null;
   return found ? { kind: "reader", vendor: found.reader.vendor, board: found.board, url: url! } : null;

@@ -39,4 +39,5 @@ export const NOT_ASKED: Readonly<Record<string, string>> = {
   "schedule.pausedUntil": "a pause the user sets from the app",
   maxYearsAsked: "no limit until the user sets one on the Preferences screen, where the jobs it would set aside show at once",
   "browser.readDespiteRobots": "off until the user turns on Settings' Pages closed to apps switch; question 21 only says it exists, and no answer is saved",
+  "telegram.channels": "no channels until the user names one; an agent adds it with bun run app telegram add <channel>",
 };

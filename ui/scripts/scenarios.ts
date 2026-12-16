@@ -202,6 +202,15 @@ What you will learn
 - Present what you found to managers, in Arabic and English.
 
 ${closing}`;
+// Jobs from a Telegram channel: a flyer above a short post, a post that is only a picture, and a post whose apply link is
+// on LinkedIn, which is off.
+const TELEGRAM_EXTRA: FixtureJob[] = [
+  { title: "Data Analyst - Graduate Program", company: "Example Energy Co", location: "Dhahran", postedDaysAgo: 0, foundDaysAgo: 0, telegram: "picture",
+    description: PROGRAM_POSTING("Apply through the link in the post.") },
+  { title: "Sample Graduate Jobs, 2026-12-15", company: "Sample Graduate Jobs", postedDaysAgo: 0, foundDaysAgo: 0, telegram: "pictureOnly" },
+  { title: "Accounting - Internship Program", company: "Example Trading Co", postedDaysAgo: 1, foundDaysAgo: 0, telegram: "linkedinOff" },
+];
+
 const PROGRAMS_EXTRA: FixtureJob[] = [
   { title: "Graduate Development Program 2027", company: "Example Energy Co", location: "Dhahran", postedDaysAgo: 1, foundDaysAgo: 0, employmentType: "full_time",
     score: fits(78, [said("Rotations in data and cloud, the work you studied", "تنقّل بين فرق البيانات والسحابة، وهو ما درسته")], [said("Asks for a GPA you have not listed", "يطلب معدلًا لم تذكره")]),
@@ -380,11 +389,12 @@ function refreshBreak(kind: RefreshBreak, hung: Set<() => void>) {
 }
 
 // Settings while a save is under way, after a save failed, while the check for updates runs, when it could not reach the
-// releases page, when it finds a newer version (with local changes, and without), and when the app's own look already
-// found one and the toast said so.
+// releases page, when it finds a newer version (with local changes, and without), when it finds this copy is the newest,
+// and when the app's own look already found one and the toast said so.
 const SETTINGS_STATES = {
   saving: { save: "hang" }, saveFailed: { save: "fail" }, updating: { update: "hang" }, updateFailed: { update: "fail" },
-  updateNewer: { update: "newer" }, updateNewerClean: { update: "newerClean" }, updateKnown: { notice: "told" },
+  updateNewer: { update: "newer" }, updateNewerClean: { update: "newerClean" }, updateCurrent: { update: "current" },
+  updateKnown: { notice: "told" },
 } as const;
 
 // One server per scenario and language (the user scored in the language they read in), plus one whose refresh is
@@ -487,7 +497,7 @@ export function serveScenarios() {
 // fresh one), serving the page built into `dist`. Each kind is a real server state, never a switch inside the UI.
 export const SHOT_KINDS = [
   "normal", "updateNotice", "lastFailed", "lastFailedKinds", "firstRun", "done", "noSources", "loading", "loadFailed", "inboxFailed", "large", "looking", "scoring", "translate", "setupNeeded",
-  "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed", "settingsUpdateNewer", "settingsUpdateNewerClean", "settingsUpdateKnown", "settingsCost", "asideReasons",
+  "prefs", "prefsBare", "prefsLearned", "prefsSuggesting", "prefsSuggestFailed", "settingsFailed", "settingsSaving", "settingsSaveFailed", "settingsUpdating", "settingsUpdateFailed", "settingsUpdateNewer", "settingsUpdateNewerClean", "settingsUpdateCurrent", "settingsUpdateKnown", "settingsCost", "asideReasons",
   "settingsNoAi", "settingsOff", "settingsPaused", "settingsPauseEnded", "settingsTaskFailing", "settingsOpencode", "settingsNotInstalled",
   "companies", "companiesNew", "companiesProblems", "companiesRobots", "companiesWindow", "companiesEmpty", "companiesInterest", "companiesInterestMany", "companiesInterestDoors", "companiesLooking", "companiesSearching", "companiesSearchFailed", "companiesNoneFound", "companiesFollowing",
   "companiesNotFound", "companiesOnlyLinkedin", "companiesFailed", "companiesLarge", "companiesLinkedinOnly", "companiesLinkedinOff", "companiesHeld",
@@ -499,8 +509,12 @@ export const SHOT_KINDS = [
   // away, and no AI chosen yet.
   "companiesDescribing", "companiesChoices", "companiesDescribeRefused", "companiesNoAi",
   "trackerEmpty", "trackerFailed", "programs",
+  // Jobs from a Telegram channel listed in Settings, with their posts' pictures.
+  "telegram",
   // A scoring run that ends once asked to stop; one whose AI program is not signed in; a check that finds three jobs.
   "scoringStops", "scoringSignedOut", "found",
+  // The same check, whose scoring stops at its per-check limit with jobs left to score.
+  "foundLimit",
   // The same check pressed again within the hour: LinkedIn left out, and "Read LinkedIn again" beside the button.
   "readAgain",
   // The believable job search behind the README pictures (scripts/showcase_data.ts).
@@ -670,7 +684,7 @@ const CLUSTER: FixtureOptions = {
   ...WATCHING,
   followed: [...NORMAL, company("Sample Logistics", "careers.sample-logistics.example"), company("Sample Pharma", "jobs.example-pharma.example"), company("Sample Steel", "steel-jobs.example")],
   history: { ...WATCHING.history, "Sample Logistics": [3, "error", "error"], "Sample Pharma": [6], "Sample Steel": [2] },
-  pages: { "Sample Pharma": { state: "held", waiting: 2 }, "Sample Steel": { state: "unsure" } },
+  pages: { "Sample Pharma": { state: "held", waiting: 2, doubt: { kind: "signin" } }, "Sample Steel": { state: "unsure" } },
 };
 const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companiesCluster: CLUSTER,
@@ -701,8 +715,9 @@ const COMPANY_SHOTS: Partial<Record<ShotKind, FixtureOptions>> = {
   companiesLinkedinOnly: LINKEDIN_ONLY,
   companiesLinkedinOff: { ...LINKEDIN_ONLY, linkedin: false },
   companiesHeld: HELD,
-  // The held company's two Inbox jobs and one more wait: the 3 its last read listed.
-  companiesPages: { ...WATCHING, pages: { "Sample Health": { state: "unsure" }, "Riyadh Digital Payments": { state: "held", waiting: 1 } } },
+  // The held company's two Inbox jobs and one more wait: the 3 its last read listed. Example Co's page was judged after it
+  // was followed: the check doubts it, and its jobs stay in the Inbox.
+  companiesPages: { ...WATCHING, pages: { "Example Co": { state: "unsure", doubt: { kind: "owner", owner: "Example Holdings", lang: "en" } }, "Sample Health": { state: "unsure" }, "Riyadh Digital Payments": { state: "held", waiting: 1, doubt: { kind: "untied", site: "riyadhdigitalpay.sa" } } } },
   companiesSearchRefused: { ...WATCHING, discoverer: "refused" },
 };
 
@@ -749,6 +764,11 @@ const SCORING_INBOX = INBOX_NORMAL.map((j) =>
   ["Business Intelligence Developer", "Data Engineer", "أخصائي تقارير مالية"].includes(j.title) ? { ...j, score: undefined } : j,
 );
 
+// A per-check limit of one job, and a made-up AI that scores each of the waiting jobs when it gets to it: a check that
+// scores one and leaves two waiting.
+const PER_CHECK = { ...CHOICE, perCheck: 1 };
+const PER_CHECK_SCORES = { delayMs: 0, scores: Object.fromEntries(["Business Intelligence Developer", "Data Engineer", "أخصائي تقارير مالية"].map((t) => [t, fits(72, [CLOSE])])) };
+
 // What one check finds: two jobs for the person and one their preferences leave out.
 const FOUND: Source[] = [{
   name: "company:Example Co",
@@ -794,6 +814,7 @@ function prefsShots(normal: FixtureOptions): Partial<Record<ShotKind, FixtureOpt
     settingsUpdateFailed: { ...wants, ...SETTINGS_STATES.updateFailed },
     settingsUpdateNewer: { ...wants, ...SETTINGS_STATES.updateNewer },
     settingsUpdateNewerClean: { ...wants, ...SETTINGS_STATES.updateNewerClean },
+    settingsUpdateCurrent: { ...wants, ...SETTINGS_STATES.updateCurrent },
     settingsUpdateKnown: { ...wants, ...SETTINGS_STATES.updateKnown },
     // The Inbox jobs were scored in a run the AI reported a cost for: the line beside "Score after each look".
     settingsCost: { ...wants, inbox: INBOX_NORMAL, costUsd: 0.42 },
@@ -837,14 +858,16 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     : kind === "scoringStops" ? { ...normal, inbox: SCORING_INBOX, scorer: "stops" }
     : kind === "scoringSignedOut" ? { ...normal, inbox: SCORING_INBOX, scorer: "signedOut" }
     : kind === "found" ? { ...normal, prefs: WANTS }
+    : kind === "foundLimit" ? { ...normal, inbox: SCORING_INBOX, scoring: PER_CHECK, scorer: PER_CHECK_SCORES }
     : kind === "readAgain" ? { ...normal, prefs: WANTS, leftOut: 30 }
     : kind === "translate" ? { ...normal, translator: TRANSLATED }
     // Jobs in the Inbox and nothing tracked yet; and a tracker file the app cannot read.
     : kind === "trackerEmpty" ? { ...normal, inbox: INBOX_NORMAL, tracker: undefined }
     : kind === "trackerFailed" ? { ...normal, failRoutes: ["/api/tracker"] }
+    : kind === "telegram" ? { ...normal, inbox: [...TELEGRAM_EXTRA, ...(normal.inbox ?? [])], prefs: { telegram: { channels: ["SampleGradJobs", "Sample_Coop_Jobs"] } } }
     : kind === "programs" ? { ...normal, inbox: [...PROGRAMS_EXTRA, ...(normal.inbox ?? []), PROGRAMS_SAVED], prefs: { graduatePrograms: true, tamheer: true } }
     : { ...normal, setup: "needed" });
-  const sources = kind === "looking" ? () => lookingSources(hung) : kind === "companiesLooking" ? () => companiesLooking(hung) : kind === "companiesLookingSeveral" ? () => companiesLookingSeveral(hung) : kind === "found" || kind === "readAgain" ? () => FOUND : undefined;
+  const sources = kind === "looking" ? () => lookingSources(hung) : kind === "companiesLooking" ? () => companiesLooking(hung) : kind === "companiesLookingSeveral" ? () => companiesLookingSeveral(hung) : kind === "found" || kind === "foundLimit" || kind === "readAgain" ? () => FOUND : undefined;
   const server = serveFixture({ ...options, lang, dist }, sources);
   return {
     base: server.base,

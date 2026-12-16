@@ -12,7 +12,7 @@ import { countReader, isAtsHost, isVendorMarketing, listPage, matchPage, matchUr
 import { boardVerdict, longerSite, nameVerdict, pageNames, relatedSite, sawLine, type NameVerdict } from "./name.ts";
 import { BLOCK_ERROR, CERT_ERROR, needsVisibleError, NO_LIST_ERROR, WRONG_SITE_ERROR } from "./failure.ts";
 import { countryOf, EDITION, forCountry, type Country } from "./country.ts";
-import { findDoors, isInterest, programOfLink, type FindDoors, type FoundDoors, type Door, type Program, type SeenPage, type Undecided } from "./doors.ts";
+import { findDoors, isInterest, programOfLink, talentPosting, type FindDoors, type FoundDoors, type Door, type Program, type SeenPage, type Undecided } from "./doors.ts";
 import { LinkedInLinks } from "./linkedin_page.ts";
 import { postingPage, underPosting, withoutApply } from "./posting.ts";
 import { offTopic, safeDecode } from "./url.ts";
@@ -250,6 +250,17 @@ async function render(url: string, opts: DiscoverOptions, worthFollowing: (page:
 
 type Queued = { url: string; depth: number; score: number };
 
+// A page as discovery tells pages apart: its address without the query fields a web framework writes its session state
+// into, named with a leading underscore (Oracle ADF's `_adf.ctrl-state` and `_afrLoop`, E-Business Suite's `_ti`), or a
+// session id. Such a page links to itself at a new address on every visit.
+function pageKey(url: string): string {
+  if (!URL.canParse(url)) return url;
+  const u = new URL(url);
+  for (const key of [...u.searchParams.keys()]) if (key.startsWith("_") || /^jsessionid$/i.test(key)) u.searchParams.delete(key);
+  u.pathname = u.pathname.replace(/;jsessionid=[^/]*$/i, "");
+  return u.href;
+}
+
 // An address that names careers or jobs, in its path or at the start of its host (careers.acme.sa, jobs.acme.com).
 const careersLike = (url: string): boolean => {
   const u = new URL(url);
@@ -415,8 +426,8 @@ async function crawlDoors(seed: string, opts: DiscoverOptions, onLinkedIn: Linke
   if (pages.length === 0) return found;
   const { doors, undecided } = await siteDoors(pages, found.method, async (url) => {
     const out = await render(url, opts, () => true);
-    // A door that opens on one job's posting is no door.
-    return out.kind === "ok" && !postingPage(out.html, out.finalUrl || url) ? { finalUrl: out.finalUrl || url, html: out.html } : null;
+    // A door that opens on one job's posting is no door, unless the posting is the job system's talent community.
+    return out.kind === "ok" && (!postingPage(out.html, out.finalUrl || url) || talentPosting(new URL(url))) ? { finalUrl: out.finalUrl || url, html: out.html } : null;
   }, opts.skip, countryIn(opts));
   // A list behind a door of the company's jobs stands in for the main list when the search found none.
   const list = found.method.kind === "none" ? doors.find((d) => d.how === "list" && d.program === "jobs") : undefined;
@@ -434,11 +445,12 @@ async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPag
   const seeds = [seed];
   const sites = new Set(seeds.flatMap((s) => (URL.canParse(s) ? [siteOf(new URL(s).hostname)] : [])));
 
+  // Pages by pageKey: a page that draws its session state into every link is one page however it is linked.
   const seen = new Set<string>();
   const queue: Queued[] = [];
   const enqueue = (q: Queued) => {
-    if (seen.has(q.url)) return;
-    seen.add(q.url);
+    if (seen.has(pageKey(q.url))) return;
+    seen.add(pageKey(q.url));
     queue.push(q);
     queue.sort((a, b) => a.depth - b.depth || b.score - a.score);
   };
@@ -481,7 +493,7 @@ async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPag
     // with JavaScript, so it climbs on too.
     // A page that says it lists no jobs is an answer as it is, and is not opened again in a browser.
     const out = await render(url, opts, (p) =>
-      jobLinks(p.html, p.finalUrl).size > 0 || emptyStatement(p.html) !== null
+      jobLinks(p.html, p.finalUrl).size > 0 || emptyStatement(p.html, p.rung !== "plain") !== null
       || (!LIST_URL.test(new URL(p.finalUrl).pathname) && candidates(p.html, p.finalUrl, sites, country).length > 0));
     if (out.kind !== "ok") {
       trail.push({ url, depth, result: out.kind, ...("rung" in out ? { rung: out.rung } : {}), note: note(out) });
@@ -490,6 +502,7 @@ async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPag
       continue;
     }
     const finalUrl = out.finalUrl || url;
+    seen.add(pageKey(finalUrl));
     if (depth === 0) sites.add(siteOf(new URL(finalUrl).hostname));
     const links = jobLinks(out.html, finalUrl).size;
     const names = pageNames(out.html);
@@ -526,7 +539,7 @@ async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPag
     // A page with no job on it that says it has none is the careers list, empty right now: it is kept as the list, so
     // every look reads this one page (and finds the jobs when they come) instead of crawling the site again. The home
     // page of a company says it only by chance, so there it counts only when the address or the host is a careers one.
-    const said = links === 0 && !here && !posting && !aside ? emptyStatement(out.html) : null;
+    const said = links === 0 && !here && !posting && !aside ? emptyStatement(out.html, out.rung !== "plain") : null;
     if (said && (depth > 0 || careersLike(finalUrl) || candidates(out.html, finalUrl, sites, country).length === 0)) {
       step.empty = true;
       step.note = [step.note, `the page says: ${said}`].filter(Boolean).join("; ");
@@ -539,18 +552,18 @@ async function crawlJobs(seed: string, opts: DiscoverOptions, seenPages: SeenPag
       : candidates(out.html, finalUrl, sites, country);
     // A link to an ATS ends the search: a reader first, then one without; of each, the best link first, so a programme's
     // board comes after the main one.
-    const matched = next.flatMap((c) => (seen.has(c.url) ? [] : [{ c, m: matchUrl(c.url) }]))
+    const matched = next.flatMap((c) => (seen.has(pageKey(c.url)) ? [] : [{ c, m: matchUrl(c.url) }]))
       .filter((x): x is { c: Candidate; m: SourceMethod } => x.m !== null)
       .sort((a, b) => Number(b.m.kind === "reader") - Number(a.m.kind === "reader") || b.c.score - a.c.score);
     for (const { c, m } of matched) {
-      seen.add(c.url);
+      seen.add(pageKey(c.url));
       if (emptyReader && sameMethod(m, emptyReader)) continue;
       const linkStep: TrailStep = { url: c.url, depth: depth + 1, result: "matched", note: m.vendor ?? undefined };
       trail.push(linkStep);
       if (await settle(m, linkStep)) return { method: m, trail };
       // A sign-up page of the company's ATS is opened: its "View all jobs" button is the next hop.
       if (m.kind === "list") {
-        seen.delete(c.url);
+        seen.delete(pageKey(c.url));
         enqueue({ url: c.url, depth: depth + 1, score: Number.MAX_SAFE_INTEGER });
       }
     }

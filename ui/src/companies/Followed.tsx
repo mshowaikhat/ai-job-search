@@ -15,9 +15,10 @@ import { pageIn } from "../../server/text.ts";
 import { InterestSection } from "./Interest.tsx";
 import { Picker, type Pick } from "./Picker.tsx";
 import {
-  AGENT_CAN_READ, asQuery, aToZ, byLetter, choicesOf, detailOf, DIGITS, endOf, failureOf, isLink, lineOf, needsAttention, offersLinkedIn, pendingFollows, PROBLEMS, readNotes,
+  AGENT_CAN_READ, asQuery, aToZ, byLetter, choicesOf, detailOf, DIGITS, doubtSaid, endOf, failureOf, isLink, lineOf, needsAttention, offersLinkedIn, pendingFollows, PROBLEMS, readNotes,
   relinkKey, rowState, sourceLine, summary, type Fix, type FollowTask, type Line, type RowState,
 } from "./model.ts";
+import type { Doubt } from "../../server/discover/careers_check.ts";
 
 const SETTINGS = "/settings";
 
@@ -268,12 +269,14 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
   const { careersUrl } = company;
   const linkedinOnly = careersUrl === null;
   const held = company.page?.state === "held";
+  // A page the check doubts, held or already read before it was judged, can be kept as it is.
+  const keepable = held || company.page?.doubt != null;
   const behindId = `co-behind-${index}`;
   const forRow = (action: string) => t("common.forItem", { action, title: company.name });
   const menu: MenuAction[] = [
     ...(busy ? [] : [{ id: "look", label: t("companies.menu.look"), icon: FIND_ICON, onSelect: () => handlers.onLook(company) }]),
-    // A held page can be kept from the menu too, when a problem has line two.
-    ...(busy || !held ? [] : [{ id: "confirm", label: t("companies.page.use"), icon: "check" as const, onSelect: () => handlers.onConfirm(company) }]),
+    // A doubted page can be kept from the menu, also when a problem has line two.
+    ...(busy || !keepable ? [] : [{ id: "confirm", label: t("companies.page.use"), icon: "check" as const, onSelect: () => handlers.onConfirm(company) }]),
     ...(careersUrl === null ? [] : [{ id: "open", label: t("companies.menu.open"), icon: "arrow-square-out" as const, onSelect: () => window.open(careersUrl, "_blank", "noopener,noreferrer") }]),
     // The choice only shows while LinkedIn is on, and only for a company that has a careers page to fall back on.
     ...(busy || careersUrl === null ? [] : company.source.linkedin
@@ -332,14 +335,21 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
     if (line.kind !== "ok" && state.kind === "ok") behind.push(t("companies.row.looked", { when: formatRelative(new Date(state.checkedAt), now, lang) }));
   }
   const detail = line.kind === "problem" ? detailOf(company)?.kind : undefined;
+  // A held page, or a read one the check doubts, says which site it doubts and why: a short sentence on line two, and a
+  // fuller one, naming the company's own site or the job site's owner, leading what sits behind it.
+  const doubted = line.kind === "held" || (line.kind === "from" && line.doubt) ? doubtSaid(line.doubt) : null;
+  const named = doubted && (line.kind === "held" || line.kind === "from")
+    ? { host: isolate(line.host), ...(doubted.vars.site && { site: isolate(doubted.vars.site) }), ...(doubted.vars.owner && { owner: isolate(doubted.vars.owner) }) }
+    : {};
   // The sentence line two says when something asks for the person. A narrow row cuts it short, so it also leads what
   // sits behind the line. Without a careers page, "did not answer" is LinkedIn's doing.
   const said =
     line.kind === "relinkFailed" ? t("companies.relink.failed")
     : line.kind === "problem" ? t(linkedinOnly && line.problem === "no_answer" ? "companies.problem.no_answer.linkedin" : `companies.problem.${line.problem}`)
-    : line.kind === "held" ? t("companies.page.held", { host: isolate(line.host) })
+    : doubted ? t(doubted.key, named)
     : null;
-  const tip = [...(said ? [said] : []), ...behind];
+  const lead = doubted?.why ? [t(doubted.why, named), ...(company.page?.waiting ? [t("companies.page.why.note")] : [])] : said ? [said] : [];
+  const tip = [...lead, ...behind];
 
   const two = (() => {
     switch (line.kind) {
@@ -367,23 +377,25 @@ function CompanyRow({ row, isNew, index, handlers }: { row: Row; isNew: boolean;
             {act[line.fix]}
           </>
         );
+      // Which site it doubts and why, with the ways out: look at the page, or give another link. Using it as it is
+      // stays in the menu. A read page the check doubts says the same, its jobs still shown.
       case "held":
-        return (
-          <>
-            <Icon name="warning-circle" size={15} />
-            <Said text={said!} />
-            <Act item={company.name} onClick={() => handlers.onConfirm(company)} action="confirm">{t("companies.page.use")}</Act>
-            <Act item={company.name} onClick={() => handlers.onRelink(company)} action="relink">{t("companies.page.change")}</Act>
-          </>
-        );
       case "from":
-        return (
+        if (!doubted) return (
           <>
             <span className="co-text" data-parts="">
               {state.kind === "ok" && <span>{t("companies.row.looked", { when: formatRelative(new Date(state.checkedAt), now, lang) })}</span>}
               <Said className="co-part" text={t("companies.page.from", { host: isolate(line.host) })} />
             </span>
             <Act item={company.name} onClick={() => handlers.onRelink(company)} action="relink">{t("companies.page.change")}</Act>
+          </>
+        );
+        return (
+          <>
+            <Icon name="warning-circle" size={15} />
+            <Said text={said!} />
+            {act.open}
+            {act.relink}
           </>
         );
       case "interest":

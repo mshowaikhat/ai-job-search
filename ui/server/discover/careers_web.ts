@@ -221,7 +221,10 @@ export function liveSources(runner: Runner): SourceWeb {
       if (got.status >= 400) return unread(`http ${got.status}`, 1);
       const plain = readOf(url, got.finalUrl, got.html, 1);
       if (plain.kind !== "read" || plain.text.length >= 100 || !browser) return plain;
-      const h = await attempt("headless", got.finalUrl, { runner, sessionPrefix: "describe", robots: robotsOnce(got.finalUrl, runner) });
+      // The browser opens the page only when robots.txt allows it there; one that holds it back sends no second request.
+      const robotsThere = robotsOnce(got.finalUrl, runner);
+      if ((await robotsThere()).kind !== "allowed") return plain;
+      const h = await attempt("headless", got.finalUrl, { runner, sessionPrefix: "describe", robots: robotsThere });
       return h.kind === "ok" ? readOf(url, h.finalUrl || got.finalUrl, h.html, 2) : { ...plain, fetches: 2 };
     },
   };

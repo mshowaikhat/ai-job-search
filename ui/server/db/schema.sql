@@ -61,6 +61,9 @@ CREATE TABLE IF NOT EXISTS jobs (
   -- country, a list read whole): a job of it that states no place may be anywhere, and waits for its place
   -- (filters.ts location_unknown). 0 once a source asked for the places lists it.
   spans_places INTEGER NOT NULL DEFAULT 0 CHECK (spans_places IN (0, 1)),
+  -- 1 while the title is only the kind of offer a Telegram post named ("Internship Program", telegram-search's row with
+  -- no role): the posting's own title replaces it once, when the enrich step reads one (db saveTitle).
+  title_from_kind INTEGER NOT NULL DEFAULT 0 CHECK (title_from_kind IN (0, 1)),
   CHECK (salary_min IS NULL OR salary_max IS NULL OR salary_min <= salary_max)
 );
 CREATE INDEX IF NOT EXISTS jobs_url_clean ON jobs(url_clean);
@@ -255,6 +258,9 @@ CREATE TABLE IF NOT EXISTS company_sources (
   -- "found": {"url", "place"} of the filtered list, null when the page offers none that holds}. Looked for again when
   -- the places change.
   place_filter TEXT CHECK (place_filter IS NULL OR json_valid(place_filter)),
+  -- When the ways to register interest on the company's site were last looked for (a follow, a relink, or a check's
+  -- look at the doors, discover/company.ts); null when never since this column came. A check looks at the oldest first.
+  doors_at TEXT,
   CHECK ((kind = 'reader') = (board IS NOT NULL AND vendor IS NOT NULL)),
   CHECK ((kind = 'none') = (url IS NULL))
 );
@@ -266,7 +272,8 @@ CREATE TABLE IF NOT EXISTS company_sources (
 -- confirms the page or changes it). origin: ai for the finder's verdict; owner for a link the user gave or a page they
 -- confirmed, which no later verdict replaces and which is never held. by: who decided (script, ai, no_ai when the script
 -- judged a page today's discovery found because no AI was chosen or its call failed, owner). tie and confirm say how
--- the page is tied and its list confirmed, NULL when it is not; why holds the check's reasons.
+-- the page is tied and its list confirmed, NULL when it is not; why holds the check's reasons. doubt is what the check
+-- doubts of the page, as JSON (careers_check.ts Doubt): a page the finder picked with a doubt is held.
 CREATE TABLE IF NOT EXISTS careers_pages (
   company_id INTEGER PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
   url TEXT NOT NULL,
@@ -277,6 +284,7 @@ CREATE TABLE IF NOT EXISTS careers_pages (
   confirm TEXT,
   why TEXT NOT NULL CHECK (json_valid(why)),
   judged_at TEXT NOT NULL,
+  doubt TEXT CHECK (doubt IS NULL OR json_valid(doubt)),
   CHECK (origin = 'ai' OR state <> 'held')
 );
 
@@ -426,14 +434,16 @@ CREATE TABLE IF NOT EXISTS held_back (
 );
 
 -- LinkedIn's requests, counted by the day (local) they started and by kind: a role search page, a followed company's
--- search page, a posting's text, a page of the suggestions run. `sent` counts each try, the CLI's retries included, and
--- `refused` each one LinkedIn turned away: every try the CLI retried, which it does only after a 429 or a 5xx, and a
--- request still refused after its retries (linkedin.ts linkedinQueue).
+-- search page, a posting's text, a page of the suggestions run. `sent` counts each try, the CLI's retries included;
+-- `refused` each one LinkedIn turned away: every try the CLI retried after a 429 or a 999, and a request still refused
+-- after its retries; `server_failed` each try the CLI retried after LinkedIn's server failed (a 5xx)
+-- (linkedin.ts linkedinQueue).
 CREATE TABLE IF NOT EXISTS linkedin_requests (
   day TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('role', 'company', 'detail', 'suggest')),
   sent INTEGER NOT NULL DEFAULT 0,
   refused INTEGER NOT NULL DEFAULT 0,
+  server_failed INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (day, kind)
 );
 
@@ -464,6 +474,20 @@ CREATE TABLE IF NOT EXISTS linkedin_company_ids (
   looked_at TEXT NOT NULL,
   error TEXT,
   CHECK (id IS NULL OR error IS NULL)
+);
+
+-- A Telegram post's picture (telegram-search's `picture`): its link on Telegram's file host, which expires within hours,
+-- and its shape as the post lays it out, so the page keeps its room before it loads. `file` is its name under
+-- profile/pictures once pictures.ts saved it, which it does only for a job listed and not set aside; `error` says why a
+-- save failed. The row goes with its job, and pictures.ts removes a file no row names.
+CREATE TABLE IF NOT EXISTS job_pictures (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  url TEXT NOT NULL,
+  width INTEGER NOT NULL CHECK (width > 0),
+  height INTEGER NOT NULL CHECK (height > 0),
+  file TEXT,
+  type TEXT,
+  error TEXT
 );
 
 PRAGMA user_version = 1;

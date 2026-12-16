@@ -17,7 +17,8 @@ import { placeName } from "./detect.ts";
 import type { PostingFacts } from "./posting_page.ts";
 
 // `closesOn`: the last day to apply the page states, when it states one.
-export type PostingFill = PostingFacts & { text: string | null; closesOn?: string | null };
+// `title`: the page's own JobPosting title, when it states one.
+export type PostingFill = PostingFacts & { text: string | null; closesOn?: string | null; title?: string | null };
 // A job page that gave no posting: `gone` holds none that is open (a 404, a closed notice, a page that is not a posting),
 // `blocked` is one the site would not let the app read, `failed` any other failure, which says nothing of the job.
 export type NoPosting = { missing: "gone" | "blocked" | "failed"; error: string };

@@ -35,8 +35,9 @@ import {
 import { companyMatcher, linkedinCompanySlug, linkedinPage, type Company } from "./companies.ts";
 import type { LinkedInSettings } from "./prefs.ts";
 import type { Source, SourceResult, Window } from "./refresh.ts";
+import { linkedinNotSentError } from "./discover/failure.ts";
 import { kept, type Relevance } from "./relevance.ts";
-import { runCli, runSearch } from "./sources.ts";
+import { runCli, runSearch, type Sent } from "./sources.ts";
 import { coveredBy, inSaudiArabia } from "./text.ts";
 
 export const LINKEDIN = "linkedin-search";
@@ -53,18 +54,20 @@ export const FAILED_IN_A_ROW = 3;
 export type Request = { kind: LinkedInKind; what: string };
 // Sends one LinkedIn request in its turn and says whether LinkedIn turned it away after its CLI's retries. `send` calls
 // `sent` with the moment each try left the computer, when its CLI says (PRINT_SENT).
-export type Pace = <T>(request: Request, send: (sent: (at: number) => void) => Promise<T>, refused: (answer: T) => boolean) => Promise<T>;
+export type Pace = <T>(request: Request, send: (sent: Sent) => Promise<T>, refused: (answer: T) => boolean) => Promise<T>;
 
 // How LinkedIn says no through the CLI once its retries are used up: a 429 or a 999, a 403, or a sign-in page.
 const REFUSAL = /\b(429|403|999)\b|too many requests|forbidden|authwall|\bsign[ -]?in\b/i;
 export const isRefusal = (message: string): boolean => REFUSAL.test(message);
+// A retry after LinkedIn's server failed (a 5xx) says nothing of whether LinkedIn turned the app away.
+const serverError = (status: number | null): boolean => status !== null && status >= 500 && status <= 599;
 // A request that never reached LinkedIn: the computer's network or its name lookup failed (a home connection that drops
 // for a moment). It says nothing of LinkedIn, so the page is asked again, up to NETWORK_TRIES in all, and a search that
 // still fails this way does not count toward the stop (Streak).
 const NETWORK = /\b(ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|ENETDOWN)\b|getaddrinfo|socket hang up|fetch failed|unable to connect/i;
 export const isNetworkError = (message: string): boolean => NETWORK.test(message);
 export const NETWORK_TRIES = 3;
-// Tells the CLI to print the moment it sends each try (sources.ts sentTimes).
+// Tells the CLI to print the moment it sends each try, and what the try before a retry answered (sources.ts sentTries).
 export const PRINT_SENT = "--print-sent";
 
 // A request still marked as under way this long after its turn died with its process, having left by then at the latest:
@@ -89,7 +92,9 @@ const dayOf = (ms: number): string => {
 // when a request left, not from its turn: the CLI is a process to start, which takes longer some times than others, so
 // two turns 2 s apart can send two requests under 2 s apart. A request leaves when its CLI last says (PRINT_SENT), else by
 // its end. Each turn is counted and written to the log. Each try the CLI says it sent after the first is a retry, which it
-// makes only after a 429 or a 5xx: it is counted as sent and as refused, as is a request still refused after its retries.
+// makes only after a 429, a 999 or a 5xx, and says which: it is counted as sent, and as refused after a 429 or a 999 (or
+// when the CLI does not say), or apart as LinkedIn's server failing after a 5xx. A request still refused after its
+// retries is counted as refused too.
 // `gap`, `clock` and `sleep` are injected for tests.
 export function linkedinQueue(
   store: Store,
@@ -117,16 +122,19 @@ export function linkedinQueue(
   };
   return async (request, send, refused) => {
     let at = 0;
-    let tries = 0;
+    // What the try before each retry answered (sources.ts Sent).
+    const retried: (number | null)[] = [];
     const turn = (turns.get(key) ?? Promise.resolve()).then(async () => {
       at = await claim();
       countLinkedIn(store, dayOf(at), request.kind, "sent");
       log(`${new Date(at).toISOString()} linkedin: ${request.kind} ${request.what}`);
       let left: number | null = null;
       try {
-        return await send((t) => {
+        let first = true;
+        return await send((t, after) => {
           left = t;
-          tries++;
+          if (!first) retried.push(after);
+          first = false;
         });
       } finally {
         // The request left after its turn and by its end at the latest, whatever its CLI says.
@@ -136,9 +144,10 @@ export function linkedinQueue(
     });
     turns.set(key, turn.catch(() => {}));
     const answer = await turn;
-    const retries = Math.max(0, tries - 1);
-    countLinkedIn(store, dayOf(at), request.kind, "sent", retries);
-    countLinkedIn(store, dayOf(at), request.kind, "refused", retries + (refused(answer) ? 1 : 0));
+    const serverFailed = retried.filter(serverError).length;
+    countLinkedIn(store, dayOf(at), request.kind, "sent", retried.length);
+    countLinkedIn(store, dayOf(at), request.kind, "refused", retried.length - serverFailed + (refused(answer) ? 1 : 0));
+    countLinkedIn(store, dayOf(at), request.kind, "server_failed", serverFailed);
     return answer;
   };
 }
@@ -278,18 +287,49 @@ export type SearchOptions = {
   seen?: Set<string>;
   gate?: Gate;
   streak?: Streak;
+  // What the check's cards say of followed companies' LinkedIn pages (PageEvidence); shared across its searches.
+  pages?: PageEvidence;
 };
+
+// What a check's LinkedIn cards say of each followed company's own page, by the company's name: the page each card under
+// its name links (null for a card with no link), from searches by name or by role; and how many cards a search by its
+// stored page's id found name it. A stored page that is another company's (a parent's) is replaced from it
+// (betterLinkedInPage).
+export type PageEvidence = Map<string, { named: (string | null)[]; byId: number }>;
+
+function noteCards(pages: PageEvidence, postings: readonly JobInput[], search: LinkedInSearch, followed: readonly Company[]): void {
+  const whose = companyMatcher(search.companyId && search.company ? [search.company] : followed);
+  for (const p of postings) {
+    const c = whose(p.company);
+    if (!c) continue;
+    const e = pages.get(c.name) ?? { named: [], byId: 0 };
+    pages.set(c.name, e);
+    if (search.companyId) e.byId++;
+    else e.named.push(p.companyUrl ? linkedinCompanySlug(p.companyUrl) : null);
+  }
+}
+
+// The page to store instead of a followed company's LinkedIn page: every card under its name in the check links one
+// other page, two cards at least, and no card its stored page's id search found names it. Null otherwise: a page right
+// for the company finds cards that name it, and one check's cards that split between pages say nothing.
+export function betterLinkedInPage(company: Company, pages: PageEvidence): string | null {
+  const stored = company.linkedinUrl ? linkedinCompanySlug(company.linkedinUrl) : null;
+  const e = pages.get(company.name);
+  if (!stored || !e || e.byId > 0 || e.named.length < 2) return null;
+  const [only, ...rest] = new Set(e.named);
+  return only && rest.length === 0 && only !== stored ? linkedinPage(only) : null;
+}
 
 // How many of a check's LinkedIn searches in a row have failed, in the order they ended: shared by all of them, role and
 // company searches alike (run.ts refreshSources). A search that ends without an error sets it back to 0.
 export type Streak = { failed: number };
-const STOPPED = `not sent: ${FAILED_IN_A_ROW} searches in a row failed after their retries, so LinkedIn is not asked again in this check`;
+const STOPPED = linkedinNotSentError(FAILED_IN_A_ROW);
 
 // Runs one search page by page. A failed page, its CLI's retries used up, ends the search and keeps what the earlier
 // pages found. Once FAILED_IN_A_ROW searches in a row have failed, a search is not sent and says why.
 export async function runLinkedInSearch(
   cli: string, root: string, timeoutS: number, age: Age, search: LinkedInSearch, followed: readonly Company[],
-  { firstPage = 1, maxPages = MAX_PAGES, seen = new Set(), gate, pace, streak = { failed: 0 } }: SearchOptions = {},
+  { firstPage = 1, maxPages = MAX_PAGES, seen = new Set(), gate, pace, streak = { failed: 0 }, pages }: SearchOptions = {},
 ): Promise<SearchCount> {
   const count: SearchCount = { search, pages: 0, fetched: 0, kept: [], keptPerPage: [], namedPages: [], error: null };
   if (streak.failed >= FAILED_IN_A_ROW) return { ...count, error: STOPPED };
@@ -298,7 +338,7 @@ export async function runLinkedInSearch(
   const kind = search.company ? "company" : "role";
   const names = search.company && !search.companyId ? companyMatcher([search.company]) : null;
   for (let page = firstPage; page < firstPage + maxPages; page++) {
-    const request = (sent: (at: number) => void) => runSearch(LINKEDIN, cli, [...args, "--page", String(page)], root, timeoutS, sent);
+    const request = (sent: Sent) => runSearch(LINKEDIN, cli, [...args, "--page", String(page)], root, timeoutS, sent);
     const ask = () => (pace ? pace({ kind, what: `${label(search)}, page ${page}` }, request, (r) => r.kind === "error" && isRefusal(r.message)) : request(() => {}));
     let result = await ask();
     for (let tries = 1; tries < NETWORK_TRIES && result.kind === "error" && isNetworkError(result.message); tries++) result = await ask();
@@ -314,6 +354,7 @@ export async function runLinkedInSearch(
     count.kept.push(...keep);
     count.keptPerPage.push(keep.length);
     if (names) for (const p of result.postings) if (names(p.company)) count.namedPages.push(p.companyUrl ? linkedinCompanySlug(p.companyUrl) : null);
+    if (pages) noteCards(pages, result.postings, search, followed);
     if (result.postings.length < PAGE_SIZE) break;
     // The company's own cards come first in LinkedIn's results (measured, see
     // above), so a page without one ends a search by its name.
@@ -339,6 +380,7 @@ export type LinkedInPlan = {
   streak?: Streak;
   // The searches this check does not send (run.ts ranSince).
   leaveOut?: LeaveOut;
+  pages?: PageEvidence;
 };
 
 // Whether a check leaves a search out.
@@ -346,7 +388,7 @@ export type LeaveOut = (search: LinkedInSearch) => boolean;
 
 // One source for every search, run one after another to keep the volume low.
 // It errors only when every search failed; a failed search is a warning.
-export function linkedinSource(cli: string, root: string, timeoutS: number, { settings, roles, followed, gate, pace, streak, leaveOut }: LinkedInPlan): Source {
+export function linkedinSource(cli: string, root: string, timeoutS: number, { settings, roles, followed, gate, pace, streak, leaveOut, pages }: LinkedInPlan): Source {
   const all = linkedinSearches(settings, roles);
   const searches = leaveOut ? all.filter((s) => !leaveOut(s)) : all;
   return {
@@ -361,7 +403,7 @@ export function linkedinSource(cli: string, root: string, timeoutS: number, { se
       const inARow = streak ?? { failed: 0 };
       let failed = 0;
       for (const search of searches) {
-        const count = await runLinkedInSearch(cli, root, timeoutS, ageOf(window, search), search, followed, { seen, gate, pace, streak: inARow });
+        const count = await runLinkedInSearch(cli, root, timeoutS, ageOf(window, search), search, followed, { seen, gate, pace, streak: inARow, pages });
         onSearch();
         postings.push(...count.kept);
         if (count.error === null) {
@@ -410,7 +452,7 @@ async function companyIdFor(
     return { id: null, note: `no LinkedIn id on ${page} when it was read on ${last.lookedAt.slice(0, 10)}, so it is searched by name` };
   }
   if (streak.failed >= FAILED_IN_A_ROW) return { id: null, note: null };
-  const send = (sent: (at: number) => void) => runCli(cli, ["company", page, PRINT_SENT], root, timeoutS, sent).then(idAnswer);
+  const send = (sent: Sent) => runCli(cli, ["company", page, PRINT_SENT], root, timeoutS, sent).then(idAnswer);
   const refused = (r: IdRead) => r.error !== null && isRefusal(r.error);
   const read = await (pace ? pace({ kind: "company", what: `${company.name}'s LinkedIn id` }, send, refused) : send(() => {}));
   setLinkedInCompanyId(store, slug, read);
@@ -426,9 +468,9 @@ async function companyIdFor(
 // it through `learnPage`.
 export async function readCompanyOnLinkedIn(
   cli: string, root: string, timeoutS: number,
-  { settings, company, followed, store, pace, streak = { failed: 0 }, leaveOut, learnPage }: {
+  { settings, company, followed, store, pace, streak = { failed: 0 }, leaveOut, learnPage, evidence }: {
     settings: LinkedInSettings; company: Company; followed: readonly Company[]; store: Store; pace?: Pace; streak?: Streak; leaveOut?: LeaveOut;
-    learnPage?: (url: string) => void;
+    learnPage?: (url: string) => void; evidence?: PageEvidence;
   },
   window: Window,
 ): Promise<SourceResult> {
@@ -442,7 +484,7 @@ export async function readCompanyOnLinkedIn(
   const searches = companySearches(settings, company, id).filter((s) => !leaveOut?.(s));
   let failed = 0;
   for (const search of searches) {
-    const count = await runLinkedInSearch(cli, root, timeoutS, ageOf(window, search), search, followed, { seen, pace, streak });
+    const count = await runLinkedInSearch(cli, root, timeoutS, ageOf(window, search), search, followed, { seen, pace, streak, pages: evidence });
     // Places that overlap return the same card: a posting is kept once.
     for (const p of count.kept) if (!postings.some((q) => q.url === p.url)) postings.push(p);
     for (const slug of count.namedPages) pages.add(slug);

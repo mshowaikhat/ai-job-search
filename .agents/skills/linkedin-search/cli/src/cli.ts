@@ -58,7 +58,8 @@ SEARCH FLAGS
   --limit, -n <n>         Cap results emitted (client-side).
   --format <fmt>          json (default) | table | plain.
   --print-sent            Print {"sent": <ms since the epoch>} on stderr as each request is sent (search and
-                          detail), for a caller that spaces its requests from when each one left.
+                          detail), for a caller that spaces its requests from when each one left. A retry's line
+                          adds "after": the status the try before it answered (429, 999 or a 5xx).
 
 COMPANY
   company <page|slug>     Prints {"page", "id"}: the company page's own LinkedIn id, for --company-id. "id" is null

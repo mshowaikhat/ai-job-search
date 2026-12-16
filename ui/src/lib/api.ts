@@ -1,6 +1,7 @@
 // The UI's only door to the server. Reads go through TanStack Query; one event
 // stream tells the query cache when the user's files change, from this page or
 // from anywhere else, and carries refresh progress.
+import type { ChannelCheck } from "../../server/telegram.ts";
 import type { QueryClient } from "@tanstack/react-query";
 import type {
   Activity, ApiErrorBody, ApiErrorCode, AsideCount, AsidePage, CompanySuggestion, FailReason, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, InboxView, JobState, LiveEvent,
@@ -32,10 +33,14 @@ export class ApiError extends Error {
   }
 }
 
+// Reads under way are given up when the page is left (connectLive), as the stream is closed: Chrome keeps a page left
+// for Back with its requests open, and a server that does not answer would hold the connections the next page loads on.
+let reads = new AbortController();
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`/api${path}`, init);
+    res = await fetch(`/api${path}`, init?.method ? init : { ...init, signal: reads.signal });
   } catch (err) {
     throw new ApiError("offline", String(err));
   }
@@ -133,6 +138,9 @@ export function getAside({ query, only }: AsideFilter, offset: number): Promise<
 
 const jobPath = (id: string) => `/jobs/${encodeURIComponent(id)}`;
 export const jobKey = (id: string) => ["job", id] as const;
+
+// A Telegram job's saved picture, served by the app (never Telegram's own link).
+export const picturePath = (id: string) => `/api${jobPath(id)}/picture`;
 
 export function getJob(id: string): Promise<InboxDetail> {
   return call<InboxDetail>(jobPath(id));
@@ -253,6 +261,11 @@ export function getSettings(): Promise<SettingsView> {
 // The page's language, saved for the launcher and the scheduled check as well as this browser.
 export function saveLanguage(lang: "en" | "ar"): Promise<{ saved: boolean }> {
   return call<{ saved: boolean }>("/language", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang }) });
+}
+
+// What a Telegram channel's newest posts give, before it is added.
+export function checkChannel(channel: string): Promise<ChannelCheck> {
+  return post<ChannelCheck>("/settings/telegram/check", { channel });
 }
 
 export function saveSettings(change: SettingsChange): Promise<SettingsSaved> {
@@ -437,10 +450,19 @@ export function connectLive(client: QueryClient): () => void {
   resumed.add(refetch);
   const shown = () => document.visibilityState === "visible" && refetch();
   document.addEventListener("visibilitychange", shown);
+  // The queries go back to how they were before they asked, so a page restored from Back shows them loading, not failed,
+  // and asks again (resumed).
+  const left = () => {
+    void client.cancelQueries();
+    reads.abort();
+    reads = new AbortController();
+  };
+  window.addEventListener("pagehide", left);
   return () => {
     stop();
     resumed.delete(refetch);
     document.removeEventListener("visibilitychange", shown);
+    window.removeEventListener("pagehide", left);
   };
 }
 

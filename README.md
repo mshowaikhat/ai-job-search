@@ -281,7 +281,7 @@ Report a bug in this edition, such as the app, `install.ps1`, `/setup` or the Sa
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT, copyright Mads Lorentzen and [ai-job-search contributors](https://github.com/ai-job-search-dev/ai-job-search/graphs/contributors). See [LICENSE](LICENSE).
 
 <p align="center">
   <img src="assets/mascot/pip_flight_loop.gif" alt="Pip, the courier bird" width="120"><br>

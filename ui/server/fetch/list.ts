@@ -97,6 +97,18 @@ export function nextPages(html: string, pageUrl: string, claimedMore: boolean): 
   return out;
 }
 
+// The address whose page numbers a list page may be asked for. A careers site on Bayt's Talentera lists its jobs at
+// /<lang>/job-search-results/, and its robots.txt disallows that address with any query, so the page numbers cannot be
+// asked there. The same list, of every place, is at /<lang>/international/jobs/, which robots.txt allows and which
+// takes ?page=N. Any other page's own address.
+const TALENTERA_LIST = /^\/([a-z]{2})\/job-search-results\/$/;
+export function pagedAddress(pageUrl: string, html: string): string {
+  const u = new URL(pageUrl);
+  const lang = TALENTERA_LIST.exec(u.pathname)?.[1];
+  if (!lang || !/\.b8cdn\.com\/|a Product of Bayt\.com/i.test(html)) return pageUrl;
+  return new URL(`/${lang}/international/jobs/${u.search}`, u).href;
+}
+
 export type ListRead = {
   outcome: Outcome;
   anchors: JobAnchor[];
@@ -108,7 +120,8 @@ export type ListRead = {
 // A page is a complete answer when it lists jobs, or says it lists none: a plain page that states it is empty is not
 // opened again in a browser on every look.
 const hasJobs = (page: { html: string; finalUrl: string }) => jobLinks(page.html, page.finalUrl).size > 0;
-const answers = (page: { html: string; finalUrl: string }) => hasJobs(page) || emptyStatement(page.html) !== null;
+const emptySaid = (page: { html: string; rung: Rung }) => emptyStatement(page.html, page.rung !== "plain") !== null;
+const answers = (page: { html: string; finalUrl: string; rung: Rung }) => hasJobs(page) || emptySaid(page);
 
 // `keepQuery`: the list's address carries a filter (place_filter.ts), and a site may link its next page without it, so
 // each next page gets back the fields of the first page's query it lacks.
@@ -140,7 +153,7 @@ export async function readList(url: string, opts: ListOptions): Promise<ListRead
   };
   take(first.outcome);
   // A page that lists no job and says so is an empty list, with nothing after it to read.
-  if (all.size === 0 && emptyStatement(first.outcome.html) !== null) return { outcome: first.outcome, anchors: [], found: first.found, how: { ...how, empty: true } };
+  if (all.size === 0 && emptySaid(first.outcome)) return { outcome: first.outcome, anchors: [], found: first.found, how: { ...how, empty: true } };
   how.claimed = claimedTotal(first.outcome.html);
   const started = now();
   const seenPages = new Set([first.outcome.finalUrl]);
@@ -152,7 +165,7 @@ export async function readList(url: string, opts: ListOptions): Promise<ListRead
   while (how.pages! < maxPages && first.found) {
     if (how.claimed !== null && all.size >= how.claimed) break;
     if (now() - started > budgetMs || stopped()) break;
-    const candidates = nextPages(page.html, page.finalUrl, how.claimed !== null && all.size < how.claimed)
+    const candidates = nextPages(page.html, pagedAddress(page.finalUrl, page.html), how.claimed !== null && all.size < how.claimed)
       .map((u) => (keepQuery ? withQuery(u, url) : u))
       .filter((u) => !seenPages.has(u));
     let advanced = false;

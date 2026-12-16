@@ -169,11 +169,18 @@ const EMPTY_STATEMENTS: readonly RegExp[] = [
   new RegExp(String.raw`\bwe\s+(?:do\s+not|don['’]t)\s+have\s+any\s+(?:open\s+)?${THING}\b`, "i"),
   /لا\s+(?:توجد|يوجد|تتوفر|يتوفر)\s+(?:حال[يى]ً?ا\s+|حاليًا\s+)?(?:أي\s+|اي\s+)?(?:وظائف|وظيفة|شواغر|فرص)/,
 ];
+// A job system's search that found nothing says so in a line of its own ("No Results Found", "لا توجد نتائج"). A plain
+// page may hold that line before its script fills the list in, so it counts only on a page the browser rendered, and
+// only as the whole line: a filter's search box says "No results found for ..." beside a full list.
+const RENDERED_EMPTY: readonly RegExp[] = [
+  /^(?:sorry,?\s*)?no\s+results\s+(?:were\s+)?found[.!]?$/i,
+  /^(?:لا\s+توجد\s+نتائج|لم\s+يتم\s+العثور\s+على\s+(?:أي\s+)?نتائج)[.!]?$/,
+];
 const MAX_EMPTY_LINE = 160;
 const LINE_BREAKS = /<\/?(?:p|div|li|ul|ol|tr|td|th|table|section|article|header|footer|main|aside|h[1-6]|dt|dd|dl|br|form|label|button)\b[^>]*>/gi;
 
-// The line of the page that says it lists no jobs, or null when no line does.
-export function emptyStatement(html: string): string | null {
+// The line of the page that says it lists no jobs, or null when no line does. `rendered`: the page is the browser's.
+export function emptyStatement(html: string, rendered = false): string | null {
   const lines = html
     .replace(/<!--[\s\S]*?-->/g, " ")
     .replace(/<(script|style|noscript|template|svg)\b[\s\S]*?<\/\1\s*>/gi, " ")
@@ -182,7 +189,8 @@ export function emptyStatement(html: string): string | null {
     .replace(/&nbsp;|&#160;/gi, " ")
     .split("\n")
     .map((l) => l.replace(/\s+/g, " ").trim());
-  return lines.find((l) => l.length > 0 && l.length <= MAX_EMPTY_LINE && EMPTY_STATEMENTS.some((re) => re.test(l))) ?? null;
+  const says = rendered ? [...EMPTY_STATEMENTS, ...RENDERED_EMPTY] : EMPTY_STATEMENTS;
+  return lines.find((l) => l.length > 0 && l.length <= MAX_EMPTY_LINE && says.some((re) => re.test(l))) ?? null;
 }
 
 // A row of a job list: the posting's address, its title, and the place the row states beside the title, when it states
@@ -196,6 +204,12 @@ export const decodeHtml = (text: string) =>
     const code = /^#x/i.test(e) ? parseInt(e.slice(2), 16) : e.startsWith("#") ? Number(e.slice(1)) : NaN;
     return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
   });
+// A job title as people read it: entities decoded until none is left, for a source that encoded its text twice
+// ("R&amp;amp;D"). Every source's title passes here once, where it enters the app (jobAnchors, sources.ts toJob).
+export function plainTitle(text: string): string {
+  for (let next = decodeHtml(text); next !== text; next = decodeHtml(text)) text = next;
+  return text;
+}
 
 // Words that are a whole link's text on careers pages and name no job: calls to action, the site's own navigation,
 // sharing, signing in, a language, and the headings of a list's filters. Compared whole, in lower case with punctuation
@@ -386,7 +400,7 @@ export function jobAnchors(html: string, baseUrl: string): JobAnchor[] {
     if (!url) continue;
     const row = rows.get(url) ?? { url, title: "", closed: false };
     const after = beside(html, m.index + m[0].length);
-    if (!row.title) row.title = decodeHtml(visibleText(m[2]!)).replace(NEW_WINDOW, "").trim();
+    if (!row.title) row.title = plainTitle(visibleText(m[2]!)).replace(NEW_WINDOW, "").trim();
     // The link's own texts after its first (a card that wraps the title and its details), then the ones after it.
     row.place ??= rowPlace([...textsOf(m[2]!).slice(1), ...after]) ?? undefined;
     if (after.some((c) => CLOSED_BADGES.has(bare(c)))) row.closed = true;

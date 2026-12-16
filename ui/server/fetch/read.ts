@@ -42,6 +42,9 @@ export type ReadHow = {
   // Set when the page lists no jobs and says so ("Sorry, no posted jobs yet"): an empty list right now, not a page whose
   // list was not found.
   empty?: true;
+  // Set when a list a plain request read as empty check after check was looked for again from the careers link through
+  // the hidden browser (discover/company.ts EMPTY_LOOKS): how many jobs that look found.
+  lookedAgain?: { jobs: number };
   // Set when robots.txt asked tools to stay out of the page and it was read anyway, because the person allowed it:
   // `by` says where (the Settings switch, or this company), `reason` is what robots.txt said.
   robots?: { by: "settings" | "company"; reason: string };
@@ -60,7 +63,7 @@ export type ReadOptions = {
   // The rung that worked last time for this page's company; the climb begins there.
   start?: Rung | null;
   // Whether a loaded page holds what the reader came for.
-  worth: (page: { html: string; finalUrl: string }) => boolean;
+  worth: (page: { html: string; finalUrl: string; rung: Rung }) => boolean;
   // Whether a rung's failure is an answer that ends the climb (a job page's 404), when the reader has one.
   settles?: (out: Outcome) => boolean;
 };

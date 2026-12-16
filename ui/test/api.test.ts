@@ -235,7 +235,7 @@ test("a site discovery doubted by its name, with no finder verdict, is marked un
   const { task } = await runTask(app, { kind: "follow", query: "Acme Sample" });
   expect(resultOf(task, "follow").result).toMatchObject({ name: "Acme Sample", added: true, page: null });
   const listed = async () => ((await (await app.request("/api/companies")).json()) as Followed[])[0]!.page;
-  expect(await listed()).toEqual({ state: "unsure", host: "acmesamples.com", waiting: 0 });
+  expect(await listed()).toEqual({ state: "unsure", host: "acmesamples.com", waiting: 0, doubt: null });
   // "It's the right page" reads the same link again as one the person gave.
   await runTask(app, { kind: "relink", name: "Acme Sample", careersUrl: url });
   expect(await listed()).toBeNull();
@@ -261,7 +261,7 @@ test("a page nothing ties to the company is followed held, until the person uses
   const { task } = await runTask(app, { kind: "follow", query: "Acme Sample" });
   expect(resultOf(task, "follow").result).toMatchObject({ added: true, careersUrl: url, page: { state: "held", host: "acmesamples.com" } });
   const listed = async (i = 0) => ((await (await app.request("/api/companies")).json()) as Followed[])[i]!.page;
-  expect(await listed()).toEqual({ state: "held", host: "acmesamples.com", waiting: 0 });
+  expect(await listed()).toEqual({ state: "held", host: "acmesamples.com", waiting: 0, doubt: { kind: "untied", site: null } });
   // "Use this page" sends the same link back: the page becomes the person's word, with nothing read again.
   await runTask(app, { kind: "relink", name: "Acme Sample", careersUrl: url });
   expect(await listed()).toBeNull();
@@ -271,6 +271,27 @@ test("a page nothing ties to the company is followed held, until the person uses
   cleanups.push(() => store.db.close());
   expect(getCareersPage(store, "Acme Sample")).toMatchObject({ origin: "owner", state: "unsure" });
   expect(getCareersPage(store, (resultOf(link.task, "follow").result as { name: string }).name)).toMatchObject({ origin: "owner" });
+});
+
+test("a check judges a stored careers page with no verdict once; a doubt leaves it unsure, its jobs shown, and says what it doubts", async () => {
+  const { ws, cleanup } = fixtureWorkspace({ followed: [FIXTURE_COMPANY], jobs: 2 });
+  let next = 7;
+  const reads: Source = { name: "company:Example Co", run: async () => ({ kind: "ok", postings: [fixtureJob(next++)] }) };
+  const api = createApi(ws, { ...fakeDeps(() => [reads]), careers: finder });
+  cleanups.push(cleanup, () => api.close());
+  const app = createApp({ api: api.routes });
+  const row = async () => ((await (await app.request("/api/companies")).json()) as Followed[])[0]!;
+  const check = () => events(app, (e) => e.type === "activity" && e.activity.phase === "done", () => app.request("/api/refresh", { method: "POST" }));
+  const before = await row();
+  expect(before.page).toBeNull();
+  expect(before.inbox).toBeGreaterThan(0);
+  await check();
+  const after = await row();
+  // An update never holds back jobs it already showed: the jobs stay, the new one arrives, and the row says the doubt.
+  expect(after.page).toEqual({ state: "unsure", host: "jobs.example.com", waiting: 0, doubt: { kind: "untied", site: null } });
+  expect(after.inbox).toBe(before.inbox + 1);
+  await check();
+  expect((await row()).inbox).toBe(before.inbox + 2);
 });
 
 test("finding a careers page again keeps the link the company has unless the finder confirms another", async () => {
@@ -368,6 +389,26 @@ test("a name whose site only links to LinkedIn is refused as such, and following
   // With LinkedIn off there is nothing to offer: the refusal is the plain one.
   const off = setup();
   expect((await runTask(lostApp(off.ws, { method: { kind: "none" }, trail: [], linkedin: page }), { kind: "follow", query: "Sirar by stc" })).task?.finished).toMatchObject({ ok: false, code: "not_found" });
+});
+
+test("a name whose own site's Careers link goes to LinkedIn is offered on LinkedIn with that page, though the finder held a page elsewhere", async () => {
+  const { ws } = setup({ linkedin: true });
+  const home = "https://www.sirarsample.sa/";
+  const elsewhere = "https://jobs.other-sirar.com/";
+  const web: Web = {
+    ...quietWeb(),
+    search: async (q) => ({ kind: "results", urls: [{ url: q === "Sirar Sample" ? home : elsewhere, title: "Sirar Sample" }] }),
+    page: async (url) => ({
+      url, status: "200", rung: "plain", reader: null,
+      ...digestHtml(url === home ? `<title>Sirar Sample</title><h1>Sirar Sample</h1><a href="https://www.linkedin.com/company/sirar-sample/jobs/">Careers</a>` : "<title>Open roles</title>", url),
+    }),
+  };
+  const api = createApi(ws, { ...fakeDeps(), careers: { ...finder, web: () => web }, discover: async () => ({ method: { kind: "list", url: elsewhere, vendor: null }, trail: [] }) });
+  cleanups.push(() => api.close());
+  const app = createApp({ api: api.routes });
+  expect((await runTask(app, { kind: "follow", query: "Sirar Sample" })).task?.finished).toMatchObject({ ok: false, code: "only_linkedin" });
+  await runTask(app, { kind: "follow", query: "Sirar Sample", linkedinOnly: true });
+  expect(JSON.parse(readFileSync(ws.companies, "utf8"))).toContainEqual({ name: "Sirar Sample", linkedin_only: true, linkedin_url: "https://www.linkedin.com/company/sirar-sample" });
 });
 
 test("a company is followed on LinkedIn alone by name, with no careers discovery, once LinkedIn is on", async () => {

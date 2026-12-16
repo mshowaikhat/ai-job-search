@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { WD_FAMILY, WD_SA, WD_SA_AR, WD_UAE, parseJSON, runCLI, runWithBoards, workdaySearch } from "./helpers";
+import { ELEVATUS_COMPANY, WD_FAMILY, WD_SA, WD_SA_AR, WD_UAE, parseJSON, runCLI, runWithBoards, workdaySearch } from "./helpers";
 
 const EXAMPLE = join(import.meta.dir, "../followed_companies.example.json");
 const TAMARA = "https://job-boards.eu.greenhouse.io/tamara";
@@ -678,6 +678,44 @@ describe("Eightfold sites end to end", () => {
     const missing = await runWithBoards(["detail", "eightfold:jobs.worley.com/worley.com:42"], {
       status: { "https://jobs.worley.com/api/pcsx/position_details?position_id=42&domain=worley.com": 404 },
     });
+    expect(errorOf(missing.result.stderr).code).toBe("NOT_FOUND");
+  });
+});
+
+describe("Elevatus portals end to end", () => {
+  const PORTAL = `https://careers.acmebank.example/jobs?company_uuid=${ELEVATUS_COMPANY}`;
+  const API = "https://dammam-core-api.elevatus.io/api/v1";
+
+  test("the portal names its API host, every page is read with the company, and the default filter keeps them all", async () => {
+    const { result, requests } = await runWithBoards(["search", "--company", PORTAL]);
+    const out = parseJSON<Output>(result);
+    expect(requests).toEqual([
+      "https://careers.acmebank.example/jobs",
+      "https://careers.acmebank.example/_next/static/chunks/pages/_app-4f2a9c1d7e3b5a60.js",
+      `${API}/jobs?category_uuid=&limit=20&page=0`,
+      `${API}/jobs?category_uuid=&limit=20&page=1`,
+    ]);
+    expect(out.meta.companies[0]).toMatchObject({ vendor: "elevatus", board: `careers.acmebank.example/${ELEVATUS_COMPANY}`, status: "ok", count: 3 });
+    expect(out.results.map((r) => [r.title, r.location, r.company])).toEqual([
+      ["Retail Operations Specialist", null, "Acme Bank"],
+      ["Senior Auditor", "Riyadh", "Acme Bank"],
+      ["Credit Risk Analyst", "Jeddah", "Acme Bank"],
+    ]);
+  });
+
+  test("a page that names another company is an error naming it", async () => {
+    const other = PORTAL.replace(ELEVATUS_COMPANY, "11111111-2222-4333-8444-555555555555");
+    const { result, requests } = await runWithBoards(["search", "--company", other]);
+    expect(requests).toEqual(["https://careers.acmebank.example/jobs"]);
+    expect(errorOf(result.stderr)).toMatchObject({ code: "SEARCH_FAILED" });
+    expect(errorOf(result.stderr).error).toContain(`company_uuid=${ELEVATUS_COMPANY}`);
+  });
+
+  test("detail reads one job by its address, and a closed one is NOT_FOUND", async () => {
+    const id = `elevatus:careers.acmebank.example/${ELEVATUS_COMPANY}`;
+    const { result } = await runWithBoards(["detail", `${id}:senior-auditor-1784000002`, "--format", "plain"]);
+    expect(result.stdout).toContain("Support technology audits.");
+    const missing = await runWithBoards(["detail", `${id}:gone-1`], { status: { [`${API}/jobs/uri?uri=gone-1`]: 404 } });
     expect(errorOf(missing.result.stderr).code).toBe("NOT_FOUND");
   });
 });

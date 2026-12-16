@@ -8,40 +8,24 @@ import { doorView, type InterestTask } from "./model.ts";
 
 type Entry = { company: Followed; task: InterestTask };
 
-// Whether the section is open is kept in this browser, so it stays as the person left it.
-const OPEN_KEY = "companies.interest.open";
-const wasOpen = (): boolean => {
-  try {
-    return localStorage.getItem(OPEN_KEY) === "1";
-  } catch {
-    return false;
-  }
-};
-const remember = (open: boolean) => {
-  try {
-    localStorage.setItem(OPEN_KEY, open ? "1" : "0");
-  } catch {}
-};
-
 // The ways to register interest that the followed companies' careers sites showed (a form, a mailbox), each a one-time job
-// for the person: open it, do it by hand, mark it done, or skip it when they will not. One folded section above the list
-// holds them all, so the rows stay about the jobs. A row says which company and what kind of door it is, with where it
-// leads, so several doors of one company are told apart. A done or skipped task leaves the list; "Show done and skipped"
+// for the person: open it, do it by hand, mark it done, or skip it when they will not. One section above the list holds
+// them all, so the rows stay about the jobs. It starts open on every visit, in the same paint as the list, so the tasks
+// are in sight (a section that started folded was missed, and its rows taken for gone); the person may fold it for the
+// visit. Nothing opens it later on its own, so a row that arrives while it is folded does not move the list. A row says
+// which company and what kind of door it is, with where it leads, so several doors of one company are told apart. A done or skipped task leaves the list; "Show done and skipped"
 // lists them with the way back.
 export function InterestSection({ companies, onChange }: { companies: readonly Followed[]; onChange: (company: Followed, task: InterestTask, next: InterestTask["state"]) => void }) {
   const { t, lang, count } = useLang();
   const body = useId();
-  const [open, setOpen] = useState(wasOpen);
+  const [open, setOpen] = useState(true);
   const [showClosed, setShowClosed] = useState(false);
   const all: Entry[] = companies.flatMap((company) => company.interest.map((task) => ({ company, task })));
   const pending = all.filter((e) => e.task.state === "todo");
   // Nothing left to do by hand: no header at all, rather than one over an empty list.
   if (pending.length === 0) return null;
   const closed = all.filter((e) => e.task.state !== "todo");
-  const toggle = () => {
-    remember(!open);
-    setOpen(!open);
-  };
+  const toggle = () => setOpen(!open);
   const line = ({ company, task }: Entry) => {
     const door = doorView(task);
     const kind = t(`companies.interest.kind.${door.kind}`);

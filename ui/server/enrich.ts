@@ -9,23 +9,24 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { evaluateJobs, mergeCopies, MIN_POSTING_CHARS, saveFacts, saveText, textMissing, textQueue, type Facts, type Job, type Store } from "./db/index.ts";
+import { evaluateJobs, LINKEDIN_OFF, mergeCopies, MIN_POSTING_CHARS, saveFacts, saveText, saveTitle, textMissing, textQueue, type Facts, type Job, type Store } from "./db/index.ts";
 import { needsVisibleError } from "./discover/failure.ts";
 import type { NoPosting, PostingFill } from "./fetch/fill.ts";
 import { unconfirmedError, type ClimbOptions, type Outcome, type Rung } from "./fetch/ladder.ts";
 import { mainContent } from "./fetch/main_content.ts";
-import { closedNotice, notAPosting, pageClosesOn, postingFacts } from "./fetch/posting_page.ts";
+import { closedNotice, notAPosting, pageClosesOn, postingFacts, postingTitle } from "./fetch/posting_page.ts";
 import { readPage } from "./fetch/read.ts";
 import { LINKEDIN, PRINT_SENT, isLinkedInPosting, isRefusal, linkedinQueue, type Pace } from "./linkedin.ts";
-import { sentTimes } from "./sources.ts";
+import { sentTries, type Sent } from "./sources.ts";
 import type { EmploymentType } from "./choices.ts";
 import type { Preferences } from "./prefs.ts";
 import { agoDay } from "./text.ts";
 
 export type TextTarget = Pick<Job, "id" | "source" | "url" | "portalId" | "title">;
 export type Missing = "gone" | "blocked" | "failed" | "empty";
-// `facts` are what the posting states of the job itself, kept where the job has none (db saveFacts).
-export type TextFetch = { kind: "ok"; text: string; via: "detail" | "page"; facts?: Facts } | { kind: Missing; error: string | null };
+// `facts` are what the posting states of the job itself, kept where the job has none (db saveFacts). `title` is the
+// posting's own title, which replaces only a title made from a Telegram post's kind of offer (db saveTitle).
+export type TextFetch = { kind: "ok"; text: string; via: "detail" | "page"; facts?: Facts; title?: string | null } | { kind: Missing; error: string | null };
 // `pace` is LinkedIn's queue for this store (linkedin.ts linkedinQueue): a LinkedIn posting's text waits its turn there.
 export type Fetcher = (job: TextTarget, pace?: Pace) => Promise<TextFetch>;
 export type EnrichReport = { tried: number; fetched: number; missing: Record<Missing, number>; left: number };
@@ -62,6 +63,7 @@ export async function enrichTexts(
       if (outcome.kind === "ok") {
         saveText(store, job.id, outcome.text, outcome.via);
         if (outcome.facts) saveFacts(store, job.id, outcome.facts);
+        if (outcome.title) saveTitle(store, job.id, outcome.title);
         stored.push(job.id);
         report.fetched++;
       } else {
@@ -180,7 +182,7 @@ export async function fromDetail(stdout: string, now = new Date()): Promise<Text
   const type = line(body.employmentType)?.toLowerCase();
   const closes = line(body.closing_date);
   return {
-    kind: "ok", via: "detail", text: linkedinText({ ...body, workMode: mode ? (MODE_WORDS[mode] ?? null) : null }, text),
+    kind: "ok", via: "detail", text: linkedinText({ ...body, workMode: mode ? (MODE_WORDS[mode] ?? null) : null }, text), title: body.title === NO_TOP_CARD ? null : line(body.title, 200),
     facts: {
       location: line(body.location), employmentType: type ? (STORED_TYPES[type] ?? null) : null, postedAt: agoDay(line(body.posted), now),
       ...(closes && /^\d{4}-\d{2}-\d{2}$/.test(closes) && { closesOn: closes }),
@@ -188,11 +190,12 @@ export async function fromDetail(stdout: string, now = new Date()): Promise<Text
   };
 }
 
-// The live fetcher: a portal CLI's detail where the job has one, else the page through the ladder.
-export function liveFetcher(root: string, ladder: ClimbOptions, run: Cli = cliRunner(root)): Fetcher {
-  const detail = async (skill: string, args: string[], sent: (at: number) => void = () => {}): Promise<TextFetch> => {
+// The live fetcher: a portal CLI's detail where the job has one, else the page through the ladder. `linkedin` is the
+// user's LinkedIn switch: off, no LinkedIn page is opened for any job, whichever source listed it.
+export function liveFetcher(root: string, ladder: ClimbOptions, { linkedin, run = cliRunner(root) }: { linkedin: boolean; run?: Cli }): Fetcher {
+  const detail = async (skill: string, args: string[], sent: Sent = () => {}): Promise<TextFetch> => {
     const { code, stdout, stderr } = await run(skill, ["detail", ...args, "--format", "json"]);
-    for (const at of sentTimes(stderr)) sent(at);
+    for (const { at, after } of sentTries(stderr)) sent(at, after);
     return code === 0 ? await fromDetail(stdout) : cliFailure(stderr, code);
   };
   return async (job, pace) => {
@@ -200,7 +203,9 @@ export function liveFetcher(root: string, ladder: ClimbOptions, run: Cli = cliRu
     // too): the page itself is mostly the site's own chrome, in the language of the visitor's country. It waits its
     // turn in LinkedIn's queue, and the CLI retries a 429 on its own.
     if (job.source === LINKEDIN || isLinkedInPosting(job.url)) {
-      const read = (sent: (at: number) => void) => detail(LINKEDIN, [job.url, PRINT_SENT], sent);
+      // A Telegram post's LinkedIn link, with LinkedIn off: the job keeps what the post said.
+      if (!linkedin) return { kind: "blocked", error: LINKEDIN_OFF };
+      const read = (sent: Sent) => detail(LINKEDIN, [job.url, PRINT_SENT], sent);
       return pace ? pace({ kind: "detail", what: job.url }, read, (o) => o.kind === "blocked") : read(() => {});
     }
     if (job.portalId && ATS_ID.test(job.portalId)) return detail("ats-search", [job.portalId]);
@@ -208,7 +213,7 @@ export function liveFetcher(root: string, ladder: ClimbOptions, run: Cli = cliRu
     if ("missing" in page) return { kind: page.missing, error: page.error };
     if (!page.text) return { kind: "empty", error: "posting_guard found no posting text" };
     const { location, postedAt, closesOn } = page;
-    return { kind: "ok", text: page.text, via: "page", facts: { location, postedAt, closesOn } };
+    return { kind: "ok", text: page.text, via: "page", facts: { location, postedAt, closesOn }, title: page.title ?? null };
   };
 }
 
@@ -230,7 +235,7 @@ export async function readJobPage(url: string, ladder: ClimbOptions, start: Rung
       const list = notAPosting(page.html, page.finalUrl);
       if (list) return { missing: "gone", error: `not a posting: ${list}` };
       const text = await guard(mainContent(page.html), "html");
-      return { text, ...postingFacts(page.html, text), closesOn: pageClosesOn(page.html) };
+      return { text, ...postingFacts(page.html, text), closesOn: pageClosesOn(page.html), title: postingTitle(page.html) };
     }
     case "blocked":
       return { missing: "blocked", error: `${page.rung}: ${page.reason}${page.status ? ` ${String(page.status)}` : ""}` };

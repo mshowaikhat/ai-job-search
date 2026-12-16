@@ -180,3 +180,18 @@ SHA-256 of the untrimmed Eightfold captures:
 - `eightfold-worley-search-all.json`: `a4a553ae5836782c2b2bd6a97e6c6bbf606ed41c85e8fc045c1a60ce005e9531`
 - `eightfold-worley-search.json`: `31260dea6cf3db0ae93a4061b66ba1571d354bb00d5e26f2c397fa1ce4fd9efb`
 - `eightfold-worley-job.json`: `cc567094c9cbfa90743f921ed031deb15533c6b198d3d76850525beddd493fab`
+
+## Elevatus (made-up Acme Bank)
+
+The shape of one live portal's responses (2026-12-16), with a made-up company, host, ids and job text; no live text
+is kept. The page keeps the `__NEXT_DATA__` fields the reader reads and the script tags it looks through; the script
+keeps the constants that name the API host, beside another Elevatus host it must not take. The jobs pages state a
+`total` of 3 with 2 and 1 jobs, so one board is read across two pages.
+
+| File | Request | Kept |
+|------|---------|------|
+| `elevatus-acme-portal.html` | `GET https://careers.acmebank.example/jobs` | the company id and name in `portalLayout.company_uuid`, four script tags |
+| `elevatus-acme-app.js` | `GET https://careers.acmebank.example/_next/static/chunks/pages/_app-<hash>.js` | the API constants module |
+| `elevatus-acme-jobs-page0.json` | `GET https://dammam-core-api.elevatus.io/api/v1/jobs?category_uuid=&limit=20&page=0` | 2 jobs: Jeddah (`location.name`), Riyadh (`location.city`, `job_type`) |
+| `elevatus-acme-jobs-page1.json` | the same at `page=1` | 1 job with no place |
+| `elevatus-acme-job.json` | `GET https://dammam-core-api.elevatus.io/api/v1/jobs/uri?uri=senior-auditor-1784000002` | the job's own response, with its extra per-candidate fields |

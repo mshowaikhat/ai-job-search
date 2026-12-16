@@ -51,6 +51,21 @@ test("a site that ignores the page number ends the list at the first repeat and 
   expect(read.how).toMatchObject({ pages: 1, claimed: 25, capped: "partial" });
 });
 
+test("a list on Bayt's Talentera, whose robots.txt keeps tools off the search address's page numbers, is read on to its last page", async () => {
+  // The owner's five-page list gave page one only: ?page=2 of the search address is disallowed, and the same list of
+  // every place, /en/international/jobs/, takes the page number.
+  const OPEN = "https://careers.sample-bank.example/en/international/jobs/";
+  const bayt = (page: number) => listPage(page, { total: 45 }).replace("</body>", `<footer>POWERED BY a Product of Bayt.com</footer></body>`);
+  const web = fakeWeb({
+    [LIST]: { plain: NO_LIST, browser: bayt(1) },
+    ...Object.fromEntries([2, 3, 4, 5].flatMap((n) => [[`${LIST}?page=${n}`, { plain: NO_LIST, disallowed: true }], [`${OPEN}?page=${n}`, { plain: NO_LIST, browser: bayt(n) }]])),
+  });
+  const read = await readList(LIST, { runner: web.runner, ...ALLOW });
+  expect(read.anchors).toHaveLength(45);
+  expect(read.how).toMatchObject({ pages: 5, claimed: 45, capped: null });
+  expect(web.opened).toEqual([LIST, `${OPEN}?page=2`, `${OPEN}?page=3`, `${OPEN}?page=4`, `${OPEN}?page=5`]);
+});
+
 test("a list of exactly a page's worth with no stated total is flagged as maybe longer", async () => {
   const web = spa(10, { says: false });
   const read = await readList(LIST, { runner: web.runner, ...ALLOW });

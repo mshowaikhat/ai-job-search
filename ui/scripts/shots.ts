@@ -16,10 +16,13 @@ import { join, resolve } from "node:path";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
 import { FIT_JS, OVERFLOW_JS } from "./overflow.ts";
 import { serveShot, SEVERAL_LOOKS, type ShotKind } from "./scenarios.ts";
+import { SHIFT_ACTED_JS, SHIFT_BAR, SHIFT_INIT_JS, SHIFT_READ_JS, type ShiftRead } from "./shift.ts";
 
 const UI = resolve(import.meta.dir, "..");
 const OUT = join(UI, ".shots");
 const DIST = join(OUT, "dist");
+// The layout-shift observer (scripts/shift.ts), written here so the browser can load it as an init script.
+const SHIFT_INIT = join(OUT, "shift-observer.js").replaceAll("\\", "/");
 // Sessions are named after this checkout, so runs in two worktrees at once never drive each other's browsers (seen:
 // one run's shots held another run's screen).
 const SESSION = `ksa-shots-${Bun.hash(UI).toString(36).slice(0, 6)}`;
@@ -49,9 +52,15 @@ const waitFor = (js: string): Item => ["wait", "--fn", `!!(${js})`];
 const pause = (ms: number): Item => ["wait", String(ms)];
 const click = (selector: string): Item => ["click", selector];
 const run = (js: string): Item => ["eval", js];
+// A click made from script, as a person's click on it: the shift check gives it the browser's window for input.
+const act = (js: string): Item => run(`${SHIFT_ACTED_JS};${js}`);
+// The CLI's steps that are a person's input (clicks, keys, typing, Tab to a control); each is marked for the shift check as
+// it is taken. A hover is not input to the browser either, and what it moves counts.
+const INPUT = new Set(["click", "dblclick", "fill", "type", "press", "focus", "check", "uncheck", "select"]);
+const asInput = (steps: Item[]): Item[] => steps.flatMap((step) => (INPUT.has(step[0]!) ? [run(SHIFT_ACTED_JS), step] : [step]));
 // The list row whose text has `text` in it, opened as a click on it does.
 const rowWith = (text: string) => `[...document.querySelectorAll('li.row')].find(r=>r.textContent.includes(${JSON.stringify(text)}))`;
-const openRow = (text: string): Item => run(`${rowWith(text)}.querySelector('.row-btn').click()`);
+const openRow = (text: string): Item => act(`${rowWith(text)}.querySelector('.row-btn').click()`);
 
 // Rows by the job they show: the English posting first in the list, an Arabic one, and a scored job of middling fit.
 const ENGLISH_JOB = "Senior Data Analyst";
@@ -89,7 +98,7 @@ const TOAST = "document.querySelector('.toast')";
 const NOTED = "document.querySelector('.toast-noted:not([data-off])')";
 // A narrow window shows the list alone until a job is opened (src/lib/onePane.ts): the open one is opened as a click on
 // its row does, so its pane's buttons can be pressed. A wide window has it open already.
-const SHOW_OPEN = run("matchMedia('(width < 1000px)').matches&&document.querySelector('li.row[data-selected] .row-btn').click()");
+const SHOW_OPEN = run(`matchMedia('(width < 1000px)').matches&&(${SHIFT_ACTED_JS},document.querySelector('li.row[data-selected] .row-btn').click())`);
 const removeThenOther = (): Item[] => [
   SHOW_OPEN,
   click('footer.actions [data-action="not-for-me"]'),
@@ -106,7 +115,7 @@ const group = (key: "lower" | "setAside" | "ended"): Item[] => [
   click(`button.group-head[data-group="${key}"]`),
   pause(350),
   waitFor(scrolled(key)),
-  run(`document.querySelector('button.group-head[data-group="${key}"] + .group-body li.row .row-btn').click()`),
+  act(`document.querySelector('button.group-head[data-group="${key}"] + .group-body li.row .row-btn').click()`),
 ];
 
 // ---------------------------------------------------------------- Preferences and Settings
@@ -126,12 +135,14 @@ const SHEET_LOADING = "document.querySelector('.sheet-skeleton')";
 const show = (row: string): Item[] => [run(`document.querySelector('[data-row=${row}]').scrollIntoView({block:'center'})`), pause(150)];
 const mark = (row: string, state: string) => waitFor(`document.querySelector('[data-row=${row}] .save-mark[data-state=${state}]')`);
 // The ways a person reaches Preferences from a job: "Fewer like this" in a row's menu, and "Change what gets set
-// aside" in a set-aside job.
+// aside" in a set-aside job. The rows and the menu rise into place, and a pointer aimed at one still moving can land on
+// its neighbour, so each waits for them to stop.
 const fewerLikeThis = (title: string, ready = ".for .item"): Item[] => [
+  waitFor(SETTLED),
   run(`(()=>{const r=${rowWith(title)};r.id='shot-row';r.scrollIntoView({block:'center'})})()`),
   ["hover", "#shot-row"],
   click("#shot-row [data-menu-trigger]"),
-  waitFor("document.querySelector('.menu-item[data-action=fewer]')"),
+  waitFor(`document.querySelector('.menu-item[data-action=fewer]')&&${STILL}`),
   click('.menu-item[data-action="fewer"]'),
   waitFor(`document.querySelector('${ready}')`),
 ];
@@ -141,10 +152,10 @@ const whySetAside = (title: string, ready: string): Item[] => [
   waitFor(scrolled("setAside")),
   // The jobs the user removed head the group; one of them may have this title too, so the last such row is the one
   // the app set aside.
-  run(`[...document.querySelectorAll('li.row')].filter(r=>r.textContent.includes(${JSON.stringify(title)})).at(-1).querySelector('.row-btn').click()`),
+  act(`[...document.querySelectorAll('li.row')].filter(r=>r.textContent.includes(${JSON.stringify(title)})).at(-1).querySelector('.row-btn').click()`),
   waitFor("document.querySelector('.score-status .link')"),
   // A link that wraps over two lines (a narrow pane) has its centre between them, so a click aimed there misses it.
-  run("document.querySelector('.score-status .link').click()"),
+  act("document.querySelector('.score-status .link').click()"),
   waitFor(`document.querySelector('${ready}')`),
 ];
 // A job in the made-up person's list, one set aside by a preference, and one only the AI's reading set aside.
@@ -232,6 +243,16 @@ const SETTINGS_STATES: Record<string, Def> = {
   "settings-time": { kind: "prefs", path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="schedule"] .select'), waitFor("document.querySelector('.select-item')")] },
   "settings-saving": { kind: "settingsSaving", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="browser"] [data-value="visible"]'), mark("browser", "saving")] },
   "settings-save-failed": { kind: "settingsSaveFailed", fresh: true, path: "/settings", ready: SETTINGS, steps: () => [click('[data-row="browser"] [data-value="visible"]'), mark("browser", "failed")] },
+  // Telegram channels: the list, a channel added with what its posts gave, and a group refused.
+  "settings-telegram": { kind: "telegram", path: "/settings", ready: `${SETTINGS}&&document.querySelector('[data-row=telegram] .tg-item')`, steps: () => show("telegram") },
+  "settings-telegram-added": {
+    kind: "telegram", fresh: true, path: "/settings", ready: SETTINGS,
+    steps: () => [...show("telegram"), ["fill", "[data-row=telegram] .input", "t.me/SampleQuietJobs"], click('[data-action="add-channel"]'), waitFor("document.querySelectorAll('[data-row=telegram] .tg-item').length===3"), mark("telegram", "idle")],
+  },
+  "settings-telegram-refused": {
+    kind: "telegram", fresh: true, path: "/settings", ready: SETTINGS,
+    steps: () => [...show("telegram"), ["fill", "[data-row=telegram] .input", "SampleGroupChat"], click('[data-action="add-channel"]'), waitFor("document.querySelector('[data-row=telegram] .sheet-note[data-tone=error]')")],
+  },
   "settings-off": { kind: "settingsOff", path: "/settings", ready: "document.querySelector('.settings [data-row=schedule] [data-value=off][aria-checked=true]')" },
   "settings-paused": { kind: "settingsPaused", path: "/settings", ready: "document.querySelector('.settings [data-action=resume]')" },
   "settings-pause-menu": { kind: "prefs", path: "/settings", ready: PAUSABLE, steps: () => [click('[data-row="schedule"] [data-action="pause"]'), waitFor("document.querySelector('.calendar.pause')"), pause(350)] },
@@ -262,7 +283,7 @@ const SETTINGS_STATES: Record<string, Def> = {
   // Check for updates: nothing newer (the made-up copy is up to date), a newer version with the sentence for the AI agent and
   // a note that local changes are kept, and the same without local changes.
   "settings-update-current": {
-    kind: "prefs", fresh: true, path: "/settings", ready: SETTINGS,
+    kind: "settingsUpdateCurrent", fresh: true, path: "/settings", ready: SETTINGS,
     steps: () => [click('[data-action="update"]'), waitFor("document.querySelector('[data-row=update] [data-note=current]:not([aria-hidden])')"), ...show("update")],
   },
   "settings-update-newer": {
@@ -327,9 +348,9 @@ const coMenu = (action?: string, name = "Example Co"): Item[] => [
   ...(action ? [click(`.menu-item[data-action="${action}"]`)] : []),
 ];
 const NEW_COMPANY = "Gulf Example Foods";
-// Opens the register-interest section and waits for it to stop growing: a click on a row that moves under the pointer
-// lands on its neighbour.
-const openInterest = (): Item[] => [click('[data-action="interest-fold"]'), waitFor(has(".co-fold-body[data-open]")), pause(450)];
+// The register-interest section starts open; this waits for the rows to settle: a click on a row that moves under the
+// pointer lands on its neighbour.
+const openInterest = (): Item[] => [waitFor(has(".co-fold-body[data-open]")), waitFor(SETTLED)];
 const DESCRIPTION = "fintech companies";
 const co = (def: Omit<Def, "path">): Def => ({ ...def, path: "/companies" });
 const COMPANIES: Record<string, Def> = {
@@ -375,19 +396,16 @@ const COMPANIES: Record<string, Def> = {
   // The pointer on a suggestion: Skip and Follow over the row's end.
   "companies-suggest-hover": co({ kind: "companies", ready: has(".sug-row"), steps: () => [waitFor(SETTLED), ["hover", ".sug-row"], pause(250)] }),
   "companies-empty-list": co({ kind: "companiesEmpty", ready: has("[data-company=\"Sample Retail Group\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Sample Retail Group"]').scrollIntoView({block:'center'})`), pause(250)] }),
-  // The register-interest section: folded (the way it starts), opened, with one task marked done and the done ones shown,
-  // and among eight companies.
-  "companies-interest": co({ kind: "companiesInterest", ready: has("[data-interest]") }),
-  "companies-interest-open": co({ kind: "companiesInterest", ready: has("[data-interest]"), steps: () => [click('[data-action="interest-fold"]'), waitFor(has(".co-fold-body[data-open]")), pause(450)] }),
+  // The register-interest section: open (the way it starts), folded by the person, with one task marked done and the done
+  // ones shown, and among eight companies.
+  "companies-interest": co({ kind: "companiesInterest", ready: has("[data-interest]"), steps: () => [...openInterest()] }),
+  "companies-interest-folded": co({ kind: "companiesInterest", ready: has("[data-interest]"), steps: () => [...openInterest(), click('[data-action="interest-fold"]'), waitFor(`!${has(".co-fold-body[data-open]")}`), pause(450)] }),
   "companies-interest-done": co({
     kind: "companiesInterest",
     fresh: true,
     ready: has("[data-interest]"),
     steps: () => [
-      click('[data-action="interest-fold"]'),
-      waitFor(has(".co-fold-body[data-open]")),
-      // The fold is still growing here; a click on a row that moves under the pointer lands on its neighbour.
-      pause(450),
+      ...openInterest(),
       click('[data-task="Sample Retail Group"] [data-action=interest-done]'),
       waitFor(has('[data-action="interest-show-done"]')),
       pause(450),
@@ -412,7 +430,7 @@ const COMPANIES: Record<string, Def> = {
   }),
   "companies-suggest-skip": co({ kind: "companies", fresh: true, ready: has(".sug-row"), steps: () => [click(".sug-row [data-action=skip-suggestion]"), waitFor(has(".toast"))] }),
   "companies-suggest-skipped": co({ kind: "companiesInterestDoors", ready: has(".sug-row"), steps: () => [click('[data-action="show-skipped"]'), waitFor(has("[data-skipped]"))] }),
-  "companies-interest-many": co({ kind: "companiesInterestMany", ready: has("[data-interest]"), steps: () => [click('[data-action="interest-fold"]'), waitFor(has(".co-fold-body[data-open]")), pause(450)] }),
+  "companies-interest-many": co({ kind: "companiesInterestMany", ready: has("[data-interest]"), steps: () => [...openInterest()] }),
   // Companies with no careers page, read on LinkedIn alone: with LinkedIn on, and with it off.
   "companies-linkedin-only": co({ kind: "companiesLinkedinOnly", ready: has("[data-company=\"Example Studio\"] [data-read]"), steps: () => [run(`document.querySelector('[data-company="Example Studio"]').scrollIntoView({block:'center'})`), pause(250)] }),
   "companies-linkedin-off": co({ kind: "companiesLinkedinOff", ready: has("[data-company=\"Example Studio\"][data-state=problem]"), steps: () => [run(`document.querySelector('[data-company="Example Studio"]').scrollIntoView({block:'center'})`), pause(250)] }),
@@ -448,14 +466,15 @@ const COMPANIES: Record<string, Def> = {
   "companies-following": co({ kind: "companiesFollowing", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=working]") }),
   "companies-follow-failed": co({ kind: "companiesNotFound", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=failed]") }),
   "companies-search-refused": co({ kind: "companiesSearchRefused", before: task({ kind: "follow", query: NEW_COMPANY }), ready: has("[data-pending=failed]") }),
-  // A careers page the finder was not sure of: the quiet mark on one tied to the company, and a held one with its jobs
-  // waiting.
+  // A careers page the finder was not sure of: the quiet mark on one tied to the company, a held one with its jobs
+  // waiting, and one judged after it was followed that the check doubts, its jobs still in the Inbox.
   "companies-pages": co({
     kind: "companiesPages",
-    ready: `${has("[data-page=unsure]")}&&${has("[data-page=held]")}&&${LINE_TWO}`,
+    ready: `${has("[data-page=unsure]")}&&${has("[data-page=held]")}&&${has("[data-page=unsure] [data-action=open]")}&&${LINE_TWO}`,
     steps: () => [run(`document.querySelector('[data-page=held]').scrollIntoView({block:'center'})`), pause(250)],
   }),
   "companies-pages-menu": co({ kind: "companiesPages", ready: has("[data-page=held]"), steps: () => coMenu(undefined, "Riyadh Digital Payments") }),
+  "companies-pages-doubt-menu": co({ kind: "companiesPages", ready: has("[data-page=unsure] [data-action=open]"), steps: () => coMenu() }),
   // A description typed to follow: the AI reading it, then the companies it found, to tick and follow; and the field's
   // word that a description needs an AI, before one is chosen.
   "companies-describing": co({ kind: "companiesDescribing", before: task({ kind: "follow", query: DESCRIPTION }), ready: has("[data-pending=working]") }),
@@ -556,6 +575,11 @@ const STATES: Record<string, Def> = {
     kind: "lastFailedKinds", ready: `${ROWS}&&document.querySelector('[data-action=problems]')`,
     steps: () => [click('[data-action="problems"]'), waitFor("document.querySelectorAll('.problems .problem').length>=1"), pause(350)],
   },
+  // A Telegram job: its post's picture above the posting text; and a post that is only a picture.
+  "inbox-telegram": { kind: "telegram", ready: ROWS, steps: () => [openRow("Data Analyst - Graduate Program"), waitFor("document.querySelector('.post-picture img')?.complete"), pause(250)] },
+  "inbox-telegram-picture-only": { kind: "telegram", ready: ROWS, steps: () => [openRow("Sample Graduate Jobs"), waitFor("document.querySelector('.post-picture img')?.complete"), pause(250)] },
+  // A post whose apply link is on LinkedIn while LinkedIn is off: the pane says so and offers to turn it on.
+  "inbox-telegram-linkedin-off": { kind: "telegram", ready: ROWS, steps: () => [openRow("Accounting - Internship Program"), waitFor("document.querySelector('.post-picture img')?.complete&&document.querySelector('[data-action=open-settings]')"), pause(250)] },
   "inbox-empty": { kind: "firstRun", ready: "document.querySelector('[data-empty=first]')" },
   "inbox-done": { kind: "done", ready: "document.querySelector('[data-empty=done]')" },
   "inbox-no-sources": { kind: "noSources", ready: "document.querySelector('[data-empty=no-sources]')" },
@@ -580,7 +604,7 @@ const STATES: Record<string, Def> = {
     fresh: true,
     before: (base, lang) => post(base, "/api/score", { lang }),
     ready: `${ROWS}&&document.querySelector('li.row .spin')`,
-    steps: () => [run("document.querySelector('li.row .spin').closest('li.row').querySelector('.row-btn').click()")],
+    steps: () => [act("document.querySelector('li.row .spin').closest('li.row').querySelector('.row-btn').click()")],
   },
   // Scoring asked to stop: the batch in flight is still being read, so the run is stopping.
   "inbox-scoring-stopping": {
@@ -612,6 +636,13 @@ const STATES: Record<string, Def> = {
     fresh: true,
     before: (base, lang) => post(base, "/api/refresh", { lang }),
     ready: `${ROWS}&&document.querySelector("[data-action=find]:not([data-busy])")&&document.querySelector("p.status .status-text")`,
+  },
+  // The same check, whose scoring stopped at its per-check limit: the list says how many more wait to be scored.
+  "inbox-found-limit": {
+    kind: "foundLimit",
+    fresh: true,
+    before: (base, lang) => post(base, "/api/refresh", { lang }),
+    ready: `${ROWS}&&document.querySelector("[data-action=find]:not([data-busy])")&&!document.querySelector("[data-action=stop-scoring]")&&document.querySelector("[data-action=score-more]:not([data-busy])")`,
   },
   // The same check within the hour of the last: LinkedIn was left out, and "Read LinkedIn again" sits beside the button.
   "inbox-read-again": {
@@ -663,6 +694,9 @@ const STATES: Record<string, Def> = {
   "reduced-motion": { kind: "normal", motion: true, ready: ROWS },
 };
 const STATE_NAMES = Object.keys(STATES);
+
+// States whose movement the person asked for, so a layout shift above SHIFT_BAR does not fail them. One line each: why.
+const SHIFT_ALLOWED: Record<string, string> = {};
 
 // ---------------------------------------------------------------- flags
 
@@ -721,12 +755,13 @@ async function build() {
 
 // ---------------------------------------------------------------- browser
 
-type Outcome = { ok: true; errors: string[]; overflow: string[] } | { ok: false; why: string };
+type Outcome = { ok: true; errors: string[]; overflow: string[]; shift: ShiftRead | null } | { ok: false; why: string };
 
 // One batch = one shot: size the window, open the page, wait for it, act, wait for it to settle, check that nothing sticks
 // out sideways (scripts/overflow.ts), shoot, read its errors.
 async function batch(session: string, items: Item[]): Promise<{ outcome: Outcome }> {
-  const proc = Bun.spawn(["agent-browser", "--session", session, "batch", "--bail", "--json"], {
+  // The observer goes in when the session's browser starts, so every call carries it; one already running keeps its own.
+  const proc = Bun.spawn(["agent-browser", "--session", session, "--init-script", SHIFT_INIT, "batch", "--bail", "--json"], {
     stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true, env: { ...process.env, AGENT_BROWSER_DEFAULT_TIMEOUT: String(STEP_TIMEOUT_MS) },
   });
   proc.stdin.write(JSON.stringify(items));
@@ -749,16 +784,22 @@ async function batch(session: string, items: Item[]): Promise<{ outcome: Outcome
     const said = results.find((r) => r.command[0] === "eval" && r.command[1] === js)?.result;
     return Array.isArray(said?.result) ? said.result.map(String) : ["a fit check gave no answer"];
   });
-  return { outcome: { ok: true, errors, overflow } };
+  const shift = (results.find((r) => r.command[0] === "eval" && r.command[1] === SHIFT_READ_JS)?.result?.result ?? null) as ShiftRead | null;
+  return { outcome: { ok: true, errors, overflow, shift } };
 }
 
 // ---------------------------------------------------------------- run
 
-type Tally = { shots: number; failed: number; errors: number; sideways: number; notes: string[] };
+// shift: the highest summed layout-shift score of the state's shots, the shot it came from and what moved in it; shifted:
+// the shots above SHIFT_BAR.
+type Tally = {
+  shots: number; failed: number; errors: number; sideways: number; notes: string[];
+  shift: number; shifted: number; over: Set<number>; worst?: { file: string; moved: ShiftRead["moved"] };
+};
 
 async function shootState(name: string, session: string, opts: ReturnType<typeof flags>): Promise<Tally> {
   const def = STATES[name]!;
-  const tally: Tally = { shots: 0, failed: 0, errors: 0, sideways: 0, notes: [] };
+  const tally: Tally = { shots: 0, failed: 0, errors: 0, sideways: 0, notes: [], shift: 0, shifted: 0, over: new Set() };
   const dir = join(OUT, name);
   mkdirSync(dir, { recursive: true });
   const servers = new Map<Lang, ReturnType<typeof serveShot>>();
@@ -791,11 +832,12 @@ async function shootState(name: string, session: string, opts: ReturnType<typeof
                 ...(def.hangs ? [["open", "about:blank"]] : []),
                 ["open", url],
                 waitFor(def.ready),
-                ...(def.steps?.(lang) ?? []),
+                ...asInput(def.steps?.(lang) ?? []),
                 pause(120),
                 waitFor(def.hangs ? SETTLED_NO_ART : SETTLED),
                 run(OVERFLOW_JS),
                 run(FIT_JS),
+                run(SHIFT_READ_JS),
                 ["screenshot", png.replaceAll("\\", "/")],
                 ["errors"],
               ];
@@ -814,6 +856,20 @@ async function shootState(name: string, session: string, opts: ReturnType<typeof
                 tally.sideways++;
                 tally.notes.push(`SIDEWAYS ${name}/${file}: ${outcome.overflow.join("; ")}`);
               }
+              // A page that moved on its own fails the shot, unless the person asked for that movement (SHIFT_ALLOWED).
+              const shift = outcome.shift;
+              if (!shift?.early) {
+                tally.failed++;
+                tally.notes.push(`SHIFT ${name}/${file}: the layout-shift observer did not run before the page's scripts`);
+              } else {
+                if (shift.score > tally.shift) tally.worst = { file, moved: shift.moved };
+                tally.shift = Math.max(tally.shift, shift.score);
+                if (shift.score > SHIFT_BAR) {
+                  tally.shifted++;
+                  tally.over.add(width);
+                  if (!SHIFT_ALLOWED[name]) tally.failed++;
+                }
+              }
               if (outcome.errors.length) {
                 tally.errors += outcome.errors.length;
                 for (const e of outcome.errors) tally.notes.push(`PAGE ERROR ${name}/${file}: ${e}`);
@@ -831,6 +887,10 @@ async function shootState(name: string, session: string, opts: ReturnType<typeof
   return tally;
 }
 
+function line(t: Tally) {
+  return `${String(t.shots).padStart(4)} shots  ${t.failed} failed (${t.sideways} sideways, ${t.shifted} shifted)  ${t.errors} page errors  shift ${t.shift.toFixed(4)}`;
+}
+
 async function main() {
   const opts = flags();
   if (opts.list) {
@@ -839,6 +899,7 @@ async function main() {
   }
   if (opts.build || !existsSync(join(DIST, "index.html"))) await build();
   mkdirSync(OUT, { recursive: true });
+  await Bun.write(SHIFT_INIT, SHIFT_INIT_JS);
 
   // Reduced motion lasts as long as its browser does, so it keeps a browser of its own; the others share a pool.
   const sessions = (n: number) => (n === 1 ? SESSION : `${SESSION}-${n}`);
@@ -854,14 +915,14 @@ async function main() {
     for (let name = queue.shift(); name; name = queue.shift()) {
       const tally = await shootState(name, sessions(n), opts);
       tallies.set(name, tally);
-      say(`done ${name}: ${tally.shots} shots, ${tally.failed} failed (${tally.sideways} sideways), ${tally.errors} page errors`);
+      say(`done ${name}: ${line(tally)}`);
     }
   };
   const motionStates = async () => {
     for (const name of opts.states.filter((s) => STATES[s]!.motion)) {
       const tally = await shootState(name, motion, opts);
       tallies.set(name, tally);
-      say(`done ${name}: ${tally.shots} shots, ${tally.failed} failed (${tally.sideways} sideways), ${tally.errors} page errors`);
+      say(`done ${name}: ${line(tally)}`);
     }
   };
   await Promise.all([...Array.from({ length: opts.jobs }, (_, i) => worker(i + 1)), motionStates()]);
@@ -871,8 +932,13 @@ async function main() {
   say("");
   for (const name of opts.states) {
     const t = tallies.get(name)!;
-    say(`${name.padEnd(20)} ${String(t.shots).padStart(4)} shots  ${t.failed} failed (${t.sideways} sideways)  ${t.errors} page errors`);
+    say(`${name.padEnd(20)} ${line(t)}`);
     for (const note of t.notes) say(`  ${note}`);
+    if (t.shift > 0 && t.worst) {
+      const moved = t.worst.moved.map((m) => `${m.what} (${m.score.toFixed(4)}, dx ${m.dx} dy ${m.dy})`).join("; ");
+      const verdict = t.shifted === 0 ? "under the bar" : SHIFT_ALLOWED[name] ? `allowed: ${SHIFT_ALLOWED[name]}` : `${t.shifted} over ${SHIFT_BAR} at ${[...t.over].sort((a, b) => a - b).join(", ")} px`;
+      say(`  SHIFT ${name}/${t.worst.file}: ${t.shift.toFixed(4)}, ${verdict}; moved: ${moved}`);
+    }
     if (t.failed || t.errors) bad = true;
   }
   const total = [...tallies.values()].reduce((n, t) => n + t.shots, 0);

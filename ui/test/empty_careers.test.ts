@@ -34,6 +34,43 @@ test.each([
   expect(emptyStatement(`<html><body>${NAV}<div><p>${text}</p></div></body></html>`) !== null).toBe(found);
 });
 
+// A job system's search answers an empty list with a line of its own, in English or Arabic. A plain page may say the same
+// before its script fills the list in, so these count only on a page the browser rendered. A filter's own search box
+// ("No results found for \"\"") is no such line.
+test.each([
+  ["No Results Found", true],
+  ["No results found.", true],
+  ["Sorry, no results found", true],
+  ["لا توجد نتائج", true],
+  ["لم يتم العثور على نتائج", true],
+  ['No results found for ""', false],
+  ["No results found for Riyadh, try another city", false],
+])("a rendered list's no-results line counts as empty: %s", (text, found) => {
+  const page = `<html><body>${NAV}<div><p>${text}</p></div></body></html>`;
+  expect(emptyStatement(page, true) !== null).toBe(found);
+  expect(emptyStatement(page)).toBeNull();
+});
+
+test("a job system list that renders No Results Found is an empty list, read in the browser", async () => {
+  const rendered = html(`${NAV}<aside><h4>Location</h4><p>No Results Found</p><h4>Company</h4><p>No results found for ""</p></aside><main><p>No Results Found</p></main>`);
+  const web = fakeWeb({ [CAREERS]: { plain: SHELL, browser: rendered } });
+  const read = await readList(CAREERS, { runner: web.runner, maxRung: "headless" });
+  expect(read.anchors).toEqual([]);
+  expect(read.found).toBe("headless");
+  expect(read.how.empty).toBe(true);
+  const d = await discover({ url: CAREERS }, { runner: fakeWeb({ [CAREERS]: { plain: SHELL, browser: rendered } }).runner, maxRung: "headless", sessionPrefix: "empty-test" });
+  expect(d.method).toEqual({ kind: "list", url: CAREERS, vendor: null });
+  expect(d.trail.at(-1)).toMatchObject({ result: "ok", empty: true });
+});
+
+test("a plain page that says No Results Found is opened in the browser, where its jobs may appear", async () => {
+  const jobs = `<a href="/en/jobs/2001">Data Analyst</a><a href="/en/jobs/2002">Cloud Engineer</a>`;
+  const web = fakeWeb({ [CAREERS]: { plain: html(`${NAV}<p>No Results Found</p>`), browser: html(`${NAV}${jobs}`) } });
+  const read = await readList(CAREERS, { runner: web.runner, maxRung: "headless" });
+  expect(read.anchors).toHaveLength(2);
+  expect(read.how.empty).toBeUndefined();
+});
+
 test("the statement is read from visible text only, not from a script or a hidden template", () => {
   expect(emptyStatement(`<script>var m = "No vacancies"</script><template><p>no posted jobs</p></template><p>Hello</p>`)).toBeNull();
 });

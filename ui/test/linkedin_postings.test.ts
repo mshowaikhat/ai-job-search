@@ -41,7 +41,7 @@ const CHROME = ["Join or sign in", "Sign in", "Email or phone", "Tailor my resum
 
 test("a LinkedIn posting listed by a company's own source is read through linkedin-search, not as a page", async () => {
   const calls: string[][] = [];
-  const out = await liveFetcher("/repo", NO_LADDER, detailRun(calls))(target());
+  const out = await liveFetcher("/repo", NO_LADDER, { linkedin: true, run: detailRun(calls) })(target());
   expect(calls).toEqual([["linkedin-search", "detail", "https://www.linkedin.com/jobs/view/4400000001", "--print-sent", "--format", "json"]]);
   if (out.kind !== "ok") throw new Error(`${out.kind}: ${out.error}`);
   expect(out.via).toBe("detail");
@@ -56,9 +56,9 @@ test("a LinkedIn posting listed by a company's own source is read through linked
 
 test("a country host's link is read the same way, and a link that is not a job page is not", async () => {
   const calls: string[][] = [];
-  await liveFetcher("/repo", NO_LADDER, detailRun(calls))(target({ url: "https://sa.linkedin.com/jobs/view/devops-engineer-at-northwind-4400000001" }));
+  await liveFetcher("/repo", NO_LADDER, { linkedin: true, run: detailRun(calls) })(target({ url: "https://sa.linkedin.com/jobs/view/devops-engineer-at-northwind-4400000001" }));
   expect(calls[0]![0]).toBe("linkedin-search");
-  await expect(liveFetcher("/repo", NO_LADDER, detailRun())(target({ url: "https://www.linkedin.com/company/northwind", source: "company:Northwind Cloud" }))).rejects.toThrow("page ladder");
+  await expect(liveFetcher("/repo", NO_LADDER, { linkedin: true, run: detailRun() })(target({ url: "https://www.linkedin.com/company/northwind", source: "company:Northwind Cloud" }))).rejects.toThrow("page ladder");
 });
 
 test("the facts a posting states reach the job: its kind of employment, place and day, and the filters judge them", async () => {
@@ -67,7 +67,7 @@ test("the facts a posting states reach the job: its kind of employment, place an
   const job: JobInput = { source: "company:Northwind Cloud", url: "https://www.linkedin.com/jobs/view/4400000001", company: "Northwind Cloud", title: "DevOps Engineer" };
   const { id } = upsertJob(store, job);
   expect(getJob(store, id)).toMatchObject({ location: null, employmentType: null, postedAt: null });
-  const report = await enrichTexts(store, liveFetcher("/repo", NO_LADDER, detailRun()), { prefs: only });
+  const report = await enrichTexts(store, liveFetcher("/repo", NO_LADDER, { linkedin: true, run: detailRun() }), { prefs: only });
   expect(report).toMatchObject({ tried: 1, fetched: 1 });
   const stored = getJob(store, id)!;
   expect(stored).toMatchObject({ location: "Riyadh, Saudi Arabia", employmentType: "full_time", descriptionSource: "detail", workMode: null });
@@ -78,7 +78,7 @@ test("the facts a posting states reach the job: its kind of employment, place an
 
 test("a page that states no description is not a posting, whatever its facts", async () => {
   const run = async () => ({ code: 0, stdout: JSON.stringify({ ...JSON.parse(DETAIL), description: "Apply now." }), stderr: "" });
-  expect(await liveFetcher("/repo", NO_LADDER, run)(target())).toMatchObject({ kind: "empty" });
+  expect(await liveFetcher("/repo", NO_LADDER, { linkedin: true, run: run })(target())).toMatchObject({ kind: "empty" });
 });
 
 test("a LinkedIn page stored whole by an older version is dropped on open and fetched again through detail", () => {
@@ -271,7 +271,7 @@ test("a LinkedIn job reached through a company is read through linkedin-search, 
 
   // The text step then reads each through linkedin-search; the page ladder is never reached.
   const calls: string[][] = [];
-  const report = await enrichTexts(store, liveFetcher("/repo", NO_LADDER, detailRun(calls)), { prefs: prefs({}), pace: (_request, send) => send(() => {}) });
+  const report = await enrichTexts(store, liveFetcher("/repo", NO_LADDER, { linkedin: true, run: detailRun(calls) }), { prefs: prefs({}), pace: (_request, send) => send(() => {}) });
   expect(report).toMatchObject({ tried: 2, fetched: 2 });
   expect(calls.map((c) => c.slice(0, 2))).toEqual([["linkedin-search", "detail"], ["linkedin-search", "detail"]]);
   for (const { id } of ids) expect(getJob(store, id)).toMatchObject({ descriptionSource: "detail" });

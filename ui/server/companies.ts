@@ -9,7 +9,8 @@
 //
 // Two optional LinkedIn fields. `linkedin_url` is the company's LinkedIn page (https://www.linkedin.com/company/<slug>),
 // stored when it is known, by discovery or by a check whose cards under the company's name all link one page
-// (fillLinkedInUrl): LinkedIn is then searched by that page's own id (linkedin.ts), and a card of another company with
+// (fillLinkedInUrl), or replaced when a check shows the stored one is another company's (replaceLinkedInUrl, which keeps
+// the pages it had in `linkedin_before`): LinkedIn is then searched by that page's own id (linkedin.ts), and a card of another company with
 // the same name is not its job. `linkedin: false` on a followed company with a careers page is the person's choice not to read it
 // on LinkedIn, even with LinkedIn on (source_choice.ts); absent, it is read there like every followed company.
 //
@@ -321,6 +322,18 @@ export function fillLinkedInUrl(path: string, name: string, url: string): ListCh
   return rewriteEntry(path, name, (raw) => (raw.linkedin_url !== undefined || !slug ? raw : { ...raw, linkedin_url: linkedinPage(slug) }));
 }
 
+// Replaces a followed company's stored LinkedIn page that a check's cards showed is another company's (run.ts
+// learnLinkedInPages). The page it had is kept in the entry's `linkedin_before`, newest last, the way a renamed company
+// keeps its old name: nothing the person or discovery stored is lost, and it can be put back by hand.
+export function replaceLinkedInUrl(path: string, name: string, url: string): ListChange {
+  const slug = linkedinCompanySlug(url);
+  return rewriteEntry(path, name, (raw) => {
+    if (!slug || typeof raw.linkedin_url !== "string" || linkedinCompanySlug(raw.linkedin_url) === slug) return raw;
+    const before = Array.isArray(raw.linkedin_before) ? (raw.linkedin_before as unknown[]).filter((u) => typeof u === "string" && u !== raw.linkedin_url) : [];
+    return { ...raw, name: typeof raw.name === "string" ? raw.name : name, linkedin_url: linkedinPage(slug), linkedin_before: [...before, raw.linkedin_url] };
+  });
+}
+
 // Gives a followed company another name. The name it had stays as one it answers to, so a posting that still says it
 // is known as this company's. A name another followed company answers to is refused as `taken`.
 export function renameCompany(path: string, name: string, to: string): ListChange | { ok: false; taken: true } {
@@ -339,8 +352,8 @@ export function renameCompany(path: string, name: string, to: string): ListChang
 // Finds the company a posting's company text names, through each company's
 // name and aliases. Whole names only: "stc pay" is not "stc". LinkedIn often
 // writes both names, "Tabby | تابي", so each side of a bar is tried too.
-export function companyMatcher(companies: readonly Company[]): (text: string | null) => Company | undefined {
-  const byName = new Map<string, Company>();
+export function companyMatcher<C extends Pick<Company, "name" | "aliases">>(companies: readonly C[]): (text: string | null) => C | undefined {
+  const byName = new Map<string, C>();
   for (const c of companies) {
     for (const n of [c.name, ...c.aliases]) if (!byName.has(nameKey(n))) byName.set(nameKey(n), c);
   }

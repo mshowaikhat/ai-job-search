@@ -292,7 +292,7 @@ async function runScenario(scenario: Scenario, o: HarnessOptions, careers: reado
     ...(o.judge && judged && { judgeTitles: fileJudge(o.judge, judged) }),
     plan: (w, only, since) => planRefresh(w, { only, since, runner, io }),
     texts: (w, p) => {
-      const fetch = liveFetcher(w.repo, ladderFor(p.browser, runner));
+      const fetch = liveFetcher(w.repo, ladderFor(p.browser, runner), { linkedin: true });
       return (job, pace) => fetch(job, texts ?? pace);
     },
     score: async () => ({ runtime: null, report: { outcome: "not_chosen" } }),

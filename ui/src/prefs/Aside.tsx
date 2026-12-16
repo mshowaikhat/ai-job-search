@@ -61,7 +61,8 @@ type Made = { undo: () => Promise<void>; effect: Effect };
 function ForJob({ id, changes }: { id: string; changes: Changes }) {
   const words = useLang();
   const { t, count } = words;
-  const first = useQuery({ queryKey: jobOptionsKey(id), queryFn: () => getJobOptions(id), staleTime: Infinity, gcTime: 0 });
+  // A page opened on this job has its answer already (main.tsx), a job that is gone included: it is shown, not asked again.
+  const first = useQuery({ queryKey: jobOptionsKey(id), queryFn: () => getJobOptions(id), staleTime: Infinity, gcTime: 0, retryOnMount: false });
   const [offered, setOffered] = useState<JobOptions | null>(null);
   const [made, setMade] = useState<Record<string, Made>>({});
   const [busy, setBusy] = useState<string | null>(null);
@@ -230,8 +231,11 @@ function Learned({ rules, changes, skips, canSuggest }: { rules: RuleView[]; cha
     markRulesSeen().then(() => client.invalidateQueries({ queryKey: STATUS_KEY }), () => {});
   }, [client, unseen]);
 
-  // One change with its way back: the list shows it at once, and a toast says what moved.
+  // One change with its way back: the list shows it at once, and a toast says what moved. A read of the list already under
+  // way (the one Preferences makes as it opens) is dropped first: it would answer with the list from before the change and
+  // put the rule back where it was until the next read.
   const act = async (rule: RuleView, to: Parameters<typeof changeRule>[1], from: Parameters<typeof changeRule>[1], title: string, moved: "aside" | "back" | null) => {
+    await client.cancelQueries({ queryKey: PREFERENCES_KEY });
     patch((list) => (to.state === "rejected" ? list.filter((r) => r.id !== rule.id) : list.map((r) => (r.id === rule.id ? { ...r, ...to } : r))));
     try {
       await changeRule(rule.id, to);
@@ -402,14 +406,23 @@ function Suggest({ skips, canSuggest, refresh }: { skips: number; canSuggest: bo
           {count("prefs.suggest.action", running ? about : skips)}
         </Button>
       )}
-      {asked && note && (
-        <p className="for-note" data-quiet="" role="status" data-tone={note === "failed" ? "error" : undefined}>
-          {t(`prefs.suggest.${note}`)}{" "}
-          {note === "notChosen" && (
-            <a className="link" href={hrefFor("/settings")} onClick={onLinkClick("/settings")}>
-              {t("prefs.suggest.choose")}
-            </a>
-          )}
+      {asked && note === "notChosen" && (
+        <p className="for-note" data-quiet="" role="status">
+          {t("prefs.suggest.notChosen")}{" "}
+          <a className="link" href={hrefFor("/settings")} onClick={onLinkClick("/settings")}>
+            {t("prefs.suggest.choose")}
+          </a>
+        </p>
+      )}
+      {/* What the AI's answer says, in the room the longer of its two sentences needs, kept while it works: the answer
+          lands when it lands, and the words under the list stay where they are. */}
+      {asked && (running || note === "failed" || note === "nothing") && (
+        <p className="for-note sheet-notes" data-quiet="" role="status" data-tone={note === "failed" ? "error" : undefined}>
+          {(["failed", "nothing"] as const).map((key) => (
+            <span key={key} aria-hidden={key === note ? undefined : true}>
+              {t(`prefs.suggest.${key}`)}
+            </span>
+          ))}
         </p>
       )}
     </div>

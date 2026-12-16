@@ -13,7 +13,7 @@ import { answerObject, Stop, type ScoringProblem, type Usage } from "../scoring/
 import { scoringProblem } from "../scoring/runtimes.ts";
 import { matchUrl } from "./ats.ts";
 import { type Digest, norm, regDomain } from "./careers_digest.ts";
-import { type Budget, check, companySite, type Ctx, type Evidence, newBudget, newEvidence, open, sameBoard, search, type Verdict, type Web } from "./careers_check.ts";
+import { type Budget, check, companySite, type Ctx, type Doubt, type Evidence, newBudget, newEvidence, open, sameBoard, search, type Verdict, type Web } from "./careers_check.ts";
 
 export type PageState = "confirmed" | "unsure" | "held";
 export type Outcome = PageState | "none" | "search_refused";
@@ -26,6 +26,8 @@ export type Found = {
   tie: string | null;
   confirm: string | null;
   why: string[];
+  // What the check doubts of the page (careers_check.ts Doubt): a page the app picked is held for it.
+  doubt: Doubt | null;
   by: FoundBy;
   // What the follow cost: AI calls and their price, page fetches, searches and time.
   calls: number;
@@ -55,7 +57,7 @@ export function stateOf(v: Pick<Verdict, "url" | "sure" | "tie">, ev: Pick<Evide
 const done = (s: Session, v: Verdict, by: FoundBy, cap = false): Found => {
   const sure = v.sure && !cap;
   return {
-    outcome: stateOf({ ...v, sure }, s.ctx.ev), url: v.url, tie: v.tie, confirm: v.confirm, why: cap && v.sure ? [...v.why, "checked without the AI: unsure at best"] : v.why, by,
+    outcome: stateOf({ ...v, sure }, s.ctx.ev), url: v.url, tie: v.tie, confirm: v.confirm, why: cap && v.sure ? [...v.why, "checked without the AI: unsure at best"] : v.why, doubt: v.doubt, by,
     calls: s.calls, costUsd: s.costUsd, fetches: s.budget.fetches, searches: s.searches, ms: Date.now() - s.started,
   };
 };

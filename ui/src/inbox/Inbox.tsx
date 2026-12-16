@@ -20,7 +20,7 @@ import { toast } from "../ui/Toast.tsx";
 import { List, ListSkeleton, type AsideRows, type ProgramFilter, type RowHandlers } from "./List.tsx";
 import {
   allJobs, groupsOf, holdOf, holdOrder, isRemoved, nextAfter, pagesRemoved, pagesSeen, pagesWithout, PROGRAM_ONLY, programsOnly, removeReasons, search, sections, viewRemoved,
-  viewSeen, viewWithout, type AsidePages, type HeldOrder,
+  toScoreKey, viewSeen, viewWithout, type AsidePages, type HeldOrder,
 } from "./model.ts";
 import { leaveRow, rowOf } from "./motion.ts";
 import { stopWords } from "../shell/findStatus.ts";
@@ -439,7 +439,7 @@ export function Inbox({ status }: { status: Status | null }) {
             {stoppedOn.text}
           </span>
         ) : (
-          <span className="list-note-text">{count("inbox.notScored", waiting)}</span>
+          <span className="list-note-text">{count(toScoreKey(status?.activity), waiting)}</span>
         )}
         <span className="list-note-actions">
           {/* A run can be stopped; it ends after the batch in flight is saved. While it stops, "Score N more" keeps it going. */}

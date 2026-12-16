@@ -113,13 +113,13 @@ const cli = (code: number, stdout: string, stderr = "") => async () => ({ code, 
 const TEXT = `Build and run the cloud platform for the whole company. ${"You will own the platform end to end. ".repeat(20)}`;
 
 test("an ats-search detail's closing_date is kept with the job, and a passed one closes it", async () => {
-  const fetched = await liveFetcher("/repo", NO_PAGES, cli(0, JSON.stringify({ title: "Cloud Engineer", description: TEXT, closing_date: "2026-12-31" })))(target());
+  const fetched = await liveFetcher("/repo", NO_PAGES, { linkedin: true, run: cli(0, JSON.stringify({ title: "Cloud Engineer", description: TEXT, closing_date: "2026-12-31" })) })(target());
   if (fetched.kind !== "ok") throw new Error(`${fetched.kind}: ${fetched.error}`);
   expect(fetched.facts?.closesOn).toBe("2026-12-31");
 
   const store = open(":memory:");
   const { id } = upsertJob(store, job());
-  await enrichTexts(store, liveFetcher("/repo", NO_PAGES, cli(0, JSON.stringify({ title: "Cloud Engineer", description: TEXT, closing_date: day(-3) }))), { prefs: PREFS });
+  await enrichTexts(store, liveFetcher("/repo", NO_PAGES, { linkedin: true, run: cli(0, JSON.stringify({ title: "Cloud Engineer", description: TEXT, closing_date: day(-3) })) }), { prefs: PREFS });
   expect(inboxEntries(store).find((e) => e.id === id)!.closesOn).toBe(day(-3));
 });
 
@@ -127,7 +127,7 @@ test("a job page's validThrough is kept with the job", async () => {
   const page = `<html><body><main><h1>Cloud Engineer</h1><p>${TEXT}</p></main>` +
     `<script type="application/ld+json">{"@type":"JobPosting","title":"Cloud Engineer","validThrough":"2026-12-31"}</script></body></html>`;
   const ladder = { maxRung: "plain" as const, runner: { ...NO_PAGES.runner, http: async (url: string) => ({ status: 200, finalUrl: url, html: page }) } };
-  const fetched = await liveFetcher("/repo", ladder, cli(1, ""))(target({ portalId: null, source: "company:Acme" }));
+  const fetched = await liveFetcher("/repo", ladder, { linkedin: true, run: cli(1, "") })(target({ portalId: null, source: "company:Acme" }));
   if (fetched.kind !== "ok") throw new Error(`${fetched.kind}: ${fetched.error}`);
   expect(fetched.facts?.closesOn).toBe("2026-12-31");
 });
@@ -137,7 +137,7 @@ test("a job page's validThrough is kept with the job", async () => {
 const failure = (message: string, code: string) => JSON.stringify({ error: message, code });
 
 test("only a detail's NOT_FOUND closes a posting; a refusal, a rate limit, a timeout or a killed read does not", async () => {
-  const outcome = async (code: number, stderr: string) => (await liveFetcher("/repo", NO_PAGES, cli(code, "", stderr))(target())).kind;
+  const outcome = async (code: number, stderr: string) => (await liveFetcher("/repo", NO_PAGES, { linkedin: true, run: cli(code, "", stderr) })(target())).kind;
   expect(await outcome(1, failure("no posting greenhouse:acme:1; it may have closed", "NOT_FOUND"))).toBe("gone");
   expect(await outcome(1, failure("Request failed: 403 Forbidden", "DETAIL_FAILED"))).toBe("blocked");
   expect(await outcome(1, failure("Request failed: 401 Unauthorized", "DETAIL_FAILED"))).not.toBe("gone");
@@ -150,7 +150,7 @@ test("only a detail's NOT_FOUND closes a posting; a refusal, a rate limit, a tim
 test("a job page that fails to read never closes the posting, whatever the status, but the plain fetch's own 404 or 410", async () => {
   const read = async (status: number, html = "<p>x</p>", finalUrl?: string) => {
     const ladder = { maxRung: "plain" as const, runner: { ...NO_PAGES.runner, http: async (url: string) => ({ status, finalUrl: finalUrl ?? url, html }) } };
-    return (await liveFetcher("/repo", ladder, cli(1, ""))(target({ portalId: null, source: "company:Acme" }))).kind;
+    return (await liveFetcher("/repo", ladder, { linkedin: true, run: cli(1, "") })(target({ portalId: null, source: "company:Acme" }))).kind;
   };
   for (const status of [401, 403, 429, 503]) expect(await read(status)).toBe("blocked");
   // A 404 or 410 from the plain fetch is the posting taken down (plan F, 2026-12-08); any other error is a failed read.
@@ -163,7 +163,7 @@ test("a job page that fails to read never closes the posting, whatever the statu
   // A redirect to the careers home page is a page like any other: it is read, never taken as closed.
   expect(await read(200, "<p>Careers</p>", "https://boards.example.com/")).not.toBe("gone");
   const timeout = { maxRung: "plain" as const, runner: { ...NO_PAGES.runner, http: () => Promise.reject(new Error("The operation timed out.")) } };
-  expect((await liveFetcher("/repo", timeout, cli(1, ""))(target({ portalId: null, source: "company:Acme" }))).kind).toBe("failed");
+  expect((await liveFetcher("/repo", timeout, { linkedin: true, run: cli(1, "") })(target({ portalId: null, source: "company:Acme" }))).kind).toBe("failed");
 });
 
 test("a rate-limited read is tried once more on a later run, then left; a refusal is not tried again", () => {

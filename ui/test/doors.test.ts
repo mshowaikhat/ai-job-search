@@ -8,15 +8,17 @@ import { fakeDeps, fixtureWorkspace } from "../scripts/fixture_workspace.ts";
 import { answerOf, findCompany } from "../scripts/setup_companies.ts";
 import { createApi, type Followed } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
-import { getCompanyDoors, getCompanySource, getJob, inboxEntries, markDoorDone, open, setCompanyDoors, setCompanySource, upsertJob } from "../server/db/index.ts";
+import { doorsDue, getCompanyDoors, getCompanySource, getJob, inboxEntries, markDoorDone, open, setCompanyDoors, setCompanySource, upsertJob } from "../server/db/index.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
 import { discover, interestOnly, interestPage, viaDoors } from "../server/discover/discover.ts";
 import { doorLinks, doorOf, findDoors, formKey, interestOn, skippedBy, type Door } from "../server/discover/doors.ts";
 import { employmentTypeOf } from "../server/filters.ts";
 import { followedViews, healthOf } from "../server/health.ts";
 import { programFor, titleGate } from "../server/relevance.ts";
-import { parsePreferences, type Preferences } from "../server/prefs.ts";
+import { loadPreferences, parsePreferences, type Preferences } from "../server/prefs.ts";
 import { refreshSource } from "../server/refresh.ts";
+import { refreshSources } from "../server/run.ts";
+import { loadCompanies } from "../server/companies.ts";
 import { removeReasons } from "../src/inbox/model.ts";
 import { fakeWeb, html, listRead } from "./fake_web.ts";
 
@@ -411,6 +413,92 @@ describe("a job from a programme door is marked as one", () => {
   });
 });
 
+// Seen on a real install: register-interest rows changed only when a company was followed or its link changed, so a
+// way to register interest the site added later never showed, and one it took down stayed.
+describe("a check looks at the ways to register interest again", () => {
+  const ACME = { name: "Acme", careersUrl: "https://www.acme.sa/careers", robotsOverride: null };
+  const MAIN = "https://www.acme.sa/careers/jobs/";
+  const form = (path: string, label: string): Door => ({ program: "jobs", how: "form", url: `https://www.acme.sa${path}`, label });
+  const [GONE, USED, DISMISSED, KEPT, NEW] = [form("/old-form", "Old form"), form("/used-form", "Used form"), form("/dismissed-form", "Dismissed form"), form("/talent", "Talent network"), form("/future", "Future opportunities")];
+  const NO_FILTERS = (parsePreferences({}) as { ok: true; prefs: Preferences }).prefs;
+  const stored = () => {
+    const store = open(":memory:");
+    setCompanySource(store, "Acme", { startUrl: ACME.careersUrl, method: { kind: "list", url: MAIN, vendor: null }, trail: [], doors: [{ program: "jobs", how: "list", url: MAIN, label: "Jobs" }, GONE, USED, DISMISSED, KEPT] });
+    markDoorDone(store, "Acme", USED.url, true);
+    return store;
+  };
+  const deps = (looked: string[], answered = true, lookDoors = true): CompanyDeps => ({
+    discover: async ({ url }: { url: string }) => {
+      looked.push(url);
+      return { method: { kind: "list", url: MAIN, vendor: null }, trail: [{ url, depth: 0, result: answered ? "ok" : "error" }], doors: answered ? [{ program: "jobs", how: "list", url: MAIN, label: "Jobs" }, KEPT, NEW] : [] };
+    },
+    readReader: async () => ({ kind: "error", message: "no reader" }),
+    readList: async (url) => listRead({ kind: "ok", rung: "plain", html: html(`<a href="/job/Riyadh-Analyst/80001/">Data Analyst</a>`), finalUrl: url }),
+    ...(lookDoors && { lookDoors: { keep: (url: string) => url === DISMISSED.url } }),
+  });
+  const urls = (store: ReturnType<typeof open>) => getCompanyDoors(store, "Acme").filter((d) => d.how === "form").map((d) => d.url).sort();
+
+  test("finds a new one and drops one gone, keeping the ones the person marked done or skipped", async () => {
+    const store = stored();
+    const looked: string[] = [];
+    expect(await refreshSource(store, followedSource(store, ACME, deps(looked)), NO_FILTERS)).toMatchObject({ outcome: "ok" });
+    expect(looked).toEqual([ACME.careersUrl]);
+    expect(urls(store)).toEqual([DISMISSED.url, NEW.url, KEPT.url, USED.url].sort());
+    expect(getCompanyDoors(store, "Acme").find((d) => d.url === USED.url)!.doneAt).not.toBeNull();
+  });
+
+  test("a look whose careers page did not answer changes nothing, and a company not chosen for this check is not looked at", async () => {
+    const before = urls(stored());
+    for (const [answered, lookDoors] of [[false, true], [true, false]] as const) {
+      const store = stored();
+      const looked: string[] = [];
+      await refreshSource(store, followedSource(store, ACME, deps(looked, answered, lookDoors)), NO_FILTERS);
+      expect(urls(store)).toEqual(before);
+      expect(looked.length).toBe(lookDoors ? 1 : 0);
+    }
+  });
+
+  test("each check looks at the companies looked at longest ago and not lately, up to its cap", async () => {
+    const store = open(":memory:");
+    for (const name of ["A", "B", "C"]) setCompanySource(store, name, { startUrl: `https://${name}.example/careers`, method: { kind: "none" }, trail: [] });
+    const later = new Date(Date.now() + 60_000);
+    expect(doorsDue(store, ["A", "B", "C"], 2, later)).toEqual(["A", "B"]);
+    // A company followed just now was looked at just now.
+    expect(doorsDue(store, ["A", "B", "C"], 2, new Date(Date.now() - 60_000))).toEqual([]);
+    await Bun.sleep(5);
+    setCompanyDoors(store, "A", [NEW]);
+    expect(doorsDue(store, ["A", "B", "C"], 2, later)).toEqual(["B", "C"]);
+    expect(doorsDue(store, ["C", "Unfollowed"], 5, later)).toEqual(["C"]);
+  });
+
+  test("a check looks again at a company whose doors were found more than a week ago, and not at one found lately", async () => {
+    const BOARD = "https://careers.beta.sa/jobs";
+    const site = {
+      [BOARD]: { plain: html(`<a href="/jobs/20001">Data Analyst</a><a href="/jobs/20002">BI Developer</a><a href="/talent-network">Join our talent network</a>`) },
+      "https://careers.beta.sa/talent-network": { plain: html(`<h1>Talent network</h1><form method="post"><input type="text" name="name"><input type="file" name="cv"></form>`) },
+    };
+    const check = async (daysAgo: number) => {
+      const { ws, cleanup } = fixtureWorkspace({ followed: [{ name: "Beta", careers_url: BOARD }] });
+      const store = open(ws.db, ws.repo);
+      try {
+        setCompanySource(store, "Beta", { startUrl: BOARD, method: { kind: "list", url: BOARD, vendor: null }, trail: [], doors: [{ program: "jobs", how: "form", url: "https://careers.beta.sa/old-form", label: "Old form" }] });
+        store.db.query("UPDATE company_sources SET doors_at = ?").run(new Date(Date.now() - daysAgo * 86_400_000).toISOString());
+        const prefs = loadPreferences(ws.prefs);
+        const followed = loadCompanies(ws.companies, "followed");
+        if (!prefs.ok || !followed.ok) throw new Error("the fixture's files did not load");
+        const [source] = refreshSources(ws, store, prefs.prefs, followed.companies, 5, fakeWeb(site).runner);
+        await refreshSource(store, source!, prefs.prefs);
+        return getCompanyDoors(store, "Beta").filter((d) => d.how === "form").map((d) => d.url);
+      } finally {
+        store.db.close();
+        cleanup();
+      }
+    };
+    expect(await check(8)).toEqual(["https://careers.beta.sa/talent-network"]);
+    expect(await check(1)).toEqual(["https://careers.beta.sa/old-form"]);
+  });
+});
+
 describe("the task on the Companies screen", () => {
   const form: Door = { program: "jobs", how: "form", url: NESR, label: "NESR - Careers" };
   const box: Door = { program: "jobs", how: "mailbox", url: "mailto:careers@nesr.com", label: "careers@nesr.com" };
@@ -472,6 +560,54 @@ describe("the route behind the Done button", () => {
   });
 });
 
+// Seen in an audit of real careers sites: job systems give every company a way to register interest at a fixed address,
+// linked with words that say nothing about it ("Sign Up", "Connect", "Create an account"), and often drawn by script.
+describe("a job system's own way to register interest", () => {
+  const HOME = "https://careers.acme-example.sa/";
+  const shell = html(`<title>Acme Careers</title><div id="root"></div><script src="/app.js"></script>`);
+  const doorsFrom = async (links: string, pages: Record<string, string> = {}) =>
+    (await findDoors({ pages: [{ finalUrl: HOME, html: html(links) }], method: { kind: "none" }, allowed: () => true, budget: 10, open: async (u) => ({ finalUrl: u, html: pages[u] ? html(pages[u]) : shell }) })).doors
+      .filter((d) => d.how === "form").map((d) => d.url);
+
+  test("Workday's introduceYourself, Teamtailor's Connect, Pinpoint's register your interest, SuccessFactors' talent community and Eightfold's careers/join are forms", async () => {
+    const links = [
+      `<a href="https://acme.wd3.myworkdayjobs.com/en-US/Acme_External/introduceYourself">Sign Up</a>`,
+      `<a href="https://acme.teamtailor.com/connect">Connect</a>`,
+      `<a href="https://acme.pinpointhq.com/register-your-interest/new">Register Your Interest</a>`,
+      `<a href="/talentcommunity/subscribe/?locale=en_US" title="Create an account">Create an account</a>`,
+      `<a href="/careers/join?domain=acme-example.sa">Join</a>`,
+    ];
+    // SuccessFactors' sign-up makes an account: its page asks for a password.
+    const signUp = { [`${HOME}talentcommunity/subscribe/?locale=en_US`]: `<form method="post"><input type="email" name="email"><input type="password" name="password"></form>` };
+    expect(await doorsFrom(links.join(""), signUp)).toEqual([
+      "https://acme.wd3.myworkdayjobs.com/en-US/Acme_External/introduceYourself",
+      "https://acme.teamtailor.com/connect",
+      "https://acme.pinpointhq.com/register-your-interest/new",
+      `${HOME}talentcommunity/subscribe/?locale=en_US`,
+      `${HOME}careers/join?domain=acme-example.sa`,
+    ]);
+  });
+
+  test("their sign-ins and one job's apply step are not", async () => {
+    const links = [
+      `<a href="https://acme.teamtailor.com/connect/login">Log in to Connect</a>`,
+      `<a href="/talentcommunity/apply/114491/?locale=en_US">Apply now</a>`,
+      `<a href="https://acme.wd3.myworkdayjobs.com/en-US/Acme_External">Sign Up</a>`,
+    ];
+    expect(await doorsFrom(links.join(""))).toEqual([]);
+  });
+
+  test("a Teamtailor posting for the talent community is a form, an ordinary posting is not", async () => {
+    const TALENT = "https://acme.teamtailor.com/jobs/1234567-talent-community";
+    const posting = (title: string) => `<title>${title} - Acme</title><script type="application/ld+json">{"@type":"JobPosting","title":"${title}"}</script><h1>${title}</h1><form method="post"><input type="text" name="name"><input type="file" name="cv"></form>`;
+    const links = `<a href="${TALENT}">Talent Community</a><a href="https://acme.teamtailor.com/jobs/7654321-widget-engineer">Widget Engineer</a>`;
+    expect(await doorsFrom(links, { [TALENT]: posting("Talent Community"), "https://acme.teamtailor.com/jobs/7654321-widget-engineer": posting("Widget Engineer") })).toEqual([TALENT]);
+    // The same through discovery, which opens each door's page itself.
+    const { d } = await run(HOME, { [HOME]: { plain: html(`<h1>Careers at Acme</h1>${links}`) }, [TALENT]: { plain: html(posting("Talent Community")) }, "https://acme.teamtailor.com/jobs/7654321-widget-engineer": { plain: html(posting("Widget Engineer")) } });
+    expect(d.doors?.filter((x) => x.how === "form").map((x) => x.url)).toEqual([TALENT]);
+  });
+});
+
 // Seen on a real check: one bank's talent form was listed three times (its English, Arabic and plain addresses), another
 // company's "form" was one job's posting with and without ?apply=true, and a "Post your CV" link led to a sign-in.
 describe("one task per form", () => {
@@ -511,6 +647,51 @@ describe("one task per form", () => {
     const home = html(`<a href="/candidate/login">Post your CV</a>`);
     const found = await findDoors({ pages: [{ finalUrl: `${BASE}/`, html: home }], method: { kind: "none" }, allowed: () => true, open: async (u) => ({ finalUrl: u, html: login }) });
     expect(found).toEqual({ doors: [], undecided: [] });
+  });
+
+  // A job board's "Post Your CV" opens its candidate sign-in, with where to go after it in the address; the sign-in form
+  // is drawn by script, so the page a reader gets shows no password field.
+  test("a \"Post Your CV\" link to a sign-in drawn by script is not a form, nor is one stored before", async () => {
+    const LOGIN = `${BASE}/en/login/?return_url=%2fen%2fnew-cv%2f`;
+    const home = html(`<a href="/en/login/?return_url=%2fen%2fnew-cv%2f">Post Your CV</a>`);
+    const shell = html(`<title>Login | Example Bank Careers</title><div id="app"></div>`);
+    const found = await findDoors({ pages: [{ finalUrl: `${BASE}/`, html: home }], method: { kind: "none" }, allowed: () => true, open: async (u) => ({ finalUrl: u, html: shell }) });
+    expect(found).toEqual({ doors: [], undecided: [] });
+    const store = open(":memory:");
+    const form = (url: string, label: string): Door => ({ program: "jobs", how: "form", url, label });
+    setCompanySource(store, "Example Bank", { startUrl: `${BASE}/`, method: { kind: "none" }, trail: [], doors: [form(LOGIN, "Post Your CV"), form(`${BASE}/candidate/sign-in`, "Post your CV"), form(`${BASE}/talent-network`, "Talent network")] });
+    expect(getCompanyDoors(store, "Example Bank").map((d) => d.url)).toEqual([`${BASE}/talent-network`]);
+  });
+
+  // Seen on a real install: rows stored by an older version stayed on the Companies screen after the rules that drop
+  // them landed, because nothing judged a stored row again.
+  test("a stored row that is no way to register interest is not listed: a posting, another region's mailbox, a page named only for the company", () => {
+    const store = open(":memory:");
+    const row = (how: "form" | "mailbox", url: string, label: string): Door => ({ program: "jobs", how, url, label });
+    const good = [
+      row("form", `${BASE}/en/talent-network`, "Talent network"),
+      row("form", `${BASE}/en/careers/employment-application-form`, "Explore career opportunities"),
+      row("form", `${BASE}/web/guest/job-application`, "Example Bank"),
+      row("mailbox", "mailto:careers@example-bank.sa", "careers@example-bank.sa"),
+    ];
+    const bad = [
+      row("form", `${BASE}/sa/careers/senior-widget-engineer-riyadh`, "Senior Widget Engineer Job, Riyadh | Example Bank"),
+      row("form", "https://jobs.example-ats.com/example-bank/jobs/48213", "Widget Analyst"),
+      row("mailbox", "mailto:hr.direct.americas@example-bank.sa", "hr.direct.americas@example-bank.sa"),
+      row("mailbox", "mailto:careers.canada@example-bank.sa", "careers.canada@example-bank.sa"),
+      row("mailbox", "mailto:accommodations@example-bank.sa", "accommodations@example-bank.sa"),
+      row("form", `${BASE}/`, "Example Bank"),
+    ];
+    setCompanySource(store, "Example Bank", { startUrl: `${BASE}/`, method: { kind: "none" }, trail: [], doors: [...good, ...bad] });
+    // A row the person already marked done stays: it is their record of what they did.
+    markDoorDone(store, "Example Bank", "mailto:careers.canada@example-bank.sa", true);
+    const [view] = followedViews(store, [{ name: "Example Bank", careersUrl: `${BASE}/`, aliases: [], robotsOverride: null }], { inbox: [], linkedinOn: false });
+    expect(view!.interest.map((t) => t.url)).toEqual([...good.map((d) => d.url), "mailto:careers.canada@example-bank.sa"]);
+  });
+
+  test("a mailbox for another region is not a door when discovery finds it, whatever its sentence says", async () => {
+    const page = html(`<h1>Careers</h1><p>Send your CV to careers@example-bank.sa.</p><p>In the Americas, send your CV to careers.americas@example-bank.sa.</p>`);
+    expect(interestOn(page, `${BASE}/careers`).doors.map((d) => d.url)).toEqual(["mailto:careers@example-bank.sa"]);
   });
 
   test("doors stored before this are listed once per form, done when either was marked done", () => {

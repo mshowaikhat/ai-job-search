@@ -270,6 +270,29 @@ test("questions past the cap come back at the next update: 7 apply, 5 are answer
   expect(next.releases).toEqual([]);
 });
 
+// The update steps (.claude/rules/privacy.md) run the list, and stop there when it has no question. Seen on the owner's
+// install: the 1.2.x updates had no question, so the version was never saved, and the 1.3.0 update listed every
+// release since the start.
+test("an update whose list has no question saves the version, so the next update lists only newer releases", () => {
+  const ws = workspace(repo);
+  writeFileSync(ws.prefs, JSON.stringify({ roles: ["Engineer"], student: false }));
+  const writeList = (current: string) => {
+    const m = manifest([entry("a", "1.1.0")], current);
+    writeFileSync(list, JSON.stringify({
+      current, releaseUrl: m.releaseUrl,
+      releases: Object.fromEntries(m.releases.filter((r) => compareVersions(r.version, current) <= 0).map((r) => [r.version, { summary: r.summary }])),
+      entries: m.entries.map(({ draft: _, ...e }) => e),
+    }));
+  };
+  writeList("1.2.0");
+  const first = JSON.parse(run({ json: true }).out);
+  expect(first.questions).toEqual([]);
+  expect(first.releases.map((r: { version: string }) => r.version)).toEqual(["1.1.0", "1.2.0"]);
+  expect(loadState(statePath(ws)).seen).toBe("1.2.0");
+  writeList("1.3.0");
+  expect(JSON.parse(run({ json: true }).out).releases.map((r: { version: string }) => r.version)).toEqual(["1.3.0"]);
+});
+
 test("--seen with --fresh keeps nothing to ask about, for a fresh install", () => {
   const ws = workspace(repo);
   run({ seen: "current", fresh: true });
