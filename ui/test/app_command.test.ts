@@ -139,6 +139,18 @@ describe("places", () => {
   });
 });
 
+describe("telegram", () => {
+  test("shows, adds and removes the channels read for jobs, a link or an @ taken as the name", () => {
+    const ws = user();
+    expect(app(ws.repo, "telegram").answer).toMatchObject({ ok: true, channels: [] });
+    expect(app(ws.repo, "telegram", "add", "https://t.me/s/SampleGradJobs", "@SampleCoopJobs", "samplegradjobs").answer).toMatchObject({ ok: true, channels: ["SampleGradJobs", "SampleCoopJobs"] });
+    expect(JSON.parse(readFileSync(ws.prefs, "utf8")).telegram).toEqual({ channels: ["SampleGradJobs", "SampleCoopJobs"] });
+    expect(app(ws.repo, "telegram", "add", "not a channel")).toMatchObject({ status: 1, answer: { ok: false } });
+    expect(app(ws.repo, "telegram", "remove", "SampleOtherJobs")).toMatchObject({ status: 1, answer: { ok: false, code: "not_found" } });
+    expect(app(ws.repo, "telegram", "remove", "samplecoopjobs").answer.channels).toEqual(["SampleGradJobs"]);
+  });
+});
+
 describe("import", () => {
   const results = [
     { title: "Data Analyst", url: "https://careers.blocked.example/job/101", location: "Riyadh, Saudi Arabia", company: "Someone Else", description: text("Data Analyst"), id: "successfactors:careers.blocked.example/blocked:101", vendor: "successfactors", job_id: "101" },

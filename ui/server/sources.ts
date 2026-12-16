@@ -7,7 +7,7 @@ import type { Company } from "./companies.ts";
 import type { JobInput } from "./db/index.ts";
 import { portalKey } from "./dedup.ts";
 import { LINKEDIN, linkedinSource, type Gate, type LeaveOut, type Pace, type Streak } from "./linkedin.ts";
-import { EMPLOYMENT_TYPES, type EmploymentType, type LinkedInSettings } from "./prefs.ts";
+import { EMPLOYMENT_TYPES, type EmploymentType, type LinkedInSettings, type TelegramSettings } from "./prefs.ts";
 import type { Source, SourceResult } from "./refresh.ts";
 
 type Obj = Record<string, unknown>;
@@ -56,8 +56,12 @@ function toJob(source: string, r: unknown): JobInput | null {
     // Present when the reader's list carries it and the search asked for it (--with-description).
     description: text(r.description),
     ...(text(r.companyUrl) && { companyUrl: text(r.companyUrl)! }),
+    // telegram-search's mark for a post that is a picture with no words: there is no text to read, here or anywhere.
+    ...(r.missing === "picture" && { missing: { state: "empty" as const, error: PICTURE_ONLY } }),
   };
 }
+
+export const PICTURE_ONLY = "the post is a picture with no words; open it in Telegram to read it";
 
 // The types a source reports and jobs.employment_type stores; internship and co-op are read from the title instead.
 const SOURCE_TYPES: readonly EmploymentType[] = EMPLOYMENT_TYPES.filter((t) => ["full_time", "part_time", "contract", "freelance"].includes(t));
@@ -82,9 +86,11 @@ export function parseSearchOutput(source: string, stdout: string): SourceResult 
     else dropped++;
   }
   const companies = isObject(body.meta) && Array.isArray(body.meta.companies) ? body.meta.companies.filter(isObject) : [];
-  const warnings = companies
-    .filter((c) => c.status !== "ok")
-    .map((c) => `${text(c.company) ?? "a company"}: ${text(c.status) ?? "unknown status"}${text(c.error) ? ` (${text(c.error)})` : ""}`);
+  // telegram-search names each channel it could not read in meta.channels, in the same shape.
+  const channels = isObject(body.meta) && Array.isArray(body.meta.channels) ? body.meta.channels.filter(isObject) : [];
+  const warnings = [...companies.map((c) => ({ name: text(c.company) ?? "a company", c })), ...channels.map((c) => ({ name: text(c.channel) ?? "a channel", c }))]
+    .filter(({ c }) => c.status !== "ok")
+    .map(({ name, c }) => `${name}: ${text(c.status) ?? "unknown status"}${text(c.error) ? ` (${text(c.error)})` : ""}`);
   if (dropped) warnings.push(`${dropped} result${dropped === 1 ? "" : "s"} without a title or URL dropped`);
   // ats-search with --place says per company whether the board was asked for the places; it counts only when every
   // board read was. A board asked for the places or their country states its whole size (`board_total`) when the site
@@ -158,8 +164,16 @@ function portalSource(name: string, cli: string, root: string, timeoutS: number)
   return { name, run: ({ days }) => runSearch(name, cli, ["-q", "", "--jobage", String(days), "--with-description"], root, timeoutS) };
 }
 
+// telegram-search reads the channels the user listed, over the window; with none listed it is left out.
+export const TELEGRAM = "telegram-search";
+function telegramSource(cli: string, root: string, timeoutS: number, { channels }: TelegramSettings): Source {
+  return { name: TELEGRAM, run: ({ days }) => runSearch(TELEGRAM, cli, ["--channels", channels.join(","), "--jobage", String(days)], root, timeoutS) };
+}
+
 export interface SourceOptions {
   linkedin: LinkedInSettings;
+  // Absent: no channels.
+  telegram?: TelegramSettings;
   // The roles LinkedIn searches for.
   roles?: readonly string[];
   // Every followed company: a LinkedIn card of one takes its name.
@@ -175,22 +189,21 @@ export interface SourceOptions {
 }
 
 // One source per `.agents/skills/<name>/cli/src/cli.ts` under `root`, named
-// after its skill, in name order. linkedin-search is left out unless enabled.
+// after its skill, in name order. linkedin-search is left out unless enabled, telegram-search unless it has channels.
 export function discoverSources(
   root: string,
-  { linkedin, roles = [], followed, gate, timeoutS = DEFAULT_TIMEOUT_S, pace, streak, leaveOut }: SourceOptions,
+  { linkedin, telegram = { channels: [] }, roles = [], followed, gate, timeoutS = DEFAULT_TIMEOUT_S, pace, streak, leaveOut }: SourceOptions,
 ): Source[] {
   const skills = join(root, ".agents", "skills");
   if (!existsSync(skills)) return [];
   return readdirSync(skills, { withFileTypes: true })
     .filter((d) => d.isDirectory() && existsSync(join(skills, d.name, "cli", "src", "cli.ts")))
     .map((d) => d.name)
-    .filter((name) => name !== LINKEDIN || linkedin.enabled)
+    .filter((name) => (name !== LINKEDIN || linkedin.enabled) && (name !== TELEGRAM || telegram.channels.length > 0))
     .sort()
     .map((name) => {
       const cli = join(skills, name, "cli", "src", "cli.ts");
-      return name === LINKEDIN
-        ? linkedinSource(cli, root, timeoutS, { settings: linkedin, roles, followed, gate, pace, streak, leaveOut })
-        : portalSource(name, cli, root, timeoutS);
+      if (name === LINKEDIN) return linkedinSource(cli, root, timeoutS, { settings: linkedin, roles, followed, gate, pace, streak, leaveOut });
+      return name === TELEGRAM ? telegramSource(cli, root, timeoutS, telegram) : portalSource(name, cli, root, timeoutS);
     });
 }

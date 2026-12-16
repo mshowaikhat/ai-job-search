@@ -39,6 +39,7 @@ test("a valid file parses into typed preferences", () => {
       employmentTypes: ["full_time", "contract"],
       excludeTitleTerms: ["Intern", "متدرب", "Sales Executive"],
       linkedin: LINKEDIN_OFF,
+      telegram: { channels: [] },
       schedule: SCHEDULE_DEFAULT,
       browser: BROWSER_DEFAULT,
       scoring: NO_SCORING_CHOICE,
@@ -50,7 +51,7 @@ test("a missing file gives the defaults, which filter nothing", () => {
   expect(loadPreferences(join(FIXTURES, "absent.json"))).toEqual({
     ok: true,
     prefs: {
-      roles: [], experience: [], locations: { allowed: [] }, workModes: [], employmentTypes: [], excludeTitleTerms: [], linkedin: LINKEDIN_OFF,
+      roles: [], experience: [], locations: { allowed: [] }, workModes: [], employmentTypes: [], excludeTitleTerms: [], linkedin: LINKEDIN_OFF, telegram: { channels: [] },
       schedule: SCHEDULE_DEFAULT, browser: BROWSER_DEFAULT, scoring: NO_SCORING_CHOICE,
     },
   });

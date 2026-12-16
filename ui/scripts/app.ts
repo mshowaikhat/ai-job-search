@@ -276,6 +276,32 @@ listed now, and the answer's "effect" says how. No places means any place.`,
       return { ok: true, places: saved.filters.places, effect: saved.effect };
     },
   },
+  telegram: {
+    usage: `usage: bun run app telegram [add <channel> ... | remove <channel> ...] [--root <dir>]
+
+Shows the Telegram channels the app reads for jobs, or adds or removes some. A channel is its username, the part after
+t.me/ (a link or an @ in front is fine). Only public channels can be read: a group or a private channel shows an error
+on the next check. No channels means Telegram is not read.`,
+    async run(ctx, argv) {
+      const { positionals } = parseCli(this.usage, { options: ROOT, allowPositionals: true }, argv);
+      const [how, ...named] = positionals;
+      const now = (await call<SettingsView>(ctx, "GET", "/settings")).telegram;
+      const say = (list: string[]) => ctx.say(list.length ? `telegram: ${list.join(", ")}` : "telegram: no channels, so Telegram is not read");
+      if (how === undefined) {
+        say(now);
+        return { ok: true, channels: now };
+      }
+      const asked = named.map((c) => c.trim().replace(/^(https?:\/\/)?t\.me\/(s\/)?|^@/i, "").replace(/\/.*$/, "")).filter(Boolean);
+      if ((how !== "add" && how !== "remove") || asked.length === 0) throw new Refusal("bad_request", "telegram add <channel> ... or telegram remove <channel> ...");
+      const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+      const unknown = how === "remove" ? asked.filter((c) => !now.some((n) => same(n, c))) : [];
+      if (unknown.length) throw new Refusal("not_found", `not among the channels (${now.join(", ") || "none"}): ${unknown.join(", ")}`);
+      const channels = how === "add" ? [...now, ...asked.filter((c, i) => !now.some((n) => same(n, c)) && asked.findIndex((d) => same(d, c)) === i)] : now.filter((n) => !asked.some((c) => same(n, c)));
+      const saved = await call<SettingsSaved>(ctx, "PUT", "/settings", { telegram: channels });
+      say(saved.telegram);
+      return { ok: true, channels: saved.telegram };
+    },
+  },
   check: {
     usage: `usage: bun run app check <company> [--lang en|ar] [--root <dir>]
 
@@ -464,6 +490,7 @@ const USAGE = `usage: bun run app <verb> [arguments] [--root <dir>]    (bun run 
   linkedin-only <company>       read it on LinkedIn only
   linkedin <company> on|off     read it on LinkedIn too, or not
   places [add|remove <place>]   the places jobs are wanted in
+  telegram [add|remove <name>]  the Telegram channels read for jobs
   check <company>               read one company now
   import <company> <file>       hand the app jobs you read from its site yourself
   queue                         the jobs waiting for a score, with the rubric

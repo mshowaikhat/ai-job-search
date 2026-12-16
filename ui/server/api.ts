@@ -1544,7 +1544,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   };
   app.get("/settings", (c) => c.json<SettingsView>(settingsView(prefs(), deps.installed(), readForPlaces())));
 
-  // Body: any of { scoring, schedule, browser, linkedin, filters } (filters may be partial). Merged into
+  // Body: any of { scoring, schedule, browser, linkedin, telegram, filters } (filters may be partial). Merged into
   // preferences.json and checked before it is written; a new schedule also moves the installed scheduled task. A filter
   // change answers with what it did to the jobs listed now.
   app.put("/settings", async (c) => {

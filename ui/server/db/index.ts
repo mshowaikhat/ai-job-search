@@ -245,7 +245,7 @@ export interface JobInput {
   portalId?: string | null;
   // What the job's own page answered when it was opened at the list and gave no posting (fill.ts): stored as the text
   // step's answer (textMissing), so a gone job leaves the lists and a blocked one says so.
-  missing?: { state: "gone" | "blocked"; error: string };
+  missing?: { state: "gone" | "blocked" | "empty"; error: string };
   // The internship, graduate or Tamheer door of the company's careers site the job was read from (doors.ts). The title
   // is left as the posting wrote it.
   door?: DoorKind | null;
