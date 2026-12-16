@@ -61,7 +61,8 @@ type Made = { undo: () => Promise<void>; effect: Effect };
 function ForJob({ id, changes }: { id: string; changes: Changes }) {
   const words = useLang();
   const { t, count } = words;
-  const first = useQuery({ queryKey: jobOptionsKey(id), queryFn: () => getJobOptions(id), staleTime: Infinity, gcTime: 0 });
+  // A page opened on this job has its answer already (main.tsx), a job that is gone included: it is shown, not asked again.
+  const first = useQuery({ queryKey: jobOptionsKey(id), queryFn: () => getJobOptions(id), staleTime: Infinity, gcTime: 0, retryOnMount: false });
   const [offered, setOffered] = useState<JobOptions | null>(null);
   const [made, setMade] = useState<Record<string, Made>>({});
   const [busy, setBusy] = useState<string | null>(null);
