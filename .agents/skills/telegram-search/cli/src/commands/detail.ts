@@ -5,7 +5,7 @@ import type { Read } from "./search.ts"
 
 /** `https://t.me/<channel>/<id>`, `t.me/s/<channel>/<id>` or `<channel>/<id>` as its parts; null for anything else. */
 export function postRef(input: string): { channel: string; id: number } | null {
-  const m = /^(?:https?:\/\/)?(?:t\.me\/(?:s\/)?)?([A-Za-z][A-Za-z0-9_]{3,31})\/(\d+)\/?$/.exec(input.trim())
+  const m = /^(?:https?:\/\/)?(?:t\.me\/(?:s\/)?)?([A-Za-z][A-Za-z0-9_]{4,31})\/(\d+)\/?$/.exec(input.trim())
   return m && m[1] && m[2] ? { channel: m[1], id: Number(m[2]) } : null
 }
 

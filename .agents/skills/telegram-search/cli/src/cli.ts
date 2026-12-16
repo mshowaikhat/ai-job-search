@@ -52,7 +52,7 @@ const fail = (error: string, code: string) => {
   return 1
 }
 
-const CHANNEL = /^[A-Za-z][A-Za-z0-9_]{3,31}$/
+const CHANNEL = /^[A-Za-z][A-Za-z0-9_]{4,31}$/
 
 async function main(): Promise<number> {
   const flags = parseFlags(process.argv.slice(2))
