@@ -1,6 +1,7 @@
 // The UI's server API, mounted at /api. State is read and written through the
 // existing modules only (db, companies, prefs, refresh, discovery), and every
 // change to the user's files reaches open pages over one server-sent event stream.
+import { livePictureGet, pictureFile, savePictures, type PictureGet } from "./pictures.ts";
 import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { Hono, type Context } from "hono";
@@ -290,6 +291,8 @@ export interface ApiDeps {
   judgeTitles: TitleJudge;
   // Fetches one job's posting text after a refresh; a fake in tests, which must never reach a site.
   texts(ws: Workspace, prefs: Preferences): Fetcher;
+  // Fetches a Telegram post's picture after a refresh; a fake in tests, which must never reach a site.
+  picture: PictureGet;
 }
 
 const SUGGESTIONS_SHOWN = 20;
@@ -344,6 +347,7 @@ export const liveDeps: ApiDeps = {
   judgeDoors: liveJudge(),
   judgeTitles: liveTitleJudge(),
   texts: (ws, prefs) => liveFetcher(ws.repo, ladderFor(prefs.browser), { linkedin: prefs.linkedin.enabled }),
+  picture: livePictureGet,
 };
 
 class Refused extends Error {
@@ -793,6 +797,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
 
   // Sets the step's run before anything else, so the first "reading" a page sees already counts the jobs.
   async function readTexts(p: Preferences) {
+    // Telegram's picture links expire within hours: the pictures go first, and a failure never holds the texts up.
+    await savePictures(db(), ws.pictures, deps.picture).catch((err: unknown) => console.error(`pictures: ${err instanceof Error ? err.message : String(err)}`));
     const jobs = textQueue(db()).length;
     setTexts({ startedAt: new Date().toISOString(), jobs, done: 0, fetched: 0, finished: jobs === 0 ? new Date().toISOString() : null });
     if (jobs === 0) return;
@@ -1207,6 +1213,13 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   };
 
   app.get("/jobs/:id", (c) => c.json<InboxDetail>(inInbox(c.req.param("id"))));
+
+  // A Telegram job's saved picture, from the app's own folder: the page never loads Telegram's link.
+  app.get("/jobs/:id/picture", (c) => {
+    const file = pictureFile(db(), ws.pictures, c.req.param("id"));
+    if (!file) throw new Refused("not_found", `${c.req.param("id")} has no picture`, 404);
+    return c.body(new Uint8Array(file.bytes), 200, { "Content-Type": file.type, "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff" });
+  });
 
   // The job was opened. It stays seen.
   app.post("/jobs/:id/seen", (c) => {

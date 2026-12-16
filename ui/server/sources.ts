@@ -4,7 +4,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Company } from "./companies.ts";
-import type { JobInput } from "./db/index.ts";
+import { PICTURE_ONLY, type JobInput } from "./db/index.ts";
 import { portalKey } from "./dedup.ts";
 import { LINKEDIN, linkedinSource, type Gate, type LeaveOut, type Pace, type Streak } from "./linkedin.ts";
 import { EMPLOYMENT_TYPES, type EmploymentType, type LinkedInSettings, type TelegramSettings } from "./prefs.ts";
@@ -58,10 +58,19 @@ function toJob(source: string, r: unknown): JobInput | null {
     ...(text(r.companyUrl) && { companyUrl: text(r.companyUrl)! }),
     // telegram-search's mark for a post that is a picture with no words: there is no text to read, here or anywhere.
     ...(r.missing === "picture" && { missing: { state: "empty" as const, error: PICTURE_ONLY } }),
+    ...(pictureOf(r.picture) && { picture: pictureOf(r.picture)! }),
   };
 }
 
-export const PICTURE_ONLY = "the post is a picture with no words; open it in Telegram to read it";
+// telegram-search's `picture`: an https link and a positive shape, else none.
+function pictureOf(p: unknown): { url: string; width: number; height: number } | null {
+  if (!isObject(p)) return null;
+  const url = validUrl(text(p.url));
+  const { width, height } = p;
+  const whole = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n > 0 && n <= 10_000;
+  return url?.startsWith("https://") && whole(width) && whole(height) ? { url, width, height } : null;
+}
+
 
 // The types a source reports and jobs.employment_type stores; internship and co-op are read from the title instead.
 const SOURCE_TYPES: readonly EmploymentType[] = EMPLOYMENT_TYPES.filter((t) => ["full_time", "part_time", "contract", "freelance"].includes(t));

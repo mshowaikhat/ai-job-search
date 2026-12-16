@@ -575,5 +575,9 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     updates: { latest: async () => null, current: async () => null, distance: async () => null, localChanges: async () => false },
     // Never a site: every posting text fetch fails, and the job keeps waiting for the next try.
     texts: () => async () => ({ kind: "failed", error: "no posting texts in fixtures" }),
+    // Never a site: every picture fetch fails.
+    picture: async () => {
+      throw new Error("no pictures in fixtures");
+    },
   };
 }

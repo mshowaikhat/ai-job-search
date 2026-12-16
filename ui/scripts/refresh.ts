@@ -22,6 +22,7 @@
 // nothing; a check run without --notify is the user's own and always runs. Only
 // the scheduled run leaves some browser-read companies for its next run
 // (server/rotation.ts); the user's own reads every followed company.
+import { savePictures } from "../server/pictures.ts";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -126,6 +127,9 @@ async function main(): Promise<void> {
   else if (!shared.error.startsWith("no ")) log(`seen_jobs.json: not written: ${shared.error}`);
   // The titles no rule decided go to the AI first, so a title it keeps joins the posting texts.
   for (const line of describeJudging(await judgeTitles(store, prefs, liveTitleJudge()))) log(line);
+  // Telegram's picture links expire within hours, so the pictures of the jobs listed are saved first.
+  const pictures = await savePictures(store, ws.pictures);
+  if (pictures.saved + pictures.failed + pictures.removed) log(`pictures: ${pictures.saved} saved, ${pictures.failed} failed, ${pictures.removed} removed`);
   // Everything found is stored by now; fetching the posting texts only adds to it.
   if (!values["no-text"]) {
     const deadline = Date.now() + Number(values["text-minutes"]) * 60_000;

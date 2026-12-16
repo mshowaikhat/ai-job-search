@@ -4,13 +4,13 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { open, textQueue } from "../server/db/index.ts";
+import { open, PICTURE_ONLY, textQueue } from "../server/db/index.ts";
 import { enrichTexts, liveFetcher } from "../server/enrich.ts";
 import type { Runner } from "../server/fetch/ladder.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
 import { refreshSource, type Source, type SourceResult } from "../server/refresh.ts";
 import { applyChange, parseChange } from "../server/settings.ts";
-import { discoverSources, parseSearchOutput, PICTURE_ONLY, TELEGRAM } from "../server/sources.ts";
+import { discoverSources, parseSearchOutput, TELEGRAM } from "../server/sources.ts";
 
 const prefs = (raw: unknown): Preferences => {
   const p = parsePreferences(raw);
