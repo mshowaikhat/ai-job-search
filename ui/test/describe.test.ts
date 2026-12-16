@@ -7,6 +7,7 @@ import type { SearchOut } from "../server/discover/careers_check.ts";
 import { liveSources } from "../server/discover/careers_web.ts";
 import { describeCompanies, MAX_FETCHES, READING_SCHEMA, toRead, type AskWith, type Read, type SourceWeb } from "../server/discover/describe.ts";
 import { visibleText } from "../server/fetch/detect.ts";
+import { PYTHON } from "../server/python.ts";
 import { pageIn } from "../server/text.ts";
 import { Picker } from "../src/companies/Picker.tsx";
 import type { FollowTask } from "../src/companies/model.ts";
@@ -170,6 +171,17 @@ describe("a page the person gives", () => {
     expect(await live.read(built, true)).toMatchObject({ kind: "read", fetches: 2, text: expect.stringContaining("Sand Dune Robotics") });
     expect(await live.read(built, false)).toMatchObject({ kind: "read", fetches: 1 });
     expect(fetched.some((u) => u.includes("blocked") || u.includes("linkedin"))).toBe(false);
+  });
+
+  test("a page built by script whose browser read robots.txt holds back costs one fetch, not two", async () => {
+    const built = "https://park.example/tenants";
+    const { runner, opened } = fakeWeb({ [built]: { plain: "<html><body><div id=root></div></body></html>", browser: html("<li>Sand Dune Robotics</li>") } });
+    // robots.txt answers the plain read, then cannot be loaded when the browser would open the page.
+    let asks = 0;
+    const flaky = { ...runner, exec: async (cmd: string[], ms: number, signal?: AbortSignal) =>
+      cmd[0] === PYTHON && ++asks > 1 ? { code: 3, stdout: "UNCONFIRMED (HTTP 503) - not opened in this run", stderr: "" } : runner.exec(cmd, ms, signal) };
+    expect(await liveSources(flaky).read(built, true)).toMatchObject({ kind: "read", fetches: 1 });
+    expect(opened).toEqual([]);
   });
 });
 
