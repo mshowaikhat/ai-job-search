@@ -513,6 +513,20 @@ describe("one task per form", () => {
     expect(found).toEqual({ doors: [], undecided: [] });
   });
 
+  // A job board's "Post Your CV" opens its candidate sign-in, with where to go after it in the address; the sign-in form
+  // is drawn by script, so the page a reader gets shows no password field.
+  test("a \"Post Your CV\" link to a sign-in drawn by script is not a form, nor is one stored before", async () => {
+    const LOGIN = `${BASE}/en/login/?return_url=%2fen%2fnew-cv%2f`;
+    const home = html(`<a href="/en/login/?return_url=%2fen%2fnew-cv%2f">Post Your CV</a>`);
+    const shell = html(`<title>Login | Example Bank Careers</title><div id="app"></div>`);
+    const found = await findDoors({ pages: [{ finalUrl: `${BASE}/`, html: home }], method: { kind: "none" }, allowed: () => true, open: async (u) => ({ finalUrl: u, html: shell }) });
+    expect(found).toEqual({ doors: [], undecided: [] });
+    const store = open(":memory:");
+    const form = (url: string, label: string): Door => ({ program: "jobs", how: "form", url, label });
+    setCompanySource(store, "Example Bank", { startUrl: `${BASE}/`, method: { kind: "none" }, trail: [], doors: [form(LOGIN, "Post Your CV"), form(`${BASE}/candidate/sign-in`, "Post your CV"), form(`${BASE}/talent-network`, "Talent network")] });
+    expect(getCompanyDoors(store, "Example Bank").map((d) => d.url)).toEqual([`${BASE}/talent-network`]);
+  });
+
   // Seen on a real install: rows stored by an older version stayed on the Companies screen after the rules that drop
   // them landed, because nothing judged a stored row again.
   test("a stored row that is no way to register interest is not listed: a posting, another region's mailbox, a page named only for the company", () => {

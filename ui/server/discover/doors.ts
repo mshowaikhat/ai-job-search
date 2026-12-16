@@ -280,9 +280,12 @@ export function doorLinks(html: string, pageUrl: string, allowed: (u: URL) => bo
 // stored is judged again by this one's rules. A mailbox for another country or region (uae.careers@,
 // hr.direct.americas@) or one named for something other than jobs (accommodations@, privacy@) is none. A form at one
 // job's posting (its address names the job and nothing in its words invites a profile) is none, and so is a form on a
-// page named only for the company whose address says nothing about jobs (a home page's form).
+// page named only for the company whose address says nothing about jobs (a home page's form). A sign-in page is none
+// either: a job board's "Post Your CV" opens a candidate login, and a person with an account there finds it (the owner
+// decided this on 2026-12-08); the task would open a form that is not there.
 const OTHER_REGIONS = new Set(["americas", "america", "usa", "canada", "latam", "europe", "eu", "uk", "apac", "asia", "india", "australia", "anz"]);
 const NOT_JOBS_BOX = new Set(["accommodation", "accommodations", "accessibility", "disability", "privacy", "dataprotection", "dpo", "unsubscribe", "fraud"]);
+const SIGN_IN = /^(?:log-?in|sign-?in)$/i;
 const bare = (s: string) => normalize(s).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 export type Judging = { country?: Country | null; company?: string };
 export function counts(d: Pick<Door, "how" | "url" | "label">, { country = EDITION, company }: Judging = {}): boolean {
@@ -294,6 +297,7 @@ export function counts(d: Pick<Door, "how" | "url" | "label">, { country = EDITI
   if (d.how !== "form" || !URL.canParse(d.url)) return true;
   const u = new URL(d.url);
   const path = linkWords("", u);
+  if (u.pathname.split("/").some((p) => SIGN_IN.test(p))) return false;
   if ((isJobUrl(u.href) || titledPath(u)) && !invites(linkWords(d.label, u))) return false;
   return !(company && bare(d.label) === bare(company) && !JOB_WORDS.test(path));
 }
