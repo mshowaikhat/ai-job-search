@@ -766,12 +766,12 @@ async function batch(session: string, items: Item[]): Promise<{ outcome: Outcome
 // the shots above SHIFT_BAR.
 type Tally = {
   shots: number; failed: number; errors: number; sideways: number; notes: string[];
-  shift: number; shifted: number; worst?: { file: string; moved: ShiftRead["moved"] };
+  shift: number; shifted: number; over: Set<number>; worst?: { file: string; moved: ShiftRead["moved"] };
 };
 
 async function shootState(name: string, session: string, opts: ReturnType<typeof flags>): Promise<Tally> {
   const def = STATES[name]!;
-  const tally: Tally = { shots: 0, failed: 0, errors: 0, sideways: 0, notes: [], shift: 0, shifted: 0 };
+  const tally: Tally = { shots: 0, failed: 0, errors: 0, sideways: 0, notes: [], shift: 0, shifted: 0, over: new Set() };
   const dir = join(OUT, name);
   mkdirSync(dir, { recursive: true });
   const servers = new Map<Lang, ReturnType<typeof serveShot>>();
@@ -838,6 +838,7 @@ async function shootState(name: string, session: string, opts: ReturnType<typeof
                 tally.shift = Math.max(tally.shift, shift.score);
                 if (shift.score > SHIFT_BAR) {
                   tally.shifted++;
+                  tally.over.add(width);
                   if (!SHIFT_ALLOWED[name]) tally.failed++;
                 }
               }
@@ -907,7 +908,7 @@ async function main() {
     for (const note of t.notes) say(`  ${note}`);
     if (t.shift > 0 && t.worst) {
       const moved = t.worst.moved.map((m) => `${m.what} (${m.score.toFixed(4)}, dx ${m.dx} dy ${m.dy})`).join("; ");
-      const verdict = t.shifted === 0 ? "under the bar" : SHIFT_ALLOWED[name] ? `allowed: ${SHIFT_ALLOWED[name]}` : `${t.shifted} over ${SHIFT_BAR}`;
+      const verdict = t.shifted === 0 ? "under the bar" : SHIFT_ALLOWED[name] ? `allowed: ${SHIFT_ALLOWED[name]}` : `${t.shifted} over ${SHIFT_BAR} at ${[...t.over].sort((a, b) => a - b).join(", ")} px`;
       say(`  SHIFT ${name}/${t.worst.file}: ${t.shift.toFixed(4)}, ${verdict}; moved: ${moved}`);
     }
     if (t.failed || t.errors) bad = true;
