@@ -101,6 +101,8 @@ const PROGRAMS: readonly [ProgramKind, readonly string[]][] = [
     "graduate development programme", "development program", "development programme", "development programs", "trainee program",
     "trainee programme", "traineeship", "management trainee", "graduate trainee", "برنامج الخريجين", "برنامج تطوير الخريجين",
     "برنامج تطوير", "منتهي بالتوظيف", "early career program", "early career programme",
+    // How channels and companies shorten a graduate development programme: "Elite GDP", "EY GDP".
+    "gdp",
     // Last, so a title's fuller term is the one named: "Network Security Trainee" is a company's trainee scheme.
     "trainee",
   ]],
