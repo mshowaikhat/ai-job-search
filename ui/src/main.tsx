@@ -13,8 +13,10 @@ import { type ScreenId, screenForPath } from "./screens.ts";
 import "./styles/app.css";
 
 // How long the first paint waits for the app's first answer and its fonts. The server is on this machine and answers in
-// a few dozen ms; one slower than this gets the loading screens, which fill in as it answers.
-const FIRST_ANSWER_MS = 1000;
+// a few dozen ms, but a busy machine has been seen to take over a second, and a paint before the answer moves when it
+// lands (the Settings sheet 600 px, the bar's links sideways). A server slower than this gets the loading screens, which
+// fill in as it answers.
+const FIRST_ANSWER_MS = 3000;
 
 const lang = initialLang();
 applyLang(lang);
