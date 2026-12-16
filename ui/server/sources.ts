@@ -112,29 +112,35 @@ function cliError(command: string, stderr: string, code: number): string {
 
 export const DEFAULT_TIMEOUT_S = 120;
 
-// The moments a CLI sent its request (ms since the epoch), one for each try, from the `{"sent": <ms>}` lines a CLI told to
-// (linkedin.ts PRINT_SENT) prints on stderr. Empty when it printed none.
-export function sentTimes(stderr: string): number[] {
-  const times: number[] = [];
+// Hears each try a CLI sent: when it left (ms since the epoch) and, for a retry, the status the try before it answered
+// (429 or 999 for a refusal, a 5xx for LinkedIn's server failing); null for a first try, or a CLI that does not say.
+export type Sent = (at: number, after: number | null) => void;
+
+// Each try a CLI sent, from the `{"sent": <ms>, "after"?: <status>}` lines a CLI told to (linkedin.ts PRINT_SENT) prints
+// on stderr. Empty when it printed none.
+export function sentTries(stderr: string): { at: number; after: number | null }[] {
+  const tries: { at: number; after: number | null }[] = [];
   for (const line of stderr.split("\n")) {
     try {
       const parsed: unknown = JSON.parse(line);
-      if (isObject(parsed) && typeof parsed.sent === "number" && Number.isFinite(parsed.sent)) times.push(parsed.sent);
+      if (isObject(parsed) && typeof parsed.sent === "number" && Number.isFinite(parsed.sent)) {
+        tries.push({ at: parsed.sent, after: typeof parsed.after === "number" ? parsed.after : null });
+      }
     } catch {}
   }
-  return times;
+  return tries;
 }
 
 // Runs `<cli> search <args> --format json` from `root`, where the CLI finds
 // profile/. A CLI still running after `timeoutS` seconds is killed. `sent` hears each time the CLI says it sent its
-// request (sentTimes).
-export async function runSearch(name: string, cli: string, args: string[], root: string, timeoutS: number, sent: (at: number) => void = () => {}): Promise<SourceResult> {
+// request (sentTries).
+export async function runSearch(name: string, cli: string, args: string[], root: string, timeoutS: number, sent: Sent = () => {}): Promise<SourceResult> {
   const run = await runCli(cli, ["search", ...args, "--format", "json"], root, timeoutS, sent);
   return run.ok ? parseSearchOutput(name, run.stdout) : { kind: "error", message: run.message };
 }
 
 // Runs `<cli> <args>` from `root` as runSearch does, and gives what it printed, or why it failed.
-export async function runCli(cli: string, args: string[], root: string, timeoutS: number, sent: (at: number) => void = () => {}): Promise<{ ok: true; stdout: string } | { ok: false; message: string }> {
+export async function runCli(cli: string, args: string[], root: string, timeoutS: number, sent: Sent = () => {}): Promise<{ ok: true; stdout: string } | { ok: false; message: string }> {
   const proc = Bun.spawn([process.execPath, "run", cli, ...args], {
     cwd: root,
     windowsHide: true,
@@ -148,7 +154,7 @@ export async function runCli(cli: string, args: string[], root: string, timeoutS
   }, timeoutS * 1000);
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   clearTimeout(timer);
-  for (const at of sentTimes(stderr)) sent(at);
+  for (const { at, after } of sentTries(stderr)) sent(at, after);
   if (timedOut) return { ok: false, message: `timed out after ${timeoutS}s` };
   return code === 0 ? { ok: true, stdout } : { ok: false, message: cliError(args[0] ?? "the CLI", stderr, code) };
 }

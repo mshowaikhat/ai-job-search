@@ -17,7 +17,7 @@ import { mainContent } from "./fetch/main_content.ts";
 import { closedNotice, notAPosting, pageClosesOn, postingFacts } from "./fetch/posting_page.ts";
 import { readPage } from "./fetch/read.ts";
 import { LINKEDIN, PRINT_SENT, isLinkedInPosting, isRefusal, linkedinQueue, type Pace } from "./linkedin.ts";
-import { sentTimes } from "./sources.ts";
+import { sentTries, type Sent } from "./sources.ts";
 import type { EmploymentType } from "./choices.ts";
 import type { Preferences } from "./prefs.ts";
 import { agoDay } from "./text.ts";
@@ -190,9 +190,9 @@ export async function fromDetail(stdout: string, now = new Date()): Promise<Text
 
 // The live fetcher: a portal CLI's detail where the job has one, else the page through the ladder.
 export function liveFetcher(root: string, ladder: ClimbOptions, run: Cli = cliRunner(root)): Fetcher {
-  const detail = async (skill: string, args: string[], sent: (at: number) => void = () => {}): Promise<TextFetch> => {
+  const detail = async (skill: string, args: string[], sent: Sent = () => {}): Promise<TextFetch> => {
     const { code, stdout, stderr } = await run(skill, ["detail", ...args, "--format", "json"]);
-    for (const at of sentTimes(stderr)) sent(at);
+    for (const { at, after } of sentTries(stderr)) sent(at, after);
     return code === 0 ? await fromDetail(stdout) : cliFailure(stderr, code);
   };
   return async (job, pace) => {
@@ -200,7 +200,7 @@ export function liveFetcher(root: string, ladder: ClimbOptions, run: Cli = cliRu
     // too): the page itself is mostly the site's own chrome, in the language of the visitor's country. It waits its
     // turn in LinkedIn's queue, and the CLI retries a 429 on its own.
     if (job.source === LINKEDIN || isLinkedInPosting(job.url)) {
-      const read = (sent: (at: number) => void) => detail(LINKEDIN, [job.url, PRINT_SENT], sent);
+      const read = (sent: Sent) => detail(LINKEDIN, [job.url, PRINT_SENT], sent);
       return pace ? pace({ kind: "detail", what: job.url }, read, (o) => o.kind === "blocked") : read(() => {});
     }
     if (job.portalId && ATS_ID.test(job.portalId)) return detail("ats-search", [job.portalId]);

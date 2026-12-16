@@ -139,6 +139,7 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["jobs", "spans_places", "INTEGER NOT NULL DEFAULT 0 CHECK (spans_places IN (0, 1))"],
   ["source_runs", "board", "INTEGER"],
   ["source_runs", "in_places", "INTEGER"],
+  ["linkedin_requests", "server_failed", "INTEGER NOT NULL DEFAULT 0"],
 ];
 
 function addColumns(db: Database): void {
@@ -854,15 +855,16 @@ export function endLinkedInTurn({ db }: Store, at: number, left: number): void {
 }
 
 export type LinkedInKind = "role" | "company" | "detail" | "suggest";
-export type LinkedInCount = { day: string; kind: LinkedInKind; sent: number; refused: number };
+// `serverFailed`: retries after LinkedIn's server failed (a 5xx), kept apart from the refusals (a 429, a 999, a sign-in page).
+export type LinkedInCount = { day: string; kind: LinkedInKind; sent: number; refused: number; serverFailed: number };
 
-export function countLinkedIn({ db }: Store, day: string, kind: LinkedInKind, what: "sent" | "refused", n = 1): void {
+export function countLinkedIn({ db }: Store, day: string, kind: LinkedInKind, what: "sent" | "refused" | "server_failed", n = 1): void {
   if (n === 0) return;
   db.query(`INSERT INTO linkedin_requests (day, kind, ${what}) VALUES (?, ?, ?) ON CONFLICT (day, kind) DO UPDATE SET ${what} = ${what} + ?`).run(day, kind, n, n);
 }
 
 export function linkedinCounts({ db }: Store): LinkedInCount[] {
-  return db.query<LinkedInCount, []>("SELECT day, kind, sent, refused FROM linkedin_requests ORDER BY day, kind").all();
+  return db.query<LinkedInCount, []>("SELECT day, kind, sent, refused, server_failed AS serverFailed FROM linkedin_requests ORDER BY day, kind").all();
 }
 
 // When the LinkedIn search `key` last ran and its jobs were stored (linkedin_searches); null for one never run.
