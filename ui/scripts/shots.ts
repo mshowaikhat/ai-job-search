@@ -16,10 +16,13 @@ import { join, resolve } from "node:path";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
 import { FIT_JS, OVERFLOW_JS } from "./overflow.ts";
 import { serveShot, SEVERAL_LOOKS, type ShotKind } from "./scenarios.ts";
+import { SHIFT_BAR, SHIFT_INIT_JS, SHIFT_READ_JS, type ShiftRead } from "./shift.ts";
 
 const UI = resolve(import.meta.dir, "..");
 const OUT = join(UI, ".shots");
 const DIST = join(OUT, "dist");
+// The layout-shift observer (scripts/shift.ts), written here so the browser can load it as an init script.
+const SHIFT_INIT = join(OUT, "shift-observer.js").replaceAll("\\", "/");
 // Sessions are named after this checkout, so runs in two worktrees at once never drive each other's browsers (seen:
 // one run's shots held another run's screen).
 const SESSION = `ksa-shots-${Bun.hash(UI).toString(36).slice(0, 6)}`;
@@ -664,6 +667,9 @@ const STATES: Record<string, Def> = {
 };
 const STATE_NAMES = Object.keys(STATES);
 
+// States whose movement the person asked for, so a layout shift above SHIFT_BAR does not fail them. One line each: why.
+const SHIFT_ALLOWED: Record<string, string> = {};
+
 // ---------------------------------------------------------------- flags
 
 function flags() {
@@ -721,12 +727,13 @@ async function build() {
 
 // ---------------------------------------------------------------- browser
 
-type Outcome = { ok: true; errors: string[]; overflow: string[] } | { ok: false; why: string };
+type Outcome = { ok: true; errors: string[]; overflow: string[]; shift: ShiftRead | null } | { ok: false; why: string };
 
 // One batch = one shot: size the window, open the page, wait for it, act, wait for it to settle, check that nothing sticks
 // out sideways (scripts/overflow.ts), shoot, read its errors.
 async function batch(session: string, items: Item[]): Promise<{ outcome: Outcome }> {
-  const proc = Bun.spawn(["agent-browser", "--session", session, "batch", "--bail", "--json"], {
+  // The observer goes in when the session's browser starts, so every call carries it; one already running keeps its own.
+  const proc = Bun.spawn(["agent-browser", "--session", session, "--init-script", SHIFT_INIT, "batch", "--bail", "--json"], {
     stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true, env: { ...process.env, AGENT_BROWSER_DEFAULT_TIMEOUT: String(STEP_TIMEOUT_MS) },
   });
   proc.stdin.write(JSON.stringify(items));
@@ -749,16 +756,22 @@ async function batch(session: string, items: Item[]): Promise<{ outcome: Outcome
     const said = results.find((r) => r.command[0] === "eval" && r.command[1] === js)?.result;
     return Array.isArray(said?.result) ? said.result.map(String) : ["a fit check gave no answer"];
   });
-  return { outcome: { ok: true, errors, overflow } };
+  const shift = (results.find((r) => r.command[0] === "eval" && r.command[1] === SHIFT_READ_JS)?.result?.result ?? null) as ShiftRead | null;
+  return { outcome: { ok: true, errors, overflow, shift } };
 }
 
 // ---------------------------------------------------------------- run
 
-type Tally = { shots: number; failed: number; errors: number; sideways: number; notes: string[] };
+// shift: the highest summed layout-shift score of the state's shots, the shot it came from and what moved in it; shifted:
+// the shots above SHIFT_BAR.
+type Tally = {
+  shots: number; failed: number; errors: number; sideways: number; notes: string[];
+  shift: number; shifted: number; worst?: { file: string; moved: ShiftRead["moved"] };
+};
 
 async function shootState(name: string, session: string, opts: ReturnType<typeof flags>): Promise<Tally> {
   const def = STATES[name]!;
-  const tally: Tally = { shots: 0, failed: 0, errors: 0, sideways: 0, notes: [] };
+  const tally: Tally = { shots: 0, failed: 0, errors: 0, sideways: 0, notes: [], shift: 0, shifted: 0 };
   const dir = join(OUT, name);
   mkdirSync(dir, { recursive: true });
   const servers = new Map<Lang, ReturnType<typeof serveShot>>();
@@ -796,6 +809,7 @@ async function shootState(name: string, session: string, opts: ReturnType<typeof
                 waitFor(def.hangs ? SETTLED_NO_ART : SETTLED),
                 run(OVERFLOW_JS),
                 run(FIT_JS),
+                run(SHIFT_READ_JS),
                 ["screenshot", png.replaceAll("\\", "/")],
                 ["errors"],
               ];
@@ -814,6 +828,19 @@ async function shootState(name: string, session: string, opts: ReturnType<typeof
                 tally.sideways++;
                 tally.notes.push(`SIDEWAYS ${name}/${file}: ${outcome.overflow.join("; ")}`);
               }
+              // A page that moved on its own fails the shot, unless the person asked for that movement (SHIFT_ALLOWED).
+              const shift = outcome.shift;
+              if (!shift?.early) {
+                tally.failed++;
+                tally.notes.push(`SHIFT ${name}/${file}: the layout-shift observer did not run before the page's scripts`);
+              } else {
+                if (shift.score > tally.shift) tally.worst = { file, moved: shift.moved };
+                tally.shift = Math.max(tally.shift, shift.score);
+                if (shift.score > SHIFT_BAR) {
+                  tally.shifted++;
+                  if (!SHIFT_ALLOWED[name]) tally.failed++;
+                }
+              }
               if (outcome.errors.length) {
                 tally.errors += outcome.errors.length;
                 for (const e of outcome.errors) tally.notes.push(`PAGE ERROR ${name}/${file}: ${e}`);
@@ -831,6 +858,10 @@ async function shootState(name: string, session: string, opts: ReturnType<typeof
   return tally;
 }
 
+function line(t: Tally) {
+  return `${String(t.shots).padStart(4)} shots  ${t.failed} failed (${t.sideways} sideways, ${t.shifted} shifted)  ${t.errors} page errors  shift ${t.shift.toFixed(4)}`;
+}
+
 async function main() {
   const opts = flags();
   if (opts.list) {
@@ -839,6 +870,7 @@ async function main() {
   }
   if (opts.build || !existsSync(join(DIST, "index.html"))) await build();
   mkdirSync(OUT, { recursive: true });
+  await Bun.write(SHIFT_INIT, SHIFT_INIT_JS);
 
   // Reduced motion lasts as long as its browser does, so it keeps a browser of its own; the others share a pool.
   const sessions = (n: number) => (n === 1 ? SESSION : `${SESSION}-${n}`);
@@ -854,14 +886,14 @@ async function main() {
     for (let name = queue.shift(); name; name = queue.shift()) {
       const tally = await shootState(name, sessions(n), opts);
       tallies.set(name, tally);
-      say(`done ${name}: ${tally.shots} shots, ${tally.failed} failed (${tally.sideways} sideways), ${tally.errors} page errors`);
+      say(`done ${name}: ${line(tally)}`);
     }
   };
   const motionStates = async () => {
     for (const name of opts.states.filter((s) => STATES[s]!.motion)) {
       const tally = await shootState(name, motion, opts);
       tallies.set(name, tally);
-      say(`done ${name}: ${tally.shots} shots, ${tally.failed} failed (${tally.sideways} sideways), ${tally.errors} page errors`);
+      say(`done ${name}: ${line(tally)}`);
     }
   };
   await Promise.all([...Array.from({ length: opts.jobs }, (_, i) => worker(i + 1)), motionStates()]);
@@ -871,8 +903,13 @@ async function main() {
   say("");
   for (const name of opts.states) {
     const t = tallies.get(name)!;
-    say(`${name.padEnd(20)} ${String(t.shots).padStart(4)} shots  ${t.failed} failed (${t.sideways} sideways)  ${t.errors} page errors`);
+    say(`${name.padEnd(20)} ${line(t)}`);
     for (const note of t.notes) say(`  ${note}`);
+    if (t.shift > 0 && t.worst) {
+      const moved = t.worst.moved.map((m) => `${m.what} (${m.score.toFixed(4)}, dx ${m.dx} dy ${m.dy})`).join("; ");
+      const verdict = t.shifted === 0 ? "under the bar" : SHIFT_ALLOWED[name] ? `allowed: ${SHIFT_ALLOWED[name]}` : `${t.shifted} over ${SHIFT_BAR}`;
+      say(`  SHIFT ${name}/${t.worst.file}: ${t.shift.toFixed(4)}, ${verdict}; moved: ${moved}`);
+    }
     if (t.failed || t.errors) bad = true;
   }
   const total = [...tallies.values()].reduce((n, t) => n + t.shots, 0);
