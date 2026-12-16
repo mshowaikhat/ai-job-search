@@ -255,6 +255,9 @@ CREATE TABLE IF NOT EXISTS company_sources (
   -- "found": {"url", "place"} of the filtered list, null when the page offers none that holds}. Looked for again when
   -- the places change.
   place_filter TEXT CHECK (place_filter IS NULL OR json_valid(place_filter)),
+  -- When the ways to register interest on the company's site were last looked for (a follow, a relink, or a check's
+  -- look at the doors, discover/company.ts); null when never since this column came. A check looks at the oldest first.
+  doors_at TEXT,
   CHECK ((kind = 'reader') = (board IS NOT NULL AND vendor IS NOT NULL)),
   CHECK ((kind = 'none') = (url IS NULL))
 );

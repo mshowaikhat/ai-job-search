@@ -20,7 +20,7 @@ import {
 } from "../relevance.ts";
 import { namesPlace, normalizeLocation, placeFit, saysLess, statesPlace, workModeOf } from "../text.ts";
 import type { Method } from "../discover/ats.ts";
-import type { Door } from "../discover/doors.ts";
+import { counts, isInterest, type Door } from "../discover/doors.ts";
 import type { Doubt } from "../discover/careers_check.ts";
 import { timedOut } from "../discover/failure.ts";
 import type { DoorVerdicts } from "../discover/judge.ts";
@@ -133,6 +133,7 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["company_sources", "read_rung", "TEXT CHECK (read_rung IN ('plain', 'headless', 'visible'))"],
   ["company_sources", "door_verdicts", "TEXT CHECK (door_verdicts IS NULL OR json_valid(door_verdicts))"],
   ["company_sources", "place_filter", "TEXT CHECK (place_filter IS NULL OR json_valid(place_filter))"],
+  ["company_sources", "doors_at", "TEXT"],
   ["score_runs", "purpose", "TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose', 'titles', 'careers', 'describe'))"],
   ["derived_state", "student", "INTEGER CHECK (student IN (0, 1))"],
   ["derived_state", "max_years", "INTEGER CHECK (max_years >= 0)"],
@@ -1845,26 +1846,50 @@ export type CompanySource = {
   startUrl: string; method: Method; foundAt: string; trail: TrailStep[]; rung: Rung | null; doors?: StoredDoor[]; doorVerdicts?: DoorVerdicts; placeFilter?: PlaceFilter;
 };
 
+// A stored form or mailbox is judged again by the door rules of this version (doors.ts counts): a row an older version
+// stored that they drop is not given back, unless the person marked it done.
 export function getCompanyDoors({ db }: Store, company: string): StoredDoor[] {
   return db
     .query<StoredDoor, [string]>(
       `SELECT d.program, d.how, d.url, d.label, d.done_at AS doneAt FROM company_doors d JOIN companies c ON c.id = d.company_id
        WHERE c.name = ? ORDER BY d.rowid`,
     )
-    .all(company);
+    .all(company)
+    .filter((d) => !isInterest(d) || d.doneAt !== null || counts(d, { company }));
 }
 
-// The doors discovery found now replace the ones before it; a door found again keeps its done mark.
-export function setCompanyDoors(store: Store, company: string, doors: readonly Door[]): void {
+// The doors discovery found now replace the ones before it; a door found again keeps its done mark. `keep`: a check's
+// look at the doors (discover/company.ts) also keeps a form or mailbox it did not find again when the person marked it
+// done, or when `keep` says so (one they skipped): it is their record of what they did.
+export function setCompanyDoors(store: Store, company: string, doors: readonly Door[], keep?: (url: string) => boolean): void {
   const id = companyId(store, company);
   const { db } = store;
   const when = now();
   db.transaction(() => {
-    const kept = new Map(db.query<{ url: string; doneAt: string | null }, [number]>("SELECT url, done_at AS doneAt FROM company_doors WHERE company_id = ?").all(id).map((r) => [r.url, r.doneAt]));
+    const before = db.query<StoredDoor & { foundAt: string }, [number]>("SELECT program, how, url, label, done_at AS doneAt, found_at AS foundAt FROM company_doors WHERE company_id = ? ORDER BY rowid").all(id);
+    const kept = new Map(before.map((r) => [r.url, r.doneAt]));
     db.query("DELETE FROM company_doors WHERE company_id = ?").run(id);
     const add = db.query("INSERT OR IGNORE INTO company_doors (company_id, url, program, how, label, found_at, done_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    if (keep) {
+      for (const d of before) if (isInterest(d) && (d.doneAt !== null || keep(d.url)) && !doors.some((x) => x.url === d.url)) add.run(id, d.url, d.program, d.how, d.label, d.foundAt, d.doneAt);
+    }
     for (const d of doors) add.run(id, d.url, d.program, d.how, d.label, when, d.how === "form" || d.how === "mailbox" ? (kept.get(d.url) ?? null) : null);
+    db.query("UPDATE company_sources SET doors_at = ? WHERE company_id = ?").run(when, id);
   })();
+}
+
+// Of `companies`, the `n` whose doors were last looked for before `before`, longest ago first. A source stored before
+// doors_at came counts from when it was found. A company with no stored source has none to look at.
+export function doorsDue({ db }: Store, companies: readonly string[], n: number, before: Date): string[] {
+  if (companies.length === 0 || n <= 0) return [];
+  return db
+    .query<{ name: string }, string[]>(
+      `SELECT c.name FROM company_sources s JOIN companies c ON c.id = s.company_id
+       WHERE c.name IN (${companies.map(() => "?").join(", ")}) AND coalesce(s.doors_at, s.found_at) < ?
+       ORDER BY coalesce(s.doors_at, s.found_at), s.company_id LIMIT ${Math.floor(n)}`,
+    )
+    .all(...companies, before.toISOString())
+    .map((r) => r.name);
 }
 
 // Marks a register-interest task done, or takes the mark back. False when the company has no such task.

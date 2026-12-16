@@ -12,7 +12,7 @@ import { countReader, isAtsHost, isVendorMarketing, listPage, matchPage, matchUr
 import { boardVerdict, longerSite, nameVerdict, pageNames, relatedSite, sawLine, type NameVerdict } from "./name.ts";
 import { BLOCK_ERROR, CERT_ERROR, needsVisibleError, NO_LIST_ERROR, WRONG_SITE_ERROR } from "./failure.ts";
 import { countryOf, EDITION, forCountry, type Country } from "./country.ts";
-import { findDoors, isInterest, programOfLink, type FindDoors, type FoundDoors, type Door, type Program, type SeenPage, type Undecided } from "./doors.ts";
+import { findDoors, isInterest, programOfLink, talentPosting, type FindDoors, type FoundDoors, type Door, type Program, type SeenPage, type Undecided } from "./doors.ts";
 import { LinkedInLinks } from "./linkedin_page.ts";
 import { postingPage, underPosting, withoutApply } from "./posting.ts";
 import { offTopic, safeDecode } from "./url.ts";
@@ -426,8 +426,8 @@ async function crawlDoors(seed: string, opts: DiscoverOptions, onLinkedIn: Linke
   if (pages.length === 0) return found;
   const { doors, undecided } = await siteDoors(pages, found.method, async (url) => {
     const out = await render(url, opts, () => true);
-    // A door that opens on one job's posting is no door.
-    return out.kind === "ok" && !postingPage(out.html, out.finalUrl || url) ? { finalUrl: out.finalUrl || url, html: out.html } : null;
+    // A door that opens on one job's posting is no door, unless the posting is the job system's talent community.
+    return out.kind === "ok" && (!postingPage(out.html, out.finalUrl || url) || talentPosting(new URL(url))) ? { finalUrl: out.finalUrl || url, html: out.html } : null;
   }, opts.skip, countryIn(opts));
   // A list behind a door of the company's jobs stands in for the main list when the search found none.
   const list = found.method.kind === "none" ? doors.find((d) => d.how === "list" && d.program === "jobs") : undefined;
