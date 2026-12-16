@@ -329,15 +329,17 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
       const stored = db.query<{ location: string | null }, [string]>("SELECT location FROM jobs WHERE id = ?").get(id)!.location;
       const moved = statesPlace(place) && place !== stored && !(statesPlace(stored) && (saysLess(place, stored) || (namesPlace(stored) && !namesPlace(place))));
       // A closing date the source states again replaces the stored one: a board may extend a posting. A source that
-      // lists only the user's places says the job is in them.
+      // lists only the user's places says the job is in them. A title stored with an entity in it, from before titles
+      // were decoded where they enter (fetch/detect.ts plainTitle), takes this reading's.
       db.query(
         `UPDATE jobs SET last_seen = ?1, portal_id = coalesce(portal_id, ?2), door = coalesce(door, ?5),
            ends_on = coalesce(?6, ends_on), closes_on = coalesce(?6, closes_on),
            description_source = CASE WHEN description IS NULL AND ?3 IS NOT NULL THEN 'list' ELSE description_source END,
            description_at = CASE WHEN description IS NULL AND ?3 IS NOT NULL THEN ?1 ELSE description_at END,
-           description = coalesce(description, ?3), location = coalesce(?7, location), spans_places = min(spans_places, ?8)
+           description = coalesce(description, ?3), location = coalesce(?7, location), spans_places = min(spans_places, ?8),
+           title = CASE WHEN title GLOB '*&*;*' THEN ?9 ELSE title END
          WHERE id = ?4`,
-      ).run(at, job.portalId ?? null, text, id, job.door ?? null, job.closesOn ?? null, moved ? place : null, job.spansPlaces ? 1 : 0);
+      ).run(at, job.portalId ?? null, text, id, job.door ?? null, job.closesOn ?? null, moved ? place : null, job.spansPlaces ? 1 : 0, job.title);
       if (job.missing) textMissing(store, id, job.missing.state, job.missing.error);
       return { id, created: false, moved };
     }

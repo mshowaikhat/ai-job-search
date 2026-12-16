@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { Company } from "./companies.ts";
 import type { JobInput } from "./db/index.ts";
 import { portalKey } from "./dedup.ts";
+import { plainTitle } from "./fetch/detect.ts";
 import { LINKEDIN, linkedinSource, type Gate, type LeaveOut, type Pace, type Streak } from "./linkedin.ts";
 import { EMPLOYMENT_TYPES, type EmploymentType, type LinkedInSettings } from "./prefs.ts";
 import type { Source, SourceResult } from "./refresh.ts";
@@ -33,7 +34,8 @@ function vendorKey(url: string, r: Obj): string | null {
 
 function toJob(source: string, r: unknown): JobInput | null {
   if (!isObject(r)) return null;
-  const title = text(r.title);
+  const raw = text(r.title);
+  const title = raw && plainTitle(raw).trim();
   const url = validUrl(text(r.url));
   if (!title || !url) return null;
   const date = text(r.date);

@@ -196,6 +196,12 @@ export const decodeHtml = (text: string) =>
     const code = /^#x/i.test(e) ? parseInt(e.slice(2), 16) : e.startsWith("#") ? Number(e.slice(1)) : NaN;
     return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
   });
+// A job title as people read it: entities decoded until none is left, for a source that encoded its text twice
+// ("R&amp;amp;D"). Every source's title passes here once, where it enters the app (jobAnchors, sources.ts toJob).
+export function plainTitle(text: string): string {
+  for (let next = decodeHtml(text); next !== text; next = decodeHtml(text)) text = next;
+  return text;
+}
 
 // Words that are a whole link's text on careers pages and name no job: calls to action, the site's own navigation,
 // sharing, signing in, a language, and the headings of a list's filters. Compared whole, in lower case with punctuation
@@ -386,7 +392,7 @@ export function jobAnchors(html: string, baseUrl: string): JobAnchor[] {
     if (!url) continue;
     const row = rows.get(url) ?? { url, title: "", closed: false };
     const after = beside(html, m.index + m[0].length);
-    if (!row.title) row.title = decodeHtml(visibleText(m[2]!)).replace(NEW_WINDOW, "").trim();
+    if (!row.title) row.title = plainTitle(visibleText(m[2]!)).replace(NEW_WINDOW, "").trim();
     // The link's own texts after its first (a card that wraps the title and its details), then the ones after it.
     row.place ??= rowPlace([...textsOf(m[2]!).slice(1), ...after]) ?? undefined;
     if (after.some((c) => CLOSED_BADGES.has(bare(c)))) row.closed = true;
