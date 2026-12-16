@@ -67,6 +67,28 @@ bun run .agents/skills/telegram-search/cli/src/cli.ts detail https://t.me/<chann
 Prints the post's words, links, date, whether it was edited, the post it answers or was forwarded from, and the rows
 a search makes of it.
 
+### Check a channel
+
+```bash
+bun run .agents/skills/telegram-search/cli/src/cli.ts check <channel> [--format json|plain]
+```
+
+Reads the newest posts (about 60) and reports facts: `status` (`not_public` for a group or a private channel, which
+can never be read), posts read and how many are recent, languages, the jobs they give, how many have an apply link,
+name a company or a role, pictures with no words, the posts that gave no job by reason, and 5 sample rows. The app's
+`bun run app telegram add` and the Settings row run it before adding a channel.
+
+## When a channel reads poorly
+
+Channels write posts their own way. The caption is read in one place, `results.ts` `FORMATS`, tried in order; the
+last one reads any post. To fit a new channel:
+
+1. Run `check` and read the samples and the counts (many `kindOnly` rows, no company, few jobs for many posts).
+2. Read the posts that gave no job or a poor title with `detail`.
+3. Add a format (one function in `FORMATS`, before `plain`) or adjust one, without changing what the others read.
+4. Save a made-up page shaped like the channel's own in `cli/tests/fixtures/` (no real names) and add a test.
+5. Run `bun test` and `bun run typecheck` in `cli/`, then `check` again.
+
 ## Usage examples
 
 ```bash

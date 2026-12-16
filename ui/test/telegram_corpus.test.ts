@@ -7,6 +7,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parsePage, type ChannelMessage } from "../../.agents/skills/telegram-search/cli/src/message.ts";
 import { isApplyLink, isPing, toResults } from "../../.agents/skills/telegram-search/cli/src/results.ts";
+import { checkChannel, reportLines } from "../../.agents/skills/telegram-search/cli/src/commands/check.ts";
 
 const CORPUS = process.env.TELEGRAM_CORPUS;
 
@@ -64,4 +65,21 @@ test.skipIf(!CORPUS || !existsSync(CORPUS))("every recorded post parses, and the
   expect({ rows: results.length, dropped }).toEqual({ rows: 344, dropped: { service: 2, ping: 19, soon: 7, cross_channel: 1, empty: 1, repeat: 14 } });
   expect(results.filter((r) => r.missing === "picture").length).toBe(0);
   expect(results.every((r) => r.title && r.url.startsWith("http") && r.date)).toBe(true);
+});
+
+test.skipIf(!CORPUS || !existsSync(CORPUS))("the check of the recorded channel reads its newest three pages", async () => {
+  const files = pages(CORPUS!);
+  const channel = files[0]!.channel;
+  const byName = new Map(files.map((f) => [f.file, f.html]));
+  const read = async (name: string, before?: number) => {
+    const html = byName.get(before === undefined ? `${name}.html` : `${name}_before_${before}.html`);
+    if (!html) throw new Error(`no recorded page before ${before}`);
+    return parsePage(html, name);
+  };
+  const report = await checkChannel(channel, read, new Date("2026-12-16T12:00:00Z"));
+  console.log(reportLines(report).slice(0, 5).join("\n"));
+  expect(report.status).toBe("ok");
+  expect(report.posts).toBe(60);
+  expect(report.jobs).toBeGreaterThan(report.posts / 2);
+  expect(report.withRole + report.kindOnly + report.pictureOnly).toBe(report.jobs);
 });

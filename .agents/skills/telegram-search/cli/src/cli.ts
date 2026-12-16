@@ -2,6 +2,7 @@
 // Reads job offers from public Telegram channels through their preview pages (https://t.me/s/<channel>). No login, no
 // API key, zero runtime dependencies. One request a second at most.
 
+import { runCheck } from "./commands/check.ts"
 import { runDetail } from "./commands/detail.ts"
 import { runSearch, type SearchOpts } from "./commands/search.ts"
 
@@ -30,6 +31,12 @@ const HELP = `telegram-search - job offers posted in public Telegram channels
 USAGE
   bun run src/cli.ts search --channels <name[,name]> [flags]
   bun run src/cli.ts detail <https://t.me/<channel>/<number>> [--format json|plain]
+  bun run src/cli.ts check <channel> [--format json|plain]
+
+CHECK
+  Reads a channel's newest posts (about 60) and reports what they give: whether the channel has a public preview page
+  (status "not_public": a group or a private channel, never readable), the jobs its posts become, how many name a
+  company and a role, pictures with no words, the posts that gave no job and why, and up to 5 sample rows.
 
 SEARCH FLAGS
   --channels, -c <names>  Channel usernames, comma separated (the part after t.me/). REQUIRED.
@@ -45,6 +52,7 @@ only says "Updated" gives no row: the post it answers is read again, even when i
 const KNOWN: Record<string, Set<string>> = {
   search: new Set(["channels", "jobage", "query", "limit", "format", "help", "h"]),
   detail: new Set(["format", "help", "h"]),
+  check: new Set(["format", "help", "h"]),
 }
 
 const fail = (error: string, code: string) => {
@@ -67,6 +75,13 @@ async function main(): Promise<number> {
     if (key !== "_" && !known.has(key)) return fail(`unknown flag --${key} for '${cmd}'; see --help for the supported flags`, "UNKNOWN_FLAG")
   }
   const format = flags.format === undefined ? "json" : String(flags.format)
+
+  if (cmd === "check") {
+    if (format !== "json" && format !== "plain") return fail(`--format must be one of json|plain, got "${format}"`, "BAD_ARG")
+    const name = (flags._[1] ?? "").trim().replace(/^@|^https?:\/\/t\.me\/(s\/)?/i, "").replace(/\/.*$/, "")
+    if (!CHANNEL.test(name)) return fail(`not a channel username: ${flags._[1] ?? "(none)"}`, "BAD_ARG")
+    return runCheck(name, format)
+  }
 
   if (cmd === "detail") {
     if (format !== "json" && format !== "plain") return fail(`--format must be one of json|plain, got "${format}"`, "BAD_ARG")

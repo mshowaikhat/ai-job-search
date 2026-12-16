@@ -6,6 +6,8 @@ export interface Result {
   // Always null: the apply link is the job's identity (a channel id would keep the same job from merging).
   id: null
   title: string
+  // The role the post names, or null when the title is only the post's kind of offer or its first line.
+  role: string | null
   company: string | null
   location: string | null
   // The day it was posted, or the day an "Updated" reply pinged it, whichever is later (YYYY-MM-DD).
@@ -75,17 +77,50 @@ const day = (iso: string | null) => (iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso
 // The kind and company of a header line ("Internship Program | Company").
 type Header = { kind: string; company: string }
 
+/** A post's rows as one format reads them: the caption's own rows, or why it gives none. */
+export type Row = Omit<Result, "date">
+type Read = Row[] | Dropped
+
+/**
+ * A way a channel writes its posts. `read` answers null for a post not written this way, and the next format is tried.
+ * Adding a format for a channel: one function here, a made-up page shaped like the channel's own in tests/fixtures,
+ * and a test (SKILL.md, "When a channel reads poorly").
+ */
+export interface Format {
+  name: string
+  read(m: ChannelMessage): Read | null
+}
+
+/** The formats, tried in order. The last one reads any post. */
+export const FORMATS: readonly Format[] = [
+  // "Internship Program | Company", the role on a line or a bullet under it, and "- Registration: Apply Now".
+  { name: "kind-and-company", read: (m) => (m.lines.some((l) => HEADER.test(l.trim()) && !l.trim().startsWith("-")) ? captionRows(m, true) : null) },
+  // Any other post: one row per apply link, titled by its first line.
+  { name: "plain", read: (m) => captionRows(m, false) },
+]
+
 /** One post's rows, before the window's pings and repeats are applied, or why it gives none. */
-export function rowsOf(m: ChannelMessage, channelTitle: string | null): Omit<Result, "date">[] | Dropped {
+export function rowsOf(m: ChannelMessage, channelTitle: string | null): Read {
   if (m.service) return "service"
   if (isPing(m)) return "ping"
-  const post = postUrl(m)
   if (m.lines.length === 0) {
     if (m.photos === 0) return "empty"
+    const post = postUrl(m)
     const name = channelTitle ?? m.channel
-    return [{ id: null, title: `${name}, ${day(m.date) ?? `post ${m.id}`}`, company: null, location: null, url: post, post, missing: "picture", picture: m.picture }]
+    return [{ id: null, title: `${name}, ${day(m.date) ?? `post ${m.id}`}`, role: null, company: null, location: null, url: post, post, missing: "picture", picture: m.picture }]
   }
-  const rows: Omit<Result, "date">[] = []
+  for (const format of FORMATS) {
+    const rows = format.read(m)
+    if (rows !== null) return rows
+  }
+  return "empty"
+}
+
+// A caption's rows: one per apply link, else one on the post's own link. With `headers`, a "Kind | Company" line names
+// the company and the kind of offer, and the lines under it the roles.
+function captionRows(m: ChannelMessage, headers: boolean): Read {
+  const post = postUrl(m)
+  const rows: Row[] = []
   const opening = bare(m.lines.find((l) => bare(l)) ?? "") || m.channel
   let header: Header | null = null
   let first: Header | null = null
@@ -93,10 +128,12 @@ export function rowsOf(m: ChannelMessage, channelTitle: string | null): Omit<Res
   // The roles a post names under its headers, and the place it states.
   const roles: string[] = []
   let location: string | null = null
+  // A programme's kind says what the role is ("Accounting - Internship Program"); "Career Opportunity" says nothing.
+  const titled = (named: string, kind: Header | null) => (kind && !/^career opportunit/i.test(kind.kind) ? `${named} - ${kind.kind}` : named)
   for (const [i, line] of m.lines.entries()) {
     const text = line.trim()
     if (!text) continue
-    const head = HEADER.exec(text)
+    const head = headers ? HEADER.exec(text) : null
     const field = label(text)
     if (head && !text.startsWith("-")) {
       header = { kind: bare(head[1]!), company: bare(head[2]!) }
@@ -107,9 +144,8 @@ export function rowsOf(m: ChannelMessage, channelTitle: string | null): Omit<Res
     if (field && /^(location|الموقع|المدينة)$/.test(plain(field[1]!).trim())) location = bare(field[2]!) || location
     const applies = m.links.filter((l) => l.line === i && isApplyLink(l, text))
     for (const link of applies) {
-      // A programme's kind says what the role is ("Accounting - Internship Program"); "Career Opportunity" says nothing.
-      const title = role && header && !/^career opportunit/i.test(header.kind) ? `${role} - ${header.kind}` : (role ?? header?.kind ?? opening)
-      rows.push({ id: null, title, company: header?.company ?? null, location, url: cleanLink(link.url), post, missing: null, picture: m.picture })
+      const title = role ? titled(role, header) : (header?.kind ?? opening)
+      rows.push({ id: null, title, role, company: header?.company ?? null, location, url: cleanLink(link.url), post, missing: null, picture: m.picture })
     }
     if (applies.length) role = null
     else if (header && !field) {
@@ -126,10 +162,9 @@ export function rowsOf(m: ChannelMessage, channelTitle: string | null): Omit<Res
   if (rows.length) return rows
   if (m.links.length && m.links.every((l) => isTelegram(l.url))) return "cross_channel"
   if (SOON.test(plain(m.lines.join(" ")))) return "soon"
-  const head = first as Header | null
-  const kind = head && !/^career opportunit/i.test(head.kind) ? head.kind : null
-  const title = roles.length ? (kind ? `${roles.join(", ")} - ${kind}` : roles.join(", ")) : (head?.kind ?? opening)
-  return [{ id: null, title, company: head?.company ?? null, location, url: post, post, missing: null, picture: m.picture }]
+  const named = roles.length ? roles.join(", ") : null
+  const title = named ? titled(named, first) : (first?.kind ?? opening)
+  return [{ id: null, title, role: named, company: first?.company ?? null, location, url: post, post, missing: null, picture: m.picture }]
 }
 
 /**
