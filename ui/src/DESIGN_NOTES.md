@@ -109,7 +109,9 @@ what to do next, and stays until it is dismissed (`dismiss`, `useDismissed`). Se
 
 ## Checks
 
-`bun run lint` (types, ESLint, stylelint, `lint_ui`, contrast), `bun test`, and `bun run shots` (every state, four
-window sizes, both themes, light and dark, English and Arabic, into `ui/.shots/`; see the flags at the top of
-`scripts/shots.ts`). Add your screen's states to `STATES` in `scripts/shots.ts` and its made-up data to
-`scripts/scenarios.ts`.
+`bun run lint` (types, ESLint, stylelint, `lint_ui`, contrast), `bun test`, and `bun run shots -- --changed <base>`,
+which shoots only the states your change reaches and skips what already passed (into `ui/.shots/`; `--plan` says
+which and why first; see the flags at the top of `scripts/shots.ts`). Never run the whole set to confirm a fix. A
+change to the screenshot tool's own machinery (how a shot is taken, planned or recorded) reaches no state: its tests
+prove it, and the summary's `exempt:` line names what was left out that way. Add your screen's states to `STATES` in
+`scripts/shots.ts` and its made-up data to `scripts/scenarios.ts`.

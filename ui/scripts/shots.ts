@@ -944,10 +944,18 @@ function line(t: Tally) {
 const variantsOf = (opts: ReturnType<typeof flags>) =>
   opts.langs.flatMap((lang) => opts.viewports.flatMap((width) => opts.themes.flatMap((theme) => opts.modes.map((mode) => `${width}x${VIEWPORTS[width as keyof typeof VIEWPORTS]}-${theme}-${mode}-${lang}`))));
 
-// What --changed needs, as lines a person and .dev's gate both read: `needed:` and `every-state:` are what it parses.
+// What --changed needs, as lines a person and .dev's gate both read: `needed:`, `every-state:` and `exempt:` are what it parses.
 function planLines(base: string, mergeCommit: string, head: string, r: Reached) {
   const names = STATE_NAMES.filter((s) => r.states.has(s));
-  const lines = [`base: ${base} (merge base ${mergeCommit.slice(0, 10)})`, `head: ${head}`, `needed: ${names.join(",")}`, `every-state: ${r.all ? `yes, ${r.all}` : "no"}`];
+  const byFile = new Map<string, string[]>();
+  for (const e of r.exempt ?? []) {
+    const [, path, unit] = /^(\S+)(?: \((.*)\))?$/.exec(e)!;
+    byFile.set(path!, [...(byFile.get(path!) ?? []), ...(unit ? [unit] : [])]);
+  }
+  const exempt = byFile.size
+    ? `yes, the screenshot tool's machinery, which changes no screen: ${[...byFile].map(([path, units]) => (units.length ? `${path} (${units.join("; ")})` : path)).join("; ")}`
+    : "no";
+  const lines = [`base: ${base} (merge base ${mergeCommit.slice(0, 10)})`, `head: ${head}`, `needed: ${names.join(",")}`, `every-state: ${r.all ? `yes, ${r.all}` : "no"}`, `exempt: ${exempt}`];
   if (!r.all) for (const s of names) lines.push(`  ${s.padEnd(30)} ${r.states.get(s)}`);
   lines.push(`total-states: ${STATE_NAMES.length}`);
   return lines;

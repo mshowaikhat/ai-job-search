@@ -38,8 +38,8 @@ describe("a file reaches the states that show it", () => {
     expect(byFiles("ui/server/api.ts", "ui/test/api.test.ts", "ui/scripts/shots_needed.ts", "ui/scripts/refresh.ts")).toEqual([]);
   });
 
-  test("the shots script's shared parts reach every state", () => {
-    expect(byFiles("ui/scripts/overflow.ts")).toEqual(ALL);
+  test("the checks a shot runs on the page reach none: they draw nothing", () => {
+    expect(byFiles("ui/scripts/overflow.ts", "ui/scripts/shift.ts")).toEqual([]);
   });
 
   // Licences, notes, types, and the scenery's own preview page (art-preview.html, the one user of scenes.ts's values)
@@ -82,6 +82,58 @@ describe("a change reaches what it changed", () => {
     const r = edit("ui/src/styles/sheet.css", (t) => t.replace(/(\.tg-item\s*\{)/, "$1\n    outline: 0;"));
     expect(r.all).toBeUndefined();
     expect(r.states).toEqual(on("settings"));
+  });
+});
+
+// The screenshot tool's own machinery (how a shot is taken, planned or recorded) changes no screen: its tests prove it.
+// What a state shows or does (its entry, the helpers its steps call, a made-up user, the fixture) still reaches it.
+describe("a change to how shots are taken reaches no state", () => {
+  const SHOTS = "ui/scripts/shots.ts";
+  const machinery = (t: string) => t.replace("const STEP_TIMEOUT_MS = 10_000;", "const STEP_TIMEOUT_MS = 12_000;");
+  const steps = (t: string) => t.replace(`waitFor("document.querySelector('.select-item')")] },`, `waitFor("document.querySelector('.select-item')"), pause(100)] },`);
+  const plan = (edits: Record<string, string>) => {
+    const r = needed(tree, editedTree(tree, edits), STATE_INFO);
+    return { all: r.all, states: [...r.states.keys()].sort(), exempt: r.exempt };
+  };
+
+  test("the runner's machinery alone reaches none, and the plan names what it exempted", () => {
+    const r = plan({ [SHOTS]: machinery(tree.read(SHOTS)!) });
+    expect(r.all).toBeUndefined();
+    expect(r.states).toEqual([]);
+    expect(r.exempt).toEqual([`${SHOTS} (const STEP_TIMEOUT_MS)`]);
+  });
+
+  test("the shift observer alone reaches none", () => {
+    const r = plan({ "ui/scripts/shift.ts": tree.read("ui/scripts/shift.ts")!.replace("const INPUT_MS = 500;", "const INPUT_MS = 600;") });
+    expect(r.states).toEqual([]);
+    expect(r.exempt).toEqual(["ui/scripts/shift.ts (const INPUT_MS)"]);
+  });
+
+  test("a state's steps changed reach that state", () => {
+    const r = plan({ [SHOTS]: steps(tree.read(SHOTS)!) });
+    expect(r.states).toEqual(["settings-time"]);
+    expect(r.exempt).toEqual([]);
+  });
+
+  test("machinery and one state's steps in one change reach that state only", () => {
+    const r = plan({ [SHOTS]: steps(machinery(tree.read(SHOTS)!)) });
+    expect(r.all).toBeUndefined();
+    expect(r.states).toEqual(["settings-time"]);
+    expect(r.exempt).toEqual([`${SHOTS} (const STEP_TIMEOUT_MS)`]);
+  });
+
+  test("a helper the states' steps call reaches the states that call it, and is not exempt", () => {
+    const r = plan({ [SHOTS]: tree.read(SHOTS)!.replace(".querySelector('.row-btn').click()`);", ".querySelector('.row-btn')?.click()`);") });
+    expect(r.exempt).toEqual([]);
+    expect(r.states).toContain("tracker-applying");
+    expect(r.states).toContain("inbox-telegram");
+    expect(r.states).not.toContain("settings-time");
+  });
+
+  test("the code that serves a made-up user cannot be told from what it shows, so it reaches every state", () => {
+    const r = plan({ "ui/scripts/scenarios.ts": tree.read("ui/scripts/scenarios.ts")!.replace("export function serveShot(kind: ShotKind, lang: Lang, dist: string) {", "export function serveShot(kind: ShotKind, lang: Lang, dist: string) {\n  void 0;") });
+    expect(r.all).toBeDefined();
+    expect(r.exempt).toEqual([]);
   });
 });
 

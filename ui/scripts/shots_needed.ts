@@ -10,9 +10,10 @@
 //   - a screen's own component (SCREEN_ENTRY): the states that open that screen (a state's path, and its `opens`);
 //   - the app's root (src/main.tsx), or a file every page loads (EVERY_PAGE): every state;
 //   - a state's entry in shots.ts: that state; a made-up user's entry in scenarios.ts: the states of that kind;
-//   - the shots script's own run (anything its main reads): every state.
-// The server, the tests and every other script reach no state; nor do this planner and its record, which choose what
-// to shoot but draw nothing.
+//   - what serves the made-up users (scenarios.ts, fixture_workspace.ts) outside their entries: every state.
+// The server, the tests and every other script reach no state; nor does the screenshot tool's own machinery (how a shot
+// is taken, planned or recorded: the runner in shots.ts, this planner, its record, the page checks), which changes no
+// screen and is proven by its tests. The plan names the changed units it exempted that way (machineryOf).
 import { posix } from "node:path";
 import { tmpdir } from "node:os";
 import { rmSync } from "node:fs";
@@ -34,6 +35,9 @@ const SHOTS_ROOT = "ui/scripts/shots.ts";
 export const EVERY_PAGE = (path: string) => path === "ui/index.html" || path === "ui/vite.config.ts" || path.startsWith("ui/public/");
 // Choose what to shoot; draw nothing.
 const PLANNER = new Set(["ui/scripts/shots_needed.ts", "ui/scripts/shots_record.ts"]);
+// How a shot is taken, planned or recorded, whole files: the planner, and the checks a shot runs on the page (layout
+// shift, overflow), which read the page and change nothing on it. See machineryOf for the rest of the machinery.
+const MACHINERY_FILES = new Set([...PLANNER, "ui/scripts/shift.ts", "ui/scripts/overflow.ts"]);
 // The paths a tree is read for.
 const SCOPE = ["ui/src", "ui/scripts", "ui/index.html", "ui/vite.config.ts", "ui/public"];
 
@@ -119,6 +123,8 @@ type Unit = {
   // A statement that runs when its file loads, or a CSS statement that is not a rule.
   effect: boolean;
   out?: Out;
+  // A statement that holds record entries (the states of shots.ts, say), though not the entries themselves.
+  holds?: boolean;
 };
 type Import = { from: string; unit: string; locals: Map<string, string> };
 type Module = { path: string; units: Map<string, Unit>; imports: Import[] };
@@ -228,7 +234,8 @@ function parseTs(path: string, text: string, blobs: Map<string, string>): Module
   };
   let effects = 0;
   for (const st of sf.statements) {
-    const entries = (rule ? recordLiterals(st, rule, sf) : []).flatMap((o) => o.properties.filter((p) => propName(p) !== undefined));
+    const literals = rule ? recordLiterals(st, rule, sf) : [];
+    const entries = literals.flatMap((o) => o.properties.filter((p) => propName(p) !== undefined));
     const { tokens, ...rest } = facts(st, sf, path, blobs, entries);
     const exportedMod = ts.canHaveModifiers(st) && !!ts.getModifiers(st)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
     const declared = ts.canHaveModifiers(st) && !!ts.getModifiers(st)?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword);
@@ -282,7 +289,7 @@ function parseTs(path: string, text: string, blobs: Map<string, string>): Module
       key = `statement ${++effects}`;
       base.effect = true;
     }
-    add({ ...base, key, declares: names, exported: exportedMod ? names : base.exported });
+    add({ ...base, key, declares: names, exported: exportedMod ? names : base.exported, holds: literals.length > 0 });
     for (const entry of entries) {
       const name = propName(entry)!;
       const { tokens: t, ...r } = facts(entry, sf, path, blobs);
@@ -443,7 +450,8 @@ export function graphOf(tree: Tree): Graph {
 // ---------------------------------------------------------------- reach
 
 export type StateInfo = { name: string; kind: string; screens: string[] };
-export type Reached = { all?: string; states: Map<string, string> };
+// `exempt`: the changed units that reached nothing because they are the screenshot tool's machinery.
+export type Reached = { all?: string; states: Map<string, string>; exempt?: string[] };
 type Seed = { path: string; units: string[]; why: string };
 
 function reach(g: Graph, states: StateInfo[], seeds: Seed[]): Reached {
@@ -538,11 +546,45 @@ function reach(g: Graph, states: StateInfo[], seeds: Seed[]): Reached {
 
 const label = (path: string, key?: string) => (key ? `${path} (${key})` : path);
 
+// The screenshot tool's machinery changes no screen, so a change to it reaches no state: its own tests prove it, not a
+// reshoot. In shots.ts that is every unit no state's entry reads, directly or through the helpers its steps call: the
+// runner, its flags, its build, its browser and its plan. A state's entry, the records that hold the entries and every
+// helper an entry reads stay what a state shows, and reach as they always did; so does a statement that runs on load
+// and names any of those, since it may change them. A name imported from a machinery file is machinery: the code that
+// uses it changes too when its use does. scenarios.ts and fixture_workspace.ts have no machinery: the code that serves
+// a made-up user cannot be told from what the user's states show.
+const machineries = new Map<Graph, Set<string>>();
+function machineryOf(g: Graph): Set<string> {
+  let found = machineries.get(g);
+  if (found) return found;
+  found = new Set();
+  const m = g.modules.get(SHOTS_ROOT);
+  if (m) {
+    const tooling = new Set(m.imports.filter((i) => MACHINERY_FILES.has(i.from)).map((i) => i.unit));
+    const shown = [...m.units.values()].filter((u) => u.out || u.holds);
+    const keys = new Set(shown.map((u) => u.key));
+    for (let i = 0; i < shown.length; i++) {
+      for (const v of m.units.values()) {
+        const u = shown[i]!;
+        if (!keys.has(v.key) && !tooling.has(v.key) && (v.declares.some((d) => u.refs.has(d)) || (v.effect && u.declares.some((d) => v.refs.has(d))))) {
+          keys.add(v.key);
+          shown.push(v);
+        }
+      }
+    }
+    for (const key of m.units.keys()) if (!keys.has(key)) found.add(key);
+  }
+  machineries.set(g, found);
+  return found;
+}
+const machinery = (g: Graph, path: string, key: string) => MACHINERY_FILES.has(path) || (path === SHOTS_ROOT && machineryOf(g).has(key));
+
 // The states a change from `base` to `head` needs shot, and why: the first changed file (and unit) that reached each.
 export function needed(base: Tree, head: Tree, states: StateInfo[]): Reached {
   const gb = graphOf(base), gh = graphOf(head);
   const paths = new Set([...base.blobs.keys(), ...head.blobs.keys()]);
   const seedsB: Seed[] = [], seedsH: Seed[] = [];
+  const exempt = new Set<string>(), kept = new Set<string>();
   let all: string | undefined;
   for (const path of [...paths].sort()) {
     if (base.blobs.get(path) === head.blobs.get(path)) continue;
@@ -552,15 +594,23 @@ export function needed(base: Tree, head: Tree, states: StateInfo[]): Reached {
     }
     const mb = gb.modules.get(path), mh = gh.modules.get(path);
     if (!mb && !mh) {
+      if (MACHINERY_FILES.has(path)) exempt.add(label(path));
       // A file the code loads whole, such as a font.
       for (const [g, seeds] of [[gb, seedsB], [gh, seedsH]] as const) for (const l of g.loaders.get(path) ?? []) seeds.push({ path: l.module, units: [l.unit], why: path });
       continue;
     }
-    const differ = (a: Module | undefined, b: Module | undefined) => [...(a?.units.values() ?? [])].filter((u) => b?.units.get(u.key)?.text !== u.text).map((u) => u.key);
-    for (const key of differ(mh, mb)) seedsH.push({ path, units: [key], why: label(path, key) });
-    for (const key of differ(mb, mh)) seedsB.push({ path, units: [key], why: label(path, key) });
+    const differ = (a: Module | undefined, b: Module | undefined) => [...(a?.units.values() ?? [])].filter((u) => b?.units.get(u.key)?.text !== u.text);
+    for (const [g, seeds, units] of [[gh, seedsH, differ(mh, mb)], [gb, seedsB, differ(mb, mh)]] as const) {
+      for (const u of units) {
+        const why = label(path, u.key);
+        if (!machinery(g, path, u.key)) {
+          kept.add(why);
+          seeds.push({ path, units: [u.key], why });
+        } else if (!u.typeOnly) exempt.add(why); // a type reaches nothing anyway
+      }
+    }
   }
-  const result: Reached = { states: new Map() };
+  const result: Reached = { states: new Map(), exempt: [...exempt].filter((e) => !kept.has(e)) };
   for (const r of [reach(gh, states, seedsH), reach(gb, states, seedsB)]) {
     all ??= r.all;
     for (const [s, w] of r.states) if (!result.states.has(s)) result.states.set(s, w);
@@ -581,7 +631,7 @@ export function neededByFiles(tree: Tree, states: StateInfo[], paths: string[]):
   for (const path of paths) {
     if (EVERY_PAGE(path)) all ??= path;
     const m = g.modules.get(path);
-    if (m) seeds.push({ path, units: [...m.units.keys()], why: path });
+    if (m) seeds.push({ path, units: [...m.units.keys()].filter((key) => !machinery(g, path, key)), why: path });
     for (const l of g.loaders.get(path) ?? []) seeds.push({ path: l.module, units: [l.unit], why: path });
   }
   const r = reach(g, states, seeds);
