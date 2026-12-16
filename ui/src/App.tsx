@@ -2,10 +2,11 @@ import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CompanyNews } from "./companies/Announce.tsx";
 import { Companies } from "./companies/Companies.tsx";
+import { Workspace } from "./cv/Workspace.tsx";
 import { Inbox } from "./inbox/Inbox.tsx";
 import { ApiError, getPreferences, getSettings, getStatus, PREFERENCES_KEY, SETTINGS_KEY, STATUS_KEY } from "./lib/api.ts";
 import { useLang } from "./lib/i18n.tsx";
-import { usePath } from "./lib/nav.ts";
+import { useParam, usePath } from "./lib/nav.ts";
 import { Preferences } from "./prefs/Preferences.tsx";
 import { screenForPath } from "./screens.ts";
 import { Settings } from "./settings/Settings.tsx";
@@ -18,6 +19,7 @@ import { Toasts } from "./ui/Toast.tsx";
 export function App() {
   const { t } = useLang();
   const screen = screenForPath(usePath());
+  const cv = useParam("cv");
   const query = useQuery({ queryKey: STATUS_KEY, queryFn: getStatus });
   const status = query.data ?? null;
   const title = t(`nav.${screen.id}`);
@@ -51,7 +53,9 @@ export function App() {
       <Bar current={screen.id} status={status} />
       <div id="screen" className="contents">
         <h1 className="sr-only">{title}</h1>
-        {screen.id === "inbox" ? (
+        {cv && (screen.id === "inbox" || screen.id === "tracker") ? (
+          <Workspace key={cv} id={cv} scene={screen.id} />
+        ) : screen.id === "inbox" ? (
           <Inbox status={status} />
         ) : screen.id === "tracker" ? (
           <Tracker status={status} />

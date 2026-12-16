@@ -3,11 +3,12 @@
 // result is checked by the same parser every reader uses before anything is written.
 import { readFileSync, writeFileSync } from "node:fs";
 import {
-  BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, isDay, isYears, MAX_YEARS, parsePreferences, scoringChoice, WORK_MODES, type BrowserWindow,
+  BROWSER_WINDOWS, CADENCES, chatChoice, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, isDay, isYears, MAX_YEARS, parsePreferences, scoringChoice, WORK_MODES, type BrowserWindow,
   type EmploymentType, type ExperienceLevel, type Preferences, type WorkMode,
   type Schedule,
 } from "./prefs.ts";
 import type { Runtime, ScoringChoice } from "./scoring/runtimes.ts";
+import { DEFAULT_CHAT } from "./cv/ask.ts";
 
 export type Filters = {
   // Monthly pay in riyals, or null for no minimum.
@@ -32,6 +33,8 @@ export type Filters = {
 
 export type SettingsView = {
   scoring: ScoringChoice | null;
+  // The model and effort of the CV chat, the app's own until the person picks one.
+  cvChat: { model: string; effort: string | null };
   // Which scoring runtimes this computer has.
   installed: Record<Runtime, boolean>;
   schedule: Schedule;
@@ -48,13 +51,14 @@ export type SettingsView = {
 
 // A schedule as Settings sends it: pausedUntil null (or left out) resumes the checks.
 export type ScheduleChange = Omit<Schedule, "pausedUntil"> & { pausedUntil?: string | null };
-export type SettingsChange = { scoring?: ScoringChoice; schedule?: ScheduleChange; browser?: BrowserWindow; linkedin?: boolean; readDespiteRobots?: boolean; filters?: Partial<Filters> };
+export type SettingsChange = { scoring?: ScoringChoice; cvChat?: SettingsView["cvChat"]; schedule?: ScheduleChange; browser?: BrowserWindow; linkedin?: boolean; readDespiteRobots?: boolean; filters?: Partial<Filters> };
 
 export function settingsView(prefs: Preferences, installed: Record<Runtime, boolean>, placesAsked = 0): SettingsView {
   const salary = prefs.salaryMin;
   return {
     placesAsked,
     scoring: prefs.scoring,
+    cvChat: prefs.cvChat ?? DEFAULT_CHAT,
     installed,
     schedule: prefs.schedule,
     browser: prefs.browser.maxRung,
@@ -86,8 +90,8 @@ const FILTER_KEYS = ["salaryMin", "places", "remote", "workModes", "employmentTy
 
 // A change from a request body, every field checked; unknown fields are refused.
 export function parseChange(sent: unknown): SettingsChange {
-  if (!isObject(sent) || Object.keys(sent).length === 0) throw new BadChange("send any of scoring, schedule, browser, linkedin, readDespiteRobots, filters");
-  const unknown = Object.keys(sent).filter((k) => !["scoring", "schedule", "browser", "linkedin", "readDespiteRobots", "filters"].includes(k));
+  if (!isObject(sent) || Object.keys(sent).length === 0) throw new BadChange("send any of scoring, cvChat, schedule, browser, linkedin, readDespiteRobots, filters");
+  const unknown = Object.keys(sent).filter((k) => !["scoring", "cvChat", "schedule", "browser", "linkedin", "readDespiteRobots", "filters"].includes(k));
   if (unknown.length) throw new BadChange(`not a setting: ${unknown.join(", ")}`);
   const change: SettingsChange = {};
   if ("scoring" in sent) {
@@ -95,6 +99,12 @@ export function parseChange(sent: unknown): SettingsChange {
     const choice = scoringChoice(sent.scoring, "scoring.", errors);
     if (!choice) throw new BadChange(errors.join("; "));
     change.scoring = choice;
+  }
+  if ("cvChat" in sent) {
+    const errors: string[] = [];
+    const choice = chatChoice(sent.cvChat, errors);
+    if (!choice) throw new BadChange(errors.join("; "));
+    change.cvChat = choice;
   }
   if ("schedule" in sent) {
     const s = sent.schedule;
@@ -185,6 +195,7 @@ export function applyChange(path: string, change: SettingsChange): Preferences {
   const raw = readRaw(path);
   // A new runtime and model keep the user's auto and perCheck answers.
   if (change.scoring) raw.scoring = { ...(isObject(raw.scoring) ? raw.scoring : {}), ...change.scoring };
+  if (change.cvChat) raw.cvChat = change.cvChat;
   if (change.schedule) raw.schedule = change.schedule;
   if (change.browser) raw.browser = { ...(isObject(raw.browser) ? raw.browser : {}), maxRung: change.browser };
   if (change.readDespiteRobots !== undefined) raw.browser = { ...(isObject(raw.browser) ? raw.browser : {}), readDespiteRobots: change.readDespiteRobots };

@@ -22,6 +22,11 @@ export default {
   },
   overrides: [
     {
+      // A CV's paper is white with dark words in every theme, and prints with this file alone (server/cv/pdf.ts).
+      files: ["src/styles/cv-page.css"],
+      rules: { "color-no-hex": null },
+    },
+    {
       // The two token stylesheets hold every literal colour, duration and curve.
       files: ["src/styles/tokens.css", "src/styles/art.css"],
       rules: {

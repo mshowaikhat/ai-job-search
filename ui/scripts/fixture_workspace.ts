@@ -1,9 +1,12 @@
 // A made-up user in a temp folder, for tests and shots.ts: the real profile is never read or written. Its sources and
 // discovery are fakes, so nothing reaches the network.
+import type { CvAsk } from "../server/cv/ask.ts";
+import { PROFILE } from "../server/cv/sample.ts";
+import { PROFILE_FILE } from "../server/scoring/rubric.ts";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { parseClaudeHelp, parseOpencodeModels } from "./models.ts";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createApi, type ApiDeps, type CompanySuggestion } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import {
@@ -42,6 +45,8 @@ export const fixtureJob = (n: number): JobInput => ({
 });
 
 export type FixtureOptions = {
+  // Answers Tailor CV in place of the AI; the made-up person of server/cv/sample.ts then has a filled-in profile.
+  cv?: CvAsk;
   // Jobs stored as new.
   jobs?: number;
   // Hours since the last finished run; none when absent.
@@ -461,6 +466,12 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
     const plan = deps.plan;
     deps.plan = (ws, only, since) => ({ ...plan(ws, only), leftOut: only || since !== undefined ? 0 : leftOut });
   }
+  if (options.cv) {
+    const profile = join(fixture.ws.repo, "profile", PROFILE_FILE);
+    mkdirSync(dirname(profile), { recursive: true });
+    writeFileSync(profile, PROFILE);
+    deps.cv = { ...deps.cv, ask: options.cv };
+  }
   const api = createApi(fixture.ws, deps);
   const app = createApp({ api: api.routes, distDir: options.dist });
   const hung = new Set<() => void>();
@@ -575,5 +586,18 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     updates: { latest: async () => null, current: async () => null, distance: async () => null, localChanges: async () => false },
     // Never a site: every posting text fetch fails, and the job keeps waiting for the next try.
     texts: () => async () => ({ kind: "failed", error: "no posting texts in fixtures" }),
+    // Never a model, Python or a browser.
+    cv: {
+      ask: async () => {
+        throw new Error("no AI in fixtures");
+      },
+      gate: (text, out) => {
+        writeFileSync(out, text);
+        return { verdict: "posting_guard: clean" };
+      },
+      pdf: async () => {
+        throw new Error("no PDF in fixtures");
+      },
+    },
   };
 }

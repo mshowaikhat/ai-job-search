@@ -5,7 +5,7 @@ import {
 } from "../lib/api.ts";
 import { currencySymbol, formatDayAgo, formatLongDate, formatNumber, postedDay, type Lang } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
-import { hrefFor, onLinkClick } from "../lib/nav.ts";
+import { hrefFor, onLinkClick, openCv } from "../lib/nav.ts";
 import { useNow } from "../lib/now.ts";
 import { joinPlaces, placeName } from "../lib/places.ts";
 import { postingBlocks, textLang } from "../lib/posting.ts";
@@ -400,6 +400,9 @@ export function Pane({ job, from, queue, run, status, handlers }: PaneProps) {
             </Button>
             <Button onClick={() => handlers.onRemove(job)} data-action="not-for-me">
               {t("action.notForMe")}
+            </Button>
+            <Button icon="file-text" onClick={() => openCv(job.id)} data-action="tailor-cv">
+              {t("cv.tailor")}
             </Button>
           </>
         )}

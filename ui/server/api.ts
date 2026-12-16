@@ -36,7 +36,7 @@ import {
 import { enrichTexts, liveFetcher, type Fetcher } from "./enrich.ts";
 import { studentOf } from "./relevance.ts";
 import { pageIn } from "./text.ts";
-import { isInstalled, RUNTIMES, type Runtime } from "./scoring/runtimes.ts";
+import { isInstalled, postingGuard, RUNTIMES, type Runtime } from "./scoring/runtimes.ts";
 import { install, remove, status as taskStatus, taskSpec } from "./schedule.ts";
 import { scrapeEntries, shareFound } from "./seen.ts";
 import { linkedinFor } from "./source_choice.ts";
@@ -57,6 +57,9 @@ import { describeJudging, judgeTitles, liveTitleJudge, type TitleJudge } from ".
 import { checkForUpdate, knownUpdate, liveLookup, updateNotice, type Lookup, type Release, type Told, type UpdateCheck, type UpdateNotice } from "./update_notice.ts";
 import { watchWorkspace, type Changed } from "./watch.ts";
 import type { Workspace } from "./workspace.ts";
+import { DEFAULT_CHAT, liveCvAsk } from "./cv/ask.ts";
+import { livePdf } from "./cv/pdf.ts";
+import { cvRoutes, CvRefused, cvStart, cvWork, type CvDeps, type CvErrorCode, type CvResults, type CvStart } from "./cv/routes.ts";
 
 // `searches` counts the searches the source makes and has finished: one for a board, one per role and place (and
 // followed company) for LinkedIn.
@@ -124,7 +127,7 @@ export type LiveEvent =
 
 // Background work the page starts and follows (tasks.ts): each kind's result. A second start of the same work while
 // it runs (the same kind, and the same job, company or query) joins it.
-export type TaskResults = {
+export type TaskResults = CvResults & {
   // Companies worth following, best first, less the ones followed or skipped since. Kept on disk: GET /suggestions reads it back.
   suggest: SuggestionsView;
   // Discovery found how to read the company, and it joined the follow list; or the text described several companies,
@@ -148,7 +151,8 @@ export type TaskStart =
   // kept unless the finder confirms another.
   | { kind: "relink"; name: string; careersUrl: string; find?: true }
   | { kind: "propose" }
-  | { kind: "translate"; id: string; lang: Lang };
+  | { kind: "translate"; id: string; lang: Lang }
+  | CvStart;
 
 // The scheduled task as Task Scheduler last said, read off the request path: at start, every few minutes, and after a
 // schedule change. `installed` is null until the first answer. `saving` is true while a change is being applied to Task
@@ -247,7 +251,7 @@ export type Unfollowed = { name: string; entry: Record<string, unknown>; at: num
 // `page_unread`: the page given for a description, or every page its search found, could not be read.
 export type ApiErrorCode =
   | "bad_files" | "not_found" | "not_found_linkedin" | "only_linkedin" | "posting" | "no_fit" | "ai_failed" | "search_refused" | "describe_refused" | "page_unread"
-  | "bad_request" | "changed" | "taken" | "busy";
+  | "bad_request" | "changed" | "taken" | "busy" | CvErrorCode;
 export type { Application, TrackChange, Tracked, TrackedDetail, TrackerNote };
 export type ApiErrorBody = { error: string; code: ApiErrorCode };
 
@@ -290,6 +294,8 @@ export interface ApiDeps {
   judgeTitles: TitleJudge;
   // Fetches one job's posting text after a refresh; a fake in tests, which must never reach a site.
   texts(ws: Workspace, prefs: Preferences): Fetcher;
+  // What a tailored CV uses: the AI, the posting gate and the browser that makes the PDF (cv/routes.ts).
+  cv: CvDeps;
 }
 
 const SUGGESTIONS_SHOWN = 20;
@@ -344,6 +350,7 @@ export const liveDeps: ApiDeps = {
   judgeDoors: liveJudge(),
   judgeTitles: liveTitleJudge(),
   texts: (ws, prefs) => liveFetcher(ws.repo, ladderFor(prefs.browser)),
+  cv: { ask: liveCvAsk(), gate: postingGuard, pdf: livePdf },
 };
 
 class Refused extends Error {
@@ -352,7 +359,7 @@ class Refused extends Error {
   }
 }
 
-const failure = (err: unknown) => (err instanceof Refused ? { error: err.message, code: err.code } : { error: err instanceof Error ? err.message : String(err), code: null });
+const failure = (err: unknown) => (err instanceof Refused || err instanceof CvRefused ? { error: err.message, code: err.code } : { error: err instanceof Error ? err.message : String(err), code: null });
 
 const isHttpUrl = (text: string) => URL.canParse(text) && /^https?:$/.test(new URL(text).protocol);
 
@@ -427,6 +434,8 @@ function ruleChange(sent: unknown): RuleChange {
 
 // A task request from a body, every field checked.
 function taskStart(sent: unknown): TaskStart {
+  const cv = cvStart(sent);
+  if (cv) return cv;
   const kind = field(sent, "kind");
   switch (kind) {
     case "suggest":
@@ -454,7 +463,7 @@ function taskStart(sent: unknown): TaskStart {
       return { kind, id: field(sent, "id"), lang: lang as Lang };
     }
     default:
-      throw new Refused("bad_request", 'send { "kind": "suggest" | "follow" | "relink" | "propose" | "translate", ... }', 400);
+      throw new Refused("bad_request", 'send { "kind": "suggest" | "follow" | "relink" | "propose" | "translate" | "cvTailor" | "cvChat", ... }', 400);
   }
 }
 
@@ -1063,6 +1072,13 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
 
   // Each kind of task, from its checked request: what it works on is the key that joins a second press.
   type Start<K extends TaskKind> = Extract<TaskStart, { kind: K }>;
+  const cv = cvWork(ws, deps.cv, {
+    source: (id) => {
+      const job = getJob(db(), id);
+      return job && { id: job.id, title: job.title, company: job.company ?? "", location: job.location ?? "", description: job.description ?? "" };
+    },
+    chat: () => prefs().cvChat ?? DEFAULT_CHAT,
+  });
   const starters = {
     suggest: () => tasks.start("suggest", "suggest", suggestWork),
     follow: ({ query, name, linkedinOnly, pick }: Start<"follow">) => {
@@ -1078,6 +1094,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       if (!job) throw new Refused("not_found", `no job ${id}`, 404);
       return tasks.start("translate", `translate:${id}:${lang}`, () => translatePosting(db(), job, lang, prefs().scoring, deps.translate));
     },
+    cvTailor: (s: Start<"cvTailor">) => tasks.start("cvTailor", `cvTailor:${s.id}`, () => cv.tailor(s)),
+    cvChat: (s: Start<"cvChat">) => tasks.start("cvChat", `cvChat:${s.id}`, () => cv.chat(s)),
   };
   // The app's own proposals (learn.ts), brought up to date whenever what they are learned from has changed: a job's
   // status (from any screen, or the CLI), the preferences, the rules or the followed companies. Read before Status and
@@ -1112,9 +1130,12 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   const app = new Hono();
 
   app.onError((err, c) => {
-    if (err instanceof Refused) return c.json<ApiErrorBody>({ error: err.message, code: err.code }, err.status);
+    if (err instanceof Refused || err instanceof CvRefused) return c.json<ApiErrorBody>({ error: err.message, code: err.code }, err.status);
     throw err;
   });
+
+  // A job's CV (cv/routes.ts).
+  app.route("/cv", cvRoutes(cv, deps.cv.pdf));
 
   // What is failing now (db lastFailures). A scoring run that stopped for want of the AI program made no call, so it left no
   // row: the run this server holds says so until a later run replaces it.

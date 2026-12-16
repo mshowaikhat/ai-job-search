@@ -26,6 +26,7 @@ The app keeps personal data on your computer. There is no account and no server 
   - Requests to the career pages of the companies you follow, and to LinkedIn if you turned it on.
   - The name of a company you ask it to find, sent to DuckDuckGo to look for the company's careers page.
   - Each job's text and your profile, sent to the AI agent you chose (Claude Code or OpenCode) to score it, translate it or propose a rule. Each such call runs with no tools, no skills and none of your MCP servers, so the agent can only answer. Its provider's terms apply to what you send it.
+  - When you press Tailor CV or write in the chat beside a CV, your profile, the job and that conversation, sent to Claude Code. These calls run with no tools either, with one exception: for a job with no posting text, "Look up the role" gives Claude web search and web page reading, and only the job's title, company and place, never your profile.
   - Nothing else. The server code makes no other outbound requests, and the app has no analytics or update ping. "Update the app" fetches from the remote your branch follows, only when you press it.
 - **What the chat commands do.** `/apply` and the others read and write your files, fetch postings and research companies with Claude Code or OpenCode, under the permission rules below.
 

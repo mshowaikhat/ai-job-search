@@ -75,6 +75,7 @@ export function Settings({ status }: { status: Status | null }) {
               <RowsSkeleton rows={2} />
             )}
           </Section>
+          <Section title={t("cv.tailor")}>{settings ? <CvChatRow settings={settings} change={change} /> : <RowsSkeleton rows={1} />}</Section>
         </Scroll>
       </Panel>
       <Panel className="sheet">
@@ -369,6 +370,55 @@ function AiRow({ settings, change }: { settings: SettingsView; change: Change })
           claude: `${t("settings.ai.hint")} ${t("settings.ai.means.claude")}`,
           opencode: `${t("settings.ai.hint")} ${t("settings.ai.means.opencode")}`,
         }}
+      />
+    </Row>
+  );
+}
+
+// The Claude model behind the chat beside a tailored CV. Writing the CV itself always uses the app's own choice.
+function CvChatRow({ settings, change }: { settings: SettingsView; change: Change }) {
+  const { t } = useLang();
+  const [save, run] = useSave();
+  const modelId = useId();
+  const effortId = useId();
+  const saved = settings.cvChat;
+  const missing = !settings.installed.claude;
+  const models = useQuery({ queryKey: modelsKey("claude"), queryFn: () => getModels("claude"), enabled: !missing });
+  const list = models.data?.models ?? [];
+  const current = list.find((m) => m.id === saved.model);
+  const efforts = current?.efforts ?? (saved.effort ? [saved.effort] : []);
+  const send = (cvChat: SettingsView["cvChat"]) => void run(change((s) => ({ ...s, cvChat }), { cvChat })).catch(() => {});
+  return (
+    <Row label={t("settings.cvChat.label")} save={save} data-row="cv-chat">
+      <div className="sheet-pair">
+        <div className="sheet-field">
+          <label htmlFor={modelId}>{t("settings.ai.model")}</label>
+          <Select
+            id={modelId}
+            label={t("settings.ai.model")}
+            value={saved.model}
+            disabled={missing}
+            options={[...(current ? [] : [{ value: saved.model, label: saved.model }]), ...list.map((m) => ({ value: m.id, label: m.name }))]}
+            search={list.length > 8 ? { label: t("settings.ai.model.search"), empty: t("settings.ai.model.none") } : undefined}
+            onChange={(model) => send({ model, effort: list.find((m) => m.id === model)?.efforts.includes(saved.effort ?? "") ? saved.effort : null })}
+          />
+        </div>
+        <div className="sheet-field">
+          <label htmlFor={effortId}>{t("settings.cvChat.effort")}</label>
+          <Select
+            id={effortId}
+            label={t("settings.cvChat.effort")}
+            value={saved.effort ?? DEFAULT_EFFORT}
+            disabled={missing || efforts.length === 0}
+            options={[{ value: DEFAULT_EFFORT, label: t("settings.ai.effort.default") }, ...efforts.map((e) => ({ value: e, label: isNamed(e) ? t(`settings.ai.effort.${e}`) : e }))]}
+            onChange={(effort) => send({ ...saved, effort: effort === DEFAULT_EFFORT ? null : effort })}
+          />
+        </div>
+      </div>
+      <Note
+        shown={missing ? "missing" : "hint"}
+        tone={missing ? "error" : undefined}
+        options={{ missing: t("settings.cvChat.missing"), hint: t("settings.cvChat.hint") }}
       />
     </Row>
   );

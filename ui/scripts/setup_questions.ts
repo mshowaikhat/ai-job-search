@@ -39,4 +39,6 @@ export const NOT_ASKED: Readonly<Record<string, string>> = {
   "schedule.pausedUntil": "a pause the user sets from the app",
   maxYearsAsked: "no limit until the user sets one on the Preferences screen, where the jobs it would set aside show at once",
   "browser.readDespiteRobots": "off until the user turns on Settings' Pages closed to apps switch; question 21 only says it exists, and no answer is saved",
+  "cvChat.model": "the CV chat starts on the app's own model; Settings changes it",
+  "cvChat.effort": "chosen with the model, in Settings",
 };

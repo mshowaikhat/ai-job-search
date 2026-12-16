@@ -15,6 +15,16 @@ To update, use "Update the app" in the app's Settings, or see
 on methodology files tell you which of your customized files a release touched, and
 `python3 tools/check_upstream_updates.py` lists them with per-file diff commands.
 
+## [Unreleased]
+
+### Added
+
+- **Tailor CV on every job.** A button on a job in the Inbox or Tracker writes a one-page CV for it, in English, from
+  the `/setup` profile. A chat beside the CV changes anything asked for in plain words, a click on a line edits it,
+  and Undo takes a change back. The ATS score tab lists what the job asks for and the CV does not say, and Interview me asks
+  about it one question at a time. A new fact is added to the profile only when Save is pressed. The CV downloads as
+  a PDF with selectable text. It needs Claude Code; Settings has the chat's model.
+
 ## [1.4.0] - Saudi edition
 
 Tag `saudi-v1.4.0`.

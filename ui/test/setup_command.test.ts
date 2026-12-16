@@ -427,7 +427,7 @@ test("a chat after setup knows the app, how to open it and where the real profil
   expect(SETUP).toContain(`**${MESSAGES.en["app.title"]}**`);
   // An Arabic chat names the screens as the Arabic page does, not in English.
   for (const lang of ["en", "ar"] as const) {
-    for (const key of ["nav.inbox", "nav.tracker", "nav.companies", "nav.preferences", "nav.settings", "find.action"] as const) expect(rule).toContain(MESSAGES[lang][key]);
+    for (const key of ["nav.inbox", "nav.tracker", "cv.tailor", "nav.companies", "nav.preferences", "nav.settings", "find.action"] as const) expect(rule).toContain(MESSAGES[lang][key]);
   }
   const overlay = JSON.parse(readFileSync(join(UI, "scripts", "profile_overlay.json"), "utf8")) as { root: string };
   expect(rule).toContain(`${overlay.root}/CLAUDE.md`);

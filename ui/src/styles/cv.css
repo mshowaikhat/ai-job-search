@@ -1,0 +1,348 @@
+/* A job's CV (src/cv): the pane holds the CV or its ATS score, and the chat sits beside it. The paper itself is
+   cv-page.css. */
+@layer components {
+  .cv-work {
+    --frame-cols: minmax(0, 1060px) clamp(340px, 27vi, 460px) minmax(clamp(0px, 7vi, 200px), 1fr);
+  }
+
+  @media (width < 1100px) {
+    .cv-work {
+      --frame-cols-narrow: minmax(0, 1fr) 340px;
+    }
+  }
+
+  /* Too narrow for the two side by side: the chat goes under the CV, where both stay in view. */
+  @media (width < 1000px) {
+    .cv-work {
+      --frame-cols-narrow: minmax(0, 1fr);
+
+      grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+    }
+  }
+
+  .cv-head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 14px;
+    block-size: 72px;
+    padding-inline: 24px;
+    border-block-end: 1px solid var(--line);
+  }
+
+  .cv-job {
+    flex: 1;
+    min-inline-size: 0;
+  }
+
+  .cv-job h2,
+  .cv-job p {
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .cv-job h2 {
+    font-size: var(--text-lead);
+    font-weight: 500;
+    letter-spacing: var(--track-ui);
+    text-align: -webkit-match-parent;
+    text-align: match-parent;
+  }
+
+  .cv-job p {
+    color: var(--muted);
+    font-size: var(--text-meta);
+  }
+
+  /* ---------- The CV on its desk ---------- */
+  .cv-body[data-tab="cv"] {
+    background: var(--fill);
+  }
+
+  .cv-desk {
+    padding-block: 24px 40px;
+    padding-inline: 24px 16px;
+    transition: opacity var(--dur-base) var(--ease-hover);
+  }
+
+  .cv-desk[aria-busy="true"] {
+    opacity: 0.5;
+  }
+
+  /* On the score's tab the CV is still drawn, since the score is measured on it, but takes no room and is not seen. */
+  .cv-desk[data-away] {
+    block-size: 0;
+    padding-block: 0;
+    overflow: hidden;
+    opacity: 0;
+  }
+
+  .cv-room {
+    max-inline-size: 210mm;
+    margin-inline: auto;
+  }
+
+  .cv-sheet {
+    box-shadow: var(--shadow-panel);
+    transform-origin: 0 0;
+  }
+
+  [dir="rtl"] .cv-room {
+    direction: ltr;
+  }
+
+  .cv-alert {
+    margin: 0;
+    padding-block: 14px 0;
+    padding-inline: 24px;
+    color: var(--danger);
+    font-size: var(--text-ui);
+  }
+
+  .cv-length {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .cv-length[data-over] {
+    color: var(--danger);
+  }
+
+  .cv-work .btn:disabled {
+    opacity: 0.5;
+    pointer-events: none;
+  }
+
+  /* The turning mark beside "Writing your CV". */
+  .cv-turning .ic {
+    animation: spin var(--dur-spin) var(--ease-steady) infinite;
+  }
+
+  /* ---------- The ATS score ---------- */
+  .cv-lead {
+    max-inline-size: 60ch;
+    margin-block: 14px 0;
+    margin-inline: 0;
+    color: var(--muted);
+    font-size: var(--text-reason);
+  }
+
+  .cv-block {
+    margin-block-start: var(--gap-section);
+    padding-block-start: 22px;
+    border-block-start: 1px solid var(--line);
+  }
+
+  .cv-block h3 {
+    margin-block: 0 12px;
+    margin-inline: 0;
+    font-size: var(--text-lead);
+    font-weight: 500;
+    letter-spacing: var(--track-ui);
+  }
+
+  .cv-gaps,
+  .cv-terms,
+  .cv-msgs {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .cv-gaps li {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding-block: 5px;
+    color: var(--fg-2);
+    font-size: var(--text-reason);
+  }
+
+  .cv-gaps .ic {
+    flex: none;
+    margin-block-start: 3px;
+  }
+
+  .cv-gap-name {
+    color: var(--fg);
+    font-weight: 500;
+  }
+
+  .cv-gap-kind {
+    margin-inline-start: 10px;
+    color: var(--muted);
+    font-size: var(--text-meta);
+  }
+
+  .cv-gap-tip {
+    display: block;
+    max-inline-size: 68ch;
+    color: var(--muted);
+    font-size: var(--text-meta);
+  }
+
+  .cv-ask {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-block-start: 18px;
+  }
+
+  .cv-ask p {
+    max-inline-size: 46ch;
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-meta);
+  }
+
+  .cv-terms {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 18px;
+  }
+
+  .cv-terms li {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--text-ui);
+  }
+
+  /* ---------- The chat ---------- */
+  .cv-chat-head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    block-size: 72px;
+    padding-inline: var(--row-inset) 16px;
+    border-block-end: 1px solid var(--line);
+  }
+
+  .cv-chat-head h2 {
+    margin: 0;
+    white-space: nowrap;
+    font-size: var(--text-lead);
+    font-weight: 500;
+    letter-spacing: var(--track-ui);
+  }
+
+  .cv-msgs {
+    display: grid;
+    gap: 18px;
+    padding-block: 20px;
+    padding-inline: var(--row-inset) 12px;
+  }
+
+  .cv-msg {
+    display: grid;
+    gap: 10px;
+    min-inline-size: 0;
+    font-size: var(--text-body);
+    overflow-wrap: anywhere;
+  }
+
+  .cv-msg p {
+    margin: 0;
+    white-space: pre-line;
+  }
+
+  .cv-msg[data-from="user"] {
+    justify-self: end;
+    max-inline-size: 88%;
+    padding-block: 8px;
+    padding-inline: 14px;
+    border-radius: var(--radius-panel);
+    background: var(--fill-2);
+  }
+
+  .cv-msg-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    font-size: var(--text-meta);
+  }
+
+  .cv-msg-note[data-tone="error"] {
+    color: var(--danger);
+  }
+
+  .cv-fact {
+    display: grid;
+    gap: 6px;
+    padding-block: 12px;
+    padding-inline: 14px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-panel);
+  }
+
+  .cv-fact:not([data-state="open"]) {
+    border-color: var(--line);
+  }
+
+  .cv-fact[data-state="skipped"] > p[lang] {
+    color: var(--muted);
+  }
+
+  .cv-fact-head,
+  .cv-fact-under {
+    color: var(--muted);
+    font-size: var(--text-label);
+  }
+
+  .cv-fact-do {
+    display: flex;
+    gap: 8px;
+    margin-block-start: 6px;
+  }
+
+  .cv-ideas {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-inline: var(--row-inset) 12px;
+  }
+
+  .cv-say {
+    display: flex;
+    flex: none;
+    align-items: flex-end;
+    gap: 8px;
+    padding-block: 12px 16px;
+    padding-inline: 16px;
+    border-block-start: 1px solid var(--line);
+  }
+
+  /* Grows with what is typed, up to a few lines. */
+  .cv-say .input {
+    field-sizing: content;
+    block-size: auto;
+    min-block-size: 44px;
+    max-block-size: 160px;
+    padding-block: 10px;
+    padding-inline: 14px;
+    font-size: var(--text-body);
+    line-height: 1.45;
+    resize: none;
+  }
+
+  .cv-say .icon-btn {
+    flex: none;
+    inline-size: 44px;
+    block-size: 44px;
+  }
+
+  .cv-say .icon-btn:not(:disabled) {
+    background: var(--primary);
+    color: var(--on-primary);
+  }
+}

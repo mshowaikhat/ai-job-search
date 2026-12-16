@@ -3,6 +3,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { getTracked, trackedKey, type Ending, type InboxEntry, type ScoringQueue, type ScoringRun, type Status, type Tracked, type TrackerNote, type TrackerStatus } from "../lib/api.ts";
 import { formatDate, formatLongDate } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
+import { openCv } from "../lib/nav.ts";
 import { useNow } from "../lib/now.ts";
 import { langOf, ProgramMark } from "../inbox/List.tsx";
 import { Facts, Fit, Posting, Score } from "../inbox/Pane.tsx";
@@ -255,6 +256,11 @@ export function Pane({ item, from, queue, run, status, handlers }: PaneProps) {
         {item.stage === "ended" && (
           <Button onClick={() => handlers.onMove(item, reopenTo(item))} data-action="reopen">
             {t("tracker.do.reopen")}
+          </Button>
+        )}
+        {item.job && item.stage !== "ended" && (
+          <Button icon="file-text" onClick={() => openCv(item.job!.id)} data-action="tailor-cv">
+            {t("cv.tailor")}
           </Button>
         )}
         <span className="spacer" />

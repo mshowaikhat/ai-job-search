@@ -67,7 +67,7 @@ test("a change is merged into preferences.json, keeping what Settings does not s
 test("a change that is not a setting, or would not parse, is refused and nothing is written", async () => {
   const { ws, call } = setup();
   const before = readFileSync(ws.prefs, "utf8");
-  for (const bad of [{}, { nationality: "x" }, { browser: "kiosk" }, { scoring: { runtime: "gpt", model: "x" } }, { filters: { salaryMin: -5 } }, { filters: { maxYearsAsked: 2.5 } }, { filters: { maxYearsAsked: 61 } }, { filters: { employmentTypes: ["gig"] } }, { schedule: { cadence: "hourly", time: "18:00", notify: true } }]) {
+  for (const bad of [{}, { nationality: "x" }, { browser: "kiosk" }, { scoring: { runtime: "gpt", model: "x" } }, { cvChat: { model: "" } }, { cvChat: { model: "sonnet", runtime: "claude" } }, { filters: { salaryMin: -5 } }, { filters: { maxYearsAsked: 2.5 } }, { filters: { maxYearsAsked: 61 } }, { filters: { employmentTypes: ["gig"] } }, { schedule: { cadence: "hourly", time: "18:00", notify: true } }]) {
     expect((await call("/settings", "PUT", bad)).status).toBe(400);
   }
   expect(readFileSync(ws.prefs, "utf8")).toBe(before);
