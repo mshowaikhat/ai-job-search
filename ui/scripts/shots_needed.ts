@@ -31,7 +31,7 @@ export const SCREEN_ENTRY: Record<string, string> = {
 const APP_ROOT = "ui/src/main.tsx";
 const SHOTS_ROOT = "ui/scripts/shots.ts";
 // What every page loads besides the app's own code.
-const EVERY_PAGE = (path: string) => path === "ui/index.html" || path === "ui/vite.config.ts" || path.startsWith("ui/public/");
+export const EVERY_PAGE = (path: string) => path === "ui/index.html" || path === "ui/vite.config.ts" || path.startsWith("ui/public/");
 // Choose what to shoot; draw nothing.
 const PLANNER = new Set(["ui/scripts/shots_needed.ts", "ui/scripts/shots_record.ts"]);
 // The paths a tree is read for.

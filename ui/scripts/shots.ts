@@ -10,8 +10,8 @@
 //   bun scripts/shots.ts --list                           the state names
 //
 // Flags (each a comma list): --state, --viewport (by width), --theme, --mode, --lang. Also --jobs N (browsers at once,
-// default 3) and --no-build (use the page already built into .shots/dist). --plan takes --head <ref> to plan a commit
-// instead of the working tree.
+// default 3) and --no-build (use the page already built into .shots/dist, if it was built from the files as they are).
+// --plan takes --head <ref> to plan a commit instead of the working tree.
 //
 // --changed works the states out from the code (scripts/shots_needed.ts says how). It and --failed skip every shot that
 // passed before and that the code has not changed for since (ui/.shots/record.json, scripts/shots_record.ts). --state
@@ -21,14 +21,14 @@
 // Every state is a real server state (scripts/scenarios.ts serves one made-up user per kind, no network, no AI), never a
 // switch inside the UI. The page is built into ui/.shots/dist, so a rebuild of ui/dist cannot change a run. The browser
 // is the agent-browser CLI, headless; each browser has its own session, named ksa-shots-<checkout>, then -2 and so on.
-import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
 import { screenForPath, type ScreenId } from "../src/screens.ts";
 import { FIT_JS, OVERFLOW_JS } from "./overflow.ts";
 import { serveShot, SEVERAL_LOOKS, type ShotKind } from "./scenarios.ts";
 import { SHIFT_ACTED_JS, SHIFT_BAR, SHIFT_INIT_JS, SHIFT_READ_JS, type ShiftRead } from "./shift.ts";
-import { commitOf, gitTree, mergeBase, needed, repoRoot, workingTree, type Reached, type StateInfo, type Tree } from "./shots_needed.ts";
+import { commitOf, EVERY_PAGE, gitTree, mergeBase, needed, repoRoot, workingTree, type Reached, type StateInfo, type Tree } from "./shots_needed.ts";
 import { failedStates, readRecord, toShoot, writeRecord } from "./shots_record.ts";
 
 const UI = resolve(import.meta.dir, "..");
@@ -1003,7 +1003,21 @@ async function main() {
   };
   if (!shoot.size) return finish([], [], "nothing to shoot");
 
-  if (opts.build || !existsSync(join(DIST, "index.html"))) await build();
+  // --no-build keeps the page built before only when it was built from the page's files as they are: a shot of an older
+  // page must never be recorded as this tree's.
+  const built = join(DIST, "tree.txt");
+  const page = (t: Tree) => [...t.blobs].filter(([p]) => p.startsWith("ui/src/") || EVERY_PAGE(p)).map(([p, b]) => `${p} ${b}`).join("\n");
+  const stale = () => {
+    try {
+      return page(gitTree(root, readFileSync(built, "utf8").trim())) !== page(head);
+    } catch {
+      return true;
+    }
+  };
+  if (opts.build || !existsSync(join(DIST, "index.html")) || stale()) {
+    await build();
+    writeFileSync(built, head.id);
+  }
   mkdirSync(OUT, { recursive: true });
   await Bun.write(SHIFT_INIT, SHIFT_INIT_JS);
   const loud = console.log;
