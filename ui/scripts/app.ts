@@ -566,7 +566,7 @@ function guardTexts(postings: JobInput[], say: (line: string) => void): { postin
 // Where the jobs with these ids are listed now: in the Inbox, set aside with the reason, or not listed (merged into a
 // copy already stored, or waiting with a page the app is not sure of).
 function where(store: Store, ids: readonly string[], prefs: Preferences) {
-  const groups = inboxGroups(store, new Date(), prefs.locations.allowed);
+  const groups = inboxGroups(store, new Date(), { places: prefs.locations.allowed });
   const at = new Map<string, InboxEntry>([...groups.main, ...groups.lower, ...groups.setAside].map((e) => [e.id, e]));
   const mine = [...new Set(ids)];
   const setAside = mine.flatMap((id) => {

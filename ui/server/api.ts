@@ -14,7 +14,7 @@ import {
   markDoorDone, markRulesSeen, markUnseen, open, redoMerge, getCompanySource, renameCompanyData, savedCount, scoreAttempts, scoreCost, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
   textQueue, undoMerge, evaluateJobs, jobsTitled, mergeCopies, ownTitle, placesAsked,
   unreviewedSkips, updateRule, waitingForText, type Failure, type InboxDetail, type InboxEntry, type InboxGroups,
-  type AsideCount, type AsidePage, type InboxView, type InboxJob, type RuleChange, type SkipReason, type Store,
+  type AsideCount, type AsidePage, type InboxView, type InboxJob, type ListOrder, type RuleChange, type SkipReason, type Store,
 } from "./db/index.ts";
 import { nameFromLink, type Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
@@ -503,10 +503,12 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     if (!p.ok) throw new Refused("bad_files", p.errors.join("\n"), 409);
     return p.prefs;
   };
-  // The user's places, first choice first, for the Inbox order. A broken preferences file leaves the order by score alone.
-  const rankedPlaces = () => {
+  // What the Inbox orders by: the user's places, first choice first, and the companies they follow. A broken file leaves
+  // its part out of the order (by score alone, or every agency below the named employers).
+  const listOrder = (): ListOrder => {
     const p = loadPreferences(ws.prefs);
-    return p.ok ? p.prefs.locations.allowed : [];
+    const c = loadCompanies(ws.companies, "followed");
+    return { places: p.ok ? p.prefs.locations.allowed : [], followed: c.ok ? c.companies : [] };
   };
   const followed = () => {
     const c = loadCompanies(ws.companies, "followed");
@@ -1185,10 +1187,10 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   });
 
   // The main and lower groups as one list, for the screens that read one list.
-  app.get("/inbox", (c) => c.json<InboxJob[]>(inboxJobs(judged(), rankedPlaces())));
+  app.get("/inbox", (c) => c.json<InboxJob[]>(inboxJobs(judged(), listOrder())));
 
   // The Inbox read model: main and lower matches in full, set aside counted.
-  app.get("/inbox/groups", (c) => c.json<InboxView>(inboxView(judged(), new Date(), rankedPlaces())));
+  app.get("/inbox/groups", (c) => c.json<InboxView>(inboxView(judged(), new Date(), listOrder())));
 
   // ?offset=&limit=&q=&only=graduate|tamheer|programs. A page of set aside, each job with its reason, narrowed by the
   // Inbox's search and its programmes filter.
@@ -1204,7 +1206,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const only = PROGRAM_ONLY.find((o) => o === asked) ?? null;
     if (asked !== null && only === null) throw new Refused("bad_request", `only must be one of ${PROGRAM_ONLY.join(", ")}`, 400);
     const ask = { query: c.req.query("q") ?? "", only, offset: count("offset", 0, Number.MAX_SAFE_INTEGER), limit: count("limit", ASIDE_PAGE, MAX_ASIDE_PAGE) };
-    return c.json<AsidePage>(asidePage(judged(), ask, new Date(), rankedPlaces()));
+    return c.json<AsidePage>(asidePage(judged(), ask, new Date(), listOrder()));
   });
 
   // Undoes a silent merge (a copy merged as identical, or a city grouped into one job): the job is listed on its own

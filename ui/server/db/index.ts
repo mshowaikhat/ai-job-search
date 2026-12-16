@@ -12,6 +12,7 @@ import { applyFilters, type FilterName, type Label } from "../filters.ts";
 import { makeKey } from "./job_key.ts";
 import type { EmploymentType, Period, Preferences } from "../prefs.ts";
 import { isAgency } from "../agency.ts";
+import { companyMatcher, type Company } from "../companies.ts";
 import { closingDate } from "../closing.ts";
 import { matches } from "../search.ts";
 import {
@@ -1182,6 +1183,8 @@ function mergedInto({ db }: Store): Map<string, Merged[]> {
 }
 
 const TIER_RANK: Record<Tier, number> = { on_target: 0, maybe: 1, off_target: 2 };
+// `agency` here is an agency the person does not follow: one they follow is a choice, so its jobs are ordered like a
+// named employer's (the entry still marks them as an agency's).
 type Ordered = Pick<InboxEntry, "id" | "tier" | "fresh" | "postedAt" | "firstSeen"> & { score: { score: number } | null } & Partial<Pick<InboxEntry, "agency">>;
 const dated = (e: Ordered) => e.postedAt ?? e.firstSeen;
 
@@ -1200,8 +1203,8 @@ export function placeRank(job: Pick<InboxEntry, "location" | "places">, ranked: 
   return best;
 }
 
-// Within a group: postings of a named employer above an agency's, whatever their fit (an agency's posting does not say
-// who the user would work for); then scored jobs first, a better fit band above a worse one whatever their tier or age;
+// Within a group: postings of a named employer, or of an agency the user follows, above another agency's, whatever their
+// fit (such a posting does not say who the user would work for); then scored jobs first, a better fit band above a worse one whatever their tier or age;
 // then the jobs not yet scored, on target before maybe, the latest check's first, then the most recently posted. With
 // `rankOf` (the user's ranked places) a job in an earlier place goes above one in a later place when both are in the same
 // fit band, which is how /setup's "place order" works. Without it, or with one place, the order within a band is by score.
@@ -1234,8 +1237,13 @@ function entryOf(job: Sorted, merged: ReadonlyMap<string, readonly Merged[]>): I
 // The new jobs the Inbox lists: none held back with its careers page, none whose posting was taken down.
 const listedWhere = () => `s.status = 'new' AND NOT ${HELD} AND NOT ${GONE}`;
 
+// What the Inbox orders by besides the jobs themselves: the user's places, first choice first (`locations.allowed`), and
+// the companies they follow.
+export type ListOrder = { places?: readonly string[]; followed?: readonly Pick<Company, "name" | "aliases">[] };
+
 // `jobs` grouped and in list order.
-function inOrder(jobs: readonly Sorted[], merged: ReadonlyMap<string, readonly Merged[]>, ranked: readonly string[]): Sorted[] {
+function inOrder(jobs: readonly Sorted[], merged: ReadonlyMap<string, readonly Merged[]>, { places: ranked = [], followed = [] }: ListOrder): Sorted[] {
+  const isFollowed = companyMatcher(followed);
   // Most jobs share a handful of places, so each set of places is ranked once.
   const placeRanks = new Map<string, number>();
   const keyed = jobs.map((job) => {
@@ -1249,7 +1257,7 @@ function inOrder(jobs: readonly Sorted[], merged: ReadonlyMap<string, readonly M
     }
     const order: Ordered = {
       id: row.id, tier: row.tier, fresh: row.fresh === 1, score: row.score === null ? null : { score: row.score }, postedAt: row.postedAt, firstSeen: row.firstSeen,
-      agency: agencyOf(row.company ?? ""),
+      agency: agencyOf(row.company ?? "") && !isFollowed(row.company),
     };
     return { job, order, rank };
   });
@@ -1259,9 +1267,9 @@ function inOrder(jobs: readonly Sorted[], merged: ReadonlyMap<string, readonly M
 }
 
 // Every new job not merged into another, grouped and in list order, without its posting text.
-export function inboxEntries(store: Store, ranked: readonly string[] = []): InboxEntry[] {
+export function inboxEntries(store: Store, order: ListOrder = {}): InboxEntry[] {
   const merged = mergedInto(store);
-  return inOrder(sorted(store, listedWhere()), merged, ranked).map((job) => entryOf(job, merged));
+  return inOrder(sorted(store, listedWhere()), merged, order).map((job) => entryOf(job, merged));
 }
 
 // The jobs `where` picks, without their posting text, each with when its status was last set.
@@ -1283,9 +1291,9 @@ export const TIDY_DAYS = 60;
 // the user removed, the latest first, then the ones the app set aside. It is tidied as it is read: a job whose posting
 // has closed, or that was removed (for one the app set aside, found) more than TIDY_DAYS ago, leaves the view. Its row
 // stays in the DB, so a later check knows the posting and never lists it as new again.
-function inboxRead(store: Store, today: Date, ranked: readonly string[]): Record<keyof InboxGroups, Sorted[]> & { entry: (job: Sorted) => InboxEntry } {
+function inboxRead(store: Store, today: Date, order: ListOrder): Record<keyof InboxGroups, Sorted[]> & { entry: (job: Sorted) => InboxEntry } {
   const merged = mergedInto(store);
-  const listedJobs = inOrder(sorted(store, listedWhere()), merged, ranked);
+  const listedJobs = inOrder(sorted(store, listedWhere()), merged, order);
   const cutoff = new Date(today.getTime() - TIDY_DAYS * 86_400_000).toISOString();
   const day = localToday(today);
   const inView = (job: Sorted, since: string) => job.text !== "gone" && !closedBy(job.closesOn, day) && since >= cutoff;
@@ -1303,8 +1311,8 @@ function inboxRead(store: Store, today: Date, ranked: readonly string[]): Record
 }
 
 // The Inbox read model in full: every group with every entry.
-export function inboxGroups(store: Store, today = new Date(), ranked: readonly string[] = []): InboxGroups {
-  const read = inboxRead(store, today, ranked);
+export function inboxGroups(store: Store, today = new Date(), order: ListOrder = {}): InboxGroups {
+  const read = inboxRead(store, today, order);
   return { main: read.main.map(read.entry), lower: read.lower.map(read.entry), setAside: read.setAside.map(read.entry) };
 }
 
@@ -1315,8 +1323,8 @@ export type AsideCount = { count: number; programs: Record<ProgramKind, number> 
 // page (asidePage) once it is opened or searched, so a store with thousands of jobs set aside answers as fast as one with
 // none.
 export type InboxView = Omit<InboxGroups, "setAside"> & { setAside: AsideCount };
-export function inboxView(store: Store, today = new Date(), ranked: readonly string[] = []): InboxView {
-  const read = inboxRead(store, today, ranked);
+export function inboxView(store: Store, today = new Date(), order: ListOrder = {}): InboxView {
+  const read = inboxRead(store, today, order);
   const programs: Record<ProgramKind, number> = { graduate: 0, tamheer: 0 };
   for (const job of read.setAside) {
     const kind = programOfRow(job.row);
@@ -1333,8 +1341,8 @@ export type AsideAsk = { query?: string; only?: ProgramOnly | null; offset?: num
 export type AsidePage = { total: number; jobs: InboxEntry[] };
 export const ASIDE_PAGE = 50;
 export const MAX_ASIDE_PAGE = 200;
-export function asidePage(store: Store, { query = "", only = null, offset = 0, limit = ASIDE_PAGE }: AsideAsk = {}, today = new Date(), ranked: readonly string[] = []): AsidePage {
-  const read = inboxRead(store, today, ranked);
+export function asidePage(store: Store, { query = "", only = null, offset = 0, limit = ASIDE_PAGE }: AsideAsk = {}, today = new Date(), order: ListOrder = {}): AsidePage {
+  const read = inboxRead(store, today, order);
   const isOnly = (kind: ProgramKind | null) => only === null || (only === "programs" ? kind !== null : kind === only);
   const hits = read.setAside.filter((job) => matches(job.row, query) && isOnly(programOfRow(job.row)));
   return { total: hits.length, jobs: hits.slice(offset, offset + limit).map(read.entry) };
@@ -1345,7 +1353,7 @@ export function asidePage(store: Store, { query = "", only = null, offset = 0, l
 // check's jobs landed. `since` counts only the jobs first seen since then.
 export type InboxTally = { main: number; lower: number; setAside: number; fresh: number; companies: (string | null)[] };
 export function inboxTally(store: Store, { today = new Date(), since = "" }: { today?: Date; since?: string } = {}): InboxTally {
-  const read = inboxRead(store, today, []);
+  const read = inboxRead(store, today, {});
   const mine = (jobs: readonly Sorted[]) => jobs.filter((job) => job.row.firstSeen >= since);
   const listedJobs = mine([...read.main, ...read.lower]);
   return {
@@ -1359,8 +1367,8 @@ export function inboxTally(store: Store, { today = new Date(), since = "" }: { t
 
 // The Inbox as one list, as the screens before the groups read it: the main group, then the lower matches. Set-aside
 // jobs are left out, as hidden jobs always were.
-export function inboxJobs(store: Store, ranked: readonly string[] = []): InboxEntry[] {
-  const read = inboxRead(store, new Date(), ranked);
+export function inboxJobs(store: Store, order: ListOrder = {}): InboxEntry[] {
+  const read = inboxRead(store, new Date(), order);
   return [...read.main, ...read.lower].map(read.entry);
 }
 

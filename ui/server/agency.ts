@@ -1,6 +1,7 @@
 // Employers that are not the employer: a recruiting agency posting for a client, or a name that hides who is hiring.
 // For a user who follows named banks and telecoms, such a posting answers "who would I work for?" with nothing, so the
-// Inbox marks it and lists it below the named employers. Decided from the company's name alone, in code.
+// Inbox marks it and lists it below the named employers, unless the user follows that agency (db inboxOrder). Decided
+// from the company's name alone, in code.
 import { containsPhrase, nameKey } from "./text.ts";
 
 // Names that hide the employer.
