@@ -613,6 +613,13 @@ const STATES: Record<string, Def> = {
     before: (base, lang) => post(base, "/api/refresh", { lang }),
     ready: `${ROWS}&&document.querySelector("[data-action=find]:not([data-busy])")&&document.querySelector("p.status .status-text")`,
   },
+  // The same check, whose scoring stopped at its per-check limit: the list says how many more wait to be scored.
+  "inbox-found-limit": {
+    kind: "foundLimit",
+    fresh: true,
+    before: (base, lang) => post(base, "/api/refresh", { lang }),
+    ready: `${ROWS}&&document.querySelector("[data-action=find]:not([data-busy])")&&!document.querySelector("[data-action=stop-scoring]")&&document.querySelector("[data-action=score-more]:not([data-busy])")`,
+  },
   // The same check within the hour of the last: LinkedIn was left out, and "Read LinkedIn again" sits beside the button.
   "inbox-read-again": {
     kind: "readAgain",

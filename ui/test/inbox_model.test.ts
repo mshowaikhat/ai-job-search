@@ -1,11 +1,11 @@
 // The Inbox's rules as a person meets them: what is listed under Today, what a search finds, what a row says about
 // its score, why a job was set aside, and which job opens next.
 import { describe, expect, test } from "bun:test";
-import type { InboxEntry, InboxGroups, InboxView, ScoringQueue, ScoringRun } from "../src/lib/api.ts";
+import type { Activity, InboxEntry, InboxGroups, InboxView, ScoringQueue, ScoringRun } from "../src/lib/api.ts";
 import { inboxOrder, placeRank } from "../server/db/index.ts";
 import {
   asideLabel, asideReason, closing, foundOn, holdOf, holdOrder, matches, nextAfter, pagesRemoved, pagesSeen, pagesWithout, programsOnly, scoreState, search, sections, viewRemoved,
-  viewSeen, viewWithout, type AsidePages,
+  toScoreKey, viewSeen, viewWithout, type AsidePages,
 } from "../src/inbox/model.ts";
 
 const job = (over: Partial<InboxEntry> = {}): InboxEntry => ({
@@ -279,4 +279,22 @@ test("a row names a closing date two weeks off or nearer, says when it has passe
   expect(closing(job({ closesOn: "2026-12-01" }), now)).toEqual({ kind: "closed" });
   expect(closing(job({ closesOn: "2026-12-30" }), now)).toBeNull();
   expect(closing(job(), now)).toBeNull();
+});
+
+// The line over the list says what is still to score. After a Find whose scoring stopped at its per-check limit with jobs
+// left, it says more are waiting to be scored, so the person knows the rest were not forgotten.
+test("the jobs a Find's per-check limit left queued are said as waiting to be scored", () => {
+  const done = (over: Partial<Extract<Activity, { phase: "done" }>> = {}): Activity => ({
+    phase: "done", at: "2026-12-09T08:00:00.000Z", ok: true, error: null, found: 50, read: 40, scored: 24, problem: null, stopped: false,
+    remaining: 27, waitingText: 0, landed: { main: 30, lower: 10, setAside: 10, notListed: 0 }, ...over,
+  });
+  expect(toScoreKey(done())).toBe("inbox.moreWaiting");
+  // Scoring off, or nothing scored: the jobs were never started on.
+  expect(toScoreKey(done({ scored: 0 }))).toBe("inbox.notScored");
+  // Stopped by the person, or on a problem: the line says that instead.
+  expect(toScoreKey(done({ stopped: true }))).toBe("inbox.notScored");
+  expect(toScoreKey(done({ ok: false, problem: "limit" }))).toBe("inbox.notScored");
+  expect(toScoreKey(done({ remaining: 0 }))).toBe("inbox.notScored");
+  expect(toScoreKey({ phase: "idle" })).toBe("inbox.notScored");
+  expect(toScoreKey(undefined)).toBe("inbox.notScored");
 });
