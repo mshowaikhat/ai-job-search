@@ -59,6 +59,20 @@ export async function readWindow(channel: string, since: Date, read: Read): Prom
   return { title, messages: [...inWindow, ...parents], pages }
 }
 
+// One row of search output, field by field: what /scrape and the app read from this tool.
+const emitted = (r: Result): Result => ({
+  id: r.id,
+  title: r.title,
+  role: r.role,
+  company: r.company,
+  location: r.location,
+  date: r.date,
+  url: r.url,
+  post: r.post,
+  missing: r.missing,
+  picture: r.picture,
+})
+
 export async function searchChannels(opts: SearchOpts, read: Read = readPage, follow: (url: string) => Promise<string> = unshorten, now = new Date()) {
   const since = new Date(now.getTime() - opts.jobage * 86_400_000)
   const runs: ChannelRun[] = []
@@ -80,7 +94,7 @@ export async function searchChannels(opts: SearchOpts, read: Read = readPage, fo
     results = results.filter((r) => words.every((w) => `${r.title} ${r.company ?? ""}`.toLowerCase().includes(w)))
   }
   if (opts.limit !== undefined) results = results.slice(0, opts.limit)
-  return stripInvisible({ meta: { count: results.length, page: 1, channels: runs }, results })
+  return stripInvisible({ meta: { count: results.length, page: 1, channels: runs }, results: results.map(emitted) })
 }
 
 function table(results: Result[]): string {

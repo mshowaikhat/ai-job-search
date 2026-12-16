@@ -53,6 +53,15 @@ Tag `saudi-v1.5.0`.
   Workday, Teamtailor, Pinpoint, SuccessFactors and Eightfold are found even when their link says only "Sign Up".
   Each check looks again at up to 3 companies whose ways were last looked at a week ago or more, so a new way shows
   and one taken down goes. The section starts open on every visit.
+- **Screens no longer move while they load.** The app now paints a screen once its first answers and its fonts are
+  in, waiting at most 3 seconds, so the top bar, the lists and the Settings and Preferences rows do not jump after
+  they appear. A Telegram job's picture keeps its room before it loads.
+- **Elevatus career portals are read.** A company whose jobs are on an Elevatus portal, where the job cards have no
+  links, is now read through the portal's own job list, with each job's full text.
+- **Telegram jobs read better.** A post line such as "Role | Team" under the kind of offer is read as the role. A job
+  titled only by its kind, such as "Internship Program", takes the posting page's own job title once when that page
+  states one. Most such pages do not, so many of these titles stay as the post gave them. A human resources trainee
+  post is seen as a programme. With LinkedIn off, a job whose posting is on LinkedIn says so, with a link to Settings.
 - **88 known companies, up from 55.** The companies the app suggests and setup offers grow by 33. Each new one's
   careers page was read by the app when it was added and had at least one job in Saudi Arabia. Insurance is a new
   sector.
