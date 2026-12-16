@@ -2,10 +2,11 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App } from "./App.tsx";
-import { connectLive, getInbox, getStatus, INBOX_KEY, STATUS_KEY, type Status } from "./lib/api.ts";
+import { COMPANIES_KEY, connectLive, getCompanies, getInbox, getStatus, INBOX_KEY, STATUS_KEY, type Status } from "./lib/api.ts";
 import { keepFocus } from "./lib/focus.ts";
 import { applyLang, initialLang, LangProvider } from "./lib/i18n.tsx";
 import { startTheme } from "./lib/theme.ts";
+import { screenForPath } from "./screens.ts";
 import "./styles/app.css";
 
 // How long the first paint waits for the app's first answer and its fonts. The server is on this machine and answers in
@@ -33,6 +34,9 @@ const first = Promise.all([
     const status = queries.getQueryData<Status>(STATUS_KEY);
     if (status && status.setup !== "needed") return queries.prefetchQuery({ queryKey: INBOX_KEY, queryFn: getInbox });
   }),
+  // Below a 1000 px window Companies stacks its two panels, so the list's skeleton would give way to a taller list and
+  // push the suggestions down.
+  ...(screenForPath(location.pathname).id === "companies" ? [queries.prefetchQuery({ queryKey: COMPANIES_KEY, queryFn: getCompanies })] : []),
   ...faces.map((face) => document.fonts.load(face, face.includes("Arabic") ? "ب" : "a").catch(() => [])),
 ]);
 
