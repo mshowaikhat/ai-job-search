@@ -273,6 +273,17 @@ test("a page nothing ties to the company is followed held, until the person uses
   expect(getCareersPage(store, (resultOf(link.task, "follow").result as { name: string }).name)).toMatchObject({ origin: "owner" });
 });
 
+test("a check judges a stored careers page with no verdict once, and the row holds it with what it doubts", async () => {
+  const { ws, cleanup } = fixtureWorkspace({ followed: [FIXTURE_COMPANY] });
+  const api = createApi(ws, { ...fakeDeps(), careers: finder });
+  cleanups.push(cleanup, () => api.close());
+  const app = createApp({ api: api.routes });
+  const page = async () => ((await (await app.request("/api/companies")).json()) as Followed[])[0]!.page;
+  expect(await page()).toBeNull();
+  await events(app, (e) => e.type === "activity" && e.activity.phase === "done", () => app.request("/api/refresh", { method: "POST" }));
+  expect(await page()).toMatchObject({ state: "held", host: "jobs.example.com", waiting: 0 });
+});
+
 test("finding a careers page again keeps the link the company has unless the finder confirms another", async () => {
   const { ws } = setup({ followed: [] });
   const other = "https://jobs.elsewhere-sample.com/openings";

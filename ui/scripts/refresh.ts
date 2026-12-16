@@ -35,6 +35,11 @@ import { ladderFor, planRefresh, RunError, scoreAfterRefresh, type Planned } fro
 import { LANGS, type Lang } from "../server/scoring/score.ts";
 import { markerPath, readMarker } from "../server/setup_marker.ts";
 import { DEFAULT_TIMEOUT_S } from "../server/sources.ts";
+import { loadCompanies } from "../server/companies.ts";
+import { describePass, judgeStoredPages, liveCareers } from "../server/discover/careers_follow.ts";
+import { liveWeb } from "../server/discover/careers_web.ts";
+import { sourceName } from "../server/discover/company.ts";
+import { systemRunner } from "../server/fetch/ladder.ts";
 import { workspace } from "../server/workspace.ts";
 
 function summary(r: RunReport): string[] {
@@ -124,6 +129,13 @@ async function main(): Promise<void> {
   const shared = await shareFound(ws.repo, scrapeEntries(store));
   if ("added" in shared) log(`seen_jobs.json: ${shared.added} added`);
   else if (!shared.error.startsWith("no ")) log(`seen_jobs.json: not written: ${shared.error}`);
+  // Careers pages with no verdict are judged a few at a time (careers_follow.ts judgeStoredPages).
+  const companies = loadCompanies(ws.companies, "followed");
+  if (companies.ok && (!values.source || values.source.startsWith("company:"))) {
+    const mine = companies.companies.filter((c) => !values.source || sourceName(c.name) === values.source);
+    const pass = await judgeStoredPages(store, mine, liveCareers(() => liveWeb(systemRunner))).catch((err: unknown) => (err instanceof Error ? err.message : String(err)));
+    log(`careers pages: ${typeof pass === "string" ? `not judged: ${pass}` : describePass(pass)}`);
+  }
   // The titles no rule decided go to the AI first, so a title it keeps joins the posting texts.
   for (const line of describeJudging(await judgeTitles(store, prefs, liveTitleJudge()))) log(line);
   // Everything found is stored by now; fetching the posting texts only adds to it.

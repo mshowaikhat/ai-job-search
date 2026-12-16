@@ -11,7 +11,7 @@ import {
 import { aiLoop, findCareersPage, judgePage, readStep, session, stateOf, STEPS, type Ask, type Found } from "../server/discover/careers.ts";
 import { check, PER_HOST, PROGRAMME, type Hub, type SearchOut, type Web } from "../server/discover/careers_check.ts";
 import { digestHtml, type ReaderAnswer } from "../server/discover/careers_digest.ts";
-import { pageOf, pickPage, type CareersDeps } from "../server/discover/careers_follow.ts";
+import { judgeStoredPages, pageOf, pickPage, type CareersDeps } from "../server/discover/careers_follow.ts";
 import { parseSearch } from "../server/discover/careers_web.ts";
 
 const COUNTRY = "Saudi Arabia";
@@ -393,6 +393,37 @@ describe("a held page in the store", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("one pass over stored pages with no verdict (item 1)", () => {
+  const OTHER = "https://jobs.anatolia-ledger.com/";
+  const pages = { ...withBoard({ count: 4 }), [OTHER]: { html: page("Jobs at Anatolia Ledger"), reader: { vendor: "greenhouse", board: "anatolia", count: 3 } } };
+  const company = (name: string, careersUrl: string) => ({ name, aliases: [], careersUrl, robotsOverride: null });
+  const deps = (web: Web): CareersDeps => ({ web: () => web, runner: () => async () => { throw new Error("no model in tests"); }, installed: () => true });
+
+  test("a check judges at most its cap, stores each verdict as the app's, and never judges a page twice until its link changes", async () => {
+    const s = open(":memory:");
+    const { web, searched } = fakeWeb(pages, FOUND);
+    const list = [company(NAME, OTHER), company("Falcon Ledger Pay", BOARD), { ...company("On LinkedIn", BOARD), careersUrl: null }];
+    setCareersPage(s, "Falcon Ledger Pay", { url: BOARD, state: "confirmed", origin: "ai", by: "script", tie: "same site", confirm: "x", why: [], doubt: null });
+    const first = await judgeStoredPages(s, list, deps(web), 1);
+    expect(first.judged).toEqual([{ name: NAME, state: "held" }]);
+    expect(first.left).toBe(0);
+    expect(getCareersPage(s, NAME)).toMatchObject({ url: OTHER, state: "held", origin: "ai", by: "no_ai", doubt: { kind: "untied", site: "falconledger.sa" } });
+    const before = searched.length;
+    expect((await judgeStoredPages(s, list, deps(web), 1)).judged).toEqual([]);
+    expect(searched.length).toBe(before);
+    const relinked = [company(NAME, BOARD)];
+    expect((await judgeStoredPages(s, relinked, deps(web), 1)).judged).toEqual([{ name: NAME, state: "confirmed" }]);
+  });
+
+  test("a page whose web search was turned away keeps no verdict, and is judged at a later check", async () => {
+    const s = open(":memory:");
+    const { web } = fakeWeb(pages, { [NAME]: { kind: "refused", why: "captcha" } });
+    const pass = await judgeStoredPages(s, [company(NAME, OTHER)], deps(web));
+    expect(pass).toMatchObject({ judged: [], left: 1 });
+    expect(getCareersPage(s, NAME)).toBeNull();
   });
 });
 

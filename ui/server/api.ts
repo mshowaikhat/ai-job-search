@@ -17,7 +17,9 @@ import {
 import { nameFromLink, type Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
 import { describeCompanies, type Fit } from "./discover/describe.ts";
-import { COUNTRY, judgeLink, liveCareers, liveDescribe, pageOf, pickPage, recordedAsk, recordedCall, type CareersDeps, type DescribeDeps } from "./discover/careers_follow.ts";
+import {
+  COUNTRY, describePass, judgeLink, judgeStoredPages, liveCareers, liveDescribe, pageOf, pickPage, recordedAsk, recordedCall, type CareersDeps, type DescribeDeps,
+} from "./discover/careers_follow.ts";
 import type { Found } from "./discover/careers.ts";
 import { liveSources, liveWeb } from "./discover/careers_web.ts";
 import { captchaOf, fromPosting, interestPage, needsVisibleOf, nextStep, viaDoors, type DiscoverStart, type Discovery } from "./discover/discover.ts";
@@ -659,7 +661,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     });
     setStage("checking");
     const started = refresh!;
-    void runAll(plan, lang, days);
+    void runAll(plan, lang, days, only);
     return started;
   }
 
@@ -706,7 +708,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     joined.push(readPart(plan, at));
   }
 
-  async function runAll(plan: Planned, lang: Lang, days?: DaysOverride) {
+  async function runAll(plan: Planned, lang: Lang, days?: DaysOverride, only?: string) {
     const runPrefs = plan.prefs;
     const checked = step("check");
     joined = [];
@@ -725,6 +727,15 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     if (ok) stage = "reading";
     update({ ...refresh!, finished: { at: new Date().toISOString(), ok, error: error ?? (ok ? null : "every source failed") } });
     if (!ok) return finishCycle({ ok: false, error: error ?? "every source failed", scored: 0, problem: null });
+    // Careers pages with no verdict are judged a few at a time (careers_follow.ts judgeStoredPages); a company's own look
+    // judges its page alone.
+    if (deps.careers && (!only || only.startsWith("company:"))) {
+      const judging = step("careers pages");
+      const { careers } = deps;
+      const pass = await (async () => judgeStoredPages(db(), followed().filter((c) => !only || sourceName(c.name) === only), careers))()
+        .catch((err: unknown) => console.error(`careers pages: ${err instanceof Error ? err.message : String(err)}`));
+      judging(pass ? describePass(pass) : undefined);
+    }
     // The titles no rule decided go to the AI first, so a title it keeps joins the posting texts.
     const judged = step("titles");
     const titles = await judgeTitles(db(), runPrefs, deps.judgeTitles).catch((err) => console.error(`titles: ${err instanceof Error ? err.message : String(err)}`));
