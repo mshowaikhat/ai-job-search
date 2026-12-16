@@ -1,26 +1,41 @@
 // Screenshots of every screen and state of the app, from made-up data, into ui/.shots/<state>/<viewport>-<theme>-<mode>-<lang>.png,
 // so a person (or the next worker) can look at the whole app in one folder.
 //
-//   bun scripts/shots.ts                                  every state in every viewport, theme, mode and language
+//   bun scripts/shots.ts --changed <base> --lang en,ar   the states this branch's change reaches since <base>, minus
+//                                                         those already passed (the way to shoot a change)
+//   bun scripts/shots.ts --failed                         again, the shots that failed last time
+//   bun scripts/shots.ts --changed <base> --plan          only say which states the change needs, and why
 //   bun scripts/shots.ts --state inbox,inbox-menu --viewport 1707 --theme neutral --mode light --lang en
+//   bun scripts/shots.ts                                  every state in every viewport, theme, mode and language
 //   bun scripts/shots.ts --list                           the state names
 //
 // Flags (each a comma list): --state, --viewport (by width), --theme, --mode, --lang. Also --jobs N (browsers at once,
-// default 3) and --no-build (use the page already built into .shots/dist).
+// default 3) and --no-build (use the page already built into .shots/dist). --plan takes --head <ref> to plan a commit
+// instead of the working tree.
+//
+// --changed works the states out from the code (scripts/shots_needed.ts says how). It and --failed skip every shot that
+// passed before and that the code has not changed for since (ui/.shots/record.json, scripts/shots_record.ts). --state
+// and a run of everything shoot what they name. Each run ends with a summary, also
+// in ui/.shots/summary.txt: copy it into the branch's shots.txt.
 //
 // Every state is a real server state (scripts/scenarios.ts serves one made-up user per kind, no network, no AI), never a
 // switch inside the UI. The page is built into ui/.shots/dist, so a rebuild of ui/dist cannot change a run. The browser
 // is the agent-browser CLI, headless; each browser has its own session, named ksa-shots-<checkout>, then -2 and so on.
-import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { LANGS, type Lang } from "../server/scoring/score.ts";
+import { screenForPath, type ScreenId } from "../src/screens.ts";
 import { FIT_JS, OVERFLOW_JS } from "./overflow.ts";
 import { serveShot, SEVERAL_LOOKS, type ShotKind } from "./scenarios.ts";
 import { SHIFT_ACTED_JS, SHIFT_BAR, SHIFT_INIT_JS, SHIFT_READ_JS, type ShiftRead } from "./shift.ts";
+import { commitOf, gitTree, mergeBase, needed, repoRoot, workingTree, type Reached, type StateInfo, type Tree } from "./shots_needed.ts";
+import { failedStates, readRecord, toShoot, writeRecord } from "./shots_record.ts";
 
 const UI = resolve(import.meta.dir, "..");
 const OUT = join(UI, ".shots");
 const DIST = join(OUT, "dist");
+// Each shot's last result (scripts/shots_record.ts).
+const RECORD = join(OUT, "record.json");
 // The layout-shift observer (scripts/shift.ts), written here so the browser can load it as an init script.
 const SHIFT_INIT = join(OUT, "shift-observer.js").replaceAll("\\", "/");
 // Sessions are named after this checkout, so runs in two worktrees at once never drive each other's browsers (seen:
@@ -35,9 +50,9 @@ const MODES = ["light", "dark"] as const;
 
 type Item = string[];
 
-// The servers log their runs ("scoring ... stopped") with console.log; this script's own lines go through `say`.
+// The servers log their runs ("scoring ... stopped") with console.log, silenced while shooting; this script's own lines
+// go through `say`.
 const say = console.log.bind(console);
-console.log = () => {};
 
 // What a page must show before a shot is taken: its fonts loaded, its scenery painted, and no animation that ends still
 // running (a spinner or shimmer that repeats for ever does not count).
@@ -70,6 +85,8 @@ const GOOD_JOB = "Business Intelligence Developer";
 type Def = {
   kind: ShotKind;
   path?: string;
+  // The screens its steps go on to, past the one its path opens. A shot that ends on a screen not named fails.
+  opens?: ScreenId[];
   // A shot that changes the server (a click that writes, a job opened and so read) gets a fresh server each time.
   fresh?: boolean;
   // Shot in a browser of its own that asks for reduced motion.
@@ -168,26 +185,26 @@ const REMOVED_JOB = "Head of Analytics";
 const PREFERENCES_STATES: Record<string, Def> = {
   preferences: { kind: "prefs", path: "/preferences", ready: PREFS },
   "preferences-places": { kind: "prefs", path: "/preferences", ready: `${PREFS}&&document.querySelector('[data-row=places]')`, steps: () => [run(`document.querySelector('[data-row=places]').scrollIntoView({block:'center'})`), pause(250)] },
-  "preferences-fewer": { kind: "prefs", ready: ROWS, steps: () => fewerLikeThis(LISTED_JOB) },
+  "preferences-fewer": { opens: ["preferences"], kind: "prefs", ready: ROWS, steps: () => fewerLikeThis(LISTED_JOB) },
   "preferences-fewer-done": {
-    kind: "prefs", fresh: true, ready: ROWS,
+    opens: ["preferences"], kind: "prefs", fresh: true, ready: ROWS,
     steps: () => [...fewerLikeThis(LISTED_JOB), click('.for .item:first-child [data-action="apply"]'), waitFor("document.querySelector('.for [data-action=undo]')&&document.querySelector('.toast')")],
   },
   "preferences-fewer-removed": {
-    kind: "prefs", ready: ROWS,
+    opens: ["preferences"], kind: "prefs", ready: ROWS,
     // Its company is followed and its city is where most of the list is, so nothing is offered and the page says so.
     steps: () => [click('button.group-head[data-group="setAside"]'), pause(350), waitFor(scrolled("setAside")), ...fewerLikeThis(REMOVED_JOB, ".for .for-note[data-quiet]")],
   },
-  "preferences-why": { kind: "prefs", fresh: true, ready: ROWS, steps: () => whySetAside(REMOTE_JOB, ".for .item") },
+  "preferences-why": { opens: ["preferences"], kind: "prefs", fresh: true, ready: ROWS, steps: () => whySetAside(REMOTE_JOB, ".for .item") },
   "preferences-why-done": {
-    kind: "prefs", fresh: true, ready: ROWS,
+    opens: ["preferences"], kind: "prefs", fresh: true, ready: ROWS,
     steps: () => [...whySetAside(REMOTE_JOB, ".for .item"), click('.for [data-action="apply"]'), waitFor("document.querySelector('.for [data-action=undo]')&&document.querySelector('.toast')")],
   },
-  "preferences-why-fixed": { kind: "prefs", fresh: true, ready: ROWS, steps: () => whySetAside(POOR_JOB, ".for .for-note[data-quiet]") },
+  "preferences-why-fixed": { opens: ["preferences"], kind: "prefs", fresh: true, ready: ROWS, steps: () => whySetAside(POOR_JOB, ".for .for-note[data-quiet]") },
   // A title the AI read as another kind of role: the one way back is to keep that title from now on.
-  "preferences-why-ai": { kind: "asideReasons", fresh: true, ready: ROWS, steps: () => whySetAside("Data Entry Analyst", ".for .item") },
+  "preferences-why-ai": { opens: ["preferences"], kind: "asideReasons", fresh: true, ready: ROWS, steps: () => whySetAside("Data Entry Analyst", ".for .item") },
   // A scored posting that asks for more years than the person allows: the way back is the limit that keeps it.
-  "preferences-why-years": { kind: "asideReasons", fresh: true, ready: ROWS, steps: () => whySetAside("Lead Data Analyst", ".for .item") },
+  "preferences-why-years": { opens: ["preferences"], kind: "asideReasons", fresh: true, ready: ROWS, steps: () => whySetAside("Lead Data Analyst", ".for .item") },
   "preferences-gone": { kind: "prefs", path: "/preferences?job=gone", ready: "document.querySelector('[data-for=gone]')" },
   "preferences-changed": {
     kind: "prefs", fresh: true, path: "/preferences", ready: PREFS,
@@ -588,7 +605,7 @@ const STATES: Record<string, Def> = {
   // "How" in that notice: Settings at its Updates row, lit with a fading tint and its button focused. With reduced motion the
   // tint holds still, so the shot can catch it.
   "update-how": {
-    kind: "updateNotice", fresh: true, motion: true, ready: `${ROWS}&&${has(".toast .toast-action")}`,
+    opens: ["settings"], kind: "updateNotice", fresh: true, motion: true, ready: `${ROWS}&&${has(".toast .toast-action")}`,
     steps: () => [click(".toast .toast-action"), waitFor("document.querySelector('[data-row=update][data-flash]')")],
   },
   "inbox-loading": { kind: "loading", hangs: true, ready: "document.querySelector('.list-skeleton')" },
@@ -695,6 +712,10 @@ const STATES: Record<string, Def> = {
 };
 const STATE_NAMES = Object.keys(STATES);
 
+// The screens a state shows: the one its path opens, then any its steps go on to.
+const screensOf = (def: Def): string[] => [screenForPath(def.path?.split("?")[0] ?? "/").id, ...(def.opens ?? [])];
+export const STATE_INFO: StateInfo[] = STATE_NAMES.map((name) => ({ name, kind: STATES[name]!.kind, screens: screensOf(STATES[name]!) }));
+
 // States whose movement the person asked for, so a layout shift above SHIFT_BAR does not fail them. One line each: why.
 const SHIFT_ALLOWED: Record<string, string> = {};
 
@@ -702,17 +723,25 @@ const SHIFT_ALLOWED: Record<string, string> = {};
 
 function flags() {
   const raw = process.argv.slice(2);
-  const known = new Set(["--state", "--viewport", "--theme", "--mode", "--lang", "--jobs"]);
+  const known = new Set(["--state", "--viewport", "--theme", "--mode", "--lang", "--jobs", "--changed", "--head"]);
   const given = new Map<string, string>();
   let list = false;
   let build = true;
+  let failed = false;
+  let plan = false;
   for (let i = 0; i < raw.length; i++) {
     const flag = raw[i]!;
     if (flag === "--list") list = true;
     else if (flag === "--no-build") build = false;
+    else if (flag === "--failed") failed = true;
+    else if (flag === "--plan") plan = true;
     else if (known.has(flag) && raw[i + 1] !== undefined) given.set(flag, raw[++i]!);
     else fail(`unknown or incomplete flag ${flag}`);
   }
+  const changed = given.get("--changed");
+  if ([given.has("--state"), failed, changed !== undefined].filter(Boolean).length > 1) fail("--state, --changed and --failed each choose the states; give one");
+  if (plan && changed === undefined) fail("--plan says what --changed <base> needs; give --changed");
+  if (given.has("--head") && !plan) fail("--head plans a commit; it goes with --plan");
   const pick = <T extends string | number>(flag: string, all: readonly T[]): T[] => {
     const value = given.get(flag);
     if (value === undefined) return [...all];
@@ -727,6 +756,11 @@ function flags() {
     list,
     build,
     jobs,
+    failed,
+    plan,
+    changed,
+    head: given.get("--head"),
+    named: given.has("--state"),
     states: pick("--state", STATE_NAMES),
     viewports: pick("--viewport", Object.keys(VIEWPORTS).map(Number)),
     themes: pick("--theme", THEMES),
@@ -755,7 +789,9 @@ async function build() {
 
 // ---------------------------------------------------------------- browser
 
-type Outcome = { ok: true; errors: string[]; overflow: string[]; shift: ShiftRead | null } | { ok: false; why: string };
+type Outcome = { ok: true; errors: string[]; overflow: string[]; shift: ShiftRead | null; at: string } | { ok: false; why: string };
+// Where the page ended, so a state's screens (what --changed counts on) are checked on every shot.
+const WHERE_JS = "location.pathname";
 
 // One batch = one shot: size the window, open the page, wait for it, act, wait for it to settle, check that nothing sticks
 // out sideways (scripts/overflow.ts), shoot, read its errors.
@@ -785,7 +821,8 @@ async function batch(session: string, items: Item[]): Promise<{ outcome: Outcome
     return Array.isArray(said?.result) ? said.result.map(String) : ["a fit check gave no answer"];
   });
   const shift = (results.find((r) => r.command[0] === "eval" && r.command[1] === SHIFT_READ_JS)?.result?.result ?? null) as ShiftRead | null;
-  return { outcome: { ok: true, errors, overflow, shift } };
+  const at = String(results.find((r) => r.command[0] === "eval" && r.command[1] === WHERE_JS)?.result?.result ?? "");
+  return { outcome: { ok: true, errors, overflow, shift, at } };
 }
 
 // ---------------------------------------------------------------- run
@@ -797,7 +834,8 @@ type Tally = {
   shift: number; shifted: number; over: Set<number>; worst?: { file: string; moved: ShiftRead["moved"] };
 };
 
-async function shootState(name: string, session: string, opts: ReturnType<typeof flags>): Promise<Tally> {
+// Shoots `name` in the variants `only` names (all of them when it is undefined), telling `onShot` whether each passed.
+async function shootState(name: string, session: string, opts: ReturnType<typeof flags>, only: string[] | undefined, onShot: (file: string, ok: boolean) => void): Promise<Tally> {
   const def = STATES[name]!;
   const tally: Tally = { shots: 0, failed: 0, errors: 0, sideways: 0, notes: [], shift: 0, shifted: 0, over: new Set() };
   const dir = join(OUT, name);
@@ -810,12 +848,15 @@ async function shootState(name: string, session: string, opts: ReturnType<typeof
   };
   try {
     for (const lang of opts.langs) {
+      if (only && !only.some((f) => f.endsWith(`-${lang}`))) continue;
       if (!def.fresh) servers.set(lang, await start(lang));
       for (const width of opts.viewports) {
         for (const theme of opts.themes) {
           for (const mode of opts.modes) {
             const file = `${width}x${VIEWPORTS[width as keyof typeof VIEWPORTS]}-${theme}-${mode}-${lang}`;
+            if (only && !only.includes(file)) continue;
             const png = join(dir, `${file}.png`);
+            const before = tally.failed + tally.errors;
             // A busy machine can make a step miss its moment (a page slow to load, a click before a button exists): once more
             // on a fresh page before it counts as failed. A page error is never retried; it is the finding.
             let outcome: Outcome = { ok: false, why: "not run" };
@@ -838,6 +879,7 @@ async function shootState(name: string, session: string, opts: ReturnType<typeof
                 run(OVERFLOW_JS),
                 run(FIT_JS),
                 run(SHIFT_READ_JS),
+                run(WHERE_JS),
                 ["screenshot", png.replaceAll("\\", "/")],
                 ["errors"],
               ];
@@ -874,7 +916,14 @@ async function shootState(name: string, session: string, opts: ReturnType<typeof
                 tally.errors += outcome.errors.length;
                 for (const e of outcome.errors) tally.notes.push(`PAGE ERROR ${name}/${file}: ${e}`);
               }
+              // --changed shoots a state for the screens it shows; one that ends on another screen would be missed.
+              const ended = screenForPath(outcome.at).id;
+              if (!screensOf(def).includes(ended)) {
+                tally.failed++;
+                tally.notes.push(`OPENS ${name}/${file}: the shot ended on ${ended}; add it to the state's opens`);
+              }
             }
+            onShot(file, tally.failed + tally.errors === before);
           }
         }
       }
@@ -891,15 +940,74 @@ function line(t: Tally) {
   return `${String(t.shots).padStart(4)} shots  ${t.failed} failed (${t.sideways} sideways, ${t.shifted} shifted)  ${t.errors} page errors  shift ${t.shift.toFixed(4)}`;
 }
 
+// The names of the shots one state takes with these flags.
+const variantsOf = (opts: ReturnType<typeof flags>) =>
+  opts.langs.flatMap((lang) => opts.viewports.flatMap((width) => opts.themes.flatMap((theme) => opts.modes.map((mode) => `${width}x${VIEWPORTS[width as keyof typeof VIEWPORTS]}-${theme}-${mode}-${lang}`))));
+
+// What --changed needs, as lines a person and .dev's gate both read: `needed:` and `every-state:` are what it parses.
+function planLines(base: string, mergeCommit: string, head: string, r: Reached) {
+  const names = STATE_NAMES.filter((s) => r.states.has(s));
+  const lines = [`base: ${base} (merge base ${mergeCommit.slice(0, 10)})`, `head: ${head}`, `needed: ${names.join(",")}`, `every-state: ${r.all ? `yes, ${r.all}` : "no"}`];
+  if (!r.all) for (const s of names) lines.push(`  ${s.padEnd(30)} ${r.states.get(s)}`);
+  lines.push(`total-states: ${STATE_NAMES.length}`);
+  return lines;
+}
+
 async function main() {
   const opts = flags();
   if (opts.list) {
     say(STATE_NAMES.join("\n"));
     return;
   }
+  const root = repoRoot(UI);
+  const record = readRecord(RECORD);
+  const variants = variantsOf(opts);
+  const head: Tree = opts.head ? gitTree(root, opts.head) : workingTree(root);
+  const summary: string[] = [];
+  let candidates: string[];
+  if (opts.changed !== undefined) {
+    const at = mergeBase(root, commitOf(root, opts.changed), opts.head ? commitOf(root, opts.head) : "HEAD");
+    const r = needed(gitTree(root, at), head, STATE_INFO);
+    summary.push(`shots: what changed since ${opts.changed}`, ...planLines(opts.changed, at, opts.head ? `${opts.head} (tree ${head.id.slice(0, 10)})` : `working tree (tree ${head.id.slice(0, 10)})`, r));
+    if (opts.plan) {
+      say(summary.join("\n"));
+      return;
+    }
+    candidates = STATE_NAMES.filter((s) => r.states.has(s));
+  } else if (opts.failed) {
+    const failed = new Set(failedStates(record, variants));
+    candidates = STATE_NAMES.filter((s) => failed.has(s));
+    summary.push("shots: the shots that failed last time");
+  } else {
+    candidates = opts.states;
+    summary.push(opts.named ? "shots: the states named with --state" : "shots: every state");
+  }
+  // --state and a run of everything shoot what they name; the others skip what passed and has not changed since.
+  const changedSince = (tree: string): ReadonlySet<string> => {
+    if (tree === head.id) return new Set();
+    try {
+      return new Set(needed(gitTree(root, tree), head, STATE_INFO).states.keys());
+    } catch {
+      return new Set(STATE_NAMES);
+    }
+  };
+  const { shoot, passed } = opts.changed !== undefined || opts.failed
+    ? toShoot(record, candidates, variants, changedSince)
+    : { shoot: new Map(candidates.map((s) => [s, variants])), passed: [] as string[] };
+
+  const finish = (shot: string[], failed: string[], result: string) => {
+    summary.push(`shot: ${shot.join(",")}`, `passed-before: ${passed.join(",")}`, `failed: ${failed.join(",")}`, `variants: ${variants.length} (${opts.viewports.join(",")} / ${opts.themes.join(",")} / ${opts.modes.join(",")} / ${opts.langs.join(",")})`, `result: ${result}`);
+    mkdirSync(OUT, { recursive: true });
+    writeFileSync(join(OUT, "summary.txt"), `${summary.join("\n")}\n`);
+    say(`\n${summary.join("\n")}`);
+  };
+  if (!shoot.size) return finish([], [], "nothing to shoot");
+
   if (opts.build || !existsSync(join(DIST, "index.html"))) await build();
   mkdirSync(OUT, { recursive: true });
   await Bun.write(SHIFT_INIT, SHIFT_INIT_JS);
+  const loud = console.log;
+  console.log = () => {};
 
   // Reduced motion lasts as long as its browser does, so it keeps a browser of its own; the others share a pool.
   const sessions = (n: number) => (n === 1 ? SESSION : `${SESSION}-${n}`);
@@ -910,27 +1018,30 @@ async function main() {
 
   const began = Date.now();
   const tallies = new Map<string, Tally>();
-  const queue = opts.states.filter((s) => !STATES[s]!.motion);
+  const states = [...shoot.keys()];
+  const one = async (name: string, session: string) => {
+    const only = shoot.get(name)!;
+    const tally = await shootState(name, session, opts, only.length === variants.length ? undefined : only, (file, ok) => {
+      (record[name] ??= {})[file] = { ok, tree: head.id, at: new Date().toISOString() };
+    });
+    writeRecord(RECORD, record);
+    tallies.set(name, tally);
+    say(`done ${name}: ${line(tally)}`);
+  };
+  const queue = states.filter((s) => !STATES[s]!.motion);
   const worker = async (n: number) => {
-    for (let name = queue.shift(); name; name = queue.shift()) {
-      const tally = await shootState(name, sessions(n), opts);
-      tallies.set(name, tally);
-      say(`done ${name}: ${line(tally)}`);
-    }
+    for (let name = queue.shift(); name; name = queue.shift()) await one(name, sessions(n));
   };
   const motionStates = async () => {
-    for (const name of opts.states.filter((s) => STATES[s]!.motion)) {
-      const tally = await shootState(name, motion, opts);
-      tallies.set(name, tally);
-      say(`done ${name}: ${line(tally)}`);
-    }
+    for (const name of states.filter((s) => STATES[s]!.motion)) await one(name, motion);
   };
   await Promise.all([...Array.from({ length: opts.jobs }, (_, i) => worker(i + 1)), motionStates()]);
   await Promise.all(everySession.map((s) => Bun.spawn(["agent-browser", "--session", s, "close"], { stdout: "ignore", stderr: "ignore", windowsHide: true }).exited));
+  console.log = loud;
 
-  let bad = false;
+  const failed: string[] = [];
   say("");
-  for (const name of opts.states) {
+  for (const name of states) {
     const t = tallies.get(name)!;
     say(`${name.padEnd(20)} ${line(t)}`);
     for (const note of t.notes) say(`  ${note}`);
@@ -939,12 +1050,14 @@ async function main() {
       const verdict = t.shifted === 0 ? "under the bar" : SHIFT_ALLOWED[name] ? `allowed: ${SHIFT_ALLOWED[name]}` : `${t.shifted} over ${SHIFT_BAR} at ${[...t.over].sort((a, b) => a - b).join(", ")} px`;
       say(`  SHIFT ${name}/${t.worst.file}: ${t.shift.toFixed(4)}, ${verdict}; moved: ${moved}`);
     }
-    if (t.failed || t.errors) bad = true;
+    if (t.failed || t.errors) failed.push(name);
   }
   const total = [...tallies.values()].reduce((n, t) => n + t.shots, 0);
-  say(`\n${total} shots in ${((Date.now() - began) / 1000).toFixed(0)} s, in ${OUT}`);
-  if (bad) process.exitCode = 1;
+  finish(states, failed, `${total} shots in ${((Date.now() - began) / 1000).toFixed(0)} s, ${failed.length} states failed, in ${OUT}`);
+  if (failed.length) process.exitCode = 1;
 }
 
-await main();
-process.exit(process.exitCode ?? 0);
+if (import.meta.main) {
+  await main();
+  process.exit(process.exitCode ?? 0);
+}
