@@ -35,6 +35,7 @@ import {
 import { companyMatcher, linkedinCompanySlug, linkedinPage, type Company } from "./companies.ts";
 import type { LinkedInSettings } from "./prefs.ts";
 import type { Source, SourceResult, Window } from "./refresh.ts";
+import { linkedinNotSentError } from "./discover/failure.ts";
 import { kept, type Relevance } from "./relevance.ts";
 import { runCli, runSearch, type Sent } from "./sources.ts";
 import { coveredBy, inSaudiArabia } from "./text.ts";
@@ -291,7 +292,7 @@ export type SearchOptions = {
 // How many of a check's LinkedIn searches in a row have failed, in the order they ended: shared by all of them, role and
 // company searches alike (run.ts refreshSources). A search that ends without an error sets it back to 0.
 export type Streak = { failed: number };
-const STOPPED = `not sent: ${FAILED_IN_A_ROW} searches in a row failed after their retries, so LinkedIn is not asked again in this check`;
+const STOPPED = linkedinNotSentError(FAILED_IN_A_ROW);
 
 // Runs one search page by page. A failed page, its CLI's retries used up, ends the search and keeps what the earlier
 // pages found. Once FAILED_IN_A_ROW searches in a row have failed, a search is not sent and says why.

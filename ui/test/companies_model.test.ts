@@ -1,7 +1,7 @@
 // The Companies screen's rules as a person meets them: what a company's row says, which way out a problem offers,
 // which companies come first, where a follow under way is shown, and what the suggestions panel shows.
 import { describe, expect, test } from "bun:test";
-import { busyError, slowError } from "../server/discover/failure.ts";
+import { busyError, linkedinNotSentError, slowError } from "../server/discover/failure.ts";
 import { companies as ar } from "../src/messages/ar/companies.ts";
 import { companies as en } from "../src/messages/en/companies.ts";
 import { tagOf, type CompanySuggestion, type Followed, type RefreshRun, type Task } from "../src/lib/api.ts";
@@ -173,6 +173,19 @@ describe("what a row says of its last read", () => {
     expect(readNotes(failed).map((n) => n.key)).toEqual(["companies.read.counts", "companies.read.linkedinFailed"]);
     expect(readNotes({ ...failed, source: { why: "listed", careers: true, linkedin: false, optedOut: false } }).map((n) => n.key)).toEqual(["companies.read.counts"]);
     expect(readNotes({ ...failed, linkedin: { found: 4, error: null } }).map((n) => n.key)).toEqual(["companies.read.counts"]);
+  });
+
+  test("a LinkedIn search the check did not send says it was not sent, not that LinkedIn did not answer", () => {
+    const skipped = `"A" in Riyadh, Saudi Arabia: ${linkedinNotSentError(3)}`;
+    const both: Followed = { ...company("A"), source: { why: "listed", careers: true, linkedin: true, optedOut: false }, linkedin: { found: 0, error: skipped } };
+    expect(readNotes(both).map((n) => n.key)).toEqual(["companies.read.counts", "companies.read.linkedinNotSent"]);
+    const alone: Followed = {
+      ...company("A", { state: "cant_reach", checkedAt: AT, lastReachedAt: null, error: skipped }), careersUrl: null,
+      source: { why: "no_list", careers: false, linkedin: true, optedOut: false },
+    };
+    expect(rowState(alone, none)).toEqual({ kind: "problem", problem: "not_sent", lastReachedAt: null });
+    expect(detailOf(alone)).toBeNull();
+    for (const words of [en, ar]) expect([words["companies.read.linkedinNotSent"], words["companies.problem.not_sent"]].every(Boolean)).toBe(true);
   });
 
   test("a company with a problem says it in its own words, not here", () => {

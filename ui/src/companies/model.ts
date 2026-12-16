@@ -16,7 +16,8 @@ export type RelinkTask = Extract<Task, { kind: "relink" }>;
 // careers page has one problem of its own: LinkedIn, the only place it is read, is off. A read that ran out of time is
 // `slow` when the app read it alone, and `busy` when it read other companies beside it, which may have been what was slow.
 // The next check reads either again.
-export type Problem = "robots" | "captcha" | "needs_visible" | "refused" | "no_page" | "found_none" | "no_answer" | "slow" | "busy" | "linkedin_off";
+// A company read on LinkedIn alone whose search the check did not send, after the ones before it failed, is `not_sent`.
+export type Problem = "robots" | "captcha" | "needs_visible" | "refused" | "no_page" | "found_none" | "no_answer" | "slow" | "busy" | "linkedin_off" | "not_sent";
 // The ways out of a problem: read it again, give the app another link, open the page and look by hand, or change a
 // setting (the Browser window, or LinkedIn on in Settings).
 export type Fix = "retry" | "relink" | "open" | "allow" | "settings";
@@ -44,6 +45,7 @@ export const PROBLEMS: Record<Problem, { fixes: readonly [Fix, ...Fix[]]; unread
   slow: { fixes: ["retry", "relink"], unread: false },
   busy: { fixes: ["retry"], unread: false },
   linkedin_off: { fixes: ["settings", "relink"], unread: true },
+  not_sent: { fixes: ["retry"], unread: true },
 };
 
 // The problems of a careers page that turns the app's browser away, or never answers it, which the person's AI agent can
@@ -59,7 +61,8 @@ function problemOf(health: Health): Extract<RowState, { kind: "problem" }> | nul
       return { kind: "problem", problem: health.reason === "no_jobs_page" ? "no_page" : health.reason === "linkedin_off" ? "linkedin_off" : "found_none", lastReachedAt: null };
     case "cant_reach": {
       const what = failureWhat(health.error);
-      return { kind: "problem", problem: what.kind !== "slow" ? "no_answer" : what.busy ? "busy" : "slow", lastReachedAt: health.lastReachedAt };
+      const problem = what.kind === "not_sent" ? "not_sent" : what.kind !== "slow" ? "no_answer" : what.busy ? "busy" : "slow";
+      return { kind: "problem", problem, lastReachedAt: health.lastReachedAt };
     }
     default:
       return null;
@@ -101,7 +104,9 @@ function countsNote(health: Extract<Health, { state: "working" }>, onLinkedIn: b
 export function readNotes(company: Followed): Note[] {
   const { health, read } = company;
   // A LinkedIn that failed while the careers page was read never hides the careers page's jobs; the row says so.
-  const linkedin: Note[] = company.source.linkedin && company.linkedin?.error ? [{ key: "companies.read.linkedinFailed" }] : [];
+  // A search the check did not send says so: LinkedIn was never asked.
+  const error = company.source.linkedin ? company.linkedin?.error : null;
+  const linkedin: Note[] = error ? [{ key: failureWhat(error).kind === "not_sent" ? "companies.read.linkedinNotSent" : "companies.read.linkedinFailed" }] : [];
   if (health.state === "interest") return linkedin;
   // A company with no careers page is read on LinkedIn alone. When LinkedIn is off the problem line says it already.
   if (company.careersUrl === null) {
