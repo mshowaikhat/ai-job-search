@@ -352,8 +352,8 @@ export function renameCompany(path: string, name: string, to: string): ListChang
 // Finds the company a posting's company text names, through each company's
 // name and aliases. Whole names only: "stc pay" is not "stc". LinkedIn often
 // writes both names, "Tabby | تابي", so each side of a bar is tried too.
-export function companyMatcher(companies: readonly Company[]): (text: string | null) => Company | undefined {
-  const byName = new Map<string, Company>();
+export function companyMatcher<C extends Pick<Company, "name" | "aliases">>(companies: readonly C[]): (text: string | null) => C | undefined {
+  const byName = new Map<string, C>();
   for (const c of companies) {
     for (const n of [c.name, ...c.aliases]) if (!byName.has(nameKey(n))) byName.set(nameKey(n), c);
   }
