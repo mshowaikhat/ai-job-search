@@ -1010,8 +1010,9 @@ export interface InboxEntry extends InboxJob {
 export type SilentMerge = Exclude<MergeKind, "user">;
 export type InboxGroups = { [G in InboxGroup as G extends "set_aside" ? "setAside" : G]: InboxEntry[] };
 // `picture`: the shape of the Telegram post's saved picture (pictures.ts), served at /jobs/<id>/picture; `pictureOnly`:
-// the post is a picture with no words.
-export type InboxDetail = InboxEntry & { description: string | null; picture: { width: number; height: number } | null; pictureOnly: boolean };
+// the post is a picture with no words; `linkedinOff`: the posting is on LinkedIn, which is off, so the job holds only
+// what its source said (enrich.ts).
+export type InboxDetail = InboxEntry & { description: string | null; picture: { width: number; height: number } | null; pictureOnly: boolean; linkedinOff: boolean };
 
 // telegram-search's mark for a post that is a picture with no words, kept as the text step's answer (sources.ts).
 export const PICTURE_ONLY = "the post is a picture with no words; open it in Telegram to read it";
@@ -1021,7 +1022,7 @@ function withPost(store: Store, detail: (InboxEntry & { description: string | nu
   if (!detail) return null;
   const picture = store.db.query<{ width: number; height: number }, [string]>("SELECT width, height FROM job_pictures WHERE job_id = ? AND file IS NOT NULL").get(detail.id) ?? null;
   const said = store.db.query<{ error: string | null }, [string]>("SELECT error FROM job_enrich WHERE job_id = ?").get(detail.id)?.error;
-  return { ...detail, picture, pictureOnly: !detail.description && said === PICTURE_ONLY };
+  return { ...detail, picture, pictureOnly: !detail.description && said === PICTURE_ONLY, linkedinOff: !detail.description && said === LINKEDIN_OFF };
 }
 
 // Each fit band's group, as upstream /rank reads its bands: Strong, Good and Moderate are worth a look, Weak is

@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { open, PICTURE_ONLY, textQueue } from "../server/db/index.ts";
+import { inboxDetailOf, open, PICTURE_ONLY, textQueue } from "../server/db/index.ts";
 import { enrichTexts, fromDetail, liveFetcher } from "../server/enrich.ts";
 import type { Runner } from "../server/fetch/ladder.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
@@ -193,5 +193,9 @@ test("with LinkedIn off, a channel job whose apply link is on LinkedIn makes no 
   // The job keeps what the post said, and is asked for again on the next run.
   expect(store.db.query("SELECT title, location, company_id FROM jobs WHERE id = 'linkedin:1111111111'").get()).toEqual(before);
   expect(textQueue(store).some((j) => j.id === "linkedin:1111111111")).toBe(true);
+  // The posting pane says why: LinkedIn is off, not a site that refused the app.
+  expect(inboxDetailOf(store, "linkedin:1111111111")).toMatchObject({ linkedinOff: true, pictureOnly: false });
+  const other = store.db.query<{ id: string }, []>("SELECT id FROM jobs WHERE url LIKE '%greenhouse%'").get()!.id;
+  expect(inboxDetailOf(store, other)).toMatchObject({ linkedinOff: false });
   store.db.close();
 });

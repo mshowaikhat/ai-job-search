@@ -180,7 +180,8 @@ export function Score({ job, queue, run, status, onScore, kept = false }: {
   const says =
     state.kind === "scoring" ? t("score.reading")
     : state.kind === "queued" ? t("score.queued")
-    : state.kind === "waiting_text" ? t("score.waitingText")
+    // Only a text not tried yet is read on the next check; one the app tried and did not get waits on something else.
+    : state.kind === "waiting_text" ? t(job.text.state === "waiting" ? "score.waitingText" : "score.noText")
     : state.kind === "failed" && state.reason === "failed" ? t("score.failed.cause", { cause: t(`cause.${causeOf(failedSaid ?? "")}`) })
     : state.kind === "failed" ? t(`score.failed.${state.reason}`)
     : stopped ? stopped.text
@@ -303,6 +304,13 @@ export function Posting({ job }: { job: InboxDetail }) {
           {t("posting.none.picture")}{" "}
           <a className="link" href={job.url} target="_blank" rel="noreferrer">
             {t("posting.openPost")}
+          </a>
+        </p>
+      ) : job.linkedinOff ? (
+        <p className="prose" data-empty="">
+          {t("posting.none.linkedinOff")}{" "}
+          <a className="link" href={hrefFor("/settings")} onClick={onLinkClick("/settings")} data-action="open-settings">
+            {t("posting.linkedinOn")}
           </a>
         </p>
       ) : (

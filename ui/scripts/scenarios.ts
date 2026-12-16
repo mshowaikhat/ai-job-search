@@ -202,11 +202,13 @@ What you will learn
 - Present what you found to managers, in Arabic and English.
 
 ${closing}`;
-// Two jobs from a Telegram channel: a flyer above a short post, and a post that is only a picture.
+// Jobs from a Telegram channel: a flyer above a short post, a post that is only a picture, and a post whose apply link is
+// on LinkedIn, which is off.
 const TELEGRAM_EXTRA: FixtureJob[] = [
   { title: "Data Analyst - Graduate Program", company: "Example Energy Co", location: "Dhahran", postedDaysAgo: 0, foundDaysAgo: 0, telegram: "picture",
     description: PROGRAM_POSTING("Apply through the link in the post.") },
   { title: "Sample Graduate Jobs, 2026-12-15", company: "Sample Graduate Jobs", postedDaysAgo: 0, foundDaysAgo: 0, telegram: "pictureOnly" },
+  { title: "Accounting - Internship Program", company: "Example Trading Co", postedDaysAgo: 1, foundDaysAgo: 0, telegram: "linkedinOff" },
 ];
 
 const PROGRAMS_EXTRA: FixtureJob[] = [

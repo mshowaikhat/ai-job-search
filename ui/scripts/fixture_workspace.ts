@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { createApi, type ApiDeps, type CompanySuggestion } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import {
-  addProposals, finishRun, PICTURE_ONLY, finishScoreRun, markDoorDone, markRulesSeen, markSeen, open, putStatus, saveScores, saveTitleVerdicts, scoringQueue, setCareersPage, setCompanySource, setHeldBack,
+  addProposals, finishRun, LINKEDIN_OFF, PICTURE_ONLY, finishScoreRun, markDoorDone, markRulesSeen, markSeen, open, putStatus, saveScores, saveTitleVerdicts, scoringQueue, setCareersPage, setCompanySource, setHeldBack,
   settingsHash, skip, startRun, startScoreRun, updateRule, upsertJob, type Hold, type JobInput, type NewScore, type SkipReason, type Store,
 } from "../server/db/index.ts";
 import { matches, type RuleMatch, type RuleState } from "../server/less.ts";
@@ -173,8 +173,9 @@ export type FixtureJob = {
   closesInDays?: number;
   // Found on LinkedIn, not on the company's own careers page.
   linkedin?: boolean;
-  // Found in a Telegram channel, with the post's picture saved (a made-up flyer), or a post that is only a picture.
-  telegram?: "picture" | "pictureOnly";
+  // Found in a Telegram channel, with the post's picture saved (a made-up flyer), or a post that is only a picture, or
+  // a post whose apply link is on LinkedIn while LinkedIn is off.
+  telegram?: "picture" | "pictureOnly" | "linkedinOff";
 };
 
 // A made-up flyer, drawn here so no real picture is shipped: a pale card with a band and a few bars of "text".
@@ -222,9 +223,10 @@ function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang, costUsd
     const post = `https://t.me/SampleGradJobs/${2000 + n}`;
     const { id } = upsertJob(store, {
       source: j.telegram ? "telegram-search" : j.linkedin ? "linkedin-search" : sourceName(j.company),
-      url: j.telegram === "pictureOnly" ? post : j.linkedin ? `https://www.linkedin.com/jobs/view/${3_800_000_000 + n + 1}` : `https://jobs.example.com/postings/${n + 1}`,
+      url: j.telegram === "pictureOnly" ? post : j.linkedin || j.telegram === "linkedinOff" ? `https://www.linkedin.com/jobs/view/${3_800_000_000 + n + 1}` : `https://jobs.example.com/postings/${n + 1}`,
       ...(j.telegram && { picture: { url: `https://cdn1.telesco.pe/file/sample${n}.png`, width: 800, height: 500 } }),
       ...(j.telegram === "pictureOnly" && { missing: { state: "empty" as const, error: PICTURE_ONLY } }),
+      ...(j.telegram === "linkedinOff" && { missing: { state: "blocked" as const, error: LINKEDIN_OFF } }),
       company: j.company,
       title: j.title,
       location: j.location ?? null,
