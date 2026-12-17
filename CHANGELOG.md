@@ -15,6 +15,24 @@ To update, use "Update the app" in the app's Settings, or see
 on methodology files tell you which of your customized files a release touched, and
 `python3 tools/check_upstream_updates.py` lists them with per-file diff commands.
 
+## [1.5.1] - Saudi edition
+
+Tag `saudi-v1.5.1`.
+
+- **A followed company's LinkedIn page is filled in from its own site.** A company whose LinkedIn page is stored is
+  searched on LinkedIn by that page, which returns its jobs alone. Without it the app searches by the company's name,
+  which can mix in a namesake. Until now a page was stored only when you followed a company or when a check's cards all
+  linked one page, so companies followed earlier stayed on the name search. After each check the app now reads the
+  careers page and the site's home page of up to 5 such companies and stores the LinkedIn page it finds there. It keeps
+  a link only when its address carries the company's name, never replaces a stored page, and asks a site again after 30
+  days when it found nothing. The check's report has a `linkedin pages:` line. A company followed on LinkedIn alone has
+  no site to read, so it is not filled.
+- **The LinkedIn command for agents takes the switch first or last.** `bun run app linkedin off <company>` works beside
+  `bun run app linkedin <company> off`. A name that matches two followed companies is refused with both names, where
+  before the first match was changed.
+- **Screenshots for a change cover only the screens it reaches.** For people who work on the app: `bun scripts/shots.ts
+  --changed <base>` in `ui/` plans the states from the changed files and skips the ones that already passed.
+
 ## [1.5.0] - Saudi edition
 
 Tag `saudi-v1.5.0`.
