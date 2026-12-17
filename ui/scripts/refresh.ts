@@ -39,6 +39,8 @@ import { DEFAULT_TIMEOUT_S } from "../server/sources.ts";
 import { loadCompanies } from "../server/companies.ts";
 import { describePass, judgeStoredPages, liveCareers } from "../server/discover/careers_follow.ts";
 import { liveWeb } from "../server/discover/careers_web.ts";
+import { describeFill, fillLinkedInPages } from "../server/discover/linkedin_page.ts";
+import { linkedinFor } from "../server/source_choice.ts";
 import { sourceName } from "../server/discover/company.ts";
 import { systemRunner } from "../server/fetch/ladder.ts";
 import { workspace } from "../server/workspace.ts";
@@ -138,6 +140,11 @@ async function main(): Promise<void> {
     const mine = companies.companies.filter((c) => !values.source || sourceName(c.name) === values.source);
     const pass = await judgeStoredPages(store, mine, liveCareers(() => liveWeb(systemRunner))).catch((err: unknown) => (err instanceof Error ? err.message : String(err)));
     log(`careers pages: ${typeof pass === "string" ? `not judged: ${pass}` : describePass(pass)}`);
+    // A followed company with no LinkedIn page stored gets the one its own site links (linkedin_page.ts fillLinkedInPages).
+    if (linkedinFor(prefs.linkedin)) {
+      const fill = await fillLinkedInPages(store, ws.companies, mine, liveWeb(systemRunner)).catch((err: unknown) => (err instanceof Error ? err.message : String(err)));
+      log(`linkedin pages: ${typeof fill === "string" ? `not looked for: ${fill}` : describeFill(fill)}`);
+    }
   }
   // The titles no rule decided go to the AI first, so a title it keeps joins the posting texts.
   for (const line of describeJudging(await judgeTitles(store, prefs, liveTitleJudge()))) log(line);

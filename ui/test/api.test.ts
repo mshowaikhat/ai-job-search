@@ -294,6 +294,28 @@ test("a check judges a stored careers page with no verdict once; a doubt leaves 
   expect((await row()).inbox).toBe(before.inbox + 2);
 });
 
+test("with LinkedIn on, a check stores the LinkedIn page a followed company's own careers page links, once", async () => {
+  const { ws, cleanup } = fixtureWorkspace({ followed: [FIXTURE_COMPANY], linkedin: true });
+  const page = "https://www.linkedin.com/company/example-co";
+  const opened: string[] = [];
+  const web = (): Web => ({
+    ...quietWeb(),
+    page: async (url) => (opened.push(url), { url, status: "200", rung: "plain", reader: null, ...digestHtml(`<title>Open roles</title><p>Roles</p><a href="${page}">LinkedIn</a>`, url) }),
+  });
+  const reads: Source = { name: "company:Example Co", run: async () => ({ kind: "ok", postings: [] }) };
+  const api = createApi(ws, { ...fakeDeps(() => [reads]), careers: { ...finder, web } });
+  cleanups.push(cleanup, () => api.close());
+  const app = createApp({ api: api.routes });
+  const row = async () => ((await (await app.request("/api/companies")).json()) as Followed[])[0]!;
+  const check = () => events(app, (e) => e.type === "activity" && e.activity.phase === "done", () => app.request("/api/refresh", { method: "POST" }));
+  expect((await row()).linkedinUrl).toBeNull();
+  await check();
+  expect((await row()).linkedinUrl).toBe(page);
+  const looks = opened.length;
+  await check();
+  expect(opened).toHaveLength(looks);
+});
+
 test("finding a careers page again keeps the link the company has unless the finder confirms another", async () => {
   const { ws } = setup({ followed: [] });
   const other = "https://jobs.elsewhere-sample.com/openings";

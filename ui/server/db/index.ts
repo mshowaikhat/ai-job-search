@@ -911,6 +911,17 @@ export function setLinkedInCompanyId({ db }: Store, slug: string, { id, error }:
     .run(slug, id, at, error);
 }
 
+// The last look on a followed company's own site for its LinkedIn page (linkedin_page_looks); null for none.
+export type PageLook = { url: string; outcome: "found" | "none" | "unread"; lookedAt: string };
+export function linkedinPageLook({ db }: Store, company: string): PageLook | null {
+  return db.query<PageLook, [string]>("SELECT url, outcome, looked_at AS lookedAt FROM linkedin_page_looks WHERE company = ?").get(company);
+}
+
+export function setLinkedInPageLook({ db }: Store, company: string, { url, outcome }: Omit<PageLook, "lookedAt">, at = now()): void {
+  db.query("INSERT INTO linkedin_page_looks (company, url, looked_at, outcome) VALUES (?, ?, ?, ?) ON CONFLICT (company) DO UPDATE SET url = excluded.url, looked_at = excluded.looked_at, outcome = excluded.outcome")
+    .run(company, url, at, outcome);
+}
+
 // Returns the run's end. `at` keeps an end already stored when the run's outcome is written again (a company's LinkedIn
 // jobs, which join its run after its careers read ended).
 export function finishRun({ db }: Store, id: number, run: RunOutcome, at = now()): string {
