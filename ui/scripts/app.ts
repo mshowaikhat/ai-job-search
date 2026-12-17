@@ -99,7 +99,11 @@ async function finished<R>(ctx: Context, started: Task): Promise<R> {
 function followedCompany(ctx: Context, text: string): Company {
   const list = loadCompanies(ctx.ws.companies, "followed");
   if (!list.ok) throw new Refusal("bad_files", list.errors.join("\n"));
-  const found = companyMatcher(list.companies)(text);
+  const named = list.companies.filter((c) => companyMatcher([c])(text));
+  if (named.length > 1) {
+    throw new Refusal("ambiguous", `${text} names ${named.length} followed companies: ${named.map((c) => c.name).join(", ")}. Give the one you mean by its full name.`);
+  }
+  const found = named[0];
   if (!found) {
     const names = list.companies.map((c) => c.name);
     throw new Refusal("not_found", `${text} is not followed. Followed: ${names.length ? names.join(", ") : "none"}. Follow it with: bun run app follow "${text}"`);
@@ -239,15 +243,17 @@ holds the company as it was; relink gives it a careers page again.`,
     },
   },
   linkedin: {
-    usage: `usage: bun run app linkedin <company> on|off [--root <dir>]
+    usage: `usage: bun run app linkedin on|off <company> [--root <dir>]     (or: linkedin <company> on|off)
 
 Reads a followed company on LinkedIn too (on) or on its careers page only (off), as "Read on LinkedIn too" and
 "Don't read on LinkedIn" on its row do, from the next check on.`,
     async run(ctx, argv) {
       const { positionals } = parseCli(this.usage, { options: ROOT, allowPositionals: true }, argv);
-      const turn = positionals.at(-1);
-      if (positionals.length < 2 || (turn !== "on" && turn !== "off")) throw new Refusal("bad_request", "give the company and on or off: linkedin <company> on|off");
-      const company = followedCompany(ctx, positionals.slice(0, -1).join(" "));
+      const onOff = (word: string | undefined) => word === "on" || word === "off";
+      const first = onOff(positionals[0]);
+      const turn = first ? positionals[0] : positionals.at(-1);
+      if (positionals.length < 2 || !onOff(turn)) throw new Refusal("bad_request", "give on or off and the company: linkedin on|off <company>");
+      const company = followedCompany(ctx, (first ? positionals.slice(1) : positionals.slice(0, -1)).join(" "));
       const after = await call<FollowedView>(ctx, "POST", `/companies/${encodeURIComponent(company.name)}/linkedin`, { read: turn === "on" });
       ctx.say(`${company.name}: ${after.source.linkedin ? "read on LinkedIn too" : "not read on LinkedIn"}`);
       return { ok: true, company: after };
@@ -513,7 +519,7 @@ const USAGE = `usage: bun run app <verb> [arguments] [--root <dir>]    (bun run 
   unfollow <company>            stop following one
   relink <company> <link>       give a followed company another careers link
   linkedin-only <company>       read it on LinkedIn only
-  linkedin <company> on|off     read it on LinkedIn too, or not
+  linkedin on|off <company>     read it on LinkedIn too, or not
   places [add|remove <place>]   the places jobs are wanted in
   telegram [add|remove|check]   the Telegram channels read for jobs, checked before one is added
   check <company>               read one company now

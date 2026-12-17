@@ -25,6 +25,7 @@ import {
 import type { Found } from "./discover/careers.ts";
 import { liveSources, liveWeb } from "./discover/careers_web.ts";
 import { captchaOf, fromPosting, interestPage, needsVisibleOf, nextStep, viaDoors, type DiscoverStart, type Discovery } from "./discover/discover.ts";
+import { describeFill, fillLinkedInPages } from "./discover/linkedin_page.ts";
 import { systemRunner } from "./fetch/ladder.ts";
 import { activityOf, foundBy, type Activity, type Ending, type Landed, type Stage } from "./activity.ts";
 import { followedViews, type FollowedView } from "./health.ts";
@@ -747,6 +748,13 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       const pass = await (async () => judgeStoredPages(db(), followed().filter((c) => !only || sourceName(c.name) === only), careers))()
         .catch((err: unknown) => console.error(`careers pages: ${err instanceof Error ? err.message : String(err)}`));
       judging(pass ? describePass(pass) : undefined);
+      // A followed company with no LinkedIn page stored gets the one its own site links (linkedin_page.ts fillLinkedInPages).
+      if (linkedinFor(runPrefs.linkedin)) {
+        const filling = step("linkedin pages");
+        const fill = await fillLinkedInPages(db(), ws.companies, followed().filter((c) => !only || sourceName(c.name) === only), careers.web())
+          .catch((err: unknown) => console.error(`linkedin pages: ${err instanceof Error ? err.message : String(err)}`));
+        filling(fill ? describeFill(fill) : undefined);
+      }
     }
     // The titles no rule decided go to the AI first, so a title it keeps joins the posting texts.
     const judged = step("titles");

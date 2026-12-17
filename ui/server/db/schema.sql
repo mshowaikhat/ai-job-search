@@ -476,6 +476,18 @@ CREATE TABLE IF NOT EXISTS linkedin_company_ids (
   CHECK (id IS NULL OR error IS NULL)
 );
 
+-- The last look on a followed company's own site for its LinkedIn page (linkedin_page.ts fillLinkedInPages), by the
+-- company's name: `url` is the careers link the look started from, and `outcome` what it found. A page found is stored
+-- in the follow list (`linkedin_url`); `none` means the pages were read and link no LinkedIn page carrying the name, and
+-- `unread` that no page could be read (robots.txt, an error). The look is made again when the careers link changes, or
+-- once enough days have passed for its outcome (linkedin_page.ts RETRY_DAYS).
+CREATE TABLE IF NOT EXISTS linkedin_page_looks (
+  company TEXT PRIMARY KEY,
+  url TEXT NOT NULL,
+  looked_at TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('found', 'none', 'unread'))
+);
+
 -- A Telegram post's picture (telegram-search's `picture`): its link on Telegram's file host, which expires within hours,
 -- and its shape as the post lays it out, so the page keeps its room before it loads. `file` is its name under
 -- profile/pictures once pictures.ts saved it, which it does only for a job listed and not set aside; `error` says why a
