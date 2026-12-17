@@ -90,6 +90,27 @@ describe("the follow list", () => {
     expect(entryOf(ws, "Blocked Co")).not.toHaveProperty("linkedin");
   });
 
+  test("linkedin off <company> and on <company> switch it the same way; an unknown or ambiguous name is refused and changes nothing", () => {
+    const ws = user({ followed: [EXAMPLE, BLOCKED, { name: "Blocked Labs", aliases: ["Blocked Company"], careers_url: "https://labs.blocked.example/jobs" }] });
+    const off = app(ws.repo, "linkedin", "off", "Example Co");
+    expect([off.status, off.answer.company.source.linkedin]).toEqual([0, false]);
+    expect(entryOf(ws, "Example Co")).toMatchObject({ linkedin: false });
+    expect(app(ws.repo, "linkedin", "on", "Example Co").answer.company.source.linkedin).toBe(true);
+    expect(entryOf(ws, "Example Co")).not.toHaveProperty("linkedin");
+
+    const before = followedFile(ws);
+    const unknown = app(ws.repo, "linkedin", "off", "Nobody Inc");
+    expect(unknown.status).toBe(1);
+    expect(unknown.answer).toMatchObject({ ok: false, code: "not_found" });
+    expect(unknown.answer.error).toContain("Example Co, Blocked Co, Blocked Labs");
+    const both = app(ws.repo, "linkedin", "off", "Blocked Company");
+    expect(both.status).toBe(1);
+    expect(both.answer).toMatchObject({ ok: false, code: "ambiguous" });
+    expect(both.answer.error).toContain("Blocked Co, Blocked Labs");
+    expect(app(ws.repo, "linkedin", "off").answer).toMatchObject({ ok: false, code: "bad_request" });
+    expect(followedFile(ws)).toEqual(before);
+  });
+
   test("linkedin-only drops the careers link and keeps the name and aliases; again, or with LinkedIn off, it is refused", () => {
     const ws = user();
     const r = app(ws.repo, "linkedin-only", "Blocked Co");
