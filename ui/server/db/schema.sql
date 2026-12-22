@@ -99,7 +99,9 @@ CREATE TABLE IF NOT EXISTS derived_state (
   student INTEGER CHECK (student IN (0, 1)),
   -- The most years of experience a posting may ask for in those preferences, or NULL for no limit. A score that
   -- arrives later is grouped by it (inboxEntry).
-  max_years INTEGER CHECK (max_years >= 0)
+  max_years INTEGER CHECK (max_years >= 0),
+  -- The years past which a job's score is held down in those preferences (choices.ts yearsLimit), or NULL for no limit.
+  years_limit INTEGER CHECK (years_limit >= 0)
 );
 
 -- The last attempt to fetch a job's posting text, for a job whose source listed none. A job with no row and no text
@@ -376,7 +378,9 @@ CREATE TABLE IF NOT EXISTS score_runs (
 -- gaps are in summary_lang (a score from before both were asked for) or English (/rank's). years_read is 1 once the AI
 -- was asked the fewest years of experience the posting asks for: years_asked is then that number, or NULL when the
 -- posting does not say. A score from before that, or taken from /rank, has years_read 0. A file from before these two
--- columns is rebuilt by db/index.ts (addScoreYears), since the check that ties them cannot be added in place.
+-- columns is rebuilt by db/index.ts (addScoreYears), since the check that ties them cannot be added in place. The row
+-- keeps the score as it was given: the hold for asking more years than the person's limit is put on as it is read
+-- (db/index.ts holdYears).
 CREATE TABLE IF NOT EXISTS job_scores (
   job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
   run_id INTEGER NOT NULL REFERENCES score_runs(id),

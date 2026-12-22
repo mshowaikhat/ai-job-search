@@ -850,12 +850,12 @@ const withText = (n: number) => ({ ...fixtureJob(n), description: TEXT });
 
 test("a check scores its new jobs after its sources, once, at most perCheck of them, only through the injected scorer", async () => {
   const finds: Source = { name: "company:Example Co", run: async () => ({ kind: "ok", postings: [withText(7), withText(8)] }) };
-  const { ws } = setup({ scoring: CHOICE });
-  const asked: { queued: number; lang: string; limit?: number; ids?: readonly string[] }[] = [];
+  const { ws } = setup({ scoring: CHOICE, prefs: { experience: ["mid"] } });
+  const asked: { queued: number; lang: string; limit?: number; ids?: readonly string[]; yearsLimit?: number | null }[] = [];
   const api = createApi(ws, {
     ...fakeDeps(() => [finds]),
-    score: async (store, _pref, { lang, limit, ids }) => {
-      asked.push({ queued: scoringQueue(store).length, lang, limit, ids });
+    score: async (store, _pref, { lang, limit, ids, yearsLimit }) => {
+      asked.push({ queued: scoringQueue(store).length, lang, limit, ids, yearsLimit });
       return { runtime: "claude", report: { outcome: "nothing", ...tallyOf({ remaining: 2 }) } };
     },
   });
@@ -866,7 +866,7 @@ test("a check scores its new jobs after its sources, once, at most perCheck of t
     (e) => e.type === "scoring" && e.run.finished !== null,
     () => scored.request("/api/refresh", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang: "ar" }) }),
   );
-  expect(asked).toEqual([{ queued: 2, lang: "ar", limit: 24, ids: undefined }]);
+  expect(asked).toEqual([{ queued: 2, lang: "ar", limit: 24, ids: undefined, yearsLimit: 5 }]);
   // The check ends first; scoring is a run of its own after it.
   const order = seen.filter((e) => e.type === "refresh" || e.type === "scoring").map((e) => `${e.type}:${e.run.finished ? "end" : "on"}`);
   expect(order.indexOf("refresh:end")).toBeLessThan(order.indexOf("scoring:on"));

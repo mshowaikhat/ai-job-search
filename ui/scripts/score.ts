@@ -7,6 +7,7 @@
 // --verbose prints each job's state as it changes. Exits 1 when the run stopped early or no AI is chosen.
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { yearsLimit } from "../server/choices.ts";
 import { open, scoredWithoutYears } from "../server/db/index.ts";
 import { loadPreferences, scoringChoice } from "../server/prefs.ts";
 import { studentOf } from "../server/relevance.ts";
@@ -56,7 +57,7 @@ async function main(): Promise<void> {
     console.log("scoring: every scored job already has its years");
     return store.db.close();
   }
-  const outcome = await score(store, choice, { lang, ids, limit, onJob, student: studentOf(prefs.prefs) });
+  const outcome = await score(store, choice, { lang, ids, limit, onJob, student: studentOf(prefs.prefs), yearsLimit: yearsLimit(prefs.prefs) });
   store.db.close();
   for (const line of describeScoring(outcome.runtime, outcome.report)) console.log(line);
   if (outcome.report.outcome === "stopped" || outcome.report.outcome === "not_chosen") process.exit(1);

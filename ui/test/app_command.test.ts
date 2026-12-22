@@ -251,8 +251,8 @@ describe("import", () => {
 
 describe("scores an agent makes", () => {
   // A made-up user whose profile the rubric is built from, with one job waiting for a score.
-  function waiting() {
-    const ws = user();
+  function waiting(options: FixtureOptions = {}) {
+    const ws = user(options);
     const skill = join(ws.repo, ".claude", "skills", "job-application-assistant");
     mkdirSync(skill, { recursive: true });
     writeFileSync(join(skill, "01-candidate-profile.md"), "# Candidate\n\nA data analyst with four years of SQL and Power BI.\n");
@@ -299,6 +299,21 @@ describe("scores an agent makes", () => {
     } finally {
       store.db.close();
     }
+  });
+
+  test("a score made for a posting asking for far more years than the person's level is Poor in /rank's record too", () => {
+    const { ws, id } = waiting({ prefs: { locations: { allowed: ["Riyadh"] }, experience: ["entry"] } });
+    const store = open(ws.db, ws.repo);
+    const key = getJob(store, id)!.upstreamKey;
+    store.db.close();
+    const seen = join(ws.repo, "job_scraper", "seen_jobs.json");
+    mkdirSync(join(ws.repo, "job_scraper"), { recursive: true });
+    writeFileSync(seen, JSON.stringify({ seen: { [key]: { status: "new", title: "Data Analyst", company: "Example Co" } } }));
+    const file = join(ws.repo, "scores.json");
+    writeFileSync(file, JSON.stringify({ results: [{ ...result(id), min_years: 5 }] }));
+    expect(app(ws.repo, "scores", file).answer).toMatchObject({ ok: true, scored: 1 });
+    const entry = JSON.parse(readFileSync(seen, "utf8")).seen[key];
+    expect(entry).toMatchObject({ rank_score: 29, gaps: ["Asks for at least 5 years of experience"] });
   });
 
   test("a job already scored, or one the person saved, is refused with why, and its score is left as it was", () => {

@@ -7,6 +7,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
+import { yearsLimit } from "./choices.ts";
 import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompany, setCareersUrl, setLinkedIn, setLinkedInOnly, setRobotsAllowed, unfollowCompany, type ListChange } from "./companies.ts";
 import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
@@ -617,7 +618,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       let finished: NonNullable<ScoringRun["finished"]>;
       let remaining = scoring!.remaining;
       try {
-        const { runtime, report } = await deps.score(db(), prefs().scoring, { lang, ids, limit, asked: take, onJob, stopped: () => scoring!.stopping, student: studentOf(prefs()) });
+        const { runtime, report } = await deps.score(db(), prefs().scoring, { lang, ids, limit, asked: take, onJob, stopped: () => scoring!.stopping, student: studentOf(prefs()), yearsLimit: yearsLimit(prefs()) });
         for (const line of describeScoring(runtime, report)) console.log(line);
         if (report.outcome !== "not_chosen") remaining = report.remaining;
         finished =

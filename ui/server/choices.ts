@@ -7,6 +7,15 @@ export type EmploymentType = (typeof EMPLOYMENT_TYPES)[number];
 // The career stages a user looks for. A title that names another stage is set aside.
 export const EXPERIENCE_LEVELS = ["intern", "entry", "mid", "senior"] as const;
 export type ExperienceLevel = (typeof EXPERIENCE_LEVELS)[number];
+// The most years of experience a posting for each stage asks for; null is no limit.
+const LEVEL_YEARS: Record<ExperienceLevel, number | null> = { intern: 0, entry: 2, mid: 5, senior: null };
+// The years of experience past which a posting's score is held down (scoring/score.ts yearsCeiling): the limit the user
+// set, else the one of the highest stage they chose. Null is no limit: no stage chosen, or senior among them.
+export function yearsLimit({ experience, maxYearsAsked }: { experience: readonly ExperienceLevel[]; maxYearsAsked?: number }): number | null {
+  if (maxYearsAsked !== undefined) return maxYearsAsked;
+  const top = EXPERIENCE_LEVELS.findLast((level) => experience.includes(level));
+  return top === undefined ? null : LEVEL_YEARS[top];
+}
 // Where the work happens. An empty preference allows all three.
 export const WORK_MODES = ["onsite", "hybrid", "remote"] as const;
 export type WorkMode = (typeof WORK_MODES)[number];

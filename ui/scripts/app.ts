@@ -24,6 +24,7 @@ import { parseCli, urlArg } from "./args.ts";
 import { pypdfStatus } from "./setup_checks.ts";
 import { createApi, liveDeps, type ApiDeps, type FollowChoices, type FollowedCompany, type RefreshRun, type SettingsSaved, type Status, type Task, type Unfollowed } from "../server/api.ts";
 import type { SettingsView } from "../server/settings.ts";
+import { yearsLimit } from "../server/choices.ts";
 import { companyMatcher, loadCompanies, type Company } from "../server/companies.ts";
 import {
   getCareersPage, getCompanySource, getJob, getScore, getStatus, inboxGroups, open, scoringQueue, sourceRuns, type InboxEntry, type JobInput, type SetAside, type Store,
@@ -601,7 +602,7 @@ function gated(jobs: readonly NonNullable<ReturnType<typeof getJob>>[]) {
 // The agent's results go through the app's own scoring run (score.ts scoreJobs), its answer taking the place of the AI
 // call: each job the batch sends gets the agent's result for that job, under the key the batch gives it (BatchCall
 // jobs). So every rule of a score holds as it does for the app's scorer: the checks, the overall score from the
-// dimensions, the hold on student-only postings, the gate's verdict, the record of the run and /rank's copy.
+// dimensions, the holds on student-only postings and on the years asked, the gate's verdict, the record of the run and /rank's copy.
 async function saveAgentScores(store: Store, ids: string[], results: readonly Record<string, unknown>[], prefs: Preferences, lang: Lang) {
   const byId = new Map(results.filter((r) => typeof r.key === "string").map((r) => [r.key as string, r]));
   const runner: BatchRunner = async ({ jobs = [] }) => ({
@@ -610,7 +611,7 @@ async function saveAgentScores(store: Store, ids: string[], results: readonly Re
   });
   return scoreJobs(store, {
     choice: { runtime: prefs.scoring?.runtime ?? "claude", model: AGENT_MODEL, effort: null },
-    runner, gate: postingGuard, lang, rubric: buildRubric(store.repo).text, ids, student: studentOf(prefs),
+    runner, gate: postingGuard, lang, rubric: buildRubric(store.repo).text, ids, student: studentOf(prefs), yearsLimit: yearsLimit(prefs),
     shared: { ranked: () => rankedEntries(store.repo), write: (r) => shareWithRank(store.repo, r) },
   });
 }
