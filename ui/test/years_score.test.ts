@@ -2,7 +2,7 @@
 // years lead "What is missing", and the hold follows the person's levels and limit as they are now.
 import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
-import { effectOfSave } from "../server/changes.ts";
+import { effectOfSave, jobOptions } from "../server/changes.ts";
 import { inboxEntries, inboxGroups, open, syncVerdicts, upsertJob, type Store } from "../server/db/index.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
 import { scoreAfterRefresh } from "../server/run.ts";
@@ -138,6 +138,17 @@ describe("a job scored before", () => {
     expect(inboxGroups(store).setAside.map((j) => [j.id, j.setAside])).toEqual([[id, { kind: "low_score", score: 29 }]]);
     expect(effectOfSave(store, GRADUATE, prefs(), [])).toMatchObject({ aside: 0, back: 1 });
   });
+});
+
+test("Preferences offers a higher years limit for a job only the years hold down, and calls any other Poor job fixed", async () => {
+  const offered = (store: Store, id: string) => jobOptions(store, GRADUATE, [], [], inboxEntries(store).find((e) => e.id === id)!);
+  const held = await scored(GRADUATE, 5);
+  const { fixed, options } = offered(held.store, held.id);
+  expect(fixed).toBe(false);
+  expect(options).toMatchObject([{ what: { kind: "maxYears", years: 5 }, apply: { filters: { maxYearsAsked: 5 } }, effect: { back: 1 } }]);
+
+  held.store.db.exec("UPDATE job_scores SET ai_score = 20, score = 20");
+  expect(offered(held.store, held.id)).toMatchObject({ fixed: true, options: [] });
 });
 
 test("/rank's record gets the held score, and reading it back never fixes the hold in place", async () => {

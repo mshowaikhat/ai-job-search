@@ -1,13 +1,14 @@
 // What a change to the preferences or the rules does to the jobs listed now, counted before it is made, and the
 // changes the Preferences screen offers for one job ("Fewer like this", "Change what gets set aside"). Every count
 // comes from the same grouping the Inbox uses (db grouper), run on the preferences and rules as they would be.
-import { EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, WORK_MODES, type EmploymentType, type ExperienceLevel, type WorkMode } from "./choices.ts";
+import { EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, WORK_MODES, yearsLimit, type EmploymentType, type ExperienceLevel, type WorkMode } from "./choices.ts";
 import { isFollowed, type Company } from "./companies.ts";
-import { getJob, getSkip, grouper, type AsideView, type InboxEntry, type InboxGroup, type SetAside, type Store } from "./db/index.ts";
+import { getJob, getScore, getSkip, grouper, type AsideView, type InboxEntry, type InboxGroup, type SetAside, type Store } from "./db/index.ts";
 import { employmentTypeOf } from "./filters.ts";
 import { inUse, type MatchField, type Rule, type RuleMatch } from "./less.ts";
 import type { Preferences } from "./prefs.ts";
 import { roleKinds, stageOf } from "./relevance.ts";
+import { fitOf, yearsCeiling } from "./scoring/score.ts";
 import type { Filters } from "./settings.ts";
 import { containsPhrase, containsTerm, nameKey, placeOf, samePlaceName, tokens, workModeOf } from "./text.ts";
 
@@ -260,7 +261,11 @@ export function jobOptions(
   const under = grouper(store);
   const now = under(prefs, rules);
   const listed = countGroups(now, under.view);
-  const changes = offer === "aside" ? asideChanges(job, prefs, followed) : job.setAside ? backChanges(job, job.setAside, prefs, rules) : [];
+  // A Poor score that only the years asked hold down (scoring/score.ts yearsCeiling) comes back as a years limit does.
+  const stored = job.setAside?.kind === "low_score" ? getScore(store, job.id) : null;
+  const heldAt = stored && fitOf(stored.score) !== "poor" && yearsCeiling(stored.years, yearsLimit(prefs)) !== null ? (stored.years as number) : null;
+  const aside: SetAside | null = heldAt === null ? job.setAside : { kind: "years", asked: heldAt, limit: yearsLimit(prefs)! };
+  const changes = offer === "aside" ? asideChanges(job, prefs, followed) : aside ? backChanges(job, aside, prefs, rules) : [];
   const options = changes
     .map(({ what, apply }): Option => {
       const next = withChange(prefs, rules, apply);
@@ -270,5 +275,5 @@ export function jobOptions(
     // "fewer like this": it is what the whole list has in common, such as the city the user lives in.
     .filter((o) => (offer === "back" ? o.effect.back > 0 : o.effect.aside > 0 && o.effect.aside * 2 <= listed.main + listed.lower));
   const { id, title, company, location, group, setAside } = job;
-  return { job: { id, title, company, location, group, setAside }, offer, options, fixed: setAside !== null && (setAside.kind === "low_score" || setAside.kind === "veto") };
+  return { job: { id, title, company, location, group, setAside }, offer, options, fixed: heldAt === null && setAside !== null && (setAside.kind === "low_score" || setAside.kind === "veto") };
 }
