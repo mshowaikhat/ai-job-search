@@ -22,7 +22,7 @@ export const QUESTIONS = [
   { id: "linkedin", how: "asked", fields: ["linkedin.enabled", "linkedin.followedCompanies", "linkedin.locations"] },
   { id: "companies", how: "asked", fields: [] },
   { id: "scoring", how: "asked", fields: ["scoring.runtime", "scoring.model", "scoring.effort"] },
-  { id: "scheduledScoring", how: "default", fields: ["scoring.auto", "scoring.perCheck"] },
+  { id: "scheduledScoring", how: "default", fields: ["scoring.auto", "scoring.perCheck", "scoring.perCheckSet"] },
   { id: "schedule", how: "default", fields: ["schedule.enabled", "schedule.cadence", "schedule.time", "schedule.notify"] },
   { id: "browser", how: "default", fields: ["browser.maxRung"] },
   { id: "browseExtension", how: "default", fields: ["browser.browseExtension"] },

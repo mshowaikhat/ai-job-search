@@ -481,7 +481,7 @@ function AiRow({ settings, change }: { settings: SettingsView; change: Change })
   );
 }
 
-// Whether a look also scores what it found, and how many jobs at most.
+// Whether a look also scores what it found, and how many jobs at most: every one when the box is empty.
 function AutoRow({ settings, status, change }: { settings: SettingsView; status: Status | null; change: Change }) {
   const { t } = useLang();
   const cost = costWords(status?.scoring.cost ?? null);
@@ -490,14 +490,14 @@ function AutoRow({ settings, status, change }: { settings: SettingsView; status:
   const limitId = useId();
   const scoring = settings.scoring;
   const on = scoring !== null && scoring.auto !== false;
-  const stored = String(perCheckOf(scoring));
+  const stored = perCheckOf(scoring);
   const [limit, setLimit] = useState(stored);
   useEffect(() => setLimit(stored), [stored]);
   const send = (next: NonNullable<SettingsView["scoring"]>) => void run(change((s) => ({ ...s, scoring: next }), { scoring: next })).catch(() => {});
   const commit = () => {
-    const n = Number(limit);
-    if (!scoring || !Number.isInteger(n) || n < 1 || n > 500) return setLimit(stored);
-    if (String(n) !== stored) send({ ...scoring, perCheck: n });
+    const n = limit === "" ? null : Number(limit);
+    if (!scoring || n === 0) return setLimit(stored);
+    if (String(n ?? "") !== stored) send({ ...scoring, perCheck: n, perCheckSet: n !== null });
   };
   return (
     <Row label={t("settings.auto.label")} save={save} data-row="auto">
@@ -509,7 +509,8 @@ function AutoRow({ settings, status, change }: { settings: SettingsView; status:
         <label htmlFor={limitId}>{t("settings.auto.limit")}</label>
         <input
           id={limitId}
-          className="input number"
+          className="input number wide"
+          placeholder={t("settings.auto.none")}
           inputMode="numeric"
           value={limit}
           disabled={!on}

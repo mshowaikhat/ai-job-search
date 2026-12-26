@@ -11,7 +11,7 @@ import {
   claudeBatchArgs, cliEnv, opencodeBatchArgs, opencodeBatchConfig, OPENCODE_AGENT, parseClaudeBatch, parseOpencode, postingGuard, scoringProblem,
 } from "../server/scoring/runtimes.ts";
 import {
-  ANSWER_SCHEMA, autoScoring, bandOf, fitOf, MAX_TRIES, overall, PER_CHECK, scoreJobs, Stop, WEIGHTS, type BatchCall, type BatchRunner, type Gate, type JobState, type Lang,
+  ANSWER_SCHEMA, autoScoring, bandOf, fitOf, MAX_TRIES, overall, scoreJobs, Stop, WEIGHTS, type BatchCall, type BatchRunner, type Gate, type JobState, type Lang,
   type ScoreOptions,
 } from "../server/scoring/score.ts";
 import { rankedEntries, shareWithRank } from "../server/scoring/shared.ts";
@@ -305,8 +305,8 @@ test("a run scores at most its limit and reports the queue left", async () => {
   const two = allScored();
   expect(await run(s2, two.runner, { limit: 3, batchSize: 8, asked: () => asked.splice(0) })).toMatchObject({ scored: 4, remaining: 0 });
   expect(two.sent[0]!.jobs[0]!.title).toBe(POSTINGS[0]!.title);
-  expect(autoScoring(null)).toEqual({ on: false, perCheck: PER_CHECK });
-  expect(autoScoring({ runtime: "claude", model: "m", effort: null })).toEqual({ on: true, perCheck: 24 });
+  expect(autoScoring(null)).toEqual({ on: false, perCheck: null });
+  expect(autoScoring({ runtime: "claude", model: "m", effort: null })).toEqual({ on: true, perCheck: null });
   expect(autoScoring({ runtime: "claude", model: "m", effort: null, auto: false, perCheck: 8 })).toEqual({ on: false, perCheck: 8 });
 });
 

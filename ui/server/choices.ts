@@ -28,8 +28,12 @@ export type BrowserWindow = (typeof BROWSER_WINDOWS)[number];
 // A removal's reason in the person's own words is one short line: it goes to the AI as data, so it is kept short. The
 // Inbox's field stops at it too.
 export const MAX_SKIP_NOTE = 120;
-// The most jobs one look scores by itself when the user has set no number of their own.
-export const PER_CHECK = 24;
+// The most jobs one look scores by itself is the person's own number, and there is no limit without one. Setup used to
+// write 24 for everyone, so a stored 24 counts as chosen only with `perCheckSet`, which is written with every number the
+// person gives.
+const SETUP_PER_CHECK = 24;
+export const chosenPerCheck = (perCheck: number | undefined, set: boolean | undefined): number | undefined =>
+  perCheck === SETUP_PER_CHECK && !set ? undefined : perCheck;
 // The most years of experience the AI may read a posting as asking for, and the highest limit a user may set.
 export const MAX_YEARS = 60;
 

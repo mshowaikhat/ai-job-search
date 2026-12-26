@@ -112,7 +112,7 @@ A finished answers file, for a made-up person (setup_apply.ts and its tests read
     "notFollowed": [{ "name": "Example Holding", "reason": "no careers page was found and you chose to skip it" }]
   },
   "scoring": { "runtime": "claude", "model": "sonnet", "effort": "medium" },
-  "scheduledScoring": { "auto": true, "perCheck": 24 },
+  "scheduledScoring": { "auto": true },
   "schedule": { "cadence": "weekdays", "time": "18:00", "notify": true },
   "browser": "headless",
   "browseExtension": false,
@@ -781,14 +781,14 @@ Questions 19 to 23 are not asked. Each has the default below, the answer this fi
 
 | Question | Default saved | What it does on the computer |
 |---|---|---|
-| 19. `scheduledScoring` | `{ "auto": true, "perCheck": 24 }`; `{ "auto": true }` when `scoring` is `null` | nothing |
+| 19. `scheduledScoring` | `{ "auto": true }` | nothing |
 | 20. `schedule` | `{ "cadence": "weekdays", "time": "18:00", "notify": true }` | adds a Windows scheduled task |
 | 21. `browser` | `"headless"`; `"visible"` when the user said yes at question 17 to reading a company's page in a window they can see | nothing |
 | 22. `browseExtension` | `false` | nothing |
 | 23. `shortcut` | `true` | puts a shortcut on the desktop |
 
 > **The rest is set to what most people pick. Change any?**
-> 1. **Scoring after each check:** on, up to 24 new jobs per check. Each check then uses part of your AI plan.
+> 1. **Scoring after each check:** on, for every new job that could fit. Each check then uses part of your AI plan. The first check finds the most, so it uses the most; you can stop it in the app and keep the scores so far.
 > 2. **Automatic checks:** Sunday to Thursday at 18:00, with a Windows notification when a new job fits. This adds a scheduled task to Windows on this computer. It runs only while the computer is on.
 > 3. **Browser window:** checks stay in the background, and no window opens on your screen.
 > 4. **The AI using your own browser in chats:** off.
@@ -797,7 +797,7 @@ Questions 19 to 23 are not asked. Each has the default below, the answer this fi
 > Reply "yes" to keep them all, or the numbers you want to change.
 
 > **ضبطتُ الباقي على ما يختاره معظم الناس. هل تريد تغيير شيء؟**
-> 1. **التقييم بعد كل بحث:** مفعّل، حتى 24 وظيفة جديدة في كل بحث. وكل بحث يستهلك عندها جزءًا من اشتراكك في الذكاء الاصطناعي.
+> 1. **التقييم بعد كل بحث:** مفعّل، لكل وظيفة جديدة قد تناسبك. وكل بحث يستهلك عندها جزءًا من اشتراكك في الذكاء الاصطناعي. البحث الأول يجد أكثر الوظائف فيستهلك أكثر، ويمكنك إيقافه في التطبيق وتبقى التقييمات التي تمّت.
 > 2. **البحث التلقائي:** من الأحد إلى الخميس الساعة 18:00، مع إشعار من Windows عند وجود وظيفة جديدة تناسبك. يضيف هذا مهمة مجدولة إلى Windows على هذا الجهاز، ولا تعمل إلا والجهاز يعمل.
 > 3. **نافذة المتصفح:** يبقى البحث في الخلفية، ولا تُفتح أي نافذة على شاشتك.
 > 4. **استخدام الذكاء الاصطناعي لمتصفحك في المحادثات:** مغلق.
@@ -817,17 +817,17 @@ When `scoring` is `null`, do not ask: save `{ "auto": true }` and say in one lin
 
 > **After each check, should the AI score the new jobs on its own?**
 > What this means for you: scores are ready when you open the Inbox, but each check uses some of your AI plan. With a limit, the rest wait in the Inbox until you press its Score button.
-> 1. **Yes, up to 24 jobs per check** *(recommended)*
-> 2. Yes, up to another number: tell me
+> 1. **Yes, all of them** *(recommended)*
+> 2. Yes, up to a number per check: tell me
 > 3. No, only when I press Score in the Inbox
 
 > **بعد كل بحث، هل يقيّم الذكاء الاصطناعي الوظائف الجديدة تلقائيًا؟**
 > ماذا يعني هذا لك: تكون التقييمات جاهزة حين تفتح الوارد، لكن كل بحث يستهلك جزءًا من اشتراكك. مع الحد الأقصى تنتظر البقية في الوارد حتى تضغط زر «قيّم» فيه.
-> 1. **نعم، حتى 24 وظيفة في كل بحث** *(موصى به)*
-> 2. نعم، حتى عدد آخر: أخبرني به
+> 1. **نعم، كلها** *(موصى به)*
+> 2. نعم، حتى عدد معيّن في كل بحث: أخبرني به
 > 3. لا، فقط عندما أضغط «قيّم» في الوارد
 
-Save `{ "auto": true, "perCheck": 24 }`, `{ "auto": true, "perCheck": <n> }` or `{ "auto": false }`.
+Save `{ "auto": true }`, `{ "auto": true, "perCheck": <n>, "perCheckSet": true }` for the number the user names, or `{ "auto": false }`. Never save a limit the user did not name.
 
 ### 20. Schedule (`schedule`)
 

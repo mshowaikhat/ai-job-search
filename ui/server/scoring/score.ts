@@ -11,7 +11,7 @@ import {
   startScoreRun, unscoredJobs, waitingForText, type Job, type Store,
 } from "../db/index.ts";
 
-import { MAX_YEARS, PER_CHECK } from "../choices.ts";
+import { MAX_YEARS } from "../choices.ts";
 import { locationVerdict } from "../filters.ts";
 import { requiresEnrolment } from "../relevance.ts";
 import { neutral } from "./neutral.ts";
@@ -31,11 +31,11 @@ export const FITS = ["strong", "good", "moderate", "weak", "poor"] as const;
 export type Fit = (typeof FITS)[number];
 export const fitOf = (score: number): Fit => (score >= 75 ? "strong" : score >= 60 ? "good" : score >= 45 ? "moderate" : score >= 30 ? "weak" : "poor");
 
-// After each check, scoring starts on its own unless the user turned `scoring.auto` off, and scores at most
-// `scoring.perCheck` jobs from the head of the queue; the rest stay queued for "Score N more".
-export { PER_CHECK };
-export const autoScoring = (choice: ScoringChoice | null): { on: boolean; perCheck: number } => ({
-  on: choice !== null && choice.auto !== false, perCheck: choice?.perCheck ?? PER_CHECK,
+// After each check, scoring starts on its own unless the user turned `scoring.auto` off, and scores the whole
+// queue. A user who set `scoring.perCheck` has at most that many scored, from the head of the queue; the rest stay
+// queued for "Score N more".
+export const autoScoring = (choice: ScoringChoice | null): { on: boolean; perCheck: number | null } => ({
+  on: choice !== null && choice.auto !== false, perCheck: choice?.perCheck ?? null,
 });
 
 // 04-job-evaluation.md's weights, in percent, as tools/rank_state.py holds them.

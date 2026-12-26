@@ -116,8 +116,8 @@ describe("how often", () => {
   });
 
   test("a look scores 24 jobs at most until the person sets a number", () => {
-    expect(perCheckOf(null)).toBe(24);
-    expect(perCheckOf({ runtime: "claude", model: "sonnet", effort: null, perCheck: 60 } as SettingsView["scoring"])).toBe(60);
+    expect(perCheckOf(null)).toBe("");
+    expect(perCheckOf({ runtime: "claude", model: "sonnet", effort: null, perCheck: 60 } as SettingsView["scoring"])).toBe("60");
   });
 });
 

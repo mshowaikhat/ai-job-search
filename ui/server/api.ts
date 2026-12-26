@@ -115,7 +115,7 @@ export type ScoringQueue = {
   queued: string[];
   waitingText: string[];
   failed: { id: string; reason: FailReason; detail: string | null }[];
-  auto: { on: boolean; perCheck: number };
+  auto: { on: boolean; perCheck: number | null };
   run: ScoringRun | null;
 };
 
@@ -775,20 +775,20 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   }
 
   // The rule `bun run refresh` follows: with scoring.auto on, scoring starts on its own once the posting texts are in,
-  // in the language the check was asked in, for at most scoring.perCheck jobs. A scoring run the user started meanwhile
+  // in the language the check was asked in, for at most scoring.perCheck jobs when it is set. A scoring run the user started meanwhile
   // is this scoring step.
-  function scoreAfterTexts(lang: Lang, auto: { on: boolean; perCheck: number }) {
+  function scoreAfterTexts(lang: Lang, auto: { on: boolean; perCheck: number | null }) {
     if (scoring && !scoring.finished) return setStage("scoring");
     if (auto.on && scoringQueue(db()).length > 0) {
       setStage("scoring");
-      startScoring(lang, { limit: auto.perCheck });
+      startScoring(lang, { limit: auto.perCheck ?? undefined });
       return;
     }
     finishCycle({ ok: true, error: null, scored: 0, problem: null });
   }
 
   // At startup, the posting texts a stopped app left waiting are read without another press, and scored after, as the
-  // check that queued them would have done: in the app's language, for at most scoring.perCheck jobs. The texts are read
+  // check that queued them would have done: in the app's language, for at most scoring.perCheck jobs when it is set. The texts are read
   // whatever the scoring setting; scoring follows only with scoring after checks on. Only while nothing else runs. A
   // check pressed meanwhile reads the rest and scores after; one that ended before its scoring step (its plan or every
   // source failed) leaves the scoring to this. It never rejects: it runs at startup with no one to answer.
@@ -807,7 +807,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       read(texts ? `${texts.fetched} of ${texts.jobs} fetched` : undefined);
       const lang = readMarker(markerPath(ws))?.language ?? "en";
       if (runs === checks) scoreAfterTexts(lang, auto);
-      else if (refresh?.finished && scoredCheck <= checks && auto.on && scoringQueue(db()).length > 0) startScoring(lang, { limit: auto.perCheck });
+      else if (refresh?.finished && scoredCheck <= checks && auto.on && scoringQueue(db()).length > 0) startScoring(lang, { limit: auto.perCheck ?? undefined });
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);
       console.error(`posting texts left from before the app started: ${error}`);

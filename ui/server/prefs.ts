@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RUNTIMES, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
 import {
-  BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, isDay, localDay, MAX_YEARS, pausedOn, WORK_MODES, type BrowserWindow, type Cadence,
+  BROWSER_WINDOWS, chosenPerCheck, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, isDay, localDay, MAX_YEARS, pausedOn, WORK_MODES, type BrowserWindow, type Cadence,
   type EmploymentType, type ExperienceLevel, type WorkMode,
 } from "./choices.ts";
 export {
@@ -340,22 +340,24 @@ export function scoringChoice(v: unknown, at: string, errors: string[]): Scoring
     errors.push("scoring must be an object with runtime, model and effort");
     return null;
   }
-  rejectUnknown(v, ["runtime", "model", "effort", "auto", "perCheck"], at, errors);
+  rejectUnknown(v, ["runtime", "model", "effort", "auto", "perCheck", "perCheckSet"], at, errors);
   const before = errors.length;
-  const { runtime, model, effort = null, auto, perCheck } = v;
+  const { runtime, model, effort = null, auto, perCheck, perCheckSet } = v;
   if (!RUNTIMES.includes(runtime as Runtime)) errors.push(`${at}runtime must be ${RUNTIMES.join(" or ")}, got ${JSON.stringify(runtime)}`);
   if (typeof model !== "string" || !model.trim()) errors.push(`${at}model must be a model name, got ${JSON.stringify(model)}`);
   if (effort !== null && (typeof effort !== "string" || !effort.trim())) {
     errors.push(`${at}effort must be an effort level such as "high", or null, got ${JSON.stringify(effort)}`);
   }
   if (auto !== undefined && typeof auto !== "boolean") errors.push(`${at}auto must be true or false, got ${JSON.stringify(auto)}`);
-  if (perCheck !== undefined && !(Number.isInteger(perCheck) && (perCheck as number) > 0)) {
+  if (perCheckSet !== undefined && typeof perCheckSet !== "boolean") errors.push(`${at}perCheckSet must be true or false, got ${JSON.stringify(perCheckSet)}`);
+  if (perCheck !== undefined && perCheck !== null && !(Number.isInteger(perCheck) && (perCheck as number) > 0)) {
     errors.push(`${at}perCheck must be a whole number of jobs above 0, got ${JSON.stringify(perCheck)}`);
   }
   if (errors.length > before) return null;
+  const most = perCheck === null ? null : chosenPerCheck(perCheck as number | undefined, perCheckSet as boolean | undefined);
   return {
     runtime: runtime as Runtime, model: (model as string).trim(), effort: effort === null ? null : (effort as string).trim(),
-    ...(auto !== undefined && { auto: auto as boolean }), ...(perCheck !== undefined && { perCheck: perCheck as number }),
+    ...(auto !== undefined && { auto: auto as boolean }), ...(most !== undefined && { perCheck: most }), ...(perCheckSet !== undefined && { perCheckSet: perCheckSet as boolean }),
   };
 }
 

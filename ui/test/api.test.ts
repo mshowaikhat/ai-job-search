@@ -848,7 +848,7 @@ const CHOICE = { runtime: "claude", model: "haiku", effort: null } as const;
 const TEXT = "A data analyst role building SQL models and dashboards for the retail team. ".repeat(8);
 const withText = (n: number) => ({ ...fixtureJob(n), description: TEXT });
 
-test("a check scores its new jobs after its sources, once, at most perCheck of them, only through the injected scorer", async () => {
+test("a check scores its new jobs after its sources, once, all of them with no limit set, only through the injected scorer", async () => {
   const finds: Source = { name: "company:Example Co", run: async () => ({ kind: "ok", postings: [withText(7), withText(8)] }) };
   const { ws } = setup({ scoring: CHOICE, prefs: { experience: ["mid"] } });
   const asked: { queued: number; lang: string; limit?: number; ids?: readonly string[]; yearsLimit?: number | null }[] = [];
@@ -866,7 +866,7 @@ test("a check scores its new jobs after its sources, once, at most perCheck of t
     (e) => e.type === "scoring" && e.run.finished !== null,
     () => scored.request("/api/refresh", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang: "ar" }) }),
   );
-  expect(asked).toEqual([{ queued: 2, lang: "ar", limit: 24, ids: undefined, yearsLimit: 5 }]);
+  expect(asked).toEqual([{ queued: 2, lang: "ar", limit: undefined, ids: undefined, yearsLimit: 5 }]);
   // The check ends first; scoring is a run of its own after it.
   const order = seen.filter((e) => e.type === "refresh" || e.type === "scoring").map((e) => `${e.type}:${e.run.finished ? "end" : "on"}`);
   expect(order.indexOf("refresh:end")).toBeLessThan(order.indexOf("scoring:on"));
@@ -959,7 +959,7 @@ test("each job's state reaches the page, ids score one job, and a stop names its
     expect(runs.map((r) => r.states[a!])).toEqual(["queued", "scoring", "scored", "scored"]);
     expect(runs.at(-1)).toMatchObject({ jobs: 1, read: 1, scored: 1, finished: { outcome: "error", problem: "limit" } });
     const queue = (await (await scorer.request("/api/score")).json()) as ScoringQueue;
-    expect(queue).toMatchObject({ queued: [a], auto: { on: true, perCheck: 24 }, failed: [] });
+    expect(queue).toMatchObject({ queued: [a], auto: { on: true, perCheck: null }, failed: [] });
     expect(queue.waitingText).toContain(b!);
   } finally {
     log.mockRestore();

@@ -27,7 +27,7 @@ import { nameDoubt, type Discovery } from "../server/discover/discover.ts";
 import { isInterest } from "../server/discover/doors.ts";
 import { parsePreferences, PERIODS, type Period } from "../server/prefs.ts";
 import { linkedinFor } from "../server/source_choice.ts";
-import { BROWSER_WINDOWS, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, WORK_MODES } from "../server/choices.ts";
+import { BROWSER_WINDOWS, CADENCES, chosenPerCheck, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, WORK_MODES } from "../server/choices.ts";
 import { markerPath, readMarker, type SetupMarker } from "../server/setup_marker.ts";
 import { canonicalPlace } from "../server/text.ts";
 import { workspace } from "../server/workspace.ts";
@@ -83,7 +83,7 @@ export type Answers = Partial<{
   linkedin: { enabled: boolean; followedCompanies?: boolean; locations?: string[] };
   companies: Companies;
   scoring: { runtime: string; model: string; effort: string | null } | null;
-  scheduledScoring: { auto: boolean; perCheck?: number };
+  scheduledScoring: { auto: boolean; perCheck?: number; perCheckSet?: boolean };
   schedule: Schedule | "off";
   browser: "headless" | "visible";
   browseExtension: boolean;
@@ -169,8 +169,8 @@ const CHECKS: Record<QuestionId, [(v: unknown) => boolean, string]> = {
     '{ "named": [...], "follow": [{ "name", "careersUrl", "linkedinUrl"? } or { "name", "linkedinOnly": true, "linkedinUrl"? }], "interest"?: [{ "name", "careersUrl" }], "notFollowed": [{ "name", "reason" }] }, where a linkedinUrl is a LinkedIn company page such as https://www.linkedin.com/company/acme'],
   scoring: [(v) => v === null || (isObject(v) && typeof v.runtime === "string" && typeof v.model === "string"),
     '{ "runtime": "claude", "model": "<as listed>", "effort": "<level>" | null }, or null for decide later'],
-  scheduledScoring: [(v) => isObject(v) && typeof v.auto === "boolean" && (v.perCheck === undefined || Number.isInteger(v.perCheck)),
-    '{ "auto": true, "perCheck": 24 }'],
+  scheduledScoring: [(v) => isObject(v) && typeof v.auto === "boolean" && (v.perCheck === undefined || Number.isInteger(v.perCheck)) && (v.perCheckSet === undefined || typeof v.perCheckSet === "boolean"),
+    '{ "auto": true }, or { "auto": true, "perCheck": 40, "perCheckSet": true } for a limit the user named'],
   schedule: [(v) => v === "off" || (isObject(v) && CADENCES.includes(v.cadence as never) && typeof v.time === "string" && typeof v.notify === "boolean"),
     `"off", or { "cadence": ${CADENCES.join(" | ")}, "time": "18:00", "notify": true }`],
   browser: [(v) => BROWSER_WINDOWS.includes(v as never), BROWSER_WINDOWS.join(" or ")],
@@ -256,12 +256,15 @@ export function preferencesFrom(current: Obj, a: Answers): { raw: Obj; pending: 
   // Scoring after each check belongs to the scoring choice; with no AI chosen yet it waits in the marker and is written
   // by the run that saves one.
   if (a.scheduledScoring) {
-    const { auto, perCheck } = a.scheduledScoring;
+    const { auto, perCheckSet } = a.scheduledScoring;
+    // Answers saved before the limit went hold the 24 every setup wrote.
+    const perCheck = chosenPerCheck(a.scheduledScoring.perCheck, perCheckSet);
     if (isObject(raw.scoring)) {
       const s = raw.scoring as Obj;
       s.auto = auto;
-      if (perCheck !== undefined) s.perCheck = perCheck;
-      else delete s.perCheck;
+      delete s.perCheck;
+      delete s.perCheckSet;
+      if (perCheck !== undefined) Object.assign(s, { perCheck, perCheckSet: true });
     } else pending.scheduledScoring = a.scheduledScoring;
   }
 

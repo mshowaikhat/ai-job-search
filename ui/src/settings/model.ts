@@ -1,5 +1,5 @@
 // The Settings screen's rules, free of React so tests can hold them.
-import { localDay, PER_CHECK, type Cadence } from "../../server/choices.ts";
+import { localDay, type Cadence } from "../../server/choices.ts";
 import type { SettingsView, Status } from "../lib/api.ts";
 
 type Schedule = SettingsView["schedule"];
@@ -36,8 +36,8 @@ export function pauseEnd(pause: Pause, now: Date): string {
 // The first day a pause can end on: tomorrow, since a pause until today pauses nothing.
 export const firstPauseEnd = (now: Date) => localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
 
-// The most jobs one look scores.
-export const perCheckOf = (scoring: SettingsView["scoring"]): number => scoring?.perCheck ?? PER_CHECK;
+// The most jobs one look scores as its box shows it: empty is no limit.
+export const perCheckOf = (scoring: SettingsView["scoring"]): string => String(scoring?.perCheck ?? "");
 
 // What the cost line beside "Score after each look" says: the dollars over the days, and a job's share when jobs were
 // scored. Small amounts keep a third decimal, so a job that costs a cent still shows.

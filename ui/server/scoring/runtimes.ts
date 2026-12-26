@@ -20,9 +20,11 @@ export interface ScoringChoice {
   runtime: Runtime;
   model: string;
   effort: string | null;
-  // Scoring after each check, on unless false, and how many jobs it scores at most (score.ts autoScoring).
+  // Scoring after each check, on unless false, and how many jobs it scores at most (score.ts autoScoring): absent or
+  // null is no limit. perCheckSet says the person gave the number (choices.ts chosenPerCheck).
   auto?: boolean;
-  perCheck?: number;
+  perCheck?: number | null;
+  perCheckSet?: boolean;
 }
 
 export const isInstalled = (r: Runtime) => Bun.which(r) !== null;

@@ -372,8 +372,8 @@ export async function proposeRules(store: Store, choice: ScoringChoice | null, p
   }
 }
 
-// After a check, by the same rule for the CLI and the UI: with `scoring.auto` on, the AI scores up to
-// `scoring.perCheck` jobs from the head of the queue; the rest stay queued. `score` is injected so tests never call a
+// After a check, by the same rule for the CLI and the UI: with `scoring.auto` on, the AI scores the
+// queue, or `scoring.perCheck` jobs from its head when the user set a limit; the rest then stay queued. `score` is injected so tests never call a
 // paid runtime.
 export async function scoreAfterRefresh(
   store: Store,
@@ -385,7 +385,7 @@ export async function scoreAfterRefresh(
   // With no choice, the run below says so; "bun run score" would only say the same.
   const auto = autoScoring(prefs.scoring);
   if (prefs.scoring !== null && (!auto.on || skip)) return [`${queued} jobs queued for scoring: bun run score`];
-  const { runtime, report } = await run(store, prefs.scoring, { lang, limit: auto.perCheck, student: studentOf(prefs), yearsLimit: yearsLimit(prefs), places: prefs.locations.allowed });
+  const { runtime, report } = await run(store, prefs.scoring, { lang, limit: auto.perCheck ?? undefined, student: studentOf(prefs), yearsLimit: yearsLimit(prefs), places: prefs.locations.allowed });
   return describeScoring(runtime, report);
 }
 

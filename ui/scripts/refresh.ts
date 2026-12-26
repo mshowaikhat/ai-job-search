@@ -10,8 +10,8 @@
 // profile/followed_companies.json by default) is its own source,
 // `company:<name>`, read the way careers discovery found, through its robots
 // override when it has one; they replace the ats-search portal's own pass over
-// that file. Then, with scoring.auto on (the default), the AI scores up to
-// scoring.perCheck jobs from the head of the queue (summaries and the notification in --lang,
+// that file. Then, with scoring.auto on (the default), the AI scores the
+// queue, or scoring.perCheck jobs from its head when that limit is set (summaries and the notification in --lang,
 // by default the language chosen in setup or Settings); the rest stay queued for `bun run score`. Exits 1 only when every source errored.
 //
 // --root is the folder whose profile/ and .agents/skills/ are used (the repo
