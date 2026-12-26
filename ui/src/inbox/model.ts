@@ -90,21 +90,25 @@ export type ScoreState =
   | { kind: "scored"; fit: Fit; score: number }
   | { kind: "scoring" }
   | { kind: "queued" }
-  | { kind: "waiting_text" }
+  // No posting text: the search under way still reads it ("now"), the next one does ("next"), or none will (null).
+  | { kind: "waiting_text"; read: "now" | "next" | null }
   | { kind: "failed"; reason: FailReason }
   // No score and nothing under way: "Score now" starts one.
   | { kind: "none" };
 
+// Whether a search is going whose step that reads the posting texts is under way or still to come.
+export const readsTexts = (activity: Activity | undefined): boolean => activity?.phase === "checking" || activity?.phase === "reading";
+
 // `kept` is a job in the Tracker: its posting is read whatever group the Inbox would give it. A scored job asked to be
 // scored again shows the run until its new score is in.
-export function scoreState(job: InboxEntry, queue: ScoringQueue | undefined, run: ScoringRun | null | undefined, kept = false): ScoreState {
+export function scoreState(job: InboxEntry, queue: ScoringQueue | undefined, run: ScoringRun | null | undefined, reading: boolean, kept = false): ScoreState {
   const live = run && !run.finished ? run.states[job.id] : undefined;
   if (live === "scoring" || live === "queued") return { kind: live };
   if (job.score) return { kind: "scored", fit: job.score.fit, score: job.score.score };
   const failed = queue?.failed.find((f) => f.id === job.id);
   if (failed) return { kind: "failed", reason: failed.reason };
   if (live === "failed") return { kind: "failed", reason: "failed" };
-  if ((kept || job.group !== "set_aside") && job.text.state !== "ready") return { kind: "waiting_text" };
+  if ((kept || job.group !== "set_aside") && job.text.state !== "ready") return { kind: "waiting_text", read: job.text.state !== "waiting" ? null : reading ? "now" : "next" };
   return { kind: "none" };
 }
 

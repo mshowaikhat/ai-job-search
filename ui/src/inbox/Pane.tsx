@@ -21,7 +21,7 @@ import { dayOf, daysUntil } from "../tracker/model.ts";
 import { causeOf, lastLine } from "../../server/scoring/cause.ts";
 import { stopWords } from "../shell/findStatus.ts";
 import { AgencyMark, langOf, ProgramMark } from "./List.tsx";
-import { asideReason, foundOn, isRemoved, scoreState } from "./model.ts";
+import { asideReason, foundOn, isRemoved, readsTexts, scoreState } from "./model.ts";
 
 function salaryText(job: InboxEntry, lang: Lang, t: ReturnType<typeof useLang>["t"]): string {
   const s = job.salary;
@@ -123,7 +123,7 @@ export function Score({ job, queue, run, status, onScore, kept = false }: {
 }) {
   const words = useLang();
   const { t } = words;
-  const state = scoreState(job, queue, run, kept);
+  const state = scoreState(job, queue, run, readsTexts(status?.activity), kept);
   const aside = kept ? null : asideReason(job);
   // A score that arrives while the job is open rises into place; one already there does not.
   const before = useRef({ id: job.id, scored: state.kind === "scored" });
@@ -180,8 +180,8 @@ export function Score({ job, queue, run, status, onScore, kept = false }: {
   const says =
     state.kind === "scoring" ? t("score.reading")
     : state.kind === "queued" ? t("score.queued")
-    // Only a text not tried yet is read on the next check; one the app tried and did not get waits on something else.
-    : state.kind === "waiting_text" ? t(job.text.state === "waiting" ? "score.waitingText" : "score.noText")
+    // Only a text not tried yet is read by a search; one the app tried and did not get waits on something else.
+    : state.kind === "waiting_text" ? t(state.read === "now" ? "score.textNow" : state.read === "next" ? "score.textNext" : "score.noText")
     : state.kind === "failed" && state.reason === "failed" ? t("score.failed.cause", { cause: t(`cause.${causeOf(failedSaid ?? "")}`) })
     : state.kind === "failed" ? t(`score.failed.${state.reason}`)
     : stopped ? stopped.text

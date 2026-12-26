@@ -19,7 +19,7 @@ import { State } from "../ui/State.tsx";
 import { toast } from "../ui/Toast.tsx";
 import { List, ListSkeleton, type AsideRows, type ProgramFilter, type RowHandlers } from "./List.tsx";
 import {
-  allJobs, groupsOf, holdOf, holdOrder, isRemoved, nextAfter, pagesRemoved, pagesSeen, pagesWithout, PROGRAM_ONLY, programsOnly, removeReasons, search, sections, viewRemoved,
+  allJobs, groupsOf, holdOf, holdOrder, isRemoved, nextAfter, pagesRemoved, pagesSeen, pagesWithout, PROGRAM_ONLY, programsOnly, readsTexts, removeReasons, search, sections, viewRemoved,
   toScoreKey, viewSeen, viewWithout, type AsidePages, type HeldOrder,
 } from "./model.ts";
 import { leaveRow, rowOf } from "./motion.ts";
@@ -388,7 +388,7 @@ export function Inbox({ status }: { status: Status | null }) {
   }
 
   const total = all.main.length + all.lower.length + (view?.setAside.count ?? 0);
-  const looking = status ? status.activity.phase === "checking" || status.activity.phase === "reading" : false;
+  const looking = readsTexts(status?.activity);
   const noSources = status ? status.followedCompanies === 0 && !status.linkedin : false;
   // Where "Find new jobs" looks, as the person set it up: LinkedIn only when it is on.
   const looksAt = !status || (status.linkedin && status.followedCompanies > 0) ? "both" : status.linkedin ? "linkedin" : "companies";
@@ -498,6 +498,7 @@ export function Inbox({ status }: { status: Status | null }) {
           onToggle={(key) => setOpen((o) => ({ ...o, [key]: !o[key] }))}
           queue={queue}
           run={run}
+          reading={looking}
           handlers={handlers}
           note={note}
           empty={empty}

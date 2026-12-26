@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import type { Activity, InboxEntry, InboxGroups, InboxView, ScoringQueue, ScoringRun } from "../src/lib/api.ts";
 import { inboxOrder, placeRank } from "../server/db/index.ts";
 import {
-  asideLabel, asideReason, closing, foundOn, holdOf, holdOrder, matches, nextAfter, pagesRemoved, pagesSeen, pagesWithout, programsOnly, scoreState, search, sections, viewRemoved,
+  asideLabel, asideReason, closing, foundOn, holdOf, holdOrder, matches, nextAfter, pagesRemoved, pagesSeen, pagesWithout, programsOnly, readsTexts, scoreState, search, sections, viewRemoved,
   toScoreKey, viewSeen, viewWithout, type AsidePages,
 } from "../src/inbox/model.ts";
 
@@ -192,27 +192,31 @@ describe("a job's score state", () => {
   const scored = job({ score: { score: 62, band: "worth_a_look", fit: "good", reasons: [], gaps: [], ar: null, verdicts: null } });
 
   test("a scored job says its fit, and the run while it is scored again", () => {
-    expect(scoreState(scored, queue(), null)).toEqual({ kind: "scored", fit: "good", score: 62 });
-    expect(scoreState(scored, queue(), run({ a: "scoring" })).kind).toBe("scoring");
-    expect(scoreState(scored, queue(), run({ a: "scoring" }, { at: "2026-12-02T09:00:00.000Z", outcome: "ok", scored: 1 }))).toEqual({ kind: "scored", fit: "good", score: 62 });
+    expect(scoreState(scored, queue(), null, false)).toEqual({ kind: "scored", fit: "good", score: 62 });
+    expect(scoreState(scored, queue(), run({ a: "scoring" }), false).kind).toBe("scoring");
+    expect(scoreState(scored, queue(), run({ a: "scoring" }, { at: "2026-12-02T09:00:00.000Z", outcome: "ok", scored: 1 }), false)).toEqual({ kind: "scored", fit: "good", score: 62 });
   });
 
   test("a job in the run under way is queued or scoring", () => {
-    expect(scoreState(job(), queue(), run({ a: "queued" })).kind).toBe("queued");
-    expect(scoreState(job(), queue(), run({ a: "scoring" })).kind).toBe("scoring");
+    expect(scoreState(job(), queue(), run({ a: "queued" }), false).kind).toBe("queued");
+    expect(scoreState(job(), queue(), run({ a: "scoring" }), false).kind).toBe("scoring");
   });
 
   test("a finished run no longer marks a job as scoring", () => {
-    expect(scoreState(job(), queue(), run({ a: "scoring" }, { at: "2026-12-02T09:00:00.000Z", outcome: "ok", scored: 0 })).kind).toBe("none");
+    expect(scoreState(job(), queue(), run({ a: "scoring" }, { at: "2026-12-02T09:00:00.000Z", outcome: "ok", scored: 0 }), false).kind).toBe("none");
   });
 
   test("a failure keeps its reason", () => {
-    expect(scoreState(job(), queue({ failed: [{ id: "a", reason: "timeout", detail: null }] }), null)).toEqual({ kind: "failed", reason: "timeout" });
+    expect(scoreState(job(), queue({ failed: [{ id: "a", reason: "timeout", detail: null }] }), null, false)).toEqual({ kind: "failed", reason: "timeout" });
   });
 
-  test("a job with no posting text waits for it, and one with text offers a score", () => {
-    expect(scoreState(job({ text: { state: "waiting", source: null, at: null } }), queue(), null).kind).toBe("waiting_text");
-    expect(scoreState(job(), queue(), null).kind).toBe("none");
+  test("a job with no posting text says whether this search or the next one reads it, and one with text offers a score", () => {
+    const text = (state: InboxEntry["text"]["state"]) => job({ text: { state, source: null, at: null } });
+    const read = (phase: Activity["phase"], state: InboxEntry["text"]["state"] = "waiting") => scoreState(text(state), queue(), null, readsTexts({ phase } as Activity));
+    expect([read("checking"), read("reading"), read("scoring"), read("done"), read("idle")].map((s) => s.kind === "waiting_text" && s.read)).toEqual(["now", "now", "next", "next", "next"]);
+    // One a fetch could not get is not promised again.
+    expect(read("checking", "blocked")).toEqual({ kind: "waiting_text", read: null });
+    expect(scoreState(job(), queue(), null, false).kind).toBe("none");
   });
 });
 

@@ -95,8 +95,7 @@ function Match({ job, state }: { job: InboxEntry; state: ScoreState }) {
     case "queued":
       return <span className="match">{t("row.queued")}</span>;
     case "waiting_text":
-      // Text not fetched yet comes with the next check; text a fetch could not get does not.
-      return <span className="match">{t(job.text.state === "waiting" ? "row.textNext" : "row.waitingText")}</span>;
+      return <span className="match">{t(state.read === "now" ? "row.textNow" : state.read === "next" ? "row.textNext" : "row.waitingText")}</span>;
     case "failed":
       return <span className="match">{t("row.failed")}</span>;
     case "none":
@@ -245,13 +244,15 @@ type ListProps = {
   onToggle: (group: "lower" | "setAside") => void;
   queue: ScoringQueue | undefined;
   run: ScoringRun | null | undefined;
+  // A search is going that still reads posting texts (model.ts readsTexts).
+  reading: boolean;
   handlers: RowHandlers;
   note: ReactNode;
   empty: ReactNode;
   scroller: RefObject<HTMLDivElement | null>;
 };
 
-export function List({ groups, all, aside, selected, query, onQuery, programs, open, onToggle, queue, run, handlers, note, empty, scroller }: ListProps) {
+export function List({ groups, all, aside, selected, query, onQuery, programs, open, onToggle, queue, run, reading, handlers, note, empty, scroller }: ListProps) {
   const { t, count } = useLang();
   const now = useNow();
   useRovingRows(scroller, selected);
@@ -282,7 +283,7 @@ export function List({ groups, all, aside, selected, query, onQuery, programs, o
   let i = 0;
   const rows = (list: InboxEntry[], staggered: boolean) =>
     list.map((job) => (
-      <Row key={job.id} job={job} index={staggered ? i++ : 99} selected={job.id === selected} isNew={isNew(job.id)} score={scoreState(job, queue, run)} handlers={handlers} />
+      <Row key={job.id} job={job} index={staggered ? i++ : 99} selected={job.id === selected} isNew={isNew(job.id)} score={scoreState(job, queue, run, reading)} handlers={handlers} />
     ));
   const group = (key: "lower" | "setAside", label: string, list: InboxEntry[], total: number, more = 0) => {
     // A search opens every group that holds a result.
