@@ -64,6 +64,9 @@ CREATE TABLE IF NOT EXISTS jobs (
   -- 1 while the title is only the kind of offer a Telegram post named ("Internship Program", telegram-search's row with
   -- no role): the posting's own title replaces it once, when the enrich step reads one (db saveTitle).
   title_from_kind INTEGER NOT NULL DEFAULT 0 CHECK (title_from_kind IN (0, 1)),
+  -- 1 once the job was judged in the user's places, and from then on: such a job is set aside for its place, never
+  -- deleted for it (db OUT_OF_PLACE). NULL for a job stored before this was noted.
+  was_in_place INTEGER CHECK (was_in_place IN (0, 1)),
   CHECK (salary_min IS NULL OR salary_max IS NULL OR salary_min <= salary_max)
 );
 CREATE INDEX IF NOT EXISTS jobs_url_clean ON jobs(url_clean);

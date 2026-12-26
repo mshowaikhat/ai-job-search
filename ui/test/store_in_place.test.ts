@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  evaluateJobs, getFilterResult, getJob, open, saveFacts, saveText, scoringQueue, setCompanySource, setStatus, skip, sourceRuns, textQueue, upsertJob, type JobInput, type Store,
+  evaluateJobs, getFilterResult, getJob, inboxGroups, open, saveFacts, saveText, scoringQueue, setCompanySource, setStatus, skip, sourceRuns, textQueue, upsertJob, type JobInput, type Store,
 } from "../server/db/index.ts";
 import type { Method } from "../server/discover/ats.ts";
 import { followedSource, type CompanyDeps } from "../server/discover/company.ts";
@@ -117,7 +117,7 @@ test("a change of places brings the jobs now in them at the next check", async (
   expect(locations(store)).toEqual(["Jeddah, Saudi Arabia", "Olaya, Riyadh", "Riyadh, Saudi Arabia"]);
 });
 
-test("a job the user acted on survives a change of places; an untouched one outside them goes at the next check", async () => {
+test("a job the user acted on survives a change of places; so does an untouched one, set aside", async () => {
   const store = open(":memory:");
   const jobs: Job[] = [{ id: 1, location: "Jeddah" }, { id: 2, location: "Jeddah" }, { id: 3, location: "Jeddah" }, { id: 4, location: "Jeddah" }];
   const { look } = company(store, whole(jobs));
@@ -131,9 +131,13 @@ test("a job the user acted on survives a change of places; an untouched one outs
   expect(getJob(store, saved!.id)).not.toBeNull();
   expect(getJob(store, removed!.id)).not.toBeNull();
   expect(getJob(store, broughtBack!.id)).not.toBeNull();
-  expect(getJob(store, untouched!.id)).toBeNull();
-  // The ones kept are set aside for their place.
-  expect(getFilterResult(store, saved!.id).failed).toEqual(["location"]);
+  expect(getJob(store, untouched!.id)).not.toBeNull();
+  // They are set aside for their place.
+  for (const j of [saved, untouched]) expect(getFilterResult(store, j!.id).failed).toEqual(["location"]);
+  expect(inboxGroups(store).setAside.map((j) => j.id)).toContain(untouched!.id);
+  // Its place chosen again, it is back, and it was never new twice.
+  expect(await look(["Riyadh", "Jeddah"])).toMatchObject({ new: 0 });
+  expect(inboxGroups(store).main.map((j) => j.id)).toContain(untouched!.id);
 });
 
 test("a job that states no place, from a board read whole, is not scored or on target until its page is read and says where it is", async () => {
@@ -205,10 +209,26 @@ test("a re-read that gives a different place updates the stored one, unless it o
   place = "Saudi Arabia";
   await look(allowed);
   expect(locations(store)).toEqual(["Al Khobar, Saudi Arabia"]);
-  // Moved abroad, the untouched job goes.
+  // Moved abroad, it stays, set aside for its place.
   place = "Dubai, United Arab Emirates";
   await look(allowed);
+  expect(locations(store)).toEqual(["Dubai, United Arab Emirates"]);
+  expect(inboxGroups(store)).toMatchObject({ main: [], setAside: [{ setAside: { kind: "filter", filters: ["location"] } }] });
+});
+
+test("a job is dropped only when it was never in the places, and new counts what was kept", async () => {
+  const store = open(":memory:");
+  let place: string | null = null;
+  const { look } = company(store, () => ({ kind: "ok", postings: [input({ id: 1, location: place })] }));
+  expect(await look(["Riyadh"])).toMatchObject({ new: 1 });
+  place = "Dubai, United Arab Emirates";
+  expect(await look(["Riyadh"])).toMatchObject({ new: 0 });
   expect(locations(store)).toEqual([]);
+  // A job stored before the app noted that a job was in the places is kept.
+  await look(["Dubai"]);
+  store.db.exec("UPDATE jobs SET was_in_place = NULL");
+  await look(["Riyadh"]);
+  expect(locations(store)).toEqual([place]);
 });
 
 test("the place rule reads a job system's country codes, lower case and only as the last part, and a count of places as no place", () => {

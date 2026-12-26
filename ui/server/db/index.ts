@@ -147,6 +147,7 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["linkedin_requests", "server_failed", "INTEGER NOT NULL DEFAULT 0"],
   ["careers_pages", "doubt", "TEXT CHECK (doubt IS NULL OR json_valid(doubt))"],
   ["jobs", "title_from_kind", "INTEGER NOT NULL DEFAULT 0 CHECK (title_from_kind IN (0, 1))"],
+  ["jobs", "was_in_place", "INTEGER CHECK (was_in_place IN (0, 1))"],
 ];
 
 function addColumns(db: Database): void {
@@ -326,8 +327,8 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
       .query(
         `INSERT INTO jobs (id, upstream_key, source, url, url_clean, company_id, title, location, remote, posted_at, salary_text,
            salary_min, salary_max, salary_currency, salary_period, employment_type, description, description_source, description_at,
-           portal_id, work_mode, door, first_seen, last_seen, ends_on, closes_on, spans_places, title_from_kind)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+           portal_id, work_mode, door, first_seen, last_seen, ends_on, closes_on, spans_places, title_from_kind, was_in_place)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0) ON CONFLICT (id) DO NOTHING`,
       )
       .run(
         id, makeKey(job.company, job.title, job.url), job.source, job.url, cleanUrl(job.url),
@@ -771,6 +772,7 @@ export function evaluateJobs(store: Store, prefs: Preferences, ids?: readonly st
      ON CONFLICT (job_id) DO UPDATE SET tier = excluded.tier, why_code = excluded.why_code, why_term = excluded.why_term`,
   );
   const setPlace = db.query("UPDATE jobs SET location = ? WHERE id = ?");
+  const setInPlace = db.query("UPDATE jobs SET was_in_place = 1 WHERE id = ?");
   const setMode = db.query("UPDATE jobs SET work_mode = ? WHERE id = ?");
   // The date the source states wins over the one read from the text.
   const setCloses = db.query("UPDATE jobs SET closes_on = coalesce(ends_on, ?) WHERE id = ?");
@@ -783,6 +785,7 @@ export function evaluateJobs(store: Store, prefs: Preferences, ids?: readonly st
       if (place !== job.location) setPlace.run(place, id);
       const filtered = applyFilters(job, prefs);
       setFilterResult(store, id, filtered);
+      if (!filtered.failed.includes("location") && !filtered.labels.includes("location_unknown")) setInPlace.run(id);
       const titled = gate(job.title, job.door);
       // A title already off target keeps its own reason; otherwise a posting that asks for a current student, for a user
       // who is not one, sets the job aside.
@@ -1651,12 +1654,14 @@ export function matchingJobs({ db }: Store, source: string, since: string): numb
 
 
 
-// The jobs a check no longer keeps: outside the user's places (the location filter failed them) and never acted on.
-// A job the user saved, removed, brought back, tracked, wrote a note on or answered a duplicate question about stays,
+// The jobs a check no longer keeps: outside the user's places (the location filter failed them), never in them, and
+// never acted on. Those are the jobs whose place was not known when they were stored and turned out to be elsewhere. A
+// job that was ever in the user's places stays, set aside for its place, when the user changes the places or the
+// posting moves; one stored before the app noted that (NULL) stays too. A job the user saved, removed, brought back, tracked, wrote a note on or answered a duplicate question about stays,
 // set aside for its place, and so does a job with a score; the rest go, as if never stored, and a later check that
 // finds them in the places stores them again as new. Returns how many went.
 const OUT_OF_PLACE = `SELECT j.id FROM jobs j JOIN job_status s ON s.job_id = j.id
-       WHERE s.status = 'new'
+       WHERE s.status = 'new' AND j.was_in_place = 0
          AND EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = j.id AND f.name = 'location' AND f.outcome = 'failed')
          AND NOT EXISTS (SELECT 1 FROM status_history h WHERE h.job_id = j.id AND h.from_status IS NOT NULL)
          AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.job_id = j.id)

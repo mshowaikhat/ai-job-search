@@ -221,8 +221,8 @@ export function onePerJob(postings: readonly JobInput[]): JobInput[] {
 // postings the gate sets aside.
 //
 // With places chosen, the app's place rule (filters.ts placeVerdict) decides what is kept: a posting outside the places
-// is not stored, and a stored job now outside them goes unless the user acted on it (db dropOutOfPlace), so a global
-// board's jobs abroad never fill the store. A posting that states no place, or names none the app can read ("KAFD"),
+// is not stored, and a stored job whose place was not known goes once it turns out to be outside them (db
+// dropOutOfPlace), so a global board's jobs abroad never fill the store. A job once in the places is never deleted. A posting that states no place, or names none the app can read ("KAFD"),
 // is kept: in place when `inPlaces` (the source
 // lists only jobs of the places), else waiting for its place (filters.ts location_unknown). `inPlaces` in the counts is
 // how many jobs are in the places; with none chosen every posting is kept, as before.
@@ -258,8 +258,9 @@ function storePostings(
   evaluateJobs(store, prefs, [...added, ...moved]);
   rememberOutside(store, outside, allowed);
   dropOutOfPlace(store, allowed);
-  counts.new = added.length;
-  counts.hidden = added.filter((id) => getFilterResult(store, id).failed.length > 0).length;
+  const kept = added.filter((id) => getJob(store, id) !== null);
+  counts.new = kept.length;
+  counts.hidden = kept.filter((id) => getFilterResult(store, id).failed.length > 0).length;
   const silent = mergeCopies(store);
   // Likely pairs form only within one company, so pairing every stored job and keeping the pairs that touch this run
   // covers the company's older jobs. Only jobs the Inbox lists are paired: a set-aside job never asks.
