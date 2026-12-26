@@ -515,6 +515,9 @@ export const SHOT_KINDS = [
   "scoringStops", "scoringSignedOut", "found",
   // The same check, whose scoring stops at its per-check limit with jobs left to score.
   "foundLimit",
+  // The first start after an update that has something to check again: every group, one that stopped half way, and
+  // companies alone with a list and without one.
+  "recheck", "recheckStopped", "recheckCities", "recheckEmpty",
   // The same check pressed again within the hour: LinkedIn left out, and "Read LinkedIn again" beside the button.
   "readAgain",
   // The believable job search behind the README pictures (scripts/showcase_data.ts).
@@ -796,6 +799,20 @@ export const WANTS = {
 };
 const SCHEDULE = { cadence: "weekdays", time: "18:00", notify: true };
 
+// The same person's files as an older version left them: two jobs in Riyadh it had set aside as a move, five companies
+// whose last checks saved jobs and removed some, and jobs scored before the years a posting asks for were read.
+const REMOVED = [{ fetched: 14, removed: 6 }, { fetched: 14, removed: 6 }];
+const RECHECK: FixtureOptions & Pick<Required<FixtureOptions>, "history"> = {
+  updated: true,
+  prefs: { ...WANTS, locations: { allowed: ["Riyadh", "Jeddah", "Dammam", "Khobar"] }, workModes: ["onsite", "hybrid", "remote"], maxYearsAsked: 5 },
+  costUsd: 0.42,
+  history: Object.fromEntries(["Example Co", "Sample Health", "Riyadh Digital Payments", "مجموعة مثال الطبية", "Sample Retail Group"].map((name) => [name, REMOVED])),
+  inbox: INBOX_NORMAL.map((j) => (j.score && ["Senior Data Analyst", "محلل بيانات أول"].includes(j.title) ? { ...j, score: { ...j.score, move: true } } : j)),
+};
+
+// Reading those companies again: one lists jobs it had lost, the others nothing new.
+const RECHECK_READ: Source[] = Object.keys(RECHECK.history).map((name) => FOUND.find((s) => s.name === `company:${name}`) ?? { name: `company:${name}`, run: async () => ({ kind: "ok", postings: [] }) });
+
 // The Preferences and Settings states: the person above, then the same person with one thing different.
 function prefsShots(normal: FixtureOptions): Partial<Record<ShotKind, FixtureOptions>> {
   const wants: FixtureOptions = { ...normal, prefs: WANTS };
@@ -859,6 +876,10 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     : kind === "scoringSignedOut" ? { ...normal, inbox: SCORING_INBOX, scorer: "signedOut" }
     : kind === "found" ? { ...normal, prefs: WANTS }
     : kind === "foundLimit" ? { ...normal, inbox: SCORING_INBOX, scoring: PER_CHECK, scorer: PER_CHECK_SCORES }
+    : kind === "recheck" ? { ...normal, ...RECHECK, scorer: "hang" }
+    : kind === "recheckStopped" ? { ...normal, ...RECHECK, scorer: "signedOut" }
+    : kind === "recheckCities" ? { ...normal, ...RECHECK, inbox: INBOX_NORMAL.map((j) => (j.score ? { ...j, score: { ...j.score, years: 3 } } : j)) }
+    : kind === "recheckEmpty" ? { followed: NORMAL, updated: true, history: RECHECK.history, scoring: CHOICE }
     : kind === "readAgain" ? { ...normal, prefs: WANTS, leftOut: 30 }
     : kind === "translate" ? { ...normal, translator: TRANSLATED }
     // Jobs in the Inbox and nothing tracked yet; and a tracker file the app cannot read.
@@ -867,7 +888,7 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     : kind === "telegram" ? { ...normal, inbox: [...TELEGRAM_EXTRA, ...(normal.inbox ?? [])], prefs: { telegram: { channels: ["SampleGradJobs", "Sample_Coop_Jobs"] } } }
     : kind === "programs" ? { ...normal, inbox: [...PROGRAMS_EXTRA, ...(normal.inbox ?? []), PROGRAMS_SAVED], prefs: { graduatePrograms: true, tamheer: true } }
     : { ...normal, setup: "needed" });
-  const sources = kind === "looking" ? () => lookingSources(hung) : kind === "companiesLooking" ? () => companiesLooking(hung) : kind === "companiesLookingSeveral" ? () => companiesLookingSeveral(hung) : kind === "found" || kind === "foundLimit" || kind === "readAgain" ? () => FOUND : undefined;
+  const sources = kind === "looking" ? () => lookingSources(hung) : kind === "companiesLooking" ? () => companiesLooking(hung) : kind === "companiesLookingSeveral" ? () => companiesLookingSeveral(hung) : kind === "found" || kind === "foundLimit" || kind === "readAgain" ? () => FOUND : kind === "recheckCities" ? () => RECHECK_READ : undefined;
   const server = serveFixture({ ...options, lang, dist }, sources);
   return {
     base: server.base,

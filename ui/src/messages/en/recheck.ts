@@ -1,0 +1,43 @@
+// "Check again": the card an update shows once in the Inbox, and the way back to it in Settings.
+// A counted message lists its forms split by "|" (English: one|other).
+export const recheck = {
+  "recheck.title": "This update fixed some mistakes",
+  "recheck.moved.title": "{n} job is back in your Inbox|{n} jobs are back in your Inbox",
+  "recheck.moved.body": "It is in one of your places, but the app had set it aside as a move.|They are in your places, but the app had set them aside as a move.",
+  "recheck.moved.show": "Show it|Show them",
+  "recheck.moved.run": "Score it again to refresh its reasons|Score them again to refresh their reasons",
+  "recheck.cities.title": "{n} company may be missing jobs|{n} companies may be missing jobs",
+  "recheck.cities.body": "At its last checks the app saved jobs there, then removed some. For a job open in several cities, that was a mistake.",
+  "recheck.cities.more": "{names} and {n} more|{names} and {n} more",
+  "recheck.cities.run": "Read its jobs again now|Read their jobs again now",
+  "recheck.cities.why": "Jobs closed since then are gone.",
+  "recheck.cities.scores": "Your AI then scores new ones.",
+  "recheck.years.title": "{n} job was scored without the years of experience it asks for|{n} jobs were scored without the years of experience they ask for",
+  "recheck.years.run": "Score it again, with your limit on years|Score them again, with your limit on years",
+
+  "recheck.minutes": "a minute|{n} minutes",
+  "recheck.cost.free": "Free, about {time}.",
+  "recheck.cost.ai": "Uses your AI.",
+  "recheck.cost.time": "Uses your AI for about {time}.",
+  "recheck.cost.both": "Uses your AI for about {time}, about {usd}.",
+  "recheck.cost.usd": "Uses your AI, about {usd}.",
+
+  "recheck.goOn": "Go on with the {n} left|Go on with the {n} left",
+  "recheck.stopped": "{done} of {total} checked so far.",
+  "recheck.scoring": "Scoring again, {done} of {total} done",
+  "recheck.reading": "Reading again, {done} of {total} done",
+  "recheck.scored": "Scored again",
+  "recheck.read": "Read again, {n} new job in your Inbox|Read again, {n} new jobs in your Inbox",
+  "recheck.readNone": "Read again, nothing new for your Inbox",
+
+  "recheck.run": "Check again",
+  "recheck.running": "Checking",
+  "recheck.later": "Not now",
+  "recheck.never": "Don't show again",
+  "recheck.close": "Close",
+  "recheck.later.toast": "You can find it in Settings",
+  "recheck.never.toast": "It will not show again",
+  "recheck.settings.label": "Fixed mistakes",
+  "recheck.settings.action": "Show in the Inbox",
+  "recheck.settings.hint": "Jobs an older version hid or lost, and what you can check again.",
+} as const;

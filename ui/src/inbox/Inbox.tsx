@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ApiError, ASIDE_KEY, asideKey, COMPANIES_KEY, getAside, getCompanies, getInbox, INBOX_KEY, joinMerged, markSeen, markUnseen, setJobStatus, splitMerged, startRefresh,
-  STATUS_KEY, type AsideFilter, type InboxEntry, type InboxView, type Status,
+  getRecheck, RECHECK_KEY, STATUS_KEY, type AsideFilter, type InboxEntry, type InboxView, type Status,
 } from "../lib/api.ts";
 import { MAX_SKIP_NOTE } from "../../server/choices.ts";
 import { useLang } from "../lib/i18n.tsx";
@@ -22,6 +22,8 @@ import {
   allJobs, groupsOf, holdOf, holdOrder, isRemoved, nextAfter, pagesRemoved, pagesSeen, pagesWithout, PROGRAM_ONLY, programsOnly, readsTexts, removeReasons, search, sections, viewRemoved,
   toScoreKey, viewSeen, viewWithout, type AsidePages, type HeldOrder,
 } from "./model.ts";
+import { backJobs } from "./recheck.ts";
+import { RecheckCard } from "./RecheckCard.tsx";
 import { leaveRow, rowOf } from "./motion.ts";
 import { stopWords } from "../shell/findStatus.ts";
 import { Pane, PaneSkeleton } from "./Pane.tsx";
@@ -33,6 +35,7 @@ export function Inbox({ status }: { status: Status | null }) {
   const { t, count } = words;
   const client = useQueryClient();
   const inbox = useQuery({ queryKey: INBOX_KEY, queryFn: getInbox });
+  const recheck = useQuery({ queryKey: RECHECK_KEY, queryFn: getRecheck });
   const { queue, run, score: startScore, stop: stopScore } = useScoring(status);
   // What the reasons offered on a removal must not contradict: the person's choices and the companies they follow.
   const { settings } = useSettings();
@@ -63,7 +66,10 @@ export function Inbox({ status }: { status: Status | null }) {
   const onlyParam = useParam("only");
   const only = PROGRAM_ONLY.find((o) => o === onlyParam) ?? null;
   // A search or the programmes filter narrows the list, and opens every group that holds a result.
-  const searching = query.trim() !== "" || only !== null;
+  const narrowed = query.trim() !== "" || only !== null;
+  // ?only=back: the jobs an update brought back ("Show them" on its card). None of them is set aside.
+  const back = useMemo(() => (onlyParam === "back" ? backJobs(recheck.data) : null), [onlyParam, recheck.data]);
+  const searching = narrowed || back !== null;
 
   // Set aside comes a page at a time: it can hold thousands of jobs. Its first page is read beside the list, so the group
   // opens with its rows, and drawn only once it is opened; "Show more" reads the next. The server searches it, so a
@@ -77,14 +83,14 @@ export function Inbox({ status }: { status: Status | null }) {
       const loaded = pages.reduce((n, p) => n + p.jobs.length, 0);
       return loaded < last.total ? loaded : undefined;
     },
-    enabled: !!inbox.data && (inbox.data.setAside.count > 0 || searching),
+    enabled: !!inbox.data && (inbox.data.setAside.count > 0 || narrowed),
     placeholderData: keepPreviousData,
   });
   const asideJobs = useMemo(() => aside.data?.pages.flatMap((p) => p.jobs) ?? NONE, [aside.data]);
   const view = inbox.data;
   const all = useMemo(() => holdOrder(groupsOf(view ?? { main: NONE, lower: NONE }, asideJobs), held), [asideJobs, held, view]);
   // How many jobs Set aside holds: all of them, or as many as the search leaves (unknown until the server answers).
-  const asideTotal = searching ? (aside.isPlaceholderData ? undefined : aside.data?.pages[0]?.total) : view?.setAside.count;
+  const asideTotal = back ? 0 : searching ? (aside.isPlaceholderData ? undefined : aside.data?.pages[0]?.total) : view?.setAside.count;
   const { fetchNextPage, hasNextPage, isFetchingNextPage } = aside;
   const asideRows = useMemo(
     (): AsideRows => {
@@ -106,7 +112,10 @@ export function Inbox({ status }: { status: Status | null }) {
     const kinds = (["graduate", "tamheer"] as const).filter((k) => only === k || only === "programs" || (asked[k] !== false && (asked[k] === true || counts[k] > 0)));
     return { kinds, only, counts, onChange: (next) => setParam("only", next ?? "") };
   }, [all, filters?.graduatePrograms, filters?.tamheer, only, view]);
-  const groups = useMemo(() => search(only ? programsOnly(all, only) : all, query), [all, only, query]);
+  const groups = useMemo(() => {
+    const kept = back ? { main: all.main.filter((j) => back.has(j.id)), lower: all.lower.filter((j) => back.has(j.id)), setAside: NONE } : only ? programsOnly(all, only) : all;
+    return search(kept, query);
+  }, [all, back, only, query]);
 
   // The rows a person can reach, in the order they are drawn.
   const visible = useMemo(() => {
@@ -358,7 +367,8 @@ export function Inbox({ status }: { status: Status | null }) {
 
   const find = () => startRefresh().catch(failed);
 
-  if (inbox.isPending) {
+  // The card heads the list, so the list waits for it: arriving later it would push every row down.
+  if (inbox.isPending || recheck.isPending) {
     return (
       <Frame scene="inbox" className="inbox">
         <Panel className="list" aria-busy="true">
@@ -387,6 +397,14 @@ export function Inbox({ status }: { status: Status | null }) {
     );
   }
 
+  const card = recheck.data && recheck.data.answer === null ? (
+    <RecheckCard
+      recheck={recheck.data}
+      back={all.main.length + all.lower.length ? { on: back !== null, onChange: (on) => setParam("only", on ? "back" : "") } : null}
+      onGone={() => document.querySelector<HTMLElement>(".row[data-selected] .row-btn, .inbox-solo .state .btn")?.focus()}
+    />
+  ) : null;
+
   const total = all.main.length + all.lower.length + (view?.setAside.count ?? 0);
   const looking = readsTexts(status?.activity);
   const noSources = status ? status.followedCompanies === 0 && !status.linkedin : false;
@@ -398,6 +416,7 @@ export function Inbox({ status }: { status: Status | null }) {
     return (
       <Frame scene="inbox" className="inbox">
         <Panel className="inbox-solo" data-empty={looking ? "looking" : noSources ? "no-sources" : status?.lastRun ? "done" : "first"}>
+          {card}
           {looking ? (
             <State title={t("empty.looking.title")} body={t("empty.looking.body")} />
           ) : noSources ? (
@@ -459,7 +478,7 @@ export function Inbox({ status }: { status: Status | null }) {
 
   const found = groups.main.length + groups.lower.length + (asideTotal ?? groups.setAside.length);
   // A search says it found nothing only once the server has searched Set aside too.
-  const settled = !searching || (aside.data !== undefined && !aside.isPlaceholderData);
+  const settled = !narrowed || (aside.data !== undefined && !aside.isPlaceholderData);
   const empty =
     only && settled && found === 0 ? (
       <div className="list-empty">
@@ -501,6 +520,8 @@ export function Inbox({ status }: { status: Status | null }) {
           reading={looking}
           handlers={handlers}
           note={note}
+          card={narrowed ? null : card}
+          narrowed={back !== null}
           empty={empty}
           scroller={scroller}
         />

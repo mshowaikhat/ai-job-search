@@ -15,6 +15,7 @@ import type { Filters, SettingsChange } from "../../server/settings.ts";
 import type { Runtime } from "../../server/scoring/runtimes.ts";
 import type { MatchField, Rule, RuleMatch, RuleState } from "../../server/less.ts";
 import type { ProposeOutcome } from "../../server/run.ts";
+import type { Recheck, RecheckGroup, RecheckId } from "../../server/recheck.ts";
 import type { Lang } from "./format.ts";
 
 export type {
@@ -25,6 +26,7 @@ export type { Filters, ModelList, ModelOption, Runtime, SettingsChange, Settings
 export type { Apply, Effect, GroupCounts, JobOptions, MatchField, Offer, Option, PreferencesView, RuleMatch, RuleView, What };
 export type { Ending, HistoryEntry, Stage, TrackChange, Tracked, TrackedDetail, TrackerNote, TrackerStatus };
 export type { ProposeOutcome, Rule };
+export type { Recheck, RecheckGroup, RecheckId };
 
 export class ApiError extends Error {
   constructor(readonly code: ApiErrorCode | "offline", message: string) {
@@ -121,6 +123,21 @@ export const INBOX_KEY = ["inbox"] as const;
 
 export function getInbox(): Promise<InboxView> {
   return call<InboxView>("/inbox/groups");
+}
+
+// What an earlier version hid or lost, offered once after an update (server/recheck.ts); null when there is nothing.
+export const RECHECK_KEY = ["recheck"] as const;
+
+export function getRecheck(): Promise<Recheck | null> {
+  return call<Recheck | null>("/recheck");
+}
+
+export function runRecheck(groups: readonly RecheckId[]): Promise<Recheck | null> {
+  return post<Recheck | null>("/recheck/run", { groups, lang: uiLang() });
+}
+
+export function answerRecheck(answer: "later" | "never" | null): Promise<Recheck | null> {
+  return post<Recheck | null>("/recheck/answer", { answer });
 }
 
 // Set aside, a page at a time, narrowed as the list is by the search and the programmes filter. Under INBOX_KEY, so
@@ -413,10 +430,10 @@ export const HEARD_NOTHING: Heard = { read: 0, phase: "idle" };
 
 // The reads an event makes stale, beyond what it lays into the cache itself: every read, or the ones under these keys.
 // A file change, or a scoring run's end, changes anything. A source read changes the companies' health. A check's end,
-// and the whole action reaching done (check, posting texts, scores), change the Inbox, the status and the scoring queue
-// as well: the file watcher can miss them, and nothing else refetches.
+// and the whole action reaching done (check, posting texts, scores), change the Inbox, the status, the scoring queue
+// and what the "check again" card says as well: the file watcher can miss them, and nothing else refetches.
 export function staleAfter(e: LiveEvent, heard: Heard): { stale: "all" | readonly (readonly string[])[]; heard: Heard } {
-  const ended = [INBOX_KEY, STATUS_KEY, SCORE_KEY];
+  const ended = [INBOX_KEY, STATUS_KEY, SCORE_KEY, RECHECK_KEY];
   switch (e.type) {
     case "changed":
       return { stale: "all", heard };

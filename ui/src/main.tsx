@@ -3,8 +3,8 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App } from "./App.tsx";
 import {
-  COMPANIES_KEY, connectLive, getCompanies, getInbox, getJobOptions, getPreferences, getSettings, getStatus, getSuggestions, getTasks, INBOX_KEY, jobOptionsKey,
-  PREFERENCES_KEY, SETTINGS_KEY, STATUS_KEY, SUGGESTIONS_KEY, TASKS_KEY, type Status,
+  COMPANIES_KEY, connectLive, getCompanies, getInbox, getJobOptions, getPreferences, getRecheck, getSettings, getStatus, getSuggestions, getTasks, INBOX_KEY, jobOptionsKey,
+  PREFERENCES_KEY, RECHECK_KEY, SETTINGS_KEY, STATUS_KEY, SUGGESTIONS_KEY, TASKS_KEY, type Status,
 } from "./lib/api.ts";
 import { keepFocus } from "./lib/focus.ts";
 import { applyLang, initialLang, LangProvider } from "./lib/i18n.tsx";
@@ -58,7 +58,7 @@ const opening: Partial<Record<ScreenId, () => Promise<unknown>>> = {
 const first = Promise.all([
   queries.prefetchQuery({ queryKey: STATUS_KEY, queryFn: getStatus }).then(() => {
     const status = queries.getQueryData<Status>(STATUS_KEY);
-    if (status && status.setup !== "needed") return queries.prefetchQuery({ queryKey: INBOX_KEY, queryFn: getInbox });
+    if (status && status.setup !== "needed") return Promise.all([queries.prefetchQuery({ queryKey: INBOX_KEY, queryFn: getInbox }), queries.prefetchQuery({ queryKey: RECHECK_KEY, queryFn: getRecheck })]);
   }),
   opening[screenForPath(location.pathname).id]?.(),
   ...faces.map((face) => document.fonts.load(face, face.includes("Arabic") ? "ب" : "a").catch(() => [])),
