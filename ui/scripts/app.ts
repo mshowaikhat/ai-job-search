@@ -35,6 +35,7 @@ import { failureWhat } from "../server/discover/failure.ts";
 import type { FollowedView } from "../server/health.ts";
 import { loadPreferences, type Preferences } from "../server/prefs.ts";
 import { findPython } from "../server/python.ts";
+import { RECHECK_IDS, type Recheck } from "../server/recheck.ts";
 import { refreshSource } from "../server/refresh.ts";
 import { studentOf } from "../server/relevance.ts";
 import { buildRubric } from "../server/scoring/rubric.ts";
@@ -94,6 +95,18 @@ async function finished<R>(ctx: Context, started: Task): Promise<R> {
   }
   if (!task.finished.ok) throw new Refusal(task.finished.code ?? "failed", task.finished.error);
   return task.finished.result as R;
+}
+
+// Waits until the check or scoring under way has ended, its steps said on stderr.
+async function quiet(ctx: Context, verb: string): Promise<Status> {
+  let status = await call<Status>(ctx, "GET", "/status");
+  let said = "";
+  while (status.activity.phase !== "done" && status.activity.phase !== "idle") {
+    if (status.activity.phase !== said) ctx.say(`${verb}: ${(said = status.activity.phase)}`);
+    await pause(1000);
+    status = await call<Status>(ctx, "GET", "/status");
+  }
+  return status;
 }
 
 // The followed company a name names, by its name or any alias, the way a posting's company is matched.
@@ -344,19 +357,44 @@ texts, and scoring when the person has it on after each check. Waits until all o
       const lang = langOf(values.lang ?? null) ?? ctx.lang();
       const company = followedCompany(ctx, positionals.join(" "));
       await call<RefreshRun>(ctx, "POST", "/refresh", { company: company.name, lang });
-      let status = await call<Status>(ctx, "GET", "/status");
-      let said = "";
-      while (status.activity.phase !== "done") {
-        if (status.activity.phase !== said) ctx.say(`check: ${(said = status.activity.phase)}`);
-        await pause(1000);
-        status = await call<Status>(ctx, "GET", "/status");
-      }
+      const status = await quiet(ctx, "check");
       const { phase: _, ...ended } = status.activity as Extract<Status["activity"], { phase: "done" }>;
       const read = status.refresh?.sources.find((s) => s.source === sourceName(company.name));
       const after = await view(ctx, company.name);
       const report = read?.state === "done" ? read.report : null;
       ctx.say(report ? (report.outcome === "ok" ? `${company.name}: ${report.fetched} read, ${report.new} new` : `${company.name}: ${report.error}`) : `${company.name}: not read`);
       return { ok: ended.ok && report?.outcome === "ok", report, check: ended, company: after, next: nextStep(after) };
+    },
+  },
+  recheck: {
+    usage: `usage: bun run app recheck [--root <dir>]
+       bun run app recheck run <group> ... [--lang en|ar] [--root <dir>]
+       bun run app recheck later | dismiss [--root <dir>]
+
+What an older version of the app hid or lost for this person, the same list as the card in their Inbox. Alone it only
+lists the groups; ask the person which to check again, then run those. The groups:
+  moved   jobs that were set aside as needing a move and are listed again already. Checking again scores them (AI).
+  cities  followed companies whose last checks saved jobs and then removed some, a mistake for a job open in several
+          cities. How many jobs were lost is not known. Checking again reads the companies now; no AI for the reading.
+  years   jobs scored before the app read the years of experience a posting asks for. Checking again scores them (AI).
+Each has "count", "left", "state" (open, running, stopped, done), "minutes" and, for the scored ones, "usd" (null when no
+past run reported a price). run waits until the work ends; run again it goes on with what is left. later is the card's
+"Not now", dismiss its "Don't show again". "recheck": null means there is nothing, or the person ended it.`,
+    async run(ctx, argv) {
+      const { values, positionals } = parseCli(this.usage, { options: { ...ROOT, ...LANG }, allowPositionals: true }, argv);
+      const [what, ...groups] = positionals;
+      const read = () => call<Recheck | null>(ctx, "GET", "/recheck");
+      if (what === undefined) return { ok: true, recheck: await read() };
+      if ((what === "later" || what === "dismiss") && groups.length === 0) {
+        return { ok: true, recheck: await call<Recheck | null>(ctx, "POST", "/recheck/answer", { answer: what === "later" ? "later" : "never" }) };
+      }
+      if (what !== "run" || groups.length === 0) throw new Refusal("bad_request", `recheck takes nothing, later, dismiss, or run with one or more of ${RECHECK_IDS.join(", ")}`);
+      await call<Recheck | null>(ctx, "POST", "/recheck/run", { groups, lang: langOf(values.lang ?? null) ?? ctx.lang() });
+      await quiet(ctx, "recheck");
+      const recheck = await read();
+      const asked = recheck?.groups.filter((g) => groups.includes(g.id)) ?? [];
+      for (const g of asked) ctx.say(`${g.id}: ${g.count - g.left} of ${g.count} checked again`);
+      return { ok: asked.every((g) => g.state === "done"), recheck };
     },
   },
   import: {
@@ -525,6 +563,7 @@ const USAGE = `usage: bun run app <verb> [arguments] [--root <dir>]    (bun run 
   places [add|remove <place>]   the places jobs are wanted in
   telegram [add|remove|check]   the Telegram channels read for jobs, checked before one is added
   check <company>               read one company now
+  recheck [run|later|dismiss]   what an older version hid or lost, checked again as the person chooses
   import <company> <file>       hand the app jobs you read from its site yourself
   queue                         the jobs waiting for a score, with the rubric
   scores <file>                 save scores you made for them

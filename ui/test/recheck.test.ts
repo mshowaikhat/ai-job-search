@@ -1,7 +1,8 @@
 // "Check again": what an earlier version hid or lost, worked out from the person's own stored jobs and runs, offered
 // once, and checked again through the app's own check and scoring. No network and no AI.
 import { afterEach, describe, expect, test } from "bun:test";
-import { createApi, type ApiDeps, type Recheck, type RecheckGroup } from "../server/api.ts";
+import { createApi, type ApiDeps } from "../server/api.ts";
+import type { Recheck, RecheckGroup } from "../server/recheck.ts";
 import { recheckNotice, open, saveScores, startScoreRun, finishScoreRun, upsertJob, setStatus, skip } from "../server/db/index.ts";
 import { tallyOf } from "../server/scoring/score.ts";
 import type { Source } from "../server/refresh.ts";

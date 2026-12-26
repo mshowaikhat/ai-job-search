@@ -1,7 +1,13 @@
 {
-  "current": "1.5.1",
+  "current": "1.6.0",
   "releaseUrl": "https://github.com/mshowaikhat/ai-job-search/releases/tag/saudi-v{version}",
   "releases": {
+    "1.6.0": {
+      "summary": {
+        "en": "Jobs in your places are no longer set aside as a move, a job open in several cities is kept, and the Inbox shows once what older versions got wrong for you, to check again as you choose.",
+        "ar": "لم تعد الوظائف في أماكنك تُستبعد بحجة الانتقال، وتبقى الوظيفة المتاحة في عدة مدن، ويعرض الوارد مرة واحدة ما أخطأت فيه النسخ السابقة لتختار ما يُفحص من جديد."
+      }
+    },
     "1.5.1": {
       "summary": {
         "en": "Fills in the LinkedIn page of companies you already follow from their own sites, so their jobs are searched by the company and not by its name alone.",
@@ -95,6 +101,17 @@
       "when": { "is": "interest_tasks_waiting" },
       "apply": "Tell the user which followed companies only take a profile and give each link, as listed under \"Register interest manually\" on the Companies screen. They send a profile once by hand and mark it Done there. Never fill in a form or write to a mailbox yourself.",
       "rank": 13
+    },
+    {
+      "id": "check-again-after-fixes",
+      "version": "1.6.0",
+      "ask": {
+        "en": "Older versions hid or lost some jobs by mistake. Want to see which, and choose what to check again? Recommended: yes.",
+        "ar": "أخفت النسخ السابقة بعض الوظائف أو فقدتها بالخطأ. هل تريد أن ترى ما حدث وتختار ما يُفحص من جديد؟ الموصى به: نعم."
+      },
+      "when": { "is": "recheck_waiting" },
+      "apply": "On yes, run `bun run app recheck` in the ui folder. Tell the user in plain words what each group is, how many there are, and what checking it again takes (time, their AI, money). Run only the groups they choose: `bun run app recheck run <group> ...`. On not now run `bun run app recheck later`, and on never `bun run app recheck dismiss`, so the app's own card follows the same answer.",
+      "rank": 5
     }
   ]
 }

@@ -6,8 +6,9 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { companyMatcher, loadCompanies, type Company } from "./companies.ts";
-import { getCompanySource, open as openStore, type Store } from "./db/index.ts";
+import { getCompanySource, open as openStore, syncVerdicts, type Store } from "./db/index.ts";
 import { companyHealth } from "./health.ts";
+import { atRest, recheckOf } from "./recheck.ts";
 import { loadPreferences, parsePreferences, type Preferences } from "./prefs.ts";
 import { readMarker, markerPath } from "./setup_marker.ts";
 import { loadSkipped } from "./skipped.ts";
@@ -34,6 +35,8 @@ export type Condition =
   | { is: "needs_window_headless" }
   // At least one register-interest task (a form or a mailbox of a followed company) is still to do.
   | { is: "interest_tasks_waiting" }
+  // An earlier version hid or lost jobs of theirs, and they have not answered the app's card about it (recheck.ts).
+  | { is: "recheck_waiting" }
   // The preference `key` (a dotted path such as "tamheer" or "linkedin.followedCompanies") is not in preferences.json.
   | { is: "pref_unset"; key: string };
 
@@ -82,7 +85,7 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-const CONDITION_NAMES = ["linkedin_on_followed_off", "no_careers_page_linkedin_on", "followed_read_errors", "needs_window_headless", "interest_tasks_waiting", "pref_unset"] as const;
+const CONDITION_NAMES = ["linkedin_on_followed_off", "no_careers_page_linkedin_on", "followed_read_errors", "needs_window_headless", "interest_tasks_waiting", "recheck_waiting", "pref_unset"] as const;
 
 function text(v: unknown, at: string, errors: string[]): Text {
   if (isObject(v) && typeof v.en === "string" && v.en.trim() && typeof v.ar === "string" && v.ar.trim()) return { en: v.en.trim(), ar: v.ar.trim() };
@@ -216,7 +219,7 @@ export function markSeen(state: State, version: string): State {
   return state.seen && compareVersions(state.seen, version) >= 0 ? state : { ...state, seen: version };
 }
 
-// The user's settings and data a condition looks at. `readErrors`, `needsWindow` and `interestWaiting` open the database, so
+// The user's settings and data a condition looks at. `readErrors`, `needsWindow`, `interestWaiting` and `recheckWaiting` open the database, so
 // they run only when asked.
 export interface Facts {
   prefs: Preferences;
@@ -229,6 +232,8 @@ export interface Facts {
   needsWindow: () => string[];
   // The followed companies with a register-interest form or mailbox the person has neither marked done nor skipped.
   interestWaiting: () => string[];
+  // Whether the app has something to check again that the person has not answered.
+  recheckWaiting: () => boolean;
 }
 
 export function loadFacts(ws: Workspace): Facts {
@@ -269,6 +274,17 @@ export function loadFacts(ws: Workspace): Facts {
       return withStore(ws, followed, (store) => followed.filter((c) => c.careersUrl !== null
         && (getCompanySource(store, c.name)?.doors ?? []).some((d) => (d.how === "form" || d.how === "mailbox") && d.doneAt === null && !skipped.has(d.url))).map((c) => c.name));
     },
+    recheckWaiting: () => {
+      if (!parsed.ok || !existsSync(ws.db)) return false;
+      const store = openStore(ws.db, ws.repo);
+      try {
+        syncVerdicts(store, parsed.prefs);
+        const found = recheckOf(store, atRest(parsed.prefs, followed));
+        return found !== null && found.answer === null && found.groups.some((g) => g.state === "open" || g.state === "stopped");
+      } finally {
+        store.db.close();
+      }
+    },
   };
 }
 
@@ -304,6 +320,8 @@ export function holds(when: Condition, facts: Facts): boolean {
       return facts.prefs.browser.maxRung === "headless" && facts.needsWindow().length > 0;
     case "interest_tasks_waiting":
       return facts.interestWaiting().length > 0;
+    case "recheck_waiting":
+      return facts.recheckWaiting();
     case "pref_unset":
       // No preferences file means setup has not run; there is nothing to judge, so nothing is unset.
       return facts.raw !== null && (lookup(facts.raw, when.key) ?? null) === null;

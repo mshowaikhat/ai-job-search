@@ -2,11 +2,13 @@
 // `bun run app recheck` read the same view and write the same row (db/index.ts recheckNotice), so an answer on one side
 // holds on the other. The groups are worked out from the stored jobs and runs at every read, never copied: a group
 // shrinks as its jobs are scored or its companies read, by whatever way, and a run that stopped half way is what is left.
+import { yearsLimit } from "./choices.ts";
 import type { Company } from "./companies.ts";
 import { listedSince, recheckJobs, recheckNotice, savedThenRemoved, scoringPace, type RecheckAnswer, type RecheckNotice, type Store } from "./db/index.ts";
 import { sourceName } from "./discover/company.ts";
+import type { Preferences } from "./prefs.ts";
 import { AT_ONCE } from "./refresh.ts";
-import { BATCH_SIZE, PARALLEL_BATCHES } from "./scoring/score.ts";
+import { autoScoring, BATCH_SIZE, PARALLEL_BATCHES } from "./scoring/score.ts";
 
 export const RECHECK_IDS = ["moved", "cities", "years"] as const;
 export type RecheckId = (typeof RECHECK_IDS)[number];
@@ -44,6 +46,11 @@ export type RecheckNow = {
   scoring: (id: string) => boolean;
   reading: (source: string) => boolean;
 };
+
+// The person's settings as they are, with nothing running.
+export const atRest = (prefs: Preferences, followed: readonly Company[]): RecheckNow => ({
+  followed, chosen: prefs.scoring !== null, auto: autoScoring(prefs.scoring).on, years: yearsLimit(prefs) !== null, scoring: () => false, reading: () => false,
+});
 
 const MINUTE = 60_000;
 const minutesOf = (ms: number) => Math.max(1, Math.ceil(ms / MINUTE));

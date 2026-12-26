@@ -51,7 +51,7 @@ import { taskRunner, type AnyTask } from "./tasks.ts";
 import { markerPath, readMarker, saveLanguage, setupState, type SetupState } from "./setup_marker.ts";
 import { applyChange, BadChange, parseChange, settingsView, type SettingsView } from "./settings.ts";
 import { listModelsLive, type ModelOption } from "../scripts/models.ts";
-import { planRecheck, RECHECK_IDS, recheckOf, type Recheck, type RecheckId, type RecheckNow } from "./recheck.ts";
+import { atRest, planRecheck, RECHECK_IDS, recheckOf, type Recheck, type RecheckId, type RecheckNow } from "./recheck.ts";
 import { autoScoring, LANGS, takeRanked, type FailReason, type JobState, type Lang, type ScoringProblem } from "./scoring/score.ts";
 import { worthSuggesting } from "./suggest.ts";
 import { isSkipped, loadSkipped, skipInterest, skipSuggestion } from "./skipped.ts";
@@ -224,8 +224,7 @@ export type {
   TranslateOutcome,
 };
 
-export type { CompanySuggestion, Recheck };
-export type { RecheckGroup, RecheckId } from "./recheck.ts";
+export type { CompanySuggestion };
 // A search as the Companies screen shows it: what it found less the companies followed or skipped since, and the names of
 // every company the person skipped, which the screen offers to bring back.
 export type SuggestionsView = SuggestionsFound & { skipped: string[] };
@@ -1331,14 +1330,11 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.json<RefreshRun>(startRefresh(company ? sourceName(company) : undefined, langOf(sent), days as DaysOverride | undefined, again), 202);
   });
 
-  const recheckNow = (): RecheckNow => {
-    const p = prefs();
-    return {
-      followed: followed(), chosen: p.scoring !== null, auto: autoScoring(p.scoring).on, years: yearsLimit(p) !== null,
-      scoring: (id) => scoring !== null && !scoring.finished && ["queued", "scoring"].includes(scoring.states[id] ?? ""),
-      reading: (source) => refresh !== null && !refresh.finished && refresh.sources.some((s) => s.source === source && s.state !== "done"),
-    };
-  };
+  const recheckNow = (): RecheckNow => ({
+    ...atRest(prefs(), followed()),
+    scoring: (id) => scoring !== null && !scoring.finished && ["queued", "scoring"].includes(scoring.states[id] ?? ""),
+    reading: (source) => refresh !== null && !refresh.finished && refresh.sources.some((s) => s.source === source && s.state !== "done"),
+  });
 
   // What an earlier version hid or lost for this person, group by group (recheck.ts); null when there is nothing to say.
   app.get("/recheck", (c) => c.json<Recheck | null>(recheckOf(judged(), recheckNow())));

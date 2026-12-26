@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { getJob, getScore, open, scoreRuns, scoringQueue, setStatus, upsertJob } from "../server/db/index.ts";
+import { getJob, getScore, open, recheckNotice, scoreRuns, scoringQueue, setStatus, upsertJob } from "../server/db/index.ts";
 import { BLOCK_ERROR } from "../server/discover/failure.ts";
 import { AGENT_MODEL, VERB_NAMES } from "../scripts/app.ts";
 import { fixtureWorkspace, type FixtureOptions } from "../scripts/fixture_workspace.ts";
@@ -406,5 +406,31 @@ describe("the instructions for agents", () => {
     for (const verb of VERB_NAMES) expect(rules).toContain(`bun run app ${verb}`);
     expect(rules).toContain("profile/jobs.db");
     for (const file of ["CLAUDE.md", "AGENTS.md"]) expect(readFileSync(join(UI, "..", file), "utf8")).toContain("bun run app");
+  });
+});
+
+describe("recheck", () => {
+  const LOST = { updated: true, history: { "Example Co": [{ fetched: 9, removed: 2 }, { fetched: 9, removed: 2 }] } };
+  const states = (r: Run) => (r.answer.recheck?.groups ?? []).map((g: { id: string; state: string }) => [g.id, g.state]);
+
+  test("lists what an older version lost, runs a chosen group to its end, and running it again changes nothing", () => {
+    const ws = user(LOST);
+    expect(states(app(ws.repo, "recheck"))).toEqual([["cities", "open"]]);
+    const ran = fake(ws.repo, "recheck", "run", "cities");
+    expect(ran.status).toBe(0);
+    expect(ran.answer.recheck.groups[0]).toMatchObject({ id: "cities", state: "done", companies: ["Example Co"], found: 2 });
+    expect(ran.stderr).toContain("cities: 1 of 1 checked again");
+    expect(states(fake(ws.repo, "recheck", "run", "cities"))).toEqual([["cities", "done"]]);
+  });
+
+  test("dismiss ends it for the app too, later keeps it, and a group it does not know is refused", () => {
+    const ws = user(LOST);
+    expect(app(ws.repo, "recheck", "later").answer.recheck.answer).toBe("later");
+    expect(app(ws.repo, "recheck", "run", "all")).toMatchObject({ status: 1, answer: { code: "bad_request" } });
+    expect(app(ws.repo, "recheck", "dismiss").answer).toMatchObject({ ok: true, recheck: null });
+    const store = open(ws.db, ws.repo);
+    expect(recheckNotice(store).answer).toBe("never");
+    store.db.close();
+    expect(app(ws.repo, "recheck").answer.recheck).toBeNull();
   });
 });
