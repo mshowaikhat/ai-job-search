@@ -1,5 +1,5 @@
 // SmartRecruiters public Posting API. No authentication; see url-reference.md.
-import { MAX_PAGES, htmlToText, jsonFetch, morePages, text } from "../helpers.js"
+import { MAX_PAGES, htmlToText, jsonFetch, morePages, text, rowKey } from "../helpers.js"
 import { postingId, type EmploymentType, type Posting, type Reader } from "../posting.js"
 
 // Hosts are built from constants, as in workable.ts, so upstream's /apply host check does
@@ -103,8 +103,8 @@ export const smartrecruiters: Reader = {
         throw new Error(`SmartRecruiters company "${board}" page at offset ${offset} returned 404`)
       }
       const page = parseSmartRecruitersPage(body, board)
-      const fresh = page.postings.filter((p) => !seen.has(p.id))
-      for (const p of fresh) seen.add(p.id)
+      const fresh = page.postings.filter((p) => !seen.has(rowKey(p)))
+      for (const p of fresh) seen.add(rowKey(p))
       postings.push(...fresh)
       offset += page.size
       if (!morePages(page, offset, fresh.length)) break

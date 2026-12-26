@@ -1,6 +1,6 @@
 // Oracle Recruiting Cloud (ORC) candidate experience sites, read through the public REST
 // resources their pages call. No authentication; see url-reference.md.
-import { MAX_PAGES, countryOf, dayOf, htmlToText, jsonFetch, morePages, officesIn, saysRemote, text } from "../helpers.js"
+import { MAX_PAGES, countryOf, dayOf, htmlToText, jsonFetch, morePages, officesIn, saysRemote, text, rowKey } from "../helpers.js"
 import { postingId, type EmploymentType, type InPlaces, type Posting, type Reader } from "../posting.js"
 
 // A board is `<host>/<site number>`: the host is the site's own (`<pod>.fa.<region>.oraclecloud.com`
@@ -119,8 +119,8 @@ async function readFrom(board: string, country: string, first: unknown, places: 
   let offset = 0
   for (let n = 0; n < MAX_PAGES; n++) {
     const page = parseOraclePage(body, board, places)
-    const fresh = page.postings.filter((p) => !seen.has(p.id))
-    for (const p of fresh) seen.add(p.id)
+    const fresh = page.postings.filter((p) => !seen.has(rowKey(p)))
+    for (const p of fresh) seen.add(rowKey(p))
     postings.push(...fresh)
     offset += page.size
     if (!morePages(page, offset, fresh.length)) break

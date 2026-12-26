@@ -1,5 +1,5 @@
 // Elevatus career portals, read through the public JSON their page calls. No authentication; see url-reference.md.
-import { MAX_PAGES, dayOf, htmlPage, htmlToText, jsonFetch, morePages, saysRemote, text, textFetch } from "../helpers.js"
+import { MAX_PAGES, dayOf, htmlPage, htmlToText, jsonFetch, morePages, saysRemote, text, textFetch, rowKey } from "../helpers.js"
 import { postingId, type EmploymentType, type Posting, type Reader } from "../posting.js"
 
 // A board is `<portal host>/<company uuid>`: the portal sits on the company's own host (careers.acme.com) and the API
@@ -149,8 +149,8 @@ export const elevatus: Reader = {
       const body = await jsonFetch(`https://${portal.api}/api/v1/jobs?category_uuid=&limit=${PAGE_SIZE}&page=${n}`, { headers: headers(board) })
       if (body === null) throw new Error(`Elevatus portal "${board}" page ${n} returned 404`)
       const page = parseElevatusPage(body, board)
-      const fresh = page.postings.filter((p) => !seen.has(p.id))
-      for (const p of fresh) seen.add(p.id)
+      const fresh = page.postings.filter((p) => !seen.has(rowKey(p)))
+      for (const p of fresh) seen.add(rowKey(p))
       postings.push(...fresh.map((p) => ({ ...p, company: portal.name })))
       offset += page.size
       if (!morePages(page, offset, fresh.length)) break

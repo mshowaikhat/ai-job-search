@@ -19,7 +19,7 @@ import {
   JUDGED, programFor, requiresEnrolment, studentGate, studentOf, titleGate, titleKey, type DoorKind, type ProgramKind, type Tier, type TitleVerdict, type VerdictOf,
   type Why, type WhyCode,
 } from "../relevance.ts";
-import { namesPlace, normalizeLocation, placeFit, saysLess, statesPlace, workModeOf } from "../text.ts";
+import { joinPlaces, namesPlace, normalizeLocation, placeFit, placesIn, samePlaces, saysLess, statesPlace, wantedFirst, workModeOf } from "../text.ts";
 import type { Method } from "../discover/ats.ts";
 import { counts, isInterest, type Door } from "../discover/doors.ts";
 import type { Doubt } from "../discover/careers_check.ts";
@@ -313,7 +313,8 @@ export const jobId = (job: JobInput): string => job.vendorKey ?? certainKey(job)
 // that key is the same posting: it is marked as seen again, an empty description
 // or detail id is filled in from this reading, and `created` is false. Its place is the one this reading states, unless
 // that says less than the stored one (text.ts saysLess), states none, or names no place the app can read where the
-// stored one does (text.ts namesPlace); `moved` says the place changed.
+// stored one does (text.ts namesPlace); `moved` says the place changed. Only the source that stored the job can move it:
+// another source that reads the same job in another place adds that place to the ones it has.
 export function upsertJob(store: Store, job: JobInput): { id: string; created: boolean; moved: boolean } {
   const { db } = store;
   const id = jobId(job);
@@ -338,8 +339,9 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
         job.closesOn ?? null, job.closesOn ?? null, job.spansPlaces ? 1 : 0, job.titleFromKind ? 1 : 0,
       );
     if (inserted.changes === 0) {
-      const stored = db.query<{ location: string | null }, [string]>("SELECT location FROM jobs WHERE id = ?").get(id)!.location;
-      const moved = statesPlace(place) && place !== stored && !(statesPlace(stored) && (saysLess(place, stored) || (namesPlace(stored) && !namesPlace(place))));
+      const { location: stored, source } = db.query<{ location: string | null; source: string }, [string]>("SELECT location, source FROM jobs WHERE id = ?").get(id)!;
+      const read = source === job.source ? place : joinPlaces([stored, place]);
+      const moved = statesPlace(read) && !(statesPlace(stored) && (samePlaces(read, stored) || saysLess(read, stored) || (namesPlace(stored) && !namesPlace(read))));
       // A closing date the source states again replaces the stored one: a board may extend a posting. A source that
       // lists only the user's places says the job is in them. A title stored with an entity in it, from before titles
       // were decoded where they enter (fetch/detect.ts plainTitle), takes this reading's.
@@ -351,7 +353,7 @@ export function upsertJob(store: Store, job: JobInput): { id: string; created: b
            description = coalesce(description, ?3), location = coalesce(?7, location), spans_places = min(spans_places, ?8),
            title = CASE WHEN title GLOB '*&*;*' THEN ?9 ELSE title END
          WHERE id = ?4`,
-      ).run(at, job.portalId ?? null, text, id, job.door ?? null, job.closesOn ?? null, moved ? place : null, job.spansPlaces ? 1 : 0, job.title);
+      ).run(at, job.portalId ?? null, text, id, job.door ?? null, job.closesOn ?? null, moved ? read : null, job.spansPlaces ? 1 : 0, job.title);
       if (job.missing) textMissing(store, id, job.missing.state, job.missing.error);
       if (job.picture) keepPicture(store, id, job.picture);
       return { id, created: false, moved };
@@ -758,8 +760,8 @@ export function titlesToJudge(store: Store, prefs: Preferences): { title: string
   return [...out.values()];
 }
 
-// Recomputes the hard-filter verdict, the title gate's tier, the stated work mode and the stated closing date of `ids`
-// (every job when left out) under `prefs`. A stored title verdict overrides the word lists unless a rule decided.
+// Recomputes the hard-filter verdict, the title gate's tier, the stated work mode, the stated closing date and which of
+// its places is shown first, of `ids` (every job when left out) under `prefs`. A stored title verdict overrides the word lists unless a rule decided.
 export function evaluateJobs(store: Store, prefs: Preferences, ids?: readonly string[]): void {
   const { db } = store;
   const gate = titleGate(prefs, titleVerdicts(store, settingsHash(prefs)));
@@ -768,6 +770,7 @@ export function evaluateJobs(store: Store, prefs: Preferences, ids?: readonly st
     `INSERT INTO job_relevance (job_id, tier, why_code, why_term) VALUES (?, ?, ?, ?)
      ON CONFLICT (job_id) DO UPDATE SET tier = excluded.tier, why_code = excluded.why_code, why_term = excluded.why_term`,
   );
+  const setPlace = db.query("UPDATE jobs SET location = ? WHERE id = ?");
   const setMode = db.query("UPDATE jobs SET work_mode = ? WHERE id = ?");
   // The date the source states wins over the one read from the text.
   const setCloses = db.query("UPDATE jobs SET closes_on = coalesce(ends_on, ?) WHERE id = ?");
@@ -776,6 +779,8 @@ export function evaluateJobs(store: Store, prefs: Preferences, ids?: readonly st
     for (const id of all) {
       const job = getJob(store, id);
       if (!job) continue;
+      const place = job.location && wantedFirst(job.location, prefs.locations.allowed);
+      if (place !== job.location) setPlace.run(place, id);
       const filtered = applyFilters(job, prefs);
       setFilterResult(store, id, filtered);
       const titled = gate(job.title, job.door);
@@ -795,16 +800,20 @@ export function evaluateJobs(store: Store, prefs: Preferences, ids?: readonly st
 // A merge of `merged_jobs m` that folds one job's places into a job still new. Which jobs the filters hide decides
 // these (dedup.ts silentMerges), so they are made again whenever the jobs or the verdicts change.
 const PLACES_FOLD = "m.kind = 'places' AND m.into_id IN (SELECT job_id FROM job_status WHERE status = 'new')";
+// A copy in the user's places that was merged into a job still new, whose own place has since left them: that job is set
+// aside, and the copy would be hidden behind it.
+const outside = (id: string) => `EXISTS (SELECT 1 FROM filter_results f WHERE f.job_id = ${id} AND f.name = 'location' AND f.outcome = 'failed')`;
+const LEFT_BEHIND = `m.kind = 'identical' AND m.into_id IN (SELECT job_id FROM job_status WHERE status = 'new') AND ${outside("m.into_id")} AND NOT ${outside("m.job_id")}`;
 
-// Merges the copies no one needs to be asked about, for the jobs and verdicts as they are now: every places fold is
-// taken apart and made again with them. Returns how many more jobs are merged than before. The grouper folds the same
+// Merges the copies no one needs to be asked about, for the jobs and verdicts as they are now: every places fold, and
+// every copy left behind by its job, is taken apart and made again with them. Returns how many more jobs are merged than before. The grouper folds the same
 // jobs the same way under other preferences, which is what keeps its counts the Inbox's own.
 export function mergeCopies(store: Store): number {
   const { db } = store;
   const merged = () => db.query<{ n: number }, []>("SELECT count(*) AS n FROM merged_jobs").get()!.n;
   return db.transaction(() => {
     const before = merged();
-    db.query(`DELETE FROM merged_jobs AS m WHERE ${PLACES_FOLD}`).run();
+    db.query(`DELETE FROM merged_jobs AS m WHERE (${PLACES_FOLD}) OR (${LEFT_BEHIND})`).run();
     recordMerges(store, silentMerges(mergeCandidates(store), companyAliases(store), differentPairs(store)));
     return merged() - before;
   })();
@@ -1015,7 +1024,7 @@ export interface InboxEntry extends InboxJob {
   setAside: SetAside | null;
   workMode: WorkMode | null;
   text: PostingText;
-  // Other places the same job is posted in, merged into it as `places`.
+  // Other places the same job is open in: the rest of its own posting's, and those of the jobs merged into it as `places`.
   places: string[];
   // The same posting found elsewhere, merged into it as `identical`: each copy's id, source and link.
   copies: { id: string; source: string; url: string }[];
@@ -1179,9 +1188,11 @@ function inboxEntry({ row, group, setAside, text, closesOn }: Sorted, mine: read
     fetchState: _fetch, locationVerdict, languageGate, languageNote, deadline, closesOn: _closes, status: _status, statusAt: _at, yearsAsked: _years, maxYears: _max, yearsLimit: _limit, wantedPlaces: _wanted, ...rest
   } = row;
   const { salaryMin, salaryMax, salaryCurrency, salaryPeriod, ...job } = rest;
+  const [first = null, ...more] = row.location ? placesIn(row.location) : [];
   const verdicts: Verdicts | null = locationVerdict && languageGate ? { location: locationVerdict, language: languageGate, languageNote, deadline } : null;
   return {
     ...job,
+    location: first,
     salary: salaryMin === null && salaryMax === null ? null : { min: salaryMin, max: salaryMax, currency: salaryCurrency, period: salaryPeriod },
     remote: remote === null ? null : remote === 1,
     fresh: fresh === 1,
@@ -1199,13 +1210,13 @@ function inboxEntry({ row, group, setAside, text, closesOn }: Sorted, mine: read
     why: { code: whyCode, term: whyTerm },
     setAside,
     text: { state: text, source: hasText ? textSource : null, at: hasText ? textAt : null },
-    places: placesOf(mine),
+    places: [...new Set([...more, ...placesOf(mine)])],
     copies: mine.filter((m) => m.kind === "identical").map(({ id, source, url }) => ({ id, source, url })),
     merged: mine.filter((m) => m.kind !== "user").map(({ id, kind }) => ({ id, kind: kind as SilentMerge })),
   };
 }
 
-const placesOf = (mine: readonly Merged[]) => [...new Set(mine.filter((m) => m.kind === "places" && m.location).map((m) => m.location!))];
+const placesOf = (mine: readonly Merged[]) => [...new Set(mine.filter((m) => m.kind === "places" && m.location).flatMap((m) => placesIn(m.location!)))];
 
 // Every job merged into another, by the job it was merged into.
 function mergedInto({ db }: Store): Map<string, Merged[]> {

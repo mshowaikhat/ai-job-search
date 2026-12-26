@@ -12,6 +12,7 @@ import { BROWSERS_AT_ONCE, type ReadTime } from "./fetch/ladder.ts";
 import type { ReadHow } from "./fetch/read.ts";
 import { placeVerdict, type PlaceVerdict } from "./filters.ts";
 import type { Preferences } from "./prefs.ts";
+import { joinPlaces } from "./text.ts";
 
 // A read's time against its cap (Source.capMs). It runs while the read works and stands still while the read only waits
 // for one of the hidden browsers (ladder.ts ReadTime), so the cap measures the read and not the queue. `up` resolves
@@ -202,6 +203,19 @@ export function seenOut(store: Store, posting: JobInput, allowed: readonly strin
   return seenOutside(store, jobId(posting), allowed) && placeOf(store, posting, allowed, inPlaces) === "out";
 }
 
+// One posting per job, in the order they came. A source may list a job once for each place it is open in, under one id:
+// the place of the one posting names them all, and is remote when any of them is. What the first row leaves out is taken
+// from the others.
+export function onePerJob(postings: readonly JobInput[]): JobInput[] {
+  return [...Map.groupBy(postings, jobId).values()].map((rows) => {
+    if (rows.length === 1) return rows[0]!;
+    const filled = rows.slice(1).reduce<JobInput>(
+      (job, row) => ({ ...job, ...Object.fromEntries(Object.entries(row).filter(([k, v]) => v != null && job[k as keyof JobInput] == null)) }), rows[0]!,
+    );
+    return { ...filled, location: joinPlaces(rows.map((r) => r.location)) ?? rows[0]!.location, remote: rows.some((r) => r.remote) || rows[0]!.remote };
+  });
+}
+
 // Stores a source's postings, judges the new ones and the ones whose place moved, merges the copies no one needs to be
 // asked about, and queues the pairs that stay uncertain. `fetched` counts what the source read, before it left out
 // postings the gate sets aside.
@@ -211,7 +225,7 @@ export function seenOut(store: Store, posting: JobInput, allowed: readonly strin
 // board's jobs abroad never fill the store. A posting that states no place, or names none the app can read ("KAFD"),
 // is kept: in place when `inPlaces` (the source
 // lists only jobs of the places), else waiting for its place (filters.ts location_unknown). `inPlaces` in the counts is
-// how many postings are in the places; with none chosen every posting is kept, as before.
+// how many jobs are in the places; with none chosen every posting is kept, as before.
 function storePostings(
   store: Store, postings: readonly JobInput[], fetched: number, prefs: Preferences, inPlaces: boolean,
 ): RunCounts & { likelyPairs: number; silentMerges: number } {
@@ -223,7 +237,7 @@ function storePostings(
   const moved: string[] = [];
   const outside: string[] = [];
   const counts = { fetched, new: 0, merged: 0, hidden: 0, inPlaces: allowed.length ? 0 : null };
-  for (const posting of postings) {
+  for (const posting of onePerJob(postings)) {
     const verdict = placeOf(store, posting, allowed, inPlaces);
     const kept = verdict !== "out";
     // A job outside the places is stored only when it is stored already: its place is refreshed, and it is kept if the

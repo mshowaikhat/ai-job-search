@@ -1,5 +1,5 @@
 // Teamtailor career sites: the public jobs RSS feed. No authentication; see url-reference.md.
-import { clean, htmlToText, MAX_PAGES, textFetch, withWorkMode, type WorkMode } from "../helpers.js"
+import { clean, htmlToText, MAX_PAGES, textFetch, withWorkMode, type WorkMode, rowKey } from "../helpers.js"
 import { postingId, type Posting, type Reader } from "../posting.js"
 
 // Hosts are built from a constant, as in workable.ts, so upstream's /apply host check does not
@@ -111,8 +111,8 @@ export const teamtailor: Reader = {
         throw new Error(`Teamtailor site "${board}" feed at offset ${offset} returned 404`)
       }
       const page = parseTeamtailorFeed(xml, board)
-      const fresh = page.postings.filter((p) => !seen.has(p.job_id))
-      for (const p of fresh) seen.add(p.job_id)
+      const fresh = page.postings.filter((p) => !seen.has(rowKey(p)))
+      for (const p of fresh) seen.add(rowKey(p))
       postings.push(...fresh)
       offset += page.size
       // A page short of the cap is the last one; a page that brings nothing new means the feed
