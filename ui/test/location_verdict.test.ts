@@ -1,7 +1,8 @@
 // The AI's location verdict against the places the person chose: a job in one of them is never set aside for its place,
 // whatever the AI answered, and stored answers follow the places as they are now with no AI call.
 import { describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { effectOfSave } from "../server/changes.ts";
 import { getScore, inboxEntries, open, syncVerdicts, upsertJob, type JobInput, type Store } from "../server/db/index.ts";
 import { parsePreferences, type Preferences } from "../server/prefs.ts";
@@ -120,4 +121,13 @@ test("/rank's record gets the verdict the Inbox shows, and reading it back is no
   syncVerdicts(store, wants("Riyadh"));
   await score(store, wants("Riyadh"), { ranked: new Map([[key, entry]]) });
   expect(getScore(store, id)!.runId).toBe(runId);
+});
+
+// The guide setup copies into profile/, and the command that scores in the terminal, read a chosen place as the app does.
+test("the guide and /rank take a chosen place as no move", () => {
+  const file = (path: string) => readFileSync(join(import.meta.dir, "../..", path), "utf8");
+  const guide = /### 4\. Location & Logistics[^]*?(?=###)/.exec(file(".claude/skills/job-application-assistant/04-job-evaluation.md"))![0];
+  expect(guide).toMatch(/In a place you chose to work in .*locations\.allowed.*: PASS/);
+  expect(guide).not.toMatch(/^- Requires relocation: FAIL/m);
+  expect(file(".claude/commands/rank.md")).toContain("add its `locations.allowed` as the places the user chose to work in");
 });

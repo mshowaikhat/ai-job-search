@@ -99,7 +99,8 @@ Does the role and company culture match the behavioral profile?
 ### 4. Location & Logistics (Pass/Fail + Notes)
 - Within commute range: PASS
 - Remote with occasional office: PASS
-- Requires relocation: FAIL (deal-breaker)
+- In a place you chose to work in (`locations.allowed` in `profile/preferences.json`, or the locations your profile names; an empty list means anywhere), even when it means moving there: PASS
+- Requires relocation anywhere else: FAIL (deal-breaker)
 - Frequent international travel: FLAG (discuss with user)
 
 ### 5. Career Alignment & Motivation (0-100)
