@@ -80,6 +80,7 @@ export function open(path: string, repo = REPO_ROOT): Store {
   }
   widenRunPurposes(db);
   addScoreYears(db);
+  const older = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'jobs'").get() !== null;
   // One transaction: a new file is written once rather than once per statement, and an older one is brought up to
   // date whole or not at all. It locks the file only if a statement writes, so opening a current file waits on no one.
   db.transaction(() => {
@@ -89,6 +90,7 @@ export function open(path: string, repo = REPO_ROOT): Store {
     dropRuleStrength(db);
     dropPageChrome(db);
     normalizeLocations(db);
+    startRecheck(db, older);
   })();
   return { db, repo };
 }
@@ -2334,6 +2336,84 @@ export function scoredWithoutYears({ db }: Store): string[] {
     )
     .all()
     .map((r) => r.id);
+}
+
+// ---- "Check again" (recheck.ts): what an earlier version got wrong for this person, read from what is stored.
+
+// The notice this version gives. A later version with another one to give names it here: every file then gets a new row.
+export const RECHECK_NOTICE = "hidden-jobs";
+const RECHECK_SINCE = `(SELECT n.since FROM rechecks n WHERE n.notice = '${RECHECK_NOTICE}')`;
+
+function startRecheck(db: Database, older: boolean): void {
+  if (db.query("SELECT 1 FROM rechecks WHERE notice = ?").get(RECHECK_NOTICE)) return;
+  db.query("INSERT INTO rechecks (notice, since, answer) VALUES (?, ?, ?)").run(RECHECK_NOTICE, now(), older ? null : "never");
+}
+
+export type RecheckAnswer = "later" | "never";
+export type RecheckNotice = { since: string; answer: RecheckAnswer | null; asked: Record<string, { at: string; total: number }> };
+export function recheckNotice({ db }: Store): RecheckNotice {
+  const row = db.query<{ since: string; answer: RecheckAnswer | null; asked: string }, [string]>("SELECT since, answer, asked FROM rechecks WHERE notice = ?").get(RECHECK_NOTICE)!;
+  return { ...row, asked: JSON.parse(row.asked) as RecheckNotice["asked"] };
+}
+export function answerRecheck({ db }: Store, answer: RecheckAnswer | null): void {
+  db.query("UPDATE rechecks SET answer = ? WHERE notice = ?").run(answer, RECHECK_NOTICE);
+}
+// A group asked for again (a run that stopped half way) keeps the number it began with.
+export function askRecheck({ db }: Store, group: string, total: number): void {
+  db.query("UPDATE rechecks SET asked = json_insert(asked, '$.' || ?, json_object('at', ?, 'total', ?)) WHERE notice = ?").run(group, now(), total, RECHECK_NOTICE);
+}
+
+export type RecheckJob = { id: string; hasText: boolean };
+// The listed jobs scored before the notice. `moved`: the AI called the job's place a move, which set it aside, and the
+// person's places now say it is not one, so it is back. `years`: the rest, scored before the AI was asked how many years
+// a posting asks for.
+export function recheckJobs(store: Store): { moved: RecheckJob[]; years: RecheckJob[] } {
+  const listed = (where: string) =>
+    sorted(store, `${listedWhere()} AND x.scored_at < ${RECHECK_SINCE} AND ${where}`)
+      .filter((job) => job.group !== "set_aside")
+      .map(({ row }): RecheckJob => ({ id: row.id, hasText: row.hasText === 1 }));
+  return { moved: listed("sv.location = 'FAIL'"), years: listed("x.years_read = 0 AND coalesce(sv.location, '') <> 'FAIL'") };
+}
+
+// Whether the source's last two reads before the notice (or its only one) each counted more new jobs than are stored
+// from it: the read saved jobs and then removed some as outside the person's places. How many of those were removed by
+// mistake is not known. `again` is whether a read since then worked; `lastMs` how long its last one took.
+export function savedThenRemoved({ db }: Store, source: string): { again: boolean; lastMs: number } | null {
+  const runs = db
+    .query<{ lost: number; ms: number }, [string]>(
+      `SELECT r.new > (SELECT count(*) FROM jobs j WHERE j.source = r.source AND j.first_seen >= r.started_at
+           AND j.first_seen < coalesce((SELECT min(n.started_at) FROM source_runs n WHERE n.source = r.source AND n.id > r.id), '9999')) AS lost,
+         (julianday(r.finished_at) - julianday(r.started_at)) * 86400000 AS ms
+       FROM source_runs r WHERE r.source = ? AND r.outcome = 'ok' AND r.started_at < ${RECHECK_SINCE} ORDER BY r.id DESC LIMIT 2`,
+    )
+    .all(source);
+  if (runs.length === 0 || runs.some((r) => !r.lost)) return null;
+  const again = db.query(`SELECT 1 FROM source_runs WHERE source = ? AND outcome = 'ok' AND started_at >= ${RECHECK_SINCE} LIMIT 1`).get(source) !== null;
+  return { again, lastMs: runs[0]!.ms };
+}
+
+// The jobs of these sources first stored since `at` that the Inbox lists.
+export function listedSince(store: Store, sources: readonly string[], at: string): number {
+  const wanted = new Set(sources);
+  return sorted(store, listedWhere()).filter(({ row, group }) => group !== "set_aside" && wanted.has(row.source) && row.firstSeen >= at).length;
+}
+
+// What scoring took of late: the mean time of a call to the AI, and the price of a job when the AI program reports one.
+// Null where nothing says. Scores /rank or an agent wrote took no call of the app's, so they carry no time.
+export function scoringPace({ db }: Store): { callMs: number | null; jobUsd: number | null } {
+  return db
+    .query<{ callMs: number | null; jobUsd: number | null }, []>(
+      `SELECT avg(duration_ms) AS callMs, sum(cost_usd) / sum(CASE WHEN cost_usd IS NOT NULL THEN scored END) AS jobUsd
+       FROM (SELECT duration_ms, cost_usd, scored FROM score_runs WHERE purpose = 'score' AND outcome = 'ok' AND scored > 0 AND duration_ms > 0 ORDER BY id DESC LIMIT 10)`,
+    )
+    .get()!;
+}
+
+// Whether a scoring call began in the last two minutes and has not ended: another program (the app's server, or an
+// agent's command) may be scoring on this file. A call a crash cut off never ends, so an older one does not count.
+export function scoringNow({ db }: Store): boolean {
+  const since = new Date(Date.now() - 120_000).toISOString();
+  return db.query("SELECT 1 FROM score_runs WHERE purpose = 'score' AND finished_at IS NULL AND started_at >= ? LIMIT 1").get(since) !== null;
 }
 
 // Every job with a stored score that is still new: the ones /rank in the terminal may have scored again.

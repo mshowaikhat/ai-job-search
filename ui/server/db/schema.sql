@@ -512,4 +512,16 @@ CREATE TABLE IF NOT EXISTS job_pictures (
   error TEXT
 );
 
+-- What the "check again" notice (recheck.ts) remembers: one row per notice, written when the app first opens this file.
+-- `since` is that moment: only what an earlier version did before it is offered. `answer` is the person's: 'later' ("Not
+-- now") or 'never' ("Don't show again"); a file made new by this version starts at 'never', since no earlier version
+-- hid anything in it. `asked` holds, per group, when the person asked for it to be checked again and how many it had
+-- then: { "<group>": { "at": "...", "total": 3 } }. What each group holds is read from the jobs and runs themselves.
+CREATE TABLE IF NOT EXISTS rechecks (
+  notice TEXT PRIMARY KEY,
+  since TEXT NOT NULL,
+  answer TEXT CHECK (answer IN ('later', 'never')),
+  asked TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(asked))
+);
+
 PRAGMA user_version = 1;

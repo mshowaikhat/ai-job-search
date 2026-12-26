@@ -64,7 +64,11 @@ export type FixtureOptions = {
   // Each named company's reads, oldest first, a day apart, the last one `ranHoursAgo` (default 1) hours ago: a number
   // is a read that listed that many jobs, "error" one that failed. Given, it replaces the one Example Co run.
   // A read may also say how it got its list: `{ fetched, how }`.
-  history?: Record<string, (number | "error" | { error: string } | { fetched: number; how: ReadHow })[]>;
+  // `removed` is a read that saved that many jobs more and then removed them as outside the places.
+  history?: Record<string, (number | "error" | { error: string } | { fetched: number; how: ReadHow } | { fetched: number; removed: number })[]>;
+  // The files were made by an older version of the app, so this one has its "check again" card to give (recheck.ts).
+  // Absent, this version made them, as for a new user.
+  updated?: boolean;
   // How discovery found each named company, and the pages it opened on the way (none when absent): a company with no
   // job list and a page that turned the app away reads as blocked.
   found?: Record<string, Method>;
@@ -147,7 +151,8 @@ export type FixtureRule = { phrase: Said; match: RuleMatch; state: RuleState; en
 // Words scoring writes, in each language a run can ask for.
 export type Said = Record<Lang, string>;
 // `years` is the fewest years of experience the AI read the posting as asking for.
-export type FixtureScore = { score: number; reasons: Said[]; gaps: Said[]; summary: Said; years?: YearsAsked };
+// `move`: the AI called the job's place a move.
+export type FixtureScore = { score: number; reasons: Said[]; gaps: Said[]; summary: Said; years?: YearsAsked; move?: true };
 // A score's reasons as the scorer stores them: English, with the Arabic beside them.
 const bothLangs = (reasons: readonly Said[], gaps: readonly Said[]) => ({
   reasons: reasons.map((r) => r.en), gaps: gaps.map((g) => g.en), ar: { reasons: reasons.map((r) => r.ar), gaps: gaps.map((g) => g.ar) },
@@ -257,8 +262,9 @@ function addInbox(store: Store, jobs: readonly FixtureJob[], lang: Lang, costUsd
       store.db.query("UPDATE job_status SET updated_at = ? WHERE job_id = ?").run(ago(j.savedDaysAgo), id);
     }
     if (j.score) {
-      const { score, reasons, gaps, summary, years } = j.score;
-      scored.push({ jobId: id, aiScore: score, ...bothLangs(reasons, gaps), summary: summary[lang], lang, guard: "clean", years });
+      const { score, reasons, gaps, summary, years, move } = j.score;
+      scored.push({ jobId: id, aiScore: score, ...bothLangs(reasons, gaps), summary: summary[lang], lang, guard: "clean", years,
+        ...(move && { verdicts: { location: "FAIL" as const, language: "PASS" as const, languageNote: null, deadline: null } }) });
     }
     return id;
   });
@@ -322,7 +328,7 @@ function backdate(store: Store, id: number, hoursAgo: number) {
 
 export function fixtureWorkspace({
   jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, held = {}, pages = {}, trails = {}, doors = {}, skippedSuggestions = [], linkedin, suggestions = FIXTURE_SUGGESTIONS, suggestedHoursAgo, inbox = [], costUsd, scoring,
-  lang = "en", tracker, skips = [], rules = [], pausedForDays, setup, prefs: more = {}, titleVerdicts = {},
+  lang = "en", tracker, skips = [], rules = [], pausedForDays, setup, updated, prefs: more = {}, titleVerdicts = {},
 }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
   const repo = mkdtempSync(join(tmpdir(), "ksa-fixture-"));
   const ws = workspace(repo);
@@ -357,8 +363,8 @@ export function fixtureWorkspace({
           const id = startRun(store, sourceName(company));
           if (read === "error" || (typeof read === "object" && "error" in read)) finishRun(store, id, { outcome: "error", error: read === "error" ? "timed out after 120s" : read.error });
           else {
-            const { fetched, how } = typeof read === "object" ? (read as { fetched: number; how?: ReadHow }) : { fetched: read, how: undefined };
-            finishRun(store, id, { outcome: "ok", fetched, new: 0, merged: fetched, hidden: 0, ...(how && { how }) });
+            const { fetched, how, removed = 0 } = typeof read === "object" ? (read as { fetched: number; how?: ReadHow; removed?: number }) : { fetched: read, how: undefined };
+            finishRun(store, id, { outcome: "ok", fetched, new: removed, merged: fetched - removed, hidden: 0, ...(how && { how }) });
           }
           backdate(store, id, (ranHoursAgo ?? 1) + (reads.length - 1 - i) * 24);
         });
@@ -385,6 +391,11 @@ export function fixtureWorkspace({
     if (saved.ok) saveTitleVerdicts(store, settingsHash(saved.prefs), Object.entries(titleVerdicts));
     addRules(store, skips, rules, lang);
   })();
+  if (updated) {
+    // As the file of a version before the notice: the next open is the update.
+    store.db.query("UPDATE job_scores SET scored_at = ?").run(new Date(Date.now() - DAY_MS).toISOString());
+    store.db.exec("DROP TABLE rechecks");
+  }
   setHeldBack(store, Object.entries(held).map(([company, why]) => ({ source: sourceName(company), why })), new Date().toISOString());
   store.db.close();
   return { ws, cleanup: () => rmSync(repo, { recursive: true, force: true }) };
@@ -611,7 +622,7 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     plan(ws, only) {
       const prefs = loadPreferences(ws.prefs);
       if (!prefs.ok) throw new Error(prefs.errors.join("\n"));
-      return { store: open(ws.db, ws.repo), prefs: prefs.prefs, sources: sources(ws).filter((s) => !only || s.name === only), leftOut: 0, held: [] };
+      return { store: open(ws.db, ws.repo), prefs: prefs.prefs, sources: sources(ws).filter((s) => !only || [only].flat().includes(s.name)), leftOut: 0, held: [] };
     },
     discover: fakeDiscover,
     // Never a site or a model: a follow runs the fake discovery alone.

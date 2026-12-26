@@ -11,8 +11,8 @@ import { yearsLimit } from "./choices.ts";
 import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompany, setCareersUrl, setLinkedIn, setLinkedInOnly, setRobotsAllowed, unfollowCompany, type ListChange } from "./companies.ts";
 import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
-  addRule, confirmCareersPage, getCareersPage, getJob, IllegalTransition, setCareersPage, inboxDetailOf, inboxJobs, inboxTally, inboxView, asidePage, ASIDE_PAGE, MAX_ASIDE_PAGE, PROGRAM_ONLY, lastCheck, lastFailures, listRules, markSeen,
-  markDoorDone, markRulesSeen, markUnseen, open, redoMerge, getCompanySource, renameCompanyData, savedCount, scoreAttempts, scoreCost, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
+  addRule, answerRecheck, askRecheck, confirmCareersPage, getCareersPage, getJob, IllegalTransition, setCareersPage, inboxDetailOf, inboxJobs, inboxTally, inboxView, asidePage, ASIDE_PAGE, MAX_ASIDE_PAGE, PROGRAM_ONLY, lastCheck, lastFailures, listRules, markSeen,
+  markDoorDone, markRulesSeen, markUnseen, open, redoMerge, getCompanySource, renameCompanyData, recheckNotice, savedCount, scoreAttempts, scoreCost, scoringNow, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
   textQueue, undoMerge, evaluateJobs, jobsTitled, mergeCopies, ownTitle, placesAsked,
   unreviewedSkips, updateRule, waitingForText, type Failure, type InboxDetail, type InboxEntry, type InboxGroups,
   type AsideCount, type AsidePage, type InboxView, type InboxJob, type ListOrder, type RuleChange, type SkipReason, type Store,
@@ -51,6 +51,7 @@ import { taskRunner, type AnyTask } from "./tasks.ts";
 import { markerPath, readMarker, saveLanguage, setupState, type SetupState } from "./setup_marker.ts";
 import { applyChange, BadChange, parseChange, settingsView, type SettingsView } from "./settings.ts";
 import { listModelsLive, type ModelOption } from "../scripts/models.ts";
+import { planRecheck, RECHECK_IDS, recheckOf, type Recheck, type RecheckId, type RecheckNow } from "./recheck.ts";
 import { autoScoring, LANGS, takeRanked, type FailReason, type JobState, type Lang, type ScoringProblem } from "./scoring/score.ts";
 import { worthSuggesting } from "./suggest.ts";
 import { isSkipped, loadSkipped, skipInterest, skipSuggestion } from "./skipped.ts";
@@ -223,7 +224,8 @@ export type {
   TranslateOutcome,
 };
 
-export type { CompanySuggestion };
+export type { CompanySuggestion, Recheck };
+export type { RecheckGroup, RecheckId } from "./recheck.ts";
 // A search as the Companies screen shows it: what it found less the companies followed or skipped since, and the names of
 // every company the person skipped, which the screen offers to bring back.
 export type SuggestionsView = SuggestionsFound & { skipped: string[] };
@@ -258,9 +260,9 @@ export type { Application, TrackChange, Tracked, TrackedDetail, TrackerNote };
 export type ApiErrorBody = { error: string; code: ApiErrorCode };
 
 export interface ApiDeps {
-  // `only` names the one source to run; every source when absent. `since`, for every source: the LinkedIn searches whose
+  // `only` names the one source to run, or a list of them; every source when absent. `since`, for every source: the LinkedIn searches whose
   // last run began at or after it are left out (run.ts planRefresh); null leaves none out.
-  plan(ws: Workspace, only?: string, since?: Date | null): Planned;
+  plan(ws: Workspace, only?: string | readonly string[], since?: Date | null): Planned;
   // `answers`: the person's yes or no to each kind of programme; a door for one they said no to is noted, not opened.
   discover(start: DiscoverStart, browser: BrowserSettings, answers?: Pick<Preferences, "graduatePrograms" | "tamheer">): Promise<Discovery>;
   // The careers finder (careers_follow.ts): which page a company named is followed at, and how sure that is. Null in
@@ -641,13 +643,13 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return started;
   }
 
-  // Starts a check, or returns the one already running. `days` widens this one check's look-back; the next check
+  // Starts a check, or returns the one already running. `only` is one source, or the followed companies to read. `days` widens this one check's look-back; the next check
   // goes back to its usual window, from the last read that worked.
-  function startRefresh(only?: string, lang: Lang = "en", days?: DaysOverride, again = false): RefreshRun {
+  function startRefresh(only?: string | readonly string[], lang: Lang = "en", days?: DaysOverride, again = false): RefreshRun {
     if (refresh && !refresh.finished) {
       // Look now on a company the check under way does not read: the company joins it and is read beside the others,
       // so several companies' looks run at once and each row says it is being read.
-      if (only?.startsWith("company:") && !refresh.sources.some((s) => s.source === only)) join(only);
+      for (const one of [only ?? []].flat()) if (one.startsWith("company:") && !refresh.sources.some((s) => s.source === one)) join(one);
       return refresh!;
     }
     // "Read again" sends what the check before it left out: the searches that last ran before that check began. A
@@ -720,7 +722,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     joined.push(readPart(plan, at));
   }
 
-  async function runAll(plan: Planned, lang: Lang, days?: DaysOverride, only?: string) {
+  async function runAll(plan: Planned, lang: Lang, days?: DaysOverride, only?: string | readonly string[]) {
     const runPrefs = plan.prefs;
     const checked = step("check");
     joined = [];
@@ -741,18 +743,19 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     // A stored LinkedIn page the check's cards showed is another company's is replaced (run.ts learnLinkedInPages).
     if (plan.linkedinPages) for (const line of learnLinkedInPages(ws, plan.linkedinPages)) console.log(line);
     if (!ok) return finishCycle({ ok: false, error: error ?? "every source failed", scored: 0, problem: null });
+    const named = [only ?? []].flat();
     // Careers pages with no verdict are judged a few at a time (careers_follow.ts judgeStoredPages); a company's own look
     // judges its page alone.
-    if (deps.careers && (!only || only.startsWith("company:"))) {
+    if (deps.careers && named.every((s) => s.startsWith("company:"))) {
       const judging = step("careers pages");
       const { careers } = deps;
-      const pass = await (async () => judgeStoredPages(db(), followed().filter((c) => !only || sourceName(c.name) === only), careers))()
+      const pass = await (async () => judgeStoredPages(db(), followed().filter((c) => !only || named.includes(sourceName(c.name))), careers))()
         .catch((err: unknown) => console.error(`careers pages: ${err instanceof Error ? err.message : String(err)}`));
       judging(pass ? describePass(pass) : undefined);
       // A followed company with no LinkedIn page stored gets the one its own site links (linkedin_page.ts fillLinkedInPages).
       if (linkedinFor(runPrefs.linkedin)) {
         const filling = step("linkedin pages");
-        const fill = await fillLinkedInPages(db(), ws.companies, followed().filter((c) => !only || sourceName(c.name) === only), careers.web())
+        const fill = await fillLinkedInPages(db(), ws.companies, followed().filter((c) => !only || named.includes(sourceName(c.name))), careers.web())
           .catch((err: unknown) => console.error(`linkedin pages: ${err instanceof Error ? err.message : String(err)}`));
         filling(fill ? describeFill(fill) : undefined);
       }
@@ -1326,6 +1329,49 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     if (days !== undefined && !DAY_OVERRIDES.includes(days as DaysOverride)) throw new Refused("bad_request", `days must be one of ${DAY_OVERRIDES.join(", ")}`, 400);
     const again = typeof sent === "object" && sent !== null && "again" in sent && (sent as { again: unknown }).again === true;
     return c.json<RefreshRun>(startRefresh(company ? sourceName(company) : undefined, langOf(sent), days as DaysOverride | undefined, again), 202);
+  });
+
+  const recheckNow = (): RecheckNow => {
+    const p = prefs();
+    return {
+      followed: followed(), chosen: p.scoring !== null, auto: autoScoring(p.scoring).on, years: yearsLimit(p) !== null,
+      scoring: (id) => scoring !== null && !scoring.finished && ["queued", "scoring"].includes(scoring.states[id] ?? ""),
+      reading: (source) => refresh !== null && !refresh.finished && refresh.sources.some((s) => s.source === source && s.state !== "done"),
+    };
+  };
+
+  // What an earlier version hid or lost for this person, group by group (recheck.ts); null when there is nothing to say.
+  app.get("/recheck", (c) => c.json<Recheck | null>(recheckOf(judged(), recheckNow())));
+
+  // Body: { groups: ["moved" | "cities" | "years", ...], lang: "en" | "ar" } checks what is left of these groups again,
+  // through the same check and scoring the app always runs. A group already going, or with nothing left, starts nothing.
+  app.post("/recheck/run", async (c) => {
+    const sent = await body(c);
+    const groups = typeof sent === "object" && sent !== null ? (sent as Record<string, unknown>).groups : undefined;
+    if (!Array.isArray(groups) || groups.length === 0 || !groups.every((g): g is RecheckId => RECHECK_IDS.includes(g as RecheckId))) {
+      throw new Refused("bad_request", `send "groups": one or more of ${RECHECK_IDS.join(", ")}`, 400);
+    }
+    const now = recheckNow();
+    const picked = planRecheck(judged(), now).filter((p) => groups.includes(p.group.id) && p.left.length > 0);
+    const jobs = picked.filter((p) => p.group.id !== "cities").flatMap((p) => p.left).filter((id) => !now.scoring(id));
+    const companies = picked.filter((p) => p.group.id === "cities").flatMap((p) => p.left).map(sourceName).filter((s) => !now.reading(s));
+    if (jobs.length && !now.chosen) throw new Refused("bad_request", "no AI is chosen for scoring yet; choose one in Settings, or run /setup", 409);
+    // Two programs scoring the same jobs would pay twice, so the second waits.
+    if (jobs.length && (!scoring || scoring.finished) && scoringNow(db())) throw new Refused("busy", "jobs are being scored in another window; try again in a few minutes", 409);
+    for (const { group } of picked) askRecheck(db(), group.id, group.count);
+    if (recheckNotice(db()).answer === "later") answerRecheck(db(), null);
+    if (companies.length) startRefresh(companies, langOf(sent));
+    if (jobs.length) startScoring(langOf(sent), { ids: jobs });
+    return c.json<Recheck | null>(recheckOf(db(), recheckNow()), 202);
+  });
+
+  // Body: { answer: "later" | "never" | null }: "Not now", "Don't show again", or shown in the Inbox again.
+  app.post("/recheck/answer", async (c) => {
+    const sent = await body(c);
+    const answer = typeof sent === "object" && sent !== null ? (sent as Record<string, unknown>).answer : undefined;
+    if (answer !== "later" && answer !== "never" && answer !== null) throw new Refused("bad_request", 'send { "answer": "later" | "never" | null }', 400);
+    answerRecheck(db(), answer);
+    return c.json<Recheck | null>(recheckOf(judged(), recheckNow()));
   });
 
   // Background work: POST starts a task (or joins the one running on the same thing) and answers at once with it; its
