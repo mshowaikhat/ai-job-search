@@ -57,7 +57,7 @@ async function main(): Promise<void> {
     console.log("scoring: every scored job already has its years");
     return store.db.close();
   }
-  const outcome = await score(store, choice, { lang, ids, limit, onJob, student: studentOf(prefs.prefs), yearsLimit: yearsLimit(prefs.prefs) });
+  const outcome = await score(store, choice, { lang, ids, limit, onJob, student: studentOf(prefs.prefs), yearsLimit: yearsLimit(prefs.prefs), places: prefs.prefs.locations.allowed });
   store.db.close();
   for (const line of describeScoring(outcome.runtime, outcome.report)) console.log(line);
   if (outcome.report.outcome === "stopped" || outcome.report.outcome === "not_chosen") process.exit(1);

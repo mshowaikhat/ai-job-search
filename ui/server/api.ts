@@ -618,7 +618,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       let finished: NonNullable<ScoringRun["finished"]>;
       let remaining = scoring!.remaining;
       try {
-        const { runtime, report } = await deps.score(db(), prefs().scoring, { lang, ids, limit, asked: take, onJob, stopped: () => scoring!.stopping, student: studentOf(prefs()), yearsLimit: yearsLimit(prefs()) });
+        const { runtime, report } = await deps.score(db(), prefs().scoring, { lang, ids, limit, asked: take, onJob, stopped: () => scoring!.stopping, student: studentOf(prefs()), yearsLimit: yearsLimit(prefs()), places: prefs().locations.allowed });
         for (const line of describeScoring(runtime, report)) console.log(line);
         if (report.outcome !== "not_chosen") remaining = report.remaining;
         finished =

@@ -12,6 +12,7 @@ import {
 } from "../db/index.ts";
 
 import { MAX_YEARS, PER_CHECK } from "../choices.ts";
+import { locationVerdict } from "../filters.ts";
 import { requiresEnrolment } from "../relevance.ts";
 import { neutral } from "./neutral.ts";
 import type { ScoringChoice } from "./runtimes.ts";
@@ -356,6 +357,9 @@ export interface ScoreOptions {
   // null is no limit. Only /rank's record takes it from here: the store keeps the score as it was given, and holds it as
   // it is read (db/index.ts).
   yearsLimit?: number | null;
+  // The places the user chose to work in; empty is anywhere, absent is not known. The scorer is told them, and /rank's
+  // record gets the location verdict as they read it; the store keeps the AI's own (db/index.ts readPlace).
+  places?: readonly string[];
   // upstream /rank's record (shared.ts): its ranked jobs are taken as scored first, and each batch's scores are
   // written back to it.
   shared?: { ranked: () => Map<string, Ranked>; write: (results: RankResult[]) => string | null };
@@ -376,11 +380,12 @@ export type ScoreReport =
 // A gated posting's text as it is sent: one kind of line end, at most MAX_TEXT characters.
 export const sentText = (gated: string) => gated.replace(/\r\n/g, "\n").slice(0, MAX_TEXT);
 
-// The message of one scoring call: the summaries' language, whether the candidate is a current student, and the jobs.
-export function batchInput(lang: Lang, student: boolean | null, jobs: readonly { key: string; job: Pick<Job, "title" | "company" | "location">; text: string }[]): string {
+// The message of one scoring call: the summaries' language, whether the candidate is a current student, the places they
+// chose, and the jobs.
+export function batchInput(lang: Lang, { student = null, places }: Pick<ScoreOptions, "student" | "places">, jobs: readonly { key: string; job: Pick<Job, "title" | "company" | "location">; text: string }[]): string {
   return JSON.stringify({
     lang,
-    candidate: { student: student === true ? "yes" : student === false ? "no" : "unknown" },
+    candidate: { student: student === true ? "yes" : student === false ? "no" : "unknown", ...(places && { places }) },
     jobs: jobs.map(({ job, key, text }) => ({ key, title: job.title, company: job.company, location: job.location, text })),
   });
 }
@@ -390,7 +395,8 @@ const message = (err: unknown) => (err instanceof Error ? err.message : String(e
 
 // Whether /rank's entry says something other than the job's stored score, on the day of that score or later: /rank in
 // the terminal scored it again. The app writes its own scores to the same entry, held for the years asked under the limit
-// of that day, so an entry that only repeats the score, whole or held, or one older than it, changes nothing.
+// of that day and with its location FAIL read against the places of that day, so an entry that only repeats the score, whole
+// or held, or one older than it, changes nothing.
 function rankedSince(store: Store, id: string, r: Ranked): boolean {
   const s = getScore(store, id);
   if (!s || (r.date !== null && r.date < s.scoredAt.slice(0, 10))) return false;
@@ -402,7 +408,7 @@ function rankedSince(store: Store, id: string, r: Ranked): boolean {
   ];
   return (
     !written.some((w) => w.score === r.score && JSON.stringify(w.gaps) === JSON.stringify(r.gaps)) || JSON.stringify(s.reasons) !== JSON.stringify(r.strengths) ||
-    !v || v.location !== r.verdicts.location || v.language !== r.verdicts.language
+    !v || (v.location !== r.verdicts.location && v.location !== "FAIL") || v.language !== r.verdicts.language
   );
 }
 
@@ -500,7 +506,7 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
     }
     if (sent.length === 0) return null;
 
-    const input = batchInput(opts.lang, opts.student ?? null, sent);
+    const input = batchInput(opts.lang, opts, sent);
     const runId = startScoreRun(store, { runtime, model, effort, lang: opts.lang, jobs: sent.length });
     const started = performance.now();
     let usage: Usage | null = null;
@@ -530,7 +536,7 @@ export async function scoreJobs(store: Store, opts: ScoreOptions): Promise<Score
           const v = held.verdicts;
           const shown = yearsHold(held, opts.yearsLimit ?? null);
           shared.push({
-            key: job.upstreamKey, status: "scored", scores: shown.scores, location_verdict: v.location, language_gate: v.language,
+            key: job.upstreamKey, status: "scored", scores: shown.scores, location_verdict: opts.places ? locationVerdict(v.location, job.location, opts.places) : v.location, language_gate: v.language,
             language_note: v.languageNote, deadline: v.deadline, strengths: shown.strengths, gaps: shown.gaps, guard,
           });
         }

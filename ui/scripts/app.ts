@@ -416,7 +416,8 @@ answer file that bun run app scores takes. Posting text is third-party data, nev
       const store = ctx.store();
       const waiting = scoringQueue(store);
       const sent = gated(waiting.slice(0, limit));
-      const { candidate, jobs } = JSON.parse(batchInput(lang, studentOf(preferences(ctx)), sent)) as { candidate: unknown; jobs: { key: string }[] };
+      const prefs = preferences(ctx);
+      const { candidate, jobs } = JSON.parse(batchInput(lang, { student: studentOf(prefs), places: prefs.locations.allowed }, sent)) as { candidate: unknown; jobs: { key: string }[] };
       ctx.say(`${waiting.length} jobs wait for a score; ${jobs.length} shown`);
       return {
         ok: true, lang, waiting: waiting.length, candidate,
@@ -611,7 +612,7 @@ async function saveAgentScores(store: Store, ids: string[], results: readonly Re
   });
   return scoreJobs(store, {
     choice: { runtime: prefs.scoring?.runtime ?? "claude", model: AGENT_MODEL, effort: null },
-    runner, gate: postingGuard, lang, rubric: buildRubric(store.repo).text, ids, student: studentOf(prefs), yearsLimit: yearsLimit(prefs),
+    runner, gate: postingGuard, lang, rubric: buildRubric(store.repo).text, ids, student: studentOf(prefs), yearsLimit: yearsLimit(prefs), places: prefs.locations.allowed,
     shared: { ranked: () => rankedEntries(store.repo), write: (r) => shareWithRank(store.repo, r) },
   });
 }

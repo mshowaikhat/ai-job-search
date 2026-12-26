@@ -101,7 +101,10 @@ CREATE TABLE IF NOT EXISTS derived_state (
   -- arrives later is grouped by it (inboxEntry).
   max_years INTEGER CHECK (max_years >= 0),
   -- The years past which a job's score is held down in those preferences (choices.ts yearsLimit), or NULL for no limit.
-  years_limit INTEGER CHECK (years_limit >= 0)
+  years_limit INTEGER CHECK (years_limit >= 0),
+  -- The places in those preferences, a JSON list; empty is anywhere. The AI's location verdict is read against them
+  -- (filters.ts locationVerdict).
+  places TEXT CHECK (places IS NULL OR json_valid(places))
 );
 
 -- The last attempt to fetch a job's posting text, for a job whose source listed none. A job with no row and no text

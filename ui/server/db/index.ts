@@ -8,7 +8,7 @@ import { yearsLimit, type WorkMode } from "../choices.ts";
 import {
   certainKey, cleanUrl, silentMerges, type CompanyAlias, type DedupJob, type MergeJob, type MergeKind, type Pair,
 } from "../dedup.ts";
-import { applyFilters, type FilterName, type Label } from "../filters.ts";
+import { applyFilters, locationVerdict as readLocation, type FilterName, type Label } from "../filters.ts";
 import { makeKey } from "./job_key.ts";
 import type { EmploymentType, Period, Preferences } from "../prefs.ts";
 import { isAgency } from "../agency.ts";
@@ -139,6 +139,7 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["derived_state", "student", "INTEGER CHECK (student IN (0, 1))"],
   ["derived_state", "max_years", "INTEGER CHECK (max_years >= 0)"],
   ["derived_state", "years_limit", "INTEGER CHECK (years_limit >= 0)"],
+  ["derived_state", "places", "TEXT CHECK (places IS NULL OR json_valid(places))"],
   ["linkedin_queue", "sending", "INTEGER NOT NULL DEFAULT 0 CHECK (sending IN (0, 1))"],
   ["jobs", "spans_places", "INTEGER NOT NULL DEFAULT 0 CHECK (spans_places IN (0, 1))"],
   ["source_runs", "board", "INTEGER"],
@@ -821,9 +822,10 @@ export function syncVerdicts(store: Store, prefs: Preferences): boolean {
   mergeCopies(store);
   const student = studentOf(prefs);
   db.query(
-    `INSERT INTO derived_state (id, prefs_hash, student, max_years, years_limit) VALUES (1, ?, ?, ?, ?)
-     ON CONFLICT DO UPDATE SET prefs_hash = excluded.prefs_hash, student = excluded.student, max_years = excluded.max_years, years_limit = excluded.years_limit`,
-  ).run(hash, student === null ? null : Number(student), prefs.maxYearsAsked ?? null, yearsLimit(prefs));
+    `INSERT INTO derived_state (id, prefs_hash, student, max_years, years_limit, places) VALUES (1, ?, ?, ?, ?, ?)
+     ON CONFLICT DO UPDATE SET prefs_hash = excluded.prefs_hash, student = excluded.student, max_years = excluded.max_years, years_limit = excluded.years_limit,
+       places = excluded.places`,
+  ).run(hash, student === null ? null : Number(student), prefs.maxYearsAsked ?? null, yearsLimit(prefs), JSON.stringify(prefs.locations.allowed));
   return true;
 }
 
@@ -975,7 +977,8 @@ export type SetAside =
   | { kind: "rule"; ruleId: number; field: MatchField; term: string }
   | { kind: "low_score"; score: number }
   | { kind: "off_target"; why: Why }
-  // The AI's gate failed: the posting needs a move or a language the profile does not have. `note` quotes it.
+  // The AI's gate failed: the posting needs a move (never to one of the user's places, filters.ts locationVerdict) or a
+  // language the profile does not have. `note` quotes it.
   | { kind: "veto"; gates: ("location" | "language")[]; note: string | null }
   // The AI read that the posting asks for `asked` years of experience, more than the user's `limit`.
   | { kind: "years"; asked: number; limit: number }
@@ -1081,7 +1084,7 @@ const entrySql = (description: "j.description" | "NULL", where: string, unfolded
     j.first_seen >= coalesce((SELECT max(r.started_at) FROM source_runs r WHERE r.source = j.source AND r.finished_at IS NOT NULL), '') AS fresh,
     EXISTS (SELECT 1 FROM job_seen v WHERE v.job_id = j.id) AS seen,
     x.score, x.band, x.reasons, x.gaps, x.reasons_ar AS reasonsAr, x.gaps_ar AS gapsAr,
-    x.years_asked AS yearsAsked, (SELECT d.max_years FROM derived_state d) AS maxYears, (SELECT d.years_limit FROM derived_state d) AS yearsLimit,
+    x.years_asked AS yearsAsked, (SELECT d.max_years FROM derived_state d) AS maxYears, (SELECT d.years_limit FROM derived_state d) AS yearsLimit, (SELECT d.places FROM derived_state d) AS wantedPlaces,
     sv.location AS locationVerdict, sv.language AS languageGate, sv.language_note AS languageNote, sv.deadline, j.closes_on AS closesOn,
     coalesce(rel.tier, 'maybe') AS tier, coalesce(rel.why_code, 'no_roles') AS whyCode, rel.why_term AS whyTerm,
     (SELECT json_group_array(f.name) FROM filter_results f WHERE f.job_id = j.id AND f.outcome = 'label') AS labels,
@@ -1101,7 +1104,7 @@ type InboxRow = Omit<InboxJob, "remote" | "fresh" | "seen" | "score" | "labels" 
   description: string | null; workMode: WorkMode | null; door: DoorKind | null; hasText: number; textLength: number; textSource: DescriptionSource | null; textAt: string | null;
   fetchState: Exclude<TextState, "ready" | "waiting" | "not_fetched" | "closed"> | null;
   remote: number | null; fresh: number; seen: number; score: number | null; band: Band | null; reasons: string | null; gaps: string | null;
-  reasonsAr: string | null; gapsAr: string | null; yearsAsked: number | null; maxYears: number | null; yearsLimit: number | null; tier: Tier; whyCode: WhyCode; whyTerm: string | null; labels: string; failed: string;
+  reasonsAr: string | null; gapsAr: string | null; yearsAsked: number | null; maxYears: number | null; yearsLimit: number | null; wantedPlaces: string | null; tier: Tier; whyCode: WhyCode; whyTerm: string | null; labels: string; failed: string;
   salaryMin: number | null; salaryMax: number | null; salaryCurrency: string | null; salaryPeriod: Period | null;
   locationVerdict: Verdict | null; languageGate: Verdict | null; languageNote: string | null; deadline: string | null; closesOn: string | null;
   // Null once the job is tracked upstream.
@@ -1123,8 +1126,15 @@ function holdYears(row: InboxRow): InboxRow {
   return { ...row, score, band: bandOf(score), gaps: JSON.stringify(gaps), gapsAr: ar && JSON.stringify(ar.gaps) };
 }
 
+// A scored row with the AI's location verdict as the person's places read it (filters.ts locationVerdict). The stored
+// verdict is not changed, so new places apply to it at once.
+function readPlace(row: InboxRow): InboxRow {
+  if (row.locationVerdict !== "FAIL" || row.wantedPlaces === null) return row;
+  return { ...row, locationVerdict: readLocation("FAIL", row.location, JSON.parse(row.wantedPlaces) as string[]) };
+}
+
 function sortRow(stored: InboxRow, rules: readonly Rule[]): Sorted {
-  const row = holdYears(stored);
+  const row = readPlace(holdYears(stored));
   const { failed, score, tier, whyCode, whyTerm, hasText, fetchState, locationVerdict, languageGate, languageNote, deadline, status, yearsAsked, maxYears } = row;
   const verdicts: Verdicts | null = locationVerdict && languageGate ? { location: locationVerdict, language: languageGate, languageNote, deadline } : null;
   // A job the user removed is set aside for that reason, whatever else is true of it.
@@ -1166,7 +1176,7 @@ const agencyOf = once((company) => isAgency(company));
 function inboxEntry({ row, group, setAside, text, closesOn }: Sorted, mine: readonly Merged[]): InboxEntry & { description: string | null } {
   const {
     remote, fresh, seen, score, band, reasons, gaps, reasonsAr, gapsAr, labels, failed: _failed, tier, whyCode, whyTerm, hasText, textLength: _length, textSource, textAt,
-    fetchState: _fetch, locationVerdict, languageGate, languageNote, deadline, closesOn: _closes, status: _status, statusAt: _at, yearsAsked: _years, maxYears: _max, yearsLimit: _limit, ...rest
+    fetchState: _fetch, locationVerdict, languageGate, languageNote, deadline, closesOn: _closes, status: _status, statusAt: _at, yearsAsked: _years, maxYears: _max, yearsLimit: _limit, wantedPlaces: _wanted, ...rest
   } = row;
   const { salaryMin, salaryMax, salaryCurrency, salaryPeriod, ...job } = rest;
   const verdicts: Verdicts | null = locationVerdict && languageGate ? { location: locationVerdict, language: languageGate, languageNote, deadline } : null;
@@ -1466,7 +1476,7 @@ export function grouper(store: Store, today = new Date()): Grouper {
     return new Map(
       jobs.flatMap((job, i) =>
         folded.has(job.id) ? [] : [[job.id, inboxGroup({
-          failed: failed[i]!, ...gates[i]!, score: job.score === null ? null : Math.min(job.score, yearsCeiling(job.yearsAsked, limit) ?? 100), verdicts: job.verdicts, rule: setAsideBy(rules, job), years: job.yearsAsked, maxYears: prefs.maxYearsAsked ?? null,
+          failed: failed[i]!, ...gates[i]!, score: job.score === null ? null : Math.min(job.score, yearsCeiling(job.yearsAsked, limit) ?? 100), verdicts: job.verdicts && { ...job.verdicts, location: readLocation(job.verdicts.location, job.location, prefs.locations.allowed) }, rule: setAsideBy(rules, job), years: job.yearsAsked, maxYears: prefs.maxYearsAsked ?? null,
         }).group] as const],
       ),
     );

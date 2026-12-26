@@ -299,7 +299,7 @@ export function planRefresh(
 
 export type ScoreOutcome = { runtime: Runtime | null; report: ScoreReport | { outcome: "not_chosen" } };
 
-export type ScoreRequest = Pick<ScoreOptions, "lang" | "ids" | "asked" | "onJob" | "limit" | "stopped" | "student" | "yearsLimit"> & { installed?: (r: Runtime) => boolean };
+export type ScoreRequest = Pick<ScoreOptions, "lang" | "ids" | "asked" | "onJob" | "limit" | "stopped" | "student" | "yearsLimit" | "places"> & { installed?: (r: Runtime) => boolean };
 
 // Scores the queued jobs (or `ids`) with the AI the user chose, against the rubric built from the store's repo, and
 // shares the results with /rank's record in that repo. With no choice it does nothing; no CLI is ever picked for the
@@ -385,7 +385,7 @@ export async function scoreAfterRefresh(
   // With no choice, the run below says so; "bun run score" would only say the same.
   const auto = autoScoring(prefs.scoring);
   if (prefs.scoring !== null && (!auto.on || skip)) return [`${queued} jobs queued for scoring: bun run score`];
-  const { runtime, report } = await run(store, prefs.scoring, { lang, limit: auto.perCheck, student: studentOf(prefs), yearsLimit: yearsLimit(prefs) });
+  const { runtime, report } = await run(store, prefs.scoring, { lang, limit: auto.perCheck, student: studentOf(prefs), yearsLimit: yearsLimit(prefs), places: prefs.locations.allowed });
   return describeScoring(runtime, report);
 }
 
