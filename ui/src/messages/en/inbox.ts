@@ -75,7 +75,7 @@ export const inbox = {
   "aside.row.student": "For students",
   "aside.veto.location": "Needs a move you ruled out",
   "aside.veto.language": "Needs a language you do not have",
-  "aside.years": "Needs more years of experience than you set",
+  "aside.years": "Needs more years of experience than your limit",
   "aside.row.salary": "Low pay",
   "aside.row.work_mode": "Way of working",
   "aside.row.location": "Other location",
@@ -131,6 +131,8 @@ export const inbox = {
   "work.remote": "Remote",
 
   "score.fits": "Why it fits",
+  "score.held": "Years of experience: this job asks for {asked} and your limit is {limit}. That holds its score down from {score}.",
+  "score.heldChange": "Change the limit",
   "score.gaps": "What is missing",
   "score.noReasons": "The AI gave no reasons.",
   "score.now": "Score now",

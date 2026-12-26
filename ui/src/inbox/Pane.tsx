@@ -92,6 +92,16 @@ export function Fit({ job, reveal = false, children }: { job: InboxEntry; reveal
           {t(`fit.${fit}`)}
         </span>
       </div>
+      {job.score.held && (
+        <p className="score-status">
+          {t("score.held", { score: job.score.held.score, asked: job.score.held.asked, limit: job.score.held.limit })}{" "}
+          {!job.setAside && (
+            <a className="link" href={hrefFor("/preferences")} onClick={onLinkClick("/preferences")}>
+              {t("score.heldChange")}
+            </a>
+          )}
+        </p>
+      )}
       {said.reasons.length + said.gaps.length > 0 ? (
         <div className="reasons">
           {/* A heading with nothing under it reads as broken: each column shows only with something in it. */}

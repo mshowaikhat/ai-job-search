@@ -837,7 +837,7 @@ export function syncVerdicts(store: Store, prefs: Preferences): boolean {
     `INSERT INTO derived_state (id, prefs_hash, student, max_years, years_limit, places) VALUES (1, ?, ?, ?, ?, ?)
      ON CONFLICT DO UPDATE SET prefs_hash = excluded.prefs_hash, student = excluded.student, max_years = excluded.max_years, years_limit = excluded.years_limit,
        places = excluded.places`,
-  ).run(hash, student === null ? null : Number(student), prefs.maxYearsAsked ?? null, yearsLimit(prefs), JSON.stringify(prefs.locations.allowed));
+  ).run(hash, student === null ? null : Number(student), typeof prefs.maxYearsAsked === "number" ? prefs.maxYearsAsked : null, yearsLimit(prefs), JSON.stringify(prefs.locations.allowed));
   return true;
 }
 
@@ -948,6 +948,8 @@ export function finishRun({ db }: Store, id: number, run: RunOutcome, at = now()
 
 // A job as the Inbox lists it. `fresh` is a job its source's latest finished read found (or one still reading);
 // `seen` is one the user has opened. `score` is null until the AI scored it.
+export type Held = { score: number; asked: number; limit: number };
+
 export interface InboxJob {
   id: string;
   title: string;
@@ -972,6 +974,8 @@ export interface InboxJob {
   // languages (they are then English), and is null for a score from before that, which the page shows as it is.
   score: {
     score: number; band: Band; fit: Fit; reasons: string[]; gaps: string[]; ar: { reasons: string[]; gaps: string[] } | null; verdicts: Verdicts | null;
+    // Set when the years the posting asks for hold the score down: the score without that, the years and the limit.
+    held: Held | null;
   } | null;
   labels: Label[];
 }
@@ -1122,38 +1126,43 @@ type InboxRow = Omit<InboxJob, "remote" | "fresh" | "seen" | "score" | "labels" 
   // Null once the job is tracked upstream.
   status: PreStatus | null; statusAt: string | null;
 };
+type ReadRow = InboxRow & { held: Held | null };
 
 type Merged = { into: string; id: string; source: string; url: string; location: string | null; kind: MergeKind };
 
 // A stored job sorted into its group, before its list entry is built: everything the lists count, order and tidy by.
-type Sorted = { row: InboxRow; group: InboxGroup; setAside: SetAside | null; text: TextState; closesOn: string | null };
+type Sorted = { row: ReadRow; group: InboxGroup; setAside: SetAside | null; text: TextState; closesOn: string | null };
 
 // A scored row as it is shown: held down, with the years first in its gaps, when the posting asks for more years of
 // experience than the person's limit. The stored score is not changed, so a new limit applies to it at once.
-function holdYears(row: InboxRow): InboxRow {
+function holdYears(row: InboxRow): ReadRow {
   const ceiling = yearsCeiling(row.yearsAsked, row.yearsLimit);
-  if (row.score === null || ceiling === null) return row;
+  if (row.score === null || ceiling === null) return { ...row, held: null };
   const score = Math.min(row.score, ceiling);
+  const held = score < row.score ? { score: row.score, asked: row.yearsAsked!, limit: row.yearsLimit! } : null;
   const { gaps, ar } = leadYears({ gaps: JSON.parse(row.gaps!) as string[], ar: row.gapsAr === null ? null : { gaps: JSON.parse(row.gapsAr) as string[] } }, row.yearsAsked!);
-  return { ...row, score, band: bandOf(score), gaps: JSON.stringify(gaps), gapsAr: ar && JSON.stringify(ar.gaps) };
+  return { ...row, score, band: bandOf(score), gaps: JSON.stringify(gaps), gapsAr: ar && JSON.stringify(ar.gaps), held };
 }
 
 // A scored row with the AI's location verdict as the person's places read it (filters.ts locationVerdict). The stored
 // verdict is not changed, so new places apply to it at once.
-function readPlace(row: InboxRow): InboxRow {
+function readPlace(row: ReadRow): ReadRow {
   if (row.locationVerdict !== "FAIL" || row.wantedPlaces === null) return row;
   return { ...row, locationVerdict: readLocation("FAIL", row.location, JSON.parse(row.wantedPlaces) as string[]) };
 }
 
 function sortRow(stored: InboxRow, rules: readonly Rule[]): Sorted {
   const row = readPlace(holdYears(stored));
-  const { failed, score, tier, whyCode, whyTerm, hasText, fetchState, locationVerdict, languageGate, languageNote, deadline, status, yearsAsked, maxYears } = row;
+  const { failed, score, tier, whyCode, whyTerm, hasText, fetchState, locationVerdict, languageGate, languageNote, deadline, status, yearsAsked, maxYears, held } = row;
   const verdicts: Verdicts | null = locationVerdict && languageGate ? { location: locationVerdict, language: languageGate, languageNote, deadline } : null;
   // A job the user removed is set aside for that reason, whatever else is true of it.
-  const { group, setAside }: ReturnType<typeof inboxGroup> =
+  const sorted: ReturnType<typeof inboxGroup> =
     status === "skipped"
       ? { group: "set_aside", setAside: { kind: "removed" } }
       : inboxGroup({ failed: JSON.parse(failed) as FilterName[], score, tier, why: { code: whyCode, term: whyTerm }, verdicts, rule: setAsideBy(rules, row), years: yearsAsked, maxYears });
+  const { group } = sorted;
+  // A Poor score that only the years hold down is set aside for the years, not for the score.
+  const setAside: SetAside | null = sorted.setAside?.kind === "low_score" && held && fitOf(held.score) !== "poor" ? { kind: "years", asked: held.asked, limit: held.limit } : sorted.setAside;
   // A job kept in the Tracker has its posting fetched whatever its group (textQueue).
   const kept = status === "saved" || status === null;
   const closesOn = closingOf(row.closesOn, deadline);
@@ -1188,7 +1197,7 @@ const agencyOf = once((company) => isAgency(company));
 function inboxEntry({ row, group, setAside, text, closesOn }: Sorted, mine: readonly Merged[]): InboxEntry & { description: string | null } {
   const {
     remote, fresh, seen, score, band, reasons, gaps, reasonsAr, gapsAr, labels, failed: _failed, tier, whyCode, whyTerm, hasText, textLength: _length, textSource, textAt,
-    fetchState: _fetch, locationVerdict, languageGate, languageNote, deadline, closesOn: _closes, status: _status, statusAt: _at, yearsAsked: _years, maxYears: _max, yearsLimit: _limit, wantedPlaces: _wanted, ...rest
+    fetchState: _fetch, locationVerdict, languageGate, languageNote, deadline, closesOn: _closes, status: _status, statusAt: _at, yearsAsked: _years, maxYears: _max, yearsLimit: _limit, wantedPlaces: _wanted, held, ...rest
   } = row;
   const { salaryMin, salaryMax, salaryCurrency, salaryPeriod, ...job } = rest;
   const [first = null, ...more] = row.location ? placesIn(row.location) : [];
@@ -1202,7 +1211,7 @@ function inboxEntry({ row, group, setAside, text, closesOn }: Sorted, mine: read
     seen: seen === 1,
     score: score === null ? null : {
       score, band: band!, fit: fitOf(score), reasons: JSON.parse(reasons!) as string[], gaps: JSON.parse(gaps!) as string[],
-      ar: reasonsAr && gapsAr ? { reasons: JSON.parse(reasonsAr) as string[], gaps: JSON.parse(gapsAr) as string[] } : null, verdicts,
+      ar: reasonsAr && gapsAr ? { reasons: JSON.parse(reasonsAr) as string[], gaps: JSON.parse(gapsAr) as string[] } : null, verdicts, held,
     },
     labels: JSON.parse(labels) as Label[],
     program: programOfRow(row),
@@ -1490,7 +1499,7 @@ export function grouper(store: Store, today = new Date()): Grouper {
     return new Map(
       jobs.flatMap((job, i) =>
         folded.has(job.id) ? [] : [[job.id, inboxGroup({
-          failed: failed[i]!, ...gates[i]!, score: job.score === null ? null : Math.min(job.score, yearsCeiling(job.yearsAsked, limit) ?? 100), verdicts: job.verdicts && { ...job.verdicts, location: readLocation(job.verdicts.location, job.location, prefs.locations.allowed) }, rule: setAsideBy(rules, job), years: job.yearsAsked, maxYears: prefs.maxYearsAsked ?? null,
+          failed: failed[i]!, ...gates[i]!, score: job.score === null ? null : Math.min(job.score, yearsCeiling(job.yearsAsked, limit) ?? 100), verdicts: job.verdicts && { ...job.verdicts, location: readLocation(job.verdicts.location, job.location, prefs.locations.allowed) }, rule: setAsideBy(rules, job), years: job.yearsAsked, maxYears: typeof prefs.maxYearsAsked === "number" ? prefs.maxYearsAsked : null,
         }).group] as const],
       ),
     );

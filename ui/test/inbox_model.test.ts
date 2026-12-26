@@ -86,7 +86,7 @@ describe("the list", () => {
 
 describe("the list's order", () => {
   const scoredAt = (id: string, score: number, over: Partial<InboxEntry> = {}) =>
-    job({ id, score: { score, band: "strong", fit: "strong", reasons: [], gaps: [], ar: null, verdicts: null }, ...over });
+    job({ id, score: { score, band: "strong", fit: "strong", reasons: [], gaps: [], ar: null, verdicts: null, held: null }, ...over });
   const ids = (list: InboxEntry[]) => list.map((j) => j.id);
 
   test("a better fit is never below a worse one, whatever its tier or how fresh it is", () => {
@@ -189,7 +189,7 @@ describe("the list's order", () => {
 });
 
 describe("a job's score state", () => {
-  const scored = job({ score: { score: 62, band: "worth_a_look", fit: "good", reasons: [], gaps: [], ar: null, verdicts: null } });
+  const scored = job({ score: { score: 62, band: "worth_a_look", fit: "good", reasons: [], gaps: [], ar: null, verdicts: null, held: null } });
 
   test("a scored job says its fit, and the run while it is scored again", () => {
     expect(scoreState(scored, queue(), null, false)).toEqual({ kind: "scored", fit: "good", score: 62 });

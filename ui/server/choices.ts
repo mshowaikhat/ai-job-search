@@ -9,10 +9,15 @@ export const EXPERIENCE_LEVELS = ["intern", "entry", "mid", "senior"] as const;
 export type ExperienceLevel = (typeof EXPERIENCE_LEVELS)[number];
 // The most years of experience a posting for each stage asks for; null is no limit.
 const LEVEL_YEARS: Record<ExperienceLevel, number | null> = { intern: 0, entry: 2, mid: 5, senior: null };
-// The years of experience past which a posting's score is held down (scoring/score.ts yearsCeiling): the limit the user
-// set, else the one of the highest stage they chose. Null is no limit: no stage chosen, or senior among them.
-export function yearsLimit({ experience, maxYearsAsked }: { experience: readonly ExperienceLevel[]; maxYearsAsked?: number }): number | null {
-  if (maxYearsAsked !== undefined) return maxYearsAsked;
+// The user's own answer for years: a limit, or "none" when they took the one of their stages away.
+export type YearsChoice = number | "none";
+// The years of experience past which a posting's score is held down (scoring/score.ts yearsCeiling): the user's own
+// answer, else the limit of their stages. Null is no limit.
+export function yearsLimit({ experience, maxYearsAsked }: { experience: readonly ExperienceLevel[]; maxYearsAsked?: YearsChoice }): number | null {
+  return maxYearsAsked === undefined ? levelYears(experience) : maxYearsAsked === "none" ? null : maxYearsAsked;
+}
+// The limit of the highest stage chosen. Null is no limit: no stage chosen, or senior among them.
+export function levelYears(experience: readonly ExperienceLevel[]): number | null {
   const top = EXPERIENCE_LEVELS.findLast((level) => experience.includes(level));
   return top === undefined ? null : LEVEL_YEARS[top];
 }

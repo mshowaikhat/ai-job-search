@@ -76,7 +76,7 @@ export const inbox: Record<keyof typeof en, string> = {
   "aside.row.student": "للطلاب",
   "aside.veto.location": "تتطلب انتقالًا استبعدته",
   "aside.veto.language": "تتطلب لغة لا تتقنها",
-  "aside.years": "تتطلب سنوات خبرة أكثر مما حددت",
+  "aside.years": "تتطلب سنوات خبرة أكثر من حدّك",
   "aside.row.salary": "راتب منخفض",
   "aside.row.work_mode": "طريقة العمل",
   "aside.row.location": "مكان آخر",
@@ -132,6 +132,8 @@ export const inbox: Record<keyof typeof en, string> = {
   "work.remote": "عن بُعد",
 
   "score.fits": "ما يناسبك",
+  "score.held": "سنوات الخبرة: تطلب هذه الوظيفة {asked} وحدّك {limit}، وهذا خفّض تقييمها من {score}.",
+  "score.heldChange": "غيّر الحد",
   "score.gaps": "ما ينقص",
   "score.noReasons": "لم يذكر الذكاء الاصطناعي أسبابًا.",
   "score.now": "قيّم الآن",

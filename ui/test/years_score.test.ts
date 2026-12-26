@@ -80,6 +80,7 @@ test.each([
   ["no level chosen has no limit", {}, 15, 80],
   ["a limit the person set wins over a lower level", { experience: ["entry"], maxYearsAsked: 5 }, 5, 80],
   ["and over a higher one", { experience: ["senior"], maxYearsAsked: 3 }, 8, 29],
+  ["no limit, chosen, wins over the levels", { experience: ["entry"], maxYearsAsked: "none" }, 8, 80],
 ])("%s", async (_, raw, years, expected) => {
   const wants = prefs(raw);
   const { store, id } = await scored(wants, years);
@@ -134,8 +135,9 @@ describe("a job scored before", () => {
     const { store, id } = await scored(prefs(), 5);
     expect(effectOfSave(store, prefs(), GRADUATE, [])).toMatchObject({ aside: 1, back: 0 });
     syncVerdicts(store, GRADUATE);
-    // Poor jobs are listed under Set aside; the limit itself sets nothing aside.
-    expect(inboxGroups(store).setAside.map((j) => [j.id, j.setAside])).toEqual([[id, { kind: "low_score", score: 29 }]]);
+    // It is listed under Set aside for the years, and its pane says what the score is without them.
+    expect(inboxGroups(store).setAside.map((j) => [j.id, j.setAside])).toEqual([[id, { kind: "years", asked: 5, limit: 2 }]]);
+    expect(shown(store, id)).toMatchObject({ score: 29, held: { score: 80, asked: 5, limit: 2 } });
     expect(effectOfSave(store, GRADUATE, prefs(), [])).toMatchObject({ aside: 0, back: 1 });
   });
 });
@@ -148,7 +150,8 @@ test("Preferences offers a higher years limit for a job only the years hold down
   expect(options).toMatchObject([{ what: { kind: "maxYears", years: 5 }, apply: { filters: { maxYearsAsked: 5 } }, effect: { back: 1 } }]);
 
   held.store.db.exec("UPDATE job_scores SET ai_score = 20, score = 20");
-  expect(offered(held.store, held.id)).toMatchObject({ fixed: true, options: [] });
+  expect(offered(held.store, held.id)).toMatchObject({ fixed: true, options: [], job: { setAside: { kind: "low_score", score: 20 } } });
+  expect(shown(held.store, held.id).held).toBeNull();
 });
 
 test("/rank's record gets the held score, and reading it back never fixes the hold in place", async () => {

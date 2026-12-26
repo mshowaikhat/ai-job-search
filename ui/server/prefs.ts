@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RUNTIMES, type Runtime, type ScoringChoice } from "./scoring/runtimes.ts";
 import {
-  BROWSER_WINDOWS, chosenPerCheck, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, isDay, localDay, MAX_YEARS, pausedOn, WORK_MODES, type BrowserWindow, type Cadence,
+  BROWSER_WINDOWS, chosenPerCheck, CADENCES, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, isDay, localDay, MAX_YEARS, pausedOn, WORK_MODES, type BrowserWindow, type Cadence, type YearsChoice,
   type EmploymentType, type ExperienceLevel, type WorkMode,
 } from "./choices.ts";
 export {
@@ -102,8 +102,9 @@ export interface Preferences {
   // Empty allows every type.
   employmentTypes: EmploymentType[];
   // The most years of work experience a posting may ask for: a scored posting the AI read as asking for more is set
-  // aside. One that does not say is kept. Absent is no limit.
-  maxYearsAsked?: number;
+  // aside. One that does not say is kept. "none" is no limit; absent follows the levels (choices.ts yearsLimit), which
+  // only hold the score down.
+  maxYearsAsked?: YearsChoice;
   excludeTitleTerms: string[];
   linkedin: LinkedInSettings;
   telegram: TelegramSettings;
@@ -203,8 +204,8 @@ export function parsePreferences(raw: unknown): ParsedPreferences {
     if (min) prefs.salaryMin = min;
   }
   if (raw.maxYearsAsked != null) {
-    if (isYears(raw.maxYearsAsked)) prefs.maxYearsAsked = raw.maxYearsAsked;
-    else errors.push(`maxYearsAsked must be a whole number of years from 0 to ${MAX_YEARS}, got ${JSON.stringify(raw.maxYearsAsked)}`);
+    if (isYears(raw.maxYearsAsked) || raw.maxYearsAsked === "none") prefs.maxYearsAsked = raw.maxYearsAsked;
+    else errors.push(`maxYearsAsked must be a whole number of years from 0 to ${MAX_YEARS}, or "none", got ${JSON.stringify(raw.maxYearsAsked)}`);
   }
   if (raw.locations !== undefined) {
     const loc = raw.locations;
