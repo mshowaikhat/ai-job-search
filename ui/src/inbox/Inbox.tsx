@@ -122,8 +122,11 @@ export function Inbox({ status }: { status: Status | null }) {
   const pane = useOnePane();
 
   // A change made here is laid into what the page holds at once: the first read, and every loaded run of set-aside pages.
+  // A read of them under way began before the change and would put it back, so it is given up: the change itself, once
+  // saved, has them read again. "Show more" under way is a press of the person's, and goes on.
   const patchInbox = useCallback(
     (change: (view: InboxView) => InboxView, pages: (pages: AsidePages, filter: AsideFilter) => AsidePages) => {
+      void client.cancelQueries({ queryKey: INBOX_KEY, predicate: (q) => !q.state.fetchMeta?.fetchMore });
       client.setQueryData<InboxView>(INBOX_KEY, (v) => v && change(v));
       for (const [key, data] of client.getQueriesData<AsidePages>({ queryKey: ASIDE_KEY })) {
         if (data) client.setQueryData<AsidePages>(key, pages(data, key[2] as AsideFilter));
@@ -180,6 +183,7 @@ export function Inbox({ status }: { status: Status | null }) {
       await leaveRow(rowOf(j.id), to);
       if (to === "saved") patchInbox((v) => viewWithout(v, j), (p) => pagesWithout(p, j.id));
       else patchInbox((v) => viewRemoved(v, j), (p, f) => pagesRemoved(p, j, f));
+      if (to === "saved") void client.cancelQueries({ queryKey: STATUS_KEY });
       if (to === "saved") client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, savedJobs: (s.savedJobs ?? 0) + 1 });
       // The next job opens but stays unread: the removal moved onto it, the person did not choose it.
       if (j.id === selected) {
