@@ -4,8 +4,8 @@
   "releases": {
     "1.6.0": {
       "summary": {
-        "en": "Jobs in your places are no longer set aside as a move, a job open in several cities is kept, and your agent shows you what older versions got wrong, to check again as you choose.",
-        "ar": "لم تعد الوظائف في أماكنك تُستبعد بحجة الانتقال، وتبقى الوظيفة المتاحة في عدة مدن، ويعرض عليك وكيلك ما أخطأت فيه النسخ السابقة لتختار ما يُفحص من جديد."
+        "en": "Lists the jobs you can get first, stops hiding jobs in your own cities, scores every new job, lets only its own pages use it, and your agent shows you what older versions got wrong, to check again as you choose.",
+        "ar": "يعرض أولًا الوظائف التي يمكنك الحصول عليها، ولا يُخفي الوظائف في مدنك، ويقيّم كل وظيفة جديدة، ولا تستخدمه إلا صفحاته، ويعرض عليك وكيلك ما أخطأت فيه النسخ السابقة لتختار ما يُفحص من جديد."
       }
     },
     "1.5.1": {

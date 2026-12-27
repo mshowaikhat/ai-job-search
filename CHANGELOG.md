@@ -17,7 +17,7 @@ on methodology files tell you which of your customized files a release touched, 
 
 ## [1.6.0] - Saudi edition
 
-Not released yet.
+Tag `saudi-v1.6.0`.
 
 - **The Inbox's main list holds jobs you can get.** The app now finds the years of experience a posting asks for, in
   English and Arabic, before the AI has read it, so a job past your limit no longer waits at the top. A job for current
@@ -37,6 +37,8 @@ Not released yet.
   that city was not yours. A job that was once in one of your cities is now set aside at most, never deleted.
 - **A limit on the years a job asks for.** Preferences has the limit, taken from your levels until you set your own. A
   job that asks for more is set aside or marked down, and says why.
+- **More searches for a first job.** If you look for an internship, LinkedIn is also searched for "Intern" and "Trainee",
+  and for "Fresh Graduate" if you look for an entry-level job. Such titles often name the level and not your role.
 - **Every new job is scored.** The limit of 24 after each search is gone. You can still set one in Settings.
 - **After an update your agent offers to check what older versions got wrong.** It lists the jobs and companies, says
   what checking again costs, and does only what you pick (`bun run app recheck` in `ui/`).
