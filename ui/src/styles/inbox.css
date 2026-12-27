@@ -201,15 +201,23 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* Scoring stopped: what happened beside the button, and what to do under both, across the whole list. */
   .list-note[data-tone="error"] {
-    align-items: flex-start;
-    color: var(--danger);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 12px;
   }
 
-  /* Why scoring stopped, and what to do, is read in full: it wraps rather than ending in an ellipsis. */
-  .list-note[data-tone="error"] .list-note-text {
-    text-overflow: clip;
-    white-space: normal;
+  .list-note-title {
+    color: var(--danger);
+    font-weight: 500;
+  }
+
+  .list-note-body {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    line-height: 1.5;
+    text-wrap: pretty;
   }
 
   /* Takes the room left beside the buttons and asks for none, so a long cause never widens the list. */

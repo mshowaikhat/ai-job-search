@@ -1,6 +1,6 @@
 // What the bar says about looking for jobs, from the server's one progression (Status.activity): the sources by name
 // with a moving count, checking titles, reading postings, scoring k of n, then how it ended. Pure, so tests hold every line.
-import { causeOf, lastLine } from "../../server/scoring/cause.ts";
+import { causeOf, lastLine, type Cause } from "../../server/scoring/cause.ts";
 import type { Elsewhere, ScoringProblem, Status } from "../lib/api.ts";
 import { formatList, formatRelative, type Lang } from "../lib/format.ts";
 import type { Vars } from "../lib/i18n.tsx";
@@ -44,13 +44,18 @@ const STOPS: Record<Exclude<ScoringProblem, "failed">, MessageKey> = {
   limit: "find.stop.limit", timeout: "find.stop.timeout", not_installed: "find.stop.notInstalled", parse: "find.stop.parse",
 };
 
-// Why a scoring run stopped, in plain words, and for a failure of the AI program itself its last line as the detail.
-export function stopWords(problem: ScoringProblem, error: string | null, { t }: Pick<Words, "t">): { text: string; detail?: string } {
-  if (problem !== "failed") return { text: t(STOPS[problem]) };
-  const said = error ? lastLine(error) : "";
+// Causes the plain words tell in full: the program's own line would add only its code.
+const TOLD: readonly Cause[] = ["signed_out", "offline", "busy"];
+
+// Why a scoring run stopped, in plain words: a title with a sentence for a page with room, and `text`, both in one line.
+// `detail` is the last line of the AI program itself, where the plain words leave something out.
+export function stopWords(problem: ScoringProblem, error: string | null, { t }: Pick<Words, "t">): { text: string; title: string; body: string; detail?: string } {
+  const cause = problem === "failed" ? causeOf(error ?? "") : null;
   // Said before a check has scored anything as well as after (Status.failures), so it says what is true of both.
-  if (causeOf(error ?? "") === "signed_out") return { text: t("find.stop.signedOut"), detail: said };
-  return { text: t("find.stop.cause", { cause: t(`cause.${causeOf(error ?? "")}`) }), ...(said && { detail: said }) };
+  if (cause === "signed_out") return { text: t("find.stop.signedOut"), title: t("find.stop.signedOut"), body: t("find.stop.signIn") };
+  const why = problem === "failed" ? t(`cause.${cause!}`) : t(STOPS[problem]);
+  const said = cause && error && !TOLD.includes(cause) ? lastLine(error) : "";
+  return { text: t("find.stop.cause", { cause: why }), title: t("find.stop.title"), body: why.replace(/^./u, (c) => c.toUpperCase()), ...(said && { detail: said }) };
 }
 
 function lastLooked(status: Status, now: Date, { lang, t }: Words): FindView {

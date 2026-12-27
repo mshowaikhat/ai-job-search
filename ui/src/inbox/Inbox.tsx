@@ -429,7 +429,7 @@ export function Inbox({ status }: { status: Status | null }) {
       <Frame scene="inbox" className="inbox">
         <Panel className="inbox-solo" data-empty={looking ? "looking" : noSources ? "no-sources" : status?.lastRun ? "done" : "first"}>
           {looking ? (
-            <State title={t("empty.looking.title")} body={signedOut && stoppedOn ? stoppedOn.text : t("empty.looking.body")} />
+            <State title={t("empty.looking.title")} body={signedOut && stoppedOn ? `${stoppedOn.title}. ${stoppedOn.body}` : t("empty.looking.body")} />
           ) : noSources ? (
             <State title={t("empty.noSources.title")} body={t("empty.noSources.body")}>
               <Button variant="primary" icon="plus" onClick={() => navigate("/companies")}>
@@ -457,18 +457,20 @@ export function Inbox({ status }: { status: Status | null }) {
   // Another program scoring takes the same jobs, so nothing is offered to score beside it.
   const scoringElsewhere = status?.elsewhere?.phase === "scoring";
   const stopping = scoring && run.stopping;
+  const stopNote = stoppedOn && !scoring && !scoringElsewhere && (
+    <>
+      <strong className="list-note-title">{stoppedOn.title}</strong>
+      <span className="list-note-body" title={stoppedOn.detail && t("cause.said", { said: stoppedOn.detail })}>
+        {stoppedOn.body}
+      </span>
+    </>
+  );
   const note =
     status && !status.scoring.chosen && waiting + waitingText > 0 ? (
       <p className="list-note">{t("inbox.chooseAi")}</p>
     ) : waiting > 0 ? (
-      <p className="list-note" data-tone={stoppedOn && !scoring && !scoringElsewhere ? "error" : undefined}>
-        {stoppedOn && !scoring && !scoringElsewhere ? (
-          <span className="list-note-text" title={stoppedOn.detail && t("cause.said", { said: stoppedOn.detail })}>
-            {stoppedOn.text}
-          </span>
-        ) : (
-          <span className="list-note-text">{count(toScoreKey(status?.activity), waiting)}</span>
-        )}
+      <div className="list-note" data-tone={stopNote ? "error" : undefined}>
+        {stopNote || <span className="list-note-text">{count(toScoreKey(status?.activity), waiting)}</span>}
         <span className="list-note-actions">
           {/* A run can be stopped; it ends after the batch in flight is saved. While it stops, "Score N more" keeps it going. */}
           {scoring && (
@@ -477,14 +479,12 @@ export function Inbox({ status }: { status: Status | null }) {
             </Button>
           )}
           <Button size="sm" icon="sparkle" busy={(scoring && !stopping) || scoringElsewhere} busyLabel={t("score.scoring")} onClick={() => score()} data-action="score-more">
-            {stoppedOn && !scoring && !scoringElsewhere ? t("score.tryAgain") : count("inbox.scoreMore", waiting)}
+            {stopNote ? t("score.tryAgain") : count("inbox.scoreMore", waiting)}
           </Button>
         </span>
-      </p>
-    ) : signedOut && stoppedOn ? (
-      <p className="list-note" data-tone="error">
-        <span className="list-note-text">{stoppedOn.text}</span>
-      </p>
+      </div>
+    ) : signedOut ? (
+      <div className="list-note" data-tone="error">{stopNote}</div>
     ) : waitingText > 0 ? (
       <p className="list-note">{count("inbox.waitingText", waitingText)}</p>
     ) : null;

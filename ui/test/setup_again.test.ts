@@ -1,5 +1,5 @@
 // Running /setup again: what the person changed since the last run stays, unless this run's answers say otherwise.
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,6 +8,9 @@ import { loadCompanies, unfollowCompany } from "../server/companies.ts";
 import { buildRubric } from "../server/scoring/rubric.ts";
 import { markerPath, readMarker } from "../server/setup_marker.ts";
 import { workspace } from "../server/workspace.ts";
+
+// Each test starts the real setup program several times: seconds each, and more while other suites run beside it.
+setDefaultTimeout(30_000);
 
 const REAL = join(import.meta.dir, "..", "..");
 const SETUP = readFileSync(join(REAL, ".claude", "commands", "setup.md"), "utf8").replace(/\r\n/g, "\n");

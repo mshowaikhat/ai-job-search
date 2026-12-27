@@ -645,7 +645,7 @@ const STATES: Record<string, Def> = {
     fresh: true,
     before: (base, lang) => post(base, "/api/score", { lang }),
     ready: `${ROWS}&&document.querySelector('.list-note[data-tone=error]')`,
-    steps: () => [openRow("Business Intelligence Developer"), waitFor("document.querySelector('.score-said')")],
+    steps: () => [openRow("Business Intelligence Developer"), waitFor("document.querySelector('[data-score-state=none] .score-status')")],
   },
   // The same, known as a check begins: the search goes on and the list says its jobs get no score.
   "inbox-looking-signed-out": {

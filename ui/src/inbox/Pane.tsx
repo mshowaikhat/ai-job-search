@@ -18,7 +18,7 @@ import { Scroll } from "../ui/Scroll.tsx";
 import { Skeleton, State } from "../ui/State.tsx";
 import { ToastSlot } from "../ui/Toast.tsx";
 import { dayOf, daysUntil } from "../tracker/model.ts";
-import { causeOf, lastLine } from "../../server/scoring/cause.ts";
+import { causeOf } from "../../server/scoring/cause.ts";
 import { stopWords } from "../shell/findStatus.ts";
 import { AgencyMark, langOf, ProgramMark } from "./List.tsx";
 import { asideReason, foundOn, isRemoved, readsTexts, scoreState } from "./model.ts";
@@ -196,7 +196,7 @@ export function Score({ job, queue, run, status, onScore, kept = false }: {
     : state.kind === "failed" ? t(`score.failed.${state.reason}`)
     : stopped ? stopped.text
     : t("score.notYet");
-  const said = failedSaid ? lastLine(failedSaid) : stopped?.detail;
+  const said = failedSaid ? stopWords("failed", failedSaid, words).detail : stopped?.detail;
   return (
     <section className="score" data-plain="" data-score-state={state.kind}>
       {state.kind !== "waiting_text" && (

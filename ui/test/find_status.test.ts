@@ -131,15 +131,18 @@ describe("how it ended", () => {
   test("a plain AI failure names its cause, and keeps the program's last line as the detail", () => {
     const said = (error: string) => stopWords("failed", error, words("en"));
     expect(said("claude: success: 401: Invalid API key · Please run /login")).toEqual({
-      text: "The AI program is signed out, so jobs are found but not scored. Open it and sign in. In Claude Code, type /login.", detail: "claude: success: 401: Invalid API key · Please run /login",
+      text: "Your AI is signed out", title: "Your AI is signed out", body: "Jobs are found but not scored. To sign in, open Claude Code and type /login.",
     });
     expect(said("opencode exited 1: Error: getaddrinfo ENOTFOUND api.example.com").text).toBe("Scoring stopped: the AI could not be reached");
     expect(said("claude: success: 529: Overloaded").text).toBe("Scoring stopped: the AI service is busy");
     expect(said("claude exited 1: something odd\nWarning: config ignored\nFatal: the thing broke")).toEqual({
-      text: "Scoring stopped: the AI program reported an error", detail: "Fatal: the thing broke",
+      text: "Scoring stopped: the AI program reported an error", title: "Scoring stopped", body: "The AI program reported an error", detail: "Fatal: the thing broke",
     });
-    expect(stopWords("failed", "claude: 401: Invalid API key", words("ar")).text).toBe("برنامج الذكاء الاصطناعي غير مسجّل الدخول، لذلك تظهر الوظائف دون تقييم. افتحه وسجّل الدخول. في Claude Code اكتب ‎/login‎.");
-    expect(stopWords("limit", "429", words("en"))).toEqual({ text: "Scoring stopped: the AI reached its usage limit. Try again later, or choose another AI in Settings" });
+    expect(stopWords("failed", "claude: 401: Invalid API key", words("ar")).title).toBe("انتهى تسجيل الدخول");
+    expect(stopWords("limit", "429", words("en"))).toEqual({
+      text: "Scoring stopped: the AI reached its usage limit. Try again later, or choose another AI in Settings",
+      title: "Scoring stopped", body: "The AI reached its usage limit. Try again later, or choose another AI in Settings",
+    });
   });
 
   test("after a while the bar goes back to when it last looked", () => {
