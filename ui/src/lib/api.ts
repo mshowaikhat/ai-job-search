@@ -4,7 +4,7 @@
 import type { ChannelCheck } from "../../server/telegram.ts";
 import type { QueryClient } from "@tanstack/react-query";
 import type {
-  Activity, ApiErrorBody, ApiErrorCode, AsideCount, AsidePage, CompanySuggestion, FailReason, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, InboxView, JobState, LiveEvent,
+  Activity, ApiErrorBody, Elsewhere, ApiErrorCode, AsideCount, AsidePage, CompanySuggestion, FailReason, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, InboxView, JobState, LiveEvent,
   ModelList, ModelOption, RefreshRun, ScoringProblem, ScoringQueue, ScoringRun, SettingsSaved, SettingsView, SkipReason, Status, StatusChange, SuggestionsView, Task,
   TaskStart, TrackChange, Tracked, TrackedDetail, TrackerNote, TranslateOutcome, Unfollowed, UpdateCheck, UpdateNotice,
 } from "../../server/api.ts";
@@ -19,7 +19,7 @@ import type { Lang } from "./format.ts";
 import { readsAgain } from "./again.ts";
 
 export type {
-  Activity, AsideCount, AsidePage, CompanySuggestion, FailReason, Failure, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, InboxView, JobState, RefreshRun, ScoringProblem, ScoringQueue,
+  Activity, Elsewhere, AsideCount, AsidePage, CompanySuggestion, FailReason, Failure, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, InboxView, JobState, RefreshRun, ScoringProblem, ScoringQueue,
   ScoringRun, SetAside, SilentMerge, SkipReason, Status, StatusChange, SuggestionsView, Task, TaskStart, TextState, TranslateOutcome, Unfollowed,
 };
 export type { Filters, ModelList, ModelOption, Runtime, SettingsChange, SettingsSaved, SettingsView, UpdateCheck, UpdateNotice };
@@ -425,6 +425,9 @@ export function staleAfter(e: LiveEvent, heard: Heard): { stale: "all" | readonl
       return { stale: e.run.finished ? "all" : [], heard };
     case "activity":
       return { stale: e.activity.phase === "done" && heard.phase !== "done" ? ended : [], heard: { ...heard, phase: e.activity.phase } };
+    // Its end brings what it found, as a check of the app's own does.
+    case "elsewhere":
+      return { stale: e.elsewhere === null ? ended : [], heard };
     case "refresh": {
       const done = e.run.sources.filter((s) => s.state === "done").length;
       if (e.run.finished) return { stale: [COMPANIES_KEY, ...ended], heard: { ...heard, read: 0 } };
@@ -478,6 +481,8 @@ function lay(client: QueryClient, e: LiveEvent, stale: (filters: { queryKey: rea
       return void client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, scoring: { ...s.scoring, run: e.run } });
     case "activity":
       return void client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, activity: e.activity });
+    case "elsewhere":
+      return void client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, elsewhere: e.elsewhere });
     case "texts":
       return void client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, texts: e.run });
     case "schedule":

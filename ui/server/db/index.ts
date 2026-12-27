@@ -146,6 +146,8 @@ const ADD_COLUMNS: readonly [table: string, column: string, declaration: string]
   ["jobs", "spans_places", "INTEGER NOT NULL DEFAULT 0 CHECK (spans_places IN (0, 1))"],
   ["source_runs", "board", "INTEGER"],
   ["source_runs", "in_places", "INTEGER"],
+  ["source_runs", "pid", "INTEGER"],
+  ["score_runs", "pid", "INTEGER"],
   ["linkedin_requests", "server_failed", "INTEGER NOT NULL DEFAULT 0"],
   ["careers_pages", "doubt", "TEXT CHECK (doubt IS NULL OR json_valid(doubt))"],
   ["jobs", "title_from_kind", "INTEGER NOT NULL DEFAULT 0 CHECK (title_from_kind IN (0, 1))"],
@@ -865,7 +867,7 @@ export type RunOutcome = ({ outcome: "ok" } & RunCounts & { how?: ReadHow }) | {
 export type SourceRun = { id: number; source: string; startedAt: string } & (RunOutcome | { outcome: null });
 
 export function startRun({ db }: Store, source: string): number {
-  return Number(db.query("INSERT INTO source_runs (source, started_at) VALUES (?, ?)").run(source, now()).lastInsertRowid);
+  return Number(db.query("INSERT INTO source_runs (source, started_at, pid) VALUES (?, ?, ?)").run(source, now(), process.pid).lastInsertRowid);
 }
 
 // LinkedIn's queue (linkedin.ts linkedinQueue): when the last request started, the gap before the one after it, and
@@ -2122,8 +2124,8 @@ export type ScoreRun = ScoreRunBase & (
 
 export function startScoreRun({ db }: Store, run: ScoreRunStart): number {
   return Number(
-    db.query("INSERT INTO score_runs (purpose, runtime, model, effort, lang, jobs, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(run.purpose ?? "score", run.runtime, run.model, run.effort, run.lang, run.jobs, now()).lastInsertRowid,
+    db.query("INSERT INTO score_runs (purpose, runtime, model, effort, lang, jobs, started_at, pid) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(run.purpose ?? "score", run.runtime, run.model, run.effort, run.lang, run.jobs, now(), process.pid).lastInsertRowid,
   );
 }
 
@@ -2410,6 +2412,28 @@ export function scoringPace({ db }: Store): { callMs: number | null; jobUsd: num
 export function scoringNow({ db }: Store): boolean {
   const since = new Date(Date.now() - 120_000).toISOString();
   return db.query("SELECT 1 FROM score_runs WHERE purpose = 'score' AND finished_at IS NULL AND started_at >= ? LIMIT 1").get(since) !== null;
+}
+
+// The runs of a check's steps that processes other than `mine` began since then, the newest first: a source read
+// (`name`), titles put to the AI, or a scoring call. Its other calls to the AI are quiet work.
+export type OtherRun = { pid: number; kind: "source" | "titles" | "score"; name: string; startedAt: string; finishedAt: string | null; scored: number };
+export function otherRuns({ db }: Store, mine: number, since: string): OtherRun[] {
+  return db
+    .query<OtherRun, [number, string]>(
+      `SELECT pid, 'source' AS kind, source AS name, started_at AS startedAt, finished_at AS finishedAt, 0 AS scored
+         FROM source_runs WHERE pid <> ?1 AND started_at >= ?2
+       UNION ALL
+       SELECT pid, purpose, '', started_at, finished_at, coalesce(scored, 0) FROM score_runs WHERE pid <> ?1 AND started_at >= ?2 AND purpose IN ('titles', 'score')
+       ORDER BY startedAt DESC`,
+    )
+    .all(mine, since);
+}
+
+// When a posting's text was last fetched or tried, if that was after `since`.
+export function textsReadSince({ db }: Store, since: string): string | null {
+  return db
+    .query<{ at: string | null }, [string]>("SELECT max(at) AS at FROM (SELECT max(at) AS at FROM job_enrich UNION ALL SELECT max(description_at) FROM jobs) WHERE at > ?")
+    .get(since)!.at;
 }
 
 // Every job with a stored score that is still new: the ones /rank in the terminal may have scored again.

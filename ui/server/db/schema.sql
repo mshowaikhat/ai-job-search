@@ -239,7 +239,9 @@ CREATE TABLE IF NOT EXISTS source_runs (
   -- (filters.ts placeVerdict); a job that states no place counts only when the source lists only jobs of the places.
   -- NULL when the user chose no places.
   board INTEGER,
-  in_places INTEGER
+  in_places INTEGER,
+  -- The process that made the run (server/elsewhere.ts): one that is gone left its unfinished runs behind.
+  pid INTEGER
 );
 CREATE INDEX IF NOT EXISTS source_runs_source ON source_runs(source, id);
 
@@ -374,6 +376,8 @@ CREATE TABLE IF NOT EXISTS score_runs (
   tokens_out INTEGER,
   -- The columns below are added to an older file by db/index.ts (ADD_COLUMNS); keep the two lists alike.
   purpose TEXT NOT NULL DEFAULT 'score' CHECK (purpose IN ('score', 'translate', 'propose', 'titles', 'careers', 'describe')),
+  -- As source_runs.pid.
+  pid INTEGER,
   CHECK ((outcome IS NULL) = (finished_at IS NULL)),
   CHECK ((outcome IS 'error') = (error IS NOT NULL))
 );

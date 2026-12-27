@@ -392,7 +392,7 @@ export function Inbox({ status }: { status: Status | null }) {
   }
 
   const total = all.main.length + all.lower.length + (view?.setAside.count ?? 0);
-  const looking = readsTexts(status?.activity);
+  const looking = readsTexts(status);
   const noSources = status ? status.followedCompanies === 0 && !status.linkedin : false;
   // Where "Find new jobs" looks, as the person set it up: LinkedIn only when it is on.
   const looksAt = !status || (status.linkedin && status.followedCompanies > 0) ? "both" : status.linkedin ? "linkedin" : "companies";
@@ -428,6 +428,8 @@ export function Inbox({ status }: { status: Status | null }) {
   const waiting = status?.scoring.waiting ?? queue?.queued.length ?? 0;
   const waitingText = status?.scoring.waitingText ?? queue?.waitingText.length ?? 0;
   const scoring = !!run && !run.finished;
+  // Another program scoring takes the same jobs, so nothing is offered to score beside it.
+  const scoringElsewhere = status?.elsewhere?.phase === "scoring";
   const stopping = scoring && run.stopping;
   // The last run stopped on a problem: it says why in place of the count, until a later run works. The run this page
   // watched says so first; after the app was closed and opened again, the failure the app kept does.
@@ -437,8 +439,8 @@ export function Inbox({ status }: { status: Status | null }) {
     status && !status.scoring.chosen && waiting + waitingText > 0 ? (
       <p className="list-note">{t("inbox.chooseAi")}</p>
     ) : waiting > 0 ? (
-      <p className="list-note" data-tone={stoppedOn && !scoring ? "error" : undefined}>
-        {stoppedOn && !scoring ? (
+      <p className="list-note" data-tone={stoppedOn && !scoring && !scoringElsewhere ? "error" : undefined}>
+        {stoppedOn && !scoring && !scoringElsewhere ? (
           <span className="list-note-text" title={stoppedOn.detail && t("cause.said", { said: stoppedOn.detail })}>
             {stoppedOn.text}
           </span>
@@ -452,8 +454,8 @@ export function Inbox({ status }: { status: Status | null }) {
               {t("find.stopScoring")}
             </Button>
           )}
-          <Button size="sm" icon="sparkle" busy={scoring && !stopping} busyLabel={t("score.scoring")} onClick={() => score()} data-action="score-more">
-            {stoppedOn && !scoring ? t("score.tryAgain") : count("inbox.scoreMore", waiting)}
+          <Button size="sm" icon="sparkle" busy={(scoring && !stopping) || scoringElsewhere} busyLabel={t("score.scoring")} onClick={() => score()} data-action="score-more">
+            {stoppedOn && !scoring && !scoringElsewhere ? t("score.tryAgain") : count("inbox.scoreMore", waiting)}
           </Button>
         </span>
       </p>

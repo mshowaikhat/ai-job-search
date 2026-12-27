@@ -1,7 +1,7 @@
 // What the bar says about looking for jobs, from the server's one progression (Status.activity): the sources by name
 // with a moving count, checking titles, reading postings, scoring k of n, then how it ended. Pure, so tests hold every line.
 import { causeOf, lastLine } from "../../server/scoring/cause.ts";
-import type { ScoringProblem, Status } from "../lib/api.ts";
+import type { Elsewhere, ScoringProblem, Status } from "../lib/api.ts";
 import { formatList, formatRelative, type Lang } from "../lib/format.ts";
 import type { Vars } from "../lib/i18n.tsx";
 import type { MessageKey } from "../messages/index.ts";
@@ -22,12 +22,14 @@ export const ENDED_SHOWN_MS = 2 * 60_000;
 // How long a check leaves out a LinkedIn search after its last run (server/run.ts RECENT_MS).
 export const RECENT_MS = 60 * 60_000;
 
+// Whether the app itself is looking or scoring.
+const working = ({ activity }: Status) => activity.phase !== "idle" && activity.phase !== "done";
+
 // "Read LinkedIn again" is offered once a check has ended that left LinkedIn searches out, until the hour they were left
 // out for has passed: a check after that sends them anyway.
 export function offersReadAgain(status: Status, now: Date): boolean {
   const run = status.refresh;
-  const idle = status.activity.phase === "idle" || status.activity.phase === "done";
-  return idle && run !== null && run.finished !== null && run.leftOut > 0 && now.getTime() - Date.parse(run.startedAt) < RECENT_MS;
+  return !working(status) && !status.elsewhere && run !== null && run.finished !== null && run.leftOut > 0 && now.getTime() - Date.parse(run.startedAt) < RECENT_MS;
 }
 
 const PORTALS: Record<string, string> = { "linkedin-search": "LinkedIn" };
@@ -57,6 +59,34 @@ function lastLooked(status: Status, now: Date, { lang, t }: Words): FindView {
   return { text: t("find.last", { when: formatRelative(at, now, lang) }), tone: "plain", busy: false };
 }
 
+function lookingAt(sources: readonly string[], of: number, { lang, t, count }: Words): string {
+  const portals = sources.length ? formatList(sources.map(portalName), lang) : null;
+  const companies = of > 0 ? count("find.companies", of) : null;
+  return portals && companies ? t("find.on.both", { portals, companies })
+    : portals ? t("find.on.portals", { portals })
+    : companies ? t("find.on.companies", { companies })
+    : t("find.looking");
+}
+
+// What another program is doing with the same jobs: the scheduled check, or an agent's command. The same words as the
+// app's own work, with the counts it has: how many so far, never of how many.
+function elsewhereView(e: Elsewhere, words: Words): FindView {
+  const { t, count } = words;
+  const going = (text: string, detail?: string): FindView => ({ text, detail, tone: "plain", busy: true });
+  switch (e.phase) {
+    case "checking":
+      // One company alone is named by its count; a full check's grows as it goes, so only what is read is said.
+      if (e.companies.begun <= 1) return going(lookingAt(e.portals, e.companies.begun, words));
+      return going(lookingAt(e.portals, 0, words), count("find.readSoFar", e.companies.read));
+    case "titles":
+      return going(t("find.titlesStart"));
+    case "reading":
+      return going(t("find.readingStart"));
+    case "scoring":
+      return going(t("find.scoringStart"), e.scored > 0 ? count("find.scoredSoFar", e.scored) : undefined);
+  }
+}
+
 // `reachable` is false once the app has stopped answering: whatever it was doing when the page last heard from it,
 // nothing is going on now. An error line opens what failed whenever something is still failing.
 export function findView(status: Status, now: Date, words: Words, reachable = true): FindView {
@@ -65,20 +95,15 @@ export function findView(status: Status, now: Date, words: Words, reachable = tr
 }
 
 function findViewOf(status: Status, now: Date, words: Words, reachable: boolean): FindView {
-  const { lang, t, count } = words;
+  const { t, count } = words;
   if (!reachable) return { text: t("find.unreachable"), tone: "error", busy: false };
+  if (status.elsewhere && !working(status)) return elsewhereView(status.elsewhere, words);
   const a = status.activity;
   switch (a.phase) {
     case "idle":
       return lastLooked(status, now, words);
     case "checking": {
-      const portals = a.portals.length ? formatList(a.portals.map(portalName), lang) : null;
-      const companies = a.companies.of > 0 ? count("find.companies", a.companies.of) : null;
-      const text =
-        portals && companies ? t("find.on.both", { portals, companies })
-        : portals ? t("find.on.portals", { portals })
-        : companies ? t("find.on.companies", { companies })
-        : t("find.looking");
+      const text = lookingAt(a.portals, a.companies.of, words);
       // The search under way is the one after those finished.
       const detail = a.of > 1 ? t("find.search", { done: Math.min(a.done + 1, a.of), of: a.of }) : undefined;
       return { text, detail, tone: "plain", busy: true };
@@ -111,7 +136,7 @@ function findViewOf(status: Status, now: Date, words: Words, reachable: boolean)
         return {
           text: main > 0 ? count("find.done.forYou", main) : t("find.done.noneForYou"),
           ...(a.scored > 0 && { detail: count("find.done.scored", a.scored) }),
-          ...(rest.length > 0 && { more: t("find.others", { list: formatList(rest, lang) }) }),
+          ...(rest.length > 0 && { more: t("find.others", { list: formatList(rest, words.lang) }) }),
           tone: "plain", busy: false,
         };
       }

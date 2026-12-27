@@ -6,7 +6,7 @@ import { stageOf } from "../../server/relevance.ts";
 import { fold, matches } from "../../server/search.ts";
 import { nameKey, placeOf, samePlaceName } from "../../server/text.ts";
 import type { InfiniteData } from "@tanstack/react-query";
-import type { Activity, AsideCount, AsideFilter, AsidePage, FailReason, Filters, InboxEntry, InboxGroups, InboxView, ScoringQueue, ScoringRun, SkipReason } from "../lib/api.ts";
+import type { Activity, Status, AsideCount, AsideFilter, AsidePage, FailReason, Filters, InboxEntry, InboxGroups, InboxView, ScoringQueue, ScoringRun, SkipReason } from "../lib/api.ts";
 import type { Vars } from "../lib/i18n.tsx";
 import type { MessageKey } from "../messages/index.ts";
 import { daysUntil } from "../tracker/model.ts";
@@ -96,8 +96,9 @@ export type ScoreState =
   // No score and nothing under way: "Score now" starts one.
   | { kind: "none" };
 
-// Whether a search is going whose step that reads the posting texts is under way or still to come.
-export const readsTexts = (activity: Activity | undefined): boolean => activity?.phase === "checking" || activity?.phase === "titles" || activity?.phase === "reading";
+// Whether a search is going, here or in another program, whose step that reads the posting texts is under way or still to come.
+export const readsTexts = (status: Pick<Status, "activity" | "elsewhere"> | null | undefined): boolean =>
+  [status?.activity.phase, status?.elsewhere?.phase].some((phase) => phase === "checking" || phase === "titles" || phase === "reading");
 
 // `kept` is a job in the Tracker: its posting is read whatever group the Inbox would give it. A scored job asked to be
 // scored again shows the run until its new score is in.

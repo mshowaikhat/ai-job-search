@@ -212,7 +212,7 @@ describe("a job's score state", () => {
 
   test("a job with no posting text says whether this search or the next one reads it, and one with text offers a score", () => {
     const text = (state: InboxEntry["text"]["state"]) => job({ text: { state, source: null, at: null } });
-    const read = (phase: Activity["phase"], state: InboxEntry["text"]["state"] = "waiting") => scoreState(text(state), queue(), null, readsTexts({ phase } as Activity));
+    const read = (phase: Activity["phase"], state: InboxEntry["text"]["state"] = "waiting") => scoreState(text(state), queue(), null, readsTexts({ activity: { phase } as Activity }));
     expect([read("checking"), read("reading"), read("scoring"), read("done"), read("idle")].map((s) => s.kind === "waiting_text" && s.read)).toEqual(["now", "now", "next", "next", "next"]);
     // One a fetch could not get is not promised again.
     expect(read("checking", "blocked")).toEqual({ kind: "waiting_text", read: null });

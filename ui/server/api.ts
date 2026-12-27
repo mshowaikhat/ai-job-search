@@ -29,6 +29,7 @@ import { captchaOf, fromPosting, interestPage, needsVisibleOf, nextStep, viaDoor
 import { describeFill, fillLinkedInPages } from "./discover/linkedin_page.ts";
 import { systemRunner } from "./fetch/ladder.ts";
 import { activityOf, foundBy, type Activity, type Ending, type Landed, type Stage } from "./activity.ts";
+import { workElsewhere, type Elsewhere } from "./elsewhere.ts";
 import { followedViews, type FollowedView } from "./health.ts";
 import { learn } from "./learn.ts";
 import { liveProposer, NUDGE_AFTER, parseMatch, parsePhrase, phraseOf, RULE_STATES, type Proposer, type Rule, type RuleState } from "./less.ts";
@@ -126,6 +127,7 @@ export type LiveEvent =
   | { type: "scoring"; run: ScoringRun }
   | { type: "texts"; run: TextRun }
   | { type: "activity"; activity: Activity }
+  | { type: "elsewhere"; elsewhere: Elsewhere | null }
   | { type: "task"; task: Task }
   | { type: "schedule"; schedule: ScheduleState };
 
@@ -200,6 +202,9 @@ export type Status = {
   texts: TextRun | null;
   // The check as one progression: checking, reading postings, scoring, done (activity.ts).
   activity: Activity;
+  // A check or scoring another program runs on the same jobs (elsewhere.ts), null when none does. Optional for the same
+  // reason as `setup`.
+  elsewhere?: Elsewhere | null;
   // Jobs saved from the Inbox that have no application drafted yet: the bar's Tracker count. Optional for the same
   // reason as `setup`.
   savedJobs?: number;
@@ -220,7 +225,7 @@ export type StatusChange =
   | { status: "skipped"; reasons: [SkipReason, ...SkipReason[]]; note?: string; asking?: boolean };
 
 export type {
-  Activity, AsideCount, AsidePage, FailReason, InboxDetail, InboxEntry, InboxGroups, InboxJob, InboxView, JobState, ScoringProblem, SkipReason,
+  Activity, Elsewhere, AsideCount, AsidePage, FailReason, InboxDetail, InboxEntry, InboxGroups, InboxJob, InboxView, JobState, ScoringProblem, SkipReason,
   TranslateOutcome,
 };
 
@@ -307,6 +312,7 @@ const SUGGESTIONS_SHOWN = 20;
 // How long the posting-text fetch after a check, or resumed at startup, may run; jobs left over wait for the next one.
 const TEXT_MINUTES = 15;
 const PING_MS = 5000;
+const ELSEWHERE_MS = 3000;
 // Asking Task Scheduler takes about a second, so it is read in the background this often, and after every change.
 const SCHEDULE_READ_MS = 5 * 60_000;
 // How long a removal's reason window stays open at most: the Undo toast's 9 s, held a while by a pointer or by typing.
@@ -536,6 +542,18 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       refresh, titles, texts: texts?.finished && texts.startedAt < cycle.since ? null : texts, scoring, ending,
       queue: () => ({ remaining: scoringQueue(db()).length, waitingText: waitingForText(db()).length, landed: landed(ending?.found ?? 0) }),
     });
+  // Another program's work is read from the store when the page asks and when the store changes. While there is some it is
+  // looked at again every few seconds, since a program that dies writes nothing.
+  let elsewhere: Elsewhere | null = null;
+  let lookAgain: Timer | undefined;
+  const lookElsewhere = (): Elsewhere | null => {
+    const now = workElsewhere(db());
+    if (JSON.stringify(now) !== JSON.stringify(elsewhere)) publish({ type: "elsewhere", elsewhere: (elsewhere = now) });
+    clearTimeout(lookAgain);
+    if (now) lookAgain = setTimeout(lookElsewhere, ELSEWHERE_MS);
+    lookAgain?.unref?.();
+    return now;
+  };
   // Where the jobs the last check found are now.
   const landed = (found: number): Landed => {
     if (found === 0) return { main: 0, lower: 0, setAside: 0, notListed: 0 };
@@ -942,6 +960,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   };
   const stopWatching = watchWorkspace(ws, (what) => {
     if (what.includes("seen")) pickUpRanked();
+    if (what.includes("jobs")) lookElsewhere();
     publish({ type: "changed", what });
   });
   const firstPickUp = setTimeout(pickUpRanked, 0);
@@ -1237,6 +1256,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       },
       texts,
       activity: activity(),
+      elsewhere: lookElsewhere(),
       savedJobs: savedCount(db()),
       setup: setupState(ws),
     });
@@ -1767,6 +1787,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       closed = true;
       stopWatching();
       clearInterval(scheduleTimer);
+      clearTimeout(lookAgain);
       clearTimeout(firstPickUp);
       store?.db.close();
       store = null;
