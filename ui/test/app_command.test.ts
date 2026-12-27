@@ -2,7 +2,7 @@
 // stdout, and what it changed in the user's files and jobs. Nothing here opens a site or calls a model: the verbs whose
 // live work would (follow, relink, check) run through test/fixtures/app_fake.ts, which gives the command the
 // fixture's fakes for those.
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,6 +10,9 @@ import { getJob, getScore, open, scoreRuns, scoringQueue, setStatus, upsertJob }
 import { BLOCK_ERROR } from "../server/discover/failure.ts";
 import { AGENT_MODEL, VERB_NAMES } from "../scripts/app.ts";
 import { fixtureWorkspace, type FixtureOptions } from "../scripts/fixture_workspace.ts";
+
+// These start the real command line, one test once for every verb: seconds each while other suites run beside it.
+setDefaultTimeout(30_000);
 
 const UI = join(import.meta.dir, "..");
 type Run = { status: number | null; answer: Record<string, any>; stderr: string };
