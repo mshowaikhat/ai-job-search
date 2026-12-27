@@ -156,11 +156,14 @@ const askedFor = (prefs: Pick<RelevancePrefs, "graduatePrograms" | "tamheer">, k
 // no words to find one.
 const PROGRAM_SEARCHES: Record<ProgramKind, readonly string[]> = { graduate: ["Graduate Program", "Development Program"], tamheer: ["Tamheer"] };
 
-// The words each LinkedIn search looks for: the roles, and the searches for each kind of programme the user asked for,
-// when they named roles (with none, each place's newest postings are read, programmes among them).
-export function searchRoles(prefs: Pick<RelevancePrefs, "roles" | "graduatePrograms" | "tamheer">): string[] {
+// What LinkedIn also searches for a user who looks for a first job: its titles often name the level and not the role.
+const LEVEL_SEARCHES: Partial<Record<ExperienceLevel, readonly string[]>> = { intern: ["Intern", "Trainee"], entry: ["Fresh Graduate"] };
+
+// The words each LinkedIn search looks for: the roles, and the searches for each first-job level and each kind of
+// programme the user asked for, when they named roles (with none, each place's newest postings are read, these among them).
+export function searchRoles(prefs: Pick<RelevancePrefs, "roles" | "experience" | "graduatePrograms" | "tamheer">): string[] {
   if (prefs.roles.length === 0) return [];
-  const extra = PROGRAM_KINDS.flatMap((kind) => (askedFor(prefs, kind) === true ? PROGRAM_SEARCHES[kind] : []));
+  const extra = [...prefs.experience.flatMap((level) => LEVEL_SEARCHES[level] ?? []), ...PROGRAM_KINDS.flatMap((kind) => (askedFor(prefs, kind) === true ? PROGRAM_SEARCHES[kind] : []))];
   return [...prefs.roles, ...extra.filter((term) => !prefs.roles.some((role) => containsPhrase(role, term)))];
 }
 
