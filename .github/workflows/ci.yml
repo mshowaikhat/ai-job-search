@@ -48,6 +48,7 @@ jobs:
   lint:
     name: Lint skills, commands, settings
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -65,6 +66,7 @@ jobs:
   security-guards:
     name: Security guards (permissions, gitignore, manifests)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -78,6 +80,7 @@ jobs:
     name: Python tool tests (Python ${{ matrix.python-version }})
     needs: [lint, security-guards]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -105,6 +108,7 @@ jobs:
     name: Python tool tests (Windows, Python 3.14)
     needs: [lint, security-guards]
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -128,6 +132,7 @@ jobs:
     # Settings -> Advanced Security activates the real check on any repo.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -161,6 +166,7 @@ jobs:
     name: Compile example CV and cover letter (${{ matrix.leg.name }})
     needs: [lint, security-guards]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     container: ${{ matrix.leg.container }}
     strategy:
       fail-fast: false
@@ -249,6 +255,7 @@ jobs:
     # none, so its matrix is empty and cli-checks is skipped there.
     name: Discover portal CLIs
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       tools: ${{ steps.list.outputs.tools }}
     steps:
@@ -270,6 +277,7 @@ jobs:
     needs: [discover-clis, lint, security-guards]
     if: needs.discover-clis.outputs.tools != '[]'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -303,6 +311,7 @@ jobs:
     needs: [discover-clis, cli-checks]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - env:
           DISCOVER: ${{ needs.discover-clis.result }}
@@ -316,6 +325,7 @@ jobs:
     name: Placeholder integrity (upstream template only)
     if: github.repository == 'ai-job-search-dev/ai-job-search'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
