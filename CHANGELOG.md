@@ -24,6 +24,9 @@ Not released yet.
   the same browser could have sent the app a command, such as starting a search or changing a setting, while the app
   was running. We found this in a review of our own code and know of no case where it was used. Requests from any other
   website are now refused. You do not need to do anything after you update.
+- **A press no longer fails with "database is locked".** Saving or removing a job while a scheduled check or an agent
+  was writing could fail. Now each waits its turn. While the app runs, its newest changes are in `profile/jobs.db-wal`
+  beside `profile/jobs.db`, so close the app before you copy the `profile/` folder.
 
 ## [1.5.1] - Saudi edition
 

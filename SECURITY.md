@@ -20,7 +20,7 @@ Do not put your own profile, CV, tracker or job data in a report. Describe the p
 
 The app keeps personal data on your computer. There is no account and no server run by this project.
 
-- **What is stored.** Your answers, preferences, followed companies, the job database (`profile/jobs.db`), your private profile copy and the tracker are files under the repo folder. Git ignores them, and a pre-commit check (`ui/scripts/privacy.py`) refuses any commit that holds them or the name from your profile.
+- **What is stored.** Your answers, preferences, followed companies, the job database (`profile/jobs.db`, with `jobs.db-wal` and `jobs.db-shm` beside it while the app runs), your private profile copy and the tracker are files under the repo folder. Git ignores them, and a pre-commit check (`ui/scripts/privacy.py`) refuses any commit that holds them or the name from your profile.
 - **What the app serves.** It listens on `127.0.0.1` only, so another computer on your network cannot reach it. It answers only its own pages and programs on your computer: a request from any other website open in your browser is refused.
 - **What leaves the computer.**
   - Requests to the career pages of the companies you follow, and to LinkedIn if you turned it on.

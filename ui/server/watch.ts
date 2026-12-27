@@ -1,6 +1,7 @@
 // Tells the UI server when one of the user's files changes, whoever wrote it:
 // the server itself, a CLI script, /outcome, /scrape or a text editor.
-import { watch, type FSWatcher } from "node:fs";
+import { Database } from "bun:sqlite";
+import { existsSync, watch, type FSWatcher } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { Workspace } from "./workspace.ts";
 
@@ -22,11 +23,41 @@ const RETRY_MS = 1000;
 // Writers replace a file in several steps (temp file, rename; DB and journal),
 // so changes this close together are reported once.
 const SETTLE_MS = 25;
+// How often the jobs file is asked whether anyone wrote to it.
+const DATA_VERSION_MS = 200;
+
+// Windows tells of a write to jobs.db-wal only once a program closes the file, which for a scheduled check is minutes
+// later. So a connection of its own asks SQLite: its data_version moves with every write of any other connection, this
+// app's included, and asking reads a few bytes of shared memory. Returns how to stop.
+function watchWrites(path: string, onWrite: () => void): () => void {
+  let db: Database | null = null;
+  let version: number | null = null;
+  const look = () => {
+    try {
+      if (!db) {
+        if (!existsSync(path)) return;
+        db = new Database(path, { readonly: true });
+      }
+      const next = db.query<{ data_version: number }, []>("PRAGMA data_version").get()!.data_version;
+      if (version !== null && next !== version) onWrite();
+      version = next;
+    } catch {
+      // Held by another program for the moment: asked again next time.
+    }
+  };
+  look();
+  const timer = setInterval(look, DATA_VERSION_MS);
+  timer.unref?.();
+  return () => {
+    clearInterval(timer);
+    db?.close();
+  };
+}
 
 // Watches each file's folder rather than the file, because atomic writers
 // replace the file and a watch on the old one goes quiet. A folder that does
 // not exist yet (job_scraper/ before the first /scrape) is waited for. The DB
-// counts its journal.
+// counts its journal and jobs.db-wal, not jobs.db-shm, which reading touches too; watchWrites hears the rest.
 export function watchWorkspace(ws: Workspace, onChange: (what: Changed[]) => void): () => void {
   const byDir = new Map<string, Map<string, Changed>>();
   for (const [path, what] of watchedFiles(ws)) {
@@ -81,7 +112,7 @@ export function watchWorkspace(ws: Workspace, onChange: (what: Changed[]) => voi
         const name = file?.toString().toLowerCase();
         if (!name) return;
         for (const [target, what] of names) {
-          if (name === target || (what === "jobs" && name.startsWith(target + "-"))) report(what);
+          if (name === target || (what === "jobs" && name.startsWith(target + "-") && !name.endsWith("-shm"))) report(what);
         }
       });
       // The folder was removed.
@@ -97,9 +128,11 @@ export function watchWorkspace(ws: Workspace, onChange: (what: Changed[]) => voi
     }
   };
   for (const [dir, names] of byDir) start(dir, names);
+  const stopWrites = watchWrites(ws.db, () => report("jobs"));
 
   return () => {
     closed = true;
+    stopWrites();
     for (const w of watchers) w.close();
     for (const r of retries) clearTimeout(r);
     if (timer) clearTimeout(timer);

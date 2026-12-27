@@ -178,7 +178,8 @@ BLOCKED = (
             STAGED + "is in profile/, which holds your profile, preferences and their backups. " + UNSTAGE),
     Blocked("job history", _files("job_search_tracker.csv", "seen_jobs.json", "seen_jobs.json.bak-*"),
             STAGED + "is your job-search history. " + UNSTAGE),
-    Blocked("database", lambda p: p.lower().endswith((".db", ".sqlite", ".sqlite3")),
+    # With the files SQLite keeps beside a database (-wal holds its newest rows) and a copy cut short (.part).
+    Blocked("database", lambda p: re.search(r"\.(db|sqlite3?)(-wal|-shm|-journal|\.part)?$", p, re.IGNORECASE) is not None,
             STAGED + "is a database file, which can hold your personal data. " + UNSTAGE),
     Blocked("generated CV", _files("main_*.*", "*.txt", folder="cv", keep="cv/main_example.tex"),
             STAGED + "is a CV made for one of your applications. " + UNSTAGE),

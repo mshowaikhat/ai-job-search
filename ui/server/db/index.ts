@@ -70,21 +70,57 @@ export interface Store {
   readonly repo: string;
 }
 
+// Every transaction in this module writes, so each takes the write lock as it begins and waits for it (busy_timeout). One
+// that read first and asked for the lock at its first write would fail at once with "database is locked" whenever
+// another program wrote in between, whatever the timeout.
+class JobsFile extends Database {
+  override transaction<A extends any[], T>(fn: (...args: A) => T): ReturnType<typeof Database.prototype.transaction<A, T>> {
+    return super.transaction(fn).immediate as ReturnType<typeof Database.prototype.transaction<A, T>>;
+  }
+}
+
+const isLocked = (err: unknown) => /^SQLITE_BUSY/.test(String((err as { code?: unknown } | null)?.code));
+// How long opening is tried again while another program holds the file.
+const OPEN_FOR_MS = 15_000;
+
+// Opens the file, and again while another program holds it: moving a file to WAL and bringing an older one up to date
+// need it alone for a moment, which the busy timeout does not always wait for.
 export function open(path: string, repo = REPO_ROOT): Store {
-  const db = new Database(path, { create: true, strict: true });
-  db.exec("PRAGMA foreign_keys = ON");
+  const until = Date.now() + OPEN_FOR_MS;
+  for (let first = true; ; first = false) {
+    const db = new JobsFile(path, { create: true, strict: true });
+    try {
+      prepare(db, path, first);
+      return { db, repo };
+    } catch (err) {
+      db.close();
+      if (!isLocked(err) || Date.now() > until) throw err;
+      Bun.sleepSync(20 + Math.random() * 80);
+    }
+  }
+}
+
+function prepare(db: Database, path: string, first: boolean): void {
   // The UI server and the CLI scripts share this file; a writer waits for the other rather than failing.
   db.exec("PRAGMA busy_timeout = 5000");
+  db.exec("PRAGMA foreign_keys = ON");
   const { user_version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get()!;
   if (user_version > SCHEMA_VERSION) {
     throw new Error(`${path} has schema version ${user_version}; this code knows ${SCHEMA_VERSION}`);
   }
+  // WAL: a reader and a writer do not wait for each other. What was written last is in jobs.db-wal beside the file until
+  // SQLite moves it over, so a copy of jobs.db alone may lack it: copy with copyStore. The file stays in WAL once moved.
+  const { journal_mode } = db.query<{ journal_mode: string }, []>("PRAGMA journal_mode = WAL").get()!;
+  // A write then holds the lock for well under a millisecond instead of a flush to the disk, so a press waits far less
+  // for a busy program. A crash of the app loses nothing; a power cut can lose the last moments, never harm the file.
+  if (journal_mode === "wal") db.exec("PRAGMA synchronous = NORMAL");
   widenRunPurposes(db);
   addScoreYears(db);
   const older = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'jobs'").get() !== null;
   // One transaction: a new file is written once rather than once per statement, and an older one is brought up to
-  // date whole or not at all. It locks the file only if a statement writes, so opening a current file waits on no one.
-  db.transaction(() => {
+  // date whole or not at all. The first try locks the file only if a statement writes, so opening a current file waits on
+  // no one; a try after that waits for the lock.
+  const bringUpToDate = Database.prototype.transaction.call(db, () => {
     db.exec(SCHEMA);
     widenSkipReasons(db);
     addColumns(db);
@@ -92,8 +128,29 @@ export function open(path: string, repo = REPO_ROOT): Store {
     dropPageChrome(db);
     normalizeLocations(db);
     startRecheck(db, older);
-  })();
-  return { db, repo };
+  });
+  if (first) bringUpToDate();
+  else bringUpToDate.immediate();
+}
+
+// The whole store as the bytes of one file, with what still waits in jobs.db-wal. Bytes 18 and 19 of the header say WAL
+// (2) or not (1): the copy has no WAL beside it, so it says not, and opens anywhere, read-only too.
+function wholeStore(db: Database): Buffer {
+  const bytes = db.serialize();
+  bytes[18] = bytes[19] = 1;
+  return bytes;
+}
+
+// Copies the store at `from` to `to`, whole even while the app has it open.
+export function copyStore(from: string, to: string): void {
+  const db = new Database(from, { readonly: true });
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    mkdirSync(dirname(to), { recursive: true });
+    writeFileSync(to, wholeStore(db));
+  } finally {
+    db.close();
+  }
 }
 
 // A LinkedIn posting read as a whole page, which is what the ladder gives a job a company's list linked to, holds the
@@ -1741,7 +1798,7 @@ function placesBackup(db: Database): void {
   const name = `jobs.before-places.${new Date(at).toISOString().slice(0, 19).replace(/:/g, "-")}Z.db`;
   const part = join(folder, `${name}.part`);
   try {
-    writeFileSync(part, db.serialize());
+    writeFileSync(part, wholeStore(db));
     renameSync(part, join(folder, name));
   } finally {
     rmSync(part, { force: true });

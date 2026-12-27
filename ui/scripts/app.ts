@@ -10,7 +10,7 @@
 // go through the same API routes the page calls (server/api.ts), on an API made here over the same files. When the
 // server runs too, there are two writers, and the files are built for that: preferences.json and
 // followed_companies.json are written whole (a temp file, then a rename) and read again on every request, and SQLite
-// makes one writer wait for the other (db/index.ts busy_timeout), each change in one transaction. The server's file
+// makes one writer wait for the other (db/index.ts JobsFile), each change in one transaction. The server's file
 // watcher sees every change made here and the open page reads it again. What is not shared is memory: a check started
 // here does not show as running on the page, and the server's check does not stop one started here. Reading the same
 // company twice at once stores nothing twice, since a job is stored once under its key.
