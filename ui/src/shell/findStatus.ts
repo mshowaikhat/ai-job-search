@@ -16,6 +16,10 @@ export type FindView = {
   text: string; detail?: string; cause?: string; tone: "plain" | "error"; busy: boolean; stop?: "ready" | "stopping"; problems?: true;
 };
 
+// The steps of a check before its scoring: what the server lists as failing is then newer than the last run's own end.
+export const beforeScoring = (status: Pick<Status, "activity"> | null | undefined): boolean =>
+  status != null && ["checking", "titles", "reading"].includes(status.activity.phase);
+
 // How long the bar keeps saying how the last look ended before it goes back to "Last looked ...".
 export const ENDED_SHOWN_MS = 2 * 60_000;
 
@@ -44,6 +48,8 @@ const STOPS: Record<Exclude<ScoringProblem, "failed">, MessageKey> = {
 export function stopWords(problem: ScoringProblem, error: string | null, { t }: Pick<Words, "t">): { text: string; detail?: string } {
   if (problem !== "failed") return { text: t(STOPS[problem]) };
   const said = error ? lastLine(error) : "";
+  // Said before a check has scored anything as well as after (Status.failures), so it says what is true of both.
+  if (causeOf(error ?? "") === "signed_out") return { text: t("find.stop.signedOut"), detail: said };
   return { text: t("find.stop.cause", { cause: t(`cause.${causeOf(error ?? "")}`) }), ...(said && { detail: said }) };
 }
 

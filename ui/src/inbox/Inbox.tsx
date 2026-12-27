@@ -24,7 +24,8 @@ import {
 } from "./model.ts";
 import { leaveRow, rowOf } from "./motion.ts";
 import { glide } from "../tracker/motion.ts";
-import { stopWords } from "../shell/findStatus.ts";
+import { causeOf } from "../../server/scoring/cause.ts";
+import { beforeScoring, stopWords } from "../shell/findStatus.ts";
 import { Pane, PaneSkeleton } from "./Pane.tsx";
 
 const NONE: InboxEntry[] = [];
@@ -426,13 +427,23 @@ export function Inbox({ status }: { status: Status | null }) {
   // Where "Find new jobs" looks, as the person set it up: LinkedIn only when it is on.
   const looksAt = !status || (status.linkedin && status.followedCompanies > 0) ? "both" : status.linkedin ? "linkedin" : "companies";
 
+  // The last run stopped on a problem: it says why in place of the count, until a later run works. The run this page
+  // watched says so first; after the app was closed and opened again, the failure the app kept does. While a check has
+  // not come to its scoring yet the app's word is the newer one: it asked the AI program whether it is signed in.
+  const early = beforeScoring(status);
+  const kept = status?.failures.find((f) => f.kind === "scoring") ?? null;
+  const stopped = !early && run?.finished?.outcome === "error" ? run.finished : kept;
+  const stoppedOn = stopped ? stopWords(stopped.problem, stopped.error, words) : null;
+  // Known before the check has found anything, so it is said with nothing waiting for a score yet.
+  const signedOut = early && kept?.problem === "failed" && causeOf(kept.error) === "signed_out";
+
   // Nothing to list at all: say why, and offer the step that fills the list.
   if (total === 0) {
     return (
       <Frame scene="inbox" className="inbox">
         <Panel className="inbox-solo" data-empty={looking ? "looking" : noSources ? "no-sources" : status?.lastRun ? "done" : "first"}>
           {looking ? (
-            <State title={t("empty.looking.title")} body={t("empty.looking.body")} />
+            <State title={t("empty.looking.title")} body={signedOut && stoppedOn ? stoppedOn.text : t("empty.looking.body")} />
           ) : noSources ? (
             <State title={t("empty.noSources.title")} body={t("empty.noSources.body")}>
               <Button variant="primary" icon="plus" onClick={() => navigate("/companies")}>
@@ -460,10 +471,6 @@ export function Inbox({ status }: { status: Status | null }) {
   // Another program scoring takes the same jobs, so nothing is offered to score beside it.
   const scoringElsewhere = status?.elsewhere?.phase === "scoring";
   const stopping = scoring && run.stopping;
-  // The last run stopped on a problem: it says why in place of the count, until a later run works. The run this page
-  // watched says so first; after the app was closed and opened again, the failure the app kept does.
-  const stopped = run?.finished?.outcome === "error" ? run.finished : (status?.failures.find((f) => f.kind === "scoring") ?? null);
-  const stoppedOn = stopped ? stopWords(stopped.problem, stopped.error, words) : null;
   const note =
     status && !status.scoring.chosen && waiting + waitingText > 0 ? (
       <p className="list-note">{t("inbox.chooseAi")}</p>
@@ -487,6 +494,10 @@ export function Inbox({ status }: { status: Status | null }) {
             {stoppedOn && !scoring && !scoringElsewhere ? t("score.tryAgain") : count("inbox.scoreMore", waiting)}
           </Button>
         </span>
+      </p>
+    ) : signedOut && stoppedOn ? (
+      <p className="list-note" data-tone="error">
+        <span className="list-note-text">{stoppedOn.text}</span>
       </p>
     ) : waitingText > 0 ? (
       <p className="list-note">{count("inbox.waitingText", waitingText)}</p>

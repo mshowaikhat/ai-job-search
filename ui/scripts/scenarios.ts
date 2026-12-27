@@ -512,7 +512,7 @@ export const SHOT_KINDS = [
   // Jobs from a Telegram channel listed in Settings, with their posts' pictures.
   "telegram",
   // A scoring run that ends once asked to stop; one whose AI program is not signed in; a check that finds three jobs.
-  "scoringStops", "scoringSignedOut", "found",
+  "scoringStops", "scoringSignedOut", "lookingSignedOut", "found",
   // The same check, whose scoring stops at its per-check limit with jobs left to score.
   "foundLimit",
   // A check at the step where the AI decides on titles; a check and a scoring run of another program; scores that come
@@ -872,6 +872,7 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     : kind === "scoring" ? { ...normal, inbox: SCORING_INBOX, scorer: "hang" }
     : kind === "scoringStops" ? { ...normal, inbox: SCORING_INBOX, scorer: "stops" }
     : kind === "scoringSignedOut" ? { ...normal, inbox: SCORING_INBOX, scorer: "signedOut" }
+    : kind === "lookingSignedOut" ? { ...normal, scorer: "signedOut" }
     : kind === "found" ? { ...normal, prefs: WANTS }
     : kind === "foundLimit" ? { ...normal, inbox: SCORING_INBOX, scoring: PER_CHECK, scorer: PER_CHECK_SCORES }
     : kind === "titles" ? { ...normal, prefs: WANTS, titleJudge: "hang" }
@@ -886,7 +887,7 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     : kind === "telegram" ? { ...normal, inbox: [...TELEGRAM_EXTRA, ...(normal.inbox ?? [])], prefs: { telegram: { channels: ["SampleGradJobs", "Sample_Coop_Jobs"] } } }
     : kind === "programs" ? { ...normal, inbox: [...PROGRAMS_EXTRA, ...(normal.inbox ?? []), PROGRAMS_SAVED], prefs: { graduatePrograms: true, tamheer: true } }
     : { ...normal, setup: "needed" });
-  const sources = kind === "looking" ? () => lookingSources(hung) : kind === "companiesLooking" ? () => companiesLooking(hung) : kind === "companiesLookingSeveral" ? () => companiesLookingSeveral(hung) : kind === "found" || kind === "foundLimit" || kind === "readAgain" ? () => FOUND : kind === "titles" ? () => UNDECIDED : undefined;
+  const sources = kind === "looking" || kind === "lookingSignedOut" ? () => lookingSources(hung) : kind === "companiesLooking" ? () => companiesLooking(hung) : kind === "companiesLookingSeveral" ? () => companiesLookingSeveral(hung) : kind === "found" || kind === "foundLimit" || kind === "readAgain" ? () => FOUND : kind === "titles" ? () => UNDECIDED : undefined;
   const server = serveFixture({ ...options, lang, dist }, sources);
   return {
     base: server.base,

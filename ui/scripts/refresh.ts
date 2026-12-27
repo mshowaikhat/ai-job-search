@@ -35,7 +35,8 @@ import { enrichTexts, liveFetcher } from "../server/enrich.ts";
 import { describeJudging, judgeTitles, liveTitleJudge } from "../server/titles/judge.ts";
 import { scrapeEntries, shareFound } from "../server/seen.ts";
 import { ladderFor, learnLinkedInPages, planRefresh, RunError, scoreAfterRefresh, type Planned } from "../server/run.ts";
-import { LANGS, type Lang } from "../server/scoring/score.ts";
+import { autoScoring, LANGS, type Lang } from "../server/scoring/score.ts";
+import { signIn, SIGNED_OUT_LINE } from "../server/scoring/signin.ts";
 import { markerPath, readMarker } from "../server/setup_marker.ts";
 import { DEFAULT_TIMEOUT_S } from "../server/sources.ts";
 import { loadCompanies } from "../server/companies.ts";
@@ -129,6 +130,10 @@ async function main(): Promise<void> {
     if (logFile) appendFileSync(logFile, `${line}\n`);
   };
   if (leftOut) log(`linkedin: ${leftOut} search(es) left out, each run within the last hour`);
+  // Said while the sources are read, not after them; nothing waits for the answer.
+  if (!values["no-score"] && prefs.scoring && autoScoring(prefs.scoring).on) {
+    void signIn(prefs.scoring.runtime).then((said) => said === "out" && log(SIGNED_OUT_LINE));
+  }
   const reports: RunReport[] = await refreshAll(store, sources, prefs, { days, log, onDone: (_i, report) => summary(report).forEach((line) => log(line)) });
   // A stored LinkedIn page the check's cards showed is another company's is replaced (run.ts learnLinkedInPages).
   if (plan.linkedinPages) for (const line of learnLinkedInPages(ws, plan.linkedinPages)) log(line);

@@ -101,7 +101,7 @@ export type FixtureOptions = {
   scoring?: ScoringChoice;
   // A scorer that is reading the first two queued jobs, with the rest queued, and never finishes: a scoring run in progress
   // (asked to stop, it keeps stopping). "stops" is the same run that ends once asked to stop, the two it read saved.
-  // "signedOut" is a run whose AI program ends at once, saying it is not signed in.
+  // "signedOut" is a run whose AI program ends at once, saying it is not signed in; a check hears it before its sources.
   // Given a table of scores by job title, a scorer that reads each queued job in the table in turn (`delayMs` each) and
   // scores it as the table says: the walkthrough's check that finds jobs and then scores them.
   scorer?: "hang" | "stops" | "signedOut" | ScriptedScores;
@@ -509,6 +509,7 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
         hangs.add(() => clearInterval(timer));
       });
   } else if (options.scorer === "signedOut") {
+    deps.signIn = async () => "out";
     deps.score = async (store, _choice, { onJob }) => {
       const queue = scoringQueue(store);
       for (const job of queue) onJob?.(job.id, "queued");
@@ -675,6 +676,7 @@ export function fakeDeps(sources: (ws: Workspace) => Source[] = () => [], sugges
     // Never a CLI: the lists the fixture CLIs print, Claude Code's aliases and OpenCode's models with its free ones.
     models: async (runtime) => (runtime === "claude" ? FIXTURE_MODELS.claude : FIXTURE_MODELS.opencode),
     installed: () => ({ claude: true, opencode: true }),
+    signIn: async () => "unknown",
     // Never GitHub or a git folder: no release is out.
     updates: { latest: async () => null, current: async () => null, distance: async () => null, localChanges: async () => false },
     // Never a site: every posting text fetch fails, and the job keeps waiting for the next try.

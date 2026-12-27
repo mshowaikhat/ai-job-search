@@ -24,6 +24,11 @@ Not released yet.
   the same browser could have sent the app a command, such as starting a search or changing a setting, while the app
   was running. We found this in a review of our own code and know of no case where it was used. Requests from any other
   website are now refused. You do not need to do anything after you update.
+- **You hear at once when the AI program is signed out.** Before, a search ran for minutes and only then said that no job
+  could be scored. Now "Find new jobs" and the scheduled check ask Claude Code at the start whether it is signed in,
+  with no AI call and no wait. When it is signed out the search goes on, and the Inbox says that jobs are found but not
+  scored, and how to sign in. OpenCode has no way to ask this, so it says so only when scoring starts. An ended sign-in
+  is now also named as such, where it used to read as "the AI refused the request".
 - **A press no longer fails with "database is locked".** Saving or removing a job while a scheduled check or an agent
   was writing could fail. Now each waits its turn. While the app runs, its newest changes are in `profile/jobs.db-wal`
   beside `profile/jobs.db`, so close the app before you copy the `profile/` folder.
