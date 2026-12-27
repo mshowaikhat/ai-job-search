@@ -69,7 +69,7 @@ export type Fill = { filled: { name: string; url: string }[]; looked: number; le
 const isRead = (status: string) => /^[23]\d\d\b/.test(status);
 
 export async function fillLinkedInPages(
-  store: Store, path: string, followed: readonly Company[], web: Pick<Web, "page">, { limit = FILL_PER_CHECK, now = new Date() }: { limit?: number; now?: Date } = {},
+  store: Store, path: string, followed: readonly Company[], web: Pick<Web, "page">, { limit = FILL_PER_CHECK, now = new Date(), go = () => true }: { limit?: number; now?: Date; go?: () => boolean } = {},
 ): Promise<Fill> {
   const due = followed.flatMap((c) => {
     if (c.careersUrl === null || c.linkedinUrl || c.linkedinOff) return [];
@@ -79,6 +79,7 @@ export async function fillLinkedInPages(
   }).sort((a, b) => a.at.localeCompare(b.at));
   const fill: Fill = { filled: [], looked: 0, left: due.length, pages: 0 };
   for (const { company } of due.slice(0, limit)) {
+    if (!go()) break;
     const links = new LinkedInLinks();
     const names = [company.name, ...company.aliases];
     const found = () => names.map((n) => links.best(n)).find((p) => p !== null) ?? null;

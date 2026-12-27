@@ -75,6 +75,11 @@ describe("while it runs", () => {
     expect(en(checking(["linkedin-search"], 0, 36, 36)).detail).toBe("search 36 of 36");
   });
 
+  test("then checks the titles no rule decided, in words of their own", () => {
+    expect(en({ phase: "titles", done: 0, of: 37 })).toMatchObject({ text: "Checking job titles, 0 of 37", busy: true });
+    expect(findView(status({ phase: "titles", done: 40, of: 90 }), NOW, words("ar")).text).toBe("جارٍ فحص المسميات الوظيفية، 40 من 90");
+  });
+
   test("then reads postings, then scores k of n", () => {
     expect(en({ phase: "reading", done: 12, of: 40, fetched: 10 })).toMatchObject({ text: "Reading postings, 12 of 40", busy: true });
     expect(en({ phase: "scoring", done: 2, of: 20, scored: 2, stopping: false })).toMatchObject({ text: "Scoring 3 of 20", busy: true });

@@ -52,6 +52,7 @@ export const shell = {
   "find.on.both": "Looking on {portals} and {companies}",
   "find.companies": "{n} company|{n} companies",
   "find.search": "search {done} of {of}",
+  "find.titles": "Checking job titles, {done} of {of}",
   "find.reading": "Reading postings, {done} of {of}",
   "find.readingStart": "Reading postings",
   "find.scoring": "Scoring {done} of {of}",

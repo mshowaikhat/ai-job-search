@@ -97,7 +97,8 @@ async function finished<R>(ctx: Context, started: Task): Promise<R> {
   return task.finished.result as R;
 }
 
-// Waits until the check or scoring under way has ended, its steps said on stderr.
+// Waits until the check or scoring under way has ended, its steps said on stderr, and the quiet work it leaves for after
+// its end: the command closes the app when it returns.
 async function quiet(ctx: Context, verb: string): Promise<Status> {
   let status = await call<Status>(ctx, "GET", "/status");
   let said = "";
@@ -106,6 +107,7 @@ async function quiet(ctx: Context, verb: string): Promise<Status> {
     await pause(1000);
     status = await call<Status>(ctx, "GET", "/status");
   }
+  await ctx.api().settled();
   return status;
 }
 

@@ -97,7 +97,7 @@ export type ScoreState =
   | { kind: "none" };
 
 // Whether a search is going whose step that reads the posting texts is under way or still to come.
-export const readsTexts = (activity: Activity | undefined): boolean => activity?.phase === "checking" || activity?.phase === "reading";
+export const readsTexts = (activity: Activity | undefined): boolean => activity?.phase === "checking" || activity?.phase === "titles" || activity?.phase === "reading";
 
 // `kept` is a job in the Tracker: its posting is read whatever group the Inbox would give it. A scored job asked to be
 // scored again shows the run until its new score is in.

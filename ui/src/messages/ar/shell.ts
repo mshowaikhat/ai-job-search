@@ -53,6 +53,7 @@ export const shell: Record<keyof typeof en, string> = {
   "find.on.both": "جارٍ البحث في {portals} ولدى {companies}",
   "find.companies": "لا شركات|شركة واحدة|شركتين|{n} شركات|{n} شركة|{n} شركة",
   "find.search": "البحث {done} من {of}",
+  "find.titles": "جارٍ فحص المسميات الوظيفية، {done} من {of}",
   "find.reading": "جارٍ قراءة الإعلانات، {done} من {of}",
   "find.readingStart": "جارٍ قراءة الإعلانات",
   "find.scoring": "جارٍ التقييم، {done} من {of}",

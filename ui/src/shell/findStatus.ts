@@ -1,5 +1,5 @@
 // What the bar says about looking for jobs, from the server's one progression (Status.activity): the sources by name
-// with a moving count, reading postings, scoring k of n, then how it ended. Pure, so tests hold every line.
+// with a moving count, checking titles, reading postings, scoring k of n, then how it ended. Pure, so tests hold every line.
 import { causeOf, lastLine } from "../../server/scoring/cause.ts";
 import type { ScoringProblem, Status } from "../lib/api.ts";
 import { formatList, formatRelative, type Lang } from "../lib/format.ts";
@@ -83,6 +83,8 @@ function findViewOf(status: Status, now: Date, words: Words, reachable: boolean)
       const detail = a.of > 1 ? t("find.search", { done: Math.min(a.done + 1, a.of), of: a.of }) : undefined;
       return { text, detail, tone: "plain", busy: true };
     }
+    case "titles":
+      return { text: t("find.titles", { done: a.done, of: a.of }), tone: "plain", busy: true };
     case "reading":
       return { text: a.of > 0 ? t("find.reading", { done: a.done, of: a.of }) : t("find.readingStart"), tone: "plain", busy: true };
     case "scoring":

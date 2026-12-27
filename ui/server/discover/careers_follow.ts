@@ -114,10 +114,11 @@ export const PASS_PER_CHECK = 3;
 
 export type Pass = { judged: { name: string; state: CareersPage["state"] }[]; left: number; fetches: number; searches: number; ms: number };
 
-export async function judgeStoredPages(store: Store, followed: readonly Company[], careers: CareersDeps, limit = PASS_PER_CHECK): Promise<Pass> {
+export async function judgeStoredPages(store: Store, followed: readonly Company[], careers: CareersDeps, limit = PASS_PER_CHECK, go: () => boolean = () => true): Promise<Pass> {
   const pending = followed.filter((c): c is Company & { careersUrl: string } => c.careersUrl !== null && getCareersPage(store, c.name)?.url !== c.careersUrl);
   const pass: Pass = { judged: [], left: pending.length, fetches: 0, searches: 0, ms: 0 };
   for (const c of pending.slice(0, limit)) {
+    if (!go()) break;
     const s = session(c.name, COUNTRY, careers.web());
     const found = await judgePage(s, c.careersUrl, { cap: false, from: "the company's link" }).catch((err: unknown) => {
       console.error(`careers page of ${c.name}: ${err instanceof Error ? err.message : String(err)}`);
