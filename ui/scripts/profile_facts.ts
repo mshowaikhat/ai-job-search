@@ -28,7 +28,7 @@ export type Facts = Partial<{
   education: Education[];
   experience: Experience[];
   skills: Partial<Record<"primary" | "secondary" | "domain" | "tools" | "lacking", string[]>>;
-  // A list section by its heading ("Awards", "Deal-breakers"): its items as bullets, or [] to leave the section out.
+  // A list section by its heading ("Awards", "Deal-breakers"): its items as bullets, or [] to leave the section out while it is unfilled.
   sections: Record<string, string[]>;
   // Any other placeholder by its name without brackets (YOUR_DIRECT_EXPERIENCE_DOMAINS), or null to leave its line out.
   tokens: Record<string, string | null>;
@@ -173,13 +173,6 @@ function replaceTemplate(lines: string[], name: string, rendered: string[], only
   return true;
 }
 
-function dropSection(lines: string[], name: string): boolean {
-  const sec = sectionOf(lines, name);
-  if (!sec) return false;
-  lines.splice(sec.head, sec.to - sec.head);
-  return true;
-}
-
 // A LaTeX `\section{...}` block named `name`, or one whose title ends with it ("Honors and Awards" for "Awards"), with
 // the `%` banner above it: [start, end). The banner and blank lines before the next section belong to that section.
 const LATEX_SECTION = /^\s*\\section\*?\{([^}]*)\}/;
@@ -212,15 +205,23 @@ function blockOf(lines: string[], name: string, latex: boolean): { start: number
 const LATEX_PLACEHOLDER = /(?<![\\A-Za-z])\[[A-Z][^\]\n]*\]/;
 const OPTIONAL_SECTIONS = ["Independent Projects", "Certifications", "Publications", "Awards", "References"];
 
+// Whether a section holds nothing of the user's: every list item in it is still the template's placeholder, or, with no
+// list, it is empty.
+function isUnfilled(body: string[], latex: boolean): boolean {
+  const isItem = latex ? (l: string) => /^\s*\\item\b/.test(l) : (l: string) => /^\s*([-*] |\d+\. |\|)/.test(l) && !/^\s*\|[\s|:-]*\|\s*$/.test(l);
+  const placeholder = latex ? (l: string) => LATEX_PLACEHOLDER.test(l) || hasToken(l) : hasToken;
+  const items = body.filter(isItem);
+  return items.length ? items.every(placeholder) : body.every((l) => !l.trim());
+}
+
 // Leaves out an optional section (projects, certifications, publications, awards, references) whose every list item
 // is still the template's placeholder: the user gave none, and setup is past the point where a draft could add them.
 function dropUnfilled(lines: string[], latex: boolean): void {
-  const isItem = latex ? (l: string) => /^\s*\\item\b/.test(l) : (l: string) => /^\s*([-*] |\d+\. |\|)/.test(l) && !/^\s*\|[\s|:-]*\|\s*$/.test(l);
-  const placeholder = latex ? (l: string) => LATEX_PLACEHOLDER.test(l) || hasToken(l) : hasToken;
   for (const name of OPTIONAL_SECTIONS) {
     const sec = blockOf(lines, name, latex);
-    const items = sec ? lines.slice(sec.from, sec.to).filter(isItem) : [];
-    if (sec && items.length && items.every(placeholder)) lines.splice(sec.start, sec.to - sec.start);
+    if (!sec) continue;
+    const body = lines.slice(sec.from, sec.to);
+    if (body.some((l) => l.trim()) && isUnfilled(body, latex)) lines.splice(sec.start, sec.to - sec.start);
   }
 }
 
@@ -314,11 +315,13 @@ export function fillProfile(path: string, text: string, facts: Facts, answers: F
   }
   for (const [name, items] of Object.entries(guide ? {} : facts.sections ?? {})) {
     // A LaTeX section with items keeps its block for /apply to write; one with none goes whole.
-    const sec = document && !items.length ? latexSectionOf(lines, name) : null;
-    if (sec) lines.splice(sec.start, sec.to - sec.start);
-    else if (document) continue;
-    else if (items.length) replaceTemplate(lines, name, items.map((x) => `- ${x}`));
-    else dropSection(lines, name);
+    // One the user has filled stays: "none" in the facts says what the CV held, not what was added since.
+    if (items.length) {
+      if (!document) replaceTemplate(lines, name, items.map((x) => `- ${x}`));
+      continue;
+    }
+    const sec = blockOf(lines, name, document);
+    if (sec && isUnfilled(lines.slice(sec.from, sec.to), document)) lines.splice(sec.start, sec.to - sec.start);
   }
 
   const values = tokenValues(facts, answers);
