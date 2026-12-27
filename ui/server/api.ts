@@ -11,11 +11,11 @@ import { yearsLimit } from "./choices.ts";
 import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompany, setCareersUrl, setLinkedIn, setLinkedInOnly, setRobotsAllowed, unfollowCompany, type ListChange } from "./companies.ts";
 import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
-  addRule, askRecheck, confirmCareersPage, getCareersPage, getJob, IllegalTransition, setCareersPage, inboxDetailOf, inboxJobs, inboxTally, inboxView, asidePage, ASIDE_PAGE, MAX_ASIDE_PAGE, PROGRAM_ONLY, lastCheck, lastFailures, listRules, markSeen,
+  addRule, askRecheck, confirmCareersPage, getCareersPage, getJob, IllegalTransition, setCareersPage, inboxDetailOf, inboxJobs, inboxTally, inboxView, asidePage, ASIDE_PAGE, MAX_ASIDE_PAGE, PROGRAM_ONLY, recordLook, lastCheck, lastFailures, listRules, markSeen,
   markDoorDone, markRulesSeen, markUnseen, open, redoMerge, getCompanySource, renameCompanyData, savedCount, scoreAttempts, scoreCost, scoringNow, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
   textQueue, undoMerge, evaluateJobs, jobsTitled, mergeCopies, ownTitle, placesAsked,
   unreviewedSkips, updateRule, waitingForText, type Failure, type InboxDetail, type InboxEntry, type InboxGroups,
-  type AsideCount, type AsidePage, type InboxView, type InboxJob, type ListOrder, type RuleChange, type SkipReason, type Store,
+  type AsideCount, type AsidePage, type InboxView, type InboxJob, type LastLook, type ListOrder, type RuleChange, type SkipReason, type Store,
 } from "./db/index.ts";
 import { nameFromLink, type Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
@@ -29,6 +29,7 @@ import { captchaOf, fromPosting, interestPage, needsVisibleOf, nextStep, viaDoor
 import { describeFill, fillLinkedInPages } from "./discover/linkedin_page.ts";
 import { systemRunner } from "./fetch/ladder.ts";
 import { activityOf, foundBy, type Activity, type Ending, type Landed, type Stage } from "./activity.ts";
+import { workElsewhere, type Elsewhere } from "./elsewhere.ts";
 import { followedViews, type FollowedView } from "./health.ts";
 import { learn } from "./learn.ts";
 import { liveProposer, NUDGE_AFTER, parseMatch, parsePhrase, phraseOf, RULE_STATES, type Proposer, type Rule, type RuleState } from "./less.ts";
@@ -126,6 +127,7 @@ export type LiveEvent =
   | { type: "scoring"; run: ScoringRun }
   | { type: "texts"; run: TextRun }
   | { type: "activity"; activity: Activity }
+  | { type: "elsewhere"; elsewhere: Elsewhere | null }
   | { type: "task"; task: Task }
   | { type: "schedule"; schedule: ScheduleState };
 
@@ -200,6 +202,9 @@ export type Status = {
   texts: TextRun | null;
   // The check as one progression: checking, reading postings, scoring, done (activity.ts).
   activity: Activity;
+  // A check or scoring another program runs on the same jobs (elsewhere.ts), null when none does. Optional for the same
+  // reason as `setup`.
+  elsewhere?: Elsewhere | null;
   // Jobs saved from the Inbox that have no application drafted yet: the bar's Tracker count. Optional for the same
   // reason as `setup`.
   savedJobs?: number;
@@ -220,7 +225,7 @@ export type StatusChange =
   | { status: "skipped"; reasons: [SkipReason, ...SkipReason[]]; note?: string; asking?: boolean };
 
 export type {
-  Activity, AsideCount, AsidePage, FailReason, InboxDetail, InboxEntry, InboxGroups, InboxJob, InboxView, JobState, ScoringProblem, SkipReason,
+  Activity, Elsewhere, AsideCount, AsidePage, FailReason, InboxDetail, InboxEntry, InboxGroups, InboxJob, InboxView, JobState, LastLook, ScoringProblem, SkipReason,
   TranslateOutcome,
 };
 
@@ -307,6 +312,7 @@ const SUGGESTIONS_SHOWN = 20;
 // How long the posting-text fetch after a check, or resumed at startup, may run; jobs left over wait for the next one.
 const TEXT_MINUTES = 15;
 const PING_MS = 5000;
+const ELSEWHERE_MS = 3000;
 // Asking Task Scheduler takes about a second, so it is read in the background this often, and after every change.
 const SCHEDULE_READ_MS = 5 * 60_000;
 // How long a removal's reason window stays open at most: the Undo toast's 9 s, held a while by a pointer or by typing.
@@ -519,19 +525,35 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     return c.companies;
   };
 
-  // A check runs as one progression (activity.ts): checking the sources, reading the postings the lists left out,
-  // scoring when scoring.auto is on, then done. `stage` is where it is; `ending` how the last one ended; `cycle` what
+  // A check runs as one progression (activity.ts): checking the sources, putting the undecided titles to the AI, reading
+  // the postings the lists left out, scoring when scoring.auto is on, then done. `stage` is where it is; `ending` how the last one ended; `cycle` what
   // the one going has done so far.
   let stage: Stage = "idle";
   let ending: Ending | null = null;
   // `since` is when the check began: a job first seen since then is one it found.
   let cycle = { found: 0, read: 0, since: "" };
+  let titles = { done: 0, of: 0 };
   let texts: TextRun | null = null;
+  // Whether a check, or the texts read at startup, still has its scoring step to come.
+  const beforeScoring = () => stage === "checking" || stage === "titles" || stage === "reading";
   const activity = (): Activity =>
     activityOf(stage, {
-      refresh, texts, scoring, ending,
+      // The texts of the check before say nothing of the ones about to be read.
+      refresh, titles, texts: texts?.finished && texts.startedAt < cycle.since ? null : texts, scoring, ending,
       queue: () => ({ remaining: scoringQueue(db()).length, waitingText: waitingForText(db()).length, landed: landed(ending?.found ?? 0) }),
     });
+  // Another program's work is read from the store when the page asks and when the store changes. While there is some it is
+  // looked at again every few seconds, since a program that dies writes nothing.
+  let elsewhere: Elsewhere | null = null;
+  let lookAgain: Timer | undefined;
+  const lookElsewhere = (): Elsewhere | null => {
+    const now = workElsewhere(db());
+    if (JSON.stringify(now) !== JSON.stringify(elsewhere)) publish({ type: "elsewhere", elsewhere: (elsewhere = now) });
+    clearTimeout(lookAgain);
+    if (now) lookAgain = setTimeout(lookElsewhere, ELSEWHERE_MS);
+    lookAgain?.unref?.();
+    return now;
+  };
   // Where the jobs the last check found are now.
   const landed = (found: number): Landed => {
     if (found === 0) return { main: 0, lower: 0, setAside: 0, notListed: 0 };
@@ -546,6 +568,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   const finishCycle = (end: Omit<Ending, "at" | "found" | "read" | "stopped"> & { stopped?: boolean }) => {
     ending = { at: new Date().toISOString(), found: cycle.found, read: cycle.read, stopped: false, ...end };
     setStage("done");
+    startLateWork();
   };
 
   let runs = 0;
@@ -595,7 +618,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const jobs = ids ? ids.length : Math.min(queued, limit ?? queued);
     const states = Object.fromEntries((ids ?? []).map((id) => [id, "queued" as const]));
     updateScoring({ id: ++scorings, startedAt: new Date().toISOString(), jobs, read: 0, scored: 0, failed: 0, states, remaining: queued, stopping: false, finished: null });
-    if (stage !== "checking" && stage !== "reading") {
+    if (!beforeScoring()) {
       if (stage !== "scoring") cycle = { found: 0, read: 0, since: new Date().toISOString() };
       setStage("scoring");
     }
@@ -674,7 +697,12 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     });
     setStage("checking");
     const started = refresh!;
-    void runAll(plan, lang, days, only);
+    runAll(plan, lang, days, only).catch((err: unknown) => {
+      // What the check stored stays; the line must not say it is still going.
+      const error = err instanceof Error ? err.message : String(err);
+      console.error(`check: ${error}`);
+      if (refresh!.id === started.id && beforeScoring()) finishCycle({ ok: false, error, scored: 0, problem: null });
+    });
     return started;
   }
 
@@ -736,6 +764,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const ok = error === null && (failed < count || count === 0);
     checked(`${count} sources, ${failed} failed`);
     cycle.found = foundBy(refresh!);
+    if (ok && count > 0) recordLook(db(), cycle.since);
     // The next step is set before the check reads as finished, so no page sees a gap between the two.
     if (ok) stage = "reading";
     update({ ...refresh!, finished: { at: new Date().toISOString(), ok, error: error ?? (ok ? null : "every source failed") } });
@@ -743,26 +772,18 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     if (plan.linkedinPages) for (const line of learnLinkedInPages(ws, plan.linkedinPages)) console.log(line);
     if (!ok) return finishCycle({ ok: false, error: error ?? "every source failed", scored: 0, problem: null });
     const named = [only ?? []].flat();
-    // Careers pages with no verdict are judged a few at a time (careers_follow.ts judgeStoredPages); a company's own look
-    // judges its page alone.
-    if (deps.careers && named.every((s) => s.startsWith("company:"))) {
-      const judging = step("careers pages");
-      const { careers } = deps;
-      const pass = await (async () => judgeStoredPages(db(), followed().filter((c) => !only || named.includes(sourceName(c.name))), careers))()
-        .catch((err: unknown) => console.error(`careers pages: ${err instanceof Error ? err.message : String(err)}`));
-      judging(pass ? describePass(pass) : undefined);
-      // A followed company with no LinkedIn page stored gets the one its own site links (linkedin_page.ts fillLinkedInPages).
-      if (linkedinFor(runPrefs.linkedin)) {
-        const filling = step("linkedin pages");
-        const fill = await fillLinkedInPages(db(), ws.companies, followed().filter((c) => !only || named.includes(sourceName(c.name))), careers.web())
-          .catch((err: unknown) => console.error(`linkedin pages: ${err instanceof Error ? err.message : String(err)}`));
-        filling(fill ? describeFill(fill) : undefined);
-      }
-    }
+    // No score waits for the companies' own pages, so they are looked at once the check has ended.
+    if (named.every((s) => s.startsWith("company:"))) leaveForLater(only ? named : null);
     // The titles no rule decided go to the AI first, so a title it keeps joins the posting texts.
     const judged = step("titles");
-    const titles = await judgeTitles(db(), runPrefs, deps.judgeTitles).catch((err) => console.error(`titles: ${err instanceof Error ? err.message : String(err)}`));
-    judged(describeJudging(titles ?? null)[0]);
+    const verdicts = await judgeTitles(db(), runPrefs, deps.judgeTitles, {
+      onProgress: (done, of) => {
+        titles = { done, of };
+        setStage("titles");
+      },
+    }).catch((err) => console.error(`titles: ${err instanceof Error ? err.message : String(err)}`));
+    judged(describeJudging(verdicts ?? null)[0]);
+    setStage("reading");
     // The posting texts the lists left out are fetched next, so scoring reads them.
     const read = step("posting texts");
     await fetchTexts(runPrefs).catch((err) => console.error(`posting texts: ${err instanceof Error ? err.message : String(err)}`));
@@ -776,13 +797,56 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     scoreAfterTexts(lang, autoScoring(prefs().scoring));
   }
 
+  // What the checks so far left for after they ended: these companies' own pages, by source name, or every followed
+  // company's (null). It is quiet work that no job or score waits for, so the check has already said it is done. Each page
+  // is stored as it is read and what is left is worked out from the store, so a stop or a crash loses nothing: the next
+  // check goes on with the rest.
+  let forLater: { only: Set<string> | null } | null = null;
+  const leaveForLater = (names: readonly string[] | null) => {
+    forLater = { only: names && forLater?.only !== null ? new Set([...(forLater?.only ?? []), ...names]) : null };
+  };
+  let lateWork: Promise<void> = Promise.resolve();
+  let closed = false;
+  // One at a time, and never beside a check or scoring the person started: it stops after the page it is on, and that
+  // work's end takes up the rest.
+  const quietNow = () => !closed && (stage === "idle" || stage === "done");
+  function startLateWork() {
+    if (!forLater || !deps.careers) return;
+    const { careers } = deps;
+    lateWork = lateWork.then(async () => {
+      if (!forLater || !quietNow()) return;
+      const { only } = forLater;
+      forLater = null;
+      let cut = false;
+      const go = () => quietNow() || !(cut = true);
+      const mine = () => followed().filter((c) => !only || only.has(sourceName(c.name)));
+      const said = (err: unknown) => (err instanceof Error ? err.message : String(err));
+      // Careers pages with no verdict are judged a few at a time (careers_follow.ts judgeStoredPages); a company's own
+      // look judges its page alone.
+      const judging = step("careers pages");
+      const pass = await (async () => judgeStoredPages(db(), mine(), careers, undefined, go))().catch((err: unknown) => console.error(`careers pages: ${said(err)}`));
+      judging(pass ? describePass(pass) : undefined);
+      // A followed company with no LinkedIn page stored gets the one its own site links (linkedin_page.ts fillLinkedInPages).
+      const p = loadPreferences(ws.prefs);
+      if (go() && p.ok && linkedinFor(p.prefs.linkedin)) {
+        const filling = step("linkedin pages");
+        const fill = await (async () => fillLinkedInPages(db(), ws.companies, mine(), careers.web(), { go }))().catch((err: unknown) => console.error(`linkedin pages: ${said(err)}`));
+        filling(fill ? describeFill(fill) : undefined);
+      }
+      if (!cut) return;
+      leaveForLater(only && [...only]);
+      if (quietNow()) startLateWork();
+    });
+  }
+
   // The rule `bun run refresh` follows: with scoring.auto on, scoring starts on its own once the posting texts are in,
   // in the language the check was asked in, for at most scoring.perCheck jobs when it is set. A scoring run the user started meanwhile
   // is this scoring step.
   function scoreAfterTexts(lang: Lang, auto: { on: boolean; perCheck: number | null }) {
     if (scoring && !scoring.finished) return setStage("scoring");
     if (auto.on && scoringQueue(db()).length > 0) {
-      setStage("scoring");
+      // Told by the run's own first event, so the line never shows the count of the run before it.
+      stage = "scoring";
       startScoring(lang, { limit: auto.perCheck ?? undefined });
       return;
     }
@@ -897,6 +961,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   };
   const stopWatching = watchWorkspace(ws, (what) => {
     if (what.includes("seen")) pickUpRanked();
+    if (what.includes("jobs")) lookElsewhere();
     publish({ type: "changed", what });
   });
   const firstPickUp = setTimeout(pickUpRanked, 0);
@@ -1192,6 +1257,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
       },
       texts,
       activity: activity(),
+      elsewhere: lookElsewhere(),
       savedJobs: savedCount(db()),
       setup: setupState(ws),
     });
@@ -1203,8 +1269,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // The Inbox read model: main and lower matches in full, set aside counted.
   app.get("/inbox/groups", (c) => c.json<InboxView>(inboxView(judged(), new Date(), listOrder())));
 
-  // ?offset=&limit=&q=&only=graduate|tamheer|programs. A page of set aside, each job with its reason, narrowed by the
-  // Inbox's search and its programmes filter.
+  // ?offset=&limit=&q=&only=graduate|tamheer|programs&look=1. A page of set aside, each job with its reason, narrowed by the
+  // Inbox's search, its programmes filter and what the last look found.
   app.get("/inbox/aside", (c) => {
     const count = (name: string, fallback: number, max: number) => {
       const text = c.req.query(name);
@@ -1216,7 +1282,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const asked = c.req.query("only") || null;
     const only = PROGRAM_ONLY.find((o) => o === asked) ?? null;
     if (asked !== null && only === null) throw new Refused("bad_request", `only must be one of ${PROGRAM_ONLY.join(", ")}`, 400);
-    const ask = { query: c.req.query("q") ?? "", only, offset: count("offset", 0, Number.MAX_SAFE_INTEGER), limit: count("limit", ASIDE_PAGE, MAX_ASIDE_PAGE) };
+    const ask = { query: c.req.query("q") ?? "", only, look: c.req.query("look") === "1", offset: count("offset", 0, Number.MAX_SAFE_INTEGER), limit: count("limit", ASIDE_PAGE, MAX_ASIDE_PAGE) };
     return c.json<AsidePage>(asidePage(judged(), ask, new Date(), listOrder()));
   });
 
@@ -1721,9 +1787,13 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   return {
     routes: app,
     resume: resumeTexts,
+    // Until the quiet work a check leaves for after its end is over, for a command that closes the app when it is done.
+    settled: () => lateWork,
     close() {
+      closed = true;
       stopWatching();
       clearInterval(scheduleTimer);
+      clearTimeout(lookAgain);
       clearTimeout(firstPickUp);
       store?.db.close();
       store = null;

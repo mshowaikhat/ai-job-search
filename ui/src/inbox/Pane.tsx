@@ -133,7 +133,7 @@ export function Score({ job, queue, run, status, onScore, kept = false }: {
 }) {
   const words = useLang();
   const { t } = words;
-  const state = scoreState(job, queue, run, readsTexts(status?.activity), kept);
+  const state = scoreState(job, queue, run, readsTexts(status), kept);
   const aside = kept ? null : asideReason(job);
   // A score that arrives while the job is open rises into place; one already there does not.
   const before = useRef({ id: job.id, scored: state.kind === "scored" });

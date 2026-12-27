@@ -1,10 +1,10 @@
-// A check as one progression for the status line: checking the sources, reading the postings the lists left out,
-// scoring (when scoring.auto is on, or the user asked), then done. The server holds the stage; the counts come from the
+// A check as one progression for the status line: checking the sources, putting the titles no rule decided to the AI,
+// reading the postings the lists left out, scoring (when scoring.auto is on, or the user asked), then done. The server holds the stage; the counts come from the
 // refresh, text and scoring runs it already publishes. Types and pure functions only, so the page can import them.
 import type { RefreshRun, ScoringRun, TextRun } from "./api.ts";
 import type { ScoringProblem } from "./scoring/score.ts";
 
-export const STAGES = ["idle", "checking", "reading", "scoring", "done"] as const;
+export const STAGES = ["idle", "checking", "titles", "reading", "scoring", "done"] as const;
 export type Stage = (typeof STAGES)[number];
 
 export type Count = { done: number; of: number };
@@ -21,6 +21,8 @@ export type Activity =
   // read. `searches` counts every search across both, and moves while LinkedIn's long sweep runs; `done`/`of` repeat
   // it. `found` is the new jobs stored so far.
   | { phase: "checking"; done: number; of: number; portals: string[]; companies: Count; searches: Count; found: number }
+  // Job titles the AI is deciding on, before their postings are read.
+  | { phase: "titles"; done: number; of: number }
   // `fetched` of the `done` postings tried had text.
   | { phase: "reading"; done: number; of: number; fetched: number }
   // `stopping` once the user asked it to stop: it ends after the batch in flight.
@@ -55,8 +57,8 @@ export const foundBy = (refresh: RefreshRun): number =>
 
 export function activityOf(
   stage: Stage,
-  { refresh, texts, scoring, ending, queue }: {
-    refresh: RefreshRun | null; texts: TextRun | null; scoring: ScoringRun | null; ending: Ending | null;
+  { refresh, titles, texts, scoring, ending, queue }: {
+    refresh: RefreshRun | null; titles: Count; texts: TextRun | null; scoring: ScoringRun | null; ending: Ending | null;
     queue: () => { remaining: number; waitingText: number; landed: Landed };
   },
 ): Activity {
@@ -65,6 +67,8 @@ export function activityOf(
       return { phase: "idle" };
     case "checking":
       return refresh ? checking(refresh) : { phase: "idle" };
+    case "titles":
+      return { phase: "titles", ...titles };
     case "reading":
       return { phase: "reading", done: texts?.done ?? 0, of: texts?.jobs ?? 0, fetched: texts?.fetched ?? 0 };
     case "scoring":

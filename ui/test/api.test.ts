@@ -310,9 +310,12 @@ test("with LinkedIn on, a check stores the LinkedIn page a followed company's ow
   const check = () => events(app, (e) => e.type === "activity" && e.activity.phase === "done", () => app.request("/api/refresh", { method: "POST" }));
   expect((await row()).linkedinUrl).toBeNull();
   await check();
+  // The company's own page is read once the check has said it is done.
+  await api.settled();
   expect((await row()).linkedinUrl).toBe(page);
   const looks = opened.length;
   await check();
+  await api.settled();
   expect(opened).toHaveLength(looks);
 });
 

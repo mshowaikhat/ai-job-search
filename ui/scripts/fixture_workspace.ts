@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { createApi, type ApiDeps, type CompanySuggestion } from "../server/api.ts";
 import { createApp } from "../server/app.ts";
 import {
-  addProposals, finishRun, LINKEDIN_OFF, PICTURE_ONLY, finishScoreRun, markDoorDone, markRulesSeen, markSeen, open, putStatus, saveScores, saveTitleVerdicts, scoringQueue, setCareersPage, setCompanySource, setHeldBack,
+  addProposals, finishRun, LINKEDIN_OFF, PICTURE_ONLY, finishScoreRun, recordLook, markDoorDone, markRulesSeen, markSeen, open, putStatus, saveScores, saveTitleVerdicts, scoringQueue, setCareersPage, setCompanySource, setHeldBack,
   settingsHash, skip, startRun, startScoreRun, updateRule, upsertJob, type Hold, type JobInput, type NewScore, type SkipReason, type Store,
 } from "../server/db/index.ts";
 import { matches, type RuleMatch, type RuleState } from "../server/less.ts";
@@ -105,6 +105,10 @@ export type FixtureOptions = {
   // Given a table of scores by job title, a scorer that reads each queued job in the table in turn (`delayMs` each) and
   // scores it as the table says: the walkthrough's check that finds jobs and then scores them.
   scorer?: "hang" | "stops" | "signedOut" | ScriptedScores;
+  // Another program at work on the same jobs (server/elsewhere.ts): its check half way, or its scoring.
+  elsewhere?: "checking" | "scoring";
+  // The AI that decides on job titles never answers: a check held at that step.
+  titleJudge?: "hang";
   // Settings saves that never answer, or fail (the Settings screen's saving and save-failed states).
   save?: "hang" | "fail";
   // The check for updates: one that never answers, one that cannot reach the releases page, one that finds a newer version
@@ -158,7 +162,8 @@ export type FixtureScore = { score: number; reasons: Said[]; gaps: Said[]; summa
 const bothLangs = (reasons: readonly Said[], gaps: readonly Said[]) => ({
   reasons: reasons.map((r) => r.en), gaps: gaps.map((g) => g.en), ar: { reasons: reasons.map((r) => r.ar), gaps: gaps.map((g) => g.ar) },
 });
-export type ScriptedScores = { delayMs: number; scores: Record<string, FixtureScore> };
+// `holds`: the run goes on, with nothing more scored, once every job in the table is.
+export type ScriptedScores = { delayMs: number; scores: Record<string, FixtureScore>; holds?: true };
 
 // One Inbox job. `foundDaysAgo` 0 is a job the latest check found; `postedDaysAgo` null is a posting with no date.
 // `salary` is the pay as a source reads it: the posting's own words and, when it states them, the numbers.
@@ -327,9 +332,21 @@ function backdate(store: Store, id: number, hoursAgo: number) {
   store.db.query("UPDATE source_runs SET started_at = ?, finished_at = ? WHERE id = ?").run(at, at, id);
 }
 
+// Runs of a program that is still going: the one that started this server stands in for it.
+function workingElsewhere(store: Store, at: "checking" | "scoring") {
+  if (at === "checking") {
+    startRun(store, "linkedin-search");
+    for (const [n, company] of ["Example Co", "Sample Health", "Sample Retail Group"].entries()) {
+      const id = startRun(store, sourceName(company));
+      if (n < 2) finishRun(store, id, { outcome: "ok", fetched: 0, new: 0, merged: 0, hidden: 0 });
+    }
+  } else startScoreRun(store, { runtime: "claude", model: "fixture", effort: null, lang: "en", jobs: 5 });
+  for (const table of ["source_runs", "score_runs"]) store.db.query(`UPDATE ${table} SET pid = ? WHERE finished_at IS NULL OR started_at > ?`).run(process.ppid, new Date(Date.now() - 60_000).toISOString());
+}
+
 export function fixtureWorkspace({
   jobs = 0, ranHoursAgo, followed = [FIXTURE_COMPANY], history, found = {}, held = {}, pages = {}, trails = {}, doors = {}, skippedSuggestions = [], linkedin, suggestions = FIXTURE_SUGGESTIONS, suggestedHoursAgo, inbox = [], costUsd, scoring,
-  lang = "en", tracker, skips = [], rules = [], pausedForDays, setup, updated, prefs: more = {}, titleVerdicts = {},
+  lang = "en", tracker, skips = [], rules = [], pausedForDays, setup, updated, prefs: more = {}, titleVerdicts = {}, elsewhere,
 }: FixtureOptions = {}): { ws: Workspace; cleanup(): void } {
   const repo = mkdtempSync(join(tmpdir(), "ksa-fixture-"));
   const ws = workspace(repo);
@@ -391,6 +408,12 @@ export function fixtureWorkspace({
     const saved = loadPreferences(ws.prefs);
     if (saved.ok) saveTitleVerdicts(store, settingsHash(saved.prefs), Object.entries(titleVerdicts));
     addRules(store, skips, rules, lang);
+    // The last look, which found the jobs of `foundDaysAgo` 0 (addInbox).
+    if (ranHoursAgo !== undefined) {
+      recordLook(store, new Date(Date.now() - Math.max(ranHoursAgo, 1.1) * HOUR_MS).toISOString());
+      store.db.query("UPDATE last_look SET ended_at = ?").run(new Date(Date.now() - 0.9 * HOUR_MS).toISOString());
+    }
+    if (elsewhere) workingElsewhere(store, elsewhere);
   })();
   if (updated) {
     // As the file of a version before the notice: the next open is the update.
@@ -443,7 +466,7 @@ export const fakeDiscover: ApiDeps["discover"] = async (start): Promise<Discover
 
 // Scores the queued jobs the table knows, one after another, as a real run does, each as the table says, up to the run's
 // limit (a check's per-check limit) when it has one.
-function scriptedScorer({ delayMs, scores }: ScriptedScores): ApiDeps["score"] {
+function scriptedScorer({ delayMs, scores, holds }: ScriptedScores, hangs: Set<() => void>): ApiDeps["score"] {
   return async (store, _choice, { lang, onJob, limit }) => {
     const queue = scoringQueue(store).filter((j) => scores[j.title]).slice(0, limit);
     const run = startScoreRun(store, { runtime: "claude", model: "fixture", effort: null, lang, jobs: queue.length });
@@ -455,6 +478,7 @@ function scriptedScorer({ delayMs, scores }: ScriptedScores): ApiDeps["score"] {
       saveScores(store, run, [{ jobId: job.id, aiScore: score, ...bothLangs(reasons, gaps), summary: summary[lang], lang, guard: "clean" }]);
       onJob?.(job.id, "scored");
     }
+    if (holds) await new Promise<void>((resolve) => hangs.add(resolve));
     finishScoreRun(store, run, { outcome: "ok", scored: queue.length, durationMs: 1, usage: null });
     return { runtime: "claude", report: { outcome: "done", ...tallyOf({ scored: queue.length }) } };
   };
@@ -493,7 +517,8 @@ export function serveFixture(options: FixtureOptions = {}, sources?: (ws: Worksp
         report: { outcome: "stopped", problem: "failed", error: "claude exited with code 1\nInvalid API key \u00b7 Please run /login", ...tallyOf({ remaining: queue.length }) },
       };
     };
-  } else if (options.scorer) deps.score = scriptedScorer(options.scorer);
+  } else if (options.scorer) deps.score = scriptedScorer(options.scorer, hangs);
+  if (options.titleJudge) deps.judgeTitles = () => new Promise((_, reject) => hangs.add(() => reject(new Error("stopped"))));
   if (options.proposer === "hang") deps.propose = () => new Promise((resolve) => hangs.add(() => resolve([])));
   // Ended by a failure, so a search stopped with its server writes nothing into the folder being removed.
   if (options.suggester === "hang") deps.suggest = () => new Promise((_, reject) => hangs.add(() => reject(new Error("stopped"))));

@@ -1,10 +1,10 @@
 import { memo, useEffect, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { useArrivals } from "../lib/arrivals.ts";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import type { InboxEntry, InboxGroups, ScoringQueue, ScoringRun } from "../lib/api.ts";
+import type { InboxEntry, InboxGroups, LastLook, ScoringQueue, ScoringRun } from "../lib/api.ts";
 import type { ProgramKind } from "../../server/relevance.ts";
 import { useRovingRows } from "../lib/focus.ts";
-import { formatDate, formatDayAgo, postedDay, type Lang } from "../lib/format.ts";
+import { formatDate, formatDayAgo, formatList, postedDay, type Lang } from "../lib/format.ts";
 import { useLang } from "../lib/i18n.tsx";
 import { useNow } from "../lib/now.ts";
 import { placeName } from "../lib/places.ts";
@@ -126,6 +126,7 @@ const Row = memo(function Row({ job, index, selected, isNew, score, handlers }: 
     <li
       className="row"
       data-job={job.id}
+      data-glide={job.id}
       data-unread={job.seen || job.group === "set_aside" ? undefined : ""}
       data-selected={selected ? "" : undefined}
       data-quiet={job.group === "set_aside" ? "" : undefined}
@@ -227,6 +228,28 @@ function ProgramsButton({ programs }: { programs: ProgramFilter }) {
   );
 }
 
+// What the last look for new jobs brought and where it went, kept until the next look, with the press that lists those
+// jobs alone and the way back.
+export function LookLine({ last, only, onOnly }: { last: LastLook; only: boolean; onOnly: (on: boolean) => void }) {
+  const { t, count, lang } = useLang();
+  const found = [
+    last.main > 0 && count("inbox.look.forYou", last.main),
+    last.lower > 0 && count("inbox.look.lower", last.lower),
+    last.setAside > 0 && count("inbox.look.aside", last.setAside),
+    last.repeats > 0 && count("inbox.look.repeats", last.repeats),
+  ].filter((part) => part !== false);
+  return (
+    <p className="list-look">
+      <span>{found.length ? t("inbox.look", { list: formatList(found, lang) }) : t("inbox.look.none")}</span>
+      {(found.length > 0 || only) && (
+        <button type="button" className="link" onClick={() => onOnly(!only)} data-action="last-look">
+          {t(only ? "inbox.programs.clear" : "inbox.look.show")}
+        </button>
+      )}
+    </p>
+  );
+}
+
 // Set aside as the list draws it: how many jobs it holds (null while a search of it is under way), how many the next
 // page brings (0 once every page is loaded), and the press that loads it.
 export type AsideRows = { total: number | null; next: number; loading: boolean; onMore: () => void };
@@ -247,18 +270,22 @@ type ListProps = {
   // A search is going that still reads posting texts (model.ts readsTexts).
   reading: boolean;
   handlers: RowHandlers;
+  // A search or a filter narrows the list.
+  narrowed: boolean;
+  // Sorts the rows now, while they are out of their best order; null when they are in it.
+  onSort: (() => void) | null;
+  look: ReactNode;
   note: ReactNode;
   empty: ReactNode;
   scroller: RefObject<HTMLDivElement | null>;
 };
 
-export function List({ groups, all, aside, selected, query, onQuery, programs, open, onToggle, queue, run, reading, handlers, note, empty, scroller }: ListProps) {
+export function List({ groups, all, aside, selected, query, onQuery, programs, open, onToggle, queue, run, reading, handlers, narrowed: searching, onSort, look, note, empty, scroller }: ListProps) {
   const { t, count } = useLang();
   const now = useNow();
   useRovingRows(scroller, selected);
   const { today, earlier } = sections(groups.main, now);
   const unread = all.main.filter((j) => !j.seen).length;
-  const searching = query.trim() !== "" || programs.only !== null;
   const found = groups.main.length + groups.lower.length + (aside.total ?? groups.setAside.length);
 
   // Rows stagger in once, on the first paint. After that only a row new to the list (a new job, an Undo) animates.
@@ -318,6 +345,11 @@ export function List({ groups, all, aside, selected, query, onQuery, programs, o
       <header className="list-head">
         <div className="list-count">
           <h2>{unread ? count("inbox.head.unread", unread) : t("inbox.head.allRead")}</h2>
+          {onSort && (
+            <button type="button" className="link list-sort" onClick={onSort} data-action="sort-now">
+              {t("inbox.sortNow")}
+            </button>
+          )}
           <p role="status">{programs.only ? count(`inbox.only.${programs.only}`, found) : searching ? count("inbox.head.found", found) : count("inbox.head.matches", all.main.length)}</p>
         </div>
         <div className="list-find">
@@ -336,6 +368,7 @@ export function List({ groups, all, aside, selected, query, onQuery, programs, o
         </div>
         <ProgramsButton programs={programs} />
         </div>
+        {look}
         {note}
       </header>
       <Scroll ref={scroller} data-first={first ? "" : undefined}>

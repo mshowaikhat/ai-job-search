@@ -109,9 +109,10 @@ export type JudgeReport = {
 // After a look: every title no rule decided, and that has no verdict under the user's settings now, is put
 // to the AI in batches; the verdicts are stored and the jobs carrying them tiered again. With no AI chosen nothing is
 // asked. A failed call is recorded with its error and leaves its titles to the lists; a limit or a missing program
-// stops the calls still to start.
+// stops the calls still to start. `onProgress` hears how many titles have been put to the AI and answered or failed, from
+// none on; it is never called when no title waits.
 export async function judgeTitles(
-  store: Store, prefs: Preferences, judge: TitleJudge, { batch = TITLE_BATCH, concurrency = TITLE_CONCURRENCY }: { batch?: number; concurrency?: number } = {},
+  store: Store, prefs: Preferences, judge: TitleJudge, { batch = TITLE_BATCH, concurrency = TITLE_CONCURRENCY, onProgress }: { batch?: number; concurrency?: number; onProgress?: (done: number, of: number) => void } = {},
 ): Promise<JudgeReport | null> {
   const choice = prefs.scoring;
   if (choice === null) return null;
@@ -121,11 +122,13 @@ export async function judgeTitles(
   const waiting = titlesToJudge(store, prefs).sort((a, b) => place(a.title).localeCompare(place(b.title)));
   const report: JudgeReport = { titles: waiting.length, kept: 0, dropped: 0, calls: 0, costUsd: null, ms: 0, problem: null };
   if (waiting.length === 0) return report;
+  onProgress?.(0, waiting.length);
   const started = performance.now();
   const hash = settingsHash(prefs);
   const settings = settingsOf(prefs);
   const batches = Array.from({ length: Math.ceil(waiting.length / batch) }, (_, i) => waiting.slice(i * batch, (i + 1) * batch));
   let judged = 0;
+  let tried = 0;
   let next = 0;
   let stopped = false;
   const worker = async (calls = Infinity) => {
@@ -153,6 +156,7 @@ export async function judgeTitles(
         report.problem ??= problem;
         if (problem !== "parse" && problem !== "timeout") stopped = true;
       }
+      onProgress?.((tried += part.length), waiting.length);
     }
   };
   // The first call goes alone, so the runtime has the instructions in its prompt cache before the rest start: on the

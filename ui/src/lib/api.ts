@@ -4,7 +4,7 @@
 import type { ChannelCheck } from "../../server/telegram.ts";
 import type { QueryClient } from "@tanstack/react-query";
 import type {
-  Activity, ApiErrorBody, ApiErrorCode, AsideCount, AsidePage, CompanySuggestion, FailReason, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, InboxView, JobState, LiveEvent,
+  Activity, ApiErrorBody, Elsewhere, ApiErrorCode, AsideCount, AsidePage, CompanySuggestion, FailReason, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, InboxView, JobState, LastLook, LiveEvent,
   ModelList, ModelOption, RefreshRun, ScoringProblem, ScoringQueue, ScoringRun, SettingsSaved, SettingsView, SkipReason, Status, StatusChange, SuggestionsView, Task,
   TaskStart, TrackChange, Tracked, TrackedDetail, TrackerNote, TranslateOutcome, Unfollowed, UpdateCheck, UpdateNotice,
 } from "../../server/api.ts";
@@ -16,9 +16,10 @@ import type { Runtime } from "../../server/scoring/runtimes.ts";
 import type { MatchField, Rule, RuleMatch, RuleState } from "../../server/less.ts";
 import type { ProposeOutcome } from "../../server/run.ts";
 import type { Lang } from "./format.ts";
+import { readsAgain } from "./again.ts";
 
 export type {
-  Activity, AsideCount, AsidePage, CompanySuggestion, FailReason, Failure, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, InboxView, JobState, RefreshRun, ScoringProblem, ScoringQueue,
+  Activity, Elsewhere, AsideCount, AsidePage, CompanySuggestion, FailReason, Failure, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, InboxView, JobState, LastLook, RefreshRun, ScoringProblem, ScoringQueue,
   ScoringRun, SetAside, SilentMerge, SkipReason, Status, StatusChange, SuggestionsView, Task, TaskStart, TextState, TranslateOutcome, Unfollowed,
 };
 export type { Filters, ModelList, ModelOption, Runtime, SettingsChange, SettingsSaved, SettingsView, UpdateCheck, UpdateNotice };
@@ -123,16 +124,18 @@ export function getInbox(): Promise<InboxView> {
   return call<InboxView>("/inbox/groups");
 }
 
-// Set aside, a page at a time, narrowed as the list is by the search and the programmes filter. Under INBOX_KEY, so
+// Set aside, a page at a time, narrowed as the list is by the search, the programmes filter and what the last look
+// found. Under INBOX_KEY, so
 // whatever makes the Inbox stale makes its pages stale too.
 export const ASIDE_KEY = [...INBOX_KEY, "aside"] as const;
-export type AsideFilter = { query: string; only: ProgramOnly | null };
+export type AsideFilter = { query: string; only: ProgramOnly | null; look: boolean };
 export const asideKey = (filter: AsideFilter) => [...ASIDE_KEY, filter] as const;
 
-export function getAside({ query, only }: AsideFilter, offset: number): Promise<AsidePage> {
+export function getAside({ query, only, look }: AsideFilter, offset: number): Promise<AsidePage> {
   const ask = new URLSearchParams({ offset: String(offset) });
   if (query.trim()) ask.set("q", query.trim());
   if (only) ask.set("only", only);
+  if (look) ask.set("look", "1");
   return call<AsidePage>(`/inbox/aside?${ask}`);
 }
 
@@ -424,6 +427,9 @@ export function staleAfter(e: LiveEvent, heard: Heard): { stale: "all" | readonl
       return { stale: e.run.finished ? "all" : [], heard };
     case "activity":
       return { stale: e.activity.phase === "done" && heard.phase !== "done" ? ended : [], heard: { ...heard, phase: e.activity.phase } };
+    // Its end brings what it found, as a check of the app's own does.
+    case "elsewhere":
+      return { stale: e.elsewhere === null ? ended : [], heard };
     case "refresh": {
       const done = e.run.sources.filter((s) => s.state === "done").length;
       if (e.run.finished) return { stale: [COMPANIES_KEY, ...ended], heard: { ...heard, read: 0 } };
@@ -435,16 +441,17 @@ export function staleAfter(e: LiveEvent, heard: Heard): { stale: "all" | readonl
 }
 
 // Keeps the query cache in step with the server: progress lands in the status without a refetch, and what an event makes
-// stale is refetched (staleAfter). A stream that comes back after a gap (server restart, page restored from Back), or a
+// stale is refetched (staleAfter), a read under way first being let finish (again.ts). A stream that comes back after a gap (server restart, page restored from Back), or a
 // page shown again after it was hidden, refetches everything: events may have been missed meanwhile.
 export function connectLive(client: QueryClient): () => void {
   let heard = HEARD_NOTHING;
+  const again = readsAgain(client);
   const stop = listen((e) => {
-    lay(client, e);
+    lay(client, e, again.stale);
     const next = staleAfter(e, heard);
     heard = next.heard;
-    if (next.stale === "all") void client.invalidateQueries();
-    else for (const queryKey of next.stale) void client.invalidateQueries({ queryKey });
+    if (next.stale === "all") again.stale();
+    else for (const queryKey of next.stale) again.stale({ queryKey });
   });
   const refetch = () => void client.invalidateQueries();
   resumed.add(refetch);
@@ -460,6 +467,7 @@ export function connectLive(client: QueryClient): () => void {
   window.addEventListener("pagehide", left);
   return () => {
     stop();
+    again.stop();
     resumed.delete(refetch);
     document.removeEventListener("visibilitychange", shown);
     window.removeEventListener("pagehide", left);
@@ -467,7 +475,7 @@ export function connectLive(client: QueryClient): () => void {
 }
 
 // What an event carries, laid into the cache as it is.
-function lay(client: QueryClient, e: LiveEvent): void {
+function lay(client: QueryClient, e: LiveEvent, stale: (filters: { queryKey: readonly string[] }) => void): void {
   switch (e.type) {
     case "changed":
       return;
@@ -475,6 +483,8 @@ function lay(client: QueryClient, e: LiveEvent): void {
       return void client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, scoring: { ...s.scoring, run: e.run } });
     case "activity":
       return void client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, activity: e.activity });
+    case "elsewhere":
+      return void client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, elsewhere: e.elsewhere });
     case "texts":
       return void client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, texts: e.run });
     case "schedule":
@@ -485,7 +495,7 @@ function lay(client: QueryClient, e: LiveEvent): void {
       // The latest task under each key replaces the one before it. A list not read yet is left to its first read, so
       // one event never stands in for the tasks already running.
       if (client.getQueryData(TASKS_KEY)) client.setQueryData<Task[]>(TASKS_KEY, (list) => list && [e.task, ...list.filter((t) => t.key !== e.task.key)]);
-      else void client.invalidateQueries({ queryKey: TASKS_KEY });
+      else stale({ queryKey: TASKS_KEY });
       // A finished search is the new list of suggestions; a follow or a new link changed the followed companies.
       if (e.task.kind === "suggest" && e.task.finished?.ok) client.setQueryData<SuggestionsView | null>(SUGGESTIONS_KEY, e.task.finished.result);
       if (e.task.kind === "follow" && e.task.finished?.ok && e.task.finished.result.kind === "followed") {
@@ -494,8 +504,8 @@ function lay(client: QueryClient, e: LiveEvent): void {
         client.setQueryData<SuggestionsView | null>(SUGGESTIONS_KEY, (found) => found && { ...found, suggestions: found.suggestions.filter((s) => s.name !== name && (careersUrl === null || s.careersUrl !== careersUrl)) });
       }
       if ((e.task.kind === "follow" || e.task.kind === "relink") && e.task.finished) {
-        void client.invalidateQueries({ queryKey: COMPANIES_KEY });
-        void client.invalidateQueries({ queryKey: SUGGESTIONS_KEY });
+        stale({ queryKey: COMPANIES_KEY });
+        stale({ queryKey: SUGGESTIONS_KEY });
       }
     }
   }

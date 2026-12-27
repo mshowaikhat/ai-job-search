@@ -53,7 +53,7 @@ describe("the list", () => {
 
   // The page holds the main and lower groups, Set aside counted, and the pages of Set aside it has loaded.
   const aside = (id: string, over: Partial<InboxEntry> = {}) => job({ id, title: "Registered Nurse", group: "set_aside", setAside: { kind: "low_score", score: 20 }, ...over });
-  const view = (): InboxView => ({ main: [job({ id: "a" })], lower: [job({ id: "b" })], setAside: { count: 2, programs: { graduate: 1, tamheer: 0 } } });
+  const view = (): InboxView => ({ main: [job({ id: "a" })], lower: [job({ id: "b" })], setAside: { count: 2, programs: { graduate: 1, tamheer: 0 } }, last: null });
   const pages = (): AsidePages => ({ pages: [{ total: 2, jobs: [aside("g", { program: "graduate" }), aside("h")] }], pageParams: [0] });
   const ids = (p: AsidePages) => p.pages.flatMap((page) => page.jobs.map((j) => j.id));
 
@@ -70,16 +70,16 @@ describe("the list", () => {
 
   test("Not for me puts a job at the head of Set aside, counted once, and in a search's pages only when the search finds it", () => {
     const a = view().main[0]!;
-    expect(viewRemoved(view(), a)).toEqual({ main: [], lower: view().lower, setAside: { count: 3, programs: { graduate: 1, tamheer: 0 } } });
-    const all = pagesRemoved(pages(), a, { query: "", only: null });
+    expect(viewRemoved(view(), a)).toEqual({ main: [], lower: view().lower, setAside: { count: 3, programs: { graduate: 1, tamheer: 0 } }, last: null });
+    const all = pagesRemoved(pages(), a, { query: "", only: null, look: false }, null);
     expect([ids(all), all.pages[0]!.total]).toEqual([["a", "g", "h"], 3]);
     expect(all.pages[0]!.jobs[0]).toMatchObject({ group: "set_aside", setAside: { kind: "removed" }, seen: true });
-    expect(pagesRemoved(pages(), a, { query: "nurse", only: null })).toEqual(pages());
-    expect(pagesRemoved(pages(), a, { query: "", only: "graduate" })).toEqual(pages());
+    expect(pagesRemoved(pages(), a, { query: "nurse", only: null, look: false }, null)).toEqual(pages());
+    expect(pagesRemoved(pages(), a, { query: "", only: "graduate", look: false }, null)).toEqual(pages());
     // A job the app set aside, removed by the user, moves to the head and is not counted twice.
     const g = pages().pages[0]!.jobs[0]!;
     expect(viewRemoved(view(), g).setAside.count).toBe(2);
-    const moved = pagesRemoved(pages(), g, { query: "", only: null });
+    const moved = pagesRemoved(pages(), g, { query: "", only: null, look: false }, null);
     expect([ids(moved), moved.pages[0]!.total, moved.pages[0]!.jobs[0]!.setAside]).toEqual([["g", "h"], 2, { kind: "removed" }]);
   });
 });
@@ -212,7 +212,7 @@ describe("a job's score state", () => {
 
   test("a job with no posting text says whether this search or the next one reads it, and one with text offers a score", () => {
     const text = (state: InboxEntry["text"]["state"]) => job({ text: { state, source: null, at: null } });
-    const read = (phase: Activity["phase"], state: InboxEntry["text"]["state"] = "waiting") => scoreState(text(state), queue(), null, readsTexts({ phase } as Activity));
+    const read = (phase: Activity["phase"], state: InboxEntry["text"]["state"] = "waiting") => scoreState(text(state), queue(), null, readsTexts({ activity: { phase } as Activity }));
     expect([read("checking"), read("reading"), read("scoring"), read("done"), read("idle")].map((s) => s.kind === "waiting_text" && s.read)).toEqual(["now", "now", "next", "next", "next"]);
     // One a fetch could not get is not promised again.
     expect(read("checking", "blocked")).toEqual({ kind: "waiting_text", read: null });

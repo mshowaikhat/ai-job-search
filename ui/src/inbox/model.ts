@@ -3,10 +3,10 @@
 import type { EmploymentType } from "../../server/choices.ts";
 import { employmentTypeOf } from "../../server/filters.ts";
 import { stageOf } from "../../server/relevance.ts";
-import { fold, matches } from "../../server/search.ts";
+import { fold, foundInLook, matches, newInLook } from "../../server/search.ts";
 import { nameKey, placeOf, samePlaceName } from "../../server/text.ts";
 import type { InfiniteData } from "@tanstack/react-query";
-import type { Activity, AsideCount, AsideFilter, AsidePage, FailReason, Filters, InboxEntry, InboxGroups, InboxView, ScoringQueue, ScoringRun, SkipReason } from "../lib/api.ts";
+import type { Activity, Status, AsideCount, AsideFilter, AsidePage, FailReason, Filters, InboxEntry, InboxGroups, InboxView, LastLook, ScoringQueue, ScoringRun, SkipReason } from "../lib/api.ts";
 import type { Vars } from "../lib/i18n.tsx";
 import type { MessageKey } from "../messages/index.ts";
 import { daysUntil } from "../tracker/model.ts";
@@ -68,6 +68,14 @@ export const programsOnly = (groups: InboxGroups, only: ProgramOnly): InboxGroup
   main: groups.main.filter((j) => isOnly(j, only)), lower: groups.lower.filter((j) => isOnly(j, only)), setAside: groups.setAside.filter((j) => isOnly(j, only)),
 });
 
+// Only what the last look found; the server has narrowed Set aside to it already.
+export const lookOnly = (groups: InboxGroups, look: LastLook | null): InboxGroups => ({
+  main: groups.main.filter((j) => foundInLook(j, look)), lower: groups.lower.filter((j) => foundInLook(j, look)), setAside: groups.setAside,
+});
+
+// Whether the rows are in the same order in both.
+export const sameOrder = (a: readonly InboxEntry[], b: readonly InboxEntry[]) => a.length === b.length && a.every((j, i) => j.id === b[i]!.id);
+
 // A closing date this close is worth a row's room.
 export const CLOSES_SOON_DAYS = 14;
 
@@ -96,8 +104,9 @@ export type ScoreState =
   // No score and nothing under way: "Score now" starts one.
   | { kind: "none" };
 
-// Whether a search is going whose step that reads the posting texts is under way or still to come.
-export const readsTexts = (activity: Activity | undefined): boolean => activity?.phase === "checking" || activity?.phase === "reading";
+// Whether a search is going, here or in another program, whose step that reads the posting texts is under way or still to come.
+export const readsTexts = (status: Pick<Status, "activity" | "elsewhere"> | null | undefined): boolean =>
+  [status?.activity.phase, status?.elsewhere?.phase].some((phase) => phase === "checking" || phase === "titles" || phase === "reading");
 
 // `kept` is a job in the Tracker: its posting is read whatever group the Inbox would give it. A scored job asked to be
 // scored again shows the run until its new score is in.
@@ -216,8 +225,18 @@ const counted = (aside: AsideCount, job: Pick<InboxEntry, "program">, by: 1 | -1
 });
 const removed = (job: InboxEntry): InboxEntry => ({ ...job, group: "set_aside", setAside: { kind: "removed" }, seen: true });
 
+const GROUP_OF = { main: "main", lower: "lower", set_aside: "setAside" } as const;
+// What the last look found, with `job` in another group, or in none.
+function moved({ last }: InboxView, job: InboxEntry, to: "setAside" | null): LastLook | null {
+  if (!last || !newInLook(job, last)) return last;
+  const from = GROUP_OF[job.group];
+  const left = { ...last, [from]: last[from] - 1 };
+  return to ? { ...left, [to]: left[to] + 1 } : left;
+}
+
 // A job saved out of the list leaves whichever group held it.
 export const viewWithout = (view: InboxView, job: InboxEntry): InboxView => ({
+  ...view, last: moved(view, job, null),
   main: dropped(view.main, job.id), lower: dropped(view.lower, job.id), setAside: job.group === "set_aside" ? counted(view.setAside, job, -1) : view.setAside,
 });
 export function pagesWithout(pages: AsidePages, id: string): AsidePages {
@@ -227,12 +246,13 @@ export function pagesWithout(pages: AsidePages, id: string): AsidePages {
 
 // "Not for me": the job leaves where it was and heads Set aside, as removed by the user, where it can be found again.
 export const viewRemoved = (view: InboxView, job: InboxEntry): InboxView => ({
+  ...view, last: moved(view, job, "setAside"),
   main: dropped(view.main, job.id), lower: dropped(view.lower, job.id), setAside: job.group === "set_aside" ? view.setAside : counted(view.setAside, job, 1),
 });
-export function pagesRemoved(pages: AsidePages, job: InboxEntry, { query, only }: AsideFilter): AsidePages {
+export function pagesRemoved(pages: AsidePages, job: InboxEntry, { query, only, look }: AsideFilter, last: LastLook | null): AsidePages {
   const rest = pagesWithout(pages, job.id);
   const [first, ...later] = rest.pages;
-  const found = matches(job, query) && (only === null || isOnly(job, only));
+  const found = matches(job, query) && (only === null || isOnly(job, only)) && (!look || foundInLook(job, last));
   if (!first || !found) return rest;
   return { ...rest, pages: [{ total: first.total + 1, jobs: [removed(job), ...first.jobs] }, ...later.map((p) => ({ ...p, total: p.total + 1 }))] };
 }
