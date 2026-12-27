@@ -94,20 +94,6 @@
     white-space: nowrap;
   }
 
-  /* The offer to sort, beside the count, so its coming and going moves nothing. */
-  .list-sort {
-    margin-inline-start: auto;
-    font-size: var(--text-meta);
-    white-space: nowrap;
-  }
-
-  /* A list too narrow for both: the offer takes the count's place while it stands. */
-  @media (width < 1600px) {
-    .list-sort + p {
-      display: none;
-    }
-  }
-
   /* The search, and beside it the programmes-only filter when there are programmes. */
   .list-find {
     display: flex;

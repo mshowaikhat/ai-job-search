@@ -664,13 +664,6 @@ const STATES: Record<string, Def> = {
   // Another program looks, or scores, on the same jobs: the same line says so, with what it has done so far.
   "inbox-elsewhere-checking": { kind: "elsewhereChecking", ready: `${ROWS}&&/LinkedIn/.test(document.querySelector('p.status')?.textContent??'')` },
   "inbox-elsewhere-scoring": { kind: "elsewhereScoring", ready: `${ROWS}&&document.querySelector('[data-action=score-more][data-busy]')` },
-  // Scores came while the list kept its order: the head offers to sort it.
-  "inbox-sort-now": {
-    kind: "scoresLanding",
-    fresh: true,
-    ready: ROWS,
-    steps: () => [act("fetch('/api/score',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})"), waitFor("document.querySelector('[data-action=sort-now]')")],
-  },
   // What the last look found, alone: listed and set aside.
   "inbox-last-look": { kind: "asideReasons", path: "/?look=last", ready: `${ROWS}&&document.querySelector('[data-action=last-look]')` },
   // The same check, whose scoring stopped at its per-check limit: the list says how many more wait to be scored.

@@ -15,7 +15,6 @@ export const inbox: Record<keyof typeof en, string> = {
   "inbox.group.lower": "تطابق أقل",
   "inbox.group.aside": "مستبعدة",
   "inbox.aside.more": "اعرض المزيد|اعرض وظيفة أخرى|اعرض وظيفتين أخريين|اعرض {n} وظائف أخرى|اعرض {n} وظيفة أخرى|اعرض {n} وظيفة أخرى",
-  "inbox.sortNow": "رتّب الأنسب أولًا",
   "inbox.look": "آخر بحث: {list}",
   "inbox.look.none": "آخر بحث: لا جديد",
   "inbox.look.forYou": "لا شيء لك|وظيفة لك|وظيفتان لك|{n} وظائف لك|{n} وظيفة لك|{n} وظيفة لك",

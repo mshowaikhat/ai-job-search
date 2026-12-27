@@ -14,7 +14,6 @@ export const inbox = {
   "inbox.group.lower": "Lower matches",
   "inbox.group.aside": "Set aside",
   "inbox.aside.more": "Show {n} more|Show {n} more",
-  "inbox.sortNow": "Sort best first",
   "inbox.look": "Last look: {list}",
   "inbox.look.none": "Last look: nothing new",
   "inbox.look.forYou": "{n} for you|{n} for you",

@@ -3,7 +3,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { createApi, type AsidePage, type InboxView, type Status } from "../server/api.ts";
 import type { InboxEntry } from "../src/lib/api.ts";
-import { holdOf, holdOrder, lookOnly, sameOrder, viewRemoved, viewWithout } from "../src/inbox/model.ts";
+import { holdOf, holdOrder, lookOnly, viewRemoved, viewWithout } from "../src/inbox/model.ts";
 import type { SourceResult } from "../server/refresh.ts";
 import { fakeDeps, fixtureJob, fixtureWorkspace } from "../scripts/fixture_workspace.ts";
 
@@ -71,10 +71,9 @@ test("saving or removing a job of the last look moves it in the line at once", (
   expect(viewRemoved(view, view.main[1]!).last).toEqual(LAST);
 });
 
-test("scores that come while the order is held leave it out of its best order until it is sorted", () => {
+test("scores that come while the list is read move no row, and the best order is back once it is let go", () => {
   const before = { main: [job("a"), job("b")], lower: [], setAside: [] };
-  const held = holdOf(before);
   const scored = { ...before, main: [job("b"), job("a")] };
-  expect(sameOrder(scored.main, holdOrder(scored, held).main)).toBe(false);
-  expect(sameOrder(scored.main, holdOrder(scored, holdOf(scored)).main)).toBe(true);
+  expect(holdOrder(scored, holdOf(before)).main.map((j) => j.id)).toEqual(["a", "b"]);
+  expect(holdOrder(scored, null).main.map((j) => j.id)).toEqual(["b", "a"]);
 });

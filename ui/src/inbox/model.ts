@@ -73,9 +73,6 @@ export const lookOnly = (groups: InboxGroups, look: LastLook | null): InboxGroup
   main: groups.main.filter((j) => foundInLook(j, look)), lower: groups.lower.filter((j) => foundInLook(j, look)), setAside: groups.setAside,
 });
 
-// Whether the rows are in the same order in both.
-export const sameOrder = (a: readonly InboxEntry[], b: readonly InboxEntry[]) => a.length === b.length && a.every((j, i) => j.id === b[i]!.id);
-
 // A closing date this close is worth a row's room.
 export const CLOSES_SOON_DAYS = 14;
 

@@ -126,7 +126,6 @@ const Row = memo(function Row({ job, index, selected, isNew, score, handlers }: 
     <li
       className="row"
       data-job={job.id}
-      data-glide={job.id}
       data-unread={job.seen || job.group === "set_aside" ? undefined : ""}
       data-selected={selected ? "" : undefined}
       data-quiet={job.group === "set_aside" ? "" : undefined}
@@ -272,15 +271,13 @@ type ListProps = {
   handlers: RowHandlers;
   // A search or a filter narrows the list.
   narrowed: boolean;
-  // Sorts the rows now, while they are out of their best order; null when they are in it.
-  onSort: (() => void) | null;
   look: ReactNode;
   note: ReactNode;
   empty: ReactNode;
   scroller: RefObject<HTMLDivElement | null>;
 };
 
-export function List({ groups, all, aside, selected, query, onQuery, programs, open, onToggle, queue, run, reading, handlers, narrowed: searching, onSort, look, note, empty, scroller }: ListProps) {
+export function List({ groups, all, aside, selected, query, onQuery, programs, open, onToggle, queue, run, reading, handlers, narrowed: searching, look, note, empty, scroller }: ListProps) {
   const { t, count } = useLang();
   const now = useNow();
   useRovingRows(scroller, selected);
@@ -345,11 +342,6 @@ export function List({ groups, all, aside, selected, query, onQuery, programs, o
       <header className="list-head">
         <div className="list-count">
           <h2>{unread ? count("inbox.head.unread", unread) : t("inbox.head.allRead")}</h2>
-          {onSort && (
-            <button type="button" className="link list-sort" onClick={onSort} data-action="sort-now">
-              {t("inbox.sortNow")}
-            </button>
-          )}
           <p role="status">{programs.only ? count(`inbox.only.${programs.only}`, found) : searching ? count("inbox.head.found", found) : count("inbox.head.matches", all.main.length)}</p>
         </div>
         <div className="list-find">

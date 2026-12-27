@@ -19,11 +19,10 @@ import { State } from "../ui/State.tsx";
 import { toast } from "../ui/Toast.tsx";
 import { List, ListSkeleton, LookLine, type AsideRows, type ProgramFilter, type RowHandlers } from "./List.tsx";
 import {
-  allJobs, groupsOf, holdOf, holdOrder, isRemoved, lookOnly, nextAfter, pagesRemoved, pagesSeen, pagesWithout, PROGRAM_ONLY, programsOnly, readsTexts, removeReasons, sameOrder, search, sections, viewRemoved,
+  allJobs, groupsOf, holdOf, holdOrder, isRemoved, lookOnly, nextAfter, pagesRemoved, pagesSeen, pagesWithout, PROGRAM_ONLY, programsOnly, readsTexts, removeReasons, search, sections, viewRemoved,
   toScoreKey, viewSeen, viewWithout, type AsidePages, type HeldOrder,
 } from "./model.ts";
 import { leaveRow, rowOf } from "./motion.ts";
-import { glide } from "../tracker/motion.ts";
 import { stopWords } from "../shell/findStatus.ts";
 import { Pane, PaneSkeleton } from "./Pane.tsx";
 
@@ -49,11 +48,16 @@ export function Inbox({ status }: { status: Status | null }) {
   }, [held, inbox.data]);
   const ended = run?.finished ? run.id : null;
   const lastEnded = useRef(ended);
+  // The same when another program's scoring ends (server/elsewhere.ts).
+  const scoredElsewhere = status?.elsewhere?.phase === "scoring";
+  const wasElsewhere = useRef(scoredElsewhere);
   useEffect(() => {
-    if (ended === null || ended === lastEnded.current) return;
-    lastEnded.current = ended;
-    void client.refetchQueries({ queryKey: INBOX_KEY }).then(() => setHeld(null));
-  }, [client, ended]);
+    const own = ended !== null && ended !== lastEnded.current;
+    const others = wasElsewhere.current && !scoredElsewhere;
+    if (own) lastEnded.current = ended;
+    wasElsewhere.current = scoredElsewhere;
+    if (own || others) void client.refetchQueries({ queryKey: INBOX_KEY }).then(() => setHeld(null));
+  }, [client, ended, scoredElsewhere]);
   // The search is the address's ?q=, so a link from another screen opens the list already searched ("3 jobs in your
   // Inbox" on a company does), a reload keeps it, and the address never names a search the field no longer holds.
   const query = useParam("q") ?? "";
@@ -125,19 +129,6 @@ export function Inbox({ status }: { status: Status | null }) {
     const shown = (key: "lower" | "setAside") => (searching ? groups[key].length > 0 : open[key]);
     return [...today, ...earlier, ...(shown("lower") ? groups.lower : []), ...(shown("setAside") ? groups.setAside : [])];
   }, [groups, open, searching]);
-
-  // Scores that came while the order was held may have put the rows out of their best order: the head then offers to sort
-  // them now, one press, so they move only when the person asks.
-  const outOfOrder = useMemo(() => {
-    if (!held || !view) return false;
-    const best = narrow(groupsOf(view, NONE));
-    const now = new Date();
-    const drawn = ({ main, lower }: InboxGroups) => {
-      const { today, earlier } = sections(main, now);
-      return [...today, ...earlier, ...(searching || open.lower ? lower : [])];
-    };
-    return !sameOrder(drawn(best), drawn(groups));
-  }, [groups, held, narrow, open.lower, searching, view]);
 
   const [selected, setSelected] = useState<string | null>(null);
   const [from, setFrom] = useState(0);
@@ -342,11 +333,6 @@ export function Inbox({ status }: { status: Status | null }) {
     [client, failed, t],
   );
 
-  const sortNow = () => {
-    scroller.current?.scrollTo({ top: 0 });
-    glide(scroller.current, () => setHeld(null));
-  };
-
   // The rows' actions keep one identity for the life of the page, each calling the latest version of what it does, so a
   // status event or another job opening re-renders only the rows it changes.
   const openJob = (j: InboxEntry) => {
@@ -542,7 +528,6 @@ export function Inbox({ status }: { status: Status | null }) {
           reading={looking}
           handlers={handlers}
           narrowed={searching}
-          onSort={outOfOrder ? sortNow : null}
           look={last && <LookLine last={last} only={fromLook} onOnly={(on) => setParam("look", on ? "last" : "")} />}
           note={note}
           empty={empty}

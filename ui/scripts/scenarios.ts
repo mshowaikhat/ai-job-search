@@ -517,7 +517,7 @@ export const SHOT_KINDS = [
   "foundLimit",
   // A check at the step where the AI decides on titles; a check and a scoring run of another program; scores that come
   // while the list keeps its order.
-  "titles", "elsewhereChecking", "elsewhereScoring", "scoresLanding",
+  "titles", "elsewhereChecking", "elsewhereScoring",
   // The same check pressed again within the hour: LinkedIn left out, and "Read LinkedIn again" beside the button.
   "readAgain",
   // The believable job search behind the README pictures (scripts/showcase_data.ts).
@@ -785,9 +785,6 @@ const FOUND: Source[] = [{
   }),
 }];
 
-// The three waiting jobs scored above every other while the run goes on.
-const LANDING_SCORES = { delayMs: 200, holds: true, scores: Object.fromEntries(["Business Intelligence Developer", "Data Engineer", "أخصائي تقارير مالية"].map((t) => [t, fits(95, [CLOSE])])) } as const;
-
 // Three titles near the person's roles that no rule decides, so the AI is asked.
 const UNDECIDED: Source[] = [{
   name: "company:Example Co",
@@ -877,7 +874,6 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     : kind === "titles" ? { ...normal, prefs: WANTS, titleJudge: "hang" }
     : kind === "elsewhereChecking" ? { ...normal, elsewhere: "checking" }
     : kind === "elsewhereScoring" ? { ...normal, inbox: SCORING_INBOX, elsewhere: "scoring" }
-    : kind === "scoresLanding" ? { ...normal, inbox: SCORING_INBOX, scorer: LANDING_SCORES }
     : kind === "readAgain" ? { ...normal, prefs: WANTS, leftOut: 30 }
     : kind === "translate" ? { ...normal, translator: TRANSLATED }
     // Jobs in the Inbox and nothing tracked yet; and a tracker file the app cannot read.
