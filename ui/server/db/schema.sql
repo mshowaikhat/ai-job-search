@@ -527,4 +527,12 @@ CREATE TABLE IF NOT EXISTS rechecks (
   asked TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(asked))
 );
 
+-- When the last look for new jobs that worked read its sources: the jobs first seen in between are what it found
+-- (db/index.ts lastLook). One row, replaced by the next look.
+CREATE TABLE IF NOT EXISTS last_look (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  started_at TEXT NOT NULL,
+  ended_at TEXT NOT NULL
+);
+
 PRAGMA user_version = 1;

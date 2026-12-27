@@ -99,14 +99,13 @@ describe("while it runs", () => {
 });
 
 describe("how it ended", () => {
-  test("says how many new jobs reached the person's list, and keeps the rest as a quiet fact", () => {
+  test("says how many new jobs reached the person's list, and nothing in a hover tip", () => {
     expect(en(done({ found: 12, scored: 20, landed: landed(12) }))).toEqual({ text: "Done. 12 new jobs for you", detail: "20 scored", tone: "plain", busy: false });
     expect(en(done({ found: 1, landed: landed(1) })).text).toBe("Done. 1 new job for you");
-    // The look that found 17 jobs, none of which reached the list.
+    // The look that found 17 jobs, none of which reached the list: where they went is the Inbox's own line.
     expect(en(done({ found: 17, landed: landed(0, 1, 10, 6) }))).toEqual({
-      text: "Done. Nothing new for you", more: "Also found: 1 lower match, 10 set aside and 6 not listed", tone: "plain", busy: false,
+      text: "Done. Nothing new for you", tone: "plain", busy: false,
     });
-    expect(en(done({ found: 5, landed: landed(2, 0, 3) }))).toMatchObject({ text: "Done. 2 new jobs for you", more: "Also found: 3 set aside" });
     expect(en(done({})).text).toBe("Done. No new jobs");
     expect(en(done({ scored: 1 })).text).toBe("Done. 1 job scored");
   });

@@ -11,11 +11,11 @@ import { yearsLimit } from "./choices.ts";
 import { followCompany, isFollowed, loadCompanies, refollowCompany, renameCompany, setCareersUrl, setLinkedIn, setLinkedInOnly, setRobotsAllowed, unfollowCompany, type ListChange } from "./companies.ts";
 import { effectOfSave, jobOptions, OFFERS, preferencesView, type Effect, type JobOptions, type Offer, type PreferencesView } from "./changes.ts";
 import {
-  addRule, askRecheck, confirmCareersPage, getCareersPage, getJob, IllegalTransition, setCareersPage, inboxDetailOf, inboxJobs, inboxTally, inboxView, asidePage, ASIDE_PAGE, MAX_ASIDE_PAGE, PROGRAM_ONLY, lastCheck, lastFailures, listRules, markSeen,
+  addRule, askRecheck, confirmCareersPage, getCareersPage, getJob, IllegalTransition, setCareersPage, inboxDetailOf, inboxJobs, inboxTally, inboxView, asidePage, ASIDE_PAGE, MAX_ASIDE_PAGE, PROGRAM_ONLY, recordLook, lastCheck, lastFailures, listRules, markSeen,
   markDoorDone, markRulesSeen, markUnseen, open, redoMerge, getCompanySource, renameCompanyData, savedCount, scoreAttempts, scoreCost, scoringNow, scoringQueue, setCompanySource, setStatus, setUnfollowed, skip, MAX_SKIP_NOTE, SKIP_REASONS, syncVerdicts,
   textQueue, undoMerge, evaluateJobs, jobsTitled, mergeCopies, ownTitle, placesAsked,
   unreviewedSkips, updateRule, waitingForText, type Failure, type InboxDetail, type InboxEntry, type InboxGroups,
-  type AsideCount, type AsidePage, type InboxView, type InboxJob, type ListOrder, type RuleChange, type SkipReason, type Store,
+  type AsideCount, type AsidePage, type InboxView, type InboxJob, type LastLook, type ListOrder, type RuleChange, type SkipReason, type Store,
 } from "./db/index.ts";
 import { nameFromLink, type Method } from "./discover/ats.ts";
 import { sourceName } from "./discover/company.ts";
@@ -225,7 +225,7 @@ export type StatusChange =
   | { status: "skipped"; reasons: [SkipReason, ...SkipReason[]]; note?: string; asking?: boolean };
 
 export type {
-  Activity, Elsewhere, AsideCount, AsidePage, FailReason, InboxDetail, InboxEntry, InboxGroups, InboxJob, InboxView, JobState, ScoringProblem, SkipReason,
+  Activity, Elsewhere, AsideCount, AsidePage, FailReason, InboxDetail, InboxEntry, InboxGroups, InboxJob, InboxView, JobState, LastLook, ScoringProblem, SkipReason,
   TranslateOutcome,
 };
 
@@ -764,6 +764,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const ok = error === null && (failed < count || count === 0);
     checked(`${count} sources, ${failed} failed`);
     cycle.found = foundBy(refresh!);
+    if (ok && count > 0) recordLook(db(), cycle.since);
     // The next step is set before the check reads as finished, so no page sees a gap between the two.
     if (ok) stage = "reading";
     update({ ...refresh!, finished: { at: new Date().toISOString(), ok, error: error ?? (ok ? null : "every source failed") } });
@@ -1268,8 +1269,8 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
   // The Inbox read model: main and lower matches in full, set aside counted.
   app.get("/inbox/groups", (c) => c.json<InboxView>(inboxView(judged(), new Date(), listOrder())));
 
-  // ?offset=&limit=&q=&only=graduate|tamheer|programs. A page of set aside, each job with its reason, narrowed by the
-  // Inbox's search and its programmes filter.
+  // ?offset=&limit=&q=&only=graduate|tamheer|programs&look=1. A page of set aside, each job with its reason, narrowed by the
+  // Inbox's search, its programmes filter and what the last look found.
   app.get("/inbox/aside", (c) => {
     const count = (name: string, fallback: number, max: number) => {
       const text = c.req.query(name);
@@ -1281,7 +1282,7 @@ export function createApi(ws: Workspace, deps: ApiDeps = liveDeps) {
     const asked = c.req.query("only") || null;
     const only = PROGRAM_ONLY.find((o) => o === asked) ?? null;
     if (asked !== null && only === null) throw new Refused("bad_request", `only must be one of ${PROGRAM_ONLY.join(", ")}`, 400);
-    const ask = { query: c.req.query("q") ?? "", only, offset: count("offset", 0, Number.MAX_SAFE_INTEGER), limit: count("limit", ASIDE_PAGE, MAX_ASIDE_PAGE) };
+    const ask = { query: c.req.query("q") ?? "", only, look: c.req.query("look") === "1", offset: count("offset", 0, Number.MAX_SAFE_INTEGER), limit: count("limit", ASIDE_PAGE, MAX_ASIDE_PAGE) };
     return c.json<AsidePage>(asidePage(judged(), ask, new Date(), listOrder()));
   });
 

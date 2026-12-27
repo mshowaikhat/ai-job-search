@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ApiError, ASIDE_KEY, asideKey, COMPANIES_KEY, getAside, getCompanies, getInbox, INBOX_KEY, joinMerged, markSeen, markUnseen, setJobStatus, splitMerged, startRefresh,
-  STATUS_KEY, type AsideFilter, type InboxEntry, type InboxView, type Status,
+  STATUS_KEY, type AsideFilter, type InboxEntry, type InboxGroups, type InboxView, type Status,
 } from "../lib/api.ts";
 import { MAX_SKIP_NOTE } from "../../server/choices.ts";
 import { useLang } from "../lib/i18n.tsx";
@@ -17,12 +17,13 @@ import { Frame, OpenSpace, Panel } from "../ui/Frame.tsx";
 import type { MenuAction } from "../ui/Menu.tsx";
 import { State } from "../ui/State.tsx";
 import { toast } from "../ui/Toast.tsx";
-import { List, ListSkeleton, type AsideRows, type ProgramFilter, type RowHandlers } from "./List.tsx";
+import { List, ListSkeleton, LookLine, type AsideRows, type ProgramFilter, type RowHandlers } from "./List.tsx";
 import {
-  allJobs, groupsOf, holdOf, holdOrder, isRemoved, nextAfter, pagesRemoved, pagesSeen, pagesWithout, PROGRAM_ONLY, programsOnly, readsTexts, removeReasons, search, sections, viewRemoved,
+  allJobs, groupsOf, holdOf, holdOrder, isRemoved, lookOnly, nextAfter, pagesRemoved, pagesSeen, pagesWithout, PROGRAM_ONLY, programsOnly, readsTexts, removeReasons, sameOrder, search, sections, viewRemoved,
   toScoreKey, viewSeen, viewWithout, type AsidePages, type HeldOrder,
 } from "./model.ts";
 import { leaveRow, rowOf } from "./motion.ts";
+import { glide } from "../tracker/motion.ts";
 import { stopWords } from "../shell/findStatus.ts";
 import { Pane, PaneSkeleton } from "./Pane.tsx";
 
@@ -62,13 +63,15 @@ export function Inbox({ status }: { status: Status | null }) {
   // offered while the list holds it or the person asked for it, never after they set it aside.
   const onlyParam = useParam("only");
   const only = PROGRAM_ONLY.find((o) => o === onlyParam) ?? null;
-  // A search or the programmes filter narrows the list, and opens every group that holds a result.
-  const searching = query.trim() !== "" || only !== null;
+  // What the last look found only: the address's ?look=last.
+  const fromLook = useParam("look") === "last";
+  // A search or a filter narrows the list, and opens every group that holds a result.
+  const searching = query.trim() !== "" || only !== null || fromLook;
 
   // Set aside comes a page at a time: it can hold thousands of jobs. Its first page is read beside the list, so the group
   // opens with its rows, and drawn only once it is opened; "Show more" reads the next. The server searches it, so a
   // search finds a set-aside job that no page loaded so far holds.
-  const filter = useMemo((): AsideFilter => ({ query: query.trim(), only }), [only, query]);
+  const filter = useMemo((): AsideFilter => ({ query: query.trim(), only, look: fromLook }), [fromLook, only, query]);
   const aside = useInfiniteQuery({
     queryKey: asideKey(filter),
     queryFn: ({ pageParam }) => getAside(filter, pageParam),
@@ -106,7 +109,15 @@ export function Inbox({ status }: { status: Status | null }) {
     const kinds = (["graduate", "tamheer"] as const).filter((k) => only === k || only === "programs" || (asked[k] !== false && (asked[k] === true || counts[k] > 0)));
     return { kinds, only, counts, onChange: (next) => setParam("only", next ?? "") };
   }, [all, filters?.graduatePrograms, filters?.tamheer, only, view]);
-  const groups = useMemo(() => search(only ? programsOnly(all, only) : all, query), [all, only, query]);
+  const last = view?.last ?? null;
+  const narrow = useCallback(
+    (listed: InboxGroups) => {
+      const kinds = only ? programsOnly(listed, only) : listed;
+      return search(fromLook ? lookOnly(kinds, last) : kinds, query);
+    },
+    [fromLook, last, only, query],
+  );
+  const groups = useMemo(() => narrow(all), [all, narrow]);
 
   // The rows a person can reach, in the order they are drawn.
   const visible = useMemo(() => {
@@ -114,6 +125,19 @@ export function Inbox({ status }: { status: Status | null }) {
     const shown = (key: "lower" | "setAside") => (searching ? groups[key].length > 0 : open[key]);
     return [...today, ...earlier, ...(shown("lower") ? groups.lower : []), ...(shown("setAside") ? groups.setAside : [])];
   }, [groups, open, searching]);
+
+  // Scores that came while the order was held may have put the rows out of their best order: the head then offers to sort
+  // them now, one press, so they move only when the person asks.
+  const outOfOrder = useMemo(() => {
+    if (!held || !view) return false;
+    const best = narrow(groupsOf(view, NONE));
+    const now = new Date();
+    const drawn = ({ main, lower }: InboxGroups) => {
+      const { today, earlier } = sections(main, now);
+      return [...today, ...earlier, ...(searching || open.lower ? lower : [])];
+    };
+    return !sameOrder(drawn(best), drawn(groups));
+  }, [groups, held, narrow, open.lower, searching, view]);
 
   const [selected, setSelected] = useState<string | null>(null);
   const [from, setFrom] = useState(0);
@@ -182,7 +206,7 @@ export function Inbox({ status }: { status: Status | null }) {
       const next = j.id === selected ? nextAfter(visible.map((v) => v.id), j.id) : selected;
       await leaveRow(rowOf(j.id), to);
       if (to === "saved") patchInbox((v) => viewWithout(v, j), (p) => pagesWithout(p, j.id));
-      else patchInbox((v) => viewRemoved(v, j), (p, f) => pagesRemoved(p, j, f));
+      else patchInbox((v) => viewRemoved(v, j), (p, f) => pagesRemoved(p, j, f, last));
       if (to === "saved") void client.cancelQueries({ queryKey: STATUS_KEY });
       if (to === "saved") client.setQueryData<Status>(STATUS_KEY, (s) => s && { ...s, savedJobs: (s.savedJobs ?? 0) + 1 });
       // The next job opens but stays unread: the removal moved onto it, the person did not choose it.
@@ -257,7 +281,7 @@ export function Inbox({ status }: { status: Status | null }) {
         else void client.invalidateQueries();
       }
     },
-    [client, failed, followed, patchInbox, selected, settings, t, visible],
+    [client, failed, followed, last, patchInbox, selected, settings, t, visible],
   );
 
   // "Bring back": a job the user removed is listed as new again, where it was.
@@ -317,6 +341,11 @@ export function Inbox({ status }: { status: Status | null }) {
     },
     [client, failed, t],
   );
+
+  const sortNow = () => {
+    scroller.current?.scrollTo({ top: 0 });
+    glide(scroller.current, () => setHeld(null));
+  };
 
   // The rows' actions keep one identity for the life of the page, each calling the latest version of what it does, so a
   // status event or another job opening re-renders only the rows it changes.
@@ -467,7 +496,13 @@ export function Inbox({ status }: { status: Status | null }) {
   // A search says it found nothing only once the server has searched Set aside too.
   const settled = !searching || (aside.data !== undefined && !aside.isPlaceholderData);
   const empty =
-    only && settled && found === 0 ? (
+    fromLook && !query.trim() && settled && found === 0 ? (
+      <div className="list-empty">
+        <State title={t("empty.look.title")} body={t("empty.look.body")}>
+          <Button onClick={() => setParam("look", "")}>{t("inbox.programs.clear")}</Button>
+        </State>
+      </div>
+    ) : only && settled && found === 0 ? (
       <div className="list-empty">
         <State title={t("empty.programs.title")} body={t("empty.programs.body")}>
           <Button onClick={() => programs.onChange(null)}>{t("inbox.programs.clear")}</Button>
@@ -506,6 +541,9 @@ export function Inbox({ status }: { status: Status | null }) {
           run={run}
           reading={looking}
           handlers={handlers}
+          narrowed={searching}
+          onSort={outOfOrder ? sortNow : null}
+          look={last && <LookLine last={last} only={fromLook} onOnly={(on) => setParam("look", on ? "last" : "")} />}
           note={note}
           empty={empty}
           scroller={scroller}

@@ -4,7 +4,7 @@
 import type { ChannelCheck } from "../../server/telegram.ts";
 import type { QueryClient } from "@tanstack/react-query";
 import type {
-  Activity, ApiErrorBody, Elsewhere, ApiErrorCode, AsideCount, AsidePage, CompanySuggestion, FailReason, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, InboxView, JobState, LiveEvent,
+  Activity, ApiErrorBody, Elsewhere, ApiErrorCode, AsideCount, AsidePage, CompanySuggestion, FailReason, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, InboxView, JobState, LastLook, LiveEvent,
   ModelList, ModelOption, RefreshRun, ScoringProblem, ScoringQueue, ScoringRun, SettingsSaved, SettingsView, SkipReason, Status, StatusChange, SuggestionsView, Task,
   TaskStart, TrackChange, Tracked, TrackedDetail, TrackerNote, TranslateOutcome, Unfollowed, UpdateCheck, UpdateNotice,
 } from "../../server/api.ts";
@@ -19,7 +19,7 @@ import type { Lang } from "./format.ts";
 import { readsAgain } from "./again.ts";
 
 export type {
-  Activity, Elsewhere, AsideCount, AsidePage, CompanySuggestion, FailReason, Failure, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, InboxView, JobState, RefreshRun, ScoringProblem, ScoringQueue,
+  Activity, Elsewhere, AsideCount, AsidePage, CompanySuggestion, FailReason, Failure, Followed, FollowedCompany, InboxDetail, InboxEntry, InboxGroups, InboxView, JobState, LastLook, RefreshRun, ScoringProblem, ScoringQueue,
   ScoringRun, SetAside, SilentMerge, SkipReason, Status, StatusChange, SuggestionsView, Task, TaskStart, TextState, TranslateOutcome, Unfollowed,
 };
 export type { Filters, ModelList, ModelOption, Runtime, SettingsChange, SettingsSaved, SettingsView, UpdateCheck, UpdateNotice };
@@ -124,16 +124,18 @@ export function getInbox(): Promise<InboxView> {
   return call<InboxView>("/inbox/groups");
 }
 
-// Set aside, a page at a time, narrowed as the list is by the search and the programmes filter. Under INBOX_KEY, so
+// Set aside, a page at a time, narrowed as the list is by the search, the programmes filter and what the last look
+// found. Under INBOX_KEY, so
 // whatever makes the Inbox stale makes its pages stale too.
 export const ASIDE_KEY = [...INBOX_KEY, "aside"] as const;
-export type AsideFilter = { query: string; only: ProgramOnly | null };
+export type AsideFilter = { query: string; only: ProgramOnly | null; look: boolean };
 export const asideKey = (filter: AsideFilter) => [...ASIDE_KEY, filter] as const;
 
-export function getAside({ query, only }: AsideFilter, offset: number): Promise<AsidePage> {
+export function getAside({ query, only, look }: AsideFilter, offset: number): Promise<AsidePage> {
   const ask = new URLSearchParams({ offset: String(offset) });
   if (query.trim()) ask.set("q", query.trim());
   if (only) ask.set("only", only);
+  if (look) ask.set("look", "1");
   return call<AsidePage>(`/inbox/aside?${ask}`);
 }
 

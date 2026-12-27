@@ -4,7 +4,8 @@ import { ms, reducedMotion, token } from "../inbox/motion.ts";
 // A change to the list, with everything it moved gliding to its new place instead of jumping there: each marked
 // element ([data-glide]) is measured, the change is drawn, and each one that moved starts from where it was.
 // `renamed` names a row whose key the change replaced (a saved job that became an application), so it glides too.
-// With reduced motion the change is simply drawn.
+// A row travels no further than the box is tall: one that comes from far outside it would only streak past. With reduced
+// motion the change is simply drawn.
 export function glide(box: HTMLElement | null, change: () => void, renamed?: { from: string; to: string }) {
   if (!box || reducedMotion() || typeof box.animate !== "function") return change();
   const marked = () => [...box.querySelectorAll<HTMLElement>("[data-glide]")];
@@ -21,6 +22,7 @@ export function glide(box: HTMLElement | null, change: () => void, renamed?: { f
     for (const a of el.getAnimations()) a.cancel();
     const by = was - el.getBoundingClientRect().top;
     if (Math.abs(by) < 1) continue;
-    el.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], options);
+    const from = Math.sign(by) * Math.min(Math.abs(by), box.clientHeight);
+    el.animate([{ transform: `translateY(${from}px)` }, { transform: "none" }], options);
   }
 }

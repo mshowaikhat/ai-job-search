@@ -14,7 +14,7 @@ import type { EmploymentType, Period, Preferences } from "../prefs.ts";
 import { isAgency } from "../agency.ts";
 import { companyMatcher, type Company } from "../companies.ts";
 import { closingDate } from "../closing.ts";
-import { matches } from "../search.ts";
+import { foundInLook, matches, newInLook, type LookFound } from "../search.ts";
 import {
   JUDGED, programFor, requiresEnrolment, studentGate, studentOf, titleGate, titleKey, type DoorKind, type ProgramKind, type Tier, type TitleVerdict, type VerdictOf,
   type Why, type WhyCode,
@@ -1386,7 +1386,7 @@ export type AsideCount = { count: number; programs: Record<ProgramKind, number> 
 // The Inbox as the page first reads it: the main and lower groups in full, and Set aside counted. Its jobs come by the
 // page (asidePage) once it is opened or searched, so a store with thousands of jobs set aside answers as fast as one with
 // none.
-export type InboxView = Omit<InboxGroups, "setAside"> & { setAside: AsideCount };
+export type InboxView = Omit<InboxGroups, "setAside"> & { setAside: AsideCount; last: LastLook | null };
 export function inboxView(store: Store, today = new Date(), order: ListOrder = {}): InboxView {
   const read = inboxRead(store, today, order);
   const programs: Record<ProgramKind, number> = { graduate: 0, tamheer: 0 };
@@ -1394,21 +1394,41 @@ export function inboxView(store: Store, today = new Date(), order: ListOrder = {
     const kind = programOfRow(job.row);
     if (kind) programs[kind]++;
   }
-  return { main: read.main.map(read.entry), lower: read.lower.map(read.entry), setAside: { count: read.setAside.length, programs } };
+  return { main: read.main.map(read.entry), lower: read.lower.map(read.entry), setAside: { count: read.setAside.length, programs }, last: lastLook(store, read) };
+}
+
+// What the last look found, by where each job is now: listed, a lower match, set aside, or the same as a job already
+// known.
+export type LastLook = LookFound & { main: number; lower: number; setAside: number; repeats: number };
+
+export function recordLook({ db }: Store, since: string): void {
+  db.query("INSERT INTO last_look (id, started_at, ended_at) VALUES (1, ?1, ?2) ON CONFLICT (id) DO UPDATE SET started_at = ?1, ended_at = ?2").run(since, now());
+}
+
+function lastLook({ db }: Store, read: Record<keyof InboxGroups, Sorted[]>): LastLook | null {
+  const at = db.query<{ since: string; until: string }, []>("SELECT started_at AS since, ended_at AS until FROM last_look").get();
+  if (!at) return null;
+  const found = (jobs: readonly Sorted[]) => jobs.filter(({ row }) => newInLook(row, at)).length;
+  const into = db
+    .query<{ id: string }, [string, string]>("SELECT m.into_id AS id FROM merged_jobs m JOIN jobs j ON j.id = m.job_id WHERE j.first_seen BETWEEN ? AND ?")
+    .all(at.since, at.until)
+    .map((r) => r.id);
+  return { ...at, main: found(read.main), lower: found(read.lower), setAside: found(read.setAside), repeats: into.length, into: [...new Set(into)] };
 }
 
 // One page of Set aside, in its order: the jobs a search (`query`, as the Inbox's search box reads it) and the
-// programmes filter (`only`) leave, and how many they leave in all.
+// programmes filter (`only`) leave, of all of them or of what the last look found (`look`), and how many they leave in all.
 export type ProgramOnly = ProgramKind | "programs";
 export const PROGRAM_ONLY: readonly ProgramOnly[] = ["graduate", "tamheer", "programs"];
-export type AsideAsk = { query?: string; only?: ProgramOnly | null; offset?: number; limit?: number };
+export type AsideAsk = { query?: string; only?: ProgramOnly | null; look?: boolean; offset?: number; limit?: number };
 export type AsidePage = { total: number; jobs: InboxEntry[] };
 export const ASIDE_PAGE = 50;
 export const MAX_ASIDE_PAGE = 200;
-export function asidePage(store: Store, { query = "", only = null, offset = 0, limit = ASIDE_PAGE }: AsideAsk = {}, today = new Date(), order: ListOrder = {}): AsidePage {
+export function asidePage(store: Store, { query = "", only = null, look = false, offset = 0, limit = ASIDE_PAGE }: AsideAsk = {}, today = new Date(), order: ListOrder = {}): AsidePage {
   const read = inboxRead(store, today, order);
   const isOnly = (kind: ProgramKind | null) => only === null || (only === "programs" ? kind !== null : kind === only);
-  const hits = read.setAside.filter((job) => matches(job.row, query) && isOnly(programOfRow(job.row)));
+  const last = look ? lastLook(store, read) : null;
+  const hits = read.setAside.filter((job) => (!look || foundInLook(job.row, last)) && matches(job.row, query) && isOnly(programOfRow(job.row)));
   return { total: hits.length, jobs: hits.slice(offset, offset + limit).map(read.entry) };
 }
 

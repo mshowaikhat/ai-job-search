@@ -515,6 +515,9 @@ export const SHOT_KINDS = [
   "scoringStops", "scoringSignedOut", "found",
   // The same check, whose scoring stops at its per-check limit with jobs left to score.
   "foundLimit",
+  // A check at the step where the AI decides on titles; a check and a scoring run of another program; scores that come
+  // while the list keeps its order.
+  "titles", "elsewhereChecking", "elsewhereScoring", "scoresLanding",
   // The same check pressed again within the hour: LinkedIn left out, and "Read LinkedIn again" beside the button.
   "readAgain",
   // The believable job search behind the README pictures (scripts/showcase_data.ts).
@@ -782,6 +785,18 @@ const FOUND: Source[] = [{
   }),
 }];
 
+// The three waiting jobs scored above every other while the run goes on.
+const LANDING_SCORES = { delayMs: 200, holds: true, scores: Object.fromEntries(["Business Intelligence Developer", "Data Engineer", "أخصائي تقارير مالية"].map((t) => [t, fits(95, [CLOSE])])) } as const;
+
+// Three titles near the person's roles that no rule decides, so the AI is asked.
+const UNDECIDED: Source[] = [{
+  name: "company:Example Co",
+  run: async () => ({
+    kind: "ok",
+    postings: ["Reporting Specialist", "Insights Associate", "Performance Coordinator"].map((title, n) => ({ source: "company:Example Co", url: `https://jobs.example.com/careers/${301 + n}`, company: "Example Co", title, location: "Riyadh" })),
+  }),
+}];
+
 // What the made-up person told setup they want, for the Preferences and Settings screens: enough that every group of
 // the Inbox has jobs in it for a reason a preference can change (a remote job, a place outside the list, a junior
 // title, a left-out word) beside the ones only the AI's reading decides. The "normal" user of the Inbox shots has none.
@@ -859,6 +874,10 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     : kind === "scoringSignedOut" ? { ...normal, inbox: SCORING_INBOX, scorer: "signedOut" }
     : kind === "found" ? { ...normal, prefs: WANTS }
     : kind === "foundLimit" ? { ...normal, inbox: SCORING_INBOX, scoring: PER_CHECK, scorer: PER_CHECK_SCORES }
+    : kind === "titles" ? { ...normal, prefs: WANTS, titleJudge: "hang" }
+    : kind === "elsewhereChecking" ? { ...normal, elsewhere: "checking" }
+    : kind === "elsewhereScoring" ? { ...normal, inbox: SCORING_INBOX, elsewhere: "scoring" }
+    : kind === "scoresLanding" ? { ...normal, inbox: SCORING_INBOX, scorer: LANDING_SCORES }
     : kind === "readAgain" ? { ...normal, prefs: WANTS, leftOut: 30 }
     : kind === "translate" ? { ...normal, translator: TRANSLATED }
     // Jobs in the Inbox and nothing tracked yet; and a tracker file the app cannot read.
@@ -867,7 +886,7 @@ export function serveShot(kind: ShotKind, lang: Lang, dist: string) {
     : kind === "telegram" ? { ...normal, inbox: [...TELEGRAM_EXTRA, ...(normal.inbox ?? [])], prefs: { telegram: { channels: ["SampleGradJobs", "Sample_Coop_Jobs"] } } }
     : kind === "programs" ? { ...normal, inbox: [...PROGRAMS_EXTRA, ...(normal.inbox ?? []), PROGRAMS_SAVED], prefs: { graduatePrograms: true, tamheer: true } }
     : { ...normal, setup: "needed" });
-  const sources = kind === "looking" ? () => lookingSources(hung) : kind === "companiesLooking" ? () => companiesLooking(hung) : kind === "companiesLookingSeveral" ? () => companiesLookingSeveral(hung) : kind === "found" || kind === "foundLimit" || kind === "readAgain" ? () => FOUND : undefined;
+  const sources = kind === "looking" ? () => lookingSources(hung) : kind === "companiesLooking" ? () => companiesLooking(hung) : kind === "companiesLookingSeveral" ? () => companiesLookingSeveral(hung) : kind === "found" || kind === "foundLimit" || kind === "readAgain" ? () => FOUND : kind === "titles" ? () => UNDECIDED : undefined;
   const server = serveFixture({ ...options, lang, dist }, sources);
   return {
     base: server.base,

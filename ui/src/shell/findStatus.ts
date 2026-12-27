@@ -13,7 +13,7 @@ export type Words = { lang: Lang; t: (key: MessageKey, vars?: Vars) => string; c
 // tooltip): where the new jobs that did not reach the person's list went. `problems` is set when the line is a failure
 // that can be opened to see what failed (Status.failures).
 export type FindView = {
-  text: string; detail?: string; cause?: string; more?: string; tone: "plain" | "error"; busy: boolean; stop?: "ready" | "stopping"; problems?: true;
+  text: string; detail?: string; cause?: string; tone: "plain" | "error"; busy: boolean; stop?: "ready" | "stopping"; problems?: true;
 };
 
 // How long the bar keeps saying how the last look ended before it goes back to "Last looked ...".
@@ -130,13 +130,11 @@ function findViewOf(status: Status, now: Date, words: Words, reachable: boolean)
       }
       if (a.stopped) return { text: count("find.done.stopped", a.scored), detail: a.remaining > 0 ? count("find.left", a.remaining) : undefined, tone: "plain", busy: false };
       if (a.found > 0) {
-        // Only the jobs that reached the person's list are news; the rest are a quiet fact.
-        const { main, lower, setAside, notListed } = a.landed;
-        const rest = [count("find.others.lower", lower), count("find.others.aside", setAside), count("find.others.unlisted", notListed)].filter((_, i) => [lower, setAside, notListed][i]! > 0);
+        // Only the jobs that reached the person's list are news; where the rest went is a line of the Inbox (LookLine).
+        const { main } = a.landed;
         return {
           text: main > 0 ? count("find.done.forYou", main) : t("find.done.noneForYou"),
           ...(a.scored > 0 && { detail: count("find.done.scored", a.scored) }),
-          ...(rest.length > 0 && { more: t("find.others", { list: formatList(rest, words.lang) }) }),
           tone: "plain", busy: false,
         };
       }
